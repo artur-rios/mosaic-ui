@@ -34,6 +34,7 @@ async function modules(overrides: Partial<TauriModules> = {}): Promise<TauriModu
       sendNotification: () => undefined,
     },
     fetch: () => Promise.resolve(new Response('{}')),
+    updater: { check: () => Promise.resolve(null) },
     preferences: {
       getItem: (key) => preferences.get(key) ?? null,
       setItem: (key, value) => preferences.set(key, value),
@@ -109,5 +110,18 @@ describe('createTauriPlatform', () => {
       redirect: 'error',
       maxRedirections: 0,
     });
+  });
+
+  it('given the desktop apps, when composed, then have the updater, and Android has none', async () => {
+    // Arrange
+    const tauri = await modules();
+
+    // Act
+    const desktop = createTauriPlatform('desktop', tauri);
+    const android = createTauriPlatform('android', tauri);
+
+    // Assert
+    expect(desktop.updater).toBe(tauri.updater);
+    expect(android.updater).toBeUndefined();
   });
 });

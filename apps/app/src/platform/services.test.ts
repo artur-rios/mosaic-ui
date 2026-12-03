@@ -118,4 +118,21 @@ describe('createAppServices', () => {
     expect(await secrets.get('vault-key')).toBeNull();
     expect(services.notifier).toBe(platform.notifier);
   });
+
+  it('given a platform with an updater, when composed, then answers it, and none where there is no updater', () => {
+    // Arrange
+    const updater = { check: () => Promise.resolve(null) };
+
+    // Act
+    const desktop = createAppServices({
+      version: '0.1.0',
+      buildConfig: BUILD,
+      platform: memoryPlatform('desktop', { updater }),
+    });
+    const web = createAppServices({ version: '0.1.0', buildConfig: BUILD, platform: memoryPlatform() });
+
+    // Assert
+    expect(desktop.updater).toBe(updater);
+    expect(web.updater).toBeNull();
+  });
 });

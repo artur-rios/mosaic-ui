@@ -1,6 +1,7 @@
 import type { AppServices } from '../platform/services';
 import { createHomeStore } from '../stores/home-store';
 import { createThemeStore, type PreferenceStorage } from '../stores/theme-store';
+import { createUpdateStore } from '../stores/update-store';
 import type { AppContextValue } from './context';
 
 /** What the stores read from the browser at start. */
@@ -20,5 +21,8 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
   });
   // The database is opened and migrated at start (IR-13), before any screen needs it.
   void home.getState().openLocalData();
-  return { version: services.version, stores: { theme: createThemeStore(environment), home } };
+  // The installed apps look for a newer signed release once at start (IR-17).
+  const update = createUpdateStore(services.updater);
+  void update.getState().check();
+  return { version: services.version, stores: { theme: createThemeStore(environment), home, update } };
 }

@@ -6,10 +6,11 @@ import { createStore } from 'zustand/vanilla';
 
 import type { HomeState } from '../stores/home-store';
 import { createThemeStore } from '../stores/theme-store';
+import { createUpdateStore } from '../stores/update-store';
 import { App } from './App';
 import { appRoutes } from './routes';
 
-function renderApp(path: string) {
+function renderApp(path: string, update = createUpdateStore(null)) {
   const values = new Map<string, string>();
   const theme = createThemeStore({
     storage: { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) },
@@ -22,7 +23,7 @@ function renderApp(path: string) {
     openLocalData: () => Promise.resolve(),
   }));
   const router = createMemoryRouter(appRoutes, { initialEntries: [path] });
-  render(<App router={router} context={{ version: '0.1.0', stores: { theme, home } }} />);
+  render(<App router={router} context={{ version: '0.1.0', stores: { theme, home, update } }} />);
   return { router, theme };
 }
 
@@ -71,5 +72,20 @@ describe('App', () => {
     // Assert
     expect(theme.getState().theme).toBe('dark');
     expect(document.documentElement.dataset.theme).toBe('dark');
+  });
+
+  it('given a newer release found, when a screen opens, then the shell offers it', async () => {
+    // Arrange
+    const update = createUpdateStore({
+      check: () => Promise.resolve({ version: '2.0.0', downloadAndInstall: () => Promise.resolve() }),
+    });
+    await update.getState().check();
+
+    // Act
+    renderApp('/invitation?code=ABC', update);
+
+    // Assert
+    expect(await screen.findByRole('button', { name: 'Install' })).toBeDefined();
+    expect(screen.getByText('Mosaic 2.0.0 is available.')).toBeDefined();
   });
 });

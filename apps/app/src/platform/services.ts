@@ -10,6 +10,7 @@ import {
   type VaultStore,
 } from '@mosaic/core';
 
+import type { Updater } from '../stores/update-store';
 import type { BuildConfig } from './build-config';
 import type { PlatformKind } from './detect';
 
@@ -22,6 +23,8 @@ export interface PlatformAdapters {
   openVaultStore: () => Promise<VaultStore>;
   openSecureStorage: () => Promise<SecureStorage>;
   notifier: Notifier;
+  /** The installed app's updater, where it has one (Windows and Linux). */
+  updater?: Updater;
 }
 
 /** Everything the screens and stores reach the platform and the remotes through, made once at start. */
@@ -40,6 +43,8 @@ export interface AppServices {
   readonly vaultStore: () => Promise<VaultStore>;
   readonly secureStorage: () => Promise<SecureStorage>;
   readonly notifier: Notifier;
+  /** Null on the platforms without one. */
+  readonly updater: Updater | null;
 }
 
 export interface AppServicesOptions {
@@ -86,5 +91,6 @@ export function createAppServices({ version, buildConfig, platform }: AppService
     vaultStore: once(() => platform.openVaultStore()),
     secureStorage: once(() => platform.openSecureStorage()),
     notifier: platform.notifier,
+    updater: platform.updater ?? null,
   };
 }

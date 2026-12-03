@@ -3,11 +3,13 @@ import type { StoreApi } from 'zustand/vanilla';
 
 import type { HomeState } from '../stores/home-store';
 import type { ThemeState } from '../stores/theme-store';
+import type { UpdateState } from '../stores/update-store';
 
 /** The stores the composition root made, one per feature, shared by the screens. */
 export interface AppStores {
   theme: StoreApi<ThemeState>;
   home: StoreApi<HomeState>;
+  update: StoreApi<UpdateState>;
 }
 
 export interface AppContextValue {

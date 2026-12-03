@@ -3,6 +3,7 @@ import { useStore } from 'zustand';
 
 import { parseThemePreference } from '../theme/theme';
 import { useAppContext } from './context';
+import { UpdateNotice } from './UpdateNotice';
 
 /** The shell around every screen: the app's name, the theme choice and the screen itself. */
 export function Layout() {
@@ -30,6 +31,7 @@ export function Layout() {
           </select>
         </label>
       </header>
+      <UpdateNotice store={stores.update} />
       <main className="shell-main">
         <Outlet />
       </main>

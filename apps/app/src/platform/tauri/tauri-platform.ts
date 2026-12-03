@@ -1,4 +1,5 @@
 import type { PreferenceStorage } from '../../stores/theme-store';
+import type { Updater } from '../../stores/update-store';
 import type { PlatformAdapters } from '../services';
 import type { Invoke } from './invoke';
 import { SafVaultStore } from './saf-vault-store';
@@ -15,6 +16,8 @@ export interface TauriModules {
   notification: NotificationPlugin;
   /** The HTTP plugin's fetch, which takes how many redirects to follow. */
   fetch: (url: string, init: RequestInit & { maxRedirections?: number }) => Promise<Response>;
+  /** The updater plugin; only the desktop apps use it. */
+  updater: Updater;
   /** Where the app keeps its display preferences; on Android, the vault folder the user picked. */
   preferences: PreferenceStorage;
 }
@@ -46,5 +49,7 @@ export function createTauriPlatform(kind: 'desktop' | 'android', tauri: TauriMod
     },
     openSecureStorage: () => Promise.resolve(new TauriSecureStorage(tauri.invoke)),
     notifier: new TauriNotifier(tauri.notification),
+    // Android's updates come from where it was installed from.
+    ...(kind === 'desktop' ? { updater: tauri.updater } : {}),
   };
 }

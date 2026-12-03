@@ -11,6 +11,7 @@ import { App } from './app/App';
 import { createAppContext } from './app/compose';
 import { appRoutes } from './app/routes';
 import { buildConfig } from './platform/build-config';
+import { listenForDeepLinks } from './platform/deep-link';
 import { detectPlatform, type PlatformKind } from './platform/detect';
 import { createAppServices, type PlatformAdapters } from './platform/services';
 import { version } from './platform/version';
@@ -41,11 +42,20 @@ darkScheme.addEventListener('change', (event) => {
   context.stores.theme.getState().systemChanged(event.matches);
 });
 
+const router = createBrowserRouter(appRoutes);
+
+if (platform.kind !== 'web') {
+  // The installed apps open Heimdall's password-reset and invitation links themselves (IR-18).
+  void import('@tauri-apps/plugin-deep-link').then((links) =>
+    listenForDeepLinks(links, (route) => router.navigate(route)),
+  );
+}
+
 const root = document.getElementById('root');
 if (root !== null) {
   createRoot(root).render(
     <StrictMode>
-      <App router={createBrowserRouter(appRoutes)} context={context} />
+      <App router={router} context={context} />
     </StrictMode>,
   );
 }

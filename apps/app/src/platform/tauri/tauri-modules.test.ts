@@ -13,6 +13,7 @@ vi.mock('@tauri-apps/plugin-fs', () => ({
   exists: vi.fn(),
 }));
 vi.mock('@tauri-apps/plugin-http', () => ({ fetch: vi.fn() }));
+vi.mock('@tauri-apps/plugin-updater', () => ({ check: vi.fn() }));
 vi.mock('@tauri-apps/plugin-notification', () => ({
   isPermissionGranted: vi.fn(),
   requestPermission: vi.fn(),
@@ -34,5 +35,28 @@ describe('loadTauriModules', () => {
     expect(await modules.invoke('secure_get', { name: 'x' })).toBe('invoked');
     expect(await modules.appDataDir()).toBe('/data');
     expect(modules.preferences).toBe(localStorage);
+  });
+
+  it('given the updater plugin, when a newer release is found, then offers its version and installs it', async () => {
+    // Arrange
+    const updater = await import('@tauri-apps/plugin-updater');
+    const downloadAndInstall = vi.fn(() => Promise.resolve());
+    vi.mocked(updater.check)
+      .mockResolvedValueOnce({ version: '2.0.0', downloadAndInstall } as unknown as Awaited<
+        ReturnType<typeof updater.check>
+      >)
+      .mockResolvedValueOnce(null);
+    const { loadTauriModules } = await import('./tauri-modules');
+    const modules = loadTauriModules(localStorage);
+
+    // Act
+    const found = await modules.updater.check();
+    await found?.downloadAndInstall();
+    const none = await modules.updater.check();
+
+    // Assert
+    expect(found?.version).toBe('2.0.0');
+    expect(downloadAndInstall).toHaveBeenCalledOnce();
+    expect(none).toBeNull();
   });
 });

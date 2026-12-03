@@ -5,6 +5,7 @@ import { appDataDir } from '@tauri-apps/api/path';
 import { exists, lstat, mkdir, readDir, readFile, remove, rename, writeFile } from '@tauri-apps/plugin-fs';
 import { fetch } from '@tauri-apps/plugin-http';
 import { isPermissionGranted, requestPermission, sendNotification } from '@tauri-apps/plugin-notification';
+import { check } from '@tauri-apps/plugin-updater';
 
 import type { PreferenceStorage } from '../../stores/theme-store';
 import type { TauriModules } from './tauri-platform';
@@ -25,6 +26,15 @@ export function loadTauriModules(preferences: PreferenceStorage): TauriModules {
     appDataDir,
     notification: { isPermissionGranted, requestPermission, sendNotification },
     fetch: (url, init) => fetch(url, init),
+    updater: {
+      // The plugin checks the manifest's signature against the public key the release build set.
+      check: async () => {
+        const update = await check();
+        return update === null
+          ? null
+          : { version: update.version, downloadAndInstall: () => update.downloadAndInstall() };
+      },
+    },
     preferences,
   };
 }

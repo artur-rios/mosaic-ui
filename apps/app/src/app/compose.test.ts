@@ -87,4 +87,17 @@ describe('createAppContext', () => {
       expect(context.stores.home.getState().localData).toMatchObject({ state: 'ready' });
     });
   });
+
+  it('given an updater that finds a newer release, when composed, then the update store offers it', async () => {
+    // Arrange
+    const updater = { check: () => Promise.resolve({ version: '9.0.0', downloadAndInstall: () => Promise.resolve() }) };
+
+    // Act
+    const context = createAppContext(services({ updater }), { storage, systemPrefersDark: false });
+
+    // Assert
+    await vi.waitFor(() => {
+      expect(context.stores.update.getState().status).toEqual({ state: 'available', version: '9.0.0' });
+    });
+  });
 });
