@@ -18,7 +18,8 @@
     "format": "prettier --write .",
     "typecheck": "tsc --noEmit -p tsconfig.json && npm run typecheck --workspaces --if-present",
     "test": "vitest run",
-    "coverage": "vitest run --coverage"
+    "coverage": "vitest run --coverage",
+    "build:cli": "npm run build --workspace @mosaic/cli"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

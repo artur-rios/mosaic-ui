@@ -11,6 +11,7 @@
     "@mosaic/core": "0.1.0"
   },
   "scripts": {
+    "build": "vite build && node scripts/build-sea.ts",
     "typecheck": "tsc --noEmit"
   }
 }
