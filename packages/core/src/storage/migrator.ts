@@ -1,3 +1,4 @@
+import { sha256Hex } from '../encoding';
 import { MigrationFailedError, SchemaTooNewError } from './errors';
 import type { BundledMigration } from './migrations';
 import type { SqlExecutor, SqlQuery } from './sql-executor';
@@ -17,11 +18,6 @@ export interface MigrationReport {
   applied: number;
   /** How many migrations the database holds now. */
   schemaVersion: number;
-}
-
-async function sha256(text: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
-  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
 /** How many migrations the database holds (0 for a new one). */
@@ -61,7 +57,7 @@ export async function applyMigrations(
       }
       queries.push({
         sql: `INSERT INTO "${MIGRATIONS_TABLE}" ("hash", "created_at") VALUES (?, ?)`,
-        params: [await sha256(migration.sql), migration.createdAt],
+        params: [await sha256Hex(migration.sql), migration.createdAt],
         method: 'run',
       });
     }

@@ -1,0 +1,51 @@
+import { NotAvailableYetError } from '../errors';
+import type { ChangeFeed, ItemRevision, Remote, RemoteKind, VaultEnvelopes, WrappedContentKey } from './remote';
+
+/** A remote whose every operation fails as not available yet, naming the use case that brings it. */
+export abstract class UnavailableRemote implements Remote {
+  protected constructor(
+    readonly kind: RemoteKind,
+    private readonly feature: string,
+    private readonly useCase: string,
+  ) {}
+
+  listChanges(): Promise<ChangeFeed> {
+    return this.notYet();
+  }
+
+  getItem(): Promise<ItemRevision | null> {
+    return this.notYet();
+  }
+
+  putItem(): Promise<string> {
+    return this.notYet();
+  }
+
+  deleteItem(): Promise<boolean> {
+    return this.notYet();
+  }
+
+  getEnvelopes(): Promise<VaultEnvelopes | null> {
+    return this.notYet();
+  }
+
+  putEnvelopes(): Promise<void> {
+    return this.notYet();
+  }
+
+  listContentKeys(): Promise<WrappedContentKey[]> {
+    return this.notYet();
+  }
+
+  putContentKey(): Promise<void> {
+    return this.notYet();
+  }
+
+  deleteContentKey(): Promise<boolean> {
+    return this.notYet();
+  }
+
+  private notYet<T>(): Promise<T> {
+    return Promise.reject(new NotAvailableYetError(this.feature, this.useCase));
+  }
+}

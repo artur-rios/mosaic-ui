@@ -1,0 +1,131 @@
+import { fromBase64, toBase64 } from '../../encoding';
+import { RemoteBadResponseError } from '../errors';
+import type { ItemRevision, VaultEnvelopes } from '../remote';
+
+// The files of a folder remote (System Requirements Document §4.15). An item revision's file holds a header (its
+// item, base revision, content key, device and signature: what NFR-07 lets a remote see) and then the ciphertext
+// as it is: a 4-byte big-endian header length, the header as UTF-8 JSON, the content. The envelopes are one JSON
+// file. Each format has a number, so a later one can be told apart.
+
+const FORMAT = 1;
+
+/** An item revision as its file holds it: everything but its revision, which is the file's name. */
+export type ItemFile = Omit<ItemRevision, 'revision'>;
+
+interface ItemHeader {
+  format: number;
+  itemId: string;
+  baseRevision: string | null;
+  contentKeyId: string;
+  deviceId: string;
+  trashedAt: string | null;
+  signature: string;
+}
+
+export function encodeItemFile(item: ItemFile): Uint8Array {
+  const header: ItemHeader = {
+    format: FORMAT,
+    itemId: item.itemId,
+    baseRevision: item.baseRevision,
+    contentKeyId: item.contentKeyId,
+    deviceId: item.deviceId,
+    trashedAt: item.trashedAt?.toISOString() ?? null,
+    signature: toBase64(item.signature),
+  };
+  const json = new TextEncoder().encode(JSON.stringify(header));
+  const bytes = new Uint8Array(4 + json.length + item.content.length);
+  new DataView(bytes.buffer).setUint32(0, json.length);
+  bytes.set(json, 4);
+  bytes.set(item.content, 4 + json.length);
+  return bytes;
+}
+
+function isString(value: unknown): value is string {
+  return typeof value === 'string';
+}
+
+function isNullableString(value: unknown): value is string | null {
+  return value === null || isString(value);
+}
+
+function parseJson(bytes: Uint8Array): Record<string, unknown> {
+  try {
+    const value: unknown = JSON.parse(new TextDecoder().decode(bytes));
+    if (typeof value === 'object' && value !== null) {
+      return value as Record<string, unknown>;
+    }
+  } catch (error) {
+    throw new RemoteBadResponseError({ cause: error });
+  }
+  throw new RemoteBadResponseError();
+}
+
+function decodeBase64(text: string): Uint8Array {
+  try {
+    return fromBase64(text);
+  } catch (error) {
+    throw new RemoteBadResponseError({ cause: error });
+  }
+}
+
+function parseDate(value: string | null): Date | null {
+  if (value === null) {
+    return null;
+  }
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    throw new RemoteBadResponseError();
+  }
+  return date;
+}
+
+/** The revision a file holds; RemoteBadResponseError when it is not an item file this build can read. */
+export function decodeItemFile(bytes: Uint8Array): ItemFile {
+  if (bytes.length < 4) {
+    throw new RemoteBadResponseError();
+  }
+  const length = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(0);
+  if (4 + length > bytes.length) {
+    throw new RemoteBadResponseError();
+  }
+  const header = parseJson(bytes.subarray(4, 4 + length));
+  const { format, itemId, baseRevision, contentKeyId, deviceId, trashedAt, signature } = header;
+  if (
+    format !== FORMAT ||
+    !isString(itemId) ||
+    !isNullableString(baseRevision) ||
+    !isString(contentKeyId) ||
+    !isString(deviceId) ||
+    !isNullableString(trashedAt) ||
+    !isString(signature)
+  ) {
+    throw new RemoteBadResponseError();
+  }
+  return {
+    itemId,
+    baseRevision,
+    contentKeyId,
+    deviceId,
+    trashedAt: parseDate(trashedAt),
+    signature: decodeBase64(signature),
+    content: bytes.slice(4 + length),
+  };
+}
+
+export function encodeEnvelopes(envelopes: VaultEnvelopes): Uint8Array {
+  return new TextEncoder().encode(
+    JSON.stringify({
+      format: FORMAT,
+      passphrase: toBase64(envelopes.passphrase),
+      recovery: toBase64(envelopes.recovery),
+    }),
+  );
+}
+
+export function decodeEnvelopes(bytes: Uint8Array): VaultEnvelopes {
+  const { format, passphrase, recovery } = parseJson(bytes);
+  if (format !== FORMAT || !isString(passphrase) || !isString(recovery)) {
+    throw new RemoteBadResponseError();
+  }
+  return { passphrase: decodeBase64(passphrase), recovery: decodeBase64(recovery) };
+}

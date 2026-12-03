@@ -1,0 +1,58 @@
+import { describe, expect, it } from 'vitest';
+
+import { NotAvailableYetError } from '../errors';
+import { DropboxRemote } from './dropbox/dropbox-remote';
+import { OneDriveRemote } from './onedrive/onedrive-remote';
+import type { Remote } from './remote';
+
+const calls: [string, (remote: Remote) => Promise<unknown>][] = [
+  ['listChanges', (remote) => remote.listChanges(null)],
+  ['getItem', (remote) => remote.getItem('item')],
+  [
+    'putItem',
+    (remote) =>
+      remote.putItem({
+        itemId: 'item',
+        baseRevision: null,
+        contentKeyId: 'key',
+        deviceId: 'device',
+        trashedAt: null,
+        signature: new Uint8Array(),
+        content: new Uint8Array(),
+      }),
+  ],
+  ['deleteItem', (remote) => remote.deleteItem('item')],
+  ['getEnvelopes', (remote) => remote.getEnvelopes()],
+  ['putEnvelopes', (remote) => remote.putEnvelopes({ passphrase: new Uint8Array(), recovery: new Uint8Array() })],
+  ['listContentKeys', (remote) => remote.listContentKeys()],
+  ['putContentKey', (remote) => remote.putContentKey({ keyId: 'key', wrappedKey: new Uint8Array() })],
+  ['deleteContentKey', (remote) => remote.deleteContentKey('key')],
+];
+
+describe.each<[string, () => Remote, string, string, string]>([
+  ['DropboxRemote', () => new DropboxRemote(), 'dropbox', 'UC-57', 'Syncing through Dropbox'],
+  ['OneDriveRemote', () => new OneDriveRemote(), 'onedrive', 'UC-58', 'Syncing through OneDrive'],
+])('%s', (_name, create, kind, useCase, feature) => {
+  it(`given the skeleton, when asked, then is of the ${kind} kind`, () => {
+    // Act
+    const remote = create();
+
+    // Assert
+    expect(remote.kind).toBe(kind);
+  });
+
+  it.each(calls)(
+    `given the skeleton, when calling %s, then fails as not available yet, naming ${useCase}`,
+    async (_method, call) => {
+      // Act
+      const act = call(create());
+
+      // Assert
+      await expect(act).rejects.toThrow(NotAvailableYetError);
+      await expect(act).rejects.toMatchObject({
+        useCase,
+        message: `${feature} is not available yet: it comes with ${useCase}.`,
+      });
+    },
+  );
+});
