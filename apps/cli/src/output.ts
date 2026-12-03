@@ -1,0 +1,105 @@
+import { MosaicError, type Notification } from '@mosaic/core';
+
+// The CLI's one output convention (FR-CL-03, NFR-24). With --json, a command's result is one JSON document on
+// stdout and its exit status is 0; a failure is `{"error":{"code","message"}}` on stderr with a non-zero status
+// from EXIT_CODES; warnings and notifications are JSON lines on stderr too, so stdout only ever holds the result.
+// Without --json the same goes out as text. A message never holds a key, a token or a file's content: errors
+// other than Mosaic's own are reported without their details.
+
+export const EXIT_CODES = {
+  ok: 0,
+  /** Any error not listed below, unexpected ones included. */
+  failure: 1,
+  /** The command line is wrong: an unknown command or option, a missing or extra argument. */
+  usage: 2,
+  /** The command's behavior arrives with a later use case. */
+  notAvailableYet: 3,
+  /** The data folder or the database cannot be used. */
+  localData: 4,
+  /** There is no keychain and no key file the user opted in to, or the key file is not private. */
+  secureStorage: 5,
+  /** The remote cannot be reached, or did not answer in time. */
+  remoteUnreachable: 6,
+  /** The remote refused the device session: sign in again. */
+  signInNeeded: 7,
+  /** The remote refused the request, or answered something unexpected. */
+  remoteRefused: 8,
+} as const;
+
+const CODE_EXIT: Readonly<Record<string, number>> = {
+  usage: EXIT_CODES.usage,
+  'not-available-yet': EXIT_CODES.notAvailableYet,
+  'data-folder-unusable': EXIT_CODES.localData,
+  'migration-failed': EXIT_CODES.localData,
+  'migration-missing': EXIT_CODES.localData,
+  'schema-too-new': EXIT_CODES.localData,
+  'unsafe-path': EXIT_CODES.localData,
+  'vault-file-not-found': EXIT_CODES.localData,
+  'vault-path-taken': EXIT_CODES.localData,
+  'secure-storage-unavailable': EXIT_CODES.secureStorage,
+  'key-file-insecure': EXIT_CODES.secureStorage,
+  'remote-unavailable': EXIT_CODES.remoteUnreachable,
+  'remote-timeout': EXIT_CODES.remoteUnreachable,
+  'remote-unauthorized': EXIT_CODES.signInNeeded,
+  'remote-conflict': EXIT_CODES.remoteRefused,
+  'remote-refused': EXIT_CODES.remoteRefused,
+  'remote-bad-response': EXIT_CODES.remoteRefused,
+  'invalid-server-address': EXIT_CODES.remoteRefused,
+  'invalid-identifier': EXIT_CODES.remoteRefused,
+};
+
+export function exitCodeFor(code: string): number {
+  return CODE_EXIT[code] ?? EXIT_CODES.failure;
+}
+
+/** The command line itself is wrong (commander's errors become this). */
+export class UsageError extends MosaicError {
+  constructor(message: string) {
+    super('usage', message);
+  }
+}
+
+export interface ErrorDescription {
+  code: string;
+  message: string;
+}
+
+export function describeError(error: unknown): ErrorDescription {
+  if (error instanceof MosaicError) {
+    return { code: error.code, message: error.message };
+  }
+  return { code: 'internal', message: 'An unexpected error stopped the command.' };
+}
+
+export interface Streams {
+  stdout: (text: string) => void;
+  stderr: (text: string) => void;
+}
+
+export class Output {
+  constructor(
+    private readonly streams: Streams,
+    readonly json: boolean,
+  ) {}
+
+  /** The command's result: JSON on stdout, or `text(value)` without --json. */
+  result<T>(value: T, text: (value: T) => string): void {
+    this.streams.stdout(`${this.json ? JSON.stringify(value) : text(value)}\n`);
+  }
+
+  /** Writes the error on stderr and answers the exit status for it. */
+  error(error: unknown): number {
+    const described = describeError(error);
+    this.streams.stderr(this.json ? `${JSON.stringify({ error: described })}\n` : `error: ${described.message}\n`);
+    return exitCodeFor(described.code);
+  }
+
+  warning(code: string, message: string): void {
+    this.streams.stderr(this.json ? `${JSON.stringify({ warning: { code, message } })}\n` : `warning: ${message}\n`);
+  }
+
+  notification(notification: Notification): void {
+    const text = notification.body === undefined ? notification.title : `${notification.title}: ${notification.body}`;
+    this.streams.stderr(this.json ? `${JSON.stringify({ notification })}\n` : `${text}\n`);
+  }
+}

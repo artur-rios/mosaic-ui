@@ -7,6 +7,10 @@
   "type": "module",
   "dependencies": {
     "@napi-rs/keyring": "2.1.2",
-    "commander": "15.1.0"
+    "commander": "15.1.0",
+    "@mosaic/core": "0.1.0"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
   }
 }

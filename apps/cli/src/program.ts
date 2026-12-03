@@ -1,0 +1,73 @@
+import { Command, CommanderError } from 'commander';
+
+import { about, formatAbout } from './commands/about';
+import { EXIT_CODES, Output, UsageError, type Streams } from './output';
+import type { Services } from './services';
+
+export interface RunOptions {
+  services: Services;
+  streams: Streams;
+}
+
+// commander's own outcomes that are not failures: help or the version was asked for.
+const DONE = new Set(['commander.helpDisplayed', 'commander.version']);
+
+/** --json anywhere before a `--` that ends the options. */
+function wantsJson(argv: readonly string[]): boolean {
+  const end = argv.indexOf('--');
+  return (end === -1 ? argv : argv.slice(0, end)).includes('--json');
+}
+
+function createProgram(services: Services, output: Output, streams: Streams): Command {
+  const program = new Command('mosaic')
+    .description("Mosaic's command-line interface: a device of its own, for people and agents.")
+    .option('--json', 'answer in JSON: the result on stdout, errors and warnings on stderr')
+    .version(services.version, '-V, --version', 'print the version')
+    .helpOption('-h, --help', 'print help for a command')
+    .helpCommand('help [command]', 'print help for a command')
+    .configureHelp({ showGlobalOptions: true })
+    .exitOverride()
+    .configureOutput({
+      writeOut: streams.stdout,
+      // In JSON mode commander's own messages are left out: the error JSON says the same.
+      writeErr: output.json ? () => undefined : streams.stderr,
+    });
+
+  program
+    .command('about')
+    .description('open the data folder, applying its migrations, and report the version, data folder and schema')
+    .action(async () => {
+      const report = await about(services, (code, message) => {
+        output.warning(code, message);
+      });
+      output.result(report, formatAbout);
+    });
+
+  return program;
+}
+
+/** Runs the CLI on its arguments (without the executable and script) and answers its exit status. */
+export async function run(argv: readonly string[], { services, streams }: RunOptions): Promise<number> {
+  const output = new Output(streams, wantsJson(argv));
+  const program = createProgram(services, output, streams);
+  try {
+    await program.parseAsync(argv, { from: 'user' });
+    return EXIT_CODES.ok;
+  } catch (error) {
+    if (!(error instanceof CommanderError)) {
+      return output.error(error);
+    }
+    if (DONE.has(error.code) || (error.code === 'commander.help' && error.exitCode === 0)) {
+      return EXIT_CODES.ok;
+    }
+    if (!output.json) {
+      // commander already wrote the problem, or the usage when no command was given, on stderr.
+      return EXIT_CODES.usage;
+    }
+    const message =
+      error.code === 'commander.help'
+        ? 'A command is needed: see mosaic --help.'
+        : error.message.replace(/^error: /u, '');
+    return output.error(new UsageError(message));
+  }
+}
