@@ -22,6 +22,20 @@ describe('SafVaultStore', () => {
   });
 });
 
+describe('SafVaultStore failures', () => {
+  it('given a plugin that rejects with a bare message, when read, then fails with that message', async () => {
+    // Arrange
+    // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- as a plugin may answer
+    const store = new SafVaultStore(() => Promise.reject('plugin mosaic-vault not initialized'), FOLDER);
+
+    // Act
+    const act = store.stat('note.md');
+
+    // Assert
+    await expect(act).rejects.toThrow('plugin mosaic-vault not initialized');
+  });
+});
+
 describe('pickSafFolder', () => {
   it('given the user picks a folder, when asked, then answers its tree address', async () => {
     // Act

@@ -143,13 +143,14 @@ export function fakeSafPlugin(folder: string, pickedFolder: string | null = fold
     try {
       return await answer(command, args);
     } catch (error) {
+      // A Kotlin plugin's invoke.reject(message, code) reaches the page as { message, code }.
       if (error instanceof VaultFileNotFoundError) {
-        throw 'not-found';
+        throw { message: 'No file at this path.', code: 'not-found' };
       }
       if (error instanceof VaultPathTakenError) {
-        throw 'path-taken';
+        throw { message: 'Something is already at this path.', code: 'path-taken' };
       }
-      throw error instanceof Error ? error.message : String(error);
+      throw { message: error instanceof Error ? error.message : String(error) };
     }
   };
 }

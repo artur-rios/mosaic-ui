@@ -1,0 +1,48 @@
+//! Mosaic's Tauri shell: the plugins the app uses (IR-12) and Mosaic's own commands, whose logic is in crates/.
+
+mod keychain;
+mod sql;
+
+/// The updater's public key (minisign, base64), set by the release build from a Jenkins credential
+/// (`MOSAIC_UPDATER_PUBLIC_KEY`). Builds without it, as on pull requests and on a developer's machine, have no
+/// updater: they cannot check for updates they could not verify.
+#[cfg(desktop)]
+const UPDATER_PUBLIC_KEY: Option<&str> = option_env!("MOSAIC_UPDATER_PUBLIC_KEY");
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_http::init())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_sql::Builder::default().build())
+        .plugin(tauri_plugin_mosaic_vault::init());
+
+    #[cfg(desktop)]
+    let builder = match UPDATER_PUBLIC_KEY.filter(|key| !key.is_empty()) {
+        Some(key) => builder.plugin(tauri_plugin_updater::Builder::new().pubkey(key).build()),
+        None => builder,
+    };
+
+    builder
+        .setup(|_app| {
+            // An AppImage is not installed, so nothing registered the mosaic:// links for it: it does so itself.
+            #[cfg(target_os = "linux")]
+            {
+                use tauri_plugin_deep_link::DeepLinkExt;
+                _app.deep_link().register_all()?;
+            }
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            sql::sql_execute,
+            sql::sql_batch,
+            keychain::secure_get,
+            keychain::secure_set,
+            keychain::secure_delete,
+        ])
+        .run(tauri::generate_context!())
+        .expect("Mosaic could not start");
+}

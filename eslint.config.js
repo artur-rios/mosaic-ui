@@ -18,6 +18,8 @@ export default defineConfig(
       // Tauri's and Gradle's output, and Playwright's.
       'apps/app/src-tauri/target/',
       'apps/app/src-tauri/gen/',
+      'apps/app/src-tauri/plugins/*/android/build/',
+      'apps/app/src-tauri/plugins/*/android/.tauri/',
       'apps/app/e2e/.build/',
       'test-results/',
       'playwright-report/',

@@ -22,6 +22,14 @@ interface WireEntry {
   modifiedAt: number;
 }
 
+/** A Kotlin plugin's `invoke.reject(message, code)`, as the page receives it. */
+function pluginError(error: unknown): { message: string; code?: unknown } {
+  if (typeof error === 'object' && error !== null && 'message' in error) {
+    return { message: String(error.message), code: 'code' in error ? error.code : undefined };
+  }
+  return { message: String(error) };
+}
+
 function entry({ path, size, modifiedAt }: WireEntry): VaultEntry {
   return { path, size, modifiedAt: new Date(modifiedAt) };
 }
@@ -30,7 +38,7 @@ function entry({ path, size, modifiedAt }: WireEntry): VaultEntry {
  * The vault folder on Android, which the user picks anywhere on the device (FR-VK-06): Android reaches it only
  * through the Storage Access Framework, so Mosaic's Kotlin plugin (src-tauri/plugins/mosaic-vault) does the file
  * operations on the folder's tree address (`content://…/tree/…`). Contents cross the IPC as base64. The plugin
- * names the vault's own failures `not-found` and `path-taken`.
+ * rejects with `{ message, code }`, naming the vault's own failures `not-found` and `path-taken`.
  */
 export class SafVaultStore implements VaultStore {
   constructor(
@@ -78,13 +86,14 @@ export class SafVaultStore implements VaultStore {
     try {
       return await this.invoke(`plugin:mosaic-vault|${command}`, { folder: this.folder, ...args });
     } catch (error) {
-      if (error === 'not-found') {
+      const { message, code } = pluginError(error);
+      if (code === 'not-found') {
         throw new VaultFileNotFoundError();
       }
-      if (error === 'path-taken') {
+      if (code === 'path-taken') {
         throw new VaultPathTakenError();
       }
-      throw new SafVaultStoreError(String(error));
+      throw new SafVaultStoreError(message);
     }
   }
 }

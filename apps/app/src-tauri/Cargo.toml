@@ -1,0 +1,48 @@
+# Mosaic's Tauri shell (Windows, Linux, Android), and the crates its commands are made of: their logic lives in
+# crates/ and plugins/, which build and test without a web view (`cargo test --workspace --exclude mosaic`), while
+# this crate wires them to Tauri. Every version is pinned exactly, latest stable when pinned; Cargo.lock is
+# committed.
+[package]
+name = "mosaic"
+version = "0.1.0"
+description = "Mosaic: notes, drawings, tasks and a Pomodoro, end-to-end encrypted"
+edition = "2024"
+rust-version = "1.88"
+license-file = "../../../LICENSE"
+publish = false
+
+[lib]
+# The library Android loads (mosaic_lib), and the one main.rs starts on Windows and Linux.
+name = "mosaic_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "=2.8.0", features = [] }
+
+[dependencies]
+mosaic-keychain = { path = "crates/mosaic-keychain" }
+mosaic-sql = { path = "crates/mosaic-sql" }
+tauri-plugin-mosaic-vault = { path = "plugins/mosaic-vault" }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"
+tauri = { version = "=2.13.0", features = [] }
+tauri-plugin-deep-link = "=2.6.3"
+tauri-plugin-dialog = "=2.9.0"
+tauri-plugin-fs = "=2.8.0"
+tauri-plugin-http = "=2.10.0"
+tauri-plugin-notification = "=2.8.1"
+tauri-plugin-sql = { version = "=2.7.0", features = ["sqlite"] }
+
+[target.'cfg(any(target_os = "windows", target_os = "linux"))'.dependencies]
+tauri-plugin-updater = "=2.14.1"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true
+
+[workspace]
+members = ["crates/mosaic-keychain", "crates/mosaic-sql", "plugins/mosaic-vault"]
+resolver = "3"
