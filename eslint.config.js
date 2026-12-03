@@ -33,6 +33,18 @@ export default defineConfig(
     },
   },
   {
+    // The core runs in browsers and web views too: only its Node.js entry, its test doubles and its tests may
+    // reach Node.js's own modules.
+    files: ['packages/core/src/**/*.ts'],
+    ignores: ['packages/core/src/node/**', 'packages/core/src/testing/**', '**/*.test.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        { patterns: [{ group: ['node:*'], message: 'The core runs in browsers too: Node.js code goes in src/node.' }] },
+      ],
+    },
+  },
+  {
     files: ['**/*.js'],
     languageOptions: { globals: globals.node },
   },

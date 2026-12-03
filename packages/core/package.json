@@ -8,9 +8,11 @@
   "sideEffects": false,
   "exports": {
     ".": "./src/index.ts",
+    "./node": "./src/node/index.ts",
     "./testing": "./src/testing/index.ts"
   },
   "scripts": {
+    "db:generate": "drizzle-kit generate",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

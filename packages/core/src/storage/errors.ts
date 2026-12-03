@@ -22,3 +22,24 @@ export class VaultPathTakenError extends MosaicError {
     super('vault-path-taken', 'The vault already has a file or folder at that path.', options);
   }
 }
+
+/** The build lacks the SQL of a migration its journal lists: a packaging mistake, caught at start. */
+export class MigrationMissingError extends MosaicError {
+  constructor(tag: string) {
+    super('migration-missing', `The migration ${tag} is missing from the build.`);
+  }
+}
+
+/** A migration failed; none of the pending ones was kept. The SQLite error stays in `cause`. */
+export class MigrationFailedError extends MosaicError {
+  constructor(options?: ErrorOptions) {
+    super('migration-failed', 'The database could not be brought up to date.', options);
+  }
+}
+
+/** The database holds migrations this build does not know: a newer Mosaic made it. */
+export class SchemaTooNewError extends MosaicError {
+  constructor() {
+    super('schema-too-new', 'The database was made by a newer version of Mosaic: update this one to open it.');
+  }
+}

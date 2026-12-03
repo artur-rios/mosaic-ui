@@ -2,6 +2,7 @@
 // honest: each runs against the fake and against every real implementation. Imported by tests only.
 export * from './fake-clock';
 export * from './fake-live-connection';
+export * from './memory-record-store';
 export * from './memory-remote';
 export * from './memory-secure-storage';
 export * from './memory-vault-store';
