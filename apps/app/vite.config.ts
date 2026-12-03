@@ -1,0 +1,28 @@
+// The app's build: one Vite and React front end for every platform. `npm run dev` serves it in a browser (the web
+// version), `npx tauri dev` and `npx tauri android dev` serve it to the Tauri shell, and `npm run build` writes
+// dist/, which Tauri bundles and the web image serves. Only VITE_* values reach the bundle, and all of them are
+// public (Operations & Infrastructure Document §3).
+import react from '@vitejs/plugin-react';
+import { defineConfig } from 'vite';
+
+// Set by `tauri android dev` so that a device reaches the dev server over the network.
+const tauriDevHost = process.env.TAURI_DEV_HOST;
+
+export default defineConfig({
+  plugins: [react()],
+  // Tauri prints its own output: keep Vite's on screen.
+  clearScreen: false,
+  server: {
+    // The port src-tauri/tauri.conf.json's devUrl names.
+    port: 1420,
+    strictPort: true,
+    host: tauriDevHost ?? false,
+    ws: tauriDevHost === undefined ? undefined : { protocol: 'ws', host: tauriDevHost, port: 1421 },
+    watch: { ignored: ['**/src-tauri/**'] },
+  },
+  envPrefix: ['VITE_', 'TAURI_ENV_'],
+  build: {
+    outDir: 'dist',
+    emptyOutDir: true,
+  },
+});

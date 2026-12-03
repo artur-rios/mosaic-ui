@@ -1,0 +1,27 @@
+import { createContext, useContext } from 'react';
+import type { StoreApi } from 'zustand/vanilla';
+
+import type { HomeState } from '../stores/home-store';
+import type { ThemeState } from '../stores/theme-store';
+
+/** The stores the composition root made, one per feature, shared by the screens. */
+export interface AppStores {
+  theme: StoreApi<ThemeState>;
+  home: StoreApi<HomeState>;
+}
+
+export interface AppContextValue {
+  version: string;
+  stores: AppStores;
+}
+
+export const AppContext = createContext<AppContextValue | null>(null);
+
+/** The app's context; only screens rendered inside App call it. */
+export function useAppContext(): AppContextValue {
+  const value = useContext(AppContext);
+  if (value === null) {
+    throw new Error('useAppContext is called outside App.');
+  }
+  return value;
+}

@@ -2,6 +2,7 @@
 // (the Testing Specification, §3 and §10). `npm test` runs them; `npm run coverage` adds the line coverage gate
 // over every package's sources. The CLI's end-to-end suite has its own config (apps/cli/vitest.e2e.config.ts):
 // it runs the built executable, so it is not part of these.
+import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
@@ -15,13 +16,25 @@ export default defineConfig({
         extends: true,
         test: { name: 'cli', root: 'apps/cli', include: ['src/**/*.test.ts'], environment: 'node' },
       },
+      {
+        // The app's modules, stores and components, in jsdom (the Testing Specification, §3 and §6). A test that
+        // needs Node.js's own environment (SQLite in WebAssembly) says so with a `@vitest-environment` comment.
+        extends: true,
+        plugins: [react()],
+        test: {
+          name: 'app',
+          root: 'apps/app',
+          include: ['src/**/*.test.{ts,tsx}'],
+          environment: 'jsdom',
+          setupFiles: ['src/test-setup.ts'],
+        },
+      },
     ],
     coverage: {
       provider: 'v8',
-      // apps/app joins this list with its first code.
-      include: ['packages/core/src/**/*.ts', 'apps/cli/src/**/*.ts'],
+      include: ['packages/core/src/**/*.ts', 'apps/cli/src/**/*.ts', 'apps/app/src/**/*.{ts,tsx}'],
       exclude: [
-        '**/*.test.ts',
+        '**/*.test.{ts,tsx}',
         // Declarations only: types and interfaces, nothing that runs.
         '**/*.d.ts',
         // drizzle-kit's output, applied by the record store's tests (the Testing Specification, §3).
@@ -29,6 +42,9 @@ export default defineConfig({
         // The executable's entry point: it only hands process.argv to run(), which the tests call. The CLI's
         // end-to-end suite covers it, through the built executable.
         'apps/cli/src/main.ts',
+        // The app's entry point: it composes the platform's services and renders App, which the tests render
+        // with fakes. The end-to-end suite covers it, through the built web app.
+        'apps/app/src/main.tsx',
       ],
       reporter: ['text-summary', 'text', 'html', 'lcov'],
       reportsDirectory: 'coverage',

@@ -1,0 +1,91 @@
+/* The app's colors, light and dark, chosen by the data-theme attribute that theme.ts sets on the document. */
+:root {
+  --mosaic-background: #f5f1e8;
+  --mosaic-surface: #ffffff;
+  --mosaic-text: #1f2a44;
+  --mosaic-muted: #5b6478;
+  --mosaic-accent: #2f7f77;
+  --mosaic-border: #d9d2c3;
+  font-family:
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
+  line-height: 1.5;
+}
+
+:root[data-theme='dark'] {
+  --mosaic-background: #141a2a;
+  --mosaic-surface: #1f2a44;
+  --mosaic-text: #f5f1e8;
+  --mosaic-muted: #aab1c2;
+  --mosaic-accent: #6cc9bf;
+  --mosaic-border: #33405f;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--mosaic-background);
+  color: var(--mosaic-text);
+}
+
+a {
+  color: var(--mosaic-accent);
+}
+
+.shell {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.shell-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.75rem 1rem;
+  padding-top: max(0.75rem, env(safe-area-inset-top));
+  background: var(--mosaic-surface);
+  border-bottom: 1px solid var(--mosaic-border);
+}
+
+.shell-title {
+  font-weight: 700;
+  text-decoration: none;
+  color: inherit;
+}
+
+.shell-theme {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--mosaic-muted);
+}
+
+.shell-main {
+  flex: 1;
+  width: 100%;
+  max-width: 48rem;
+  margin: 0 auto;
+  padding: 1rem;
+}
+
+button,
+select {
+  font: inherit;
+  color: var(--mosaic-text);
+  background: var(--mosaic-surface);
+  border: 1px solid var(--mosaic-border);
+  border-radius: 0.375rem;
+  padding: 0.375rem 0.75rem;
+}
+
+button {
+  cursor: pointer;
+}

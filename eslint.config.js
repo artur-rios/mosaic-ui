@@ -4,6 +4,7 @@
 import eslint from '@eslint/js';
 import prettier from 'eslint-config-prettier';
 import { defineConfig } from 'eslint/config';
+import reactHooks from 'eslint-plugin-react-hooks';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
@@ -14,13 +15,19 @@ export default defineConfig(
       '**/dist/',
       '**/coverage/',
       'apps/cli/.cache/',
+      // Tauri's and Gradle's output, and Playwright's.
+      'apps/app/src-tauri/target/',
+      'apps/app/src-tauri/gen/',
+      'apps/app/e2e/.build/',
+      'test-results/',
+      'playwright-report/',
       // drizzle-kit's output.
       'packages/core/src/storage/migrations/',
     ],
   },
   eslint.configs.recommended,
   {
-    files: ['**/*.ts'],
+    files: ['**/*.ts', '**/*.tsx'],
     extends: [tseslint.configs.strictTypeChecked, tseslint.configs.stylisticTypeChecked],
     languageOptions: {
       parserOptions: {
@@ -41,6 +48,21 @@ export default defineConfig(
       'no-restricted-imports': [
         'error',
         { patterns: [{ group: ['node:*'], message: 'The core runs in browsers too: Node.js code goes in src/node.' }] },
+      ],
+    },
+  },
+  {
+    files: ['apps/app/src/**/*.tsx'],
+    extends: [reactHooks.configs.flat['recommended-latest']],
+  },
+  {
+    // The app runs in web views and browsers: Node.js's own modules are for its tests alone.
+    files: ['apps/app/src/**/*.{ts,tsx}'],
+    ignores: ['**/*.test.{ts,tsx}', 'apps/app/src/**/testing/**'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        { patterns: [{ group: ['node:*'], message: 'The app runs in browsers and web views: no Node.js modules.' }] },
       ],
     },
   },
