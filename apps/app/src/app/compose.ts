@@ -12,15 +12,13 @@ export interface BrowserEnvironment {
 /** Makes the app's stores from its services: the React side of the composition root. */
 export function createAppContext(services: AppServices, environment: BrowserEnvironment): AppContextValue {
   const { server } = services;
-  return {
-    version: services.version,
-    stores: {
-      theme: createThemeStore(environment),
-      home: createHomeStore({
-        serverUrl: services.serverUrl,
-        // A refused address fails the check, as an unreachable server does, rather than the app's start.
-        aboutServer: server === null ? null : () => Promise.resolve().then(() => server().about()),
-      }),
-    },
-  };
+  const home = createHomeStore({
+    serverUrl: services.serverUrl,
+    // A refused address fails the check, as an unreachable server does, rather than the app's start.
+    aboutServer: server === null ? null : () => Promise.resolve().then(() => server().about()),
+    openRecordStore: services.recordStore,
+  });
+  // The database is opened and migrated at start (IR-13), before any screen needs it.
+  void home.getState().openLocalData();
+  return { version: services.version, stores: { theme: createThemeStore(environment), home } };
 }

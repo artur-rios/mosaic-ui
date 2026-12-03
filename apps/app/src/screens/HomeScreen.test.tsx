@@ -3,11 +3,16 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { createStore } from 'zustand/vanilla';
 
-import type { HomeState, ServerStatus } from '../stores/home-store';
+import type { HomeState, LocalDataStatus, ServerStatus } from '../stores/home-store';
 import { HomeScreen } from './HomeScreen';
 
-function homeStore(server: ServerStatus, checkServer = vi.fn(() => Promise.resolve())) {
-  return { store: createStore<HomeState>()(() => ({ server, checkServer })), checkServer };
+function homeStore(
+  server: ServerStatus,
+  checkServer = vi.fn(() => Promise.resolve()),
+  localData: LocalDataStatus = { state: 'ready', schemaVersion: 1 },
+) {
+  const openLocalData = () => Promise.resolve();
+  return { store: createStore<HomeState>()(() => ({ server, localData, checkServer, openLocalData })), checkServer };
 }
 
 describe('HomeScreen', () => {
@@ -20,7 +25,7 @@ describe('HomeScreen', () => {
 
     // Assert
     expect(screen.getByText('Version 0.1.0')).toBeTruthy();
-    expect(screen.getByRole('status').textContent).toBe(
+    expect(screen.getByRole('status', { name: 'Server' }).textContent).toBe(
       'The server at https://api.example.com answers (version 1.4.0).',
     );
   });
@@ -33,7 +38,9 @@ describe('HomeScreen', () => {
     render(<HomeScreen version="0.1.0" store={store} />);
 
     // Assert
-    expect(screen.getByRole('status').textContent).toBe('Checking the server at https://api.example.com…');
+    expect(screen.getByRole('status', { name: 'Server' }).textContent).toBe(
+      'Checking the server at https://api.example.com…',
+    );
   });
 
   it('given an unreachable server, when shown, then says it cannot be reached', () => {
@@ -44,7 +51,9 @@ describe('HomeScreen', () => {
     render(<HomeScreen version="0.1.0" store={store} />);
 
     // Assert
-    expect(screen.getByRole('status').textContent).toBe('The server at https://api.example.com cannot be reached.');
+    expect(screen.getByRole('status', { name: 'Server' }).textContent).toBe(
+      'The server at https://api.example.com cannot be reached.',
+    );
   });
 
   it('given no configured server, when shown, then says there is none and offers no check', () => {
@@ -55,7 +64,7 @@ describe('HomeScreen', () => {
     render(<HomeScreen version="0.1.0" store={store} />);
 
     // Assert
-    expect(screen.getByRole('status').textContent).toBe('No server is configured.');
+    expect(screen.getByRole('status', { name: 'Server' }).textContent).toBe('No server is configured.');
     expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull();
   });
 
@@ -80,5 +89,22 @@ describe('HomeScreen', () => {
 
     // Assert
     expect(checkServer).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('HomeScreen, local data', () => {
+  it.each([
+    [{ state: 'opening' } as const, 'Opening the data on this device…'],
+    [{ state: 'ready', schemaVersion: 2 } as const, 'The data on this device is ready (schema version 2).'],
+    [{ state: 'failed', code: 'schema-too-new' } as const, 'The data on this device cannot be opened.'],
+  ])('given the local data %o, when shown, then says %s', (localData, text) => {
+    // Arrange
+    const { store } = homeStore({ state: 'not-configured' }, undefined, localData);
+
+    // Act
+    render(<HomeScreen version="0.1.0" store={store} />);
+
+    // Assert
+    expect(screen.getByRole('status', { name: 'Data on this device' }).textContent).toBe(text);
   });
 });

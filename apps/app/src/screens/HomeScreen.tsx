@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
-import type { HomeState, ServerStatus } from '../stores/home-store';
+import type { HomeState, LocalDataStatus, ServerStatus } from '../stores/home-store';
 
 function describeServer(server: ServerStatus): string {
   switch (server.state) {
@@ -17,6 +17,17 @@ function describeServer(server: ServerStatus): string {
   }
 }
 
+function describeLocalData(localData: LocalDataStatus): string {
+  switch (localData.state) {
+    case 'opening':
+      return 'Opening the data on this device…';
+    case 'ready':
+      return `The data on this device is ready (schema version ${localData.schemaVersion}).`;
+    case 'failed':
+      return 'The data on this device cannot be opened.';
+  }
+}
+
 export interface HomeScreenProps {
   version: string;
   store: StoreApi<HomeState>;
@@ -25,6 +36,7 @@ export interface HomeScreenProps {
 /** The foundation's home screen: the app's version and whether its server answers, until Today replaces it. */
 export function HomeScreen({ version, store }: HomeScreenProps) {
   const server = useStore(store, (state) => state.server);
+  const localData = useStore(store, (state) => state.localData);
   const checkServer = useStore(store, (state) => state.checkServer);
 
   useEffect(() => {
@@ -35,8 +47,11 @@ export function HomeScreen({ version, store }: HomeScreenProps) {
     <section className="home">
       <h1>Mosaic</h1>
       <p>Version {version}</p>
-      <p role="status" aria-live="polite">
+      <p role="status" aria-label="Server" aria-live="polite">
         {describeServer(server)}
+      </p>
+      <p role="status" aria-label="Data on this device" aria-live="polite">
+        {describeLocalData(localData)}
       </p>
       {server.state === 'unreachable' || server.state === 'reachable' ? (
         <button type="button" onClick={() => void checkServer()}>

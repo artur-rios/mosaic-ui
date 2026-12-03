@@ -14,9 +14,18 @@ import { buildConfig } from './platform/build-config';
 import { detectPlatform } from './platform/detect';
 import { createAppServices } from './platform/services';
 import { version } from './platform/version';
+import { browserStorage, createWebPlatform } from './platform/web/web-platform';
 
 const kind = detectPlatform({ isTauri: isTauri(), userAgent: navigator.userAgent });
-const services = createAppServices({ version, buildConfig, platform: { kind } });
+const platform = {
+  ...createWebPlatform({
+    storage: browserStorage(navigator),
+    indexedDB: globalThis.indexedDB,
+    subtle: globalThis.crypto.subtle,
+  }),
+  kind,
+};
+const services = createAppServices({ version, buildConfig, platform });
 
 const darkScheme = window.matchMedia('(prefers-color-scheme: dark)');
 const context = createAppContext(services, { storage: localStorage, systemPrefersDark: darkScheme.matches });

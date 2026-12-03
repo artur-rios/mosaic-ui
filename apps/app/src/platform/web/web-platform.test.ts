@@ -1,0 +1,90 @@
+import { describe, expect, it } from 'vitest';
+
+import { BrowserStorageUnavailableError, SecureStorageUnavailableError } from '../errors';
+import { OpfsVaultStore } from './opfs-vault-store';
+import { FakeDirectoryHandle } from './testing/fake-opfs';
+import { browserStorage, createWebPlatform } from './web-platform';
+import { WebNotifier } from './web-notifier';
+
+describe('createWebPlatform', () => {
+  it("given a browser with OPFS, when the vault store is opened, then it keeps the vault's files under vault/", async () => {
+    // Arrange
+    const root = new FakeDirectoryHandle();
+    const persisted: boolean[] = [];
+    const platform = createWebPlatform({
+      storage: {
+        getDirectory: () => Promise.resolve(root),
+        persist: () => {
+          persisted.push(true);
+          return Promise.resolve(true);
+        },
+      },
+    });
+
+    // Act
+    const vault = await platform.openVaultStore();
+    await vault.write('note.md', new Uint8Array([1]));
+
+    // Assert
+    expect(platform.kind).toBe('web');
+    expect(vault).toBeInstanceOf(OpfsVaultStore);
+    expect([...root.children.keys()]).toEqual(['vault']);
+    expect(persisted).toEqual([true]);
+  });
+
+  it('given a browser without OPFS, when the vault store is opened, then says the browser cannot keep files', async () => {
+    // Arrange
+    const platform = createWebPlatform({ storage: undefined });
+
+    // Act
+    const act = platform.openVaultStore();
+
+    // Assert
+    await expect(act).rejects.toThrow(BrowserStorageUnavailableError);
+  });
+
+  it('given a browser without IndexedDB, when secure storage is opened, then says there is none', async () => {
+    // Arrange
+    const platform = createWebPlatform({ storage: undefined, indexedDB: undefined });
+
+    // Act
+    const act = platform.openSecureStorage();
+
+    // Assert
+    await expect(act).rejects.toThrow(SecureStorageUnavailableError);
+  });
+
+  it("given a browser, when composed, then notifies through the browser's notifications", () => {
+    // Act
+    const platform = createWebPlatform({ storage: undefined });
+
+    // Assert
+    expect(platform.notifier).toBeInstanceOf(WebNotifier);
+  });
+});
+
+describe('browserStorage', () => {
+  it('given a storage manager with OPFS, when read, then answers it', () => {
+    // Arrange
+    const storage = {
+      getDirectory: () => Promise.resolve(new FakeDirectoryHandle()),
+      persist: () => Promise.resolve(true),
+    };
+
+    // Act
+    const found = browserStorage({ storage });
+
+    // Assert
+    expect(found).toBe(storage);
+  });
+
+  it('given no storage manager or one without OPFS, when read, then answers undefined', () => {
+    // Act
+    const missing = browserStorage({});
+    const old = browserStorage({ storage: { persist: () => Promise.resolve(true) } });
+
+    // Assert
+    expect(missing).toBeUndefined();
+    expect(old).toBeUndefined();
+  });
+});

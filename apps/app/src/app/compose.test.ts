@@ -1,11 +1,17 @@
 import { InvalidServerAddressError, ServerClient, ServerRemote } from '@mosaic/core';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import type { AppServices } from '../platform/services';
+import { createAppServices, type AppServices } from '../platform/services';
+import { memoryPlatform } from '../platform/testing/memory-platform';
 import { createAppContext } from './compose';
 
-function services(overrides: Partial<AppServices>): AppServices {
-  return { version: '0.1.0', platform: 'web', serverUrl: null, server: null, ...overrides };
+function services(overrides: Partial<AppServices> = {}): AppServices {
+  const base = createAppServices({
+    version: '0.1.0',
+    buildConfig: { serverUrl: null, googleClientId: null, dropboxAppKey: null, microsoftClientId: null },
+    platform: memoryPlatform(),
+  });
+  return { ...base, ...overrides };
 }
 
 const storage = { getItem: () => null, setItem: () => undefined };
@@ -60,11 +66,25 @@ describe('createAppContext', () => {
 
   it('given no server and a dark system, when composed, then has the version, no server and the dark theme', () => {
     // Act
-    const context = createAppContext(services({}), { storage, systemPrefersDark: true });
+    const context = createAppContext(services(), { storage, systemPrefersDark: true });
 
     // Assert
     expect(context.version).toBe('0.1.0');
     expect(context.stores.home.getState().server).toEqual({ state: 'not-configured' });
     expect(context.stores.theme.getState().theme).toBe('dark');
+  });
+
+  it("given the platform's database, when composed, then opens and migrates it at start", async () => {
+    // Arrange
+    const recordStore = vi.fn(services().recordStore);
+
+    // Act
+    const context = createAppContext(services({ recordStore }), { storage, systemPrefersDark: false });
+
+    // Assert
+    expect(recordStore).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => {
+      expect(context.stores.home.getState().localData).toMatchObject({ state: 'ready' });
+    });
   });
 });

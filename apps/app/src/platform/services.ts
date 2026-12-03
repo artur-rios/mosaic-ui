@@ -1,13 +1,27 @@
-import { ServerClient, ServerRemote, type FetchLike } from '@mosaic/core';
+import {
+  createRecordStore,
+  ServerClient,
+  ServerRemote,
+  type FetchLike,
+  type Notifier,
+  type RecordStore,
+  type SecureStorage,
+  type SqlExecutor,
+  type VaultStore,
+} from '@mosaic/core';
 
 import type { BuildConfig } from './build-config';
 import type { PlatformKind } from './detect';
 
-/** What a platform supplies to the composition root: its own implementations of the core's interfaces. */
+/** What a platform supplies to the composition root: its own implementations of the core's interfaces (IR-12). */
 export interface PlatformAdapters {
   kind: PlatformKind;
   /** How the app reaches a server: the browser's fetch by default. */
   fetch?: FetchLike;
+  openSqlExecutor: () => Promise<SqlExecutor>;
+  openVaultStore: () => Promise<VaultStore>;
+  openSecureStorage: () => Promise<SecureStorage>;
+  notifier: Notifier;
 }
 
 /** Everything the screens and stores reach the platform and the remotes through, made once at start. */
@@ -21,12 +35,29 @@ export interface AppServices {
    * HTTPS URL. Null when no server is configured.
    */
   readonly server: (() => ServerRemote) | null;
+  /** The device's records, opened and brought up to date (IR-13) the first time they are asked for. */
+  readonly recordStore: () => Promise<RecordStore>;
+  readonly vaultStore: () => Promise<VaultStore>;
+  readonly secureStorage: () => Promise<SecureStorage>;
+  readonly notifier: Notifier;
 }
 
 export interface AppServicesOptions {
   version: string;
   buildConfig: BuildConfig;
   platform: PlatformAdapters;
+}
+
+/** Opens something once and shares it; a failure is not kept, so asking again tries again. */
+function once<T>(open: () => Promise<T>): () => Promise<T> {
+  let opening: Promise<T> | undefined;
+  return () => {
+    opening ??= open().catch((error: unknown) => {
+      opening = undefined;
+      throw error;
+    });
+    return opening;
+  };
 }
 
 /**
@@ -47,5 +78,13 @@ export function createAppServices({ version, buildConfig, platform }: AppService
             remote ??= new ServerRemote(new ServerClient({ baseUrl: serverUrl, fetch: platform.fetch }));
             return remote;
           },
+    recordStore: once(async () => {
+      const store = createRecordStore(await platform.openSqlExecutor());
+      await store.migrate();
+      return store;
+    }),
+    vaultStore: once(() => platform.openVaultStore()),
+    secureStorage: once(() => platform.openSecureStorage()),
+    notifier: platform.notifier,
   };
 }

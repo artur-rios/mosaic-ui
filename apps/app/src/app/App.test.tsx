@@ -17,7 +17,9 @@ function renderApp(path: string) {
   });
   const home = createStore<HomeState>()(() => ({
     server: { state: 'reachable', url: 'https://api.example.com', version: '1.0.0' },
+    localData: { state: 'ready', schemaVersion: 1 },
     checkServer: () => Promise.resolve(),
+    openLocalData: () => Promise.resolve(),
   }));
   const router = createMemoryRouter(appRoutes, { initialEntries: [path] });
   render(<App router={router} context={{ version: '0.1.0', stores: { theme, home } }} />);

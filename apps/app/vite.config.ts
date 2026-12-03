@@ -21,6 +21,10 @@ export default defineConfig({
     watch: { ignored: ['**/src-tauri/**'] },
   },
   envPrefix: ['VITE_', 'TAURI_ENV_'],
+  // The SQLite worker (src/platform/web/sqlite.worker.ts) is a module worker, and SQLite in WebAssembly finds its
+  // .wasm beside its own module, which Vite's dependency pre-bundling would move.
+  worker: { format: 'es' },
+  optimizeDeps: { exclude: ['@sqlite.org/sqlite-wasm'] },
   build: {
     outDir: 'dist',
     emptyOutDir: true,

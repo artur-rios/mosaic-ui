@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { BuildConfig } from './build-config';
 import { createAppServices } from './services';
+import { memoryPlatform } from './testing/memory-platform';
 
 const BUILD: BuildConfig = {
   serverUrl: 'https://mosaic-api.example.com',
@@ -15,7 +16,11 @@ describe('createAppServices', () => {
   it('given a configured server, when its remote is used, then requests go through the platform fetch', async () => {
     // Arrange
     const fetch = vi.fn<FetchLike>(() => Promise.resolve(new Response('{"version":"0.9.0"}', { status: 200 })));
-    const services = createAppServices({ version: '0.1.0', buildConfig: BUILD, platform: { kind: 'web', fetch } });
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: BUILD,
+      platform: memoryPlatform('web', { fetch }),
+    });
 
     // Act
     const about = await services.server?.().about();
@@ -27,7 +32,7 @@ describe('createAppServices', () => {
 
   it('given a configured server, when its remote is asked for twice, then answers the same remote', () => {
     // Arrange
-    const services = createAppServices({ version: '0.1.0', buildConfig: BUILD, platform: { kind: 'web' } });
+    const services = createAppServices({ version: '0.1.0', buildConfig: BUILD, platform: memoryPlatform() });
 
     // Act
     const first = services.server?.();
@@ -43,7 +48,7 @@ describe('createAppServices', () => {
     const services = createAppServices({
       version: '0.1.0',
       buildConfig: { ...BUILD, serverUrl: 'http://mosaic-api.example.com' },
-      platform: { kind: 'desktop' },
+      platform: memoryPlatform('desktop'),
     });
 
     // Act
@@ -58,10 +63,59 @@ describe('createAppServices', () => {
     const services = createAppServices({
       version: '0.1.0',
       buildConfig: { ...BUILD, serverUrl: null },
-      platform: { kind: 'android' },
+      platform: memoryPlatform('android'),
     });
 
     // Assert
     expect(services).toMatchObject({ version: '0.1.0', platform: 'android', serverUrl: null, server: null });
+  });
+
+  it("given the platform's database, when the record store is asked for, then it is migrated once and shared", async () => {
+    // Arrange
+    const platform = memoryPlatform();
+    const openSqlExecutor = vi.spyOn(platform, 'openSqlExecutor');
+    const services = createAppServices({ version: '0.1.0', buildConfig: BUILD, platform });
+
+    // Act
+    const [first, second] = await Promise.all([services.recordStore(), services.recordStore()]);
+
+    // Assert
+    expect(second).toBe(first);
+    expect(await first.schemaVersion()).toBeGreaterThan(0);
+    expect(openSqlExecutor).toHaveBeenCalledTimes(1);
+  });
+
+  it('given a database that failed to open, when asked for again, then tries again', async () => {
+    // Arrange
+    const platform = memoryPlatform();
+    const working = platform.openSqlExecutor;
+    platform.openSqlExecutor = vi
+      .fn<typeof working>()
+      .mockRejectedValueOnce(new Error('Another tab holds the database.'))
+      .mockImplementation(working);
+    const services = createAppServices({ version: '0.1.0', buildConfig: BUILD, platform });
+
+    // Act
+    const first = services.recordStore();
+    await expect(first).rejects.toThrow('Another tab holds the database.');
+    const second = await services.recordStore();
+
+    // Assert
+    expect(await second.schemaVersion()).toBeGreaterThan(0);
+  });
+
+  it("given the platform's stores, when asked for, then answers the platform's vault, secrets and notifier", async () => {
+    // Arrange
+    const platform = memoryPlatform();
+    const services = createAppServices({ version: '0.1.0', buildConfig: BUILD, platform });
+
+    // Act
+    const vault = await services.vaultStore();
+    const secrets = await services.secureStorage();
+
+    // Assert
+    expect(await vault.list()).toEqual([]);
+    expect(await secrets.get('vault-key')).toBeNull();
+    expect(services.notifier).toBe(platform.notifier);
   });
 });
