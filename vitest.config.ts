@@ -24,7 +24,7 @@ export default defineConfig({
         test: {
           name: 'app',
           root: 'apps/app',
-          include: ['src/**/*.test.{ts,tsx}'],
+          include: ['src/**/*.test.{ts,tsx}', 'scripts/**/*.test.ts'],
           environment: 'jsdom',
           setupFiles: ['src/test-setup.ts'],
         },
@@ -32,7 +32,12 @@ export default defineConfig({
     ],
     coverage: {
       provider: 'v8',
-      include: ['packages/core/src/**/*.ts', 'apps/cli/src/**/*.ts', 'apps/app/src/**/*.{ts,tsx}'],
+      include: [
+        'packages/core/src/**/*.ts',
+        'apps/cli/src/**/*.ts',
+        'apps/app/src/**/*.{ts,tsx}',
+        'apps/app/scripts/**/*.ts',
+      ],
       exclude: [
         '**/*.test.{ts,tsx}',
         // Declarations only: types and interfaces, nothing that runs.

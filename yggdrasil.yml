@@ -47,3 +47,25 @@ checks:
   drives: # optional: the drive suites on release branches only; elsewhere it passes, skipped (ci/drives.sh)
     image: node:26.14.0-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389
     run: ci/drives.sh
+
+release:
+  # Every release file, on the release agent from the release's tag (ci/release-build.sh): the Linux, Windows and
+  # Android apps, the mosaic executables, and the signed update manifest the desktop apps check (IR-17). The Windows
+  # installer is cross-compiled here, so there is no GitHub Actions step.
+  build:
+    image: ghcr.io/cirruslabs/android-sdk:36-ndk@sha256:dea0b3ff418657460823682cdc0e1b8af63596645f13f816be2838f7ba41b3cd
+    run: ci/release-build.sh
+    files:
+      - 'dist/*'
+    credentials: # ENV_VAR: Jenkins credential id (the catalog's releaseCredentials)
+      KEYSTORE_BASE64: mosaic-ui-android-keystore
+      MOSAIC_UI_KEYSTORE_PASSWORD: mosaic-ui-android-keystore-password
+      MOSAIC_UI_KEY_ALIAS: mosaic-ui-android-key-alias
+      MOSAIC_UI_KEY_PASSWORD: mosaic-ui-android-key-password
+      TAURI_SIGNING_PRIVATE_KEY: mosaic-ui-updater-private-key
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: mosaic-ui-updater-private-key-password
+      MOSAIC_UPDATER_PUBLIC_KEY: mosaic-ui-updater-public-key
+  # The set is complete and the manifest names its installers with their signatures (ci/release-validate.sh).
+  validate:
+    image: node:26.14.0-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389
+    run: ci/release-validate.sh
