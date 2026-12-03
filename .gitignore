@@ -1,0 +1,17 @@
+# Dependencies
+node_modules/
+
+# Build outputs: the CLI's bundle and executables, the app's build
+dist/
+apps/cli/.cache/
+
+# Test outputs
+coverage/
+
+# Logs and local files
+*.log
+.env
+.env.*
+!.env.example
+.DS_Store
+*.tsbuildinfo

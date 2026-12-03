@@ -1,0 +1,12 @@
+{
+  "name": "@mosaic/cli",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The mosaic command-line interface",
+  "license": "SEE LICENSE IN LICENSE",
+  "type": "module",
+  "dependencies": {
+    "@napi-rs/keyring": "2.1.2",
+    "commander": "15.1.0"
+  }
+}

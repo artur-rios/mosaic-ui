@@ -1,0 +1,8 @@
+{
+  "name": "@mosaic/app",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Mosaic's app: a placeholder until the app's foundation fills it",
+  "license": "SEE LICENSE IN LICENSE",
+  "type": "module"
+}
