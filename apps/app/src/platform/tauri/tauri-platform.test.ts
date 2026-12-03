@@ -1,0 +1,113 @@
+// @vitest-environment node
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { createRecordStore } from '@mosaic/core';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { SafVaultStore } from './saf-vault-store';
+import { TauriFsVaultStore } from './tauri-fs-vault-store';
+import { TauriNotifier } from './tauri-notifier';
+import { createTauriPlatform, VAULT_FOLDER_KEY, type TauriModules } from './tauri-platform';
+import { TauriSecureStorage } from './tauri-secure-storage';
+import { fakeSqlCommands } from './testing/fake-tauri';
+import { nodeFsApi } from './testing/node-fs-api';
+
+const folders: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(folders.splice(0).map((folder) => rm(folder, { recursive: true, force: true })));
+});
+
+async function modules(overrides: Partial<TauriModules> = {}): Promise<TauriModules> {
+  const appData = await mkdtemp(join(tmpdir(), 'mosaic-app-data-'));
+  folders.push(appData);
+  const preferences = new Map<string, string>();
+  return {
+    invoke: fakeSqlCommands().invoke,
+    fs: nodeFsApi(),
+    appDataDir: () => Promise.resolve(appData),
+    notification: {
+      isPermissionGranted: () => Promise.resolve(true),
+      requestPermission: () => Promise.resolve('granted'),
+      sendNotification: () => undefined,
+    },
+    fetch: () => Promise.resolve(new Response('{}')),
+    preferences: {
+      getItem: (key) => preferences.get(key) ?? null,
+      setItem: (key, value) => preferences.set(key, value),
+    },
+    ...overrides,
+  };
+}
+
+describe('createTauriPlatform', () => {
+  it("given the desktop apps, when the vault store is opened, then it is the app data folder's vault", async () => {
+    // Arrange
+    const platform = createTauriPlatform('desktop', await modules());
+
+    // Act
+    const vault = await platform.openVaultStore();
+    await vault.write('note.md', new Uint8Array([1]));
+
+    // Assert
+    expect(platform.kind).toBe('desktop');
+    expect(vault).toBeInstanceOf(TauriFsVaultStore);
+    expect(await vault.stat('note.md')).toMatchObject({ size: 1 });
+  });
+
+  it('given Android with a vault folder picked, when the vault store is opened, then it goes through the SAF plugin', async () => {
+    // Arrange
+    const tauri = await modules();
+    tauri.preferences.setItem(VAULT_FOLDER_KEY, 'content://tree/primary%3AVault');
+    const platform = createTauriPlatform('android', tauri);
+
+    // Act
+    const vault = await platform.openVaultStore();
+
+    // Assert
+    expect(vault).toBeInstanceOf(SafVaultStore);
+  });
+
+  it("given Android with no folder picked yet, when the vault store is opened, then it is the app's own folder", async () => {
+    // Arrange
+    const platform = createTauriPlatform('android', await modules());
+
+    // Act
+    const vault = await platform.openVaultStore();
+
+    // Assert
+    expect(vault).toBeInstanceOf(TauriFsVaultStore);
+  });
+
+  it('given the installed apps, when composed, then use the SQL plugin, the keychain and system notifications', async () => {
+    // Arrange
+    const platform = createTauriPlatform('desktop', await modules());
+
+    // Act
+    const store = createRecordStore(await platform.openSqlExecutor());
+    const secrets = await platform.openSecureStorage();
+
+    // Assert
+    expect((await store.migrate()).applied).toBeGreaterThan(0);
+    expect(secrets).toBeInstanceOf(TauriSecureStorage);
+    expect(platform.notifier).toBeInstanceOf(TauriNotifier);
+  });
+
+  it('given a request to a server, when sent, then goes through the HTTP plugin without following redirects', async () => {
+    // Arrange
+    const fetch = vi.fn<TauriModules['fetch']>(() => Promise.resolve(new Response('{}')));
+    const platform = createTauriPlatform('desktop', await modules({ fetch }));
+
+    // Act
+    await platform.fetch?.('https://api.example.com/api/about', { method: 'GET', redirect: 'error' });
+
+    // Assert
+    expect(fetch).toHaveBeenCalledWith('https://api.example.com/api/about', {
+      method: 'GET',
+      redirect: 'error',
+      maxRedirections: 0,
+    });
+  });
+});

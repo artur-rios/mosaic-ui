@@ -11,20 +11,28 @@ import { App } from './app/App';
 import { createAppContext } from './app/compose';
 import { appRoutes } from './app/routes';
 import { buildConfig } from './platform/build-config';
-import { detectPlatform } from './platform/detect';
-import { createAppServices } from './platform/services';
+import { detectPlatform, type PlatformKind } from './platform/detect';
+import { createAppServices, type PlatformAdapters } from './platform/services';
 import { version } from './platform/version';
 import { browserStorage, createWebPlatform } from './platform/web/web-platform';
 
-const kind = detectPlatform({ isTauri: isTauri(), userAgent: navigator.userAgent });
-const platform = {
-  ...createWebPlatform({
-    storage: browserStorage(navigator),
-    indexedDB: globalThis.indexedDB,
-    subtle: globalThis.crypto.subtle,
-  }),
-  kind,
-};
+async function loadPlatform(kind: PlatformKind): Promise<PlatformAdapters> {
+  if (kind === 'web') {
+    return createWebPlatform({
+      storage: browserStorage(navigator),
+      indexedDB: globalThis.indexedDB,
+      subtle: globalThis.crypto.subtle,
+    });
+  }
+  // Only the Tauri shell loads its plugins' code.
+  const [{ createTauriPlatform }, { loadTauriModules }] = await Promise.all([
+    import('./platform/tauri/tauri-platform'),
+    import('./platform/tauri/tauri-modules'),
+  ]);
+  return createTauriPlatform(kind, loadTauriModules(localStorage));
+}
+
+const platform = await loadPlatform(detectPlatform({ isTauri: isTauri(), userAgent: navigator.userAgent }));
 const services = createAppServices({ version, buildConfig, platform });
 
 const darkScheme = window.matchMedia('(prefers-color-scheme: dark)');

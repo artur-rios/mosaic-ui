@@ -1,0 +1,194 @@
+import {
+  assertVaultPath,
+  isVaultPath,
+  parentFolders,
+  VaultFileNotFoundError,
+  VaultPathTakenError,
+  type VaultEntry,
+  type VaultStore,
+} from '@mosaic/core';
+
+/** What the Tauri fs plugin answers about a path (`FileInfo` of @tauri-apps/plugin-fs). */
+export interface FsFileInfo {
+  isFile: boolean;
+  isDirectory: boolean;
+  isSymlink: boolean;
+  size: number;
+  mtime: Date | null;
+}
+
+export interface FsDirEntry {
+  name: string;
+  isFile: boolean;
+  isDirectory: boolean;
+  isSymlink: boolean;
+}
+
+/** The Tauri fs plugin's functions the vault store uses, on absolute paths. */
+export interface FsApi {
+  readFile: (path: string) => Promise<Uint8Array>;
+  /** Creates the file; it must not exist yet. */
+  writeFile: (path: string, data: Uint8Array) => Promise<void>;
+  mkdir: (path: string, options: { recursive: boolean }) => Promise<void>;
+  readDir: (path: string) => Promise<FsDirEntry[]>;
+  lstat: (path: string) => Promise<FsFileInfo>;
+  remove: (path: string) => Promise<void>;
+  rename: (from: string, to: string) => Promise<void>;
+  exists: (path: string) => Promise<boolean>;
+}
+
+/** The fs plugin's failure: it rejects with the system's message, which this keeps. */
+export class TauriFsError extends Error {
+  override readonly name = 'TauriFsError';
+}
+
+function asError(error: unknown): Error {
+  return error instanceof Error ? error : new TauriFsError(String(error));
+}
+
+// As in the CLI's vault folder: a write goes to a temporary file beside its target, then takes its place with one
+// rename, so another program syncing the same folder never sees half a file.
+const TEMPORARY_PREFIX = '.mosaic-tmp-';
+
+function temporaryName(): string {
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(8));
+  return `${TEMPORARY_PREFIX}${[...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('')}`;
+}
+
+/**
+ * The vault folder of the installed apps on Windows and Linux (and Android's app-private folder), through the Tauri
+ * fs plugin (Technology Stack Document §4). Only regular files are the vault's: links are not followed, and names
+ * the vault cannot hold are left out of listings.
+ */
+export class TauriFsVaultStore implements VaultStore {
+  constructor(
+    private readonly root: string,
+    private readonly fs: FsApi,
+  ) {}
+
+  async read(path: string): Promise<Uint8Array> {
+    const full = this.resolve(path);
+    if ((await this.fileInfo(full)) === null) {
+      throw new VaultFileNotFoundError();
+    }
+    try {
+      return await this.fs.readFile(full);
+    } catch (error) {
+      throw asError(error);
+    }
+  }
+
+  async write(path: string, content: Uint8Array): Promise<void> {
+    const full = this.resolve(path);
+    const folder = await this.makeFolders(path);
+    if ((await this.info(full))?.isDirectory === true) {
+      throw new VaultPathTakenError();
+    }
+    const temporary = `${folder}/${temporaryName()}`;
+    try {
+      await this.fs.writeFile(temporary, content);
+      await this.fs.rename(temporary, full);
+    } catch (error) {
+      if (await this.fs.exists(temporary)) {
+        await this.fs.remove(temporary);
+      }
+      throw asError(error);
+    }
+  }
+
+  async list(folder?: string): Promise<VaultEntry[]> {
+    let base = this.root;
+    if (folder !== undefined) {
+      base = this.resolve(folder);
+    }
+    if ((await this.info(base))?.isDirectory !== true) {
+      return [];
+    }
+    const entries: VaultEntry[] = [];
+    await this.collect(base, folder ?? '', entries);
+    return entries.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  }
+
+  async stat(path: string): Promise<VaultEntry | null> {
+    const info = await this.fileInfo(this.resolve(path));
+    return info === null ? null : entry(path, info);
+  }
+
+  async delete(path: string): Promise<boolean> {
+    const full = this.resolve(path);
+    if ((await this.fileInfo(full)) === null) {
+      return false;
+    }
+    await this.fs.remove(full).catch((error: unknown) => {
+      throw asError(error);
+    });
+    return true;
+  }
+
+  async move(from: string, to: string): Promise<void> {
+    const source = this.resolve(from);
+    const destination = this.resolve(to);
+    if ((await this.fileInfo(source)) === null) {
+      throw new VaultFileNotFoundError();
+    }
+    await this.makeFolders(to);
+    if ((await this.info(destination)) !== null) {
+      throw new VaultPathTakenError();
+    }
+    await this.fs.rename(source, destination).catch((error: unknown) => {
+      throw asError(error);
+    });
+  }
+
+  private resolve(path: string): string {
+    assertVaultPath(path);
+    return `${this.root}/${path}`;
+  }
+
+  /** Creates the folders that hold `path`, failing as taken when a file stands where one of them goes. */
+  private async makeFolders(path: string): Promise<string> {
+    for (const folder of parentFolders(path)) {
+      const info = await this.info(`${this.root}/${folder}`);
+      if (info !== null && !info.isDirectory) {
+        throw new VaultPathTakenError();
+      }
+    }
+    const folder = [this.root, ...parentFolders(path).slice(-1)].join('/');
+    await this.fs.mkdir(folder, { recursive: true }).catch((error: unknown) => {
+      throw asError(error);
+    });
+    return folder;
+  }
+
+  private async collect(folder: string, prefix: string, entries: VaultEntry[]): Promise<void> {
+    for (const child of await this.fs.readDir(folder)) {
+      const path = prefix === '' ? child.name : `${prefix}/${child.name}`;
+      if (child.isSymlink || child.name.startsWith(TEMPORARY_PREFIX)) {
+        continue;
+      }
+      if (child.isDirectory) {
+        await this.collect(`${folder}/${child.name}`, path, entries);
+      } else if (child.isFile && isVaultPath(path)) {
+        const info = await this.fs.lstat(`${folder}/${child.name}`);
+        entries.push(entry(path, info));
+      }
+    }
+  }
+
+  /** What is at `full` (a link itself, not where it leads), or null when nothing is. */
+  private async info(full: string): Promise<FsFileInfo | null> {
+    if (!(await this.fs.exists(full))) {
+      return null;
+    }
+    return this.fs.lstat(full);
+  }
+
+  private async fileInfo(full: string): Promise<FsFileInfo | null> {
+    const info = await this.info(full);
+    return info?.isFile === true ? info : null;
+  }
+}
+
+function entry(path: string, info: FsFileInfo): VaultEntry {
+  return { path, size: info.size, modifiedAt: info.mtime ?? new Date(0) };
+}
