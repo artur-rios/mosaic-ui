@@ -44,7 +44,10 @@ darkScheme.addEventListener('change', (event) => {
 
 const router = createBrowserRouter(appRoutes);
 
-if (platform.kind !== 'web') {
+if (platform.kind === 'web') {
+  // The progressive web app's service worker (IR-14), which caches the app for offline use.
+  void import('virtual:pwa-register').then(({ registerSW }) => registerSW({ immediate: true }));
+} else {
   // The installed apps open Heimdall's password-reset and invitation links themselves (IR-18).
   void import('@tauri-apps/plugin-deep-link').then((links) =>
     listenForDeepLinks(links, (route) => router.navigate(route)),
