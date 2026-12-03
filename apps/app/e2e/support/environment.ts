@@ -1,0 +1,69 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
+import { GenericContainer, Network, Wait, type StartedNetwork, type StartedTestContainer } from 'testcontainers';
+
+// Images pinned by version and digest: PostgreSQL is the one mosaic-api's own Compose file runs, and the fake
+// Heimdall runs on the Node.js image the repository's checks use.
+const POSTGRES_IMAGE = 'postgres:19-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f';
+const NODE_IMAGE = 'node:26.14.0-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389';
+
+export interface ServerEnvironment {
+  network: StartedNetwork;
+  postgres: StartedTestContainer;
+  heimdall: StartedTestContainer;
+  api: StartedTestContainer;
+}
+
+/** A random value made for this run only: the database's password and the server's signing key. */
+function throwaway(bytes: number): string {
+  return randomBytes(bytes).toString('base64url');
+}
+
+/**
+ * mosaic-api as it runs in production, with what it needs: PostgreSQL and a fake Heimdall, on a network of their
+ * own. The server migrates its database as its image starts, and is ready once /healthcheck answers 200.
+ */
+export async function startServerEnvironment(apiImage: string): Promise<ServerEnvironment> {
+  const password = throwaway(24);
+  const network = await new Network().start();
+  const postgres = await new GenericContainer(POSTGRES_IMAGE)
+    .withNetwork(network)
+    .withNetworkAliases('postgres')
+    .withEnvironment({ POSTGRES_USER: 'mosaic', POSTGRES_PASSWORD: password, POSTGRES_DB: 'mosaic' })
+    .withWaitStrategy(Wait.forLogMessage(/database system is ready to accept connections/u, 2))
+    .start();
+  const heimdall = await new GenericContainer(NODE_IMAGE)
+    .withNetwork(network)
+    .withNetworkAliases('heimdall')
+    .withCopyContentToContainer([
+      { content: await readFile(join(import.meta.dirname, 'fake-heimdall.mjs')), target: '/fake-heimdall.mjs' },
+    ])
+    .withCommand(['node', '/fake-heimdall.mjs'])
+    .withWaitStrategy(Wait.forLogMessage('fake Heimdall listening'))
+    .start();
+  const api = await new GenericContainer(apiImage)
+    .withNetwork(network)
+    .withExposedPorts(8080)
+    .withEnvironment({
+      MOSAIC_DATA_CONNECTIONSTRING: `Host=postgres;Port=5432;Database=mosaic;Username=mosaic;Password=${password}`,
+      MOSAIC_DATA_DATABASETYPE: 'PostgreSql',
+      MOSAIC_HEIMDALL_BASE_URL: 'http://heimdall:8080/',
+      MOSAIC_HEIMDALL_SCOPE_ID: randomUUID(),
+      MOSAIC_AUTH_SIGNING_KEY: throwaway(48),
+      MOSAIC_AUTH_ISSUER: 'mosaic-e2e',
+      MOSAIC_AUTH_AUDIENCE: 'mosaic-e2e',
+      MOSAIC_PAYMENTS_ENABLED: 'false',
+    })
+    .withWaitStrategy(Wait.forHttp('/healthcheck', 8080).forStatusCode(200))
+    .withStartupTimeout(180_000)
+    .start();
+  return { network, postgres, heimdall, api };
+}
+
+export async function stopServerEnvironment({ network, postgres, heimdall, api }: ServerEnvironment): Promise<void> {
+  // The unreachable journey stops mosaic-api itself: stopping it again is not a failure.
+  await Promise.allSettled([api.stop(), heimdall.stop(), postgres.stop()]);
+  await network.stop();
+}

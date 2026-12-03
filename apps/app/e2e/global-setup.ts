@@ -1,0 +1,52 @@
+// The end-to-end suite's environment (IR-15), started once before the journeys and stopped after them: mosaic-api
+// built from source in a container, with PostgreSQL and a fake Heimdall, and the web app built for production and
+// served on a loopback origin that also forwards the server's paths to mosaic-api. The journeys reach the
+// mosaic-api container by its id (MOSAIC_E2E_API_CONTAINER), to stop it.
+import type { Server } from 'node:http';
+import { join } from 'node:path';
+
+import { build } from 'vite';
+
+import { startServerEnvironment, stopServerEnvironment } from './support/environment';
+import { mosaicApiImage, mosaicApiSource } from './support/mosaic-api-image';
+import { WEB_ORIGIN, WEB_PORT } from './support/web-origin';
+import { startWebServer } from './support/web-server';
+
+const APP_ROOT = join(import.meta.dirname, '..');
+const BUILD = join(import.meta.dirname, '.build', 'dist');
+
+function close(server: Server): Promise<void> {
+  return new Promise((resolve) => {
+    server.close(() => {
+      resolve();
+    });
+    server.closeAllConnections();
+  });
+}
+
+export default async function globalSetup(): Promise<() => Promise<void>> {
+  const environment = await startServerEnvironment(await mosaicApiImage(mosaicApiSource(process.env)));
+  try {
+    // The app's build reads its server address from the environment, as the web image's build does.
+    process.env.VITE_MOSAIC_API_URL = WEB_ORIGIN;
+    await build({
+      root: APP_ROOT,
+      configFile: join(APP_ROOT, 'vite.config.ts'),
+      logLevel: 'warn',
+      build: { outDir: BUILD, emptyOutDir: true },
+    });
+    const server = await startWebServer({
+      root: BUILD,
+      port: WEB_PORT,
+      api: { host: environment.api.getHost(), port: environment.api.getMappedPort(8080) },
+    });
+    process.env.MOSAIC_E2E_API_CONTAINER = environment.api.getId();
+    return async () => {
+      await close(server);
+      await stopServerEnvironment(environment);
+    };
+  } catch (error) {
+    await stopServerEnvironment(environment);
+    throw error;
+  }
+}

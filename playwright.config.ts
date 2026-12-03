@@ -1,0 +1,27 @@
+// The app's end-to-end suite (IR-15), in Chromium: `npx playwright test` from the repository's root. Its global
+// setup builds and starts mosaic-api, PostgreSQL and a fake Heimdall in containers (Docker is needed) and serves
+// the web app's production build; they stop when the run ends. apps/app/e2e/support/mosaic-api-image.ts says where
+// mosaic-api comes from (MOSAIC_API_IMAGE, MOSAIC_API_SOURCE, or a shallow clone of MOSAIC_API_GIT_URL at
+// MOSAIC_API_REF).
+import { defineConfig, devices } from '@playwright/test';
+
+import { WEB_ORIGIN } from './apps/app/e2e/support/web-origin';
+
+export default defineConfig({
+  testDir: 'apps/app/e2e',
+  outputDir: 'apps/app/e2e/.build/test-results',
+  globalSetup: './apps/app/e2e/global-setup.ts',
+  // Building mosaic-api's image takes minutes; the journeys themselves, seconds.
+  globalTimeout: 20 * 60_000,
+  timeout: 60_000,
+  fullyParallel: false,
+  workers: 1,
+  forbidOnly: true,
+  retries: 0,
+  reporter: [['list']],
+  use: {
+    baseURL: WEB_ORIGIN,
+    trace: 'retain-on-failure',
+  },
+  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+});
