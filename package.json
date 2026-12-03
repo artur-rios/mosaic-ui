@@ -19,7 +19,8 @@
     "typecheck": "tsc --noEmit -p tsconfig.json && npm run typecheck --workspaces --if-present",
     "test": "vitest run",
     "coverage": "vitest run --coverage",
-    "build:cli": "npm run build --workspace @mosaic/cli"
+    "build:cli": "npm run build --workspace @mosaic/cli",
+    "test:cli-e2e": "vitest run --config apps/cli/vitest.e2e.config.ts"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
