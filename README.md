@@ -11,7 +11,32 @@ The requirements, use cases and operations of the whole product live in
 - An npm workspace: `packages/core` (shared), `apps/app` (the app) and `apps/cli` (the CLI).
 - TypeScript, strict; Vite; Vitest; ESLint and Prettier.
 - The local database is SQLite through Drizzle, with its migrations bundled into each build and applied at start.
+- The app is React with Vite: in Tauri 2 on Windows, Linux and Android, and in the browser as a progressive web app.
 - The CLI runs on Node.js and ships as a single executable for Linux x64 and Windows x64.
+
+## The app
+
+```bash
+npm ci
+npm run dev --workspace @mosaic/app                  # the web version, at http://localhost:1420
+cd apps/app && npx tauri dev                         # the Windows or Linux app
+cd apps/app && npx tauri android dev                 # the Android app, on a device or emulator
+```
+
+- `npm run dev` needs only Node.js. Its build-time values are `VITE_MOSAIC_API_URL` (the server's address; without
+  it the app says no server is configured), `VITE_GOOGLE_CLIENT_ID`, `VITE_DROPBOX_APP_KEY` and
+  `VITE_MICROSOFT_CLIENT_ID`. All four are public: never put a secret in a `VITE_*` value.
+- `npx tauri dev` also needs Rust (the release `apps/app/src-tauri/rust-toolchain.toml` pins; rustup installs it) and,
+  on Linux, WebKitGTK and its development files
+  ([Tauri's prerequisites](https://v2.tauri.app/start/prerequisites/): `libwebkit2gtk-4.1-dev`,
+  `libayatana-appindicator3-dev`, `librsvg2-dev`, `libxdo-dev`, `libssl-dev`, `patchelf`).
+- `npx tauri android dev` also needs the Android SDK (`ANDROID_HOME`), its NDK (`NDK_HOME`) and Rust's Android
+  targets; `ci/lib/android.sh` installs the pinned ones.
+- The installed apps open Heimdall's password-reset and invitation links (`mosaic://reset-password?token=…`,
+  `mosaic://invitation?code=…`), and the Windows and Linux apps update themselves from the signed update manifest of
+  each release. The web version serves the same pages at `/reset-password` and `/invitation`.
+- The web version's image (`apps/app/web/Dockerfile`, built from the repository's root) serves the app, `/healthz`
+  and the public pages: `/features`, `/prices`, `/terms`, `/refund-policy` and `/privacy`.
 
 ## The CLI
 
@@ -55,13 +80,35 @@ npm run lint && npm run typecheck
 npm test                 # or npm run coverage, with the 90% line gate
 npm run build:cli        # apps/cli/dist/linux-x64/mosaic, apps/cli/dist/win-x64/mosaic.exe
 npm run test:cli-e2e
+npx playwright test      # the app's end-to-end journeys
 ```
+
+The app's end-to-end suite (`playwright.config.ts`, `apps/app/e2e/`) needs Docker, git and Playwright's Chromium
+(`npx playwright install --with-deps chromium`). It builds mosaic-api's image from source and runs it with
+PostgreSQL and a fake Heimdall in containers, which stop when the run ends. mosaic-api comes from, in order:
+
+| Variable             | What it does                                                                                        |
+| -------------------- | --------------------------------------------------------------------------------------------------- |
+| `MOSAIC_API_IMAGE`   | An image already built, used as it is                                                               |
+| `MOSAIC_API_SOURCE`  | A checkout of mosaic-api, built as it is (`MOSAIC_API_SOURCE=../mosaic-api`)                        |
+| `MOSAIC_API_GIT_URL` | Else a shallow clone of this repository (default: mosaic-api on Forgejo; CI uses its GitHub mirror) |
+| `MOSAIC_API_REF`     | The branch or tag cloned (default `develop`)                                                        |
 
 CI (Jenkins, through `yggdrasil.yml`) runs these checks, which also run on a machine of your own:
 
 - `lint-and-test` (`ci/lint-and-test.sh`): lint and formatting, types, the migrations check, and the unit tests with
   coverage.
 - `cli` (`ci/cli.sh`): the CLI's executables build and pass its end-to-end suite.
+- `e2e` (`ci/e2e.sh`): the app's Playwright journeys and the CLI's end-to-end suite.
+- `build-web` (`ci/build-web.sh`): the web image builds and serves the app, `/healthz` and the public pages.
+- `linux` (`ci/linux.sh`): the Rust workspace's formatting, lints and tests, then the AppImage and the `.deb`.
+- `windows` (`ci/windows.sh`): the NSIS installer, cross-compiled on Linux with cargo-xwin.
+- `android` (`ci/android.sh`): the Kotlin plugin's tests and an unsigned APK.
+- `drives` (`ci/drives.sh`): the drive suites against real test accounts, on release branches only; elsewhere it
+  passes, skipped.
+
+The checks that need what your machine may lack (WebKitGTK, the Android SDK, Chromium) run in their CI image with
+`ci-check <check>` where it is installed, or with Docker as `yggdrasil.yml` describes.
 
 ## Contributing
 

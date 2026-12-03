@@ -23,3 +23,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   weaker.
 - The CLI as single executables, `mosaic` for Linux x64 and `mosaic.exe` for Windows x64, each with the keychain's
   add-on beside it (`npm run build:cli`), and its end-to-end suite (`npm run test:cli-e2e`).
+- The app's shell: React with routing, a light, dark or system theme, the home screen with the app's version,
+  whether the server answers and whether the data on this device is ready, and the pages Heimdall's links open,
+  `/reset-password` and `/invitation`.
+- The web version: the device's database in SQLite (WebAssembly, on the Origin Private File System), the vault in
+  the Origin Private File System, secrets in IndexedDB encrypted by a key the browser keeps non-extractable, and
+  the browser's notifications. It is a progressive web app that opens offline, served by an image that also answers
+  `/healthz` and serves the public pages (features, prices, terms, refund policy, privacy).
+- The installed apps, in Tauri 2: an NSIS installer for Windows, an AppImage and a `.deb` for Linux, and an APK for
+  Android. They keep the database through Tauri's SQL plugin, the vault folder through its file system plugin (on
+  Android, the folder the user picks, through the Storage Access Framework), secrets in the OS keychain (Windows
+  Credential Manager, the Secret Service, the Android Keystore), and send system notifications. They open
+  Heimdall's password-reset and invitation links (`mosaic://reset-password`, `mosaic://invitation`), and the Windows
+  and Linux apps offer each newer release, checked against the signed update manifest of the release.
+- The app's end-to-end journeys in Playwright, against mosaic-api built from source with PostgreSQL and a fake
+  Heimdall (`npx playwright test`).
