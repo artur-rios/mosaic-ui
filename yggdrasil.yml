@@ -1,0 +1,25 @@
+# What Jenkins checks for this repository, read by the pipeline of the yggdrasil installation that deploys it
+# (yggdrasil's docs/catalog.md, "Repository pipeline file", has every field). It is data, never code: images
+# (pinned by version and digest, which Renovate keeps up to date: the owner merges those changes), commands, globs and
+# the names of Jenkins credentials. The commands are scripts under ci/ that run from the repository's root, so you can
+# run them on your own machine too. On Forgejo only the owner merges a change to this file into develop.
+#
+# One catalog entry, `mosaic-ui`. The foundation's first half defines `lint-and-test` and `cli`; the app's half
+# adds `e2e` (Playwright and the CLI's end-to-end suite against the containerized server), `build-web`, `linux`,
+# `windows`, `android`, the optional `drives` check (release branches only) and the release section.
+#
+# The `cli` check builds the executables from the image's Node.js: apps/cli/scripts/build-sea.ts pins the same
+# release (and the checksum of its Windows node.exe), so when Renovate moves this image to another Node.js release,
+# update both there by hand.
+#
+# Check it where the catalog is, in the yggdrasil checkout:
+#   python3 scripts/pipeline_config.py describe mosaic-ui <this repository's checkout>
+
+checks:
+  lint-and-test: # lint, formatting, types, migrations, unit tests and coverage (ci/lint-and-test.sh)
+    image: node:26.14.0-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389
+    run: ci/lint-and-test.sh
+    archive: 'coverage/**' # the coverage report: HTML and lcov.info
+  cli: # the mosaic executables build, and pass the CLI's end-to-end suite (ci/cli.sh)
+    image: node:26.14.0-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389
+    run: ci/cli.sh
