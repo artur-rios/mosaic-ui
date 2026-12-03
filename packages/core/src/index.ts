@@ -1,1 +1,10 @@
 export * from './errors';
+export * from './platform/clock';
+export type * from './platform/notifier';
+export type * from './platform/secure-storage';
+export * from './remotes/errors';
+export type * from './remotes/live-connection';
+export type * from './remotes/remote';
+export * from './storage/errors';
+export * from './storage/vault-path';
+export type * from './storage/vault-store';
