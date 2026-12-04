@@ -1,11 +1,16 @@
 // A stand-in for Heimdall in the end-to-end suite, run in its own container (support/environment.ts). It answers
 // what mosaic-api asks Heimdall for, the way Heimdall's contract says: the readiness check, its published ES256 key
-// set, and the invitation check, the registration and the sign-in in one scope, with Heimdall's own messages.
+// set, and the invitation check, the registration, the sign-in and its two-factor challenge in one scope, with
+// Heimdall's own messages.
 //
 // The journeys choose what happens through the values they type:
 //   - a code starting with VALID- is valid until a registration uses it; any other is not;
 //   - taken@example.com already has an account;
-//   - an address starting with heimdall-down@ makes the registration fail with a 500 (Heimdall unavailable);
+//   - an address starting with known. has an account with the password `correct horse battery`;
+//   - an address starting with two-factor. has one too, with two-factor authentication: its sign-in is challenged,
+//     and 246810, or the recovery code RECO-VERY-CODE-2468 once, answers the challenge;
+//   - an address starting with heimdall-down@ makes the registration and the sign-in fail with a 500 (Heimdall
+//     unavailable);
 //   - an address starting with busy@ is refused for too many attempts, with Retry-After: 30.
 import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -24,9 +29,24 @@ const kid = createHash('sha256')
   .digest('base64url');
 const jwks = JSON.stringify({ keys: [{ kty: 'EC', crv, x, y, kid, alg: 'ES256', use: 'sig' }] });
 
-/** email → { password, personId } */
-const people = new Map([['taken@example.com', { password: 'correct horse battery', personId: randomUUID() }]]);
+const KNOWN_PASSWORD = 'correct horse battery';
+const TWO_FACTOR_CODE = '246810';
+const RECOVERY_CODE = 'RECO-VERY-CODE-2468';
+
+/** email → { password, personId, twoFactor } */
+const people = new Map([['taken@example.com', { password: KNOWN_PASSWORD, personId: randomUUID(), twoFactor: false }]]);
 const usedCodes = new Set();
+/** challenge token → personId, until the challenge is answered. */
+const challenges = new Map();
+const spentRecoveryCodes = new Set();
+
+/** The person behind an address: one that registered, or one the address names (known., two-factor.). */
+function person(email) {
+  if (!people.has(email) && (email.startsWith('known.') || email.startsWith('two-factor.'))) {
+    people.set(email, { password: KNOWN_PASSWORD, personId: randomUUID(), twoFactor: email.startsWith('two-factor.') });
+  }
+  return people.get(email);
+}
 
 const base64url = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
 
@@ -90,19 +110,14 @@ function register(body, response) {
     return;
   }
   const personId = randomUUID();
-  people.set(email, { password: body.password, personId });
+  people.set(email, { password: body.password, personId, twoFactor: false });
   usedCodes.add(body.invitationCode);
   answer(response, 201, { personId }, { messages: ['Your account is ready. You can sign in now.'] });
 }
 
-function signIn(body, response) {
-  const person = people.get(String(body.email ?? ''));
-  if (body.scopeId !== SCOPE_ID || person === undefined || person.password !== body.password) {
-    answer(response, 401, null, { errors: ['Invalid credentials.'] });
-    return;
-  }
+function signedIn(response, personId) {
   answer(response, 200, {
-    token: token(person.personId),
+    token: token(personId),
     expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
     emailVerified: false,
     requiresTwoFactor: false,
@@ -112,12 +127,71 @@ function signIn(body, response) {
   });
 }
 
+function signIn(body, response) {
+  const email = String(body.email ?? '');
+  if (email.startsWith('heimdall-down@')) {
+    response.writeHead(500).end();
+    return;
+  }
+  if (email.startsWith('busy@')) {
+    answer(response, 429, null, { errors: ['Too many requests.'], headers: { 'retry-after': '30' } });
+    return;
+  }
+  const someone = person(email);
+  if (body.scopeId !== SCOPE_ID || someone === undefined || someone.password !== body.password) {
+    answer(response, 401, null, { errors: ['Invalid credentials.'] });
+    return;
+  }
+  if (someone.twoFactor) {
+    const challengeToken = `challenge-${randomUUID()}`;
+    challenges.set(challengeToken, someone.personId);
+    answer(
+      response,
+      200,
+      {
+        token: null,
+        requiresTwoFactor: true,
+        challengeToken,
+        availableMethods: ['App', 'Email'],
+        processingRestricted: false,
+      },
+      { messages: ['Two-factor authentication is required.'] },
+    );
+    return;
+  }
+  signedIn(response, someone.personId);
+}
+
+function verify(body, response) {
+  const personId = challenges.get(String(body.challengeToken ?? ''));
+  if (personId === undefined) {
+    answer(response, 401, null, { errors: ['The two-factor challenge is invalid or has expired. Log in again.'] });
+    return;
+  }
+  const accepted =
+    body.code === TWO_FACTOR_CODE ||
+    (body.code == null && body.recoveryCode === RECOVERY_CODE && !spentRecoveryCodes.has(personId));
+  if (!accepted) {
+    answer(response, 401, null, { errors: ['The code or recovery code is missing, incorrect, or already used.'] });
+    return;
+  }
+  if (body.code == null) {
+    spentRecoveryCodes.add(personId);
+  }
+  challenges.delete(String(body.challengeToken));
+  signedIn(response, personId);
+}
+
 const ROUTES = {
   '/api/auth/invitations/check': (body, response) => {
     answer(response, 200, { valid: usable(body), expiresAt: new Date(Date.now() + 86_400_000).toISOString() });
   },
   '/api/auth/register': register,
   '/api/auth/login': signIn,
+  '/api/auth/2fa/verify': verify,
+  '/api/auth/2fa/challenge/resend': (_body, response) => {
+    answer(response, 200, null, { messages: ['If the challenge is still valid, a new code has been sent.'] });
+  },
 };
 
 createServer((request, response) => {

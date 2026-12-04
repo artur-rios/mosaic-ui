@@ -3,11 +3,15 @@ import { RemoteRefusedError } from '../remotes/errors';
 import type { ServerClient } from '../remotes/server/server-client';
 import {
   AlreadyRegisteredError,
+  ChallengeExpiredError,
+  CredentialsWrongError,
   InvitationUnusableError,
   RegistrationRefusedError,
+  SignInRefusedError,
   TooManyAttemptsError,
+  TwoFactorCodeWrongError,
 } from './errors';
-import { FIELD_MESSAGES, SERVER_MESSAGES, type RegistrationField } from './server-messages';
+import { FIELD_MESSAGES, SERVER_MESSAGES, SIGN_IN_FIELD_MESSAGES } from './server-messages';
 
 /** Where a device runs, in the server's words. */
 export type DevicePlatform = 'Android' | 'Linux' | 'Windows' | 'Web';
@@ -48,6 +52,42 @@ export interface DeviceSession {
   renewalTokenExpiresAt: string;
 }
 
+export interface SignIn {
+  email: string;
+  password: string;
+  device: DeviceDescription;
+}
+
+/** The second factors a challenge can be answered with: the authenticator app's code, or the one emailed. */
+export type TwoFactorMethod = 'App' | 'Email';
+
+const TWO_FACTOR_METHODS: readonly TwoFactorMethod[] = ['App', 'Email'];
+
+/** A device signed in: its session, and whether the account has a vault to unlock (UC-10) or one to create (UC-09). */
+export interface SignedIn {
+  kind: 'signed-in';
+  session: DeviceSession;
+  hasVault: boolean;
+}
+
+/** Heimdall asked for a second factor (UC-02 AF-01): the challenge to answer, and how it can be answered. */
+export interface TwoFactorChallenge {
+  kind: 'challenge';
+  /** A secret for the length of the sign-in: kept in memory only, never stored or logged. */
+  challengeToken: string;
+  methods: TwoFactorMethod[];
+}
+
+export type SignInResult = SignedIn | TwoFactorChallenge;
+
+/** The answer to a challenge: its code, or one of the identity's recovery codes, and the device signing in. */
+export interface ChallengeAnswer {
+  challengeToken: string;
+  code?: string;
+  recoveryCode?: string;
+  device: DeviceDescription;
+}
+
 /** How long to wait when the server refused for too many attempts without saying. */
 export const DEFAULT_RETRY_AFTER_SECONDS = 60;
 
@@ -74,8 +114,7 @@ function parseCheck(json: unknown): boolean {
   return valid;
 }
 
-function parseSession(json: unknown): DeviceSession {
-  const data = record(record(json).data);
+function sessionOf(data: Record<string, unknown>): DeviceSession {
   return {
     accountId: text(data, 'accountId'),
     deviceId: text(data, 'deviceId'),
@@ -86,13 +125,53 @@ function parseSession(json: unknown): DeviceSession {
   };
 }
 
-/** The refused fields, when every message names one; null when any message is something else. */
-function refusedFields(messages: readonly string[]): Partial<Record<RegistrationField, string>> | null {
-  const fields: Partial<Record<RegistrationField, string>> = {};
+function parseSession(json: unknown): DeviceSession {
+  return sessionOf(record(record(json).data));
+}
+
+function parseSignedIn(data: Record<string, unknown>): SignedIn {
+  const { hasVault } = data;
+  if (typeof hasVault !== 'boolean') {
+    throw new TypeError('The answer does not say whether there is a vault.');
+  }
+  return { kind: 'signed-in', session: sessionOf(data), hasVault };
+}
+
+function parseSignIn(json: unknown): SignInResult {
+  const data = record(record(json).data);
+  if (data.requiresTwoFactor !== true) {
+    return parseSignedIn(data);
+  }
+  const methods = Array.isArray(data.twoFactorMethods) ? (data.twoFactorMethods as unknown[]) : [];
+  return {
+    kind: 'challenge',
+    challengeToken: text(data, 'challengeToken'),
+    methods: TWO_FACTOR_METHODS.filter((method) => methods.includes(method)),
+  };
+}
+
+function parseVerified(json: unknown): SignedIn {
+  return parseSignedIn(record(record(json).data));
+}
+
+function deviceBody(device: DeviceDescription) {
+  return {
+    name: device.name,
+    platform: device.platform,
+    client: device.client,
+    encryptionPublicKey: toBase64(device.encryptionPublicKey),
+    signingPublicKey: toBase64(device.signingPublicKey),
+  };
+}
+
+/** The refused fields, when every message names one of `fieldMessages`; null when any message is something else. */
+function refusedFields<F extends string>(
+  messages: readonly string[],
+  fieldMessages: Readonly<Record<F, readonly string[]>>,
+): Partial<Record<F, string>> | null {
+  const fields: Partial<Record<F, string>> = {};
   for (const message of messages) {
-    const field = (Object.keys(FIELD_MESSAGES) as RegistrationField[]).find((name) =>
-      FIELD_MESSAGES[name].includes(message),
-    );
+    const field = (Object.keys(fieldMessages) as F[]).find((name) => fieldMessages[name].includes(message));
     if (field === undefined) {
       return null;
     }
@@ -101,31 +180,53 @@ function refusedFields(messages: readonly string[]): Partial<Record<Registration
   return messages.length === 0 ? null : fields;
 }
 
-/**
- * Turns a refusal into the error a screen can act on: too many attempts (AF-05) from any endpoint, and the
- * registration's own refusals (AF-01, AF-02, AF-03). Anything else stays what the server client made of it, and a
- * 503 is its RemoteUnavailableError (AF-04).
- */
-function translate(error: unknown): unknown {
-  if (!(error instanceof RemoteRefusedError)) {
-    return error;
-  }
-  if (error.status === 429) {
-    return new TooManyAttemptsError(error.retryAfterSeconds ?? DEFAULT_RETRY_AFTER_SECONDS);
-  }
+/** The refusals the registration (UC-01) answers with its own errors. */
+function registrationRefusal(error: RemoteRefusedError): Error | null {
   if (error.status === 409 && error.serverErrors.includes(SERVER_MESSAGES.alreadyRegistered)) {
     return new AlreadyRegisteredError();
   }
   if (error.status === 400 && error.serverErrors.includes(SERVER_MESSAGES.invitationUnusable)) {
     return new InvitationUnusableError();
   }
-  if (error.status === 400) {
-    const fields = refusedFields(error.serverErrors);
-    if (fields !== null) {
-      return new RegistrationRefusedError(fields);
-    }
+  const fields = error.status === 400 ? refusedFields(error.serverErrors, FIELD_MESSAGES) : null;
+  return fields === null ? null : new RegistrationRefusedError(fields);
+}
+
+/**
+ * The refusals a sign-in and a challenge's answer (UC-02) answer with their own errors: wrong credentials (AF-02,
+ * and AF-03 and AF-04, which read the same), a wrong code or an expired challenge (AF-05), and refused fields.
+ */
+function signInRefusal(error: RemoteRefusedError): Error | null {
+  if (error.status !== 400 && error.status !== 401) {
+    return null;
   }
-  return error;
+  const said = (message: string) => error.serverErrors.includes(message);
+  if (said(SERVER_MESSAGES.credentialsWrong)) {
+    return new CredentialsWrongError();
+  }
+  if (said(SERVER_MESSAGES.challengeExpired)) {
+    return new ChallengeExpiredError();
+  }
+  if (said(SERVER_MESSAGES.codeWrong)) {
+    return new TwoFactorCodeWrongError();
+  }
+  const fields = error.status === 400 ? refusedFields(error.serverErrors, SIGN_IN_FIELD_MESSAGES) : null;
+  return fields === null ? null : new SignInRefusedError(fields);
+}
+
+/**
+ * Turns a refusal into the error a screen can act on: too many attempts (UC-01 AF-05, UC-02 AF-07) from any endpoint,
+ * and the endpoint's own refusals, which `refusal` names. Anything else stays what the server client made of it, and
+ * a 503 is its RemoteUnavailableError (UC-01 AF-04, UC-02 AF-06).
+ */
+function translate(error: unknown, refusal: (error: RemoteRefusedError) => Error | null = () => null): unknown {
+  if (!(error instanceof RemoteRefusedError)) {
+    return error;
+  }
+  if (error.status === 429) {
+    return new TooManyAttemptsError(error.retryAfterSeconds ?? DEFAULT_RETRY_AFTER_SECONDS);
+  }
+  return refusal(error) ?? error;
 }
 
 /**
@@ -162,18 +263,59 @@ export class AccountsClient {
           name: registration.name,
           email: registration.email,
           password: registration.password,
-          device: {
-            name: device.name,
-            platform: device.platform,
-            client: device.client,
-            encryptionPublicKey: toBase64(device.encryptionPublicKey),
-            signingPublicKey: toBase64(device.signingPublicKey),
-          },
+          device: deviceBody(device),
         },
         parse: parseSession,
       });
     } catch (error) {
-      throw translate(error);
+      throw translate(error, registrationRefusal);
+    }
+  }
+
+  /**
+   * Signs this device in with an email and a password (UC-02 steps 1–3): answers its session, or the two-factor
+   * challenge Heimdall asked for (AF-01).
+   */
+  async signIn(signIn: SignIn): Promise<SignInResult> {
+    try {
+      return await this.client.request('POST', 'api/auth/login', {
+        authenticated: false,
+        body: { email: signIn.email, password: signIn.password, device: deviceBody(signIn.device) },
+        parse: parseSignIn,
+      });
+    } catch (error) {
+      throw translate(error, signInRefusal);
+    }
+  }
+
+  /** Answers a sign-in's challenge with a code or a recovery code (UC-02 AF-01); answers the device's session. */
+  async verifyTwoFactor(answer: ChallengeAnswer): Promise<SignedIn> {
+    try {
+      return await this.client.request('POST', 'api/auth/2fa/verify', {
+        authenticated: false,
+        body: {
+          challengeToken: answer.challengeToken,
+          code: answer.code ?? null,
+          recoveryCode: answer.recoveryCode ?? null,
+          device: deviceBody(answer.device),
+        },
+        parse: parseVerified,
+      });
+    } catch (error) {
+      throw translate(error, signInRefusal);
+    }
+  }
+
+  /** Asks for a new email code for a sign-in's challenge (UC-02 AF-01): the answer says nothing more. */
+  async resendTwoFactorCode(challengeToken: string): Promise<void> {
+    try {
+      await this.client.request('POST', 'api/auth/2fa/challenge/resend', {
+        authenticated: false,
+        body: { challengeToken },
+        parse: () => undefined,
+      });
+    } catch (error) {
+      throw translate(error, signInRefusal);
     }
   }
 }

@@ -1,5 +1,5 @@
 import { MosaicError } from '../errors';
-import type { RegistrationField } from './server-messages';
+import type { RegistrationField, SignInField } from './server-messages';
 
 /** The invitation is invalid, used, revoked or expired (UC-01 AF-01): no account can be made with it. */
 export class InvitationUnusableError extends MosaicError {
@@ -25,7 +25,41 @@ export class AlreadyRegisteredError extends MosaicError {
   }
 }
 
-/** Too many attempts (HTTP 429, UC-01 AF-05), with how many seconds to wait. */
+/**
+ * The email or the password is wrong (UC-02 AF-02), without saying which. A locked identity (AF-03) and one of
+ * another scope (AF-04) are answered the same way.
+ */
+export class CredentialsWrongError extends MosaicError {
+  constructor() {
+    super('credentials-wrong', 'The email or password is wrong.');
+  }
+}
+
+/** Fields of a sign-in or of a challenge's answer the server refused (UC-02), each with its message. */
+export class SignInRefusedError extends MosaicError {
+  readonly fields: Readonly<Partial<Record<SignInField, string>>>;
+
+  constructor(fields: Partial<Record<SignInField, string>>) {
+    super('sign-in-refused', 'Some of the sign-in fields need to be corrected.');
+    this.fields = fields;
+  }
+}
+
+/** The two-factor code or recovery code is wrong or was already used (UC-02 AF-05): try again. */
+export class TwoFactorCodeWrongError extends MosaicError {
+  constructor() {
+    super('two-factor-code-wrong', 'The code is wrong or was already used.');
+  }
+}
+
+/** The two-factor challenge expired or was spent (UC-02 AF-05): sign in again from the start. */
+export class ChallengeExpiredError extends MosaicError {
+  constructor() {
+    super('challenge-expired', 'This sign-in has expired. Sign in again.');
+  }
+}
+
+/** Too many attempts (HTTP 429, UC-01 AF-05, UC-02 AF-07), with how many seconds to wait. */
 export class TooManyAttemptsError extends MosaicError {
   readonly retryAfterSeconds: number;
 

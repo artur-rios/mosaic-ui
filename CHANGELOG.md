@@ -43,3 +43,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   (libsodium), signs the device in with their public halves, keeps the device session in secure storage and goes on
   to creating the vault. The app says when the invitation cannot be used, which fields need correcting, when the
   email already has an account, when registration is unavailable and how long to wait after too many attempts.
+- Signing in with a password (UC-02): `/sign-in`, linked from the shell, signs the device in with an email and a
+  password and the device's public keys, answers Heimdall's two-factor challenge with a code from the authenticator
+  app or the email, or a recovery code, and can ask for a new email code. It keeps the device session in secure
+  storage and goes on to creating the vault, or to unlocking it when the account has one. The app says when the
+  email or password is wrong (a locked identity and one of another scope read the same), when the code is wrong,
+  when the sign-in has expired and starts over, when sign-in is unavailable and how long to wait after too many
+  attempts.
+- `mosaic sign-in` (UC-02): signs the CLI in as a full device, keeping its keys and session in the keychain or the
+  opted-in key file. The password is asked without echo, or read from standard input with `--password-stdin`; a
+  second factor is typed at the terminal or passed with `--code` or `--recovery-code` on the same command.
+  `--json` answers `{accountId, deviceId, hasVault}`. A global `--no-input` (and any input that is not a terminal)
+  makes a command fail naming the missing option instead of asking. `MOSAIC_CLI_SERVER_URL` names the server
+  instead of the build's default.

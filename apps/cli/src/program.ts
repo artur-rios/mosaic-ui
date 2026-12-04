@@ -1,6 +1,7 @@
 import { Command, CommanderError } from 'commander';
 
 import { about, formatAbout } from './commands/about';
+import { formatSignIn, signIn } from './commands/sign-in';
 import { EXIT_CODES, Output, UsageError, type Streams } from './output';
 import type { Services } from './services';
 
@@ -22,6 +23,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
   const program = new Command('mosaic')
     .description("Mosaic's command-line interface: a device of its own, for people and agents.")
     .option('--json', 'answer in JSON: the result on stdout, errors and warnings on stderr')
+    .option('--no-input', 'never wait for input: fail naming the option that is missing instead')
     .version(services.version, '-V, --version', 'print the version')
     .helpOption('-h, --help', 'print help for a command')
     .helpCommand('help [command]', 'print help for a command')
@@ -41,6 +43,33 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         output.warning(code, message);
       });
       output.result(report, formatAbout);
+    });
+
+  program
+    .command('sign-in')
+    .description('sign this CLI in as a full device with an email and a password, keeping its session in the keychain')
+    .option('--email <email>', 'the email to sign in with; asked when omitted at a terminal')
+    .option(
+      '--password-stdin',
+      'read the password from standard input; without it the password is asked at a terminal, without echo',
+    )
+    .option('--code <code>', 'the code from your authenticator app or email, when the account asks for one')
+    .option('--recovery-code <code>', 'one of your recovery codes, instead of --code')
+    .addHelpText(
+      'after',
+      [
+        '',
+        'Examples:',
+        '  mosaic sign-in --email ada@example.com',
+        '  printf %s "$PASSWORD" | mosaic sign-in --json --no-input --email ada@example.com --password-stdin --code 123456',
+      ].join('\n'),
+    )
+    .action(async (options: { email?: string; passwordStdin?: boolean; code?: string; recoveryCode?: string }) => {
+      const { input } = program.opts<{ input: boolean }>();
+      const report = await signIn(services, { ...options, input }, (code, message) => {
+        output.warning(code, message);
+      });
+      output.result(report, formatSignIn);
     });
 
   return program;

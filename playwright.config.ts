@@ -2,7 +2,8 @@
 // setup builds and starts mosaic-api, PostgreSQL and a fake Heimdall in containers (Docker is needed) and serves
 // the web app's production build; they stop when the run ends. apps/app/e2e/support/mosaic-api-image.ts says where
 // mosaic-api comes from (MOSAIC_API_IMAGE, MOSAIC_API_SOURCE, or a shallow clone of MOSAIC_API_GIT_URL at
-// MOSAIC_API_REF).
+// MOSAIC_API_REF). It also runs the CLI's journeys against the same server (apps/cli/e2e/server), with the
+// executable built first (`npm run build:cli`).
 import { defineConfig, devices } from '@playwright/test';
 
 import { WEB_ORIGIN } from './apps/app/e2e/support/web-origin';
@@ -25,12 +26,14 @@ export default defineConfig({
   },
   projects: [
     { name: 'chromium', use: { ...devices['Desktop Chrome'] }, testIgnore: /server-stopped\.spec\.ts$/u },
+    // The CLI's journeys against the server: the built executable (npm run build:cli), no browser.
+    { name: 'cli', testDir: 'apps/cli/e2e/server' },
     // Stops mosaic-api for the rest of the run, so it runs after every other journey.
     {
       name: 'chromium-server-stopped',
       use: { ...devices['Desktop Chrome'] },
       testMatch: /server-stopped\.spec\.ts$/u,
-      dependencies: ['chromium'],
+      dependencies: ['chromium', 'cli'],
     },
   ],
 });

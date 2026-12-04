@@ -23,3 +23,10 @@ export class DataFolderUnusableError extends MosaicError {
     super('data-folder-unusable', `The data folder ${path} cannot be used.`, options);
   }
 }
+
+/** The user stopped a question with Ctrl-C. */
+export class InputCancelledError extends MosaicError {
+  constructor() {
+    super('input-cancelled', 'Cancelled.');
+  }
+}

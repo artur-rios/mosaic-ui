@@ -24,6 +24,8 @@ export interface MosaicResult {
 export interface RunOptions {
   env?: Record<string, string>;
   executable?: string;
+  /** What standard input holds; without it, standard input stays open and empty. */
+  input?: string;
 }
 
 /**
@@ -36,10 +38,18 @@ export function mosaic(args: string[], home: string, options: RunOptions = {}): 
     env.DBUS_SESSION_BUS_ADDRESS = process.env.DBUS_SESSION_BUS_ADDRESS;
   }
   return new Promise((resolve) => {
-    execFile(options.executable ?? executable, args, { env, timeout: 20_000 }, (error, stdout, stderr) => {
-      const code = (error as { code?: unknown } | null)?.code;
-      resolve({ exitCode: typeof code === 'number' ? code : 0, stdout, stderr });
-    });
+    const child = execFile(
+      options.executable ?? executable,
+      args,
+      { env, timeout: 20_000 },
+      (error, stdout, stderr) => {
+        const code = (error as { code?: unknown } | null)?.code;
+        resolve({ exitCode: typeof code === 'number' ? code : 0, stdout, stderr });
+      },
+    );
+    if (options.input !== undefined) {
+      child.stdin?.end(options.input);
+    }
   });
 }
 

@@ -1,13 +1,25 @@
 import { createMemoryRecordStore, MemoryVaultStore } from '@mosaic/core/testing';
 
 import type { SecureStorageChoice } from './platform/secure-storage';
+import type { Terminal } from './platform/terminal';
 import type { Services } from './services';
+
+/** Standard input that is not a terminal and holds nothing. */
+const nonInteractiveTerminal: Terminal = {
+  interactive: false,
+  ask: () => Promise.reject(new Error('A command asked without a terminal.')),
+  readStdin: () => Promise.resolve(''),
+};
 
 /** Services over the core's fakes, for the commands' unit tests (the Testing Specification, §3). */
 export function createFakeServices(overrides: Partial<Services> = {}): Services {
   return {
     version: '0.1.0',
     serverUrl: 'https://mosaic-api.example.net',
+    devicePlatform: 'Linux',
+    // A server whose account endpoints are not expected: the commands that reach them pass their own.
+    accounts: null,
+    terminal: nonInteractiveTerminal,
     async openDataFolder() {
       const { store, close } = await createMemoryRecordStore();
       return {

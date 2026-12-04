@@ -158,4 +158,39 @@ describe('createAppContext', () => {
     expect(requests[1]?.body.device).toMatchObject({ name: 'Linux', platform: 'Linux', client: 'App' });
     expect(await (await base.deviceSessions()).load()).toEqual(SESSION);
   });
+
+  it('given a server, when signed in with a password, then the device is signed in with its keys and its session kept', async () => {
+    // Arrange
+    const requests: { url: string; body: Record<string, unknown> }[] = [];
+    const fetch: FetchLike = (url, init) => {
+      requests.push({ url, body: JSON.parse(init.body as string) as Record<string, unknown> });
+      return Promise.resolve(
+        new Response(JSON.stringify({ data: { ...SESSION, requiresTwoFactor: false, hasVault: false } })),
+      );
+    };
+    const base = createAppServices({
+      version: '0.1.0',
+      buildConfig: {
+        serverUrl: 'https://api.example.com',
+        googleClientId: null,
+        dropboxAppKey: null,
+        microsoftClientId: null,
+      },
+      platform: memoryPlatform('desktop', { fetch }),
+    });
+    const context = createAppContext(base, {
+      storage,
+      systemPrefersDark: false,
+      userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+    });
+
+    // Act
+    await context.stores.signIn.getState().submit({ email: 'ada@example.com', password: 'an old password' });
+
+    // Assert
+    expect(context.stores.signIn.getState().status).toEqual({ state: 'signed-in', hasVault: false });
+    expect(requests[0]?.url).toBe('https://api.example.com/api/auth/login');
+    expect(requests[0]?.body.device).toMatchObject({ name: 'Windows', platform: 'Windows', client: 'App' });
+    expect(await (await base.deviceSessions()).load()).toEqual(SESSION);
+  });
 });

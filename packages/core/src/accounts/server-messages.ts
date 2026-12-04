@@ -14,6 +14,12 @@ export const SERVER_MESSAGES = {
   emailTooLong: 'Your email address can have at most 256 characters.',
   passwordRequired: 'Enter a password.',
   passwordTooShort: 'Your password needs at least 8 characters.',
+  credentialsWrong: 'The email or password is wrong.',
+  signInUnavailable: 'Sign-in is unavailable right now. Try again later.',
+  codeRequired: 'Enter the code, or one of your recovery codes.',
+  codeWrong: 'The code is wrong or was already used.',
+  challengeExpired: 'This sign-in has expired. Sign in again.',
+  codeResent: 'If this sign-in is still waiting for a code, a new one is on its way to your email.',
 } as const;
 
 /** The registration's fields that the server can refuse, and the messages that name each one. */
@@ -24,3 +30,12 @@ export const FIELD_MESSAGES: Readonly<Record<RegistrationField, readonly string[
 };
 
 export type RegistrationField = 'name' | 'email' | 'password';
+
+/** The sign-in's fields that the server can refuse (UC-02), and the messages that name each one. */
+export const SIGN_IN_FIELD_MESSAGES: Readonly<Record<SignInField, readonly string[]>> = {
+  email: [SERVER_MESSAGES.emailRequired, SERVER_MESSAGES.emailInvalid, SERVER_MESSAGES.emailTooLong],
+  password: [SERVER_MESSAGES.passwordRequired],
+  code: [SERVER_MESSAGES.codeRequired],
+};
+
+export type SignInField = 'email' | 'password' | 'code';

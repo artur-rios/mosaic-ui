@@ -6,6 +6,7 @@ import { createStore } from 'zustand/vanilla';
 
 import type { HomeState } from '../stores/home-store';
 import type { RegistrationState } from '../stores/registration-store';
+import type { SignInState } from '../stores/sign-in-store';
 import { createThemeStore } from '../stores/theme-store';
 import { createUpdateStore } from '../stores/update-store';
 import { App } from './App';
@@ -28,8 +29,15 @@ function renderApp(path: string, update = createUpdateStore(null)) {
     check: () => Promise.resolve(),
     submit: () => Promise.resolve(),
   }));
+  const signIn = createStore<SignInState>()(() => ({
+    status: { state: 'credentials', submitting: false, fieldErrors: {}, problem: null },
+    submit: () => Promise.resolve(),
+    verify: () => Promise.resolve(),
+    resend: () => Promise.resolve(),
+    restart: () => undefined,
+  }));
   const router = createMemoryRouter(appRoutes, { initialEntries: [path] });
-  render(<App router={router} context={{ version: '0.1.0', stores: { theme, home, update, registration } }} />);
+  render(<App router={router} context={{ version: '0.1.0', stores: { theme, home, update, registration, signIn } }} />);
   return { router, theme };
 }
 
@@ -65,6 +73,34 @@ describe('App', () => {
 
     // Assert
     expect(await screen.findByRole('heading', { name: 'Your account is ready' })).toBeTruthy();
+  });
+
+  it('given the sign-in path, when opened, then asks for the email and the password', async () => {
+    // Act
+    renderApp('/sign-in');
+
+    // Assert
+    expect(await screen.findByRole('heading', { name: 'Sign in to Mosaic' })).toBeTruthy();
+    expect(screen.getByRole('form', { name: 'Sign in' })).toBeTruthy();
+  });
+
+  it('given the vault unlock path, when opened, then says the device is signed in', async () => {
+    // Act
+    renderApp('/vault/unlock');
+
+    // Assert
+    expect(await screen.findByRole('heading', { name: 'You are signed in' })).toBeTruthy();
+  });
+
+  it('given any screen, when the shell is shown, then it links to signing in', async () => {
+    // Arrange
+    const { router } = renderApp('/');
+
+    // Act
+    await userEvent.click(await screen.findByRole('link', { name: 'Sign in' }));
+
+    // Assert
+    expect(router.state.location.pathname).toBe('/sign-in');
   });
 
   it('given an unknown path, when opened, then says the page does not exist and links home', async () => {

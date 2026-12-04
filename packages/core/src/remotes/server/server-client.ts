@@ -130,7 +130,9 @@ export class ServerClient {
       throw new RemoteUnavailableError({ cause: error });
     }
 
-    if (status === 401) {
+    // A 401 refuses the device session; an anonymous request sent none, so its 401 is a refusal like any other,
+    // whose messages say why (a sign-in's wrong credentials).
+    if (status === 401 && options.authenticated !== false) {
       throw new RemoteUnauthorizedError();
     }
     if (status >= 500) {

@@ -3,12 +3,16 @@ import { describe, expect, it } from 'vitest';
 import { fromBase64 } from '../encoding';
 import { RemoteRefusedError, RemoteUnavailableError, RemoteBadResponseError } from '../remotes/errors';
 import { ServerClient, type FetchLike } from '../remotes/server/server-client';
-import { AccountsClient, DEFAULT_RETRY_AFTER_SECONDS, type Registration } from './accounts-client';
+import { AccountsClient, DEFAULT_RETRY_AFTER_SECONDS, type Registration, type SignIn } from './accounts-client';
 import {
   AlreadyRegisteredError,
+  ChallengeExpiredError,
+  CredentialsWrongError,
   InvitationUnusableError,
   RegistrationRefusedError,
+  SignInRefusedError,
   TooManyAttemptsError,
+  TwoFactorCodeWrongError,
 } from './errors';
 import { SERVER_MESSAGES } from './server-messages';
 
@@ -236,5 +240,186 @@ describe('AccountsClient.register', () => {
 
     // Assert
     await expect(act).rejects.toBeInstanceOf(RemoteUnavailableError);
+  });
+});
+
+const device: Registration['device'] = registration.device;
+
+const signIn: SignIn = { email: 'ada@example.com', password: 'an old password', device };
+
+describe('AccountsClient.signIn', () => {
+  it('given the right credentials, when signed in, then posts them with the public keys and answers the session and whether there is a vault', async () => {
+    // Arrange
+    const { client, requests } = accounts(() =>
+      answer(200, { data: { ...session, requiresTwoFactor: false, hasVault: true } }),
+    );
+
+    // Act
+    const result = await client.signIn(signIn);
+
+    // Assert
+    expect(result).toEqual({ kind: 'signed-in', session, hasVault: true });
+    expect(requests[0]?.url).toBe('https://mosaic-api.example.net/api/auth/login');
+    expect(new Headers(requests[0]?.init.headers).has('Authorization')).toBe(false);
+    const body = bodyOf(requests[0]?.init);
+    expect(body).toMatchObject({
+      email: 'ada@example.com',
+      password: 'an old password',
+      device: { name: 'Firefox on Linux', platform: 'Web', client: 'App' },
+    });
+    expect(fromBase64((body.device as Record<string, string>).signingPublicKey ?? '')).toEqual(
+      new Uint8Array(32).fill(2),
+    );
+  });
+
+  it('given a two-factor challenge, when signed in, then answers the challenge and the methods Mosaic knows', async () => {
+    // Arrange
+    const { client } = accounts(() =>
+      answer(200, {
+        data: { requiresTwoFactor: true, challengeToken: 'challenge', twoFactorMethods: ['App', 'Sms', 'Email'] },
+      }),
+    );
+
+    // Act
+    const result = await client.signIn(signIn);
+
+    // Assert
+    expect(result).toEqual({ kind: 'challenge', challengeToken: 'challenge', methods: ['App', 'Email'] });
+  });
+
+  it.each([
+    ['a challenge without its token', { requiresTwoFactor: true, twoFactorMethods: ['App'] }],
+    ['a session without whether there is a vault', { ...session, requiresTwoFactor: false }],
+    ['a session without its renewal token', { ...session, renewalToken: null, hasVault: false }],
+  ])('given %s, when signed in, then fails as a bad response', async (_case, data) => {
+    // Arrange
+    const { client } = accounts(() => answer(200, { data }));
+
+    // Act
+    const act = client.signIn(signIn);
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(RemoteBadResponseError);
+  });
+
+  it('given wrong credentials, when signed in, then fails as such without saying which', async () => {
+    // Arrange
+    const { client } = accounts(() => answer(401, { errors: [SERVER_MESSAGES.credentialsWrong] }));
+
+    // Act
+    const act = client.signIn(signIn);
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(CredentialsWrongError);
+  });
+
+  it('given refused fields, when signed in, then names each field', async () => {
+    // Arrange
+    const { client } = accounts(() =>
+      answer(400, { errors: [SERVER_MESSAGES.emailInvalid, SERVER_MESSAGES.passwordRequired] }),
+    );
+
+    // Act
+    const error = await client.signIn(signIn).catch((caught: unknown) => caught);
+
+    // Assert
+    expect(error).toBeInstanceOf(SignInRefusedError);
+    expect((error as SignInRefusedError).fields).toEqual({
+      email: SERVER_MESSAGES.emailInvalid,
+      password: SERVER_MESSAGES.passwordRequired,
+    });
+  });
+
+  it.each([
+    [429, { 'Retry-After': '12' }, TooManyAttemptsError],
+    [503, {}, RemoteUnavailableError],
+    [401, {}, RemoteRefusedError],
+  ])('given a %s, when signed in, then fails with the matching error', async (status, headers, expected) => {
+    // Arrange
+    const { client } = accounts(() => answer(status, { errors: [] }, headers));
+
+    // Act
+    const act = client.signIn(signIn);
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(expected);
+  });
+});
+
+describe('AccountsClient.verifyTwoFactor', () => {
+  it('given a code, when the challenge is answered, then posts it with the device and answers the session', async () => {
+    // Arrange
+    const { client, requests } = accounts(() =>
+      answer(200, { data: { ...session, requiresTwoFactor: false, hasVault: false } }),
+    );
+
+    // Act
+    const result = await client.verifyTwoFactor({ challengeToken: 'challenge', code: '123456', device });
+
+    // Assert
+    expect(result).toEqual({ kind: 'signed-in', session, hasVault: false });
+    expect(requests[0]?.url).toBe('https://mosaic-api.example.net/api/auth/2fa/verify');
+    const body = bodyOf(requests[0]?.init);
+    expect(body).toMatchObject({ challengeToken: 'challenge', code: '123456', recoveryCode: null });
+    expect(body.device).toMatchObject({ platform: 'Web', client: 'App' });
+  });
+
+  it('given a recovery code, when the challenge is answered, then sends it instead of a code', async () => {
+    // Arrange
+    const { client, requests } = accounts(() =>
+      answer(200, { data: { ...session, requiresTwoFactor: false, hasVault: false } }),
+    );
+
+    // Act
+    await client.verifyTwoFactor({ challengeToken: 'challenge', recoveryCode: 'ABCD-EFGH-IJKL-MNOP', device });
+
+    // Assert
+    expect(bodyOf(requests[0]?.init)).toMatchObject({ code: null, recoveryCode: 'ABCD-EFGH-IJKL-MNOP' });
+  });
+
+  it.each([
+    [401, SERVER_MESSAGES.codeWrong, TwoFactorCodeWrongError],
+    [400, SERVER_MESSAGES.codeWrong, TwoFactorCodeWrongError],
+    [401, SERVER_MESSAGES.challengeExpired, ChallengeExpiredError],
+    [400, SERVER_MESSAGES.challengeExpired, ChallengeExpiredError],
+    [401, SERVER_MESSAGES.credentialsWrong, CredentialsWrongError],
+    [400, SERVER_MESSAGES.codeRequired, SignInRefusedError],
+  ])(
+    'given a %s saying "%s", when the challenge is answered, then fails as such',
+    async (status, message, expected) => {
+      // Arrange
+      const { client } = accounts(() => answer(status, { errors: [message] }));
+
+      // Act
+      const act = client.verifyTwoFactor({ challengeToken: 'challenge', code: '000000', device });
+
+      // Assert
+      await expect(act).rejects.toBeInstanceOf(expected);
+    },
+  );
+});
+
+describe('AccountsClient.resendTwoFactorCode', () => {
+  it('given a challenge, when a new code is asked for, then posts only the challenge', async () => {
+    // Arrange
+    const { client, requests } = accounts(() => answer(200, { data: {}, messages: [SERVER_MESSAGES.codeResent] }));
+
+    // Act
+    await client.resendTwoFactorCode('challenge');
+
+    // Assert
+    expect(requests[0]?.url).toBe('https://mosaic-api.example.net/api/auth/2fa/challenge/resend');
+    expect(bodyOf(requests[0]?.init)).toEqual({ challengeToken: 'challenge' });
+  });
+
+  it('given too many attempts, when a new code is asked for, then fails with the wait', async () => {
+    // Arrange
+    const { client } = accounts(() => answer(429, { errors: [] }, { 'Retry-After': '30' }));
+
+    // Act
+    const error = await client.resendTwoFactorCode('challenge').catch((caught: unknown) => caught);
+
+    // Assert
+    expect((error as TooManyAttemptsError).retryAfterSeconds).toBe(30);
   });
 });

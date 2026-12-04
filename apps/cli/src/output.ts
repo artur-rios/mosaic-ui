@@ -20,7 +20,7 @@ export const EXIT_CODES = {
   secureStorage: 5,
   /** The remote cannot be reached, or did not answer in time. */
   remoteUnreachable: 6,
-  /** The remote refused the device session: sign in again. */
+  /** The remote refused the device session, or a sign-in's challenge expired: sign in again. */
   signInNeeded: 7,
   /** The remote refused the request, or answered something unexpected. */
   remoteRefused: 8,
@@ -41,6 +41,11 @@ const CODE_EXIT: Readonly<Record<string, number>> = {
   'remote-unavailable': EXIT_CODES.remoteUnreachable,
   'remote-timeout': EXIT_CODES.remoteUnreachable,
   'remote-unauthorized': EXIT_CODES.signInNeeded,
+  'challenge-expired': EXIT_CODES.signInNeeded,
+  'credentials-wrong': EXIT_CODES.remoteRefused,
+  'two-factor-code-wrong': EXIT_CODES.remoteRefused,
+  'sign-in-refused': EXIT_CODES.remoteRefused,
+  'too-many-attempts': EXIT_CODES.remoteRefused,
   'remote-conflict': EXIT_CODES.remoteRefused,
   'remote-refused': EXIT_CODES.remoteRefused,
   'remote-bad-response': EXIT_CODES.remoteRefused,

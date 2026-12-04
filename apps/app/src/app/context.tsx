@@ -3,6 +3,7 @@ import type { StoreApi } from 'zustand/vanilla';
 
 import type { HomeState } from '../stores/home-store';
 import type { RegistrationState } from '../stores/registration-store';
+import type { SignInState } from '../stores/sign-in-store';
 import type { ThemeState } from '../stores/theme-store';
 import type { UpdateState } from '../stores/update-store';
 
@@ -12,6 +13,7 @@ export interface AppStores {
   home: StoreApi<HomeState>;
   update: StoreApi<UpdateState>;
   registration: StoreApi<RegistrationState>;
+  signIn: StoreApi<SignInState>;
 }
 
 export interface AppContextValue {
