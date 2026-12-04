@@ -4,12 +4,15 @@ import {
   DeviceSessions,
   DeviceSessionStore,
   loadOrCreateDeviceKeys,
+  noPendingUploads,
   ServerClient,
   ServerRemote,
+  SignOut,
   type DeviceKeys,
   type ExclusiveLock,
   type FetchLike,
   type Notifier,
+  type PendingUploads,
   type RecordStore,
   type SecureStorage,
   type SqlExecutor,
@@ -77,6 +80,11 @@ export interface AppServices {
    * is removed; answers what unregisters it.
    */
   readonly onSessionEnded: (listener: () => void) => () => void;
+  /**
+   * Signing this device out (UC-06): the server ends its session, then its session and keys leave secure storage, and
+   * the keys read from it are forgotten, so the next sign-in makes new ones. Without a server, only the local part.
+   */
+  readonly signOut: () => Promise<SignOut>;
   readonly notifier: Notifier;
   /** Null on the platforms without one. */
   readonly updater: Updater | null;
@@ -86,25 +94,43 @@ export interface AppServicesOptions {
   version: string;
   buildConfig: BuildConfig;
   platform: PlatformAdapters;
+  /** The changes waiting to upload, which signing out warns about: none until sync (UC-15). */
+  pendingUploads?: PendingUploads;
+}
+
+/** What `once` makes: the shared value, and a way to forget it so the next call opens it again. */
+interface Once<T> {
+  (): Promise<T>;
+  forget: () => void;
 }
 
 /** Opens something once and shares it; a failure is not kept, so asking again tries again. */
-function once<T>(open: () => Promise<T>): () => Promise<T> {
+function once<T>(open: () => Promise<T>): Once<T> {
   let opening: Promise<T> | undefined;
-  return () => {
+  const shared = () => {
     opening ??= open().catch((error: unknown) => {
       opening = undefined;
       throw error;
     });
     return opening;
   };
+  return Object.assign(shared, {
+    forget: () => {
+      opening = undefined;
+    },
+  });
 }
 
 /**
  * The composition root (IR-12): wires the core's interfaces to the implementations of the platform the app runs
  * on, so that the features never know where they run.
  */
-export function createAppServices({ version, buildConfig, platform }: AppServicesOptions): AppServices {
+export function createAppServices({
+  version,
+  buildConfig,
+  platform,
+  pendingUploads = noPendingUploads,
+}: AppServicesOptions): AppServices {
   const { serverUrl } = buildConfig;
   let client: ServerClient | undefined;
   let remote: ServerRemote | undefined;
@@ -112,6 +138,7 @@ export function createAppServices({ version, buildConfig, platform }: AppService
   let session: DeviceSessions | undefined;
   const secureStorage = once(() => platform.openSecureStorage());
   const deviceSessions = once(async () => new DeviceSessionStore(await secureStorage()));
+  const deviceKeys = once(async () => loadOrCreateDeviceKeys(await secureStorage()));
   const endedListeners = new Set<() => void>();
   const accountsOf = (baseUrl: string): AccountsClient => {
     accounts ??= new AccountsClient(serverClient(baseUrl));
@@ -176,7 +203,7 @@ export function createAppServices({ version, buildConfig, platform }: AppService
     }),
     vaultStore: once(() => platform.openVaultStore()),
     secureStorage,
-    deviceKeys: once(async () => loadOrCreateDeviceKeys(await secureStorage())),
+    deviceKeys,
     deviceSessions,
     session: serverUrl === null ? null : () => sessionOf(serverUrl),
     onSessionEnded: (listener) => {
@@ -185,6 +212,14 @@ export function createAppServices({ version, buildConfig, platform }: AppService
         endedListeners.delete(listener);
       };
     },
+    signOut: async () =>
+      new SignOut({
+        storage: await secureStorage(),
+        // Authenticated, on the same client: the access token is renewed first when it has expired.
+        endSession: serverUrl === null ? null : () => accountsOf(serverUrl).signOut(),
+        pendingUploads,
+        onSignedOut: deviceKeys.forget,
+      }),
     notifier: platform.notifier,
     updater: platform.updater ?? null,
   };

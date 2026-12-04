@@ -1,8 +1,9 @@
+import { PendingChangesError, type SignOutResult } from '@mosaic/core';
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter } from 'react-router';
-import { describe, expect, it } from 'vitest';
-import { createStore } from 'zustand/vanilla';
+import { describe, expect, it, vi } from 'vitest';
+import { createStore, type StoreApi } from 'zustand/vanilla';
 
 import type { GoogleSignInState } from '../stores/google-sign-in-store';
 import type { HomeState } from '../stores/home-store';
@@ -10,12 +11,26 @@ import type { PasswordResetState } from '../stores/password-reset-store';
 import type { RegistrationState } from '../stores/registration-store';
 import { createSessionStore } from '../stores/session-store';
 import type { SignInState } from '../stores/sign-in-store';
+import { createSignOutStore, type SignOutState } from '../stores/sign-out-store';
 import { createThemeStore } from '../stores/theme-store';
 import { createUpdateStore } from '../stores/update-store';
 import { App } from './App';
 import { appRoutes } from './routes';
 
-function renderApp(path: string, update = createUpdateStore(null), session = createSessionStore()) {
+const idleSignOut = createStore<SignOutState>()(() => ({
+  status: { state: 'idle' },
+  start: () => Promise.resolve(),
+  confirm: () => Promise.resolve(),
+  cancel: () => undefined,
+  dismiss: () => undefined,
+}));
+
+function renderApp(
+  path: string,
+  update = createUpdateStore(null),
+  session = createSessionStore(),
+  signOut: StoreApi<SignOutState> = idleSignOut,
+) {
   const values = new Map<string, string>();
   const theme = createThemeStore({
     storage: { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) },
@@ -60,7 +75,7 @@ function renderApp(path: string, update = createUpdateStore(null), session = cre
       router={router}
       context={{
         version: '0.1.0',
-        stores: { theme, home, update, registration, signIn, googleSignIn, passwordReset, session },
+        stores: { theme, home, update, registration, signIn, googleSignIn, passwordReset, session, signOut },
       }}
     />,
   );
@@ -231,5 +246,155 @@ describe('App', () => {
 
     // Assert
     expect(screen.queryByText("This device's session has ended. Sign in again.")).toBeNull();
+  });
+});
+
+type SignOutCall = (options: { discardPendingChanges: boolean }) => Promise<SignOutResult>;
+
+/** A signed-in device on `path`, whose sign-out answers as `signOut` does. */
+function renderSignedIn(path: string, signOut: SignOutCall) {
+  const session = createSessionStore();
+  session.getState().found(true);
+  const calls = vi.fn<SignOutCall>(signOut);
+  const store = createSignOutStore({
+    signOut: () => Promise.resolve({ signOut: calls }),
+    onSignedOut: () => {
+      session.getState().signedOut();
+    },
+  });
+  const rendered = renderApp(path, createUpdateStore(null), session, store);
+  return { ...rendered, calls };
+}
+
+function withPending(pending: number, result: SignOutResult = { serverSession: 'ended' }): SignOutCall {
+  return ({ discardPendingChanges }) =>
+    discardPendingChanges || pending === 0 ? Promise.resolve(result) : Promise.reject(new PendingChangesError(pending));
+}
+
+describe('Signing out (UC-06)', () => {
+  it('given a signed-in device, when a screen is shown, then the header offers to sign out instead of in', async () => {
+    // Act
+    renderSignedIn('/vault/new', withPending(0));
+
+    // Assert
+    expect(await screen.findByRole('button', { name: 'Sign out' })).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'Sign in' })).toBeNull();
+  });
+
+  it('given no changes waiting, when the User signs out, then the app shows the sign-in screen saying so (main flow)', async () => {
+    // Arrange
+    const { router, calls } = renderSignedIn('/vault/new', withPending(0));
+
+    // Act
+    await userEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
+
+    // Assert
+    expect(await screen.findByRole('status')).toHaveProperty('textContent', 'This device is signed out.');
+    expect(router.state.location.pathname).toBe('/sign-in');
+    expect(screen.getByRole('heading', { name: 'Sign in to Mosaic' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Sign in' })).toBeTruthy();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(calls).toHaveBeenCalledExactlyOnceWith({ discardPendingChanges: false });
+  });
+
+  it('given changes waiting, when the User signs out, then the app warns about them before anything is signed out', async () => {
+    // Arrange
+    renderSignedIn('/vault/new', withPending(2));
+
+    // Act
+    await userEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
+
+    // Assert
+    const dialog = await screen.findByRole('alertdialog', { name: 'Sign out with changes not uploaded?' });
+    expect(dialog.textContent).toContain('2 changes have not been uploaded yet.');
+    expect(screen.getByRole('button', { name: 'Sign out' })).toBeTruthy();
+  });
+
+  it('given the warning about one change, when shown, then it counts one change', async () => {
+    // Arrange
+    renderSignedIn('/vault/new', withPending(1));
+
+    // Act
+    await userEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
+
+    // Assert
+    expect((await screen.findByRole('alertdialog')).textContent).toContain('1 change has not been uploaded yet.');
+  });
+
+  it('given the warning, when the User cancels, then nothing is signed out (AF-01)', async () => {
+    // Arrange
+    const { router, calls } = renderSignedIn('/vault/new', withPending(2));
+    await userEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
+    await screen.findByRole('alertdialog');
+
+    // Act
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    // Assert
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(router.state.location.pathname).toBe('/vault/new');
+    expect(screen.getByRole('button', { name: 'Sign out' })).toBeTruthy();
+    expect(calls).toHaveBeenCalledOnce();
+  });
+
+  it('given the warning, when the User signs out anyway, then the device is signed out', async () => {
+    // Arrange
+    const { router, calls } = renderSignedIn('/vault/new', withPending(2));
+    await userEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
+    await screen.findByRole('alertdialog');
+
+    // Act
+    await userEvent.click(screen.getByRole('button', { name: 'Sign out anyway' }));
+
+    // Assert
+    expect(await screen.findByRole('status')).toHaveProperty('textContent', 'This device is signed out.');
+    expect(router.state.location.pathname).toBe('/sign-in');
+    expect(calls).toHaveBeenLastCalledWith({ discardPendingChanges: true });
+  });
+
+  it('given the device offline, when the User signs out, then it is signed out and the app says the session will end on its own (AF-02)', async () => {
+    // Arrange
+    const { router } = renderSignedIn('/vault/unlock', withPending(0, { serverSession: 'not-ended' }));
+
+    // Act
+    await userEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
+
+    // Assert
+    expect(await screen.findByRole('status')).toHaveProperty(
+      'textContent',
+      "This device is signed out. The server could not be reached, so this device's session ends when it expires, or when you remove this device from another one.",
+    );
+    expect(router.state.location.pathname).toBe('/sign-in');
+    expect(screen.getByRole('link', { name: 'Sign in' })).toBeTruthy();
+  });
+
+  it('given secure storage refusing, when the User signs out, then the app says so and the device stays signed in', async () => {
+    // Arrange
+    const { router } = renderSignedIn('/vault/new', () => Promise.reject(new Error('The keychain is locked.')));
+
+    // Act
+    await userEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
+
+    // Assert
+    expect(await screen.findByRole('alert')).toHaveProperty(
+      'textContent',
+      'This device could not be signed out: its secure storage could not be used. Try again.',
+    );
+    expect(router.state.location.pathname).toBe('/vault/new');
+    expect(screen.getByRole('button', { name: 'Sign out' })).toBeTruthy();
+  });
+
+  it('given a device that signed out, when the User goes elsewhere, then the app lets it and stops saying it', async () => {
+    // Arrange
+    const { router } = renderSignedIn('/vault/new', withPending(0));
+    await userEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
+    await screen.findByRole('status');
+
+    // Act
+    await act(() => router.navigate('/'));
+
+    // Assert
+    expect(router.state.location.pathname).toBe('/');
+    expect(screen.queryByText('This device is signed out.')).toBeNull();
   });
 });

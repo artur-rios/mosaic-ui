@@ -6,6 +6,7 @@ import { SIGN_IN_PATH } from '../screens/SignInScreen';
 import type { SessionState } from '../stores/session-store';
 import { parseThemePreference } from '../theme/theme';
 import { useAppContext } from './context';
+import { SignOutButton, SignOutNotices } from './SignOut';
 import { UpdateNotice } from './UpdateNotice';
 
 /**
@@ -29,11 +30,14 @@ function SessionEndedNotice({ store }: { store: StoreApi<SessionState> }) {
   );
 }
 
-/** The shell around every screen: the app's name, the theme choice and the screen itself. */
+/**
+ * The shell around every screen: the app's name, signing in or out (UC-06), the theme choice and the screen itself.
+ */
 export function Layout() {
   const { stores } = useAppContext();
   const preference = useStore(stores.theme, (state) => state.preference);
   const choose = useStore(stores.theme, (state) => state.choose);
+  const signedIn = useStore(stores.session, (state) => state.signedIn);
 
   return (
     <div className="shell">
@@ -41,9 +45,13 @@ export function Layout() {
         <Link to="/" className="shell-title">
           Mosaic
         </Link>
-        <Link to={SIGN_IN_PATH} className="shell-sign-in">
-          Sign in
-        </Link>
+        {signedIn ? (
+          <SignOutButton store={stores.signOut} />
+        ) : (
+          <Link to={SIGN_IN_PATH} className="shell-sign-in">
+            Sign in
+          </Link>
+        )}
         <label className="shell-theme">
           Theme
           <select
@@ -60,6 +68,7 @@ export function Layout() {
       </header>
       <UpdateNotice store={stores.update} />
       <SessionEndedNotice store={stores.session} />
+      <SignOutNotices store={stores.signOut} />
       <main className="shell-main">
         <Outlet />
       </main>

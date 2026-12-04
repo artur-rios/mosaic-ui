@@ -24,4 +24,50 @@ describe('createSessionStore', () => {
     expect(ended).toBe(true);
     expect(store.getState().ended).toBe(false);
   });
+
+  it('given a new store, when read, then the device is not known to be signed in', () => {
+    // Act
+    const store = createSessionStore();
+
+    // Assert
+    expect(store.getState().signedIn).toBe(false);
+  });
+
+  it('given a stored session found at start, when the store is told, then the device is signed in', () => {
+    // Arrange
+    const store = createSessionStore();
+
+    // Act
+    store.getState().found(true);
+
+    // Assert
+    expect(store.getState()).toMatchObject({ signedIn: true, ended: false });
+  });
+
+  it('given a device that signed in, when its session ends, then it is no longer signed in', () => {
+    // Arrange
+    const store = createSessionStore();
+    store.getState().resume();
+    const signedIn = store.getState().signedIn;
+
+    // Act
+    store.getState().end();
+
+    // Assert
+    expect(signedIn).toBe(true);
+    expect(store.getState()).toMatchObject({ signedIn: false, ended: true });
+  });
+
+  it('given a session that ended under a sign-out, when the device has signed out, then nothing says it ended (UC-06)', () => {
+    // Arrange
+    const store = createSessionStore();
+    store.getState().resume();
+    store.getState().end();
+
+    // Act
+    store.getState().signedOut();
+
+    // Assert
+    expect(store.getState()).toMatchObject({ signedIn: false, ended: false });
+  });
 });
