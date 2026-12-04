@@ -77,3 +77,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `mosaic forgot-password` and `mosaic reset-password` (UC-04): ask for the reset link with `--email`, then set the
   new password with the link or its token (`--token`), asked twice without echo or read with `--password-stdin`.
   `--json` answers `{requested}` and `{passwordChanged, vaultPassphraseChanged}`.
+- Renewing the device session (UC-05): the app and the CLI renew the session through the core with its single-use
+  renewal token when the access token is about to expire, or when the server refuses it, and send the request again;
+  requests that need a renewal at once share one, and the web version's tabs renew under one browser lock, so a
+  renewal token is never spent twice. When the server cannot be reached, or cannot renew the session right now, the
+  session is kept and the app goes on offline; when the session has ended, it is removed and the app says so and asks
+  to sign in again.
+- `mosaic session renew` (UC-05): renews the CLI's session now, for a scheduled job that keeps an idle CLI signed in;
+  `--json` answers `{accountId, deviceId, accessTokenExpiresAt, renewalTokenExpiresAt}`, never a token. An ended
+  session, or a CLI that is not signed in, exits 7.

@@ -58,6 +58,7 @@ mosaic sign-in --google
 printf %s "$PASSWORD" | mosaic sign-in --json --no-input --email ada@example.com --password-stdin --code 123456
 mosaic forgot-password --email ada@example.com
 mosaic reset-password --token 'https://<web host>/reset-password?token=…'
+mosaic session renew --json
 ```
 
 `mosaic sign-in` signs the CLI in as a full device: it asks for the password without echo, or reads it from
@@ -77,6 +78,11 @@ with that link, or the token it carries, given with `--token` or pasted at a ter
 twice without echo, or read from standard input with `--password-stdin` (`--json`:
 `{"passwordChanged":true,"vaultPassphraseChanged":false}`). Only the sign-in password changes: the vault's
 passphrase stays as it was.
+
+The commands that reach the server renew the CLI's session as they need, with the renewal token kept with its
+keys. `mosaic session renew` renews it now, for a scheduled job that keeps an idle CLI signed in (`--json`:
+`{"accountId","deviceId","accessTokenExpiresAt","renewalTokenExpiresAt"}`, never a token). When the session has
+ended (a renewal token used twice, or one unused past its expiry), the CLI removes it and exits 7: sign in again.
 
 `--json`, before or after the command, makes every answer machine-readable: the result as JSON on stdout and exit
 status 0, or `{"error":{"code","message"}}` on stderr and a non-zero status. Warnings go to stderr, so stdout holds the
