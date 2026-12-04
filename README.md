@@ -64,6 +64,7 @@ mosaic account close
 mosaic vault unlock
 printf %s "$PASSPHRASE" | mosaic vault unlock --json --no-input --passphrase-stdin
 mosaic pair --code 7KQM-4WXD --name "Build box"
+mosaic device add
 mosaic sign-out --json
 ```
 
@@ -110,9 +111,18 @@ the app's "Add a device": given with `--code` (with or without its hyphen) or as
 the device list (`Mosaic CLI on <platform>` by default). It joins as the full or agent device the pairing was opened
 for, waits while you approve it on that device, then keeps the device session and the keys sealed to it: the vault's
 for a full device, its projects' for an agent device (`--json`:
-`{"paired":true,"accountId","deviceId","deviceKind","contentKeyIds"}`). A CLI that is already signed in is refused:
-sign it out first. An unknown, expired, declined or already used code exits 8; under `--no-input` without `--code` it
-fails naming it. Adding another device from the CLI is not available yet: add it from the app.
+`{"paired":true,"accountId","deviceId","deviceKind","contentKeyIds","fingerprint"}`). While it waits it prints its
+security code, four groups of four characters: approve it on the other device only if that one shows the same. A CLI
+that is already signed in is refused: sign it out first. An unknown, expired, declined or already used code exits 8;
+under `--no-input` without `--code` it fails naming it.
+
+`mosaic device add` adds a device from a CLI that holds the vault's keys: `--kind full` (the default) or `--kind agent`
+with a `--project <projectId>` for each of its projects (none exist yet, so an agent device cannot be added). It prints
+the code to type on the new device, waits until a device asks, prints its name, platform, kind and security code, and
+asks `Approve this device? [y/N]`: approve only if the new device shows the same security code. Approving is always
+asked at a terminal: under `--no-input` or without a terminal it fails, and no option approves for you (`--json`:
+`{"approved","deviceKind","requester":{"name","platform","client"},"fingerprint"}`). An agent device cannot add
+devices.
 
 `mosaic sign-out` signs the CLI out: the server ends its device session, and its session and keys leave the keychain
 or the key file, with the account details `mosaic account` kept; the data folder stays. When the server cannot be reached it signs out all the same, and the session
