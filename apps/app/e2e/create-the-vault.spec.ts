@@ -43,7 +43,7 @@ async function choosePassphrase(page: Page, repeated = PASSPHRASE): Promise<stri
   if (repeated !== PASSPHRASE) {
     return '';
   }
-  const shown = page.getByLabel('Recovery key');
+  const shown = page.getByLabel('Recovery key', { exact: true });
   await expect(shown).toBeVisible(KEYS_MADE);
   return (await shown.textContent()) ?? '';
 }
@@ -72,7 +72,7 @@ test("given an account without a vault, when the User chooses a passphrase and c
 
   // Assert
   await expect(page.getByRole('heading', { name: 'Your vault is ready' })).toBeVisible();
-  await expect(page.getByLabel('Recovery key')).toHaveCount(0);
+  await expect(page.getByLabel('Recovery key', { exact: true })).toHaveCount(0);
   const sent = (await creation).postData() ?? '';
   const body = JSON.parse(sent) as { contentKeys: unknown[]; passphraseEnvelope: { opsLimit: number } };
   expect(body.contentKeys).toHaveLength(1);
@@ -121,7 +121,7 @@ test('given the recovery key shown, when the User does not confirm, then nothing
   await page.getByRole('button', { name: 'Not now' }).click();
 
   // Assert
-  await expect(page.getByLabel('Recovery key')).toHaveCount(0);
+  await expect(page.getByLabel('Recovery key', { exact: true })).toHaveCount(0);
   await expect(page.getByLabel('Vault passphrase', { exact: true })).toBeVisible();
   expect(sent).toBe(false);
   const other = await otherDevice(browser, email, /\/vault\/new$/u);
@@ -169,7 +169,7 @@ test('given the device offline, when the User confirms, then the app says turnin
   await expect(page.getByRole('alert')).toHaveText(
     'Turning on sync needs a connection to the server, and this device cannot reach it. Nothing was sent.',
   );
-  await expect(page.getByLabel('Recovery key')).toHaveText(recoveryKey);
+  await expect(page.getByLabel('Recovery key', { exact: true })).toHaveText(recoveryKey);
   await page.unroute(`**${VAULT_PATH}`);
   await page.getByRole('button', { name: 'Turn on sync' }).click();
   await expect(page.getByRole('heading', { name: 'Your vault is ready' })).toBeVisible();
