@@ -2,6 +2,8 @@ import {
   AddDevice,
   AGENT_KEYS_SECRET,
   DeviceSessionStore,
+  deviceFingerprint,
+  loadOrCreateDeviceKeys,
   VAULT_KEYS_SECRET,
   VaultKeyStore,
   type DeviceSession,
@@ -106,13 +108,17 @@ describe('pair', () => {
     const report = await pair(t.services, { code: opened.code.toLowerCase(), input: false }, t.warn);
 
     // Assert
+    const own = await loadOrCreateDeviceKeys(t.storage);
+    const fingerprint = await deviceFingerprint(own.encryptionPublicKey, own.signingPublicKey);
     expect(report).toEqual({
       paired: true,
       accountId: expect.any(String) as string,
       deviceId: expect.any(String) as string,
       deviceKind: 'Full',
       contentKeyIds: [],
+      fingerprint,
     });
+    expect(t.warnings[0]?.message).toContain(`Security code: ${fingerprint}.`);
     expect((await new DeviceSessionStore(t.storage).load())?.deviceId).toBe(report.deviceId);
     expect(await new VaultKeyStore(t.storage).load()).not.toBeNull();
     expect(t.warnings.map((warning) => warning.code)).toEqual(['pairing-waiting']);
@@ -266,6 +272,7 @@ describe('formatPair', () => {
       deviceId: 'device',
       deviceKind: 'Full',
       contentKeyIds: [],
+      fingerprint: 'E3J1 BB6A VS7A YMN8',
     });
 
     // Assert
@@ -280,6 +287,7 @@ describe('formatPair', () => {
       deviceId: 'device',
       deviceKind: 'Agent',
       contentKeyIds: ['a', 'b'],
+      fingerprint: 'E3J1 BB6A VS7A YMN8',
     });
 
     // Assert

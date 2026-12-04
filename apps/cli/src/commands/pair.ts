@@ -31,6 +31,8 @@ export interface PairReport {
   deviceKind: PairingDeviceKind;
   /** An agent device's projects' content key identifiers, whose keys it holds; empty for a full device. */
   contentKeyIds: string[];
+  /** This device's fingerprint, which it showed while it waited and the approving device showed too. */
+  fingerprint: string;
 }
 
 type Warn = (code: string, message: string) => void;
@@ -98,7 +100,7 @@ export async function pair(services: Services, options: PairOptions, warn: Warn)
   const pending = await joining.request({ code }, { name, platform: services.devicePlatform, client: 'Cli' });
   warn(
     'pairing-waiting',
-    `Approve "${name}" on the device you pair from. Waiting until ${until(pending.expiresAt)}; Ctrl+C stops.`,
+    `Approve "${name}" on the device you pair from, only if it shows the same security code. Security code: ${pending.fingerprint}. Waiting until ${until(pending.expiresAt)}; Ctrl+C stops.`,
   );
   const joined = await joining.complete(pending);
   return {
@@ -107,6 +109,7 @@ export async function pair(services: Services, options: PairOptions, warn: Warn)
     deviceId: joined.deviceId,
     deviceKind: joined.deviceKind,
     contentKeyIds: joined.contentKeyIds,
+    fingerprint: pending.fingerprint,
   };
 }
 
