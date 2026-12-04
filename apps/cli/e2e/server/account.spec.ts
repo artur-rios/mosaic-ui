@@ -64,7 +64,8 @@ test('given a signed-in CLI, when it reads the account with --json, then it repo
     current: true,
   });
   expect(Math.abs(Date.parse(String(report.createdAt)) - Date.now())).toBeLessThan(10 * 60_000);
-  expect(result.stderr).toBe('');
+  // Only the key file's warning (there is no keychain in CI's container): the details are current.
+  expect(result.stderr).not.toContain('account-out-of-date');
   expect(holdsNone(result.stdout + result.stderr, await tokensIn(keyFile))).toBe(true);
 });
 

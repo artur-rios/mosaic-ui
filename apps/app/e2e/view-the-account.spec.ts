@@ -72,8 +72,12 @@ test('given details received before, when the device is offline and the account 
   await page.getByRole('link', { name: 'Account' }).click();
 
   // Assert
-  await expect(page.getByRole('status')).toContainText('You are offline.');
-  await expect(page.getByRole('status')).toContainText('and may be out of date.');
+  await expect(page).toHaveURL(/\/account$/u);
+  await expect(
+    page
+      .getByRole('status')
+      .filter({ hasText: /^You are offline\. These details were received on .+ and may be out of date\.$/u }),
+  ).toBeVisible();
   await expect(detail(page, 'Name')).toHaveText('Ada Lovelace');
   await expect(detail(page, 'Email')).toHaveText(email);
 });
