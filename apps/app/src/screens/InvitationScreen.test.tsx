@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createStore } from 'zustand/vanilla';
 
 import type { RegistrationForm, RegistrationState, RegistrationStatus } from '../stores/registration-store';
+import { googleStore } from '../stores/testing/google-sign-in';
 import { InvitationScreen, VAULT_SETUP_PATH } from './InvitationScreen';
 
 function registrationStore(status: RegistrationStatus) {
@@ -174,5 +175,42 @@ describe('InvitationScreen', () => {
     // Assert
     expect(await screen.findByRole('heading', { name: 'Vault setup' })).toBeTruthy();
     expect(router.state.location.pathname).toBe(VAULT_SETUP_PATH);
+  });
+});
+
+describe('InvitationScreen: registering with Google (UC-03)', () => {
+  function showWithGoogle() {
+    const parts = registrationStore(FORM);
+    const google = googleStore({ state: 'idle', problem: null });
+    const router = createMemoryRouter(
+      [{ path: '/invitation', element: <InvitationScreen store={parts.store} google={google.store} /> }],
+      { initialEntries: ['/invitation?code=ABCD-EFGH-IJKL'] },
+    );
+    render(<RouterProvider router={router} />);
+    return google;
+  }
+
+  it('given the privacy notice not accepted, when shown, then Google cannot be chosen yet', () => {
+    // Act
+    showWithGoogle();
+
+    // Assert
+    expect(screen.getByRole('button', { name: 'Continue with Google' })).toHaveProperty('disabled', true);
+  });
+
+  it("given the privacy notice accepted, when Google is chosen, then it starts with the invitation's code", async () => {
+    // Arrange
+    const { start } = showWithGoogle();
+    const user = userEvent.setup();
+
+    // Act
+    await user.click(screen.getByRole('checkbox', { name: 'I have read and accept the privacy notice' }));
+    await user.click(screen.getByRole('button', { name: 'Continue with Google' }));
+
+    // Assert
+    expect(start).toHaveBeenCalledWith({
+      invitationCode: 'ABCD-EFGH-IJKL',
+      returnTo: '/invitation?code=ABCD-EFGH-IJKL',
+    });
   });
 });

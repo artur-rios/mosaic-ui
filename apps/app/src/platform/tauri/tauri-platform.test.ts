@@ -112,6 +112,43 @@ describe('createTauriPlatform', () => {
     });
   });
 
+  it('given the desktop client, when the desktop apps are composed, then they sign in to Google in the system browser', async () => {
+    // Arrange
+    const tauri = await modules();
+    const clients = { webClientId: 'web-client', desktopClientId: 'desktop-client', desktopClientSecret: 'secret' };
+
+    // Act
+    const desktop = createTauriPlatform('desktop', tauri).googleIdentity?.(clients);
+    const withoutSecret = createTauriPlatform('desktop', tauri).googleIdentity?.({
+      ...clients,
+      desktopClientSecret: null,
+    });
+
+    // Assert
+    expect(desktop?.kind).toBe('prompt');
+    expect(withoutSecret).toBeNull();
+  });
+
+  it('given the web client, when Android is composed, then it signs in to Google through Credential Manager', async () => {
+    // Arrange
+    const invoke = vi.fn(() => Promise.resolve({ idToken: 'google.id.token' }));
+    const tauri = await modules({ invoke });
+    const clients = { webClientId: 'web-client', desktopClientId: null, desktopClientSecret: null };
+
+    // Act
+    const android = createTauriPlatform('android', tauri).googleIdentity?.(clients);
+    const token = android?.kind === 'prompt' ? await android.obtainIdToken('nonce') : null;
+    const withoutClient = createTauriPlatform('android', tauri).googleIdentity?.({ ...clients, webClientId: null });
+
+    // Assert
+    expect(token).toBe('google.id.token');
+    expect(invoke).toHaveBeenCalledWith('plugin:mosaic-google|sign_in', {
+      serverClientId: 'web-client',
+      nonce: 'nonce',
+    });
+    expect(withoutClient).toBeNull();
+  });
+
   it('given the desktop apps, when composed, then have the updater, and Android has none', async () => {
     // Arrange
     const tauri = await modules();

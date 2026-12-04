@@ -63,6 +63,36 @@ describe('createWebPlatform', () => {
   });
 });
 
+describe('createWebPlatform: Google sign-in', () => {
+  const google = {
+    origin: 'https://mosaic.example.net',
+    storage: { getItem: () => null, setItem: () => undefined, removeItem: () => undefined },
+    assign: () => undefined,
+  };
+  const clients = { webClientId: 'web-client', desktopClientId: 'desktop-client', desktopClientSecret: 'secret' };
+
+  it('given a web client, when composed, then signs in to Google through a redirect', () => {
+    // Act
+    const identity = createWebPlatform({ storage: undefined, google }).googleIdentity?.(clients);
+
+    // Assert
+    expect(identity?.kind).toBe('redirect');
+  });
+
+  it('given no web client, or no page to redirect, when composed, then there is no Google sign-in', () => {
+    // Act
+    const noClient = createWebPlatform({ storage: undefined, google }).googleIdentity?.({
+      ...clients,
+      webClientId: null,
+    });
+    const noPage = createWebPlatform({ storage: undefined }).googleIdentity?.(clients);
+
+    // Assert
+    expect(noClient).toBeNull();
+    expect(noPage).toBeNull();
+  });
+});
+
 describe('browserStorage', () => {
   it('given a storage manager with OPFS, when read, then answers it', () => {
     // Arrange

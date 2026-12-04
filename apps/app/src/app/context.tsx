@@ -1,6 +1,7 @@
 import { createContext, useContext } from 'react';
 import type { StoreApi } from 'zustand/vanilla';
 
+import type { GoogleSignInState } from '../stores/google-sign-in-store';
 import type { HomeState } from '../stores/home-store';
 import type { RegistrationState } from '../stores/registration-store';
 import type { SignInState } from '../stores/sign-in-store';
@@ -14,6 +15,7 @@ export interface AppStores {
   update: StoreApi<UpdateState>;
   registration: StoreApi<RegistrationState>;
   signIn: StoreApi<SignInState>;
+  googleSignIn: StoreApi<GoogleSignInState>;
 }
 
 export interface AppContextValue {

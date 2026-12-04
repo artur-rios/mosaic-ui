@@ -8,12 +8,15 @@ import {
 import { describe, expect, it, vi } from 'vitest';
 
 import type { BuildConfig } from './build-config';
+import type { GoogleClients, GoogleIdentity } from './google-identity';
 import { createAppServices } from './services';
 import { memoryPlatform } from './testing/memory-platform';
 
 const BUILD: BuildConfig = {
   serverUrl: 'https://mosaic-api.example.com',
   googleClientId: null,
+  googleDesktopClientId: null,
+  googleDesktopClientSecret: null,
   dropboxAppKey: null,
   microsoftClientId: null,
 };
@@ -170,6 +173,51 @@ describe('createAppServices', () => {
 
     // Assert
     expect(services.accounts).toBeNull();
+  });
+
+  it("given a server, when composed, then answers the platform's Google identity for the build's Google clients", () => {
+    // Arrange
+    const identity: GoogleIdentity = { kind: 'prompt', obtainIdToken: () => Promise.resolve('token') };
+    const googleIdentity = vi.fn<(clients: GoogleClients) => GoogleIdentity | null>(() => identity);
+    const buildConfig: BuildConfig = {
+      ...BUILD,
+      googleClientId: 'web-client',
+      googleDesktopClientId: 'desktop-client',
+      googleDesktopClientSecret: 'desktop-secret',
+    };
+
+    // Act
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig,
+      platform: memoryPlatform('desktop', { googleIdentity }),
+    });
+
+    // Assert
+    expect(services.googleIdentity).toBe(identity);
+    expect(googleIdentity).toHaveBeenCalledWith({
+      webClientId: 'web-client',
+      desktopClientId: 'desktop-client',
+      desktopClientSecret: 'desktop-secret',
+    });
+  });
+
+  it('given no server, or a platform that cannot sign in to Google, when composed, then Google sign-in is not offered', () => {
+    // Arrange
+    const googleIdentity = vi.fn(() => ({ kind: 'prompt', obtainIdToken: () => Promise.resolve('token') }) as const);
+
+    // Act
+    const noServer = createAppServices({
+      version: '0.1.0',
+      buildConfig: { ...BUILD, serverUrl: null, googleClientId: 'web-client' },
+      platform: memoryPlatform('web', { googleIdentity }),
+    });
+    const noIdentity = createAppServices({ version: '0.1.0', buildConfig: BUILD, platform: memoryPlatform() });
+
+    // Assert
+    expect(noServer.googleIdentity).toBeNull();
+    expect(googleIdentity).not.toHaveBeenCalled();
+    expect(noIdentity.googleIdentity).toBeNull();
   });
 
   it("given the platform's secure storage, when the device keys and session are asked for, then both are kept there", async () => {

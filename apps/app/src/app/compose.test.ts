@@ -14,7 +14,14 @@ import { createAppContext } from './compose';
 function services(overrides: Partial<AppServices> = {}): AppServices {
   const base = createAppServices({
     version: '0.1.0',
-    buildConfig: { serverUrl: null, googleClientId: null, dropboxAppKey: null, microsoftClientId: null },
+    buildConfig: {
+      serverUrl: null,
+      googleClientId: null,
+      googleDesktopClientId: null,
+      googleDesktopClientSecret: null,
+      dropboxAppKey: null,
+      microsoftClientId: null,
+    },
     platform: memoryPlatform(),
   });
   return { ...base, ...overrides };
@@ -132,6 +139,8 @@ describe('createAppContext', () => {
       buildConfig: {
         serverUrl: 'https://api.example.com',
         googleClientId: null,
+        googleDesktopClientId: null,
+        googleDesktopClientSecret: null,
         dropboxAppKey: null,
         microsoftClientId: null,
       },
@@ -173,6 +182,8 @@ describe('createAppContext', () => {
       buildConfig: {
         serverUrl: 'https://api.example.com',
         googleClientId: null,
+        googleDesktopClientId: null,
+        googleDesktopClientSecret: null,
         dropboxAppKey: null,
         microsoftClientId: null,
       },
@@ -192,5 +203,52 @@ describe('createAppContext', () => {
     expect(requests[0]?.url).toBe('https://api.example.com/api/auth/login');
     expect(requests[0]?.body.device).toMatchObject({ name: 'Windows', platform: 'Windows', client: 'App' });
     expect(await (await base.deviceSessions()).load()).toEqual(SESSION);
+  });
+
+  it('given a server and a Google client, when signed in with Google, then the token goes to the server with the device and its session is kept', async () => {
+    // Arrange
+    const requests: { url: string; body: Record<string, unknown> }[] = [];
+    const fetch: FetchLike = (url, init) => {
+      requests.push({ url, body: JSON.parse(init.body as string) as Record<string, unknown> });
+      return Promise.resolve(
+        new Response(JSON.stringify({ data: { ...SESSION, requiresTwoFactor: false, hasVault: true } })),
+      );
+    };
+    const obtainIdToken = vi.fn<(nonce: string) => Promise<string>>(() => Promise.resolve('google.id.token'));
+    const base = createAppServices({
+      version: '0.1.0',
+      buildConfig: {
+        serverUrl: 'https://api.example.com',
+        googleClientId: 'web-client',
+        googleDesktopClientId: null,
+        googleDesktopClientSecret: null,
+        dropboxAppKey: null,
+        microsoftClientId: null,
+      },
+      platform: memoryPlatform('android', { fetch, googleIdentity: () => ({ kind: 'prompt', obtainIdToken }) }),
+    });
+    const context = createAppContext(base, {
+      storage,
+      systemPrefersDark: false,
+      userAgent: 'Mozilla/5.0 (Linux; Android 15)',
+    });
+
+    // Act
+    await context.stores.googleSignIn.getState().start({ invitationCode: null, returnTo: '/sign-in' });
+
+    // Assert
+    expect(context.stores.googleSignIn.getState().status).toEqual({ state: 'signed-in', hasVault: true });
+    expect(requests[0]?.url).toBe('https://api.example.com/api/auth/google');
+    expect(requests[0]?.body).toMatchObject({ idToken: 'google.id.token', nonce: obtainIdToken.mock.calls[0]?.[0] });
+    expect(requests[0]?.body.device).toMatchObject({ client: 'App' });
+    expect(await (await base.deviceSessions()).load()).toEqual(SESSION);
+  });
+
+  it('given no Google client, when composed, then Google sign-in is not offered', () => {
+    // Act
+    const context = createAppContext(services(), { storage, systemPrefersDark: false });
+
+    // Assert
+    expect(context.stores.googleSignIn.getState().status).toEqual({ state: 'unavailable' });
   });
 });

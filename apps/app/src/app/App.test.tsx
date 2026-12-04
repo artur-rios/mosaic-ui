@@ -4,6 +4,7 @@ import { createMemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { createStore } from 'zustand/vanilla';
 
+import type { GoogleSignInState } from '../stores/google-sign-in-store';
 import type { HomeState } from '../stores/home-store';
 import type { RegistrationState } from '../stores/registration-store';
 import type { SignInState } from '../stores/sign-in-store';
@@ -36,8 +37,19 @@ function renderApp(path: string, update = createUpdateStore(null)) {
     resend: () => Promise.resolve(),
     restart: () => undefined,
   }));
+  const googleSignIn = createStore<GoogleSignInState>()(() => ({
+    status: { state: 'idle', problem: null },
+    start: () => Promise.resolve(),
+    complete: () => new Promise<string>(() => undefined),
+    cancel: () => undefined,
+  }));
   const router = createMemoryRouter(appRoutes, { initialEntries: [path] });
-  render(<App router={router} context={{ version: '0.1.0', stores: { theme, home, update, registration, signIn } }} />);
+  render(
+    <App
+      router={router}
+      context={{ version: '0.1.0', stores: { theme, home, update, registration, signIn, googleSignIn } }}
+    />,
+  );
   return { router, theme };
 }
 
@@ -65,6 +77,22 @@ describe('App', () => {
 
     // Assert
     expect(await screen.findByRole('heading', { name: 'You are invited to Mosaic' })).toBeTruthy();
+  });
+
+  it("given Google's redirect back, when opened, then says it is signing in with Google", async () => {
+    // Act
+    renderApp('/sign-in/google#state=s&id_token=t');
+
+    // Assert
+    expect(await screen.findByRole('heading', { name: 'Signing in with Google' })).toBeTruthy();
+  });
+
+  it('given the sign-in path and a Google client, when opened, then offers Google beside the password', async () => {
+    // Act
+    renderApp('/sign-in');
+
+    // Assert
+    expect(await screen.findByRole('button', { name: 'Continue with Google' })).toBeTruthy();
   });
 
   it('given the vault setup path, when opened, then says the account is ready', async () => {

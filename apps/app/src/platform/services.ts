@@ -17,6 +17,7 @@ import {
 import type { Updater } from '../stores/update-store';
 import type { BuildConfig } from './build-config';
 import type { PlatformKind } from './detect';
+import type { GoogleClients, GoogleIdentity } from './google-identity';
 
 /** What a platform supplies to the composition root: its own implementations of the core's interfaces (IR-12). */
 export interface PlatformAdapters {
@@ -29,6 +30,8 @@ export interface PlatformAdapters {
   notifier: Notifier;
   /** The installed app's updater, where it has one (Windows and Linux). */
   updater?: Updater;
+  /** How the platform signs in to Google (UC-03), with the clients the build names; null when it names none for it. */
+  googleIdentity?: (clients: GoogleClients) => GoogleIdentity | null;
 }
 
 /** Everything the screens and stores reach the platform and the remotes through, made once at start. */
@@ -44,6 +47,11 @@ export interface AppServices {
   readonly server: (() => ServerRemote) | null;
   /** The configured server's account endpoints (UC-01 onwards), on the same client; null without a server. */
   readonly accounts: (() => AccountsClient) | null;
+  /**
+   * How this platform obtains a Google ID token (UC-03); null without a server, or when the build names no Google
+   * client for this platform: Google sign-in is then not offered.
+   */
+  readonly googleIdentity: GoogleIdentity | null;
   /** The device's records, opened and brought up to date (IR-13) the first time they are asked for. */
   readonly recordStore: () => Promise<RecordStore>;
   readonly vaultStore: () => Promise<VaultStore>;
@@ -107,6 +115,14 @@ export function createAppServices({ version, buildConfig, platform }: AppService
             accounts ??= new AccountsClient(serverClient(serverUrl));
             return accounts;
           },
+    googleIdentity:
+      serverUrl === null
+        ? null
+        : (platform.googleIdentity?.({
+            webClientId: buildConfig.googleClientId,
+            desktopClientId: buildConfig.googleDesktopClientId,
+            desktopClientSecret: buildConfig.googleDesktopClientSecret,
+          }) ?? null),
     recordStore: once(async () => {
       const store = createRecordStore(await platform.openSqlExecutor());
       await store.migrate();
