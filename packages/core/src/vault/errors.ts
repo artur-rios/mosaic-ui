@@ -7,6 +7,13 @@ export class PassphraseEmptyError extends MosaicError {
   }
 }
 
+/** The current passphrase was not entered (UC-12 step 1): the app asks for it. */
+export class CurrentPassphraseEmptyError extends MosaicError {
+  constructor() {
+    super('current-passphrase-empty', 'Enter the current vault passphrase.');
+  }
+}
+
 /** The two passphrase entries differ (UC-09 AF-01): the app asks again. */
 export class PassphraseMismatchError extends MosaicError {
   constructor() {

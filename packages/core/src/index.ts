@@ -40,6 +40,7 @@ export type * from './storage/sql-executor';
 export * from './storage/vault-path';
 export type * from './storage/vault-store';
 export * from './vault/agent-keys';
+export * from './vault/change-passphrase';
 export * from './vault/content-keys';
 export * from './vault/create-vault';
 export * from './vault/errors';
