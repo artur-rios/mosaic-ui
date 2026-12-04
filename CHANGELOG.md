@@ -127,3 +127,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   in a browser instead. `--json` answers `{"closed":true}`. A failed re-authentication exits 8
   (`reauthentication-failed`), an agent device 8, an account whose email the server does not know yet 7
   (`account-email-unknown`: sign in again first), and an unreachable server 6; in each case nothing is deleted.
+- Creating the vault's keys (UC-09): `/vault/new`, where registering or signing in leads when the account has no
+  vault, asks for a vault passphrase twice and warns that losing both it and the recovery key makes the vault
+  unrecoverable. The app then makes the vault key and the personal content key, wraps the vault key with keys Argon2id
+  derives from the passphrase and from a new recovery key (libsodium's moderate limits, kept in each envelope), and
+  shows the recovery key once, as eight groups of four characters, with the same warning. Once the User confirms they
+  saved it, the envelopes and the wrapped content key go to the server (`POST /api/vault`) and the keys into the
+  device's secure storage; the passphrase, the recovery key and every unwrapped key never leave the device. Two
+  passphrases that differ, or none, ask again; "Not now" forgets the keys and sends nothing; a vault another device
+  created meanwhile leads to `/vault/unlock`, which says so; and an unreachable server says turning on sync needs a
+  connection and keeps the same recovery key for a second try. Syncing the vault's items comes with UC-15.
+- Signing out, closing the account and a session found ended now remove the vault key and the content keys too.
+- `mosaic sign-in` now says, for an account without a vault, to create it in the Mosaic app: the CLI joins a vault
+  that exists and never creates one.

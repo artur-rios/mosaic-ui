@@ -560,8 +560,8 @@ describe('sign-in --google (UC-03)', () => {
 
 describe('formatSignIn', () => {
   it.each([
-    [false, 'Creating the vault'],
-    [true, 'Unlocking the vault'],
+    [false, 'This account has no vault yet: create it in the Mosaic app, then join it from here.'],
+    [true, 'Unlocking the vault is not available in this version yet.'],
   ])('given a sign-in (vault: %s), when formatted, then names the device and what comes next', (hasVault, next) => {
     // Act
     const text = formatSignIn({ accountId: 'account', deviceId: 'device', hasVault });
