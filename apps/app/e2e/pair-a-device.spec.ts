@@ -4,7 +4,7 @@ import { expect, test, type Browser, type Page } from '@playwright/test';
 
 // UC-11, pairing a device, through the web app, mosaic-api and the fake Heimdall, in two browser contexts: the first
 // signs in and creates the vault (UC-09), then adds a device and shows its code; the second, a new device that never
-// signed in, types the code, waits while the first approves it by name, then goes on to the vault's home signed in and
+// signed in, types the code, waits while the first approves it by name and the same security code on both, then goes on to the vault's home signed in and
 // holding the vault's keys (UC-10 step 6), without a password or the passphrase. A decline on the first device is said
 // on the second (AF-03). The service worker is kept out, as in the other journeys.
 
@@ -63,6 +63,11 @@ test("given a full device showing a code, when a new browser types it and is app
   const second = await newDevice(browser, code);
   const approval = page.getByRole('region', { name: 'Approve the device' });
   await expect(approval).toContainText('asks to join your vault as a full device', CLAIMED);
+  // Both devices show the same security code: the keys the first received are the second's own.
+  const shown = await second.page.getByLabel('Security code', { exact: true }).textContent();
+  expect(shown).toMatch(/^[0-9A-HJKMNP-TV-Z]{4}( [0-9A-HJKMNP-TV-Z]{4}){3}$/u);
+  await expect(approval.getByLabel('Security code', { exact: true })).toHaveText(shown ?? '');
+  await expect(approval).toContainText('Approve only if the new device shows the same code.');
 
   // Act
   await approval.getByRole('button', { name: 'Approve' }).click();

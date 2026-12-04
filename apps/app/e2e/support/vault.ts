@@ -1,5 +1,6 @@
 import { toBase64 } from '../../../../packages/core/src/encoding';
 import { AddDevice } from '../../../../packages/core/src/pairing/add-device';
+import { deviceFingerprint } from '../../../../packages/core/src/pairing/fingerprint';
 import { ServerPairing } from '../../../../packages/core/src/pairing/server-pairing';
 import { ServerClient } from '../../../../packages/core/src/remotes/server/server-client';
 import { ServerRemote } from '../../../../packages/core/src/remotes/server/server-remote';
@@ -46,15 +47,24 @@ export async function unlockedDeviceFor(email: string, passphrase: string): Prom
 
 /**
  * Approves the first device that asks to join `pairingId` from `adding`, reading the pairing every half second until
- * one asks or `timeoutMs` passes.
+ * one asks or `timeoutMs` passes; answers its name and the fingerprint of the keys it sent.
  */
-export async function approveWhenRequested(adding: AddDevice, pairingId: string, timeoutMs = 15_000): Promise<string> {
+export async function approveWhenRequested(
+  adding: AddDevice,
+  pairingId: string,
+  timeoutMs = 15_000,
+): Promise<{ name: string; fingerprint: string }> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const state = await adding.read(pairingId);
     if (state.status === 'Requested' && state.requester !== null) {
+      // The fingerprint of the keys this side received, which the new device shows of its own.
+      const fingerprint = await deviceFingerprint(
+        state.requester.encryptionPublicKey,
+        state.requester.signingPublicKey,
+      );
       await adding.approve(state);
-      return state.requester.name;
+      return { name: state.requester.name, fingerprint };
     }
     await new Promise((resolve) => setTimeout(resolve, 500));
   }

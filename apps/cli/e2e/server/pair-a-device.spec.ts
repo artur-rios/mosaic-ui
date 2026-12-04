@@ -6,14 +6,15 @@ import { expect, test } from '@playwright/test';
 
 import { approveWhenRequested, unlockedDeviceFor } from '../../../app/e2e/support/vault';
 import { WEB_ORIGIN } from '../../../app/e2e/support/web-origin';
-import { assertBuilt, mosaic, temporaryFolders } from '../mosaic';
+import { assertBuilt, mosaic, mosaicInTerminal, temporaryFolders } from '../mosaic';
 
 // UC-11 through the built executable, the new device's side: an unlocked full device of the account opens a pairing
 // through the server, as the app does, and the CLI types its code with `mosaic pair`, waits while that device approves
 // it, then claims its device session and the vault key sealed to it, holding the same vault key in its key file and
 // signed in as a device of the account. A declined pairing is refused and keeps nothing (AF-03); a code that names no
 // pairing is refused (AF-02); without the code under --no-input it fails naming --code (FR-CL-10). The code is never in
-// the output: checked by inclusion, so no failure message shows it.
+// the output: checked by inclusion, so no failure message shows it. A CLI that holds the vault adds another with
+// `mosaic device add` at a terminal: both show the same security code, and the new one holds the same vault key.
 
 const PASSPHRASE = 'a long and quiet river at night';
 const VAULT_KEYS_SECRET = 'mosaic.vault-keys';
@@ -61,9 +62,12 @@ test('given a pairing opened by an unlocked device, when the CLI pairs with its 
 
   // Assert
   expect(result.exitCode).toBe(0);
-  expect(requester).toBe('Build box');
+  expect(requester.name).toBe('Build box');
   const report = JSON.parse(result.stdout) as Record<string, unknown>;
   expect(report).toMatchObject({ paired: true, deviceKind: 'Full', contentKeyIds: [] });
+  // The security code the CLI showed is the one the approving device computed from the keys it received.
+  expect(report.fingerprint).toBe(requester.fingerprint);
+  expect(result.stderr).toContain(`Security code: ${requester.fingerprint}.`);
   expect(result.stderr).toContain('"code":"pairing-waiting"');
   const secrets = await secretsIn(cli.keyFile);
   const vaultKey = (JSON.parse(secrets[VAULT_KEYS_SECRET] ?? '{}') as { vaultKey?: string }).vaultKey;
@@ -128,4 +132,53 @@ test('given --no-input without --code, when the CLI pairs, then it fails naming 
   // Assert
   expect(result.exitCode).toBe(2);
   expect(result.stderr).toContain('--code');
+});
+
+test('given an unlocked CLI adding a device at a terminal, when another CLI pairs with its code and it is approved, then both show the same security code and the new one holds the same vault key', async () => {
+  // Arrange
+  const email = `known.${randomUUID()}@example.com`;
+  const created = await unlockedDeviceFor(email, PASSPHRASE);
+  const adder = await newCli();
+  const signIn = await mosaic(['sign-in', '--no-input', '--email', email, '--password-stdin'], adder.home, {
+    env: adder.env,
+    input: 'correct horse battery',
+  });
+  expect(signIn.exitCode).toBe(0);
+  const unlock = await mosaic(['vault', 'unlock', '--json', '--no-input', '--passphrase-stdin'], adder.home, {
+    env: adder.env,
+    input: `${PASSPHRASE}\n`,
+  });
+  expect(unlock.exitCode).toBe(0);
+  const joiner = await newCli();
+  const adding = mosaicInTerminal(['device', 'add', '--json'], adder.home, { env: adder.env });
+  const code = (await adding.waitFor(/type ([2-9A-HJKMNP-Z]{4}-[2-9A-HJKMNP-Z]{4})\./u))[1] ?? '';
+
+  // Act
+  const pairing = mosaic(['pair', '--json', '--no-input', '--code', code], joiner.home, { env: joiner.env });
+  const shown = (await adding.waitFor(/Security code: ([0-9A-Z]{4}(?: [0-9A-Z]{4}){3})\./u))[1];
+  await adding.waitFor(/Approve this device\? \[y\/N\]/u);
+  adding.type('y\n');
+  const [added, paired] = await Promise.all([adding.done, pairing]);
+
+  // Assert
+  expect(added.exitCode).toBe(0);
+  expect(paired.exitCode).toBe(0);
+  const result = added.output.split('\n').find((line) => line.startsWith('{"approved"'));
+  expect(JSON.parse(result ?? '{}')).toMatchObject({ approved: true, deviceKind: 'Full', fingerprint: shown });
+  expect((JSON.parse(paired.stdout) as { fingerprint?: string }).fingerprint).toBe(shown);
+  const secrets = await secretsIn(joiner.keyFile);
+  const vaultKey = (JSON.parse(secrets[VAULT_KEYS_SECRET] ?? '{}') as { vaultKey?: string }).vaultKey;
+  expect(vaultKey === created.vaultKey).toBe(true);
+});
+
+test('given --no-input, when the CLI adds a device, then it fails saying approval needs a terminal and exits 2', async () => {
+  // Arrange
+  const cli = await newCli();
+
+  // Act
+  const result = await mosaic(['device', 'add', '--json', '--no-input'], cli.home, { env: cli.env });
+
+  // Assert
+  expect(result.exitCode).toBe(2);
+  expect(result.stderr).toContain('No option approves it for you.');
 });
