@@ -5,6 +5,7 @@ import { createMemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
+import type { AccountState } from '../stores/account-store';
 import type { GoogleSignInState } from '../stores/google-sign-in-store';
 import type { HomeState } from '../stores/home-store';
 import type { PasswordResetState } from '../stores/password-reset-store';
@@ -69,13 +70,18 @@ function renderApp(
     openLink: () => undefined,
     submit: () => Promise.resolve(),
   }));
+  const account = createStore<AccountState>()(() => ({
+    status: { state: 'idle' },
+    load: () => Promise.resolve(),
+    forget: () => undefined,
+  }));
   const router = createMemoryRouter(appRoutes, { initialEntries: [path] });
   render(
     <App
       router={router}
       context={{
         version: '0.1.0',
-        stores: { theme, home, update, registration, signIn, googleSignIn, passwordReset, session, signOut },
+        stores: { theme, home, update, registration, signIn, googleSignIn, passwordReset, session, signOut, account },
       }}
     />,
   );
@@ -396,5 +402,37 @@ describe('Signing out (UC-06)', () => {
     // Assert
     expect(router.state.location.pathname).toBe('/');
     expect(screen.queryByText('This device is signed out.')).toBeNull();
+  });
+});
+
+describe('Viewing the account (UC-07)', () => {
+  it('given a signed-in device, when a screen is shown, then the header links the account screen', async () => {
+    // Arrange
+    const { router } = renderSignedIn('/vault/new', withPending(0));
+
+    // Act
+    await userEvent.click(await screen.findByRole('link', { name: 'Account' }));
+
+    // Assert
+    expect(router.state.location.pathname).toBe('/account');
+    expect(await screen.findByRole('heading', { name: 'Your account' })).toBeTruthy();
+  });
+
+  it('given a signed-out device, when a screen is shown, then the header does not link the account screen', async () => {
+    // Act
+    renderApp('/');
+
+    // Assert
+    expect(await screen.findByRole('link', { name: 'Sign in' })).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'Account' })).toBeNull();
+  });
+
+  it('given the privacy path, when opened, then shows the privacy notice (FR-AC-16)', async () => {
+    // Act
+    renderApp('/privacy');
+
+    // Assert
+    expect(await screen.findByRole('heading', { name: 'Privacy notice' })).toBeTruthy();
+    expect(screen.getByText(/keeps a copy of your name and email address/u)).toBeTruthy();
   });
 });

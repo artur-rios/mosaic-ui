@@ -1,0 +1,185 @@
+import type { AccountDetails } from '@mosaic/core';
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { createMemoryRouter, RouterProvider } from 'react-router';
+import { describe, expect, it, vi } from 'vitest';
+import { createStore } from 'zustand/vanilla';
+
+import type { AccountState, AccountStatus } from '../stores/account-store';
+import { AccountScreen } from './AccountScreen';
+import { ACCOUNT_PATH, PRIVACY_PATH, SIGN_IN_PATH } from './paths';
+
+const details: AccountDetails = {
+  name: 'Ada Lovelace',
+  email: 'ada@example.com',
+  createdAt: '2026-12-01T12:00:00+00:00',
+  plan: null,
+  storage: { storedBytes: 1536, quotaBytes: null },
+};
+
+function loaded(changes: Partial<AccountDetails> = {}, current = true): AccountStatus {
+  return {
+    state: 'loaded',
+    reading: { details: { ...details, ...changes }, fetchedAt: '2026-12-03T12:00:00.000Z', current },
+  };
+}
+
+function show(status: AccountStatus) {
+  const load = vi.fn(() => Promise.resolve());
+  const store = createStore<AccountState>()(() => ({ status, load, forget: () => undefined }));
+  const router = createMemoryRouter(
+    [
+      { path: ACCOUNT_PATH, element: <AccountScreen store={store} /> },
+      { path: PRIVACY_PATH, element: <h1>Privacy</h1> },
+      { path: SIGN_IN_PATH, element: <h1>Sign in</h1> },
+    ],
+    { initialEntries: [ACCOUNT_PATH] },
+  );
+  render(<RouterProvider router={router} />);
+  return { load, router };
+}
+
+function detail(term: string): string | null {
+  const dt = screen.getByText(term, { selector: 'dt' });
+  return dt.nextElementSibling?.textContent ?? null;
+}
+
+describe('AccountScreen', () => {
+  it('given the account screen opens, when shown, then it reads the account (UC-07 step 1)', () => {
+    // Act
+    const { load } = show({ state: 'idle' });
+
+    // Assert
+    expect(load).toHaveBeenCalledOnce();
+  });
+
+  it('given the account is loading, when shown, then says so', () => {
+    // Act
+    show({ state: 'loading' });
+
+    // Assert
+    expect(screen.getByRole('status').textContent).toBe('Loading your account…');
+  });
+
+  it('given the details, when shown, then shows the name, email, creation date and storage (step 3)', () => {
+    // Act
+    show(loaded());
+
+    // Assert
+    expect(screen.getByRole('heading', { name: 'Your account' })).toBeTruthy();
+    expect(detail('Name')).toBe('Ada Lovelace');
+    expect(detail('Email')).toBe('ada@example.com');
+    expect(detail('Created')).toBe('December 1, 2026');
+    expect(detail('Storage')).toBe('1.5 KB stored, no limit');
+    expect(screen.queryByText(/may be out of date/u)).toBeNull();
+  });
+
+  it('given a server without payments, when shown, then there is no plan (FR-BL-14)', () => {
+    // Act
+    show(loaded({ plan: null }));
+
+    // Assert
+    expect(screen.queryByText('Plan', { selector: 'dt' })).toBeNull();
+  });
+
+  it('given a quota, when shown, then the storage reads against it', () => {
+    // Act
+    show(loaded({ storage: { storedBytes: 1073741824, quotaBytes: 5368709120 } }));
+
+    // Assert
+    expect(detail('Storage')).toBe('1 GB of 5 GB stored');
+  });
+
+  it('given a plan that renews, when shown, then shows the plan and its renewal date', () => {
+    // Act
+    show(loaded({ plan: { plan: 'SyncPlus', renewsAt: '2027-01-01T12:00:00+00:00' } }));
+
+    // Assert
+    expect(detail('Plan')).toBe('Sync Plus');
+    expect(detail('Renews')).toBe('January 1, 2027');
+  });
+
+  it('given a server with payments and no subscription, when shown, then says there is no plan yet', () => {
+    // Act
+    show(loaded({ plan: { plan: null, renewsAt: null } }));
+
+    // Assert
+    expect(detail('Plan')).toBe('No plan yet');
+    expect(screen.queryByText('Renews', { selector: 'dt' })).toBeNull();
+  });
+
+  it('given an account whose name and email are not known yet, when shown, then says they come with the next sign-in', () => {
+    // Act
+    show(loaded({ name: null, email: null }));
+
+    // Assert
+    expect(detail('Name')).toBe('Not known yet: it shows after your next sign-in.');
+    expect(detail('Email')).toBe('Not known yet: it shows after your next sign-in.');
+  });
+
+  it('given details kept from before while offline, when shown, then says they may be out of date (AF-01)', () => {
+    // Act
+    show(loaded({}, false));
+
+    // Assert
+    expect(screen.getByRole('status').textContent).toBe(
+      'You are offline. These details were received on December 3, 2026 and may be out of date.',
+    );
+    expect(detail('Name')).toBe('Ada Lovelace');
+  });
+
+  it('given the details, when shown, then links the privacy notice (FR-AC-16)', async () => {
+    // Arrange
+    const { router } = show(loaded());
+
+    // Act
+    await userEvent.click(screen.getByRole('link', { name: 'Privacy notice' }));
+
+    // Assert
+    expect(router.state.location.pathname).toBe(PRIVACY_PATH);
+  });
+
+  it('given this version, when shown, then the devices, passphrase and closing the account are not available yet', () => {
+    // Act
+    show(loaded());
+
+    // Assert
+    const links = within(screen.getByRole('navigation', { name: 'Account' }));
+    for (const name of ['Devices', 'Vault passphrase', 'Close the account']) {
+      expect(links.getByRole('button', { name })).toHaveProperty('disabled', true);
+    }
+    expect(links.getAllByText('Not available in this version yet.')).toHaveLength(3);
+  });
+
+  it.each([
+    ['remote-unavailable', 'The server cannot be reached, and this device has no account details from before.'],
+    ['remote-timeout', 'The server cannot be reached, and this device has no account details from before.'],
+    ['agent-device-refused', 'An agent device cannot read the account. Use a full device.'],
+    ['no-server', 'This app has no server to read the account from.'],
+    ['unexpected', 'Your account cannot be shown right now. Try again later.'],
+  ])('given the account failed with %s, when shown, then says why and offers to try again', async (code, message) => {
+    // Arrange
+    const { load } = show({ state: 'failed', code });
+
+    // Act
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+
+    // Assert
+    expect(screen.getByRole('alert').textContent).toBe(message);
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['not-signed-in', 'remote-unauthorized', 'session-ended'])(
+    'given the device is not signed in (%s), when shown, then asks to sign in',
+    async (code) => {
+      // Arrange
+      const { router } = show({ state: 'failed', code });
+
+      // Act
+      await userEvent.click(screen.getByRole('link', { name: 'Sign in' }));
+
+      // Assert
+      expect(router.state.location.pathname).toBe(SIGN_IN_PATH);
+    },
+  );
+});

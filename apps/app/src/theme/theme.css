@@ -61,7 +61,8 @@ a {
   color: inherit;
 }
 
-.shell-sign-in {
+.shell-sign-in,
+.shell-account {
   margin-left: auto;
 }
 
@@ -149,4 +150,31 @@ button:disabled {
   display: flex;
   justify-content: flex-end;
   gap: 0.5rem;
+}
+
+/* The account screen (UC-07): its details as a two-column list, and the entries that come later. */
+.account-details {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.5rem 1rem;
+}
+
+.account-details dt {
+  color: var(--mosaic-muted);
+}
+
+.account-details dd {
+  margin: 0;
+}
+
+.account-stale {
+  color: var(--mosaic-muted);
+}
+
+.account-links {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding-left: 0;
+  list-style: none;
 }

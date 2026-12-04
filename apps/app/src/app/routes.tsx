@@ -1,9 +1,12 @@
 import type { RouteObject } from 'react-router';
 
+import { AccountScreen } from '../screens/AccountScreen';
 import { GOOGLE_CALLBACK_PATH, GoogleCallbackScreen } from '../screens/GoogleCallbackScreen';
 import { HomeScreen } from '../screens/HomeScreen';
 import { InvitationScreen, VAULT_SETUP_PATH } from '../screens/InvitationScreen';
 import { NotFoundScreen } from '../screens/NotFoundScreen';
+import { ACCOUNT_PATH, PRIVACY_PATH } from '../screens/paths';
+import { PrivacyScreen } from '../screens/PrivacyScreen';
 import { FORGOT_PASSWORD_PATH, ForgotPasswordScreen } from '../screens/ForgotPasswordScreen';
 import { RESET_PASSWORD_PATH, ResetPasswordScreen } from '../screens/ResetPasswordScreen';
 import { SIGN_IN_PATH, SignInScreen, UNLOCK_VAULT_PATH } from '../screens/SignInScreen';
@@ -46,6 +49,11 @@ function GoogleCallbackRoute() {
   return <GoogleCallbackScreen store={stores.googleSignIn} />;
 }
 
+function AccountRoute() {
+  const { stores } = useAppContext();
+  return <AccountScreen store={stores.account} />;
+}
+
 /** The app's routes: the same in a browser and in the Tauri shell. */
 export const appRoutes: RouteObject[] = [
   {
@@ -59,6 +67,8 @@ export const appRoutes: RouteObject[] = [
       { path: GOOGLE_CALLBACK_PATH, element: <GoogleCallbackRoute /> },
       { path: VAULT_SETUP_PATH, element: <VaultSetupScreen /> },
       { path: UNLOCK_VAULT_PATH, element: <UnlockVaultScreen /> },
+      { path: ACCOUNT_PATH, element: <AccountRoute /> },
+      { path: PRIVACY_PATH, element: <PrivacyScreen /> },
       { path: '*', element: <NotFoundScreen /> },
     ],
   },

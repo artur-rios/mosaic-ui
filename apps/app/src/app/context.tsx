@@ -1,6 +1,7 @@
 import { createContext, useContext } from 'react';
 import type { StoreApi } from 'zustand/vanilla';
 
+import type { AccountState } from '../stores/account-store';
 import type { GoogleSignInState } from '../stores/google-sign-in-store';
 import type { HomeState } from '../stores/home-store';
 import type { PasswordResetState } from '../stores/password-reset-store';
@@ -22,6 +23,7 @@ export interface AppStores {
   passwordReset: StoreApi<PasswordResetState>;
   session: StoreApi<SessionState>;
   signOut: StoreApi<SignOutState>;
+  account: StoreApi<AccountState>;
 }
 
 export interface AppContextValue {

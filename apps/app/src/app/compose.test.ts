@@ -501,4 +501,51 @@ describe('createAppContext', () => {
     expect(context.stores.session.getState().ended).toBe(true);
     expect(context.stores.signIn.getState().status).toMatchObject({ state: 'credentials' });
   });
+
+  it('given the account shown on a signed-in device, when it signs out, then the account screen forgets it (UC-07, UC-06)', async () => {
+    // Arrange
+    const account = {
+      name: 'Ada Lovelace',
+      email: 'ada@example.com',
+      createdAt: '2026-12-01T09:30:00+00:00',
+      plan: null,
+      storage: { storedBytes: 0, quotaBytes: null },
+    };
+    const fetch: FetchLike = (url) =>
+      Promise.resolve(new Response(url.endsWith('/api/accounts/me') ? JSON.stringify({ data: account }) : '{}'));
+    const base = createAppServices({
+      version: '0.1.0',
+      buildConfig: {
+        serverUrl: 'https://api.example.com',
+        googleClientId: null,
+        googleDesktopClientId: null,
+        googleDesktopClientSecret: null,
+        dropboxAppKey: null,
+        microsoftClientId: null,
+      },
+      platform: memoryPlatform('web', { fetch }),
+    });
+    await (await base.deviceSessions()).save({ ...SESSION, accessTokenExpiresAt: '2999-01-01T00:00:00Z' });
+    const context = createAppContext(base, { storage, systemPrefersDark: false });
+    await context.stores.account.getState().load();
+    const before = context.stores.account.getState().status;
+
+    // Act
+    await context.stores.signOut.getState().start();
+
+    // Assert
+    expect(before).toMatchObject({ state: 'loaded', reading: { details: account, current: true } });
+    expect(context.stores.account.getState().status).toEqual({ state: 'idle' });
+  });
+
+  it('given no server, when the account is loaded, then it says there is no server', async () => {
+    // Arrange
+    const context = createAppContext(services(), { storage, systemPrefersDark: false });
+
+    // Act
+    await context.stores.account.getState().load();
+
+    // Assert
+    expect(context.stores.account.getState().status).toEqual({ state: 'failed', code: 'no-server' });
+  });
 });

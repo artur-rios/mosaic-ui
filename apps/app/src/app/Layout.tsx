@@ -2,6 +2,7 @@ import { Link, Navigate, Outlet, useLocation } from 'react-router';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
+import { ACCOUNT_PATH } from '../screens/paths';
 import { SIGN_IN_PATH } from '../screens/SignInScreen';
 import type { SessionState } from '../stores/session-store';
 import { parseThemePreference } from '../theme/theme';
@@ -31,7 +32,8 @@ function SessionEndedNotice({ store }: { store: StoreApi<SessionState> }) {
 }
 
 /**
- * The shell around every screen: the app's name, signing in or out (UC-06), the theme choice and the screen itself.
+ * The shell around every screen: the app's name, the account (UC-07) and signing in or out (UC-06) when signed in,
+ * the theme choice and the screen itself.
  */
 export function Layout() {
   const { stores } = useAppContext();
@@ -46,7 +48,12 @@ export function Layout() {
           Mosaic
         </Link>
         {signedIn ? (
-          <SignOutButton store={stores.signOut} />
+          <>
+            <Link to={ACCOUNT_PATH} className="shell-account">
+              Account
+            </Link>
+            <SignOutButton store={stores.signOut} />
+          </>
         ) : (
           <Link to={SIGN_IN_PATH} className="shell-sign-in">
             Sign in
