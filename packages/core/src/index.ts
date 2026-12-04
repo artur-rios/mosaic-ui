@@ -12,6 +12,7 @@ export * from './encoding';
 export * from './errors';
 export * from './pairing/add-device';
 export * from './pairing/errors';
+export * from './pairing/fingerprint';
 export * from './pairing/join-by-pairing';
 export * from './pairing/pairing-code';
 export type * from './pairing/pairing-remote';

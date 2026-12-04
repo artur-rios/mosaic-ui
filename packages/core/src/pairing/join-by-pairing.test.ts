@@ -27,6 +27,7 @@ import {
   PairingNotFoundError,
   SealedKeyUnreadableError,
 } from './errors';
+import { deviceFingerprint } from './fingerprint';
 import { JoinByPairing, type JoiningDevice } from './join-by-pairing';
 
 const APP: JoiningDevice = { name: 'New laptop', platform: 'Linux', client: 'App' };
@@ -82,6 +83,24 @@ async function setUp(options: { remote?: MemoryRemote } = {}) {
 }
 
 describe('JoinByPairing', () => {
+  it("given a request, when asked, then the pending pairing carries this device's fingerprint, the one the opening device computes from the keys it received", async () => {
+    // Arrange
+    const t = await setUp();
+    const opened = await t.adding.open('Full');
+
+    // Act
+    const pending = await t.joining.request({ code: opened.code }, APP);
+
+    // Assert
+    expect(pending.fingerprint).toBe(
+      await deviceFingerprint(t.deviceKeys.encryptionPublicKey, t.deviceKeys.signingPublicKey),
+    );
+    const requester = (await t.adding.read(opened.pairingId)).requester;
+    expect(
+      requester === null ? null : await deviceFingerprint(requester.encryptionPublicKey, requester.signingPublicKey),
+    ).toBe(pending.fingerprint);
+  });
+
   it('given a full pairing approved while the new device waits, when it completes, then it holds the vault keys and its session, and sync is told', async () => {
     // Arrange
     const t = await setUp();

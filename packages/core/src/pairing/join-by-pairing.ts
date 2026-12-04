@@ -8,6 +8,7 @@ import { openSealedKey } from '../vault/sealed-keys';
 import { unwrapContentKey, wipe } from '../vault/vault-crypto';
 import type { VaultKeyStore } from '../vault/vault-keys';
 import { SealedKeyUnreadableError } from './errors';
+import { deviceFingerprint } from './fingerprint';
 import type { PairingDeviceKind, PairingGuest, PairingSecret, SealedKeyGrant } from './pairing-remote';
 
 /** How often the new device asks whether the User decided: well inside the server's per-pairing claim budget. */
@@ -43,6 +44,11 @@ export interface PendingPairing {
   claimToken: string;
   deviceKind: PairingDeviceKind;
   expiresAt: Date;
+  /**
+   * This device's fingerprint (deviceFingerprint), which it shows while it waits: the User approves it on the other
+   * device only when that one shows the same.
+   */
+  fingerprint: string;
 }
 
 /** A device that joined: its account, itself, what it is, and an agent device's projects' content key identifiers. */
@@ -84,7 +90,8 @@ export class JoinByPairing {
       encryptionPublicKey: keys.encryptionPublicKey,
       signingPublicKey: keys.signingPublicKey,
     });
-    return { ...request };
+    const fingerprint = await deviceFingerprint(keys.encryptionPublicKey, keys.signingPublicKey);
+    return { ...request, fingerprint };
   }
 
   /**
