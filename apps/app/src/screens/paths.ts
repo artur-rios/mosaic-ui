@@ -33,3 +33,6 @@ export const ADD_DEVICE_PATH = '/devices/add';
 
 /** Joining the vault from another device (UC-11): the code typed on the new device. */
 export const PAIR_DEVICE_PATH = '/pair';
+
+/** Changing the vault passphrase (UC-12), from the account screen. */
+export const CHANGE_PASSPHRASE_PATH = '/vault/passphrase';

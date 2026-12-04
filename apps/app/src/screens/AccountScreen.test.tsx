@@ -7,7 +7,14 @@ import { createStore } from 'zustand/vanilla';
 
 import type { AccountState, AccountStatus } from '../stores/account-store';
 import { AccountScreen } from './AccountScreen';
-import { ACCOUNT_PATH, ADD_DEVICE_PATH, CLOSE_ACCOUNT_PATH, PRIVACY_PATH, SIGN_IN_PATH } from './paths';
+import {
+  ACCOUNT_PATH,
+  ADD_DEVICE_PATH,
+  CHANGE_PASSPHRASE_PATH,
+  CLOSE_ACCOUNT_PATH,
+  PRIVACY_PATH,
+  SIGN_IN_PATH,
+} from './paths';
 
 const details: AccountDetails = {
   name: 'Ada Lovelace',
@@ -32,6 +39,7 @@ function show(status: AccountStatus) {
       { path: ACCOUNT_PATH, element: <AccountScreen store={store} /> },
       { path: PRIVACY_PATH, element: <h1>Privacy</h1> },
       { path: CLOSE_ACCOUNT_PATH, element: <h1>Close the account</h1> },
+      { path: CHANGE_PASSPHRASE_PATH, element: <h1>Change the vault passphrase</h1> },
       { path: SIGN_IN_PATH, element: <h1>Sign in</h1> },
     ],
     { initialEntries: [ACCOUNT_PATH] },
@@ -140,16 +148,29 @@ describe('AccountScreen', () => {
     expect(router.state.location.pathname).toBe(PRIVACY_PATH);
   });
 
-  it('given this version, when shown, then the devices and the passphrase are not available yet', () => {
+  it('given this version, when shown, then the devices are not available yet', () => {
     // Act
     show(loaded());
 
     // Assert
     const links = within(screen.getByRole('navigation', { name: 'Account' }));
-    for (const name of ['Devices', 'Vault passphrase']) {
-      expect(links.getByRole('button', { name })).toHaveProperty('disabled', true);
-    }
-    expect(links.getAllByText('Not available in this version yet.')).toHaveLength(2);
+    expect(links.getByRole('button', { name: 'Devices' })).toHaveProperty('disabled', true);
+    expect(links.getAllByText('Not available in this version yet.')).toHaveLength(1);
+  });
+
+  it('given the account screen, when changing the vault passphrase is chosen, then the change opens (UC-12 step 1)', async () => {
+    // Arrange
+    const { router } = show(loaded());
+
+    // Act
+    await userEvent.click(
+      within(screen.getByRole('navigation', { name: 'Account' })).getByRole('link', {
+        name: 'Change the vault passphrase',
+      }),
+    );
+
+    // Assert
+    expect(router.state.location.pathname).toBe(CHANGE_PASSPHRASE_PATH);
   });
 
   it('given the account screen, when adding a device is chosen, then the pairing opens (UC-11 step 1)', () => {

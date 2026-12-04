@@ -4,6 +4,7 @@ import {
   ServerRemote,
   VaultCreation,
   VaultKeyStore,
+  VaultPassphraseChange,
   VaultUnlock,
   type DeviceSession,
   type FetchLike,
@@ -711,5 +712,44 @@ describe('createAppContext vault unlock (UC-10)', () => {
 
     // Assert
     expect(context.stores.vaultUnlock.getState().status).toEqual({ state: 'entering', problem: { kind: 'no-server' } });
+  });
+});
+
+describe('createAppContext vault passphrase change (UC-12)', () => {
+  it('given a passphrase changed, when the device signs out, then the change screen starts afresh', async () => {
+    // Arrange
+    const remote = new MemoryRemote();
+    const limits = { opsLimit: 1, memLimit: 8192 };
+    const keys = new VaultKeyStore(new MemorySecureStorage());
+    const creation = new VaultCreation({ remote: () => remote, keys: () => Promise.resolve(keys), limits });
+    await (await creation.prepare('a quiet river', 'a quiet river')).store();
+    const change = new VaultPassphraseChange({ remote: () => remote, keys: () => Promise.resolve(keys), limits });
+    const context = createAppContext(services({ vaultPassphraseChange: () => change }), {
+      storage,
+      systemPrefersDark: false,
+    });
+    await context.stores.changePassphrase.getState().change('a quiet river', 'a windy hill', 'a windy hill');
+    const changed = context.stores.changePassphrase.getState().status;
+
+    // Act
+    await context.stores.signOut.getState().start();
+
+    // Assert
+    expect(changed).toEqual({ state: 'changed' });
+    expect(context.stores.changePassphrase.getState().status).toEqual({ state: 'entering', problem: null });
+  });
+
+  it('given no server, when the passphrase is changed, then the change says there is none', async () => {
+    // Arrange
+    const context = createAppContext(services(), { storage, systemPrefersDark: false });
+
+    // Act
+    await context.stores.changePassphrase.getState().change('a quiet river', 'a windy hill', 'a windy hill');
+
+    // Assert
+    expect(context.stores.changePassphrase.getState().status).toEqual({
+      state: 'entering',
+      problem: { kind: 'no-server' },
+    });
   });
 });

@@ -3,6 +3,7 @@ import type { StoreApi } from 'zustand/vanilla';
 
 import type { AccountState } from '../stores/account-store';
 import type { AddDeviceState } from '../stores/add-device-store';
+import type { ChangePassphraseState } from '../stores/change-passphrase-store';
 import type { CloseAccountState } from '../stores/close-account-store';
 import type { GoogleSignInState } from '../stores/google-sign-in-store';
 import type { HomeState } from '../stores/home-store';
@@ -32,6 +33,7 @@ export interface AppStores {
   closeAccount: StoreApi<CloseAccountState>;
   vaultSetup: StoreApi<VaultSetupState>;
   vaultUnlock: StoreApi<VaultUnlockState>;
+  changePassphrase: StoreApi<ChangePassphraseState>;
   addDevice: StoreApi<AddDeviceState>;
   pairDevice: StoreApi<PairDeviceState>;
 }
