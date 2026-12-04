@@ -22,10 +22,10 @@ export function anonymousAccounts(): AccountsClient {
   return new AccountsClient(new ServerClient({ baseUrl: WEB_ORIGIN }));
 }
 
-/** Signs a new device of a new account in, with a password, and answers its session. */
-export async function signInDevice(): Promise<DeviceSession> {
+/** Signs a new device in with a password, of a new account or of `email`'s, and answers its session. */
+export async function signInDevice(email = `known.${randomUUID()}@example.com`): Promise<DeviceSession> {
   const result = await anonymousAccounts().signIn({
-    email: `known.${randomUUID()}@example.com`,
+    email,
     password: PASSWORD,
     device: {
       name: 'End-to-end',

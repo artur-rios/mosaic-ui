@@ -10,6 +10,9 @@ export const VAULT_SETUP_PATH = '/vault/new';
 /** Where a signed-in device whose account has a vault goes next: unlocking it (UC-10). */
 export const UNLOCK_VAULT_PATH = '/vault/unlock';
 
+/** Where a device that holds the vault's keys goes: the vault's home, the home screen until Today replaces it (UC-38). */
+export const VAULT_HOME_PATH = '/';
+
 /** Where a forgotten password is reset from: asking for the email with the link (UC-04). */
 export const FORGOT_PASSWORD_PATH = '/forgot-password';
 

@@ -4,6 +4,7 @@ import {
   ServerRemote,
   VaultCreation,
   VaultKeyStore,
+  VaultUnlock,
   type DeviceSession,
   type FetchLike,
 } from '@mosaic/core';
@@ -669,5 +670,46 @@ describe('createAppContext vault setup (UC-09)', () => {
 
     // Assert
     expect(context.stores.vaultSetup.getState().status).toEqual({ state: 'choosing', problem: { kind: 'no-server' } });
+  });
+});
+
+describe('createAppContext vault unlock (UC-10)', () => {
+  it('given a vault unlocked, when the device signs out, then unlocking checks again', async () => {
+    // Arrange
+    const remote = new MemoryRemote();
+    const limits = { opsLimit: 1, memLimit: 8192 };
+    const creation = new VaultCreation({
+      remote: () => remote,
+      keys: () => Promise.resolve(new VaultKeyStore(new MemorySecureStorage())),
+      limits,
+    });
+    await (await creation.prepare('a quiet river', 'a quiet river')).store();
+    const unlock = new VaultUnlock({
+      remote: () => remote,
+      keys: () => Promise.resolve(new VaultKeyStore(new MemorySecureStorage())),
+    });
+    const context = createAppContext(services({ vaultUnlock: () => unlock }), { storage, systemPrefersDark: false });
+    await context.stores.vaultUnlock.getState().check();
+    await context.stores.vaultUnlock.getState().unlock('a quiet river');
+    const unlocked = context.stores.vaultUnlock.getState().status;
+
+    // Act
+    await context.stores.signOut.getState().start();
+
+    // Assert
+    expect(unlocked).toEqual({ state: 'unlocked' });
+    expect(context.stores.vaultUnlock.getState().status).toEqual({ state: 'checking' });
+  });
+
+  it('given no server, when the vault is unlocked, then unlocking says there is none', async () => {
+    // Arrange
+    const context = createAppContext(services(), { storage, systemPrefersDark: false });
+    await context.stores.vaultUnlock.getState().check();
+
+    // Act
+    await context.stores.vaultUnlock.getState().unlock('a quiet river');
+
+    // Assert
+    expect(context.stores.vaultUnlock.getState().status).toEqual({ state: 'entering', problem: { kind: 'no-server' } });
   });
 });

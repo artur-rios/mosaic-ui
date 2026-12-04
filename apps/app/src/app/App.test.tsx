@@ -17,6 +17,7 @@ import { createSignOutStore, type SignOutState } from '../stores/sign-out-store'
 import { createThemeStore } from '../stores/theme-store';
 import { createUpdateStore } from '../stores/update-store';
 import { createVaultSetupStore } from '../stores/vault-setup-store';
+import { createVaultUnlockStore } from '../stores/vault-unlock-store';
 import { App } from './App';
 import { appRoutes } from './routes';
 
@@ -101,6 +102,7 @@ function renderApp(
           account,
           closeAccount,
           vaultSetup: createVaultSetupStore({ creation: null }),
+          vaultUnlock: createVaultUnlockStore({ unlock: null }),
         },
       }}
     />,
@@ -185,12 +187,13 @@ describe('App', () => {
     expect(screen.getByRole('form', { name: 'Sign in' })).toBeTruthy();
   });
 
-  it('given the vault unlock path, when opened, then says the device is signed in', async () => {
+  it('given the vault unlock path, when opened, then asks for the vault passphrase', async () => {
     // Act
     renderApp('/vault/unlock');
 
     // Assert
-    expect(await screen.findByRole('heading', { name: 'You are signed in' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Unlock your vault' })).toBeTruthy();
+    expect(await screen.findByLabelText('Vault passphrase')).toBeTruthy();
   });
 
   it('given any screen, when the shell is shown, then it links to signing in', async () => {

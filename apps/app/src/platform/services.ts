@@ -14,6 +14,7 @@ import {
   SignOut,
   VaultCreation,
   VaultKeyStore,
+  VaultUnlock,
   type AccountCache,
   type Argon2idLimits,
   type DeviceKeys,
@@ -110,6 +111,12 @@ export interface AppServices {
    * and the keys into secure storage. Null without a server, until a folder or a drive can be the remote (UC-56).
    */
   readonly vaultCreation: (() => VaultCreation) | null;
+  /**
+   * Unlocking the vault (UC-10) on the configured server: the envelopes and the content keys come from the server, are
+   * opened on the device with the passphrase, and the keys go into secure storage. Null without a server, until a folder
+   * or a drive can be the remote (UC-56).
+   */
+  readonly vaultUnlock: (() => VaultUnlock) | null;
   readonly notifier: Notifier;
   /** Null on the platforms without one. */
   readonly updater: Updater | null;
@@ -297,6 +304,15 @@ export function createAppServices({
               remote: () => serverRemote(serverUrl),
               keys: async () => new VaultKeyStore(await secureStorage()),
               limits: argon2idLimits,
+            }),
+    vaultUnlock:
+      serverUrl === null
+        ? null
+        : () =>
+            new VaultUnlock({
+              // Authenticated, on the same client: the access token is renewed first when it has expired.
+              remote: () => serverRemote(serverUrl),
+              keys: async () => new VaultKeyStore(await secureStorage()),
             }),
     notifier: platform.notifier,
     updater: platform.updater ?? null,

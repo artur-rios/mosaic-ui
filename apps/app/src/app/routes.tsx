@@ -60,6 +60,11 @@ function VaultSetupRoute() {
   return <VaultSetupScreen store={stores.vaultSetup} />;
 }
 
+function UnlockVaultRoute() {
+  const { stores } = useAppContext();
+  return <UnlockVaultScreen store={stores.vaultUnlock} />;
+}
+
 function CloseAccountRoute() {
   const { stores } = useAppContext();
   return <CloseAccountScreen store={stores.closeAccount} />;
@@ -77,7 +82,7 @@ export const appRoutes: RouteObject[] = [
       { path: SIGN_IN_PATH, element: <SignInRoute /> },
       { path: GOOGLE_CALLBACK_PATH, element: <GoogleCallbackRoute /> },
       { path: VAULT_SETUP_PATH, element: <VaultSetupRoute /> },
-      { path: UNLOCK_VAULT_PATH, element: <UnlockVaultScreen /> },
+      { path: UNLOCK_VAULT_PATH, element: <UnlockVaultRoute /> },
       { path: ACCOUNT_PATH, element: <AccountRoute /> },
       { path: CLOSE_ACCOUNT_PATH, element: <CloseAccountRoute /> },
       { path: PRIVACY_PATH, element: <PrivacyScreen /> },
