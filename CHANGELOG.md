@@ -87,3 +87,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `mosaic session renew` (UC-05): renews the CLI's session now, for a scheduled job that keeps an idle CLI signed in;
   `--json` answers `{accountId, deviceId, accessTokenExpiresAt, renewalTokenExpiresAt}`, never a token. An ended
   session, or a CLI that is not signed in, exits 7.
+- Signing out (UC-06): a signed-in device's header offers "Sign out" in place of "Sign in". The server ends the
+  device session, then the device's session and its own keys leave secure storage, and the app shows the sign-in
+  screen saying the device is signed out; the vault folder of an installed app stays. Offline, the device signs out
+  all the same and the app says the session ends when it expires, or when another device removes this one. When
+  changes are waiting to upload the app warns first, and cancelling signs nothing out (none are waiting until sync
+  arrives). Once the device holds no session, the sign-in screens start over rather than lead on to the vault, after
+  a sign-out as after a session that ended.
+- `mosaic sign-out` (UC-06): signs the CLI out the same way, its data folder kept. With changes waiting it asks at a
+  terminal, or needs `--yes`, and otherwise fails naming it. `--json` answers `{signedOut, serverSession}`, where
+  `serverSession` is `ended`, `not-ended` (the server could not be reached) or `none` (the CLI was not signed in).
