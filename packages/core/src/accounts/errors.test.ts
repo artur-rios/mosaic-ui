@@ -3,6 +3,11 @@ import { describe, expect, it } from 'vitest';
 import { isMosaicError } from '../errors';
 import {
   AlreadyRegisteredError,
+  GoogleEmailHasPasswordError,
+  GoogleEmailUnverifiedError,
+  GoogleSignInCancelledError,
+  GoogleSignInFailedError,
+  InviteOnlyError,
   InvitationUnusableError,
   RegistrationRefusedError,
   TooManyAttemptsError,
@@ -16,6 +21,11 @@ describe('account errors', () => {
       new RegistrationRefusedError({ name: 'Enter your name.' }),
       new AlreadyRegisteredError(),
       new TooManyAttemptsError(30),
+      new GoogleSignInFailedError(),
+      new GoogleSignInCancelledError(),
+      new InviteOnlyError(),
+      new GoogleEmailHasPasswordError(),
+      new GoogleEmailUnverifiedError(),
     ];
 
     // Assert
@@ -25,6 +35,11 @@ describe('account errors', () => {
       'registration-refused',
       'already-registered',
       'too-many-attempts',
+      'google-sign-in-failed',
+      'google-sign-in-cancelled',
+      'invite-only',
+      'google-email-has-password',
+      'google-email-unverified',
     ]);
   });
 

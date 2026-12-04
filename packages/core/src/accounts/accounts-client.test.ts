@@ -8,6 +8,10 @@ import {
   AlreadyRegisteredError,
   ChallengeExpiredError,
   CredentialsWrongError,
+  GoogleEmailHasPasswordError,
+  GoogleEmailUnverifiedError,
+  GoogleSignInFailedError,
+  InviteOnlyError,
   InvitationUnusableError,
   RegistrationRefusedError,
   SignInRefusedError,
@@ -421,5 +425,91 @@ describe('AccountsClient.resendTwoFactorCode', () => {
 
     // Assert
     expect((error as TooManyAttemptsError).retryAfterSeconds).toBe(30);
+  });
+});
+
+describe('AccountsClient.signInWithGoogle', () => {
+  const googleSignIn = {
+    idToken: 'google.id.token',
+    nonce: 'the-nonce',
+    invitationCode: null,
+    device: registration.device,
+  };
+
+  it('given a Google ID token, when signed in, then posts it with the nonce, no code and the public keys and answers the session', async () => {
+    // Arrange
+    const { client, requests } = accounts(() => answer(200, { data: { ...session, hasVault: true } }));
+
+    // Act
+    const result = await client.signInWithGoogle(googleSignIn);
+
+    // Assert
+    expect(result).toEqual({ kind: 'signed-in', session, hasVault: true });
+    expect(requests[0]?.url).toBe('https://mosaic-api.example.net/api/auth/google');
+    expect(requests[0]?.init.method).toBe('POST');
+    const body = bodyOf(requests[0]?.init);
+    expect(body).toMatchObject({ idToken: 'google.id.token', nonce: 'the-nonce', invitationCode: null });
+    expect(body.device).toMatchObject({ platform: 'Web', client: 'App' });
+    expect(new Headers(requests[0]?.init.headers).has('Authorization')).toBe(false);
+  });
+
+  it('given an invitation code, when signed in, then sends it', async () => {
+    // Arrange
+    const { client, requests } = accounts(() => answer(200, { data: { ...session, hasVault: false } }));
+
+    // Act
+    await client.signInWithGoogle({ ...googleSignIn, invitationCode: 'ABCD-EFGH-IJKL' });
+
+    // Assert
+    expect(bodyOf(requests[0]?.init).invitationCode).toBe('ABCD-EFGH-IJKL');
+  });
+
+  it.each([
+    ['a token the server did not accept (AF-02)', 401, SERVER_MESSAGES.googleSignInFailed, GoogleSignInFailedError],
+    ['no valid invitation (AF-01)', 403, SERVER_MESSAGES.inviteOnly, InviteOnlyError],
+    ['an email with a password identity', 409, SERVER_MESSAGES.googleEmailHasPassword, GoogleEmailHasPasswordError],
+    ['an email Google has not verified', 403, SERVER_MESSAGES.googleEmailUnverified, GoogleEmailUnverifiedError],
+  ])('given %s, when signed in, then fails with its own error', async (_why, status, message, expected) => {
+    // Arrange
+    const { client } = accounts(() => answer(status, { errors: [message] }));
+
+    // Act
+    const error = await client.signInWithGoogle(googleSignIn).catch((caught: unknown) => caught);
+
+    // Assert
+    expect(error).toBeInstanceOf(expected);
+  });
+
+  it('given too many attempts, when signed in, then fails with the wait', async () => {
+    // Arrange
+    const { client } = accounts(() => answer(429, { errors: [] }, { 'Retry-After': '12' }));
+
+    // Act
+    const error = await client.signInWithGoogle(googleSignIn).catch((caught: unknown) => caught);
+
+    // Assert
+    expect((error as TooManyAttemptsError).retryAfterSeconds).toBe(12);
+  });
+
+  it('given sign-in is unavailable (AF-04), when signed in, then fails as unavailable', async () => {
+    // Arrange
+    const { client } = accounts(() => answer(503, { errors: [SERVER_MESSAGES.signInUnavailable] }));
+
+    // Act
+    const error = await client.signInWithGoogle(googleSignIn).catch((caught: unknown) => caught);
+
+    // Assert
+    expect(error).toBeInstanceOf(RemoteUnavailableError);
+  });
+
+  it('given a refusal the contract does not name, when signed in, then it stays a refusal', async () => {
+    // Arrange
+    const { client } = accounts(() => answer(403, { errors: ['Something else.'] }));
+
+    // Act
+    const error = await client.signInWithGoogle(googleSignIn).catch((caught: unknown) => caught);
+
+    // Assert
+    expect(error).toBeInstanceOf(RemoteRefusedError);
   });
 });
