@@ -74,6 +74,8 @@ export async function startServerEnvironment(apiImage: string): Promise<ServerEn
       MOSAIC_AUTH_ISSUER: 'mosaic-e2e',
       MOSAIC_AUTH_AUDIENCE: 'mosaic-e2e',
       MOSAIC_PAYMENTS_ENABLED: 'false',
+      // A self-hosted quota, so the account screen (UC-07) shows the storage against a limit: 5 GiB.
+      MOSAIC_QUOTA_ACCOUNT_BYTES: '5368709120',
       // The shortest access token the server allows, so the renewal journeys (UC-05) see one expire.
       MOSAIC_AUTH_ACCESS_TOKEN_SECONDS: '60',
       // Every journey reaches the server from the same address: its per-address budget is not what they test.

@@ -1,4 +1,5 @@
 import {
+  AgentDeviceRefusedError,
   CredentialsWrongError,
   GoogleEmailUnverifiedError,
   NotAvailableYetError,
@@ -6,6 +7,7 @@ import {
   RemoteUnavailableError,
   ResetLinkUnusableError,
   SessionEndedError,
+  type AccountDetails,
   type DeviceSession,
 } from '@mosaic/core';
 import { MemorySecureStorage } from '@mosaic/core/testing';
@@ -533,7 +535,10 @@ describe('mosaic sign-out (UC-06)', () => {
     await new DeviceSessionStore(storage).save(stored);
     const services = createFakeServices({
       sessions: () => ({ renewSession: () => Promise.reject(new SessionEndedError()) }),
-      signedIn: () => ({ signOut: options.endSession ?? (() => Promise.resolve()) }),
+      signedIn: () => ({
+        signOut: options.endSession ?? (() => Promise.resolve()),
+        account: () => Promise.reject(new Error('Not expected.')),
+      }),
       pendingUploads: { count: () => Promise.resolve(options.pending ?? 0) },
       chooseSecureStorage: () => Promise.resolve({ keychain: 'available', backend: 'keychain', storage }),
     });
@@ -623,5 +628,96 @@ describe('mosaic sign-out (UC-06)', () => {
       error: { code: 'sign-out-cancelled', message: 'Nothing was signed out.' },
     });
     expect(await new DeviceSessionStore(storage).load()).toEqual(stored);
+  });
+});
+
+describe('mosaic account (UC-07)', () => {
+  const stored: DeviceSession = {
+    accountId: 'account',
+    deviceId: 'device',
+    accessToken: 'access-1',
+    accessTokenExpiresAt: '2999-01-01T00:00:00Z',
+    renewalToken: 'renewal-1',
+    renewalTokenExpiresAt: '2999-01-01T00:00:00Z',
+  };
+  const details: AccountDetails = {
+    name: 'Ada Lovelace',
+    email: 'ada@example.com',
+    createdAt: '2026-12-01T09:30:00+00:00',
+    plan: null,
+    storage: { storedBytes: 0, quotaBytes: null },
+  };
+
+  async function accountServices(read: () => Promise<AccountDetails>) {
+    const storage = new MemorySecureStorage();
+    await new DeviceSessionStore(storage).save(stored);
+    return createFakeServices({
+      sessions: () => ({ renewSession: () => Promise.reject(new SessionEndedError()) }),
+      signedIn: () => ({ signOut: () => Promise.reject(new Error('Not expected.')), account: read }),
+      chooseSecureStorage: () => Promise.resolve({ keychain: 'available', backend: 'keychain', storage }),
+    });
+  }
+
+  it('given account --help, when run, then describes it with --json', async () => {
+    // Act
+    const result = await mosaic(['account', '--help']);
+
+    // Assert
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("show the account's name, email");
+    expect(result.stdout).toContain('--json');
+  });
+
+  it('given a signed-in CLI, when account runs with --json, then prints the details, holds no token and exits 0', async () => {
+    // Arrange
+    const services = await accountServices(() => Promise.resolve(details));
+
+    // Act
+    const result = await mosaic(['account', '--json'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({ ...details, current: true });
+    expect(result.stdout + result.stderr).not.toContain('access-1');
+    expect(result.stderr).toBe('');
+  });
+
+  it('given a signed-in CLI, when account runs, then prints the details as text', async () => {
+    // Arrange
+    const services = await accountServices(() => Promise.resolve(details));
+
+    // Act
+    const result = await mosaic(['account'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain('Name:     Ada Lovelace');
+    expect(result.stdout).toContain('Storage:  0 B stored, no limit');
+  });
+
+  it('given an agent device, when account runs with --json, then fails as refused and exits 8', async () => {
+    // Arrange
+    const services = await accountServices(() => Promise.reject(new AgentDeviceRefusedError()));
+
+    // Act
+    const result = await mosaic(['account', '--json'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(EXIT_CODES.remoteRefused);
+    expect(JSON.parse(result.stderr)).toEqual({
+      error: { code: 'agent-device-refused', message: 'An agent device cannot read the account. Use a full device.' },
+    });
+    expect(result.stdout).toBe('');
+  });
+
+  it('given the server unreachable and nothing kept, when account runs, then exits 6', async () => {
+    // Arrange
+    const services = await accountServices(() => Promise.reject(new RemoteUnavailableError()));
+
+    // Act
+    const result = await mosaic(['account', '--json'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(EXIT_CODES.remoteUnreachable);
   });
 });

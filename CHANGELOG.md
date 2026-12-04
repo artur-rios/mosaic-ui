@@ -97,3 +97,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `mosaic sign-out` (UC-06): signs the CLI out the same way, its data folder kept. With changes waiting it asks at a
   terminal, or needs `--yes`, and otherwise fails naming it. `--json` answers `{signedOut, serverSession}`, where
   `serverSession` is `ended`, `not-ended` (the server could not be reached) or `none` (the CLI was not signed in).
+- Viewing the account (UC-07): a signed-in device's header links `/account`, which shows the identity's name and
+  email (as the server last copied them from Heimdall at a sign-in; an account that has not signed in since says
+  they come with the next sign-in), the account's creation date, the plan and its renewal date on a server with
+  payments (none without), and the storage used against the quota, or "no limit". It links the privacy notice, now
+  at `/privacy` too, and lists the devices, the vault passphrase and closing the account as not available in this
+  version yet. The details are kept in the device's database, without any secret, so that offline the screen shows
+  the last ones received and says they may be out of date; signing out removes them. A refused access token is
+  renewed and the request sent again; an agent device is refused. The privacy notice now says that Mosaic's server
+  keeps a copy of the name and email, refreshed at each sign-in and deleted with the account, and that each device
+  keeps the last details it received until it signs out.
+- `mosaic account` (UC-07): reports the same details, as text or with `--json`
+  (`{name, email, createdAt, plan, storage: {storedBytes, quotaBytes}, current, receivedAt}`, never a token). When
+  the server cannot be reached it reports the details it last received, kept in the data folder, with an
+  `account-out-of-date` warning on stderr; `mosaic sign-out` removes them. An agent device is refused (exit 8).

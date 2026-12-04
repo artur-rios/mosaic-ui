@@ -1,6 +1,7 @@
 import { Command, CommanderError } from 'commander';
 
 import { about, formatAbout } from './commands/about';
+import { account, formatAccount } from './commands/account';
 import {
   forgotPassword,
   formatForgotPassword,
@@ -106,6 +107,19 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         output.warning(code, message);
       });
       output.result(report, formatSignOut);
+    });
+
+  program
+    .command('account')
+    .description(
+      "show the account's name, email, creation date, plan and storage; offline, the last ones received, with a warning",
+    )
+    .addHelpText('after', ['', 'Examples:', '  mosaic account', '  mosaic account --json'].join('\n'))
+    .action(async () => {
+      const report = await account(services, (code, message) => {
+        output.warning(code, message);
+      });
+      output.result(report, formatAccount);
     });
 
   program

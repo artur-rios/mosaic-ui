@@ -10,6 +10,7 @@ import {
 import { UsageError } from '../output';
 import { requireSecureStorage } from '../platform/secure-storage';
 import type { Services } from '../services';
+import { forgetAccount } from './account';
 
 /** `mosaic sign-out`'s options, as commander parses them. */
 export interface SignOutOptions {
@@ -56,8 +57,8 @@ async function confirmPendingChanges(services: Services, options: SignOutOptions
 /**
  * Signs the CLI out (UC-06): with changes waiting to upload it asks first, or needs --yes (AF-01); the server ends its
  * device session, its access token renewed first when it has expired; then its session and its keys leave the keychain
- * or the key file. Offline, it signs out all the same and says the session was left to expire (AF-02). The data
- * folder stays. Any device may sign out, an agent device included.
+ * or the key file, and the account details kept in the data folder are removed. Offline, it signs out all the same and
+ * says the session was left to expire (AF-02). The data folder stays. Any device may sign out, an agent device included.
  */
 export async function signOut(services: Services, options: SignOutOptions, warn: Warn): Promise<SignOutReport> {
   const storage = requireSecureStorage(await services.chooseSecureStorage(warn));
@@ -73,6 +74,8 @@ export async function signOut(services: Services, options: SignOutOptions, warn:
     storage,
     endSession: signedIn === null || sessions === null ? null : () => signedIn(sessions).signOut(),
     pendingUploads: services.pendingUploads,
+    // The account details `mosaic account` kept for offline use (UC-07) leave the data folder too.
+    localData: [() => forgetAccount(services)],
   });
   let discardPendingChanges = options.yes === true;
   if (!discardPendingChanges) {

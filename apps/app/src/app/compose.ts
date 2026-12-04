@@ -2,6 +2,7 @@ import type { DeviceSession } from '@mosaic/core';
 
 import { describeDevice } from '../platform/device';
 import type { AppServices } from '../platform/services';
+import { createAccountStore } from '../stores/account-store';
 import { createGoogleSignInStore } from '../stores/google-sign-in-store';
 import { createHomeStore } from '../stores/home-store';
 import { createPasswordResetStore } from '../stores/password-reset-store';
@@ -49,7 +50,10 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
       },
       () => undefined,
     );
-  // Signing out (UC-06) removes the device's secrets, and the app shows it signed out.
+  // The account screen (UC-07): the server's details, or offline the ones kept from before (AF-01).
+  const account = createAccountStore({ account: services.account });
+  // Signing out (UC-06) removes the device's secrets and the account details it kept, and the app shows it signed
+  // out.
   const signOut = createSignOutStore({
     signOut: services.signOut,
     onSignedOut: () => {
@@ -85,9 +89,11 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     device,
   });
   // Once the device holds no session, the sign-in screens start over rather than lead on to the vault as they did.
+  // What the account screen showed is forgotten with it.
   function forgetSignIns() {
     signIn.getState().restart();
     googleSignIn.getState().cancel();
+    account.getState().forget();
   }
   // A renewal that finds the session ended (UC-05 AF-01, AF-02) asks to sign in again.
   services.onSessionEnded(() => {
@@ -108,6 +114,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
       passwordReset,
       session,
       signOut,
+      account,
     },
   };
 }

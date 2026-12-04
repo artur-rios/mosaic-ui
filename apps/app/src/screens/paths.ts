@@ -15,3 +15,9 @@ export const FORGOT_PASSWORD_PATH = '/forgot-password';
 
 /** The page Heimdall's password-reset email opens (UC-04, IR-18), which its scope's link base names. */
 export const RESET_PASSWORD_PATH = '/reset-password';
+
+/** The account screen (UC-07). */
+export const ACCOUNT_PATH = '/account';
+
+/** The privacy notice, which the account screen links (FR-AC-16). */
+export const PRIVACY_PATH = '/privacy';

@@ -59,6 +59,7 @@ printf %s "$PASSWORD" | mosaic sign-in --json --no-input --email ada@example.com
 mosaic forgot-password --email ada@example.com
 mosaic reset-password --token 'https://<web host>/reset-password?token=…'
 mosaic session renew --json
+mosaic account --json
 mosaic sign-out --json
 ```
 
@@ -85,8 +86,15 @@ keys. `mosaic session renew` renews it now, for a scheduled job that keeps an id
 `{"accountId","deviceId","accessTokenExpiresAt","renewalTokenExpiresAt"}`, never a token). When the session has
 ended (a renewal token used twice, or one unused past its expiry), the CLI removes it and exits 7: sign in again.
 
+`mosaic account` shows the account's name and email (as the server last copied them from the identity service at a
+sign-in), its creation date, its plan on a server with payments, and the storage used against the quota (`--json`:
+`{"name","email","createdAt","plan","storage":{"storedBytes","quotaBytes"},"current","receivedAt"}`, where `name`
+and `email` are null until a sign-in has copied them, `plan` is null on a server without payments and `quotaBytes`
+null for no limit). The details are kept in the data folder: when the server cannot be reached, it reports the last
+ones received with `"current":false` and an `account-out-of-date` warning on stderr. An agent device is refused.
+
 `mosaic sign-out` signs the CLI out: the server ends its device session, and its session and keys leave the keychain
-or the key file; the data folder stays. When the server cannot be reached it signs out all the same, and the session
+or the key file, with the account details `mosaic account` kept; the data folder stays. When the server cannot be reached it signs out all the same, and the session
 ends when its renewal token expires, or when another device removes this one (`--json`:
 `{"signedOut":true,"serverSession":"ended"}`, `"not-ended"` when the server could not be reached, `"none"` when the
 CLI was not signed in). With changes not uploaded yet it asks first, or takes `--yes`; under `--no-input` it fails

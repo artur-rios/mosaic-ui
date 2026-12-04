@@ -21,12 +21,17 @@
 // above: known. and taken@example.com have a password account (409), unverified. is not verified by Google,
 // google-off. finds Google sign-in off for the scope, and heimdall-down@ and busy@ answer as above.
 //
+// Mosaic's server reads the signed-in identity's own record after each sign-in, to copy its name and email (UC-07):
+// GET /api/persons/{id} for a person, GET /api/scopes/{scopeId}/google-users/{id} for a Google user, each with that
+// identity's token as the Bearer, and refused for any other. A person a known. or two-factor. address names is called
+// Ada Lovelace; one that registered has the name it gave; a Google user has its token's name, or its email.
+//
 // Password recovery (UC-12 and UC-13 in Heimdall) answers every well-formed address alike, and "mails" a reset link,
 // HEIMDALL_PASSWORD_RESET_URL?token=…, only to a person of the scope (known., two-factor., or one that registered).
 // The journeys read the last link mailed to an address at GET /mailbox?email=…, which stands for their inbox and
 // is not Heimdall's. Each token sets one new password; an unknown or used one is refused with Heimdall's messages.
 // heimdall-down@ and busy@ answer the request as above.
-import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign, verify as verifySignature } from 'node:crypto';
 import { createServer } from 'node:http';
 import { Buffer } from 'node:buffer';
 import { env, stdout } from 'node:process';
@@ -46,17 +51,22 @@ const kid = createHash('sha256')
 const jwks = JSON.stringify({ keys: [{ kty: 'EC', crv, x, y, kid, alg: 'ES256', use: 'sig' }] });
 
 const KNOWN_PASSWORD = 'correct horse battery';
+const KNOWN_NAME = 'Ada Lovelace';
 const TWO_FACTOR_CODE = '246810';
 const RECOVERY_CODE = 'RECO-VERY-CODE-2468';
 
-/** email → { password, personId, twoFactor } */
-const people = new Map([['taken@example.com', { password: KNOWN_PASSWORD, personId: randomUUID(), twoFactor: false }]]);
+/** email → { password, personId, twoFactor, name } */
+const people = new Map([
+  ['taken@example.com', { password: KNOWN_PASSWORD, personId: randomUUID(), twoFactor: false, name: KNOWN_NAME }],
+]);
 const usedCodes = new Set();
 /** challenge token → personId, until the challenge is answered. */
 const challenges = new Map();
 const spentRecoveryCodes = new Set();
 /** Google subject → personId, once its Google user registered. */
 const googleUsers = new Map();
+/** A Google user's id → { name, email }, its own record. */
+const googleProfiles = new Map();
 const usedGoogleTokens = new Set();
 /** reset token → { email, used } */
 const resetTokens = new Map();
@@ -66,7 +76,12 @@ const mailbox = new Map();
 /** The person behind an address: one that registered, or one the address names (known., two-factor.). */
 function person(email) {
   if (!people.has(email) && (email.startsWith('known.') || email.startsWith('two-factor.'))) {
-    people.set(email, { password: KNOWN_PASSWORD, personId: randomUUID(), twoFactor: email.startsWith('two-factor.') });
+    people.set(email, {
+      password: KNOWN_PASSWORD,
+      personId: randomUUID(),
+      twoFactor: email.startsWith('two-factor.'),
+      name: KNOWN_NAME,
+    });
   }
   return people.get(email);
 }
@@ -133,7 +148,7 @@ function register(body, response) {
     return;
   }
   const personId = randomUUID();
-  people.set(email, { password: body.password, personId, twoFactor: false });
+  people.set(email, { password: body.password, personId, twoFactor: false, name: String(body.name).trim() });
   usedCodes.add(body.invitationCode);
   answer(response, 201, { personId }, { messages: ['Your account is ready. You can sign in now.'] });
 }
@@ -263,6 +278,7 @@ function googleSignIn(body, response) {
   usedCodes.add(body.invitationCode);
   const personId = randomUUID();
   googleUsers.set(google.sub, personId);
+  googleProfiles.set(personId, { name: typeof google.name === 'string' ? google.name : email, email });
   signedIn(response, personId);
 }
 
@@ -317,6 +333,50 @@ function resetPassword(body, response) {
   answer(response, 200, {}, { messages: ['Password reset successfully.'] });
 }
 
+/** The `id` of the Bearer token this fake signed, or null when there is none or it is not one of its own. */
+function bearerId(request) {
+  const [header, payload, signature] = String(request.headers.authorization ?? '')
+    .replace(/^Bearer /u, '')
+    .split('.');
+  if (header === undefined || payload === undefined || signature === undefined) {
+    return null;
+  }
+  const valid = verifySignature(
+    'sha256',
+    Buffer.from(`${header}.${payload}`),
+    { key: publicKey, dsaEncoding: 'ieee-p1363' },
+    Buffer.from(signature, 'base64url'),
+  );
+  return valid ? JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')).id : null;
+}
+
+/** An identity reading its own record (Heimdall answers 401 without a token, and 403 for another's). */
+function ownRecord(request, response, id, record) {
+  const caller = bearerId(request);
+  if (caller === null) {
+    answer(response, 401, null, { errors: ['Unauthorized.'] });
+    return;
+  }
+  if (caller !== id || record === undefined) {
+    answer(response, 403, null, { errors: ['You are not authorized to view this person.'] });
+    return;
+  }
+  answer(response, 200, { id, name: record.name, email: record.email });
+}
+
+const PERSON_PATH = /^\/api\/persons\/([0-9a-f-]{36})$/u;
+const GOOGLE_USER_PATH = /^\/api\/scopes\/([0-9a-f-]{36})\/google-users\/([0-9a-f-]{36})$/u;
+
+/** The person of the scope with this id, as its own record says it: name and email. */
+function personRecord(id) {
+  for (const [email, entry] of people) {
+    if (entry.personId === id) {
+      return { name: entry.name, email };
+    }
+  }
+  return undefined;
+}
+
 const ROUTES = {
   '/api/auth/invitations/check': (body, response) => {
     answer(response, 200, { valid: usable(body), expiresAt: new Date(Date.now() + 86_400_000).toISOString() });
@@ -346,6 +406,17 @@ createServer((request, response) => {
     response
       .writeHead(link === undefined ? 404 : 200, { 'content-type': 'application/json' })
       .end(JSON.stringify({ link: link ?? null }));
+    return;
+  }
+  const personPath = request.method === 'GET' ? PERSON_PATH.exec(request.url ?? '') : null;
+  if (personPath !== null) {
+    ownRecord(request, response, personPath[1], personRecord(personPath[1]));
+    return;
+  }
+  const googleUserPath = request.method === 'GET' ? GOOGLE_USER_PATH.exec(request.url ?? '') : null;
+  if (googleUserPath !== null) {
+    const record = googleUserPath[1] === SCOPE_ID ? googleProfiles.get(googleUserPath[2]) : undefined;
+    ownRecord(request, response, googleUserPath[2], record);
     return;
   }
   const route = request.method === 'POST' ? ROUTES[request.url ?? ''] : undefined;

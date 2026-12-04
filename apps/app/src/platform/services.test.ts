@@ -3,6 +3,7 @@ import {
   DEVICE_SESSION_SECRET,
   InvalidServerAddressError,
   PendingChangesError,
+  RecordStoreAccountCache,
   ServerRemote,
   type FetchLike,
 } from '@mosaic/core';
@@ -448,5 +449,117 @@ describe('createAppServices signOut', () => {
     // Assert
     expect(result).toEqual({ serverSession: 'not-ended' });
     expect(await (await services.deviceSessions()).load()).toBeNull();
+  });
+});
+
+describe('createAppServices account', () => {
+  const stored = {
+    accountId: 'account',
+    deviceId: 'device',
+    accessToken: 'access-1',
+    accessTokenExpiresAt: '2999-01-01T00:00:00Z',
+    renewalToken: 'renewal-1',
+    renewalTokenExpiresAt: '2999-01-01T00:00:00Z',
+  };
+  const details = {
+    name: 'Ada Lovelace',
+    email: 'ada@example.com',
+    createdAt: '2026-12-01T09:30:00+00:00',
+    plan: null,
+    storage: { storedBytes: 0, quotaBytes: null },
+  };
+
+  it('given a signed-in device, when the account is viewed, then it is read with the access token and kept in the records (UC-07)', async () => {
+    // Arrange
+    const fetch = vi.fn<FetchLike>(() => Promise.resolve(new Response(JSON.stringify({ data: details }))));
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: BUILD,
+      platform: memoryPlatform('web', { fetch }),
+    });
+    await (await services.deviceSessions()).save(stored);
+
+    // Act
+    const reading = await services.account?.().load();
+
+    // Assert
+    expect(reading).toMatchObject({ details, current: true });
+    expect(fetch).toHaveBeenCalledExactlyOnceWith('https://mosaic-api.example.com/api/accounts/me', expect.anything());
+    expect(new Headers(fetch.mock.calls[0]?.[1].headers).get('Authorization')).toBe('Bearer access-1');
+    expect(await new RecordStoreAccountCache(await services.recordStore()).load()).toMatchObject({
+      accountId: 'account',
+      details,
+    });
+  });
+
+  it('given details kept and the server unreachable, when the account is viewed, then the kept ones show as possibly out of date (AF-01)', async () => {
+    // Arrange
+    let online = true;
+    const fetch: FetchLike = () =>
+      online
+        ? Promise.resolve(new Response(JSON.stringify({ data: details })))
+        : Promise.reject(new TypeError('Failed to fetch'));
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: BUILD,
+      platform: memoryPlatform('web', { fetch }),
+    });
+    await (await services.deviceSessions()).save(stored);
+    await services.account?.().load();
+    online = false;
+
+    // Act
+    const reading = await services.account?.().load();
+
+    // Assert
+    expect(reading).toMatchObject({ details, current: false });
+  });
+
+  it('given details kept, when the device signs out, then they leave its records (UC-06)', async () => {
+    // Arrange
+    const fetch: FetchLike = (url) =>
+      Promise.resolve(new Response(JSON.stringify(url.endsWith('/api/accounts/me') ? { data: details } : {})));
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: BUILD,
+      platform: memoryPlatform('web', { fetch }),
+    });
+    await (await services.deviceSessions()).save(stored);
+    await services.account?.().load();
+
+    // Act
+    await (await services.signOut()).signOut({ discardPendingChanges: false });
+
+    // Assert
+    expect(await new RecordStoreAccountCache(await services.recordStore()).load()).toBeNull();
+  });
+
+  it('given records that cannot be opened, when the device signs out, then it is signed out all the same', async () => {
+    // Arrange
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: { ...BUILD, serverUrl: null },
+      platform: memoryPlatform('web', { openSqlExecutor: () => Promise.reject(new Error('locked')) }),
+    });
+    await (await services.deviceSessions()).save(stored);
+
+    // Act
+    const result = await (await services.signOut()).signOut({ discardPendingChanges: false });
+
+    // Assert
+    expect(result).toEqual({ serverSession: 'not-ended' });
+    expect(await (await services.deviceSessions()).load()).toBeNull();
+  });
+
+  it('given no configured server, when composed, then there is no account to view', () => {
+    // Act
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: { ...BUILD, serverUrl: null },
+      platform: memoryPlatform(),
+    });
+
+    // Assert
+    expect(services.account).toBeNull();
   });
 });

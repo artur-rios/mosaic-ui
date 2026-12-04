@@ -1,7 +1,9 @@
 import { toBase64 } from '../encoding';
 import { RemoteRefusedError } from '../remotes/errors';
 import type { ServerClient } from '../remotes/server/server-client';
+import { parseAccount, type AccountDetails } from './account';
 import {
+  AgentDeviceRefusedError,
   AlreadyRegisteredError,
   ChallengeExpiredError,
   CredentialsWrongError,
@@ -281,6 +283,13 @@ function renewalRefusal(error: RemoteRefusedError): Error | null {
   return error.status === 401 ? new SessionEndedError() : null;
 }
 
+/** The refusal reading the account (UC-07) answers with its own error: an agent device may not read it. */
+function accountRefusal(error: RemoteRefusedError): Error | null {
+  return error.status === 403 && error.serverErrors.includes(SERVER_MESSAGES.agentDeviceRefused)
+    ? new AgentDeviceRefusedError()
+    : null;
+}
+
 /**
  * Turns a refusal into the error a screen can act on: too many attempts (UC-01 AF-05, UC-02 AF-07) from any endpoint,
  * and the endpoint's own refusals, which `refusal` names. Anything else stays what the server client made of it, and
@@ -456,6 +465,19 @@ export class AccountsClient {
       await this.client.request('DELETE', 'api/sessions/current', { parse: () => undefined });
     } catch (error) {
       throw translate(error);
+    }
+  }
+
+  /**
+   * The account's details (UC-07 step 2): the identity's name and email, the creation date, the plan and the storage.
+   * Authenticated: a refused access token is renewed and the request retried once (AF-02). AgentDeviceRefusedError on
+   * an agent device; RemoteUnavailableError or RemoteTimeoutError when the server cannot be reached (AF-01).
+   */
+  async account(): Promise<AccountDetails> {
+    try {
+      return await this.client.request('GET', 'api/accounts/me', { parse: parseAccount });
+    } catch (error) {
+      throw translate(error, accountRefusal);
     }
   }
 

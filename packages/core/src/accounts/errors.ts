@@ -159,3 +159,13 @@ export class PendingChangesError extends MosaicError {
     this.count = count;
   }
 }
+
+/**
+ * An agent device asked for the account (UC-07): only the account's full devices may read it (System Requirements
+ * Document §7, FR-CL-12).
+ */
+export class AgentDeviceRefusedError extends MosaicError {
+  constructor() {
+    super('agent-device-refused', 'An agent device cannot read the account. Use a full device.');
+  }
+}

@@ -1,13 +1,16 @@
 import {
   AccountsClient,
+  AccountView,
   createRecordStore,
   DeviceSessions,
   DeviceSessionStore,
   loadOrCreateDeviceKeys,
   noPendingUploads,
+  RecordStoreAccountCache,
   ServerClient,
   ServerRemote,
   SignOut,
+  type AccountCache,
   type DeviceKeys,
   type ExclusiveLock,
   type FetchLike,
@@ -64,6 +67,11 @@ export interface AppServices {
   readonly googleIdentity: GoogleIdentity | null;
   /** The device's records, opened and brought up to date (IR-13) the first time they are asked for. */
   readonly recordStore: () => Promise<RecordStore>;
+  /**
+   * The account's details as the account screen shows them (UC-07): from the server with the device session, or,
+   * offline, the ones kept in the device's records (AF-01). Null without a server.
+   */
+  readonly account: (() => AccountView) | null;
   readonly vaultStore: () => Promise<VaultStore>;
   readonly secureStorage: () => Promise<SecureStorage>;
   /** This device's keys, kept in secure storage and made the first time they are asked for. */
@@ -81,8 +89,9 @@ export interface AppServices {
    */
   readonly onSessionEnded: (listener: () => void) => () => void;
   /**
-   * Signing this device out (UC-06): the server ends its session, then its session and keys leave secure storage, and
-   * the keys read from it are forgotten, so the next sign-in makes new ones. Without a server, only the local part.
+   * Signing this device out (UC-06): the server ends its session, then its session and keys leave secure storage, the
+   * account details kept for the account screen leave its records, and the keys read from it are forgotten, so the
+   * next sign-in makes new ones. Without a server, only the local part.
    */
   readonly signOut: () => Promise<SignOut>;
   readonly notifier: Notifier;
@@ -140,6 +149,25 @@ export function createAppServices({
   const deviceSessions = once(async () => new DeviceSessionStore(await secureStorage()));
   const deviceKeys = once(async () => loadOrCreateDeviceKeys(await secureStorage()));
   const endedListeners = new Set<() => void>();
+  const recordStore = once(async () => {
+    const store = createRecordStore(await platform.openSqlExecutor());
+    await store.migrate();
+    return store;
+  });
+  // The account details kept for the account screen (UC-07 AF-01): in the device's records, never a secret.
+  const accountCache: AccountCache = {
+    load: async () => new RecordStoreAccountCache(await recordStore()).load(),
+    save: async (account) => {
+      await new RecordStoreAccountCache(await recordStore()).save(account);
+    },
+    clear: async () => {
+      // Records that cannot be opened kept nothing on this run; signing out goes on without them.
+      const store = await recordStore().catch(() => null);
+      if (store !== null) {
+        await new RecordStoreAccountCache(store).clear();
+      }
+    },
+  };
   const accountsOf = (baseUrl: string): AccountsClient => {
     accounts ??= new AccountsClient(serverClient(baseUrl));
     return accounts;
@@ -196,11 +224,17 @@ export function createAppServices({
             desktopClientId: buildConfig.googleDesktopClientId,
             desktopClientSecret: buildConfig.googleDesktopClientSecret,
           }) ?? null),
-    recordStore: once(async () => {
-      const store = createRecordStore(await platform.openSqlExecutor());
-      await store.migrate();
-      return store;
-    }),
+    recordStore,
+    account:
+      serverUrl === null
+        ? null
+        : () =>
+            new AccountView({
+              accountId: async () => (await (await deviceSessions()).load())?.accountId ?? null,
+              // Authenticated, on the same client: a refused access token is renewed and the read retried (AF-02).
+              fetch: () => accountsOf(serverUrl).account(),
+              cache: accountCache,
+            }),
     vaultStore: once(() => platform.openVaultStore()),
     secureStorage,
     deviceKeys,
@@ -218,6 +252,7 @@ export function createAppServices({
         // Authenticated, on the same client: the access token is renewed first when it has expired.
         endSession: serverUrl === null ? null : () => accountsOf(serverUrl).signOut(),
         pendingUploads,
+        localData: [() => accountCache.clear()],
         onSignedOut: deviceKeys.forget,
       }),
     notifier: platform.notifier,
