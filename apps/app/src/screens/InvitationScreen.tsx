@@ -1,9 +1,10 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Navigate, useSearchParams } from 'react-router';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
 import type { RegistrationProblem, RegistrationState } from '../stores/registration-store';
+import { Field } from './Field';
 import { PrivacyNotice } from './PrivacyNotice';
 
 /** Where a registered device goes next: creating the vault (UC-09). */
@@ -20,41 +21,6 @@ function describeProblem(problem: RegistrationProblem, action: 'check' | 'regist
         ? 'Your invitation cannot be checked right now. Try again later.'
         : 'Registration is unavailable right now. Try again later.';
   }
-}
-
-interface FieldProps {
-  label: string;
-  type: 'text' | 'email' | 'password';
-  autoComplete: string;
-  value: string;
-  error: string | undefined;
-  onChange: (value: string) => void;
-}
-
-function Field({ label, type, autoComplete, value, error, onChange }: FieldProps) {
-  const id = useId();
-  const errorId = `${id}-error`;
-  return (
-    <div className="field">
-      <label htmlFor={id}>{label}</label>
-      <input
-        id={id}
-        type={type}
-        autoComplete={autoComplete}
-        value={value}
-        aria-invalid={error === undefined ? undefined : true}
-        aria-describedby={error === undefined ? undefined : errorId}
-        onChange={(event) => {
-          onChange(event.target.value);
-        }}
-      />
-      {error === undefined ? null : (
-        <p id={errorId} className="field-error">
-          {error}
-        </p>
-      )}
-    </div>
-  );
 }
 
 interface RegistrationFormProps {

@@ -1,6 +1,7 @@
 import { Link, Outlet } from 'react-router';
 import { useStore } from 'zustand';
 
+import { SIGN_IN_PATH } from '../screens/SignInScreen';
 import { parseThemePreference } from '../theme/theme';
 import { useAppContext } from './context';
 import { UpdateNotice } from './UpdateNotice';
@@ -16,6 +17,9 @@ export function Layout() {
       <header className="shell-header">
         <Link to="/" className="shell-title">
           Mosaic
+        </Link>
+        <Link to={SIGN_IN_PATH} className="shell-sign-in">
+          Sign in
         </Link>
         <label className="shell-theme">
           Theme

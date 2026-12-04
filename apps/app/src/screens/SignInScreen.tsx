@@ -1,0 +1,177 @@
+import { useState } from 'react';
+import { Navigate } from 'react-router';
+import { useStore } from 'zustand';
+import type { StoreApi } from 'zustand/vanilla';
+
+import type { SignInProblem, SignInState } from '../stores/sign-in-store';
+import { Field } from './Field';
+import { VAULT_SETUP_PATH } from './InvitationScreen';
+
+/** Where signing in starts (UC-02). */
+export const SIGN_IN_PATH = '/sign-in';
+
+/** Where a signed-in device whose account has a vault goes next: unlocking it (UC-10). */
+export const UNLOCK_VAULT_PATH = '/vault/unlock';
+
+function describeProblem(problem: SignInProblem): string {
+  switch (problem.kind) {
+    case 'credentials-wrong':
+      return 'The email or password is wrong.';
+    case 'challenge-expired':
+      return 'This sign-in has expired. Sign in again.';
+    case 'code-wrong':
+      return 'The code is wrong or was already used.';
+    case 'too-many-attempts':
+      return `Too many attempts. Wait ${problem.retryAfterSeconds} seconds and try again.`;
+    case 'unavailable':
+      return 'Sign-in is unavailable right now. Try again later.';
+  }
+}
+
+interface FormProps {
+  store: StoreApi<SignInState>;
+}
+
+/** Step 1: the email and the password. The password lives in this form only, until it is sent. */
+function CredentialsForm({ store }: FormProps) {
+  const status = useStore(store, (state) => state.status);
+  const submit = useStore(store, (state) => state.submit);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+
+  if (status.state !== 'credentials') {
+    return null;
+  }
+  const { submitting, fieldErrors, problem } = status;
+
+  return (
+    <form
+      className="sign-in-form"
+      aria-label="Sign in"
+      noValidate
+      onSubmit={(event) => {
+        event.preventDefault();
+        void submit({ email, password });
+      }}
+    >
+      <Field
+        label="Email"
+        type="email"
+        autoComplete="email"
+        value={email}
+        error={fieldErrors.email}
+        onChange={setEmail}
+      />
+      <Field
+        label="Password"
+        type="password"
+        autoComplete="current-password"
+        value={password}
+        error={fieldErrors.password}
+        onChange={setPassword}
+      />
+      {problem === null ? null : <p role="alert">{describeProblem(problem)}</p>}
+      <button type="submit" disabled={submitting}>
+        {submitting ? 'Signing in…' : 'Sign in'}
+      </button>
+    </form>
+  );
+}
+
+/** AF-01: the code from the authenticator app or the email, or one of the recovery codes. */
+function ChallengeForm({ store }: FormProps) {
+  const status = useStore(store, (state) => state.status);
+  const verify = useStore(store, (state) => state.verify);
+  const resend = useStore(store, (state) => state.resend);
+  const restart = useStore(store, (state) => state.restart);
+  const [code, setCode] = useState('');
+  const [recovery, setRecovery] = useState(false);
+
+  if (status.state !== 'challenge') {
+    return null;
+  }
+  const { methods, submitting, fieldErrors, problem, codeResent } = status;
+  const byEmail = methods.includes('Email');
+  const byApp = methods.includes('App');
+  const where =
+    byApp && byEmail
+      ? 'your authenticator app or the email we just sent'
+      : byEmail
+        ? 'the email we just sent'
+        : 'your authenticator app';
+
+  return (
+    <form
+      className="sign-in-form"
+      aria-label="Two-factor code"
+      noValidate
+      onSubmit={(event) => {
+        event.preventDefault();
+        void verify({ code, recovery });
+      }}
+    >
+      <p>{recovery ? 'Enter one of the recovery codes you saved.' : `Enter the code from ${where}.`}</p>
+      <Field
+        label={recovery ? 'Recovery code' : 'Code'}
+        type="text"
+        autoComplete="one-time-code"
+        inputMode={recovery ? 'text' : 'numeric'}
+        value={code}
+        error={fieldErrors.code}
+        onChange={setCode}
+      />
+      <label className="checkbox">
+        <input
+          type="checkbox"
+          checked={recovery}
+          onChange={(event) => {
+            setRecovery(event.target.checked);
+          }}
+        />
+        Use a recovery code
+      </label>
+      {problem === null ? null : <p role="alert">{describeProblem(problem)}</p>}
+      {codeResent ? (
+        <p role="status" aria-live="polite">
+          If this sign-in is still waiting for a code, a new one is on its way to your email.
+        </p>
+      ) : null}
+      <button type="submit" disabled={submitting}>
+        {submitting ? 'Verifying…' : 'Verify'}
+      </button>
+      {byEmail ? (
+        <button type="button" disabled={submitting} onClick={() => void resend()}>
+          Email me a new code
+        </button>
+      ) : null}
+      <button type="button" disabled={submitting} onClick={restart}>
+        Start over
+      </button>
+    </form>
+  );
+}
+
+export interface SignInScreenProps {
+  store: StoreApi<SignInState>;
+}
+
+/**
+ * Signing in with a password (UC-02): the email and the password, then Heimdall's two-factor challenge when it asks
+ * for one, then on to the vault: creating it (UC-09) when the account has none, unlocking it (UC-10) when it has.
+ */
+export function SignInScreen({ store }: SignInScreenProps) {
+  const status = useStore(store, (state) => state.status);
+
+  if (status.state === 'signed-in') {
+    return <Navigate to={status.hasVault ? UNLOCK_VAULT_PATH : VAULT_SETUP_PATH} replace />;
+  }
+
+  return (
+    <section className="sign-in">
+      <h1>Sign in to Mosaic</h1>
+      {status.state === 'no-server' ? <p role="alert">This app has no server to sign in to.</p> : null}
+      <CredentialsForm store={store} />
+      <ChallengeForm store={store} />
+    </section>
+  );
+}

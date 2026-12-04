@@ -1,7 +1,10 @@
+import type { DeviceSession } from '@mosaic/core';
+
 import { describeDevice } from '../platform/device';
 import type { AppServices } from '../platform/services';
 import { createHomeStore } from '../stores/home-store';
 import { createRegistrationStore } from '../stores/registration-store';
+import { createSignInStore } from '../stores/sign-in-store';
 import { createThemeStore, type PreferenceStorage } from '../stores/theme-store';
 import { createUpdateStore } from '../stores/update-store';
 import type { AppContextValue } from './context';
@@ -28,17 +31,26 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
   // The installed apps look for a newer signed release once at start (IR-17).
   const update = createUpdateStore(services.updater);
   void update.getState().check();
+  const device = describeDevice(services.platform, environment.userAgent ?? '');
+  const saveSession = async (session: DeviceSession) => {
+    await (await services.deviceSessions()).save(session);
+  };
   const registration = createRegistrationStore({
     // A refused address throws from accounts() and fails the check, as an unreachable server does.
     accounts: services.accounts,
     deviceKeys: services.deviceKeys,
-    saveSession: async (session) => {
-      await (await services.deviceSessions()).save(session);
-    },
-    device: describeDevice(services.platform, environment.userAgent ?? ''),
+    saveSession,
+    device,
+  });
+  // A refused address throws from accounts() and reads as sign-in unavailable, as an unreachable server does.
+  const signIn = createSignInStore({
+    accounts: services.accounts,
+    deviceKeys: services.deviceKeys,
+    saveSession,
+    device,
   });
   return {
     version: services.version,
-    stores: { theme: createThemeStore(environment), home, update, registration },
+    stores: { theme: createThemeStore(environment), home, update, registration, signIn },
   };
 }
