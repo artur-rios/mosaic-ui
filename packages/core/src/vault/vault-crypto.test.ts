@@ -4,6 +4,7 @@ import { loadSodium } from '../crypto/sodium';
 import { fromBase64 } from '../encoding';
 import { VaultSecretWrongError, WrappedKeyUnreadableError } from './errors';
 import {
+  ARGON2ID_LIMIT_BOUNDS,
   DEFAULT_ARGON2ID_LIMITS,
   KEY_BYTES,
   NONCE_BYTES,
@@ -172,6 +173,35 @@ describe('vault key envelopes', () => {
 
     // Assert
     await expect(act).rejects.toThrow(WrappedKeyUnreadableError);
+  });
+
+  it.each<[string, Partial<{ salt: Uint8Array; opsLimit: number; memLimit: number }>]>([
+    ['a salt of 15 bytes', { salt: new Uint8Array(15) }],
+    ['an operations limit past the bounds', { opsLimit: ARGON2ID_LIMIT_BOUNDS.maxOpsLimit + 1 }],
+    ['a memory limit past the bounds', { memLimit: ARGON2ID_LIMIT_BOUNDS.maxMemLimit + 1 }],
+    ['a memory limit that is not whole', { memLimit: 8192.5 }],
+  ])('given an envelope with %s, when unwrapped, then fails as unreadable before deriving', async (_case, change) => {
+    // Arrange
+    const envelope = await wrapVaultKey(await randomKey(), passphraseBytes(PASSPHRASE), 'passphrase', LIGHT);
+
+    // Act
+    const act = unwrapVaultKey({ ...envelope, ...change }, passphraseBytes(PASSPHRASE), 'passphrase');
+
+    // Assert
+    await expect(act).rejects.toThrow(WrappedKeyUnreadableError);
+  });
+
+  it('given an envelope at the bounds, when unwrapped, then opens', async () => {
+    // Arrange
+    const vaultKey = await randomKey();
+    const limits = { opsLimit: ARGON2ID_LIMIT_BOUNDS.minOpsLimit, memLimit: ARGON2ID_LIMIT_BOUNDS.minMemLimit };
+    const envelope = await wrapVaultKey(vaultKey, passphraseBytes(PASSPHRASE), 'passphrase', limits);
+
+    // Act
+    const opened = await unwrapVaultKey(envelope, passphraseBytes(PASSPHRASE), 'passphrase');
+
+    // Assert
+    expect(opened).toEqual(vaultKey);
   });
 
   it('given an envelope changed by one bit, when unwrapped, then fails as a wrong secret', async () => {

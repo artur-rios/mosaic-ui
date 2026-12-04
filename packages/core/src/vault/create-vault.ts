@@ -19,16 +19,24 @@ import {
 import type { VaultKeys, VaultKeyStore } from './vault-keys';
 
 /**
- * What comes after the keys exist (UC-09 step 6): sync (UC-15) encrypts each item with its content key, naming the key,
- * and uploads the vault. It is told once the keys are stored on the remote and on the device, and reports its own
- * progress and errors, the quota's included (AF-04): the vault's creation does not wait for it.
+ * What comes after this device holds the vault's keys: sync (UC-15). It is told once, and reports its own progress and
+ * errors; neither the creation nor the unlocking waits for it.
  */
 export interface VaultSyncHandOff {
+  /**
+   * The keys were created and stored on the remote and on the device (UC-09 step 6): sync encrypts each item with its
+   * content key, naming the key, and uploads the vault, the quota's errors included (AF-04).
+   */
   vaultCreated(): void;
+  /**
+   * The device unlocked a vault that exists (UC-10 step 6): sync downloads the vault, and merges the files the vault
+   * folder already held into it, as new items or conflict copies (UC-10 AF-03).
+   */
+  vaultUnlocked(): void;
 }
 
-/** Until sync exists (UC-15), nothing is uploaded: the keys exist and the data stays on the device. */
-export const noVaultSync: VaultSyncHandOff = { vaultCreated: () => undefined };
+/** Until sync exists (UC-15), nothing is uploaded or downloaded: the keys exist and the data stays where it is. */
+export const noVaultSync: VaultSyncHandOff = { vaultCreated: () => undefined, vaultUnlocked: () => undefined };
 
 /** The projects on the device when the vault is created, each of which gets its own content key. */
 export interface DeviceProjects {

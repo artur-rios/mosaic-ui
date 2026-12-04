@@ -33,6 +33,30 @@ export interface Argon2idLimits {
 /** libsodium's "moderate" limits (crypto_pwhash_OPSLIMIT_MODERATE, crypto_pwhash_MEMLIMIT_MODERATE). */
 export const DEFAULT_ARGON2ID_LIMITS: Argon2idLimits = Object.freeze({ opsLimit: 3, memLimit: 256 * 1024 * 1024 });
 
+/**
+ * The limits an envelope may ask a device to derive with (NFR-06): from libsodium's minimums (1 operation, 8 KiB) to
+ * well past its "sensitive" ones (4 operations, 1 GiB), so they can be raised later, but never so high that an envelope
+ * changed on the remote could hold a device's memory or processor for good.
+ */
+export const ARGON2ID_LIMIT_BOUNDS = Object.freeze({
+  minOpsLimit: 1,
+  maxOpsLimit: 16,
+  minMemLimit: 8 * 1024,
+  maxMemLimit: 1024 * 1024 * 1024,
+});
+
+function withinBounds({ opsLimit, memLimit }: Argon2idLimits): boolean {
+  const bounds = ARGON2ID_LIMIT_BOUNDS;
+  return (
+    Number.isInteger(opsLimit) &&
+    Number.isInteger(memLimit) &&
+    opsLimit >= bounds.minOpsLimit &&
+    opsLimit <= bounds.maxOpsLimit &&
+    memLimit >= bounds.minMemLimit &&
+    memLimit <= bounds.maxMemLimit
+  );
+}
+
 /** Which secret wraps the vault key in an envelope. */
 export type EnvelopeKind = 'passphrase' | 'recovery';
 
@@ -142,14 +166,18 @@ export async function wrapVaultKey(
 }
 
 /**
- * The vault key in `envelope`, derived with the envelope's own salt and limits (FR-VK-07); VaultSecretWrongError when
- * `secret` does not open it, WrappedKeyUnreadableError when it is not an envelope this build can read.
+ * The vault key in `envelope`, derived with the envelope's own salt and limits (FR-VK-07, NFR-06); VaultSecretWrongError
+ * when `secret` does not open it, WrappedKeyUnreadableError when it is not an envelope this build can read: a salt that
+ * is not 16 bytes, or limits outside ARGON2ID_LIMIT_BOUNDS, refused before anything is derived.
  */
 export async function unwrapVaultKey(
   envelope: VaultEnvelope,
   secret: Uint8Array,
   kind: EnvelopeKind,
 ): Promise<Uint8Array> {
+  if (envelope.salt.length !== SALT_BYTES || !withinBounds(envelope)) {
+    throw new WrappedKeyUnreadableError();
+  }
   const derived = await derive(secret, envelope.salt, envelope);
   try {
     const vaultKey = await open(envelope.wrappedKey, derived, envelopeData(kind));

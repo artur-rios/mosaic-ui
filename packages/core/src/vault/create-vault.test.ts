@@ -25,6 +25,9 @@ class RecordingSync implements VaultSyncHandOff {
   vaultCreated(): void {
     this.told += 1;
   }
+  vaultUnlocked(): void {
+    throw new Error('Creating a vault does not unlock one.');
+  }
 }
 
 class FailingStorage extends MemorySecureStorage {
