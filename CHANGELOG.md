@@ -140,3 +140,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Signing out, closing the account and a session found ended now remove the vault key and the content keys too.
 - `mosaic sign-in` now says, for an account without a vault, to create it in the Mosaic app: the CLI joins a vault
   that exists and never creates one.
+- Unlocking the vault on a device (UC-10): `/vault/unlock`, where signing in leads when the account has a vault, asks
+  for the vault passphrase once, reads the envelopes and the wrapped content keys from the server (`GET /api/vault`,
+  `GET /api/keys`), derives the key on the device with the envelope's own salt and Argon2id limits while it says the
+  vault is being unlocked, unwraps the vault key and every content key, and keeps them in the device's secure storage,
+  then goes on to the home screen; a device that already holds the keys goes there without asking. A wrong passphrase
+  says so and offers the recovery key (not available yet, UC-13), pairing from another device is offered too (not
+  available yet, UC-11), and an unreachable server says unlocking needs a connection the first time. Envelopes asking
+  for Argon2id limits past 16 operations or 1 GiB, or a key changed on the server, are refused as unreadable. Nothing
+  goes back to the server, and syncing the vault's items comes with UC-15.
+- `mosaic vault unlock` joins the account's vault as a full device with the vault passphrase, asked without echo (again
+  after a wrong one, three times at most) or read with `--passphrase-stdin`, never from an argument; the keys go to the
+  keychain or the key file. `--json` answers `{"unlocked":true,"alreadyUnlocked":false}`, `true` when the CLI already
+  held the keys and asked nothing. A wrong passphrase exits 8 (`vault-secret-wrong`), an account without a vault 8
+  (`vault-not-found`), and under `--no-input` without `--passphrase-stdin` it fails naming the option. `mosaic sign-in`
+  now says, for an account with a vault, to unlock it with `mosaic vault unlock`.
