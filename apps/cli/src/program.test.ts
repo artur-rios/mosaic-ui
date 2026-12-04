@@ -2,7 +2,9 @@ import {
   CredentialsWrongError,
   GoogleEmailUnverifiedError,
   NotAvailableYetError,
+  DeviceSessionStore,
   ResetLinkUnusableError,
+  SessionEndedError,
   type DeviceSession,
 } from '@mosaic/core';
 import { MemorySecureStorage } from '@mosaic/core/testing';
@@ -447,5 +449,70 @@ describe('mosaic forgot-password and reset-password (UC-04)', () => {
     // Assert
     expect(result.exitCode).toBe(2);
     expect(JSON.parse(result.stderr)).toMatchObject({ error: { code: 'usage' } });
+  });
+});
+
+describe('mosaic session renew (UC-05)', () => {
+  const stored: DeviceSession = {
+    accountId: 'account',
+    deviceId: 'device',
+    accessToken: 'access-1',
+    accessTokenExpiresAt: '2026-12-04T12:15:00Z',
+    renewalToken: 'renewal-1',
+    renewalTokenExpiresAt: '2027-01-03T12:00:00Z',
+  };
+
+  async function sessionServices(renew: () => Promise<DeviceSession>): Promise<Services> {
+    const storage = new MemorySecureStorage();
+    await new DeviceSessionStore(storage).save(stored);
+    return createFakeServices({
+      sessions: () => ({ renewSession: renew }),
+      chooseSecureStorage: () => Promise.resolve({ keychain: 'available', backend: 'keychain', storage }),
+    });
+  }
+
+  it('given session renew --help, when run, then describes it with --json', async () => {
+    // Act
+    const result = await mosaic(['session', 'renew', '--help']);
+
+    // Assert
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain('renew the device session now');
+    expect(result.stdout).toContain('--json');
+  });
+
+  it('given session renew --json, when run, then prints the expiries without a token and exits 0', async () => {
+    // Arrange
+    const services = await sessionServices(() =>
+      Promise.resolve({ ...stored, accessToken: 'access-2', renewalToken: 'renewal-2' }),
+    );
+
+    // Act
+    const result = await mosaic(['session', 'renew', '--json'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({
+      accountId: 'account',
+      deviceId: 'device',
+      accessTokenExpiresAt: '2026-12-04T12:15:00Z',
+      renewalTokenExpiresAt: '2027-01-03T12:00:00Z',
+    });
+    expect(result.stdout).not.toContain('access-2');
+    expect(result.stdout).not.toContain('renewal-2');
+  });
+
+  it('given an ended session, when session renew runs with --json, then says to sign in again and exits 7 (AF-01)', async () => {
+    // Arrange
+    const services = await sessionServices(() => Promise.reject(new SessionEndedError()));
+
+    // Act
+    const result = await mosaic(['session', 'renew', '--json'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(EXIT_CODES.signInNeeded);
+    expect(JSON.parse(result.stderr)).toEqual({
+      error: { code: 'session-ended', message: "This device's session has ended. Sign in again." },
+    });
   });
 });

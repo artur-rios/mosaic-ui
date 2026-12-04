@@ -212,6 +212,41 @@ describe('createNodeServices', () => {
     ]);
   });
 
+  it('given MOSAIC_CLI_SERVER_URL, when the session is renewed, then the renewal token goes to that server (UC-05)', async () => {
+    // Arrange
+    const urls: string[] = [];
+    const fetch: FetchLike = (url) => {
+      urls.push(url);
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            data: {
+              accountId: 'account',
+              deviceId: 'device',
+              accessToken: 'access',
+              accessTokenExpiresAt: '2026-12-04T13:15:00Z',
+              renewalToken: 'renewal',
+              renewalTokenExpiresAt: '2027-01-03T13:00:00Z',
+            },
+          }),
+        ),
+      );
+    };
+    const { services: node } = await services({
+      env: {
+        MOSAIC_CLI_DATA_DIR: join(await temporaryFolder(), 'data'),
+        MOSAIC_CLI_SERVER_URL: 'http://localhost:8080',
+      },
+      fetch,
+    });
+
+    // Act
+    await node.sessions?.().renewSession('renewal-token');
+
+    // Assert
+    expect(urls).toEqual(['http://localhost:8080/api/sessions/renew']);
+  });
+
   it.each([
     ['linux', 'Linux'],
     ['win32', 'Windows'],

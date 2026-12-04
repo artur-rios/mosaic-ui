@@ -9,6 +9,7 @@ import {
   type ForgotPasswordOptions,
   type ResetPasswordOptions,
 } from './commands/password-reset';
+import { formatRenewSession, renewSession } from './commands/session';
 import { formatSignIn, signIn, type SignInOptions } from './commands/sign-in';
 import { EXIT_CODES, Output, UsageError, type Streams } from './output';
 import type { Services } from './services';
@@ -118,6 +119,21 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     .action(async (options: Omit<ResetPasswordOptions, 'input'>) => {
       const { input } = program.opts<{ input: boolean }>();
       output.result(await resetPassword(services, { ...options, input }), formatResetPassword);
+    });
+
+  const session = program.command('session').description("this CLI's device session");
+
+  session
+    .command('renew')
+    .description(
+      'renew the device session now, as the commands do when they need to; keeps an idle CLI signed in when run on a schedule',
+    )
+    .addHelpText('after', ['', 'Examples:', '  mosaic session renew', '  mosaic session renew --json'].join('\n'))
+    .action(async () => {
+      const report = await renewSession(services, (code, message) => {
+        output.warning(code, message);
+      });
+      output.result(report, formatRenewSession);
     });
 
   return program;

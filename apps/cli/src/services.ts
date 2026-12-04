@@ -40,6 +40,9 @@ export type SignInAccounts = Pick<
   'signIn' | 'verifyTwoFactor' | 'resendTwoFactorCode' | 'signInWithGoogle'
 >;
 
+/** The server's session endpoints the CLI renews its device session with (UC-05). */
+export type SessionAccounts = Pick<AccountsClient, 'renewSession'>;
+
 /** The server's account endpoints the CLI resets a forgotten password with (UC-04). */
 export type PasswordResetAccounts = Pick<AccountsClient, 'requestPasswordReset' | 'resetPassword'>;
 
@@ -63,6 +66,8 @@ export interface Services {
   readonly accounts: (() => SignInAccounts) | null;
   /** The server's password-reset endpoints, or null when there is no server. */
   readonly passwordReset: (() => PasswordResetAccounts) | null;
+  /** The server's session endpoints, or null when there is no server. */
+  readonly sessions: (() => SessionAccounts) | null;
   /** Google sign-in with the build's desktop client, or null when the build has none. */
   readonly google: GoogleSignInSource | null;
   /** Standard input: a person to ask, or data. */
@@ -103,6 +108,7 @@ export function createNodeServices(options: NodeServicesOptions): Services {
     devicePlatform: options.platform === 'win32' ? 'Windows' : 'Linux',
     accounts: accountsClient,
     passwordReset: accountsClient,
+    sessions: accountsClient,
     google:
       googleClient === null
         ? null
