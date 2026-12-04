@@ -68,3 +68,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `mosaic sign-in --google` (UC-03): prints the address of Google's sign-in page and signs in once the browser comes
   back to a loopback port; `--invitation-code` registers with an invitation. It fails under `--no-input` or without
   a terminal, and in a build without the Google desktop client.
+- Resetting a forgotten password (UC-04): "Forgot your password?" on the sign-in screen leads to `/forgot-password`,
+  which asks the server to email a link and says only that one may be on its way, whoever the address belongs to.
+  The link's page, `/reset-password?token=…` (and `mosaic://reset-password` in the installed apps), sets the new
+  password, says that the vault passphrase did not change and offers to sign in. The app says when the link no
+  longer works and offers a new one, why a new password is refused, when password reset is unavailable and how long
+  to wait after too many attempts.
+- `mosaic forgot-password` and `mosaic reset-password` (UC-04): ask for the reset link with `--email`, then set the
+  new password with the link or its token (`--token`), asked twice without echo or read with `--password-stdin`.
+  `--json` answers `{requested}` and `{passwordChanged, vaultPassphraseChanged}`.

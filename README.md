@@ -56,6 +56,8 @@ mosaic about --json
 mosaic sign-in --email ada@example.com
 mosaic sign-in --google
 printf %s "$PASSWORD" | mosaic sign-in --json --no-input --email ada@example.com --password-stdin --code 123456
+mosaic forgot-password --email ada@example.com
+mosaic reset-password --token 'https://<web host>/reset-password?token=…'
 ```
 
 `mosaic sign-in` signs the CLI in as a full device: it asks for the password without echo, or reads it from
@@ -68,6 +70,13 @@ you sign in there, the browser comes back to a port of this computer and the CLI
 registers with an invitation's code where Mosaic is invite-only. It needs you at a browser, so it fails under
 `--no-input` or without a terminal, and in a build without the Google desktop client (`VITE_GOOGLE_DESKTOP_CLIENT_ID`
 and `VITE_GOOGLE_DESKTOP_CLIENT_SECRET`).
+
+`mosaic forgot-password` asks the server to email a link to reset a forgotten password; it answers the same whether
+or not the address has an account (`--json`: `{"requested":true}`). `mosaic reset-password` sets the new password
+with that link, or the token it carries, given with `--token` or pasted at a terminal; the new password is asked
+twice without echo, or read from standard input with `--password-stdin` (`--json`:
+`{"passwordChanged":true,"vaultPassphraseChanged":false}`). Only the sign-in password changes: the vault's
+passphrase stays as it was.
 
 `--json`, before or after the command, makes every answer machine-readable: the result as JSON on stdout and exit
 status 0, or `{"error":{"code","message"}}` on stderr and a non-zero status. Warnings go to stderr, so stdout holds the
