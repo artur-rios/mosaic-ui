@@ -1,15 +1,19 @@
 import {
   AccountsClient,
   AccountView,
+  AddDevice,
+  AgentKeyStore,
   CloseAccount,
   createRecordStore,
   DeviceSessions,
   DeviceSessionStore,
+  JoinByPairing,
   loadOrCreateDeviceKeys,
   noPendingUploads,
   RecordStoreAccountCache,
   removeDeviceData,
   ServerClient,
+  ServerPairing,
   ServerRemote,
   SignOut,
   VaultCreation,
@@ -17,6 +21,7 @@ import {
   VaultUnlock,
   type AccountCache,
   type Argon2idLimits,
+  type DeviceProjects,
   type DeviceKeys,
   type ExclusiveLock,
   type FetchLike,
@@ -117,6 +122,16 @@ export interface AppServices {
    * or a drive can be the remote (UC-56).
    */
   readonly vaultUnlock: (() => VaultUnlock) | null;
+  /**
+   * Adding a device from this one (UC-11, the Other device's side) through the configured server, with this device's
+   * session and the vault keys it holds. Null without a server, until a folder or a drive carries pairings (UC-56).
+   */
+  readonly addDevice: (() => AddDevice) | null;
+  /**
+   * Joining the vault from another device (UC-11, the new device's side): anonymous until the claim answers this
+   * device's session, which it keeps with the keys sealed to it. Null without a server.
+   */
+  readonly joinByPairing: (() => JoinByPairing) | null;
   readonly notifier: Notifier;
   /** Null on the platforms without one. */
   readonly updater: Updater | null;
@@ -130,6 +145,10 @@ export interface AppServicesOptions {
   pendingUploads?: PendingUploads;
   /** The Argon2id limits of new vault envelopes: libsodium's moderate ones, or lighter ones in tests. */
   argon2idLimits?: Argon2idLimits;
+  /** The projects on this device, which an agent device is paired with: none until projects exist (M-04). */
+  projects?: DeviceProjects;
+  /** Waits between a new device's claims (UC-11); tests pass one that does not wait. */
+  pairingWait?: (ms: number) => Promise<void>;
 }
 
 /** What `once` makes: the shared value, and a way to forget it so the next call opens it again. */
@@ -165,6 +184,8 @@ export function createAppServices({
   platform,
   pendingUploads = noPendingUploads,
   argon2idLimits,
+  projects,
+  pairingWait,
 }: AppServicesOptions): AppServices {
   const { serverUrl } = buildConfig;
   let client: ServerClient | undefined;
@@ -313,6 +334,41 @@ export function createAppServices({
               // Authenticated, on the same client: the access token is renewed first when it has expired.
               remote: () => serverRemote(serverUrl),
               keys: async () => new VaultKeyStore(await secureStorage()),
+            }),
+    addDevice:
+      serverUrl === null
+        ? null
+        : () =>
+            new AddDevice({
+              // Authenticated, on the same client: the access token is renewed first when it has expired.
+              host: () => new ServerPairing(serverClient(serverUrl)),
+              keys: async () => new VaultKeyStore(await secureStorage()),
+              projects,
+            }),
+    joinByPairing:
+      serverUrl === null
+        ? null
+        : () =>
+            new JoinByPairing({
+              // The request and the claim are anonymous: this device has no session until the claim answers one.
+              guest: () => new ServerPairing(serverClient(serverUrl)),
+              deviceKeys,
+              saveSession: async (paired) => {
+                await (await deviceSessions()).save(paired);
+              },
+              // The content keys are read with the session just claimed, before it is kept: nothing is kept unless
+              // every key opens.
+              remoteFor: (paired) =>
+                new ServerRemote(
+                  new ServerClient({
+                    baseUrl: serverUrl,
+                    fetch: platform.fetch,
+                    accessToken: () => Promise.resolve(paired.accessToken),
+                  }),
+                ),
+              vaultKeys: async () => new VaultKeyStore(await secureStorage()),
+              agentKeys: async () => new AgentKeyStore(await secureStorage()),
+              wait: pairingWait,
             }),
     notifier: platform.notifier,
     updater: platform.updater ?? null,

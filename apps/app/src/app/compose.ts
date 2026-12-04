@@ -9,6 +9,8 @@ import { createHomeStore } from '../stores/home-store';
 import { createPasswordResetStore } from '../stores/password-reset-store';
 import { createRegistrationStore } from '../stores/registration-store';
 import { createSessionStore } from '../stores/session-store';
+import { createAddDeviceStore } from '../stores/add-device-store';
+import { createPairDeviceStore } from '../stores/pair-device-store';
 import { createSignInStore } from '../stores/sign-in-store';
 import { createSignOutStore } from '../stores/sign-out-store';
 import { createThemeStore, type PreferenceStorage } from '../stores/theme-store';
@@ -107,6 +109,18 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
   const vaultSetup = createVaultSetupStore({ creation: services.vaultCreation });
   // Unlocking the vault (UC-10), where a device signed in to an account with a vault goes on to.
   const vaultUnlock = createVaultUnlockStore({ unlock: services.vaultUnlock });
+  // Adding a device from this one (UC-11), which hands it the vault's keys sealed to it.
+  const addDevice = createAddDeviceStore({ addDevice: services.addDevice });
+  // Joining the vault from another device (UC-11): the claim answers this device's session, kept with the keys.
+  const pairDevice = createPairDeviceStore({
+    join: services.joinByPairing,
+    device,
+    onJoined: () => {
+      session.getState().resume();
+      signOut.getState().dismiss();
+      closeAccount.getState().dismiss();
+    },
+  });
   // Once the device holds no session, the sign-in screens start over rather than lead on to the vault as they did.
   // What the account screen showed is forgotten with it, and so is a vault being created or unlocked: the keys went too.
   function forgetSignIns() {
@@ -115,6 +129,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     account.getState().forget();
     void vaultSetup.getState().cancel();
     vaultUnlock.getState().reset();
+    pairDevice.getState().cancel();
   }
   // A renewal that finds the session ended (UC-05 AF-01, AF-02) asks to sign in again.
   services.onSessionEnded(() => {
@@ -139,6 +154,8 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
       closeAccount,
       vaultSetup,
       vaultUnlock,
+      addDevice,
+      pairDevice,
     },
   };
 }

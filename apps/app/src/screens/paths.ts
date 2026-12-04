@@ -27,3 +27,9 @@ export const PRIVACY_PATH = '/privacy';
 
 /** Closing the account (UC-08), from the account screen; the web version's Google re-authentication returns here. */
 export const CLOSE_ACCOUNT_PATH = '/account/close';
+
+/** Adding a device from this one (UC-11): the QR code and the code, then the User's answer. */
+export const ADD_DEVICE_PATH = '/devices/add';
+
+/** Joining the vault from another device (UC-11): the code typed on the new device. */
+export const PAIR_DEVICE_PATH = '/pair';

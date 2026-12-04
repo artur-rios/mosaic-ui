@@ -8,6 +8,7 @@ import {
   ServerRemote,
   passphraseBytes,
   randomKey,
+  sealKey,
   toBase64,
   VAULT_KEYS_SECRET,
   VaultKeyStore,
@@ -839,5 +840,140 @@ describe('createAppServices vaultUnlock (UC-10)', () => {
 
     // Assert
     expect(services.vaultUnlock).toBeNull();
+  });
+});
+
+describe('createAppServices pairing (UC-11)', () => {
+  const PAIRING_ID = 'a1111111-0000-4000-8000-000000000000';
+  const KEY_ID = 'c3333333-0000-4000-8000-000000000000';
+  const EXPIRES = '2999-01-01T00:00:00Z';
+
+  it('given a signed-in device holding the vault keys, when it opens a pairing, then it posts it with its access token', async () => {
+    // Arrange
+    const fetch = vi.fn<FetchLike>(() =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({
+            data: {
+              pairingId: PAIRING_ID,
+              secret: 's',
+              code: '7KQM4WXD',
+              deviceKind: 'Full',
+              contentKeyIds: [],
+              expiresAt: EXPIRES,
+            },
+          }),
+          { status: 201 },
+        ),
+      ),
+    );
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: BUILD,
+      platform: memoryPlatform('web', { fetch }),
+    });
+    await (
+      await services.deviceSessions()
+    ).save({
+      accountId: 'account',
+      deviceId: 'device',
+      accessToken: 'access-1',
+      accessTokenExpiresAt: EXPIRES,
+      renewalToken: 'renewal-1',
+      renewalTokenExpiresAt: EXPIRES,
+    });
+    await new VaultKeyStore(await services.secureStorage()).save({
+      vaultKey: await randomKey(),
+      personalKeyId: KEY_ID,
+      contentKeys: new Map([[KEY_ID, await randomKey()]]),
+      projectKeys: new Map(),
+    });
+
+    // Act
+    const opened = await services.addDevice?.().open('Full');
+
+    // Assert
+    expect(opened?.code).toBe('7KQM4WXD');
+    const [url, init] = fetch.mock.calls[0] ?? [];
+    expect([url, init?.method, new Headers(init?.headers).get('Authorization')]).toEqual([
+      'https://mosaic-api.example.com/api/pairings',
+      'POST',
+      'Bearer access-1',
+    ]);
+  });
+
+  it('given a new device, when it pairs by code and is approved, then it asks anonymously, reads the keys with its new session, and keeps both', async () => {
+    // Arrange
+    const vaultKey = await randomKey();
+    const answer = async (url: string): Promise<unknown> => {
+      if (url.endsWith('/api/pairings/request')) {
+        return { data: { pairingId: PAIRING_ID, claimToken: 'claim', deviceKind: 'Full', expiresAt: EXPIRES } };
+      }
+      if (url.endsWith('/api/pairings/claim')) {
+        const own = await services.deviceKeys();
+        const sealed = await sealKey(vaultKey, { kind: 'VaultKey' }, own.encryptionPublicKey);
+        return {
+          data: {
+            status: 'Claimed',
+            accountId: 'account',
+            deviceId: 'paired-device',
+            deviceKind: 'Full',
+            accessToken: 'paired-access',
+            accessTokenExpiresAt: EXPIRES,
+            renewalToken: 'paired-renewal',
+            renewalTokenExpiresAt: EXPIRES,
+            sealedKeys: [{ kind: 'VaultKey', contentKeyId: null, sealedKey: toBase64(sealed) }],
+          },
+        };
+      }
+      return {
+        data: {
+          contentKeys: [
+            {
+              id: KEY_ID,
+              kind: 'Personal',
+              wrappedKey: toBase64(await wrapContentKey(vaultKey, KEY_ID, 'Personal', await randomKey())),
+            },
+          ],
+          sealedKeys: [],
+        },
+      };
+    };
+    const fetch = vi.fn<FetchLike>(async (url) => new Response(JSON.stringify(await answer(url)), { status: 200 }));
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: BUILD,
+      platform: memoryPlatform('web', { fetch }),
+    });
+    const joining = services.joinByPairing?.();
+
+    // Act
+    const pending = await joining?.request({ code: '7KQM-4WXD' }, { name: 'Laptop', platform: 'Web', client: 'App' });
+    const joined = pending === undefined ? undefined : await joining?.complete(pending);
+
+    // Assert
+    expect(joined?.deviceId).toBe('paired-device');
+    expect(
+      fetch.mock.calls.map(([url, init]) => [url, init.method, new Headers(init.headers).get('Authorization')]),
+    ).toEqual([
+      ['https://mosaic-api.example.com/api/pairings/request', 'PUT', null],
+      ['https://mosaic-api.example.com/api/pairings/claim', 'POST', null],
+      ['https://mosaic-api.example.com/api/keys', 'GET', 'Bearer paired-access'],
+    ]);
+    expect((await (await services.deviceSessions()).load())?.deviceId).toBe('paired-device');
+    expect((await new VaultKeyStore(await services.secureStorage()).load())?.vaultKey).toEqual(vaultKey);
+  });
+
+  it('given no configured server, when composed, then there is no pairing', () => {
+    // Act
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: { ...BUILD, serverUrl: null },
+      platform: memoryPlatform(),
+    });
+
+    // Assert
+    expect(services.addDevice).toBeNull();
+    expect(services.joinByPairing).toBeNull();
   });
 });
