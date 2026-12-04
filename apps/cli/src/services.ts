@@ -5,11 +5,14 @@ import {
   AccountsClient,
   createRecordStore,
   MosaicError,
+  noPendingUploads,
   obtainGoogleIdTokenWithCode,
   ServerClient,
   type DevicePlatform,
+  type DeviceSessions,
   type FetchLike,
   type MigrationReport,
+  type PendingUploads,
   type RecordStore,
   type VaultStore,
 } from '@mosaic/core';
@@ -43,6 +46,12 @@ export type SignInAccounts = Pick<
 /** The server's session endpoints the CLI renews its device session with (UC-05). */
 export type SessionAccounts = Pick<AccountsClient, 'renewSession'>;
 
+/** The access token a signed-in command's requests carry, renewed as they need (UC-05). */
+export type SessionTokens = Pick<DeviceSessions, 'accessToken' | 'refused'>;
+
+/** The server's endpoints that need the CLI's device session: signing out (UC-06). */
+export type SignedInAccounts = Pick<AccountsClient, 'signOut'>;
+
 /** The server's account endpoints the CLI resets a forgotten password with (UC-04). */
 export type PasswordResetAccounts = Pick<AccountsClient, 'requestPasswordReset' | 'resetPassword'>;
 
@@ -68,6 +77,13 @@ export interface Services {
   readonly passwordReset: (() => PasswordResetAccounts) | null;
   /** The server's session endpoints, or null when there is no server. */
   readonly sessions: (() => SessionAccounts) | null;
+  /**
+   * The server's endpoints that carry the device session, its access token taken from `session`; null when there is
+   * no server.
+   */
+  readonly signedIn: ((session: SessionTokens) => SignedInAccounts) | null;
+  /** The changes waiting to upload, which signing out warns about: none until sync (UC-15). */
+  readonly pendingUploads: PendingUploads;
   /** Google sign-in with the build's desktop client, or null when the build has none. */
   readonly google: GoogleSignInSource | null;
   /** Standard input: a person to ask, or data. */
@@ -109,6 +125,20 @@ export function createNodeServices(options: NodeServicesOptions): Services {
     accounts: accountsClient,
     passwordReset: accountsClient,
     sessions: accountsClient,
+    // A client of its own: its requests carry the access token, renewed with the anonymous client's renewal.
+    signedIn:
+      serverUrl === null
+        ? null
+        : (session) =>
+            new AccountsClient(
+              new ServerClient({
+                baseUrl: serverUrl,
+                fetch: options.fetch,
+                accessToken: () => session.accessToken(),
+                renewAccessToken: (refused) => session.refused(refused),
+              }),
+            ),
+    pendingUploads: noPendingUploads,
     google:
       googleClient === null
         ? null

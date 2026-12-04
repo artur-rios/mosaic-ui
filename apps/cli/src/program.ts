@@ -11,6 +11,7 @@ import {
 } from './commands/password-reset';
 import { formatRenewSession, renewSession } from './commands/session';
 import { formatSignIn, signIn, type SignInOptions } from './commands/sign-in';
+import { formatSignOut, signOut, type SignOutOptions } from './commands/sign-out';
 import { EXIT_CODES, Output, UsageError, type Streams } from './output';
 import type { Services } from './services';
 
@@ -87,6 +88,24 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         output.warning(code, message);
       });
       output.result(report, formatSignIn);
+    });
+
+  program
+    .command('sign-out')
+    .description(
+      'sign this CLI out: the server ends its device session, and its session and keys leave the keychain; the data folder stays',
+    )
+    .option('--yes', 'sign out even with changes not uploaded yet, without asking')
+    .addHelpText(
+      'after',
+      ['', 'Examples:', '  mosaic sign-out', '  mosaic sign-out --json --no-input --yes'].join('\n'),
+    )
+    .action(async (options: Omit<SignOutOptions, 'input'>) => {
+      const { input } = program.opts<{ input: boolean }>();
+      const report = await signOut(services, { ...options, input }, (code, message) => {
+        output.warning(code, message);
+      });
+      output.result(report, formatSignOut);
     });
 
   program

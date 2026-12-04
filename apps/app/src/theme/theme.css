@@ -131,3 +131,22 @@ button:disabled {
   color: var(--mosaic-muted);
   font-size: 0.875rem;
 }
+
+/* A question the app needs answered before it goes on, such as signing out with changes not uploaded (UC-06). */
+.shell-dialog {
+  position: fixed;
+  inset: auto 1rem 1rem;
+  max-width: 28rem;
+  margin: 0 auto;
+  padding: 1rem;
+  background: var(--mosaic-surface);
+  border: 1px solid var(--mosaic-border);
+  border-radius: 0.5rem;
+  box-shadow: 0 0.5rem 1.5rem rgb(0 0 0 / 25%);
+}
+
+.shell-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}

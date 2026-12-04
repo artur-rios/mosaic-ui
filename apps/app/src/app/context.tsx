@@ -7,6 +7,7 @@ import type { PasswordResetState } from '../stores/password-reset-store';
 import type { RegistrationState } from '../stores/registration-store';
 import type { SessionState } from '../stores/session-store';
 import type { SignInState } from '../stores/sign-in-store';
+import type { SignOutState } from '../stores/sign-out-store';
 import type { ThemeState } from '../stores/theme-store';
 import type { UpdateState } from '../stores/update-store';
 
@@ -20,6 +21,7 @@ export interface AppStores {
   googleSignIn: StoreApi<GoogleSignInState>;
   passwordReset: StoreApi<PasswordResetState>;
   session: StoreApi<SessionState>;
+  signOut: StoreApi<SignOutState>;
 }
 
 export interface AppContextValue {

@@ -247,6 +247,32 @@ describe('createNodeServices', () => {
     expect(urls).toEqual(['http://localhost:8080/api/sessions/renew']);
   });
 
+  it('given MOSAIC_CLI_SERVER_URL, when the CLI signs out, then the request goes to that server with the access token (UC-06)', async () => {
+    // Arrange
+    const requests: { url: string; method: string | undefined; authorization: string | null }[] = [];
+    const fetch: FetchLike = (url, init) => {
+      requests.push({ url, method: init.method, authorization: new Headers(init.headers).get('Authorization') });
+      return Promise.resolve(new Response('{"messages":["This device is signed out."]}'));
+    };
+    const { services: node } = await services({
+      env: {
+        MOSAIC_CLI_DATA_DIR: join(await temporaryFolder(), 'data'),
+        MOSAIC_CLI_SERVER_URL: 'http://localhost:8080',
+      },
+      fetch,
+    });
+    const session = { accessToken: () => Promise.resolve('access-token'), refused: () => Promise.resolve(null) };
+
+    // Act
+    await node.signedIn?.(session).signOut();
+
+    // Assert
+    expect(requests).toEqual([
+      { url: 'http://localhost:8080/api/sessions/current', method: 'DELETE', authorization: 'Bearer access-token' },
+    ]);
+    expect(await node.pendingUploads.count()).toBe(0);
+  });
+
   it.each([
     ['linux', 'Linux'],
     ['win32', 'Windows'],

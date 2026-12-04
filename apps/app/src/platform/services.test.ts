@@ -2,6 +2,7 @@ import {
   DEVICE_KEYS_SECRET,
   DEVICE_SESSION_SECRET,
   InvalidServerAddressError,
+  PendingChangesError,
   ServerRemote,
   type FetchLike,
 } from '@mosaic/core';
@@ -349,5 +350,103 @@ describe('createAppServices: the device session (UC-05)', () => {
 
     // Assert
     expect(services.session).toBeNull();
+  });
+});
+
+describe('createAppServices signOut', () => {
+  const stored = {
+    accountId: 'account',
+    deviceId: 'device',
+    accessToken: 'access-1',
+    accessTokenExpiresAt: '2999-01-01T00:00:00Z',
+    renewalToken: 'renewal-1',
+    renewalTokenExpiresAt: '2999-01-01T00:00:00Z',
+  };
+
+  it('given a signed-in device, when it signs out, then the server ends its session and its session and keys are removed (UC-06)', async () => {
+    // Arrange
+    const fetch = vi.fn<FetchLike>(() => Promise.resolve(new Response('{"messages":["This device is signed out."]}')));
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: BUILD,
+      platform: memoryPlatform('web', { fetch }),
+    });
+    const keys = await services.deviceKeys();
+    await (await services.deviceSessions()).save(stored);
+
+    // Act
+    const result = await (await services.signOut()).signOut({ discardPendingChanges: false });
+
+    // Assert
+    expect(result).toEqual({ serverSession: 'ended' });
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      'https://mosaic-api.example.com/api/sessions/current',
+      expect.objectContaining({ method: 'DELETE' }),
+    );
+    expect(new Headers(fetch.mock.calls[0]?.[1].headers).get('Authorization')).toBe('Bearer access-1');
+    const secrets = await services.secureStorage();
+    expect(await secrets.get(DEVICE_SESSION_SECRET)).toBeNull();
+    expect(await secrets.get(DEVICE_KEYS_SECRET)).toBeNull();
+    // The keys read before are forgotten: the next sign-in makes new ones.
+    const next = await services.deviceKeys();
+    expect(next.signingPublicKey).not.toEqual(keys.signingPublicKey);
+    expect(await secrets.get(DEVICE_KEYS_SECRET)).not.toBeNull();
+  });
+
+  it('given the device offline, when it signs out, then its secrets are removed all the same (AF-02)', async () => {
+    // Arrange
+    const fetch = vi.fn<FetchLike>(() => Promise.reject(new TypeError('Failed to fetch')));
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: BUILD,
+      platform: memoryPlatform('web', { fetch }),
+    });
+    await services.deviceKeys();
+    await (await services.deviceSessions()).save(stored);
+
+    // Act
+    const result = await (await services.signOut()).signOut({ discardPendingChanges: false });
+
+    // Assert
+    expect(result).toEqual({ serverSession: 'not-ended' });
+    expect(await (await services.deviceSessions()).load()).toBeNull();
+    expect(await (await services.secureStorage()).get(DEVICE_KEYS_SECRET)).toBeNull();
+  });
+
+  it('given changes waiting to upload, when the device signs out without discarding them, then nothing is signed out (AF-01)', async () => {
+    // Arrange
+    const fetch = vi.fn<FetchLike>();
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: BUILD,
+      platform: memoryPlatform('web', { fetch }),
+      pendingUploads: { count: () => Promise.resolve(5) },
+    });
+    await (await services.deviceSessions()).save(stored);
+
+    // Act
+    const act = (await services.signOut()).signOut({ discardPendingChanges: false });
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(PendingChangesError);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(await (await services.deviceSessions()).load()).toEqual(stored);
+  });
+
+  it('given no configured server, when a device signs out, then its secrets are removed without reaching a server', async () => {
+    // Arrange
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: { ...BUILD, serverUrl: null },
+      platform: memoryPlatform(),
+    });
+    await (await services.deviceSessions()).save(stored);
+
+    // Act
+    const result = await (await services.signOut()).signOut({ discardPendingChanges: false });
+
+    // Assert
+    expect(result).toEqual({ serverSession: 'not-ended' });
+    expect(await (await services.deviceSessions()).load()).toBeNull();
   });
 });

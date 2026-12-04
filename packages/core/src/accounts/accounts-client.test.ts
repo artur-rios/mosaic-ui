@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
 import { fromBase64 } from '../encoding';
-import { RemoteRefusedError, RemoteUnavailableError, RemoteBadResponseError } from '../remotes/errors';
+import {
+  RemoteBadResponseError,
+  RemoteRefusedError,
+  RemoteUnauthorizedError,
+  RemoteUnavailableError,
+} from '../remotes/errors';
 import { ServerClient, type FetchLike } from '../remotes/server/server-client';
 import { AccountsClient, DEFAULT_RETRY_AFTER_SECONDS, type Registration, type SignIn } from './accounts-client';
 import {
@@ -695,5 +700,58 @@ describe('AccountsClient.renewSession', () => {
 
     // Assert
     await expect(act).rejects.toBeInstanceOf(RemoteRefusedError);
+  });
+});
+
+describe('AccountsClient.signOut', () => {
+  function signedIn(response: () => Response) {
+    const requests: { url: string; init: RequestInit }[] = [];
+    const fetch: FetchLike = (url, init) => {
+      requests.push({ url, init });
+      return Promise.resolve(response());
+    };
+    const server = new ServerClient({
+      baseUrl: 'https://mosaic-api.example.net',
+      fetch,
+      accessToken: () => Promise.resolve('access-token'),
+    });
+    return { client: new AccountsClient(server), requests };
+  }
+
+  it('given a signed-in device, when it signs out, then deletes its current session with its access token (UC-06 step 2)', async () => {
+    // Arrange
+    const { client, requests } = signedIn(() => answer(200, { messages: [SERVER_MESSAGES.signedOut] }));
+
+    // Act
+    await client.signOut();
+
+    // Assert
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.url).toBe('https://mosaic-api.example.net/api/sessions/current');
+    expect(requests[0]?.init.method).toBe('DELETE');
+    expect(requests[0]?.init.body).toBeNull();
+    expect(new Headers(requests[0]?.init.headers).get('Authorization')).toBe('Bearer access-token');
+  });
+
+  it('given the session has already ended, when it signs out, then fails as a refused session', async () => {
+    // Arrange
+    const { client } = signedIn(() => answer(401, { errors: [] }));
+
+    // Act
+    const act = client.signOut();
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(RemoteUnauthorizedError);
+  });
+
+  it('given the server cannot end it now, when it signs out, then fails as unavailable', async () => {
+    // Arrange
+    const { client } = signedIn(() => answer(503, { errors: [SERVER_MESSAGES.signOutUnavailable] }));
+
+    // Act
+    const act = client.signOut();
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(RemoteUnavailableError);
   });
 });

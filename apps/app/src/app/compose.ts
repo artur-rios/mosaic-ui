@@ -8,6 +8,7 @@ import { createPasswordResetStore } from '../stores/password-reset-store';
 import { createRegistrationStore } from '../stores/registration-store';
 import { createSessionStore } from '../stores/session-store';
 import { createSignInStore } from '../stores/sign-in-store';
+import { createSignOutStore } from '../stores/sign-out-store';
 import { createThemeStore, type PreferenceStorage } from '../stores/theme-store';
 import { createUpdateStore } from '../stores/update-store';
 import type { AppContextValue } from './context';
@@ -35,14 +36,31 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
   const update = createUpdateStore(services.updater);
   void update.getState().check();
   const device = describeDevice(services.platform, environment.userAgent ?? '');
-  // A renewal that finds the session ended (UC-05 AF-01, AF-02) asks to sign in again; signing in resumes it.
+  // Whether the device is signed in, and whether a renewal found its session ended; signing in resumes it.
   const session = createSessionStore();
-  services.onSessionEnded(() => {
-    session.getState().end();
+  // Whether the device starts signed in: the header offers to sign out rather than in. A secure storage that cannot be
+  // read reads as signed out; signing in says why.
+  void services
+    .deviceSessions()
+    .then((sessions) => sessions.load())
+    .then(
+      (stored) => {
+        session.getState().found(stored !== null);
+      },
+      () => undefined,
+    );
+  // Signing out (UC-06) removes the device's secrets, and the app shows it signed out.
+  const signOut = createSignOutStore({
+    signOut: services.signOut,
+    onSignedOut: () => {
+      session.getState().signedOut();
+      forgetSignIns();
+    },
   });
   const saveSession = async (signedIn: DeviceSession) => {
     await (await services.deviceSessions()).save(signedIn);
     session.getState().resume();
+    signOut.getState().dismiss();
   };
   const registration = createRegistrationStore({
     // A refused address throws from accounts() and fails the check, as an unreachable server does.
@@ -66,6 +84,16 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     saveSession,
     device,
   });
+  // Once the device holds no session, the sign-in screens start over rather than lead on to the vault as they did.
+  function forgetSignIns() {
+    signIn.getState().restart();
+    googleSignIn.getState().cancel();
+  }
+  // A renewal that finds the session ended (UC-05 AF-01, AF-02) asks to sign in again.
+  services.onSessionEnded(() => {
+    session.getState().end();
+    forgetSignIns();
+  });
   // A forgotten password is reset through the server (UC-04); the vault and its passphrase stay as they are.
   const passwordReset = createPasswordResetStore({ accounts: services.accounts });
   return {
@@ -79,6 +107,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
       googleSignIn,
       passwordReset,
       session,
+      signOut,
     },
   };
 }

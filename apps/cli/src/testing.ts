@@ -1,3 +1,4 @@
+import { noPendingUploads } from '@mosaic/core';
 import { createMemoryRecordStore, MemoryVaultStore } from '@mosaic/core/testing';
 
 import type { SecureStorageChoice } from './platform/secure-storage';
@@ -21,6 +22,8 @@ export function createFakeServices(overrides: Partial<Services> = {}): Services 
     accounts: null,
     passwordReset: null,
     sessions: null,
+    signedIn: null,
+    pendingUploads: noPendingUploads,
     google: null,
     terminal: nonInteractiveTerminal,
     async openDataFolder() {

@@ -59,6 +59,7 @@ printf %s "$PASSWORD" | mosaic sign-in --json --no-input --email ada@example.com
 mosaic forgot-password --email ada@example.com
 mosaic reset-password --token 'https://<web host>/reset-password?token=…'
 mosaic session renew --json
+mosaic sign-out --json
 ```
 
 `mosaic sign-in` signs the CLI in as a full device: it asks for the password without echo, or reads it from
@@ -83,6 +84,13 @@ The commands that reach the server renew the CLI's session as they need, with th
 keys. `mosaic session renew` renews it now, for a scheduled job that keeps an idle CLI signed in (`--json`:
 `{"accountId","deviceId","accessTokenExpiresAt","renewalTokenExpiresAt"}`, never a token). When the session has
 ended (a renewal token used twice, or one unused past its expiry), the CLI removes it and exits 7: sign in again.
+
+`mosaic sign-out` signs the CLI out: the server ends its device session, and its session and keys leave the keychain
+or the key file; the data folder stays. When the server cannot be reached it signs out all the same, and the session
+ends when its renewal token expires, or when another device removes this one (`--json`:
+`{"signedOut":true,"serverSession":"ended"}`, `"not-ended"` when the server could not be reached, `"none"` when the
+CLI was not signed in). With changes not uploaded yet it asks first, or takes `--yes`; under `--no-input` it fails
+naming `--yes`.
 
 `--json`, before or after the command, makes every answer machine-readable: the result as JSON on stdout and exit
 status 0, or `{"error":{"code","message"}}` on stderr and a non-zero status. Warnings go to stderr, so stdout holds the

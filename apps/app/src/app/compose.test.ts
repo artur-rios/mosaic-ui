@@ -329,4 +329,176 @@ describe('createAppContext', () => {
     // Assert
     expect(context.stores.googleSignIn.getState().status).toEqual({ state: 'unavailable' });
   });
+
+  it('given a session kept from before, when composed, then the device starts signed in', async () => {
+    // Arrange
+    const base = services();
+    await (await base.deviceSessions()).save(SESSION);
+
+    // Act
+    const context = createAppContext(base, { storage, systemPrefersDark: false });
+
+    // Assert
+    await vi.waitFor(() => {
+      expect(context.stores.session.getState().signedIn).toBe(true);
+    });
+  });
+
+  it('given secure storage that cannot be read, when composed, then the device starts signed out', async () => {
+    // Arrange
+    const base = services({ deviceSessions: () => Promise.reject(new Error('The keychain is locked.')) });
+
+    // Act
+    const context = createAppContext(base, { storage, systemPrefersDark: false });
+
+    // Assert
+    await Promise.resolve();
+    expect(context.stores.session.getState().signedIn).toBe(false);
+  });
+
+  it('given a signed-in device, when it signs out, then the server ends its session, its secrets are removed and it shows signed out (UC-06)', async () => {
+    // Arrange
+    const requests: { url: string; method: string | undefined }[] = [];
+    const fetch: FetchLike = (url, init) => {
+      requests.push({ url, method: init.method });
+      return Promise.resolve(new Response('{"messages":["This device is signed out."]}'));
+    };
+    const base = createAppServices({
+      version: '0.1.0',
+      buildConfig: {
+        serverUrl: 'https://api.example.com',
+        googleClientId: null,
+        googleDesktopClientId: null,
+        googleDesktopClientSecret: null,
+        dropboxAppKey: null,
+        microsoftClientId: null,
+      },
+      platform: memoryPlatform('web', { fetch }),
+    });
+    // An access token still valid: nothing is renewed first.
+    await (await base.deviceSessions()).save({ ...SESSION, accessTokenExpiresAt: '2999-01-01T00:00:00Z' });
+    const context = createAppContext(base, { storage, systemPrefersDark: false });
+    await vi.waitFor(() => {
+      expect(context.stores.session.getState().signedIn).toBe(true);
+    });
+
+    // Act
+    await context.stores.signOut.getState().start();
+
+    // Assert
+    expect(context.stores.signOut.getState().status).toEqual({ state: 'signed-out', serverSession: 'ended' });
+    expect(requests).toEqual([{ url: 'https://api.example.com/api/sessions/current', method: 'DELETE' }]);
+    expect(await (await base.deviceSessions()).load()).toBeNull();
+    expect(context.stores.session.getState()).toMatchObject({ signedIn: false, ended: false });
+  });
+
+  it('given a device that signed out, when it signs in again, then the sign-out is no longer told', async () => {
+    // Arrange
+    const fetch: FetchLike = (url) =>
+      Promise.resolve(
+        new Response(
+          url.endsWith('/api/auth/login')
+            ? JSON.stringify({ data: { ...SESSION, requiresTwoFactor: false, hasVault: false } })
+            : '{}',
+        ),
+      );
+    const base = createAppServices({
+      version: '0.1.0',
+      buildConfig: {
+        serverUrl: 'https://api.example.com',
+        googleClientId: null,
+        googleDesktopClientId: null,
+        googleDesktopClientSecret: null,
+        dropboxAppKey: null,
+        microsoftClientId: null,
+      },
+      platform: memoryPlatform('web', { fetch }),
+    });
+    const context = createAppContext(base, { storage, systemPrefersDark: false });
+    await context.stores.signOut.getState().start();
+    const told = context.stores.signOut.getState().status.state;
+
+    // Act
+    await context.stores.signIn.getState().submit({ email: 'ada@example.com', password: 'a password' });
+
+    // Assert
+    expect(told).toBe('signed-out');
+    expect(context.stores.signOut.getState().status).toEqual({ state: 'idle' });
+    expect(context.stores.session.getState().signedIn).toBe(true);
+  });
+
+  it('given a device signed in on this run, when it signs out, then the sign-in screens start over instead of leading on to the vault', async () => {
+    // Arrange
+    const fetch: FetchLike = (url) =>
+      Promise.resolve(
+        new Response(
+          url.endsWith('/api/auth/login')
+            ? JSON.stringify({
+                data: {
+                  ...SESSION,
+                  accessTokenExpiresAt: '2999-01-01T00:00:00Z',
+                  requiresTwoFactor: false,
+                  hasVault: false,
+                },
+              })
+            : '{}',
+        ),
+      );
+    const base = createAppServices({
+      version: '0.1.0',
+      buildConfig: {
+        serverUrl: 'https://api.example.com',
+        googleClientId: null,
+        googleDesktopClientId: null,
+        googleDesktopClientSecret: null,
+        dropboxAppKey: null,
+        microsoftClientId: null,
+      },
+      platform: memoryPlatform('web', { fetch }),
+    });
+    const context = createAppContext(base, { storage, systemPrefersDark: false });
+    await context.stores.signIn.getState().submit({ email: 'ada@example.com', password: 'a password' });
+    const before = context.stores.signIn.getState().status.state;
+
+    // Act
+    await context.stores.signOut.getState().start();
+
+    // Assert
+    expect(before).toBe('signed-in');
+    expect(context.stores.signIn.getState().status).toMatchObject({ state: 'credentials', problem: null });
+  });
+
+  it('given a device signed in on this run, when a renewal finds its session ended, then the sign-in screens start over (UC-05 AF-01)', async () => {
+    // Arrange
+    const fetch: FetchLike = (url) =>
+      Promise.resolve(
+        url.endsWith('/api/auth/login')
+          ? new Response(JSON.stringify({ data: { ...SESSION, requiresTwoFactor: false, hasVault: true } }))
+          : new Response('{"errors":["ended"]}', { status: 401 }),
+      );
+    const base = createAppServices({
+      version: '0.1.0',
+      buildConfig: {
+        serverUrl: 'https://api.example.com',
+        googleClientId: null,
+        googleDesktopClientId: null,
+        googleDesktopClientSecret: null,
+        dropboxAppKey: null,
+        microsoftClientId: null,
+      },
+      platform: memoryPlatform('web', { fetch }),
+    });
+    const context = createAppContext(base, { storage, systemPrefersDark: false });
+    await context.stores.signIn.getState().submit({ email: 'ada@example.com', password: 'a password' });
+
+    // Act
+    await base
+      .session?.()
+      .renew()
+      .catch(() => undefined);
+
+    // Assert
+    expect(context.stores.session.getState().ended).toBe(true);
+    expect(context.stores.signIn.getState().status).toMatchObject({ state: 'credentials' });
+  });
 });
