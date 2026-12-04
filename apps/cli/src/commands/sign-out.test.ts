@@ -3,13 +3,14 @@ import {
   DEVICE_SESSION_SECRET,
   DeviceSessionStore,
   loadOrCreateDeviceKeys,
+  RecordStoreAccountCache,
   RemoteUnauthorizedError,
   RemoteUnavailableError,
   SessionEndedError,
   type DeviceSession,
   type PendingUploads,
 } from '@mosaic/core';
-import { MemorySecureStorage } from '@mosaic/core/testing';
+import { createMemoryRecordStore, MemorySecureStorage, MemoryVaultStore } from '@mosaic/core/testing';
 import { describe, expect, it, vi } from 'vitest';
 
 import { UsageError } from '../output';
@@ -54,7 +55,10 @@ async function setup({
     tokens.push(await session.accessToken());
     await endSession(session);
   });
-  const signedIn = (session: SessionTokens): SignedInAccounts => ({ signOut: () => signOutFake(session) });
+  const signedIn = (session: SessionTokens): SignedInAccounts => ({
+    signOut: () => signOutFake(session),
+    account: () => Promise.reject(new Error('Not expected.')),
+  });
   const renewSession = vi.fn<(token: string) => Promise<DeviceSession>>(() => Promise.reject(new SessionEndedError()));
   const pendingUploads: PendingUploads = { count: () => Promise.resolve(pending) };
   const services = createFakeServices({
@@ -267,5 +271,56 @@ describe('formatSignOut', () => {
 
     // Assert
     expect(formatted).toBe(text);
+  });
+
+  it('given account details kept in the data folder, when the CLI signs out, then they are removed (UC-07)', async () => {
+    // Arrange
+    const records = await createMemoryRecordStore();
+    const cache = new RecordStoreAccountCache(records.store);
+    await cache.save({
+      accountId: 'account',
+      details: {
+        name: 'Ada Lovelace',
+        email: 'ada@example.com',
+        createdAt: '2026-12-01T09:30:00+00:00',
+        plan: null,
+        storage: { storedBytes: 0, quotaBytes: null },
+      },
+      fetchedAt: '2026-12-03T08:00:00.000Z',
+    });
+    const { services } = await setup();
+    const closed = vi.fn();
+    const withFolder = {
+      ...services,
+      openDataFolder: () =>
+        Promise.resolve({
+          dataDir: '/home/user/.local/share/mosaic-cli',
+          store: records.store,
+          vault: new MemoryVaultStore(),
+          migration: { applied: 0, schemaVersion: 1 },
+          close: closed,
+        }),
+    };
+
+    // Act
+    await signOut(withFolder, { input: false }, warn);
+
+    // Assert
+    expect(await cache.load()).toBeNull();
+    expect(closed).toHaveBeenCalledOnce();
+    records.close();
+  });
+
+  it('given a data folder that cannot be used, when the CLI signs out, then it signs out all the same', async () => {
+    // Arrange
+    const { services, storage } = await setup();
+    const withoutFolder = { ...services, openDataFolder: () => Promise.reject(new Error('locked')) };
+
+    // Act
+    const report = await signOut(withoutFolder, { input: false }, warn);
+
+    // Assert
+    expect(report).toEqual({ signedOut: true, serverSession: 'ended' });
+    await holdsNoSignInSecrets(storage);
   });
 });
