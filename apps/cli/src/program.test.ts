@@ -840,3 +840,49 @@ describe('mosaic account close (UC-08)', () => {
     },
   );
 });
+
+describe('mosaic vault unlock (UC-10)', () => {
+  it('given vault unlock --help, when run, then lists --passphrase-stdin, --no-input and --json', async () => {
+    // Act
+    const result = await mosaic(['vault', 'unlock', '--help']);
+
+    // Assert
+    expect(result.exitCode).toBe(0);
+    for (const option of ['--passphrase-stdin', '--no-input', '--json']) {
+      expect(result.stdout).toContain(option);
+    }
+  });
+
+  it('given vault unlock --json --no-input without the passphrase, when run, then fails naming --passphrase-stdin and exits 2 (FR-CL-10)', async () => {
+    // Arrange
+    const storage = new MemorySecureStorage();
+    await new DeviceSessionStore(storage).save({
+      accountId: 'account',
+      deviceId: 'device',
+      accessToken: 'access-1',
+      accessTokenExpiresAt: '2999-01-01T00:00:00Z',
+      renewalToken: 'renewal-1',
+      renewalTokenExpiresAt: '2999-01-01T00:00:00Z',
+    });
+    const services = createFakeServices({
+      sessions: () => ({ renewSession: () => Promise.reject(new SessionEndedError()) }),
+      vaultRemote: () => {
+        throw new Error('Not expected.');
+      },
+      chooseSecureStorage: () => Promise.resolve({ keychain: 'available', backend: 'keychain', storage }),
+    });
+
+    // Act
+    const result = await mosaic(['vault', 'unlock', '--json', '--no-input'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(2);
+    expect(result.stdout).toBe('');
+    expect(JSON.parse(result.stderr)).toEqual({
+      error: {
+        code: 'usage',
+        message: 'The vault passphrase is missing: pass it on standard input with --passphrase-stdin.',
+      },
+    });
+  });
+});

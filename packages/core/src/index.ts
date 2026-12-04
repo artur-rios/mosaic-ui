@@ -36,5 +36,6 @@ export * from './vault/content-keys';
 export * from './vault/create-vault';
 export * from './vault/errors';
 export * from './vault/recovery-key';
+export * from './vault/unlock-vault';
 export * from './vault/vault-crypto';
 export * from './vault/vault-keys';

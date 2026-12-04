@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createStore } from 'zustand/vanilla';
 
 import type { VaultSetupProblem, VaultSetupState, VaultSetupStatus } from '../stores/vault-setup-store';
+import { createVaultUnlockStore } from '../stores/vault-unlock-store';
 import { UNLOCK_VAULT_PATH, VAULT_SETUP_PATH } from './paths';
 import { UnlockVaultScreen } from './UnlockVaultScreen';
 import { VaultSetupScreen } from './VaultSetupScreen';
@@ -23,7 +24,7 @@ function show(status: VaultSetupStatus) {
   const router = createMemoryRouter(
     [
       { path: VAULT_SETUP_PATH, element: <VaultSetupScreen store={store} /> },
-      { path: UNLOCK_VAULT_PATH, element: <UnlockVaultScreen /> },
+      { path: UNLOCK_VAULT_PATH, element: <UnlockVaultScreen store={createVaultUnlockStore({ unlock: null })} /> },
     ],
     { initialEntries: [VAULT_SETUP_PATH] },
   );
@@ -169,7 +170,7 @@ describe('VaultSetupScreen', () => {
       const { router } = show({ state: 'unlock', reason });
 
       // Assert
-      expect(await screen.findByRole('heading', { name: 'You are signed in' })).toBeTruthy();
+      expect(await screen.findByRole('heading', { name: 'Unlock your vault' })).toBeTruthy();
       expect(router.state.location.pathname).toBe(UNLOCK_VAULT_PATH);
       expect(screen.getByRole('status').textContent).toMatch(said);
     },

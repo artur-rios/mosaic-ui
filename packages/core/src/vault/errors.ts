@@ -58,3 +58,26 @@ export class VaultPreparationSpentError extends MosaicError {
     super('vault-preparation-spent', 'These keys were already used or discarded. Start again.');
   }
 }
+
+/**
+ * The remote holds no vault yet (UC-10): there is nothing to unlock, and a full device creates the vault's keys instead
+ * (UC-09).
+ */
+export class VaultNotFoundError extends MosaicError {
+  constructor() {
+    super('vault-not-found', 'There is no vault to unlock yet: create it in the Mosaic app.');
+  }
+}
+
+/**
+ * The remote marks none of the vault's content keys as the personal one, or more than one (FR-VK-15). Guessing could
+ * encrypt personal items with a project's key, which that project's agents receive, so the vault is not unlocked.
+ */
+export class PersonalKeyUnknownError extends MosaicError {
+  constructor() {
+    super(
+      'personal-key-unknown',
+      "The vault's keys do not say which one is the personal key, and Mosaic does not guess. Pair this device from another one instead.",
+    );
+  }
+}

@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
 import { RemoteBadResponseError } from '../errors';
-import { decodeEnvelopes, decodeItemFile, encodeEnvelopes, encodeItemFile, type ItemFile } from './folder-files';
+import {
+  decodeContentKeyFile,
+  decodeEnvelopes,
+  decodeItemFile,
+  encodeContentKeyFile,
+  encodeEnvelopes,
+  encodeItemFile,
+  type ItemFile,
+} from './folder-files';
 import { sampleEnvelopes } from '../../testing/sample-vault';
 
 const item: ItemFile = {
@@ -93,6 +101,38 @@ describe('envelope files', () => {
   ])('given %s, when decoded, then fails as a bad response', (_case, bytes) => {
     // Act
     const act = () => decodeEnvelopes(bytes);
+
+    // Assert
+    expect(act).toThrow(RemoteBadResponseError);
+  });
+});
+
+function keyFile(value: Record<string, unknown>): Uint8Array {
+  return new TextEncoder().encode(JSON.stringify({ format: 1, kind: 'Personal', wrappedKey: 'AQc=', ...value }));
+}
+
+describe('content key files', () => {
+  it.each(['Personal', 'Project'] as const)(
+    'given a %s key, when encoded and decoded, then answers its kind and wrapped key',
+    (kind) => {
+      // Act
+      const decoded = decodeContentKeyFile(encodeContentKeyFile({ kind, wrappedKey: new Uint8Array([1, 7]) }));
+
+      // Assert
+      expect(decoded).toEqual({ kind, wrappedKey: new Uint8Array([1, 7]) });
+    },
+  );
+
+  it.each([
+    ['not JSON', new Uint8Array([1, 7])],
+    ['another format', keyFile({ format: 2 })],
+    ['a missing kind', keyFile({ kind: undefined })],
+    ['a kind there is not', keyFile({ kind: 'personal' })],
+    ['a wrapped key that is not base64', keyFile({ wrappedKey: '!' })],
+    ['a missing wrapped key', keyFile({ wrappedKey: undefined })],
+  ])('given %s, when decoded, then fails as a bad response', (_case, bytes) => {
+    // Act
+    const act = () => decodeContentKeyFile(bytes);
 
     // Assert
     expect(act).toThrow(RemoteBadResponseError);

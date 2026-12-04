@@ -6,8 +6,13 @@ import {
   RecordStoreAccountCache,
   SERVER_MESSAGES,
   ServerRemote,
+  passphraseBytes,
+  randomKey,
+  toBase64,
   VAULT_KEYS_SECRET,
   VaultKeyStore,
+  wrapContentKey,
+  wrapVaultKey,
   type FetchLike,
 } from '@mosaic/core';
 import { describe, expect, it, vi } from 'vitest';
@@ -754,5 +759,85 @@ describe('createAppServices vaultCreation (UC-09)', () => {
 
     // Assert
     expect(services.vaultCreation).toBeNull();
+  });
+});
+
+describe('createAppServices vaultUnlock (UC-10)', () => {
+  const stored = {
+    accountId: 'account',
+    deviceId: 'device',
+    accessToken: 'access-1',
+    accessTokenExpiresAt: '2999-01-01T00:00:00Z',
+    renewalToken: 'renewal-1',
+    renewalTokenExpiresAt: '2999-01-01T00:00:00Z',
+  };
+  const LIGHT = { opsLimit: 1, memLimit: 8192 };
+  const KEY_ID = 'c3333333-0000-4000-8000-000000000000';
+
+  /** The server's answers for a vault whose passphrase is `passphrase`, made as UC-09 makes them. */
+  async function serverWithVault(passphrase: string): Promise<{ fetch: ReturnType<typeof vi.fn<FetchLike>> }> {
+    const vaultKey = await randomKey();
+    const envelope = async (secret: Uint8Array, kind: 'passphrase' | 'recovery') => {
+      const wrapped = await wrapVaultKey(vaultKey, secret, kind, LIGHT);
+      return { ...wrapped, wrappedKey: toBase64(wrapped.wrappedKey), salt: toBase64(wrapped.salt) };
+    };
+    const vault = {
+      data: {
+        passphraseEnvelope: await envelope(passphraseBytes(passphrase), 'passphrase'),
+        recoveryEnvelope: await envelope(new Uint8Array(20), 'recovery'),
+      },
+    };
+    const keys = {
+      data: {
+        contentKeys: [
+          {
+            id: KEY_ID,
+            kind: 'Personal',
+            wrappedKey: toBase64(await wrapContentKey(vaultKey, KEY_ID, 'Personal', await randomKey())),
+          },
+        ],
+      },
+    };
+    const fetch = vi.fn<FetchLike>((url) =>
+      Promise.resolve(new Response(JSON.stringify(url.endsWith('/api/vault') ? vault : keys), { status: 200 })),
+    );
+    return { fetch };
+  }
+
+  it('given a signed-in device, when it unlocks the vault, then the envelopes and keys come from the server with the access token and the keys go into secure storage', async () => {
+    // Arrange
+    const { fetch } = await serverWithVault('a quiet river');
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: BUILD,
+      platform: memoryPlatform('web', { fetch }),
+    });
+    await (await services.deviceSessions()).save(stored);
+
+    // Act
+    await services.vaultUnlock?.().unlock('a quiet river');
+
+    // Assert
+    expect(
+      fetch.mock.calls.map(([url, init]) => [url, init.method, new Headers(init.headers).get('Authorization')]),
+    ).toEqual([
+      ['https://mosaic-api.example.com/api/vault', 'GET', 'Bearer access-1'],
+      ['https://mosaic-api.example.com/api/keys', 'GET', 'Bearer access-1'],
+    ]);
+    const held = await new VaultKeyStore(await services.secureStorage()).load();
+    expect(held?.personalKeyId).toBe(KEY_ID);
+    expect(await services.vaultUnlock?.().holdsKeys()).toBe(true);
+  });
+
+  it('given no configured server, when composed, then there is no vault to unlock', () => {
+    // Act
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: { ...BUILD, serverUrl: null },
+      platform: memoryPlatform(),
+    });
+
+    // Assert
+    expect(services.vaultUnlock).toBeNull();
   });
 });

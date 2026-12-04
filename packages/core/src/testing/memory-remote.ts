@@ -18,6 +18,10 @@ export interface RecordedCall {
   args: unknown[];
 }
 
+function copyKey(key: WrappedContentKey): WrappedContentKey {
+  return { keyId: key.keyId, kind: key.kind, wrappedKey: key.wrappedKey.slice() };
+}
+
 function copyEnvelopes(envelopes: VaultEnvelopes): VaultEnvelopes {
   const copy = (envelope: VaultEnvelope): VaultEnvelope => ({
     ...envelope,
@@ -44,7 +48,7 @@ function copyItem(item: ItemRevision): ItemRevision {
 export class MemoryRemote implements Remote {
   readonly calls: RecordedCall[] = [];
   private readonly items = new Map<string, { item: ItemRevision; sequence: number }>();
-  private readonly keys = new Map<string, Uint8Array>();
+  private readonly keys = new Map<string, WrappedContentKey>();
   private readonly failures = new Map<RemoteMethod, Error[]>();
   private envelopes: VaultEnvelopes | null = null;
   private sequence = 0;
@@ -99,7 +103,7 @@ export class MemoryRemote implements Remote {
       }
       this.envelopes = copyEnvelopes(vault.envelopes);
       for (const key of vault.contentKeys) {
-        this.keys.set(key.keyId, key.wrappedKey.slice());
+        this.keys.set(key.keyId, copyKey(key));
       }
     });
   }
@@ -116,15 +120,13 @@ export class MemoryRemote implements Remote {
 
   listContentKeys(): Promise<WrappedContentKey[]> {
     return this.call('listContentKeys', [], () =>
-      [...this.keys.entries()]
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([keyId, wrappedKey]) => ({ keyId, wrappedKey: wrappedKey.slice() })),
+      [...this.keys.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, key]) => copyKey(key)),
     );
   }
 
   putContentKey(key: WrappedContentKey): Promise<void> {
     return this.call('putContentKey', [key], () => {
-      this.keys.set(key.keyId, key.wrappedKey.slice());
+      this.keys.set(key.keyId, copyKey(key));
     });
   }
 

@@ -13,6 +13,7 @@ import type { SignOutState } from '../stores/sign-out-store';
 import type { ThemeState } from '../stores/theme-store';
 import type { UpdateState } from '../stores/update-store';
 import type { VaultSetupState } from '../stores/vault-setup-store';
+import type { VaultUnlockState } from '../stores/vault-unlock-store';
 
 /** The stores the composition root made, one per feature, shared by the screens. */
 export interface AppStores {
@@ -28,6 +29,7 @@ export interface AppStores {
   account: StoreApi<AccountState>;
   closeAccount: StoreApi<CloseAccountState>;
   vaultSetup: StoreApi<VaultSetupState>;
+  vaultUnlock: StoreApi<VaultUnlockState>;
 }
 
 export interface AppContextValue {

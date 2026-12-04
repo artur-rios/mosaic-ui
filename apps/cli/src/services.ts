@@ -8,12 +8,14 @@ import {
   noPendingUploads,
   obtainGoogleIdTokenWithCode,
   ServerClient,
+  ServerRemote,
   type DevicePlatform,
   type DeviceSessions,
   type FetchLike,
   type MigrationReport,
   type PendingUploads,
   type RecordStore,
+  type Remote,
   type VaultStore,
 } from '@mosaic/core';
 import { NodeVaultStore, openNodeSqlite } from '@mosaic/core/node';
@@ -85,6 +87,11 @@ export interface Services {
    * no server.
    */
   readonly signedIn: ((session: SessionTokens) => SignedInAccounts) | null;
+  /**
+   * The server as the vault's remote (UC-10), its requests carrying the access token taken from `session`; null when
+   * there is no server.
+   */
+  readonly vaultRemote: ((session: SessionTokens) => Remote) | null;
   /** The changes waiting to upload, which signing out warns about: none until sync (UC-15). */
   readonly pendingUploads: PendingUploads;
   /** Google sign-in with the build's desktop client, or null when the build has none. */
@@ -120,6 +127,14 @@ export function createNodeServices(options: NodeServicesOptions): Services {
       : () => (accounts ??= new AccountsClient(new ServerClient({ baseUrl: serverUrl, fetch: options.fetch })));
   const googleClient = options.googleClient === undefined ? buildConfig.googleClient : options.googleClient;
   const fetch: FetchLike = options.fetch ?? ((url, init) => globalThis.fetch(url, init));
+  // A client of its own for each use: its requests carry the access token, renewed with the anonymous client's renewal.
+  const authenticated = (baseUrl: string, session: SessionTokens) =>
+    new ServerClient({
+      baseUrl,
+      fetch: options.fetch,
+      accessToken: () => session.accessToken(),
+      renewAccessToken: (refused) => session.refused(refused),
+    });
 
   return {
     version,
@@ -128,19 +143,8 @@ export function createNodeServices(options: NodeServicesOptions): Services {
     accounts: accountsClient,
     passwordReset: accountsClient,
     sessions: accountsClient,
-    // A client of its own: its requests carry the access token, renewed with the anonymous client's renewal.
-    signedIn:
-      serverUrl === null
-        ? null
-        : (session) =>
-            new AccountsClient(
-              new ServerClient({
-                baseUrl: serverUrl,
-                fetch: options.fetch,
-                accessToken: () => session.accessToken(),
-                renewAccessToken: (refused) => session.refused(refused),
-              }),
-            ),
+    signedIn: serverUrl === null ? null : (session) => new AccountsClient(authenticated(serverUrl, session)),
+    vaultRemote: serverUrl === null ? null : (session) => new ServerRemote(authenticated(serverUrl, session)),
     pendingUploads: noPendingUploads,
     google:
       googleClient === null

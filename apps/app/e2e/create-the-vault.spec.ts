@@ -81,7 +81,7 @@ test("given an account without a vault, when the User chooses a passphrase and c
   expect(leaked).toHaveLength(0);
   // The account has a vault now: another device that signs in goes on to unlock it, not to create one.
   const other = await otherDevice(browser, email, /\/vault\/unlock$/u);
-  await expect(other.page.getByRole('heading', { name: 'You are signed in' })).toBeVisible();
+  await expect(other.page.getByRole('heading', { name: 'Unlock your vault' })).toBeVisible();
   await other.context.close();
 });
 

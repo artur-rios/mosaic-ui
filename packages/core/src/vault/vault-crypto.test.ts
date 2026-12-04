@@ -4,6 +4,7 @@ import { loadSodium } from '../crypto/sodium';
 import { fromBase64 } from '../encoding';
 import { VaultSecretWrongError, WrappedKeyUnreadableError } from './errors';
 import {
+  ARGON2ID_LIMIT_BOUNDS,
   DEFAULT_ARGON2ID_LIMITS,
   KEY_BYTES,
   NONCE_BYTES,
@@ -174,6 +175,35 @@ describe('vault key envelopes', () => {
     await expect(act).rejects.toThrow(WrappedKeyUnreadableError);
   });
 
+  it.each<[string, Partial<{ salt: Uint8Array; opsLimit: number; memLimit: number }>]>([
+    ['a salt of 15 bytes', { salt: new Uint8Array(15) }],
+    ['an operations limit past the bounds', { opsLimit: ARGON2ID_LIMIT_BOUNDS.maxOpsLimit + 1 }],
+    ['a memory limit past the bounds', { memLimit: ARGON2ID_LIMIT_BOUNDS.maxMemLimit + 1 }],
+    ['a memory limit that is not whole', { memLimit: 8192.5 }],
+  ])('given an envelope with %s, when unwrapped, then fails as unreadable before deriving', async (_case, change) => {
+    // Arrange
+    const envelope = await wrapVaultKey(await randomKey(), passphraseBytes(PASSPHRASE), 'passphrase', LIGHT);
+
+    // Act
+    const act = unwrapVaultKey({ ...envelope, ...change }, passphraseBytes(PASSPHRASE), 'passphrase');
+
+    // Assert
+    await expect(act).rejects.toThrow(WrappedKeyUnreadableError);
+  });
+
+  it('given an envelope at the bounds, when unwrapped, then opens', async () => {
+    // Arrange
+    const vaultKey = await randomKey();
+    const limits = { opsLimit: ARGON2ID_LIMIT_BOUNDS.minOpsLimit, memLimit: ARGON2ID_LIMIT_BOUNDS.minMemLimit };
+    const envelope = await wrapVaultKey(vaultKey, passphraseBytes(PASSPHRASE), 'passphrase', limits);
+
+    // Act
+    const opened = await unwrapVaultKey(envelope, passphraseBytes(PASSPHRASE), 'passphrase');
+
+    // Assert
+    expect(opened).toEqual(vaultKey);
+  });
+
   it('given an envelope changed by one bit, when unwrapped, then fails as a wrong secret', async () => {
     // Arrange
     const envelope = await wrapVaultKey(await randomKey(), passphraseBytes(PASSPHRASE), 'passphrase', LIGHT);
@@ -191,40 +221,117 @@ describe('vault key envelopes', () => {
 describe('content keys wrapped by the vault key', () => {
   const KEY_ID = 'a1111111-0000-4000-8000-000000000000';
 
-  it('given a content key, when wrapped and unwrapped with the vault key, then is the same key', async () => {
-    // Arrange
-    const vaultKey = await randomKey();
-    const contentKey = await randomKey();
+  it.each(['Personal', 'Project'] as const)(
+    'given a %s content key, when wrapped and unwrapped with the vault key as that kind, then is the same key',
+    async (kind) => {
+      // Arrange
+      const vaultKey = await randomKey();
+      const contentKey = await randomKey();
 
-    // Act
-    const wrapped = await wrapContentKey(vaultKey, KEY_ID, contentKey);
+      // Act
+      const wrapped = await wrapContentKey(vaultKey, KEY_ID, kind, contentKey);
 
-    // Assert
-    expect(await unwrapContentKey(vaultKey, KEY_ID, wrapped)).toEqual(contentKey);
-  });
+      // Assert
+      expect(await unwrapContentKey(vaultKey, KEY_ID, kind, wrapped)).toEqual(contentKey);
+    },
+  );
+
+  it.each([
+    ['Project', 'Personal'],
+    ['Personal', 'Project'],
+  ] as const)(
+    'given a content key wrapped as %s, when unwrapped as %s, then fails as a wrong secret: a relabelled key never opens',
+    async (wrappedAs, readAs) => {
+      // Arrange
+      const vaultKey = await randomKey();
+      const wrapped = await wrapContentKey(vaultKey, KEY_ID, wrappedAs, await randomKey());
+
+      // Act
+      const act = unwrapContentKey(vaultKey, KEY_ID, readAs, wrapped);
+
+      // Assert
+      await expect(act).rejects.toThrow(VaultSecretWrongError);
+    },
+  );
 
   it('given a content key, when unwrapped under another identifier, then fails as a wrong secret', async () => {
     // Arrange
     const vaultKey = await randomKey();
-    const wrapped = await wrapContentKey(vaultKey, KEY_ID, await randomKey());
+    const wrapped = await wrapContentKey(vaultKey, KEY_ID, 'Personal', await randomKey());
 
     // Act
-    const act = unwrapContentKey(vaultKey, 'b2222222-0000-4000-8000-000000000000', wrapped);
+    const act = unwrapContentKey(vaultKey, 'b2222222-0000-4000-8000-000000000000', 'Personal', wrapped);
 
     // Assert
     await expect(act).rejects.toThrow(VaultSecretWrongError);
+  });
+
+  it('given a content key, when unwrapped under its identifier in capitals, then opens: the identifier is lowercased', async () => {
+    // Arrange
+    const vaultKey = await randomKey();
+    const contentKey = await randomKey();
+    const wrapped = await wrapContentKey(vaultKey, KEY_ID, 'Project', contentKey);
+
+    // Act
+    const opened = await unwrapContentKey(vaultKey, KEY_ID.toUpperCase(), 'Project', wrapped);
+
+    // Assert
+    expect(opened).toEqual(contentKey);
   });
 
   it('given a content key, when unwrapped with another vault key, then fails as a wrong secret', async () => {
     // Arrange
-    const wrapped = await wrapContentKey(await randomKey(), KEY_ID, await randomKey());
+    const wrapped = await wrapContentKey(await randomKey(), KEY_ID, 'Personal', await randomKey());
 
     // Act
-    const act = unwrapContentKey(await randomKey(), KEY_ID, wrapped);
+    const act = unwrapContentKey(await randomKey(), KEY_ID, 'Personal', wrapped);
 
     // Assert
     await expect(act).rejects.toThrow(VaultSecretWrongError);
   });
+
+  it('given a fixed personal content key, when unwrapped, then answers its known key, and fails as a project key (known answer)', async () => {
+    // Arrange: XChaCha20-Poly1305 of the key 40..5f under the vault key 00..1f and the nonce 80..97, with the
+    // additional data `mosaic:content-key:personal:a1111111-0000-4000-8000-000000000000:1`, after the format byte.
+    const wrapped = fromBase64(
+      'AYCBgoOEhYaHiImKi4yNjo+QkZKTlJWWlwKvGxqj0QUtVFFpsAPwVp4pwA6C167srrgzMIHrj0IudcStwYE4TzoU++d4Dkjmyg==',
+    );
+
+    // Act
+    const contentKey = await unwrapContentKey(sequence(32, 0), KEY_ID, 'Personal', wrapped);
+    const asProject = unwrapContentKey(sequence(32, 0), KEY_ID, 'Project', wrapped);
+
+    // Assert
+    expect(contentKey).toEqual(sequence(32, 0x40));
+    await expect(asProject).rejects.toThrow(VaultSecretWrongError);
+  });
+
+  it.each([
+    ['Personal', 'personal'],
+    ['Project', 'project'],
+  ] as const)(
+    'given a %s content key, when opened with libsodium directly as documented, then holds the key',
+    async (kind, name) => {
+      // Arrange
+      const sodium = await loadSodium();
+      const vaultKey = await randomKey();
+      const contentKey = await randomKey();
+      const wrapped = await wrapContentKey(vaultKey, KEY_ID.toUpperCase(), kind, contentKey);
+
+      // Act
+      const opened = sodium.crypto_aead_xchacha20poly1305_ietf_decrypt(
+        null,
+        wrapped.subarray(25),
+        new TextEncoder().encode(`mosaic:content-key:${name}:${KEY_ID}:1`),
+        wrapped.subarray(1, 25),
+        vaultKey,
+      );
+
+      // Assert
+      expect(wrapped[0]).toBe(1);
+      expect(opened).toEqual(contentKey);
+    },
+  );
 });
 
 describe('wipe', () => {

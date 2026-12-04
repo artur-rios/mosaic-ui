@@ -23,6 +23,7 @@ export function createFakeServices(overrides: Partial<Services> = {}): Services 
     passwordReset: null,
     sessions: null,
     signedIn: null,
+    vaultRemote: null,
     pendingUploads: noPendingUploads,
     google: null,
     terminal: nonInteractiveTerminal,

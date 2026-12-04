@@ -61,6 +61,8 @@ mosaic reset-password --token 'https://<web host>/reset-password?token=…'
 mosaic session renew --json
 mosaic account --json
 mosaic account close
+mosaic vault unlock
+printf %s "$PASSPHRASE" | mosaic vault unlock --json --no-input --passphrase-stdin
 mosaic sign-out --json
 ```
 
@@ -94,6 +96,14 @@ and `email` are null until a sign-in has copied them, `plan` is null on a server
 null for no limit). The details are kept in the data folder: when the server cannot be reached, it reports the last
 ones received with `"current":false` and an `account-out-of-date` warning on stderr. An agent device is refused.
 
+`mosaic vault unlock` joins the vault of the account the CLI is signed in to as a full device, with the vault
+passphrase chosen when the vault was created in the app: it asks for it without echo (again after a wrong one, up to
+three times), or reads it from standard input with `--passphrase-stdin`, never from an argument. The envelopes and the
+content keys come from the server and are opened here; the keys go to the keychain or the key file, so the passphrase
+is asked once (`--json`: `{"unlocked":true,"alreadyUnlocked":false}`, `"alreadyUnlocked":true` when the CLI already
+held them and asked nothing). A wrong passphrase exits 8 (`vault-secret-wrong`), and so does an account without a vault
+(`vault-not-found`): create it in the app first. The CLI never creates a vault.
+
 `mosaic sign-out` signs the CLI out: the server ends its device session, and its session and keys leave the keychain
 or the key file, with the account details `mosaic account` kept; the data folder stays. When the server cannot be reached it signs out all the same, and the session
 ends when its renewal token expires, or when another device removes this one (`--json`:
@@ -114,17 +124,17 @@ account finds its session ended at its next contact, and removes its session, it
 status 0, or `{"error":{"code","message"}}` on stderr and a non-zero status. Warnings go to stderr, so stdout holds the
 result alone.
 
-| Exit status | Meaning                        |
-| ----------- | ------------------------------ |
-| 0           | Done                           |
-| 1           | An unexpected failure          |
-| 2           | The command line is wrong      |
-| 3           | Not available yet              |
-| 4           | The local data cannot be used  |
-| 5           | Secure storage cannot be used  |
-| 6           | The remote cannot be reached   |
-| 7           | Sign in again                  |
-| 8           | The remote refused the request |
+| Exit status | Meaning                                                          |
+| ----------- | ---------------------------------------------------------------- |
+| 0           | Done                                                             |
+| 1           | An unexpected failure                                            |
+| 2           | The command line is wrong                                        |
+| 3           | Not available yet                                                |
+| 4           | The local data cannot be used                                    |
+| 5           | Secure storage cannot be used                                    |
+| 6           | The remote cannot be reached                                     |
+| 7           | Sign in again                                                    |
+| 8           | The remote refused the request, or the vault passphrase is wrong |
 
 | Variable                | What it does                                                                                                                                               |
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
