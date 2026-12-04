@@ -1,4 +1,10 @@
-import { InvalidServerAddressError, ServerClient, ServerRemote } from '@mosaic/core';
+import {
+  InvalidServerAddressError,
+  ServerClient,
+  ServerRemote,
+  type DeviceSession,
+  type FetchLike,
+} from '@mosaic/core';
 import { describe, expect, it, vi } from 'vitest';
 
 import { createAppServices, type AppServices } from '../platform/services';
@@ -15,6 +21,15 @@ function services(overrides: Partial<AppServices> = {}): AppServices {
 }
 
 const storage = { getItem: () => null, setItem: () => undefined };
+
+const SESSION: DeviceSession = {
+  accountId: 'account',
+  deviceId: 'device',
+  accessToken: 'access-token',
+  accessTokenExpiresAt: '2026-12-04T12:15:00Z',
+  renewalToken: 'renewal-token',
+  renewalTokenExpiresAt: '2027-01-03T12:00:00Z',
+};
 
 describe('createAppContext', () => {
   it("given a server, when the home store checks it, then asks the server remote's about", async () => {
@@ -99,5 +114,48 @@ describe('createAppContext', () => {
     await vi.waitFor(() => {
       expect(context.stores.update.getState().status).toEqual({ state: 'available', version: '9.0.0' });
     });
+  });
+
+  it('given a server, when an invitation is registered with, then the device is signed in and its session kept', async () => {
+    // Arrange
+    const requests: { url: string; body: Record<string, unknown> }[] = [];
+    const fetch: FetchLike = (url, init) => {
+      requests.push({ url, body: JSON.parse(init.body as string) as Record<string, unknown> });
+      return Promise.resolve(
+        url.endsWith('/invitations/check')
+          ? new Response('{"data":{"valid":true}}')
+          : new Response(JSON.stringify({ data: SESSION }), { status: 201 }),
+      );
+    };
+    const base = createAppServices({
+      version: '0.1.0',
+      buildConfig: {
+        serverUrl: 'https://api.example.com',
+        googleClientId: null,
+        dropboxAppKey: null,
+        microsoftClientId: null,
+      },
+      platform: memoryPlatform('desktop', { fetch }),
+    });
+    const context = createAppContext(base, {
+      storage,
+      systemPrefersDark: false,
+      userAgent: 'Mozilla/5.0 (X11; Linux x86_64)',
+    });
+    const registration = context.stores.registration.getState();
+
+    // Act
+    await registration.check('ABCD-EFGH-IJKL');
+    await context.stores.registration.getState().submit({
+      name: 'Ada',
+      email: 'ada@example.com',
+      password: 'correct horse battery',
+      privacyNoticeAccepted: true,
+    });
+
+    // Assert
+    expect(context.stores.registration.getState().status).toEqual({ state: 'registered' });
+    expect(requests[1]?.body.device).toMatchObject({ name: 'Linux', platform: 'Linux', client: 'App' });
+    expect(await (await base.deviceSessions()).load()).toEqual(SESSION);
   });
 });

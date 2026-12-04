@@ -37,7 +37,11 @@ const platform = await loadPlatform(detectPlatform({ isTauri: isTauri(), userAge
 const services = createAppServices({ version, buildConfig, platform });
 
 const darkScheme = window.matchMedia('(prefers-color-scheme: dark)');
-const context = createAppContext(services, { storage: localStorage, systemPrefersDark: darkScheme.matches });
+const context = createAppContext(services, {
+  storage: localStorage,
+  systemPrefersDark: darkScheme.matches,
+  userAgent: navigator.userAgent,
+});
 darkScheme.addEventListener('change', (event) => {
   context.stores.theme.getState().systemChanged(event.matches);
 });

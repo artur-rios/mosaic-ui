@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { createStore } from 'zustand/vanilla';
 
 import type { HomeState } from '../stores/home-store';
+import type { RegistrationState } from '../stores/registration-store';
 import { createThemeStore } from '../stores/theme-store';
 import { createUpdateStore } from '../stores/update-store';
 import { App } from './App';
@@ -22,8 +23,13 @@ function renderApp(path: string, update = createUpdateStore(null)) {
     checkServer: () => Promise.resolve(),
     openLocalData: () => Promise.resolve(),
   }));
+  const registration = createStore<RegistrationState>()(() => ({
+    status: { state: 'invitation-unusable' },
+    check: () => Promise.resolve(),
+    submit: () => Promise.resolve(),
+  }));
   const router = createMemoryRouter(appRoutes, { initialEntries: [path] });
-  render(<App router={router} context={{ version: '0.1.0', stores: { theme, home, update } }} />);
+  render(<App router={router} context={{ version: '0.1.0', stores: { theme, home, update, registration } }} />);
   return { router, theme };
 }
 
@@ -51,6 +57,14 @@ describe('App', () => {
 
     // Assert
     expect(await screen.findByRole('heading', { name: 'You are invited to Mosaic' })).toBeTruthy();
+  });
+
+  it('given the vault setup path, when opened, then says the account is ready', async () => {
+    // Act
+    renderApp('/vault/new');
+
+    // Assert
+    expect(await screen.findByRole('heading', { name: 'Your account is ready' })).toBeTruthy();
   });
 
   it('given an unknown path, when opened, then says the page does not exist and links home', async () => {

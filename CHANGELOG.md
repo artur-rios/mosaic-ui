@@ -38,3 +38,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   and Linux apps offer each newer release, checked against the signed update manifest of the release.
 - The app's end-to-end journeys in Playwright, against mosaic-api built from source with PostgreSQL and a fake
   Heimdall (`npx playwright test`).
+- Registering with an invitation (UC-01): the invitation link checks its code, then offers a form with the privacy
+  notice, which must be accepted before the form can be sent. Registering makes the device's X25519 and Ed25519 keys
+  (libsodium), signs the device in with their public halves, keeps the device session in secure storage and goes on
+  to creating the vault. The app says when the invitation cannot be used, which fields need correcting, when the
+  email already has an account, when registration is unavailable and how long to wait after too many attempts.
