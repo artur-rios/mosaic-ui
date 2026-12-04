@@ -28,7 +28,7 @@ async function signIn(page: Page, email: string) {
 }
 
 async function enterPassphrase(page: Page, passphrase: string) {
-  await page.getByLabel('Vault passphrase').fill(passphrase);
+  await page.getByLabel('Vault passphrase', { exact: true }).fill(passphrase);
   await page.getByRole('button', { name: 'Unlock' }).click();
 }
 
@@ -47,9 +47,9 @@ async function unlockedOnTheChangeScreen(page: Page, email: string) {
 }
 
 async function change(page: Page, current: string, next: string) {
-  await page.getByLabel('Current vault passphrase').fill(current);
-  await page.getByLabel('New vault passphrase').fill(next);
-  await page.getByLabel('Repeat the new vault passphrase').fill(next);
+  await page.getByLabel('Current vault passphrase', { exact: true }).fill(current);
+  await page.getByLabel('New vault passphrase', { exact: true }).fill(next);
+  await page.getByLabel('Repeat the new vault passphrase', { exact: true }).fill(next);
   await page.getByRole('button', { name: 'Change the passphrase' }).click();
 }
 
@@ -110,7 +110,7 @@ test('given a wrong current passphrase, when the User changes the passphrase, th
 
   // Assert
   await expect(page.getByText('This is not the current vault passphrase. Nothing changed.')).toBeVisible(KEYS_MADE);
-  await expect(page.getByLabel('Current vault passphrase')).toHaveAttribute('aria-invalid', 'true');
+  await expect(page.getByLabel('Current vault passphrase', { exact: true })).toHaveAttribute('aria-invalid', 'true');
   await signOutAndBackIn(page, email);
   await enterPassphrase(page, PASSPHRASE);
   await expect(page.getByRole('heading', { name: 'Mosaic' })).toBeVisible(KEYS_MADE);
