@@ -57,7 +57,8 @@ test('given the server stopped, when a request needs the expired access token re
   const token = await sessions.accessToken();
 
   // Assert
-  expect(token).toBe(signedIn.accessToken);
-  expect(await store.load()).toEqual(stored);
+  // Compared, never printed: a failure message must not show a token.
+  expect(token === signedIn.accessToken).toBe(true);
+  expect(JSON.stringify(await store.load()) === JSON.stringify(stored)).toBe(true);
   expect(ended).toEqual([]);
 });

@@ -45,8 +45,9 @@ test('given an access token that expired, when the device makes a request, then 
   expect(answer).toMatchObject({ negotiateVersion: 1 });
   const renewed = await store.load();
   expect(renewed?.deviceId).toBe(signedIn.deviceId);
-  expect(renewed?.accessToken).not.toBe(signedIn.accessToken);
-  expect(renewed?.renewalToken).not.toBe(signedIn.renewalToken);
+  // Compared, never printed: a failure message must not show a token.
+  expect(renewed?.accessToken === signedIn.accessToken).toBe(false);
+  expect(renewed?.renewalToken === signedIn.renewalToken).toBe(false);
   expect(Date.parse(renewed?.accessTokenExpiresAt ?? '')).toBeGreaterThan(Date.parse(signedIn.accessTokenExpiresAt));
   expect(await protectedStatus(renewed?.accessToken ?? '')).toBe(200);
 });
@@ -74,13 +75,25 @@ test('given several requests needing a renewal at once, when they ask for the ac
   // The access token is taken as expired, so every request renews first.
   await store.save({ ...signedIn, accessTokenExpiresAt: new Date(0).toISOString() });
   const accounts = anonymousAccounts();
-  const sessions = new DeviceSessions({ store, renew: (token) => accounts.renewSession(token) });
+  let renewals = 0;
+  const sessions = new DeviceSessions({
+    store,
+    renew: (token) => {
+      renewals += 1;
+      return accounts.renewSession(token);
+    },
+  });
 
   // Act
   const tokens = await Promise.all([sessions.accessToken(), sessions.accessToken(), sessions.accessToken()]);
 
   // Assert
+  // Compared, never printed: a failure message must not show a token. (Within the second of the sign-in, the
+  // renewed access token can equal the first one: same claims, same times.)
+  expect(renewals).toBe(1);
   expect(new Set(tokens).size).toBe(1);
-  expect(tokens[0]).not.toBe(signedIn.accessToken);
+  expect((await store.load())?.renewalToken === signedIn.renewalToken).toBe(false);
   expect(await protectedStatus(tokens[0] ?? '')).toBe(200);
+  // The used renewal token was spent once only: the session still renews with the new one.
+  expect((await sessions.renew()).deviceId).toBe(signedIn.deviceId);
 });
