@@ -24,6 +24,10 @@ export const SERVER_MESSAGES = {
   inviteOnly: 'Mosaic is invite-only for now. Use the link in your invitation to register.',
   googleEmailHasPassword: 'This email already has an account. Sign in with your password.',
   googleEmailUnverified: "Verify your Google account's email address first, then try again.",
+  passwordResetRequested: 'If this email has a Mosaic account, a link to reset its password is on its way.',
+  passwordChanged: 'Your password has changed. Your vault passphrase has not: unlock your vault with it as before.',
+  resetLinkUnusable: 'This link no longer works. Ask for a new one.',
+  passwordResetUnavailable: 'Password reset is unavailable right now. Try again later.',
 } as const;
 
 /** The registration's fields that the server can refuse, and the messages that name each one. */
@@ -43,3 +47,14 @@ export const SIGN_IN_FIELD_MESSAGES: Readonly<Record<SignInField, readonly strin
 };
 
 export type SignInField = 'email' | 'password' | 'code';
+
+/**
+ * The fields of a password reset (UC-04) that the server can refuse, and the messages that name each one: the email a
+ * link is asked for with, and the new password.
+ */
+export const PASSWORD_RESET_FIELD_MESSAGES: Readonly<Record<PasswordResetField, readonly string[]>> = {
+  email: [SERVER_MESSAGES.emailRequired, SERVER_MESSAGES.emailInvalid, SERVER_MESSAGES.emailTooLong],
+  password: [SERVER_MESSAGES.passwordRequired, SERVER_MESSAGES.passwordTooShort],
+};
+
+export type PasswordResetField = 'email' | 'password';

@@ -9,3 +9,9 @@ export const VAULT_SETUP_PATH = '/vault/new';
 
 /** Where a signed-in device whose account has a vault goes next: unlocking it (UC-10). */
 export const UNLOCK_VAULT_PATH = '/vault/unlock';
+
+/** Where a forgotten password is reset from: asking for the email with the link (UC-04). */
+export const FORGOT_PASSWORD_PATH = '/forgot-password';
+
+/** The page Heimdall's password-reset email opens (UC-04, IR-18), which its scope's link base names. */
+export const RESET_PASSWORD_PATH = '/reset-password';

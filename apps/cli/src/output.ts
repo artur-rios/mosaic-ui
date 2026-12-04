@@ -54,6 +54,9 @@ const CODE_EXIT: Readonly<Record<string, number>> = {
   'invite-only': EXIT_CODES.remoteRefused,
   'google-email-has-password': EXIT_CODES.remoteRefused,
   'google-email-unverified': EXIT_CODES.remoteRefused,
+  'reset-link-unusable': EXIT_CODES.remoteRefused,
+  'password-reset-refused': EXIT_CODES.remoteRefused,
+  'passwords-differ': EXIT_CODES.usage,
   'invalid-server-address': EXIT_CODES.remoteRefused,
   'invalid-identifier': EXIT_CODES.remoteRefused,
 };

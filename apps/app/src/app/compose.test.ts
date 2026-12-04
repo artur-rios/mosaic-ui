@@ -244,6 +244,43 @@ describe('createAppContext', () => {
     expect(await (await base.deviceSessions()).load()).toEqual(SESSION);
   });
 
+  it('given a server, when a forgotten password is reset, then the link is asked for and the new password set through it', async () => {
+    // Arrange
+    const requests: { url: string; body: Record<string, unknown> }[] = [];
+    const fetch: FetchLike = (url, init) => {
+      requests.push({ url, body: JSON.parse(init.body as string) as Record<string, unknown> });
+      return Promise.resolve(new Response(JSON.stringify({ data: {} })));
+    };
+    const base = createAppServices({
+      version: '0.1.0',
+      buildConfig: {
+        serverUrl: 'https://api.example.com',
+        googleClientId: null,
+        googleDesktopClientId: null,
+        googleDesktopClientSecret: null,
+        dropboxAppKey: null,
+        microsoftClientId: null,
+      },
+      platform: memoryPlatform('desktop', { fetch }),
+    });
+    const context = createAppContext(base, { storage, systemPrefersDark: false });
+    const store = context.stores.passwordReset;
+
+    // Act
+    await store.getState().request('ada@example.com');
+    store.getState().openLink('reset-token');
+    await store.getState().submit('a brand new password');
+
+    // Assert
+    expect(store.getState().recovery).toEqual({ state: 'requested' });
+    expect(store.getState().reset).toEqual({ state: 'changed' });
+    expect(requests.map((request) => request.url)).toEqual([
+      'https://api.example.com/api/auth/password-recovery',
+      'https://api.example.com/api/auth/password-reset',
+    ]);
+    expect(await (await base.deviceSessions()).load()).toBeNull();
+  });
+
   it('given no Google client, when composed, then Google sign-in is not offered', () => {
     // Act
     const context = createAppContext(services(), { storage, systemPrefersDark: false });

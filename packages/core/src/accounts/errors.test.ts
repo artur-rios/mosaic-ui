@@ -9,7 +9,9 @@ import {
   GoogleSignInFailedError,
   InviteOnlyError,
   InvitationUnusableError,
+  PasswordResetRefusedError,
   RegistrationRefusedError,
+  ResetLinkUnusableError,
   TooManyAttemptsError,
 } from './errors';
 
@@ -26,6 +28,8 @@ describe('account errors', () => {
       new InviteOnlyError(),
       new GoogleEmailHasPasswordError(),
       new GoogleEmailUnverifiedError(),
+      new ResetLinkUnusableError(),
+      new PasswordResetRefusedError({ password: 'Your password needs at least 8 characters.' }),
     ];
 
     // Assert
@@ -40,6 +44,8 @@ describe('account errors', () => {
       'invite-only',
       'google-email-has-password',
       'google-email-unverified',
+      'reset-link-unusable',
+      'password-reset-refused',
     ]);
   });
 

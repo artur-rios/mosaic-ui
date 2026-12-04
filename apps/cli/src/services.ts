@@ -40,6 +40,9 @@ export type SignInAccounts = Pick<
   'signIn' | 'verifyTwoFactor' | 'resendTwoFactorCode' | 'signInWithGoogle'
 >;
 
+/** The server's account endpoints the CLI resets a forgotten password with (UC-04). */
+export type PasswordResetAccounts = Pick<AccountsClient, 'requestPasswordReset' | 'resetPassword'>;
+
 /**
  * Obtains a Google ID token bound to `nonce` (UC-03): `show` gives the person the address to open in a browser, and
  * the token comes back through a loopback redirect.
@@ -58,6 +61,8 @@ export interface Services {
   readonly devicePlatform: DevicePlatform;
   /** The server's account endpoints, or null when there is no server. */
   readonly accounts: (() => SignInAccounts) | null;
+  /** The server's password-reset endpoints, or null when there is no server. */
+  readonly passwordReset: (() => PasswordResetAccounts) | null;
   /** Google sign-in with the build's desktop client, or null when the build has none. */
   readonly google: GoogleSignInSource | null;
   /** Standard input: a person to ask, or data. */
@@ -84,6 +89,11 @@ export function createNodeServices(options: NodeServicesOptions): Services {
   const override = options.env[SERVER_URL_OVERRIDE]?.trim() ?? '';
   const serverUrl = override === '' ? buildConfig.serverUrl : override;
   let accounts: AccountsClient | undefined;
+  // A refused address throws here, and the command reports it.
+  const accountsClient =
+    serverUrl === null
+      ? null
+      : () => (accounts ??= new AccountsClient(new ServerClient({ baseUrl: serverUrl, fetch: options.fetch })));
   const googleClient = options.googleClient === undefined ? buildConfig.googleClient : options.googleClient;
   const fetch: FetchLike = options.fetch ?? ((url, init) => globalThis.fetch(url, init));
 
@@ -91,14 +101,8 @@ export function createNodeServices(options: NodeServicesOptions): Services {
     version,
     serverUrl,
     devicePlatform: options.platform === 'win32' ? 'Windows' : 'Linux',
-    accounts:
-      serverUrl === null
-        ? null
-        : () => {
-            // A refused address throws here, and the command reports it.
-            accounts ??= new AccountsClient(new ServerClient({ baseUrl: serverUrl, fetch: options.fetch }));
-            return accounts;
-          },
+    accounts: accountsClient,
+    passwordReset: accountsClient,
     google:
       googleClient === null
         ? null

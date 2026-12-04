@@ -10,12 +10,19 @@ import {
   GoogleSignInFailedError,
   InviteOnlyError,
   InvitationUnusableError,
+  PasswordResetRefusedError,
   RegistrationRefusedError,
+  ResetLinkUnusableError,
   SignInRefusedError,
   TooManyAttemptsError,
   TwoFactorCodeWrongError,
 } from './errors';
-import { FIELD_MESSAGES, SERVER_MESSAGES, SIGN_IN_FIELD_MESSAGES } from './server-messages';
+import {
+  FIELD_MESSAGES,
+  PASSWORD_RESET_FIELD_MESSAGES,
+  SERVER_MESSAGES,
+  SIGN_IN_FIELD_MESSAGES,
+} from './server-messages';
 
 /** Where a device runs, in the server's words. */
 export type DevicePlatform = 'Android' | 'Linux' | 'Windows' | 'Web';
@@ -251,6 +258,21 @@ function googleSignInRefusal(error: RemoteRefusedError): Error | null {
 }
 
 /**
+ * The refusals a password reset (UC-04) answers with its own errors: a link that no longer works (AF-01), and the
+ * refused fields, the email a link is asked for with and the new password (AF-02).
+ */
+function passwordResetRefusal(error: RemoteRefusedError): Error | null {
+  if (error.status !== 400) {
+    return null;
+  }
+  if (error.serverErrors.includes(SERVER_MESSAGES.resetLinkUnusable)) {
+    return new ResetLinkUnusableError();
+  }
+  const fields = refusedFields(error.serverErrors, PASSWORD_RESET_FIELD_MESSAGES);
+  return fields === null ? null : new PasswordResetRefusedError(fields);
+}
+
+/**
  * Turns a refusal into the error a screen can act on: too many attempts (UC-01 AF-05, UC-02 AF-07) from any endpoint,
  * and the endpoint's own refusals, which `refusal` names. Anything else stays what the server client made of it, and
  * a 503 is its RemoteUnavailableError (UC-01 AF-04, UC-02 AF-06).
@@ -361,6 +383,38 @@ export class AccountsClient {
       });
     } catch (error) {
       throw translate(error, signInRefusal);
+    }
+  }
+
+  /**
+   * Asks for an email with a link to reset the password (UC-04 steps 1–2). The server answers alike whether or not
+   * the address has an account, so this settles alike too: nothing says whether a link went out.
+   */
+  async requestPasswordReset(email: string): Promise<void> {
+    try {
+      await this.client.request('POST', 'api/auth/password-recovery', {
+        authenticated: false,
+        body: { email },
+        parse: () => undefined,
+      });
+    } catch (error) {
+      throw translate(error, passwordResetRefusal);
+    }
+  }
+
+  /**
+   * Sets a new password with the token of the emailed link (UC-04 step 4). Only the identity's password changes: the
+   * vault and its passphrase are the device's, and stay as they were. The password is sent once and never kept.
+   */
+  async resetPassword(token: string, newPassword: string): Promise<void> {
+    try {
+      await this.client.request('POST', 'api/auth/password-reset', {
+        authenticated: false,
+        body: { token, newPassword },
+        parse: () => undefined,
+      });
+    } catch (error) {
+      throw translate(error, passwordResetRefusal);
     }
   }
 

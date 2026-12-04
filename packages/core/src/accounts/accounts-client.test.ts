@@ -13,7 +13,9 @@ import {
   GoogleSignInFailedError,
   InviteOnlyError,
   InvitationUnusableError,
+  PasswordResetRefusedError,
   RegistrationRefusedError,
+  ResetLinkUnusableError,
   SignInRefusedError,
   TooManyAttemptsError,
   TwoFactorCodeWrongError,
@@ -511,5 +513,109 @@ describe('AccountsClient.signInWithGoogle', () => {
 
     // Assert
     expect(error).toBeInstanceOf(RemoteRefusedError);
+  });
+});
+
+describe('AccountsClient.requestPasswordReset', () => {
+  it('given an email, when a reset is asked for, then posts only the email, anonymously', async () => {
+    // Arrange
+    const { client, requests } = accounts(() =>
+      answer(200, { data: {}, messages: [SERVER_MESSAGES.passwordResetRequested] }),
+    );
+
+    // Act
+    await client.requestPasswordReset('ada@example.com');
+
+    // Assert
+    expect(requests[0]?.url).toBe('https://mosaic-api.example.net/api/auth/password-recovery');
+    expect(requests[0]?.init.method).toBe('POST');
+    expect(bodyOf(requests[0]?.init)).toEqual({ email: 'ada@example.com' });
+    expect(new Headers(requests[0]?.init.headers).has('Authorization')).toBe(false);
+  });
+
+  it('given a malformed email, when a reset is asked for, then names the email field', async () => {
+    // Arrange
+    const { client } = accounts(() => answer(400, { errors: [SERVER_MESSAGES.emailInvalid] }));
+
+    // Act
+    const error = await client.requestPasswordReset('ada').catch((caught: unknown) => caught);
+
+    // Assert
+    expect(error).toBeInstanceOf(PasswordResetRefusedError);
+    expect((error as PasswordResetRefusedError).fields).toEqual({ email: SERVER_MESSAGES.emailInvalid });
+  });
+
+  it.each([
+    [429, { 'Retry-After': '42' }, TooManyAttemptsError],
+    [503, {}, RemoteUnavailableError],
+    [400, {}, RemoteRefusedError],
+  ])(
+    'given a %s, when a reset is asked for, then fails with the matching error (AF-03, AF-04)',
+    async (status, headers, expected) => {
+      // Arrange
+      const { client } = accounts(() => answer(status, { errors: [] }, headers));
+
+      // Act
+      const act = client.requestPasswordReset('ada@example.com');
+
+      // Assert
+      await expect(act).rejects.toBeInstanceOf(expected);
+    },
+  );
+});
+
+describe('AccountsClient.resetPassword', () => {
+  it("given the link's token and a new password, when sent, then posts both, anonymously", async () => {
+    // Arrange
+    const { client, requests } = accounts(() => answer(200, { data: {}, messages: [SERVER_MESSAGES.passwordChanged] }));
+
+    // Act
+    await client.resetPassword('reset-token', 'a brand new password');
+
+    // Assert
+    expect(requests[0]?.url).toBe('https://mosaic-api.example.net/api/auth/password-reset');
+    expect(bodyOf(requests[0]?.init)).toEqual({ token: 'reset-token', newPassword: 'a brand new password' });
+    expect(new Headers(requests[0]?.init.headers).has('Authorization')).toBe(false);
+  });
+
+  it('given a link that no longer works, when sent, then fails as such (AF-01)', async () => {
+    // Arrange
+    const { client } = accounts(() => answer(400, { errors: [SERVER_MESSAGES.resetLinkUnusable] }));
+
+    // Act
+    const act = client.resetPassword('used-token', 'a brand new password');
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(ResetLinkUnusableError);
+  });
+
+  it.each([SERVER_MESSAGES.passwordTooShort, SERVER_MESSAGES.passwordRequired])(
+    'given the new password refused with "%s", when sent, then names the password field (AF-02)',
+    async (message) => {
+      // Arrange
+      const { client } = accounts(() => answer(400, { errors: [message] }));
+
+      // Act
+      const error = await client.resetPassword('reset-token', 'short').catch((caught: unknown) => caught);
+
+      // Assert
+      expect(error).toBeInstanceOf(PasswordResetRefusedError);
+      expect((error as PasswordResetRefusedError).fields).toEqual({ password: message });
+    },
+  );
+
+  it.each([
+    [429, { 'Retry-After': '9' }, TooManyAttemptsError],
+    [503, {}, RemoteUnavailableError],
+    [400, {}, RemoteRefusedError],
+  ])('given a %s, when sent, then fails with the matching error (AF-03, AF-04)', async (status, headers, expected) => {
+    // Arrange
+    const { client } = accounts(() => answer(status, { errors: ['Something else.'] }, headers));
+
+    // Act
+    const act = client.resetPassword('reset-token', 'a brand new password');
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(expected);
   });
 });
