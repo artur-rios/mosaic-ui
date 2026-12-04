@@ -1,0 +1,40 @@
+# Changelog
+
+All notable changes to the Mosaic apps and the `mosaic` CLI are recorded in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- The npm workspace: the shared core (`packages/core`), the app (`apps/app`) and the CLI (`apps/cli`), with strict
+  TypeScript, ESLint, Prettier, Vitest and a 90% line coverage gate.
+- The core: the storage, platform and remote interfaces with their in-memory fakes; the local database through
+  Drizzle, with its migrations bundled into the build and applied at start; the Node.js database, vault folder,
+  keychain and notifier; the server remote's HTTP client and its live connection to `/hubs/sync`; the folder remote;
+  and the Dropbox and OneDrive remotes, which say they are not available yet.
+- The `mosaic` CLI: `--version`, `--help`, a global `--json` (the result on stdout, `{"error":{"code","message"}}`
+  on stderr and a meaningful exit status) and `mosaic about`, which opens the data folder, applies its migrations
+  and reports the version, data folder and schema version. The data folder is `$XDG_DATA_HOME/mosaic-cli` (or
+  `~/.local/share/mosaic-cli`) on Linux and `%APPDATA%\mosaic-cli` on Windows, or `MOSAIC_CLI_DATA_DIR`. Without a
+  system keychain, `MOSAIC_CLI_KEY_FILE=1` keeps keys in a file only the user can read, with a warning that it is
+  weaker.
+- The CLI as single executables, `mosaic` for Linux x64 and `mosaic.exe` for Windows x64, each with the keychain's
+  add-on beside it (`npm run build:cli`), and its end-to-end suite (`npm run test:cli-e2e`).
+- The app's shell: React with routing, a light, dark or system theme, the home screen with the app's version,
+  whether the server answers and whether the data on this device is ready, and the pages Heimdall's links open,
+  `/reset-password` and `/invitation`.
+- The web version: the device's database in SQLite (WebAssembly, on the Origin Private File System), the vault in
+  the Origin Private File System, secrets in IndexedDB encrypted by a key the browser keeps non-extractable, and
+  the browser's notifications. It is a progressive web app that opens offline, served by an image that also answers
+  `/healthz` and serves the public pages (features, prices, terms, refund policy, privacy).
+- The installed apps, in Tauri 2: an NSIS installer for Windows, an AppImage and a `.deb` for Linux, and an APK for
+  Android. They keep the database through Tauri's SQL plugin, the vault folder through its file system plugin (on
+  Android, the folder the user picks, through the Storage Access Framework), secrets in the OS keychain (Windows
+  Credential Manager, the Secret Service, the Android Keystore), and send system notifications. They open
+  Heimdall's password-reset and invitation links (`mosaic://reset-password`, `mosaic://invitation`), and the Windows
+  and Linux apps offer each newer release, checked against the signed update manifest of the release.
+- The app's end-to-end journeys in Playwright, against mosaic-api built from source with PostgreSQL and a fake
+  Heimdall (`npx playwright test`).

@@ -1,0 +1,71 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "Mosaic",
+  "version": "../package.json",
+  "identifier": "com.arturrios.mosaic",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Mosaic",
+        "width": 1200,
+        "height": 800,
+        "minWidth": 360,
+        "minHeight": 480
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src ipc: http://ipc.localhost; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis", "appimage", "deb"],
+    "publisher": "Artur Rios",
+    "category": "Productivity",
+    "shortDescription": "Notes, drawings, tasks and a Pomodoro, end-to-end encrypted",
+    "longDescription": "Mosaic keeps notes, drawings, tasks, projects and a Pomodoro timer in a vault folder on your device, end-to-end encrypted, and syncs them through a server or your own drive.",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.png", "icons/icon.ico"],
+    "createUpdaterArtifacts": false,
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    },
+    "android": {
+      "minSdkVersion": 26
+    }
+  },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": ["mosaic"]
+      },
+      "mobile": [
+        {
+          "scheme": ["mosaic"],
+          "host": "reset-password",
+          "appLink": false
+        },
+        {
+          "scheme": ["mosaic"],
+          "host": "invitation",
+          "appLink": false
+        }
+      ]
+    },
+    "updater": {
+      "pubkey": "",
+      "endpoints": ["https://github.com/artur-rios/mosaic-ui/releases/latest/download/latest.json"],
+      "requireSignedVersion": true,
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  }
+}

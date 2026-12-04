@@ -1,0 +1,243 @@
+import { describe, expect, it, vi } from 'vitest';
+
+import {
+  RemoteBadResponseError,
+  RemoteRefusedError,
+  RemoteTimeoutError,
+  RemoteUnauthorizedError,
+  RemoteUnavailableError,
+} from '../errors';
+import { InvalidServerAddressError, ServerClient, type FetchLike } from './server-client';
+
+function json(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+}
+
+function recordingFetch(response: () => Response | Promise<Response>) {
+  const requests: { url: string; init: RequestInit }[] = [];
+  const fetch: FetchLike = (url, init) => {
+    requests.push({ url, init });
+    return Promise.resolve(response());
+  };
+  return { fetch, requests };
+}
+
+const asText = (value: unknown) => value;
+
+describe('ServerClient', () => {
+  it.each([
+    ['https://mosaic-api.example.net', 'https://mosaic-api.example.net/api/about'],
+    ['https://mosaic-api.example.net/', 'https://mosaic-api.example.net/api/about'],
+    ['https://example.net/mosaic', 'https://example.net/mosaic/api/about'],
+    ['http://localhost:8080', 'http://localhost:8080/api/about'],
+    ['http://127.0.0.1:8080', 'http://127.0.0.1:8080/api/about'],
+    ['http://[::1]:8080', 'http://[::1]:8080/api/about'],
+  ])('given the server %s, when a path is requested, then calls %s', async (baseUrl, expected) => {
+    // Arrange
+    const { fetch, requests } = recordingFetch(() => json(200, {}));
+    const client = new ServerClient({ baseUrl, fetch });
+
+    // Act
+    await client.request('GET', 'api/about', { authenticated: false, parse: asText });
+
+    // Assert
+    expect(requests[0]?.url).toBe(expected);
+  });
+
+  it.each([
+    ['plain HTTP to another host', 'http://mosaic-api.example.net'],
+    ['not a URL', 'mosaic-api'],
+    ['another scheme', 'ftp://mosaic-api.example.net'],
+    ['credentials in the address', 'https://user:password@mosaic-api.example.net'],
+  ])('given %s, when the client is created, then refuses the address', (_case, baseUrl) => {
+    // Act
+    const act = () => new ServerClient({ baseUrl, fetch: vi.fn() });
+
+    // Assert
+    expect(act).toThrow(InvalidServerAddressError);
+  });
+
+  it('given an authenticated request, when sent, then carries the session as a bearer token and the body as JSON', async () => {
+    // Arrange
+    const { fetch, requests } = recordingFetch(() => json(200, { ok: true }));
+    const client = new ServerClient({
+      baseUrl: 'https://mosaic-api.example.net',
+      accessToken: () => Promise.resolve('access-token'),
+      fetch,
+    });
+
+    // Act
+    const result = await client.request('PUT', 'api/things/1', { body: { name: 'x' }, parse: asText });
+
+    // Assert
+    expect(result).toEqual({ ok: true });
+    const init = requests[0]?.init;
+    expect(init?.method).toBe('PUT');
+    expect(init?.body).toBe('{"name":"x"}');
+    expect(init?.redirect).toBe('error');
+    expect(init?.signal).toBeInstanceOf(AbortSignal);
+    const headers = new Headers(init?.headers);
+    expect(headers.get('Authorization')).toBe('Bearer access-token');
+    expect(headers.get('Content-Type')).toBe('application/json');
+    expect(headers.get('Accept')).toBe('application/json');
+  });
+
+  it('given an anonymous request, when sent, then carries no session', async () => {
+    // Arrange
+    const accessToken = vi.fn(() => Promise.resolve('access-token'));
+    const { fetch, requests } = recordingFetch(() => json(200, {}));
+    const client = new ServerClient({ baseUrl: 'https://mosaic-api.example.net', accessToken, fetch });
+
+    // Act
+    await client.request('GET', 'api/about', { authenticated: false, parse: asText });
+
+    // Assert
+    expect(new Headers(requests[0]?.init.headers).has('Authorization')).toBe(false);
+    expect(accessToken).not.toHaveBeenCalled();
+  });
+
+  it('given no session, when an authenticated request is made, then fails as unauthorized without sending it', async () => {
+    // Arrange
+    const { fetch, requests } = recordingFetch(() => json(200, {}));
+    const client = new ServerClient({ baseUrl: 'https://mosaic-api.example.net', fetch });
+
+    // Act
+    const act = client.request('GET', 'api/vault', { parse: asText });
+
+    // Assert
+    await expect(act).rejects.toThrow(RemoteUnauthorizedError);
+    expect(requests).toEqual([]);
+  });
+
+  it('given an answer without content, when received, then parses undefined', async () => {
+    // Arrange
+    const { fetch } = recordingFetch(() => new Response(null, { status: 204 }));
+    const client = new ServerClient({ baseUrl: 'https://mosaic-api.example.net', fetch });
+
+    // Act
+    const result = await client.request('DELETE', 'api/sessions/current', { authenticated: false, parse: asText });
+
+    // Assert
+    expect(result).toBeUndefined();
+  });
+
+  it.each([
+    ['401', () => json(401, {}), RemoteUnauthorizedError],
+    ['500', () => json(500, {}), RemoteUnavailableError],
+    ['503', () => new Response('down', { status: 503 }), RemoteUnavailableError],
+    ['403', () => json(403, { errors: ['Not allowed.'] }), RemoteRefusedError],
+    ['an answer that is not JSON', () => new Response('<html>', { status: 200 }), RemoteBadResponseError],
+  ])('given %s, when received, then fails with the matching error', async (_case, response, expected) => {
+    // Arrange
+    const { fetch } = recordingFetch(response);
+    const client = new ServerClient({ baseUrl: 'https://mosaic-api.example.net', fetch });
+
+    // Act
+    const act = client.request('GET', 'api/about', { authenticated: false, parse: asText });
+
+    // Assert
+    await expect(act).rejects.toThrow(expected);
+  });
+
+  it('given a refusal in the DataOutput envelope, when received, then keeps the status and the server messages', async () => {
+    // Arrange
+    const { fetch } = recordingFetch(() => json(413, { data: null, errors: ['Too large.', 7], success: false }));
+    const client = new ServerClient({ baseUrl: 'https://mosaic-api.example.net', fetch });
+
+    // Act
+    const error = await client
+      .request('GET', 'api/about', { authenticated: false, parse: asText })
+      .catch((caught: unknown) => caught);
+
+    // Assert
+    expect(error).toBeInstanceOf(RemoteRefusedError);
+    expect(error).toMatchObject({ status: 413, serverErrors: ['Too large.'] });
+  });
+
+  it('given a refusal whose body is not JSON, when received, then keeps the status alone', async () => {
+    // Arrange
+    const { fetch } = recordingFetch(() => new Response('Too many requests', { status: 429 }));
+    const client = new ServerClient({ baseUrl: 'https://mosaic-api.example.net', fetch });
+
+    // Act
+    const act = client.request('GET', 'api/about', { authenticated: false, parse: asText });
+
+    // Assert
+    await expect(act).rejects.toMatchObject({ status: 429, serverErrors: [] });
+  });
+
+  it('given a parser that rejects the answer, when received, then fails as a bad response', async () => {
+    // Arrange
+    const { fetch } = recordingFetch(() => json(200, { version: 1 }));
+    const client = new ServerClient({ baseUrl: 'https://mosaic-api.example.net', fetch });
+
+    // Act
+    const act = client.request('GET', 'api/about', {
+      authenticated: false,
+      parse: () => {
+        throw new Error('not a version');
+      },
+    });
+
+    // Assert
+    await expect(act).rejects.toThrow(RemoteBadResponseError);
+  });
+
+  it('given a network failure, when sent, then fails as unavailable', async () => {
+    // Arrange
+    const fetch: FetchLike = () => Promise.reject(new TypeError('fetch failed'));
+    const client = new ServerClient({ baseUrl: 'https://mosaic-api.example.net', fetch });
+
+    // Act
+    const act = client.request('GET', 'api/about', { authenticated: false, parse: asText });
+
+    // Assert
+    await expect(act).rejects.toThrow(RemoteUnavailableError);
+  });
+
+  it('given a server that does not answer in time, when sent, then fails as a timeout', async () => {
+    // Arrange
+    const fetch: FetchLike = (_url, init) =>
+      new Promise((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => {
+          reject(init.signal?.reason as Error);
+        });
+      });
+    const client = new ServerClient({ baseUrl: 'https://mosaic-api.example.net', fetch, timeoutMs: 20 });
+
+    // Act
+    const act = client.request('GET', 'api/about', { authenticated: false, parse: asText });
+
+    // Assert
+    await expect(act).rejects.toThrow(RemoteTimeoutError);
+  });
+
+  it('given a slow body after the headers, when read, then the timeout still bounds it', async () => {
+    // Arrange
+    const fetch: FetchLike = (_url, init) => {
+      const body = new ReadableStream({
+        start(controller) {
+          init.signal?.addEventListener('abort', () => {
+            controller.error(init.signal?.reason);
+          });
+        },
+      });
+      return Promise.resolve(new Response(body, { status: 200 }));
+    };
+    const client = new ServerClient({ baseUrl: 'https://mosaic-api.example.net', fetch, timeoutMs: 20 });
+
+    // Act
+    const act = client.request('GET', 'api/about', { authenticated: false, parse: asText });
+
+    // Assert
+    await expect(act).rejects.toThrow(RemoteTimeoutError);
+  });
+
+  it('given a base address, when asked for, then answers it without a trailing slash', () => {
+    // Act
+    const client = new ServerClient({ baseUrl: 'https://mosaic-api.example.net/', fetch: vi.fn() });
+
+    // Assert
+    expect(client.baseUrl).toBe('https://mosaic-api.example.net');
+  });
+});

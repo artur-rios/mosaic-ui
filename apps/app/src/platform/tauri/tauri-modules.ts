@@ -1,0 +1,40 @@
+// The Tauri shell's plugins, gathered for createTauriPlatform. main.tsx imports this module only inside the
+// shell, so the web version's bundle loads none of it.
+import { invoke } from '@tauri-apps/api/core';
+import { appDataDir } from '@tauri-apps/api/path';
+import { exists, lstat, mkdir, readDir, readFile, remove, rename, writeFile } from '@tauri-apps/plugin-fs';
+import { fetch } from '@tauri-apps/plugin-http';
+import { isPermissionGranted, requestPermission, sendNotification } from '@tauri-apps/plugin-notification';
+import { check } from '@tauri-apps/plugin-updater';
+
+import type { PreferenceStorage } from '../../stores/theme-store';
+import type { TauriModules } from './tauri-platform';
+
+export function loadTauriModules(preferences: PreferenceStorage): TauriModules {
+  return {
+    invoke: (command, args) => invoke(command, args),
+    fs: {
+      readFile: (path) => readFile(path),
+      writeFile: (path, data) => writeFile(path, data, { createNew: true }),
+      mkdir: (path, options) => mkdir(path, options),
+      readDir: (path) => readDir(path),
+      lstat: (path) => lstat(path),
+      remove: (path) => remove(path),
+      rename: (from, to) => rename(from, to),
+      exists: (path) => exists(path),
+    },
+    appDataDir,
+    notification: { isPermissionGranted, requestPermission, sendNotification },
+    fetch: (url, init) => fetch(url, init),
+    updater: {
+      // The plugin checks the manifest's signature against the public key the release build set.
+      check: async () => {
+        const update = await check();
+        return update === null
+          ? null
+          : { version: update.version, downloadAndInstall: () => update.downloadAndInstall() };
+      },
+    },
+    preferences,
+  };
+}

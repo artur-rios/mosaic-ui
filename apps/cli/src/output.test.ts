@@ -1,0 +1,157 @@
+import { MosaicError, NotAvailableYetError, RemoteUnavailableError } from '@mosaic/core';
+import { describe, expect, it } from 'vitest';
+
+import { EXIT_CODES, Output, UsageError, describeError, exitCodeFor } from './output';
+
+function capture(json: boolean) {
+  const stdout: string[] = [];
+  const stderr: string[] = [];
+  const output = new Output({ stdout: (text) => stdout.push(text), stderr: (text) => stderr.push(text) }, json);
+  return { output, stdout, stderr };
+}
+
+describe('Output', () => {
+  it('given JSON mode, when a result is written, then prints it as one JSON line on stdout', () => {
+    // Arrange
+    const { output, stdout, stderr } = capture(true);
+
+    // Act
+    output.result({ version: '0.1.0' }, () => 'text');
+
+    // Assert
+    expect(stdout).toEqual(['{"version":"0.1.0"}\n']);
+    expect(stderr).toEqual([]);
+  });
+
+  it('given text mode, when a result is written, then prints its text on stdout', () => {
+    // Arrange
+    const { output, stdout } = capture(false);
+
+    // Act
+    output.result({ version: '0.1.0' }, (value) => `mosaic ${value.version}`);
+
+    // Assert
+    expect(stdout).toEqual(['mosaic 0.1.0\n']);
+  });
+
+  it('given JSON mode, when an error is written, then prints the error object on stderr and answers its exit code', () => {
+    // Arrange
+    const { output, stdout, stderr } = capture(true);
+
+    // Act
+    const exitCode = output.error(new NotAvailableYetError('Syncing through Dropbox', 'UC-57'));
+
+    // Assert
+    expect(exitCode).toBe(EXIT_CODES.notAvailableYet);
+    expect(stdout).toEqual([]);
+    expect(stderr.map((line) => JSON.parse(line) as unknown)).toEqual([
+      {
+        error: {
+          code: 'not-available-yet',
+          message: 'Syncing through Dropbox is not available yet: it comes with UC-57.',
+        },
+      },
+    ]);
+  });
+
+  it('given text mode, when an error is written, then prints its message on stderr', () => {
+    // Arrange
+    const { output, stderr } = capture(false);
+
+    // Act
+    const exitCode = output.error(new RemoteUnavailableError());
+
+    // Assert
+    expect(exitCode).toBe(EXIT_CODES.remoteUnreachable);
+    expect(stderr).toEqual(['error: The remote cannot be reached.\n']);
+  });
+
+  it('given each mode, when a warning is written, then prints it on stderr in that mode', () => {
+    // Arrange
+    const json = capture(true);
+    const text = capture(false);
+
+    // Act
+    json.output.warning('key-file', 'Keys are in a key file.');
+    text.output.warning('key-file', 'Keys are in a key file.');
+
+    // Assert
+    expect(json.stderr).toEqual(['{"warning":{"code":"key-file","message":"Keys are in a key file."}}\n']);
+    expect(text.stderr).toEqual(['warning: Keys are in a key file.\n']);
+  });
+
+  it('given each mode, when a notification is written, then prints it on stderr in that mode', () => {
+    // Arrange
+    const json = capture(true);
+    const text = capture(false);
+
+    // Act
+    json.output.notification({ title: 'Focus session finished', body: 'Take a break.' });
+    text.output.notification({ title: 'Focus session finished', body: 'Take a break.' });
+    text.output.notification({ title: 'Synced' });
+
+    // Assert
+    expect(json.stderr).toEqual(['{"notification":{"title":"Focus session finished","body":"Take a break."}}\n']);
+    expect(text.stderr).toEqual(['Focus session finished: Take a break.\n', 'Synced\n']);
+  });
+});
+
+describe('describeError', () => {
+  it('given a Mosaic error, when described, then answers its code and message', () => {
+    // Act
+    const described = describeError(new MosaicError('some-code', 'Some message.'));
+
+    // Assert
+    expect(described).toEqual({ code: 'some-code', message: 'Some message.' });
+  });
+
+  it('given any other error, when described, then answers a generic message without its details', () => {
+    // Act
+    const described = describeError(new Error('SELECT secret FROM keys'));
+
+    // Assert
+    expect(described).toEqual({ code: 'internal', message: 'An unexpected error stopped the command.' });
+  });
+});
+
+describe('exitCodeFor', () => {
+  it.each([
+    ['usage', 2],
+    ['not-available-yet', 3],
+    ['data-folder-unusable', 4],
+    ['migration-failed', 4],
+    ['migration-missing', 4],
+    ['schema-too-new', 4],
+    ['unsafe-path', 4],
+    ['vault-file-not-found', 4],
+    ['vault-path-taken', 4],
+    ['secure-storage-unavailable', 5],
+    ['key-file-insecure', 5],
+    ['remote-unavailable', 6],
+    ['remote-timeout', 6],
+    ['remote-unauthorized', 7],
+    ['remote-conflict', 8],
+    ['remote-refused', 8],
+    ['remote-bad-response', 8],
+    ['invalid-server-address', 8],
+    ['invalid-identifier', 8],
+    ['internal', 1],
+    ['something-new', 1],
+  ])('given the code %s, when mapped, then answers exit status %i', (code, expected) => {
+    // Act
+    const exitCode = exitCodeFor(code);
+
+    // Assert
+    expect(exitCode).toBe(expected);
+  });
+});
+
+describe('UsageError', () => {
+  it('given a message, when created, then is a usage error', () => {
+    // Act
+    const error = new UsageError("unknown command 'nope'");
+
+    // Assert
+    expect(describeError(error)).toEqual({ code: 'usage', message: "unknown command 'nope'" });
+  });
+});

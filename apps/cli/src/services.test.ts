@@ -1,0 +1,165 @@
+import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { appSetting, bundledMigrations } from '@mosaic/core';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { DataFolderUnusableError } from './platform/errors';
+import { createFakeKeyringAddon } from './platform/fake-keyring-addon';
+import { createNodeServices, type NodeServicesOptions } from './services';
+
+const folders: string[] = [];
+
+async function temporaryFolder(): Promise<string> {
+  const folder = await mkdtemp(join(tmpdir(), 'mosaic-cli-services-'));
+  folders.push(folder);
+  return folder;
+}
+
+afterEach(async () => {
+  for (const folder of folders.splice(0)) {
+    await rm(folder, { recursive: true, force: true });
+  }
+});
+
+async function services(overrides: Partial<NodeServicesOptions> = {}) {
+  const dataDir = join(await temporaryFolder(), 'data');
+  const options: NodeServicesOptions = {
+    env: { MOSAIC_CLI_DATA_DIR: dataDir },
+    platform: 'linux',
+    homedir: '/home/nobody',
+    loadAddon: () => Promise.resolve(createFakeKeyringAddon({ available: false }).addon),
+    ...overrides,
+  };
+  return { dataDir, services: createNodeServices(options) };
+}
+
+describe('createNodeServices', () => {
+  it('given a new data folder, when opened, then creates it private to the user and applies the migrations', async () => {
+    // Arrange
+    const { dataDir, services: node } = await services();
+
+    // Act
+    const folder = await node.openDataFolder();
+    folder.close();
+
+    // Assert
+    expect(folder.dataDir).toBe(dataDir);
+    expect(folder.migration).toEqual({ applied: bundledMigrations.length, schemaVersion: bundledMigrations.length });
+    expect((await stat(dataDir)).mode & 0o777).toBe(0o700);
+    expect((await stat(join(dataDir, 'mosaic.db'))).isFile()).toBe(true);
+  });
+
+  it('given an opened data folder, when opened again, then finds its records and applies nothing', async () => {
+    // Arrange
+    const { services: node } = await services();
+    const first = await node.openDataFolder();
+    await first.store.db.insert(appSetting).values({ key: 'theme', value: 'dark' });
+    first.close();
+
+    // Act
+    const second = await node.openDataFolder();
+    const settings = await second.store.db.select().from(appSetting);
+    second.close();
+
+    // Assert
+    expect(second.migration.applied).toBe(0);
+    expect(settings).toEqual([{ key: 'theme', value: 'dark' }]);
+  });
+
+  it("given an opened data folder, when a vault file is written, then it is in the folder's vault", async () => {
+    // Arrange
+    const { dataDir, services: node } = await services();
+    const folder = await node.openDataFolder();
+
+    // Act
+    await folder.vault.write('Daily/2027-01-14.md', new TextEncoder().encode('# Thursday'));
+    folder.close();
+
+    // Assert
+    expect((await stat(join(dataDir, 'vault', 'Daily', '2027-01-14.md'))).isFile()).toBe(true);
+  });
+
+  it('given a data folder path that is a file, when opened, then fails naming the folder', async () => {
+    // Arrange
+    const { dataDir, services: node } = await services();
+    await writeFile(dataDir, 'not a folder');
+
+    // Act
+    const act = node.openDataFolder();
+
+    // Assert
+    await expect(act).rejects.toThrow(DataFolderUnusableError);
+    await expect(act).rejects.toThrow(`The data folder ${dataDir} cannot be used.`);
+  });
+
+  it('given a database file that is not SQLite, when opened, then fails as unusable', async () => {
+    // Arrange
+    const { dataDir, services: node } = await services();
+    const { mkdir } = await import('node:fs/promises');
+    await mkdir(dataDir, { recursive: true });
+    await writeFile(join(dataDir, 'mosaic.db'), 'this is not a database, but a long enough text file');
+
+    // Act
+    const act = node.openDataFolder();
+
+    // Assert
+    await expect(act).rejects.toThrow(DataFolderUnusableError);
+  });
+
+  it('given no keychain and MOSAIC_CLI_KEY_FILE=1, when secure storage is chosen, then uses the data folder key file', async () => {
+    // Arrange
+    const dataDir = join(await temporaryFolder(), 'data');
+    const { services: node } = await services({ env: { MOSAIC_CLI_DATA_DIR: dataDir, MOSAIC_CLI_KEY_FILE: '1' } });
+    const warn = vi.fn();
+
+    // Act
+    const choice = await node.chooseSecureStorage(warn);
+    await choice.storage?.set('device-session', 'token');
+
+    // Assert
+    expect(choice.backend).toBe('key-file');
+    expect((await stat(join(dataDir, 'keys.json'))).mode & 0o777).toBe(0o600);
+    expect(warn).toHaveBeenCalledOnce();
+  });
+
+  it.each([{}, { MOSAIC_CLI_KEY_FILE: '0' }, { MOSAIC_CLI_KEY_FILE: 'yes' }])(
+    'given no keychain and no opt-in (%o), when secure storage is chosen, then has none',
+    async (env) => {
+      // Arrange
+      const dataDir = join(await temporaryFolder(), 'data');
+      const { services: node } = await services({ env: { MOSAIC_CLI_DATA_DIR: dataDir, ...env } });
+
+      // Act
+      const choice = await node.chooseSecureStorage(vi.fn());
+
+      // Assert
+      expect(choice.backend).toBe('none');
+    },
+  );
+
+  it('given the default loader, when secure storage is chosen, then the real add-on loads', async () => {
+    // Arrange
+    const dataDir = join(await temporaryFolder(), 'data');
+    const node = createNodeServices({
+      env: { MOSAIC_CLI_DATA_DIR: dataDir },
+      platform: 'linux',
+      homedir: '/home/nobody',
+    });
+
+    // Act
+    const choice = await node.chooseSecureStorage(vi.fn());
+
+    // Assert
+    expect(['available', 'unavailable']).toContain(choice.keychain);
+  });
+
+  it('given the build, when asked, then reports the version and the default server', async () => {
+    // Act
+    const { services: node } = await services();
+
+    // Assert
+    expect(node.version).toMatch(/^\d+\.\d+\.\d+$/u);
+    expect(node.serverUrl === null || typeof node.serverUrl === 'string').toBe(true);
+  });
+});

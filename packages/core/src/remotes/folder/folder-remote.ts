@@ -1,0 +1,156 @@
+import { MosaicError } from '../../errors';
+import { sha256Hex, toHex } from '../../encoding';
+import type { VaultStore } from '../../storage/vault-store';
+import { RemoteConflictError, RemoteUnavailableError } from '../errors';
+import type { ChangeFeed, ItemRevision, ItemUpload, Remote, VaultEnvelopes, WrappedContentKey } from '../remote';
+import { decodeEnvelopes, decodeItemFile, encodeEnvelopes, encodeItemFile } from './folder-files';
+
+// A folder remote (FR-RM-02, FR-RM-04): the vault's encrypted items, envelopes and content keys as files in a
+// folder the user picked, which the desktop app and the CLI on one computer share, or which another program
+// carries elsewhere. Its file I/O is a VaultStore rooted at that folder, whose writes are atomic.
+//
+//   items/<random>   one file per item revision, named by 128 random bits: the revision's name
+//   vault/envelopes  the passphrase and recovery envelopes
+//   keys/<key id>    each content key, wrapped by the vault key
+//
+// Not here yet (UC-56): the short lock that makes a conditional upload safe against another program writing at
+// the same moment, watching the folder for the other program's changes, and an index instead of reading every
+// item file to find an item's current revision.
+
+const ITEMS = 'items';
+const ENVELOPES = 'vault/envelopes';
+const KEYS = 'keys';
+const IDENTIFIER = /^[A-Za-z0-9-]{1,64}$/u;
+
+export class InvalidIdentifierError extends MosaicError {
+  constructor() {
+    super('invalid-identifier', 'The identifier is not one Mosaic makes.');
+  }
+}
+
+function randomRevision(): string {
+  return toHex(crypto.getRandomValues(new Uint8Array(16)));
+}
+
+function keyPath(keyId: string): string {
+  if (!IDENTIFIER.test(keyId)) {
+    throw new InvalidIdentifierError();
+  }
+  return `${KEYS}/${keyId}`;
+}
+
+interface StoredRevision {
+  revision: ItemRevision;
+  modifiedAt: number;
+}
+
+/** A remote's own errors pass; anything else (the folder is gone, unreadable, full) means it cannot be reached. */
+async function guard<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    if (error instanceof MosaicError && (error.code.startsWith('remote-') || error instanceof InvalidIdentifierError)) {
+      throw error;
+    }
+    throw new RemoteUnavailableError({ cause: error });
+  }
+}
+
+export class FolderRemote implements Remote {
+  readonly kind = 'folder';
+
+  constructor(private readonly files: VaultStore) {}
+
+  listChanges(cursor: string | null): Promise<ChangeFeed> {
+    return guard(async () => {
+      // A folder keeps no history, so the feed is every item's current revision; the cursor is a fingerprint of
+      // that listing, which says when nothing changed since.
+      const changes = [...(await this.currentRevisions()).values()]
+        .map(({ revision }) => ({ itemId: revision.itemId, revision: revision.revision }))
+        .sort((a, b) => (a.itemId < b.itemId ? -1 : 1));
+      const fingerprint = await sha256Hex(changes.map((change) => `${change.itemId}:${change.revision}`).join('\n'));
+      return { changes: fingerprint === cursor ? [] : changes, cursor: fingerprint };
+    });
+  }
+
+  getItem(itemId: string): Promise<ItemRevision | null> {
+    return guard(async () => (await this.currentRevisions()).get(itemId)?.revision ?? null);
+  }
+
+  putItem(upload: ItemUpload): Promise<string> {
+    return guard(async () => {
+      const current = (await this.currentRevisions()).get(upload.itemId)?.revision.revision ?? null;
+      if (upload.baseRevision !== current) {
+        throw new RemoteConflictError(current);
+      }
+      const revision = randomRevision();
+      await this.files.write(`${ITEMS}/${revision}`, encodeItemFile(upload));
+      if (current !== null) {
+        await this.files.delete(`${ITEMS}/${current}`);
+      }
+      return revision;
+    });
+  }
+
+  deleteItem(itemId: string): Promise<boolean> {
+    return guard(async () => {
+      const current = (await this.currentRevisions()).get(itemId);
+      return current === undefined ? false : this.files.delete(`${ITEMS}/${current.revision.revision}`);
+    });
+  }
+
+  getEnvelopes(): Promise<VaultEnvelopes | null> {
+    return guard(async () => {
+      if ((await this.files.stat(ENVELOPES)) === null) {
+        return null;
+      }
+      return decodeEnvelopes(await this.files.read(ENVELOPES));
+    });
+  }
+
+  putEnvelopes(envelopes: VaultEnvelopes): Promise<void> {
+    return guard(() => this.files.write(ENVELOPES, encodeEnvelopes(envelopes)));
+  }
+
+  listContentKeys(): Promise<WrappedContentKey[]> {
+    return guard(async () => {
+      const keys: WrappedContentKey[] = [];
+      for (const entry of await this.files.list(KEYS)) {
+        keys.push({ keyId: entry.path.slice(KEYS.length + 1), wrappedKey: await this.files.read(entry.path) });
+      }
+      return keys;
+    });
+  }
+
+  putContentKey(key: WrappedContentKey): Promise<void> {
+    return guard(() => this.files.write(keyPath(key.keyId), key.wrappedKey));
+  }
+
+  deleteContentKey(keyId: string): Promise<boolean> {
+    return guard(() => this.files.delete(keyPath(keyId)));
+  }
+
+  /**
+   * Each item's current revision. An upload interrupted between writing its file and removing the one it replaced
+   * leaves two files for one item: the one based on the other wins, or else the later one.
+   */
+  private async currentRevisions(): Promise<Map<string, StoredRevision>> {
+    const current = new Map<string, StoredRevision>();
+    for (const entry of await this.files.list(ITEMS)) {
+      const revision = {
+        ...decodeItemFile(await this.files.read(entry.path)),
+        revision: entry.path.slice(ITEMS.length + 1),
+      };
+      const stored = { revision, modifiedAt: entry.modifiedAt.getTime() };
+      const other = current.get(revision.itemId);
+      const replaces =
+        other === undefined ||
+        revision.baseRevision === other.revision.revision ||
+        (other.revision.baseRevision !== revision.revision && stored.modifiedAt > other.modifiedAt);
+      if (replaces) {
+        current.set(revision.itemId, stored);
+      }
+    }
+    return current;
+  }
+}

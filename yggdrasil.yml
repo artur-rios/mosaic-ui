@@ -1,0 +1,71 @@
+# What Jenkins checks and releases for this repository, read by the pipeline of the yggdrasil installation that
+# deploys it (yggdrasil's docs/catalog.md, "Repository pipeline file", has every field). It is data, never code: images
+# (pinned by version and digest, which Renovate keeps up to date: the owner merges those changes), commands, globs and
+# the names of Jenkins credentials. The commands are scripts under ci/ that run from the repository's root, so you can
+# run them on your own machine too (or in the check's image: `ci-check <check>`). On Forgejo only the owner merges a
+# change to this file into develop.
+#
+# One catalog entry, `mosaic-ui` (IR-16). Its checks: lint-and-test, cli, e2e, build-web, linux, windows, android
+# and drives. The images that are not Node.js's lack some of what a check needs: the check installs it, pinned
+# (ci/lib/: Node.js and rustup-init by checksum, the NDK and build tools through sdkmanager, cargo-xwin by version,
+# apt packages from the image's Debian or Ubuntu release). rust-toolchain.toml pins Rust; when Renovate moves the
+# Rust image to another release, move it there too.
+#
+# The `cli` check builds the executables from the image's Node.js: apps/cli/scripts/build-sea.ts pins the same
+# release (and the checksum of its Windows node.exe), and so does ci/lib/node.sh, so when Renovate moves this image to
+# another Node.js release, update both there by hand.
+#
+# Check it where the catalog is, in the yggdrasil checkout:
+#   python3 scripts/pipeline_config.py describe mosaic-ui <this repository's checkout>
+
+checks:
+  lint-and-test: # lint, formatting, types, migrations, unit tests and coverage (ci/lint-and-test.sh)
+    image: node:26.14.0-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389
+    run: ci/lint-and-test.sh
+    archive: 'coverage/**' # the coverage report: HTML and lcov.info
+  cli: # the mosaic executables build, and pass the CLI's end-to-end suite (ci/cli.sh)
+    image: node:26.14.0-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389
+    run: ci/cli.sh
+  e2e: # the app's Playwright journeys against mosaic-api built from source, and the CLI's end-to-end suite (ci/e2e.sh)
+    image: node:26.14.0-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389
+    # mosaic-api is cloned from its public, read-only GitHub mirror: the check has no Forgejo credential.
+    run: MOSAIC_API_GIT_URL=https://github.com/artur-rios/mosaic-api.git ci/e2e.sh
+    docker: true # Testcontainers: mosaic-api's image build, PostgreSQL and the fake Heimdall
+  build-web: # the web version's image builds, and serves the app, /healthz and the public pages (ci/build-web.sh)
+    image: docker:29.10.1-cli@sha256:4e60c31615e83523afbb59773b25d055c0da9edcd5f80a4c6a6eebad49de1a25
+    run: ci/build-web.sh
+    docker: true
+  linux: # the Rust workspace's checks, and the Linux app's AppImage and .deb (ci/linux.sh)
+    image: rust:1.100.1-trixie@sha256:6dcfb310c01d394058c01a3ab1ce8aea6a6c2b837ec4a8d0ce388251d7abcfc5
+    run: ci/linux.sh
+  windows: # the Windows app's NSIS installer, cross-compiled with cargo-xwin (ci/windows.sh)
+    image: rust:1.100.1-trixie@sha256:6dcfb310c01d394058c01a3ab1ce8aea6a6c2b837ec4a8d0ce388251d7abcfc5
+    run: ci/windows.sh
+  android: # the Kotlin plugin's tests and the Android app's APK, unsigned (ci/android.sh)
+    image: ghcr.io/cirruslabs/android-sdk:36-ndk@sha256:dea0b3ff418657460823682cdc0e1b8af63596645f13f816be2838f7ba41b3cd
+    run: ci/android.sh
+  drives: # optional: the drive suites on release branches only; elsewhere it passes, skipped (ci/drives.sh)
+    image: node:26.14.0-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389
+    run: ci/drives.sh
+
+release:
+  # Every release file, on the release agent from the release's tag (ci/release-build.sh): the Linux, Windows and
+  # Android apps, the mosaic executables, and the signed update manifest the desktop apps check (IR-17). The Windows
+  # installer is cross-compiled here, so there is no GitHub Actions step.
+  build:
+    image: ghcr.io/cirruslabs/android-sdk:36-ndk@sha256:dea0b3ff418657460823682cdc0e1b8af63596645f13f816be2838f7ba41b3cd
+    run: ci/release-build.sh
+    files:
+      - 'dist/*'
+    credentials: # ENV_VAR: Jenkins credential id (the catalog's releaseCredentials)
+      KEYSTORE_BASE64: mosaic-ui-android-keystore
+      MOSAIC_UI_KEYSTORE_PASSWORD: mosaic-ui-android-keystore-password
+      MOSAIC_UI_KEY_ALIAS: mosaic-ui-android-key-alias
+      MOSAIC_UI_KEY_PASSWORD: mosaic-ui-android-key-password
+      TAURI_SIGNING_PRIVATE_KEY: mosaic-ui-updater-private-key
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: mosaic-ui-updater-private-key-password
+      MOSAIC_UPDATER_PUBLIC_KEY: mosaic-ui-updater-public-key
+  # The set is complete and the manifest names its installers with their signatures (ci/release-validate.sh).
+  validate:
+    image: node:26.14.0-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389
+    run: ci/release-validate.sh

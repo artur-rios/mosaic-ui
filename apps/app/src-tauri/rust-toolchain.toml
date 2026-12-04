@@ -1,0 +1,7 @@
+# The Rust toolchain of the app's native code, pinned (latest stable when pinned). rustup installs it on first use;
+# CI's images carry the same release (yggdrasil.yml). The targets each build needs (Windows, Android) are added by
+# its ci/ script.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["rustfmt", "clippy"]

@@ -1,0 +1,126 @@
+import { RemoteConflictError } from '../remotes/errors';
+import type {
+  ChangeFeed,
+  ItemRevision,
+  ItemUpload,
+  Remote,
+  RemoteKind,
+  VaultEnvelopes,
+  WrappedContentKey,
+} from '../remotes/remote';
+
+type RemoteMethod = Exclude<keyof Remote, 'kind'>;
+
+export interface RecordedCall {
+  method: RemoteMethod;
+  args: unknown[];
+}
+
+function copyItem(item: ItemRevision): ItemRevision {
+  return {
+    ...item,
+    trashedAt: item.trashedAt === null ? null : new Date(item.trashedAt),
+    signature: item.signature.slice(),
+    content: item.content.slice(),
+  };
+}
+
+/**
+ * A Remote in memory, for the sync engine's tests (the Testing Specification, §6.2): it records every call,
+ * fails a call on request, and refuses stale uploads as every real remote does. Revisions are numbered from one
+ * sequence, like the server's, so the cursor is the last revision number seen.
+ */
+export class MemoryRemote implements Remote {
+  readonly calls: RecordedCall[] = [];
+  private readonly items = new Map<string, { item: ItemRevision; sequence: number }>();
+  private readonly keys = new Map<string, Uint8Array>();
+  private readonly failures = new Map<RemoteMethod, Error[]>();
+  private envelopes: VaultEnvelopes | null = null;
+  private sequence = 0;
+
+  constructor(readonly kind: RemoteKind = 'server') {}
+
+  /** The next call of `method` fails with `error` (several queue up, one per call). */
+  failNext(method: RemoteMethod, error: Error): void {
+    this.failures.set(method, [...(this.failures.get(method) ?? []), error]);
+  }
+
+  listChanges(cursor: string | null): Promise<ChangeFeed> {
+    return this.call('listChanges', [cursor], () => {
+      const since = cursor === null ? 0 : Number(cursor);
+      const changes = [...this.items.values()]
+        .filter((stored) => stored.sequence > since)
+        .sort((a, b) => a.sequence - b.sequence)
+        .map(({ item }) => ({ itemId: item.itemId, revision: item.revision }));
+      return { changes, cursor: String(this.sequence) };
+    });
+  }
+
+  getItem(itemId: string): Promise<ItemRevision | null> {
+    return this.call('getItem', [itemId], () => {
+      const stored = this.items.get(itemId);
+      return stored === undefined ? null : copyItem(stored.item);
+    });
+  }
+
+  putItem(upload: ItemUpload): Promise<string> {
+    return this.call('putItem', [upload], () => {
+      const current = this.items.get(upload.itemId)?.item.revision ?? null;
+      if (upload.baseRevision !== current) {
+        throw new RemoteConflictError(current);
+      }
+      this.sequence += 1;
+      const revision = String(this.sequence);
+      const { baseRevision, ...fields } = upload;
+      this.items.set(upload.itemId, { item: copyItem({ ...fields, revision, baseRevision }), sequence: this.sequence });
+      return revision;
+    });
+  }
+
+  deleteItem(itemId: string): Promise<boolean> {
+    return this.call('deleteItem', [itemId], () => this.items.delete(itemId));
+  }
+
+  getEnvelopes(): Promise<VaultEnvelopes | null> {
+    return this.call('getEnvelopes', [], () =>
+      this.envelopes === null
+        ? null
+        : { passphrase: this.envelopes.passphrase.slice(), recovery: this.envelopes.recovery.slice() },
+    );
+  }
+
+  putEnvelopes(envelopes: VaultEnvelopes): Promise<void> {
+    return this.call('putEnvelopes', [envelopes], () => {
+      this.envelopes = { passphrase: envelopes.passphrase.slice(), recovery: envelopes.recovery.slice() };
+    });
+  }
+
+  listContentKeys(): Promise<WrappedContentKey[]> {
+    return this.call('listContentKeys', [], () =>
+      [...this.keys.entries()]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([keyId, wrappedKey]) => ({ keyId, wrappedKey: wrappedKey.slice() })),
+    );
+  }
+
+  putContentKey(key: WrappedContentKey): Promise<void> {
+    return this.call('putContentKey', [key], () => {
+      this.keys.set(key.keyId, key.wrappedKey.slice());
+    });
+  }
+
+  deleteContentKey(keyId: string): Promise<boolean> {
+    return this.call('deleteContentKey', [keyId], () => this.keys.delete(keyId));
+  }
+
+  private call<T>(method: RemoteMethod, args: unknown[], work: () => T): Promise<T> {
+    this.calls.push({ method, args });
+    const failure = this.failures.get(method)?.shift();
+    return new Promise((resolve) => {
+      if (failure !== undefined) {
+        throw failure;
+      }
+      resolve(work());
+    });
+  }
+}

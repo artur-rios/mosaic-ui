@@ -1,0 +1,131 @@
+import { readFile, stat, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+
+import { assertBuilt, mosaic, temporaryFolders } from './mosaic';
+
+const folders = temporaryFolders();
+const { version } = JSON.parse(await readFile(join(import.meta.dirname, '..', 'package.json'), 'utf8')) as {
+  version: string;
+};
+
+beforeAll(assertBuilt);
+afterEach(folders.removeAll);
+
+describe('the mosaic executable', () => {
+  it('given --version, when run, then prints the version and exits 0', async () => {
+    // Arrange
+    const home = await folders.make();
+
+    // Act
+    const result = await mosaic(['--version'], home);
+
+    // Assert
+    expect(result).toEqual({ exitCode: 0, stdout: `${version}\n`, stderr: '' });
+  });
+
+  it('given --help, when run, then prints the usage with its commands and options and exits 0', async () => {
+    // Arrange
+    const home = await folders.make();
+
+    // Act
+    const result = await mosaic(['--help'], home);
+
+    // Assert
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain('Usage: mosaic [options] [command]');
+    expect(result.stdout).toContain('about');
+    expect(result.stdout).toContain('--json');
+    expect(result.stderr).toBe('');
+  });
+
+  it('given a new data folder, when about --json runs, then creates it, applies the migrations and reports them', async () => {
+    // Arrange
+    const home = await folders.make();
+    const dataDir = join(home, 'data');
+
+    // Act
+    const result = await mosaic(['about', '--json'], home, { env: { MOSAIC_CLI_DATA_DIR: dataDir } });
+
+    // Assert
+    expect(result.exitCode).toBe(0);
+    const report = JSON.parse(result.stdout) as Record<string, unknown>;
+    expect(report).toMatchObject({ version, dataDir });
+    expect(report.schemaVersion).toBeGreaterThanOrEqual(1);
+    expect(report.migrationsApplied).toBe(report.schemaVersion);
+    expect(report.server === null || typeof report.server === 'string').toBe(true);
+    expect((await stat(join(dataDir, 'mosaic.db'))).isFile()).toBe(true);
+    expect((await stat(dataDir)).mode & 0o777).toBe(0o700);
+  });
+
+  it('given a data folder already opened, when about --json runs again, then finds the migrations applied', async () => {
+    // Arrange
+    const home = await folders.make();
+    const env = { MOSAIC_CLI_DATA_DIR: join(home, 'data') };
+    const first = JSON.parse((await mosaic(['about', '--json'], home, { env })).stdout) as Record<string, unknown>;
+
+    // Act
+    const result = await mosaic(['about', '--json'], home, { env });
+
+    // Assert
+    expect(result.exitCode).toBe(0);
+    const second = JSON.parse(result.stdout) as Record<string, unknown>;
+    expect(second.migrationsApplied).toBe(0);
+    expect(second.schemaVersion).toBe(first.schemaVersion);
+  });
+
+  it('given no MOSAIC_CLI_DATA_DIR, when about --json runs, then uses the XDG data folder', async () => {
+    // Arrange
+    const home = await folders.make();
+
+    // Act
+    const result = await mosaic(['about', '--json'], home, { env: { XDG_DATA_HOME: join(home, 'xdg') } });
+
+    // Assert
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({ dataDir: join(home, 'xdg', 'mosaic-cli') });
+  });
+
+  it('given about without --json, when run, then prints its report as text', async () => {
+    // Arrange
+    const home = await folders.make();
+
+    // Act
+    const result = await mosaic(['about'], home, { env: { MOSAIC_CLI_DATA_DIR: join(home, 'data') } });
+
+    // Assert
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain(`mosaic ${version}`);
+    expect(result.stdout).toContain(`Data folder:    ${join(home, 'data')}`);
+  });
+
+  it('given an unknown command with --json, when run, then prints the usage error as JSON and exits 2', async () => {
+    // Arrange
+    const home = await folders.make();
+
+    // Act
+    const result = await mosaic(['nope', '--json'], home);
+
+    // Assert
+    expect(result.exitCode).toBe(2);
+    expect(result.stdout).toBe('');
+    expect(JSON.parse(result.stderr)).toEqual({ error: { code: 'usage', message: "unknown command 'nope'" } });
+  });
+
+  it('given a data folder that is a file, when about --json runs, then prints the error as JSON and exits 4', async () => {
+    // Arrange
+    const home = await folders.make();
+    const dataDir = join(home, 'not-a-folder');
+    await writeFile(dataDir, 'a file');
+
+    // Act
+    const result = await mosaic(['about', '--json'], home, { env: { MOSAIC_CLI_DATA_DIR: dataDir } });
+
+    // Assert
+    expect(result.exitCode).toBe(4);
+    expect(result.stdout).toBe('');
+    expect(JSON.parse(result.stderr)).toEqual({
+      error: { code: 'data-folder-unusable', message: `The data folder ${dataDir} cannot be used.` },
+    });
+  });
+});
