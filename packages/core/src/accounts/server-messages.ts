@@ -28,6 +28,9 @@ export const SERVER_MESSAGES = {
   passwordChanged: 'Your password has changed. Your vault passphrase has not: unlock your vault with it as before.',
   resetLinkUnusable: 'This link no longer works. Ask for a new one.',
   passwordResetUnavailable: 'Password reset is unavailable right now. Try again later.',
+  sessionRenewed: "This device's session was renewed.",
+  sessionEnded: "This device's session has ended. Sign in again.",
+  renewalUnavailable: 'The session cannot be renewed right now. Try again later.',
 } as const;
 
 /** The registration's fields that the server can refuse, and the messages that name each one. */

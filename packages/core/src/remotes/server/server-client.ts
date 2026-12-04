@@ -14,6 +14,11 @@ export interface ServerClientOptions {
   baseUrl: string;
   /** The device session's access token, or null when the device is not signed in. */
   accessToken?: () => Promise<string | null>;
+  /**
+   * Called when the server refuses an access token (401): the token to retry the request with once, renewed
+   * (UC-05), or null to give up. Without it, a refused token fails the request at once.
+   */
+  renewAccessToken?: (refused: string) => Promise<string | null>;
   /** How long a request may take, its answer's body included. */
   timeoutMs?: number;
   fetch?: FetchLike;
@@ -83,6 +88,7 @@ export class ServerClient {
   readonly baseUrl: string;
   private readonly root: URL;
   private readonly accessToken: () => Promise<string | null>;
+  private readonly renewAccessToken: (refused: string) => Promise<string | null>;
   private readonly timeoutMs: number;
   private readonly fetch: FetchLike;
 
@@ -90,51 +96,41 @@ export class ServerClient {
     this.root = parseBaseUrl(options.baseUrl.endsWith('/') ? options.baseUrl : `${options.baseUrl}/`);
     this.baseUrl = this.root.href.replace(/\/$/u, '');
     this.accessToken = options.accessToken ?? (() => Promise.resolve(null));
+    this.renewAccessToken = options.renewAccessToken ?? (() => Promise.resolve(null));
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.fetch = options.fetch ?? ((url, init) => globalThis.fetch(url, init));
   }
 
-  /** Sends a request to `path`, relative to the server's address (`api/about`), and parses its JSON answer. */
+  /**
+   * Sends a request to `path`, relative to the server's address (`api/about`), and parses its JSON answer. An
+   * authenticated request the server refuses (401) is sent once more with the renewed access token (UC-05 step 4),
+   * when there is one; a renewal that fails fails the request with its own error.
+   */
   async request<T>(method: string, path: string, options: RequestOptions<T>): Promise<T> {
-    const headers = new Headers({ Accept: 'application/json' });
-    if (options.authenticated !== false) {
-      const token = await this.accessToken();
+    const authenticated = options.authenticated !== false;
+    let token: string | null = null;
+    if (authenticated) {
+      token = await this.accessToken();
       if (token === null) {
         throw new RemoteUnauthorizedError();
       }
-      headers.set('Authorization', `Bearer ${token}`);
-    }
-    if (options.body !== undefined) {
-      headers.set('Content-Type', 'application/json');
     }
 
-    const signal = AbortSignal.timeout(this.timeoutMs);
-    let status: number;
-    let text: string;
-    let retryAfter: string | null;
-    try {
-      const response = await this.fetch(new URL(path, this.root).href, {
-        method,
-        headers,
-        body: options.body === undefined ? null : JSON.stringify(options.body),
-        redirect: 'error',
-        signal,
-      });
-      status = response.status;
-      retryAfter = response.headers.get('Retry-After');
-      text = await response.text();
-    } catch (error) {
-      if (signal.aborted) {
-        throw new RemoteTimeoutError({ cause: error });
-      }
-      throw new RemoteUnavailableError({ cause: error });
-    }
-
+    let answer = await this.send(method, path, options, token);
     // A 401 refuses the device session; an anonymous request sent none, so its 401 is a refusal like any other,
     // whose messages say why (a sign-in's wrong credentials).
-    if (status === 401 && options.authenticated !== false) {
-      throw new RemoteUnauthorizedError();
+    if (answer.status === 401 && token !== null) {
+      const renewed = await this.renewAccessToken(token);
+      if (renewed === null || renewed === token) {
+        throw new RemoteUnauthorizedError();
+      }
+      answer = await this.send(method, path, options, renewed);
+      if (answer.status === 401) {
+        throw new RemoteUnauthorizedError();
+      }
     }
+
+    const { status, text, retryAfter } = answer;
     if (status >= 500) {
       throw new RemoteUnavailableError();
     }
@@ -145,6 +141,42 @@ export class ServerClient {
       return options.parse(text === '' ? undefined : JSON.parse(text));
     } catch (error) {
       throw new RemoteBadResponseError({ cause: error });
+    }
+  }
+
+  private async send(
+    method: string,
+    path: string,
+    options: RequestOptions<unknown>,
+    token: string | null,
+  ): Promise<{ status: number; text: string; retryAfter: string | null }> {
+    const headers = new Headers({ Accept: 'application/json' });
+    if (token !== null) {
+      headers.set('Authorization', `Bearer ${token}`);
+    }
+    if (options.body !== undefined) {
+      headers.set('Content-Type', 'application/json');
+    }
+
+    const signal = AbortSignal.timeout(this.timeoutMs);
+    try {
+      const response = await this.fetch(new URL(path, this.root).href, {
+        method,
+        headers,
+        body: options.body === undefined ? null : JSON.stringify(options.body),
+        redirect: 'error',
+        signal,
+      });
+      return {
+        status: response.status,
+        retryAfter: response.headers.get('Retry-After'),
+        text: await response.text(),
+      };
+    } catch (error) {
+      if (signal.aborted) {
+        throw new RemoteTimeoutError({ cause: error });
+      }
+      throw new RemoteUnavailableError({ cause: error });
     }
   }
 }

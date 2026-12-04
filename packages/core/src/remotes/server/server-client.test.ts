@@ -316,3 +316,120 @@ describe('ServerClient', () => {
     expect(client.baseUrl).toBe('https://mosaic-api.example.net');
   });
 });
+
+describe('ServerClient, renewing the session (UC-05)', () => {
+  function answers(...responses: (() => Response)[]) {
+    const requests: { url: string; init: RequestInit }[] = [];
+    let index = 0;
+    const fetch: FetchLike = (url, init) => {
+      requests.push({ url, init });
+      const respond = responses[Math.min(index, responses.length - 1)] ?? (() => new Response(null, { status: 500 }));
+      index += 1;
+      return Promise.resolve(respond());
+    };
+    const bearer = (n: number) => new Headers(requests[n]?.init.headers).get('Authorization');
+    return { fetch, requests, bearer };
+  }
+
+  it('given the access token is refused, when the session renews, then the request is sent again with the new token and succeeds', async () => {
+    // Arrange
+    const { fetch, requests, bearer } = answers(
+      () => json(401, {}),
+      () => json(200, { ok: true }),
+    );
+    const renewAccessToken = vi.fn(() => Promise.resolve('renewed-token'));
+    const client = new ServerClient({
+      baseUrl: 'https://mosaic-api.example.net',
+      accessToken: () => Promise.resolve('expired-token'),
+      renewAccessToken,
+      fetch,
+    });
+
+    // Act
+    const result = await client.request('POST', 'api/things', { body: { name: 'x' }, parse: asText });
+
+    // Assert
+    expect(result).toEqual({ ok: true });
+    expect(renewAccessToken).toHaveBeenCalledExactlyOnceWith('expired-token');
+    expect(requests).toHaveLength(2);
+    expect(bearer(0)).toBe('Bearer expired-token');
+    expect(bearer(1)).toBe('Bearer renewed-token');
+    expect(requests[1]?.init.body).toBe('{"name":"x"}');
+  });
+
+  it.each([
+    ['no token', null],
+    ['the same token', 'expired-token'],
+  ])(
+    'given the renewal answers %s, when the token is refused, then fails as unauthorized without retrying',
+    async (_case, renewed) => {
+      // Arrange
+      const { fetch, requests } = answers(() => json(401, {}));
+      const client = new ServerClient({
+        baseUrl: 'https://mosaic-api.example.net',
+        accessToken: () => Promise.resolve('expired-token'),
+        renewAccessToken: () => Promise.resolve(renewed),
+        fetch,
+      });
+
+      // Act
+      const act = client.request('GET', 'api/things', { parse: asText });
+
+      // Assert
+      await expect(act).rejects.toBeInstanceOf(RemoteUnauthorizedError);
+      expect(requests).toHaveLength(1);
+    },
+  );
+
+  it('given the renewed token is refused too, when retried, then fails as unauthorized without renewing again', async () => {
+    // Arrange
+    const { fetch, requests } = answers(() => json(401, {}));
+    const renewAccessToken = vi.fn(() => Promise.resolve('renewed-token'));
+    const client = new ServerClient({
+      baseUrl: 'https://mosaic-api.example.net',
+      accessToken: () => Promise.resolve('expired-token'),
+      renewAccessToken,
+      fetch,
+    });
+
+    // Act
+    const act = client.request('GET', 'api/things', { parse: asText });
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(RemoteUnauthorizedError);
+    expect(requests).toHaveLength(2);
+    expect(renewAccessToken).toHaveBeenCalledOnce();
+  });
+
+  it('given the renewal fails, when the token is refused, then the request fails with the renewal error', async () => {
+    // Arrange
+    const { fetch, requests } = answers(() => json(401, {}));
+    const client = new ServerClient({
+      baseUrl: 'https://mosaic-api.example.net',
+      accessToken: () => Promise.resolve('expired-token'),
+      renewAccessToken: () => Promise.reject(new RemoteUnavailableError()),
+      fetch,
+    });
+
+    // Act
+    const act = client.request('GET', 'api/things', { parse: asText });
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(RemoteUnavailableError);
+    expect(requests).toHaveLength(1);
+  });
+
+  it('given a 401 to an anonymous request, when received, then nothing is renewed', async () => {
+    // Arrange
+    const { fetch } = answers(() => json(401, { errors: ['The email or password is wrong.'] }));
+    const renewAccessToken = vi.fn(() => Promise.resolve('renewed-token'));
+    const client = new ServerClient({ baseUrl: 'https://mosaic-api.example.net', renewAccessToken, fetch });
+
+    // Act
+    const act = client.request('POST', 'api/auth/login', { authenticated: false, parse: asText });
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(RemoteRefusedError);
+    expect(renewAccessToken).not.toHaveBeenCalled();
+  });
+});

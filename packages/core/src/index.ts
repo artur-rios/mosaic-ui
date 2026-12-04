@@ -1,5 +1,6 @@
 export * from './accounts/accounts-client';
 export * from './accounts/device-session-store';
+export * from './accounts/device-sessions';
 export * from './accounts/errors';
 export * from './accounts/google-oauth';
 export * from './accounts/server-messages';

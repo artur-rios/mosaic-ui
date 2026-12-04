@@ -16,6 +16,7 @@ import {
   PasswordResetRefusedError,
   RegistrationRefusedError,
   ResetLinkUnusableError,
+  SessionEndedError,
   SignInRefusedError,
   TooManyAttemptsError,
   TwoFactorCodeWrongError,
@@ -617,5 +618,68 @@ describe('AccountsClient.resetPassword', () => {
 
     // Assert
     await expect(act).rejects.toBeInstanceOf(expected);
+  });
+});
+
+describe('AccountsClient.renewSession', () => {
+  it('given a renewal token, when the session is renewed, then posts it anonymously and answers the new session', async () => {
+    // Arrange
+    const { client, requests } = accounts(() =>
+      answer(200, { data: { ...session, accessToken: 'new-access' }, messages: [SERVER_MESSAGES.sessionRenewed] }),
+    );
+
+    // Act
+    const renewed = await client.renewSession('renewal-token');
+
+    // Assert
+    expect(renewed).toEqual({ ...session, accessToken: 'new-access' });
+    expect(requests[0]?.url).toBe('https://mosaic-api.example.net/api/sessions/renew');
+    expect(requests[0]?.init.method).toBe('POST');
+    expect(bodyOf(requests[0]?.init)).toEqual({ renewalToken: 'renewal-token' });
+    expect(new Headers(requests[0]?.init.headers).has('Authorization')).toBe(false);
+  });
+
+  it('given the session has ended, when renewed, then fails as such (AF-01, AF-02)', async () => {
+    // Arrange
+    const { client } = accounts(() => answer(401, { errors: [SERVER_MESSAGES.sessionEnded] }));
+
+    // Act
+    const act = client.renewSession('used-token');
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(SessionEndedError);
+  });
+
+  it('given Heimdall unavailable, when renewed, then fails as unavailable (AF-03)', async () => {
+    // Arrange
+    const { client } = accounts(() => answer(503, { errors: [SERVER_MESSAGES.renewalUnavailable] }));
+
+    // Act
+    const act = client.renewSession('renewal-token');
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(RemoteUnavailableError);
+  });
+
+  it('given an answer missing the new renewal token, when renewed, then fails as a bad response', async () => {
+    // Arrange
+    const { client } = accounts(() => answer(200, { data: { ...session, renewalToken: '' } }));
+
+    // Act
+    const act = client.renewSession('renewal-token');
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(RemoteBadResponseError);
+  });
+
+  it('given another refusal, when renewed, then it is passed on as it is', async () => {
+    // Arrange
+    const { client } = accounts(() => answer(413, { errors: ['The request is too large.'] }));
+
+    // Act
+    const act = client.renewSession('renewal-token');
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(RemoteRefusedError);
   });
 });
