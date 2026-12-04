@@ -118,10 +118,10 @@ export class VaultCreation {
     const secret = passphraseBytes(passphrase);
     const recovery = await generateRecoveryKey();
     try {
-      const personal = await createContentKey(vaultKey);
+      const personal = await createContentKey(vaultKey, 'Personal');
       const projectKeys: [string, NewContentKey][] = [];
       for (const project of projects) {
-        projectKeys.push([project, await createContentKey(vaultKey)]);
+        projectKeys.push([project, await createContentKey(vaultKey, 'Project')]);
       }
       const vault: NewVault = {
         envelopes: {

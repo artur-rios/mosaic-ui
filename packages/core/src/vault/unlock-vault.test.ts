@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { RemoteUnavailableError } from '../remotes/errors';
-import type { Remote, VaultEnvelopes } from '../remotes/remote';
+import type { Remote, VaultEnvelopes, WrappedContentKey } from '../remotes/remote';
 import { MemoryRemote } from '../testing/memory-remote';
 import { MemorySecureStorage } from '../testing/memory-secure-storage';
 import { VaultCreation, type DeviceProjects, type VaultSyncHandOff } from './create-vault';
@@ -12,7 +12,7 @@ import {
   VaultSecretWrongError,
   WrappedKeyUnreadableError,
 } from './errors';
-import { VaultUnlock, type ProjectKeys } from './unlock-vault';
+import { VaultUnlock } from './unlock-vault';
 import { passphraseBytes, randomKey, wrapContentKey, wrapVaultKey, type Argon2idLimits } from './vault-crypto';
 import { VAULT_KEYS_SECRET, VaultKeyStore, type VaultKeys } from './vault-keys';
 
@@ -58,7 +58,7 @@ async function createdElsewhere(
   return keys;
 }
 
-function setUp(options: { storage?: MemorySecureStorage; projectKeys?: ProjectKeys; remote?: MemoryRemote } = {}) {
+function setUp(options: { storage?: MemorySecureStorage; remote?: MemoryRemote } = {}) {
   const remote = options.remote ?? new MemoryRemote();
   const storage = options.storage ?? new MemorySecureStorage();
   const keyStore = new VaultKeyStore(storage);
@@ -66,7 +66,6 @@ function setUp(options: { storage?: MemorySecureStorage; projectKeys?: ProjectKe
   const unlock = new VaultUnlock({
     remote: (): Remote => remote,
     keys: () => Promise.resolve(keyStore),
-    projectKeys: options.projectKeys,
     sync,
   });
   return { remote, storage, keyStore, sync, unlock };
@@ -260,7 +259,7 @@ describe('VaultUnlock', () => {
     const [stored] = await remote.listContentKeys();
     if (stored === undefined) return;
     await remote.deleteContentKey(stored.keyId);
-    await remote.putContentKey({ keyId: 'e5555555-0000-4000-8000-000000000000', wrappedKey: stored.wrappedKey });
+    await remote.putContentKey({ ...stored, keyId: 'e5555555-0000-4000-8000-000000000000' });
     remote.calls.length = 0;
 
     // Act
@@ -351,14 +350,13 @@ describe('VaultUnlock', () => {
     expect((await keyStore.load())?.vaultKey).toEqual(other.vaultKey);
   });
 
-  it('given projects whose keys the device knows, when unlocking, then each keeps its project and the key no project names is the personal one', async () => {
+  it("given projects' keys beside the personal one, when unlocking, then the key of kind Personal is the personal one and every key is kept", async () => {
     // Arrange
     const remote = new MemoryRemote();
-    const other = await createdElsewhere(remote, { projects: { list: () => Promise.resolve(['project-1']) } });
-    const { keyStore, unlock } = setUp({
-      remote,
-      projectKeys: () => Promise.resolve(other.projectKeys),
+    const other = await createdElsewhere(remote, {
+      projects: { list: () => Promise.resolve(['project-1', 'project-2']) },
     });
+    const { keyStore, unlock } = setUp({ remote });
 
     // Act
     await unlock.unlock(PASSPHRASE);
@@ -366,23 +364,35 @@ describe('VaultUnlock', () => {
     // Assert
     const held = await keyStore.load();
     expect(held?.personalKeyId).toBe(other.personalKeyId);
-    expect(held?.projectKeys).toEqual(other.projectKeys);
     expect(held?.contentKeys).toEqual(other.contentKeys);
+    // Which project uses which key, the projects' own records say once they sync (UC-15): not the remote's keys.
+    expect(held?.projectKeys).toEqual(new Map());
   });
 
-  it('given several content keys and no project naming them, when unlocking, then fails rather than guess the personal key, and keeps nothing', async () => {
-    // Arrange
-    const remote = new MemoryRemote();
-    await createdElsewhere(remote, { projects: { list: () => Promise.resolve(['project-1']) } });
-    const { storage, unlock } = setUp({ remote });
+  it.each<[string, (keys: WrappedContentKey[]) => WrappedContentKey[]]>([
+    ['no key of kind Personal', (keys) => keys.map((key) => ({ ...key, kind: 'Project' }))],
+    ['two keys of kind Personal', (keys) => keys.map((key) => ({ ...key, kind: 'Personal' }))],
+  ])(
+    'given %s, when unlocking, then fails rather than guess the personal key, and keeps nothing',
+    async (_name, relabel) => {
+      // Arrange
+      const remote = new MemoryRemote();
+      await createdElsewhere(remote, { projects: { list: () => Promise.resolve(['project-1']) } });
+      for (const key of relabel(await remote.listContentKeys())) {
+        await remote.putContentKey(key);
+      }
+      remote.calls.length = 0;
+      const { storage, sync, unlock } = setUp({ remote });
 
-    // Act
-    const act = unlock.unlock(PASSPHRASE);
+      // Act
+      const act = unlock.unlock(PASSPHRASE);
 
-    // Assert
-    await expect(act).rejects.toThrow(PersonalKeyUnknownError);
-    expect(await storage.get(VAULT_KEYS_SECRET)).toBeNull();
-  });
+      // Assert
+      await expect(act).rejects.toThrow(PersonalKeyUnknownError);
+      expect(await storage.get(VAULT_KEYS_SECRET)).toBeNull();
+      expect(sync.unlocked).toBe(0);
+    },
+  );
 
   it('given a vault with no content key, when unlocking, then fails rather than guess the personal key', async () => {
     // Arrange
@@ -394,7 +404,7 @@ describe('VaultUnlock', () => {
         passphrase: await wrapVaultKey(vaultKey, passphraseBytes(PASSPHRASE), 'passphrase', LIGHT),
         recovery: await wrapVaultKey(vaultKey, new Uint8Array(20), 'recovery', LIGHT),
       },
-      contentKeys: [{ keyId, wrappedKey: await wrapContentKey(vaultKey, keyId, await randomKey()) }],
+      contentKeys: [{ keyId, kind: 'Personal', wrappedKey: await wrapContentKey(vaultKey, keyId, await randomKey()) }],
     });
     await remote.deleteContentKey(keyId);
 

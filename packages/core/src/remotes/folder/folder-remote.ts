@@ -11,7 +11,14 @@ import type {
   VaultEnvelopes,
   WrappedContentKey,
 } from '../remote';
-import { decodeEnvelopes, decodeItemFile, encodeEnvelopes, encodeItemFile } from './folder-files';
+import {
+  decodeContentKeyFile,
+  decodeEnvelopes,
+  decodeItemFile,
+  encodeContentKeyFile,
+  encodeEnvelopes,
+  encodeItemFile,
+} from './folder-files';
 
 // A folder remote (FR-RM-02, FR-RM-04): the vault's encrypted items, envelopes and content keys as files in a
 // folder the user picked, which the desktop app and the CLI on one computer share, or which another program
@@ -19,7 +26,7 @@ import { decodeEnvelopes, decodeItemFile, encodeEnvelopes, encodeItemFile } from
 //
 //   items/<random>   one file per item revision, named by 128 random bits: the revision's name
 //   vault/envelopes  the passphrase and recovery envelopes
-//   keys/<key id>    each content key, wrapped by the vault key
+//   keys/<key id>    each content key: its kind and the key wrapped by the vault key
 //
 // A vault's creation writes its content keys first and its envelopes last, so the envelopes file says the vault exists
 // only once everything it needs is there.
@@ -116,7 +123,7 @@ export class FolderRemote implements Remote {
         throw new RemoteVaultExistsError();
       }
       for (const key of vault.contentKeys) {
-        await this.files.write(keyPath(key.keyId), key.wrappedKey);
+        await this.files.write(keyPath(key.keyId), encodeContentKeyFile(key));
       }
       await this.files.write(ENVELOPES, encodeEnvelopes(vault.envelopes));
     });
@@ -139,14 +146,17 @@ export class FolderRemote implements Remote {
     return guard(async () => {
       const keys: WrappedContentKey[] = [];
       for (const entry of await this.files.list(KEYS)) {
-        keys.push({ keyId: entry.path.slice(KEYS.length + 1), wrappedKey: await this.files.read(entry.path) });
+        keys.push({
+          keyId: entry.path.slice(KEYS.length + 1),
+          ...decodeContentKeyFile(await this.files.read(entry.path)),
+        });
       }
       return keys;
     });
   }
 
   putContentKey(key: WrappedContentKey): Promise<void> {
-    return guard(() => this.files.write(keyPath(key.keyId), key.wrappedKey));
+    return guard(() => this.files.write(keyPath(key.keyId), encodeContentKeyFile(key)));
   }
 
   deleteContentKey(keyId: string): Promise<boolean> {

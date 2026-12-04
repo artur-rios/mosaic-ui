@@ -3,14 +3,15 @@ import { SERVER_MESSAGES } from '../../accounts/server-messages';
 import { fromBase64, toBase64 } from '../../encoding';
 import { NotAvailableYetError } from '../../errors';
 import { RemoteRefusedError, RemoteVaultExistsError } from '../errors';
-import type {
-  ChangeFeed,
-  ItemRevision,
-  NewVault,
-  Remote,
-  VaultEnvelope,
-  VaultEnvelopes,
-  WrappedContentKey,
+import {
+  isContentKeyKind,
+  type ChangeFeed,
+  type ItemRevision,
+  type NewVault,
+  type Remote,
+  type VaultEnvelope,
+  type VaultEnvelopes,
+  type WrappedContentKey,
 } from '../remote';
 import type { ServerClient } from './server-client';
 
@@ -79,11 +80,14 @@ function parseContentKeys(json: unknown): WrappedContentKey[] {
   }
   return keys
     .map((key: unknown) => {
-      const { id, wrappedKey } = (key ?? {}) as { id?: unknown; wrappedKey?: unknown };
+      const { id, kind, wrappedKey } = (key ?? {}) as { id?: unknown; kind?: unknown; wrappedKey?: unknown };
       if (typeof id !== 'string') {
         throw new TypeError("A content key's identifier is missing.");
       }
-      return { keyId: id, wrappedKey: bytes(wrappedKey) };
+      if (!isContentKeyKind(kind)) {
+        throw new TypeError("A content key's kind is not one there is.");
+      }
+      return { keyId: id, kind, wrappedKey: bytes(wrappedKey) };
     })
     .sort((a, b) => (a.keyId < b.keyId ? -1 : a.keyId > b.keyId ? 1 : 0));
 }
@@ -140,7 +144,11 @@ export class ServerRemote implements Remote {
         body: {
           passphraseEnvelope: envelopeBody(vault.envelopes.passphrase),
           recoveryEnvelope: envelopeBody(vault.envelopes.recovery),
-          contentKeys: vault.contentKeys.map((key) => ({ id: key.keyId, wrappedKey: toBase64(key.wrappedKey) })),
+          contentKeys: vault.contentKeys.map((key) => ({
+            id: key.keyId,
+            kind: key.kind,
+            wrappedKey: toBase64(key.wrappedKey),
+          })),
         },
         parse: parseCreated,
       });

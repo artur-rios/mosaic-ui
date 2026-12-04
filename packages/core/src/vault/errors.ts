@@ -70,15 +70,14 @@ export class VaultNotFoundError extends MosaicError {
 }
 
 /**
- * The vault's content keys opened, but this device cannot tell which one is the personal key (FR-VK-15): every key but
- * one belongs to a project it knows, or there is none. Guessing could encrypt personal items with a project's key, so
- * the vault is not unlocked.
+ * The remote marks none of the vault's content keys as the personal one, or more than one (FR-VK-15). Guessing could
+ * encrypt personal items with a project's key, which that project's agents receive, so the vault is not unlocked.
  */
 export class PersonalKeyUnknownError extends MosaicError {
   constructor() {
     super(
       'personal-key-unknown',
-      "This version of Mosaic cannot tell which of the vault's keys is the personal one. Pair this device from another one instead.",
+      "The vault's keys do not say which one is the personal key, and Mosaic does not guess. Pair this device from another one instead.",
     );
   }
 }

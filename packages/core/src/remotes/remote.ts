@@ -71,16 +71,29 @@ export interface VaultEnvelopes {
   recovery: VaultEnvelope;
 }
 
-/** A content key wrapped by the vault key (FR-VK-15). */
+/**
+ * What a content key encrypts: the account's personal items, or one project's. A vault has exactly one personal key,
+ * which a device joining it keeps as its own (UC-10), and which a project's agents never receive.
+ */
+export type ContentKeyKind = 'Personal' | 'Project';
+
+export const CONTENT_KEY_KINDS: readonly ContentKeyKind[] = ['Personal', 'Project'];
+
+export function isContentKeyKind(value: unknown): value is ContentKeyKind {
+  return CONTENT_KEY_KINDS.includes(value as ContentKeyKind);
+}
+
+/** A content key wrapped by the vault key (FR-VK-15), with its kind. */
 export interface WrappedContentKey {
   keyId: string;
+  kind: ContentKeyKind;
   wrappedKey: Uint8Array;
 }
 
 /** A vault's keys as its creation stores them (UC-09 step 4): both envelopes and the first content keys. */
 export interface NewVault {
   envelopes: VaultEnvelopes;
-  /** The personal content key and one per project, each wrapped by the vault key. */
+  /** The personal content key, the only one of kind Personal, and one per project, each wrapped by the vault key. */
   contentKeys: WrappedContentKey[];
 }
 

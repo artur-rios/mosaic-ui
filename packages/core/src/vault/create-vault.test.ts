@@ -77,7 +77,7 @@ describe('VaultCreation', () => {
     );
     expect(await unwrapVaultKey(envelopes.recovery, parseRecoveryKey(recoveryKey), 'recovery')).toEqual(held.vaultKey);
     const stored = await remote.listContentKeys();
-    expect(stored.map((key) => key.keyId)).toEqual([held.personalKeyId]);
+    expect(stored.map((key) => [key.keyId, key.kind])).toEqual([[held.personalKeyId, 'Personal']]);
     const personal = stored[0];
     if (personal === undefined) return;
     expect(await unwrapContentKey(held.vaultKey, personal.keyId, personal.wrappedKey)).toEqual(
@@ -102,7 +102,10 @@ describe('VaultCreation', () => {
     expect(held?.contentKeys.size).toBe(3);
     const ids = new Set([held?.personalKeyId, held?.projectKeys.get('project-1'), held?.projectKeys.get('project-2')]);
     expect(ids.size).toBe(3);
-    expect((await remote.listContentKeys()).map((key) => key.keyId).sort()).toEqual([...ids].sort());
+    const stored = await remote.listContentKeys();
+    expect(stored.map((key) => key.keyId).sort()).toEqual([...ids].sort());
+    expect(stored.filter((key) => key.kind === 'Personal').map((key) => key.keyId)).toEqual([held?.personalKeyId]);
+    expect(stored.filter((key) => key.kind === 'Project')).toHaveLength(2);
   });
 
   it('given a vault stored, when what reached the remote is read, then it holds no passphrase, recovery key or unwrapped key', async () => {

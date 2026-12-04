@@ -1,4 +1,4 @@
-import type { WrappedContentKey } from '../remotes/remote';
+import type { ContentKeyKind, WrappedContentKey } from '../remotes/remote';
 import { randomKey, wrapContentKey } from './vault-crypto';
 
 /** A random UUID (version 4), from the platform's cryptographic random numbers, in any context. */
@@ -18,12 +18,12 @@ export interface NewContentKey {
 }
 
 /**
- * Makes a content key (FR-VK-01, FR-VK-15): 32 random bytes under a new UUID, which every item it encrypts names
- * (FR-VK-16), wrapped by `vaultKey`. The vault's creation makes the personal one and one per project; creating a project
- * (UC-28) makes its own the same way and stores it with Remote.putContentKey.
+ * Makes a content key of `kind` (FR-VK-01, FR-VK-15): 32 random bytes under a new UUID, which every item it encrypts
+ * names (FR-VK-16), wrapped by `vaultKey`. The vault's creation makes the personal one and one per project; creating a
+ * project (UC-28) makes its own the same way and stores it with Remote.putContentKey.
  */
-export async function createContentKey(vaultKey: Uint8Array): Promise<NewContentKey> {
+export async function createContentKey(vaultKey: Uint8Array, kind: ContentKeyKind): Promise<NewContentKey> {
   const keyId = randomUuid();
   const key = await randomKey();
-  return { keyId, key, wrapped: { keyId, wrappedKey: await wrapContentKey(vaultKey, keyId, key) } };
+  return { keyId, key, wrapped: { keyId, kind, wrappedKey: await wrapContentKey(vaultKey, keyId, key) } };
 }

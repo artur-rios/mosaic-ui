@@ -1,11 +1,18 @@
 import { fromBase64, toBase64 } from '../../encoding';
 import { RemoteBadResponseError } from '../errors';
-import type { ItemRevision, VaultEnvelope, VaultEnvelopes } from '../remote';
+import {
+  isContentKeyKind,
+  type ItemRevision,
+  type VaultEnvelope,
+  type VaultEnvelopes,
+  type WrappedContentKey,
+} from '../remote';
 
 // The files of a folder remote (System Requirements Document §4.15). An item revision's file holds a header (its
 // item, base revision, content key, device and signature: what NFR-07 lets a remote see) and then the ciphertext
 // as it is: a 4-byte big-endian header length, the header as UTF-8 JSON, the content. The envelopes are one JSON
-// file. Each format has a number, so a later one can be told apart.
+// file, and so is each content key: its kind and its wrapped key. Each format has a number, so a later one can be told
+// apart.
 
 const FORMAT = 1;
 
@@ -153,4 +160,23 @@ export function decodeEnvelopes(bytes: Uint8Array): VaultEnvelopes {
     throw new RemoteBadResponseError();
   }
   return { passphrase: parseEnvelope(passphrase), recovery: parseEnvelope(recovery) };
+}
+
+/** A content key as its file holds it: everything but its identifier, which is the file's name. */
+export type ContentKeyFile = Omit<WrappedContentKey, 'keyId'>;
+
+/** A content key as one JSON file: its kind, and its wrapped key in base64. */
+export function encodeContentKeyFile(key: ContentKeyFile): Uint8Array {
+  return new TextEncoder().encode(
+    JSON.stringify({ format: FORMAT, kind: key.kind, wrappedKey: toBase64(key.wrappedKey) }),
+  );
+}
+
+/** The content key a file holds; RemoteBadResponseError when it is not a key file this build can read. */
+export function decodeContentKeyFile(bytes: Uint8Array): ContentKeyFile {
+  const { format, kind, wrappedKey } = parseJson(bytes);
+  if (format !== FORMAT || !isContentKeyKind(kind) || !isString(wrappedKey)) {
+    throw new RemoteBadResponseError();
+  }
+  return { kind, wrappedKey: decodeBase64(wrappedKey) };
 }

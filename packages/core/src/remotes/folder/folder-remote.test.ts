@@ -123,7 +123,7 @@ describe('FolderRemote', () => {
     const remote = new FolderRemote(new MemoryVaultStore());
 
     // Act
-    const act = remote.putContentKey({ keyId: '../envelopes', wrappedKey: new Uint8Array([1]) });
+    const act = remote.putContentKey({ keyId: '../envelopes', kind: 'Project', wrappedKey: new Uint8Array([1]) });
 
     // Assert
     await expect(act).rejects.toMatchObject({ code: 'invalid-identifier' });

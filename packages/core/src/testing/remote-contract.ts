@@ -214,7 +214,11 @@ export function describeRemoteContract(name: string, create: () => Promise<Remot
       // Arrange
       const remote = await create();
       const vault = sampleVault();
-      vault.contentKeys.push({ keyId: 'd4444444-0000-4000-8000-000000000000', wrappedKey: new Uint8Array([9]) });
+      vault.contentKeys.push({
+        keyId: 'd4444444-0000-4000-8000-000000000000',
+        kind: 'Project',
+        wrappedKey: new Uint8Array([9]),
+      });
 
       // Act
       await remote.createVault(vault);
@@ -222,6 +226,7 @@ export function describeRemoteContract(name: string, create: () => Promise<Remot
       // Assert
       expect(await remote.getEnvelopes()).toEqual(vault.envelopes);
       expect(await remote.listContentKeys()).toEqual(vault.contentKeys);
+      expect((await remote.listContentKeys()).map((key) => key.kind)).toEqual(['Personal', 'Project']);
     });
 
     it('given a vault, when another is created, then fails as existing and keeps the first one unchanged', async () => {
@@ -229,7 +234,11 @@ export function describeRemoteContract(name: string, create: () => Promise<Remot
       const remote = await create();
       await remote.createVault(sampleVault(1));
       const second = sampleVault(2);
-      second.contentKeys.push({ keyId: 'd4444444-0000-4000-8000-000000000000', wrappedKey: new Uint8Array([9]) });
+      second.contentKeys.push({
+        keyId: 'd4444444-0000-4000-8000-000000000000',
+        kind: 'Project',
+        wrappedKey: new Uint8Array([9]),
+      });
 
       // Act
       const act = remote.createVault(second);
@@ -238,31 +247,37 @@ export function describeRemoteContract(name: string, create: () => Promise<Remot
       await expect(act).rejects.toThrow(RemoteVaultExistsError);
       expect(await remote.getEnvelopes()).toEqual(sampleEnvelopes(1));
       expect(await remote.listContentKeys()).toEqual([
-        { keyId: SAMPLE_PERSONAL_KEY_ID, wrappedKey: new Uint8Array([1, 7]) },
+        { keyId: SAMPLE_PERSONAL_KEY_ID, kind: 'Personal', wrappedKey: new Uint8Array([1, 7]) },
       ]);
     });
 
-    it('given content keys, when listed, then answers each latest key sorted by identifier', async () => {
+    it('given content keys, when listed, then answers each latest key sorted by identifier, with its kind', async () => {
       // Arrange
       const remote = await create();
-      await remote.putContentKey({ keyId: 'b2222222-0000-4000-8000-000000000000', wrappedKey: new Uint8Array([1]) });
-      await remote.putContentKey({ keyId: 'a1111111-0000-4000-8000-000000000000', wrappedKey: new Uint8Array([2]) });
-      await remote.putContentKey({ keyId: 'b2222222-0000-4000-8000-000000000000', wrappedKey: new Uint8Array([3]) });
+      const b = 'b2222222-0000-4000-8000-000000000000';
+      const a = 'a1111111-0000-4000-8000-000000000000';
+      await remote.putContentKey({ keyId: b, kind: 'Project', wrappedKey: new Uint8Array([1]) });
+      await remote.putContentKey({ keyId: a, kind: 'Personal', wrappedKey: new Uint8Array([2]) });
+      await remote.putContentKey({ keyId: b, kind: 'Project', wrappedKey: new Uint8Array([3]) });
 
       // Act
       const keys = await remote.listContentKeys();
 
       // Assert
       expect(keys).toEqual([
-        { keyId: 'a1111111-0000-4000-8000-000000000000', wrappedKey: new Uint8Array([2]) },
-        { keyId: 'b2222222-0000-4000-8000-000000000000', wrappedKey: new Uint8Array([3]) },
+        { keyId: a, kind: 'Personal', wrappedKey: new Uint8Array([2]) },
+        { keyId: b, kind: 'Project', wrappedKey: new Uint8Array([3]) },
       ]);
     });
 
     it('given a content key, when deleted, then answers true and it is no longer listed', async () => {
       // Arrange
       const remote = await create();
-      await remote.putContentKey({ keyId: 'a1111111-0000-4000-8000-000000000000', wrappedKey: new Uint8Array([1]) });
+      await remote.putContentKey({
+        keyId: 'a1111111-0000-4000-8000-000000000000',
+        kind: 'Project',
+        wrappedKey: new Uint8Array([1]),
+      });
 
       // Act
       const deleted = await remote.deleteContentKey('a1111111-0000-4000-8000-000000000000');

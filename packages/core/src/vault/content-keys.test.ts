@@ -9,12 +9,13 @@ describe('createContentKey', () => {
     const vaultKey = await randomKey();
 
     // Act
-    const made = await createContentKey(vaultKey);
+    const made = await createContentKey(vaultKey, 'Personal');
 
     // Assert
     expect(made.keyId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u);
     expect(made.key).toHaveLength(32);
     expect(made.wrapped.keyId).toBe(made.keyId);
+    expect(made.wrapped.kind).toBe('Personal');
     expect(made.wrapped.wrappedKey).not.toEqual(made.key);
     expect(await unwrapContentKey(vaultKey, made.keyId, made.wrapped.wrappedKey)).toEqual(made.key);
   });
@@ -24,8 +25,8 @@ describe('createContentKey', () => {
     const vaultKey = await randomKey();
 
     // Act
-    const first = await createContentKey(vaultKey);
-    const second = await createContentKey(vaultKey);
+    const first = await createContentKey(vaultKey, 'Project');
+    const second = await createContentKey(vaultKey, 'Project');
 
     // Assert
     expect(first.keyId).not.toBe(second.keyId);

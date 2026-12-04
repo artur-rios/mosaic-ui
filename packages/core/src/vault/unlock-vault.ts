@@ -1,4 +1,4 @@
-import type { Remote } from '../remotes/remote';
+import type { Remote, WrappedContentKey } from '../remotes/remote';
 import { noVaultSync, type VaultSyncHandOff } from './create-vault';
 import {
   PassphraseEmptyError,
@@ -10,22 +10,11 @@ import {
 import { passphraseBytes, unwrapContentKey, unwrapVaultKey, wipe } from './vault-crypto';
 import type { VaultKeys, VaultKeyStore } from './vault-keys';
 
-/**
- * Which content key each project of the vault uses, by the project's identifier, as far as this device knows: the
- * projects' records name their key (System Requirements Document §4.10, `Project.ContentKeyId`). Every other key is the
- * personal one.
- */
-export type ProjectKeys = () => Promise<ReadonlyMap<string, string>>;
-
-/** Until projects exist (M-04), the device knows none: the vault holds only its personal key. */
-export const noProjectKeys: ProjectKeys = () => Promise.resolve(new Map());
-
 export interface VaultUnlockOptions {
   /** Where the vault's keys are: the server, a folder or a drive. */
   remote: () => Remote;
   /** Where this device keeps the vault's keys once unlocked (step 4). */
   keys: () => Promise<VaultKeyStore>;
-  projectKeys?: ProjectKeys;
   sync?: VaultSyncHandOff;
 }
 
@@ -40,11 +29,9 @@ export interface VaultUnlockOptions {
  * for as long as unlocking needs them, are overwritten once it is done, and are never logged.
  */
 export class VaultUnlock {
-  private readonly projectKeys: ProjectKeys;
   private readonly sync: VaultSyncHandOff;
 
   constructor(private readonly options: VaultUnlockOptions) {
-    this.projectKeys = options.projectKeys ?? noProjectKeys;
     this.sync = options.sync ?? noVaultSync;
   }
 
@@ -58,7 +45,7 @@ export class VaultUnlock {
    * VaultNotFoundError when the remote holds no vault; VaultSecretWrongError when the passphrase does not open the
    * passphrase envelope (AF-01: the recovery key, UC-13, is the way in then); WrappedKeyUnreadableError when an envelope
    * or a content key is not one this build can open, as when it was changed on the remote; PersonalKeyUnknownError when
-   * the personal key cannot be told apart from the projects' keys. The remote's own errors, offline ones included
+   * the remote marks no key, or more than one, as the personal one. The remote's own errors, offline ones included
    * (AF-04), pass through. Nothing is kept unless every key opened.
    */
   async unlock(passphrase: string): Promise<void> {
@@ -79,30 +66,33 @@ export class VaultUnlock {
     }
     const contentKeys = new Map<string, Uint8Array>();
     try {
-      for (const wrapped of await remote.listContentKeys()) {
+      const wrappedKeys = await remote.listContentKeys();
+      const personalKeyId = personalKeyOf(wrappedKeys);
+      for (const wrapped of wrappedKeys) {
         contentKeys.set(wrapped.keyId, await openContentKey(vaultKey, wrapped.keyId, wrapped.wrappedKey));
       }
-      const keys: VaultKeys = { vaultKey, ...(await this.assign(contentKeys)), contentKeys };
+      // Which project uses which key, the projects' own records say (System Requirements Document §4.10,
+      // `Project.ContentKeyId`) once they sync (UC-15): the remote's keys do not.
+      const keys: VaultKeys = { vaultKey, personalKeyId, contentKeys, projectKeys: new Map() };
       await (await this.options.keys()).save(keys);
     } finally {
       wipe(vaultKey, ...contentKeys.values());
     }
     this.sync.vaultUnlocked();
   }
+}
 
-  /** The personal key and each project's key: the one key no project names is the personal one. */
-  private async assign(
-    contentKeys: ReadonlyMap<string, Uint8Array>,
-  ): Promise<Pick<VaultKeys, 'personalKeyId' | 'projectKeys'>> {
-    const projectKeys = new Map([...(await this.projectKeys())].filter(([, keyId]) => contentKeys.has(keyId)));
-    const named = new Set(projectKeys.values());
-    const unnamed = [...contentKeys.keys()].filter((keyId) => !named.has(keyId));
-    const [personalKeyId] = unnamed;
-    if (unnamed.length !== 1 || personalKeyId === undefined) {
-      throw new PersonalKeyUnknownError();
-    }
-    return { personalKeyId, projectKeys };
+/**
+ * The personal key's identifier: the one key the remote marks Personal. None, or more than one, and the device does not
+ * guess: taking a project's key for the personal one would let that project's agents read the personal items.
+ */
+function personalKeyOf(keys: readonly WrappedContentKey[]): string {
+  const personal = keys.filter((key) => key.kind === 'Personal');
+  const [only] = personal;
+  if (personal.length !== 1 || only === undefined) {
+    throw new PersonalKeyUnknownError();
   }
+  return only.keyId;
 }
 
 /** A content key the vault key does not open, once the passphrase opened the vault key, was changed on the remote. */

@@ -27,7 +27,7 @@ const calls: [string, (remote: Remote) => Promise<unknown>][] = [
   ['getEnvelopes', (remote) => remote.getEnvelopes()],
   ['putEnvelopes', (remote) => remote.putEnvelopes(sampleEnvelopes())],
   ['listContentKeys', (remote) => remote.listContentKeys()],
-  ['putContentKey', (remote) => remote.putContentKey({ keyId: 'key', wrappedKey: new Uint8Array() })],
+  ['putContentKey', (remote) => remote.putContentKey({ keyId: 'key', kind: 'Project', wrappedKey: new Uint8Array() })],
   ['deleteContentKey', (remote) => remote.deleteContentKey('key')],
 ];
 

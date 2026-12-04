@@ -21,6 +21,6 @@ export const SAMPLE_PERSONAL_KEY_ID = 'c3333333-0000-4000-8000-000000000000';
 export function sampleVault(seed = 1): NewVault {
   return {
     envelopes: sampleEnvelopes(seed),
-    contentKeys: [{ keyId: SAMPLE_PERSONAL_KEY_ID, wrappedKey: new Uint8Array([seed, 7]) }],
+    contentKeys: [{ keyId: SAMPLE_PERSONAL_KEY_ID, kind: 'Personal', wrappedKey: new Uint8Array([seed, 7]) }],
   };
 }

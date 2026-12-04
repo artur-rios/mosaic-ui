@@ -70,7 +70,7 @@ describe('ServerRemote.createVault', () => {
             memLimit: 268435456,
           },
           recoveryEnvelope: { wrappedKey: 'CwwN', salt: 'CwsLCwsLCwsLCwsLCwsLCw==', opsLimit: 3, memLimit: 268435456 },
-          contentKeys: [{ id: SAMPLE_PERSONAL_KEY_ID, wrappedKey: 'AQc=' }],
+          contentKeys: [{ id: SAMPLE_PERSONAL_KEY_ID, kind: 'Personal', wrappedKey: 'AQc=' }],
         },
       },
     ]);
@@ -266,8 +266,8 @@ describe('ServerRemote.listContentKeys', () => {
     const { remote, sent } = readingRemote(200, {
       data: {
         contentKeys: [
-          { id: 'b2222222-0000-4000-8000-000000000000', wrappedKey: 'AQc=' },
-          { id: 'a1111111-0000-4000-8000-000000000000', wrappedKey: 'Ags=' },
+          { id: 'b2222222-0000-4000-8000-000000000000', kind: 'Personal', wrappedKey: 'AQc=' },
+          { id: 'a1111111-0000-4000-8000-000000000000', kind: 'Project', wrappedKey: 'Ags=' },
         ],
       },
     });
@@ -277,8 +277,8 @@ describe('ServerRemote.listContentKeys', () => {
 
     // Assert
     expect(keys).toEqual([
-      { keyId: 'a1111111-0000-4000-8000-000000000000', wrappedKey: new Uint8Array([2, 11]) },
-      { keyId: 'b2222222-0000-4000-8000-000000000000', wrappedKey: new Uint8Array([1, 7]) },
+      { keyId: 'a1111111-0000-4000-8000-000000000000', kind: 'Project', wrappedKey: new Uint8Array([2, 11]) },
+      { keyId: 'b2222222-0000-4000-8000-000000000000', kind: 'Personal', wrappedKey: new Uint8Array([1, 7]) },
     ]);
     expect(sent).toEqual([
       { method: 'GET', url: 'https://mosaic-api.example.net/api/keys', authorization: 'Bearer access-token' },
@@ -299,8 +299,11 @@ describe('ServerRemote.listContentKeys', () => {
   it.each([
     {},
     { data: {} },
-    { data: { contentKeys: [{ id: 3, wrappedKey: 'AQc=' }] } },
-    { data: { contentKeys: [{ id: 'a', wrappedKey: '!' }] } },
+    { data: { contentKeys: [{ id: 3, kind: 'Personal', wrappedKey: 'AQc=' }] } },
+    { data: { contentKeys: [{ id: 'a', kind: 'Personal', wrappedKey: '!' }] } },
+    { data: { contentKeys: [{ id: 'a', wrappedKey: 'AQc=' }] } },
+    { data: { contentKeys: [{ id: 'a', kind: 'personal', wrappedKey: 'AQc=' }] } },
+    { data: { contentKeys: [{ id: 'a', kind: 'Agent', wrappedKey: 'AQc=' }] } },
   ])('given the answer %o, when the content keys are listed, then fails as a bad response', async (body) => {
     // Arrange
     const { remote } = readingRemote(200, body);
@@ -367,7 +370,11 @@ describe('ServerRemote', () => {
     ],
     ['deleteItem', (remote) => remote.deleteItem('item'), 'UC-52'],
     ['putEnvelopes', (remote) => remote.putEnvelopes(sampleEnvelopes()), 'UC-12'],
-    ['putContentKey', (remote) => remote.putContentKey({ keyId: 'key', wrappedKey: new Uint8Array() }), 'UC-28'],
+    [
+      'putContentKey',
+      (remote) => remote.putContentKey({ keyId: 'key', kind: 'Project', wrappedKey: new Uint8Array() }),
+      'UC-28',
+    ],
     ['deleteContentKey', (remote) => remote.deleteContentKey('key'), 'UC-59'],
   ])(
     'given the server contract is not defined yet, when calling %s, then fails naming %s',
