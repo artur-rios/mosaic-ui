@@ -10,6 +10,7 @@ import {
 import { ServerClient, type FetchLike } from '../remotes/server/server-client';
 import { AccountsClient, DEFAULT_RETRY_AFTER_SECONDS, type Registration, type SignIn } from './accounts-client';
 import {
+  AgentDeviceRefusedError,
   AlreadyRegisteredError,
   ChallengeExpiredError,
   CredentialsWrongError,
@@ -753,5 +754,96 @@ describe('AccountsClient.signOut', () => {
 
     // Assert
     await expect(act).rejects.toBeInstanceOf(RemoteUnavailableError);
+  });
+});
+
+describe('AccountsClient.account', () => {
+  function signedIn(responses: (() => Response)[], renewed: string | null = null) {
+    const requests: { url: string; init: RequestInit }[] = [];
+    const fetch: FetchLike = (url, init) => {
+      requests.push({ url, init });
+      const next = responses.shift();
+      return Promise.resolve(next === undefined ? answer(500, {}) : next());
+    };
+    const server = new ServerClient({
+      baseUrl: 'https://mosaic-api.example.net',
+      fetch,
+      accessToken: () => Promise.resolve('access-token'),
+      renewAccessToken: () => Promise.resolve(renewed),
+    });
+    return { client: new AccountsClient(server), requests };
+  }
+
+  const details = {
+    name: 'Ada Lovelace',
+    email: 'ada@example.com',
+    createdAt: '2026-12-01T09:30:00+00:00',
+    plan: null,
+    storage: { storedBytes: 0, quotaBytes: null },
+  };
+
+  it('given a signed-in device, when it reads the account, then gets it with its access token (UC-07 step 2)', async () => {
+    // Arrange
+    const { client, requests } = signedIn([
+      () => answer(200, { data: details, messages: [SERVER_MESSAGES.accountRead] }),
+    ]);
+
+    // Act
+    const account = await client.account();
+
+    // Assert
+    expect(account).toEqual(details);
+    expect(requests[0]?.url).toBe('https://mosaic-api.example.net/api/accounts/me');
+    expect(requests[0]?.init.method).toBe('GET');
+    expect(new Headers(requests[0]?.init.headers).get('Authorization')).toBe('Bearer access-token');
+  });
+
+  it('given an access token the server rejects, when the account is read, then the session is renewed and the read retried (AF-02)', async () => {
+    // Arrange
+    const { client, requests } = signedIn(
+      [() => answer(401, { errors: [] }), () => answer(200, { data: details })],
+      'renewed-access-token',
+    );
+
+    // Act
+    const account = await client.account();
+
+    // Assert
+    expect(account).toEqual(details);
+    expect(requests).toHaveLength(2);
+    expect(new Headers(requests[1]?.init.headers).get('Authorization')).toBe('Bearer renewed-access-token');
+  });
+
+  it('given an agent device, when it reads the account, then is refused naming the rule', async () => {
+    // Arrange
+    const { client } = signedIn([() => answer(403, { errors: [SERVER_MESSAGES.agentDeviceRefused] })]);
+
+    // Act
+    const act = client.account();
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(AgentDeviceRefusedError);
+  });
+
+  it('given the server cannot be reached, when the account is read, then fails as unavailable (AF-01)', async () => {
+    // Arrange
+    const { client } = signedIn([() => answer(503, {})]);
+
+    // Act
+    const act = client.account();
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(RemoteUnavailableError);
+  });
+
+  it("given another refusal, when the account is read, then it stays the server client's refusal", async () => {
+    // Arrange
+    const { client } = signedIn([() => answer(404, { errors: [SERVER_MESSAGES.accountNotFound] })]);
+
+    // Act
+    const act = client.account();
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(RemoteRefusedError);
   });
 });

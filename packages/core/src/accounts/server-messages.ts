@@ -1,5 +1,5 @@
 /**
- * The messages of mosaic-api's identity endpoints (its `IdentityMessages`), which say which refusal an answer is.
+ * The messages of mosaic-api's identity and account endpoints (its `IdentityMessages` and `AccountMessages`), which say which refusal an answer is.
  * They are the server's contract: change them only together with the server.
  */
 export const SERVER_MESSAGES = {
@@ -33,6 +33,9 @@ export const SERVER_MESSAGES = {
   renewalUnavailable: 'The session cannot be renewed right now. Try again later.',
   signedOut: 'This device is signed out.',
   signOutUnavailable: 'Signing out is unavailable right now. Try again later.',
+  accountRead: "Here are the account's details.",
+  agentDeviceRefused: 'An agent device cannot read the account. Use a full device.',
+  accountNotFound: 'This account no longer exists.',
 } as const;
 
 /** The registration's fields that the server can refuse, and the messages that name each one. */
