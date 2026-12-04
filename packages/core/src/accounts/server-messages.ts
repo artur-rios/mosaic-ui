@@ -52,6 +52,9 @@ export const SERVER_MESSAGES = {
     "Mosaic does not know this account's email yet. Sign in again, then close the account. Nothing was deleted.",
   closeUnavailable: 'The account cannot be closed right now. Nothing was deleted. Try again later.',
   agentDeviceCannotCreateVault: 'An agent device cannot create the vault. Use a full device.',
+  vaultNotFound: 'This account has no vault yet. Create it in the Mosaic app.',
+  agentDeviceCannotReadVault:
+    "An agent device cannot read the vault's envelopes. It receives only its projects' keys, through pairing.",
 } as const;
 
 /** The registration's fields that the server can refuse, and the messages that name each one. */

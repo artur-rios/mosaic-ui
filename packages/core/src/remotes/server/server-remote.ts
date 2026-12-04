@@ -1,6 +1,6 @@
 import { AgentDeviceRefusedError } from '../../accounts/errors';
 import { SERVER_MESSAGES } from '../../accounts/server-messages';
-import { toBase64 } from '../../encoding';
+import { fromBase64, toBase64 } from '../../encoding';
 import { NotAvailableYetError } from '../../errors';
 import { RemoteRefusedError, RemoteVaultExistsError } from '../errors';
 import type {
@@ -44,6 +44,54 @@ function parseCreated(json: unknown): void {
   }
 }
 
+function bytes(text: unknown): Uint8Array {
+  if (typeof text !== 'string') {
+    throw new TypeError('A key is missing.');
+  }
+  return fromBase64(text);
+}
+
+function parseEnvelope(json: unknown): VaultEnvelope {
+  const envelope = json as { wrappedKey?: unknown; salt?: unknown; opsLimit?: unknown; memLimit?: unknown } | null;
+  if (typeof envelope?.opsLimit !== 'number' || typeof envelope.memLimit !== 'number') {
+    throw new TypeError("An envelope's limits are missing.");
+  }
+  return {
+    wrappedKey: bytes(envelope.wrappedKey),
+    salt: bytes(envelope.salt),
+    opsLimit: envelope.opsLimit,
+    memLimit: envelope.memLimit,
+  };
+}
+
+function parseEnvelopes(json: unknown): VaultEnvelopes {
+  const data = (json as { data?: { passphraseEnvelope?: unknown; recoveryEnvelope?: unknown } | null } | null)?.data;
+  if (typeof data !== 'object' || data === null) {
+    throw new TypeError('The answer has no envelopes.');
+  }
+  return { passphrase: parseEnvelope(data.passphraseEnvelope), recovery: parseEnvelope(data.recoveryEnvelope) };
+}
+
+function parseContentKeys(json: unknown): WrappedContentKey[] {
+  const keys = (json as { data?: { contentKeys?: unknown } | null } | null)?.data?.contentKeys;
+  if (!Array.isArray(keys)) {
+    throw new TypeError('The answer has no content keys.');
+  }
+  return keys
+    .map((key: unknown) => {
+      const { id, wrappedKey } = (key ?? {}) as { id?: unknown; wrappedKey?: unknown };
+      if (typeof id !== 'string') {
+        throw new TypeError("A content key's identifier is missing.");
+      }
+      return { keyId: id, wrappedKey: bytes(wrappedKey) };
+    })
+    .sort((a, b) => (a.keyId < b.keyId ? -1 : a.keyId > b.keyId ? 1 : 0));
+}
+
+function agentRefused(error: unknown, message: string): boolean {
+  return error instanceof RemoteRefusedError && error.status === 403 && error.serverErrors.includes(message);
+}
+
 function notYet<T>(feature: string, useCase: string): Promise<T> {
   return Promise.reject(new NotAvailableYetError(feature, useCase));
 }
@@ -51,8 +99,9 @@ function notYet<T>(feature: string, useCase: string): Promise<T> {
 /**
  * The remote of a Mosaic server (System Requirements Document §5), over the ServerClient's HTTP plumbing. Its
  * endpoints are defined, on both sides, by the use cases that use them: until then each operation fails naming its
- * use case, rather than guessing at a contract the server does not have yet: `about` (`GET /api/about`), and
- * creating the vault (`POST /api/vault`, UC-09), today.
+ * use case, rather than guessing at a contract the server does not have yet: `about` (`GET /api/about`), creating
+ * the vault (`POST /api/vault`, UC-09), and reading its envelopes and content keys (`GET /api/vault`, `GET /api/keys`,
+ * UC-10), today.
  */
 export class ServerRemote implements Remote {
   readonly kind = 'server';
@@ -99,27 +148,46 @@ export class ServerRemote implements Remote {
       if (error instanceof RemoteRefusedError && error.status === 409) {
         throw new RemoteVaultExistsError();
       }
-      if (
-        error instanceof RemoteRefusedError &&
-        error.status === 403 &&
-        error.serverErrors.includes(SERVER_MESSAGES.agentDeviceCannotCreateVault)
-      ) {
+      if (agentRefused(error, SERVER_MESSAGES.agentDeviceCannotCreateVault)) {
         throw new AgentDeviceRefusedError(SERVER_MESSAGES.agentDeviceCannotCreateVault);
       }
       throw error;
     }
   }
 
-  getEnvelopes(): Promise<VaultEnvelopes | null> {
-    return notYet("Reading the vault's envelopes from a Mosaic server", 'UC-10');
+  /**
+   * `GET /api/vault` (UC-10 step 2): the account's envelopes as the vault's creation stored them, or null when the
+   * account has no vault (404). An agent device is refused with 403, which is AgentDeviceRefusedError: it never receives
+   * the vault key. A 404 for another reason, such as an account that no longer exists, is refused as it is.
+   */
+  async getEnvelopes(): Promise<VaultEnvelopes | null> {
+    try {
+      return await this.client.request('GET', 'api/vault', { parse: parseEnvelopes });
+    } catch (error) {
+      if (
+        error instanceof RemoteRefusedError &&
+        error.status === 404 &&
+        error.serverErrors.includes(SERVER_MESSAGES.vaultNotFound)
+      ) {
+        return null;
+      }
+      if (agentRefused(error, SERVER_MESSAGES.agentDeviceCannotReadVault)) {
+        throw new AgentDeviceRefusedError(SERVER_MESSAGES.agentDeviceCannotReadVault);
+      }
+      throw error;
+    }
   }
 
   putEnvelopes(): Promise<void> {
     return notYet("Replacing the vault's envelopes on a Mosaic server", 'UC-12');
   }
 
+  /**
+   * `GET /api/keys` (UC-10 step 3): every current content key of the account, wrapped by the vault key, sorted by
+   * identifier. An agent device receives none of them: the keys sealed to it come with pairing (UC-11).
+   */
   listContentKeys(): Promise<WrappedContentKey[]> {
-    return notYet("Reading the vault's content keys from a Mosaic server", 'UC-10');
+    return this.client.request('GET', 'api/keys', { parse: parseContentKeys });
   }
 
   putContentKey(): Promise<void> {

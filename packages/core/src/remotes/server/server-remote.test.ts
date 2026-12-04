@@ -141,6 +141,178 @@ describe('ServerRemote.createVault', () => {
   );
 });
 
+interface ReadRequest {
+  method: string;
+  url: string;
+  authorization: string | null;
+}
+
+function readingRemote(status: number, body: unknown): { remote: ServerRemote; sent: ReadRequest[] } {
+  const sent: ReadRequest[] = [];
+  const client = new ServerClient({
+    baseUrl: 'https://mosaic-api.example.net',
+    accessToken: () => Promise.resolve('access-token'),
+    fetch: (url, init) => {
+      sent.push({ method: init.method ?? 'GET', url, authorization: new Headers(init.headers).get('authorization') });
+      return Promise.resolve(new Response(JSON.stringify(body), { status }));
+    },
+  });
+  return { remote: new ServerRemote(client), sent };
+}
+
+const ENVELOPES_READ = {
+  data: {
+    passphraseEnvelope: { wrappedKey: 'AQID', salt: 'AQEBAQEBAQEBAQEBAQEBAQ==', opsLimit: 3, memLimit: 268435456 },
+    recoveryEnvelope: { wrappedKey: 'CwwN', salt: 'CwsLCwsLCwsLCwsLCwsLCw==', opsLimit: 3, memLimit: 268435456 },
+  },
+  messages: ["Here are the vault's envelopes."],
+  success: true,
+};
+
+describe('ServerRemote.getEnvelopes', () => {
+  it('given the account has a vault, when its envelopes are read, then gets them from /api/vault with the device session, bytes decoded', async () => {
+    // Arrange
+    const { remote, sent } = readingRemote(200, ENVELOPES_READ);
+
+    // Act
+    const envelopes = await remote.getEnvelopes();
+
+    // Assert
+    expect(envelopes).toEqual(sampleEnvelopes());
+    expect(sent).toEqual([
+      { method: 'GET', url: 'https://mosaic-api.example.net/api/vault', authorization: 'Bearer access-token' },
+    ]);
+  });
+
+  it('given the account has no vault, when its envelopes are read, then answers null', async () => {
+    // Arrange
+    const { remote } = readingRemote(404, { errors: ['This account has no vault yet. Create it in the Mosaic app.'] });
+
+    // Act
+    const envelopes = await remote.getEnvelopes();
+
+    // Assert
+    expect(envelopes).toBeNull();
+  });
+
+  it('given the account no longer exists, when its envelopes are read, then fails as refused rather than answer no vault', async () => {
+    // Arrange
+    const { remote } = readingRemote(404, { errors: ['This account no longer exists.'] });
+
+    // Act
+    const act = remote.getEnvelopes();
+
+    // Assert
+    await expect(act).rejects.toMatchObject({ code: 'remote-refused', status: 404 });
+  });
+
+  it('given an agent device, when it reads the envelopes, then fails as an agent device refused', async () => {
+    // Arrange
+    const reason =
+      "An agent device cannot read the vault's envelopes. It receives only its projects' keys, through pairing.";
+    const { remote } = readingRemote(403, { errors: [reason] });
+
+    // Act
+    const act = remote.getEnvelopes();
+
+    // Assert
+    await expect(act).rejects.toThrow(AgentDeviceRefusedError);
+    await expect(act).rejects.toThrow(reason);
+  });
+
+  it('given the server is unavailable, when the envelopes are read, then fails as unavailable', async () => {
+    // Arrange
+    const { remote } = readingRemote(503, {});
+
+    // Act
+    const act = remote.getEnvelopes();
+
+    // Assert
+    await expect(act).rejects.toThrow(RemoteUnavailableError);
+  });
+
+  it.each([
+    {},
+    { data: null },
+    { data: { passphraseEnvelope: ENVELOPES_READ.data.passphraseEnvelope } },
+    {
+      data: {
+        ...ENVELOPES_READ.data,
+        recoveryEnvelope: { wrappedKey: 'CwwN', salt: 'not base64!', opsLimit: 3, memLimit: 1 },
+      },
+    },
+    {
+      data: {
+        ...ENVELOPES_READ.data,
+        recoveryEnvelope: { wrappedKey: 'CwwN', salt: 'AQ==', opsLimit: '3', memLimit: 1 },
+      },
+    },
+    { data: { ...ENVELOPES_READ.data, recoveryEnvelope: { wrappedKey: 7, salt: 'AQ==', opsLimit: 3, memLimit: 1 } } },
+  ])('given the answer %o, when the envelopes are read, then fails as a bad response', async (body) => {
+    // Arrange
+    const { remote } = readingRemote(200, body);
+
+    // Act
+    const act = remote.getEnvelopes();
+
+    // Assert
+    await expect(act).rejects.toThrow(RemoteBadResponseError);
+  });
+});
+
+describe('ServerRemote.listContentKeys', () => {
+  it('given the vault has content keys, when listed, then gets them from /api/keys with the device session, sorted by identifier', async () => {
+    // Arrange
+    const { remote, sent } = readingRemote(200, {
+      data: {
+        contentKeys: [
+          { id: 'b2222222-0000-4000-8000-000000000000', wrappedKey: 'AQc=' },
+          { id: 'a1111111-0000-4000-8000-000000000000', wrappedKey: 'Ags=' },
+        ],
+      },
+    });
+
+    // Act
+    const keys = await remote.listContentKeys();
+
+    // Assert
+    expect(keys).toEqual([
+      { keyId: 'a1111111-0000-4000-8000-000000000000', wrappedKey: new Uint8Array([2, 11]) },
+      { keyId: 'b2222222-0000-4000-8000-000000000000', wrappedKey: new Uint8Array([1, 7]) },
+    ]);
+    expect(sent).toEqual([
+      { method: 'GET', url: 'https://mosaic-api.example.net/api/keys', authorization: 'Bearer access-token' },
+    ]);
+  });
+
+  it('given no content keys, when listed, then answers none', async () => {
+    // Arrange
+    const { remote } = readingRemote(200, { data: { contentKeys: [] } });
+
+    // Act
+    const keys = await remote.listContentKeys();
+
+    // Assert
+    expect(keys).toEqual([]);
+  });
+
+  it.each([
+    {},
+    { data: {} },
+    { data: { contentKeys: [{ id: 3, wrappedKey: 'AQc=' }] } },
+    { data: { contentKeys: [{ id: 'a', wrappedKey: '!' }] } },
+  ])('given the answer %o, when the content keys are listed, then fails as a bad response', async (body) => {
+    // Arrange
+    const { remote } = readingRemote(200, body);
+
+    // Act
+    const act = remote.listContentKeys();
+
+    // Assert
+    await expect(act).rejects.toThrow(RemoteBadResponseError);
+  });
+});
+
 describe('ServerRemote', () => {
   it('given a server, when asked, then is of the server kind', () => {
     // Act
@@ -194,9 +366,7 @@ describe('ServerRemote', () => {
       'UC-15',
     ],
     ['deleteItem', (remote) => remote.deleteItem('item'), 'UC-52'],
-    ['getEnvelopes', (remote) => remote.getEnvelopes(), 'UC-10'],
     ['putEnvelopes', (remote) => remote.putEnvelopes(sampleEnvelopes()), 'UC-12'],
-    ['listContentKeys', (remote) => remote.listContentKeys(), 'UC-10'],
     ['putContentKey', (remote) => remote.putContentKey({ keyId: 'key', wrappedKey: new Uint8Array() }), 'UC-28'],
     ['deleteContentKey', (remote) => remote.deleteContentKey('key'), 'UC-59'],
   ])(
