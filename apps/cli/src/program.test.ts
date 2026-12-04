@@ -886,3 +886,57 @@ describe('mosaic vault unlock (UC-10)', () => {
     });
   });
 });
+
+describe('mosaic pair (UC-11)', () => {
+  it('given pair --help, when run, then lists --code, --name, --no-input and --json', async () => {
+    // Act
+    const result = await mosaic(['pair', '--help']);
+
+    // Assert
+    expect(result.exitCode).toBe(0);
+    for (const option of ['--code', '--name', '--no-input', '--json']) {
+      expect(result.stdout).toContain(option);
+    }
+  });
+
+  it('given pair --json --no-input without the code, when run, then fails naming --code and exits 2 (FR-CL-10)', async () => {
+    // Arrange
+    const services = createFakeServices({
+      pairingGuest: () => {
+        throw new Error('Not expected.');
+      },
+      pairedRemote: () => {
+        throw new Error('Not expected.');
+      },
+    });
+
+    // Act
+    const result = await mosaic(['pair', '--json', '--no-input'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(2);
+    expect(result.stdout).toBe('');
+    expect(JSON.parse(result.stderr)).toEqual({
+      error: { code: 'usage', message: 'The pairing code is missing: pass --code.' },
+    });
+  });
+
+  it('given pair --json with a code that cannot be one, when run, then fails and exits 2', async () => {
+    // Arrange
+    const services = createFakeServices({
+      pairingGuest: () => {
+        throw new Error('Not expected.');
+      },
+      pairedRemote: () => {
+        throw new Error('Not expected.');
+      },
+    });
+
+    // Act
+    const result = await mosaic(['pair', '--json', '--code', 'nope'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(2);
+    expect((JSON.parse(result.stderr) as { error: { code: string } }).error.code).toBe('pairing-code-invalid');
+  });
+});

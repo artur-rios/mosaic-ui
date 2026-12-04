@@ -153,6 +153,13 @@ describe('exitCodeFor', () => {
     ['personal-key-unknown', 8],
     ['invalid-server-address', 8],
     ['invalid-identifier', 8],
+    ['pairing-code-invalid', 2],
+    ['pairing-not-found', 8],
+    ['pairing-expired', 8],
+    ['pairing-declined', 8],
+    ['pairing-already-requested', 8],
+    ['pairing-finished', 8],
+    ['sealed-key-unreadable', 8],
     ['internal', 1],
     ['something-new', 1],
   ])('given the code %s, when mapped, then answers exit status %i', (code, expected) => {

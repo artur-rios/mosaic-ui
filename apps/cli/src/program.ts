@@ -11,6 +11,7 @@ import {
   type ForgotPasswordOptions,
   type ResetPasswordOptions,
 } from './commands/password-reset';
+import { formatPair, pair, type PairOptions } from './commands/pair';
 import { formatRenewSession, renewSession } from './commands/session';
 import { formatSignIn, signIn, type SignInOptions } from './commands/sign-in';
 import { formatSignOut, signOut, type SignOutOptions } from './commands/sign-out';
@@ -188,6 +189,31 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     .action(async (options: Omit<ResetPasswordOptions, 'input'>) => {
       const { input } = program.opts<{ input: boolean }>();
       output.result(await resetPassword(services, { ...options, input }), formatResetPassword);
+    });
+
+  program
+    .command('pair')
+    .description(
+      'join a vault with the code another device shows, as the full or agent device it was opened for; you approve it there',
+    )
+    .option('--code <code>', 'the 8-character code the other device shows; asked when omitted at a terminal')
+    .option('--name <name>', 'the name this device has in the device list (default: Mosaic CLI on <platform>)')
+    .addHelpText(
+      'after',
+      [
+        '',
+        'Examples:',
+        '  mosaic pair',
+        '  mosaic pair --code 7KQM-4WXD --name "Build box"',
+        '  mosaic pair --json --no-input --code 7KQM-4WXD',
+      ].join('\n'),
+    )
+    .action(async (options: Omit<PairOptions, 'input'>) => {
+      const { input } = program.opts<{ input: boolean }>();
+      const report = await pair(services, { ...options, input }, (code, message) => {
+        output.warning(code, message);
+      });
+      output.result(report, formatPair);
     });
 
   const vault = program.command('vault').description('the vault of the account this CLI is signed in to');
