@@ -4,6 +4,8 @@ import { join } from 'node:path';
 
 import { GenericContainer, Network, Wait, type StartedNetwork, type StartedTestContainer } from 'testcontainers';
 
+import { WEB_ORIGIN } from './web-origin';
+
 // Images pinned by version and digest: PostgreSQL is the one mosaic-api's own Compose file runs, and the fake
 // Heimdall runs on the Node.js image the repository's checks use.
 const POSTGRES_IMAGE = 'postgres:19-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f';
@@ -49,7 +51,11 @@ export async function startServerEnvironment(apiImage: string): Promise<ServerEn
       HEIMDALL_SCOPE_ID: scopeId,
       HEIMDALL_TOKEN_ISSUER: HEIMDALL_ISSUER,
       HEIMDALL_TOKEN_AUDIENCE: HEIMDALL_AUDIENCE,
+      // Mosaic's scope sends its password-reset links to the web version's page (IR-19).
+      HEIMDALL_PASSWORD_RESET_URL: `${WEB_ORIGIN}/reset-password`,
     })
+    // The journeys read the links it "mails" from its mailbox (support/mailbox.ts).
+    .withExposedPorts(8080)
     .withCommand(['node', '/fake-heimdall.mjs'])
     .withWaitStrategy(Wait.forLogMessage('fake Heimdall listening'))
     .start();

@@ -20,14 +20,22 @@
 // being invite-only, in Heimdall's order (verified email, code, then the address). Its email chooses the rest, as
 // above: known. and taken@example.com have a password account (409), unverified. is not verified by Google,
 // google-off. finds Google sign-in off for the scope, and heimdall-down@ and busy@ answer as above.
-import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
+//
+// Password recovery (UC-12 and UC-13 in Heimdall) answers every well-formed address alike, and "mails" a reset link,
+// HEIMDALL_PASSWORD_RESET_URL?token=…, only to a person of the scope (known., two-factor., or one that registered).
+// The journeys read the last link mailed to an address at GET /mailbox?email=…, which stands for their inbox and
+// is not Heimdall's. Each token sets one new password; an unknown or used one is refused with Heimdall's messages.
+// heimdall-down@ and busy@ answer the request as above.
+import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto';
 import { createServer } from 'node:http';
 import { Buffer } from 'node:buffer';
 import { env, stdout } from 'node:process';
+import { URLSearchParams } from 'node:url';
 
 const SCOPE_ID = env.HEIMDALL_SCOPE_ID ?? '';
 const ISSUER = env.HEIMDALL_TOKEN_ISSUER ?? '';
 const AUDIENCE = env.HEIMDALL_TOKEN_AUDIENCE ?? '';
+const PASSWORD_RESET_URL = env.HEIMDALL_PASSWORD_RESET_URL ?? '';
 
 const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
 const { crv, x, y } = publicKey.export({ format: 'jwk' });
@@ -50,6 +58,10 @@ const spentRecoveryCodes = new Set();
 /** Google subject → personId, once its Google user registered. */
 const googleUsers = new Map();
 const usedGoogleTokens = new Set();
+/** reset token → { email, used } */
+const resetTokens = new Map();
+/** email → the last reset link mailed to it: the journeys' inbox. */
+const mailbox = new Map();
 
 /** The person behind an address: one that registered, or one the address names (known., two-factor.). */
 function person(email) {
@@ -254,6 +266,57 @@ function googleSignIn(body, response) {
   signedIn(response, personId);
 }
 
+function requestPasswordReset(body, response) {
+  const email = String(body.email ?? '');
+  if (email.trim() === '') {
+    answer(response, 400, null, { errors: ['Email is required.'] });
+    return;
+  }
+  if (!email.includes('@')) {
+    answer(response, 400, null, { errors: ['Email is not valid.'] });
+    return;
+  }
+  if (email.startsWith('heimdall-down@')) {
+    response.writeHead(500).end();
+    return;
+  }
+  if (email.startsWith('busy@')) {
+    answer(response, 429, null, { errors: ['Too many requests.'], headers: { 'retry-after': '30' } });
+    return;
+  }
+  if (body.scopeId === SCOPE_ID && person(email) !== undefined) {
+    const token = randomBytes(36).toString('base64url');
+    resetTokens.set(token, { email, used: false });
+    mailbox.set(email, `${PASSWORD_RESET_URL}?token=${encodeURIComponent(token)}`);
+  }
+  answer(response, 200, {}, { messages: ['If the email exists, a reset link has been sent.'] });
+}
+
+function resetPassword(body, response) {
+  const token = String(body.token ?? '');
+  const password = String(body.newPassword ?? '');
+  const errors = [];
+  if (token.trim() === '') errors.push('Token is required.');
+  if (password.trim() === '') errors.push('Password is required.');
+  else if (password.length < 8) errors.push('Password must be at least 8 characters.');
+  if (errors.length > 0) {
+    answer(response, 400, null, { errors });
+    return;
+  }
+  const issued = resetTokens.get(token);
+  if (issued === undefined) {
+    answer(response, 400, null, { errors: ['Invalid token.'] });
+    return;
+  }
+  if (issued.used) {
+    answer(response, 400, null, { errors: ['Token already used.'] });
+    return;
+  }
+  issued.used = true;
+  people.get(issued.email).password = password;
+  answer(response, 200, {}, { messages: ['Password reset successfully.'] });
+}
+
 const ROUTES = {
   '/api/auth/invitations/check': (body, response) => {
     answer(response, 200, { valid: usable(body), expiresAt: new Date(Date.now() + 86_400_000).toISOString() });
@@ -262,6 +325,8 @@ const ROUTES = {
   '/api/auth/login': signIn,
   '/api/auth/2fa/verify': verify,
   '/api/auth/google': googleSignIn,
+  '/api/auth/password-recovery': requestPasswordReset,
+  '/api/auth/password-reset': resetPassword,
   '/api/auth/2fa/challenge/resend': (_body, response) => {
     answer(response, 200, null, { messages: ['If the challenge is still valid, a new code has been sent.'] });
   },
@@ -274,6 +339,13 @@ createServer((request, response) => {
   }
   if (request.method === 'GET' && request.url === '/.well-known/jwks.json') {
     response.writeHead(200, { 'content-type': 'application/json' }).end(jwks);
+    return;
+  }
+  if (request.method === 'GET' && request.url?.startsWith('/mailbox?') === true) {
+    const link = mailbox.get(new URLSearchParams(request.url.slice('/mailbox?'.length)).get('email') ?? '');
+    response
+      .writeHead(link === undefined ? 404 : 200, { 'content-type': 'application/json' })
+      .end(JSON.stringify({ link: link ?? null }));
     return;
   }
   const route = request.method === 'POST' ? ROUTES[request.url ?? ''] : undefined;
