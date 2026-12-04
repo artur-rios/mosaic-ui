@@ -5,6 +5,7 @@ import {
   AccountsClient,
   createRecordStore,
   MosaicError,
+  obtainGoogleIdTokenWithCode,
   ServerClient,
   type DevicePlatform,
   type FetchLike,
@@ -14,9 +15,10 @@ import {
 } from '@mosaic/core';
 import { NodeVaultStore, openNodeSqlite } from '@mosaic/core/node';
 
-import { buildConfig } from './build-config';
+import { buildConfig, type GoogleClient } from './build-config';
 import { resolveDataDir } from './platform/data-dir';
 import { DataFolderUnusableError } from './platform/errors';
+import { authorizeThroughLoopback, GOOGLE_SIGN_IN_TIMEOUT_MS } from './platform/google-loopback';
 import { defaultAddonEnvironment, loadKeyringAddon, type KeyringAddon } from './platform/keyring-addon';
 import { chooseSecureStorage, KEY_FILE_OPT_IN, type SecureStorageChoice } from './platform/secure-storage';
 import { createNodeTerminal, type Terminal } from './platform/terminal';
@@ -32,8 +34,17 @@ export interface DataFolder {
   close(): void;
 }
 
-/** The server's account endpoints the CLI signs in with (UC-02). */
-export type SignInAccounts = Pick<AccountsClient, 'signIn' | 'verifyTwoFactor' | 'resendTwoFactorCode'>;
+/** The server's account endpoints the CLI signs in with (UC-02, UC-03). */
+export type SignInAccounts = Pick<
+  AccountsClient,
+  'signIn' | 'verifyTwoFactor' | 'resendTwoFactorCode' | 'signInWithGoogle'
+>;
+
+/**
+ * Obtains a Google ID token bound to `nonce` (UC-03): `show` gives the person the address to open in a browser, and
+ * the token comes back through a loopback redirect.
+ */
+export type GoogleSignInSource = (nonce: string, show: (url: string) => void) => Promise<string>;
 
 /** The environment variable that names the server instead of the build's default. */
 export const SERVER_URL_OVERRIDE = 'MOSAIC_CLI_SERVER_URL';
@@ -47,6 +58,8 @@ export interface Services {
   readonly devicePlatform: DevicePlatform;
   /** The server's account endpoints, or null when there is no server. */
   readonly accounts: (() => SignInAccounts) | null;
+  /** Google sign-in with the build's desktop client, or null when the build has none. */
+  readonly google: GoogleSignInSource | null;
   /** Standard input: a person to ask, or data. */
   readonly terminal: Terminal;
   openDataFolder(): Promise<DataFolder>;
@@ -59,8 +72,10 @@ export interface NodeServicesOptions {
   homedir: string;
   loadAddon?: () => Promise<KeyringAddon>;
   terminal?: Terminal;
-  /** How the CLI reaches the server: Node's fetch by default. */
+  /** How the CLI reaches the server and Google: Node's fetch by default. */
   fetch?: FetchLike;
+  /** Google's desktop client: the build's by default. */
+  googleClient?: GoogleClient | null;
 }
 
 export function createNodeServices(options: NodeServicesOptions): Services {
@@ -69,6 +84,8 @@ export function createNodeServices(options: NodeServicesOptions): Services {
   const override = options.env[SERVER_URL_OVERRIDE]?.trim() ?? '';
   const serverUrl = override === '' ? buildConfig.serverUrl : override;
   let accounts: AccountsClient | undefined;
+  const googleClient = options.googleClient === undefined ? buildConfig.googleClient : options.googleClient;
+  const fetch: FetchLike = options.fetch ?? ((url, init) => globalThis.fetch(url, init));
 
   return {
     version,
@@ -82,6 +99,16 @@ export function createNodeServices(options: NodeServicesOptions): Services {
             accounts ??= new AccountsClient(new ServerClient({ baseUrl: serverUrl, fetch: options.fetch }));
             return accounts;
           },
+    google:
+      googleClient === null
+        ? null
+        : (nonce, show) =>
+            obtainGoogleIdTokenWithCode({
+              ...googleClient,
+              nonce,
+              fetch,
+              authorize: (url) => authorizeThroughLoopback(url, { show, timeoutMs: GOOGLE_SIGN_IN_TIMEOUT_MS }),
+            }),
     terminal: options.terminal ?? createNodeTerminal(),
 
     async openDataFolder() {

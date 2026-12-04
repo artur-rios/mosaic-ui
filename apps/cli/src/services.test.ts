@@ -196,4 +196,38 @@ describe('createNodeServices', () => {
     // Assert
     expect(node.devicePlatform).toBe(expected);
   });
+
+  it("given a Google desktop client, when Google is signed in to, then the address shown has the loopback redirect and the code is exchanged for Google's token", async () => {
+    // Arrange
+    const exchanged: URLSearchParams[] = [];
+    const fetch = vi.fn<FetchLike>((_url, init) => {
+      exchanged.push(new URLSearchParams(init.body as string));
+      return Promise.resolve(Response.json({ id_token: 'google.id.token' }));
+    });
+    const { services: node } = await services({
+      fetch,
+      googleClient: { clientId: 'desktop-client', clientSecret: 'desktop-secret' },
+    });
+
+    // Act
+    const token = await node.google?.('the-nonce', (url) => {
+      const address = new URL(url);
+      const redirect = address.searchParams.get('redirect_uri') ?? '';
+      void globalThis.fetch(`${redirect}?state=${address.searchParams.get('state') ?? ''}&code=the-code`);
+    });
+
+    // Assert
+    expect(token).toBe('google.id.token');
+    expect(fetch).toHaveBeenCalledWith('https://oauth2.googleapis.com/token', expect.anything());
+    expect(exchanged[0]?.get('code')).toBe('the-code');
+    expect(exchanged[0]?.get('client_id')).toBe('desktop-client');
+  });
+
+  it('given no Google desktop client, when made, then there is no Google sign-in', async () => {
+    // Act
+    const { services: node } = await services({ googleClient: null });
+
+    // Assert
+    expect(node.google).toBeNull();
+  });
 });

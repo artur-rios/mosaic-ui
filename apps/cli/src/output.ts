@@ -49,6 +49,11 @@ const CODE_EXIT: Readonly<Record<string, number>> = {
   'remote-conflict': EXIT_CODES.remoteRefused,
   'remote-refused': EXIT_CODES.remoteRefused,
   'remote-bad-response': EXIT_CODES.remoteRefused,
+  'google-sign-in-failed': EXIT_CODES.remoteRefused,
+  'google-sign-in-cancelled': EXIT_CODES.remoteRefused,
+  'invite-only': EXIT_CODES.remoteRefused,
+  'google-email-has-password': EXIT_CODES.remoteRefused,
+  'google-email-unverified': EXIT_CODES.remoteRefused,
   'invalid-server-address': EXIT_CODES.remoteRefused,
   'invalid-identifier': EXIT_CODES.remoteRefused,
 };

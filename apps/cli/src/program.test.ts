@@ -1,12 +1,18 @@
-import { CredentialsWrongError, NotAvailableYetError, type DeviceSession } from '@mosaic/core';
+import {
+  CredentialsWrongError,
+  GoogleEmailUnverifiedError,
+  NotAvailableYetError,
+  type DeviceSession,
+} from '@mosaic/core';
 import { MemorySecureStorage } from '@mosaic/core/testing';
 import { describe, expect, it } from 'vitest';
 
 import { DataFolderUnusableError } from './platform/errors';
+import { EXIT_CODES } from './output';
 import { run } from './program';
 import type { Terminal } from './platform/terminal';
 import { createFakeServices } from './testing';
-import type { Services } from './services';
+import type { Services, SignInAccounts } from './services';
 
 async function mosaic(argv: string[], services: Services = createFakeServices()) {
   const stdout: string[] = [];
@@ -219,6 +225,7 @@ function signInServices(
       signIn,
       verifyTwoFactor: () => Promise.reject(new Error()),
       resendTwoFactorCode: () => Promise.resolve(),
+      signInWithGoogle: () => Promise.reject(new Error()),
     }),
     chooseSecureStorage: () =>
       Promise.resolve({ keychain: 'available', backend: 'keychain', storage: new MemorySecureStorage() }),
@@ -232,7 +239,16 @@ describe('mosaic sign-in', () => {
 
     // Assert
     expect(result.exitCode).toBe(0);
-    for (const option of ['--email', '--password-stdin', '--code', '--recovery-code', '--no-input', '--json']) {
+    for (const option of [
+      '--email',
+      '--password-stdin',
+      '--code',
+      '--recovery-code',
+      '--google',
+      '--invitation-code',
+      '--no-input',
+      '--json',
+    ]) {
       expect(result.stdout).toContain(option);
     }
   });
@@ -279,5 +295,49 @@ describe('mosaic sign-in', () => {
     expect(JSON.parse(result.stderr)).toEqual({
       error: { code: 'credentials-wrong', message: 'The email or password is wrong.' },
     });
+  });
+});
+
+describe('mosaic sign-in --google', () => {
+  it('given --google with --no-input, when run, then fails saying a browser is needed and exits 2 (FR-CL-10)', async () => {
+    // Act
+    const result = await mosaic(['--no-input', 'sign-in', '--json', '--google'], {
+      ...signInServices(),
+      google: () => Promise.reject(new Error('Google was asked')),
+    });
+
+    // Assert
+    expect(result.exitCode).toBe(EXIT_CODES.usage);
+    expect(result.stdout).toBe('');
+    expect(JSON.parse(result.stderr)).toMatchObject({ error: { code: 'usage' } });
+  });
+
+  it('given --google and Google refusing an unverified email, when run, then fails with its code and exits 8', async () => {
+    // Arrange
+    const services = signInServices();
+
+    // Act
+    const result = await mosaic(['sign-in', '--json', '--google'], {
+      ...services,
+      google: (_nonce, show) => {
+        show('https://accounts.google.com/o/oauth2/v2/auth?client_id=c');
+        return Promise.resolve('google.id.token');
+      },
+      accounts: (): SignInAccounts => ({
+        signIn: () => Promise.reject(new Error()),
+        verifyTwoFactor: () => Promise.reject(new Error()),
+        resendTwoFactorCode: () => Promise.resolve(),
+        signInWithGoogle: () => Promise.reject(new GoogleEmailUnverifiedError()),
+      }),
+    });
+
+    // Assert
+    expect(result.exitCode).toBe(EXIT_CODES.remoteRefused);
+    const lines = result.stderr
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as unknown);
+    expect(lines[0]).toMatchObject({ warning: { code: 'open-in-browser' } });
+    expect(lines[1]).toMatchObject({ error: { code: 'google-email-unverified' } });
   });
 });
