@@ -1,16 +1,10 @@
-import {
-  DeviceSessions,
-  DeviceSessionStore,
-  MosaicError,
-  PendingChangesError,
-  SignOut,
-  type ServerSessionOutcome,
-} from '@mosaic/core';
+import { MosaicError, PendingChangesError, SignOut, type ServerSessionOutcome } from '@mosaic/core';
 
 import { UsageError } from '../output';
 import { requireSecureStorage } from '../platform/secure-storage';
 import type { Services } from '../services';
-import { forgetAccount } from './account';
+import { forgetAccount } from './account-data';
+import { deviceSessionsIn } from './session';
 
 /** `mosaic sign-out`'s options, as commander parses them. */
 export interface SignOutOptions {
@@ -66,10 +60,7 @@ export async function signOut(services: Services, options: SignOutOptions, warn:
   const sessions =
     anonymous === null
       ? null
-      : new DeviceSessions({
-          store: new DeviceSessionStore(storage),
-          renew: (renewalToken) => anonymous().renewSession(renewalToken),
-        });
+      : deviceSessionsIn(services, storage, (renewalToken) => anonymous().renewSession(renewalToken));
   const device = new SignOut({
     storage,
     endSession: signedIn === null || sessions === null ? null : () => signedIn(sessions).signOut(),

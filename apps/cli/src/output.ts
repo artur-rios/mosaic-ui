@@ -21,8 +21,8 @@ export const EXIT_CODES = {
   /** The remote cannot be reached, or did not answer in time. */
   remoteUnreachable: 6,
   /**
-   * The remote refused the device session, the session has ended, the CLI is not signed in, or a sign-in's challenge
-   * expired: sign in again.
+   * The remote refused the device session, the session has ended, the CLI is not signed in, a sign-in's challenge
+   * expired, or the server does not know the account's email yet (UC-08): sign in again.
    */
   signInNeeded: 7,
   /** The remote refused the request, or answered something unexpected. */
@@ -56,6 +56,8 @@ const CODE_EXIT: Readonly<Record<string, number>> = {
   'remote-bad-response': EXIT_CODES.remoteRefused,
   'google-sign-in-failed': EXIT_CODES.remoteRefused,
   'agent-device-refused': EXIT_CODES.remoteRefused,
+  'reauthentication-failed': EXIT_CODES.remoteRefused,
+  'account-email-unknown': EXIT_CODES.signInNeeded,
   'google-sign-in-cancelled': EXIT_CODES.remoteRefused,
   'invite-only': EXIT_CODES.remoteRefused,
   'google-email-has-password': EXIT_CODES.remoteRefused,
