@@ -25,6 +25,10 @@ export abstract class UnavailableRemote implements Remote {
     return this.notYet();
   }
 
+  createVault(): Promise<void> {
+    return this.notYet();
+  }
+
   getEnvelopes(): Promise<VaultEnvelopes | null> {
     return this.notYet();
   }

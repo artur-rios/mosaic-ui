@@ -1,10 +1,12 @@
-import { RemoteConflictError } from '../remotes/errors';
+import { RemoteConflictError, RemoteVaultExistsError } from '../remotes/errors';
 import type {
   ChangeFeed,
   ItemRevision,
   ItemUpload,
+  NewVault,
   Remote,
   RemoteKind,
+  VaultEnvelope,
   VaultEnvelopes,
   WrappedContentKey,
 } from '../remotes/remote';
@@ -14,6 +16,15 @@ type RemoteMethod = Exclude<keyof Remote, 'kind'>;
 export interface RecordedCall {
   method: RemoteMethod;
   args: unknown[];
+}
+
+function copyEnvelopes(envelopes: VaultEnvelopes): VaultEnvelopes {
+  const copy = (envelope: VaultEnvelope): VaultEnvelope => ({
+    ...envelope,
+    wrappedKey: envelope.wrappedKey.slice(),
+    salt: envelope.salt.slice(),
+  });
+  return { passphrase: copy(envelopes.passphrase), recovery: copy(envelopes.recovery) };
 }
 
 function copyItem(item: ItemRevision): ItemRevision {
@@ -81,17 +92,25 @@ export class MemoryRemote implements Remote {
     return this.call('deleteItem', [itemId], () => this.items.delete(itemId));
   }
 
+  createVault(vault: NewVault): Promise<void> {
+    return this.call('createVault', [vault], () => {
+      if (this.envelopes !== null) {
+        throw new RemoteVaultExistsError();
+      }
+      this.envelopes = copyEnvelopes(vault.envelopes);
+      for (const key of vault.contentKeys) {
+        this.keys.set(key.keyId, key.wrappedKey.slice());
+      }
+    });
+  }
+
   getEnvelopes(): Promise<VaultEnvelopes | null> {
-    return this.call('getEnvelopes', [], () =>
-      this.envelopes === null
-        ? null
-        : { passphrase: this.envelopes.passphrase.slice(), recovery: this.envelopes.recovery.slice() },
-    );
+    return this.call('getEnvelopes', [], () => (this.envelopes === null ? null : copyEnvelopes(this.envelopes)));
   }
 
   putEnvelopes(envelopes: VaultEnvelopes): Promise<void> {
     return this.call('putEnvelopes', [envelopes], () => {
-      this.envelopes = { passphrase: envelopes.passphrase.slice(), recovery: envelopes.recovery.slice() };
+      this.envelopes = copyEnvelopes(envelopes);
     });
   }
 

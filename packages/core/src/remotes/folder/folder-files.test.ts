@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { RemoteBadResponseError } from '../errors';
 import { decodeEnvelopes, decodeItemFile, encodeEnvelopes, encodeItemFile, type ItemFile } from './folder-files';
+import { sampleEnvelopes } from '../../testing/sample-vault';
 
 const item: ItemFile = {
   itemId: '0b6f8c55-4a3e-4f0e-9a51-6f3c2b1d7e90',
@@ -59,10 +60,18 @@ describe('item files', () => {
   });
 });
 
+const ENVELOPE_JSON = { wrappedKey: 'AQID', salt: 'AAAAAAAAAAAAAAAAAAAAAA==', opsLimit: 3, memLimit: 268435456 };
+
+function envelopeFile(overrides: Record<string, unknown>): Uint8Array {
+  return new TextEncoder().encode(
+    JSON.stringify({ format: 1, passphrase: ENVELOPE_JSON, recovery: ENVELOPE_JSON, ...overrides }),
+  );
+}
+
 describe('envelope files', () => {
   it('given envelopes, when encoded and decoded, then answers the same envelopes', () => {
     // Arrange
-    const envelopes = { passphrase: new Uint8Array([1, 2]), recovery: new Uint8Array([3]) };
+    const envelopes = sampleEnvelopes();
 
     // Act
     const decoded = decodeEnvelopes(encodeEnvelopes(envelopes));
@@ -74,8 +83,13 @@ describe('envelope files', () => {
   it.each([
     ['not JSON', new TextEncoder().encode('nope')],
     ['another format', new TextEncoder().encode('{"format":2}')],
-    ['a missing envelope', new TextEncoder().encode('{"format":1,"passphrase":"AA=="}')],
-    ['an envelope that is not base64', new TextEncoder().encode('{"format":1,"passphrase":"!","recovery":"AA=="}')],
+    ['a missing envelope', envelopeFile({ recovery: undefined })],
+    ['an envelope that is not an object', envelopeFile({ recovery: 'AA==' })],
+    ['a wrapped key that is not base64', envelopeFile({ recovery: { ...ENVELOPE_JSON, wrappedKey: '!' } })],
+    ['a missing salt', envelopeFile({ recovery: { ...ENVELOPE_JSON, salt: undefined } })],
+    ['an operations limit that is not a number', envelopeFile({ recovery: { ...ENVELOPE_JSON, opsLimit: '3' } })],
+    ['a memory limit of 0', envelopeFile({ recovery: { ...ENVELOPE_JSON, memLimit: 0 } })],
+    ['a fractional memory limit', envelopeFile({ recovery: { ...ENVELOPE_JSON, memLimit: 1.5 } })],
   ])('given %s, when decoded, then fails as a bad response', (_case, bytes) => {
     // Act
     const act = () => decodeEnvelopes(bytes);

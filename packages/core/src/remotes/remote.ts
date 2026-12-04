@@ -2,7 +2,9 @@
 // changed (System Requirements Document §3.17, §4.15, §5.3, §5.5). It sees only ciphertext and the metadata NFR-07
 // allows; encryption, signatures and merging happen before and after, in the vault and sync code.
 //
-// Devices, pairing and the issue counters join this interface with their use cases (UC-11, UC-14, UC-61).
+// Devices, pairing and the issue counters join this interface with their use cases (UC-11, UC-14, UC-61). Each
+// remote keeps the vault's keys its own way: the server in its tables (System Requirements Document §5.3), a folder or
+// a drive as files (§4.15); the vault code above never knows which.
 
 export type RemoteKind = 'server' | 'folder' | 'dropbox' | 'onedrive';
 
@@ -47,16 +49,39 @@ export interface ChangeFeed {
   cursor: string;
 }
 
+/**
+ * The vault key wrapped by a key Argon2id derived from the passphrase or the recovery key, with the derivation's salt and
+ * limits, so any device derives the same key again (System Requirements Document §4.3, FR-VK-02, NFR-06). The remote
+ * stores these as they are: it can read none of them.
+ */
+export interface VaultEnvelope {
+  /** The vault key, encrypted on the device (vault/vault-crypto.ts says how). */
+  wrappedKey: Uint8Array;
+  /** The Argon2id salt, fresh for every envelope. */
+  salt: Uint8Array;
+  /** The Argon2id operations limit. */
+  opsLimit: number;
+  /** The Argon2id memory limit, in bytes. */
+  memLimit: number;
+}
+
 /** The vault key wrapped by the passphrase and by the recovery key (FR-VK-02, FR-VK-03). */
 export interface VaultEnvelopes {
-  passphrase: Uint8Array;
-  recovery: Uint8Array;
+  passphrase: VaultEnvelope;
+  recovery: VaultEnvelope;
 }
 
 /** A content key wrapped by the vault key (FR-VK-15). */
 export interface WrappedContentKey {
   keyId: string;
   wrappedKey: Uint8Array;
+}
+
+/** A vault's keys as its creation stores them (UC-09 step 4): both envelopes and the first content keys. */
+export interface NewVault {
+  envelopes: VaultEnvelopes;
+  /** The personal content key and one per project, each wrapped by the vault key. */
+  contentKeys: WrappedContentKey[];
 }
 
 export interface Remote {
@@ -77,8 +102,15 @@ export interface Remote {
   /** Deletes an item permanently; answers whether there was one. */
   deleteItem(itemId: string): Promise<boolean>;
 
+  /**
+   * Stores a new vault's envelopes and first content keys (UC-09 step 4, FR-VK-03): all of them, or, when the remote
+   * already holds a vault's envelopes, none, failing with RemoteVaultExistsError (AF-03), so that of two devices
+   * creating the vault at once one succeeds and the other goes on to unlock it (UC-10).
+   */
+  createVault(vault: NewVault): Promise<void>;
   /** The vault's envelopes, or null when the remote holds no vault yet. */
   getEnvelopes(): Promise<VaultEnvelopes | null>;
+  /** Replaces both envelopes of a vault that exists (UC-12, UC-13, UC-59). */
   putEnvelopes(envelopes: VaultEnvelopes): Promise<void>;
 
   /** Every content key, sorted by identifier. */

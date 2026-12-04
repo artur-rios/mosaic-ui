@@ -1,6 +1,6 @@
 import { fromBase64, toBase64 } from '../../encoding';
 import { RemoteBadResponseError } from '../errors';
-import type { ItemRevision, VaultEnvelopes } from '../remote';
+import type { ItemRevision, VaultEnvelope, VaultEnvelopes } from '../remote';
 
 // The files of a folder remote (System Requirements Document §4.15). An item revision's file holds a header (its
 // item, base revision, content key, device and signature: what NFR-07 lets a remote see) and then the ciphertext
@@ -112,20 +112,45 @@ export function decodeItemFile(bytes: Uint8Array): ItemFile {
   };
 }
 
+function envelopeJson(envelope: VaultEnvelope) {
+  return {
+    wrappedKey: toBase64(envelope.wrappedKey),
+    salt: toBase64(envelope.salt),
+    opsLimit: envelope.opsLimit,
+    memLimit: envelope.memLimit,
+  };
+}
+
+function isLimit(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
+
+function parseEnvelope(value: unknown): VaultEnvelope {
+  if (typeof value !== 'object' || value === null) {
+    throw new RemoteBadResponseError();
+  }
+  const { wrappedKey, salt, opsLimit, memLimit } = value as Record<string, unknown>;
+  if (!isString(wrappedKey) || !isString(salt) || !isLimit(opsLimit) || !isLimit(memLimit)) {
+    throw new RemoteBadResponseError();
+  }
+  return { wrappedKey: decodeBase64(wrappedKey), salt: decodeBase64(salt), opsLimit, memLimit };
+}
+
+/** Both envelopes as one JSON file: each its wrapped key and salt in base64, and its Argon2id limits. */
 export function encodeEnvelopes(envelopes: VaultEnvelopes): Uint8Array {
   return new TextEncoder().encode(
     JSON.stringify({
       format: FORMAT,
-      passphrase: toBase64(envelopes.passphrase),
-      recovery: toBase64(envelopes.recovery),
+      passphrase: envelopeJson(envelopes.passphrase),
+      recovery: envelopeJson(envelopes.recovery),
     }),
   );
 }
 
 export function decodeEnvelopes(bytes: Uint8Array): VaultEnvelopes {
   const { format, passphrase, recovery } = parseJson(bytes);
-  if (format !== FORMAT || !isString(passphrase) || !isString(recovery)) {
+  if (format !== FORMAT) {
     throw new RemoteBadResponseError();
   }
-  return { passphrase: decodeBase64(passphrase), recovery: decodeBase64(recovery) };
+  return { passphrase: parseEnvelope(passphrase), recovery: parseEnvelope(recovery) };
 }

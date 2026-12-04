@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
-import { RemoteConflictError } from '../remotes/errors';
+import { RemoteConflictError, RemoteVaultExistsError } from '../remotes/errors';
 import type { ItemUpload, Remote } from '../remotes/remote';
+
+import { SAMPLE_PERSONAL_KEY_ID, sampleEnvelopes, sampleVault } from './sample-vault';
 
 const encoder = new TextEncoder();
 
@@ -199,16 +201,45 @@ export function describeRemoteContract(name: string, create: () => Promise<Remot
     it('given envelopes, when replaced, then answers the latest', async () => {
       // Arrange
       const remote = await create();
-      await remote.putEnvelopes({ passphrase: new Uint8Array([1]), recovery: new Uint8Array([2]) });
+      await remote.putEnvelopes(sampleEnvelopes(1));
 
       // Act
-      await remote.putEnvelopes({ passphrase: new Uint8Array([3, 4]), recovery: new Uint8Array([5, 6]) });
+      await remote.putEnvelopes(sampleEnvelopes(2));
 
       // Assert
-      expect(await remote.getEnvelopes()).toEqual({
-        passphrase: new Uint8Array([3, 4]),
-        recovery: new Uint8Array([5, 6]),
-      });
+      expect(await remote.getEnvelopes()).toEqual(sampleEnvelopes(2));
+    });
+
+    it('given no vault, when one is created, then holds its envelopes and its content keys', async () => {
+      // Arrange
+      const remote = await create();
+      const vault = sampleVault();
+      vault.contentKeys.push({ keyId: 'd4444444-0000-4000-8000-000000000000', wrappedKey: new Uint8Array([9]) });
+
+      // Act
+      await remote.createVault(vault);
+
+      // Assert
+      expect(await remote.getEnvelopes()).toEqual(vault.envelopes);
+      expect(await remote.listContentKeys()).toEqual(vault.contentKeys);
+    });
+
+    it('given a vault, when another is created, then fails as existing and keeps the first one unchanged', async () => {
+      // Arrange
+      const remote = await create();
+      await remote.createVault(sampleVault(1));
+      const second = sampleVault(2);
+      second.contentKeys.push({ keyId: 'd4444444-0000-4000-8000-000000000000', wrappedKey: new Uint8Array([9]) });
+
+      // Act
+      const act = remote.createVault(second);
+
+      // Assert
+      await expect(act).rejects.toThrow(RemoteVaultExistsError);
+      expect(await remote.getEnvelopes()).toEqual(sampleEnvelopes(1));
+      expect(await remote.listContentKeys()).toEqual([
+        { keyId: SAMPLE_PERSONAL_KEY_ID, wrappedKey: new Uint8Array([1, 7]) },
+      ]);
     });
 
     it('given content keys, when listed, then answers each latest key sorted by identifier', async () => {
