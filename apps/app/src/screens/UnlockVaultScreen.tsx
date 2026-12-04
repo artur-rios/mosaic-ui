@@ -29,7 +29,7 @@ function describeProblem(problem: VaultUnlockProblem): string {
     case 'unreadable':
       return "The vault's keys on the server are not ones this version of Mosaic can open. Update Mosaic, or pair this device from another one.";
     case 'personal-key-unknown':
-      return "This version of Mosaic cannot tell the vault's keys apart. Pair this device from another one instead.";
+      return "The vault's keys on the server do not say which one is the personal key, and Mosaic does not guess. Pair this device from another one instead.";
     case 'unavailable':
       return 'The vault cannot be unlocked right now. Try again later.';
     case 'no-server':

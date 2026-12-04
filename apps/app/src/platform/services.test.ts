@@ -789,7 +789,13 @@ describe('createAppServices vaultUnlock (UC-10)', () => {
     };
     const keys = {
       data: {
-        contentKeys: [{ id: KEY_ID, wrappedKey: toBase64(await wrapContentKey(vaultKey, KEY_ID, await randomKey())) }],
+        contentKeys: [
+          {
+            id: KEY_ID,
+            kind: 'Personal',
+            wrappedKey: toBase64(await wrapContentKey(vaultKey, KEY_ID, await randomKey())),
+          },
+        ],
       },
     };
     const fetch = vi.fn<FetchLike>((url) =>

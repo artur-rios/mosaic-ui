@@ -163,7 +163,7 @@ describe('createVaultUnlockStore', () => {
     ['a refused session', new RemoteUnauthorizedError(), 'not-signed-in'],
     ['no session', new NotSignedInError(), 'not-signed-in'],
     ['an envelope it cannot read', new WrappedKeyUnreadableError(), 'unreadable'],
-    ['keys it cannot tell apart', new PersonalKeyUnknownError(), 'personal-key-unknown'],
+    ['no single personal key', new PersonalKeyUnknownError(), 'personal-key-unknown'],
     ['another refusal', new RemoteRefusedError(404, ['This account no longer exists.']), 'unavailable'],
   ])('given %s, when unlocking, then the problem is %s (AF-04 offline)', async (_, error, kind) => {
     // Arrange

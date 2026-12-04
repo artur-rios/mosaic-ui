@@ -132,7 +132,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   unrecoverable. The app then makes the vault key and the personal content key, wraps the vault key with keys Argon2id
   derives from the passphrase and from a new recovery key (libsodium's moderate limits, kept in each envelope), and
   shows the recovery key once, as eight groups of four characters, with the same warning. Once the User confirms they
-  saved it, the envelopes and the wrapped content key go to the server (`POST /api/vault`) and the keys into the
+  saved it, the envelopes and the wrapped content key, marked `Personal` (a project's would be `Project`), go to the
+  server (`POST /api/vault`) and the keys into the
   device's secure storage; the passphrase, the recovery key and every unwrapped key never leave the device. Two
   passphrases that differ, or none, ask again; "Not now" forgets the keys and sends nothing; a vault another device
   created meanwhile leads to `/vault/unlock`, which says so; and an unreachable server says turning on sync needs a
@@ -143,15 +144,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Unlocking the vault on a device (UC-10): `/vault/unlock`, where signing in leads when the account has a vault, asks
   for the vault passphrase once, reads the envelopes and the wrapped content keys from the server (`GET /api/vault`,
   `GET /api/keys`), derives the key on the device with the envelope's own salt and Argon2id limits while it says the
-  vault is being unlocked, unwraps the vault key and every content key, and keeps them in the device's secure storage,
-  then goes on to the home screen; a device that already holds the keys goes there without asking. A wrong passphrase
+  vault is being unlocked, unwraps the vault key and every content key, keeps the one the server marks `Personal` as
+  the personal key, and keeps them all in the device's secure storage, then goes on to the home screen; a device that already holds the keys goes there without asking. A wrong passphrase
   says so and offers the recovery key (not available yet, UC-13), pairing from another device is offered too (not
   available yet, UC-11), and an unreachable server says unlocking needs a connection the first time. Envelopes asking
-  for Argon2id limits past 16 operations or 1 GiB, or a key changed on the server, are refused as unreadable. Nothing
-  goes back to the server, and syncing the vault's items comes with UC-15.
+  for Argon2id limits past 16 operations or 1 GiB, or a key changed on the server, are refused as unreadable, and keys
+  of which none, or more than one, is marked `Personal` are refused rather than guessed (`personal-key-unknown`).
+  Nothing goes back to the server, and syncing the vault's items comes with UC-15.
+- Every remote keeps a content key's kind, `Personal` or `Project`: the folder remote's `keys/<key id>` file is now a
+  JSON file holding the kind and the wrapped key.
 - `mosaic vault unlock` joins the account's vault as a full device with the vault passphrase, asked without echo (again
   after a wrong one, three times at most) or read with `--passphrase-stdin`, never from an argument; the keys go to the
   keychain or the key file. `--json` answers `{"unlocked":true,"alreadyUnlocked":false}`, `true` when the CLI already
   held the keys and asked nothing. A wrong passphrase exits 8 (`vault-secret-wrong`), an account without a vault 8
-  (`vault-not-found`), and under `--no-input` without `--passphrase-stdin` it fails naming the option. `mosaic sign-in`
+  (`vault-not-found`), keys without a single personal one 8 (`personal-key-unknown`), and under `--no-input` without `--passphrase-stdin` it fails naming the option. `mosaic sign-in`
   now says, for an account with a vault, to unlock it with `mosaic vault unlock`.

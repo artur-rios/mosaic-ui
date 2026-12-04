@@ -150,7 +150,7 @@ describe('exitCodeFor', () => {
     ['vault-secret-wrong', 8],
     ['vault-not-found', 8],
     ['wrapped-key-unreadable', 8],
-    ['personal-key-unknown', 3],
+    ['personal-key-unknown', 8],
     ['invalid-server-address', 8],
     ['invalid-identifier', 8],
     ['internal', 1],

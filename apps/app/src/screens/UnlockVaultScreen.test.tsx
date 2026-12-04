@@ -105,7 +105,7 @@ describe('UnlockVaultScreen', () => {
     ['agent-device', /^An agent device cannot unlock the vault/u],
     ['not-signed-in', /^This device is not signed in/u],
     ['unreadable', /^The vault's keys on the server are not ones this version of Mosaic can open/u],
-    ['personal-key-unknown', /^This version of Mosaic cannot tell the vault's keys apart/u],
+    ['personal-key-unknown', /^The vault's keys on the server do not say which one is the personal key/u],
     ['unavailable', /^The vault cannot be unlocked right now/u],
     ['no-server', /^This app has no server/u],
   ])('given the problem %s, when shown, then says it (AF-04 offline)', (kind, said) => {

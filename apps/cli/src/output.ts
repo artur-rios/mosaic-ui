@@ -72,7 +72,7 @@ const CODE_EXIT: Readonly<Record<string, number>> = {
   'vault-secret-wrong': EXIT_CODES.remoteRefused,
   'vault-not-found': EXIT_CODES.remoteRefused,
   'wrapped-key-unreadable': EXIT_CODES.remoteRefused,
-  'personal-key-unknown': EXIT_CODES.notAvailableYet,
+  'personal-key-unknown': EXIT_CODES.remoteRefused,
   'invalid-server-address': EXIT_CODES.remoteRefused,
   'invalid-identifier': EXIT_CODES.remoteRefused,
 };
