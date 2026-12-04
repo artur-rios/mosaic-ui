@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
@@ -8,13 +8,14 @@ import type { GoogleSignInState } from '../stores/google-sign-in-store';
 import type { HomeState } from '../stores/home-store';
 import type { PasswordResetState } from '../stores/password-reset-store';
 import type { RegistrationState } from '../stores/registration-store';
+import { createSessionStore } from '../stores/session-store';
 import type { SignInState } from '../stores/sign-in-store';
 import { createThemeStore } from '../stores/theme-store';
 import { createUpdateStore } from '../stores/update-store';
 import { App } from './App';
 import { appRoutes } from './routes';
 
-function renderApp(path: string, update = createUpdateStore(null)) {
+function renderApp(path: string, update = createUpdateStore(null), session = createSessionStore()) {
   const values = new Map<string, string>();
   const theme = createThemeStore({
     storage: { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) },
@@ -59,11 +60,11 @@ function renderApp(path: string, update = createUpdateStore(null)) {
       router={router}
       context={{
         version: '0.1.0',
-        stores: { theme, home, update, registration, signIn, googleSignIn, passwordReset },
+        stores: { theme, home, update, registration, signIn, googleSignIn, passwordReset, session },
       }}
     />,
   );
-  return { router, theme };
+  return { router, theme, session };
 }
 
 describe('App', () => {
@@ -195,5 +196,40 @@ describe('App', () => {
     // Assert
     expect(await screen.findByRole('button', { name: 'Install' })).toBeDefined();
     expect(screen.getByText('Mosaic 2.0.0 is available.')).toBeDefined();
+  });
+
+  it('given the session ended under a signed-in screen, when the app is told, then it says so and goes to the sign-in screen (UC-05 AF-01)', async () => {
+    // Arrange
+    const session = createSessionStore();
+    const { router } = renderApp('/vault/unlock', createUpdateStore(null), session);
+
+    // Act
+    act(() => {
+      session.getState().end();
+    });
+
+    // Assert
+    expect(await screen.findByRole('alert')).toHaveProperty(
+      'textContent',
+      "This device's session has ended. Sign in again.",
+    );
+    expect(router.state.location.pathname).toBe('/sign-in');
+    expect(screen.getByRole('heading', { name: 'Sign in to Mosaic' })).toBeTruthy();
+  });
+
+  it('given the session resumed, when the device signs in again, then nothing is asked any more', async () => {
+    // Arrange
+    const session = createSessionStore();
+    session.getState().end();
+    renderApp('/sign-in', createUpdateStore(null), session);
+    await screen.findByText("This device's session has ended. Sign in again.");
+
+    // Act
+    act(() => {
+      session.getState().resume();
+    });
+
+    // Assert
+    expect(screen.queryByText("This device's session has ended. Sign in again.")).toBeNull();
   });
 });

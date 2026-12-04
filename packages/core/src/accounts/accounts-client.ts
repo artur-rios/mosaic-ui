@@ -13,6 +13,7 @@ import {
   PasswordResetRefusedError,
   RegistrationRefusedError,
   ResetLinkUnusableError,
+  SessionEndedError,
   SignInRefusedError,
   TooManyAttemptsError,
   TwoFactorCodeWrongError,
@@ -273,6 +274,14 @@ function passwordResetRefusal(error: RemoteRefusedError): Error | null {
 }
 
 /**
+ * The refusal a renewal (UC-05) answers with its own error: the session has ended (AF-01, AF-02), whichever of an
+ * unknown, used or expired renewal token or an identity no longer active it was.
+ */
+function renewalRefusal(error: RemoteRefusedError): Error | null {
+  return error.status === 401 ? new SessionEndedError() : null;
+}
+
+/**
  * Turns a refusal into the error a screen can act on: too many attempts (UC-01 AF-05, UC-02 AF-07) from any endpoint,
  * and the endpoint's own refusals, which `refusal` names. Anything else stays what the server client made of it, and
  * a 503 is its RemoteUnavailableError (UC-01 AF-04, UC-02 AF-06).
@@ -415,6 +424,24 @@ export class AccountsClient {
       });
     } catch (error) {
       throw translate(error, passwordResetRefusal);
+    }
+  }
+
+  /**
+   * Exchanges the device's renewal token for a new session (UC-05 steps 1–3): a new access token and a new renewal
+   * token, the used one no longer working. Anonymous: the renewal token is the credential, and the access token has
+   * usually expired. SessionEndedError when the server ended the session (AF-01, AF-02); RemoteUnavailableError when
+   * it cannot renew it now (AF-03), the session then still working.
+   */
+  async renewSession(renewalToken: string): Promise<DeviceSession> {
+    try {
+      return await this.client.request('POST', 'api/sessions/renew', {
+        authenticated: false,
+        body: { renewalToken },
+        parse: parseSession,
+      });
+    } catch (error) {
+      throw translate(error, renewalRefusal);
     }
   }
 

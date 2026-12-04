@@ -15,7 +15,7 @@ const TYPES: Record<string, string> = {
 };
 
 /** The server's paths: what the proxy forwards to mosaic-api. */
-const API_PATHS = /^\/(api\/|healthcheck$)/u;
+const API_PATHS = /^\/(api\/|hubs\/|healthcheck$)/u;
 
 export interface WebServerOptions {
   /** The built web app (vite build's output). */

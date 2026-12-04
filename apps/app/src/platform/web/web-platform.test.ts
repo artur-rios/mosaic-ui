@@ -1,9 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { BrowserStorageUnavailableError, SecureStorageUnavailableError } from '../errors';
 import { OpfsVaultStore } from './opfs-vault-store';
 import { FakeDirectoryHandle } from './testing/fake-opfs';
-import { browserStorage, createWebPlatform } from './web-platform';
+import { browserStorage, createWebPlatform, SESSION_LOCK_NAME, type BrowserLocks } from './web-platform';
 import { WebNotifier } from './web-notifier';
 
 describe('createWebPlatform', () => {
@@ -116,5 +116,28 @@ describe('browserStorage', () => {
     // Assert
     expect(missing).toBeUndefined();
     expect(old).toBeUndefined();
+  });
+});
+
+describe('createWebPlatform: renewing the session (UC-05)', () => {
+  it("given the browser's locks, when a renewal runs, then it holds the lock every tab of the origin takes", async () => {
+    // Arrange
+    const request = vi.fn((_name: string, callback: () => Promise<unknown>) => callback());
+    const platform = createWebPlatform({ storage: undefined, locks: { request } as BrowserLocks });
+
+    // Act
+    const result = await platform.sessionLock?.(() => Promise.resolve('renewed'));
+
+    // Assert
+    expect(result).toBe('renewed');
+    expect(request).toHaveBeenCalledExactlyOnceWith(SESSION_LOCK_NAME, expect.any(Function));
+  });
+
+  it('given a page without locks, when the platform is made, then it has no lock and a tab serializes only its own renewals', () => {
+    // Act
+    const platform = createWebPlatform({ storage: undefined });
+
+    // Assert
+    expect(platform.sessionLock).toBeUndefined();
   });
 });

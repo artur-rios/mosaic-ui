@@ -126,3 +126,20 @@ export class PasswordResetRefusedError extends MosaicError {
     this.fields = fields;
   }
 }
+
+/**
+ * The device session has ended (UC-05 AF-01, AF-02): its renewal token is unknown, already used or expired, or the
+ * identity is no longer active. The device signs in again.
+ */
+export class SessionEndedError extends MosaicError {
+  constructor() {
+    super('session-ended', "This device's session has ended. Sign in again.");
+  }
+}
+
+/** The device holds no session: it has not signed in, or has signed out. */
+export class NotSignedInError extends MosaicError {
+  constructor() {
+    super('not-signed-in', 'This device is not signed in. Sign in first.');
+  }
+}

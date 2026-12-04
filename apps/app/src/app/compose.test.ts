@@ -281,6 +281,47 @@ describe('createAppContext', () => {
     expect(await (await base.deviceSessions()).load()).toBeNull();
   });
 
+  it('given a renewal that finds the session ended, when the app is told, then it asks to sign in again until the device signs in (UC-05 AF-01)', async () => {
+    // Arrange
+    let renewals = 0;
+    const fetch: FetchLike = (url) => {
+      if (url.endsWith('/api/sessions/renew')) {
+        renewals += 1;
+        return Promise.resolve(new Response(JSON.stringify({ errors: ['ended'] }), { status: 401 }));
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify({ data: { ...SESSION, requiresTwoFactor: false, hasVault: true } })),
+      );
+    };
+    const base = createAppServices({
+      version: '0.1.0',
+      buildConfig: {
+        serverUrl: 'https://api.example.com',
+        googleClientId: null,
+        googleDesktopClientId: null,
+        googleDesktopClientSecret: null,
+        dropboxAppKey: null,
+        microsoftClientId: null,
+      },
+      platform: memoryPlatform('web', { fetch }),
+    });
+    const context = createAppContext(base, { storage, systemPrefersDark: false });
+    await (await base.deviceSessions()).save({ ...SESSION, accessTokenExpiresAt: '2000-01-01T00:00:00Z' });
+
+    // Act
+    await base
+      .session?.()
+      .accessToken()
+      .catch(() => undefined);
+    const ended = context.stores.session.getState().ended;
+    await context.stores.signIn.getState().submit({ email: 'ada@example.com', password: 'a password' });
+
+    // Assert
+    expect(renewals).toBe(1);
+    expect(ended).toBe(true);
+    expect(context.stores.session.getState().ended).toBe(false);
+  });
+
   it('given no Google client, when composed, then Google sign-in is not offered', () => {
     // Act
     const context = createAppContext(services(), { storage, systemPrefersDark: false });

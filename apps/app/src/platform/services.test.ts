@@ -244,3 +244,110 @@ describe('createAppServices', () => {
     expect(await secrets.get(DEVICE_SESSION_SECRET)).not.toBeNull();
   });
 });
+
+describe('createAppServices: the device session (UC-05)', () => {
+  const stored = {
+    accountId: 'account',
+    deviceId: 'device',
+    accessToken: 'expired-access',
+    accessTokenExpiresAt: '2000-01-01T00:00:00Z',
+    renewalToken: 'renewal-1',
+    renewalTokenExpiresAt: '2999-01-01T00:00:00Z',
+  };
+
+  function json(status: number, body: unknown): Response {
+    return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+  }
+
+  it('given a stored session whose access token expired, when a request needs it, then the session is renewed and stored first', async () => {
+    // Arrange
+    const fetch = vi.fn<FetchLike>((url) =>
+      Promise.resolve(
+        url.endsWith('/api/sessions/renew')
+          ? json(200, {
+              data: {
+                ...stored,
+                accessToken: 'new-access',
+                renewalToken: 'renewal-2',
+                accessTokenExpiresAt: '2999-01-01T00:00:00Z',
+              },
+            })
+          : json(200, {}),
+      ),
+    );
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: BUILD,
+      platform: memoryPlatform('web', { fetch }),
+    });
+    await (await services.deviceSessions()).save(stored);
+
+    // Act
+    const token = await services.session?.().accessToken();
+
+    // Assert
+    expect(token).toBe('new-access');
+    expect(JSON.parse(fetch.mock.calls[0]?.[1].body as string)).toEqual({ renewalToken: 'renewal-1' });
+    expect((await (await services.deviceSessions()).load())?.renewalToken).toBe('renewal-2');
+  });
+
+  it('given the server ended the session, when it is renewed, then the stored session is removed and the listeners are told', async () => {
+    // Arrange
+    const fetch = vi.fn<FetchLike>(() => Promise.resolve(json(401, { errors: ['ended'] })));
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: BUILD,
+      platform: memoryPlatform('web', { fetch }),
+    });
+    await (await services.deviceSessions()).save(stored);
+    const told = vi.fn();
+    const removed = vi.fn();
+    services.onSessionEnded(told);
+    services.onSessionEnded(removed)();
+
+    // Act
+    const act = services.session?.().accessToken();
+
+    // Assert
+    await expect(act).rejects.toMatchObject({ code: 'session-ended' });
+    expect(await (await services.deviceSessions()).load()).toBeNull();
+    expect(told).toHaveBeenCalledOnce();
+    expect(removed).not.toHaveBeenCalled();
+  });
+
+  it('given the platform has a lock, when the session is renewed, then the renewal runs under it', async () => {
+    // Arrange
+    const fetch = vi.fn<FetchLike>(() =>
+      Promise.resolve(json(200, { data: { ...stored, accessToken: 'new-access', renewalToken: 'renewal-2' } })),
+    );
+    const locked = vi.fn();
+    const sessionLock = <T>(task: () => Promise<T>): Promise<T> => {
+      locked();
+      return task();
+    };
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: BUILD,
+      platform: memoryPlatform('web', { fetch, sessionLock }),
+    });
+    await (await services.deviceSessions()).save(stored);
+
+    // Act
+    await services.session?.().renew();
+
+    // Assert
+    expect(locked).toHaveBeenCalledOnce();
+  });
+
+  it('given no configured server, when composed, then there is no session to renew', () => {
+    // Act
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: { ...BUILD, serverUrl: null },
+      platform: memoryPlatform(),
+    });
+
+    // Assert
+    expect(services.session).toBeNull();
+  });
+});

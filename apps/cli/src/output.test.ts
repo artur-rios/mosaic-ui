@@ -131,6 +131,8 @@ describe('exitCodeFor', () => {
     ['remote-timeout', 6],
     ['remote-unauthorized', 7],
     ['challenge-expired', 7],
+    ['session-ended', 7],
+    ['not-signed-in', 7],
     ['remote-conflict', 8],
     ['credentials-wrong', 8],
     ['two-factor-code-wrong', 8],

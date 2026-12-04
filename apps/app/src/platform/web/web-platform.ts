@@ -12,6 +12,14 @@ export interface BrowserStorage {
   persist(): Promise<boolean>;
 }
 
+/** The part of the browser's LockManager the web platform uses: one lock held across the origin's tabs. */
+export interface BrowserLocks {
+  request<T>(name: string, callback: () => Promise<T>): Promise<T>;
+}
+
+/** The lock every tab takes to renew the device session (UC-05), so two tabs never spend the same renewal token. */
+export const SESSION_LOCK_NAME = 'mosaic.device-session';
+
 export interface WebPlatformOptions {
   storage: BrowserStorage | undefined;
   indexedDB?: IDBFactory;
@@ -20,6 +28,8 @@ export interface WebPlatformOptions {
   startSqlWorker?: () => SqlWorkerPort;
   /** The page's origin, the tab's session storage and its navigation, for Google sign-in (UC-03). */
   google?: Omit<WebGoogleIdentityOptions, 'clientId'>;
+  /** The browser's locks, where it has them (a secure page); without them a tab serializes only its own renewals. */
+  locks?: BrowserLocks;
 }
 
 /**
@@ -39,13 +49,17 @@ function startSqliteWorker(): SqlWorkerPort {
 
 /**
  * The web version's implementations (IR-12): SQLite in WebAssembly and the vault's files on the Origin Private
- * File System, secrets wrapped by a non-extractable key in IndexedDB, the browser's notifications, and Google
- * sign-in through Google's page and a redirect back, with the web client.
+ * File System, secrets wrapped by a non-extractable key in IndexedDB, the browser's notifications, Google sign-in
+ * through Google's page and a redirect back, with the web client, and the device session renewed under a lock the
+ * origin's tabs share.
  */
 export function createWebPlatform(options: WebPlatformOptions): PlatformAdapters {
-  const { storage } = options;
+  const { storage, locks } = options;
   return {
     kind: 'web',
+    ...(locks === undefined
+      ? {}
+      : { sessionLock: <T>(task: () => Promise<T>) => locks.request(SESSION_LOCK_NAME, () => task()) }),
     openSqlExecutor: () => Promise.resolve(new WebSqlExecutor((options.startSqlWorker ?? startSqliteWorker)())),
     async openVaultStore() {
       if (storage === undefined) {

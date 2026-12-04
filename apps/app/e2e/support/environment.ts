@@ -74,8 +74,11 @@ export async function startServerEnvironment(apiImage: string): Promise<ServerEn
       MOSAIC_AUTH_ISSUER: 'mosaic-e2e',
       MOSAIC_AUTH_AUDIENCE: 'mosaic-e2e',
       MOSAIC_PAYMENTS_ENABLED: 'false',
+      // The shortest access token the server allows, so the renewal journeys (UC-05) see one expire.
+      MOSAIC_AUTH_ACCESS_TOKEN_SECONDS: '60',
       // Every journey reaches the server from the same address: its per-address budget is not what they test.
       MOSAIC_RATE_LIMIT_ADDRESS_PERMIT_LIMIT: '1000',
+      MOSAIC_RATE_LIMIT_RENEWAL_PERMIT_LIMIT: '1000',
     })
     .withWaitStrategy(Wait.forHttp('/healthcheck', 8080).forStatusCode(200))
     .withStartupTimeout(180_000)

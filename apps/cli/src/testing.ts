@@ -20,6 +20,7 @@ export function createFakeServices(overrides: Partial<Services> = {}): Services 
     // A server whose account endpoints are not expected: the commands that reach them pass their own.
     accounts: null,
     passwordReset: null,
+    sessions: null,
     google: null,
     terminal: nonInteractiveTerminal,
     async openDataFolder() {
