@@ -1,6 +1,14 @@
 import { Command, CommanderError } from 'commander';
 
 import { about, formatAbout } from './commands/about';
+import {
+  forgotPassword,
+  formatForgotPassword,
+  formatResetPassword,
+  resetPassword,
+  type ForgotPasswordOptions,
+  type ResetPasswordOptions,
+} from './commands/password-reset';
 import { formatSignIn, signIn, type SignInOptions } from './commands/sign-in';
 import { EXIT_CODES, Output, UsageError, type Streams } from './output';
 import type { Services } from './services';
@@ -78,6 +86,38 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         output.warning(code, message);
       });
       output.result(report, formatSignIn);
+    });
+
+  program
+    .command('forgot-password')
+    .description('email yourself a link to reset a forgotten password; the answer is the same for any address')
+    .option('--email <email>', 'the email you sign in with; asked when omitted at a terminal')
+    .addHelpText('after', ['', 'Examples:', '  mosaic forgot-password --email ada@example.com'].join('\n'))
+    .action(async (options: Omit<ForgotPasswordOptions, 'input'>) => {
+      const { input } = program.opts<{ input: boolean }>();
+      output.result(await forgotPassword(services, { ...options, input }), formatForgotPassword);
+    });
+
+  program
+    .command('reset-password')
+    .description("set a new password with the emailed reset link; the vault's passphrase does not change")
+    .option('--token <link>', 'the reset link from the email, or its token; asked when omitted at a terminal')
+    .option(
+      '--password-stdin',
+      'read the new password from standard input; without it the password is asked twice at a terminal, without echo',
+    )
+    .addHelpText(
+      'after',
+      [
+        '',
+        'Examples:',
+        "  mosaic reset-password --token 'https://mosaic.example.net/reset-password?token=…'",
+        '  printf %s "$NEW_PASSWORD" | mosaic reset-password --json --no-input --token "$LINK" --password-stdin',
+      ].join('\n'),
+    )
+    .action(async (options: Omit<ResetPasswordOptions, 'input'>) => {
+      const { input } = program.opts<{ input: boolean }>();
+      output.result(await resetPassword(services, { ...options, input }), formatResetPassword);
     });
 
   return program;

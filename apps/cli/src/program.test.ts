@@ -2,6 +2,7 @@ import {
   CredentialsWrongError,
   GoogleEmailUnverifiedError,
   NotAvailableYetError,
+  ResetLinkUnusableError,
   type DeviceSession,
 } from '@mosaic/core';
 import { MemorySecureStorage } from '@mosaic/core/testing';
@@ -339,5 +340,112 @@ describe('mosaic sign-in --google', () => {
       .map((line) => JSON.parse(line) as unknown);
     expect(lines[0]).toMatchObject({ warning: { code: 'open-in-browser' } });
     expect(lines[1]).toMatchObject({ error: { code: 'google-email-unverified' } });
+  });
+});
+
+function passwordResetServices(resetPassword = () => Promise.resolve(), stdin = 'a brand new password\n') {
+  const terminal: Terminal = {
+    interactive: false,
+    ask: () => Promise.reject(new Error('asked')),
+    readStdin: () => Promise.resolve(stdin),
+  };
+  return createFakeServices({
+    terminal,
+    passwordReset: () => ({ requestPasswordReset: () => Promise.resolve(), resetPassword }),
+  });
+}
+
+describe('mosaic forgot-password and reset-password (UC-04)', () => {
+  it('given --help, when run, then lists both commands', async () => {
+    // Act
+    const result = await mosaic(['--help']);
+
+    // Assert
+    expect(result.stdout).toContain('forgot-password');
+    expect(result.stdout).toContain('reset-password');
+  });
+
+  it.each([
+    ['forgot-password', ['--email']],
+    ['reset-password', ['--token', '--password-stdin']],
+  ])('given %s --help, when run, then lists its options and --no-input', async (command, options) => {
+    // Act
+    const result = await mosaic([command, '--help']);
+
+    // Assert
+    expect(result.exitCode).toBe(0);
+    for (const option of [...options, '--no-input', '--json']) {
+      expect(result.stdout).toContain(option);
+    }
+  });
+
+  it('given forgot-password --json, when run, then prints that the request was made and exits 0', async () => {
+    // Act
+    const result = await mosaic(['forgot-password', '--json', '--email', 'ada@example.com'], passwordResetServices());
+
+    // Assert
+    expect(result).toEqual({ exitCode: 0, stdout: `${JSON.stringify({ requested: true })}\n`, stderr: '' });
+  });
+
+  it('given forgot-password without --json, when run, then says a link may be on its way', async () => {
+    // Act
+    const result = await mosaic(['forgot-password', '--email', 'ada@example.com'], passwordResetServices());
+
+    // Assert
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain('a link to reset its password is on its way');
+  });
+
+  it('given reset-password --json with the password on standard input, when run, then prints the change and exits 0', async () => {
+    // Act
+    const result = await mosaic(
+      ['reset-password', '--json', '--no-input', '--token', 'reset-token', '--password-stdin'],
+      passwordResetServices(),
+    );
+
+    // Assert
+    expect(result).toEqual({
+      exitCode: 0,
+      stdout: `${JSON.stringify({ passwordChanged: true, vaultPassphraseChanged: false })}\n`,
+      stderr: '',
+    });
+  });
+
+  it('given reset-password without --json, when run, then says the vault passphrase did not change', async () => {
+    // Act
+    const result = await mosaic(
+      ['reset-password', '--token', 'reset-token', '--password-stdin'],
+      passwordResetServices(),
+    );
+
+    // Assert
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain('Your vault passphrase has not');
+  });
+
+  it('given a link that no longer works, when reset-password runs with --json, then prints the error and exits 8', async () => {
+    // Act
+    const result = await mosaic(
+      ['reset-password', '--json', '--token', 'used-token', '--password-stdin'],
+      passwordResetServices(() => Promise.reject(new ResetLinkUnusableError())),
+    );
+
+    // Assert
+    expect(result.exitCode).toBe(8);
+    expect(JSON.parse(result.stderr)).toEqual({
+      error: { code: 'reset-link-unusable', message: 'This link no longer works. Ask for a new one.' },
+    });
+  });
+
+  it('given reset-password --no-input without --token, when run, then fails naming --token and exits 2', async () => {
+    // Act
+    const result = await mosaic(
+      ['--no-input', 'reset-password', '--json', '--password-stdin'],
+      passwordResetServices(),
+    );
+
+    // Assert
+    expect(result.exitCode).toBe(2);
+    expect(JSON.parse(result.stderr)).toMatchObject({ error: { code: 'usage' } });
   });
 });

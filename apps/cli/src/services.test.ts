@@ -186,6 +186,32 @@ describe('createNodeServices', () => {
     expect(urls).toEqual(['http://localhost:8080/api/auth/2fa/challenge/resend']);
   });
 
+  it('given MOSAIC_CLI_SERVER_URL, when a password reset is asked for, then it goes to that server (UC-04)', async () => {
+    // Arrange
+    const urls: string[] = [];
+    const fetch: FetchLike = (url) => {
+      urls.push(url);
+      return Promise.resolve(new Response('{"data":{}}'));
+    };
+    const { services: node } = await services({
+      env: {
+        MOSAIC_CLI_DATA_DIR: join(await temporaryFolder(), 'data'),
+        MOSAIC_CLI_SERVER_URL: 'http://localhost:8080',
+      },
+      fetch,
+    });
+
+    // Act
+    await node.passwordReset?.().requestPasswordReset('ada@example.com');
+    await node.passwordReset?.().resetPassword('reset-token', 'a brand new password');
+
+    // Assert
+    expect(urls).toEqual([
+      'http://localhost:8080/api/auth/password-recovery',
+      'http://localhost:8080/api/auth/password-reset',
+    ]);
+  });
+
   it.each([
     ['linux', 'Linux'],
     ['win32', 'Windows'],
