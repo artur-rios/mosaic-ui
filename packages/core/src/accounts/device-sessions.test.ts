@@ -29,7 +29,10 @@ interface Bed {
   sessions: DeviceSessions;
 }
 
-async function bed(stored: DeviceSession | null, options: { lock?: ExclusiveLock } = {}): Promise<Bed> {
+async function bed(
+  stored: DeviceSession | null,
+  options: { lock?: ExclusiveLock; forget?: () => Promise<void> } = {},
+): Promise<Bed> {
   const store = new DeviceSessionStore(new MemorySecureStorage());
   if (stored !== null) {
     await store.save(stored);
@@ -136,6 +139,55 @@ describe('DeviceSessions.accessToken', () => {
     await expect(act).rejects.toBeInstanceOf(SessionEndedError);
     expect(await store.load()).toBeNull();
     expect(ended).toHaveBeenCalledOnce();
+  });
+
+  it("given the session has ended, when it is found so, then the device's other secrets are forgotten before the app is told (UC-08 step 5)", async () => {
+    // Arrange
+    const order: string[] = [];
+    const forget = vi.fn(async () => {
+      order.push((await store.load()) === null ? 'forgot-after-clear' : 'forgot-before-clear');
+    });
+    const { sessions, renew, store, clock, ended } = await bed(sessionNumbered(1), { forget });
+    ended.mockImplementation(() => order.push('told'));
+    renew.mockRejectedValueOnce(new SessionEndedError());
+    clock.advance(20 * 60_000);
+
+    // Act
+    const act = sessions.accessToken();
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(SessionEndedError);
+    expect(order).toEqual(['forgot-after-clear', 'told']);
+  });
+
+  it('given the session has ended and forgetting the rest fails, when it is found so, then it still reads as ended and the app is told', async () => {
+    // Arrange
+    const forget = vi.fn(() => Promise.reject(new Error('secure storage refused')));
+    const { sessions, renew, store, clock, ended } = await bed(sessionNumbered(1), { forget });
+    renew.mockRejectedValueOnce(new SessionEndedError());
+    clock.advance(20 * 60_000);
+
+    // Act
+    const act = sessions.accessToken();
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(SessionEndedError);
+    expect(await store.load()).toBeNull();
+    expect(ended).toHaveBeenCalledOnce();
+  });
+
+  it('given the server cannot be reached, when an expired token is asked for, then nothing is forgotten', async () => {
+    // Arrange
+    const forget = vi.fn(() => Promise.resolve());
+    const { sessions, renew, clock } = await bed(sessionNumbered(1), { forget });
+    renew.mockRejectedValueOnce(new RemoteUnavailableError());
+    clock.advance(20 * 60_000);
+
+    // Act
+    await sessions.accessToken();
+
+    // Assert
+    expect(forget).not.toHaveBeenCalled();
   });
 
   it('given several requests needing a renewal at once, when they ask for the token, then one renewal serves them all', async () => {

@@ -165,7 +165,43 @@ export class PendingChangesError extends MosaicError {
  * Document §7, FR-CL-12).
  */
 export class AgentDeviceRefusedError extends MosaicError {
+  constructor(message = 'An agent device cannot read the account. Use a full device.') {
+    super('agent-device-refused', message);
+  }
+}
+
+/**
+ * Why a re-authentication to close the account (UC-08 AF-01) failed: a wrong password or code, a confirmation that
+ * has expired, Google sign-in that did not work, the identity of someone else, or none given.
+ */
+export type ReauthenticationFailure =
+  | 'password-wrong'
+  | 'code-wrong'
+  | 'code-required'
+  | 'challenge-expired'
+  | 'google-failed'
+  | 'wrong-identity'
+  | 'required';
+
+/** The re-authentication to close the account failed (UC-08 AF-01): nothing was deleted, and the message says why. */
+export class ReauthenticationFailedError extends MosaicError {
+  readonly reason: ReauthenticationFailure;
+
+  constructor(reason: ReauthenticationFailure, message: string) {
+    super('reauthentication-failed', message);
+    this.reason = reason;
+  }
+}
+
+/**
+ * The server does not know the account's email yet, which a password re-authenticates under (UC-08): the account was
+ * opened before sign-ins copied it, and has not signed in since. Signing in again copies it. Nothing was deleted.
+ */
+export class AccountEmailUnknownError extends MosaicError {
   constructor() {
-    super('agent-device-refused', 'An agent device cannot read the account. Use a full device.');
+    super(
+      'account-email-unknown',
+      "Mosaic does not know this account's email yet. Sign in again, then close the account. Nothing was deleted.",
+    );
   }
 }
