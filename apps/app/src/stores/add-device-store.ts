@@ -1,6 +1,7 @@
 import {
   AgentDeviceRefusedError,
   AgentProjectsRequiredError,
+  deviceFingerprint,
   formatPairingCode,
   NotSignedInError,
   PairingExpiredError,
@@ -49,10 +50,13 @@ export type AddDeviceStatus =
   | { state: 'opening' }
   /** Step 2: the QR code and the code, until a device asks. */
   | { state: 'showing'; pairing: ShownPairing }
-  /** Step 4: the device that asked, its name and kind, for the User to approve or decline. */
-  | { state: 'deciding'; pairing: ShownPairing; requester: PairingRequester }
+  /**
+   * Step 4: the device that asked, its name and kind, and the fingerprint of the public keys it sent, which the new
+   * device shows too: the User approves only when both show the same, so keys swapped on the way are caught.
+   */
+  | { state: 'deciding'; pairing: ShownPairing; requester: PairingRequester; fingerprint: string }
   /** Step 5: the keys are sealed and sent. */
-  | { state: 'approving'; pairing: ShownPairing; requester: PairingRequester }
+  | { state: 'approving'; pairing: ShownPairing; requester: PairingRequester; fingerprint: string }
   | { state: 'approved'; requester: PairingRequester; deviceKind: PairingDeviceKind }
   /** AF-03: declined, or closed before a device asked. */
   | { state: 'declined' }
@@ -196,7 +200,14 @@ export function createAddDeviceStore({ addDevice }: AddDeviceStoreOptions): Stor
             return;
           }
           if (state.status === 'Requested' && state.requester !== null) {
-            set({ status: { state: 'deciding', pairing: current.pairing, requester: state.requester } });
+            const fingerprint = await deviceFingerprint(
+              state.requester.encryptionPublicKey,
+              state.requester.signingPublicKey,
+            );
+            if (get().status !== current) {
+              return;
+            }
+            set({ status: { state: 'deciding', pairing: current.pairing, requester: state.requester, fingerprint } });
           } else if (state.status === 'Expired' || state.status === 'Declined') {
             set({ status: { state: state.status === 'Expired' ? 'expired' : 'declined' } });
           }
@@ -214,7 +225,14 @@ export function createAddDeviceStore({ addDevice }: AddDeviceStoreOptions): Stor
           return;
         }
         busy = true;
-        set({ status: { state: 'approving', pairing: current.pairing, requester: current.requester } });
+        set({
+          status: {
+            state: 'approving',
+            pairing: current.pairing,
+            requester: current.requester,
+            fingerprint: current.fingerprint,
+          },
+        });
         try {
           const adding = addDevice();
           const state = await adding.read(current.pairing.pairingId);

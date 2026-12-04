@@ -64,13 +64,20 @@ describe('PairDeviceScreen', () => {
 
   it('given the request sent, when waiting, then says to approve on the other device and can be cancelled (steps 4–5)', async () => {
     // Arrange
-    const { cancel } = show({ state: 'waiting', deviceKind: 'Full', expiresAt: new Date('2026-12-04T12:10:00Z') });
+    const { cancel } = show({
+      state: 'waiting',
+      deviceKind: 'Full',
+      expiresAt: new Date('2026-12-04T12:10:00Z'),
+      fingerprint: 'E3J1 BB6A VS7A YMN8',
+    });
 
     // Act
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 
     // Assert
-    expect(screen.getByRole('status').textContent).toContain('Approve this device on the other device.');
+    expect(screen.getByRole('status').textContent).toContain('Approve this device on the other device');
+    expect(screen.getByLabelText('Security code').textContent).toBe('E3J1 BB6A VS7A YMN8');
+    expect(screen.getByText(/only if it shows this same code/u)).toBeTruthy();
     expect(cancel).toHaveBeenCalledOnce();
   });
 

@@ -217,6 +217,10 @@ export function AddDeviceScreen({
             {describeRequester(status.requester)} asks to join your vault as {kindName(status.pairing.deviceKind)}.
             Approve it only if it is your device and you are pairing it now.
           </p>
+          <p>
+            Security code: <strong aria-label="Security code">{status.fingerprint}</strong>
+          </p>
+          <p>Approve only if the new device shows the same code.</p>
           <button
             type="button"
             disabled={status.state === 'approving'}

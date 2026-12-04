@@ -1,5 +1,6 @@
 import {
   AddDevice,
+  deviceFingerprint,
   PairingExpiredError,
   RemoteUnavailableError,
   SessionEndedError,
@@ -123,7 +124,7 @@ describe('createAddDeviceStore', () => {
     expect(pairing.calls).toHaveLength(0);
   });
 
-  it('given a device that asked, when refreshed, then shows it to approve (step 4)', async () => {
+  it('given a device that asked, when refreshed, then shows it to approve with the fingerprint of the keys it sent (step 4)', async () => {
     // Arrange
     const { store, pairing } = await setUp();
     await store.getState().start();
@@ -139,7 +140,34 @@ describe('createAddDeviceStore', () => {
     expect(status.state).toBe('deciding');
     if (status.state === 'deciding') {
       expect(status.requester).toMatchObject({ name: 'New laptop', platform: 'Linux', client: 'App' });
+      expect(status.fingerprint).toBe(await deviceFingerprint(device.encryptionPublicKey, device.signingPublicKey));
     }
+  });
+
+  it('given the keys changed on the remote after they were shown, when approved, then nothing is sealed and the pairing ends', async () => {
+    // Arrange
+    const { store, pairing } = await setUp();
+    await store.getState().start();
+    await store.getState().open('Full');
+    await pairing.requestPairing({ code: shownCode(store) }, await newDevice());
+    await store.getState().refresh();
+    const shown = store.getState().status;
+    const pairingId = shown.state === 'deciding' ? shown.pairing.pairingId : '';
+    const swapped = await newDevice();
+    const real = pairing.getPairing.bind(pairing);
+    pairing.getPairing = async (id) => {
+      const state = await real(id);
+      return state.requester === null
+        ? state
+        : { ...state, requester: { ...state.requester, encryptionPublicKey: swapped.encryptionPublicKey } };
+    };
+
+    // Act
+    await store.getState().approve();
+
+    // Assert
+    expect(store.getState().status).toEqual({ state: 'expired' });
+    expect(pairing.sealedKeysOf(pairingId)).toBeNull();
   });
 
   it('given a device that asked, when approved, then the keys are sealed and sent and the pairing is approved (step 5)', async () => {

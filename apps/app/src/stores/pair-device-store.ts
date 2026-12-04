@@ -45,7 +45,8 @@ export type PairDeviceStatus =
   | { state: 'entering'; problem: PairDeviceProblem | null }
   | { state: 'requesting' }
   /** Steps 4–5 happen on the other device: this one waits for the User's answer. */
-  | { state: 'waiting'; deviceKind: PairingDeviceKind; expiresAt: Date }
+  /** `fingerprint` is this device's, which the other device shows too: the User approves only when they match. */
+  | { state: 'waiting'; deviceKind: PairingDeviceKind; expiresAt: Date; fingerprint: string }
   /** Step 6: the device holds its session and the vault's keys, and goes on to the vault (UC-10 step 6). */
   | { state: 'joined' };
 
@@ -133,7 +134,14 @@ export function createPairDeviceStore({ join, device, onJoined }: PairDeviceStor
           if (stop.signal.aborted) {
             return;
           }
-          set({ status: { state: 'waiting', deviceKind: pending.deviceKind, expiresAt: pending.expiresAt } });
+          set({
+            status: {
+              state: 'waiting',
+              deviceKind: pending.deviceKind,
+              expiresAt: pending.expiresAt,
+              fingerprint: pending.fingerprint,
+            },
+          });
           await joining.complete(pending, stop.signal);
           set({ status: { state: 'joined' } });
           onJoined?.();

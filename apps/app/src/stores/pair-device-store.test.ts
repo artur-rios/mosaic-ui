@@ -2,6 +2,7 @@ import {
   AddDevice,
   AgentDeviceMustBeCliError,
   AgentKeyStore,
+  deviceFingerprint,
   DeviceSessionStore,
   JoinByPairing,
   RemoteUnavailableError,
@@ -37,9 +38,13 @@ async function setUp() {
   });
   const onJoined = vi.fn<() => void>();
   const seen: PairDeviceStatus['state'][] = [];
+  const waiting: Extract<PairDeviceStatus, { state: 'waiting' }>[] = [];
   const store = createPairDeviceStore({ join: () => joining, device: DEVICE, onJoined });
   store.subscribe((state) => {
     seen.push(state.status.state);
+    if (state.status.state === 'waiting') {
+      waiting.push(state.status);
+    }
   });
   return {
     store,
@@ -50,6 +55,8 @@ async function setUp() {
     vaultKeys,
     onJoined,
     seen,
+    waiting,
+    deviceKeys,
     whileWaiting: (work: () => Promise<void>) => {
       onWait = async () => {
         onWait = () => Promise.resolve();
@@ -72,6 +79,9 @@ describe('createPairDeviceStore', () => {
     // Assert
     expect(t.store.getState().status).toEqual({ state: 'joined' });
     expect(t.seen).toEqual(['requesting', 'waiting', 'joined']);
+    expect(t.waiting[0]?.fingerprint).toBe(
+      await deviceFingerprint(t.deviceKeys.encryptionPublicKey, t.deviceKeys.signingPublicKey),
+    );
     expect(t.onJoined).toHaveBeenCalledOnce();
     expect(await t.sessions.load()).not.toBeNull();
     expect(await t.vaultKeys.load()).not.toBeNull();

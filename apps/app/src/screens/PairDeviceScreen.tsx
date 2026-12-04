@@ -92,6 +92,10 @@ export function PairDeviceScreen({ store }: { store: StoreApi<PairDeviceState> }
             Approve this device on the other device. Waiting until{' '}
             {status.expiresAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}…
           </p>
+          <p>
+            Security code: <strong aria-label="Security code">{status.fingerprint}</strong>
+          </p>
+          <p>The other device shows a security code too: approve this device there only if it shows this same code.</p>
           <button type="button" onClick={cancel}>
             Cancel
           </button>

@@ -17,6 +17,8 @@ const PAIRING: ShownPairing = {
   expiresAt: new Date('2026-12-04T12:10:00Z'),
 };
 
+const FINGERPRINT = 'E3J1 BB6A VS7A YMN8';
+
 const REQUESTER: PairingRequester = {
   name: 'New laptop',
   platform: 'Linux',
@@ -151,9 +153,19 @@ describe('AddDeviceScreen', () => {
     expect(decline).toHaveBeenCalledOnce();
   });
 
+  it('given a device that asked, when shown, then shows its fingerprint beside it and says to approve only if the new device shows the same', () => {
+    // Act
+    show({ state: 'deciding', pairing: PAIRING, requester: REQUESTER, fingerprint: FINGERPRINT });
+
+    // Assert
+    const region = within(screen.getByRole('region', { name: 'Approve the device' }));
+    expect(region.getByLabelText('Security code').textContent).toBe(FINGERPRINT);
+    expect(region.getByText('Approve only if the new device shows the same code.')).toBeTruthy();
+  });
+
   it('given a device that asked, when shown, then names it with its platform, client and kind to approve (step 4)', async () => {
     // Arrange
-    const { approve } = show({ state: 'deciding', pairing: PAIRING, requester: REQUESTER });
+    const { approve } = show({ state: 'deciding', pairing: PAIRING, requester: REQUESTER, fingerprint: FINGERPRINT });
     const region = within(screen.getByRole('region', { name: 'Approve the device' }));
 
     // Act
@@ -168,7 +180,7 @@ describe('AddDeviceScreen', () => {
 
   it('given a device that asked, when declined, then the decline is sent (AF-03)', async () => {
     // Arrange
-    const { decline } = show({ state: 'deciding', pairing: PAIRING, requester: REQUESTER });
+    const { decline } = show({ state: 'deciding', pairing: PAIRING, requester: REQUESTER, fingerprint: FINGERPRINT });
 
     // Act
     await userEvent.click(screen.getByRole('button', { name: 'Decline' }));
