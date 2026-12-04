@@ -1,10 +1,33 @@
-import { Link, Outlet } from 'react-router';
+import { Link, Navigate, Outlet, useLocation } from 'react-router';
 import { useStore } from 'zustand';
+import type { StoreApi } from 'zustand/vanilla';
 
 import { SIGN_IN_PATH } from '../screens/SignInScreen';
+import type { SessionState } from '../stores/session-store';
 import { parseThemePreference } from '../theme/theme';
 import { useAppContext } from './context';
 import { UpdateNotice } from './UpdateNotice';
+
+/**
+ * UC-05 AF-01 and AF-02: a renewal found the device session ended, so the app says so and asks to sign in again,
+ * taking the device to the sign-in screen, until it signs in.
+ */
+function SessionEndedNotice({ store }: { store: StoreApi<SessionState> }) {
+  const ended = useStore(store, (state) => state.ended);
+  const { pathname } = useLocation();
+
+  if (!ended) {
+    return null;
+  }
+  return (
+    <>
+      <p role="alert" className="shell-notice">
+        This device&apos;s session has ended. Sign in again.
+      </p>
+      {pathname === SIGN_IN_PATH ? null : <Navigate to={SIGN_IN_PATH} replace />}
+    </>
+  );
+}
 
 /** The shell around every screen: the app's name, the theme choice and the screen itself. */
 export function Layout() {
@@ -36,6 +59,7 @@ export function Layout() {
         </label>
       </header>
       <UpdateNotice store={stores.update} />
+      <SessionEndedNotice store={stores.session} />
       <main className="shell-main">
         <Outlet />
       </main>

@@ -1,11 +1,13 @@
 import {
   AccountsClient,
   createRecordStore,
+  DeviceSessions,
   DeviceSessionStore,
   loadOrCreateDeviceKeys,
   ServerClient,
   ServerRemote,
   type DeviceKeys,
+  type ExclusiveLock,
   type FetchLike,
   type Notifier,
   type RecordStore,
@@ -32,6 +34,11 @@ export interface PlatformAdapters {
   updater?: Updater;
   /** How the platform signs in to Google (UC-03), with the clients the build names; null when it names none for it. */
   googleIdentity?: (clients: GoogleClients) => GoogleIdentity | null;
+  /**
+   * Serializes the device session's renewals with the app's other windows (UC-05), where it has several (the
+   * browser's tabs); none where the app has one window.
+   */
+  sessionLock?: ExclusiveLock;
 }
 
 /** Everything the screens and stores reach the platform and the remotes through, made once at start. */
@@ -60,6 +67,16 @@ export interface AppServices {
   readonly deviceKeys: () => Promise<DeviceKeys>;
   /** The device session, kept in secure storage. */
   readonly deviceSessions: () => Promise<DeviceSessionStore>;
+  /**
+   * The device session as the server's requests use it (UC-05): their access token, renewed when it is about to
+   * expire or the server refuses it. Null without a server.
+   */
+  readonly session: (() => DeviceSessions) | null;
+  /**
+   * Registers `listener`, told when a renewal finds the session ended (UC-05 AF-01, AF-02) after the stored session
+   * is removed; answers what unregisters it.
+   */
+  readonly onSessionEnded: (listener: () => void) => () => void;
   readonly notifier: Notifier;
   /** Null on the platforms without one. */
   readonly updater: Updater | null;
@@ -92,11 +109,46 @@ export function createAppServices({ version, buildConfig, platform }: AppService
   let client: ServerClient | undefined;
   let remote: ServerRemote | undefined;
   let accounts: AccountsClient | undefined;
-  const serverClient = (baseUrl: string) => {
-    client ??= new ServerClient({ baseUrl, fetch: platform.fetch });
+  let session: DeviceSessions | undefined;
+  const secureStorage = once(() => platform.openSecureStorage());
+  const deviceSessions = once(async () => new DeviceSessionStore(await secureStorage()));
+  const endedListeners = new Set<() => void>();
+  const accountsOf = (baseUrl: string): AccountsClient => {
+    accounts ??= new AccountsClient(serverClient(baseUrl));
+    return accounts;
+  };
+  // Every authenticated request reaches the server with the session's access token, renewed on the way (UC-05); the
+  // renewal itself is anonymous, on the same client.
+  const sessionOf = (baseUrl: string): DeviceSessions => {
+    session ??= new DeviceSessions({
+      store: {
+        load: async () => (await deviceSessions()).load(),
+        save: async (renewed) => {
+          await (await deviceSessions()).save(renewed);
+        },
+        clear: async () => {
+          await (await deviceSessions()).clear();
+        },
+      },
+      renew: (renewalToken) => accountsOf(baseUrl).renewSession(renewalToken),
+      lock: platform.sessionLock,
+      onEnded: () => {
+        for (const listener of [...endedListeners]) {
+          listener();
+        }
+      },
+    });
+    return session;
+  };
+  const serverClient = (baseUrl: string): ServerClient => {
+    client ??= new ServerClient({
+      baseUrl,
+      fetch: platform.fetch,
+      accessToken: () => sessionOf(baseUrl).accessToken(),
+      renewAccessToken: (refused) => sessionOf(baseUrl).refused(refused),
+    });
     return client;
   };
-  const secureStorage = once(() => platform.openSecureStorage());
   return {
     version,
     platform: platform.kind,
@@ -108,13 +160,7 @@ export function createAppServices({ version, buildConfig, platform }: AppService
             remote ??= new ServerRemote(serverClient(serverUrl));
             return remote;
           },
-    accounts:
-      serverUrl === null
-        ? null
-        : () => {
-            accounts ??= new AccountsClient(serverClient(serverUrl));
-            return accounts;
-          },
+    accounts: serverUrl === null ? null : () => accountsOf(serverUrl),
     googleIdentity:
       serverUrl === null
         ? null
@@ -131,7 +177,14 @@ export function createAppServices({ version, buildConfig, platform }: AppService
     vaultStore: once(() => platform.openVaultStore()),
     secureStorage,
     deviceKeys: once(async () => loadOrCreateDeviceKeys(await secureStorage())),
-    deviceSessions: once(async () => new DeviceSessionStore(await secureStorage())),
+    deviceSessions,
+    session: serverUrl === null ? null : () => sessionOf(serverUrl),
+    onSessionEnded: (listener) => {
+      endedListeners.add(listener);
+      return () => {
+        endedListeners.delete(listener);
+      };
+    },
     notifier: platform.notifier,
     updater: platform.updater ?? null,
   };

@@ -23,6 +23,8 @@ async function loadPlatform(kind: PlatformKind): Promise<PlatformAdapters> {
       storage: browserStorage(navigator),
       indexedDB: globalThis.indexedDB,
       subtle: globalThis.crypto.subtle,
+      // An insecure page has no lock manager.
+      locks: (navigator as { locks?: LockManager }).locks,
       google: {
         origin: window.location.origin,
         storage: sessionStorage,

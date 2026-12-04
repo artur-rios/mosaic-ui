@@ -6,6 +6,7 @@ import { createGoogleSignInStore } from '../stores/google-sign-in-store';
 import { createHomeStore } from '../stores/home-store';
 import { createPasswordResetStore } from '../stores/password-reset-store';
 import { createRegistrationStore } from '../stores/registration-store';
+import { createSessionStore } from '../stores/session-store';
 import { createSignInStore } from '../stores/sign-in-store';
 import { createThemeStore, type PreferenceStorage } from '../stores/theme-store';
 import { createUpdateStore } from '../stores/update-store';
@@ -34,8 +35,14 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
   const update = createUpdateStore(services.updater);
   void update.getState().check();
   const device = describeDevice(services.platform, environment.userAgent ?? '');
-  const saveSession = async (session: DeviceSession) => {
-    await (await services.deviceSessions()).save(session);
+  // A renewal that finds the session ended (UC-05 AF-01, AF-02) asks to sign in again; signing in resumes it.
+  const session = createSessionStore();
+  services.onSessionEnded(() => {
+    session.getState().end();
+  });
+  const saveSession = async (signedIn: DeviceSession) => {
+    await (await services.deviceSessions()).save(signedIn);
+    session.getState().resume();
   };
   const registration = createRegistrationStore({
     // A refused address throws from accounts() and fails the check, as an unreachable server does.
@@ -63,6 +70,15 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
   const passwordReset = createPasswordResetStore({ accounts: services.accounts });
   return {
     version: services.version,
-    stores: { theme: createThemeStore(environment), home, update, registration, signIn, googleSignIn, passwordReset },
+    stores: {
+      theme: createThemeStore(environment),
+      home,
+      update,
+      registration,
+      signIn,
+      googleSignIn,
+      passwordReset,
+      session,
+    },
   };
 }
