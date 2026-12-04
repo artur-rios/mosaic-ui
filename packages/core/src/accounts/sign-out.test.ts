@@ -13,6 +13,7 @@ import { MemorySecureStorage } from '../testing/memory-secure-storage';
 import type { DeviceSession } from './accounts-client';
 import { DEVICE_SESSION_SECRET, DeviceSessionStore } from './device-session-store';
 import { NotSignedInError, PendingChangesError, SessionEndedError, TooManyAttemptsError } from './errors';
+import { VAULT_KEYS_SECRET } from '../vault/vault-keys';
 import { noPendingUploads, SIGN_OUT_SECRETS, SignOut, type PendingUploads, type SignOutOptions } from './sign-out';
 
 const session: DeviceSession = {
@@ -31,6 +32,7 @@ async function signedIn(stored: DeviceSession | null = session) {
     await new DeviceSessionStore(storage).save(stored);
   }
   await loadOrCreateDeviceKeys(storage);
+  await storage.set(VAULT_KEYS_SECRET, 'the vault key and the content keys');
   await storage.set('mosaic.theme-of-another-feature', 'kept');
   return storage;
 }
@@ -49,6 +51,7 @@ function signOutWith(storage: MemorySecureStorage, options: Partial<SignOutOptio
 async function holdsNoSignInSecrets(storage: MemorySecureStorage) {
   expect(await storage.get(DEVICE_SESSION_SECRET)).toBeNull();
   expect(await storage.get(DEVICE_KEYS_SECRET)).toBeNull();
+  expect(await storage.get(VAULT_KEYS_SECRET)).toBeNull();
 }
 
 describe('SignOut.signOut', () => {
@@ -218,15 +221,15 @@ describe('SignOut.signOut', () => {
   it("given later features' secrets and local data, when the device signs out, then they are removed too (step 3)", async () => {
     // Arrange
     const storage = await signedIn();
-    await storage.set('mosaic.vault-key', 'vault key');
+    await storage.set('mosaic.drive-token', 'drive token');
     const cachedVault = vi.fn<() => Promise<void>>(() => Promise.resolve());
-    const { signOut } = signOutWith(storage, { secrets: ['mosaic.vault-key'], localData: [cachedVault] });
+    const { signOut } = signOutWith(storage, { secrets: ['mosaic.drive-token'], localData: [cachedVault] });
 
     // Act
     await signOut.signOut({ discardPendingChanges: false });
 
     // Assert
-    expect(await storage.get('mosaic.vault-key')).toBeNull();
+    expect(await storage.get('mosaic.drive-token')).toBeNull();
     expect(cachedVault).toHaveBeenCalledOnce();
     await holdsNoSignInSecrets(storage);
   });
@@ -257,8 +260,8 @@ describe('SignOut.pendingChanges', () => {
 });
 
 describe('SIGN_OUT_SECRETS', () => {
-  it('given a signed-in device, when the secrets sign-out removes are listed, then they are its session and its keys', () => {
+  it("given a signed-in device, when the secrets sign-out removes are listed, then they are its session, its keys and the vault's keys", () => {
     // Assert
-    expect(SIGN_OUT_SECRETS).toEqual([DEVICE_SESSION_SECRET, DEVICE_KEYS_SECRET]);
+    expect(SIGN_OUT_SECRETS).toEqual([DEVICE_SESSION_SECRET, DEVICE_KEYS_SECRET, VAULT_KEYS_SECRET]);
   });
 });

@@ -1,5 +1,6 @@
 /**
- * The messages of mosaic-api's identity and account endpoints (its `IdentityMessages` and `AccountMessages`), which say which refusal an answer is.
+ * The messages of mosaic-api's identity, account and vault endpoints (its `IdentityMessages`, `AccountMessages` and
+ * `VaultMessages`), which say which refusal an answer is.
  * They are the server's contract: change them only together with the server.
  */
 export const SERVER_MESSAGES = {
@@ -50,6 +51,7 @@ export const SERVER_MESSAGES = {
   closeEmailUnknown:
     "Mosaic does not know this account's email yet. Sign in again, then close the account. Nothing was deleted.",
   closeUnavailable: 'The account cannot be closed right now. Nothing was deleted. Try again later.',
+  agentDeviceCannotCreateVault: 'An agent device cannot create the vault. Use a full device.',
 } as const;
 
 /** The registration's fields that the server can refuse, and the messages that name each one. */

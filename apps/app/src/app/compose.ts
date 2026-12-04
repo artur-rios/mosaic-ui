@@ -13,6 +13,7 @@ import { createSignInStore } from '../stores/sign-in-store';
 import { createSignOutStore } from '../stores/sign-out-store';
 import { createThemeStore, type PreferenceStorage } from '../stores/theme-store';
 import { createUpdateStore } from '../stores/update-store';
+import { createVaultSetupStore } from '../stores/vault-setup-store';
 import type { AppContextValue } from './context';
 
 /** What the stores read from the browser at start. */
@@ -101,12 +102,15 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     // The web version's Google re-authentication to close the account comes back through the same callback.
     closeAccount: (answer) => closeAccount.getState().completeGoogle(answer),
   });
+  // Creating the vault's keys (UC-09), where a device signed in to an account without a vault goes on to.
+  const vaultSetup = createVaultSetupStore({ creation: services.vaultCreation });
   // Once the device holds no session, the sign-in screens start over rather than lead on to the vault as they did.
-  // What the account screen showed is forgotten with it.
+  // What the account screen showed is forgotten with it, and so is a vault being created.
   function forgetSignIns() {
     signIn.getState().restart();
     googleSignIn.getState().cancel();
     account.getState().forget();
+    void vaultSetup.getState().cancel();
   }
   // A renewal that finds the session ended (UC-05 AF-01, AF-02) asks to sign in again.
   services.onSessionEnded(() => {
@@ -129,6 +133,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
       signOut,
       account,
       closeAccount,
+      vaultSetup,
     },
   };
 }

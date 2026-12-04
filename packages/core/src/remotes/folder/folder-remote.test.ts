@@ -10,6 +10,7 @@ import { RemoteBadResponseError, RemoteUnavailableError } from '../errors';
 import type { ItemUpload } from '../remote';
 import { encodeItemFile } from './folder-files';
 import { FolderRemote } from './folder-remote';
+import { sampleEnvelopes } from '../../testing/sample-vault';
 
 const folders: string[] = [];
 
@@ -137,7 +138,7 @@ describe('FolderRemote', () => {
     const remote = new FolderRemote(new NodeVaultStore(join(folder, 'not-a-folder')));
 
     // Act
-    const act = remote.putEnvelopes({ passphrase: new Uint8Array([1]), recovery: new Uint8Array([2]) });
+    const act = remote.putEnvelopes(sampleEnvelopes());
 
     // Assert
     await expect(act).rejects.toThrow(RemoteUnavailableError);

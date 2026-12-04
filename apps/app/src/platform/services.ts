@@ -12,7 +12,10 @@ import {
   ServerClient,
   ServerRemote,
   SignOut,
+  VaultCreation,
+  VaultKeyStore,
   type AccountCache,
+  type Argon2idLimits,
   type DeviceKeys,
   type ExclusiveLock,
   type FetchLike,
@@ -102,6 +105,11 @@ export interface AppServices {
    * removes what signing out removes. Null without a server.
    */
   readonly closeAccount: (() => Promise<CloseAccount>) | null;
+  /**
+   * Creating the vault's keys (UC-09) on the configured server: the envelopes and the content keys go to the server,
+   * and the keys into secure storage. Null without a server, until a folder or a drive can be the remote (UC-56).
+   */
+  readonly vaultCreation: (() => VaultCreation) | null;
   readonly notifier: Notifier;
   /** Null on the platforms without one. */
   readonly updater: Updater | null;
@@ -113,6 +121,8 @@ export interface AppServicesOptions {
   platform: PlatformAdapters;
   /** The changes waiting to upload, which signing out warns about: none until sync (UC-15). */
   pendingUploads?: PendingUploads;
+  /** The Argon2id limits of new vault envelopes: libsodium's moderate ones, or lighter ones in tests. */
+  argon2idLimits?: Argon2idLimits;
 }
 
 /** What `once` makes: the shared value, and a way to forget it so the next call opens it again. */
@@ -147,6 +157,7 @@ export function createAppServices({
   buildConfig,
   platform,
   pendingUploads = noPendingUploads,
+  argon2idLimits,
 }: AppServicesOptions): AppServices {
   const { serverUrl } = buildConfig;
   let client: ServerClient | undefined;
@@ -208,6 +219,10 @@ export function createAppServices({
     });
     return session;
   };
+  const serverRemote = (baseUrl: string): ServerRemote => {
+    remote ??= new ServerRemote(serverClient(baseUrl));
+    return remote;
+  };
   const serverClient = (baseUrl: string): ServerClient => {
     client ??= new ServerClient({
       baseUrl,
@@ -221,13 +236,7 @@ export function createAppServices({
     version,
     platform: platform.kind,
     serverUrl,
-    server:
-      serverUrl === null
-        ? null
-        : () => {
-            remote ??= new ServerRemote(serverClient(serverUrl));
-            return remote;
-          },
+    server: serverUrl === null ? null : () => serverRemote(serverUrl),
     accounts: serverUrl === null ? null : () => accountsOf(serverUrl),
     googleIdentity:
       serverUrl === null
@@ -278,6 +287,16 @@ export function createAppServices({
               close: (reauth) => accountsOf(serverUrl).closeAccount(reauth),
               localData: [() => accountCache.clear()],
               onClosed: deviceKeys.forget,
+            }),
+    vaultCreation:
+      serverUrl === null
+        ? null
+        : () =>
+            new VaultCreation({
+              // Authenticated, on the same client: the access token is renewed first when it has expired.
+              remote: () => serverRemote(serverUrl),
+              keys: async () => new VaultKeyStore(await secureStorage()),
+              limits: argon2idLimits,
             }),
     notifier: platform.notifier,
     updater: platform.updater ?? null,

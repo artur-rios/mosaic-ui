@@ -8,5 +8,6 @@ export * from './memory-secure-storage';
 export * from './memory-vault-store';
 export * from './recording-notifier';
 export * from './remote-contract';
+export * from './sample-vault';
 export * from './secure-storage-contract';
 export * from './vault-store-contract';

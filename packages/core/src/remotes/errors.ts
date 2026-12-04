@@ -14,6 +14,16 @@ export class RemoteConflictError extends MosaicError {
   }
 }
 
+/**
+ * The remote already holds a vault's keys (UC-09 AF-03): another device created the vault meanwhile, so this one
+ * unlocks it (UC-10) rather than creating a second.
+ */
+export class RemoteVaultExistsError extends MosaicError {
+  constructor() {
+    super('remote-vault-exists', "The remote already holds this vault's keys.");
+  }
+}
+
 /** The remote could not be reached: offline, refused connection, a folder that is gone, a server error. */
 export class RemoteUnavailableError extends MosaicError {
   constructor(options?: ErrorOptions) {

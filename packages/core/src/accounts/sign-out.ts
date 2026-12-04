@@ -8,6 +8,7 @@ import {
   RemoteUnavailableError,
 } from '../remotes/errors';
 import { InvalidServerAddressError } from '../remotes/server/server-client';
+import { VAULT_KEYS_SECRET } from '../vault/vault-keys';
 import { DEVICE_SESSION_SECRET, DeviceSessionStore } from './device-session-store';
 import { NotSignedInError, PendingChangesError, SessionEndedError, TooManyAttemptsError } from './errors';
 
@@ -24,14 +25,15 @@ export const noPendingUploads: PendingUploads = { count: () => Promise.resolve(0
 
 /**
  * The secrets a signed-in device keeps in secure storage that signing out removes (UC-06 step 3), by their names:
- * its device session, and its own key pairs.
+ * its device session, its own key pairs, and the vault key and the content keys (UC-09 step 5, UC-10 step 4).
  *
  * The key pairs go with the session because the server registers them with the device at each sign-in (FR-AC-09):
  * the next sign-in registers a new device, and a device makes its key pairs when it joins a vault (UC-10 step 4), so
- * nothing is lost and no key that was sealed to the signed-out device stays behind. The vault key and the content keys
- * (UC-09, UC-10) join this list through `SignOutOptions.secrets` when they exist.
+ * nothing is lost and no key that was sealed to the signed-out device stays behind. The vault's keys go too: the next
+ * sign-in unlocks the vault again with its passphrase (UC-10). Closing the account (UC-08) and a session found ended
+ * (UC-05) remove the same list.
  */
-export const SIGN_OUT_SECRETS: readonly string[] = [DEVICE_SESSION_SECRET, DEVICE_KEYS_SECRET];
+export const SIGN_OUT_SECRETS: readonly string[] = [DEVICE_SESSION_SECRET, DEVICE_KEYS_SECRET, VAULT_KEYS_SECRET];
 
 /**
  * What became of the device's session on the server: `ended` by this sign-out or before it; `not-ended` when the
@@ -60,7 +62,7 @@ export interface SignOutOptions extends DeviceData {
 
 /** What a device holds for its account beyond the sign-in secrets, which signing out and closing remove too. */
 export interface DeviceData {
-  /** Further secrets to remove, by their names in secure storage: the vault key and the content keys, later. */
+  /** Further secrets to remove, by their names in secure storage, beyond SIGN_OUT_SECRETS: drive tokens, later. */
   secrets?: readonly string[];
   /** Further local data to remove: the account details kept for the account screen, the cached vault, later. */
   localData?: readonly (() => Promise<void>)[];
@@ -68,8 +70,8 @@ export interface DeviceData {
 
 /**
  * Removes everything the device holds for its account from `storage` and its local data (UC-06 step 3, UC-08 step 5):
- * its session and its keys (SIGN_OUT_SECRETS), the further `secrets`, then each of `localData`. Secrets of other
- * features stay, and so does the vault folder of an installed app.
+ * its session, its keys and the vault's keys (SIGN_OUT_SECRETS), the further `secrets`, then each of `localData`.
+ * Secrets of other features stay, and so does the vault folder of an installed app.
  */
 export async function removeDeviceData(storage: SecureStorage, { secrets = [], localData = [] }: DeviceData = {}) {
   for (const name of [...SIGN_OUT_SECRETS, ...secrets]) {

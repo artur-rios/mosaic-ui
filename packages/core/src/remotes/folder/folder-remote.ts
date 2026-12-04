@@ -1,8 +1,16 @@
 import { MosaicError } from '../../errors';
 import { sha256Hex, toHex } from '../../encoding';
 import type { VaultStore } from '../../storage/vault-store';
-import { RemoteConflictError, RemoteUnavailableError } from '../errors';
-import type { ChangeFeed, ItemRevision, ItemUpload, Remote, VaultEnvelopes, WrappedContentKey } from '../remote';
+import { RemoteConflictError, RemoteUnavailableError, RemoteVaultExistsError } from '../errors';
+import type {
+  ChangeFeed,
+  ItemRevision,
+  ItemUpload,
+  NewVault,
+  Remote,
+  VaultEnvelopes,
+  WrappedContentKey,
+} from '../remote';
 import { decodeEnvelopes, decodeItemFile, encodeEnvelopes, encodeItemFile } from './folder-files';
 
 // A folder remote (FR-RM-02, FR-RM-04): the vault's encrypted items, envelopes and content keys as files in a
@@ -13,8 +21,11 @@ import { decodeEnvelopes, decodeItemFile, encodeEnvelopes, encodeItemFile } from
 //   vault/envelopes  the passphrase and recovery envelopes
 //   keys/<key id>    each content key, wrapped by the vault key
 //
-// Not here yet (UC-56): the short lock that makes a conditional upload safe against another program writing at
-// the same moment, watching the folder for the other program's changes, and an index instead of reading every
+// A vault's creation writes its content keys first and its envelopes last, so the envelopes file says the vault exists
+// only once everything it needs is there.
+//
+// Not here yet (UC-56): the short lock that makes a vault's creation, and a conditional upload, safe against another
+// device or program writing at the same moment, watching the folder for the other program's changes, and an index instead of reading every
 // item file to find an item's current revision.
 
 const ITEMS = 'items';
@@ -96,6 +107,18 @@ export class FolderRemote implements Remote {
     return guard(async () => {
       const current = (await this.currentRevisions()).get(itemId);
       return current === undefined ? false : this.files.delete(`${ITEMS}/${current.revision.revision}`);
+    });
+  }
+
+  createVault(vault: NewVault): Promise<void> {
+    return guard(async () => {
+      if ((await this.files.stat(ENVELOPES)) !== null) {
+        throw new RemoteVaultExistsError();
+      }
+      for (const key of vault.contentKeys) {
+        await this.files.write(keyPath(key.keyId), key.wrappedKey);
+      }
+      await this.files.write(ENVELOPES, encodeEnvelopes(vault.envelopes));
     });
   }
 
