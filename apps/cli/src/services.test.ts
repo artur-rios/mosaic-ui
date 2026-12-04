@@ -273,6 +273,34 @@ describe('createNodeServices', () => {
     expect(await node.pendingUploads.count()).toBe(0);
   });
 
+  it('given MOSAIC_CLI_SERVER_URL, when the vault is unlocked, then its envelopes are read from that server with the access token (UC-10)', async () => {
+    // Arrange
+    const requests: { url: string; method: string | undefined; authorization: string | null }[] = [];
+    const fetch: FetchLike = (url, init) => {
+      requests.push({ url, method: init.method, authorization: new Headers(init.headers).get('Authorization') });
+      return Promise.resolve(
+        new Response('{"errors":["This account has no vault yet. Create it in the Mosaic app."]}', { status: 404 }),
+      );
+    };
+    const { services: node } = await services({
+      env: {
+        MOSAIC_CLI_DATA_DIR: join(await temporaryFolder(), 'data'),
+        MOSAIC_CLI_SERVER_URL: 'http://localhost:8080',
+      },
+      fetch,
+    });
+    const session = { accessToken: () => Promise.resolve('access-token'), refused: () => Promise.resolve(null) };
+
+    // Act
+    const envelopes = await node.vaultRemote?.(session).getEnvelopes();
+
+    // Assert
+    expect(envelopes).toBeNull();
+    expect(requests).toEqual([
+      { url: 'http://localhost:8080/api/vault', method: 'GET', authorization: 'Bearer access-token' },
+    ]);
+  });
+
   it.each([
     ['linux', 'Linux'],
     ['win32', 'Windows'],

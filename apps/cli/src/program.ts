@@ -14,6 +14,7 @@ import {
 import { formatRenewSession, renewSession } from './commands/session';
 import { formatSignIn, signIn, type SignInOptions } from './commands/sign-in';
 import { formatSignOut, signOut, type SignOutOptions } from './commands/sign-out';
+import { formatUnlockVault, unlockVault, type UnlockVaultOptions } from './commands/vault';
 import { EXIT_CODES, Output, UsageError, type Streams } from './output';
 import type { Services } from './services';
 
@@ -187,6 +188,34 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     .action(async (options: Omit<ResetPasswordOptions, 'input'>) => {
       const { input } = program.opts<{ input: boolean }>();
       output.result(await resetPassword(services, { ...options, input }), formatResetPassword);
+    });
+
+  const vault = program.command('vault').description('the vault of the account this CLI is signed in to');
+
+  vault
+    .command('unlock')
+    .description(
+      "join the account's vault as a full device with the vault passphrase; its keys stay in the keychain, so it is asked once",
+    )
+    .option(
+      '--passphrase-stdin',
+      'read the vault passphrase from standard input; without it the passphrase is asked at a terminal, without echo',
+    )
+    .addHelpText(
+      'after',
+      [
+        '',
+        'Examples:',
+        '  mosaic vault unlock',
+        '  printf %s "$PASSPHRASE" | mosaic vault unlock --json --no-input --passphrase-stdin',
+      ].join('\n'),
+    )
+    .action(async (options: Omit<UnlockVaultOptions, 'input'>) => {
+      const { input } = program.opts<{ input: boolean }>();
+      const report = await unlockVault(services, { ...options, input }, (code, message) => {
+        output.warning(code, message);
+      });
+      output.result(report, formatUnlockVault);
     });
 
   const session = program.command('session').description("this CLI's device session");

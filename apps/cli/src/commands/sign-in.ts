@@ -231,11 +231,11 @@ export async function signIn(services: Services, options: SignInOptions, warn: W
 
 /**
  * The sign-in for people. A vault is created in the app, which shows the recovery key once and asks for it to be
- * written down (UC-09), never here: the CLI joins a vault that exists (FR-CL-06, UC-70).
+ * written down (UC-09), never here: the CLI joins a vault that exists with its passphrase (FR-CL-06, UC-70, UC-10).
  */
 export function formatSignIn(report: SignInReport): string {
   const next = report.hasVault
-    ? 'Unlocking the vault is not available in this version yet.'
-    : 'This account has no vault yet: create it in the Mosaic app, then join it from here.';
+    ? 'This account has a vault: unlock it on this device with `mosaic vault unlock`.'
+    : 'This account has no vault yet: create it in the Mosaic app, then join it from here with `mosaic vault unlock`.';
   return `Signed in: this device is ${report.deviceId} in account ${report.accountId}.\n${next}`;
 }

@@ -25,7 +25,10 @@ export const EXIT_CODES = {
    * expired, or the server does not know the account's email yet (UC-08): sign in again.
    */
   signInNeeded: 7,
-  /** The remote refused the request, or answered something unexpected. */
+  /**
+   * The remote refused the request, or answered something unexpected; or the vault passphrase does not open the vault,
+   * or the account has no vault to unlock.
+   */
   remoteRefused: 8,
 } as const;
 
@@ -65,6 +68,11 @@ const CODE_EXIT: Readonly<Record<string, number>> = {
   'reset-link-unusable': EXIT_CODES.remoteRefused,
   'password-reset-refused': EXIT_CODES.remoteRefused,
   'passwords-differ': EXIT_CODES.usage,
+  'passphrase-empty': EXIT_CODES.usage,
+  'vault-secret-wrong': EXIT_CODES.remoteRefused,
+  'vault-not-found': EXIT_CODES.remoteRefused,
+  'wrapped-key-unreadable': EXIT_CODES.remoteRefused,
+  'personal-key-unknown': EXIT_CODES.notAvailableYet,
   'invalid-server-address': EXIT_CODES.remoteRefused,
   'invalid-identifier': EXIT_CODES.remoteRefused,
 };
