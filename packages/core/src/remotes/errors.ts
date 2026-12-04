@@ -34,15 +34,20 @@ export class RemoteUnauthorizedError extends MosaicError {
   }
 }
 
-/** Any other refusal (403, 404, 413, 429...), with the HTTP status and the server's own messages. */
+/**
+ * Any other refusal (403, 404, 413, 429...), with the HTTP status, the server's own messages and, when it said, how
+ * many seconds to wait before trying again (its `Retry-After`).
+ */
 export class RemoteRefusedError extends MosaicError {
   readonly status: number;
   readonly serverErrors: readonly string[];
+  readonly retryAfterSeconds: number | null;
 
-  constructor(status: number, serverErrors: readonly string[] = []) {
+  constructor(status: number, serverErrors: readonly string[] = [], retryAfterSeconds: number | null = null) {
     super('remote-refused', `The remote refused the request (${status}).`);
     this.status = status;
     this.serverErrors = serverErrors;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 

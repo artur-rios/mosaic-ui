@@ -62,6 +62,18 @@ function serverErrors(body: string): string[] {
   }
 }
 
+/** A `Retry-After` header in seconds: a delay, or a date from now (0 once past); null when absent or unreadable. */
+function retryAfterSeconds(header: string | null): number | null {
+  if (header === null || header.trim() === '') {
+    return null;
+  }
+  if (/^\d+$/u.test(header.trim())) {
+    return Number(header.trim());
+  }
+  const date = Date.parse(header);
+  return Number.isNaN(date) ? null : Math.max(0, Math.ceil((date - Date.now()) / 1000));
+}
+
 /**
  * The HTTP plumbing of the server remote (NFR-05): every request goes over HTTPS to the configured server, with the
  * device session as a bearer token, a bound on its time, no redirects (a token never follows one elsewhere), and
@@ -99,6 +111,7 @@ export class ServerClient {
     const signal = AbortSignal.timeout(this.timeoutMs);
     let status: number;
     let text: string;
+    let retryAfter: string | null;
     try {
       const response = await this.fetch(new URL(path, this.root).href, {
         method,
@@ -108,6 +121,7 @@ export class ServerClient {
         signal,
       });
       status = response.status;
+      retryAfter = response.headers.get('Retry-After');
       text = await response.text();
     } catch (error) {
       if (signal.aborted) {
@@ -123,7 +137,7 @@ export class ServerClient {
       throw new RemoteUnavailableError();
     }
     if (status < 200 || status >= 300) {
-      throw new RemoteRefusedError(status, serverErrors(text));
+      throw new RemoteRefusedError(status, serverErrors(text), retryAfterSeconds(retryAfter));
     }
     try {
       return options.parse(text === '' ? undefined : JSON.parse(text));
