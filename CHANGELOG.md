@@ -56,3 +56,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `--json` answers `{accountId, deviceId, hasVault}`. A global `--no-input` (and any input that is not a terminal)
   makes a command fail naming the missing option instead of asking. `MOSAIC_CLI_SERVER_URL` names the server
   instead of the build's default.
+- Signing in with Google (UC-03): "Continue with Google" on the sign-in screen, and on the invitation's form once
+  the privacy notice is accepted, which registers with the invitation's code. The web version goes to Google's page
+  and back to `/sign-in/google`; the Windows and Linux apps sign in in the system browser through a loopback
+  redirect, with PKCE; the Android app uses Credential Manager's Google account sheet. Each attempt asks Google for a
+  new ID token bound to a new nonce, and none of Google's code is loaded. The app says when Mosaic is invite-only,
+  when the email already has a password account, when Google has not verified the email, when signing in with Google
+  is unavailable and how long to wait after too many attempts; cancelling at Google goes back with nothing wrong.
+  Google is offered only where the build names the platform's client: `VITE_GOOGLE_CLIENT_ID` (web and Android),
+  `VITE_GOOGLE_DESKTOP_CLIENT_ID` and `VITE_GOOGLE_DESKTOP_CLIENT_SECRET` (Windows, Linux and the CLI).
+- `mosaic sign-in --google` (UC-03): prints the address of Google's sign-in page and signs in once the browser comes
+  back to a loopback port; `--invitation-code` registers with an invitation. It fails under `--no-input` or without
+  a terminal, and in a build without the Google desktop client.

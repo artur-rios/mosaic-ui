@@ -24,8 +24,17 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
 ```
 
 - `npm run dev` needs only Node.js. Its build-time values are `VITE_MOSAIC_API_URL` (the server's address; without
-  it the app says no server is configured), `VITE_GOOGLE_CLIENT_ID`, `VITE_DROPBOX_APP_KEY` and
-  `VITE_MICROSOFT_CLIENT_ID`. All four are public: never put a secret in a `VITE_*` value.
+  it the app says no server is configured), `VITE_GOOGLE_CLIENT_ID`, `VITE_GOOGLE_DESKTOP_CLIENT_ID`,
+  `VITE_GOOGLE_DESKTOP_CLIENT_SECRET`, `VITE_DROPBOX_APP_KEY` and `VITE_MICROSOFT_CLIENT_ID`. All are public: never
+  put a real secret in a `VITE_*` value. The desktop client's "secret" is one Google issues to installed apps without
+  treating it as one: anyone can read it in the app.
+- Signing in with Google needs Google's OAuth clients: `VITE_GOOGLE_CLIENT_ID` is the web client, which the web
+  version signs in with (Google redirects it back to `/sign-in/google`, so each web origin is one of the client's
+  redirect URIs) and whose ID tokens the Android app asks Credential Manager for (with an Android client for the
+  app's package and signing key in the same Google Cloud project). `VITE_GOOGLE_DESKTOP_CLIENT_ID` and
+  `VITE_GOOGLE_DESKTOP_CLIENT_SECRET` are the "Desktop app" client of the Windows and Linux apps and the CLI, which
+  sign in in the system browser through a loopback redirect. Where a platform's client is not set, the app does not
+  offer Google. The server's Heimdall must accept both clients' ID tokens (`HEIMDALL_GOOGLE_CLIENT_IDS`).
 - `npx tauri dev` also needs Rust (the release `apps/app/src-tauri/rust-toolchain.toml` pins; rustup installs it) and,
   on Linux, WebKitGTK and its development files
   ([Tauri's prerequisites](https://v2.tauri.app/start/prerequisites/): `libwebkit2gtk-4.1-dev`,
@@ -45,6 +54,7 @@ mosaic --version
 mosaic --help
 mosaic about --json
 mosaic sign-in --email ada@example.com
+mosaic sign-in --google
 printf %s "$PASSWORD" | mosaic sign-in --json --no-input --email ada@example.com --password-stdin --code 123456
 ```
 
@@ -52,6 +62,12 @@ printf %s "$PASSWORD" | mosaic sign-in --json --no-input --email ada@example.com
 standard input with `--password-stdin`, never from an argument. When the account asks for a second factor, it asks
 for the code at a terminal, or takes `--code` or `--recovery-code` on the same command. `--no-input`, or input that
 is not a terminal, makes any command fail naming the option that is missing instead of asking.
+
+`mosaic sign-in --google` signs in with Google instead: it prints the address of Google's sign-in page, and once
+you sign in there, the browser comes back to a port of this computer and the CLI goes on. `--invitation-code`
+registers with an invitation's code where Mosaic is invite-only. It needs you at a browser, so it fails under
+`--no-input` or without a terminal, and in a build without the Google desktop client (`VITE_GOOGLE_DESKTOP_CLIENT_ID`
+and `VITE_GOOGLE_DESKTOP_CLIENT_SECRET`).
 
 `--json`, before or after the command, makes every answer machine-readable: the result as JSON on stdout and exit
 status 0, or `{"error":{"code","message"}}` on stderr and a non-zero status. Warnings go to stderr, so stdout holds the
