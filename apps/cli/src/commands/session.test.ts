@@ -3,6 +3,7 @@ import {
   DeviceSessionStore,
   RemoteUnavailableError,
   SessionEndedError,
+  TooManyAttemptsError,
   type DeviceSession,
 } from '@mosaic/core';
 import { MemorySecureStorage } from '@mosaic/core/testing';
@@ -104,6 +105,18 @@ describe('renewSession', () => {
 
     // Assert
     await expect(act).rejects.toBeInstanceOf(RemoteUnavailableError);
+    expect(await new DeviceSessionStore(storage).load()).toEqual(STORED);
+  });
+
+  it('given too many renewals, when renewed, then it fails with the wait and the session is kept (NFR-08)', async () => {
+    // Arrange
+    const { services, storage } = await setup({ renew: () => Promise.reject(new TooManyAttemptsError(42)) });
+
+    // Act
+    const act = renewSession(services, warn);
+
+    // Assert
+    await expect(act).rejects.toMatchObject({ code: 'too-many-attempts', retryAfterSeconds: 42 });
     expect(await new DeviceSessionStore(storage).load()).toEqual(STORED);
   });
 

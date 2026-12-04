@@ -6,7 +6,7 @@ import { MemorySecureStorage } from '../testing/memory-secure-storage';
 import type { DeviceSession } from './accounts-client';
 import { DeviceSessionStore } from './device-session-store';
 import { DEFAULT_RENEWAL_MARGIN_MS, DeviceSessions, type ExclusiveLock } from './device-sessions';
-import { NotSignedInError, SessionEndedError } from './errors';
+import { NotSignedInError, SessionEndedError, TooManyAttemptsError } from './errors';
 
 const NOW = new Date('2026-12-04T12:00:00Z');
 
@@ -288,5 +288,61 @@ describe('DeviceSessions.renew', () => {
     await expect(act).rejects.toThrow('boom');
     expect(await store.load()).toEqual(sessionNumbered(1));
     expect(ended).not.toHaveBeenCalled();
+  });
+});
+
+describe('DeviceSessions, when the server limits renewals (NFR-08)', () => {
+  it('given a renewal refused for too many attempts, when the token is asked for, then the stored one is answered and the session kept, as offline (AF-03)', async () => {
+    // Arrange
+    const { sessions, renew, store, clock, ended } = await bed(sessionNumbered(1));
+    renew.mockRejectedValueOnce(new TooManyAttemptsError(30));
+    clock.advance(20 * 60_000);
+
+    // Act
+    const token = await sessions.accessToken();
+
+    // Assert
+    expect(token).toBe('access-1');
+    expect(await store.load()).toEqual(sessionNumbered(1));
+    expect(ended).not.toHaveBeenCalled();
+  });
+
+  it('given a renewal refused with a wait, when the token is asked for during the wait, then the server is not asked again until it is over', async () => {
+    // Arrange
+    const { sessions, renew, clock } = await bed(sessionNumbered(1));
+    renew.mockRejectedValueOnce(new TooManyAttemptsError(30));
+    clock.advance(20 * 60_000);
+    await sessions.accessToken();
+
+    // Act
+    clock.advance(29_000);
+    const duringTheWait = await sessions.accessToken();
+    const callsDuringTheWait = renew.mock.calls.length;
+    clock.advance(1_000);
+    const afterTheWait = await sessions.accessToken();
+
+    // Assert
+    expect(duringTheWait).toBe('access-1');
+    expect(callsDuringTheWait).toBe(1);
+    expect(afterTheWait).toBe('access-2');
+    expect(renew).toHaveBeenCalledTimes(2);
+  });
+
+  it('given a renewal refused with a wait, when a request is refused or a renewal asked for during it, then it fails with the time left and the session is kept', async () => {
+    // Arrange
+    const { sessions, renew, store, clock } = await bed(sessionNumbered(1));
+    renew.mockRejectedValueOnce(new TooManyAttemptsError(30));
+    const first = await sessions.refused('access-1').catch((error: unknown) => error);
+    clock.advance(10_000);
+
+    // Act
+    const second = await sessions.renew().catch((error: unknown) => error);
+
+    // Assert
+    expect(first).toBeInstanceOf(TooManyAttemptsError);
+    expect(second).toBeInstanceOf(TooManyAttemptsError);
+    expect((second as TooManyAttemptsError).retryAfterSeconds).toBe(20);
+    expect(renew).toHaveBeenCalledOnce();
+    expect(await store.load()).toEqual(sessionNumbered(1));
   });
 });

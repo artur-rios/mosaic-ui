@@ -661,6 +661,20 @@ describe('AccountsClient.renewSession', () => {
     await expect(act).rejects.toBeInstanceOf(RemoteUnavailableError);
   });
 
+  it("given too many renewals, when renewed, then fails for too many attempts with the server's wait (NFR-08)", async () => {
+    // Arrange
+    const { client } = accounts(() =>
+      answer(429, { errors: [SERVER_MESSAGES.tooManyAttempts] }, { 'Retry-After': '42' }),
+    );
+
+    // Act
+    const error = await client.renewSession('renewal-token').catch((caught: unknown) => caught);
+
+    // Assert
+    expect(error).toBeInstanceOf(TooManyAttemptsError);
+    expect((error as TooManyAttemptsError).retryAfterSeconds).toBe(42);
+  });
+
   it('given an answer missing the new renewal token, when renewed, then fails as a bad response', async () => {
     // Arrange
     const { client } = accounts(() => answer(200, { data: { ...session, renewalToken: '' } }));

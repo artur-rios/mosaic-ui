@@ -2,7 +2,7 @@ import { systemClock, type Clock } from '../platform/clock';
 import { RemoteTimeoutError, RemoteUnavailableError } from '../remotes/errors';
 import type { DeviceSession } from './accounts-client';
 import type { DeviceSessionStore } from './device-session-store';
-import { NotSignedInError, SessionEndedError } from './errors';
+import { NotSignedInError, SessionEndedError, TooManyAttemptsError } from './errors';
 
 /** Runs `task` while no other holder of the same lock runs one: the renewals of every tab of one browser, say. */
 export type ExclusiveLock = <T>(task: () => Promise<T>) => Promise<T>;
@@ -27,8 +27,16 @@ export interface DeviceSessionsOptions {
 
 const runNow: ExclusiveLock = (task) => task();
 
-function isOffline(error: unknown): boolean {
-  return error instanceof RemoteUnavailableError || error instanceof RemoteTimeoutError;
+/**
+ * A renewal that could not happen now, the session still working: the server unreachable or slow, unable to renew
+ * it (AF-03), or limiting renewals (NFR-08).
+ */
+function isDeferred(error: unknown): boolean {
+  return (
+    error instanceof RemoteUnavailableError ||
+    error instanceof RemoteTimeoutError ||
+    error instanceof TooManyAttemptsError
+  );
 }
 
 /**
@@ -39,14 +47,17 @@ function isOffline(error: unknown): boolean {
  * renewals must never leave with the same token. Renewals are therefore serialized: requests that need one at the same
  * time share it, and a renewal re-reads the stored session under the lock first, taking it as it is when another
  * holder has renewed it meanwhile. When the server cannot be reached, or Heimdall cannot answer (AF-03), the session
- * is kept and the request fails as unavailable, so the app keeps working offline; when the session has ended, it is
- * removed and `onEnded` told, so the app asks to sign in again.
+ * is kept and the request fails as unavailable, so the app keeps working offline. When the server limits renewals
+ * (429, NFR-08), the same goes, and no renewal is sent again until its `Retry-After` is over. When the session has
+ * ended, it is removed and `onEnded` told, so the app asks to sign in again.
  */
 export class DeviceSessions {
   private readonly clock: Clock;
   private readonly marginMs: number;
   private readonly lock: ExclusiveLock;
   private renewing: Promise<DeviceSession> | undefined;
+  /** Until when the server asked to wait before renewing again (ms since the epoch), after a 429. */
+  private waitUntil = 0;
 
   constructor(private readonly options: DeviceSessionsOptions) {
     this.clock = options.clock ?? systemClock;
@@ -69,7 +80,7 @@ export class DeviceSessions {
     try {
       return (await this.renewFrom(session.renewalToken)).accessToken;
     } catch (error) {
-      if (isOffline(error)) {
+      if (isDeferred(error)) {
         return session.accessToken;
       }
       throw error;
@@ -105,8 +116,15 @@ export class DeviceSessions {
     return Number.isNaN(expiresAt) || expiresAt - this.marginMs <= this.clock.now().getTime();
   }
 
-  /** Renews the session whose renewal token was `stale` when the caller read it; one renewal at a time. */
+  /**
+   * Renews the session whose renewal token was `stale` when the caller read it; one renewal at a time, and none while
+   * the server's wait after a 429 lasts.
+   */
   private renewFrom(stale: string): Promise<DeviceSession> {
+    const waitMs = this.waitUntil - this.clock.now().getTime();
+    if (waitMs > 0) {
+      return Promise.reject(new TooManyAttemptsError(Math.ceil(waitMs / 1000)));
+    }
     this.renewing ??= this.lock(async () => {
       const current = await this.options.store.load();
       if (current === null) {
@@ -123,6 +141,8 @@ export class DeviceSessions {
         if (error instanceof SessionEndedError) {
           await this.options.store.clear();
           this.options.onEnded?.();
+        } else if (error instanceof TooManyAttemptsError) {
+          this.waitUntil = this.clock.now().getTime() + error.retryAfterSeconds * 1000;
         }
         throw error;
       }
