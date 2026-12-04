@@ -13,6 +13,7 @@ import { MemorySecureStorage } from '../testing/memory-secure-storage';
 import type { DeviceSession } from './accounts-client';
 import { DEVICE_SESSION_SECRET, DeviceSessionStore } from './device-session-store';
 import { NotSignedInError, PendingChangesError, SessionEndedError, TooManyAttemptsError } from './errors';
+import { AGENT_KEYS_SECRET } from '../vault/agent-keys';
 import { VAULT_KEYS_SECRET } from '../vault/vault-keys';
 import { noPendingUploads, SIGN_OUT_SECRETS, SignOut, type PendingUploads, type SignOutOptions } from './sign-out';
 
@@ -260,8 +261,8 @@ describe('SignOut.pendingChanges', () => {
 });
 
 describe('SIGN_OUT_SECRETS', () => {
-  it("given a signed-in device, when the secrets sign-out removes are listed, then they are its session, its keys and the vault's keys", () => {
+  it("given a signed-in device, when the secrets sign-out removes are listed, then they are its session, its keys, the vault's keys and an agent's keys", () => {
     // Assert
-    expect(SIGN_OUT_SECRETS).toEqual([DEVICE_SESSION_SECRET, DEVICE_KEYS_SECRET, VAULT_KEYS_SECRET]);
+    expect(SIGN_OUT_SECRETS).toEqual([DEVICE_SESSION_SECRET, DEVICE_KEYS_SECRET, VAULT_KEYS_SECRET, AGENT_KEYS_SECRET]);
   });
 });

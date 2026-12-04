@@ -8,6 +8,7 @@ import {
   RemoteUnavailableError,
 } from '../remotes/errors';
 import { InvalidServerAddressError } from '../remotes/server/server-client';
+import { AGENT_KEYS_SECRET } from '../vault/agent-keys';
 import { VAULT_KEYS_SECRET } from '../vault/vault-keys';
 import { DEVICE_SESSION_SECRET, DeviceSessionStore } from './device-session-store';
 import { NotSignedInError, PendingChangesError, SessionEndedError, TooManyAttemptsError } from './errors';
@@ -25,7 +26,8 @@ export const noPendingUploads: PendingUploads = { count: () => Promise.resolve(0
 
 /**
  * The secrets a signed-in device keeps in secure storage that signing out removes (UC-06 step 3), by their names:
- * its device session, its own key pairs, and the vault key and the content keys (UC-09 step 5, UC-10 step 4).
+ * its device session, its own key pairs, and the vault key and the content keys (UC-09 step 5, UC-10 step 4), or an
+ * agent device's projects' keys (UC-11).
  *
  * The key pairs go with the session because the server registers them with the device at each sign-in (FR-AC-09):
  * the next sign-in registers a new device, and a device makes its key pairs when it joins a vault (UC-10 step 4), so
@@ -33,7 +35,12 @@ export const noPendingUploads: PendingUploads = { count: () => Promise.resolve(0
  * sign-in unlocks the vault again with its passphrase (UC-10). Closing the account (UC-08) and a session found ended
  * (UC-05) remove the same list.
  */
-export const SIGN_OUT_SECRETS: readonly string[] = [DEVICE_SESSION_SECRET, DEVICE_KEYS_SECRET, VAULT_KEYS_SECRET];
+export const SIGN_OUT_SECRETS: readonly string[] = [
+  DEVICE_SESSION_SECRET,
+  DEVICE_KEYS_SECRET,
+  VAULT_KEYS_SECRET,
+  AGENT_KEYS_SECRET,
+];
 
 /**
  * What became of the device's session on the server: `ended` by this sign-out or before it; `not-ended` when the

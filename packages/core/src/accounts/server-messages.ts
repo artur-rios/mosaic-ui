@@ -1,6 +1,6 @@
 /**
- * The messages of mosaic-api's identity, account and vault endpoints (its `IdentityMessages`, `AccountMessages` and
- * `VaultMessages`), which say which refusal an answer is.
+ * The messages of mosaic-api's identity, account, vault and pairing endpoints (its `IdentityMessages`,
+ * `AccountMessages`, `VaultMessages` and `PairingMessages`), which say which refusal an answer is.
  * They are the server's contract: change them only together with the server.
  */
 export const SERVER_MESSAGES = {
@@ -55,6 +55,16 @@ export const SERVER_MESSAGES = {
   vaultNotFound: 'This account has no vault yet. Create it in the Mosaic app.',
   agentDeviceCannotReadVault:
     "An agent device cannot read the vault's envelopes. It receives only its projects' keys, through pairing.",
+  agentDeviceCannotPair: 'An agent device cannot add devices. Use a full device.',
+  projectsRequired: 'Choose at least one project for an agent device.',
+  pairingNotFound: 'This code does not work. Check it, or start again on the device you pair from.',
+  pairingExpired: 'This pairing has expired. Start again on the device you pair from.',
+  pairingAlreadyRequested:
+    'Another device already asked to pair with this code. Start again on the device you pair from.',
+  agentDeviceMustBeCli: 'Only the Mosaic CLI can join as an agent device.',
+  pairingNotRequested: 'No device has asked to pair yet.',
+  pairingFinished: 'This pairing is finished: it was approved, declined, used or has expired.',
+  pairingDeclined: 'The device you pair from declined this pairing.',
 } as const;
 
 /** The registration's fields that the server can refuse, and the messages that name each one. */
