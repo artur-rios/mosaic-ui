@@ -1,5 +1,5 @@
 import { MosaicError } from '../errors';
-import type { RegistrationField, SignInField } from './server-messages';
+import type { PasswordResetField, RegistrationField, SignInField } from './server-messages';
 
 /** The invitation is invalid, used, revoked or expired (UC-01 AF-01): no account can be made with it. */
 export class InvitationUnusableError extends MosaicError {
@@ -104,5 +104,25 @@ export class GoogleEmailHasPasswordError extends MosaicError {
 export class GoogleEmailUnverifiedError extends MosaicError {
   constructor() {
     super('google-email-unverified', "Verify your Google account's email address first, then try again.");
+  }
+}
+
+/**
+ * The password-reset link no longer works (UC-04 AF-01): Heimdall does not know its token, or it was used or expired.
+ * A new link is asked for with the email.
+ */
+export class ResetLinkUnusableError extends MosaicError {
+  constructor() {
+    super('reset-link-unusable', 'This link no longer works. Ask for a new one.');
+  }
+}
+
+/** Fields of a password reset the server refused (UC-04 AF-02), each with its message, in Mosaic's words. */
+export class PasswordResetRefusedError extends MosaicError {
+  readonly fields: Readonly<Partial<Record<PasswordResetField, string>>>;
+
+  constructor(fields: Partial<Record<PasswordResetField, string>>) {
+    super('password-reset-refused', Object.values(fields).join(' '));
+    this.fields = fields;
   }
 }
