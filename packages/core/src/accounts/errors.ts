@@ -68,3 +68,41 @@ export class TooManyAttemptsError extends MosaicError {
     this.retryAfterSeconds = retryAfterSeconds;
   }
 }
+
+/**
+ * Google sign-in did not work (UC-03 AF-02): Google's token was invalid, expired or already used, or Google's own
+ * answer was not one Mosaic could use. A new attempt gets a new token.
+ */
+export class GoogleSignInFailedError extends MosaicError {
+  constructor(options?: ErrorOptions) {
+    super('google-sign-in-failed', 'Google sign-in did not work. Try again.', options);
+  }
+}
+
+/** The person closed Google's prompt or said no to it (UC-03 AF-03): back to the sign-in screen, nothing said. */
+export class GoogleSignInCancelledError extends MosaicError {
+  constructor() {
+    super('google-sign-in-cancelled', 'Google sign-in was cancelled.');
+  }
+}
+
+/** The Google account has no identity on the server, and no valid invitation came with it (UC-03 AF-01). */
+export class InviteOnlyError extends MosaicError {
+  constructor() {
+    super('invite-only', 'Mosaic is invite-only for now. Use the link in your invitation to register.');
+  }
+}
+
+/** The Google account's email already has a password identity on the server: sign in with the password (UC-02). */
+export class GoogleEmailHasPasswordError extends MosaicError {
+  constructor() {
+    super('google-email-has-password', 'This email already has an account. Sign in with your password.');
+  }
+}
+
+/** Google has not verified the Google account's email, so no account is made for it yet. */
+export class GoogleEmailUnverifiedError extends MosaicError {
+  constructor() {
+    super('google-email-unverified', "Verify your Google account's email address first, then try again.");
+  }
+}

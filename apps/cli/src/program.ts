@@ -1,7 +1,7 @@
 import { Command, CommanderError } from 'commander';
 
 import { about, formatAbout } from './commands/about';
-import { formatSignIn, signIn } from './commands/sign-in';
+import { formatSignIn, signIn, type SignInOptions } from './commands/sign-in';
 import { EXIT_CODES, Output, UsageError, type Streams } from './output';
 import type { Services } from './services';
 
@@ -47,7 +47,9 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
 
   program
     .command('sign-in')
-    .description('sign this CLI in as a full device with an email and a password, keeping its session in the keychain')
+    .description(
+      'sign this CLI in as a full device with an email and a password, or with Google, keeping its session in the keychain',
+    )
     .option('--email <email>', 'the email to sign in with; asked when omitted at a terminal')
     .option(
       '--password-stdin',
@@ -55,16 +57,22 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     )
     .option('--code <code>', 'the code from your authenticator app or email, when the account asks for one')
     .option('--recovery-code <code>', 'one of your recovery codes, instead of --code')
+    .option('--google', 'sign in with Google in a browser instead of a password; needs a terminal')
+    .option(
+      '--invitation-code <code>',
+      "with --google: your invitation's code, to register where Mosaic is invite-only",
+    )
     .addHelpText(
       'after',
       [
         '',
         'Examples:',
         '  mosaic sign-in --email ada@example.com',
+        '  mosaic sign-in --google',
         '  printf %s "$PASSWORD" | mosaic sign-in --json --no-input --email ada@example.com --password-stdin --code 123456',
       ].join('\n'),
     )
-    .action(async (options: { email?: string; passwordStdin?: boolean; code?: string; recoveryCode?: string }) => {
+    .action(async (options: Omit<SignInOptions, 'input'>) => {
       const { input } = program.opts<{ input: boolean }>();
       const report = await signIn(services, { ...options, input }, (code, message) => {
         output.warning(code, message);

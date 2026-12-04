@@ -3,15 +3,13 @@ import { Navigate } from 'react-router';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
+import type { GoogleSignInState } from '../stores/google-sign-in-store';
 import type { SignInProblem, SignInState } from '../stores/sign-in-store';
 import { Field } from './Field';
-import { VAULT_SETUP_PATH } from './InvitationScreen';
+import { GoogleSignIn } from './GoogleSignIn';
+import { SIGN_IN_PATH, UNLOCK_VAULT_PATH, VAULT_SETUP_PATH } from './paths';
 
-/** Where signing in starts (UC-02). */
-export const SIGN_IN_PATH = '/sign-in';
-
-/** Where a signed-in device whose account has a vault goes next: unlocking it (UC-10). */
-export const UNLOCK_VAULT_PATH = '/vault/unlock';
+export { SIGN_IN_PATH, UNLOCK_VAULT_PATH } from './paths';
 
 function describeProblem(problem: SignInProblem): string {
   switch (problem.kind) {
@@ -153,13 +151,16 @@ function ChallengeForm({ store }: FormProps) {
 
 export interface SignInScreenProps {
   store: StoreApi<SignInState>;
+  /** Signing in with Google instead (UC-03), where the app offers it. */
+  google?: StoreApi<GoogleSignInState>;
 }
 
 /**
  * Signing in with a password (UC-02): the email and the password, then Heimdall's two-factor challenge when it asks
  * for one, then on to the vault: creating it (UC-09) when the account has none, unlocking it (UC-10) when it has.
+ * Signing in with Google (UC-03) is offered beside the password where the app has a Google client for its platform.
  */
-export function SignInScreen({ store }: SignInScreenProps) {
+export function SignInScreen({ store, google }: SignInScreenProps) {
   const status = useStore(store, (state) => state.status);
 
   if (status.state === 'signed-in') {
@@ -171,6 +172,9 @@ export function SignInScreen({ store }: SignInScreenProps) {
       <h1>Sign in to Mosaic</h1>
       {status.state === 'no-server' ? <p role="alert">This app has no server to sign in to.</p> : null}
       <CredentialsForm store={store} />
+      {google === undefined || status.state !== 'credentials' ? null : (
+        <GoogleSignIn store={google} invitationCode={null} returnTo={SIGN_IN_PATH} />
+      )}
       <ChallengeForm store={store} />
     </section>
   );

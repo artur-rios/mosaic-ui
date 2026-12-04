@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { build } from 'vite';
 
 import { startServerEnvironment, stopServerEnvironment } from './support/environment';
+import { E2E_GOOGLE_CLIENT_ID } from './support/fake-google';
 import { mosaicApiImage, mosaicApiSource } from './support/mosaic-api-image';
 import { WEB_ORIGIN, WEB_PORT } from './support/web-origin';
 import { startWebServer } from './support/web-server';
@@ -27,8 +28,10 @@ function close(server: Server): Promise<void> {
 export default async function globalSetup(): Promise<() => Promise<void>> {
   const environment = await startServerEnvironment(await mosaicApiImage(mosaicApiSource(process.env)));
   try {
-    // The app's build reads its server address from the environment, as the web image's build does.
+    // The app's build reads its server address and Google client from the environment, as the web image's build
+    // does. The Google client is the suite's own: the journeys fake Google's page (support/fake-google.ts).
     process.env.VITE_MOSAIC_API_URL = WEB_ORIGIN;
+    process.env.VITE_GOOGLE_CLIENT_ID = E2E_GOOGLE_CLIENT_ID;
     await build({
       root: APP_ROOT,
       configFile: join(APP_ROOT, 'vite.config.ts'),

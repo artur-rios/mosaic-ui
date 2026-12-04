@@ -23,6 +23,13 @@ async function loadPlatform(kind: PlatformKind): Promise<PlatformAdapters> {
       storage: browserStorage(navigator),
       indexedDB: globalThis.indexedDB,
       subtle: globalThis.crypto.subtle,
+      google: {
+        origin: window.location.origin,
+        storage: sessionStorage,
+        assign: (url) => {
+          window.location.assign(url);
+        },
+      },
     });
   }
   // Only the Tauri shell loads its plugins' code.

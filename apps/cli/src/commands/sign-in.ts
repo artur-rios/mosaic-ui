@@ -2,9 +2,11 @@ import {
   DeviceSessionStore,
   loadOrCreateDeviceKeys,
   MosaicError,
+  randomToken,
   SignInRefusedError,
   TwoFactorCodeWrongError,
   type DeviceDescription,
+  type SecureStorage,
   type SignedIn,
   type TwoFactorChallenge,
 } from '@mosaic/core';
@@ -20,6 +22,10 @@ export interface SignInOptions {
   passwordStdin?: boolean;
   code?: string;
   recoveryCode?: string;
+  /** Sign in with Google instead of a password (UC-03). */
+  google?: boolean;
+  /** The invitation's code, to register with Google where the server is invite-only. */
+  invitationCode?: string;
   /** False with --no-input: never ask (FR-CL-10). */
   input: boolean;
 }
@@ -103,6 +109,69 @@ async function answerChallenge(
   }
 }
 
+function cliDevice(services: Services, keys: Awaited<ReturnType<typeof loadOrCreateDeviceKeys>>): DeviceDescription {
+  return {
+    name: `Mosaic CLI on ${services.devicePlatform}`,
+    platform: services.devicePlatform,
+    client: 'Cli',
+    encryptionPublicKey: keys.encryptionPublicKey,
+    signingPublicKey: keys.signingPublicKey,
+  };
+}
+
+async function signedInReport(storage: SecureStorage, signedIn: SignedIn): Promise<SignInReport> {
+  await new DeviceSessionStore(storage).save(signedIn.session);
+  return { accountId: signedIn.session.accountId, deviceId: signedIn.session.deviceId, hasVault: signedIn.hasVault };
+}
+
+/**
+ * `sign-in --google` (UC-03): the person opens the address shown in a browser and signs in to Google, which
+ * redirects back to a port of this computer with a code; the CLI exchanges it for Google's ID token and sends that
+ * to the server once, with this device's keys. It needs a person at a browser: with --no-input or without a
+ * terminal it fails, naming the password sign-in instead (FR-CL-10).
+ */
+async function signInWithGoogle(
+  services: Services,
+  accounts: () => SignInAccounts,
+  options: SignInOptions,
+  warn: Warn,
+): Promise<SignInReport> {
+  if (
+    options.email !== undefined ||
+    options.passwordStdin === true ||
+    options.code !== undefined ||
+    options.recoveryCode !== undefined
+  ) {
+    throw new UsageError('Pass --google without --email, --password-stdin, --code or --recovery-code.');
+  }
+  if (services.google === null) {
+    throw new MosaicError(
+      'google-not-configured',
+      'This CLI was built without a Google client: sign in with --email and a password instead.',
+    );
+  }
+  if (!options.input || !services.terminal.interactive) {
+    throw new UsageError(
+      'Signing in with Google needs you at a browser: run it at a terminal without --no-input, or sign in with --email and --password-stdin.',
+    );
+  }
+  const storage = requireSecureStorage(await services.chooseSecureStorage(warn));
+  const device = cliDevice(services, await loadOrCreateDeviceKeys(storage));
+  const code = options.invitationCode?.trim() ?? '';
+  // A new nonce, and so a new Google token, for every sign-in: the server accepts each token once (FR-GO-21).
+  const nonce = randomToken();
+  const idToken = await services.google(nonce, (url) => {
+    warn('open-in-browser', `Open this address in a browser to sign in with Google:\n${url}`);
+  });
+  const signedIn = await accounts().signInWithGoogle({
+    idToken,
+    nonce,
+    invitationCode: code === '' ? null : code,
+    device,
+  });
+  return signedInReport(storage, signedIn);
+}
+
 /**
  * Signs the CLI in as a full device of the account with an email and a password (UC-02): its keys are made, or
  * reused, in the keychain or the opted-in key file, and its device session is kept there too. Heimdall's two-factor
@@ -113,11 +182,17 @@ export async function signIn(services: Services, options: SignInOptions, warn: W
   if (options.code !== undefined && options.recoveryCode !== undefined) {
     throw new UsageError('Pass --code or --recovery-code, not both.');
   }
+  if (options.invitationCode !== undefined && options.google !== true) {
+    throw new UsageError('Pass --invitation-code with --google.');
+  }
   if (services.accounts === null) {
     throw new MosaicError(
       'no-server',
       `This CLI has no server to sign in to: set ${SERVER_URL_OVERRIDE} to the server's address.`,
     );
+  }
+  if (options.google === true) {
+    return signInWithGoogle(services, services.accounts, options, warn);
   }
   // Secrets need somewhere to go before anything is asked: without it, nothing is.
   const storage = requireSecureStorage(await services.chooseSecureStorage(warn));
@@ -140,14 +215,7 @@ export async function signIn(services: Services, options: SignInOptions, warn: W
     throw new UsageError('The password is missing: pass it on standard input with --password-stdin.');
   }
 
-  const keys = await loadOrCreateDeviceKeys(storage);
-  const device: DeviceDescription = {
-    name: `Mosaic CLI on ${services.devicePlatform}`,
-    platform: services.devicePlatform,
-    client: 'Cli',
-    encryptionPublicKey: keys.encryptionPublicKey,
-    signingPublicKey: keys.signingPublicKey,
-  };
+  const device = cliDevice(services, await loadOrCreateDeviceKeys(storage));
   try {
     const accounts = services.accounts();
     const result = await accounts.signIn({ email, password, device });
@@ -155,8 +223,7 @@ export async function signIn(services: Services, options: SignInOptions, warn: W
     const askCode = options.passwordStdin === true ? null : ask;
     const signedIn =
       result.kind === 'challenge' ? await answerChallenge(accounts, result, device, options, askCode, warn) : result;
-    await new DeviceSessionStore(storage).save(signedIn.session);
-    return { accountId: signedIn.session.accountId, deviceId: signedIn.session.deviceId, hasVault: signedIn.hasVault };
+    return await signedInReport(storage, signedIn);
   } catch (error) {
     throw refusedFields(error);
   }

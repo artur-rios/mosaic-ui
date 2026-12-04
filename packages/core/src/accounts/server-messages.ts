@@ -20,6 +20,10 @@ export const SERVER_MESSAGES = {
   codeWrong: 'The code is wrong or was already used.',
   challengeExpired: 'This sign-in has expired. Sign in again.',
   codeResent: 'If this sign-in is still waiting for a code, a new one is on its way to your email.',
+  googleSignInFailed: 'Google sign-in did not work. Try again.',
+  inviteOnly: 'Mosaic is invite-only for now. Use the link in your invitation to register.',
+  googleEmailHasPassword: 'This email already has an account. Sign in with your password.',
+  googleEmailUnverified: "Verify your Google account's email address first, then try again.",
 } as const;
 
 /** The registration's fields that the server can refuse, and the messages that name each one. */

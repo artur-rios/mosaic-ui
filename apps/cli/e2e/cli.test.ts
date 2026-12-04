@@ -147,6 +147,26 @@ describe('the mosaic executable', () => {
     expect(result.stderr).toContain('{"error":{"code":"usage","message":"The email is missing: pass --email."}}');
   });
 
+  it('given a build without a Google client, as CI builds it, when sign-in --google runs, then fails naming the password sign-in and exits 1', async () => {
+    // Arrange
+    const home = await folders.make();
+    const env = {
+      MOSAIC_CLI_DATA_DIR: join(home, 'data'),
+      MOSAIC_CLI_KEY_FILE: '1',
+      MOSAIC_CLI_SERVER_URL: 'http://127.0.0.1:9',
+    };
+
+    // Act
+    const result = await mosaic(['sign-in', '--json', '--google'], home, { env });
+
+    // Assert
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toContain(
+      '{"error":{"code":"google-not-configured","message":"This CLI was built without a Google client: sign in with --email and a password instead."}}',
+    );
+  });
+
   it('given sign-in to a server that does not answer, when run, then says so and exits 6', async () => {
     // Arrange
     const home = await folders.make();

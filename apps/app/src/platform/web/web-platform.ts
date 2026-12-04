@@ -1,5 +1,6 @@
 import type { PlatformAdapters } from '../services';
 import { BrowserStorageUnavailableError } from '../errors';
+import { createWebGoogleIdentity, type WebGoogleIdentityOptions } from './web-google-identity';
 import { OpfsVaultStore, type OpfsDirectoryHandle } from './opfs-vault-store';
 import { WebNotifier, browserNotificationApi } from './web-notifier';
 import { WebSecureStorage } from './web-secure-storage';
@@ -17,6 +18,8 @@ export interface WebPlatformOptions {
   subtle?: SubtleCrypto;
   /** Starts the SQLite worker. */
   startSqlWorker?: () => SqlWorkerPort;
+  /** The page's origin, the tab's session storage and its navigation, for Google sign-in (UC-03). */
+  google?: Omit<WebGoogleIdentityOptions, 'clientId'>;
 }
 
 /**
@@ -36,7 +39,8 @@ function startSqliteWorker(): SqlWorkerPort {
 
 /**
  * The web version's implementations (IR-12): SQLite in WebAssembly and the vault's files on the Origin Private
- * File System, secrets wrapped by a non-extractable key in IndexedDB, and the browser's notifications.
+ * File System, secrets wrapped by a non-extractable key in IndexedDB, the browser's notifications, and Google
+ * sign-in through Google's page and a redirect back, with the web client.
  */
 export function createWebPlatform(options: WebPlatformOptions): PlatformAdapters {
   const { storage } = options;
@@ -54,5 +58,9 @@ export function createWebPlatform(options: WebPlatformOptions): PlatformAdapters
     },
     openSecureStorage: () => WebSecureStorage.open({ indexedDB: options.indexedDB, subtle: options.subtle }),
     notifier: new WebNotifier(browserNotificationApi()),
+    googleIdentity: ({ webClientId }) =>
+      webClientId === null || options.google === undefined
+        ? null
+        : createWebGoogleIdentity({ clientId: webClientId, ...options.google }),
   };
 }

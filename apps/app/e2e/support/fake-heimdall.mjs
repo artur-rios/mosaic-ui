@@ -12,6 +12,14 @@
 //   - an address starting with heimdall-down@ makes the registration and the sign-in fail with a 500 (Heimdall
 //     unavailable);
 //   - an address starting with busy@ is refused for too many attempts, with Retry-After: 30.
+//
+// Google sign-in (UC-25 in Heimdall) takes the unsigned stand-in for a Google ID token that the journeys' fake
+// Google page makes (sign-in-with-google.spec.ts): its payload's `sub`, `email`, `email_verified` and `nonce` are
+// read as Google's, each token is accepted once, and the nonce must be the one sent with it. A Google account
+// seen before signs in; a new one registers with a usable invitation code, and is refused without one, the scope
+// being invite-only, in Heimdall's order (verified email, code, then the address). Its email chooses the rest, as
+// above: known. and taken@example.com have a password account (409), unverified. is not verified by Google,
+// google-off. finds Google sign-in off for the scope, and heimdall-down@ and busy@ answer as above.
 import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
 import { createServer } from 'node:http';
 import { Buffer } from 'node:buffer';
@@ -39,6 +47,9 @@ const usedCodes = new Set();
 /** challenge token → personId, until the challenge is answered. */
 const challenges = new Map();
 const spentRecoveryCodes = new Set();
+/** Google subject → personId, once its Google user registered. */
+const googleUsers = new Map();
+const usedGoogleTokens = new Set();
 
 /** The person behind an address: one that registered, or one the address names (known., two-factor.). */
 function person(email) {
@@ -182,6 +193,67 @@ function verify(body, response) {
   signedIn(response, personId);
 }
 
+/** The payload of the journeys' unsigned Google ID token, or null when it is not one. */
+function googlePayload(idToken) {
+  try {
+    const payload = JSON.parse(Buffer.from(String(idToken).split('.')[1] ?? '', 'base64url').toString('utf8'));
+    return typeof payload.sub === 'string' && typeof payload.email === 'string' ? payload : null;
+  } catch {
+    return null;
+  }
+}
+
+function googleSignIn(body, response) {
+  const google = googlePayload(body.idToken);
+  if (body.scopeId !== SCOPE_ID || google === null || usedGoogleTokens.has(body.idToken)) {
+    answer(response, 401, null, { errors: ['Google authentication failed.'] });
+    return;
+  }
+  usedGoogleTokens.add(body.idToken);
+  if (google.nonce !== body.nonce) {
+    answer(response, 401, null, { errors: ['Google authentication failed.'] });
+    return;
+  }
+  const { email } = google;
+  if (email.startsWith('heimdall-down@')) {
+    response.writeHead(500).end();
+    return;
+  }
+  if (email.startsWith('busy@')) {
+    answer(response, 429, null, { errors: ['Too many requests.'], headers: { 'retry-after': '30' } });
+    return;
+  }
+  if (email.startsWith('google-off.')) {
+    answer(response, 403, null, { errors: ['Google sign-in is not available for this scope.'] });
+    return;
+  }
+  const known = googleUsers.get(google.sub);
+  if (known !== undefined) {
+    signedIn(response, known);
+    return;
+  }
+  if (google.email_verified !== true) {
+    answer(response, 403, null, { errors: ['Google sign-up requires a verified email address.'] });
+    return;
+  }
+  if (body.invitationCode == null) {
+    answer(response, 403, null, { errors: ['This scope accepts registrations by invitation only.'] });
+    return;
+  }
+  if (!usable({ scopeId: body.scopeId, code: body.invitationCode })) {
+    answer(response, 400, null, { errors: ['This invitation code is not valid.'] });
+    return;
+  }
+  if (person(email) !== undefined) {
+    answer(response, 409, null, { errors: ['A person with this email already exists.'] });
+    return;
+  }
+  usedCodes.add(body.invitationCode);
+  const personId = randomUUID();
+  googleUsers.set(google.sub, personId);
+  signedIn(response, personId);
+}
+
 const ROUTES = {
   '/api/auth/invitations/check': (body, response) => {
     answer(response, 200, { valid: usable(body), expiresAt: new Date(Date.now() + 86_400_000).toISOString() });
@@ -189,6 +261,7 @@ const ROUTES = {
   '/api/auth/register': register,
   '/api/auth/login': signIn,
   '/api/auth/2fa/verify': verify,
+  '/api/auth/google': googleSignIn,
   '/api/auth/2fa/challenge/resend': (_body, response) => {
     answer(response, 200, null, { messages: ['If the challenge is still valid, a new code has been sent.'] });
   },

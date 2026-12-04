@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createStore } from 'zustand/vanilla';
 
 import type { CodeAnswer, Credentials, SignInState, SignInStatus } from '../stores/sign-in-store';
+import { googleStore } from '../stores/testing/google-sign-in';
 import { VAULT_SETUP_PATH } from './InvitationScreen';
 import { SIGN_IN_PATH, SignInScreen, UNLOCK_VAULT_PATH } from './SignInScreen';
 
@@ -219,5 +220,37 @@ describe('SignInScreen: signed in (step 4)', () => {
     // Assert
     expect(await screen.findByRole('heading', { name: 'Unlock' })).toBeTruthy();
     expect(router.state.location.pathname).toBe(UNLOCK_VAULT_PATH);
+  });
+});
+
+describe('SignInScreen: Google (UC-03)', () => {
+  function showWithGoogle(status: SignInStatus) {
+    const parts = signInStore(status);
+    const google = googleStore({ state: 'idle', problem: null });
+    const router = createMemoryRouter(
+      [{ path: SIGN_IN_PATH, element: <SignInScreen store={parts.store} google={google.store} /> }],
+      { initialEntries: [SIGN_IN_PATH] },
+    );
+    render(<RouterProvider router={router} />);
+    return google;
+  }
+
+  it('given Google is offered, when chosen, then it starts without a code and comes back to the sign-in screen', async () => {
+    // Arrange
+    const { start } = showWithGoogle(CREDENTIALS);
+
+    // Act
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Continue with Google' }));
+
+    // Assert
+    expect(start).toHaveBeenCalledWith({ invitationCode: null, returnTo: SIGN_IN_PATH });
+  });
+
+  it("given the password's two-factor challenge, when shown, then Google is not offered beside it", () => {
+    // Act
+    showWithGoogle(CHALLENGE);
+
+    // Assert
+    expect(screen.queryByRole('button', { name: 'Continue with Google' })).toBeNull();
   });
 });

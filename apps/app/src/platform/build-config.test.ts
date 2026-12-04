@@ -8,6 +8,8 @@ describe('readBuildConfig', () => {
     const env = {
       VITE_MOSAIC_API_URL: ' https://mosaic-api.example.com ',
       VITE_GOOGLE_CLIENT_ID: 'google-client',
+      VITE_GOOGLE_DESKTOP_CLIENT_ID: ' google-desktop-client ',
+      VITE_GOOGLE_DESKTOP_CLIENT_SECRET: 'google-desktop-secret',
       VITE_DROPBOX_APP_KEY: 'dropbox-key',
       VITE_MICROSOFT_CLIENT_ID: 'microsoft-client',
     };
@@ -19,6 +21,8 @@ describe('readBuildConfig', () => {
     expect(config).toEqual({
       serverUrl: 'https://mosaic-api.example.com',
       googleClientId: 'google-client',
+      googleDesktopClientId: 'google-desktop-client',
+      googleDesktopClientSecret: 'google-desktop-secret',
       dropboxAppKey: 'dropbox-key',
       microsoftClientId: 'microsoft-client',
     });
@@ -32,6 +36,13 @@ describe('readBuildConfig', () => {
     const config = readBuildConfig(env);
 
     // Assert
-    expect(config).toEqual({ serverUrl: null, googleClientId: null, dropboxAppKey: null, microsoftClientId: null });
+    expect(config).toEqual({
+      serverUrl: null,
+      googleClientId: null,
+      googleDesktopClientId: null,
+      googleDesktopClientSecret: null,
+      dropboxAppKey: null,
+      microsoftClientId: null,
+    });
   });
 });

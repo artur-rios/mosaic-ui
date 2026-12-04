@@ -3,12 +3,14 @@ import { Navigate, useSearchParams } from 'react-router';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
+import type { GoogleSignInState } from '../stores/google-sign-in-store';
 import type { RegistrationProblem, RegistrationState } from '../stores/registration-store';
 import { Field } from './Field';
+import { GoogleSignIn } from './GoogleSignIn';
+import { VAULT_SETUP_PATH } from './paths';
 import { PrivacyNotice } from './PrivacyNotice';
 
-/** Where a registered device goes next: creating the vault (UC-09). */
-export const VAULT_SETUP_PATH = '/vault/new';
+export { VAULT_SETUP_PATH } from './paths';
 
 function describeProblem(problem: RegistrationProblem, action: 'check' | 'register'): string {
   switch (problem.kind) {
@@ -25,9 +27,11 @@ function describeProblem(problem: RegistrationProblem, action: 'check' | 'regist
 
 interface RegistrationFormProps {
   store: StoreApi<RegistrationState>;
+  /** Registering with Google instead (UC-03), with the invitation's code. */
+  google?: { store: StoreApi<GoogleSignInState>; invitationCode: string };
 }
 
-function RegistrationFormView({ store }: RegistrationFormProps) {
+function RegistrationFormView({ store, google }: RegistrationFormProps) {
   const status = useStore(store, (state) => state.status);
   const submit = useStore(store, (state) => state.submit);
   const [name, setName] = useState('');
@@ -82,20 +86,30 @@ function RegistrationFormView({ store }: RegistrationFormProps) {
       <button type="submit" disabled={!accepted || submitting}>
         {submitting ? 'Creating your account…' : 'Create account'}
       </button>
+      {google === undefined ? null : (
+        <GoogleSignIn
+          store={google.store}
+          invitationCode={google.invitationCode}
+          returnTo={`/invitation?code=${encodeURIComponent(google.invitationCode)}`}
+          disabled={!accepted || submitting}
+        />
+      )}
     </form>
   );
 }
 
 export interface InvitationScreenProps {
   store: StoreApi<RegistrationState>;
+  /** Google sign-in (UC-03), where the app offers it. */
+  google?: StoreApi<GoogleSignInState>;
 }
 
 /**
  * Where Heimdall's invitation email leads (UC-01, IR-18): `/invitation?code=…` on the web version, and the same
  * route in the installed apps through their deep links. It checks the code, then offers the registration form
- * with the privacy notice.
+ * with the privacy notice, and registering with Google instead once the notice is accepted (UC-03).
  */
-export function InvitationScreen({ store }: InvitationScreenProps) {
+export function InvitationScreen({ store, google }: InvitationScreenProps) {
   const [params] = useSearchParams();
   const code = params.get('code');
   const status = useStore(store, (state) => state.status);
@@ -132,7 +146,10 @@ export function InvitationScreen({ store }: InvitationScreenProps) {
           </button>
         </>
       ) : null}
-      <RegistrationFormView store={store} />
+      <RegistrationFormView
+        store={store}
+        google={google === undefined || code === null ? undefined : { store: google, invitationCode: code.trim() }}
+      />
     </section>
   );
 }

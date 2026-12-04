@@ -5,6 +5,10 @@ import {
   AlreadyRegisteredError,
   ChallengeExpiredError,
   CredentialsWrongError,
+  GoogleEmailHasPasswordError,
+  GoogleEmailUnverifiedError,
+  GoogleSignInFailedError,
+  InviteOnlyError,
   InvitationUnusableError,
   RegistrationRefusedError,
   SignInRefusedError,
@@ -55,6 +59,17 @@ export interface DeviceSession {
 export interface SignIn {
   email: string;
   password: string;
+  device: DeviceDescription;
+}
+
+/**
+ * A sign-in through Google (UC-03): a Google ID token obtained for this attempt only, since the server accepts each
+ * once; the nonce it was asked for with; and the invitation code when the person came through an invitation link.
+ */
+export interface GoogleSignIn {
+  idToken: string;
+  nonce: string;
+  invitationCode: string | null;
   device: DeviceDescription;
 }
 
@@ -215,6 +230,27 @@ function signInRefusal(error: RemoteRefusedError): Error | null {
 }
 
 /**
+ * The refusals a Google sign-in (UC-03) answers with its own errors: a token not accepted (AF-02), no valid
+ * invitation (AF-01), and an address that already has a password identity or that Google has not verified.
+ */
+function googleSignInRefusal(error: RemoteRefusedError): Error | null {
+  const said = (message: string) => error.serverErrors.includes(message);
+  if (error.status === 401 && said(SERVER_MESSAGES.googleSignInFailed)) {
+    return new GoogleSignInFailedError();
+  }
+  if (error.status === 403 && said(SERVER_MESSAGES.inviteOnly)) {
+    return new InviteOnlyError();
+  }
+  if (error.status === 403 && said(SERVER_MESSAGES.googleEmailUnverified)) {
+    return new GoogleEmailUnverifiedError();
+  }
+  if (error.status === 409 && said(SERVER_MESSAGES.googleEmailHasPassword)) {
+    return new GoogleEmailHasPasswordError();
+  }
+  return null;
+}
+
+/**
  * Turns a refusal into the error a screen can act on: too many attempts (UC-01 AF-05, UC-02 AF-07) from any endpoint,
  * and the endpoint's own refusals, which `refusal` names. Anything else stays what the server client made of it, and
  * a 503 is its RemoteUnavailableError (UC-01 AF-04, UC-02 AF-06).
@@ -285,6 +321,28 @@ export class AccountsClient {
       });
     } catch (error) {
       throw translate(error, signInRefusal);
+    }
+  }
+
+  /**
+   * Signs this device in with a Google ID token (UC-03 steps 2–4), registering the Google account on its first sign-in
+   * with the invitation code; answers the device's session. Google identities are never challenged for a second
+   * factor.
+   */
+  async signInWithGoogle(signIn: GoogleSignIn): Promise<SignedIn> {
+    try {
+      return await this.client.request('POST', 'api/auth/google', {
+        authenticated: false,
+        body: {
+          idToken: signIn.idToken,
+          nonce: signIn.nonce,
+          invitationCode: signIn.invitationCode,
+          device: deviceBody(signIn.device),
+        },
+        parse: parseVerified,
+      });
+    } catch (error) {
+      throw translate(error, googleSignInRefusal);
     }
   }
 

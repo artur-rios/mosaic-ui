@@ -21,7 +21,9 @@ tauri-build = { version = "=2.8.0", features = [] }
 
 [dependencies]
 mosaic-keychain = { path = "crates/mosaic-keychain" }
+mosaic-loopback = { path = "crates/mosaic-loopback" }
 mosaic-sql = { path = "crates/mosaic-sql" }
+tauri-plugin-mosaic-google = { path = "plugins/mosaic-google" }
 tauri-plugin-mosaic-vault = { path = "plugins/mosaic-vault" }
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.154"
@@ -31,6 +33,7 @@ tauri-plugin-dialog = "=2.9.0"
 tauri-plugin-fs = "=2.8.0"
 tauri-plugin-http = "=2.10.0"
 tauri-plugin-notification = "=2.8.1"
+tauri-plugin-opener = "=2.7.3"
 tauri-plugin-sql = { version = "=2.7.0", features = ["sqlite"] }
 
 [target.'cfg(any(target_os = "windows", target_os = "linux"))'.dependencies]
@@ -44,5 +47,11 @@ panic = "abort"
 strip = true
 
 [workspace]
-members = ["crates/mosaic-keychain", "crates/mosaic-sql", "plugins/mosaic-vault"]
+members = [
+  "crates/mosaic-keychain",
+  "crates/mosaic-loopback",
+  "crates/mosaic-sql",
+  "plugins/mosaic-google",
+  "plugins/mosaic-vault",
+]
 resolver = "3"

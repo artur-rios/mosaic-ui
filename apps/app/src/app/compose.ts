@@ -2,6 +2,7 @@ import type { DeviceSession } from '@mosaic/core';
 
 import { describeDevice } from '../platform/device';
 import type { AppServices } from '../platform/services';
+import { createGoogleSignInStore } from '../stores/google-sign-in-store';
 import { createHomeStore } from '../stores/home-store';
 import { createRegistrationStore } from '../stores/registration-store';
 import { createSignInStore } from '../stores/sign-in-store';
@@ -49,8 +50,16 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     saveSession,
     device,
   });
+  // A new Google token for each attempt, sent once (UC-03); offered only where the build names a Google client.
+  const googleSignIn = createGoogleSignInStore({
+    identity: services.googleIdentity,
+    accounts: services.accounts,
+    deviceKeys: services.deviceKeys,
+    saveSession,
+    device,
+  });
   return {
     version: services.version,
-    stores: { theme: createThemeStore(environment), home, update, registration, signIn },
+    stores: { theme: createThemeStore(environment), home, update, registration, signIn, googleSignIn },
   };
 }

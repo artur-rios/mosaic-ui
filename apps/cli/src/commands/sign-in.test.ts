@@ -3,6 +3,9 @@ import {
   CredentialsWrongError,
   DEVICE_KEYS_SECRET,
   DeviceSessionStore,
+  GoogleSignInCancelledError,
+  InviteOnlyError,
+  type GoogleSignIn,
   SignInRefusedError,
   TwoFactorCodeWrongError,
   type ChallengeAnswer,
@@ -15,7 +18,7 @@ import { MemorySecureStorage } from '@mosaic/core/testing';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { Terminal } from '../platform/terminal';
-import type { SignInAccounts } from '../services';
+import type { GoogleSignInSource, SignInAccounts } from '../services';
 import { createFakeServices } from '../testing';
 import { formatSignIn, signIn, type SignInOptions } from './sign-in';
 
@@ -51,25 +54,42 @@ interface Setup {
   stdin?: string;
   result?: SignInResult;
   accounts?: Partial<SignInAccounts>;
+  google?: GoogleSignInSource | null;
 }
 
-function setup({ interactive = false, answers = [], stdin = '', result = SIGNED_IN, accounts = {} }: Setup = {}) {
+function setup({
+  interactive = false,
+  answers = [],
+  stdin = '',
+  result = SIGNED_IN,
+  accounts = {},
+  google = (_nonce, show) => {
+    show('https://accounts.google.com/o/oauth2/v2/auth?client_id=c&redirect_uri=http%3A%2F%2F127.0.0.1%3A5000%2F');
+    return Promise.resolve('google.id.token');
+  },
+}: Setup = {}) {
   const storage = new MemorySecureStorage();
   const { terminal, asked } = fakeTerminal(interactive, answers, stdin);
   const fake = {
     signIn: vi.fn<(signIn: SignIn) => Promise<SignInResult>>(() => Promise.resolve(result)),
     verifyTwoFactor: vi.fn<(answer: ChallengeAnswer) => Promise<SignedIn>>(() => Promise.resolve(SIGNED_IN)),
     resendTwoFactorCode: vi.fn<(challengeToken: string) => Promise<void>>(() => Promise.resolve()),
+    signInWithGoogle: vi.fn<(signIn: GoogleSignIn) => Promise<SignedIn>>(() => Promise.resolve(SIGNED_IN)),
   };
   const services = createFakeServices({
     accounts: () => ({ ...fake, ...accounts }),
+    google: google === null ? null : vi.fn(google),
     terminal,
     chooseSecureStorage: () => Promise.resolve({ keychain: 'available', backend: 'keychain', storage }),
   });
   const warnings: string[] = [];
+  const messages: string[] = [];
   const run = (options: Partial<SignInOptions>) =>
-    signIn(services, { input: true, ...options }, (code) => warnings.push(code));
-  return { run, fake, storage, asked, warnings, terminal };
+    signIn(services, { input: true, ...options }, (code, message) => {
+      warnings.push(code);
+      messages.push(message);
+    });
+  return { run, fake, storage, asked, warnings, messages, terminal, services };
 }
 
 const OPTIONS: Partial<SignInOptions> = { email: 'ada@example.com', passwordStdin: true };
@@ -149,7 +169,12 @@ describe('sign-in: the main flow', () => {
     const signInCall = vi.fn();
     const services = createFakeServices({
       terminal,
-      accounts: () => ({ signIn: signInCall, verifyTwoFactor: vi.fn(), resendTwoFactorCode: vi.fn() }),
+      accounts: () => ({
+        signIn: signInCall,
+        verifyTwoFactor: vi.fn(),
+        resendTwoFactorCode: vi.fn(),
+        signInWithGoogle: vi.fn(),
+      }),
     });
 
     // Act
@@ -386,6 +411,150 @@ describe('sign-in: refusals', () => {
 
     // Assert
     await expect(act).rejects.toMatchObject({ code: 'sign-in-refused', message: 'Enter a valid email address.' });
+  });
+});
+
+describe('sign-in --google (UC-03)', () => {
+  it('given a person at a terminal, when run, then shows the address to open, and signs in with the token, its nonce and the keys', async () => {
+    // Arrange
+    const { run, fake, storage, warnings, messages, services } = setup({ interactive: true });
+
+    // Act
+    const report = await run({ google: true });
+
+    // Assert
+    expect(report).toEqual({ accountId: 'account', deviceId: 'device', hasVault: false });
+    expect(warnings).toEqual(['open-in-browser']);
+    expect(messages[0]).toContain('https://accounts.google.com/o/oauth2/v2/auth?');
+    const nonce = vi.mocked(services.google)?.mock.calls[0]?.[0];
+    expect(nonce).toMatch(/^[A-Za-z0-9_-]{43}$/u);
+    expect(fake.signInWithGoogle).toHaveBeenCalledWith({
+      idToken: 'google.id.token',
+      nonce,
+      invitationCode: null,
+      device: expect.objectContaining({ name: 'Mosaic CLI on Linux', platform: 'Linux', client: 'Cli' }) as unknown,
+    });
+    expect(fake.signIn).not.toHaveBeenCalled();
+    expect(await new DeviceSessionStore(storage).load()).toEqual(session);
+  });
+
+  it("given an invitation's code, when run, then it goes with the token", async () => {
+    // Arrange
+    const { run, fake } = setup({ interactive: true });
+
+    // Act
+    await run({ google: true, invitationCode: ' ABCD-EFGH ' });
+
+    // Assert
+    expect(fake.signInWithGoogle.mock.calls[0]?.[0].invitationCode).toBe('ABCD-EFGH');
+  });
+
+  it('given two runs, when each signs in, then each asks Google with its own nonce (FR-GO-21)', async () => {
+    // Arrange
+    const { run, services } = setup({ interactive: true });
+
+    // Act
+    await run({ google: true });
+    await run({ google: true });
+
+    // Assert
+    const nonces = vi.mocked(services.google)?.mock.calls.map(([nonce]) => nonce);
+    expect(new Set(nonces).size).toBe(2);
+  });
+
+  it.each([
+    ['--no-input', { interactive: true }, { input: false }],
+    ['no terminal', { interactive: false }, {}],
+  ])(
+    'given %s, when run, then fails saying a person has to be at a browser (FR-CL-10)',
+    async (_why, given, options) => {
+      // Arrange
+      const { run, fake, services } = setup(given);
+
+      // Act
+      const act = run({ google: true, ...options });
+
+      // Assert
+      await expect(act).rejects.toMatchObject({ code: 'usage', message: expect.stringMatching(/browser/u) as string });
+      expect(services.google).not.toHaveBeenCalled();
+      expect(fake.signInWithGoogle).not.toHaveBeenCalled();
+    },
+  );
+
+  it('given a build without a Google client, when run, then fails saying to sign in with a password', async () => {
+    // Arrange
+    const { run } = setup({ interactive: true, google: null });
+
+    // Act
+    const act = run({ google: true });
+
+    // Assert
+    await expect(act).rejects.toMatchObject({
+      code: 'google-not-configured',
+      message: 'This CLI was built without a Google client: sign in with --email and a password instead.',
+    });
+  });
+
+  it.each([
+    ['--email', { email: 'ada@example.com' }],
+    ['--password-stdin', { passwordStdin: true }],
+    ['--code', { code: '123456' }],
+    ['--recovery-code', { recoveryCode: 'r' }],
+  ])(
+    'given %s with --google, when run, then fails naming the options that do not go together',
+    async (_why, options) => {
+      // Arrange
+      const { run } = setup({ interactive: true });
+
+      // Act
+      const act = run({ google: true, ...options });
+
+      // Assert
+      await expect(act).rejects.toMatchObject({ code: 'usage', message: expect.stringMatching(/--google/u) as string });
+    },
+  );
+
+  it('given an invitation code without --google, when run, then fails saying it goes with --google', async () => {
+    // Arrange
+    const { run } = setup({ stdin: 'pw' });
+
+    // Act
+    const act = run({ ...OPTIONS, invitationCode: 'ABCD' });
+
+    // Assert
+    await expect(act).rejects.toMatchObject({ code: 'usage', message: 'Pass --invitation-code with --google.' });
+  });
+
+  it.each([
+    [
+      'the person never came back (AF-03)',
+      () => Promise.reject(new GoogleSignInCancelledError()),
+      'google-sign-in-cancelled',
+    ],
+  ])('given %s, when run, then fails with its code and keeps nothing', async (_why, google, code) => {
+    // Arrange
+    const { run, storage } = setup({ interactive: true, google });
+
+    // Act
+    const act = run({ google: true });
+
+    // Assert
+    await expect(act).rejects.toMatchObject({ code });
+    expect(await new DeviceSessionStore(storage).load()).toBeNull();
+  });
+
+  it('given an invite-only scope without a usable code (AF-01), when run, then fails saying so', async () => {
+    // Arrange
+    const { run } = setup({
+      interactive: true,
+      accounts: { signInWithGoogle: () => Promise.reject(new InviteOnlyError()) },
+    });
+
+    // Act
+    const act = run({ google: true });
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(InviteOnlyError);
   });
 });
 
