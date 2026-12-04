@@ -4,6 +4,7 @@ import {
   InvalidServerAddressError,
   PendingChangesError,
   RecordStoreAccountCache,
+  SERVER_MESSAGES,
   ServerRemote,
   type FetchLike,
 } from '@mosaic/core';
@@ -561,5 +562,124 @@ describe('createAppServices account', () => {
 
     // Assert
     expect(services.account).toBeNull();
+  });
+});
+
+describe('createAppServices closeAccount (UC-08)', () => {
+  const stored = {
+    accountId: 'account',
+    deviceId: 'device',
+    accessToken: 'access-1',
+    accessTokenExpiresAt: '2999-01-01T00:00:00Z',
+    renewalToken: 'renewal-1',
+    renewalTokenExpiresAt: '2999-01-01T00:00:00Z',
+  };
+  const details = {
+    name: 'Ada Lovelace',
+    email: 'ada@example.com',
+    createdAt: '2026-12-01T09:30:00+00:00',
+    plan: null,
+    storage: { storedBytes: 0, quotaBytes: null },
+  };
+  const closed = { data: { closed: true, requiresTwoFactor: false } };
+
+  it('given a signed-in device, when it closes the account, then the server is asked with the access token and the device removes its session, keys and kept details', async () => {
+    // Arrange
+    const fetch = vi.fn<FetchLike>((url) =>
+      Promise.resolve(new Response(JSON.stringify(url.endsWith('/api/accounts/me') ? { data: details } : {}))),
+    );
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: BUILD,
+      platform: memoryPlatform('web', { fetch }),
+    });
+    const keys = await services.deviceKeys();
+    await (await services.deviceSessions()).save(stored);
+    await services.account?.().load();
+    fetch.mockImplementation(() => Promise.resolve(new Response(JSON.stringify(closed))));
+
+    // Act
+    const result = await (await services.closeAccount?.())?.close({ password: 'correct horse battery' });
+
+    // Assert
+    expect(result).toEqual({ kind: 'closed' });
+    const request = fetch.mock.calls.at(-1);
+    expect(request?.[0]).toBe('https://mosaic-api.example.com/api/accounts/me');
+    expect(request?.[1].method).toBe('DELETE');
+    expect(new Headers(request?.[1].headers).get('Authorization')).toBe('Bearer access-1');
+    const secrets = await services.secureStorage();
+    expect(await secrets.get(DEVICE_SESSION_SECRET)).toBeNull();
+    expect(await secrets.get(DEVICE_KEYS_SECRET)).toBeNull();
+    expect(await new RecordStoreAccountCache(await services.recordStore()).load()).toBeNull();
+    expect((await services.deviceKeys()).signingPublicKey).not.toEqual(keys.signingPublicKey);
+  });
+
+  it('given the re-authentication fails, when the device closes the account, then it keeps everything', async () => {
+    // Arrange
+    const fetch = vi.fn<FetchLike>(() =>
+      Promise.resolve(new Response(JSON.stringify({ errors: [SERVER_MESSAGES.closePasswordWrong] }), { status: 403 })),
+    );
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: BUILD,
+      platform: memoryPlatform('web', { fetch }),
+    });
+    await services.deviceKeys();
+    await (await services.deviceSessions()).save(stored);
+
+    // Act
+    const act = (await services.closeAccount?.())?.close({ password: 'wrong' });
+
+    // Assert
+    await expect(act).rejects.toMatchObject({ code: 'reauthentication-failed' });
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(await (await services.deviceSessions()).load()).toEqual(stored);
+    expect(await (await services.secureStorage()).get(DEVICE_KEYS_SECRET)).not.toBeNull();
+  });
+
+  it('given the account was closed from another device, when this one next reaches the server, then it removes its session, keys and kept details and the app is told (step 5)', async () => {
+    // Arrange
+    const fetch = vi.fn<FetchLike>((url) =>
+      Promise.resolve(new Response(JSON.stringify(url.endsWith('/api/accounts/me') ? { data: details } : {}))),
+    );
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: BUILD,
+      platform: memoryPlatform('web', { fetch }),
+    });
+    const keys = await services.deviceKeys();
+    await (await services.deviceSessions()).save(stored);
+    await services.account?.().load();
+    const told = vi.fn();
+    services.onSessionEnded(told);
+    // The account is gone: its access token and its renewal token are both refused.
+    fetch.mockImplementation(() => Promise.resolve(new Response('{"errors":[]}', { status: 401 })));
+
+    // Act
+    const reading = await services
+      .account?.()
+      .load()
+      .catch((error: unknown) => error);
+
+    // Assert
+    expect(reading).toMatchObject({ code: 'session-ended' });
+    const secrets = await services.secureStorage();
+    expect(await secrets.get(DEVICE_SESSION_SECRET)).toBeNull();
+    expect(await secrets.get(DEVICE_KEYS_SECRET)).toBeNull();
+    expect(await new RecordStoreAccountCache(await services.recordStore()).load()).toBeNull();
+    expect((await services.deviceKeys()).signingPublicKey).not.toEqual(keys.signingPublicKey);
+    expect(told).toHaveBeenCalledOnce();
+  });
+
+  it('given no configured server, when composed, then there is no account to close', () => {
+    // Act
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: { ...BUILD, serverUrl: null },
+      platform: memoryPlatform(),
+    });
+
+    // Assert
+    expect(services.closeAccount).toBeNull();
   });
 });

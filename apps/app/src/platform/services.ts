@@ -1,12 +1,14 @@
 import {
   AccountsClient,
   AccountView,
+  CloseAccount,
   createRecordStore,
   DeviceSessions,
   DeviceSessionStore,
   loadOrCreateDeviceKeys,
   noPendingUploads,
   RecordStoreAccountCache,
+  removeDeviceData,
   ServerClient,
   ServerRemote,
   SignOut,
@@ -84,8 +86,9 @@ export interface AppServices {
    */
   readonly session: (() => DeviceSessions) | null;
   /**
-   * Registers `listener`, told when a renewal finds the session ended (UC-05 AF-01, AF-02) after the stored session
-   * is removed; answers what unregisters it.
+   * Registers `listener`, told when a renewal finds the session ended (UC-05 AF-01, AF-02) after the stored session,
+   * the device's keys and the account details it kept are removed, as when the account was closed from another
+   * device (UC-08 step 5); answers what unregisters it.
    */
   readonly onSessionEnded: (listener: () => void) => () => void;
   /**
@@ -94,6 +97,11 @@ export interface AppServices {
    * next sign-in makes new ones. Without a server, only the local part.
    */
   readonly signOut: () => Promise<SignOut>;
+  /**
+   * Closing the account (UC-08): the server re-authenticates the User and deletes the account, then this device
+   * removes what signing out removes. Null without a server.
+   */
+  readonly closeAccount: (() => Promise<CloseAccount>) | null;
   readonly notifier: Notifier;
   /** Null on the platforms without one. */
   readonly updater: Updater | null;
@@ -187,6 +195,11 @@ export function createAppServices({
       },
       renew: (renewalToken) => accountsOf(baseUrl).renewSession(renewalToken),
       lock: platform.sessionLock,
+      // An ended session leaves nothing of the account behind (UC-08 step 5): the keys and details go as at sign-out.
+      forget: async () => {
+        await removeDeviceData(await secureStorage(), { localData: [() => accountCache.clear()] });
+        deviceKeys.forget();
+      },
       onEnded: () => {
         for (const listener of [...endedListeners]) {
           listener();
@@ -255,6 +268,17 @@ export function createAppServices({
         localData: [() => accountCache.clear()],
         onSignedOut: deviceKeys.forget,
       }),
+    closeAccount:
+      serverUrl === null
+        ? null
+        : async () =>
+            new CloseAccount({
+              storage: await secureStorage(),
+              // Authenticated, on the same client: the access token is renewed first when it has expired.
+              close: (reauth) => accountsOf(serverUrl).closeAccount(reauth),
+              localData: [() => accountCache.clear()],
+              onClosed: deviceKeys.forget,
+            }),
     notifier: platform.notifier,
     updater: platform.updater ?? null,
   };

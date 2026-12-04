@@ -44,7 +44,7 @@ export interface SignOutResult {
   serverSession: ServerSessionOutcome;
 }
 
-export interface SignOutOptions {
+export interface SignOutOptions extends DeviceData {
   /** The device's secure storage, where its session and its keys are. */
   storage: SecureStorage;
   /**
@@ -54,12 +54,30 @@ export interface SignOutOptions {
   endSession: (() => Promise<void>) | null;
   /** The changes waiting to upload; none until sync exists. */
   pendingUploads?: PendingUploads;
-  /** Further secrets to remove, by their names in secure storage: the vault key and the content keys, later. */
-  secrets?: readonly string[];
-  /** Further local data to remove: in the browser, the cached copy of the vault, later. */
-  localData?: readonly (() => Promise<void>)[];
   /** Told once everything is removed, so whatever was read from the removed secrets is forgotten too. */
   onSignedOut?: () => void;
+}
+
+/** What a device holds for its account beyond the sign-in secrets, which signing out and closing remove too. */
+export interface DeviceData {
+  /** Further secrets to remove, by their names in secure storage: the vault key and the content keys, later. */
+  secrets?: readonly string[];
+  /** Further local data to remove: the account details kept for the account screen, the cached vault, later. */
+  localData?: readonly (() => Promise<void>)[];
+}
+
+/**
+ * Removes everything the device holds for its account from `storage` and its local data (UC-06 step 3, UC-08 step 5):
+ * its session and its keys (SIGN_OUT_SECRETS), the further `secrets`, then each of `localData`. Secrets of other
+ * features stay, and so does the vault folder of an installed app.
+ */
+export async function removeDeviceData(storage: SecureStorage, { secrets = [], localData = [] }: DeviceData = {}) {
+  for (const name of [...SIGN_OUT_SECRETS, ...secrets]) {
+    await storage.delete(name);
+  }
+  for (const remove of localData) {
+    await remove();
+  }
 }
 
 /** The server could not end the session: unreachable, slow, refusing or answering something unexpected (AF-02). */
@@ -137,12 +155,7 @@ export class SignOut {
     }
   }
 
-  private async removeLocalData(): Promise<void> {
-    for (const name of [...SIGN_OUT_SECRETS, ...(this.options.secrets ?? [])]) {
-      await this.options.storage.delete(name);
-    }
-    for (const remove of this.options.localData ?? []) {
-      await remove();
-    }
+  private removeLocalData(): Promise<void> {
+    return removeDeviceData(this.options.storage, this.options);
   }
 }

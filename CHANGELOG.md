@@ -111,3 +111,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   (`{name, email, createdAt, plan, storage: {storedBytes, quotaBytes}, current, receivedAt}`, never a token). When
   the server cannot be reached it reports the details it last received, kept in the data folder, with an
   `account-out-of-date` warning on stderr; `mosaic sign-out` removes them. An agent device is refused (exit 8).
+- Closing the account (UC-08): the account screen's "Close the account" opens `/account/close`, which explains what
+  the server deletes and what stays on the devices, then asks for the password, or Google where the app offers it,
+  and a confirmation; an identity with two-factor authentication then gives its code or a recovery code. The server
+  deletes the account, and the device removes its session, its keys and the account details it kept, and shows the
+  sign-in screen saying the account is closed. Cancelling sends nothing. A failed re-authentication, an agent device,
+  Heimdall unavailable or an unreachable server each say that nothing was deleted, the last that closing needs a
+  connection. The web version's Google confirmation goes to Google and back through `/sign-in/google`, which hands
+  the token to the closure instead of signing in.
+- Every device now removes its keys and the account details it kept, beside its session, when a renewal finds the
+  session ended, as when the account was closed from another device: the next sign-in makes new keys.
+- `mosaic account close` (UC-08): closes the account from the CLI the same way. It explains what is deleted and asks to
+  confirm at a terminal, or takes `--yes` (and fails naming it under `--no-input`); the password is asked without echo
+  or read with `--password-stdin`, the code taken from `--code` or `--recovery-code` or typed, and `--google` confirms
+  in a browser instead. `--json` answers `{"closed":true}`. A failed re-authentication exits 8
+  (`reauthentication-failed`), an agent device 8, an account whose email the server does not know yet 7
+  (`account-email-unknown`: sign in again first), and an unreachable server 6; in each case nothing is deleted.

@@ -21,6 +21,13 @@ export interface DeviceSessionsOptions {
    * by default. Renewals within this object are always serialized.
    */
   lock?: ExclusiveLock;
+  /**
+   * Removes what else the device holds for the account once a renewal finds the session ended, after the stored
+   * session: its keys and its local copies, as signing out does (UC-06 step 3). The session ends this way when the
+   * account is closed from another device (UC-08 step 5), which leaves nothing of the account to come back to. A
+   * failure here does not stop the session reading as ended.
+   */
+  forget?: () => Promise<void>;
   /** Told once a renewal finds the session ended (AF-01, AF-02), after the stored session is removed. */
   onEnded?: () => void;
 }
@@ -49,7 +56,7 @@ function isDeferred(error: unknown): boolean {
  * holder has renewed it meanwhile. When the server cannot be reached, or Heimdall cannot answer (AF-03), the session
  * is kept and the request fails as unavailable, so the app keeps working offline. When the server limits renewals
  * (429, NFR-08), the same goes, and no renewal is sent again until its `Retry-After` is over. When the session has
- * ended, it is removed and `onEnded` told, so the app asks to sign in again.
+ * ended, it is removed, with whatever `forget` removes, and `onEnded` told, so the app asks to sign in again.
  */
 export class DeviceSessions {
   private readonly clock: Clock;
@@ -140,6 +147,8 @@ export class DeviceSessions {
       } catch (error) {
         if (error instanceof SessionEndedError) {
           await this.options.store.clear();
+          // What could not be removed stays until the next sign-out; the session has ended all the same.
+          await this.options.forget?.().catch(() => undefined);
           this.options.onEnded?.();
         } else if (error instanceof TooManyAttemptsError) {
           this.waitUntil = this.clock.now().getTime() + error.retryAfterSeconds * 1000;

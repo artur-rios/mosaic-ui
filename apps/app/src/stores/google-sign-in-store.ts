@@ -72,6 +72,11 @@ export interface GoogleSignInStoreOptions {
   deviceKeys: () => Promise<Pick<DeviceKeys, 'encryptionPublicKey' | 'signingPublicKey'>>;
   saveSession: (session: DeviceSession) => Promise<void>;
   device: DeviceIdentity;
+  /**
+   * Takes the web version's token when its attempt was to close the account (UC-08), not to sign in: the closure sends
+   * it, and says how that went on its own screen.
+   */
+  closeAccount?: (answer: { idToken: string; nonce: string }) => Promise<void>;
 }
 
 const IDLE: GoogleSignInStatus = { state: 'idle', problem: null };
@@ -112,6 +117,7 @@ export function createGoogleSignInStore({
   deviceKeys,
   saveSession,
   device,
+  closeAccount,
 }: GoogleSignInStoreOptions): StoreApi<GoogleSignInState> {
   // Each attempt's number: an answer for an attempt that is no longer the latest is ignored.
   let attempt = 0;
@@ -181,6 +187,20 @@ export function createGoogleSignInStore({
         if (waiting === null) {
           set({ status: { state: 'idle', problem: { kind: 'try-again' } } });
           return SIGN_IN_ROUTE;
+        }
+        if (waiting.purpose === 'close-account') {
+          // The closure says on its own screen why it did not close: this store's sign-in stays as it was.
+          set({ status: IDLE });
+          let idToken: string | null = null;
+          try {
+            idToken = readIdTokenAnswer(fragment, waiting.state);
+          } catch {
+            // The person said no to Google, or the answer cannot be used: nothing to send.
+          }
+          if (idToken !== null) {
+            await closeAccount?.({ idToken, nonce: waiting.nonce });
+          }
+          return waiting.returnTo;
         }
         try {
           const idToken = readIdTokenAnswer(fragment, waiting.state);

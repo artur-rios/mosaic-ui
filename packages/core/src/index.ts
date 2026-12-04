@@ -1,5 +1,6 @@
 export * from './accounts/account';
 export * from './accounts/accounts-client';
+export * from './accounts/close-account';
 export * from './accounts/device-session-store';
 export * from './accounts/device-sessions';
 export * from './accounts/errors';

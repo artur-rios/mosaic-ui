@@ -1,11 +1,12 @@
 import { PendingChangesError, type SignOutResult } from '@mosaic/core';
-import { act, render, screen } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
 import type { AccountState } from '../stores/account-store';
+import { createCloseAccountStore, type CloseAccountState } from '../stores/close-account-store';
 import type { GoogleSignInState } from '../stores/google-sign-in-store';
 import type { HomeState } from '../stores/home-store';
 import type { PasswordResetState } from '../stores/password-reset-store';
@@ -31,6 +32,11 @@ function renderApp(
   update = createUpdateStore(null),
   session = createSessionStore(),
   signOut: StoreApi<SignOutState> = idleSignOut,
+  closeAccount: StoreApi<CloseAccountState> = createCloseAccountStore({
+    closeAccount: null,
+    identity: null,
+    onClosed: () => undefined,
+  }),
 ) {
   const values = new Map<string, string>();
   const theme = createThemeStore({
@@ -81,7 +87,19 @@ function renderApp(
       router={router}
       context={{
         version: '0.1.0',
-        stores: { theme, home, update, registration, signIn, googleSignIn, passwordReset, session, signOut, account },
+        stores: {
+          theme,
+          home,
+          update,
+          registration,
+          signIn,
+          googleSignIn,
+          passwordReset,
+          session,
+          signOut,
+          account,
+          closeAccount,
+        },
       }}
     />,
   );
@@ -434,5 +452,55 @@ describe('Viewing the account (UC-07)', () => {
     // Assert
     expect(await screen.findByRole('heading', { name: 'Privacy notice' })).toBeTruthy();
     expect(screen.getByText(/keeps a copy of your name and email address/u)).toBeTruthy();
+  });
+});
+
+describe('Closing the account (UC-08)', () => {
+  function renderClosing(answer: () => Promise<{ kind: 'closed' }>) {
+    const session = createSessionStore();
+    session.getState().found(true);
+    const close = vi.fn(answer);
+    const closeAccount = createCloseAccountStore({
+      closeAccount: () => Promise.resolve({ close }),
+      identity: null,
+      onClosed: () => {
+        session.getState().signedOut();
+      },
+    });
+    const rendered = renderApp('/account/close', createUpdateStore(null), session, idleSignOut, closeAccount);
+    return { ...rendered, close };
+  }
+
+  it('given a signed-in device, when the User confirms with the password, then the account is closed and the sign-in screen says so (main flow)', async () => {
+    // Arrange
+    const { router, close } = renderClosing(() => Promise.resolve({ kind: 'closed' }));
+    await userEvent.type(await screen.findByLabelText('Password'), 'correct horse battery');
+    await userEvent.click(screen.getByRole('button', { name: 'Close the account' }));
+    const dialog = await screen.findByRole('alertdialog', { name: 'Close the account for good?' });
+
+    // Act
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Close the account' }));
+
+    // Assert
+    expect(close).toHaveBeenCalledExactlyOnceWith({ password: 'correct horse battery' });
+    expect(await screen.findByRole('heading', { name: 'Sign in to Mosaic' })).toBeTruthy();
+    expect(router.state.location.pathname).toBe('/sign-in');
+    expect(screen.getByRole('status').textContent).toMatch(/^The account is closed/u);
+    expect(screen.getByRole('link', { name: 'Sign in' })).toBeTruthy();
+  });
+
+  it('given the confirmation, when the User cancels, then nothing is closed and the closure stays open (AF-02)', async () => {
+    // Arrange
+    const { router, close } = renderClosing(() => Promise.resolve({ kind: 'closed' }));
+    await userEvent.type(await screen.findByLabelText('Password'), 'correct horse battery');
+    await userEvent.click(screen.getByRole('button', { name: 'Close the account' }));
+
+    // Act
+    await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Cancel' }));
+
+    // Assert
+    expect(close).not.toHaveBeenCalled();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(router.state.location.pathname).toBe('/account/close');
   });
 });

@@ -1,6 +1,7 @@
 import type { RouteObject } from 'react-router';
 
 import { AccountScreen } from '../screens/AccountScreen';
+import { CLOSE_ACCOUNT_PATH, CloseAccountScreen } from '../screens/CloseAccountScreen';
 import { GOOGLE_CALLBACK_PATH, GoogleCallbackScreen } from '../screens/GoogleCallbackScreen';
 import { HomeScreen } from '../screens/HomeScreen';
 import { InvitationScreen, VAULT_SETUP_PATH } from '../screens/InvitationScreen';
@@ -54,6 +55,11 @@ function AccountRoute() {
   return <AccountScreen store={stores.account} />;
 }
 
+function CloseAccountRoute() {
+  const { stores } = useAppContext();
+  return <CloseAccountScreen store={stores.closeAccount} />;
+}
+
 /** The app's routes: the same in a browser and in the Tauri shell. */
 export const appRoutes: RouteObject[] = [
   {
@@ -68,6 +74,7 @@ export const appRoutes: RouteObject[] = [
       { path: VAULT_SETUP_PATH, element: <VaultSetupScreen /> },
       { path: UNLOCK_VAULT_PATH, element: <UnlockVaultScreen /> },
       { path: ACCOUNT_PATH, element: <AccountRoute /> },
+      { path: CLOSE_ACCOUNT_PATH, element: <CloseAccountRoute /> },
       { path: PRIVACY_PATH, element: <PrivacyScreen /> },
       { path: '*', element: <NotFoundScreen /> },
     ],

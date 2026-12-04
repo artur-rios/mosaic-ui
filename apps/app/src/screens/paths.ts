@@ -21,3 +21,6 @@ export const ACCOUNT_PATH = '/account';
 
 /** The privacy notice, which the account screen links (FR-AC-16). */
 export const PRIVACY_PATH = '/privacy';
+
+/** Closing the account (UC-08), from the account screen; the web version's Google re-authentication returns here. */
+export const CLOSE_ACCOUNT_PATH = '/account/close';

@@ -1,13 +1,17 @@
 import {
+  AccountEmailUnknownError,
   AgentDeviceRefusedError,
   CredentialsWrongError,
   GoogleEmailUnverifiedError,
   NotAvailableYetError,
   DeviceSessionStore,
+  ReauthenticationFailedError,
   RemoteUnavailableError,
   ResetLinkUnusableError,
+  SERVER_MESSAGES,
   SessionEndedError,
   type AccountDetails,
+  type CloseAccountResult,
   type DeviceSession,
 } from '@mosaic/core';
 import { MemorySecureStorage } from '@mosaic/core/testing';
@@ -538,6 +542,7 @@ describe('mosaic sign-out (UC-06)', () => {
       signedIn: () => ({
         signOut: options.endSession ?? (() => Promise.resolve()),
         account: () => Promise.reject(new Error('Not expected.')),
+        closeAccount: () => Promise.reject(new Error('Not expected.')),
       }),
       pendingUploads: { count: () => Promise.resolve(options.pending ?? 0) },
       chooseSecureStorage: () => Promise.resolve({ keychain: 'available', backend: 'keychain', storage }),
@@ -653,7 +658,11 @@ describe('mosaic account (UC-07)', () => {
     await new DeviceSessionStore(storage).save(stored);
     return createFakeServices({
       sessions: () => ({ renewSession: () => Promise.reject(new SessionEndedError()) }),
-      signedIn: () => ({ signOut: () => Promise.reject(new Error('Not expected.')), account: read }),
+      signedIn: () => ({
+        signOut: () => Promise.reject(new Error('Not expected.')),
+        account: read,
+        closeAccount: () => Promise.reject(new Error('Not expected.')),
+      }),
       chooseSecureStorage: () => Promise.resolve({ keychain: 'available', backend: 'keychain', storage }),
     });
   }
@@ -720,4 +729,114 @@ describe('mosaic account (UC-07)', () => {
     // Assert
     expect(result.exitCode).toBe(EXIT_CODES.remoteUnreachable);
   });
+});
+
+describe('mosaic account close (UC-08)', () => {
+  const stored: DeviceSession = {
+    accountId: 'account',
+    deviceId: 'device',
+    accessToken: 'access-1',
+    accessTokenExpiresAt: '2999-01-01T00:00:00Z',
+    renewalToken: 'renewal-1',
+    renewalTokenExpiresAt: '2999-01-01T00:00:00Z',
+  };
+
+  async function closeServices(close: () => Promise<CloseAccountResult>, stdin = 'correct horse battery\n') {
+    const storage = new MemorySecureStorage();
+    await new DeviceSessionStore(storage).save(stored);
+    const terminal: Terminal = {
+      interactive: false,
+      ask: () => Promise.reject(new Error('Not expected.')),
+      readStdin: () => Promise.resolve(stdin),
+    };
+    const services = createFakeServices({
+      sessions: () => ({ renewSession: () => Promise.reject(new SessionEndedError()) }),
+      signedIn: () => ({
+        signOut: () => Promise.reject(new Error('Not expected.')),
+        account: () => Promise.reject(new Error('Not expected.')),
+        closeAccount: close,
+      }),
+      terminal,
+      chooseSecureStorage: () => Promise.resolve({ keychain: 'available', backend: 'keychain', storage }),
+    });
+    return { services, storage };
+  }
+
+  it('given account close --help, when run, then describes it with its options', async () => {
+    // Act
+    const result = await mosaic(['account', 'close', '--help']);
+
+    // Assert
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain('close the account');
+    for (const option of ['--yes', '--password-stdin', '--code', '--recovery-code', '--google']) {
+      expect(result.stdout).toContain(option);
+    }
+  });
+
+  it('given account --help, when run, then lists close as its command', async () => {
+    // Act
+    const result = await mosaic(['account', '--help']);
+
+    // Assert
+    expect(result.stdout).toContain('close');
+  });
+
+  it('given --yes and the password on standard input, when account close runs with --json, then prints that it closed, holds no secret and exits 0', async () => {
+    // Arrange
+    const { services, storage } = await closeServices(() => Promise.resolve({ kind: 'closed' }));
+
+    // Act
+    const result = await mosaic(['account', 'close', '--json', '--no-input', '--yes', '--password-stdin'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({ closed: true });
+    expect(result.stdout + result.stderr).not.toMatch(/access-1|correct horse/u);
+    expect(await new DeviceSessionStore(storage).load()).toBeNull();
+  });
+
+  it('given --no-input without --yes, when account close runs, then fails naming --yes, exits 2 and deletes nothing (FR-CL-10)', async () => {
+    // Arrange
+    const { services, storage } = await closeServices(() => Promise.reject(new Error('Not expected.')));
+
+    // Act
+    const result = await mosaic(['account', 'close', '--json', '--no-input', '--password-stdin'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(EXIT_CODES.usage);
+    expect((JSON.parse(result.stderr) as { error: { message: string } }).error.message).toMatch(/Pass --yes/u);
+    expect(await new DeviceSessionStore(storage).load()).toEqual(stored);
+  });
+
+  it.each<[string, Error, number, string]>([
+    [
+      'a wrong password (AF-01)',
+      new ReauthenticationFailedError('password-wrong', SERVER_MESSAGES.closePasswordWrong),
+      EXIT_CODES.remoteRefused,
+      'reauthentication-failed',
+    ],
+    [
+      'an agent device',
+      new AgentDeviceRefusedError(SERVER_MESSAGES.agentDeviceCannotClose),
+      EXIT_CODES.remoteRefused,
+      'agent-device-refused',
+    ],
+    ['an email not known yet', new AccountEmailUnknownError(), EXIT_CODES.signInNeeded, 'account-email-unknown'],
+    ['Heimdall unavailable (AF-03)', new RemoteUnavailableError(), EXIT_CODES.remoteUnreachable, 'remote-unavailable'],
+  ])(
+    'given %s, when account close runs with --json, then fails with its code and exit status',
+    async (_, error, exitCode, code) => {
+      // Arrange
+      const { services, storage } = await closeServices(() => Promise.reject(error));
+
+      // Act
+      const result = await mosaic(['account', 'close', '--json', '--yes', '--password-stdin'], services);
+
+      // Assert
+      expect(result.exitCode).toBe(exitCode);
+      expect(JSON.parse(result.stderr)).toMatchObject({ error: { code } });
+      expect(await new DeviceSessionStore(storage).load()).toEqual(stored);
+    },
+  );
 });

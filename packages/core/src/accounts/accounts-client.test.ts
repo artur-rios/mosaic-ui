@@ -10,6 +10,7 @@ import {
 import { ServerClient, type FetchLike } from '../remotes/server/server-client';
 import { AccountsClient, DEFAULT_RETRY_AFTER_SECONDS, type Registration, type SignIn } from './accounts-client';
 import {
+  AccountEmailUnknownError,
   AgentDeviceRefusedError,
   AlreadyRegisteredError,
   ChallengeExpiredError,
@@ -20,6 +21,7 @@ import {
   InviteOnlyError,
   InvitationUnusableError,
   PasswordResetRefusedError,
+  ReauthenticationFailedError,
   RegistrationRefusedError,
   ResetLinkUnusableError,
   SessionEndedError,
@@ -845,5 +847,185 @@ describe('AccountsClient.account', () => {
 
     // Assert
     await expect(act).rejects.toBeInstanceOf(RemoteRefusedError);
+  });
+});
+
+describe('AccountsClient.closeAccount', () => {
+  function signedIn(responses: (() => Response)[]) {
+    const requests: { url: string; init: RequestInit }[] = [];
+    const fetch: FetchLike = (url, init) => {
+      requests.push({ url, init });
+      const next = responses.shift();
+      return Promise.resolve(next === undefined ? answer(500, {}) : next());
+    };
+    const server = new ServerClient({
+      baseUrl: 'https://mosaic-api.example.net',
+      fetch,
+      accessToken: () => Promise.resolve('access-token'),
+      renewAccessToken: () => Promise.resolve(null),
+    });
+    return { client: new AccountsClient(server), requests };
+  }
+
+  const closed = () =>
+    answer(200, { data: { closed: true, requiresTwoFactor: false }, messages: [SERVER_MESSAGES.accountClosed] });
+
+  it('given the password, when the account is closed, then it is sent once with the access token to DELETE the account (UC-08 steps 2-4)', async () => {
+    // Arrange
+    const { client, requests } = signedIn([closed]);
+
+    // Act
+    const result = await client.closeAccount({ password: 'correct horse battery' });
+
+    // Assert
+    expect(result).toEqual({ kind: 'closed' });
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.url).toBe('https://mosaic-api.example.net/api/accounts/me');
+    expect(requests[0]?.init.method).toBe('DELETE');
+    expect(new Headers(requests[0]?.init.headers).get('Authorization')).toBe('Bearer access-token');
+    expect(bodyOf(requests[0]?.init)).toEqual({ password: 'correct horse battery' });
+  });
+
+  it('given an identity with two-factor authentication, when its password is given, then the challenge is answered with its methods', async () => {
+    // Arrange
+    const { client } = signedIn([
+      () =>
+        answer(200, {
+          data: {
+            closed: false,
+            requiresTwoFactor: true,
+            challengeToken: 'challenge',
+            twoFactorMethods: ['Email', 'Sms'],
+          },
+          messages: [SERVER_MESSAGES.closeTwoFactorRequired],
+        }),
+    ]);
+
+    // Act
+    const result = await client.closeAccount({ password: 'correct horse battery' });
+
+    // Assert
+    expect(result).toEqual({ kind: 'challenge', challengeToken: 'challenge', methods: ['Email'] });
+  });
+
+  it.each([
+    [
+      { challengeToken: 'challenge', code: '246810' },
+      { challengeToken: 'challenge', code: '246810', recoveryCode: null },
+    ],
+    [
+      { challengeToken: 'challenge', recoveryCode: 'ABCD-1234' },
+      { challengeToken: 'challenge', code: null, recoveryCode: 'ABCD-1234' },
+    ],
+    [
+      { idToken: 'google-id-token', nonce: 'nonce' },
+      { idToken: 'google-id-token', nonce: 'nonce' },
+    ],
+  ])(
+    'given the re-authentication %j, when the account is closed, then the body carries only it',
+    async (reauth, body) => {
+      // Arrange
+      const { client, requests } = signedIn([closed]);
+
+      // Act
+      const result = await client.closeAccount(reauth);
+
+      // Assert
+      expect(result).toEqual({ kind: 'closed' });
+      expect(bodyOf(requests[0]?.init)).toEqual(body);
+    },
+  );
+
+  it.each([
+    [SERVER_MESSAGES.closePasswordWrong, 'password-wrong'],
+    [SERVER_MESSAGES.closeCodeWrong, 'code-wrong'],
+    [SERVER_MESSAGES.closeChallengeExpired, 'challenge-expired'],
+    [SERVER_MESSAGES.closeGoogleFailed, 'google-failed'],
+    [SERVER_MESSAGES.closeWrongIdentity, 'wrong-identity'],
+  ])(
+    'given the server refuses the re-authentication with %j, when the account is closed, then it fails as %s, never as a refused session (AF-01)',
+    async (message, reason) => {
+      // Arrange
+      const { client, requests } = signedIn([() => answer(403, { errors: [message] })]);
+
+      // Act
+      const act = client.closeAccount({ password: 'wrong' });
+
+      // Assert
+      await expect(act).rejects.toEqual(new ReauthenticationFailedError(reason as never, message));
+      await expect(act).rejects.toMatchObject({ reason, message });
+      expect(requests).toHaveLength(1);
+    },
+  );
+
+  it.each([
+    [SERVER_MESSAGES.reauthenticationRequired, 'required'],
+    [SERVER_MESSAGES.closeCodeRequired, 'code-required'],
+  ])('given the server asks for %j, when the account is closed, then it fails as %s', async (message, reason) => {
+    // Arrange
+    const { client } = signedIn([() => answer(400, { errors: [message] })]);
+
+    // Act
+    const act = client.closeAccount({ challengeToken: 'challenge' });
+
+    // Assert
+    await expect(act).rejects.toMatchObject({ code: 'reauthentication-failed', reason, message });
+  });
+
+  it('given an agent device, when it closes the account, then it is refused naming the rule', async () => {
+    // Arrange
+    const { client } = signedIn([() => answer(403, { errors: [SERVER_MESSAGES.agentDeviceCannotClose] })]);
+
+    // Act
+    const act = client.closeAccount({ password: 'correct horse battery' });
+
+    // Assert
+    await expect(act).rejects.toEqual(new AgentDeviceRefusedError(SERVER_MESSAGES.agentDeviceCannotClose));
+  });
+
+  it('given an account whose email the server does not know yet, when its password is given, then it asks to sign in again', async () => {
+    // Arrange
+    const { client } = signedIn([() => answer(409, { errors: [SERVER_MESSAGES.closeEmailUnknown] })]);
+
+    // Act
+    const act = client.closeAccount({ password: 'correct horse battery' });
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(AccountEmailUnknownError);
+  });
+
+  it('given too many attempts, when the account is closed, then it fails with the wait the server gave', async () => {
+    // Arrange
+    const { client } = signedIn([
+      () => answer(429, { errors: [SERVER_MESSAGES.tooManyAttempts] }, { 'Retry-After': '120' }),
+    ]);
+
+    // Act
+    const act = client.closeAccount({ password: 'correct horse battery' });
+
+    // Assert
+    await expect(act).rejects.toEqual(new TooManyAttemptsError(120));
+  });
+
+  it('given Heimdall unavailable, when the account is closed, then it fails as unavailable (AF-03)', async () => {
+    // Arrange
+    const { client } = signedIn([() => answer(503, { errors: [SERVER_MESSAGES.closeUnavailable] })]);
+
+    // Act
+    const act = client.closeAccount({ password: 'correct horse battery' });
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(RemoteUnavailableError);
+  });
+
+  it('given an answer without whether the account closed, when the account is closed, then the answer is bad', async () => {
+    // Arrange
+    const { client } = signedIn([() => answer(200, { data: { requiresTwoFactor: false } })]);
+
+    // Act
+    const act = client.closeAccount({ password: 'correct horse battery' });
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(RemoteBadResponseError);
   });
 });

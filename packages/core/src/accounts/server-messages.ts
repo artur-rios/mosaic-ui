@@ -36,6 +36,20 @@ export const SERVER_MESSAGES = {
   accountRead: "Here are the account's details.",
   agentDeviceRefused: 'An agent device cannot read the account. Use a full device.',
   accountNotFound: 'This account no longer exists.',
+  accountClosed: "The account is closed: everything Mosaic's server kept for it is deleted.",
+  closeTwoFactorRequired:
+    'Enter the code from your authenticator app or your email, or one of your recovery codes, to close the account.',
+  agentDeviceCannotClose: 'An agent device cannot close the account. Use a full device.',
+  reauthenticationRequired: 'Enter your password, or sign in with Google, to close the account.',
+  closeCodeRequired: 'Enter the code, or one of your recovery codes, to close the account.',
+  closePasswordWrong: 'The password is wrong. Nothing was deleted.',
+  closeCodeWrong: 'The code is wrong or was already used. Nothing was deleted.',
+  closeChallengeExpired: 'This confirmation has expired. Enter your password again. Nothing was deleted.',
+  closeGoogleFailed: 'Google sign-in did not work. Try again. Nothing was deleted.',
+  closeWrongIdentity: 'That is not the identity this account belongs to. Nothing was deleted.',
+  closeEmailUnknown:
+    "Mosaic does not know this account's email yet. Sign in again, then close the account. Nothing was deleted.",
+  closeUnavailable: 'The account cannot be closed right now. Nothing was deleted. Try again later.',
 } as const;
 
 /** The registration's fields that the server can refuse, and the messages that name each one. */

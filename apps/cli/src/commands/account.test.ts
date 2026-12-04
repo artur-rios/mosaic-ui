@@ -1,6 +1,9 @@
 import {
   AgentDeviceRefusedError,
+  DEVICE_KEYS_SECRET,
+  DEVICE_SESSION_SECRET,
   DeviceSessionStore,
+  loadOrCreateDeviceKeys,
   RecordStoreAccountCache,
   RemoteUnavailableError,
   SessionEndedError,
@@ -36,6 +39,7 @@ const DETAILS: AccountDetails = {
 interface Setup {
   stored?: DeviceSession | null;
   read?: () => Promise<AccountDetails>;
+  readWith?: (session: SessionTokens) => Promise<AccountDetails>;
   server?: boolean;
   keychain?: boolean;
   dataFolder?: boolean;
@@ -52,6 +56,7 @@ afterEach(() => {
 async function setup({
   stored = STORED,
   read = () => Promise.resolve(DETAILS),
+  readWith,
   server = true,
   keychain = true,
   dataFolder = true,
@@ -64,12 +69,16 @@ async function setup({
   closers.push(records.close);
   const tokens: (string | null)[] = [];
   const readFake = vi.fn<(session: SessionTokens) => Promise<AccountDetails>>(async (session) => {
+    if (readWith !== undefined) {
+      return readWith(session);
+    }
     tokens.push(await session.accessToken());
     return read();
   });
   const signedIn = (session: SessionTokens): SignedInAccounts => ({
     signOut: () => Promise.reject(new Error('Not expected.')),
     account: () => readFake(session),
+    closeAccount: () => Promise.reject(new Error('Not expected.')),
   });
   const services = createFakeServices({
     signedIn: server ? signedIn : null,
@@ -91,7 +100,7 @@ async function setup({
           })
         : Promise.reject(new DataFolderUnusableError('/home/user/.local/share/mosaic-cli')),
   });
-  return { services, readFake, tokens, records: records.store };
+  return { services, readFake, tokens, records: records.store, storage };
 }
 
 function cacheOf(records: RecordStore) {
@@ -143,6 +152,28 @@ describe('account', () => {
 
     // Assert
     await expect(act).rejects.toBeInstanceOf(RemoteUnavailableError);
+  });
+
+  it('given the account closed from another device, when the account is read, then the CLI removes its session, keys and kept details (UC-08 step 5)', async () => {
+    // Arrange
+    const { services, storage, records } = await setup({
+      // The server refuses the access token, and the renewal finds the session gone.
+      readWith: async (session) => {
+        await session.refused((await session.accessToken()) ?? '');
+        return DETAILS;
+      },
+    });
+    await loadOrCreateDeviceKeys(storage);
+    await cacheOf(records).save({ accountId: 'account', details: DETAILS, fetchedAt: '2026-12-03T08:00:00.000Z' });
+
+    // Act
+    const act = account(services, () => undefined);
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(SessionEndedError);
+    expect(await storage.get(DEVICE_SESSION_SECRET)).toBeNull();
+    expect(await storage.get(DEVICE_KEYS_SECRET)).toBeNull();
+    expect(await cacheOf(records).load()).toBeNull();
   });
 
   it('given an agent device, when it reads the account, then it is refused', async () => {

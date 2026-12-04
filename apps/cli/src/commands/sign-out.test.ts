@@ -58,6 +58,7 @@ async function setup({
   const signedIn = (session: SessionTokens): SignedInAccounts => ({
     signOut: () => signOutFake(session),
     account: () => Promise.reject(new Error('Not expected.')),
+    closeAccount: () => Promise.reject(new Error('Not expected.')),
   });
   const renewSession = vi.fn<(token: string) => Promise<DeviceSession>>(() => Promise.reject(new SessionEndedError()));
   const pendingUploads: PendingUploads = { count: () => Promise.resolve(pending) };

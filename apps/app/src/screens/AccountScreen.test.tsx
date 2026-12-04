@@ -7,7 +7,7 @@ import { createStore } from 'zustand/vanilla';
 
 import type { AccountState, AccountStatus } from '../stores/account-store';
 import { AccountScreen } from './AccountScreen';
-import { ACCOUNT_PATH, PRIVACY_PATH, SIGN_IN_PATH } from './paths';
+import { ACCOUNT_PATH, CLOSE_ACCOUNT_PATH, PRIVACY_PATH, SIGN_IN_PATH } from './paths';
 
 const details: AccountDetails = {
   name: 'Ada Lovelace',
@@ -31,6 +31,7 @@ function show(status: AccountStatus) {
     [
       { path: ACCOUNT_PATH, element: <AccountScreen store={store} /> },
       { path: PRIVACY_PATH, element: <h1>Privacy</h1> },
+      { path: CLOSE_ACCOUNT_PATH, element: <h1>Close the account</h1> },
       { path: SIGN_IN_PATH, element: <h1>Sign in</h1> },
     ],
     { initialEntries: [ACCOUNT_PATH] },
@@ -139,16 +140,27 @@ describe('AccountScreen', () => {
     expect(router.state.location.pathname).toBe(PRIVACY_PATH);
   });
 
-  it('given this version, when shown, then the devices, passphrase and closing the account are not available yet', () => {
+  it('given this version, when shown, then the devices and the passphrase are not available yet', () => {
     // Act
     show(loaded());
 
     // Assert
     const links = within(screen.getByRole('navigation', { name: 'Account' }));
-    for (const name of ['Devices', 'Vault passphrase', 'Close the account']) {
+    for (const name of ['Devices', 'Vault passphrase']) {
       expect(links.getByRole('button', { name })).toHaveProperty('disabled', true);
     }
-    expect(links.getAllByText('Not available in this version yet.')).toHaveLength(3);
+    expect(links.getAllByText('Not available in this version yet.')).toHaveLength(2);
+  });
+
+  it('given the account screen, when closing the account is chosen, then the closure opens (UC-08 step 1)', async () => {
+    // Arrange
+    const { router } = show(loaded());
+
+    // Act
+    await userEvent.click(screen.getByRole('link', { name: 'Close the account' }));
+
+    // Assert
+    expect(router.state.location.pathname).toBe(CLOSE_ACCOUNT_PATH);
   });
 
   it.each([

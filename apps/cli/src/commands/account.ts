@@ -1,6 +1,5 @@
 import {
   AccountView,
-  DeviceSessions,
   DeviceSessionStore,
   formatByteSize,
   MosaicError,
@@ -12,6 +11,9 @@ import {
 
 import { requireSecureStorage } from '../platform/secure-storage';
 import { SERVER_URL_OVERRIDE, type Services } from '../services';
+import { deviceSessionsIn } from './session';
+
+export { forgetAccount } from './account-data';
 
 /**
  * `mosaic account --json`'s shape: kept within a major version (NFR-24). The account's details as the server gives
@@ -43,21 +45,6 @@ function dataFolderCache(services: Services): AccountCache {
   };
 }
 
-/** Removes the account details kept in the data folder (UC-06); a folder that cannot be used kept none. */
-export async function forgetAccount(services: Services): Promise<void> {
-  let folder;
-  try {
-    folder = await services.openDataFolder();
-  } catch {
-    return;
-  }
-  try {
-    await new RecordStoreAccountCache(folder.store).clear();
-  } finally {
-    folder.close();
-  }
-}
-
 /**
  * `mosaic account` (UC-07): the account's details from the server, with the device session's access token, renewed and
  * the request retried when the server refuses it (AF-02). They are kept in the data folder, so that when the server
@@ -72,8 +59,9 @@ export async function account(services: Services, warn: Warn): Promise<AccountRe
       `This CLI has no server to read the account from: set ${SERVER_URL_OVERRIDE} to the server's address.`,
     );
   }
-  const store = new DeviceSessionStore(requireSecureStorage(await services.chooseSecureStorage(warn)));
-  const sessions = new DeviceSessions({ store, renew: (renewalToken) => anonymous().renewSession(renewalToken) });
+  const storage = requireSecureStorage(await services.chooseSecureStorage(warn));
+  const store = new DeviceSessionStore(storage);
+  const sessions = deviceSessionsIn(services, storage, (renewalToken) => anonymous().renewSession(renewalToken));
   const view = new AccountView({
     accountId: async () => (await store.load())?.accountId ?? null,
     fetch: () => signedIn(sessions).account(),

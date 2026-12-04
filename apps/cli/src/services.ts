@@ -49,8 +49,11 @@ export type SessionAccounts = Pick<AccountsClient, 'renewSession'>;
 /** The access token a signed-in command's requests carry, renewed as they need (UC-05). */
 export type SessionTokens = Pick<DeviceSessions, 'accessToken' | 'refused'>;
 
-/** The server's endpoints that need the CLI's device session: signing out (UC-06) and the account (UC-07). */
-export type SignedInAccounts = Pick<AccountsClient, 'signOut' | 'account'>;
+/**
+ * The server's endpoints that need the CLI's device session: signing out (UC-06), the account (UC-07) and closing it
+ * (UC-08).
+ */
+export type SignedInAccounts = Pick<AccountsClient, 'signOut' | 'account' | 'closeAccount'>;
 
 /** The server's account endpoints the CLI resets a forgotten password with (UC-04). */
 export type PasswordResetAccounts = Pick<AccountsClient, 'requestPasswordReset' | 'resetPassword'>;

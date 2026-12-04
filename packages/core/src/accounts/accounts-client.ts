@@ -3,6 +3,7 @@ import { RemoteRefusedError } from '../remotes/errors';
 import type { ServerClient } from '../remotes/server/server-client';
 import { parseAccount, type AccountDetails } from './account';
 import {
+  AccountEmailUnknownError,
   AgentDeviceRefusedError,
   AlreadyRegisteredError,
   ChallengeExpiredError,
@@ -13,6 +14,7 @@ import {
   InviteOnlyError,
   InvitationUnusableError,
   PasswordResetRefusedError,
+  ReauthenticationFailedError,
   RegistrationRefusedError,
   ResetLinkUnusableError,
   SessionEndedError,
@@ -116,6 +118,19 @@ export interface ChallengeAnswer {
 /** How long to wait when the server refused for too many attempts without saying. */
 export const DEFAULT_RETRY_AFTER_SECONDS = 60;
 
+/**
+ * How the User proves, fresh, that they are the account's identity before it is closed (UC-08 step 2): the password,
+ * then the code or a recovery code of the challenge it may be answered with, or a new Google ID token with its nonce.
+ * Sent once, never kept.
+ */
+export type CloseReauthentication =
+  | { password: string }
+  | { challengeToken: string; code?: string; recoveryCode?: string }
+  | { idToken: string; nonce: string };
+
+/** The account closed (UC-08 step 4), or the challenge its password was answered with, to answer next. */
+export type CloseAccountResult = { kind: 'closed' } | TwoFactorChallenge;
+
 function record(json: unknown): Record<string, unknown> {
   if (typeof json !== 'object' || json === null) {
     throw new TypeError('The answer is not an object.');
@@ -172,6 +187,34 @@ function parseSignIn(json: unknown): SignInResult {
     kind: 'challenge',
     challengeToken: text(data, 'challengeToken'),
     methods: TWO_FACTOR_METHODS.filter((method) => methods.includes(method)),
+  };
+}
+
+function parseClosed(json: unknown): CloseAccountResult {
+  const data = record(record(json).data);
+  if (data.requiresTwoFactor === true) {
+    const result = parseSignIn(json);
+    if (result.kind === 'challenge') {
+      return result;
+    }
+  }
+  if (data.closed !== true) {
+    throw new TypeError('The answer does not say the account is closed.');
+  }
+  return { kind: 'closed' };
+}
+
+function closeBody(reauth: CloseReauthentication): Record<string, string | null> {
+  if ('password' in reauth) {
+    return { password: reauth.password };
+  }
+  if ('idToken' in reauth) {
+    return { idToken: reauth.idToken, nonce: reauth.nonce };
+  }
+  return {
+    challengeToken: reauth.challengeToken,
+    code: reauth.code ?? null,
+    recoveryCode: reauth.recoveryCode ?? null,
   };
 }
 
@@ -288,6 +331,37 @@ function accountRefusal(error: RemoteRefusedError): Error | null {
   return error.status === 403 && error.serverErrors.includes(SERVER_MESSAGES.agentDeviceRefused)
     ? new AgentDeviceRefusedError()
     : null;
+}
+
+/** The server's refusals of a re-authentication to close the account (UC-08 AF-01), by their messages. */
+const REAUTHENTICATION_FAILURES: readonly (readonly [string, ReauthenticationFailedError['reason']])[] = [
+  [SERVER_MESSAGES.closePasswordWrong, 'password-wrong'],
+  [SERVER_MESSAGES.closeCodeWrong, 'code-wrong'],
+  [SERVER_MESSAGES.closeCodeRequired, 'code-required'],
+  [SERVER_MESSAGES.closeChallengeExpired, 'challenge-expired'],
+  [SERVER_MESSAGES.closeGoogleFailed, 'google-failed'],
+  [SERVER_MESSAGES.closeWrongIdentity, 'wrong-identity'],
+  [SERVER_MESSAGES.reauthenticationRequired, 'required'],
+];
+
+/**
+ * The refusals closing the account (UC-08) answers with its own errors: a failed re-authentication (AF-01), which the
+ * server answers 403 or 400 and never 401, so that it is not taken for a refused session; an agent device; and an
+ * account whose email the server does not know yet.
+ */
+function closeRefusal(error: RemoteRefusedError): Error | null {
+  const said = (message: string) => error.serverErrors.includes(message);
+  if (error.status === 403 && said(SERVER_MESSAGES.agentDeviceCannotClose)) {
+    return new AgentDeviceRefusedError(SERVER_MESSAGES.agentDeviceCannotClose);
+  }
+  if (error.status === 409 && said(SERVER_MESSAGES.closeEmailUnknown)) {
+    return new AccountEmailUnknownError();
+  }
+  if (error.status !== 400 && error.status !== 403) {
+    return null;
+  }
+  const failure = REAUTHENTICATION_FAILURES.find(([message]) => said(message));
+  return failure === undefined ? null : new ReauthenticationFailedError(failure[1], failure[0]);
 }
 
 /**
@@ -478,6 +552,22 @@ export class AccountsClient {
       return await this.client.request('GET', 'api/accounts/me', { parse: parseAccount });
     } catch (error) {
       throw translate(error, accountRefusal);
+    }
+  }
+
+  /**
+   * Closes the account (UC-08 steps 2-4): the server re-authenticates the User through Heimdall with `reauth`, then
+   * deletes everything it keeps for the account and closes its devices' live connections. A password may be answered
+   * with a two-factor challenge, to send back with its code. Authenticated: the access token names the account.
+   * ReauthenticationFailedError when the re-authentication fails (AF-01); AgentDeviceRefusedError on an agent
+   * device; RemoteUnavailableError when Heimdall or the server cannot do it now (AF-03), or, with a cause, when the
+   * server cannot be reached (AF-04), as RemoteTimeoutError may be too. Nothing is deleted on any failure.
+   */
+  async closeAccount(reauth: CloseReauthentication): Promise<CloseAccountResult> {
+    try {
+      return await this.client.request('DELETE', 'api/accounts/me', { body: closeBody(reauth), parse: parseClosed });
+    } catch (error) {
+      throw translate(error, closeRefusal);
     }
   }
 

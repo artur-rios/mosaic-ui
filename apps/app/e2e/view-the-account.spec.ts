@@ -36,7 +36,7 @@ test('given a signed-in device, when the User opens the account screen, then it 
   const today = new Intl.DateTimeFormat('en', { dateStyle: 'long' }).format(new Date());
 
   // Act
-  await page.getByRole('link', { name: 'Account' }).click();
+  await page.getByRole('link', { name: 'Account', exact: true }).click();
 
   // Assert
   await expect(page).toHaveURL(/\/account$/u);
@@ -49,9 +49,10 @@ test('given a signed-in device, when the User opens the account screen, then it 
   await expect(page.locator('dt', { hasText: 'Plan' })).toHaveCount(0);
   await expect(page.getByText(/may be out of date/u)).toHaveCount(0);
   const links = page.getByRole('navigation', { name: 'Account' });
-  for (const name of ['Devices', 'Vault passphrase', 'Close the account']) {
+  for (const name of ['Devices', 'Vault passphrase']) {
     await expect(links.getByRole('button', { name })).toBeDisabled();
   }
+  await expect(links.getByRole('link', { name: 'Close the account' })).toBeVisible();
   // The privacy notice is linked from the account screen (FR-AC-16).
   await links.getByRole('link', { name: 'Privacy notice' }).click();
   await expect(page).toHaveURL(/\/privacy$/u);
@@ -63,13 +64,13 @@ test('given details received before, when the device is offline and the account 
 }) => {
   // Arrange
   const email = await signIn(page);
-  await page.getByRole('link', { name: 'Account' }).click();
+  await page.getByRole('link', { name: 'Account', exact: true }).click();
   await expect(detail(page, 'Email')).toHaveText(email);
   await page.route(`**${ACCOUNT_PATH}`, (route) => route.abort('internetdisconnected'));
   await page.getByRole('link', { name: 'Mosaic' }).click();
 
   // Act
-  await page.getByRole('link', { name: 'Account' }).click();
+  await page.getByRole('link', { name: 'Account', exact: true }).click();
 
   // Assert
   await expect(page).toHaveURL(/\/account$/u);
@@ -87,7 +88,7 @@ test('given details received before, when the User signs out, then nothing of th
 }) => {
   // Arrange
   await signIn(page);
-  await page.getByRole('link', { name: 'Account' }).click();
+  await page.getByRole('link', { name: 'Account', exact: true }).click();
   await expect(detail(page, 'Name')).toHaveText('Ada Lovelace');
   await page.getByRole('button', { name: 'Sign out' }).click();
   await expect(page).toHaveURL(/\/sign-in$/u);
@@ -95,7 +96,7 @@ test('given details received before, when the User signs out, then nothing of th
   await page.route(`**${ACCOUNT_PATH}`, (route) => route.abort('internetdisconnected'));
 
   // Act
-  await page.getByRole('link', { name: 'Account' }).click();
+  await page.getByRole('link', { name: 'Account', exact: true }).click();
 
   // Assert
   await expect(page.getByRole('alert')).toHaveText(

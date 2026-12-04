@@ -2,6 +2,7 @@ import { Command, CommanderError } from 'commander';
 
 import { about, formatAbout } from './commands/about';
 import { account, formatAccount } from './commands/account';
+import { closeAccount, formatCloseAccount, type CloseAccountOptions } from './commands/close-account';
 import {
   forgotPassword,
   formatForgotPassword,
@@ -109,17 +110,51 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
       output.result(report, formatSignOut);
     });
 
-  program
+  const accountCommand = program
     .command('account')
     .description(
       "show the account's name, email, creation date, plan and storage; offline, the last ones received, with a warning",
     )
-    .addHelpText('after', ['', 'Examples:', '  mosaic account', '  mosaic account --json'].join('\n'))
+    .addHelpText(
+      'after',
+      ['', 'Examples:', '  mosaic account', '  mosaic account --json', '  mosaic account close'].join('\n'),
+    )
     .action(async () => {
       const report = await account(services, (code, message) => {
         output.warning(code, message);
       });
       output.result(report, formatAccount);
+    });
+
+  accountCommand
+    .command('close')
+    .description(
+      "close the account: after your password (and code) or Google, the server deletes everything it keeps for it; this computer's session and keys go too, the data folder stays",
+    )
+    .option('--yes', 'close without asking to confirm; needed with --no-input or without a terminal')
+    .option(
+      '--password-stdin',
+      'read the password from standard input; without it the password is asked at a terminal, without echo',
+    )
+    .option('--code <code>', 'the code from your authenticator app or email, when the account asks for one')
+    .option('--recovery-code <code>', 'one of your recovery codes, instead of --code')
+    .option('--google', 'confirm with Google in a browser instead of a password; needs a terminal')
+    .addHelpText(
+      'after',
+      [
+        '',
+        'Examples:',
+        '  mosaic account close',
+        '  mosaic account close --google',
+        '  printf %s "$PASSWORD" | mosaic account close --json --no-input --yes --password-stdin --code 123456',
+      ].join('\n'),
+    )
+    .action(async (options: Omit<CloseAccountOptions, 'input'>) => {
+      const { input } = program.opts<{ input: boolean }>();
+      const report = await closeAccount(services, { ...options, input }, (code, message) => {
+        output.warning(code, message);
+      });
+      output.result(report, formatCloseAccount);
     });
 
   program

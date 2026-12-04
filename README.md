@@ -60,6 +60,7 @@ mosaic forgot-password --email ada@example.com
 mosaic reset-password --token 'https://<web host>/reset-password?token=…'
 mosaic session renew --json
 mosaic account --json
+mosaic account close
 mosaic sign-out --json
 ```
 
@@ -99,6 +100,15 @@ ends when its renewal token expires, or when another device removes this one (`-
 `{"signedOut":true,"serverSession":"ended"}`, `"not-ended"` when the server could not be reached, `"none"` when the
 CLI was not signed in). With changes not uploaded yet it asks first, or takes `--yes`; under `--no-input` it fails
 naming `--yes`.
+
+`mosaic account close` closes the account: it explains what the server deletes and asks to confirm, or takes `--yes`;
+then it asks for the password without echo, or reads it with `--password-stdin`, and the code when the account asks
+for one (`--code` or `--recovery-code` on the same command), or confirms with Google in a browser with `--google`.
+Once the server has deleted the account, the CLI's session and keys leave the keychain or the key file, with the
+account details `mosaic account` kept; the data folder stays as plain files (`--json`: `{"closed":true}`). Under
+`--no-input` without `--yes` it fails naming `--yes`, and nothing is deleted when the password or code is wrong (exit
+8), the server cannot be reached (exit 6), or the device is an agent device (exit 8). Any other CLI or app of the
+account finds its session ended at its next contact, and removes its session, its keys and its kept details.
 
 `--json`, before or after the command, makes every answer machine-readable: the result as JSON on stdout and exit
 status 0, or `{"error":{"code","message"}}` on stderr and a non-zero status. Warnings go to stderr, so stdout holds the
