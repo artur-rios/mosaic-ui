@@ -27,7 +27,8 @@ export const EXIT_CODES = {
   signInNeeded: 7,
   /**
    * The remote refused the request, or answered something unexpected; or the vault passphrase does not open the vault,
-   * or the account has no vault to unlock.
+   * or the account has no vault to unlock; or a pairing was not found, expired, declined or already used, or the keys it
+   * handed over did not open.
    */
   remoteRefused: 8,
 } as const;
@@ -75,6 +76,15 @@ const CODE_EXIT: Readonly<Record<string, number>> = {
   'personal-key-unknown': EXIT_CODES.remoteRefused,
   'invalid-server-address': EXIT_CODES.remoteRefused,
   'invalid-identifier': EXIT_CODES.remoteRefused,
+  'pairing-code-invalid': EXIT_CODES.usage,
+  'pairing-not-found': EXIT_CODES.remoteRefused,
+  'pairing-expired': EXIT_CODES.remoteRefused,
+  'pairing-declined': EXIT_CODES.remoteRefused,
+  'pairing-already-requested': EXIT_CODES.remoteRefused,
+  'pairing-finished': EXIT_CODES.remoteRefused,
+  'sealed-key-unreadable': EXIT_CODES.remoteRefused,
+  'agent-projects-required': EXIT_CODES.usage,
+  'vault-locked': EXIT_CODES.remoteRefused,
 };
 
 export function exitCodeFor(code: string): number {

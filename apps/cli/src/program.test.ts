@@ -886,3 +886,90 @@ describe('mosaic vault unlock (UC-10)', () => {
     });
   });
 });
+
+describe('mosaic pair (UC-11)', () => {
+  it('given pair --help, when run, then lists --code, --name, --no-input and --json', async () => {
+    // Act
+    const result = await mosaic(['pair', '--help']);
+
+    // Assert
+    expect(result.exitCode).toBe(0);
+    for (const option of ['--code', '--name', '--no-input', '--json']) {
+      expect(result.stdout).toContain(option);
+    }
+  });
+
+  it('given pair --json --no-input without the code, when run, then fails naming --code and exits 2 (FR-CL-10)', async () => {
+    // Arrange
+    const services = createFakeServices({
+      pairingGuest: () => {
+        throw new Error('Not expected.');
+      },
+      pairedRemote: () => {
+        throw new Error('Not expected.');
+      },
+    });
+
+    // Act
+    const result = await mosaic(['pair', '--json', '--no-input'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(2);
+    expect(result.stdout).toBe('');
+    expect(JSON.parse(result.stderr)).toEqual({
+      error: { code: 'usage', message: 'The pairing code is missing: pass --code.' },
+    });
+  });
+
+  it('given pair --json with a code that cannot be one, when run, then fails and exits 2', async () => {
+    // Arrange
+    const services = createFakeServices({
+      pairingGuest: () => {
+        throw new Error('Not expected.');
+      },
+      pairedRemote: () => {
+        throw new Error('Not expected.');
+      },
+    });
+
+    // Act
+    const result = await mosaic(['pair', '--json', '--code', 'nope'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(2);
+    expect((JSON.parse(result.stderr) as { error: { code: string } }).error.code).toBe('pairing-code-invalid');
+  });
+});
+
+describe('mosaic device add (UC-11)', () => {
+  it('given device add --help, when run, then lists --kind, --project and says approving is asked at a terminal', async () => {
+    // Act
+    const result = await mosaic(['device', 'add', '--help']);
+
+    // Assert
+    expect(result.exitCode).toBe(0);
+    for (const option of ['--kind', '--project', '--json']) {
+      expect(result.stdout).toContain(option);
+    }
+    expect(result.stdout).toContain('Approving is always asked at a terminal');
+  });
+
+  it('given device add --json --no-input, when run, then fails saying approval needs a terminal and exits 2 (FR-CL-10)', async () => {
+    // Arrange
+    const services = createFakeServices({
+      pairingHost: () => {
+        throw new Error('Not expected.');
+      },
+    });
+
+    // Act
+    const result = await mosaic(['device', 'add', '--json', '--no-input'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(2);
+    expect(result.stdout).toBe('');
+    expect((JSON.parse(result.stderr) as { error: { message: string } }).error.message).toContain(
+      'No option approves it for you.',
+    );
+  });
+});

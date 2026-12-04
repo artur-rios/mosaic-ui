@@ -7,7 +7,7 @@ import { createStore } from 'zustand/vanilla';
 import type { CodeAnswer, Credentials, SignInState, SignInStatus } from '../stores/sign-in-store';
 import { googleStore } from '../stores/testing/google-sign-in';
 import { VAULT_SETUP_PATH } from './InvitationScreen';
-import { FORGOT_PASSWORD_PATH } from './paths';
+import { FORGOT_PASSWORD_PATH, PAIR_DEVICE_PATH } from './paths';
 import { SIGN_IN_PATH, SignInScreen, UNLOCK_VAULT_PATH } from './SignInScreen';
 
 function signInStore(status: SignInStatus) {
@@ -110,6 +110,14 @@ describe('SignInScreen: the credentials', () => {
 
     // Assert
     expect(screen.getByRole('link', { name: 'Forgot your password?' }).getAttribute('href')).toBe(FORGOT_PASSWORD_PATH);
+  });
+
+  it('given a new device, when shown, then links to pairing it from another device instead (UC-11)', () => {
+    // Act
+    show(CREDENTIALS);
+
+    // Assert
+    expect(screen.getByRole('link', { name: 'Pair with another device' }).getAttribute('href')).toBe(PAIR_DEVICE_PATH);
   });
 
   it('given the two-factor challenge, when shown, then offers no password reset', () => {

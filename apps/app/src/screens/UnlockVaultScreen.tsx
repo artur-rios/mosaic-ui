@@ -5,7 +5,7 @@ import type { StoreApi } from 'zustand/vanilla';
 
 import type { VaultUnlockProblem, VaultUnlockState } from '../stores/vault-unlock-store';
 import { Field } from './Field';
-import { VAULT_HOME_PATH, VAULT_SETUP_PATH } from './paths';
+import { PAIR_DEVICE_PATH, VAULT_HOME_PATH, VAULT_SETUP_PATH } from './paths';
 import type { UnlockReason } from './VaultSetupScreen';
 
 function isUnlockReason(state: unknown): state is UnlockReason {
@@ -164,7 +164,9 @@ export function UnlockVaultScreen({ store }: { store: StoreApi<VaultUnlockState>
         <section aria-label="Other ways in">
           <p>Or pair this device from another device that has the vault unlocked, without the passphrase.</p>
           <ul>
-            <NotYet name="Pair from another device" />
+            <li>
+              <Link to={PAIR_DEVICE_PATH}>Pair from another device</Link>
+            </li>
           </ul>
         </section>
       ) : null}

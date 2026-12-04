@@ -6,11 +6,17 @@ import {
   createRecordStore,
   MosaicError,
   noPendingUploads,
+  noProjects,
   obtainGoogleIdTokenWithCode,
   ServerClient,
+  ServerPairing,
   ServerRemote,
   type DevicePlatform,
+  type DeviceProjects,
+  type DeviceSession,
   type DeviceSessions,
+  type PairingGuest,
+  type PairingHost,
   type FetchLike,
   type MigrationReport,
   type PendingUploads,
@@ -92,6 +98,22 @@ export interface Services {
    * there is no server.
    */
   readonly vaultRemote: ((session: SessionTokens) => Remote) | null;
+  /**
+   * The server's pairing endpoints as the device adding another reaches them (UC-11), with the access token taken from
+   * `session`; null when there is no server.
+   */
+  readonly pairingHost: ((session: SessionTokens) => PairingHost) | null;
+  /** The projects on this device, which an agent device is paired with: none until projects exist (M-04). */
+  readonly projects: DeviceProjects;
+  /** The server's pairing endpoints as a new device reaches them (UC-11): anonymous. Null when there is no server. */
+  readonly pairingGuest: (() => PairingGuest) | null;
+  /**
+   * The server as the vault's remote for a device that just paired (UC-11), its requests carrying the access token of
+   * the session the claim answered; null when there is no server.
+   */
+  readonly pairedRemote: ((session: DeviceSession) => Remote) | null;
+  /** Waits `ms` milliseconds, between a new device's claims (UC-11); tests pass one that does not wait. */
+  readonly wait: (ms: number) => Promise<void>;
   /** The changes waiting to upload, which signing out warns about: none until sync (UC-15). */
   readonly pendingUploads: PendingUploads;
   /** Google sign-in with the build's desktop client, or null when the build has none. */
@@ -145,6 +167,27 @@ export function createNodeServices(options: NodeServicesOptions): Services {
     sessions: accountsClient,
     signedIn: serverUrl === null ? null : (session) => new AccountsClient(authenticated(serverUrl, session)),
     vaultRemote: serverUrl === null ? null : (session) => new ServerRemote(authenticated(serverUrl, session)),
+    pairingHost: serverUrl === null ? null : (session) => new ServerPairing(authenticated(serverUrl, session)),
+    projects: noProjects,
+    pairingGuest:
+      serverUrl === null
+        ? null
+        : () => new ServerPairing(new ServerClient({ baseUrl: serverUrl, fetch: options.fetch })),
+    pairedRemote:
+      serverUrl === null
+        ? null
+        : (session) =>
+            new ServerRemote(
+              new ServerClient({
+                baseUrl: serverUrl,
+                fetch: options.fetch,
+                accessToken: () => Promise.resolve(session.accessToken),
+              }),
+            ),
+    wait: (ms) =>
+      new Promise((resolve) => {
+        setTimeout(resolve, ms);
+      }),
     pendingUploads: noPendingUploads,
     google:
       googleClient === null

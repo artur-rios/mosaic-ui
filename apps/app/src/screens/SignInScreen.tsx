@@ -7,7 +7,7 @@ import type { GoogleSignInState } from '../stores/google-sign-in-store';
 import type { SignInProblem, SignInState } from '../stores/sign-in-store';
 import { Field } from './Field';
 import { GoogleSignIn } from './GoogleSignIn';
-import { FORGOT_PASSWORD_PATH, SIGN_IN_PATH, UNLOCK_VAULT_PATH, VAULT_SETUP_PATH } from './paths';
+import { FORGOT_PASSWORD_PATH, PAIR_DEVICE_PATH, SIGN_IN_PATH, UNLOCK_VAULT_PATH, VAULT_SETUP_PATH } from './paths';
 
 export { SIGN_IN_PATH, UNLOCK_VAULT_PATH } from './paths';
 
@@ -73,6 +73,9 @@ function CredentialsForm({ store }: FormProps) {
         {submitting ? 'Signing in…' : 'Sign in'}
       </button>
       <Link to={FORGOT_PASSWORD_PATH}>Forgot your password?</Link>
+      <p>
+        Already using Mosaic on another device? <Link to={PAIR_DEVICE_PATH}>Pair with another device</Link>
+      </p>
     </form>
   );
 }

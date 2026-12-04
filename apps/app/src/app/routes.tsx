@@ -1,12 +1,14 @@
 import type { RouteObject } from 'react-router';
 
 import { AccountScreen } from '../screens/AccountScreen';
+import { AddDeviceScreen } from '../screens/AddDeviceScreen';
 import { CLOSE_ACCOUNT_PATH, CloseAccountScreen } from '../screens/CloseAccountScreen';
 import { GOOGLE_CALLBACK_PATH, GoogleCallbackScreen } from '../screens/GoogleCallbackScreen';
 import { HomeScreen } from '../screens/HomeScreen';
 import { InvitationScreen, VAULT_SETUP_PATH } from '../screens/InvitationScreen';
 import { NotFoundScreen } from '../screens/NotFoundScreen';
-import { ACCOUNT_PATH, PRIVACY_PATH } from '../screens/paths';
+import { PairDeviceScreen } from '../screens/PairDeviceScreen';
+import { ACCOUNT_PATH, ADD_DEVICE_PATH, PAIR_DEVICE_PATH, PRIVACY_PATH } from '../screens/paths';
 import { PrivacyScreen } from '../screens/PrivacyScreen';
 import { FORGOT_PASSWORD_PATH, ForgotPasswordScreen } from '../screens/ForgotPasswordScreen';
 import { RESET_PASSWORD_PATH, ResetPasswordScreen } from '../screens/ResetPasswordScreen';
@@ -65,6 +67,16 @@ function UnlockVaultRoute() {
   return <UnlockVaultScreen store={stores.vaultUnlock} />;
 }
 
+function AddDeviceRoute() {
+  const { stores } = useAppContext();
+  return <AddDeviceScreen store={stores.addDevice} />;
+}
+
+function PairDeviceRoute() {
+  const { stores } = useAppContext();
+  return <PairDeviceScreen store={stores.pairDevice} />;
+}
+
 function CloseAccountRoute() {
   const { stores } = useAppContext();
   return <CloseAccountScreen store={stores.closeAccount} />;
@@ -83,6 +95,8 @@ export const appRoutes: RouteObject[] = [
       { path: GOOGLE_CALLBACK_PATH, element: <GoogleCallbackRoute /> },
       { path: VAULT_SETUP_PATH, element: <VaultSetupRoute /> },
       { path: UNLOCK_VAULT_PATH, element: <UnlockVaultRoute /> },
+      { path: ADD_DEVICE_PATH, element: <AddDeviceRoute /> },
+      { path: PAIR_DEVICE_PATH, element: <PairDeviceRoute /> },
       { path: ACCOUNT_PATH, element: <AccountRoute /> },
       { path: CLOSE_ACCOUNT_PATH, element: <CloseAccountRoute /> },
       { path: PRIVACY_PATH, element: <PrivacyScreen /> },

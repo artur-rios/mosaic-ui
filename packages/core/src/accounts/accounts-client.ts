@@ -154,7 +154,8 @@ function parseCheck(json: unknown): boolean {
   return valid;
 }
 
-function sessionOf(data: Record<string, unknown>): DeviceSession {
+/** A device session as the server answers one: its account, its device and both tokens with their expiries. */
+export function sessionOf(data: Record<string, unknown>): DeviceSession {
   return {
     accountId: text(data, 'accountId'),
     deviceId: text(data, 'deviceId'),
@@ -222,7 +223,8 @@ function parseVerified(json: unknown): SignedIn {
   return parseSignedIn(record(record(json).data));
 }
 
-function deviceBody(device: DeviceDescription) {
+/** A device as the server registers it: its name, platform, client and public keys, in base64. */
+export function deviceBody(device: DeviceDescription) {
   return {
     name: device.name,
     platform: device.platform,

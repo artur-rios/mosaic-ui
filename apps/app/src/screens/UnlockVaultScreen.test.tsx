@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createStore } from 'zustand/vanilla';
 
 import type { VaultUnlockProblem, VaultUnlockState, VaultUnlockStatus } from '../stores/vault-unlock-store';
-import { UNLOCK_VAULT_PATH, VAULT_HOME_PATH, VAULT_SETUP_PATH } from './paths';
+import { PAIR_DEVICE_PATH, UNLOCK_VAULT_PATH, VAULT_HOME_PATH, VAULT_SETUP_PATH } from './paths';
 import { UnlockVaultScreen } from './UnlockVaultScreen';
 
 /** The screen over a store fixed at `status`, its actions recorded. */
@@ -39,7 +39,7 @@ describe('UnlockVaultScreen', () => {
     expect(screen.queryByLabelText('Vault passphrase')).toBeNull();
   });
 
-  it('given a device without the keys, when shown, then asks for the passphrase once and offers pairing, not yet available (step 2, AF-02)', () => {
+  it('given a device without the keys, when shown, then asks for the passphrase once and offers pairing from another device (step 2, AF-02)', () => {
     // Act
     show({ state: 'entering', problem: null });
 
@@ -47,8 +47,9 @@ describe('UnlockVaultScreen', () => {
     expect(screen.getByLabelText('Vault passphrase')).toBeTruthy();
     expect(screen.queryByLabelText('Repeat the vault passphrase')).toBeNull();
     const others = screen.getByRole('region', { name: 'Other ways in' });
-    expect(within(others).getByRole('button', { name: 'Pair from another device' })).toHaveProperty('disabled', true);
-    expect(within(others).getByText('Not available in this version yet.')).toBeTruthy();
+    expect(within(others).getByRole('link', { name: 'Pair from another device' }).getAttribute('href')).toBe(
+      PAIR_DEVICE_PATH,
+    );
     expect(screen.queryByRole('button', { name: 'Use the recovery key' })).toBeNull();
     expect(screen.queryByRole('alert')).toBeNull();
   });

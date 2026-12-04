@@ -5,7 +5,7 @@ import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
 import type { AccountState, AccountStatus } from '../stores/account-store';
-import { CLOSE_ACCOUNT_PATH, PRIVACY_PATH, SIGN_IN_PATH } from './paths';
+import { ADD_DEVICE_PATH, CLOSE_ACCOUNT_PATH, PRIVACY_PATH, SIGN_IN_PATH } from './paths';
 
 const NOT_KNOWN_YET = 'Not known yet: it shows after your next sign-in.';
 
@@ -137,6 +137,9 @@ export function AccountScreen({ store }: { store: StoreApi<AccountState> }) {
         <ul className="account-links">
           <li>
             <Link to={PRIVACY_PATH}>Privacy notice</Link>
+          </li>
+          <li>
+            <Link to={ADD_DEVICE_PATH}>Add a device</Link>
           </li>
           <NotYet name="Devices" />
           <NotYet name="Vault passphrase" />

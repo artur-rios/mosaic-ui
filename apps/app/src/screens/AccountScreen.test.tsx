@@ -7,7 +7,7 @@ import { createStore } from 'zustand/vanilla';
 
 import type { AccountState, AccountStatus } from '../stores/account-store';
 import { AccountScreen } from './AccountScreen';
-import { ACCOUNT_PATH, CLOSE_ACCOUNT_PATH, PRIVACY_PATH, SIGN_IN_PATH } from './paths';
+import { ACCOUNT_PATH, ADD_DEVICE_PATH, CLOSE_ACCOUNT_PATH, PRIVACY_PATH, SIGN_IN_PATH } from './paths';
 
 const details: AccountDetails = {
   name: 'Ada Lovelace',
@@ -150,6 +150,15 @@ describe('AccountScreen', () => {
       expect(links.getByRole('button', { name })).toHaveProperty('disabled', true);
     }
     expect(links.getAllByText('Not available in this version yet.')).toHaveLength(2);
+  });
+
+  it('given the account screen, when adding a device is chosen, then the pairing opens (UC-11 step 1)', () => {
+    // Act
+    show(loaded());
+
+    // Assert
+    const links = within(screen.getByRole('navigation', { name: 'Account' }));
+    expect(links.getByRole('link', { name: 'Add a device' }).getAttribute('href')).toBe(ADD_DEVICE_PATH);
   });
 
   it('given the account screen, when closing the account is chosen, then the closure opens (UC-08 step 1)', async () => {
