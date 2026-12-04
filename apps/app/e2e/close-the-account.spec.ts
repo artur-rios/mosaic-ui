@@ -30,14 +30,15 @@ async function signIn(page: Page, email: string) {
 
 /** Opens the closure from the account screen, as the User does (step 1). */
 async function openTheClosure(page: Page) {
-  await page.getByRole('link', { name: 'Account' }).click();
+  await page.getByRole('link', { name: 'Account', exact: true }).click();
   await page.getByRole('navigation', { name: 'Account' }).getByRole('link', { name: 'Close the account' }).click();
   await expect(page).toHaveURL(/\/account\/close$/u);
 }
 
 /** Types the password and asks to close (step 2): the confirmation follows. */
 async function askWithPassword(page: Page, password = PASSWORD) {
-  await page.getByLabel('Password').fill(password);
+  // Exact: the form itself is labelled "Confirm with your password".
+  await page.getByLabel('Password', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Close the account', exact: true }).click();
   return page.getByRole('alertdialog', { name: 'Close the account for good?' });
 }
@@ -76,11 +77,11 @@ test('given two devices of one account, when the User closes it from one with th
   await expect(page).toHaveURL(/\/sign-in$/u);
   await expect(page.getByRole('status').filter({ hasText: /^The account is closed/u })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Account' })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Account', exact: true })).toHaveCount(0);
   // The closing device's token, not expired yet, no longer works.
   expect(await protectedStatus(await accessTokenOf(await closure))).toBe(401);
   // Step 5: the other device, on its next contact, finds its session ended and asks to sign in again.
-  await other.getByRole('link', { name: 'Account' }).click();
+  await other.getByRole('link', { name: 'Account', exact: true }).click();
   await expect(
     other.getByRole('alert').filter({ hasText: "This device's session has ended. Sign in again." }),
   ).toBeVisible();
