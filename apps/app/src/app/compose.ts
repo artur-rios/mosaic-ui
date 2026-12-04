@@ -3,6 +3,7 @@ import type { DeviceSession } from '@mosaic/core';
 import { describeDevice } from '../platform/device';
 import type { AppServices } from '../platform/services';
 import { createAccountStore } from '../stores/account-store';
+import { createCloseAccountStore } from '../stores/close-account-store';
 import { createGoogleSignInStore } from '../stores/google-sign-in-store';
 import { createHomeStore } from '../stores/home-store';
 import { createPasswordResetStore } from '../stores/password-reset-store';
@@ -61,10 +62,20 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
       forgetSignIns();
     },
   });
+  // Closing the account (UC-08) removes what signing out removes, and the app shows the device signed out.
+  const closeAccount = createCloseAccountStore({
+    closeAccount: services.closeAccount,
+    identity: services.googleIdentity,
+    onClosed: () => {
+      session.getState().signedOut();
+      forgetSignIns();
+    },
+  });
   const saveSession = async (signedIn: DeviceSession) => {
     await (await services.deviceSessions()).save(signedIn);
     session.getState().resume();
     signOut.getState().dismiss();
+    closeAccount.getState().dismiss();
   };
   const registration = createRegistrationStore({
     // A refused address throws from accounts() and fails the check, as an unreachable server does.
@@ -87,6 +98,8 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     deviceKeys: services.deviceKeys,
     saveSession,
     device,
+    // The web version's Google re-authentication to close the account comes back through the same callback.
+    closeAccount: (answer) => closeAccount.getState().completeGoogle(answer),
   });
   // Once the device holds no session, the sign-in screens start over rather than lead on to the vault as they did.
   // What the account screen showed is forgotten with it.
@@ -115,6 +128,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
       session,
       signOut,
       account,
+      closeAccount,
     },
   };
 }

@@ -4,6 +4,7 @@ import type { StoreApi } from 'zustand/vanilla';
 
 import { ACCOUNT_PATH } from '../screens/paths';
 import { SIGN_IN_PATH } from '../screens/SignInScreen';
+import type { CloseAccountState } from '../stores/close-account-store';
 import type { SessionState } from '../stores/session-store';
 import { parseThemePreference } from '../theme/theme';
 import { useAppContext } from './context';
@@ -29,6 +30,22 @@ function SessionEndedNotice({ store }: { store: StoreApi<SessionState> }) {
       {pathname === SIGN_IN_PATH ? null : <Navigate to={SIGN_IN_PATH} replace />}
     </>
   );
+}
+
+/**
+ * UC-08 step 5: the account is closed and this device holds nothing of it; the sign-in screen says so, until the
+ * device signs in again.
+ */
+function AccountClosedNotice({ store }: { store: StoreApi<CloseAccountState> }) {
+  const closed = useStore(store, (state) => state.status.state === 'closed');
+  const { pathname } = useLocation();
+
+  return closed && pathname === SIGN_IN_PATH ? (
+    <p role="status" className="shell-notice">
+      The account is closed: everything Mosaic&apos;s server kept for it is deleted, and this device holds nothing of
+      it. The vault folders on your devices stay as plain files.
+    </p>
+  ) : null;
 }
 
 /**
@@ -76,6 +93,7 @@ export function Layout() {
       <UpdateNotice store={stores.update} />
       <SessionEndedNotice store={stores.session} />
       <SignOutNotices store={stores.signOut} />
+      <AccountClosedNotice store={stores.closeAccount} />
       <main className="shell-main">
         <Outlet />
       </main>

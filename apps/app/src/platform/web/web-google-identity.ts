@@ -21,8 +21,9 @@ function isAttempt(value: unknown): value is GoogleAttempt {
   if (typeof value !== 'object' || value === null) {
     return false;
   }
-  const { nonce, state, invitationCode, returnTo } = value as Record<string, unknown>;
+  const { nonce, state, invitationCode, returnTo, purpose } = value as Record<string, unknown>;
   return (
+    (purpose === undefined || purpose === 'close-account') &&
     typeof nonce === 'string' &&
     typeof state === 'string' &&
     (invitationCode === null || typeof invitationCode === 'string') &&

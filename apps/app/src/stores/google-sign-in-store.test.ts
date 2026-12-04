@@ -257,6 +257,50 @@ describe('Google sign-in store: the web version', () => {
     expect(saveSession).toHaveBeenCalledWith(session);
   });
 
+  it("given Google's redirect back for closing the account, when completed, then the token goes to the closure and no device signs in (UC-08)", async () => {
+    // Arrange
+    const { identity } = redirectIdentity({
+      nonce: 'the-nonce',
+      state: 'the-state',
+      invitationCode: null,
+      returnTo: '/account/close',
+      purpose: 'close-account',
+    });
+    const closeAccount = vi.fn<(answer: { idToken: string; nonce: string }) => Promise<void>>(() => Promise.resolve());
+    const { store, signInWithGoogle, saveSession } = setup({ identity, closeAccount });
+
+    // Act
+    const returnTo = await store.getState().complete('#state=the-state&id_token=google.id.token');
+
+    // Assert
+    expect(returnTo).toBe('/account/close');
+    expect(closeAccount).toHaveBeenCalledExactlyOnceWith({ idToken: 'google.id.token', nonce: 'the-nonce' });
+    expect(signInWithGoogle).not.toHaveBeenCalled();
+    expect(saveSession).not.toHaveBeenCalled();
+    expect(store.getState().status).toEqual({ state: 'idle', problem: null });
+  });
+
+  it("given Google's redirect back for closing the account with no token, when completed, then nothing is sent and it goes back to closing", async () => {
+    // Arrange
+    const { identity } = redirectIdentity({
+      nonce: 'n',
+      state: 'the-state',
+      invitationCode: null,
+      returnTo: '/account/close',
+      purpose: 'close-account',
+    });
+    const closeAccount = vi.fn<(answer: { idToken: string; nonce: string }) => Promise<void>>(() => Promise.resolve());
+    const { store } = setup({ identity, closeAccount });
+
+    // Act
+    const returnTo = await store.getState().complete('#error=access_denied&state=the-state');
+
+    // Assert
+    expect(returnTo).toBe('/account/close');
+    expect(closeAccount).not.toHaveBeenCalled();
+    expect(store.getState().status).toEqual({ state: 'idle', problem: null });
+  });
+
   it('given the person said no to Google (AF-03), when completed, then it goes back where it began with no problem', async () => {
     // Arrange
     const { identity } = redirectIdentity({

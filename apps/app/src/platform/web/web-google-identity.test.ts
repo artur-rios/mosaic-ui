@@ -71,9 +71,25 @@ describe('web Google identity', () => {
     expect(storage.items.has(GOOGLE_ATTEMPT_KEY)).toBe(false);
   });
 
+  it('given an attempt to close the account, when taken, then it keeps its purpose', () => {
+    // Arrange
+    const { identity } = setup();
+    identity.begin({ nonce: 'the-nonce', invitationCode: null, returnTo: '/account/close', purpose: 'close-account' });
+
+    // Act
+    const taken = identity.takeAttempt();
+
+    // Assert
+    expect(taken).toMatchObject({ nonce: 'the-nonce', returnTo: '/account/close', purpose: 'close-account' });
+  });
+
   it.each([
     ['not JSON', '{'],
     ['not an attempt', '{"nonce":"n"}'],
+    [
+      'an attempt for something unknown',
+      '{"nonce":"n","state":"s","invitationCode":null,"returnTo":"/sign-in","purpose":"delete-everything"}',
+    ],
     ['a return route elsewhere', '{"nonce":"n","state":"s","invitationCode":null,"returnTo":"https://example.net"}'],
   ])('given %s in the storage, when taken, then there is no attempt', (_why, stored) => {
     // Arrange

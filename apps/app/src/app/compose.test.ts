@@ -548,4 +548,84 @@ describe('createAppContext', () => {
     // Assert
     expect(context.stores.account.getState().status).toEqual({ state: 'failed', code: 'no-server' });
   });
+
+  it('given the account shown on a signed-in device, when the account is closed, then the device shows signed out and forgets what it showed (UC-08 step 5)', async () => {
+    // Arrange
+    const account = {
+      name: 'Ada Lovelace',
+      email: 'ada@example.com',
+      createdAt: '2026-12-01T09:30:00+00:00',
+      plan: null,
+      storage: { storedBytes: 0, quotaBytes: null },
+    };
+    const fetch: FetchLike = (_url, init) =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify(
+            init.method === 'DELETE' ? { data: { closed: true, requiresTwoFactor: false } } : { data: account },
+          ),
+        ),
+      );
+    const base = createAppServices({
+      version: '0.1.0',
+      buildConfig: {
+        serverUrl: 'https://api.example.com',
+        googleClientId: null,
+        googleDesktopClientId: null,
+        googleDesktopClientSecret: null,
+        dropboxAppKey: null,
+        microsoftClientId: null,
+      },
+      platform: memoryPlatform('web', { fetch }),
+    });
+    await (await base.deviceSessions()).save({ ...SESSION, accessTokenExpiresAt: '2999-01-01T00:00:00Z' });
+    const context = createAppContext(base, { storage, systemPrefersDark: false });
+    context.stores.session.getState().found(true);
+    await context.stores.account.getState().load();
+
+    // Act
+    await context.stores.closeAccount.getState().closeWithPassword('correct horse battery');
+
+    // Assert
+    expect(context.stores.closeAccount.getState().status).toEqual({ state: 'closed' });
+    expect(context.stores.session.getState()).toMatchObject({ signedIn: false, ended: false });
+    expect(context.stores.account.getState().status).toEqual({ state: 'idle' });
+    expect(await (await base.deviceSessions()).load()).toBeNull();
+  });
+
+  it('given a closed account, when the device signs in again, then the closure is no longer told', async () => {
+    // Arrange
+    const fetch: FetchLike = (url) =>
+      Promise.resolve(
+        new Response(
+          url.endsWith('/api/auth/login')
+            ? JSON.stringify({ data: { ...SESSION, requiresTwoFactor: false, hasVault: false } })
+            : JSON.stringify({ data: { closed: true, requiresTwoFactor: false } }),
+        ),
+      );
+    const base = createAppServices({
+      version: '0.1.0',
+      buildConfig: {
+        serverUrl: 'https://api.example.com',
+        googleClientId: null,
+        googleDesktopClientId: null,
+        googleDesktopClientSecret: null,
+        dropboxAppKey: null,
+        microsoftClientId: null,
+      },
+      platform: memoryPlatform('web', { fetch }),
+    });
+    await (await base.deviceSessions()).save({ ...SESSION, accessTokenExpiresAt: '2999-01-01T00:00:00Z' });
+    const context = createAppContext(base, { storage, systemPrefersDark: false });
+    await context.stores.closeAccount.getState().closeWithPassword('correct horse battery');
+    const told = context.stores.closeAccount.getState().status.state;
+
+    // Act
+    await context.stores.signIn.getState().submit({ email: 'ada@example.com', password: 'a password' });
+
+    // Assert
+    expect(told).toBe('closed');
+    expect(context.stores.closeAccount.getState().status).toEqual({ state: 'idle', problem: null });
+    expect(context.stores.session.getState().signedIn).toBe(true);
+  });
 });

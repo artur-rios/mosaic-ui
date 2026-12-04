@@ -15,6 +15,11 @@ export interface GoogleAttempt {
   invitationCode: string | null;
   /** The route to go back to when the person cancels (AF-03): the sign-in screen or the invitation. */
   returnTo: string;
+  /**
+   * What the token is for: signing in when absent, or re-authenticating to close the account (UC-08), whose token goes
+   * to the closure and never signs a device in.
+   */
+  purpose?: 'close-account';
 }
 
 export type GoogleIdentity =
