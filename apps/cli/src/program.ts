@@ -11,6 +11,7 @@ import {
   type ForgotPasswordOptions,
   type ResetPasswordOptions,
 } from './commands/password-reset';
+import { addDevice, formatAddDevice, type AddDeviceOptions } from './commands/device';
 import { formatPair, pair, type PairOptions } from './commands/pair';
 import { formatRenewSession, renewSession } from './commands/session';
 import { formatSignIn, signIn, type SignInOptions } from './commands/sign-in';
@@ -214,6 +215,39 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         output.warning(code, message);
       });
       output.result(report, formatPair);
+    });
+
+  const device = program.command('device').description("this account's devices");
+
+  device
+    .command('add')
+    .description(
+      'add a device from this one, which holds the vault: prints a code to type on the new device, then asks you to approve it',
+    )
+    .option('--kind <kind>', 'full: the whole vault; agent: the projects given with --project', 'full')
+    .option(
+      '--project <projectId>',
+      "an agent device's project, repeated for each; at least one",
+      (value: string, previous: string[]) => [...previous, value],
+      [] as string[],
+    )
+    .addHelpText(
+      'after',
+      [
+        '',
+        'Approving is always asked at a terminal: compare the security code it prints with the one the new device shows.',
+        '',
+        'Examples:',
+        '  mosaic device add',
+        '  mosaic device add --kind agent --project <projectId>',
+      ].join('\n'),
+    )
+    .action(async (options: Omit<AddDeviceOptions, 'input'>) => {
+      const { input } = program.opts<{ input: boolean }>();
+      const report = await addDevice(services, { ...options, input }, (code, message) => {
+        output.warning(code, message);
+      });
+      output.result(report, formatAddDevice);
     });
 
   const vault = program.command('vault').description('the vault of the account this CLI is signed in to');

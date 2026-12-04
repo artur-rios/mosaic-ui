@@ -83,6 +83,8 @@ const CODE_EXIT: Readonly<Record<string, number>> = {
   'pairing-already-requested': EXIT_CODES.remoteRefused,
   'pairing-finished': EXIT_CODES.remoteRefused,
   'sealed-key-unreadable': EXIT_CODES.remoteRefused,
+  'agent-projects-required': EXIT_CODES.usage,
+  'vault-locked': EXIT_CODES.remoteRefused,
 };
 
 export function exitCodeFor(code: string): number {

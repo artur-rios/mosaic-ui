@@ -6,14 +6,17 @@ import {
   createRecordStore,
   MosaicError,
   noPendingUploads,
+  noProjects,
   obtainGoogleIdTokenWithCode,
   ServerClient,
   ServerPairing,
   ServerRemote,
   type DevicePlatform,
+  type DeviceProjects,
   type DeviceSession,
   type DeviceSessions,
   type PairingGuest,
+  type PairingHost,
   type FetchLike,
   type MigrationReport,
   type PendingUploads,
@@ -95,6 +98,13 @@ export interface Services {
    * there is no server.
    */
   readonly vaultRemote: ((session: SessionTokens) => Remote) | null;
+  /**
+   * The server's pairing endpoints as the device adding another reaches them (UC-11), with the access token taken from
+   * `session`; null when there is no server.
+   */
+  readonly pairingHost: ((session: SessionTokens) => PairingHost) | null;
+  /** The projects on this device, which an agent device is paired with: none until projects exist (M-04). */
+  readonly projects: DeviceProjects;
   /** The server's pairing endpoints as a new device reaches them (UC-11): anonymous. Null when there is no server. */
   readonly pairingGuest: (() => PairingGuest) | null;
   /**
@@ -157,6 +167,8 @@ export function createNodeServices(options: NodeServicesOptions): Services {
     sessions: accountsClient,
     signedIn: serverUrl === null ? null : (session) => new AccountsClient(authenticated(serverUrl, session)),
     vaultRemote: serverUrl === null ? null : (session) => new ServerRemote(authenticated(serverUrl, session)),
+    pairingHost: serverUrl === null ? null : (session) => new ServerPairing(authenticated(serverUrl, session)),
+    projects: noProjects,
     pairingGuest:
       serverUrl === null
         ? null

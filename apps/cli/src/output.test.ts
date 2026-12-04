@@ -160,6 +160,8 @@ describe('exitCodeFor', () => {
     ['pairing-already-requested', 8],
     ['pairing-finished', 8],
     ['sealed-key-unreadable', 8],
+    ['agent-projects-required', 2],
+    ['vault-locked', 8],
     ['internal', 1],
     ['something-new', 1],
   ])('given the code %s, when mapped, then answers exit status %i', (code, expected) => {

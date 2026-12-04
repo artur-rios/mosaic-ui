@@ -24,6 +24,8 @@ export function createFakeServices(overrides: Partial<Services> = {}): Services 
     sessions: null,
     signedIn: null,
     vaultRemote: null,
+    pairingHost: null,
+    projects: { list: () => Promise.resolve([]) },
     pairingGuest: null,
     pairedRemote: null,
     wait: () => Promise.resolve(),

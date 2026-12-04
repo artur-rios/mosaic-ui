@@ -940,3 +940,36 @@ describe('mosaic pair (UC-11)', () => {
     expect((JSON.parse(result.stderr) as { error: { code: string } }).error.code).toBe('pairing-code-invalid');
   });
 });
+
+describe('mosaic device add (UC-11)', () => {
+  it('given device add --help, when run, then lists --kind, --project and says approving is asked at a terminal', async () => {
+    // Act
+    const result = await mosaic(['device', 'add', '--help']);
+
+    // Assert
+    expect(result.exitCode).toBe(0);
+    for (const option of ['--kind', '--project', '--json']) {
+      expect(result.stdout).toContain(option);
+    }
+    expect(result.stdout).toContain('Approving is always asked at a terminal');
+  });
+
+  it('given device add --json --no-input, when run, then fails saying approval needs a terminal and exits 2 (FR-CL-10)', async () => {
+    // Arrange
+    const services = createFakeServices({
+      pairingHost: () => {
+        throw new Error('Not expected.');
+      },
+    });
+
+    // Act
+    const result = await mosaic(['device', 'add', '--json', '--no-input'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(2);
+    expect(result.stdout).toBe('');
+    expect((JSON.parse(result.stderr) as { error: { message: string } }).error.message).toContain(
+      'No option approves it for you.',
+    );
+  });
+});
