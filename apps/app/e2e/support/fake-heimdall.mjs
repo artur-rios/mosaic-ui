@@ -1,14 +1,151 @@
-// A stand-in for Heimdall in the end-to-end suite, run in its own container (support/environment.ts): it answers
-// the readiness check mosaic-api asks Heimdall for, and nothing else, since no journey of the foundation signs in.
+// A stand-in for Heimdall in the end-to-end suite, run in its own container (support/environment.ts). It answers
+// what mosaic-api asks Heimdall for, the way Heimdall's contract says: the readiness check, its published ES256 key
+// set, and the invitation check, the registration and the sign-in in one scope, with Heimdall's own messages.
+//
+// The journeys choose what happens through the values they type:
+//   - a code starting with VALID- is valid until a registration uses it; any other is not;
+//   - taken@example.com already has an account;
+//   - an address starting with heimdall-down@ makes the registration fail with a 500 (Heimdall unavailable);
+//   - an address starting with busy@ is refused for too many attempts, with Retry-After: 30.
+import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
 import { createServer } from 'node:http';
-import { stdout } from 'node:process';
+import { Buffer } from 'node:buffer';
+import { env, stdout } from 'node:process';
+
+const SCOPE_ID = env.HEIMDALL_SCOPE_ID ?? '';
+const ISSUER = env.HEIMDALL_TOKEN_ISSUER ?? '';
+const AUDIENCE = env.HEIMDALL_TOKEN_AUDIENCE ?? '';
+
+const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+const { crv, x, y } = publicKey.export({ format: 'jwk' });
+// RFC 7638: the key's id is the SHA-256 of its required members, in lexicographic order, without spaces.
+const kid = createHash('sha256')
+  .update(JSON.stringify({ crv, kty: 'EC', x, y }))
+  .digest('base64url');
+const jwks = JSON.stringify({ keys: [{ kty: 'EC', crv, x, y, kid, alg: 'ES256', use: 'sig' }] });
+
+/** email → { password, personId } */
+const people = new Map([['taken@example.com', { password: 'correct horse battery', personId: randomUUID() }]]);
+const usedCodes = new Set();
+
+const base64url = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
+
+function token(personId) {
+  const now = Math.floor(Date.now() / 1000);
+  const header = base64url({ alg: 'ES256', kid, typ: 'JWT' });
+  const payload = base64url({
+    id: personId,
+    role: '3',
+    scopeId: SCOPE_ID,
+    name: 'E2E',
+    iss: ISSUER,
+    aud: AUDIENCE,
+    nbf: now,
+    iat: now,
+    exp: now + 3600,
+  });
+  const signature = sign('sha256', Buffer.from(`${header}.${payload}`), { key: privateKey, dsaEncoding: 'ieee-p1363' });
+  return `${header}.${payload}.${signature.toString('base64url')}`;
+}
+
+function answer(response, status, data, { errors = [], messages = [], headers = {} } = {}) {
+  response
+    .writeHead(status, { 'content-type': 'application/json', ...headers })
+    .end(JSON.stringify({ data, messages, errors, success: errors.length === 0 }));
+}
+
+function usable(body) {
+  return (
+    body.scopeId === SCOPE_ID &&
+    typeof body.code === 'string' &&
+    body.code.startsWith('VALID-') &&
+    !usedCodes.has(body.code)
+  );
+}
+
+function register(body, response) {
+  const email = String(body.email ?? '');
+  if (email.startsWith('heimdall-down@')) {
+    response.writeHead(500).end();
+    return;
+  }
+  if (email.startsWith('busy@')) {
+    answer(response, 429, null, { errors: ['Too many requests.'], headers: { 'retry-after': '30' } });
+    return;
+  }
+  const errors = [];
+  if (String(body.name ?? '').trim() === '') errors.push('Name is required.');
+  if (!email.includes('@')) errors.push('Email is not valid.');
+  if (String(body.password ?? '').length < 8) errors.push('Password must be at least 8 characters.');
+  if (errors.length > 0) {
+    answer(response, 400, null, { errors });
+    return;
+  }
+  if (!usable({ scopeId: body.scopeId, code: body.invitationCode })) {
+    answer(response, 400, null, { errors: ['This invitation code is not valid.'] });
+    return;
+  }
+  if (people.has(email)) {
+    answer(response, 409, null, { errors: ['This address already has an account. Sign in instead.'] });
+    return;
+  }
+  const personId = randomUUID();
+  people.set(email, { password: body.password, personId });
+  usedCodes.add(body.invitationCode);
+  answer(response, 201, { personId }, { messages: ['Your account is ready. You can sign in now.'] });
+}
+
+function signIn(body, response) {
+  const person = people.get(String(body.email ?? ''));
+  if (body.scopeId !== SCOPE_ID || person === undefined || person.password !== body.password) {
+    answer(response, 401, null, { errors: ['Invalid credentials.'] });
+    return;
+  }
+  answer(response, 200, {
+    token: token(person.personId),
+    expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+    emailVerified: false,
+    requiresTwoFactor: false,
+    challengeToken: null,
+    availableMethods: [],
+    processingRestricted: false,
+  });
+}
+
+const ROUTES = {
+  '/api/auth/invitations/check': (body, response) => {
+    answer(response, 200, { valid: usable(body), expiresAt: new Date(Date.now() + 86_400_000).toISOString() });
+  },
+  '/api/auth/register': register,
+  '/api/auth/login': signIn,
+};
 
 createServer((request, response) => {
   if (request.method === 'GET' && request.url === '/healthcheck/ready') {
     response.writeHead(200, { 'content-type': 'application/json' }).end('{"status":"Healthy"}');
     return;
   }
-  response.writeHead(404).end();
+  if (request.method === 'GET' && request.url === '/.well-known/jwks.json') {
+    response.writeHead(200, { 'content-type': 'application/json' }).end(jwks);
+    return;
+  }
+  const route = request.method === 'POST' ? ROUTES[request.url ?? ''] : undefined;
+  if (route === undefined) {
+    response.writeHead(404).end();
+    return;
+  }
+  const chunks = [];
+  request.on('data', (chunk) => chunks.push(chunk));
+  request.on('end', () => {
+    let body;
+    try {
+      body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    } catch {
+      response.writeHead(400).end();
+      return;
+    }
+    route(body, response);
+  });
 }).listen(8080, () => {
   stdout.write('fake Heimdall listening on 8080\n');
 });

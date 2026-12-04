@@ -22,11 +22,16 @@ function throwaway(bytes: number): string {
 }
 
 /**
- * mosaic-api as it runs in production, with what it needs: PostgreSQL and a fake Heimdall, on a network of their
- * own. The server migrates its database as its image starts, and is ready once /healthcheck answers 200.
+ * mosaic-api as it runs in production, with what it needs: PostgreSQL and a fake Heimdall in Mosaic's scope, on a
+ * network of their own. The server migrates its database as its image starts, and is ready once /healthcheck answers 200.
  */
+/** Heimdall's token issuer and audience, as the fake signs them and mosaic-api checks them. */
+const HEIMDALL_ISSUER = 'heimdall-e2e';
+const HEIMDALL_AUDIENCE = 'heimdall-e2e-persons';
+
 export async function startServerEnvironment(apiImage: string): Promise<ServerEnvironment> {
   const password = throwaway(24);
+  const scopeId = randomUUID();
   const network = await new Network().start();
   const postgres = await new GenericContainer(POSTGRES_IMAGE)
     .withNetwork(network)
@@ -40,6 +45,11 @@ export async function startServerEnvironment(apiImage: string): Promise<ServerEn
     .withCopyContentToContainer([
       { content: await readFile(join(import.meta.dirname, 'fake-heimdall.mjs')), target: '/fake-heimdall.mjs' },
     ])
+    .withEnvironment({
+      HEIMDALL_SCOPE_ID: scopeId,
+      HEIMDALL_TOKEN_ISSUER: HEIMDALL_ISSUER,
+      HEIMDALL_TOKEN_AUDIENCE: HEIMDALL_AUDIENCE,
+    })
     .withCommand(['node', '/fake-heimdall.mjs'])
     .withWaitStrategy(Wait.forLogMessage('fake Heimdall listening'))
     .start();
@@ -50,7 +60,10 @@ export async function startServerEnvironment(apiImage: string): Promise<ServerEn
       MOSAIC_DATA_CONNECTIONSTRING: `Host=postgres;Port=5432;Database=mosaic;Username=mosaic;Password=${password}`,
       MOSAIC_DATA_DATABASETYPE: 'PostgreSql',
       MOSAIC_HEIMDALL_BASE_URL: 'http://heimdall:8080/',
-      MOSAIC_HEIMDALL_SCOPE_ID: randomUUID(),
+      MOSAIC_HEIMDALL_SCOPE_ID: scopeId,
+      MOSAIC_HEIMDALL_JWKS_URL: 'http://heimdall:8080/.well-known/jwks.json',
+      MOSAIC_HEIMDALL_TOKEN_ISSUER: HEIMDALL_ISSUER,
+      MOSAIC_HEIMDALL_TOKEN_AUDIENCE: HEIMDALL_AUDIENCE,
       MOSAIC_AUTH_SIGNING_KEY: throwaway(48),
       MOSAIC_AUTH_ISSUER: 'mosaic-e2e',
       MOSAIC_AUTH_AUDIENCE: 'mosaic-e2e',

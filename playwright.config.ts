@@ -23,5 +23,14 @@ export default defineConfig({
     baseURL: WEB_ORIGIN,
     trace: 'retain-on-failure',
   },
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+  projects: [
+    { name: 'chromium', use: { ...devices['Desktop Chrome'] }, testIgnore: /server-stopped\.spec\.ts$/u },
+    // Stops mosaic-api for the rest of the run, so it runs after every other journey.
+    {
+      name: 'chromium-server-stopped',
+      use: { ...devices['Desktop Chrome'] },
+      testMatch: /server-stopped\.spec\.ts$/u,
+      dependencies: ['chromium'],
+    },
+  ],
 });
