@@ -164,3 +164,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   held the keys and asked nothing. A wrong passphrase exits 8 (`vault-secret-wrong`), an account without a vault 8
   (`vault-not-found`), keys without a single personal one 8 (`personal-key-unknown`), and under `--no-input` without `--passphrase-stdin` it fails naming the option. `mosaic sign-in`
   now says, for an account with a vault, to unlock it with `mosaic vault unlock`.
+- Pairing a device (UC-11): the account screen's "Add a device" (`/devices/add`) opens a pairing on the configured
+  server for a full device, or for an agent device and its projects (none can be chosen until projects exist, so the
+  screen says the vault has none), with the warning that an agent device paired through a folder or a drive reaches
+  every file of it. It shows a QR code, drawn as SVG on the device, and an 8-character code (`XXXX-XXXX`, no
+  look-alike characters) with the time it stops working, then the device that asks, by name, platform, client and
+  kind, to approve or decline. Approving seals the vault key, or each project's content key, to that device's public
+  key with a libsodium sealed box bound to what the key is; no key leaves the device unsealed. On a new device,
+  `/pair` (linked from the sign-in screen and from unlocking the vault, which offered it as not available yet) takes
+  the code, waits for the approval, then keeps the device session and the keys it received once every one opens and
+  is the key it says, and goes on to the vault's home. Expired, declined, already used and unknown codes say so.
+  Scanning the QR code with a camera is not available yet: the code is typed.
+- `mosaic pair --code <code> [--name <name>]` joins a vault as the full or agent device the pairing was opened for:
+  the code is asked at a terminal when omitted, and under `--no-input` it fails naming `--code`. It waits while the
+  other device approves it, then keeps the session and the vault's keys, or an agent device's projects' keys, in the
+  keychain or the key file. `--json` answers `{"paired":true,"accountId","deviceId","deviceKind","contentKeyIds"}`. A
+  CLI already signed in is refused (`already-signed-in`); an unknown, expired, declined or used code exits 8, a code
+  that cannot be one exits 2.
+- Signing out and closing the account now also remove an agent device's projects' keys.

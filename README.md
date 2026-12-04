@@ -63,6 +63,7 @@ mosaic account --json
 mosaic account close
 mosaic vault unlock
 printf %s "$PASSPHRASE" | mosaic vault unlock --json --no-input --passphrase-stdin
+mosaic pair --code 7KQM-4WXD --name "Build box"
 mosaic sign-out --json
 ```
 
@@ -103,6 +104,15 @@ content keys come from the server and are opened here; the keys go to the keycha
 is asked once (`--json`: `{"unlocked":true,"alreadyUnlocked":false}`, `"alreadyUnlocked":true` when the CLI already
 held them and asked nothing). A wrong passphrase exits 8 (`vault-secret-wrong`), and so does an account without a vault
 (`vault-not-found`): create it in the app first. The CLI never creates a vault.
+
+`mosaic pair` joins a vault without the passphrase, with the 8-character code a device that has it unlocked shows in
+the app's "Add a device": given with `--code` (with or without its hyphen) or asked at a terminal, and `--name` for
+the device list (`Mosaic CLI on <platform>` by default). It joins as the full or agent device the pairing was opened
+for, waits while you approve it on that device, then keeps the device session and the keys sealed to it: the vault's
+for a full device, its projects' for an agent device (`--json`:
+`{"paired":true,"accountId","deviceId","deviceKind","contentKeyIds"}`). A CLI that is already signed in is refused:
+sign it out first. An unknown, expired, declined or already used code exits 8; under `--no-input` without `--code` it
+fails naming it. Adding another device from the CLI is not available yet: add it from the app.
 
 `mosaic sign-out` signs the CLI out: the server ends its device session, and its session and keys leave the keychain
 or the key file, with the account details `mosaic account` kept; the data folder stays. When the server cannot be reached it signs out all the same, and the session
