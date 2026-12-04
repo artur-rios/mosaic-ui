@@ -1,8 +1,10 @@
-import { NotAvailableYetError } from '@mosaic/core';
+import { CredentialsWrongError, NotAvailableYetError, type DeviceSession } from '@mosaic/core';
+import { MemorySecureStorage } from '@mosaic/core/testing';
 import { describe, expect, it } from 'vitest';
 
 import { DataFolderUnusableError } from './platform/errors';
 import { run } from './program';
+import type { Terminal } from './platform/terminal';
 import { createFakeServices } from './testing';
 import type { Services } from './services';
 
@@ -190,6 +192,92 @@ describe('mosaic', () => {
     expect(result.exitCode).toBe(2);
     expect(JSON.parse(result.stderr)).toEqual({
       error: { code: 'usage', message: 'A command is needed: see mosaic --help.' },
+    });
+  });
+});
+
+const SESSION: DeviceSession = {
+  accountId: 'account',
+  deviceId: 'device',
+  accessToken: 'access-token',
+  accessTokenExpiresAt: '2026-12-04T12:15:00Z',
+  renewalToken: 'renewal-token',
+  renewalTokenExpiresAt: '2027-01-03T12:00:00Z',
+};
+
+function signInServices(
+  signIn = () => Promise.resolve({ kind: 'signed-in' as const, session: SESSION, hasVault: false }),
+) {
+  const terminal: Terminal = {
+    interactive: true,
+    ask: () => Promise.reject(new Error('asked')),
+    readStdin: () => Promise.resolve('an old password\n'),
+  };
+  return createFakeServices({
+    terminal,
+    accounts: () => ({
+      signIn,
+      verifyTwoFactor: () => Promise.reject(new Error()),
+      resendTwoFactorCode: () => Promise.resolve(),
+    }),
+    chooseSecureStorage: () =>
+      Promise.resolve({ keychain: 'available', backend: 'keychain', storage: new MemorySecureStorage() }),
+  });
+}
+
+describe('mosaic sign-in', () => {
+  it('given sign-in --help, when run, then lists its options and --no-input', async () => {
+    // Act
+    const result = await mosaic(['sign-in', '--help']);
+
+    // Assert
+    expect(result.exitCode).toBe(0);
+    for (const option of ['--email', '--password-stdin', '--code', '--recovery-code', '--no-input', '--json']) {
+      expect(result.stdout).toContain(option);
+    }
+  });
+
+  it('given sign-in --json with the password on standard input, when run, then prints the device and exits 0', async () => {
+    // Act
+    const result = await mosaic(
+      ['sign-in', '--json', '--email', 'ada@example.com', '--password-stdin'],
+      signInServices(),
+    );
+
+    // Assert
+    expect(result).toEqual({
+      exitCode: 0,
+      stdout: `${JSON.stringify({ accountId: 'account', deviceId: 'device', hasVault: false })}\n`,
+      stderr: '',
+    });
+  });
+
+  it.each([
+    [['--no-input', 'sign-in', '--json', '--password-stdin']],
+    [['sign-in', '--json', '--password-stdin', '--no-input']],
+  ])('given %o without an email, when run, then fails naming --email and exits 2 (FR-CL-10)', async (argv) => {
+    // Act
+    const result = await mosaic(argv, signInServices());
+
+    // Assert
+    expect(result.exitCode).toBe(2);
+    expect(JSON.parse(result.stderr)).toEqual({
+      error: { code: 'usage', message: 'The email is missing: pass --email.' },
+    });
+  });
+
+  it('given wrong credentials, when signed in with --json, then prints the error and exits 8', async () => {
+    // Arrange
+    const services = signInServices(() => Promise.reject(new CredentialsWrongError()));
+
+    // Act
+    const result = await mosaic(['sign-in', '--json', '--email', 'ada@example.com', '--password-stdin'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(8);
+    expect(result.stdout).toBe('');
+    expect(JSON.parse(result.stderr)).toEqual({
+      error: { code: 'credentials-wrong', message: 'The email or password is wrong.' },
     });
   });
 });

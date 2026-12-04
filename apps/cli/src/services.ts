@@ -1,7 +1,17 @@
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { createRecordStore, MosaicError, type MigrationReport, type RecordStore, type VaultStore } from '@mosaic/core';
+import {
+  AccountsClient,
+  createRecordStore,
+  MosaicError,
+  ServerClient,
+  type DevicePlatform,
+  type FetchLike,
+  type MigrationReport,
+  type RecordStore,
+  type VaultStore,
+} from '@mosaic/core';
 import { NodeVaultStore, openNodeSqlite } from '@mosaic/core/node';
 
 import { buildConfig } from './build-config';
@@ -9,6 +19,7 @@ import { resolveDataDir } from './platform/data-dir';
 import { DataFolderUnusableError } from './platform/errors';
 import { defaultAddonEnvironment, loadKeyringAddon, type KeyringAddon } from './platform/keyring-addon';
 import { chooseSecureStorage, KEY_FILE_OPT_IN, type SecureStorageChoice } from './platform/secure-storage';
+import { createNodeTerminal, type Terminal } from './platform/terminal';
 import { version } from './version';
 
 /** The CLI's data folder, opened: its database migrated (IR-13) and its copy of the vault. */
@@ -21,11 +32,23 @@ export interface DataFolder {
   close(): void;
 }
 
+/** The server's account endpoints the CLI signs in with (UC-02). */
+export type SignInAccounts = Pick<AccountsClient, 'signIn' | 'verifyTwoFactor' | 'resendTwoFactorCode'>;
+
+/** The environment variable that names the server instead of the build's default. */
+export const SERVER_URL_OVERRIDE = 'MOSAIC_CLI_SERVER_URL';
+
 /** What the commands reach the platform through, so their tests can stand in for it. */
 export interface Services {
   readonly version: string;
-  /** The default server, from the build (VITE_MOSAIC_API_URL), or null. */
+  /** The server: MOSAIC_CLI_SERVER_URL, or the build's default (VITE_MOSAIC_API_URL), or null. */
   readonly serverUrl: string | null;
+  /** The platform this device registers as. */
+  readonly devicePlatform: DevicePlatform;
+  /** The server's account endpoints, or null when there is no server. */
+  readonly accounts: (() => SignInAccounts) | null;
+  /** Standard input: a person to ask, or data. */
+  readonly terminal: Terminal;
   openDataFolder(): Promise<DataFolder>;
   chooseSecureStorage(warn: (code: string, message: string) => void): Promise<SecureStorageChoice>;
 }
@@ -35,15 +58,31 @@ export interface NodeServicesOptions {
   platform: NodeJS.Platform;
   homedir: string;
   loadAddon?: () => Promise<KeyringAddon>;
+  terminal?: Terminal;
+  /** How the CLI reaches the server: Node's fetch by default. */
+  fetch?: FetchLike;
 }
 
 export function createNodeServices(options: NodeServicesOptions): Services {
   const dataDir = () => resolveDataDir(options);
   const loadAddon = options.loadAddon ?? (() => loadKeyringAddon(defaultAddonEnvironment()));
+  const override = options.env[SERVER_URL_OVERRIDE]?.trim() ?? '';
+  const serverUrl = override === '' ? buildConfig.serverUrl : override;
+  let accounts: AccountsClient | undefined;
 
   return {
     version,
-    serverUrl: buildConfig.serverUrl,
+    serverUrl,
+    devicePlatform: options.platform === 'win32' ? 'Windows' : 'Linux',
+    accounts:
+      serverUrl === null
+        ? null
+        : () => {
+            // A refused address throws here, and the command reports it.
+            accounts ??= new AccountsClient(new ServerClient({ baseUrl: serverUrl, fetch: options.fetch }));
+            return accounts;
+          },
+    terminal: options.terminal ?? createNodeTerminal(),
 
     async openDataFolder() {
       const folder = dataDir();

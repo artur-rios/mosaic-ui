@@ -1,7 +1,7 @@
 import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { appSetting, bundledMigrations } from '@mosaic/core';
+import { appSetting, bundledMigrations, type FetchLike } from '@mosaic/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { DataFolderUnusableError } from './platform/errors';
@@ -161,5 +161,39 @@ describe('createNodeServices', () => {
     // Assert
     expect(node.version).toMatch(/^\d+\.\d+\.\d+$/u);
     expect(node.serverUrl === null || typeof node.serverUrl === 'string').toBe(true);
+  });
+
+  it('given MOSAIC_CLI_SERVER_URL, when asked, then it is the server, and the account endpoints go to it', async () => {
+    // Arrange
+    const urls: string[] = [];
+    const fetch: FetchLike = (url) => {
+      urls.push(url);
+      return Promise.resolve(new Response('{"data":{}}'));
+    };
+    const { services: node } = await services({
+      env: {
+        MOSAIC_CLI_DATA_DIR: join(await temporaryFolder(), 'data'),
+        MOSAIC_CLI_SERVER_URL: ' http://localhost:8080 ',
+      },
+      fetch,
+    });
+
+    // Act
+    await node.accounts?.().resendTwoFactorCode('challenge');
+
+    // Assert
+    expect(node.serverUrl).toBe('http://localhost:8080');
+    expect(urls).toEqual(['http://localhost:8080/api/auth/2fa/challenge/resend']);
+  });
+
+  it.each([
+    ['linux', 'Linux'],
+    ['win32', 'Windows'],
+  ] as const)('given the %s platform, when asked, then the device registers as %s', async (platform, expected) => {
+    // Act
+    const { services: node } = await services({ platform });
+
+    // Assert
+    expect(node.devicePlatform).toBe(expected);
   });
 });

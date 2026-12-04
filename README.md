@@ -44,7 +44,14 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
 mosaic --version
 mosaic --help
 mosaic about --json
+mosaic sign-in --email ada@example.com
+printf %s "$PASSWORD" | mosaic sign-in --json --no-input --email ada@example.com --password-stdin --code 123456
 ```
+
+`mosaic sign-in` signs the CLI in as a full device: it asks for the password without echo, or reads it from
+standard input with `--password-stdin`, never from an argument. When the account asks for a second factor, it asks
+for the code at a terminal, or takes `--code` or `--recovery-code` on the same command. `--no-input`, or input that
+is not a terminal, makes any command fail naming the option that is missing instead of asking.
 
 `--json`, before or after the command, makes every answer machine-readable: the result as JSON on stdout and exit
 status 0, or `{"error":{"code","message"}}` on stderr and a non-zero status. Warnings go to stderr, so stdout holds the
@@ -62,10 +69,11 @@ result alone.
 | 7           | Sign in again                  |
 | 8           | The remote refused the request |
 
-| Variable              | What it does                                                                                                                                               |
-| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `MOSAIC_CLI_DATA_DIR` | The data folder. By default `$XDG_DATA_HOME/mosaic-cli` (or `~/.local/share/mosaic-cli`) on Linux and `%APPDATA%\mosaic-cli` on Windows                    |
-| `MOSAIC_CLI_KEY_FILE` | `1` keeps keys in `keys.json` in the data folder, readable only by you, where there is no system keychain. Weaker than a keychain: the CLI warns each time |
+| Variable                | What it does                                                                                                                                               |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `MOSAIC_CLI_DATA_DIR`   | The data folder. By default `$XDG_DATA_HOME/mosaic-cli` (or `~/.local/share/mosaic-cli`) on Linux and `%APPDATA%\mosaic-cli` on Windows                    |
+| `MOSAIC_CLI_KEY_FILE`   | `1` keeps keys in `keys.json` in the data folder, readable only by you, where there is no system keychain. Weaker than a keychain: the CLI warns each time |
+| `MOSAIC_CLI_SERVER_URL` | The server's address, instead of the one the build names (`VITE_MOSAIC_API_URL`)                                                                           |
 
 The executable keeps the keychain's add-on (`keyring.*.node`) beside it: copy both together. Without it the CLI
 still runs, with no secure storage.

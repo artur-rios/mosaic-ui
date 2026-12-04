@@ -1,0 +1,404 @@
+import {
+  ChallengeExpiredError,
+  CredentialsWrongError,
+  DEVICE_KEYS_SECRET,
+  DeviceSessionStore,
+  SignInRefusedError,
+  TwoFactorCodeWrongError,
+  type ChallengeAnswer,
+  type DeviceSession,
+  type SignIn,
+  type SignInResult,
+  type SignedIn,
+} from '@mosaic/core';
+import { MemorySecureStorage } from '@mosaic/core/testing';
+import { describe, expect, it, vi } from 'vitest';
+
+import type { Terminal } from '../platform/terminal';
+import type { SignInAccounts } from '../services';
+import { createFakeServices } from '../testing';
+import { formatSignIn, signIn, type SignInOptions } from './sign-in';
+
+const session: DeviceSession = {
+  accountId: 'account',
+  deviceId: 'device',
+  accessToken: 'access-token',
+  accessTokenExpiresAt: '2026-12-04T12:15:00Z',
+  renewalToken: 'renewal-token',
+  renewalTokenExpiresAt: '2027-01-03T12:00:00Z',
+};
+
+const SIGNED_IN: SignedIn = { kind: 'signed-in', session, hasVault: false };
+
+const CHALLENGE: SignInResult = { kind: 'challenge', challengeToken: 'challenge', methods: ['App', 'Email'] };
+
+function fakeTerminal(interactive: boolean, answers: string[] = [], stdin = '') {
+  const asked: { question: string; hidden: boolean }[] = [];
+  const terminal: Terminal = {
+    interactive,
+    ask: (question, options) => {
+      asked.push({ question, hidden: options?.hidden === true });
+      return Promise.resolve(answers.shift() ?? '');
+    },
+    readStdin: vi.fn(() => Promise.resolve(stdin)),
+  };
+  return { terminal, asked };
+}
+
+interface Setup {
+  interactive?: boolean;
+  answers?: string[];
+  stdin?: string;
+  result?: SignInResult;
+  accounts?: Partial<SignInAccounts>;
+}
+
+function setup({ interactive = false, answers = [], stdin = '', result = SIGNED_IN, accounts = {} }: Setup = {}) {
+  const storage = new MemorySecureStorage();
+  const { terminal, asked } = fakeTerminal(interactive, answers, stdin);
+  const fake = {
+    signIn: vi.fn<(signIn: SignIn) => Promise<SignInResult>>(() => Promise.resolve(result)),
+    verifyTwoFactor: vi.fn<(answer: ChallengeAnswer) => Promise<SignedIn>>(() => Promise.resolve(SIGNED_IN)),
+    resendTwoFactorCode: vi.fn<(challengeToken: string) => Promise<void>>(() => Promise.resolve()),
+  };
+  const services = createFakeServices({
+    accounts: () => ({ ...fake, ...accounts }),
+    terminal,
+    chooseSecureStorage: () => Promise.resolve({ keychain: 'available', backend: 'keychain', storage }),
+  });
+  const warnings: string[] = [];
+  const run = (options: Partial<SignInOptions>) =>
+    signIn(services, { input: true, ...options }, (code) => warnings.push(code));
+  return { run, fake, storage, asked, warnings, terminal };
+}
+
+const OPTIONS: Partial<SignInOptions> = { email: 'ada@example.com', passwordStdin: true };
+
+describe('sign-in: the main flow', () => {
+  it('given the email and the password on standard input, when run, then signs in as a full CLI device and keeps its session and keys', async () => {
+    // Arrange
+    const { run, fake, storage } = setup({ stdin: 'an old password\n' });
+
+    // Act
+    const report = await run(OPTIONS);
+
+    // Assert
+    expect(report).toEqual({ accountId: 'account', deviceId: 'device', hasVault: false });
+    expect(fake.signIn).toHaveBeenCalledWith({
+      email: 'ada@example.com',
+      password: 'an old password',
+      device: expect.objectContaining({ name: 'Mosaic CLI on Linux', platform: 'Linux', client: 'Cli' }) as unknown,
+    });
+    expect(await new DeviceSessionStore(storage).load()).toEqual(session);
+    expect(await storage.get(DEVICE_KEYS_SECRET)).not.toBeNull();
+  });
+
+  it('given a password on standard input that ends with a Windows line break, when read, then keeps the password without it', async () => {
+    // Arrange
+    const { run, fake } = setup({ stdin: 'an old password\r\n' });
+
+    // Act
+    await run(OPTIONS);
+
+    // Assert
+    expect(fake.signIn.mock.calls[0]?.[0].password).toBe('an old password');
+  });
+
+  it('given a terminal and nothing passed, when run, then asks for the email and the password, hiding the password', async () => {
+    // Arrange
+    const { run, fake, asked } = setup({ interactive: true, answers: [' ada@example.com ', 'an old password'] });
+
+    // Act
+    await run({});
+
+    // Assert
+    expect(asked).toEqual([
+      { question: 'Email: ', hidden: false },
+      { question: 'Password: ', hidden: true },
+    ]);
+    expect(fake.signIn).toHaveBeenCalledWith(
+      expect.objectContaining({ email: 'ada@example.com', password: 'an old password' }),
+    );
+  });
+
+  it('given an account with a vault, when signed in, then says so', async () => {
+    // Arrange
+    const { run } = setup({ stdin: 'pw', result: { ...SIGNED_IN, hasVault: true } });
+
+    // Act
+    const report = await run(OPTIONS);
+
+    // Assert
+    expect(report.hasVault).toBe(true);
+  });
+
+  it('given no server, when run, then fails saying how to name one', async () => {
+    // Arrange
+    const services = createFakeServices({ accounts: null });
+
+    // Act
+    const act = signIn(services, { input: true, ...OPTIONS }, () => undefined);
+
+    // Assert
+    await expect(act).rejects.toMatchObject({ code: 'no-server' });
+  });
+
+  it('given no secure storage, when run, then fails before asking anything', async () => {
+    // Arrange
+    const { terminal, asked } = fakeTerminal(true, ['ada@example.com', 'pw']);
+    const signInCall = vi.fn();
+    const services = createFakeServices({
+      terminal,
+      accounts: () => ({ signIn: signInCall, verifyTwoFactor: vi.fn(), resendTwoFactorCode: vi.fn() }),
+    });
+
+    // Act
+    const act = signIn(services, { input: true }, () => undefined);
+
+    // Assert
+    await expect(act).rejects.toMatchObject({ code: 'secure-storage-unavailable' });
+    expect(asked).toEqual([]);
+    expect(signInCall).not.toHaveBeenCalled();
+  });
+});
+
+describe('sign-in: missing values without a terminal (FR-CL-10)', () => {
+  it.each([
+    ['no terminal', false, true],
+    ['--no-input', true, false],
+  ])('given %s and no email, when run, then fails naming --email without asking', async (_case, interactive, input) => {
+    // Arrange
+    const { run, asked } = setup({ interactive });
+
+    // Act
+    const act = run({ input, passwordStdin: true });
+
+    // Assert
+    await expect(act).rejects.toMatchObject({ code: 'usage', message: expect.stringContaining('--email') as unknown });
+    expect(asked).toEqual([]);
+  });
+
+  it('given no terminal and no password, when run, then fails naming --password-stdin', async () => {
+    // Arrange
+    const { run } = setup();
+
+    // Act
+    const act = run({ email: 'ada@example.com' });
+
+    // Assert
+    await expect(act).rejects.toMatchObject({
+      code: 'usage',
+      message: expect.stringContaining('--password-stdin') as unknown,
+    });
+  });
+
+  it('given an empty password on standard input, when run, then fails naming --password-stdin', async () => {
+    // Arrange
+    const { run, fake } = setup({ stdin: '\n' });
+
+    // Act
+    const act = run(OPTIONS);
+
+    // Assert
+    await expect(act).rejects.toMatchObject({ code: 'usage' });
+    expect(fake.signIn).not.toHaveBeenCalled();
+  });
+
+  it('given both --code and --recovery-code, when run, then fails as a usage error', async () => {
+    // Arrange
+    const { run } = setup({ stdin: 'pw' });
+
+    // Act
+    const act = run({ ...OPTIONS, code: '123456', recoveryCode: 'ABCD' });
+
+    // Assert
+    await expect(act).rejects.toMatchObject({ code: 'usage' });
+  });
+});
+
+describe('sign-in: the two-factor challenge (AF-01)', () => {
+  it('given --code, when challenged, then answers with it on the same command', async () => {
+    // Arrange
+    const { run, fake } = setup({ stdin: 'pw', result: CHALLENGE });
+
+    // Act
+    await run({ ...OPTIONS, code: ' 123 456 ' });
+
+    // Assert
+    expect(fake.verifyTwoFactor).toHaveBeenCalledWith({
+      challengeToken: 'challenge',
+      code: '123456',
+      device: expect.objectContaining({ client: 'Cli' }) as unknown,
+    });
+  });
+
+  it('given --recovery-code, when challenged, then answers with it as a recovery code', async () => {
+    // Arrange
+    const { run, fake } = setup({ stdin: 'pw', result: CHALLENGE });
+
+    // Act
+    await run({ ...OPTIONS, recoveryCode: 'ABCD-EFGH' });
+
+    // Assert
+    expect(fake.verifyTwoFactor).toHaveBeenCalledWith(expect.objectContaining({ recoveryCode: 'ABCD-EFGH' }));
+  });
+
+  it('given no code and no terminal to ask, when challenged, then fails naming --code and keeps no session', async () => {
+    // Arrange
+    const { run, storage } = setup({ stdin: 'pw', result: CHALLENGE });
+
+    // Act
+    const act = run(OPTIONS);
+
+    // Assert
+    await expect(act).rejects.toMatchObject({ code: 'usage', message: expect.stringContaining('--code') as unknown });
+    expect(await new DeviceSessionStore(storage).load()).toBeNull();
+  });
+
+  it('given the password on standard input, when challenged without a code, then fails naming --code: standard input is spent', async () => {
+    // Arrange
+    const { run, asked } = setup({ interactive: true, stdin: 'pw', result: CHALLENGE });
+
+    // Act
+    const act = run(OPTIONS);
+
+    // Assert
+    await expect(act).rejects.toMatchObject({ code: 'usage', message: expect.stringContaining('--code') as unknown });
+    expect(asked).toEqual([]);
+  });
+
+  it.each([
+    ['123 456', { code: '123456' }],
+    ['RECO-VERY-CODE', { recoveryCode: 'RECO-VERY-CODE' }],
+  ])('given a terminal, when challenged, then asks for the code and reads %o as such', async (typed, sent) => {
+    // Arrange
+    const { run, fake, asked } = setup({
+      interactive: true,
+      answers: ['ada@example.com', 'pw', typed],
+      result: CHALLENGE,
+    });
+
+    // Act
+    await run({});
+
+    // Assert
+    expect(asked[2]?.question).toMatch(/code/u);
+    expect(fake.verifyTwoFactor).toHaveBeenCalledWith(expect.objectContaining(sent));
+  });
+
+  it('given a terminal, when Enter is pressed without a code, then emails a new one and asks again', async () => {
+    // Arrange
+    const { run, fake, warnings } = setup({
+      interactive: true,
+      answers: ['ada@example.com', 'pw', '', '123456'],
+      result: CHALLENGE,
+    });
+
+    // Act
+    await run({});
+
+    // Assert
+    expect(fake.resendTwoFactorCode).toHaveBeenCalledWith('challenge');
+    expect(warnings).toEqual(['code-resent']);
+    expect(fake.verifyTwoFactor).toHaveBeenCalledOnce();
+  });
+
+  it('given a terminal, when a wrong code is typed, then says so and asks again', async () => {
+    // Arrange
+    const verifyTwoFactor = vi
+      .fn<(answer: ChallengeAnswer) => Promise<SignedIn>>()
+      .mockRejectedValueOnce(new TwoFactorCodeWrongError())
+      .mockResolvedValueOnce(SIGNED_IN);
+    const { run, warnings } = setup({
+      interactive: true,
+      answers: ['ada@example.com', 'pw', '000000', '123456'],
+      result: CHALLENGE,
+      accounts: { verifyTwoFactor },
+    });
+
+    // Act
+    const report = await run({});
+
+    // Assert
+    expect(report.deviceId).toBe('device');
+    expect(warnings).toEqual(['two-factor-code-wrong']);
+  });
+
+  it('given a terminal, when three wrong codes are typed, then fails as a wrong code', async () => {
+    // Arrange
+    const verifyTwoFactor = vi.fn(() => Promise.reject(new TwoFactorCodeWrongError()));
+    const { run } = setup({
+      interactive: true,
+      answers: ['ada@example.com', 'pw', '1', '2', '3', '4'],
+      result: CHALLENGE,
+      accounts: { verifyTwoFactor },
+    });
+
+    // Act
+    const act = run({});
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(TwoFactorCodeWrongError);
+    expect(verifyTwoFactor).toHaveBeenCalledTimes(3);
+  });
+
+  it('given an expired challenge, when answered, then fails saying to sign in again', async () => {
+    // Arrange
+    const { run } = setup({
+      stdin: 'pw',
+      result: CHALLENGE,
+      accounts: { verifyTwoFactor: () => Promise.reject(new ChallengeExpiredError()) },
+    });
+
+    // Act
+    const act = run({ ...OPTIONS, code: '123456' });
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(ChallengeExpiredError);
+  });
+});
+
+describe('sign-in: refusals', () => {
+  it('given wrong credentials, when run, then fails as such and keeps no session (AF-02 to AF-04)', async () => {
+    // Arrange
+    const { run, storage } = setup({
+      stdin: 'pw',
+      accounts: { signIn: () => Promise.reject(new CredentialsWrongError()) },
+    });
+
+    // Act
+    const act = run(OPTIONS);
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(CredentialsWrongError);
+    expect(await new DeviceSessionStore(storage).load()).toBeNull();
+  });
+
+  it('given refused fields, when run, then fails with their messages', async () => {
+    // Arrange
+    const { run } = setup({
+      stdin: 'pw',
+      accounts: { signIn: () => Promise.reject(new SignInRefusedError({ email: 'Enter a valid email address.' })) },
+    });
+
+    // Act
+    const act = run(OPTIONS);
+
+    // Assert
+    await expect(act).rejects.toMatchObject({ code: 'sign-in-refused', message: 'Enter a valid email address.' });
+  });
+});
+
+describe('formatSignIn', () => {
+  it.each([
+    [false, 'Creating the vault'],
+    [true, 'Unlocking the vault'],
+  ])('given a sign-in (vault: %s), when formatted, then names the device and what comes next', (hasVault, next) => {
+    // Act
+    const text = formatSignIn({ accountId: 'account', deviceId: 'device', hasVault });
+
+    // Assert
+    expect(text).toContain('Signed in: this device is device in account account.');
+    expect(text).toContain(next);
+  });
+});

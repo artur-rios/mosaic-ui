@@ -128,4 +128,43 @@ describe('the mosaic executable', () => {
       error: { code: 'data-folder-unusable', message: `The data folder ${dataDir} cannot be used.` },
     });
   });
+
+  it('given sign-in --no-input without an email, when run, then fails naming --email without waiting and exits 2', async () => {
+    // Arrange
+    const home = await folders.make();
+    const env = {
+      MOSAIC_CLI_DATA_DIR: join(home, 'data'),
+      MOSAIC_CLI_KEY_FILE: '1',
+      MOSAIC_CLI_SERVER_URL: 'http://127.0.0.1:9',
+    };
+
+    // Act
+    const result = await mosaic(['sign-in', '--json', '--no-input'], home, { env });
+
+    // Assert
+    expect(result.exitCode).toBe(2);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toContain('{"error":{"code":"usage","message":"The email is missing: pass --email."}}');
+  });
+
+  it('given sign-in to a server that does not answer, when run, then says so and exits 6', async () => {
+    // Arrange
+    const home = await folders.make();
+    const env = {
+      MOSAIC_CLI_DATA_DIR: join(home, 'data'),
+      MOSAIC_CLI_KEY_FILE: '1',
+      MOSAIC_CLI_SERVER_URL: 'http://127.0.0.1:9',
+    };
+
+    // Act
+    const result = await mosaic(['sign-in', '--json', '--email', 'ada@example.com', '--password-stdin'], home, {
+      env,
+      input: 'an old password\n',
+    });
+
+    // Assert
+    expect(result.exitCode).toBe(6);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toContain('"code":"remote-unavailable"');
+  });
 });
