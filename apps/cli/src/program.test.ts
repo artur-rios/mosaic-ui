@@ -3,6 +3,7 @@ import {
   GoogleEmailUnverifiedError,
   NotAvailableYetError,
   DeviceSessionStore,
+  RemoteUnavailableError,
   ResetLinkUnusableError,
   SessionEndedError,
   type DeviceSession,
@@ -514,5 +515,113 @@ describe('mosaic session renew (UC-05)', () => {
     expect(JSON.parse(result.stderr)).toEqual({
       error: { code: 'session-ended', message: "This device's session has ended. Sign in again." },
     });
+  });
+});
+
+describe('mosaic sign-out (UC-06)', () => {
+  const stored: DeviceSession = {
+    accountId: 'account',
+    deviceId: 'device',
+    accessToken: 'access-1',
+    accessTokenExpiresAt: '2999-01-01T00:00:00Z',
+    renewalToken: 'renewal-1',
+    renewalTokenExpiresAt: '2999-01-01T00:00:00Z',
+  };
+
+  async function signOutServices(options: { pending?: number; endSession?: () => Promise<void> } = {}) {
+    const storage = new MemorySecureStorage();
+    await new DeviceSessionStore(storage).save(stored);
+    const services = createFakeServices({
+      sessions: () => ({ renewSession: () => Promise.reject(new SessionEndedError()) }),
+      signedIn: () => ({ signOut: options.endSession ?? (() => Promise.resolve()) }),
+      pendingUploads: { count: () => Promise.resolve(options.pending ?? 0) },
+      chooseSecureStorage: () => Promise.resolve({ keychain: 'available', backend: 'keychain', storage }),
+    });
+    return { services, storage };
+  }
+
+  it('given sign-out --help, when run, then describes it with --yes and --json', async () => {
+    // Act
+    const result = await mosaic(['sign-out', '--help']);
+
+    // Assert
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain('sign this CLI out');
+    expect(result.stdout).toContain('--yes');
+    expect(result.stdout).toContain('--json');
+  });
+
+  it('given a signed-in CLI, when sign-out runs with --json, then prints that the session ended, holds no token and exits 0', async () => {
+    // Arrange
+    const { services, storage } = await signOutServices();
+
+    // Act
+    const result = await mosaic(['sign-out', '--json'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({ signedOut: true, serverSession: 'ended' });
+    expect(result.stdout + result.stderr).not.toContain('access-1');
+    expect(await new DeviceSessionStore(storage).load()).toBeNull();
+  });
+
+  it('given the server unreachable, when sign-out runs, then it signs out and says the session is left to expire (AF-02)', async () => {
+    // Arrange
+    const { services } = await signOutServices({ endSession: () => Promise.reject(new RemoteUnavailableError()) });
+
+    // Act
+    const result = await mosaic(['sign-out'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain('The server could not be reached');
+  });
+
+  it('given changes waiting, when sign-out runs with --json --no-input, then fails naming --yes, exits 2 and signs nothing out (FR-CL-10, AF-01)', async () => {
+    // Arrange
+    const { services, storage } = await signOutServices({ pending: 2 });
+
+    // Act
+    const result = await mosaic(['sign-out', '--json', '--no-input'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(EXIT_CODES.usage);
+    expect(JSON.parse(result.stderr)).toEqual({
+      error: { code: 'usage', message: '2 changes have not been uploaded yet. Pass --yes to sign out anyway.' },
+    });
+    expect(result.stdout).toBe('');
+    expect(await new DeviceSessionStore(storage).load()).toEqual(stored);
+  });
+
+  it('given changes waiting, when sign-out runs with --yes --json --no-input, then it signs out', async () => {
+    // Arrange
+    const { services } = await signOutServices({ pending: 2 });
+
+    // Act
+    const result = await mosaic(['sign-out', '--yes', '--json', '--no-input'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({ signedOut: true, serverSession: 'ended' });
+  });
+
+  it('given changes waiting at a terminal, when the person says no, then nothing is signed out and it exits 1 (AF-01)', async () => {
+    // Arrange
+    const { services, storage } = await signOutServices({ pending: 1 });
+    const terminal: Terminal = {
+      interactive: true,
+      ask: () => Promise.resolve('n'),
+      readStdin: () => Promise.resolve(''),
+    };
+
+    // Act
+    const result = await mosaic(['sign-out', '--json'], { ...services, terminal });
+
+    // Assert
+    expect(result.exitCode).toBe(EXIT_CODES.failure);
+    expect(JSON.parse(result.stderr)).toEqual({
+      error: { code: 'sign-out-cancelled', message: 'Nothing was signed out.' },
+    });
+    expect(await new DeviceSessionStore(storage).load()).toEqual(stored);
   });
 });
