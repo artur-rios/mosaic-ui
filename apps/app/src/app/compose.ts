@@ -4,6 +4,7 @@ import { describeDevice } from '../platform/device';
 import type { AppServices } from '../platform/services';
 import { createGoogleSignInStore } from '../stores/google-sign-in-store';
 import { createHomeStore } from '../stores/home-store';
+import { createPasswordResetStore } from '../stores/password-reset-store';
 import { createRegistrationStore } from '../stores/registration-store';
 import { createSignInStore } from '../stores/sign-in-store';
 import { createThemeStore, type PreferenceStorage } from '../stores/theme-store';
@@ -58,8 +59,10 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     saveSession,
     device,
   });
+  // A forgotten password is reset through the server (UC-04); the vault and its passphrase stay as they are.
+  const passwordReset = createPasswordResetStore({ accounts: services.accounts });
   return {
     version: services.version,
-    stores: { theme: createThemeStore(environment), home, update, registration, signIn, googleSignIn },
+    stores: { theme: createThemeStore(environment), home, update, registration, signIn, googleSignIn, passwordReset },
   };
 }

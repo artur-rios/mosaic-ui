@@ -7,6 +7,7 @@ import { createStore } from 'zustand/vanilla';
 import type { CodeAnswer, Credentials, SignInState, SignInStatus } from '../stores/sign-in-store';
 import { googleStore } from '../stores/testing/google-sign-in';
 import { VAULT_SETUP_PATH } from './InvitationScreen';
+import { FORGOT_PASSWORD_PATH } from './paths';
 import { SIGN_IN_PATH, SignInScreen, UNLOCK_VAULT_PATH } from './SignInScreen';
 
 function signInStore(status: SignInStatus) {
@@ -101,6 +102,22 @@ describe('SignInScreen: the credentials', () => {
     expect(document.getElementById(email.getAttribute('aria-describedby') ?? '')?.textContent).toBe(
       'Enter a valid email address.',
     );
+  });
+
+  it('given a forgotten password, when shown, then links to asking for a reset link (UC-04)', () => {
+    // Act
+    show(CREDENTIALS);
+
+    // Assert
+    expect(screen.getByRole('link', { name: 'Forgot your password?' }).getAttribute('href')).toBe(FORGOT_PASSWORD_PATH);
+  });
+
+  it('given the two-factor challenge, when shown, then offers no password reset', () => {
+    // Act
+    show(CHALLENGE);
+
+    // Assert
+    expect(screen.queryByRole('link', { name: 'Forgot your password?' })).toBeNull();
   });
 
   it('given a sign-in under way, when shown, then the button says so and cannot be pressed again', () => {

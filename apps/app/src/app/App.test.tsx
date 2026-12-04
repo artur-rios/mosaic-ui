@@ -6,6 +6,7 @@ import { createStore } from 'zustand/vanilla';
 
 import type { GoogleSignInState } from '../stores/google-sign-in-store';
 import type { HomeState } from '../stores/home-store';
+import type { PasswordResetState } from '../stores/password-reset-store';
 import type { RegistrationState } from '../stores/registration-store';
 import type { SignInState } from '../stores/sign-in-store';
 import { createThemeStore } from '../stores/theme-store';
@@ -43,11 +44,23 @@ function renderApp(path: string, update = createUpdateStore(null)) {
     complete: () => new Promise<string>(() => undefined),
     cancel: () => undefined,
   }));
+  const form = { state: 'form', submitting: false, fieldErrors: {}, problem: null } as const;
+  const passwordReset = createStore<PasswordResetState>()(() => ({
+    recovery: form,
+    reset: form,
+    openRecovery: () => undefined,
+    request: () => Promise.resolve(),
+    openLink: () => undefined,
+    submit: () => Promise.resolve(),
+  }));
   const router = createMemoryRouter(appRoutes, { initialEntries: [path] });
   render(
     <App
       router={router}
-      context={{ version: '0.1.0', stores: { theme, home, update, registration, signIn, googleSignIn } }}
+      context={{
+        version: '0.1.0',
+        stores: { theme, home, update, registration, signIn, googleSignIn, passwordReset },
+      }}
     />,
   );
   return { router, theme };
@@ -69,6 +82,23 @@ describe('App', () => {
 
     // Assert
     expect(await screen.findByRole('heading', { name: 'Reset your password' })).toBeTruthy();
+  });
+
+  it('given the password-reset path, when opened, then asks for the new password', async () => {
+    // Act
+    renderApp('/reset-password?token=abc');
+
+    // Assert
+    expect(await screen.findByRole('form', { name: 'Choose a new password' })).toBeTruthy();
+  });
+
+  it('given the forgotten-password path, when opened, then asks for the email to send a link to', async () => {
+    // Act
+    renderApp('/forgot-password');
+
+    // Assert
+    expect(await screen.findByRole('heading', { name: 'Forgot your password?' })).toBeTruthy();
+    expect(screen.getByRole('form', { name: 'Ask for a reset link' })).toBeTruthy();
   });
 
   it('given the invitation path, when opened, then shows the invitation page', async () => {

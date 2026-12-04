@@ -3,6 +3,7 @@ import type { StoreApi } from 'zustand/vanilla';
 
 import type { GoogleSignInState } from '../stores/google-sign-in-store';
 import type { HomeState } from '../stores/home-store';
+import type { PasswordResetState } from '../stores/password-reset-store';
 import type { RegistrationState } from '../stores/registration-store';
 import type { SignInState } from '../stores/sign-in-store';
 import type { ThemeState } from '../stores/theme-store';
@@ -16,6 +17,7 @@ export interface AppStores {
   registration: StoreApi<RegistrationState>;
   signIn: StoreApi<SignInState>;
   googleSignIn: StoreApi<GoogleSignInState>;
+  passwordReset: StoreApi<PasswordResetState>;
 }
 
 export interface AppContextValue {

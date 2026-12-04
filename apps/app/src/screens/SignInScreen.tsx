@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Navigate } from 'react-router';
+import { Link, Navigate } from 'react-router';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
@@ -7,7 +7,7 @@ import type { GoogleSignInState } from '../stores/google-sign-in-store';
 import type { SignInProblem, SignInState } from '../stores/sign-in-store';
 import { Field } from './Field';
 import { GoogleSignIn } from './GoogleSignIn';
-import { SIGN_IN_PATH, UNLOCK_VAULT_PATH, VAULT_SETUP_PATH } from './paths';
+import { FORGOT_PASSWORD_PATH, SIGN_IN_PATH, UNLOCK_VAULT_PATH, VAULT_SETUP_PATH } from './paths';
 
 export { SIGN_IN_PATH, UNLOCK_VAULT_PATH } from './paths';
 
@@ -72,6 +72,7 @@ function CredentialsForm({ store }: FormProps) {
       <button type="submit" disabled={submitting}>
         {submitting ? 'Signing in…' : 'Sign in'}
       </button>
+      <Link to={FORGOT_PASSWORD_PATH}>Forgot your password?</Link>
     </form>
   );
 }
