@@ -1,8 +1,10 @@
-import { AgentDeviceRefusedError } from '../../accounts/errors';
+import { DEFAULT_RETRY_AFTER_SECONDS } from '../../accounts/accounts-client';
+import { AgentDeviceRefusedError, TooManyAttemptsError } from '../../accounts/errors';
 import { SERVER_MESSAGES } from '../../accounts/server-messages';
 import { fromBase64, toBase64 } from '../../encoding';
 import { NotAvailableYetError } from '../../errors';
-import { RemoteRefusedError, RemoteVaultExistsError } from '../errors';
+import { VaultNotFoundError } from '../../vault/errors';
+import { RemoteEnvelopeChangedError, RemoteRefusedError, RemoteVaultExistsError } from '../errors';
 import {
   isContentKeyKind,
   type ChangeFeed,
@@ -42,6 +44,13 @@ function parseCreated(json: unknown): void {
   const created = (json as { data?: { created?: unknown } | null } | null)?.data?.created;
   if (created !== true) {
     throw new TypeError('The answer does not say the vault was created.');
+  }
+}
+
+function parseReplaced(json: unknown): void {
+  const replaced = (json as { data?: { replaced?: unknown } | null } | null)?.data?.replaced;
+  if (replaced !== true) {
+    throw new TypeError('The answer does not say the envelope was replaced.');
   }
 }
 
@@ -104,8 +113,8 @@ function notYet<T>(feature: string, useCase: string): Promise<T> {
  * The remote of a Mosaic server (System Requirements Document §5), over the ServerClient's HTTP plumbing. Its
  * endpoints are defined, on both sides, by the use cases that use them: until then each operation fails naming its
  * use case, rather than guessing at a contract the server does not have yet: `about` (`GET /api/about`), creating
- * the vault (`POST /api/vault`, UC-09), and reading its envelopes and content keys (`GET /api/vault`, `GET /api/keys`,
- * UC-10), today.
+ * the vault (`POST /api/vault`, UC-09), reading its envelopes and content keys (`GET /api/vault`, `GET /api/keys`,
+ * UC-10) and replacing its passphrase envelope (`PUT /api/vault/passphrase-envelope`, UC-12), today.
  */
 export class ServerRemote implements Remote {
   readonly kind = 'server';
@@ -187,7 +196,39 @@ export class ServerRemote implements Remote {
   }
 
   putEnvelopes(): Promise<void> {
-    return notYet("Replacing the vault's envelopes on a Mosaic server", 'UC-12');
+    return notYet("Replacing the vault's envelopes on a Mosaic server", 'UC-59');
+  }
+
+  /**
+   * `PUT /api/vault/passphrase-envelope` (UC-12 step 4): the server replaces the account's passphrase envelope with
+   * `envelope` while it still holds the wrapped key of `replaced`, and refuses one replaced meanwhile with 409, which is
+   * RemoteEnvelopeChangedError; an account without a vault is VaultNotFoundError, an agent device AgentDeviceRefusedError,
+   * too many changes TooManyAttemptsError. Only the new envelope and the replaced one's wrapped key travel.
+   */
+  async replacePassphraseEnvelope(envelope: VaultEnvelope, replaced: VaultEnvelope): Promise<void> {
+    try {
+      await this.client.request('PUT', 'api/vault/passphrase-envelope', {
+        body: { passphraseEnvelope: envelopeBody(envelope), replacedWrappedKey: toBase64(replaced.wrappedKey) },
+        parse: parseReplaced,
+      });
+    } catch (error) {
+      if (!(error instanceof RemoteRefusedError)) {
+        throw error;
+      }
+      if (error.status === 409) {
+        throw new RemoteEnvelopeChangedError();
+      }
+      if (error.status === 404 && error.serverErrors.includes(SERVER_MESSAGES.vaultNotFound)) {
+        throw new VaultNotFoundError();
+      }
+      if (error.status === 429) {
+        throw new TooManyAttemptsError(error.retryAfterSeconds ?? DEFAULT_RETRY_AFTER_SECONDS);
+      }
+      if (agentRefused(error, SERVER_MESSAGES.agentDeviceCannotChangePassphrase)) {
+        throw new AgentDeviceRefusedError(SERVER_MESSAGES.agentDeviceCannotChangePassphrase);
+      }
+      throw error;
+    }
   }
 
   /**

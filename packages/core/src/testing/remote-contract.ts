@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import { RemoteConflictError, RemoteVaultExistsError } from '../remotes/errors';
+import { RemoteConflictError, RemoteEnvelopeChangedError, RemoteVaultExistsError } from '../remotes/errors';
 import type { ItemUpload, Remote } from '../remotes/remote';
+import { VaultNotFoundError } from '../vault/errors';
 
-import { SAMPLE_PERSONAL_KEY_ID, sampleEnvelopes, sampleVault } from './sample-vault';
+import { SAMPLE_PERSONAL_KEY_ID, sampleEnvelope, sampleEnvelopes, sampleVault } from './sample-vault';
 
 const encoder = new TextEncoder();
 
@@ -249,6 +250,67 @@ export function describeRemoteContract(name: string, create: () => Promise<Remot
       expect(await remote.listContentKeys()).toEqual([
         { keyId: SAMPLE_PERSONAL_KEY_ID, kind: 'Personal', wrappedKey: new Uint8Array([1, 7]) },
       ]);
+    });
+
+    it('given a vault, when its passphrase envelope is replaced naming the one it holds, then only that envelope changes (UC-12)', async () => {
+      // Arrange
+      const remote = await create();
+      const vault = sampleVault(1);
+      await remote.createVault(vault);
+
+      // Act
+      await remote.replacePassphraseEnvelope(sampleEnvelope(40), vault.envelopes.passphrase);
+
+      // Assert
+      expect(await remote.getEnvelopes()).toEqual({
+        passphrase: sampleEnvelope(40),
+        recovery: vault.envelopes.recovery,
+      });
+      expect(await remote.listContentKeys()).toEqual(vault.contentKeys);
+    });
+
+    it('given a passphrase envelope replaced since it was read, when replaced naming the one read, then fails as changed and keeps the newer one', async () => {
+      // Arrange
+      const remote = await create();
+      const vault = sampleVault(1);
+      await remote.createVault(vault);
+      await remote.replacePassphraseEnvelope(sampleEnvelope(40), vault.envelopes.passphrase);
+
+      // Act
+      const act = remote.replacePassphraseEnvelope(sampleEnvelope(50), vault.envelopes.passphrase);
+
+      // Assert
+      await expect(act).rejects.toThrow(RemoteEnvelopeChangedError);
+      expect(await remote.getEnvelopes()).toEqual({
+        passphrase: sampleEnvelope(40),
+        recovery: vault.envelopes.recovery,
+      });
+    });
+
+    it('given a vault, when its passphrase envelope is replaced naming the recovery envelope, then fails as changed and keeps it', async () => {
+      // Arrange
+      const remote = await create();
+      const vault = sampleVault(1);
+      await remote.createVault(vault);
+
+      // Act
+      const act = remote.replacePassphraseEnvelope(sampleEnvelope(40), vault.envelopes.recovery);
+
+      // Assert
+      await expect(act).rejects.toThrow(RemoteEnvelopeChangedError);
+      expect(await remote.getEnvelopes()).toEqual(vault.envelopes);
+    });
+
+    it('given no vault, when a passphrase envelope is replaced, then fails as there is no vault and makes none', async () => {
+      // Arrange
+      const remote = await create();
+
+      // Act
+      const act = remote.replacePassphraseEnvelope(sampleEnvelope(40), sampleEnvelope(1));
+
+      // Assert
+      await expect(act).rejects.toThrow(VaultNotFoundError);
+      expect(await remote.getEnvelopes()).toBeNull();
     });
 
     it('given content keys, when listed, then answers each latest key sorted by identifier, with its kind', async () => {

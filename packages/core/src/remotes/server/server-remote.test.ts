@@ -1,12 +1,20 @@
 import { describe, expect, it } from 'vitest';
 
-import { AgentDeviceRefusedError } from '../../accounts/errors';
+import { AgentDeviceRefusedError, TooManyAttemptsError } from '../../accounts/errors';
+import { SERVER_MESSAGES } from '../../accounts/server-messages';
 import { NotAvailableYetError } from '../../errors';
-import { RemoteBadResponseError, RemoteRefusedError, RemoteUnavailableError, RemoteVaultExistsError } from '../errors';
+import {
+  RemoteBadResponseError,
+  RemoteEnvelopeChangedError,
+  RemoteRefusedError,
+  RemoteUnavailableError,
+  RemoteVaultExistsError,
+} from '../errors';
+import { VaultNotFoundError } from '../../vault/errors';
 import type { Remote } from '../remote';
 import { ServerClient } from './server-client';
 import { ServerRemote } from './server-remote';
-import { SAMPLE_PERSONAL_KEY_ID, sampleEnvelopes, sampleVault } from '../../testing/sample-vault';
+import { SAMPLE_PERSONAL_KEY_ID, sampleEnvelope, sampleEnvelopes, sampleVault } from '../../testing/sample-vault';
 
 function remoteAnswering(body: unknown): { remote: ServerRemote; urls: string[] } {
   const urls: string[] = [];
@@ -260,6 +268,133 @@ describe('ServerRemote.getEnvelopes', () => {
   });
 });
 
+const REPLACED = {
+  data: { replaced: true },
+  messages: [SERVER_MESSAGES.passphraseEnvelopeReplaced],
+  success: true,
+};
+
+describe('ServerRemote.replacePassphraseEnvelope', () => {
+  it('given a new passphrase envelope, when it replaces the one read, then puts it with the wrapped key it replaces to /api/vault/passphrase-envelope with the device session', async () => {
+    // Arrange
+    const { remote, sent } = signedInRemote(200, REPLACED);
+
+    // Act
+    await remote.replacePassphraseEnvelope(sampleEnvelope(40), sampleEnvelope(1));
+
+    // Assert
+    expect(sent).toEqual([
+      {
+        method: 'PUT',
+        url: 'https://mosaic-api.example.net/api/vault/passphrase-envelope',
+        authorization: 'Bearer access-token',
+        body: {
+          passphraseEnvelope: {
+            wrappedKey: 'KCkq',
+            salt: 'KCgoKCgoKCgoKCgoKCgoKA==',
+            opsLimit: 3,
+            memLimit: 268435456,
+          },
+          replacedWrappedKey: 'AQID',
+        },
+      },
+    ]);
+  });
+
+  it('given the envelope was replaced since it was read, when replaced, then fails as changed', async () => {
+    // Arrange
+    const { remote } = signedInRemote(409, { errors: [SERVER_MESSAGES.passphraseEnvelopeChanged] });
+
+    // Act
+    const act = remote.replacePassphraseEnvelope(sampleEnvelope(40), sampleEnvelope(1));
+
+    // Assert
+    await expect(act).rejects.toThrow(RemoteEnvelopeChangedError);
+  });
+
+  it('given the account has no vault, when replaced, then fails as there is no vault', async () => {
+    // Arrange
+    const { remote } = signedInRemote(404, { errors: [SERVER_MESSAGES.vaultNotFound] });
+
+    // Act
+    const act = remote.replacePassphraseEnvelope(sampleEnvelope(40), sampleEnvelope(1));
+
+    // Assert
+    await expect(act).rejects.toThrow(VaultNotFoundError);
+  });
+
+  it('given an agent device, when it replaces the envelope, then fails as an agent device refused', async () => {
+    // Arrange
+    const { remote } = signedInRemote(403, { errors: [SERVER_MESSAGES.agentDeviceCannotChangePassphrase] });
+
+    // Act
+    const act = remote.replacePassphraseEnvelope(sampleEnvelope(40), sampleEnvelope(1));
+
+    // Assert
+    await expect(act).rejects.toThrow(AgentDeviceRefusedError);
+    await expect(act).rejects.toMatchObject({ message: SERVER_MESSAGES.agentDeviceCannotChangePassphrase });
+  });
+
+  it('given too many changes, when replaced, then fails as too many attempts with the wait the server asked', async () => {
+    // Arrange
+    const client = new ServerClient({
+      baseUrl: 'https://mosaic-api.example.net',
+      accessToken: () => Promise.resolve('access-token'),
+      fetch: () =>
+        Promise.resolve(
+          new Response(JSON.stringify({ errors: [SERVER_MESSAGES.tooManyAttempts] }), {
+            status: 429,
+            headers: { 'Retry-After': '42' },
+          }),
+        ),
+    });
+
+    // Act
+    const act = new ServerRemote(client).replacePassphraseEnvelope(sampleEnvelope(40), sampleEnvelope(1));
+
+    // Assert
+    await expect(act).rejects.toThrow(TooManyAttemptsError);
+    await expect(act).rejects.toMatchObject({ retryAfterSeconds: 42 });
+  });
+
+  it("given another refusal, when replaced, then fails as refused with the server's reason", async () => {
+    // Arrange
+    const { remote } = signedInRemote(400, { errors: ['An envelope is not one Mosaic makes.'] });
+
+    // Act
+    const act = remote.replacePassphraseEnvelope(sampleEnvelope(40), sampleEnvelope(1));
+
+    // Assert
+    await expect(act).rejects.toThrow(RemoteRefusedError);
+    await expect(act).rejects.toMatchObject({ status: 400, serverErrors: ['An envelope is not one Mosaic makes.'] });
+  });
+
+  it('given the server is unavailable, when replaced, then fails as unavailable', async () => {
+    // Arrange
+    const { remote } = signedInRemote(503, { errors: [SERVER_MESSAGES.passphraseChangeUnavailable] });
+
+    // Act
+    const act = remote.replacePassphraseEnvelope(sampleEnvelope(40), sampleEnvelope(1));
+
+    // Assert
+    await expect(act).rejects.toThrow(RemoteUnavailableError);
+  });
+
+  it.each([{}, { data: { replaced: false } }, { data: null }, null])(
+    'given the answer %o, when replaced, then fails as a bad response',
+    async (body) => {
+      // Arrange
+      const { remote } = signedInRemote(200, body);
+
+      // Act
+      const act = remote.replacePassphraseEnvelope(sampleEnvelope(40), sampleEnvelope(1));
+
+      // Assert
+      await expect(act).rejects.toThrow(RemoteBadResponseError);
+    },
+  );
+});
+
 describe('ServerRemote.listContentKeys', () => {
   it('given the vault has content keys, when listed, then gets them from /api/keys with the device session, sorted by identifier', async () => {
     // Arrange
@@ -369,7 +504,7 @@ describe('ServerRemote', () => {
       'UC-15',
     ],
     ['deleteItem', (remote) => remote.deleteItem('item'), 'UC-52'],
-    ['putEnvelopes', (remote) => remote.putEnvelopes(sampleEnvelopes()), 'UC-12'],
+    ['putEnvelopes', (remote) => remote.putEnvelopes(sampleEnvelopes()), 'UC-59'],
     [
       'putContentKey',
       (remote) => remote.putContentKey({ keyId: 'key', kind: 'Project', wrappedKey: new Uint8Array() }),

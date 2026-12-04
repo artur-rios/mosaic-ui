@@ -55,6 +55,12 @@ export const SERVER_MESSAGES = {
   vaultNotFound: 'This account has no vault yet. Create it in the Mosaic app.',
   agentDeviceCannotReadVault:
     "An agent device cannot read the vault's envelopes. It receives only its projects' keys, through pairing.",
+  passphraseEnvelopeReplaced:
+    'The vault passphrase changed. Every device keeps its vault key: use the new passphrase on a new device.',
+  agentDeviceCannotChangePassphrase: 'An agent device cannot change the vault passphrase. Use a full device.',
+  passphraseEnvelopeChanged:
+    'The vault passphrase was changed on another device meanwhile. Nothing changed here: enter the current passphrase again.',
+  passphraseChangeUnavailable: 'The vault passphrase cannot be changed right now. Nothing changed. Try again later.',
   agentDeviceCannotPair: 'An agent device cannot add devices. Use a full device.',
   projectsRequired: 'Choose at least one project for an agent device.',
   pairingNotFound: 'This code does not work. Check it, or start again on the device you pair from.',

@@ -1,13 +1,20 @@
 import { MosaicError } from '../../errors';
-import { sha256Hex, toHex } from '../../encoding';
+import { sameBytes, sha256Hex, toHex } from '../../encoding';
 import type { VaultStore } from '../../storage/vault-store';
-import { RemoteConflictError, RemoteUnavailableError, RemoteVaultExistsError } from '../errors';
+import { VaultNotFoundError } from '../../vault/errors';
+import {
+  RemoteConflictError,
+  RemoteEnvelopeChangedError,
+  RemoteUnavailableError,
+  RemoteVaultExistsError,
+} from '../errors';
 import type {
   ChangeFeed,
   ItemRevision,
   ItemUpload,
   NewVault,
   Remote,
+  VaultEnvelope,
   VaultEnvelopes,
   WrappedContentKey,
 } from '../remote';
@@ -31,7 +38,7 @@ import {
 // A vault's creation writes its content keys first and its envelopes last, so the envelopes file says the vault exists
 // only once everything it needs is there.
 //
-// Not here yet (UC-56): the short lock that makes a vault's creation, and a conditional upload, safe against another
+// Not here yet (UC-56): the short lock that makes a vault's creation, a conditional upload and a passphrase change safe against another
 // device or program writing at the same moment, watching the folder for the other program's changes, and an index instead of reading every
 // item file to find an item's current revision.
 
@@ -140,6 +147,24 @@ export class FolderRemote implements Remote {
 
   putEnvelopes(envelopes: VaultEnvelopes): Promise<void> {
     return guard(() => this.files.write(ENVELOPES, encodeEnvelopes(envelopes)));
+  }
+
+  /**
+   * Rewrites the envelopes file with `envelope` in place of the passphrase envelope, if the file still holds `replaced`,
+   * keeping the recovery envelope as it is. Until the folder's lock (UC-56), a program writing the file between the
+   * read and the write here is not seen.
+   */
+  async replacePassphraseEnvelope(envelope: VaultEnvelope, replaced: VaultEnvelope): Promise<void> {
+    const current = await this.getEnvelopes();
+    if (current === null) {
+      throw new VaultNotFoundError();
+    }
+    if (!sameBytes(current.passphrase.wrappedKey, replaced.wrappedKey)) {
+      throw new RemoteEnvelopeChangedError();
+    }
+    await guard(() =>
+      this.files.write(ENVELOPES, encodeEnvelopes({ passphrase: envelope, recovery: current.recovery })),
+    );
   }
 
   listContentKeys(): Promise<WrappedContentKey[]> {

@@ -123,8 +123,15 @@ export interface Remote {
   createVault(vault: NewVault): Promise<void>;
   /** The vault's envelopes, or null when the remote holds no vault yet. */
   getEnvelopes(): Promise<VaultEnvelopes | null>;
-  /** Replaces both envelopes of a vault that exists (UC-12, UC-13, UC-59). */
+  /** Replaces both envelopes of a vault that exists, once its vault key is replaced (UC-59). */
   putEnvelopes(envelopes: VaultEnvelopes): Promise<void>;
+  /**
+   * Replaces the passphrase envelope alone (UC-12 step 4, UC-13 step 3, FR-VK-11) with `envelope`, if the remote still
+   * holds `replaced`, the one the device read and opened, compared by its wrapped key; the recovery envelope and the
+   * content keys stay as they are. RemoteEnvelopeChangedError when it holds another one, which another device stored
+   * meanwhile, and VaultNotFoundError when it holds no vault: nothing is replaced either way.
+   */
+  replacePassphraseEnvelope(envelope: VaultEnvelope, replaced: VaultEnvelope): Promise<void>;
 
   /** Every content key, sorted by identifier. */
   listContentKeys(): Promise<WrappedContentKey[]>;
