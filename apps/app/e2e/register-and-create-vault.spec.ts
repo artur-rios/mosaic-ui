@@ -38,7 +38,7 @@ test('given a valid invitation, when the visitor registers, then the device is s
   await acceptAndSubmit(page);
 
   // Assert
-  await expect(page.getByRole('heading', { name: 'Your account is ready' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Create your vault' })).toBeVisible();
   await expect(page).toHaveURL(/\/vault\/new$/u);
 });
 

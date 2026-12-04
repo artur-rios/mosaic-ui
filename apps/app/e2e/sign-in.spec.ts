@@ -26,7 +26,7 @@ test('given an identity of the scope, when it signs in from the home screen, the
   await signIn(page, `known.${randomUUID()}@example.com`);
 
   // Assert
-  await expect(page.getByRole('heading', { name: 'Your account is ready' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Create your vault' })).toBeVisible();
   await expect(page).toHaveURL(/\/vault\/new$/u);
 });
 

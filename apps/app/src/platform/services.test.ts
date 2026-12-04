@@ -6,6 +6,8 @@ import {
   RecordStoreAccountCache,
   SERVER_MESSAGES,
   ServerRemote,
+  VAULT_KEYS_SECRET,
+  VaultKeyStore,
   type FetchLike,
 } from '@mosaic/core';
 import { describe, expect, it, vi } from 'vitest';
@@ -681,5 +683,76 @@ describe('createAppServices closeAccount (UC-08)', () => {
 
     // Assert
     expect(services.closeAccount).toBeNull();
+  });
+});
+
+describe('createAppServices vaultCreation (UC-09)', () => {
+  const stored = {
+    accountId: 'account',
+    deviceId: 'device',
+    accessToken: 'access-1',
+    accessTokenExpiresAt: '2999-01-01T00:00:00Z',
+    renewalToken: 'renewal-1',
+    renewalTokenExpiresAt: '2999-01-01T00:00:00Z',
+  };
+  const LIGHT = { opsLimit: 1, memLimit: 8192 };
+
+  it('given a signed-in device, when it creates the vault, then the wrapped keys go to the server with the access token and the keys into secure storage', async () => {
+    // Arrange
+    const fetch = vi.fn<FetchLike>(() =>
+      Promise.resolve(new Response(JSON.stringify({ data: { created: true, contentKeys: 1 } }), { status: 201 })),
+    );
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: BUILD,
+      platform: memoryPlatform('web', { fetch }),
+      argon2idLimits: LIGHT,
+    });
+    await (await services.deviceSessions()).save(stored);
+    const prepared = await services.vaultCreation?.().prepare('a quiet river', 'a quiet river');
+
+    // Act
+    await prepared?.store();
+
+    // Assert
+    const request = fetch.mock.calls.at(-1);
+    expect(request?.[0]).toBe('https://mosaic-api.example.com/api/vault');
+    expect(request?.[1].method).toBe('POST');
+    expect(new Headers(request?.[1].headers).get('Authorization')).toBe('Bearer access-1');
+    const body = JSON.parse(request?.[1].body as string) as { passphraseEnvelope: { opsLimit: number } };
+    expect(body.passphraseEnvelope.opsLimit).toBe(1);
+    expect(request?.[1].body).not.toContain('a quiet river');
+    expect(await new VaultKeyStore(await services.secureStorage()).load()).not.toBeNull();
+  });
+
+  it("given the vault's keys on the device, when it signs out, then they are removed with its session (UC-06)", async () => {
+    // Arrange
+    const fetch = vi.fn<FetchLike>(() => Promise.resolve(new Response('{}')));
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: BUILD,
+      platform: memoryPlatform('web', { fetch }),
+    });
+    await (await services.deviceSessions()).save(stored);
+    const secrets = await services.secureStorage();
+    await secrets.set(VAULT_KEYS_SECRET, 'the vault key and the content keys');
+
+    // Act
+    await (await services.signOut()).signOut({ discardPendingChanges: false });
+
+    // Assert
+    expect(await secrets.get(VAULT_KEYS_SECRET)).toBeNull();
+  });
+
+  it('given no configured server, when composed, then there is no vault to create', () => {
+    // Act
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: { ...BUILD, serverUrl: null },
+      platform: memoryPlatform(),
+    });
+
+    // Assert
+    expect(services.vaultCreation).toBeNull();
   });
 });

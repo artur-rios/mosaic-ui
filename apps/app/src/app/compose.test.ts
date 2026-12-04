@@ -2,9 +2,12 @@ import {
   InvalidServerAddressError,
   ServerClient,
   ServerRemote,
+  VaultCreation,
+  VaultKeyStore,
   type DeviceSession,
   type FetchLike,
 } from '@mosaic/core';
+import { MemoryRemote, MemorySecureStorage } from '@mosaic/core/testing';
 import { describe, expect, it, vi } from 'vitest';
 
 import { createAppServices, type AppServices } from '../platform/services';
@@ -627,5 +630,44 @@ describe('createAppContext', () => {
     expect(told).toBe('closed');
     expect(context.stores.closeAccount.getState().status).toEqual({ state: 'idle', problem: null });
     expect(context.stores.session.getState().signedIn).toBe(true);
+  });
+});
+
+describe('createAppContext vault setup (UC-09)', () => {
+  it('given a vault created, when the device signs out, then creating a vault starts over', async () => {
+    // Arrange
+    const remote = new MemoryRemote();
+    const keys = new VaultKeyStore(new MemorySecureStorage());
+    const creation = new VaultCreation({
+      remote: () => remote,
+      keys: () => Promise.resolve(keys),
+      limits: { opsLimit: 1, memLimit: 8192 },
+    });
+    const context = createAppContext(services({ vaultCreation: () => creation }), {
+      storage,
+      systemPrefersDark: false,
+    });
+    await context.stores.vaultSetup.getState().choose('a quiet river', 'a quiet river');
+    await context.stores.vaultSetup.getState().confirm();
+    const created = context.stores.vaultSetup.getState().status;
+
+    // Act
+    await context.stores.signOut.getState().start();
+
+    // Assert
+    expect(created).toEqual({ state: 'created' });
+    expect(await remote.getEnvelopes()).not.toBeNull();
+    expect(context.stores.vaultSetup.getState().status).toEqual({ state: 'choosing', problem: null });
+  });
+
+  it('given no server, when a vault is created, then the setup says there is none', async () => {
+    // Arrange
+    const context = createAppContext(services(), { storage, systemPrefersDark: false });
+
+    // Act
+    await context.stores.vaultSetup.getState().choose('a quiet river', 'a quiet river');
+
+    // Assert
+    expect(context.stores.vaultSetup.getState().status).toEqual({ state: 'choosing', problem: { kind: 'no-server' } });
   });
 });

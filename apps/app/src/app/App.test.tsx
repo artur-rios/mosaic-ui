@@ -16,6 +16,7 @@ import type { SignInState } from '../stores/sign-in-store';
 import { createSignOutStore, type SignOutState } from '../stores/sign-out-store';
 import { createThemeStore } from '../stores/theme-store';
 import { createUpdateStore } from '../stores/update-store';
+import { createVaultSetupStore } from '../stores/vault-setup-store';
 import { App } from './App';
 import { appRoutes } from './routes';
 
@@ -99,6 +100,7 @@ function renderApp(
           signOut,
           account,
           closeAccount,
+          vaultSetup: createVaultSetupStore({ creation: null }),
         },
       }}
     />,
@@ -165,12 +167,13 @@ describe('App', () => {
     expect(await screen.findByRole('button', { name: 'Continue with Google' })).toBeTruthy();
   });
 
-  it('given the vault setup path, when opened, then says the account is ready', async () => {
+  it('given the vault setup path, when opened, then asks for the vault passphrase (UC-09)', async () => {
     // Act
     renderApp('/vault/new');
 
     // Assert
-    expect(await screen.findByRole('heading', { name: 'Your account is ready' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Create your vault' })).toBeTruthy();
+    expect(screen.getByRole('form', { name: 'Choose the vault passphrase' })).toBeTruthy();
   });
 
   it('given the sign-in path, when opened, then asks for the email and the password', async () => {
