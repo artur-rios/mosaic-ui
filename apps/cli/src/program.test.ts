@@ -10,6 +10,7 @@ import {
   ResetLinkUnusableError,
   SERVER_MESSAGES,
   SessionEndedError,
+  VaultKeyStore,
   type AccountDetails,
   type CloseAccountResult,
   type DeviceSession,
@@ -884,6 +885,54 @@ describe('mosaic vault unlock (UC-10)', () => {
         message: 'The vault passphrase is missing: pass it on standard input with --passphrase-stdin.',
       },
     });
+  });
+});
+
+describe('mosaic vault change-passphrase (UC-12)', () => {
+  it('given vault change-passphrase --help, when run, then lists --passphrase-stdin, --no-input and --json', async () => {
+    // Act
+    const result = await mosaic(['vault', 'change-passphrase', '--help']);
+
+    // Assert
+    expect(result.exitCode).toBe(0);
+    for (const option of ['--passphrase-stdin', '--no-input', '--json']) {
+      expect(result.stdout).toContain(option);
+    }
+  });
+
+  it('given vault change-passphrase --json --no-input without the passphrases, when run, then fails naming --passphrase-stdin and exits 2 (FR-CL-10)', async () => {
+    // Arrange
+    const storage = new MemorySecureStorage();
+    await new DeviceSessionStore(storage).save({
+      accountId: 'account',
+      deviceId: 'device',
+      accessToken: 'access-1',
+      accessTokenExpiresAt: '2999-01-01T00:00:00Z',
+      renewalToken: 'renewal-1',
+      renewalTokenExpiresAt: '2999-01-01T00:00:00Z',
+    });
+    await new VaultKeyStore(storage).save({
+      vaultKey: new Uint8Array(32),
+      personalKeyId: 'personal',
+      contentKeys: new Map([['personal', new Uint8Array(32)]]),
+      projectKeys: new Map(),
+    });
+    const services = createFakeServices({
+      sessions: () => ({ renewSession: () => Promise.reject(new SessionEndedError()) }),
+      vaultRemote: () => {
+        throw new Error('Not expected.');
+      },
+      chooseSecureStorage: () => Promise.resolve({ keychain: 'available', backend: 'keychain', storage }),
+    });
+
+    // Act
+    const result = await mosaic(['vault', 'change-passphrase', '--json', '--no-input'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(2);
+    expect(result.stdout).toBe('');
+    expect((JSON.parse(result.stderr) as { error: { code: string; message: string } }).error.code).toBe('usage');
+    expect(result.stderr).toContain('--passphrase-stdin');
   });
 });
 

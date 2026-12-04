@@ -85,6 +85,9 @@ const CODE_EXIT: Readonly<Record<string, number>> = {
   'sealed-key-unreadable': EXIT_CODES.remoteRefused,
   'agent-projects-required': EXIT_CODES.usage,
   'vault-locked': EXIT_CODES.remoteRefused,
+  'passphrase-mismatch': EXIT_CODES.usage,
+  'current-passphrase-empty': EXIT_CODES.usage,
+  'remote-envelope-changed': EXIT_CODES.remoteRefused,
 };
 
 export function exitCodeFor(code: string): number {
