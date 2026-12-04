@@ -1,4 +1,6 @@
 import { toBase64 } from '../../../../packages/core/src/encoding';
+import { AddDevice } from '../../../../packages/core/src/pairing/add-device';
+import { ServerPairing } from '../../../../packages/core/src/pairing/server-pairing';
 import { ServerClient } from '../../../../packages/core/src/remotes/server/server-client';
 import { ServerRemote } from '../../../../packages/core/src/remotes/server/server-remote';
 import { MemorySecureStorage } from '../../../../packages/core/src/testing/memory-secure-storage';
@@ -15,12 +17,22 @@ export interface CreatedVault {
   vaultKey: string;
 }
 
+/** The device that created the vault, unlocked: it adds devices (UC-11) as a full device of the app does. */
+export interface UnlockedDevice extends CreatedVault {
+  adding: AddDevice;
+}
+
 /** Creates `email`'s account's vault with `passphrase`, from a device of its own, with libsodium's moderate limits. */
 export async function createVaultFor(email: string, passphrase: string): Promise<CreatedVault> {
+  const { vaultKey } = await unlockedDeviceFor(email, passphrase);
+  return { vaultKey };
+}
+
+/** Creates `email`'s account's vault as createVaultFor does, and answers the device that created it, unlocked. */
+export async function unlockedDeviceFor(email: string, passphrase: string): Promise<UnlockedDevice> {
   const session = await signInDevice(email);
-  const remote = new ServerRemote(
-    new ServerClient({ baseUrl: WEB_ORIGIN, accessToken: () => Promise.resolve(session.accessToken) }),
-  );
+  const client = new ServerClient({ baseUrl: WEB_ORIGIN, accessToken: () => Promise.resolve(session.accessToken) });
+  const remote = new ServerRemote(client);
   const keys = new VaultKeyStore(new MemorySecureStorage());
   const creation = new VaultCreation({ remote: () => remote, keys: () => Promise.resolve(keys) });
   await (await creation.prepare(passphrase, passphrase)).store();
@@ -28,5 +40,23 @@ export async function createVaultFor(email: string, passphrase: string): Promise
   if (held === null) {
     throw new Error('The creating device holds no keys.');
   }
-  return { vaultKey: toBase64(held.vaultKey) };
+  const adding = new AddDevice({ host: () => new ServerPairing(client), keys: () => Promise.resolve(keys) });
+  return { vaultKey: toBase64(held.vaultKey), adding };
+}
+
+/**
+ * Approves the first device that asks to join `pairingId` from `adding`, reading the pairing every half second until
+ * one asks or `timeoutMs` passes.
+ */
+export async function approveWhenRequested(adding: AddDevice, pairingId: string, timeoutMs = 15_000): Promise<string> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const state = await adding.read(pairingId);
+    if (state.status === 'Requested' && state.requester !== null) {
+      await adding.approve(state);
+      return state.requester.name;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  throw new Error('No device asked to pair in time.');
 }

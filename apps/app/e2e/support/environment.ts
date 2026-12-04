@@ -81,6 +81,7 @@ export async function startServerEnvironment(apiImage: string): Promise<ServerEn
       // Every journey reaches the server from the same address: its per-address budget is not what they test.
       MOSAIC_RATE_LIMIT_ADDRESS_PERMIT_LIMIT: '1000',
       MOSAIC_RATE_LIMIT_RENEWAL_PERMIT_LIMIT: '1000',
+      MOSAIC_RATE_LIMIT_PAIRING_PERMIT_LIMIT: '1000',
     })
     .withWaitStrategy(Wait.forHttp('/healthcheck', 8080).forStatusCode(200))
     .withStartupTimeout(180_000)
