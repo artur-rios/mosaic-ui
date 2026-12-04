@@ -1,0 +1,5 @@
+"$schema" = "schemas/schema.json"
+
+[default]
+description = "Lets the app ask Android for a Google ID token, in the system's Google account sheet."
+permissions = ["allow-sign-in"]

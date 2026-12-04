@@ -1,5 +1,6 @@
 //! Mosaic's Tauri shell: the plugins the app uses (IR-12) and Mosaic's own commands, whose logic is in crates/.
 
+mod google;
 mod keychain;
 mod sql;
 
@@ -17,8 +18,10 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_sql::Builder::default().build())
-        .plugin(tauri_plugin_mosaic_vault::init());
+        .plugin(tauri_plugin_mosaic_vault::init())
+        .plugin(tauri_plugin_mosaic_google::init());
 
     #[cfg(desktop)]
     let builder = match UPDATER_PUBLIC_KEY.filter(|key| !key.is_empty()) {
@@ -42,6 +45,7 @@ pub fn run() {
             keychain::secure_get,
             keychain::secure_set,
             keychain::secure_delete,
+            google::google_authorize,
         ])
         .run(tauri::generate_context!())
         .expect("Mosaic could not start");
