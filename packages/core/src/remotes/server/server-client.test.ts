@@ -122,7 +122,6 @@ describe('ServerClient', () => {
   });
 
   it.each([
-    ['401', () => json(401, {}), RemoteUnauthorizedError],
     ['500', () => json(500, {}), RemoteUnavailableError],
     ['503', () => new Response('down', { status: 503 }), RemoteUnavailableError],
     ['403', () => json(403, { errors: ['Not allowed.'] }), RemoteRefusedError],
@@ -137,6 +136,37 @@ describe('ServerClient', () => {
 
     // Assert
     await expect(act).rejects.toThrow(expected);
+  });
+
+  it('given a 401 to an authenticated request, when received, then fails as unauthorized: the session was refused', async () => {
+    // Arrange
+    const { fetch } = recordingFetch(() => json(401, { errors: ['Sign in again.'] }));
+    const client = new ServerClient({
+      baseUrl: 'https://mosaic-api.example.net',
+      accessToken: () => Promise.resolve('access-token'),
+      fetch,
+    });
+
+    // Act
+    const act = client.request('GET', 'api/vault', { parse: asText });
+
+    // Assert
+    await expect(act).rejects.toThrow(RemoteUnauthorizedError);
+  });
+
+  it('given a 401 to an anonymous request, when received, then is a refusal with the server messages: no session was sent', async () => {
+    // Arrange
+    const { fetch } = recordingFetch(() => json(401, { errors: ['The email or password is wrong.'] }));
+    const client = new ServerClient({ baseUrl: 'https://mosaic-api.example.net', fetch });
+
+    // Act
+    const error = await client
+      .request('POST', 'api/auth/login', { authenticated: false, parse: asText })
+      .catch((caught: unknown) => caught);
+
+    // Assert
+    expect(error).toBeInstanceOf(RemoteRefusedError);
+    expect(error).toMatchObject({ status: 401, serverErrors: ['The email or password is wrong.'] });
   });
 
   it('given a refusal in the DataOutput envelope, when received, then keeps the status and the server messages', async () => {
