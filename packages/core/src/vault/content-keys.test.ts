@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { createContentKey, randomUuid } from './content-keys';
+import { VaultSecretWrongError } from './errors';
 import { randomKey, unwrapContentKey } from './vault-crypto';
 
 describe('createContentKey', () => {
@@ -17,7 +18,10 @@ describe('createContentKey', () => {
     expect(made.wrapped.keyId).toBe(made.keyId);
     expect(made.wrapped.kind).toBe('Personal');
     expect(made.wrapped.wrappedKey).not.toEqual(made.key);
-    expect(await unwrapContentKey(vaultKey, made.keyId, made.wrapped.wrappedKey)).toEqual(made.key);
+    expect(await unwrapContentKey(vaultKey, made.keyId, 'Personal', made.wrapped.wrappedKey)).toEqual(made.key);
+    await expect(unwrapContentKey(vaultKey, made.keyId, 'Project', made.wrapped.wrappedKey)).rejects.toThrow(
+      VaultSecretWrongError,
+    );
   });
 
   it('given two content keys, when made, then differ', async () => {

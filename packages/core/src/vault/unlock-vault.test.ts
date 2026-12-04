@@ -394,6 +394,25 @@ describe('VaultUnlock', () => {
     },
   );
 
+  it("given the server swaps the kinds of the personal key and a project's key, when unlocking, then neither opens as relabelled and nothing is kept", async () => {
+    // Arrange
+    const remote = new MemoryRemote();
+    await createdElsewhere(remote, { projects: { list: () => Promise.resolve(['project-1']) } });
+    for (const key of await remote.listContentKeys()) {
+      await remote.putContentKey({ ...key, kind: key.kind === 'Personal' ? 'Project' : 'Personal' });
+    }
+    remote.calls.length = 0;
+    const { storage, sync, unlock } = setUp({ remote });
+
+    // Act
+    const act = unlock.unlock(PASSPHRASE);
+
+    // Assert
+    await expect(act).rejects.toThrow(WrappedKeyUnreadableError);
+    expect(await storage.get(VAULT_KEYS_SECRET)).toBeNull();
+    expect(sync.unlocked).toBe(0);
+  });
+
   it('given a vault with no content key, when unlocking, then fails rather than guess the personal key', async () => {
     // Arrange
     const { remote, unlock } = setUp();
@@ -404,7 +423,9 @@ describe('VaultUnlock', () => {
         passphrase: await wrapVaultKey(vaultKey, passphraseBytes(PASSPHRASE), 'passphrase', LIGHT),
         recovery: await wrapVaultKey(vaultKey, new Uint8Array(20), 'recovery', LIGHT),
       },
-      contentKeys: [{ keyId, kind: 'Personal', wrappedKey: await wrapContentKey(vaultKey, keyId, await randomKey()) }],
+      contentKeys: [
+        { keyId, kind: 'Personal', wrappedKey: await wrapContentKey(vaultKey, keyId, 'Personal', await randomKey()) },
+      ],
     });
     await remote.deleteContentKey(keyId);
 

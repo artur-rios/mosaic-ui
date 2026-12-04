@@ -80,7 +80,7 @@ describe('VaultCreation', () => {
     expect(stored.map((key) => [key.keyId, key.kind])).toEqual([[held.personalKeyId, 'Personal']]);
     const personal = stored[0];
     if (personal === undefined) return;
-    expect(await unwrapContentKey(held.vaultKey, personal.keyId, personal.wrappedKey)).toEqual(
+    expect(await unwrapContentKey(held.vaultKey, personal.keyId, 'Personal', personal.wrappedKey)).toEqual(
       held.contentKeys.get(held.personalKeyId),
     );
     expect(envelopes.passphrase).toMatchObject(LIGHT);

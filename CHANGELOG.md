@@ -152,7 +152,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   of which none, or more than one, is marked `Personal` are refused rather than guessed (`personal-key-unknown`).
   Nothing goes back to the server, and syncing the vault's items comes with UC-15.
 - Every remote keeps a content key's kind, `Personal` or `Project`: the folder remote's `keys/<key id>` file is now a
-  JSON file holding the kind and the wrapped key.
+  JSON file holding the kind and the wrapped key. The kind is bound into the key's wrapping too: each content key is
+  wrapped by the vault key (XChaCha20-Poly1305, format 1) with the additional data
+  `mosaic:content-key:<kind>:<key id>:1` (`personal` or `project`, the identifier in lowercase), so a server that
+  relabels a project's key as the personal one, or the other way round, gets a key that no longer opens: unlocking then
+  fails as unreadable and keeps nothing, and no personal item is ever encrypted with a project's key. Content keys
+  wrapped before this change (only ever in test databases) no longer open.
 - `mosaic vault unlock` joins the account's vault as a full device with the vault passphrase, asked without echo (again
   after a wrong one, three times at most) or read with `--passphrase-stdin`, never from an argument; the keys go to the
   keychain or the key file. `--json` answers `{"unlocked":true,"alreadyUnlocked":false}`, `true` when the CLI already

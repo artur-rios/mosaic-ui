@@ -1,5 +1,5 @@
 import { loadSodium } from '../crypto/sodium';
-import type { VaultEnvelope } from '../remotes/remote';
+import type { ContentKeyKind, VaultEnvelope } from '../remotes/remote';
 import { VaultSecretWrongError, WrappedKeyUnreadableError } from './errors';
 
 // The vault's key wrapping (System Requirements Document §3.2, Technology Stack Document §6), with libsodium only:
@@ -12,8 +12,10 @@ import { VaultSecretWrongError, WrappedKeyUnreadableError } from './errors';
 // - Wrapping: XChaCha20-Poly1305 IETF (crypto_aead_xchacha20poly1305_ietf_encrypt) with a fresh 24-byte random nonce.
 //   A wrapped key is one byte of format (1), the nonce, then the ciphertext and its 16-byte tag: 73 bytes for a
 //   32-byte key. The additional data binds each wrapped key to what it is: `mosaic:vault-key:passphrase:1` or
-//   `mosaic:vault-key:recovery:1` for an envelope, `mosaic:content-key:<key id>:1` for a content key, so no wrapped
-//   key opens as another one, even under the same key.
+//   `mosaic:vault-key:recovery:1` for an envelope, `mosaic:content-key:<kind>:<key id>:1` for a content key (its kind
+//   `personal` or `project`, its identifier in lowercase), so no wrapped key opens as another one, even under the same
+//   key. A remote that relabels a project's key as the personal one, to have personal items encrypted with a key that
+//   project's agents receive, gets a key that no longer opens.
 //
 // Every function takes and returns bytes; none logs or keeps what it was given.
 
@@ -74,8 +76,8 @@ function envelopeData(kind: EnvelopeKind): Uint8Array {
   return utf8(`mosaic:vault-key:${kind}:${String(FORMAT)}`);
 }
 
-function contentKeyData(keyId: string): Uint8Array {
-  return utf8(`mosaic:content-key:${keyId.toLowerCase()}:${String(FORMAT)}`);
+function contentKeyData(keyId: string, kind: ContentKeyKind): Uint8Array {
+  return utf8(`mosaic:content-key:${kind.toLowerCase()}:${keyId.toLowerCase()}:${String(FORMAT)}`);
 }
 
 /** A passphrase as Argon2id reads it: Unicode NFC, then UTF-8. */
@@ -190,17 +192,27 @@ export async function unwrapVaultKey(
   }
 }
 
-/** Wraps a content key with the vault key, bound to its identifier (FR-VK-15). */
-export function wrapContentKey(vaultKey: Uint8Array, keyId: string, contentKey: Uint8Array): Promise<Uint8Array> {
-  return seal(contentKey, vaultKey, contentKeyData(keyId));
+/** Wraps a content key with the vault key, bound to its identifier and its kind (FR-VK-15). */
+export function wrapContentKey(
+  vaultKey: Uint8Array,
+  keyId: string,
+  kind: ContentKeyKind,
+  contentKey: Uint8Array,
+): Promise<Uint8Array> {
+  return seal(contentKey, vaultKey, contentKeyData(keyId, kind));
 }
 
 /**
  * The content key `wrapped` holds; VaultSecretWrongError when `vaultKey` does not open it or it is not the key named
- * `keyId`, WrappedKeyUnreadableError when it is not a wrapped key this build can read.
+ * `keyId` of `kind`, WrappedKeyUnreadableError when it is not a wrapped key this build can read.
  */
-export async function unwrapContentKey(vaultKey: Uint8Array, keyId: string, wrapped: Uint8Array): Promise<Uint8Array> {
-  const contentKey = await open(wrapped, vaultKey, contentKeyData(keyId));
+export async function unwrapContentKey(
+  vaultKey: Uint8Array,
+  keyId: string,
+  kind: ContentKeyKind,
+  wrapped: Uint8Array,
+): Promise<Uint8Array> {
+  const contentKey = await open(wrapped, vaultKey, contentKeyData(keyId, kind));
   if (contentKey === null) {
     throw new VaultSecretWrongError();
   }

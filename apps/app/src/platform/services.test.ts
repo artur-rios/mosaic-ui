@@ -793,7 +793,7 @@ describe('createAppServices vaultUnlock (UC-10)', () => {
           {
             id: KEY_ID,
             kind: 'Personal',
-            wrappedKey: toBase64(await wrapContentKey(vaultKey, KEY_ID, await randomKey())),
+            wrappedKey: toBase64(await wrapContentKey(vaultKey, KEY_ID, 'Personal', await randomKey())),
           },
         ],
       },

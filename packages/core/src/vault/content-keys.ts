@@ -25,5 +25,5 @@ export interface NewContentKey {
 export async function createContentKey(vaultKey: Uint8Array, kind: ContentKeyKind): Promise<NewContentKey> {
   const keyId = randomUuid();
   const key = await randomKey();
-  return { keyId, key, wrapped: { keyId, kind, wrappedKey: await wrapContentKey(vaultKey, keyId, key) } };
+  return { keyId, key, wrapped: { keyId, kind, wrappedKey: await wrapContentKey(vaultKey, keyId, kind, key) } };
 }
