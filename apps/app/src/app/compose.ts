@@ -1,5 +1,7 @@
+import { describeDevice } from '../platform/device';
 import type { AppServices } from '../platform/services';
 import { createHomeStore } from '../stores/home-store';
+import { createRegistrationStore } from '../stores/registration-store';
 import { createThemeStore, type PreferenceStorage } from '../stores/theme-store';
 import { createUpdateStore } from '../stores/update-store';
 import type { AppContextValue } from './context';
@@ -8,6 +10,8 @@ import type { AppContextValue } from './context';
 export interface BrowserEnvironment {
   storage: PreferenceStorage;
   systemPrefersDark: boolean;
+  /** The browser's or web view's user agent, which names the device for the device list. */
+  userAgent?: string;
 }
 
 /** Makes the app's stores from its services: the React side of the composition root. */
@@ -24,5 +28,17 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
   // The installed apps look for a newer signed release once at start (IR-17).
   const update = createUpdateStore(services.updater);
   void update.getState().check();
-  return { version: services.version, stores: { theme: createThemeStore(environment), home, update } };
+  const registration = createRegistrationStore({
+    // A refused address throws from accounts() and fails the check, as an unreachable server does.
+    accounts: services.accounts,
+    deviceKeys: services.deviceKeys,
+    saveSession: async (session) => {
+      await (await services.deviceSessions()).save(session);
+    },
+    device: describeDevice(services.platform, environment.userAgent ?? ''),
+  });
+  return {
+    version: services.version,
+    stores: { theme: createThemeStore(environment), home, update, registration },
+  };
 }

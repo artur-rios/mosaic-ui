@@ -44,5 +44,14 @@ describe('remote errors', () => {
     // Assert
     expect(error.status).toBe(429);
     expect(error.serverErrors).toEqual(['Too many requests.']);
+    expect(error.retryAfterSeconds).toBeNull();
+  });
+
+  it('given a refusal that says how long to wait, when created, then keeps the wait', () => {
+    // Act
+    const error = new RemoteRefusedError(429, [], 30);
+
+    // Assert
+    expect(error.retryAfterSeconds).toBe(30);
   });
 });

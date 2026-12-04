@@ -166,6 +166,51 @@ describe('ServerClient', () => {
     await expect(act).rejects.toMatchObject({ status: 429, serverErrors: [] });
   });
 
+  it.each([
+    ['a number of seconds', '42', 42],
+    ['a date in the future', new Date(Date.now() + 90_000).toUTCString(), 90],
+    ['a date in the past', 'Wed, 21 Oct 2015 07:28:00 GMT', 0],
+    ['something else', 'soon', null],
+  ])(
+    'given a refusal whose Retry-After is %s, when received, then keeps how long to wait',
+    async (_case, header, expected) => {
+      // Arrange
+      const { fetch } = recordingFetch(
+        () => new Response('{"errors":["Too many attempts."]}', { status: 429, headers: { 'Retry-After': header } }),
+      );
+      const client = new ServerClient({ baseUrl: 'https://mosaic-api.example.net', fetch });
+
+      // Act
+      const error = await client
+        .request('POST', 'api/auth/register', { authenticated: false, parse: asText })
+        .catch((caught: unknown) => caught);
+
+      // Assert
+      expect(error).toBeInstanceOf(RemoteRefusedError);
+      const wait = (error as RemoteRefusedError).retryAfterSeconds;
+      if (expected === null || expected === 0) {
+        expect(wait).toBe(expected);
+      } else {
+        expect(wait).toBeGreaterThanOrEqual(expected - 2);
+        expect(wait).toBeLessThanOrEqual(expected);
+      }
+    },
+  );
+
+  it('given a refusal without Retry-After, when received, then has no wait', async () => {
+    // Arrange
+    const { fetch } = recordingFetch(() => json(409, { errors: ['Conflict.'] }));
+    const client = new ServerClient({ baseUrl: 'https://mosaic-api.example.net', fetch });
+
+    // Act
+    const error = await client
+      .request('POST', 'api/auth/register', { authenticated: false, parse: asText })
+      .catch((caught: unknown) => caught);
+
+    // Assert
+    expect((error as RemoteRefusedError).retryAfterSeconds).toBeNull();
+  });
+
   it('given a parser that rejects the answer, when received, then fails as a bad response', async () => {
     // Arrange
     const { fetch } = recordingFetch(() => json(200, { version: 1 }));

@@ -1,0 +1,240 @@
+import { describe, expect, it } from 'vitest';
+
+import { fromBase64 } from '../encoding';
+import { RemoteRefusedError, RemoteUnavailableError, RemoteBadResponseError } from '../remotes/errors';
+import { ServerClient, type FetchLike } from '../remotes/server/server-client';
+import { AccountsClient, DEFAULT_RETRY_AFTER_SECONDS, type Registration } from './accounts-client';
+import {
+  AlreadyRegisteredError,
+  InvitationUnusableError,
+  RegistrationRefusedError,
+  TooManyAttemptsError,
+} from './errors';
+import { SERVER_MESSAGES } from './server-messages';
+
+function answer(status: number, body: unknown, headers: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...headers } });
+}
+
+function accounts(response: () => Response) {
+  const requests: { url: string; init: RequestInit }[] = [];
+  const fetch: FetchLike = (url, init) => {
+    requests.push({ url, init });
+    return Promise.resolve(response());
+  };
+  return {
+    client: new AccountsClient(new ServerClient({ baseUrl: 'https://mosaic-api.example.net', fetch })),
+    requests,
+  };
+}
+
+const session = {
+  accountId: '6f1c2d3e-4b5a-4c6d-8e7f-9a0b1c2d3e4f',
+  deviceId: '7a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d',
+  accessToken: 'access-token',
+  accessTokenExpiresAt: '2026-12-04T12:15:00Z',
+  renewalToken: 'renewal-token',
+  renewalTokenExpiresAt: '2027-01-03T12:00:00Z',
+};
+
+const registration: Registration = {
+  invitationCode: 'ABCD-EFGH-IJKL',
+  name: 'Ada Lovelace',
+  email: 'ada@example.com',
+  password: 'correct horse battery',
+  device: {
+    name: 'Firefox on Linux',
+    platform: 'Web',
+    client: 'App',
+    encryptionPublicKey: new Uint8Array(32).fill(1),
+    signingPublicKey: new Uint8Array(32).fill(2),
+  },
+};
+
+function bodyOf(init: RequestInit | undefined): Record<string, unknown> {
+  return JSON.parse(init?.body as string) as Record<string, unknown>;
+}
+
+describe('AccountsClient.checkInvitation', () => {
+  it.each([true, false])('given the server says %s, when a code is checked, then answers it', async (valid) => {
+    // Arrange
+    const { client, requests } = accounts(() => answer(200, { data: { valid } }));
+
+    // Act
+    const result = await client.checkInvitation('ABCD-EFGH-IJKL');
+
+    // Assert
+    expect(result).toBe(valid);
+    expect(requests[0]?.url).toBe('https://mosaic-api.example.net/api/auth/invitations/check');
+    expect(requests[0]?.init.method).toBe('POST');
+    expect(bodyOf(requests[0]?.init)).toEqual({ code: 'ABCD-EFGH-IJKL' });
+    expect(new Headers(requests[0]?.init.headers).has('Authorization')).toBe(false);
+  });
+
+  it('given an answer without the validity, when a code is checked, then fails as a bad response', async () => {
+    // Arrange
+    const { client } = accounts(() => answer(200, { data: {} }));
+
+    // Act
+    const act = client.checkInvitation('ABCD-EFGH-IJKL');
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(RemoteBadResponseError);
+  });
+
+  it('given too many attempts, when a code is checked, then fails with the wait the server asked for', async () => {
+    // Arrange
+    const { client } = accounts(() =>
+      answer(429, { errors: [SERVER_MESSAGES.tooManyAttempts] }, { 'Retry-After': '17' }),
+    );
+
+    // Act
+    const error = await client.checkInvitation('ABCD-EFGH-IJKL').catch((caught: unknown) => caught);
+
+    // Assert
+    expect(error).toBeInstanceOf(TooManyAttemptsError);
+    expect((error as TooManyAttemptsError).retryAfterSeconds).toBe(17);
+  });
+
+  it('given the check is unavailable, when a code is checked, then fails as unavailable', async () => {
+    // Arrange
+    const { client } = accounts(() => answer(503, { errors: ['Invitations cannot be checked right now.'] }));
+
+    // Act
+    const act = client.checkInvitation('ABCD-EFGH-IJKL');
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(RemoteUnavailableError);
+  });
+});
+
+describe('AccountsClient.register', () => {
+  it('given a registration, when sent, then posts it with the public keys in base64 and answers the session', async () => {
+    // Arrange
+    const { client, requests } = accounts(() => answer(201, { data: session, messages: ['Your account is ready.'] }));
+
+    // Act
+    const result = await client.register(registration);
+
+    // Assert
+    expect(result).toEqual(session);
+    expect(requests[0]?.url).toBe('https://mosaic-api.example.net/api/auth/register');
+    const body = bodyOf(requests[0]?.init);
+    expect(body).toMatchObject({
+      invitationCode: 'ABCD-EFGH-IJKL',
+      name: 'Ada Lovelace',
+      email: 'ada@example.com',
+      password: 'correct horse battery',
+      device: { name: 'Firefox on Linux', platform: 'Web', client: 'App' },
+    });
+    const device = body.device as Record<string, string>;
+    expect(fromBase64(device.encryptionPublicKey ?? '')).toEqual(new Uint8Array(32).fill(1));
+    expect(fromBase64(device.signingPublicKey ?? '')).toEqual(new Uint8Array(32).fill(2));
+  });
+
+  it('given an answer missing a token, when registered, then fails as a bad response', async () => {
+    // Arrange
+    const { client } = accounts(() => answer(201, { data: { ...session, renewalToken: '' } }));
+
+    // Act
+    const act = client.register(registration);
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(RemoteBadResponseError);
+  });
+
+  it('given an unusable invitation, when registered, then fails as such', async () => {
+    // Arrange
+    const { client } = accounts(() => answer(400, { errors: [SERVER_MESSAGES.invitationUnusable] }));
+
+    // Act
+    const act = client.register(registration);
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(InvitationUnusableError);
+  });
+
+  it('given refused fields, when registered, then names each field with its first message', async () => {
+    // Arrange
+    const { client } = accounts(() =>
+      answer(400, {
+        errors: [
+          SERVER_MESSAGES.nameRequired,
+          SERVER_MESSAGES.emailInvalid,
+          SERVER_MESSAGES.emailTooLong,
+          SERVER_MESSAGES.passwordTooShort,
+        ],
+      }),
+    );
+
+    // Act
+    const error = await client.register(registration).catch((caught: unknown) => caught);
+
+    // Assert
+    expect(error).toBeInstanceOf(RegistrationRefusedError);
+    expect((error as RegistrationRefusedError).fields).toEqual({
+      name: SERVER_MESSAGES.nameRequired,
+      email: SERVER_MESSAGES.emailInvalid,
+      password: SERVER_MESSAGES.passwordTooShort,
+    });
+  });
+
+  it.each([
+    ['a message that names no field', [SERVER_MESSAGES.nameRequired, "The device's platform is not valid."]],
+    ['no message', []],
+  ])('given a 400 with %s, when registered, then stays a refusal', async (_case, errors) => {
+    // Arrange
+    const { client } = accounts(() => answer(400, { errors }));
+
+    // Act
+    const error = await client.register(registration).catch((caught: unknown) => caught);
+
+    // Assert
+    expect(error).toBeInstanceOf(RemoteRefusedError);
+  });
+
+  it('given an address that already has an account, when registered, then says to sign in instead', async () => {
+    // Arrange
+    const { client } = accounts(() => answer(409, { errors: [SERVER_MESSAGES.alreadyRegistered] }));
+
+    // Act
+    const act = client.register(registration);
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(AlreadyRegisteredError);
+  });
+
+  it('given too many attempts without a wait, when registered, then waits the default', async () => {
+    // Arrange
+    const { client } = accounts(() => answer(429, { errors: [SERVER_MESSAGES.tooManyAttempts] }));
+
+    // Act
+    const error = await client.register(registration).catch((caught: unknown) => caught);
+
+    // Assert
+    expect((error as TooManyAttemptsError).retryAfterSeconds).toBe(DEFAULT_RETRY_AFTER_SECONDS);
+  });
+
+  it('given registration is unavailable, when registered, then fails as unavailable', async () => {
+    // Arrange
+    const { client } = accounts(() => answer(503, { errors: [SERVER_MESSAGES.registrationUnavailable] }));
+
+    // Act
+    const act = client.register(registration);
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(RemoteUnavailableError);
+  });
+
+  it('given a network failure, when registered, then fails as unavailable', async () => {
+    // Arrange
+    const fetch: FetchLike = () => Promise.reject(new TypeError('Failed to fetch'));
+    const client = new AccountsClient(new ServerClient({ baseUrl: 'https://mosaic-api.example.net', fetch }));
+
+    // Act
+    const act = client.register(registration);
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(RemoteUnavailableError);
+  });
+});

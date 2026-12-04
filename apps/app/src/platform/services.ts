@@ -1,7 +1,11 @@
 import {
+  AccountsClient,
   createRecordStore,
+  DeviceSessionStore,
+  loadOrCreateDeviceKeys,
   ServerClient,
   ServerRemote,
+  type DeviceKeys,
   type FetchLike,
   type Notifier,
   type RecordStore,
@@ -38,10 +42,16 @@ export interface AppServices {
    * HTTPS URL. Null when no server is configured.
    */
   readonly server: (() => ServerRemote) | null;
+  /** The configured server's account endpoints (UC-01 onwards), on the same client; null without a server. */
+  readonly accounts: (() => AccountsClient) | null;
   /** The device's records, opened and brought up to date (IR-13) the first time they are asked for. */
   readonly recordStore: () => Promise<RecordStore>;
   readonly vaultStore: () => Promise<VaultStore>;
   readonly secureStorage: () => Promise<SecureStorage>;
+  /** This device's keys, kept in secure storage and made the first time they are asked for. */
+  readonly deviceKeys: () => Promise<DeviceKeys>;
+  /** The device session, kept in secure storage. */
+  readonly deviceSessions: () => Promise<DeviceSessionStore>;
   readonly notifier: Notifier;
   /** Null on the platforms without one. */
   readonly updater: Updater | null;
@@ -71,7 +81,14 @@ function once<T>(open: () => Promise<T>): () => Promise<T> {
  */
 export function createAppServices({ version, buildConfig, platform }: AppServicesOptions): AppServices {
   const { serverUrl } = buildConfig;
+  let client: ServerClient | undefined;
   let remote: ServerRemote | undefined;
+  let accounts: AccountsClient | undefined;
+  const serverClient = (baseUrl: string) => {
+    client ??= new ServerClient({ baseUrl, fetch: platform.fetch });
+    return client;
+  };
+  const secureStorage = once(() => platform.openSecureStorage());
   return {
     version,
     platform: platform.kind,
@@ -80,8 +97,15 @@ export function createAppServices({ version, buildConfig, platform }: AppService
       serverUrl === null
         ? null
         : () => {
-            remote ??= new ServerRemote(new ServerClient({ baseUrl: serverUrl, fetch: platform.fetch }));
+            remote ??= new ServerRemote(serverClient(serverUrl));
             return remote;
+          },
+    accounts:
+      serverUrl === null
+        ? null
+        : () => {
+            accounts ??= new AccountsClient(serverClient(serverUrl));
+            return accounts;
           },
     recordStore: once(async () => {
       const store = createRecordStore(await platform.openSqlExecutor());
@@ -89,7 +113,9 @@ export function createAppServices({ version, buildConfig, platform }: AppService
       return store;
     }),
     vaultStore: once(() => platform.openVaultStore()),
-    secureStorage: once(() => platform.openSecureStorage()),
+    secureStorage,
+    deviceKeys: once(async () => loadOrCreateDeviceKeys(await secureStorage())),
+    deviceSessions: once(async () => new DeviceSessionStore(await secureStorage())),
     notifier: platform.notifier,
     updater: platform.updater ?? null,
   };

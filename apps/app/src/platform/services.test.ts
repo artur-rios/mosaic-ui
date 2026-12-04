@@ -1,4 +1,10 @@
-import { InvalidServerAddressError, ServerRemote, type FetchLike } from '@mosaic/core';
+import {
+  DEVICE_KEYS_SECRET,
+  DEVICE_SESSION_SECRET,
+  InvalidServerAddressError,
+  ServerRemote,
+  type FetchLike,
+} from '@mosaic/core';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { BuildConfig } from './build-config';
@@ -134,5 +140,59 @@ describe('createAppServices', () => {
     // Assert
     expect(desktop.updater).toBe(updater);
     expect(web.updater).toBeNull();
+  });
+
+  it('given a configured server, when its account endpoints are used, then they go through the platform fetch', async () => {
+    // Arrange
+    const fetch = vi.fn<FetchLike>(() => Promise.resolve(new Response('{"data":{"valid":true}}', { status: 200 })));
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: BUILD,
+      platform: memoryPlatform('web', { fetch }),
+    });
+
+    // Act
+    const valid = await services.accounts?.().checkInvitation('ABCD-EFGH-IJKL');
+
+    // Assert
+    expect(valid).toBe(true);
+    expect(fetch).toHaveBeenCalledWith('https://mosaic-api.example.com/api/auth/invitations/check', expect.anything());
+    expect(services.accounts?.()).toBe(services.accounts?.());
+  });
+
+  it('given no configured server, when composed, then has no account endpoints', () => {
+    // Act
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: { ...BUILD, serverUrl: null },
+      platform: memoryPlatform(),
+    });
+
+    // Assert
+    expect(services.accounts).toBeNull();
+  });
+
+  it("given the platform's secure storage, when the device keys and session are asked for, then both are kept there", async () => {
+    // Arrange
+    const services = createAppServices({ version: '0.1.0', buildConfig: BUILD, platform: memoryPlatform() });
+
+    // Act
+    const keys = await services.deviceKeys();
+    const again = await services.deviceKeys();
+    const sessions = await services.deviceSessions();
+    await sessions.save({
+      accountId: 'account',
+      deviceId: 'device',
+      accessToken: 'access',
+      accessTokenExpiresAt: '2026-12-04T12:15:00Z',
+      renewalToken: 'renewal',
+      renewalTokenExpiresAt: '2027-01-03T12:00:00Z',
+    });
+
+    // Assert
+    expect(again).toBe(keys);
+    const secrets = await services.secureStorage();
+    expect(await secrets.get(DEVICE_KEYS_SECRET)).not.toBeNull();
+    expect(await secrets.get(DEVICE_SESSION_SECRET)).not.toBeNull();
   });
 });

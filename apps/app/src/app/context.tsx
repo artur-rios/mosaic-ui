@@ -2,6 +2,7 @@ import { createContext, useContext } from 'react';
 import type { StoreApi } from 'zustand/vanilla';
 
 import type { HomeState } from '../stores/home-store';
+import type { RegistrationState } from '../stores/registration-store';
 import type { ThemeState } from '../stores/theme-store';
 import type { UpdateState } from '../stores/update-store';
 
@@ -10,6 +11,7 @@ export interface AppStores {
   theme: StoreApi<ThemeState>;
   home: StoreApi<HomeState>;
   update: StoreApi<UpdateState>;
+  registration: StoreApi<RegistrationState>;
 }
 
 export interface AppContextValue {
