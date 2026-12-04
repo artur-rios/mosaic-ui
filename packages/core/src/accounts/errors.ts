@@ -143,3 +143,19 @@ export class NotSignedInError extends MosaicError {
     super('not-signed-in', 'This device is not signed in. Sign in first.');
   }
 }
+
+/**
+ * Changes made on this device have not been uploaded yet (UC-06 AF-01): signing out now could lose them, so nothing is
+ * signed out unless the User chooses to discard them.
+ */
+export class PendingChangesError extends MosaicError {
+  readonly count: number;
+
+  constructor(count: number) {
+    super(
+      'pending-changes',
+      count === 1 ? '1 change has not been uploaded yet.' : `${count} changes have not been uploaded yet.`,
+    );
+    this.count = count;
+  }
+}

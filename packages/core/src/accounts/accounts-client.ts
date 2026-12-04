@@ -445,6 +445,20 @@ export class AccountsClient {
     }
   }
 
+  /**
+   * Ends this device's session on the server (UC-06 step 2): its access token and renewal token stop working at once.
+   * Authenticated: the access token names the device, renewed first when it has expired. RemoteUnauthorizedError, or
+   * the renewal's SessionEndedError, when the session had already ended; RemoteUnavailableError or
+   * RemoteTimeoutError when the server cannot be reached or cannot end it now (AF-02).
+   */
+  async signOut(): Promise<void> {
+    try {
+      await this.client.request('DELETE', 'api/sessions/current', { parse: () => undefined });
+    } catch (error) {
+      throw translate(error);
+    }
+  }
+
   /** Asks for a new email code for a sign-in's challenge (UC-02 AF-01): the answer says nothing more. */
   async resendTwoFactorCode(challengeToken: string): Promise<void> {
     try {

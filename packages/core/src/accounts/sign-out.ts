@@ -1,0 +1,148 @@
+import { DEVICE_KEYS_SECRET } from '../crypto/device-keys';
+import type { SecureStorage } from '../platform/secure-storage';
+import {
+  RemoteBadResponseError,
+  RemoteRefusedError,
+  RemoteTimeoutError,
+  RemoteUnauthorizedError,
+  RemoteUnavailableError,
+} from '../remotes/errors';
+import { InvalidServerAddressError } from '../remotes/server/server-client';
+import { DEVICE_SESSION_SECRET, DeviceSessionStore } from './device-session-store';
+import { NotSignedInError, PendingChangesError, SessionEndedError, TooManyAttemptsError } from './errors';
+
+/**
+ * Counts the changes made on this device that have not reached the remote yet, which signing out warns about (UC-06
+ * step 1, AF-01). Sync (UC-15) supplies the real count.
+ */
+export interface PendingUploads {
+  count(): Promise<number>;
+}
+
+/** Until sync uploads changes (UC-15), none is ever waiting. */
+export const noPendingUploads: PendingUploads = { count: () => Promise.resolve(0) };
+
+/**
+ * The secrets a signed-in device keeps in secure storage that signing out removes (UC-06 step 3), by their names:
+ * its device session, and its own key pairs.
+ *
+ * The key pairs go with the session because the server registers them with the device at each sign-in (FR-AC-09):
+ * the next sign-in registers a new device, and a device makes its key pairs when it joins a vault (UC-10 step 4), so
+ * nothing is lost and no key that was sealed to the signed-out device stays behind. The vault key and the content keys
+ * (UC-09, UC-10) join this list through `SignOutOptions.secrets` when they exist.
+ */
+export const SIGN_OUT_SECRETS: readonly string[] = [DEVICE_SESSION_SECRET, DEVICE_KEYS_SECRET];
+
+/**
+ * What became of the device's session on the server: `ended` by this sign-out or before it; `not-ended` when the
+ * server could not be reached or could not end it (AF-02), so it ends when its renewal token expires or when another
+ * device removes this one (UC-14); `none` when the device held no session.
+ */
+export type ServerSessionOutcome = 'ended' | 'not-ended' | 'none';
+
+export interface SignOutResult {
+  serverSession: ServerSessionOutcome;
+}
+
+export interface SignOutOptions {
+  /** The device's secure storage, where its session and its keys are. */
+  storage: SecureStorage;
+  /**
+   * Ends the device's session on the server with its access token (AccountsClient.signOut); null when the device has
+   * no server to reach.
+   */
+  endSession: (() => Promise<void>) | null;
+  /** The changes waiting to upload; none until sync exists. */
+  pendingUploads?: PendingUploads;
+  /** Further secrets to remove, by their names in secure storage: the vault key and the content keys, later. */
+  secrets?: readonly string[];
+  /** Further local data to remove: in the browser, the cached copy of the vault, later. */
+  localData?: readonly (() => Promise<void>)[];
+  /** Told once everything is removed, so whatever was read from the removed secrets is forgotten too. */
+  onSignedOut?: () => void;
+}
+
+/** The server could not end the session: unreachable, slow, refusing or answering something unexpected (AF-02). */
+function serverFailed(error: unknown): boolean {
+  return (
+    error instanceof RemoteUnavailableError ||
+    error instanceof RemoteTimeoutError ||
+    error instanceof TooManyAttemptsError ||
+    error instanceof RemoteRefusedError ||
+    error instanceof RemoteBadResponseError ||
+    error instanceof InvalidServerAddressError
+  );
+}
+
+/** The session had already ended: its access token refused, or found ended or gone when it was renewed. */
+function alreadyEnded(error: unknown): boolean {
+  return (
+    error instanceof RemoteUnauthorizedError || error instanceof SessionEndedError || error instanceof NotSignedInError
+  );
+}
+
+/**
+ * Signing this device out (UC-06), the same in the app and the CLI: unless the User chose to discard them, changes
+ * waiting to upload stop it (AF-01); otherwise the server ends the device session (step 2), and then the device
+ * removes its tokens, its keys and whatever else it holds for the account (step 3). The device removes them whatever
+ * the server answered: offline, it signs out all the same and the server's session is left to expire (AF-02). The
+ * vault folder of an installed app is left in place.
+ */
+export class SignOut {
+  private readonly pendingUploads: PendingUploads;
+
+  constructor(private readonly options: SignOutOptions) {
+    this.pendingUploads = options.pendingUploads ?? noPendingUploads;
+  }
+
+  /** How many changes are waiting to upload: signing out warns about them (step 1). */
+  pendingChanges(): Promise<number> {
+    return this.pendingUploads.count();
+  }
+
+  /**
+   * Signs the device out. PendingChangesError, with nothing signed out, when changes are waiting and
+   * `discardPendingChanges` is false (AF-01). A failure that is not the server's (secure storage refusing, say) fails
+   * the sign-out and leaves the secrets where they were.
+   */
+  async signOut({ discardPendingChanges }: { discardPendingChanges: boolean }): Promise<SignOutResult> {
+    if (!discardPendingChanges) {
+      const count = await this.pendingChanges();
+      if (count > 0) {
+        throw new PendingChangesError(count);
+      }
+    }
+    const session = await new DeviceSessionStore(this.options.storage).load();
+    const serverSession = session === null ? 'none' : await this.endOnServer();
+    await this.removeLocalData();
+    this.options.onSignedOut?.();
+    return { serverSession };
+  }
+
+  private async endOnServer(): Promise<ServerSessionOutcome> {
+    if (this.options.endSession === null) {
+      return 'not-ended';
+    }
+    try {
+      await this.options.endSession();
+      return 'ended';
+    } catch (error) {
+      if (alreadyEnded(error)) {
+        return 'ended';
+      }
+      if (serverFailed(error)) {
+        return 'not-ended';
+      }
+      throw error;
+    }
+  }
+
+  private async removeLocalData(): Promise<void> {
+    for (const name of [...SIGN_OUT_SECRETS, ...(this.options.secrets ?? [])]) {
+      await this.options.storage.delete(name);
+    }
+    for (const remove of this.options.localData ?? []) {
+      await remove();
+    }
+  }
+}

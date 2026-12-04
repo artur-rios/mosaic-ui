@@ -31,6 +31,8 @@ export const SERVER_MESSAGES = {
   sessionRenewed: "This device's session was renewed.",
   sessionEnded: "This device's session has ended. Sign in again.",
   renewalUnavailable: 'The session cannot be renewed right now. Try again later.',
+  signedOut: 'This device is signed out.',
+  signOutUnavailable: 'Signing out is unavailable right now. Try again later.',
 } as const;
 
 /** The registration's fields that the server can refuse, and the messages that name each one. */
