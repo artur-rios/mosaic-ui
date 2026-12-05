@@ -136,17 +136,15 @@ describe('Notes links (UC-21)', () => {
     expect(heard.flat()).toContain('From B.md');
   });
 
-  it('given a note, when its headings and the vault’s link targets are asked, then they are answered', async () => {
+  it('given a note, when its headings are asked, then they are answered', async () => {
     // Arrange
     await note('Idea.md', '# Idea\n## Plan\n');
 
     // Act
     const headings = await notes.headings('Idea.md');
-    const targets = await notes.linkTargets();
 
     // Assert
     expect(headings.map((heading) => heading.text)).toEqual(['Idea', 'Plan']);
-    expect(targets.files()).toEqual(['Idea.md']);
   });
 
   it('given an index out of step with the files, when the links are rebuilt, then they match the files again (FR-NO-19)', async () => {
@@ -162,10 +160,8 @@ describe('Notes links (UC-21)', () => {
     expect((await notes.backlinks('Idea.md')).map((backlink) => backlink.source)).toEqual(['Index.md']);
   });
 
-  it('given no link index, when links are asked, then it says so; the link targets come from the folder', async () => {
+  it('given no link index, when links are asked, then it says so', async () => {
     // Arrange
-    await raw.write('Idea.md', encoder.encode(''));
-    await raw.write('.obsidian/app.json', encoder.encode('{}'));
     const unindexed = new Notes({
       vault: () => Promise.resolve(vault),
       items: () => Promise.resolve(items),
@@ -180,6 +176,5 @@ describe('Notes links (UC-21)', () => {
     await expect(backlinks).rejects.toMatchObject({ code: 'link-index-unavailable' });
     await expect(unindexed.links('Idea.md')).rejects.toMatchObject({ code: 'link-index-unavailable' });
     await expect(unindexed.onLinksChanged(() => undefined)).rejects.toMatchObject({ code: 'link-index-unavailable' });
-    expect((await unindexed.linkTargets()).files()).toEqual(['Idea.md']);
   });
 });

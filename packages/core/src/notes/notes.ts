@@ -23,7 +23,6 @@ import {
 } from './entry-names';
 import { noteHeadings, type NoteHeading } from './headings';
 import type { Backlink, LinkIndex, OutgoingLink } from './link-index';
-import { LinkTargets } from './links';
 import { NoteDocument } from './note-document';
 import {
   isShownPath,
@@ -451,13 +450,6 @@ export class Notes {
   /** The notes linking to the file at `path`, with each link's context (UC-21 step 3, FR-NO-12). */
   async backlinks(path: string): Promise<Backlink[]> {
     return (await this.linkIndex()).backlinks(path);
-  }
-
-  /** The vault's files as links lead to them: what `[[` suggests, and what a link written is resolved against. */
-  async linkTargets(): Promise<LinkTargets> {
-    return this.options.links === undefined
-      ? new LinkTargets((await (await this.options.vault()).list()).map((entry) => entry.path).filter(isShownPath))
-      : (await this.options.links()).targets();
   }
 
   /** Calls `listener` with the paths whose links were indexed, each time some were; answers how to stop. */
