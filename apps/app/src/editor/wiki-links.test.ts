@@ -374,3 +374,87 @@ describe('following links (UC-21 step 3)', () => {
     expect(links.follow).not.toHaveBeenCalled();
   });
 });
+
+describe('embeds in live preview (UC-23 step 3)', () => {
+  const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+  const FILES = new LinkTargets(['Daily.md', 'attachments/photo.png', 'attachments/data.zip']);
+
+  function withFiles(read = vi.fn(() => Promise.resolve(PNG))) {
+    vi.stubGlobal('URL', { ...URL, createObjectURL: () => 'blob:mosaic/1', revokeObjectURL: vi.fn() });
+    return config({ livePreview: true, targets: FILES, files: { read } });
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('given an embed of an image off the line being edited, when shown, then the image takes its place, from the vault', async () => {
+    // Arrange
+    const read = vi.fn(() => Promise.resolve(PNG));
+    const links = withFiles(read);
+
+    // Act
+    const view = editor('Look ![[photo.png]] here\nnext', 28, links, [livePreview]);
+
+    // Assert
+    await vi.waitFor(() => {
+      expect(view.contentDOM.querySelector('img.note-embed-image')?.getAttribute('src')).toBe('blob:mosaic/1');
+    });
+    expect(read).toHaveBeenCalledWith('attachments/photo.png');
+    expect(view.contentDOM.querySelector('.cm-line')?.textContent).toBe('Look  here');
+  });
+
+  it('given the cursor on the embed’s line, when shown, then the embed shows as typed and no image', () => {
+    // Act
+    const view = editor('![[photo.png]]\nnext', 2, withFiles(), [livePreview]);
+
+    // Assert
+    expect(view.contentDOM.querySelector('.cm-line')?.textContent).toBe('![[photo.png]]');
+    expect(view.contentDOM.querySelector('img.note-embed-image')).toBeNull();
+  });
+
+  it('given an image shown, when the cursor moves onto its line, then it gives way to the embed as typed', async () => {
+    // Arrange
+    const view = editor('![[photo.png]]\nnext', 18, withFiles(), [livePreview]);
+    await vi.waitFor(() => {
+      expect(view.contentDOM.querySelector('img.note-embed-image')).not.toBeNull();
+    });
+
+    // Act
+    view.dispatch({ selection: EditorSelection.cursor(3) });
+
+    // Assert
+    expect(view.contentDOM.querySelector('img.note-embed-image')).toBeNull();
+    expect(view.contentDOM.querySelector('.cm-line')?.textContent).toBe('![[photo.png]]');
+  });
+
+  it('given an embed of a file notes cannot show, when shown, then it stays a link by its name (AF-03)', () => {
+    // Act
+    const view = editor('![[data.zip]]\nnext', 18, withFiles(), [livePreview]);
+
+    // Assert
+    expect(view.contentDOM.querySelector('.cm-line')?.textContent).toBe('data.zip');
+    expect(view.contentDOM.querySelector('img.note-embed-image')).toBeNull();
+  });
+
+  it('given an image shown in place, when clicked without Ctrl, then it is not followed: the click goes to the text', () => {
+    // Arrange
+    const links = withFiles();
+    const view = editor('![[photo.png]]\nnext', 18, links, [livePreview]);
+
+    // Act
+    const handled = followLinkAt(view, 3, false);
+
+    // Assert
+    expect(handled).toBe(false);
+    expect(links.follow).not.toHaveBeenCalled();
+  });
+
+  it('given edit mode, when an embed is shown, then it stays as typed', () => {
+    // Act
+    const view = editor('![[photo.png]]\nnext', 18, { ...withFiles(), livePreview: false });
+
+    // Assert
+    expect(view.contentDOM.querySelector('img.note-embed-image')).toBeNull();
+  });
+});

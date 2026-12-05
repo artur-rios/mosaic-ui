@@ -8,6 +8,7 @@ import { tags } from '@lezer/highlight';
 import { textChanges, type LinkTargets, type NoteHeading, type WritingMode } from '@mosaic/core';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 
+import type { EmbedFiles } from './embeds';
 import { FORMATTING_ACTIONS, type FormattingAction } from './formatting';
 import { livePreview } from './live-preview';
 import {
@@ -45,6 +46,21 @@ export interface NoteEditorLinks {
   targets: LinkTargets;
   headings: (path: string) => Promise<NoteHeading[]>;
   follow: (link: { path: string; subpath: string | null }) => void;
+  /** The vault's files, which live preview shows embedded images and PDFs from (UC-23). */
+  files?: EmbedFiles;
+}
+
+/** How files came to the note (UC-23 step 1): picked, dropped onto the text, or pasted. */
+export type AttachVia = 'pick' | 'drop' | 'paste';
+
+/** Something a clipboard or a drag carries: its files, and whether it has text. */
+interface Carried {
+  readonly files: ArrayLike<File> | null;
+  readonly types: readonly string[];
+}
+
+function filesOf(carried: Carried | null): File[] {
+  return carried?.files === null || carried === null ? [] : Array.from(carried.files);
 }
 
 export interface NoteEditorProps {
@@ -64,6 +80,11 @@ export interface NoteEditorProps {
   links?: NoteEditorLinks;
   /** A line to put the cursor at and show (a followed link's heading, UC-21 step 3); each new `seq` jumps again. */
   jump?: { line: number; seq: number } | null;
+  /**
+   * Adds files to the note (UC-23): answers the embeds to insert at the cursor, none when nothing was added. Without
+   * it, nothing can be attached here.
+   */
+  attach?: (files: readonly File[], via: AttachVia) => Promise<readonly string[]>;
 }
 
 /** The links' settings for the editor's state: the callbacks read through `callbacks`, so they are always the latest. */
@@ -83,6 +104,7 @@ function linkSettings(
       callbacks.current.links?.follow(link);
     },
     livePreview: mode === 'live-preview',
+    ...(links.files === undefined ? {} : { files: links.files }),
   };
   return noteLinks.of(config);
 }
@@ -160,15 +182,36 @@ export function NoteEditor({
   onToggleReading,
   links,
   jump = null,
+  attach,
 }: NoteEditorProps) {
   const parent = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const modes = useRef(new Compartment());
   const linking = useRef(new Compartment());
-  const callbacks = useRef({ onChange, onBlur, onToggleReading, links });
+  const callbacks = useRef({ onChange, onBlur, onToggleReading, links, attach });
   useEffect(() => {
-    callbacks.current = { onChange, onBlur, onToggleReading, links };
+    callbacks.current = { onChange, onBlur, onToggleReading, links, attach };
   });
+
+  /** Adds `files` and inserts their embeds where the cursor is once they are in the vault (steps 2 and 3). */
+  const attachFiles = async (target: EditorView, files: readonly File[], via: AttachVia) => {
+    const adding = callbacks.current.attach;
+    if (adding === undefined || files.length === 0) {
+      return;
+    }
+    const embeds = await adding(files, via);
+    if (embeds.length === 0 || view.current !== target) {
+      return;
+    }
+    const { from, to } = target.state.selection.main;
+    const insert = embeds.join('\n');
+    target.dispatch({
+      changes: { from, to, insert },
+      selection: { anchor: from + insert.length },
+      userEvent: 'input.paste',
+      scrollIntoView: true,
+    });
+  };
   const id = `note-editor-${label.replace(/\W+/gu, '-')}`;
 
   useEffect(() => {
@@ -214,6 +257,34 @@ export function NoteEditor({
           EditorView.domEventHandlers({
             blur: () => {
               callbacks.current.onBlur();
+            },
+            // A file pasted (an image copied, above all) is attached; anything pasted with text is text.
+            paste: (event, target) => {
+              const files = filesOf(event.clipboardData);
+              if (
+                callbacks.current.attach === undefined ||
+                files.length === 0 ||
+                event.clipboardData?.types.includes('text/plain')
+              ) {
+                return false;
+              }
+              event.preventDefault();
+              void attachFiles(target, files, 'paste');
+              return true;
+            },
+            // Files dropped onto the text are attached where they fell.
+            drop: (event, target) => {
+              const files = filesOf(event.dataTransfer);
+              if (callbacks.current.attach === undefined || files.length === 0) {
+                return false;
+              }
+              event.preventDefault();
+              const at = target.posAtCoords({ x: event.clientX, y: event.clientY });
+              if (at !== null) {
+                target.dispatch({ selection: { anchor: at } });
+              }
+              void attachFiles(target, files, 'drop');
+              return true;
             },
           }),
         ],
@@ -269,6 +340,26 @@ export function NoteEditor({
 
   return (
     <div className="note-editor">
+      {attach === undefined ? null : (
+        <div className="note-attach">
+          <label>
+            Attach a file
+            <input
+              type="file"
+              multiple
+              className="visually-hidden"
+              onChange={(event) => {
+                const files = Array.from(event.target.files ?? []);
+                // The same file can be picked again.
+                event.target.value = '';
+                if (view.current !== null) {
+                  void attachFiles(view.current, files, 'pick');
+                }
+              }}
+            />
+          </label>
+        </div>
+      )}
       {toolbar ? (
         <FormattingToolbar
           controls={id}

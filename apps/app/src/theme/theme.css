@@ -326,6 +326,60 @@ button:disabled {
   background: color-mix(in srgb, var(--mosaic-accent) 30%, transparent);
 }
 
+/* Attaching a file (UC-23): a control like a button, the file input inside it hidden but reachable by keyboard. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.note-attach {
+  margin-bottom: 0.5rem;
+}
+
+.note-attach label {
+  display: inline-block;
+  font-size: 0.875rem;
+  padding: 0.25rem 0.5rem;
+  border: 1px solid var(--mosaic-border);
+  border-radius: 0.375rem;
+  cursor: pointer;
+}
+
+.note-attach label:focus-within {
+  outline: 2px solid var(--mosaic-accent);
+}
+
+/* Images and PDFs of the vault inside notes (UC-23 step 3), in live preview and read mode. */
+.note-embed-view {
+  display: block;
+  max-width: 100%;
+}
+
+.note-embed-image {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.note-embed-pdf {
+  max-height: 40rem;
+  overflow-y: auto;
+  border: 1px solid var(--mosaic-border);
+  border-radius: 0.375rem;
+}
+
+.note-pdf-page {
+  display: block;
+  width: 100%;
+  min-height: 2rem;
+  margin-bottom: 0.5rem;
+  background: #fff;
+}
+
 /* Live preview (FR-NO-04): the formatting of the lines not being edited. */
 .cm-md-h1 {
   font-size: 1.6em;

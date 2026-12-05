@@ -245,3 +245,130 @@ describe('NoteEditor links (UC-21)', () => {
     expect(view.state.selection.main.head).toBe(4);
   });
 });
+
+describe('NoteEditor attachments (UC-23)', () => {
+  const photo = () => new File([new Uint8Array([1, 2])], 'photo.png', { type: 'image/png' });
+
+  /** A clipboard or a drag holding `files` and, when given, text. */
+  function transfer(files: File[], text = '') {
+    return {
+      files: Object.assign([...files], { item: (index: number) => files[index] ?? null }),
+      types: [...(files.length > 0 ? ['Files'] : []), ...(text === '' ? [] : ['text/plain'])],
+      getData: (type: string) => (type === 'text/plain' ? text : ''),
+    };
+  }
+
+  function event(
+    type: 'paste' | 'drop',
+    data: ReturnType<typeof transfer>,
+    at: { x: number; y: number } = { x: 0, y: 0 },
+  ) {
+    const raised = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(raised, type === 'paste' ? 'clipboardData' : 'dataTransfer', { value: data });
+    Object.assign(raised, { clientX: at.x, clientY: at.y });
+    return raised;
+  }
+
+  it('given a file picked, when added, then its embed is inserted at the cursor and the change is reported (steps 1 to 3)', async () => {
+    // Arrange
+    const attach = vi.fn(() => Promise.resolve(['![[photo.png]]']));
+    const { view, props } = show({ text: 'Look: \nend', attach });
+    view.dispatch({ selection: EditorSelection.cursor(6) });
+    const file = photo();
+
+    // Act
+    await userEvent.upload(screen.getByLabelText('Attach a file'), file);
+
+    // Assert
+    await vi.waitFor(() => {
+      expect(view.state.doc.toString()).toBe('Look: ![[photo.png]]\nend');
+    });
+    expect(attach).toHaveBeenCalledWith([file], 'pick');
+    expect(props.onChange).toHaveBeenLastCalledWith('Look: ![[photo.png]]\nend');
+    expect(view.state.selection.main.head).toBe(20);
+  });
+
+  it('given several files picked, when added, then their embeds go in one per line', async () => {
+    // Arrange
+    const attach = vi.fn(() => Promise.resolve(['![[a.png]]', '![[b.pdf]]']));
+    const { view } = show({ text: '', attach });
+
+    // Act
+    await userEvent.upload(screen.getByLabelText('Attach a file'), [photo(), photo()]);
+
+    // Assert
+    await vi.waitFor(() => {
+      expect(view.state.doc.toString()).toBe('![[a.png]]\n![[b.pdf]]');
+    });
+  });
+
+  it('given an image pasted with no text, when added, then it is attached as pasted and its embed goes at the cursor', async () => {
+    // Arrange
+    const attach = vi.fn(() => Promise.resolve(['![[Pasted image 20261205100000.png]]']));
+    const { view } = show({ text: 'ab', attach });
+    view.dispatch({ selection: EditorSelection.cursor(1) });
+    const file = photo();
+
+    // Act
+    view.contentDOM.dispatchEvent(event('paste', transfer([file])));
+
+    // Assert
+    await vi.waitFor(() => {
+      expect(view.state.doc.toString()).toBe('a![[Pasted image 20261205100000.png]]b');
+    });
+    expect(attach).toHaveBeenCalledWith([file], 'paste');
+  });
+
+  it('given text pasted, with or without a file, when pasted, then it is text: nothing is attached', () => {
+    // Arrange
+    const attach = vi.fn(() => Promise.resolve(['![[photo.png]]']));
+    const { view } = show({ text: '', attach });
+
+    // Act
+    view.contentDOM.dispatchEvent(event('paste', transfer([photo()], 'some cells')));
+
+    // Assert
+    expect(attach).not.toHaveBeenCalled();
+  });
+
+  it('given a file dropped on the text, when added, then the cursor goes where it fell and its embed is inserted there', async () => {
+    // Arrange
+    const attach = vi.fn(() => Promise.resolve(['![[photo.png]]']));
+    const { view } = show({ text: 'one\ntwo', attach });
+    vi.spyOn(view, 'posAtCoords').mockReturnValue(4);
+
+    // Act
+    view.contentDOM.dispatchEvent(event('drop', transfer([photo()]), { x: 10, y: 20 }));
+
+    // Assert
+    await vi.waitFor(() => {
+      expect(view.state.doc.toString()).toBe('one\n![[photo.png]]two');
+    });
+    expect(attach).toHaveBeenCalledWith([expect.any(File)], 'drop');
+  });
+
+  it('given a file refused, when added, then nothing is inserted', async () => {
+    // Arrange
+    const attach = vi.fn(() => Promise.resolve([]));
+    const { view } = show({ text: 'same', attach });
+
+    // Act
+    await userEvent.upload(screen.getByLabelText('Attach a file'), photo());
+
+    // Assert
+    await vi.waitFor(() => {
+      expect(attach).toHaveBeenCalled();
+    });
+    expect(view.state.doc.toString()).toBe('same');
+  });
+
+  it('given no way to attach, when shown, then there is no control for it and a dropped file is left to the editor', () => {
+    // Act
+    const { view } = show();
+    const dropped = event('drop', transfer([photo()]));
+    view.contentDOM.dispatchEvent(dropped);
+
+    // Assert
+    expect(screen.queryByLabelText('Attach a file')).toBeNull();
+  });
+});
