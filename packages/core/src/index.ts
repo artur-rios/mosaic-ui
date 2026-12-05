@@ -15,6 +15,8 @@ export * from './devices/live-sign-out';
 export * from './devices/manage-devices';
 export * from './encoding';
 export * from './errors';
+export * from './notes/entry-names';
+export * from './notes/notes';
 export * from './pairing/add-device';
 export * from './pairing/errors';
 export * from './pairing/fingerprint';
