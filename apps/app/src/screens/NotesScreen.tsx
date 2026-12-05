@@ -5,7 +5,16 @@ import type { StoreApi } from 'zustand/vanilla';
 
 import { NoteEditor } from '../editor/NoteEditor';
 import { renderMarkdown } from '../editor/render-markdown';
-import type { NoteNotice, NotesProblem, NotesState, OpenNote, SaveFailure, SavingState } from '../stores/notes-store';
+import type {
+  NoteNotice,
+  NotesProblem,
+  NotesState,
+  OpenNote,
+  OrganizeForm,
+  Organized,
+  SaveFailure,
+  SavingState,
+} from '../stores/notes-store';
 
 function describeProblem(problem: NotesProblem): string {
   switch (problem.kind) {
@@ -17,6 +26,10 @@ function describeProblem(problem: NotesProblem): string {
       return 'No templates folder is set. Choose one, or create a blank note.';
     case 'template-not-found':
       return 'That template is no longer in the templates folder.';
+    case 'into-itself':
+      return 'A folder cannot be moved into itself or into a folder inside it.';
+    case 'not-found':
+      return 'That file or folder is no longer in the vault folder.';
     case 'locked':
       return "The vault's keys are not on this device: unlock the vault to create notes.";
     case 'unavailable':
@@ -47,28 +60,128 @@ export function describeSaving(note: Pick<OpenNote, 'saving' | 'failure'>): stri
   return `Not saved: ${FAILURE[note.failure ?? 'unknown']}. Your text stays here, and is saved at your next change.`;
 }
 
+function plural(count: number, word: string): string {
+  return `${String(count)} ${word}${count === 1 ? '' : 's'}`;
+}
+
+/** What the last organizing did, said beside the tree (UC-20). */
+export function describeOrganized(organized: Organized): string {
+  if (organized.action === 'created') {
+    return `Folder “${organized.path}” created.`;
+  }
+  const done = `${organized.action === 'renamed' ? 'Renamed' : 'Moved'} “${organized.from}” to “${organized.to}”.`;
+  return organized.links === 0
+    ? done
+    : `${done} ${plural(organized.links, 'link')} updated in ${plural(organized.notes, 'note')}.`;
+}
+
+/** The rename or move form, on a file or folder of the tree. */
+type EntryForm = Exclude<OrganizeForm, { action: 'new-folder' }>;
+
+/** The kind of data a tree entry carries while dragged: its vault path. */
+const DRAGGED_PATH = 'application/x-mosaic-path';
+
 interface TreeActions {
   onOpen: (path: string) => void;
   onCreateIn: (folder: string) => void;
+  onNewFolderIn: (folder: string) => void;
+  onRename: (path: string) => void;
+  onMove: (path: string) => void;
+  /** Moves the dragged entry into `folder` (`''`: the vault's top). */
+  onDropInto: (path: string, folder: string) => void;
   openPath: string | null;
 }
 
-/** A folder of the file tree and what it holds (FR-NO-09), with the action to create a note in it (UC-18 step 1). */
+/** Makes a tree entry draggable onto a folder; Move is the keyboard's way to do the same. */
+function draggable(path: string) {
+  return {
+    draggable: true,
+    onDragStart: (event: React.DragEvent) => {
+      event.stopPropagation();
+      event.dataTransfer.setData(DRAGGED_PATH, path);
+      event.dataTransfer.effectAllowed = 'move';
+    },
+  };
+}
+
+/** Makes an element of the tree take an entry dropped on it into `folder`. */
+function dropTarget(folder: string, actions: TreeActions) {
+  return {
+    onDragOver: (event: React.DragEvent) => {
+      if (event.dataTransfer.types.includes(DRAGGED_PATH)) {
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+      }
+    },
+    onDrop: (event: React.DragEvent) => {
+      const path = event.dataTransfer.getData(DRAGGED_PATH);
+      if (path !== '') {
+        event.preventDefault();
+        event.stopPropagation();
+        actions.onDropInto(path, folder);
+      }
+    },
+  };
+}
+
+/** Rename and Move for a file or folder of the tree (UC-20). */
+function EntryActions({ path, actions }: { path: string; actions: TreeActions }) {
+  return (
+    <span className="notes-entry-actions">
+      <button
+        type="button"
+        aria-label={`Rename ${path}`}
+        onClick={() => {
+          actions.onRename(path);
+        }}
+      >
+        Rename
+      </button>
+      <button
+        type="button"
+        aria-label={`Move ${path}`}
+        onClick={() => {
+          actions.onMove(path);
+        }}
+      >
+        Move
+      </button>
+    </span>
+  );
+}
+
+/**
+ * A folder of the file tree and what it holds (FR-NO-09), with the actions to create a note or a folder in it (UC-18
+ * step 1, UC-20), rename it and move it; an entry dragged onto it moves into it.
+ */
 function FolderItem({ folder, actions }: { folder: VaultTreeFolder; actions: TreeActions }) {
   return (
-    <li className="notes-folder">
+    <li className="notes-folder" {...dropTarget(folder.path, actions)}>
       <details open>
-        <summary>{folder.name}</summary>
-        <button
-          type="button"
-          className="notes-new-here"
-          aria-label={`New note in ${folder.path}`}
-          onClick={() => {
-            actions.onCreateIn(folder.path);
-          }}
-        >
-          New note here
-        </button>
+        <summary {...draggable(folder.path)}>{folder.name}</summary>
+        <span className="notes-entry-actions">
+          <button
+            type="button"
+            className="notes-new-here"
+            aria-label={`New note in ${folder.path}`}
+            onClick={() => {
+              actions.onCreateIn(folder.path);
+            }}
+          >
+            New note here
+          </button>
+          <button
+            type="button"
+            className="notes-new-here"
+            aria-label={`New folder in ${folder.path}`}
+            onClick={() => {
+              actions.onNewFolderIn(folder.path);
+            }}
+          >
+            New folder here
+          </button>
+        </span>
+        <EntryActions path={folder.path} actions={actions} />
         <FolderContents folder={folder} actions={actions} />
       </details>
     </li>
@@ -89,7 +202,9 @@ function FolderContents({ folder, actions }: { folder: VaultTreeFolder; actions:
           {file.note ? (
             <button
               type="button"
+              className="notes-file-name"
               aria-current={actions.openPath === file.path ? 'page' : undefined}
+              {...draggable(file.path)}
               onClick={() => {
                 actions.onOpen(file.path);
               }}
@@ -97,12 +212,211 @@ function FolderContents({ folder, actions }: { folder: VaultTreeFolder; actions:
               {file.name}
             </button>
           ) : (
-            <span>{file.name}</span>
+            <span className="notes-file-name" {...draggable(file.path)}>
+              {file.name}
+            </span>
           )}
+          <EntryActions path={file.path} actions={actions} />
         </li>
       ))}
     </ul>
   );
+}
+
+/** A folder made empty in another (UC-20 step 1): its name and the folder it goes in, the top of the vault by default. */
+function NewFolderForm({ parent, store }: { parent: string; store: StoreApi<NotesState> }) {
+  const folders = useStore(store, (state) => state.folders);
+  const problem = useStore(store, (state) => state.organizeProblem);
+  const busy = useStore(store, (state) => state.busy);
+  const createFolder = useStore(store, (state) => state.createFolder);
+  const cancel = useStore(store, (state) => state.cancelOrganizing);
+  const [name, setName] = useState('');
+  const [folder, setFolder] = useState(parent);
+  const id = useId();
+
+  return (
+    <form
+      aria-label="New folder"
+      className="notes-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void createFolder(folder, name);
+      }}
+    >
+      <h2>New folder</h2>
+      <div className="field">
+        <label htmlFor={`${id}-name`}>Name</label>
+        <input
+          id={`${id}-name`}
+          type="text"
+          autoComplete="off"
+          value={name}
+          autoFocus
+          onChange={(event) => {
+            setName(event.target.value);
+          }}
+        />
+      </div>
+      <div className="field">
+        <label htmlFor={`${id}-folder`}>In the folder</label>
+        <input
+          id={`${id}-folder`}
+          type="text"
+          autoComplete="off"
+          list={`${id}-folders`}
+          placeholder="The top of the vault"
+          value={folder}
+          onChange={(event) => {
+            setFolder(event.target.value);
+          }}
+        />
+        <datalist id={`${id}-folders`}>
+          {folders.map((path) => (
+            <option key={path} value={path} />
+          ))}
+        </datalist>
+      </div>
+      <OrganizeFooter problem={problem} busy={busy} cancel={cancel} submit="Create the folder" />
+    </form>
+  );
+}
+
+function OrganizeFooter({
+  problem,
+  busy,
+  cancel,
+  submit,
+}: {
+  problem: NotesProblem | null;
+  busy: boolean;
+  cancel: () => void;
+  submit: string;
+}) {
+  return (
+    <>
+      {problem === null ? null : (
+        <p role="alert" className="field-error">
+          {describeProblem(problem)}
+        </p>
+      )}
+      <div className="shell-dialog-actions">
+        <button type="button" onClick={cancel} disabled={busy}>
+          Cancel
+        </button>
+        <button type="submit" disabled={busy}>
+          {submit}
+        </button>
+      </div>
+    </>
+  );
+}
+
+/** A note's, file's or folder's new name (UC-20): a note's without `.md`, another file's with its extension. */
+function RenameForm({ form, store }: { form: EntryForm; store: StoreApi<NotesState> }) {
+  const problem = useStore(store, (state) => state.organizeProblem);
+  const busy = useStore(store, (state) => state.busy);
+  const rename = useStore(store, (state) => state.rename);
+  const cancel = useStore(store, (state) => state.cancelOrganizing);
+  const [name, setName] = useState(form.name);
+  const id = useId();
+
+  return (
+    <form
+      aria-label="Rename"
+      className="notes-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void rename(form.path, name);
+      }}
+    >
+      <h2>Rename “{form.name}”</h2>
+      <p className="notes-path">{form.path}</p>
+      <div className="field">
+        <label htmlFor={`${id}-name`}>Name</label>
+        <input
+          id={`${id}-name`}
+          type="text"
+          autoComplete="off"
+          value={name}
+          autoFocus
+          onChange={(event) => {
+            setName(event.target.value);
+          }}
+        />
+      </div>
+      <p>Links to it in other notes are updated.</p>
+      <OrganizeFooter problem={problem} busy={busy} cancel={cancel} submit="Rename" />
+    </form>
+  );
+}
+
+function folderOf(path: string): string {
+  return path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
+}
+
+/**
+ * The folder a note, file or folder moves to (UC-20), picked from the vault's folders: its own folder is left out, and
+ * for a folder, itself and those inside it (AF-02).
+ */
+function MoveForm({ form, store }: { form: EntryForm; store: StoreApi<NotesState> }) {
+  const folders = useStore(store, (state) => state.folders);
+  const problem = useStore(store, (state) => state.organizeProblem);
+  const busy = useStore(store, (state) => state.busy);
+  const move = useStore(store, (state) => state.move);
+  const cancel = useStore(store, (state) => state.cancelOrganizing);
+  const current = folderOf(form.path);
+  const choices = ['']
+    .concat(folders)
+    .filter(
+      (folder) =>
+        folder !== current && !(form.kind === 'folder' && (folder === form.path || folder.startsWith(`${form.path}/`))),
+    );
+  const [folder, setFolder] = useState(choices[0] ?? '');
+  const id = useId();
+
+  return (
+    <form
+      aria-label="Move"
+      className="notes-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void move(form.path, folder);
+      }}
+    >
+      <h2>Move “{form.name}”</h2>
+      <p className="notes-path">{form.path}</p>
+      <div className="field">
+        <label htmlFor={`${id}-folder`}>Move to</label>
+        <select
+          id={`${id}-folder`}
+          value={folder}
+          autoFocus
+          onChange={(event) => {
+            setFolder(event.target.value);
+          }}
+        >
+          {choices.map((each) => (
+            <option key={each} value={each}>
+              {each === '' ? 'The top of the vault' : each}
+            </option>
+          ))}
+        </select>
+      </div>
+      <p>Links to it in other notes are updated.</p>
+      <OrganizeFooter problem={problem} busy={busy} cancel={cancel} submit="Move" />
+    </form>
+  );
+}
+
+function OrganizePane({ form, store }: { form: OrganizeForm; store: StoreApi<NotesState> }) {
+  switch (form.action) {
+    case 'new-folder':
+      return <NewFolderForm key={form.parent} parent={form.parent} store={store} />;
+    case 'rename':
+      return <RenameForm key={form.path} form={form} store={store} />;
+    case 'move':
+      return <MoveForm key={form.path} form={form} store={store} />;
+  }
 }
 
 /**
@@ -309,16 +623,25 @@ function OpenNoteView({ note, store }: { note: OpenNote; store: StoreApi<NotesSt
 
 /**
  * The vault's notes (UC-18): the vault folder's file tree, from which a note is created in a folder or at the vault's top,
- * blank or from a template, and opened for writing. The Today dashboard's new-note action comes with UC-38.
+ * blank or from a template, and opened for writing; and where the vault is organized (UC-20): folders made, files and
+ * folders renamed and moved, by their actions or by dragging them onto a folder or the tree. The Today dashboard's
+ * new-note action comes with UC-38.
  */
 export function NotesScreen({ store }: { store: StoreApi<NotesState> }) {
   const available = useStore(store, (state) => state.available);
   const tree = useStore(store, (state) => state.tree);
   const loadProblem = useStore(store, (state) => state.loadProblem);
   const creating = useStore(store, (state) => state.creating);
+  const organizing = useStore(store, (state) => state.organizing);
+  const organizeProblem = useStore(store, (state) => state.organizeProblem);
+  const organized = useStore(store, (state) => state.organized);
   const open = useStore(store, (state) => state.open);
   const load = useStore(store, (state) => state.load);
   const startCreating = useStore(store, (state) => state.startCreating);
+  const startNewFolder = useStore(store, (state) => state.startNewFolder);
+  const startRename = useStore(store, (state) => state.startRename);
+  const startMove = useStore(store, (state) => state.startMove);
+  const move = useStore(store, (state) => state.move);
   const openNote = useStore(store, (state) => state.openNote);
   const flush = useStore(store, (state) => state.flush);
 
@@ -355,6 +678,10 @@ export function NotesScreen({ store }: { store: StoreApi<NotesState> }) {
   const actions: TreeActions = {
     onOpen: (path) => void openNote(path),
     onCreateIn: startCreating,
+    onNewFolderIn: startNewFolder,
+    onRename: startRename,
+    onMove: startMove,
+    onDropInto: (path, folder) => void move(path, folder),
     openPath: open?.path ?? null,
   };
   const empty = tree !== null && tree.folders.length === 0 && tree.files.length === 0;
@@ -364,21 +691,44 @@ export function NotesScreen({ store }: { store: StoreApi<NotesState> }) {
       <h1 id="notes-heading">Notes</h1>
       {loadProblem === null ? null : <p role="alert">{describeProblem(loadProblem)}</p>}
       <div className="notes-layout">
-        <nav aria-label="Files" className="notes-tree">
-          <button
-            type="button"
-            onClick={() => {
-              startCreating('');
-            }}
-          >
-            New note
-          </button>
+        <nav aria-label="Files" className="notes-tree" {...dropTarget('', actions)}>
+          <div className="notes-tree-actions">
+            <button
+              type="button"
+              onClick={() => {
+                startCreating('');
+              }}
+            >
+              New note
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                startNewFolder('');
+              }}
+            >
+              New folder
+            </button>
+          </div>
+          {organizing === null && organizeProblem !== null ? (
+            <p role="alert" className="field-error">
+              {describeProblem(organizeProblem)}
+            </p>
+          ) : null}
+          {organized === null ? null : (
+            <p role="status" className="notes-organized">
+              {describeOrganized(organized)}
+            </p>
+          )}
           {empty ? <p>The vault holds no notes yet.</p> : null}
           {tree === null ? null : <FolderContents folder={tree} actions={actions} />}
         </nav>
         <div className="notes-pane">
           {creating === null ? null : <NewNoteForm key={creating.folder} store={store} />}
-          {creating === null && open !== null ? <OpenNoteView key={open.path} note={open} store={store} /> : null}
+          {organizing === null ? null : <OrganizePane form={organizing} store={store} />}
+          {creating === null && organizing === null && open !== null ? (
+            <OpenNoteView key={open.path} note={open} store={store} />
+          ) : null}
         </div>
       </div>
     </section>
