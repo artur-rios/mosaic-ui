@@ -116,6 +116,27 @@ describe('createServerLiveConnection', () => {
     expect(connection.state).toBe('disconnected');
   });
 
+  it('given a fetch, when started, then reaches the hub through it with the session token, by long polling', async () => {
+    // Arrange
+    const sent: { url: string; init: RequestInit }[] = [];
+    const connection = createServerLiveConnection({
+      baseUrl: 'https://mosaic-api.example.net',
+      accessToken: () => Promise.resolve('access-token'),
+      fetch: (url, init) => {
+        sent.push({ url, init });
+        return Promise.resolve(new Response('', { status: 401, statusText: 'Unauthorized' }));
+      },
+    });
+
+    // Act
+    const act = connection.start();
+
+    // Assert
+    await expect(act).rejects.toThrow(/401/u);
+    expect(sent[0]?.url).toMatch(/^https:\/\/mosaic-api\.example\.net\/hubs\/sync\/negotiate/u);
+    expect(new Headers(sent[0]?.init.headers).get('authorization')).toBe('Bearer access-token');
+  });
+
   it('given a connection, when started, stopped and dropped, then reports each state', async () => {
     // Arrange
     const { hub, connection } = connectionOverFakeHub();
