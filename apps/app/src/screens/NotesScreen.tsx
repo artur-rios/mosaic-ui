@@ -1,7 +1,7 @@
-import { describeNameProblem, noteTitle, type Backlink, type VaultTreeFolder } from '@mosaic/core';
+import { describeNameProblem, noteTitle, tagKey, type Backlink, type VaultTreeFolder } from '@mosaic/core';
 import { useEffect, useId, useMemo, useRef, useState, type SyntheticEvent } from 'react';
 import { useStore } from 'zustand';
-import type { StoreApi } from 'zustand/vanilla';
+import { createStore, type StoreApi } from 'zustand/vanilla';
 
 import { NoteEditor, type NoteEditorLinks } from '../editor/NoteEditor';
 import { renderMarkdown } from '../editor/render-markdown';
@@ -16,6 +16,8 @@ import type {
   SaveFailure,
   SavingState,
 } from '../stores/notes-store';
+import type { SearchState } from '../stores/search-store';
+import { NoteSearch } from './NoteSearch';
 
 function describeProblem(problem: NotesProblem): string {
   switch (problem.kind) {
@@ -75,6 +77,9 @@ export function describeOrganized(organized: Organized): string {
     ? done
     : `${done} ${plural(organized.links, 'link')} updated in ${plural(organized.notes, 'note')}.`;
 }
+
+/** The search's state where the screen has none to show: nothing is ever searched. */
+const NO_SEARCH = createStore<Pick<SearchState, 'query' | 'tag'>>()(() => ({ query: '', tag: null }));
 
 /** The rename or move form, on a file or folder of the tree. */
 type EntryForm = Exclude<OrganizeForm, { action: 'new-folder' }>;
@@ -641,6 +646,12 @@ function noteLinkOf(event: SyntheticEvent): { path: string; subpath: string | nu
   return { path: element.getAttribute('data-note-link') ?? '', subpath: element.getAttribute('data-note-subpath') };
 }
 
+/** The tag an event in read mode happened on, if any (UC-22): pressing it searches the notes with it. */
+function noteTagOf(event: SyntheticEvent): string | null {
+  const element = event.target instanceof Element ? event.target.closest('[data-note-tag]') : null;
+  return element?.getAttribute('data-note-tag') ?? null;
+}
+
 /** Ctrl+E, or Cmd+E on a Mac: the one action between read mode and writing (FR-NO-05). */
 function isReadingShortcut(event: KeyboardEvent): boolean {
   return (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'e';
@@ -652,7 +663,16 @@ function isReadingShortcut(event: KeyboardEvent): boolean {
  * saved a moment after typing stops, when the editor loses focus and when the note closes; what happened to a change
  * from elsewhere (AF-01) and why a save failed (AF-02) are said beside it.
  */
-function OpenNoteView({ note, store }: { note: OpenNote; store: StoreApi<NotesState> }) {
+function OpenNoteView({
+  note,
+  store,
+  onTag,
+}: {
+  note: OpenNote;
+  store: StoreApi<NotesState>;
+  /** Searches the notes with a tag pressed in read mode, where the vault is searched. */
+  onTag?: (tag: string) => void;
+}) {
   const writing = useStore(store, (state) => state.writing);
   const reading = useStore(store, (state) => state.reading);
   const targets = useStore(store, (state) => state.targets);
@@ -722,15 +742,23 @@ function OpenNoteView({ note, store }: { note: OpenNote; store: StoreApi<NotesSt
           className="note-read"
           tabIndex={0}
           onClick={(event) => {
+            const tag = noteTagOf(event);
             const link = noteLinkOf(event);
-            if (link !== null) {
+            if (tag !== null && onTag !== undefined) {
+              event.preventDefault();
+              onTag(tag);
+            } else if (link !== null) {
               event.preventDefault();
               void follow(link);
             }
           }}
           onKeyDown={(event) => {
+            const tag = event.key === 'Enter' ? noteTagOf(event) : null;
             const link = event.key === 'Enter' ? noteLinkOf(event) : null;
-            if (link !== null) {
+            if (tag !== null && onTag !== undefined) {
+              event.preventDefault();
+              onTag(tag);
+            } else if (link !== null) {
               event.preventDefault();
               void follow(link);
             } else if (isReadingShortcut(event.nativeEvent)) {
@@ -766,10 +794,11 @@ function OpenNoteView({ note, store }: { note: OpenNote; store: StoreApi<NotesSt
 /**
  * The vault's notes (UC-18): the vault folder's file tree, from which a note is created in a folder or at the vault's top,
  * blank or from a template, and opened for writing; and where the vault is organized (UC-20): folders made, files and
- * folders renamed and moved, by their actions or by dragging them onto a folder or the tree. The Today dashboard's
+ * folders renamed and moved, by their actions or by dragging them onto a folder or the tree. Above the tree, the vault is
+ * searched (UC-22): while a search is typed or a tag picked, its results show in the tree's place. The Today dashboard's
  * new-note action comes with UC-38.
  */
-export function NotesScreen({ store }: { store: StoreApi<NotesState> }) {
+export function NotesScreen({ store, search }: { store: StoreApi<NotesState>; search?: StoreApi<SearchState> }) {
   const available = useStore(store, (state) => state.available);
   const tree = useStore(store, (state) => state.tree);
   const loadProblem = useStore(store, (state) => state.loadProblem);
@@ -786,6 +815,7 @@ export function NotesScreen({ store }: { store: StoreApi<NotesState> }) {
   const move = useStore(store, (state) => state.move);
   const openNote = useStore(store, (state) => state.openNote);
   const flush = useStore(store, (state) => state.flush);
+  const searching = useStore(search ?? NO_SEARCH, (state) => state.query.trim() !== '' || state.tag !== null);
 
   useEffect(() => {
     void load();
@@ -833,43 +863,65 @@ export function NotesScreen({ store }: { store: StoreApi<NotesState> }) {
       <h1 id="notes-heading">Notes</h1>
       {loadProblem === null ? null : <p role="alert">{describeProblem(loadProblem)}</p>}
       <div className="notes-layout">
-        <nav aria-label="Files" className="notes-tree" {...dropTarget('', actions)}>
-          <div className="notes-tree-actions">
-            <button
-              type="button"
-              onClick={() => {
-                startCreating('');
-              }}
-            >
-              New note
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                startNewFolder('');
-              }}
-            >
-              New folder
-            </button>
-          </div>
-          {organizing === null && organizeProblem !== null ? (
-            <p role="alert" className="field-error">
-              {describeProblem(organizeProblem)}
-            </p>
-          ) : null}
-          {organized === null ? null : (
-            <p role="status" className="notes-organized">
-              {describeOrganized(organized)}
-            </p>
+        <div className="notes-side">
+          {search === undefined ? null : (
+            <NoteSearch
+              store={search}
+              onOpen={(path, line) => void openNote(path, line === null ? undefined : { line })}
+            />
           )}
-          {empty ? <p>The vault holds no notes yet.</p> : null}
-          {tree === null ? null : <FolderContents folder={tree} actions={actions} />}
-        </nav>
+          {searching ? null : (
+            <nav aria-label="Files" className="notes-tree" {...dropTarget('', actions)}>
+              <div className="notes-tree-actions">
+                <button
+                  type="button"
+                  onClick={() => {
+                    startCreating('');
+                  }}
+                >
+                  New note
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    startNewFolder('');
+                  }}
+                >
+                  New folder
+                </button>
+              </div>
+              {organizing === null && organizeProblem !== null ? (
+                <p role="alert" className="field-error">
+                  {describeProblem(organizeProblem)}
+                </p>
+              ) : null}
+              {organized === null ? null : (
+                <p role="status" className="notes-organized">
+                  {describeOrganized(organized)}
+                </p>
+              )}
+              {empty ? <p>The vault holds no notes yet.</p> : null}
+              {tree === null ? null : <FolderContents folder={tree} actions={actions} />}
+            </nav>
+          )}
+        </div>
         <div className="notes-pane">
           {creating === null ? null : <NewNoteForm key={`${creating.folder}\n${creating.name ?? ''}`} store={store} />}
           {organizing === null ? null : <OrganizePane form={organizing} store={store} />}
           {creating === null && organizing === null && open !== null ? (
-            <OpenNoteView key={open.path} note={open} store={store} />
+            <OpenNoteView
+              key={open.path}
+              note={open}
+              store={store}
+              onTag={
+                search === undefined
+                  ? undefined
+                  : (tag) => {
+                      search.getState().clear();
+                      search.getState().pickTag(tagKey(tag));
+                    }
+              }
+            />
           ) : null}
         </div>
       </div>

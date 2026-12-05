@@ -22,7 +22,7 @@ import {
   sameEntryName,
 } from './entry-names';
 import { noteHeadings, type NoteHeading } from './headings';
-import type { Backlink, LinkIndex, OutgoingLink } from './link-index';
+import type { Backlink, NoteIndex, NoteSearchOptions, NoteSearchResults, OutgoingLink, TagCount } from './note-index';
 import { NoteDocument } from './note-document';
 import {
   isShownPath,
@@ -240,8 +240,8 @@ export interface NotesOptions {
   settings: () => Promise<RecordStore>;
   /** The date a conflict copy is named after. */
   clock?: Clock;
-  /** The link index (UC-21): backlinks, and the notes a rename reads; without it, a rename reads every note. */
-  links?: () => Promise<LinkIndex>;
+  /** The note index (UC-21): backlinks, and the notes a rename reads; without it, a rename reads every note. */
+  index?: () => Promise<NoteIndex>;
 }
 
 const decoder = new TextDecoder();
@@ -434,32 +434,50 @@ export class Notes {
     return { itemId: item.itemId, path };
   }
 
-  /** The link index, or an error saying there is none here. */
-  private async linkIndex(): Promise<LinkIndex> {
-    if (this.options.links === undefined) {
-      throw new MosaicError('link-index-unavailable', 'Links are not indexed here.');
+  /** The note index, or an error saying there is none here. */
+  private async noteIndex(): Promise<NoteIndex> {
+    if (this.options.index === undefined) {
+      throw new MosaicError('note-index-unavailable', 'Notes are not indexed here.');
     }
-    return this.options.links();
+    return this.options.index();
   }
 
   /** The links and embeds of the note at `path` (UC-21), each with the file it leads to, or none (AF-01). */
   async links(path: string): Promise<OutgoingLink[]> {
-    return (await this.linkIndex()).linksOf(path);
+    return (await this.noteIndex()).linksOf(path);
   }
 
   /** The notes linking to the file at `path`, with each link's context (UC-21 step 3, FR-NO-12). */
   async backlinks(path: string): Promise<Backlink[]> {
-    return (await this.linkIndex()).backlinks(path);
+    return (await this.noteIndex()).backlinks(path);
   }
 
-  /** Calls `listener` with the paths whose links were indexed, each time some were; answers how to stop. */
-  async onLinksChanged(listener: (paths: readonly string[]) => void): Promise<() => void> {
-    return (await this.linkIndex()).onChange(listener);
+  /** Calls `listener` with the paths whose links, tags and text were indexed, each time some were; answers how to stop. */
+  async onIndexChanged(listener: (paths: readonly string[]) => void): Promise<() => void> {
+    return (await this.noteIndex()).onChange(listener);
   }
 
-  /** Builds the link index again from the files (FR-NO-19); UC-17 offers it to the User with the rest of the index. */
-  async rebuildLinks(): Promise<void> {
-    await (await this.linkIndex()).rebuild();
+  /**
+   * Searches the vault's notes (UC-22, FR-NO-14): those matching what the User typed, best first, with their context
+   * highlighted; with a tag, only the notes with it (FR-NO-13), and with a tag alone, every note that has it.
+   */
+  async search(query: string, options?: NoteSearchOptions): Promise<NoteSearchResults> {
+    return (await this.noteIndex()).search(query, options);
+  }
+
+  /** The tags of the vault's notes, each with how many notes have it (FR-NO-13): what a tag is picked from. */
+  async tags(): Promise<TagCount[]> {
+    return (await this.noteIndex()).tags();
+  }
+
+  /** Brings the note index up to date with the vault folder, changes other apps made included (UC-17). */
+  async refreshIndex(): Promise<void> {
+    await (await this.noteIndex()).refresh();
+  }
+
+  /** Builds the note index again from the files (FR-NO-19); UC-17 offers it to the User. */
+  async rebuildIndex(): Promise<void> {
+    await (await this.noteIndex()).rebuild();
   }
 
   /** The headings of the note at `path` (UC-21 step 1): what `[[Note#` suggests. */

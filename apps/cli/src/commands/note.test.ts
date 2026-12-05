@@ -44,6 +44,10 @@ import {
   formatTemplatesFolder,
   noteTemplates,
   setTemplatesFolder,
+  formatNoteSearch,
+  formatNoteTags,
+  noteTags,
+  searchNotes,
 } from './note';
 
 const KEY_ID = 'c3333333-0000-4000-8000-000000000000';
@@ -1026,5 +1030,224 @@ describe('formatNoteBacklinks', () => {
 
   it('given no backlinks, when formatted, then says so', () => {
     expect(formatNoteBacklinks({ path: 'Idea.md', backlinks: [] })).toBe('No note links to Idea.md.');
+  });
+});
+
+describe('note search and tags (UC-22)', () => {
+  async function written(files: Record<string, string>) {
+    const env = await setup();
+    for (const [path, content] of Object.entries(files)) {
+      await env.cli.engine.save({ kind: 'note', name: path, body: encoder.encode(content) });
+    }
+    await env.cli.engine.sync();
+    return env;
+  }
+
+  it('given notes here and on another device, when searched, then it syncs first and answers the matches, best first, with their context (main flow)', async () => {
+    // Arrange
+    const env = await written({ 'Plan.md': '# Plan\n\nThe launch plan.\n', 'Other.md': 'Nothing.\n' });
+    await env.phone.engine.sync();
+    await env.phone.engine.save({
+      kind: 'note',
+      name: 'Phone/Café.md',
+      body: encoder.encode('A Plan for the café.\n'),
+    });
+    await env.phone.engine.sync();
+
+    // Act
+    const report = await searchNotes(env.services, warn, { query: 'PLAN cafe' });
+
+    // Assert
+    expect(report).toEqual({
+      tag: null,
+      total: 1,
+      results: [
+        {
+          path: 'Phone/Café.md',
+          title: { text: 'Café', matches: [{ start: 0, end: 4 }] },
+          context: {
+            text: 'A Plan for the café.',
+            matches: [
+              { start: 2, end: 6 },
+              { start: 15, end: 19 },
+            ],
+          },
+          line: 1,
+        },
+      ],
+    });
+  });
+
+  it('given notes with a tag, when searched by the tag alone or with words, then the notes with it are answered', async () => {
+    // Arrange
+    const env = await written({ 'a.md': 'Plan. #Work\n', 'b.md': '#work/next\n', 'c.md': 'Plan.\n' });
+
+    // Act
+    const tagged = await searchNotes(env.services, warn, { query: '', tag: '#WORK' });
+    const both = await searchNotes(env.services, warn, { query: 'plan', tag: 'work' });
+
+    // Assert
+    expect(tagged.tag).toBe('work');
+    expect(tagged.results.map((result) => [result.path, result.line])).toEqual([
+      ['a.md', 1],
+      ['b.md', 1],
+    ]);
+    expect(both.results.map((result) => result.path)).toEqual(['a.md']);
+  });
+
+  it('given many matches, when searched with a limit, then the best up to it are answered with the total', async () => {
+    // Arrange
+    const env = await written(Object.fromEntries(Array.from({ length: 4 }, (_, n) => [`n${String(n)}.md`, 'plan\n'])));
+
+    // Act
+    const report = await searchNotes(env.services, warn, { query: 'plan', limit: '2' });
+
+    // Assert
+    expect(report.total).toBe(4);
+    expect(report.results).toHaveLength(2);
+  });
+
+  it.each([['0'], ['-1'], ['two'], ['1.5']])(
+    'given the limit %j, when searched, then it fails as a usage error naming --limit',
+    async (limit) => {
+      const { services } = await written({});
+
+      await expect(searchNotes(services, warn, { query: 'plan', limit })).rejects.toMatchObject({
+        code: 'usage',
+        message: expect.stringContaining('--limit') as string,
+      });
+    },
+  );
+
+  it('given neither words nor a tag, when searched, then it fails as a usage error saying what to give', async () => {
+    const { services } = await written({});
+
+    await expect(searchNotes(services, warn, { query: '  ' })).rejects.toMatchObject({
+      code: 'usage',
+      message: expect.stringContaining('--tag') as string,
+    });
+  });
+
+  it('given a search nothing matches, when run, then it answers no result (AF-01)', async () => {
+    // Arrange
+    const env = await written({ 'a.md': 'plan\n' });
+
+    // Act
+    const report = await searchNotes(env.services, warn, { query: '"zebra" AND NOT(*)' });
+
+    // Assert
+    expect(report).toEqual({ tag: null, total: 0, results: [] });
+  });
+
+  it('given notes another app changed since the last command, when searched, then the search follows the files', async () => {
+    // Arrange
+    const env = await written({ 'a.md': 'before\n' });
+    await searchNotes(env.services, warn, { query: 'before' });
+    await env.cli.vault.write('a.md', encoder.encode('after the change\n'));
+
+    // Act
+    const report = await searchNotes(env.services, warn, { query: 'after' });
+
+    // Assert
+    expect(report.results.map((result) => result.path)).toEqual(['a.md']);
+  });
+
+  it('given the server unreachable, when searched, then it answers from this device with a warning naming neither notes nor the search', async () => {
+    // Arrange
+    const env = await written({ 'Secret plan.md': 'secret words\n' });
+    env.remote.failNext('listChanges', new RemoteUnavailableError());
+    const warned = vi.fn();
+
+    // Act
+    const report = await searchNotes(env.services, warned, { query: 'secret' });
+
+    // Assert
+    expect(report.results.map((result) => result.path)).toEqual(['Secret plan.md']);
+    expect(warned).toHaveBeenCalledExactlyOnceWith(
+      'notes-out-of-date',
+      expect.stringContaining('last synced') as string,
+    );
+    expect(JSON.stringify(warned.mock.calls)).not.toMatch(/secret/iu);
+  });
+
+  it('given notes with tags, when the tags are listed, then each comes once, lowercased, with its notes counted', async () => {
+    // Arrange
+    const env = await written({ 'a.md': '#Work #idea\n', 'b.md': '#WORK\n' });
+
+    // Act
+    const report = await noteTags(env.services, warn);
+
+    // Assert
+    expect(report).toEqual({
+      tags: [
+        { tag: 'idea', notes: 1 },
+        { tag: 'work', notes: 2 },
+      ],
+    });
+  });
+
+  it('given an agent device, when searching or listing tags, then it is refused', async () => {
+    const { services } = await setup({ holds: 'agent' });
+
+    await expect(searchNotes(services, warn, { query: 'plan' })).rejects.toBeInstanceOf(AgentDeviceRefusedError);
+    await expect(noteTags(services, warn)).rejects.toBeInstanceOf(AgentDeviceRefusedError);
+  });
+});
+
+describe('formatNoteSearch', () => {
+  const result = {
+    path: 'Projects/Plan.md',
+    title: { text: 'Plan', matches: [{ start: 0, end: 4 }] },
+    context: { text: 'The launch plan.', matches: [{ start: 11, end: 15 }] },
+    line: 3,
+  };
+
+  it('given results, when formatted, then each note comes with its line and its matches in bold', () => {
+    // Act
+    const text = formatNoteSearch({
+      tag: null,
+      total: 2,
+      results: [result, { ...result, path: 'Name only.md', context: { text: 'Text.', matches: [] }, line: null }],
+    });
+
+    // Assert
+    expect(text).toBe(
+      ['2 notes match:', 'Projects/Plan.md', '  line 3: The launch **plan**.', 'Name only.md', '  Text.'].join('\n'),
+    );
+  });
+
+  it('given more matches than shown, a tag, or a note without text, when formatted, then the header says so', () => {
+    // Act
+    const text = formatNoteSearch({
+      tag: 'work',
+      total: 7,
+      results: [{ ...result, context: { text: '', matches: [] }, line: null }],
+    });
+
+    // Assert
+    expect(text).toBe(['7 notes match with #work, the first 1 shown (see --limit):', 'Projects/Plan.md'].join('\n'));
+  });
+
+  it('given no result, when formatted, then says no note matches (AF-01)', () => {
+    expect(formatNoteSearch({ tag: null, total: 0, results: [] })).toBe('No notes match.');
+    expect(formatNoteSearch({ tag: 'work', total: 0, results: [] })).toBe('No notes match with #work.');
+    expect(formatNoteSearch({ tag: null, total: 1, results: [result] }).split('\n')[0]).toBe('1 note matches:');
+  });
+});
+
+describe('formatNoteTags', () => {
+  it('given tags, when formatted, then each is listed with its notes', () => {
+    expect(
+      formatNoteTags({
+        tags: [
+          { tag: 'idea', notes: 1 },
+          { tag: 'work/plan', notes: 2 },
+        ],
+      }),
+    ).toBe(['2 tags:', '  #idea (1 note)', '  #work/plan (2 notes)'].join('\n'));
+  });
+
+  it('given no tag, when formatted, then says so', () => {
+    expect(formatNoteTags({ tags: [] })).toBe('No note has a tag.');
   });
 });

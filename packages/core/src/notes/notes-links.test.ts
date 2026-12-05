@@ -8,7 +8,7 @@ import { createMemoryRecordStore } from '../testing/memory-record-store';
 import { MemoryRemote } from '../testing/memory-remote';
 import { MemoryVaultStore } from '../testing/memory-vault-store';
 import { randomKey } from '../vault/vault-crypto';
-import { LinkIndex, watchedVault } from './link-index';
+import { NoteIndex, watchedVault } from './note-index';
 import { noteForLink, Notes } from './notes';
 
 const PERSONAL = 'c3333333-0000-4000-8000-000000000000';
@@ -18,7 +18,7 @@ let store: RecordStore;
 let close: () => void;
 let raw: MemoryVaultStore;
 let vault: VaultStore;
-let links: LinkIndex;
+let links: NoteIndex;
 let items: RecordStoreSyncItems;
 let engine: SyncEngine;
 let notes: Notes;
@@ -26,7 +26,7 @@ let notes: Notes;
 beforeEach(async () => {
   ({ store, close } = await createMemoryRecordStore());
   raw = new MemoryVaultStore();
-  links = new LinkIndex({ vault: raw, store });
+  links = new NoteIndex({ vault: raw, store });
   vault = watchedVault(raw, (paths) => {
     links.changed(paths);
   });
@@ -43,7 +43,7 @@ beforeEach(async () => {
     items: () => Promise.resolve(items),
     sync: engine,
     settings: () => Promise.resolve(store),
-    links: () => Promise.resolve(links),
+    index: () => Promise.resolve(links),
   });
 });
 
@@ -113,7 +113,7 @@ describe('Notes links (UC-21)', () => {
     // Arrange
     await note('Idea.md', '');
     const heard: string[][] = [];
-    await notes.onLinksChanged((paths) => heard.push([...paths]));
+    await notes.onIndexChanged((paths) => heard.push([...paths]));
 
     // Act: the engine stores another device's note as it does after a download.
     await items.put({
@@ -154,7 +154,7 @@ describe('Notes links (UC-21)', () => {
     await links.clear();
 
     // Act
-    await notes.rebuildLinks();
+    await notes.rebuildIndex();
 
     // Assert
     expect((await notes.backlinks('Idea.md')).map((backlink) => backlink.source)).toEqual(['Index.md']);
@@ -173,8 +173,8 @@ describe('Notes links (UC-21)', () => {
     const backlinks = unindexed.backlinks('Idea.md');
 
     // Assert
-    await expect(backlinks).rejects.toMatchObject({ code: 'link-index-unavailable' });
-    await expect(unindexed.links('Idea.md')).rejects.toMatchObject({ code: 'link-index-unavailable' });
-    await expect(unindexed.onLinksChanged(() => undefined)).rejects.toMatchObject({ code: 'link-index-unavailable' });
+    await expect(backlinks).rejects.toMatchObject({ code: 'note-index-unavailable' });
+    await expect(unindexed.links('Idea.md')).rejects.toMatchObject({ code: 'note-index-unavailable' });
+    await expect(unindexed.onIndexChanged(() => undefined)).rejects.toMatchObject({ code: 'note-index-unavailable' });
   });
 });

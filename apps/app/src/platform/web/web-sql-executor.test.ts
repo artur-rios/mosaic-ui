@@ -1,5 +1,6 @@
 // @vitest-environment node
-import { createRecordStore } from '@mosaic/core';
+import { createRecordStore, NoteIndex } from '@mosaic/core';
+import { MemoryVaultStore } from '@mosaic/core/testing';
 import sqlite3InitModule from '@sqlite.org/sqlite-wasm';
 import { beforeAll, describe, expect, it } from 'vitest';
 
@@ -43,6 +44,24 @@ describe('WebSqlExecutor', () => {
     // Assert
     expect(report.applied).toBeGreaterThan(0);
     expect(await store.schemaVersion()).toBe(report.applied);
+  });
+
+  it("given the worker's database, when a note is indexed and searched, then its full-text search finds it without regard to case or accents (UC-22)", async () => {
+    // Arrange
+    const store = createRecordStore(new WebSqlExecutor(loopbackPort()));
+    await store.migrate();
+    const vault = new MemoryVaultStore();
+    await vault.write('Café.md', new TextEncoder().encode('Über den Fluss. #Reise\n'));
+    const index = new NoteIndex({ vault, store });
+
+    // Act
+    const found = await index.search('CAFE uber');
+    const tags = await index.tags();
+
+    // Assert
+    expect(found.results.map((result) => result.path)).toEqual(['Café.md']);
+    expect(found.results[0]?.context).toEqual({ text: 'Über den Fluss. #Reise', matches: [{ start: 0, end: 4 }] });
+    expect(tags).toEqual([{ tag: 'reise', notes: 1 }]);
   });
 
   it('given queries sent together, when answered out of order, then each gets its own answer', async () => {

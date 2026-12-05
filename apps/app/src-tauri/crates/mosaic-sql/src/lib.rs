@@ -410,6 +410,43 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn given_the_plugins_sqlite_when_an_fts5_table_is_searched_then_it_matches_without_case_or_accents() {
+        // Arrange: the search index's table as the app's migration makes it (UC-22).
+        let pool = pool().await;
+        run(
+            &pool,
+            "CREATE VIRTUAL TABLE note_search USING fts5(title, folder, body, \
+             tokenize = 'unicode61 remove_diacritics 2')",
+            vec![],
+        )
+        .await;
+        run(
+            &pool,
+            "INSERT INTO note_search (rowid, title, folder, body) VALUES (1, ?, '', ?)",
+            vec![Value::Text("Café".into()), Value::Text("Über den Fluss".into())],
+        )
+        .await;
+
+        // Act
+        let found = execute(
+            &pool,
+            &query(
+                "SELECT rowid, highlight(note_search, 2, '[', ']') FROM note_search \
+                 WHERE note_search MATCH ? ORDER BY bm25(note_search)",
+                vec![Value::Text("\"cafe\"* \"UBER\"*".into())],
+                Method::All,
+            ),
+        )
+        .await;
+
+        // Assert
+        assert_eq!(
+            found.expect("found"),
+            QueryResult::Rows(vec![vec![Value::Integer(1), Value::Text("[Über] den Fluss".into())]])
+        );
+    }
+
     #[test]
     fn given_the_wire_format_when_parsed_and_answered_then_matches_what_the_app_sends_and_reads() {
         // Arrange

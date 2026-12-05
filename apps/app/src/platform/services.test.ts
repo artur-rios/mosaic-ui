@@ -3,6 +3,8 @@ import {
   DEVICE_SESSION_SECRET,
   InvalidServerAddressError,
   noteLinkFile,
+  noteTag,
+  noteText,
   PendingChangesError,
   RecordStoreAccountCache,
   SERVER_MESSAGES,
@@ -1455,7 +1457,7 @@ describe('createAppServices notes (UC-18)', () => {
       throw new Error('no notes');
     }
     const heard = vi.fn();
-    await notes.onLinksChanged(heard);
+    await notes.onIndexChanged(heard);
 
     // Act
     await notes.create({ name: 'Idea', folder: '' });
@@ -1482,6 +1484,28 @@ describe('createAppServices notes (UC-18)', () => {
 
     // Assert
     expect(await (await services.recordStore()).db.select().from(noteLinkFile)).toEqual([]);
+  });
+
+  it("given notes searched in the browser, when the device signs out, then their text and tags leave the device's records with them", async () => {
+    // Arrange
+    const services = await unlocked('web');
+    const notes = services.notes?.();
+    if (notes === undefined) {
+      throw new Error('no notes');
+    }
+    const created = await notes.create({ name: 'Idea', folder: '' });
+    const opened = await notes.open(created.path);
+    await notes.save({ path: created.path, base: opened.document, next: opened.document.withText('A plan. #work\n') });
+    expect((await notes.search('plan', { tag: 'work' })).total).toBe(1);
+    const signOut = await services.signOut();
+
+    // Act
+    await signOut.signOut({ discardPendingChanges: true });
+
+    // Assert
+    const { db } = await services.recordStore();
+    expect(await db.select().from(noteText)).toEqual([]);
+    expect(await db.select().from(noteTag)).toEqual([]);
   });
 
   it('given no configured server, when composed, then there are no notes to keep', () => {

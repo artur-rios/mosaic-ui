@@ -20,7 +20,7 @@ import {
   isNotePath,
   sameEntryName,
 } from './entry-names';
-import type { LinkIndex } from './link-index';
+import type { NoteIndex } from './note-index';
 import { applyLinkEdits, fileNameKeys, LinkTargets, linkEdits, type LinkEdit } from './links';
 import { NoteDocument } from './note-document';
 
@@ -108,7 +108,7 @@ export interface OrganizerOptions {
    * The link index (UC-21): when given, only the notes that move or hold a link named like a file that moves are read
    * for links to rewrite, after the index takes in what other apps changed; without it, every note is.
    */
-  links?: () => Promise<Pick<LinkIndex, 'refresh' | 'sourcesNamed'>>;
+  index?: () => Promise<Pick<NoteIndex, 'refresh' | 'sourcesNamed'>>;
   newId?: () => string;
 }
 
@@ -404,10 +404,10 @@ export class VaultOrganizer {
    */
   private async linkingNotes(shown: readonly string[], moves: Journal['moves']): Promise<string[]> {
     const notes = shown.filter(isNotePath);
-    if (this.options.links === undefined) {
+    if (this.options.index === undefined) {
       return notes;
     }
-    const index = await this.options.links();
+    const index = await this.options.index();
     await index.refresh();
     const named = new Set(
       await index.sourcesNamed(moves.flatMap((move) => [...fileNameKeys(move.from), ...fileNameKeys(move.to)])),

@@ -1,5 +1,5 @@
 import {
-  LinkIndex,
+  NoteIndex,
   Notes,
   RecordStoreSyncItems,
   SyncEngine,
@@ -18,7 +18,7 @@ const encoder = new TextEncoder();
 let store: RecordStore;
 let close: () => void;
 let vault: VaultStore;
-let links: LinkIndex;
+let links: NoteIndex;
 let items: RecordStoreSyncItems;
 let notes: Notes;
 let engine: SyncEngine;
@@ -26,7 +26,7 @@ let engine: SyncEngine;
 beforeEach(async () => {
   ({ store, close } = await createMemoryRecordStore());
   const raw = new MemoryVaultStore();
-  links = new LinkIndex({
+  links = new NoteIndex({
     vault: raw,
     store,
     schedule: (run) => {
@@ -48,7 +48,7 @@ beforeEach(async () => {
     items: () => Promise.resolve(items),
     sync: engine,
     settings: () => Promise.resolve(store),
-    links: () => Promise.resolve(links),
+    index: () => Promise.resolve(links),
   });
 });
 
@@ -259,7 +259,7 @@ describe('createNotesStore links (UC-21)', () => {
     await note('Idea.md', '# Idea\n');
     const never = new Promise<never>(() => undefined);
     vi.spyOn(notes, 'backlinks').mockReturnValue(never);
-    vi.spyOn(notes, 'onLinksChanged').mockReturnValue(never);
+    vi.spyOn(notes, 'onIndexChanged').mockReturnValue(never);
     const notesStore = createNotesStore({ notes: () => notes, sync: null });
     await notesStore.getState().load();
 

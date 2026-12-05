@@ -32,6 +32,10 @@ import {
   moveFolder,
   moveNote,
   noteBacklinks,
+  noteTags,
+  searchNotes,
+  formatNoteSearch,
+  formatNoteTags,
   noteLinks,
   formatNoteBacklinks,
   formatNoteLinks,
@@ -496,6 +500,67 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
           given,
         ),
         formatNoteBacklinks,
+      );
+    });
+
+  const searchHelp = [
+    '',
+    "It syncs once first, so the notes are the vault's as every device left them; unreachable, they are searched as",
+    'this device last synced them, a warning saying so. The search reads the note index kept in the data folder, which',
+    'each command brings up to date with the files that changed. An agent device keeps no personal notes: it is refused.',
+  ];
+
+  note
+    .command('search')
+    .description('search the full text of the notes, or list the notes with a tag (UC-22)')
+    .argument(
+      '[words...]',
+      'what to search for: each word matches the words starting with it, in any case and with or without accents',
+    )
+    .option('--tag <tag>', 'only the notes with this tag or one nested under it, in any case; "#" optional')
+    .option('--limit <n>', 'list at most this many notes, best first (default 50)')
+    .addHelpText(
+      'after',
+      [
+        '',
+        'Every word must be in a note, or in its name or folder; words in double quotes match as a phrase, so quote',
+        'them twice in a shell: \'"weekly plan"\'. AND, OR, NOT, NEAR, *, - and the like are only words here. With',
+        '--tag alone, every note with the tag is listed. Each note comes with the part of its text around a match,',
+        'matches in **bold** (`--json`: their offsets), and the line it is on.',
+        ...searchHelp,
+        '',
+        'Examples:',
+        '  mosaic note search weekly plan',
+        '  mosaic note search \'"weekly plan"\' --tag work --json',
+        '  mosaic note search --tag project/alpha --limit 10',
+      ].join('\n'),
+    )
+    .action(async (words: string[], options: { tag?: string; limit?: string }) => {
+      output.result(
+        await searchNotes(
+          services,
+          (code, message) => {
+            output.warning(code, message);
+          },
+          { query: words.join(' '), ...options },
+        ),
+        formatNoteSearch,
+      );
+    });
+
+  note
+    .command('tags')
+    .description("list the tags of the vault's notes, each with how many notes have it (UC-22)")
+    .addHelpText(
+      'after',
+      [...searchHelp, '', 'Examples:', '  mosaic note tags', '  mosaic note tags --json'].join('\n'),
+    )
+    .action(async () => {
+      output.result(
+        await noteTags(services, (code, message) => {
+          output.warning(code, message);
+        }),
+        formatNoteTags,
       );
     });
 

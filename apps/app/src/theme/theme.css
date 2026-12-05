@@ -465,3 +465,80 @@ button:disabled {
   background: none;
   font-weight: 600;
 }
+
+/* The search (UC-22): above the file tree, its results in the tree's place; matches marked in bold, not by color alone. */
+.notes-side {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.notes-search-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.notes-search-fields input[type='search'] {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+.notes-search-notice {
+  margin: 0.25rem 0;
+  color: var(--mosaic-muted);
+  font-size: 0.875rem;
+}
+
+.search-results {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.search-result {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: none;
+  border-bottom: 1px solid var(--mosaic-border);
+  padding: 0.375rem 0;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.search-result:focus-visible {
+  outline: 2px solid var(--mosaic-accent);
+  outline-offset: 2px;
+}
+
+.search-result-title {
+  font-weight: 600;
+}
+
+.search-result-context {
+  display: block;
+  font-size: 0.875rem;
+  color: var(--mosaic-muted);
+}
+
+.search-result mark {
+  color: var(--mosaic-text);
+  background: none;
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+/* Tags in read mode (UC-22): each searches the notes with it. */
+.note-read .note-tag {
+  color: var(--mosaic-accent);
+  cursor: pointer;
+}
+
+.note-read .note-tag:focus-visible {
+  outline: 2px solid var(--mosaic-accent);
+  outline-offset: 2px;
+}

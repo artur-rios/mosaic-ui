@@ -11,6 +11,7 @@ import type { HomeState } from '../stores/home-store';
 import type { NotesState } from '../stores/notes-store';
 import type { PairDeviceState } from '../stores/pair-device-store';
 import type { PasswordResetState } from '../stores/password-reset-store';
+import type { SearchState } from '../stores/search-store';
 import type { RegistrationState } from '../stores/registration-store';
 import type { SessionState } from '../stores/session-store';
 import type { SignInState } from '../stores/sign-in-store';
@@ -44,6 +45,8 @@ export interface AppStores {
   devices: StoreApi<DevicesState>;
   sync: StoreApi<SyncStoreState>;
   notes: StoreApi<NotesState>;
+  /** The vault's search (UC-22). */
+  search: StoreApi<SearchState>;
 }
 
 export interface AppContextValue {

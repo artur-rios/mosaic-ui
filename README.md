@@ -113,6 +113,9 @@ mosaic folder rename Projects Work --json
 mosaic folder move Work Archive
 mosaic note links Index
 mosaic note backlinks Projects/Idea --json
+mosaic note search weekly plan
+mosaic note search --tag project/alpha --json
+mosaic note tags
 mosaic sign-out --json
 ```
 
@@ -257,8 +260,21 @@ null when missing). `mosaic note backlinks <note>` lists the notes linking to a 
 context (`--json`: `{"path","backlinks":[{"source","links":[{"embed","subpath","display","context":{"line","text",
 "start","end"}}]}]}`, the link being `text` from `start` to `end`). Both sync once first so the other devices' notes
 count; when the server cannot be reached they answer from this device with a `notes-out-of-date` warning. They read
-the link index kept in the data folder, which each command brings up to date with the files that changed. An agent
+the note index kept in the data folder, which each command brings up to date with the files that changed. An agent
 device cannot read notes.
+
+`mosaic note search [words...]` lists the notes whose text, name or folder holds every word, best first, each with
+the part of its text around a match and that match's line, the matches in `**bold**`. A word matches the words
+starting with it, in any case and with or without accents; words in double quotes match as a phrase
+(`'"weekly plan"'` in a shell), and `AND`, `OR`, `NOT`, `*` and the like are only words. `--tag <tag>` keeps the notes with
+the tag or one nested under it (`#` optional, any case), and lists them all when no word is given; `--limit <n>`
+lists at most `n` notes (50 by default). `--json`: `{"tag","total","results":[{"path","title":{"text","matches"},
+"context":{"text","matches"},"line"}]}`, `matches` being `[{"start","end"}]` offsets in the text, `total` every note
+that matches, and `line` null when only the name or folder matched; the search typed is not repeated. A search
+nothing matches prints `No notes match.` and exits 0 (`"total":0`); neither words nor a tag exits 2 (`usage`).
+`mosaic note tags` lists the tags of the vault's notes as Obsidian reads them, lowercased, each with how many notes
+have it (`--json`: `{"tags":[{"tag","notes"}]}`). Both sync once first, warn `notes-out-of-date` when the server
+cannot be reached, and read the note index; an agent device cannot read notes.
 
 `mosaic sign-out` signs the CLI out: the server ends its device session, and its session and keys leave the keychain
 or the key file, with the account details `mosaic account` kept; the data folder stays. When the server cannot be reached it signs out all the same, and the session

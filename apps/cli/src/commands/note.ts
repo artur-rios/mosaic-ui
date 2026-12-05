@@ -2,21 +2,25 @@ import {
   AgentDeviceRefusedError,
   AgentKeyStore,
   EntryNotFoundError,
-  LinkIndex,
+  NoteIndex,
   MosaicError,
   NoteDocument,
   noteForLink,
   Notes,
+  tagKey,
   TemplatesFolderNotSetError,
   VaultKeyStore,
   VaultLockedError,
   type Backlink,
+  type MarkedText,
   type NoteSaveResult,
+  type NoteSearchResult,
   type OrganizeResult,
   type OutgoingLink,
   type RecordStoreSyncItems,
   type SecureStorage,
   type SyncEngine,
+  type TagCount,
   type VaultStore,
 } from '@mosaic/core';
 
@@ -137,6 +141,38 @@ export interface NoteBacklinksReport {
   backlinks: Backlink[];
 }
 
+/**
+ * `mosaic note search --json`'s shape: kept within a major version (NFR-24). The search typed is not repeated in it, and
+ * each result holds only the part of its note around a match.
+ */
+export interface NoteSearchReport {
+  /** The tag searched, as its key (without `#`, lowercased); null for any. */
+  tag: string | null;
+  /** How many notes match in all; `results` holds the best of them, up to the limit. */
+  total: number;
+  /**
+   * Best first (by path for a tag alone): each note's `path`, its `title` and `context` with their `matches` as
+   * `[start, end)` offsets in UTF-16 code units, and the `line` of the context's first match, null when only the name or
+   * folder matched.
+   */
+  results: NoteSearchResult[];
+}
+
+/** `mosaic note tags --json`'s shape: kept within a major version (NFR-24). */
+export interface NoteTagsReport {
+  /** Each tag of the vault's notes, by key, sorted, with how many notes have it. */
+  tags: TagCount[];
+}
+
+export interface SearchNotesOptions {
+  /** The words typed: each matches words starting with it, a "quoted phrase" its words in order. */
+  query: string;
+  /** Only the notes with this tag, or one nested under it; `#` optional, in any case. */
+  tag?: string;
+  /** How many notes to answer at most, as given on the command line; 50 when not given. */
+  limit?: string;
+}
+
 const SET_ONE = 'set one with `mosaic note templates-folder <folder>`';
 const GIVE_TEXT = 'give the text with --from <file> or --stdin';
 
@@ -146,15 +182,16 @@ function notesOver(
   sync: Pick<SyncEngine, 'save' | 'rename' | 'item'>,
   items?: RecordStoreSyncItems,
 ): Notes {
-  // The links are indexed in the data folder's records: each command finds there what earlier ones indexed, and
-  // indexes again only the files that changed since, by size and time (UC-21), or all of them when it is missing.
-  let links: Promise<LinkIndex> | null = null;
+  // The notes' links, tags and text are indexed in the data folder's records: each command finds there what earlier
+  // ones indexed, and indexes again only the files that changed since, by size and time (UC-21, UC-22), or all of them
+  // when the index is missing.
+  let index: Promise<NoteIndex> | null = null;
   return new Notes({
     vault: () => Promise.resolve(folder.vault),
     items: () => (items === undefined ? Promise.reject(new Error('Nothing is indexed here.')) : Promise.resolve(items)),
     sync,
     settings: () => Promise.resolve(folder.store),
-    links: () => (links ??= Promise.resolve(new LinkIndex({ vault: folder.vault, store: folder.store }))),
+    index: () => (index ??= Promise.resolve(new NoteIndex({ vault: folder.vault, store: folder.store }))),
   });
 }
 
@@ -447,27 +484,79 @@ async function pulled(engine: SyncEngine, warn: Warn): Promise<void> {
   }
 }
 
-/** Reads a note's links over an unlocked full device's vault, after one sync. */
-async function readingLinks<R>(
+/** Reads the vault's notes over an unlocked full device's vault, after one sync. */
+async function readingNotes<R>(
   services: Services,
   warn: Warn,
-  given: string,
-  read: (notes: Notes, path: string) => Promise<R>,
+  action: string,
+  read: (notes: Notes, vault: VaultStore) => Promise<R>,
 ): Promise<R> {
   const { engine, items, storage, folder, close } = await openSync(services, warn, 'sync notes');
   try {
-    await requireVault(storage, 'read notes');
+    await requireVault(storage, action);
     await pulled(engine, warn);
-    const path = await findNote(folder.vault, given);
-    return await read(notesOver(folder, NO_SAVE, items), path);
+    return await read(notesOver(folder, NO_SAVE, items), folder.vault);
   } finally {
     close();
   }
 }
 
+/** Reads a note's links over an unlocked full device's vault, after one sync. */
+function readingLinks<R>(
+  services: Services,
+  warn: Warn,
+  given: string,
+  read: (notes: Notes, path: string) => Promise<R>,
+): Promise<R> {
+  return readingNotes(services, warn, 'read notes', async (notes, vault) => read(notes, await findNote(vault, given)));
+}
+
+/** The `--limit` given: a whole number from 1. */
+function limitOf(given: string | undefined): number | undefined {
+  if (given === undefined) {
+    return undefined;
+  }
+  const limit = Number(given);
+  if (!/^\d+$/u.test(given.trim()) || !Number.isSafeInteger(limit) || limit < 1) {
+    throw new UsageError('--limit takes a whole number of notes, 1 or more.');
+  }
+  return limit;
+}
+
+/**
+ * `mosaic note search [words...] [--tag]` (UC-22, FR-NO-14): the notes matching the words, best first, each with the
+ * part of its text around a match; with `--tag`, only those with the tag (FR-NO-13), and with a tag alone every note
+ * that has it. Words match the start of words, in any case and with or without accents. Read after one sync, from the
+ * note index kept in the data folder. An agent device keeps no personal notes: it is refused.
+ */
+export async function searchNotes(
+  services: Services,
+  warn: Warn,
+  options: SearchNotesOptions,
+): Promise<NoteSearchReport> {
+  const key = tagKey(options.tag ?? '');
+  const tag = key === '' ? null : key;
+  if (options.query.trim() === '' && tag === null) {
+    throw new UsageError('Give the words to search for, or a tag with --tag <tag>.');
+  }
+  const limit = limitOf(options.limit);
+  return readingNotes(services, warn, 'search notes', async (notes) => {
+    const found = await notes.search(options.query, {
+      ...(tag === null ? {} : { tag }),
+      ...(limit === undefined ? {} : { limit }),
+    });
+    return { tag, total: found.total, results: found.results };
+  });
+}
+
+/** `mosaic note tags` (UC-22, FR-NO-13): the tags of the vault's notes, each with its notes counted, after one sync. */
+export function noteTags(services: Services, warn: Warn): Promise<NoteTagsReport> {
+  return readingNotes(services, warn, 'read notes', async (notes) => ({ tags: await notes.tags() }));
+}
+
 /**
  * `mosaic note links <note>` (UC-21): a note's links and embeds, in order, each with where it leads in the vault or
- * that nothing is there. Read after one sync, from the link index. An agent device keeps no personal notes: refused.
+ * that nothing is there. Read after one sync, from the note index. An agent device keeps no personal notes: refused.
  */
 export function noteLinks(services: Services, warn: Warn, given: string): Promise<NoteLinksReport> {
   return readingLinks(services, warn, given, async (notes, path) => ({ path, links: await notes.links(path) }));
@@ -475,7 +564,7 @@ export function noteLinks(services: Services, warn: Warn, given: string): Promis
 
 /**
  * `mosaic note backlinks <note>` (UC-21, FR-NO-12): the notes linking to a note, each link with its line as context.
- * Read after one sync, from the link index. An agent device is refused.
+ * Read after one sync, from the note index. An agent device is refused.
  */
 export function noteBacklinks(services: Services, warn: Warn, given: string): Promise<NoteBacklinksReport> {
   return readingLinks(services, warn, given, async (notes, path) => ({ path, backlinks: await notes.backlinks(path) }));
@@ -553,6 +642,46 @@ export function formatNoteBacklinks(report: NoteBacklinksReport): string {
       backlink.source,
       ...backlink.links.map((link) => `  line ${String(link.context.line)}: ${link.context.text}`),
     ]),
+  ].join('\n');
+}
+
+/** Text with its matches in bold, as Markdown writes it. */
+function bold(text: MarkedText): string {
+  let marked = '';
+  let at = 0;
+  for (const match of text.matches) {
+    marked += `${text.text.slice(at, match.start)}**${text.text.slice(match.start, match.end)}**`;
+    at = match.end;
+  }
+  return marked + text.text.slice(at);
+}
+
+export function formatNoteSearch(report: NoteSearchReport): string {
+  const tag = report.tag === null ? '' : ` with #${report.tag}`;
+  if (report.total === 0) {
+    return `No notes match${tag}.`;
+  }
+  const count = report.total === 1 ? '1 note matches' : `${String(report.total)} notes match`;
+  const shown =
+    report.results.length < report.total ? `, the first ${String(report.results.length)} shown (see --limit)` : '';
+  return [
+    `${count}${tag}${shown}:`,
+    ...report.results.flatMap((result) => [
+      result.path,
+      ...(result.context.text === ''
+        ? []
+        : [`  ${result.line === null ? '' : `line ${String(result.line)}: `}${bold(result.context)}`]),
+    ]),
+  ].join('\n');
+}
+
+export function formatNoteTags(report: NoteTagsReport): string {
+  if (report.tags.length === 0) {
+    return 'No note has a tag.';
+  }
+  return [
+    `${plural(report.tags.length, 'tag')}:`,
+    ...report.tags.map((tag) => `  #${tag.tag} (${plural(tag.notes, 'note')})`),
   ].join('\n');
 }
 

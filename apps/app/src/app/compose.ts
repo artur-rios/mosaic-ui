@@ -9,6 +9,7 @@ import { createHomeStore } from '../stores/home-store';
 import { createNotesStore } from '../stores/notes-store';
 import { createPasswordResetStore } from '../stores/password-reset-store';
 import { createRegistrationStore } from '../stores/registration-store';
+import { createSearchStore } from '../stores/search-store';
 import { createSessionStore } from '../stores/session-store';
 import { createAddDeviceStore } from '../stores/add-device-store';
 import { createPairDeviceStore } from '../stores/pair-device-store';
@@ -136,6 +137,8 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
   const devices = createDevicesStore({ management: services.deviceManagement });
   // The vault's notes (UC-18): read again whenever a sync brought other devices' changes.
   const notes = createNotesStore({ notes: services.notes, sync: services.sync });
+  // The vault's search (UC-22): the web version's covers only the notes the browser has downloaded (AF-02).
+  const search = createSearchStore({ notes: services.notes, web: services.platform === 'web' });
   // Once the device holds no session, the sign-in screens start over rather than lead on to the vault as they did.
   // What the account screen showed is forgotten with it, and so is a vault being created or unlocked: the keys went too.
   function forgetSignIns() {
@@ -149,6 +152,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     pairDevice.getState().cancel();
     devices.getState().forget();
     notes.getState().forget();
+    search.getState().forget();
   }
   // A renewal that finds the session ended (UC-05 AF-01, AF-02), or the server saying live that another device removed
   // this one (UC-14 step 5) or closed the account (UC-08 step 5), asks to sign in again, saying why.
@@ -200,6 +204,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
       devices,
       sync,
       notes,
+      search,
     },
   };
 }

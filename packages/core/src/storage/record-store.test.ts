@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { openNodeSqlite, type NodeSqlite } from '../node/node-sqlite-executor';
 import { bundledMigrations } from './migrations';
 import { createRecordStore } from './record-store';
-import { appSetting } from './schema';
+import { appSetting, noteLink, noteLinkFile } from './schema';
 
 const opened: NodeSqlite[] = [];
 
@@ -146,5 +146,26 @@ describe('createRecordStore', () => {
 
     // Assert
     expect(report).toEqual({ applied: 0, schemaVersion: bundledMigrations.length });
+  });
+
+  it('given a link index kept before the search index, when migrated, then it forgets what it read, so every note is read again for its tags and text (UC-22)', async () => {
+    // Arrange
+    const sqlite = memory();
+    const before = bundledMigrations.filter((migration) => migration.tag < '0004');
+    await createRecordStore(sqlite.executor, before).migrate();
+    await sqlite.executor.run('INSERT INTO note_link_file (path, size, modified_at) VALUES (?, ?, ?)', ['a.md', 1, 2]);
+    await sqlite.executor.run(
+      'INSERT INTO note_link (from_path, position, to_target, embed, target_name) VALUES (?, ?, ?, ?, ?)',
+      ['a.md', 0, 'b', 0, 'b'],
+    );
+    const store = createRecordStore(sqlite.executor);
+
+    // Act
+    const report = await store.migrate();
+
+    // Assert
+    expect(report.applied).toBe(bundledMigrations.length - before.length);
+    expect(await store.db.select().from(noteLinkFile)).toEqual([]);
+    expect(await store.db.select().from(noteLink)).toEqual([]);
   });
 });

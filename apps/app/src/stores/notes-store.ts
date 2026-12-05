@@ -357,7 +357,7 @@ export function createNotesStore({ notes, sync, saveDelayMs = 400 }: NotesStoreO
       }
       watching = true;
       try {
-        await service.onLinksChanged(() => {
+        await service.onIndexChanged(() => {
           void loadBacklinks();
         });
       } catch {
