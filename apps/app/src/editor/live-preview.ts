@@ -5,7 +5,8 @@ import type { SyntaxNodeRef } from '@lezer/common';
 
 // Live preview (FR-NO-04): Markdown's formatting shows as it is typed, and its marks (`**`, `#`, `>`, a link's brackets
 // and address) are hidden on every line but those holding the cursor or the selection, where the Markdown shows as
-// typed so it can be edited. The file is never changed by it: these are decorations of the view only.
+// typed so it can be edited; a wikilink (UC-21) shows as its target or its alias. The file is never changed by it: these
+// are decorations of the view only.
 
 const HIDE = Decoration.replace({});
 
@@ -69,6 +70,25 @@ function hiddenLinkRanges(node: SyntaxNodeRef): { from: number; to: number }[] {
   ];
 }
 
+/**
+ * A wikilink's hidden parts (UC-21): its `[[` (or `![[`) and `]]`, and, when it has an alias, the target and the `|`
+ * before it, so `[[Note#Heading|alias]]` reads as its alias, as in Obsidian.
+ */
+function hiddenWikiLinkRanges(state: EditorState, node: SyntaxNodeRef): { from: number; to: number }[] {
+  const marks = node.node.getChildren('WikiLinkMark');
+  const open = marks[0];
+  const close = marks[1];
+  if (open === undefined || close === undefined) {
+    return [];
+  }
+  const inner = state.sliceDoc(open.to, close.from);
+  const pipe = inner.indexOf('|');
+  return [
+    { from: open.from, to: pipe === -1 ? open.to : open.to + pipe + 1 },
+    { from: close.from, to: close.to },
+  ];
+}
+
 function decorations(view: EditorView): DecorationSet {
   const { state } = view;
   const active = activeLines(state);
@@ -92,7 +112,12 @@ function decorations(view: EditorView): DecorationSet {
         if (mark !== undefined && node.to > node.from) {
           ranges.push(mark.range(node.from, node.to));
         }
-        const hidden = node.name === 'Link' ? hiddenLinkRanges(node) : [hiddenRange(state, node)];
+        const hidden =
+          node.name === 'Link'
+            ? hiddenLinkRanges(node)
+            : node.name === 'WikiLink'
+              ? hiddenWikiLinkRanges(state, node)
+              : [hiddenRange(state, node)];
         for (const range of hidden) {
           // A plugin may not hide a line break: a mark spanning lines stays.
           const line = range === null ? null : state.doc.lineAt(range.from);
