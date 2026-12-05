@@ -3,7 +3,7 @@ import { LinkTargets } from '@mosaic/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { ShownPdf } from './pdf-view';
-import { EmbedFilesContext, renderMarkdown } from './render-markdown';
+import { DiagramThemeContext, EmbedFilesContext, renderMarkdown } from './render-markdown';
 
 const pdfShown = vi.hoisted(() => ({ calls: [] as Uint8Array[] }));
 
@@ -279,5 +279,101 @@ describe('renderMarkdown embeds of attachments (UC-23 step 3)', () => {
     // Assert
     expect(view.querySelector('img')).toBeNull();
     expect(view.textContent).toBe('photo.png');
+  });
+});
+
+describe('renderMarkdown diagrams (UC-25, FR-DG-01)', () => {
+  const NOTE = '# Plan\n\n```mermaid\nflowchart LR\n  A[Start] --> B[Done]\n```\n\nAfter the diagram.\n';
+
+  function diagramIn(text: string, theme: 'light' | 'dark' = 'light') {
+    const tree = (shown: 'light' | 'dark') => (
+      <DiagramThemeContext value={shown}>
+        <div data-testid="read">{renderMarkdown(text)}</div>
+      </DiagramThemeContext>
+    );
+    const result = render(tree(theme));
+    return {
+      view: result.getByTestId('read'),
+      switchTo: (next: 'light' | 'dark') => {
+        result.rerender(tree(next));
+      },
+    };
+  }
+
+  function svgOf(image: HTMLElement): string {
+    return decodeURIComponent((image as HTMLImageElement).src);
+  }
+
+  it('given a Mermaid block, when rendered, then its diagram shows in its place, the rest of the note around it', async () => {
+    // Act
+    const { view } = diagramIn(NOTE);
+
+    // Assert
+    const image = await screen.findByRole('img', { name: 'Mermaid diagram' });
+    expect(svgOf(image)).toContain('>Start</text>');
+    expect(view.querySelector('pre, code')).toBeNull();
+    expect(view.querySelector('h1')?.textContent).toBe('Plan');
+    expect(view.querySelector('p')?.textContent).toBe('After the diagram.');
+  });
+
+  it('given Mermaid blocks in a quote and in a list, when rendered, then both show as diagrams', async () => {
+    // Act
+    diagramIn(
+      '> ```mermaid\n> flowchart LR\n>   A[Quoted] --> B\n> ```\n\n- item\n\n  ```mermaid\n  flowchart LR\n    C[Listed] --> D\n  ```\n',
+    );
+
+    // Assert
+    await vi.waitFor(() => {
+      const images = screen.getAllByRole('img', { name: 'Mermaid diagram' }).map(svgOf);
+      expect(images).toHaveLength(2);
+      expect(images[0]).toContain('>Quoted</text>');
+      expect(images[1]).toContain('>Listed</text>');
+    });
+  });
+
+  it('given code in another language, when rendered, then it stays code', () => {
+    // Act
+    const { view } = diagramIn('```js\nflowchart LR\n```\n');
+
+    // Assert
+    expect(view.querySelector('code')?.textContent).toBe('flowchart LR\n');
+    expect(view.querySelector('.note-diagram')).toBeNull();
+  });
+
+  it('given invalid diagram text, when rendered, then the error shows in its place and the rest of the note renders (AF-01)', async () => {
+    // Act
+    const { view } = diagramIn('```mermaid\nflowchart LR\n  A --> [[[\n```\n\nSome **bold** after.\n');
+
+    // Assert
+    const error = await screen.findByRole('status');
+    expect(error.textContent).toContain('Parse error');
+    expect(view.querySelector('p > strong')?.textContent).toBe('bold');
+  });
+
+  it('given the theme switched, when rendered again, then the diagram is drawn in the new theme’s colors (AF-02)', async () => {
+    // Arrange
+    const { switchTo } = diagramIn(NOTE, 'light');
+    expect(svgOf(await screen.findByRole('img', { name: 'Mermaid diagram' }))).toContain('--pele-fg:#1f2a44;');
+
+    // Act
+    switchTo('dark');
+
+    // Assert
+    await vi.waitFor(() => {
+      expect(svgOf(screen.getByRole('img', { name: 'Mermaid diagram' }))).toContain('--pele-fg:#f5f1e8;');
+    });
+  });
+
+  it('given a hostile diagram, when rendered, then nothing in it runs (NFR-19)', async () => {
+    // Act
+    const { view } = diagramIn(
+      '```mermaid\nflowchart LR\n  A["<script>window.__pwned = 1</script>"] --> B["<img src=x onerror=window.__pwned=1>"]\n  click A "javascript:window.__pwned = 1"\n```\n',
+    );
+
+    // Assert
+    const image = await screen.findByRole('img', { name: 'Mermaid diagram' });
+    expect(view.querySelectorAll('script, [onerror], [onclick], a, svg')).toHaveLength(0);
+    expect(image.getAttribute('src')?.startsWith('data:image/svg+xml')).toBe(true);
+    expect((window as { __pwned?: unknown }).__pwned).toBeUndefined();
   });
 });
