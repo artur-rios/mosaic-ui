@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -22,12 +22,15 @@ afterEach(async () => {
 
 async function modules(overrides: Partial<TauriModules> = {}): Promise<TauriModules> {
   const appData = await mkdtemp(join(tmpdir(), 'mosaic-app-data-'));
-  folders.push(appData);
+  const home = await mkdtemp(join(tmpdir(), 'mosaic-home-'));
+  folders.push(appData, home);
   const preferences = new Map<string, string>();
   return {
     invoke: fakeSqlCommands().invoke,
     fs: nodeFsApi(),
     appDataDir: () => Promise.resolve(appData),
+    documentDir: () => Promise.resolve(join(home, 'Documents')),
+    homeDir: () => Promise.resolve(home),
     notification: {
       isPermissionGranted: () => Promise.resolve(true),
       requestPermission: () => Promise.resolve('granted'),
@@ -44,18 +47,35 @@ async function modules(overrides: Partial<TauriModules> = {}): Promise<TauriModu
 }
 
 describe('createTauriPlatform', () => {
-  it("given the desktop apps, when the vault store is opened, then it is the app data folder's vault", async () => {
+  it('given the desktop apps, when the vault store is opened, then it is a Mosaic folder made in the Documents folder (UC-18)', async () => {
     // Arrange
-    const platform = createTauriPlatform('desktop', await modules());
+    const tauri = await modules();
+    const documents = await tauri.documentDir();
+    const platform = createTauriPlatform('desktop', tauri);
 
     // Act
     const vault = await platform.openVaultStore();
-    await vault.write('note.md', new Uint8Array([1]));
+    const made = await stat(join(documents, 'Mosaic'));
+    await vault.write('Projects/note.md', new Uint8Array([1]));
 
     // Assert
     expect(platform.kind).toBe('desktop');
+    expect(made.isDirectory()).toBe(true);
     expect(vault).toBeInstanceOf(TauriFsVaultStore);
-    expect(await vault.stat('note.md')).toMatchObject({ size: 1 });
+    expect(await readFile(join(documents, 'Mosaic', 'Projects', 'note.md'))).toEqual(Buffer.from([1]));
+  });
+
+  it('given a desktop without a Documents folder the system names, when the vault store is opened, then it is Documents/Mosaic in the home folder', async () => {
+    // Arrange
+    const tauri = await modules({ documentDir: () => Promise.reject(new Error('unknown path')) });
+    const platform = createTauriPlatform('desktop', tauri);
+
+    // Act
+    const vault = await platform.openVaultStore();
+    await vault.write('note.md', new Uint8Array([2]));
+
+    // Assert
+    expect(await readFile(join(await tauri.homeDir(), 'Documents', 'Mosaic', 'note.md'))).toEqual(Buffer.from([2]));
   });
 
   it('given Android with a vault folder picked, when the vault store is opened, then it goes through the SAF plugin', async () => {
@@ -71,15 +91,18 @@ describe('createTauriPlatform', () => {
     expect(vault).toBeInstanceOf(SafVaultStore);
   });
 
-  it("given Android with no folder picked yet, when the vault store is opened, then it is the app's own folder", async () => {
+  it("given Android with no folder picked yet, when the vault store is opened, then it is the app's own storage", async () => {
     // Arrange
-    const platform = createTauriPlatform('android', await modules());
+    const tauri = await modules();
+    const platform = createTauriPlatform('android', tauri);
 
     // Act
     const vault = await platform.openVaultStore();
+    await vault.write('note.md', new Uint8Array([3]));
 
     // Assert
     expect(vault).toBeInstanceOf(TauriFsVaultStore);
+    expect(await readFile(join(await tauri.appDataDir(), 'vault', 'note.md'))).toEqual(Buffer.from([3]));
   });
 
   it('given the installed apps, when composed, then use the SQL plugin, the keychain and system notifications', async () => {

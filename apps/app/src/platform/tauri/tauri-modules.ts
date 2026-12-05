@@ -1,7 +1,7 @@
 // The Tauri shell's plugins, gathered for createTauriPlatform. main.tsx imports this module only inside the
 // shell, so the web version's bundle loads none of it.
 import { invoke } from '@tauri-apps/api/core';
-import { appDataDir } from '@tauri-apps/api/path';
+import { appDataDir, documentDir, homeDir } from '@tauri-apps/api/path';
 import { exists, lstat, mkdir, readDir, readFile, remove, rename, writeFile } from '@tauri-apps/plugin-fs';
 import { fetch } from '@tauri-apps/plugin-http';
 import { isPermissionGranted, requestPermission, sendNotification } from '@tauri-apps/plugin-notification';
@@ -24,6 +24,8 @@ export function loadTauriModules(preferences: PreferenceStorage): TauriModules {
       exists: (path) => exists(path),
     },
     appDataDir,
+    documentDir,
+    homeDir,
     notification: { isPermissionGranted, requestPermission, sendNotification },
     fetch: (url, init) => fetch(url, init),
     updater: {

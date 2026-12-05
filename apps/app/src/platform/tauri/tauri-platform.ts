@@ -7,7 +7,7 @@ import { createAndroidGoogleIdentity } from './android-google-identity';
 import { createDesktopGoogleIdentity } from './desktop-google-identity';
 import type { Invoke } from './invoke';
 import { SafVaultStore } from './saf-vault-store';
-import { TauriFsVaultStore, type FsApi } from './tauri-fs-vault-store';
+import { TauriFsError, TauriFsVaultStore, type FsApi } from './tauri-fs-vault-store';
 import { TauriNotifier, type NotificationPlugin } from './tauri-notifier';
 import { TauriSecureStorage } from './tauri-secure-storage';
 import { openTauriSqlExecutor } from './tauri-sql-executor';
@@ -17,6 +17,9 @@ export interface TauriModules {
   invoke: Invoke;
   fs: FsApi;
   appDataDir: () => Promise<string>;
+  /** The user's Documents folder, as the system names it; rejects where it names none (Linux without XDG user folders). */
+  documentDir: () => Promise<string>;
+  homeDir: () => Promise<string>;
   notification: NotificationPlugin;
   /** The HTTP plugin's fetch, which takes how many redirects to follow. */
   fetch: (url: string, init: RequestInit & { maxRedirections?: number }) => Promise<Response>;
@@ -33,6 +36,17 @@ export interface TauriModules {
 export const VAULT_FOLDER_KEY = 'mosaic.vault-folder';
 
 /**
+ * Where the Windows and Linux apps keep the vault folder until UC-54 lets the User choose another: a `Mosaic` folder in
+ * the user's Documents folder, which other apps (an editor, a backup tool, Obsidian) can reach, as FR-NO-08 and NFR-13
+ * mean them to. Where the system names no Documents folder, `Documents` in the home folder. The capability's fs scope
+ * (capabilities/desktop.json) admits these two places and nothing else outside the app's own data.
+ */
+export async function desktopVaultFolder(tauri: Pick<TauriModules, 'documentDir' | 'homeDir'>): Promise<string> {
+  const documents = await tauri.documentDir().catch(async () => `${await tauri.homeDir()}/Documents`);
+  return `${documents}/Mosaic`;
+}
+
+/**
  * The installed apps' implementations (IR-12), on Windows and Linux (`desktop`) and Android: the SQL plugin's
  * database, the vault folder through the fs plugin (and on Android, once picked, through the Storage Access
  * Framework plugin), the OS keychain through Mosaic's commands, system notifications, and the HTTP plugin, which
@@ -46,8 +60,17 @@ export function createTauriPlatform(kind: 'desktop' | 'android', tauri: TauriMod
     kind,
     fetch,
     openSqlExecutor: () => openTauriSqlExecutor(tauri.invoke),
+    // The vault folder (UC-18), until UC-54 lets the User choose: Mosaic in the Documents folder on Windows and Linux,
+    // made when missing; on Android the app's own storage, or the folder picked through the Storage Access Framework.
     async openVaultStore() {
-      const folder = kind === 'android' ? tauri.preferences.getItem(VAULT_FOLDER_KEY) : null;
+      if (kind === 'desktop') {
+        const root = await desktopVaultFolder(tauri);
+        await tauri.fs.mkdir(root, { recursive: true }).catch((error: unknown) => {
+          throw error instanceof Error ? error : new TauriFsError(String(error));
+        });
+        return new TauriFsVaultStore(root, tauri.fs);
+      }
+      const folder = tauri.preferences.getItem(VAULT_FOLDER_KEY);
       if (folder !== null) {
         return new SafVaultStore(tauri.invoke, folder);
       }
