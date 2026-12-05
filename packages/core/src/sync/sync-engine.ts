@@ -21,7 +21,7 @@ import { decryptItem, encryptItem, ItemUnreadableError, type ItemPlaintext } fro
 import { BUILT_IN_ITEM_KINDS, mergeItems, type ItemKinds } from './item-merge';
 import { checkRevision } from './revision-check';
 import { signRevision } from './revision-signature';
-import type { DownloadRejection, LocalItem, SyncItems, UploadFailure } from './sync-items';
+import type { DownloadRejection, LocalItem, LocalItemState, SyncItems, UploadFailure } from './sync-items';
 
 /** The content keys this device holds: every one on a full device, its projects' on an agent device. */
 export interface ContentKeyRing {
@@ -469,7 +469,7 @@ export class SyncEngine {
         failed = { reason: 'unexpected' };
       }
     }
-    const all = await items.all();
+    const all = await items.states();
     const failure = failed ?? this.failureOf(all);
     const state = await this.publish({
       status: status === 'synced' && failure !== null ? 'failing' : status,
@@ -481,7 +481,7 @@ export class SyncEngine {
     return { ...done, pending: state.pending, state };
   }
 
-  private failureOf(items: readonly LocalItem[]): SyncFailure | null {
+  private failureOf(items: readonly LocalItemState[]): SyncFailure | null {
     for (const reason of FAILURE_ORDER) {
       const item = items.find((each) => each.pending && each.failure === reason);
       if (item !== undefined) {

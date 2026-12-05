@@ -199,7 +199,7 @@ export function createNodeServices(options: NodeServicesOptions): Services {
           return 0;
         }
         try {
-          return await new RecordStoreSyncItems(folder.store).countPending();
+          return await new RecordStoreSyncItems(folder.store, { vault: folder.vault }).countPending();
         } finally {
           folder.close();
         }

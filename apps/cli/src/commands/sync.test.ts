@@ -16,7 +16,7 @@ import {
   type AccountDevice,
   type RecordStore,
 } from '@mosaic/core';
-import { createMemoryRecordStore, MemoryRemote, MemorySecureStorage } from '@mosaic/core/testing';
+import { createMemoryRecordStore, MemoryRemote, MemorySecureStorage, MemoryVaultStore } from '@mosaic/core/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { exitCodeFor } from '../output';
@@ -78,13 +78,14 @@ async function deviceOf(remote: MemoryRemote, id: string, name: string, contentK
   }
   remote.addDevice(listed(id, name, keys.signingPublicKey));
   const store = await openStore();
+  const vault = new MemoryVaultStore();
   const engine = new SyncEngine({
     remote: () => remote,
-    items: () => Promise.resolve(new RecordStoreSyncItems(store)),
+    items: () => Promise.resolve(new RecordStoreSyncItems(store, { vault })),
     keys: () => storedKeyRing(storage),
     device: () => storedSigningDevice(storage),
   });
-  return { storage, store, engine };
+  return { storage, store, vault, engine };
 }
 
 async function setup(options: { unlocked?: boolean; signedIn?: boolean; server?: boolean } = {}) {
@@ -104,7 +105,7 @@ async function setup(options: { unlocked?: boolean; signedIn?: boolean; server?:
       Promise.resolve({
         dataDir: '/home/user/.local/share/mosaic-cli',
         store: cli.store,
-        vault: undefined as never,
+        vault: cli.vault,
         migration: { applied: 0, schemaVersion: 2 },
         close: () => undefined,
       }),

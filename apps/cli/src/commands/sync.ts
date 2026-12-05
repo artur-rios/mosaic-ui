@@ -124,7 +124,7 @@ async function open(services: Services, warn: Warn): Promise<Opened> {
   // A session found ended takes its keys, the account details and the sync records with it (UC-05 AF-01).
   const sessions = deviceSessionsIn(services, storage, (renewalToken) => anonymous().renewSession(renewalToken));
   const folder = await services.openDataFolder();
-  const items = new RecordStoreSyncItems(folder.store);
+  const items = new RecordStoreSyncItems(folder.store, { vault: folder.vault });
   const engine = new SyncEngine({
     remote: () => vaultRemote(sessions),
     items: () => Promise.resolve(items),
@@ -172,7 +172,7 @@ export async function syncNow(services: Services, warn: Warn): Promise<SyncRepor
     if (failure !== null) {
       throw failureError(failure, done.pending);
     }
-    return reportOf(done, (await items.all()).length);
+    return reportOf(done, (await items.states()).length);
   } finally {
     close();
   }
@@ -182,7 +182,7 @@ export async function syncNow(services: Services, warn: Warn): Promise<SyncRepor
 export async function syncStatus(services: Services, warn: Warn): Promise<SyncStatusReport> {
   const { items, close } = await open(services, warn);
   try {
-    const all = await items.all();
+    const all = await items.states();
     return {
       items: all.length,
       pending: all.filter((item) => item.pending).length,

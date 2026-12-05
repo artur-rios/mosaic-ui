@@ -277,6 +277,17 @@ export function createAppServices({
       }
     },
   };
+  const vaultStore = once(() => platform.openVaultStore());
+  // The vault's items as sync keeps them (UC-15): their state in the device's SQLite, notes' bodies as files of the vault
+  // folder (UC-18). Signing out leaves an installed app's vault folder in place, and takes the browser's copy with it
+  // (FR-DV-04).
+  const syncItems = once(
+    async () =>
+      new RecordStoreSyncItems(await recordStore(), {
+        vault: await vaultStore(),
+        onClear: platform.kind === 'web' ? 'delete-files' : 'keep-files',
+      }),
+  );
   // The vault's sync (UC-15) on the configured server: its records in the device's SQLite, its keys in secure storage.
   const sync =
     serverUrl === null
@@ -284,7 +295,7 @@ export function createAppServices({
       : new SyncEngine({
           // Authenticated, on the same client: a refused access token is renewed and the request sent again (AF-06).
           remote: () => serverRemote(serverUrl),
-          items: async () => new RecordStoreSyncItems(await recordStore()),
+          items: syncItems,
           keys: async () => storedKeyRing(await secureStorage()),
           device: async () => storedSigningDevice(await secureStorage()),
         });
@@ -385,7 +396,7 @@ export function createAppServices({
               fetch: () => accountsOf(serverUrl).account(),
               cache: accountCache,
             }),
-    vaultStore: once(() => platform.openVaultStore()),
+    vaultStore,
     secureStorage,
     deviceKeys,
     deviceSessions,
