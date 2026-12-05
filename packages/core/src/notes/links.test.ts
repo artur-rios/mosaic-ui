@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest';
 
-import { applyLinkEdits, LinkTargets, linkEdits, parseLinks, type NoteLink } from './links';
+import {
+  applyLinkEdits,
+  CONTEXT_REACH,
+  fileNameKeys,
+  linkContext,
+  linkEdits,
+  linkNameKey,
+  LinkTargets,
+  linkText,
+  parseLinks,
+  type NoteLink,
+} from './links';
 
 /** The parts of a link a reader of the table compares. */
 function summary(link: NoteLink) {
@@ -398,5 +409,122 @@ describe('applyLinkEdits', () => {
 
     // Assert
     expect(text).toBe('0aaa345b89');
+  });
+});
+
+describe('linkText (UC-21 step 1)', () => {
+  const targets = new LinkTargets([
+    'Idea.md',
+    'Projects/Plan.md',
+    'Archive/Plan.md',
+    'photo.png',
+    'Projects/Notes/Idea 2.md',
+  ]);
+
+  it('given a note whose name is the only one, when linked, then its name is written without .md', () => {
+    // Act
+    const text = linkText('Idea.md', 'Daily.md', targets);
+
+    // Assert
+    expect(text).toBe('Idea');
+  });
+
+  it('given a name two notes share, when the name leads to the other one, then the path from the top is written', () => {
+    // Act
+    const text = linkText('Projects/Plan.md', 'Daily.md', targets);
+
+    // Assert
+    expect(text).toBe('Projects/Plan');
+  });
+
+  it('given a name two notes share, when linked from beside one of them, then its name leads there and is written', () => {
+    // Act
+    const text = linkText('Projects/Plan.md', 'Projects/Today.md', targets);
+
+    // Assert
+    expect(text).toBe('Plan');
+  });
+
+  it('given a file that is not a note, when linked, then its extension is kept', () => {
+    // Act
+    const text = linkText('photo.png', 'Daily.md', targets);
+
+    // Assert
+    expect(text).toBe('photo.png');
+  });
+});
+
+describe('LinkTargets.files', () => {
+  it('given paths, when listed, then each file is there once, as spelled', () => {
+    // Act
+    const files = new LinkTargets(['A.md', 'b/C.png', 'a.md']).files();
+
+    // Assert
+    expect(files).toEqual(['A.md', 'b/C.png']);
+  });
+});
+
+describe('name keys (UC-21 step 2)', () => {
+  it('given a link, when keyed, then its last segment is compared without case, a relative one from its note', () => {
+    // Assert
+    expect(linkNameKey('Projects/Idea', 'Daily.md')).toBe('idea');
+    expect(linkNameKey('ÉTÉ.md', 'Daily.md')).toBe('été.md');
+    expect(linkNameKey('../Plan', 'Projects/Notes/Today.md')).toBe('plan');
+    expect(linkNameKey('../../..', 'Today.md')).toBe('');
+  });
+
+  it('given a file, when keyed, then a note answers its name with and without .md', () => {
+    // Assert
+    expect(fileNameKeys('Projects/Idea.md')).toEqual(['idea.md', 'idea']);
+    expect(fileNameKeys('photo.PNG')).toEqual(['photo.png']);
+  });
+});
+
+function firstLink(text: string): NoteLink {
+  const [link] = parseLinks(text);
+  if (link === undefined) {
+    throw new Error('no link');
+  }
+  return link;
+}
+
+describe('linkContext (FR-NO-12)', () => {
+  it('given a link in a line, when its context is taken, then the line and where the link is in it are answered', () => {
+    // Arrange
+    const text = '# Title\n\n  See [[Idea]] soon.\n';
+    const link = firstLink(text);
+
+    // Act
+    const context = linkContext(text, link);
+
+    // Assert
+    expect(context).toEqual({ line: 3, text: 'See [[Idea]] soon.', start: 4, end: 12 });
+  });
+
+  it('given a long line, when its context is taken, then it is cut around the link with ellipses', () => {
+    // Arrange
+    const text = `${'a'.repeat(300)} [[Idea]] ${'b'.repeat(300)}`;
+    const link = firstLink(text);
+
+    // Act
+    const context = linkContext(text, link);
+
+    // Assert
+    expect(context.text.startsWith('…')).toBe(true);
+    expect(context.text.endsWith('…')).toBe(true);
+    expect(context.text.slice(context.start, context.end)).toBe('[[Idea]]');
+    expect(context.text.length).toBeLessThanOrEqual(2 * CONTEXT_REACH + 10);
+  });
+
+  it('given a link on a line with CRLF breaks, when its context is taken, then the break is not in it', () => {
+    // Arrange
+    const text = 'x\r\n[[Idea]]\r\ny';
+    const link = firstLink(text);
+
+    // Act
+    const context = linkContext(text, link);
+
+    // Assert
+    expect(context).toEqual({ line: 2, text: '[[Idea]]', start: 0, end: 8 });
   });
 });
