@@ -342,6 +342,32 @@ export class SyncEngine {
     return item;
   }
 
+  /**
+   * Renames or moves an item (UC-20): only its name changes, so it stays the same item, with its history, and the
+   * rename uploads as its next revision. Answers the item as saved; null when there is no such item. VaultLockedError
+   * without the vault's keys.
+   */
+  async rename(itemId: string, name: string): Promise<LocalItem | null> {
+    if ((await this.options.keys()) === null) {
+      throw new VaultLockedError();
+    }
+    const items = await this.options.items();
+    const renamed = await this.locked(itemId, async () => {
+      const existing = await items.get(itemId);
+      if (existing === null) {
+        return null;
+      }
+      const item: LocalItem = { ...existing, name, pending: true, changedAt: this.clock.now(), failure: null };
+      await items.put(item);
+      return item;
+    });
+    if (renamed !== null) {
+      await this.publish({ pending: await items.countPending() });
+      this.schedulePush();
+    }
+    return renamed;
+  }
+
   /** Runs `work` once every task before it holding `itemId` is done, and holds it until `work` ends. */
   private async locked<T>(itemId: string, work: () => Promise<T>): Promise<T> {
     const previous = this.itemLocks.get(itemId) ?? Promise.resolve();

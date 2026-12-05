@@ -14,6 +14,7 @@ describe('mergeItems', () => {
     expect(BUILT_IN_ITEM_KINDS.strategyOf('record')).toBe('fields');
     expect(BUILT_IN_ITEM_KINDS.strategyOf('file')).toBe('conflict-copy');
     expect(BUILT_IN_ITEM_KINDS.strategyOf('drawing')).toBe('conflict-copy');
+    expect(BUILT_IN_ITEM_KINDS.strategyOf('folder')).toBe('name');
     expect(itemKinds({ drawing: 'three-way' }).strategyOf('drawing')).toBe('three-way');
   });
 
@@ -70,5 +71,33 @@ describe('mergeItems', () => {
     expect(mergeItems('three-way', null, note('n', 'a'), { ...note('n', 'b'), kind: 'record' })).toEqual({
       outcome: 'conflict-copy',
     });
+  });
+
+  it('given a note renamed on this device only, when merged, then its new name is kept', () => {
+    const merged = mergeItems('three-way', note('List.md', 'a\n'), note('Todo/List.md', 'a\n'), note('List.md', 'b\n'));
+
+    expect(merged.outcome === 'merged' && merged.item.name).toBe('Todo/List.md');
+  });
+
+  it('given a note renamed differently on both sides, when merged on either, then both devices keep the same name', () => {
+    const base = note('Projects/Idea.md', 'a\n');
+    const archive = note('Archive/Idea.md', 'a\n');
+    const later = note('Later/Idea.md', 'a\n');
+
+    const here = mergeItems('three-way', base, archive, later);
+    const there = mergeItems('three-way', base, later, archive);
+
+    expect(here.outcome === 'merged' && here.item.name).toBe('Archive/Idea.md');
+    expect(there.outcome === 'merged' && there.item.name).toBe('Archive/Idea.md');
+  });
+
+  it('given a folder renamed on both sides, when merged, then it keeps the same name on both and its body', () => {
+    const folder = (name: string): ItemPlaintext => ({ kind: 'folder', name, body: new Uint8Array() });
+
+    const here = mergeItems('name', folder('Projects'), folder('Work'), folder('Archive/Projects'));
+    const there = mergeItems('name', folder('Projects'), folder('Archive/Projects'), folder('Work'));
+
+    expect(here).toEqual({ outcome: 'merged', item: folder('Archive/Projects'), conflicted: false });
+    expect(there).toEqual(here);
   });
 });

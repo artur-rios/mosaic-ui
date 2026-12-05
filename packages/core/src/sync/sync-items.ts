@@ -7,7 +7,7 @@ import { systemClock, type Clock } from '../platform/clock';
 import { VaultFileNotFoundError, VaultPathTakenError } from '../storage/errors';
 import type { RecordStore } from '../storage/record-store';
 import { appSetting, syncItem, vaultFile } from '../storage/schema';
-import { isVaultPath } from '../storage/vault-path';
+import { isVaultPath, parentFolders } from '../storage/vault-path';
 import type { VaultStore } from '../storage/vault-store';
 import type { RevisionRejection } from './revision-check';
 
@@ -75,6 +75,21 @@ const CURSOR_KEY = 'sync.cursor';
  * cases (UC-23, UC-26).
  */
 export const VAULT_FILE_KINDS: ReadonlySet<string> = new Set(['note']);
+
+/**
+ * The kind of a folder the User made (UC-20): an item named by the folder's path, with no body, so that an empty folder
+ * exists on every device. Folders that only hold files are no items: they exist while a file is in them.
+ */
+export const FOLDER_KIND = 'folder';
+
+/** A folder of the vault that is an item: one the User made, which stays while empty (UC-20). */
+export interface FolderItem {
+  itemId: string;
+  path: string;
+}
+
+/** The prefix of a file being renamed only in case, which goes through a name of its own first. */
+const TEMPORARY_PREFIX = '.mosaic-tmp-';
 
 type Row = typeof syncItem.$inferSelect;
 
@@ -234,6 +249,23 @@ export class RecordStoreSyncItems implements SyncItems {
     return rows.find((row) => sameEntryName(row.path, path))?.itemId ?? null;
   }
 
+  /** The folders that are items, out of the Trash, by path (UC-20). */
+  async folders(): Promise<FolderItem[]> {
+    await this.settled();
+    return this.folderItems();
+  }
+
+  private async folderItems(): Promise<FolderItem[]> {
+    const rows = await this.store.db
+      .select({ itemId: syncItem.itemId, path: syncItem.name, trashedAt: syncItem.trashedAt })
+      .from(syncItem)
+      .where(eq(syncItem.kind, FOLDER_KIND));
+    return rows
+      .filter((row) => row.trashedAt === null)
+      .map(({ itemId, path }) => ({ itemId, path }))
+      .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  }
+
   async cursor(): Promise<string | null> {
     const rows = await this.store.db
       .select({ value: appSetting.value })
@@ -295,9 +327,11 @@ export class RecordStoreSyncItems implements SyncItems {
       return fromRow(row, fromBase64(row.body));
     }
     const index = await this.indexed(row.itemId);
-    if (index !== undefined) {
+    // A rename stopped after the file moved and before the index followed finds it at the item's name.
+    const paths = index === undefined ? [] : index.path === row.name ? [index.path] : [index.path, row.name];
+    for (const path of paths) {
       try {
-        return fromRow(row, await this.vault.read(index.path));
+        return fromRow(row, await this.vault.read(path));
       } catch (error) {
         if (!(error instanceof VaultFileNotFoundError)) {
           throw error;
@@ -314,6 +348,10 @@ export class RecordStoreSyncItems implements SyncItems {
 
   /** Keeps `item`: its body in its file when it belongs in the vault folder and the folder can hold it, else in SQLite. */
   private async store1(item: LocalItem): Promise<void> {
+    if (item.kind === FOLDER_KIND) {
+      await this.storeFolder(item);
+      return;
+    }
     if (this.belongsInVault(item)) {
       try {
         const placed = await this.place(item);
@@ -327,6 +365,38 @@ export class RecordStoreSyncItems implements SyncItems {
     }
     await this.unplace(item.itemId);
     await this.saveRow(item, false);
+  }
+
+  /** Keeps a folder item, making its folder when it is out of the Trash, and removing its old one when emptied. */
+  private async storeFolder(item: LocalItem): Promise<void> {
+    const previous = await this.row(item.itemId);
+    await this.saveRow(item, false);
+    if (item.trashedAt === null && isVaultPath(item.name)) {
+      try {
+        await this.vault.makeFolder(item.name);
+      } catch (error) {
+        // A file stands where the folder goes: the folder is still listed, and made once the file is gone.
+        if (!(error instanceof VaultPathTakenError)) {
+          throw error;
+        }
+      }
+    }
+    if (previous !== undefined && previous.name !== item.name && isVaultPath(previous.name)) {
+      await this.prune(previous.name);
+    }
+  }
+
+  /**
+   * Removes `folder` and the folders holding it, the deepest first, while they hold no file and are no folder item's:
+   * after a file or a folder moved out of them, so a folder lives on disk as it does in the file tree.
+   */
+  private async prune(folder: string): Promise<void> {
+    const kept = (await this.folderItems()).map((each) => each.path);
+    for (const path of [...parentFolders(folder), folder].reverse()) {
+      if (kept.some((each) => sameEntryName(each, path)) || !(await this.vault.removeFolder(path))) {
+        return;
+      }
+    }
   }
 
   private async saveRow(item: LocalItem, inVault: boolean): Promise<void> {
@@ -343,22 +413,90 @@ export class RecordStoreSyncItems implements SyncItems {
     }
   }
 
-  /** Writes the item's file at its name, making room there first; answers the item as kept, renamed if it yielded. */
+  /**
+   * Writes the item's file at its name, making room there first; answers the item as kept, renamed if it yielded. A
+   * rename (UC-20) moves the file rather than writing it again: the record takes the new name first, so a stop at any
+   * point leaves the file where the record or the index says, and the next put finishes the move.
+   */
   private async place(item: LocalItem): Promise<LocalItem> {
-    const index = await this.indexed(item.itemId);
+    let index = await this.indexed(item.itemId);
     const hash = await fileHash(item.body);
-    let placed = item;
-    if (index?.path !== item.name) {
-      placed = await this.makeRoom(item, index?.path ?? null);
-    } else if (index.hash === hash && (await this.vault.stat(index.path)) !== null) {
+    if (index?.path === item.name && index.hash === hash && (await this.vault.stat(index.path)) !== null) {
       return item;
     }
-    await this.vault.write(placed.name, placed.body);
+    if (index !== undefined && index.path !== item.name && (await this.adopted(index.path, item.name))) {
+      index = await this.reindex(item.itemId, item.name);
+    }
+    const placed = index?.path === item.name ? item : await this.makeRoom(item, index?.path ?? null);
+    if (index !== undefined && index.path !== placed.name && (await this.vault.stat(index.path)) !== null) {
+      await this.renameFile(placed, index.path);
+      index = await this.indexed(item.itemId);
+    }
+    const current = index?.path === placed.name ? await this.statHash(index.path) : null;
+    if (current !== hash) {
+      await this.vault.write(placed.name, placed.body);
+    }
     if (index !== undefined && index.path !== placed.name) {
       await this.vault.delete(index.path);
+      await this.pruneAfter(index.path);
     }
     await this.index(placed.itemId, placed.name, hash);
     return placed;
+  }
+
+  /** Whether the file at `to` is the item's own, moved there by a rename that stopped before the index followed. */
+  private async adopted(from: string, to: string): Promise<boolean> {
+    if ((await this.vault.stat(from)) !== null || (await this.vault.stat(to)) === null) {
+      return false;
+    }
+    return (await this.store.db.select().from(vaultFile).where(eq(vaultFile.path, to)).limit(1)).length === 0;
+  }
+
+  /** Points the item's index entry at `path`, hashing the file there. */
+  private async reindex(itemId: string, path: string) {
+    await this.index(itemId, path, await fileHash(await this.vault.read(path)));
+    return this.indexed(itemId);
+  }
+
+  /** The hash of the file at `path`, when the index says it is unchanged there; null when it is gone. */
+  private async statHash(path: string): Promise<string | null> {
+    const index = (await this.store.db.select().from(vaultFile).where(eq(vaultFile.path, path)).limit(1))[0];
+    return index !== undefined && (await this.vault.stat(path)) !== null ? index.hash : null;
+  }
+
+  /** Moves the item's file from `from` to its new name, the record and the index following (UC-20). */
+  private async renameFile(item: LocalItem, from: string): Promise<void> {
+    const row = await this.row(item.itemId);
+    if (row !== undefined) {
+      await this.store.db
+        .update(syncItem)
+        .set({
+          name: item.name,
+          ...(item.pending ? { pending: 1, changedAt: item.changedAt.getTime() } : {}),
+        })
+        .where(eq(syncItem.itemId, item.itemId));
+    }
+    if (sameEntryName(from, item.name)) {
+      // Only the case changes: on a disk that ignores case, the new name is the old file, so it goes by another first.
+      const folder = folderOf(from);
+      const name = `${TEMPORARY_PREFIX}${toHex(globalThis.crypto.getRandomValues(new Uint8Array(8)))}`;
+      const temporary = folder === undefined ? name : `${folder}/${name}`;
+      await this.vault.move(from, temporary);
+      await this.vault.move(temporary, item.name);
+    } else {
+      await this.vault.move(from, item.name);
+    }
+    const index = await this.indexed(item.itemId);
+    await this.index(item.itemId, item.name, index?.hash ?? (await fileHash(await this.vault.read(item.name))));
+    await this.pruneAfter(from);
+  }
+
+  /** Removes the folders a file left at `path` emptied. */
+  private async pruneAfter(path: string): Promise<void> {
+    const folder = folderOf(path);
+    if (folder !== undefined) {
+      await this.prune(folder);
+    }
   }
 
   private async index(itemId: string, path: string, hash: string): Promise<void> {

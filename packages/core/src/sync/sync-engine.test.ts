@@ -808,3 +808,136 @@ describe('SyncEngine with a note open for writing (UC-19)', () => {
     expect(read((await laptop.items.get(itemId))?.body)).toBe('third');
   });
 });
+
+describe('SyncEngine organizing the vault (UC-20)', () => {
+  const folder = (name: string, itemId?: string) => ({ itemId, kind: 'folder', name, body: new Uint8Array() });
+
+  it('given a synced note, when renamed on one device and both sync, then the other holds the same item at the new path', async () => {
+    // Arrange
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const phone = await device(shared, 'Phone');
+    const { itemId } = await laptop.engine.save(note('Projects/Idea.md', '# Idea\n'));
+    await laptop.engine.sync();
+    await phone.engine.sync();
+    const before = (await shared.remote.getItem(itemId))?.revision;
+
+    // Act
+    const renamed = await laptop.engine.rename(itemId, 'Archive/Plan.md');
+    await laptop.engine.sync();
+    await phone.engine.sync();
+
+    // Assert
+    expect(renamed).toMatchObject({ itemId, name: 'Archive/Plan.md', pending: true });
+    expect(Number((await shared.remote.getItem(itemId))?.revision)).toBeGreaterThan(Number(before));
+    expect((await phone.items.get(itemId))?.name).toBe('Archive/Plan.md');
+    expect(read(await phone.vault.read('Archive/Plan.md'))).toBe('# Idea\n');
+    expect(await phone.vault.stat('Projects/Idea.md')).toBeNull();
+    expect(await phone.items.states()).toHaveLength(1);
+  });
+
+  it('given no such item, when renamed, then answers null and nothing is saved', async () => {
+    // Arrange
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+
+    // Act
+    const renamed = await laptop.engine.rename('d4444444-0000-4000-8000-000000000000', 'x.md');
+
+    // Assert
+    expect(renamed).toBeNull();
+    expect(await laptop.engine.pendingUploads.count()).toBe(0);
+  });
+
+  it('given a locked vault, when renaming, then it is refused', async () => {
+    // Arrange
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const { itemId } = await laptop.engine.save(note('n.md', 'x'));
+    const locked = new SyncEngine({
+      remote: () => shared.remote,
+      items: () => Promise.resolve(laptop.items),
+      keys: () => Promise.resolve(null),
+      device: () => Promise.resolve(null),
+    });
+
+    // Act
+    const act = locked.rename(itemId, 'm.md');
+
+    // Assert
+    await expect(act).rejects.toThrow(VaultLockedError);
+  });
+
+  it('given a note renamed two ways on two devices, when both sync until settled, then both keep the same name', async () => {
+    // Arrange
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const phone = await device(shared, 'Phone');
+    const { itemId } = await laptop.engine.save(note('Idea.md', 'x\n'));
+    await laptop.engine.sync();
+    await phone.engine.sync();
+
+    // Act
+    await laptop.engine.rename(itemId, 'Work/Idea.md');
+    await phone.engine.rename(itemId, 'Archive/Idea.md');
+    for (let round = 0; round < 2; round += 1) {
+      await laptop.engine.sync();
+      await phone.engine.sync();
+    }
+
+    // Assert
+    for (const on of [laptop, phone]) {
+      expect((await on.items.get(itemId))?.name).toBe('Archive/Idea.md');
+      expect((await on.vault.list()).map((entry) => entry.path)).toEqual(['Archive/Idea.md']);
+      expect(await on.engine.pendingUploads.count()).toBe(0);
+    }
+  });
+
+  it('given a folder renamed two ways on two devices, when they sync in turns, then its notes and folder end whole under one name', async () => {
+    // Arrange
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const phone = await device(shared, 'Phone');
+    const one = await laptop.engine.save(note('F/one.md', '1'));
+    const two = await laptop.engine.save(note('F/two.md', '2'));
+    const made = await laptop.engine.save(folder('F'));
+    await laptop.engine.sync();
+    await phone.engine.sync();
+
+    // Act
+    for (const id of [one.itemId, two.itemId]) {
+      await laptop.engine.rename(id, `Work/${id === one.itemId ? 'one' : 'two'}.md`);
+      await phone.engine.rename(id, `Archive/${id === one.itemId ? 'one' : 'two'}.md`);
+    }
+    await laptop.engine.rename(made.itemId, 'Work');
+    await phone.engine.rename(made.itemId, 'Archive');
+    for (let round = 0; round < 2; round += 1) {
+      await phone.engine.sync();
+      await laptop.engine.sync();
+    }
+
+    // Assert
+    for (const on of [laptop, phone]) {
+      expect((await on.vault.list()).map((entry) => entry.path)).toEqual(['Archive/one.md', 'Archive/two.md']);
+      expect(await on.items.folders()).toEqual([{ itemId: made.itemId, path: 'Archive' }]);
+    }
+  });
+
+  it('given an empty folder made on one device, when the other syncs, then the folder is in its vault folder and nothing of its name in the remote', async () => {
+    // Arrange
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const phone = await device(shared, 'Phone');
+    const made = await laptop.engine.save(folder('Projects/Secret plans'));
+
+    // Act
+    await laptop.engine.sync();
+    await phone.engine.sync();
+
+    // Assert
+    expect(await phone.items.folders()).toEqual([{ itemId: made.itemId, path: 'Projects/Secret plans' }]);
+    await expect(phone.vault.write('Projects/Secret plans', TEXT.encode('x'))).rejects.toThrow();
+    const stored = new TextDecoder('latin1').decode((await shared.remote.getItem(made.itemId))?.content);
+    expect(stored).not.toContain('Secret');
+  });
+});

@@ -4,10 +4,10 @@ import { mergeText, type MergeLabels } from './three-way-merge';
 
 /**
  * How an item merges when two devices changed it (FR-SY-04, UC-15 AF-01): a note's text three-way against the last
- * version both had, a record field by field, and anything else, a file above all, by keeping both, the local one as a
- * conflict copy that the User resolves (UC-16).
+ * version both had, a record field by field, an item that is only its name (a folder, UC-20) by its name, and anything
+ * else, a file above all, by keeping both, the local one as a conflict copy that the User resolves (UC-16).
  */
-export type MergeStrategy = 'three-way' | 'fields' | 'conflict-copy';
+export type MergeStrategy = 'three-way' | 'fields' | 'name' | 'conflict-copy';
 
 /** The strategy of each item kind; a kind it does not know keeps both versions, which loses nothing. */
 export interface ItemKinds {
@@ -21,7 +21,12 @@ export function itemKinds(strategies: Readonly<Record<string, MergeStrategy>>): 
 }
 
 /** The kinds sync knows today: the features that add kinds (notes, records, files) name their strategy here. */
-export const BUILT_IN_ITEM_KINDS: ItemKinds = itemKinds({ note: 'three-way', record: 'fields', file: 'conflict-copy' });
+export const BUILT_IN_ITEM_KINDS: ItemKinds = itemKinds({
+  note: 'three-way',
+  record: 'fields',
+  folder: 'name',
+  file: 'conflict-copy',
+});
 
 export type ItemMerge =
   | { outcome: 'merged'; item: ItemPlaintext; conflicted: boolean }
@@ -31,9 +36,19 @@ export type ItemMerge =
 const DECODER = new TextDecoder();
 const ENCODER = new TextEncoder();
 
-/** The name both sides end with: the one a side changed, this device's when both did. */
+/**
+ * The name both sides end with: the one a side changed (a rename or a move, UC-20). When both changed it, or the base is
+ * unknown, the name that sorts first in code units, whichever device merges: every device settles on it, and the items
+ * of a folder renamed two ways at once all take the same of the two, so the folder stays whole.
+ */
 function mergedName(base: ItemPlaintext | null, ours: ItemPlaintext, theirs: ItemPlaintext): string {
-  return base !== null && ours.name === base.name ? theirs.name : ours.name;
+  if (base !== null && ours.name === base.name) {
+    return theirs.name;
+  }
+  if (base !== null && theirs.name === base.name) {
+    return ours.name;
+  }
+  return ours.name < theirs.name ? ours.name : theirs.name;
 }
 
 /** Merges this device's version `ours` with the other device's `theirs`, both changed from `base` (null: unknown). */
@@ -74,6 +89,8 @@ export function mergeItems(
         conflicted: false,
       };
     }
+    case 'name':
+      return { outcome: 'merged', item: { kind: ours.kind, name, body: ours.body }, conflicted: false };
     case 'conflict-copy':
       return { outcome: 'conflict-copy' };
   }
