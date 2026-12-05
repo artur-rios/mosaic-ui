@@ -22,9 +22,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { exitCodeFor } from '../output';
 import { createFakeServices } from '../testing';
+import type { NoteInput } from '../platform/note-input';
 import {
   createNote,
+  editNote,
   formatNoteCreated,
+  formatNoteEdited,
   formatNoteTemplates,
   formatTemplatesFolder,
   noteTemplates,
@@ -97,7 +100,22 @@ async function deviceOf(remote: MemoryRemote, id: string, contentKey: Uint8Array
   return { storage, store, vault, engine };
 }
 
-async function setup(options: { holds?: Holds; signedIn?: boolean; server?: boolean } = {}) {
+/** Where a test's edited text comes from: the bytes an editor, a file or standard input give. */
+function noteInputOf(given: Uint8Array, editor: string | null = 'vi') {
+  const opened: Uint8Array[] = [];
+  const edit = vi.fn((_path: string, bytes: Uint8Array) => {
+    opened.push(bytes);
+    return Promise.resolve(given);
+  });
+  const readFile = vi.fn<(path: string) => Promise<Uint8Array>>(() => Promise.resolve(given));
+  const readStdin = vi.fn(() => Promise.resolve(given));
+  const input: NoteInput = { editor, edit, readFile, readStdin };
+  return { input, opened, edit, readFile, readStdin };
+}
+
+async function setup(
+  options: { holds?: Holds; signedIn?: boolean; server?: boolean; interactive?: boolean; noteInput?: NoteInput } = {},
+) {
   const remote = new MemoryRemote();
   const contentKey = await randomKey();
   const cli = await deviceOf(remote, CLI_ID, contentKey, options.holds);
@@ -110,6 +128,12 @@ async function setup(options: { holds?: Holds; signedIn?: boolean; server?: bool
     sessions: server ? () => ({ renewSession: () => Promise.reject(new SessionEndedError()) }) : null,
     vaultRemote: server ? () => remote : null,
     chooseSecureStorage: () => Promise.resolve({ keychain: 'available', backend: 'keychain', storage: cli.storage }),
+    ...(options.noteInput === undefined ? {} : { noteInput: options.noteInput }),
+    terminal: {
+      interactive: options.interactive ?? false,
+      ask: () => Promise.reject(new Error('asked')),
+      readStdin: () => Promise.reject(new Error('read as text')),
+    },
     openDataFolder: () =>
       Promise.resolve({
         dataDir: '/home/user/.local/share/mosaic-cli',
@@ -313,5 +337,258 @@ describe('formatNoteCreated', () => {
     [false, 'Created Projects/Idea.md.'],
   ])('given a note created, synced %s, when shown as text, then says where it is', (synced, shown) => {
     expect(formatNoteCreated({ itemId: 'i', path: 'Projects/Idea.md', synced })).toBe(shown);
+  });
+});
+
+/** A note the CLI created and uploaded, holding `bytes`, and the phone holding it too. */
+async function syncedNote(bytes: Uint8Array) {
+  const env = await setup({ noteInput: noteInputOf(bytes).input });
+  await createNote(env.services, warn, { name: 'Groceries' });
+  await editNote(env.services, warn, { note: 'Groceries', stdin: true, input: false });
+  await env.phone.engine.sync();
+  return env;
+}
+
+describe('editNote (UC-19 AF-03)', () => {
+  it('given a CRLF note and a file whose text adds a line with LF breaks, when edited with --from, then only that line is new, the breaks stay CRLF, it syncs once and the phone has it', async () => {
+    // Arrange
+    const env = await syncedNote(encoder.encode('# List\r\nmilk\r\n'));
+    const { input, readFile } = noteInputOf(encoder.encode('# List\nmilk\neggs\n'));
+    const services = { ...env.services, noteInput: input };
+
+    // Act
+    const report = await editNote(services, warn, { note: 'groceries.md', from: 'list.md', input: false });
+
+    // Assert
+    expect(readFile).toHaveBeenCalledExactlyOnceWith('list.md');
+    expect(report).toEqual({
+      itemId: expect.any(String) as string,
+      path: 'Groceries.md',
+      changed: true,
+      outcome: 'saved',
+      conflictCopy: null,
+      synced: true,
+    });
+    expect(await text(env.cli.vault, 'Groceries.md')).toBe('# List\r\nmilk\r\neggs\r\n');
+    await env.phone.engine.sync();
+    expect(await text(env.phone.vault, 'Groceries.md')).toBe('# List\r\nmilk\r\neggs\r\n');
+  });
+
+  it('given the editor, when the note is edited at a terminal, then the editor gets its bytes and what it saved is the note', async () => {
+    // Arrange
+    const bytes = Uint8Array.from([0xef, 0xbb, 0xbf, ...encoder.encode('olá\tmundo')]);
+    const env = await syncedNote(bytes);
+    const { input, opened, edit } = noteInputOf(Uint8Array.from([0xef, 0xbb, 0xbf, ...encoder.encode('olá\tmundo!')]));
+
+    // Act
+    const report = await editNote(
+      { ...env.services, noteInput: input, terminal: { ...env.services.terminal, interactive: true } },
+      warn,
+      {
+        note: 'Groceries',
+        input: true,
+      },
+    );
+
+    // Assert
+    expect(opened).toEqual([bytes]);
+    expect(edit).toHaveBeenCalledWith('Groceries.md', bytes);
+    expect(report).toMatchObject({ changed: true, synced: true });
+    expect([...(await env.cli.vault.read('Groceries.md'))]).toEqual([
+      0xef,
+      0xbb,
+      0xbf,
+      ...encoder.encode('olá\tmundo!'),
+    ]);
+  });
+
+  it('given the same text, when edited with --stdin, then nothing is saved and nothing syncs', async () => {
+    // Arrange
+    const env = await syncedNote(encoder.encode('milk\r\n'));
+    const { input } = noteInputOf(encoder.encode('milk\n'));
+    const sync = vi.spyOn(SyncEngine.prototype, 'sync');
+
+    // Act
+    const report = await editNote({ ...env.services, noteInput: input }, warn, {
+      note: 'Groceries',
+      stdin: true,
+      input: false,
+    });
+
+    // Assert
+    expect(report).toMatchObject({ changed: false, outcome: 'unchanged', synced: false });
+    expect(sync).not.toHaveBeenCalled();
+    expect(await text(env.cli.vault, 'Groceries.md')).toBe('milk\r\n');
+    sync.mockRestore();
+  });
+
+  it('given --no-input, when edited without --from or --stdin, then it fails naming them and opens nothing (FR-CL-10)', async () => {
+    // Arrange
+    const { input, edit } = noteInputOf(new Uint8Array());
+    const { services } = await setup({ noteInput: input, interactive: true });
+
+    // Act
+    const act = editNote(services, warn, { note: 'Groceries', input: false });
+
+    // Assert
+    await expect(act).rejects.toMatchObject({
+      code: 'usage',
+      message: expect.stringMatching(/--from <file>.*--stdin/u) as string,
+    });
+    expect(edit).not.toHaveBeenCalled();
+    expect(exitCodeFor('usage')).toBe(2);
+  });
+
+  it('given no terminal, when edited without --from or --stdin, then it fails naming them', async () => {
+    const { services } = await setup({ noteInput: noteInputOf(new Uint8Array()).input, interactive: false });
+
+    await expect(editNote(services, warn, { note: 'Groceries', input: true })).rejects.toMatchObject({
+      code: 'usage',
+      message: expect.stringMatching(/--from <file>.*--stdin/u) as string,
+    });
+  });
+
+  it('given no editor set, when edited at a terminal, then it fails naming $VISUAL, $EDITOR and the options', async () => {
+    const { services } = await setup({ noteInput: noteInputOf(new Uint8Array(), null).input, interactive: true });
+
+    await expect(editNote(services, warn, { note: 'Groceries', input: true })).rejects.toMatchObject({
+      code: 'usage',
+      message: expect.stringMatching(/VISUAL.*EDITOR.*--from.*--stdin/u) as string,
+    });
+  });
+
+  it('given --from and --stdin, when edited, then it fails saying to give one', async () => {
+    const { services } = await setup({ noteInput: noteInputOf(new Uint8Array()).input });
+
+    await expect(
+      editNote(services, warn, { note: 'Groceries', from: 'a.md', stdin: true, input: false }),
+    ).rejects.toMatchObject({ code: 'usage' });
+  });
+
+  it('given a note that is not there, when edited, then it fails with code note-not-found, exit 2', async () => {
+    // Arrange
+    const { services } = await setup({ noteInput: noteInputOf(encoder.encode('x')).input });
+
+    // Act
+    const act = editNote(services, warn, { note: 'Missing', stdin: true, input: false });
+
+    // Assert
+    await expect(act).rejects.toMatchObject({ code: 'note-not-found' });
+    expect(exitCodeFor('note-not-found')).toBe(2);
+  });
+
+  it('given a note in a folder, when named with its path in another case and without .md, then it is the one edited', async () => {
+    // Arrange
+    const env = await setup({ noteInput: noteInputOf(encoder.encode('done')).input });
+    await createNote(env.services, warn, { name: 'Idea', folder: 'Projects' });
+
+    // Act
+    const report = await editNote(env.services, warn, { note: 'projects/idea', stdin: true, input: false });
+
+    // Assert
+    expect(report.path).toBe('Projects/Idea.md');
+    expect(await text(env.cli.vault, 'Projects/Idea.md')).toBe('done');
+  });
+
+  it("given the note changed by the phone on the same lines, when edited from an older copy, then the note is the edit and the phone's version is a conflict copy (AF-01)", async () => {
+    // Arrange
+    const env = await syncedNote(encoder.encode('milk\n'));
+    await env.phone.vault.write('Groceries.md', encoder.encode('bread\n'));
+    const phoneItem = await new RecordStoreSyncItems(env.phone.store, { vault: env.phone.vault }).itemAt(
+      'Groceries.md',
+    );
+    await env.phone.engine.save({
+      itemId: phoneItem ?? '',
+      kind: 'note',
+      name: 'Groceries.md',
+      body: encoder.encode('bread\n'),
+    });
+    await env.phone.engine.sync();
+    // The CLI pulls the phone's change while its editor is open.
+    const { input } = noteInputOf(encoder.encode('eggs\n'));
+    input.readStdin = vi.fn(async () => {
+      await env.cli.engine.sync();
+      return encoder.encode('eggs\n');
+    });
+
+    // Act
+    const report = await editNote({ ...env.services, noteInput: input }, warn, {
+      note: 'Groceries',
+      stdin: true,
+      input: false,
+    });
+
+    // Assert
+    expect(report).toMatchObject({ outcome: 'conflict-copy', synced: true });
+    expect(await text(env.cli.vault, 'Groceries.md')).toBe('eggs\n');
+    expect(report.conflictCopy).toMatch(/^Groceries \(conflict copy from .+, \d{4}-\d{2}-\d{2}\)\.md$/u);
+    expect(await text(env.cli.vault, report.conflictCopy ?? '')).toBe('bread\n');
+  });
+
+  it('given an agent device, when a note is edited, then it is refused and nothing is read', async () => {
+    // Arrange
+    const { input, readStdin } = noteInputOf(encoder.encode('x'));
+    const { services } = await setup({ holds: 'agent', noteInput: input });
+
+    // Act
+    const act = editNote(services, warn, { note: 'Groceries', stdin: true, input: false });
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(AgentDeviceRefusedError);
+    expect(readStdin).not.toHaveBeenCalled();
+  });
+
+  it('given a locked vault, when a note is edited, then it asks to unlock it first', async () => {
+    const { services } = await setup({ holds: 'nothing', noteInput: noteInputOf(encoder.encode('x')).input });
+
+    await expect(editNote(services, warn, { note: 'Groceries', stdin: true, input: false })).rejects.toBeInstanceOf(
+      VaultLockedError,
+    );
+  });
+
+  it('given the server unreachable, when a note is edited, then it is saved, waits to upload, and the warning holds none of it', async () => {
+    // Arrange
+    const env = await syncedNote(encoder.encode('milk'));
+    env.remote.failNext('listChanges', new RemoteUnavailableError());
+    const warned = vi.fn();
+
+    // Act
+    const report = await editNote(
+      { ...env.services, noteInput: noteInputOf(encoder.encode('secret words')).input },
+      warned,
+      {
+        note: 'Groceries',
+        stdin: true,
+        input: false,
+      },
+    );
+
+    // Assert
+    expect(report).toMatchObject({ changed: true, synced: false });
+    expect(await text(env.cli.vault, 'Groceries.md')).toBe('secret words');
+    expect(warned).toHaveBeenCalledExactlyOnceWith('sync-pending', expect.stringContaining('next sync') as string);
+    expect(JSON.stringify(warned.mock.calls)).not.toMatch(/secret|Groceries/u);
+  });
+});
+
+describe('formatNoteEdited', () => {
+  it.each([
+    [{ changed: false, outcome: 'unchanged', conflictCopy: null, synced: false }, 'No change to Idea.md.'],
+    [{ changed: true, outcome: 'saved', conflictCopy: null, synced: true }, 'Saved Idea.md and uploaded it.'],
+    [
+      { changed: true, outcome: 'merged', conflictCopy: null, synced: false },
+      'Saved Idea.md, merged with a change found in it.',
+    ],
+    [
+      {
+        changed: true,
+        outcome: 'conflict-copy',
+        conflictCopy: 'Idea (conflict copy from Phone, 2026-12-05).md',
+        synced: true,
+      },
+      'Saved Idea.md and uploaded it. It had changed on the same lines: that version is Idea (conflict copy from Phone, 2026-12-05).md.',
+    ],
+  ] as const)('given %j, when shown, then says %j', (report, message) => {
+    expect(formatNoteEdited({ itemId: 'id', path: 'Idea.md', ...report })).toBe(message);
   });
 });

@@ -88,12 +88,48 @@ export async function createNote(page: Page, name: string, text: string, folder?
   await write(page, name, text);
 }
 
-/** Replaces the open note's text with `text`, waiting until its file holds it. */
+/** Types `text` where the cursor is, as the keyboard does: a line break is Enter. */
+export async function typeText(page: Page, text: string) {
+  const lines = text.split('\n');
+  for (const [index, line] of lines.entries()) {
+    if (index > 0) {
+      await page.keyboard.press('Enter');
+    }
+    if (line !== '') {
+      await page.keyboard.insertText(line);
+    }
+  }
+}
+
+/** Replaces the open note's text with `text` from the keyboard, waiting until its file holds it. */
 export async function write(page: Page, name: string, text: string) {
   const editor = editorOf(page, name);
   await expect(editor).toBeFocused();
-  await editor.fill(text);
+  await page.keyboard.press('ControlOrMeta+A');
+  await page.keyboard.press('Backspace');
+  await typeText(page, text);
   await expect(page.getByRole('status').filter({ hasText: /^Saved\.$/u })).toBeVisible();
+}
+
+/**
+ * The text of the open note's editor, its Markdown as the file holds it: live preview hides marks on screen, so it is
+ * read from the editor's state. CodeMirror keeps no public way to it outside its bundle; its DOM holds its view
+ * (`cmTile`, @codemirror/view 6.44), which this fails loudly without.
+ */
+export async function noteText(page: Page, name: string): Promise<string> {
+  return editorOf(page, name).evaluate((content) => {
+    const view = (content as { cmTile?: { root?: { view?: { state: { doc: { toString(): string } } } } } }).cmTile?.root
+      ?.view;
+    if (view === undefined) {
+      throw new Error('The editor view is not where @codemirror/view kept it: update noteText.');
+    }
+    return view.state.doc.toString();
+  });
+}
+
+/** Waits until the open note `name` holds `text`. */
+export async function expectNoteText(page: Page, name: string, text: string, timeout = 5_000) {
+  await expect.poll(() => noteText(page, name), { timeout }).toBe(text);
 }
 
 /** Opens the note at `name` in the file tree once it is there, and answers its editor. */

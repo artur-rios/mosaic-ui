@@ -298,5 +298,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   (`templates-folder-not-set`, `template-not-found`), and an unreachable server leaves the note waiting with a
   `sync-pending` warning. `mosaic note templates-folder <folder>` sets the templates folder and `mosaic note templates`
   lists its templates (`--json`: `{"folder","templates"}`). An agent device is refused.
+- Writing a note (UC-19): a note opens in a Markdown editor (CodeMirror 6). In live preview, the default, formatting
+  shows as you type and the Markdown marks show only on the line being written; edit mode shows the Markdown as typed.
+  Read (or Ctrl+E) shows the note rendered and goes back in one action; HTML in a note is not run or shown, links keep
+  only web, mail and in-note addresses, and images load nothing, standing as their description. A formatting toolbar
+  (bold, italic, strikethrough, inline code, heading, lists, task list, quote, link, code block) writes plain Markdown
+  at the selection; it is one tab stop, moved along with the arrow keys, and Ctrl+B, Ctrl+I and Ctrl+K are shortcuts.
+  The note is saved a moment after typing stops, when the editor loses focus, when the notes close and when the page
+  is hidden, only when its text changed, and only the bytes of what changed are written: CRLF or LF line breaks, a
+  last line with or without a break, a BOM, tabs and every other byte stay as they were.
+- A change from another device or app while a note is open is merged into it three-way with what was typed, the
+  cursor staying where it was, and the note says so; when both changed the same lines the note keeps what was typed
+  and the other version is saved beside it as `<note> (conflict copy from <device>, <date>).md`. A save that fails
+  keeps the text and says why (no permission, the disk or the browser's storage full, the vault folder gone, the
+  vault locked), and is tried again at the next change.
+- Settings (`/settings`), linked from the header: the writing mode (live preview, or edit mode with read mode) and
+  whether the formatting toolbar shows, kept on this device only.
+- `mosaic note edit <note> [--from <file> | --stdin]` writes a note from the CLI: without either it opens `$VISUAL`,
+  else `$EDITOR`, on a private copy (a folder and file only the user can read, removed when the editor exits), which
+  needs a terminal; with `--no-input` or without one it exits 2 naming `--from` and `--stdin`. The note is found by
+  its path in any case, `.md` optional (`note-not-found`, exit 2), and saved only when its text changed, byte for byte
+  outside the changes, then synced once (`--json`: `{"itemId","path","changed","outcome","conflictCopy","synced"}`).
+  An agent device is refused.
 - The local database's third migration, `0002_vault_file`: the vault folder's index (each note file's path, item,
   modification time and hash), and a sync record's body may be empty when its note is a file.

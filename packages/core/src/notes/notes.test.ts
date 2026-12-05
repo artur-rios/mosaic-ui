@@ -1,14 +1,24 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { VaultLockedError } from '../pairing/errors';
+import { FakeClock } from '../testing/fake-clock';
 import type { RecordStore } from '../storage/record-store';
-import { SyncEngine } from '../sync/sync-engine';
+import { appSetting } from '../storage/schema';
+import { ItemChangedError, SyncEngine } from '../sync/sync-engine';
 import { RecordStoreSyncItems } from '../sync/sync-items';
 import { createMemoryRecordStore } from '../testing/memory-record-store';
 import { MemoryRemote } from '../testing/memory-remote';
 import { MemoryVaultStore } from '../testing/memory-vault-store';
 import { randomKey } from '../vault/vault-crypto';
 import { EntryNameInvalidError, FolderNameInvalidError } from './entry-names';
-import { Notes, TemplateNotFoundError, TemplatesFolderNotSetError } from './notes';
+import {
+  NoteWriteFailedError,
+  Notes,
+  TemplateNotFoundError,
+  TemplatesFolderNotSetError,
+  TOOLBAR_KEY,
+  WRITING_MODE_KEY,
+} from './notes';
 
 const PERSONAL = 'c3333333-0000-4000-8000-000000000000';
 const encoder = new TextEncoder();
@@ -37,6 +47,7 @@ beforeEach(async () => {
     items: () => Promise.resolve(items),
     sync: engine,
     settings: () => Promise.resolve(store),
+    clock: new FakeClock(new Date('2026-12-05T10:00:00.000Z')),
   });
 });
 
@@ -306,7 +317,7 @@ describe('Notes templates (FR-NO-03)', () => {
   });
 });
 
-describe('Notes.read and Notes.write', () => {
+describe('Notes.read', () => {
   it('given a note, when read, then answers its text', async () => {
     // Arrange
     const created = await notes.create({ name: 'Idea', folder: '' });
@@ -318,30 +329,278 @@ describe('Notes.read and Notes.write', () => {
     // Assert
     expect(read).toBe('# Idea\n');
   });
+});
 
-  it('given a note, when written, then its file holds the text and the change waits to upload', async () => {
+const BOM = [0xef, 0xbb, 0xbf];
+
+async function bytes(path: string): Promise<number[]> {
+  return [...(await vault.read(path))];
+}
+
+describe('Notes.open and Notes.save (UC-19)', () => {
+  it('given a note, when opened, then answers its item and its document, the text with LF breaks', async () => {
     // Arrange
-    const created = await notes.create({ name: 'Idea', folder: '' });
+    const created = await notes.create({ name: 'Idea', folder: 'Projects' });
+    await file('Projects/Idea.md', '# Idea\r\n\r\nText.\r\n');
 
     // Act
-    await notes.write('Idea.md', 'typed\n');
+    const opened = await notes.open('Projects/Idea.md');
 
     // Assert
-    expect(await text('Idea.md')).toBe('typed\n');
-    expect(await items.get(created.itemId)).toMatchObject({ pending: true, name: 'Idea.md' });
-    expect(await items.states()).toHaveLength(1);
+    expect(opened.path).toBe('Projects/Idea.md');
+    expect(opened.itemId).toBe(created.itemId);
+    expect(opened.document.text).toBe('# Idea\n\nText.\n');
   });
 
-  it('given a file another app wrote, when written, then it becomes an item in place', async () => {
+  it('given a file another app wrote, when opened, then it has no item yet', async () => {
     // Arrange
     await file('From Obsidian.md', 'old');
 
     // Act
-    await notes.write('From Obsidian.md', 'new');
+    const opened = await notes.open('From Obsidian.md');
+
+    // Assert
+    expect(opened.itemId).toBeNull();
+  });
+
+  it('given a word typed in a note with a BOM and CRLF breaks, when saved, then only that word changes in the file and it waits to upload (FR-NO-08)', async () => {
+    // Arrange
+    const created = await notes.create({ name: 'Idea', folder: '' });
+    await vault.write('Idea.md', Uint8Array.from([...BOM, ...encoder.encode('# Idea\r\n\r\nText.')]));
+    const { document } = await notes.open('Idea.md');
+
+    // Act
+    const saved = await notes.save({
+      path: 'Idea.md',
+      base: document,
+      next: document.withText('# Idea\n\nMore text.'),
+    });
+
+    // Assert
+    expect(saved.outcome).toBe('saved');
+    expect(await bytes('Idea.md')).toEqual([...BOM, ...encoder.encode('# Idea\r\n\r\nMore text.')]);
+    expect(saved.document.bytes).toEqual(await vault.read('Idea.md'));
+    expect(await items.get(created.itemId)).toMatchObject({ pending: true, name: 'Idea.md' });
+  });
+
+  it('given no change, when saved, then nothing is written', async () => {
+    // Arrange
+    await notes.create({ name: 'Idea', folder: '' });
+    const { document } = await notes.open('Idea.md');
+    const save = vi.spyOn(engine, 'save');
+
+    // Act
+    const saved = await notes.save({ path: 'Idea.md', base: document, next: document.withText('') });
+
+    // Assert
+    expect(saved).toMatchObject({ outcome: 'unchanged', document });
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('given a file another app wrote, when saved, then it becomes an item in place', async () => {
+    // Arrange
+    await file('From Obsidian.md', 'old');
+    const { document } = await notes.open('From Obsidian.md');
+
+    // Act
+    await notes.save({ path: 'From Obsidian.md', base: document, next: document.withText('new') });
 
     // Assert
     expect((await vault.list()).map((entry) => entry.path)).toEqual(['From Obsidian.md']);
     expect(await text('From Obsidian.md')).toBe('new');
     expect(await items.itemAt('From Obsidian.md')).not.toBeNull();
+  });
+
+  it('given the file changed on disk and nothing typed, when saved, then the new version is taken without writing (AF-01)', async () => {
+    // Arrange
+    await notes.create({ name: 'Idea', folder: '' });
+    const { document } = await notes.open('Idea.md');
+    await file('Idea.md', 'from another device\n');
+    const save = vi.spyOn(engine, 'save');
+
+    // Act
+    const saved = await notes.save({ path: 'Idea.md', base: document, next: document });
+
+    // Assert
+    expect(saved.outcome).toBe('reloaded');
+    expect(saved.document.text).toBe('from another device\n');
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('given the file changed on disk in other lines than those typed, when saved, then both changes are merged into the file (AF-01)', async () => {
+    // Arrange
+    const created = await notes.create({ name: 'List', folder: '' });
+    await engine.save({
+      itemId: created.itemId,
+      kind: 'note',
+      name: 'List.md',
+      body: encoder.encode('a\r\nb\r\nc\r\n'),
+    });
+    const { document } = await notes.open('List.md');
+    await engine.save({
+      itemId: created.itemId,
+      kind: 'note',
+      name: 'List.md',
+      body: encoder.encode('a\r\nb\r\nC\r\n'),
+    });
+
+    // Act
+    const saved = await notes.save({ path: 'List.md', base: document, next: document.withText('A\nb\nc\n') });
+
+    // Assert
+    expect(saved.outcome).toBe('merged');
+    expect(saved.document.text).toBe('A\nb\nC\n');
+    expect(await text('List.md')).toBe('A\r\nb\r\nC\r\n');
+  });
+
+  it('given the file changed on disk in the lines typed, when saved, then the note keeps what was typed and the other version becomes a conflict copy beside it (AF-01, FR-SY-05)', async () => {
+    // Arrange
+    const created = await notes.create({ name: 'List', folder: 'Shopping' });
+    await engine.save({
+      itemId: created.itemId,
+      kind: 'note',
+      name: 'Shopping/List.md',
+      body: encoder.encode('milk\n'),
+    });
+    const { document } = await notes.open('Shopping/List.md');
+    await file('Shopping/List.md', 'bread\n');
+
+    // Act
+    const saved = await notes.save({
+      path: 'Shopping/List.md',
+      base: document,
+      next: document.withText('eggs\n'),
+      by: 'Phone',
+    });
+
+    // Assert
+    expect(saved).toMatchObject({
+      outcome: 'conflict-copy',
+      conflictCopy: 'Shopping/List (conflict copy from Phone, 2026-12-05).md',
+    });
+    expect(saved.document.text).toBe('eggs\n');
+    expect(await text('Shopping/List.md')).toBe('eggs\n');
+    expect(await text('Shopping/List (conflict copy from Phone, 2026-12-05).md')).toBe('bread\n');
+    const copy = await items.itemAt('Shopping/List (conflict copy from Phone, 2026-12-05).md');
+    expect(copy).not.toBeNull();
+    expect(await items.get(copy ?? '')).toMatchObject({ kind: 'note', pending: true });
+  });
+
+  it('given a conflict copy of that name already and a device name the vault cannot hold, when another is made, then it takes a free, valid name', async () => {
+    // Arrange
+    await notes.create({ name: 'List', folder: '' });
+    await file('List (conflict copy from A-B, 2026-12-05).md', 'first copy\n');
+    await file('List.md', 'milk\n');
+    const { document } = await notes.open('List.md');
+    await file('List.md', 'bread\n');
+
+    // Act
+    const saved = await notes.save({ path: 'List.md', base: document, next: document.withText('eggs\n'), by: 'A/B' });
+
+    // Assert
+    expect(saved.conflictCopy).toBe('List (conflict copy from A-B, 2026-12-05) 2.md');
+    expect(await text('List (conflict copy from A-B, 2026-12-05) 2.md')).toBe('bread\n');
+  });
+
+  it('given a change arriving while the note is saved, when the save is refused as changed, then it reads the file again and merges', async () => {
+    // Arrange
+    const created = await notes.create({ name: 'List', folder: '' });
+    await engine.save({ itemId: created.itemId, kind: 'note', name: 'List.md', body: encoder.encode('a\nb\nc\n') });
+    const { document } = await notes.open('List.md');
+    const save = engine.save.bind(engine);
+    vi.spyOn(engine, 'save').mockImplementationOnce(async () => {
+      await save({ itemId: created.itemId, kind: 'note', name: 'List.md', body: encoder.encode('a\nb\nC\n') });
+      throw new ItemChangedError();
+    });
+
+    // Act
+    const saved = await notes.save({ path: 'List.md', base: document, next: document.withText('A\nb\nc\n') });
+
+    // Assert
+    expect(saved.outcome).toBe('merged');
+    expect(await text('List.md')).toBe('A\nb\nC\n');
+  });
+
+  it('given a locked vault, when saved, then it fails as locked', async () => {
+    // Arrange
+    await file('Idea.md', 'old');
+    const { document } = await notes.open('Idea.md');
+    const locked = new Notes({
+      vault: () => Promise.resolve(vault),
+      items: () => Promise.resolve(items),
+      sync: { save: () => Promise.reject(new VaultLockedError()) },
+      settings: () => Promise.resolve(store),
+    });
+
+    // Act
+    const saving = locked.save({ path: 'Idea.md', base: document, next: document.withText('new') });
+
+    // Assert
+    await expect(saving).rejects.toBeInstanceOf(VaultLockedError);
+  });
+
+  it.each([
+    [Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' }), 'permission'],
+    [Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }), 'disk-full'],
+    [new DOMException('The quota has been exceeded.', 'QuotaExceededError'), 'quota'],
+    [new DOMException('A requested file or directory could not be found.', 'NotFoundError'), 'folder-missing'],
+    [new Error('No such file or directory (os error 2)'), 'folder-missing'],
+    [new Error('failed to write: Permission denied (os error 13)'), 'permission'],
+    [new Error('No space left on device (os error 28)'), 'disk-full'],
+    [new Error('database or disk is full'), 'disk-full'],
+    [new Error('wrapped', { cause: Object.assign(new Error('x'), { code: 'EROFS' }) }), 'permission'],
+    ['something else', 'unknown'],
+  ])(
+    'given the write fails with %s, when saved, then it fails saying why without the note (AF-02)',
+    async (error, problem) => {
+      // Arrange
+      await notes.create({ name: 'Secret plan', folder: '' });
+      const { document } = await notes.open('Secret plan.md');
+      vi.spyOn(engine, 'save').mockRejectedValueOnce(error);
+
+      // Act
+      const saving = notes.save({ path: 'Secret plan.md', base: document, next: document.withText('the secret') });
+
+      // Assert
+      await expect(saving).rejects.toBeInstanceOf(NoteWriteFailedError);
+      await expect(saving).rejects.toMatchObject({ code: 'note-write-failed', problem });
+      await expect(saving).rejects.not.toHaveProperty('message', expect.stringMatching(/Secret|secret/u));
+    },
+  );
+});
+
+describe('Notes writing settings (FR-NO-07)', () => {
+  it('given nothing chosen, when the writing settings are read, then live preview with the toolbar', async () => {
+    // Act
+    const settings = await notes.writingSettings();
+
+    // Assert
+    expect(settings).toEqual({ mode: 'live-preview', toolbar: true });
+  });
+
+  it('given edit mode and no toolbar chosen, when read again, then they are kept on the device and nothing syncs', async () => {
+    // Act
+    await notes.setWritingSettings({ mode: 'edit', toolbar: false });
+    const settings = await notes.writingSettings();
+    await notes.setWritingSettings({ toolbar: true });
+
+    // Assert
+    expect(settings).toEqual({ mode: 'edit', toolbar: false });
+    expect(await notes.writingSettings()).toEqual({ mode: 'edit', toolbar: true });
+    expect(await items.states()).toEqual([]);
+  });
+
+  it('given a stored value it does not know, when read, then the default is used', async () => {
+    // Arrange
+    await store.db.insert(appSetting).values([
+      { key: WRITING_MODE_KEY, value: 'typewriter' },
+      { key: TOOLBAR_KEY, value: 'maybe' },
+    ]);
+
+    // Act
+    const settings = await notes.writingSettings();
+
+    // Assert
+    expect(settings).toEqual({ mode: 'live-preview', toolbar: true });
   });
 });

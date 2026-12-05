@@ -1,19 +1,27 @@
 import { eq } from 'drizzle-orm';
 
-import { MosaicError } from '../errors';
+import { sameBytes } from '../encoding';
+import { isMosaicError, MosaicError } from '../errors';
+import { systemClock, type Clock } from '../platform/clock';
+import { VaultFileNotFoundError } from '../storage/errors';
 import type { RecordStore } from '../storage/record-store';
 import { appSetting } from '../storage/schema';
 import type { VaultStore } from '../storage/vault-store';
-import type { SyncEngine } from '../sync/sync-engine';
+import { ItemChangedError, type SyncEngine } from '../sync/sync-engine';
 import type { RecordStoreSyncItems } from '../sync/sync-items';
+import { mergeText } from '../sync/three-way-merge';
 import {
   checkFolderPath,
   checkNoteName,
+  FORBIDDEN_NAME_CHARACTERS,
   FolderNameInvalidError,
+  isNameTaken,
   isNotePath,
+  MAX_NAME_BYTES,
   noteTitle,
   sameEntryName,
 } from './entry-names';
+import { NoteDocument } from './note-document';
 
 /** A file of the vault as the file tree shows it: a note by its name without `.md`, any other file by its name. */
 export interface VaultTreeFile {
@@ -76,6 +84,140 @@ export class TemplateNotFoundError extends MosaicError {
 /** The device setting that names the templates folder (FR-NO-03): this device's own, like the writing mode (FR-NO-07). */
 export const TEMPLATES_FOLDER_KEY = 'notes.templates-folder';
 
+/** The device setting of the writing mode (FR-NO-07): `live-preview` or `edit`. */
+export const WRITING_MODE_KEY = 'notes.writing-mode';
+
+/** The device setting of the formatting toolbar (FR-NO-06, FR-NO-07): `on` or `off`. */
+export const TOOLBAR_KEY = 'notes.toolbar';
+
+/**
+ * How a note opens (UC-19 step 1): in live preview, formatting shown as typed outside the line being edited (FR-NO-04),
+ * or in edit mode, the Markdown as it is, with one action to read it rendered (FR-NO-05).
+ */
+export type WritingMode = 'live-preview' | 'edit';
+
+/** This device's writing settings (FR-NO-07): kept on the device, never synced. */
+export interface WritingSettings {
+  mode: WritingMode;
+  /** Whether the formatting toolbar shows (FR-NO-06). */
+  toolbar: boolean;
+}
+
+export const DEFAULT_WRITING_SETTINGS: WritingSettings = { mode: 'live-preview', toolbar: true };
+
+/** A note opened for writing (UC-19): its path, its item (null for a file another app wrote) and its file. */
+export interface OpenedNote {
+  path: string;
+  itemId: string | null;
+  document: NoteDocument;
+}
+
+export interface SaveNoteInput {
+  path: string;
+  /** The file as it was when the change was made: the merge base when the file changed since (AF-01). */
+  base: NoteDocument;
+  /** The file to write: the base with the User's text (`base.withText`), or bytes the User gave whole (the CLI). */
+  next: NoteDocument;
+  /** Who wrote a change found on disk, for its conflict copy's name: the device that signed it, or another app. */
+  by?: string;
+}
+
+/**
+ * What saving did: nothing changed (`unchanged`); the file is the User's (`saved`); the file had changed and nothing
+ * was typed, so the change is taken as it is (`reloaded`); the change was merged with what was typed (`merged`); or
+ * both changed the same lines, so the note keeps what was typed and the other version is a conflict copy beside it
+ * (`conflict-copy`, FR-SY-05). `document` is the file as it is now.
+ */
+export interface NoteSaveResult {
+  outcome: 'unchanged' | 'saved' | 'reloaded' | 'merged' | 'conflict-copy';
+  document: NoteDocument;
+  /** The conflict copy's path, when one was made. */
+  conflictCopy?: string;
+}
+
+/** Why a note's file could not be written (UC-19 AF-02). */
+export type NoteWriteProblem = 'permission' | 'disk-full' | 'quota' | 'folder-missing' | 'unknown';
+
+const WRITE_PROBLEM_TEXT: Readonly<Record<NoteWriteProblem, string>> = {
+  permission: 'The note cannot be written: this device does not allow writing to the vault folder.',
+  'disk-full': 'The note cannot be written: the disk is full.',
+  quota: "The note cannot be written: the browser's storage for Mosaic is full.",
+  'folder-missing': 'The note cannot be written: the vault folder is gone.',
+  unknown: 'The note cannot be written to the vault folder.',
+};
+
+/** UC-19 AF-02: the note's file could not be written, and why. The message never names the note. */
+export class NoteWriteFailedError extends MosaicError {
+  constructor(
+    readonly problem: NoteWriteProblem,
+    options?: ErrorOptions,
+  ) {
+    super('note-write-failed', WRITE_PROBLEM_TEXT[problem], options);
+  }
+}
+
+const PERMISSION_CODES = new Set(['EACCES', 'EPERM', 'EROFS']);
+const FULL_CODES = new Set(['ENOSPC', 'EDQUOT']);
+const MISSING_CODES = new Set(['ENOENT', 'ENOTDIR']);
+
+/**
+ * Why a write failed, from what each platform throws: Node.js's error codes (the CLI), the Origin Private File System's
+ * DOMException names (the web), the operating system's error text through Tauri's plugins (`os error 13`), and SQLite's
+ * full disk. The error's causes are read too.
+ */
+export function noteWriteProblemOf(error: unknown): NoteWriteProblem {
+  for (let cause = error, depth = 0; cause !== undefined && cause !== null && depth < 5; depth++) {
+    const problem = problemOfOne(cause);
+    if (problem !== 'unknown') {
+      return problem;
+    }
+    cause = (cause as { cause?: unknown }).cause;
+  }
+  return 'unknown';
+}
+
+function problemOfOne(error: unknown): NoteWriteProblem {
+  const { code, name, message } = error as { code?: unknown; name?: unknown; message?: unknown };
+  if (typeof code === 'string') {
+    if (PERMISSION_CODES.has(code)) {
+      return 'permission';
+    }
+    if (FULL_CODES.has(code)) {
+      return 'disk-full';
+    }
+    if (MISSING_CODES.has(code)) {
+      return 'folder-missing';
+    }
+  }
+  switch (name) {
+    case 'QuotaExceededError':
+      return 'quota';
+    case 'NotAllowedError':
+    case 'SecurityError':
+    case 'NoModificationAllowedError':
+      return 'permission';
+    case 'NotFoundError':
+      return 'folder-missing';
+  }
+  const text = typeof message === 'string' ? message : typeof error === 'string' ? error : '';
+  if (/os error (?:1|13|30)\b|permission denied|read-only file system/iu.test(text)) {
+    return 'permission';
+  }
+  if (/os error (?:28|122)\b|no space left|disk is full|disk full/iu.test(text)) {
+    return 'disk-full';
+  }
+  if (/os error (?:2|3|20)\b|no such file or directory|cannot find the path/iu.test(text)) {
+    return 'folder-missing';
+  }
+  if (/quota/iu.test(text)) {
+    return 'quota';
+  }
+  return 'unknown';
+}
+
+/** How many times a save refused because a change arrived meanwhile reads the file again before it gives up. */
+const SAVE_ATTEMPTS = 4;
+
 export interface NotesOptions {
   /** The vault folder (UC-18: the platform's, until UC-54 lets the User choose). */
   vault: () => Promise<VaultStore>;
@@ -85,6 +227,8 @@ export interface NotesOptions {
   sync: Pick<SyncEngine, 'save'>;
   /** The device's settings, where the templates folder is kept. */
   settings: () => Promise<RecordStore>;
+  /** The date a conflict copy is named after. */
+  clock?: Clock;
 }
 
 const decoder = new TextDecoder();
@@ -138,6 +282,38 @@ function namesIn(folder: string, paths: readonly string[]): string[] {
   return [...names];
 }
 
+/** A device's name as a file name can hold it: the characters FR-NO-17 forbids become hyphens. */
+function safeDeviceName(name: string): string {
+  let safe = '';
+  for (const character of name) {
+    safe += FORBIDDEN_NAME_CHARACTERS.includes(character) || character.charCodeAt(0) < 0x20 ? '-' : character;
+  }
+  safe = safe.trim();
+  return safe === '' ? 'another device' : safe;
+}
+
+function utf8Bytes(text: string): number {
+  return encoder.encode(text).length;
+}
+
+/**
+ * The conflict copy's file name among `siblings`: `<title> (conflict copy from <device>, <date>).md`, then ` 2`, ` 3`…
+ * before `.md` while taken, the title shortened when the name would pass 255 bytes (FR-NO-17).
+ */
+export function conflictCopyName(title: string, device: string, date: string, siblings: readonly string[]): string {
+  for (let n = 1; ; n++) {
+    const tail = ` (conflict copy from ${device}, ${date})${n === 1 ? '' : ` ${String(n)}`}.md`;
+    let head = title;
+    while (head !== '' && utf8Bytes(head + tail) > MAX_NAME_BYTES) {
+      head = Array.from(head).slice(0, -1).join('');
+    }
+    const name = head + tail;
+    if (!isNameTaken(name, siblings)) {
+      return checkNoteName(name, siblings);
+    }
+  }
+}
+
 /**
  * The vault's notes (UC-18): the file tree, creating a note in a folder, blank or from a template, and, until the editor
  * of UC-19, reading and writing a note's text. A note is a Markdown file of the vault folder that syncs as an item of
@@ -173,29 +349,155 @@ export class Notes {
     return decoder.decode(await (await this.options.vault()).read(path));
   }
 
+  /** Opens a note for writing (UC-19 step 1): its file as a document, and its item. */
+  async open(path: string): Promise<OpenedNote> {
+    const document = NoteDocument.decode(await (await this.options.vault()).read(path));
+    const itemId = await (await this.options.items()).itemAt(path);
+    return { path, itemId, document };
+  }
+
   /**
-   * Saves a note's text and queues its upload: the plain editor's save until UC-19. A file another app wrote becomes an
-   * item where it is.
+   * Saves a note (UC-19 step 3, FR-NO-08), only when it changed, and queues its upload. The file on disk is read first:
+   * when it is no longer `base`, another device or app changed it while it was open (AF-01), and that change is taken
+   * (nothing typed), merged three-way with what was typed, or, where both changed the same lines, kept as a conflict
+   * copy named after `by` and the date while the note keeps what was typed (FR-SY-05). A file another app wrote becomes
+   * an item where it is. A write that fails throws NoteWriteFailedError saying why (AF-02); the vault's other errors
+   * (locked, no key) pass as they are.
    */
-  async write(path: string, text: string): Promise<void> {
-    const body = encoder.encode(text);
+  async save({ path, base, next, by = 'another app' }: SaveNoteInput): Promise<NoteSaveResult> {
+    try {
+      for (let attempt = 1; ; attempt++) {
+        try {
+          return await this.saveOnce(path, base, next, by);
+        } catch (error) {
+          if (!(error instanceof ItemChangedError) || attempt >= SAVE_ATTEMPTS) {
+            throw error;
+          }
+        }
+      }
+    } catch (error) {
+      if (isMosaicError(error) && !(error instanceof VaultFileNotFoundError)) {
+        throw error;
+      }
+      throw new NoteWriteFailedError(noteWriteProblemOf(error), { cause: error });
+    }
+  }
+
+  private async saveOnce(path: string, base: NoteDocument, next: NoteDocument, by: string): Promise<NoteSaveResult> {
+    const vault = await this.options.vault();
+    const disk = await this.onDisk(vault, path);
+    if (disk === null || sameBytes(disk, base.bytes)) {
+      if (sameBytes(next.bytes, base.bytes)) {
+        return { outcome: 'unchanged', document: base };
+      }
+      await this.write(vault, path, next.bytes, disk === null ? undefined : base.bytes);
+      return { outcome: 'saved', document: next };
+    }
+    const current = NoteDocument.decode(disk);
+    if (sameBytes(next.bytes, base.bytes)) {
+      return { outcome: 'reloaded', document: current };
+    }
+    const merged = mergeText(base.text, next.text, current.text);
+    if (!merged.conflicted) {
+      const document = current.withText(merged.text);
+      if (document !== current) {
+        await this.write(vault, path, document.bytes, current.bytes);
+      }
+      return { outcome: 'merged', document };
+    }
+    await this.write(vault, path, next.bytes, current.bytes);
+    const conflictCopy = await this.writeConflictCopy(vault, path, current.bytes, by);
+    return { outcome: 'conflict-copy', document: next, conflictCopy };
+  }
+
+  /** The file's bytes, or null when it is gone, which writing makes again. */
+  private async onDisk(vault: VaultStore, path: string): Promise<Uint8Array | null> {
+    try {
+      return await vault.read(path);
+    } catch (error) {
+      if (error instanceof VaultFileNotFoundError) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Writes a note's file and queues its upload, refused with ItemChangedError when its item no longer holds `expected`.
+   * A file another app wrote becomes an item where it is.
+   */
+  private async write(vault: VaultStore, path: string, body: Uint8Array, expected?: Uint8Array): Promise<void> {
     const itemId = await (await this.options.items()).itemAt(path);
     if (itemId === null) {
       // Written first, so the index takes the file in place rather than moving it aside as someone else's.
-      await (await this.options.vault()).write(path, body);
+      await vault.write(path, body);
     }
-    await this.options.sync.save({ ...(itemId === null ? {} : { itemId }), kind: 'note', name: path, body });
+    await this.options.sync.save({
+      ...(itemId === null ? {} : { itemId, ...(expected === undefined ? {} : { expectedBody: expected }) }),
+      kind: 'note',
+      name: path,
+      body,
+    });
   }
 
-  /** The templates folder, or null when none is set. */
-  async templatesFolder(): Promise<string | null> {
+  /**
+   * Writes `body` as a conflict copy beside the note at `path` (FR-SY-05, UC-16): `<note> (conflict copy from <by>,
+   * <date>).md`, numbered when that is taken, a new note that syncs like any other. Answers its path.
+   */
+  private async writeConflictCopy(vault: VaultStore, path: string, body: Uint8Array, by: string): Promise<string> {
+    const slash = path.lastIndexOf('/');
+    const folder = slash === -1 ? '' : path.slice(0, slash);
+    const siblings = (await vault.list(folder === '' ? undefined : folder)).map(
+      (entry) => entry.path.slice(folder === '' ? 0 : folder.length + 1).split('/')[0] ?? '',
+    );
+    const date = (this.options.clock ?? systemClock).now().toISOString().slice(0, 10);
+    const name = conflictCopyName(noteTitle(path), safeDeviceName(by), date, siblings);
+    const copy = folder === '' ? name : `${folder}/${name}`;
+    await this.options.sync.save({ kind: 'note', name: copy, body });
+    return copy;
+  }
+
+  /** This device's writing mode and toolbar (FR-NO-07); the defaults for what was never chosen. */
+  async writingSettings(): Promise<WritingSettings> {
+    const mode = await this.setting(WRITING_MODE_KEY);
+    const toolbar = await this.setting(TOOLBAR_KEY);
+    return {
+      mode: mode === 'live-preview' || mode === 'edit' ? mode : DEFAULT_WRITING_SETTINGS.mode,
+      toolbar: toolbar === 'on' ? true : toolbar === 'off' ? false : DEFAULT_WRITING_SETTINGS.toolbar,
+    };
+  }
+
+  /** Changes this device's writing settings (UC-19 step 4): what is given, kept on the device only. */
+  async setWritingSettings(settings: Partial<WritingSettings>): Promise<void> {
+    if (settings.mode !== undefined) {
+      await this.setSetting(WRITING_MODE_KEY, settings.mode);
+    }
+    if (settings.toolbar !== undefined) {
+      await this.setSetting(TOOLBAR_KEY, settings.toolbar ? 'on' : 'off');
+    }
+  }
+
+  private async setting(key: string): Promise<string | null> {
     const store = await this.options.settings();
     const rows = await store.db
       .select({ value: appSetting.value })
       .from(appSetting)
-      .where(eq(appSetting.key, TEMPLATES_FOLDER_KEY))
+      .where(eq(appSetting.key, key))
       .limit(1);
     return rows[0]?.value ?? null;
+  }
+
+  private async setSetting(key: string, value: string): Promise<void> {
+    const store = await this.options.settings();
+    await store.db
+      .insert(appSetting)
+      .values({ key, value })
+      .onConflictDoUpdate({ target: appSetting.key, set: { value } });
+  }
+
+  /** The templates folder, or null when none is set. */
+  templatesFolder(): Promise<string | null> {
+    return this.setting(TEMPLATES_FOLDER_KEY);
   }
 
   /** Sets the templates folder (AF-02), or clears it with null. The vault's root cannot be it. */
@@ -209,10 +511,7 @@ export class Notes {
     if (path === '') {
       throw new FolderNameInvalidError('empty');
     }
-    await store.db
-      .insert(appSetting)
-      .values({ key: TEMPLATES_FOLDER_KEY, value: path })
-      .onConflictDoUpdate({ target: appSetting.key, set: { value: path } });
+    await this.setSetting(TEMPLATES_FOLDER_KEY, path);
   }
 
   /** The templates folder and its notes, at any depth (FR-NO-03). */

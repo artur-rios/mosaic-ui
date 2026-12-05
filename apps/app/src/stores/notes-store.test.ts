@@ -1,4 +1,14 @@
-import { MosaicError, Notes, RecordStoreSyncItems, SyncEngine, type RecordStore, type SyncState } from '@mosaic/core';
+import {
+  MosaicError,
+  NoteWriteFailedError,
+  Notes,
+  RecordStoreSyncItems,
+  SyncEngine,
+  VaultLockedError,
+  type RecordStore,
+  type RemoteChange,
+  type SyncState,
+} from '@mosaic/core';
 import { createMemoryRecordStore, MemoryRemote, MemoryVaultStore } from '@mosaic/core/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -11,15 +21,28 @@ const SYNCED: SyncState = { status: 'synced', pending: 0, rejected: 0, failure: 
 
 class FakeSync implements NotesSyncSource {
   private readonly listeners = new Set<(state: SyncState) => void>();
+  private readonly changes = new Set<(change: RemoteChange) => void>();
 
   subscribe(listener: (state: SyncState) => void) {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
 
+  onRemoteChange(listener: (change: RemoteChange) => void) {
+    this.changes.add(listener);
+    return () => this.changes.delete(listener);
+  }
+
   emit(state: SyncState) {
     for (const listener of this.listeners) {
       listener(state);
+    }
+  }
+
+  /** Another device's change was applied to a note, as the sync engine says after writing its file. */
+  change(change: RemoteChange) {
+    for (const listener of this.changes) {
+      listener(change);
     }
   }
 }
@@ -29,6 +52,7 @@ let close: () => void;
 let vault: MemoryVaultStore;
 let items: RecordStoreSyncItems;
 let notes: Notes;
+let engine: SyncEngine;
 let sync: FakeSync;
 
 beforeEach(async () => {
@@ -36,7 +60,7 @@ beforeEach(async () => {
   vault = new MemoryVaultStore();
   items = new RecordStoreSyncItems(store, { vault });
   const key = new Uint8Array(32).fill(7);
-  const engine = new SyncEngine({
+  engine = new SyncEngine({
     remote: () => new MemoryRemote(),
     items: () => Promise.resolve(items),
     keys: () => Promise.resolve({ keys: new Map([[PERSONAL, key]]), personalKeyId: PERSONAL }),
@@ -47,6 +71,7 @@ beforeEach(async () => {
     items: () => Promise.resolve(items),
     sync: engine,
     settings: () => Promise.resolve(store),
+    clock: { now: () => new Date('2026-12-05T10:00:00.000Z') },
   });
   sync = new FakeSync();
 });
@@ -273,22 +298,86 @@ describe('createNotesStore', () => {
     expect(notesStore.getState().open?.saving).toBe('saved');
   });
 
-  it('given a save that fails, when the note is edited, then keeps the text and says it is not saved', async () => {
+  it('given a save that fails, when the note is edited, then keeps the text, says why, and saves at the next change (AF-02)', async () => {
     // Arrange
-    const failing = {
-      read: () => Promise.resolve(''),
-      tree: () => notes.tree(),
-      write: () => Promise.reject(new Error('disk full')),
-    } as unknown as Notes;
-    const notesStore = createNotesStore({ notes: () => failing, sync: null, saveDelayMs: 0 });
+    await file('Idea.md', '');
+    const notesStore = createNotesStore({ notes: () => notes, sync: null, saveDelayMs: 60_000 });
     await notesStore.getState().openNote('Idea.md');
+    vi.spyOn(notes, 'save').mockRejectedValueOnce(new NoteWriteFailedError('disk-full'));
+
+    // Act
+    notesStore.getState().edit('kept');
+    await notesStore.getState().flush();
+    const failed = notesStore.getState().open;
+    notesStore.getState().edit('kept and more');
+    await notesStore.getState().flush();
+
+    // Assert
+    expect(failed).toMatchObject({ text: 'kept', saving: 'failed', failure: 'disk-full' });
+    expect(notesStore.getState().open).toMatchObject({ text: 'kept and more', saving: 'saved', failure: null });
+    expect(await text('Idea.md')).toBe('kept and more');
+  });
+
+  it('given a locked vault, when the note is saved, then says the keys are not here and keeps the text', async () => {
+    // Arrange
+    await file('Idea.md', '');
+    const notesStore = createNotesStore({ notes: () => notes, sync: null, saveDelayMs: 60_000 });
+    await notesStore.getState().openNote('Idea.md');
+    vi.spyOn(notes, 'save').mockRejectedValueOnce(new VaultLockedError());
 
     // Act
     notesStore.getState().edit('kept');
     await notesStore.getState().flush();
 
     // Assert
-    expect(notesStore.getState().open).toMatchObject({ text: 'kept', saving: 'failed' });
+    expect(notesStore.getState().open).toMatchObject({ text: 'kept', saving: 'failed', failure: 'locked' });
+  });
+
+  it('given a save that fails for another reason, when saved, then says the vault folder cannot be written', async () => {
+    // Arrange
+    await file('Idea.md', '');
+    const notesStore = createNotesStore({ notes: () => notes, sync: null, saveDelayMs: 60_000 });
+    await notesStore.getState().openNote('Idea.md');
+    vi.spyOn(notes, 'save').mockRejectedValueOnce(new Error('odd'));
+
+    // Act
+    notesStore.getState().edit('kept');
+    await notesStore.getState().flush();
+
+    // Assert
+    expect(notesStore.getState().open).toMatchObject({ saving: 'failed', failure: 'unknown' });
+  });
+
+  it('given the same text typed back, when saved, then nothing is written (FR-NO-08)', async () => {
+    // Arrange
+    await file('Idea.md', 'same');
+    const notesStore = createNotesStore({ notes: () => notes, sync: null, saveDelayMs: 60_000 });
+    await notesStore.getState().openNote('Idea.md');
+    const write = vi.spyOn(engine, 'save');
+
+    // Act
+    notesStore.getState().edit('sam');
+    notesStore.getState().edit('same');
+    await notesStore.getState().flush();
+
+    // Assert
+    expect(write).not.toHaveBeenCalled();
+    expect(notesStore.getState().open?.saving).toBe('saved');
+  });
+
+  it('given a note with CRLF breaks, when typed in and saved, then the breaks stay CRLF (FR-NO-08)', async () => {
+    // Arrange
+    await file('Idea.md', 'one\r\ntwo\r\n');
+    const notesStore = createNotesStore({ notes: () => notes, sync: null, saveDelayMs: 60_000 });
+    await notesStore.getState().openNote('Idea.md');
+
+    // Act
+    notesStore.getState().edit('one\nthree\ntwo\n');
+    await notesStore.getState().flush();
+
+    // Assert
+    expect(notesStore.getState().open?.text).toBe('one\nthree\ntwo\n');
+    expect(await text('Idea.md')).toBe('one\r\nthree\r\ntwo\r\n');
   });
 
   it('given a note in the tree, when opened, then holds its text and name', async () => {
@@ -303,9 +392,14 @@ describe('createNotesStore', () => {
     expect(notesStore.getState().open).toEqual({
       path: 'Projects/Idea.md',
       name: 'Idea',
+      itemId: null,
       text: '# Idea\n',
       saving: 'saved',
+      failure: null,
+      notice: null,
+      external: 0,
     });
+    expect(notesStore.getState().reading).toBe(false);
   });
 
   it('given a note that cannot be read, when opened, then says it is unavailable', async () => {
@@ -338,7 +432,7 @@ describe('createNotesStore', () => {
     expect(notesStore.getState().tree?.files.map((each) => each.name)).toEqual(['Idea', 'New']);
   });
 
-  it('given an open note with unsaved typing, when a sync brings changes, then the typing is kept', async () => {
+  it('given an open note with unsaved typing in the same line, when a sync brings changes, then the typing is kept and the change is a conflict copy', async () => {
     // Arrange
     await file('Idea.md', 'old');
     const notesStore = createNotesStore({ notes: () => notes, sync, saveDelayMs: 60_000 });
@@ -351,6 +445,8 @@ describe('createNotesStore', () => {
 
     // Assert
     expect(notesStore.getState().open?.text).toBe('typing');
+    expect(await text('Idea.md')).toBe('typing');
+    expect(await text('Idea (conflict copy from another app, 2026-12-05).md')).toBe('from another device');
   });
 
   it('given a sync that is not done, when its state changes, then nothing is read again', async () => {
@@ -379,5 +475,189 @@ describe('createNotesStore', () => {
 
     // Assert
     expect(notesStore.getState()).toMatchObject({ tree: null, open: null, creating: null, folders: [] });
+  });
+});
+
+describe('createNotesStore writing a note (UC-19)', () => {
+  async function opened(content: string, path = 'List.md') {
+    const created = await notes.create({ name: path.slice(0, -3), folder: '' });
+    await engine.save({ itemId: created.itemId, kind: 'note', name: path, body: encoder.encode(content) });
+    const notesStore = createNotesStore({ notes: () => notes, sync, saveDelayMs: 60_000 });
+    await notesStore.getState().load();
+    await notesStore.getState().openNote(path);
+    return { notesStore, itemId: created.itemId };
+  }
+
+  /** Another device's version written as sync writes it, then announced. */
+  async function arrives(itemId: string, content: string, path = 'List.md', by = 'Phone') {
+    await engine.save({ itemId, kind: 'note', name: path, body: encoder.encode(content) });
+    sync.change({ itemId, kind: 'note', name: path, by });
+  }
+
+  it('given nothing typed, when another device changes the open note, then the editor shows the new text (AF-01)', async () => {
+    // Arrange
+    const { notesStore, itemId } = await opened('a\nb\n');
+
+    // Act
+    await arrives(itemId, 'a\nB\n');
+
+    // Assert
+    await vi.waitFor(() => {
+      expect(notesStore.getState().open).toMatchObject({ text: 'a\nB\n', saving: 'saved', external: 1 });
+    });
+    expect(notesStore.getState().open?.notice).toEqual({ kind: 'updated', by: 'Phone' });
+  });
+
+  it('given typing in other lines, when another device changes the open note, then its change is merged into the editor and saved (AF-01)', async () => {
+    // Arrange
+    const { notesStore, itemId } = await opened('a\nb\nc\n');
+    notesStore.getState().edit('A\nb\nc\n');
+
+    // Act
+    await arrives(itemId, 'a\nb\nC\n');
+    await vi.waitFor(() => {
+      expect(notesStore.getState().open?.text).toBe('A\nb\nC\n');
+    });
+    await notesStore.getState().flush();
+
+    // Assert
+    expect(notesStore.getState().open).toMatchObject({ saving: 'saved', notice: { kind: 'updated', by: 'Phone' } });
+    expect(await text('List.md')).toBe('A\nb\nC\n');
+  });
+
+  it('given typing in the same lines, when another device changes the open note, then the editor keeps the typing and the other version is a conflict copy (AF-01)', async () => {
+    // Arrange
+    const { notesStore, itemId } = await opened('milk\n');
+    notesStore.getState().edit('eggs\n');
+
+    // Act
+    await arrives(itemId, 'bread\n');
+    await vi.waitFor(() => {
+      expect(notesStore.getState().open?.notice).toEqual({
+        kind: 'conflict-copy',
+        by: 'Phone',
+        copy: 'List (conflict copy from Phone, 2026-12-05).md',
+      });
+    });
+
+    // Assert
+    expect(notesStore.getState().open).toMatchObject({ text: 'eggs\n', saving: 'saved', external: 0 });
+    expect(await text('List.md')).toBe('eggs\n');
+    expect(await text('List (conflict copy from Phone, 2026-12-05).md')).toBe('bread\n');
+    expect(notesStore.getState().tree?.files.map((each) => each.name)).toContain(
+      'List (conflict copy from Phone, 2026-12-05)',
+    );
+  });
+
+  it('given typing while a save merges another change, when it ends, then the typing and the change are both kept', async () => {
+    // Arrange
+    const { notesStore, itemId } = await opened('a\nb\nc\nd\n');
+    notesStore.getState().edit('A\nb\nc\nd\n');
+    await engine.save({ itemId, kind: 'note', name: 'List.md', body: encoder.encode('a\nb\nC\nd\n') });
+    const save = notes.save.bind(notes);
+    vi.spyOn(notes, 'save').mockImplementationOnce(async (input) => {
+      notesStore.getState().edit('A\nb\nc\nD\n');
+      return save(input);
+    });
+
+    // Act
+    await notesStore.getState().flush();
+    await notesStore.getState().flush();
+
+    // Assert
+    expect(notesStore.getState().open?.text).toBe('A\nb\nC\nD\n');
+    expect(await text('List.md')).toBe('A\nb\nC\nD\n');
+  });
+
+  it('given a change to another note, when it arrives, then the open note is left alone', async () => {
+    // Arrange
+    const { notesStore } = await opened('a\n');
+    const read = vi.spyOn(notes, 'save');
+
+    // Act
+    sync.change({ itemId: 'another', kind: 'note', name: 'Other.md', by: 'Phone' });
+
+    // Assert
+    expect(read).not.toHaveBeenCalled();
+    expect(notesStore.getState().open?.notice).toBeNull();
+  });
+
+  it('given the open note renamed on another device, when the change arrives, then it stays open under its new name', async () => {
+    // Arrange
+    const { notesStore, itemId } = await opened('a\n');
+
+    // Act
+    await engine.save({ itemId, kind: 'note', name: 'Groceries.md', body: encoder.encode('a\n') });
+    sync.change({ itemId, kind: 'note', name: 'Groceries.md', by: 'Phone' });
+
+    // Assert
+    await vi.waitFor(() => {
+      expect(notesStore.getState().open).toMatchObject({ path: 'Groceries.md', name: 'Groceries', text: 'a\n' });
+    });
+  });
+
+  it("given the writing settings, when loaded and changed, then they are this device's (FR-NO-07, step 4)", async () => {
+    // Arrange
+    const notesStore = createNotesStore({ notes: () => notes, sync });
+    await notesStore.getState().load();
+    const loaded = notesStore.getState().writing;
+
+    // Act
+    await notesStore.getState().setWriting({ mode: 'edit' });
+    await notesStore.getState().setWriting({ toolbar: false });
+
+    // Assert
+    expect(loaded).toEqual({ mode: 'live-preview', toolbar: true });
+    expect(notesStore.getState().writing).toEqual({ mode: 'edit', toolbar: false });
+    expect(await notes.writingSettings()).toEqual({ mode: 'edit', toolbar: false });
+  });
+
+  it('given writing settings that cannot be kept, when changed, then they apply on screen anyway', async () => {
+    // Arrange
+    const notesStore = createNotesStore({ notes: () => notes, sync });
+    vi.spyOn(notes, 'setWritingSettings').mockRejectedValueOnce(new Error('database gone'));
+
+    // Act
+    await notesStore.getState().setWriting({ toolbar: false });
+
+    // Assert
+    expect(notesStore.getState().writing.toolbar).toBe(false);
+  });
+
+  it('given an open note, when read mode is switched on and off, then it is one action each way (FR-NO-05)', async () => {
+    // Arrange
+    const { notesStore } = await opened('# Title\n');
+
+    // Act
+    notesStore.getState().toggleReading();
+    const reading = notesStore.getState().reading;
+    notesStore.getState().toggleReading();
+
+    // Assert
+    expect(reading).toBe(true);
+    expect(notesStore.getState().reading).toBe(false);
+  });
+
+  it('given writing settings that cannot be read, when loaded, then the defaults stay', async () => {
+    // Arrange
+    const notesStore = createNotesStore({ notes: () => notes, sync });
+    vi.spyOn(notes, 'writingSettings').mockRejectedValueOnce(new Error('database gone'));
+
+    // Act
+    await notesStore.getState().loadWriting();
+
+    // Assert
+    expect(notesStore.getState().writing).toEqual({ mode: 'live-preview', toolbar: true });
+  });
+
+  it('given no vault, when the writing settings are loaded, then the defaults stay', async () => {
+    // Arrange
+    const notesStore = createNotesStore({ notes: null, sync: null });
+
+    // Act
+    await notesStore.getState().loadWriting();
+
+    // Assert
+    expect(notesStore.getState().writing).toEqual({ mode: 'live-preview', toolbar: true });
   });
 });

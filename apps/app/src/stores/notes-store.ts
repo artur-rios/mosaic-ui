@@ -1,14 +1,22 @@
 import {
+  DEFAULT_WRITING_SETTINGS,
   EntryNameInvalidError,
   FolderNameInvalidError,
   isMosaicError,
+  rebaseText,
+  NoteWriteFailedError,
   noteTitle,
   type CreateNoteInput,
   type EntryNameProblem,
+  type NoteDocument,
   type Notes,
+  type NoteSaveResult,
   type NoteTemplates,
+  type NoteWriteProblem,
+  type RemoteChange,
   type SyncState,
   type VaultTreeFolder,
+  type WritingSettings,
 } from '@mosaic/core';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
@@ -29,12 +37,28 @@ export type NotesProblem =
 /** Where the open note's text stands: as in its file, typed and waiting, being saved, or not saved (UC-19 AF-02). */
 export type SavingState = 'saved' | 'unsaved' | 'saving' | 'failed';
 
-/** The note open for writing (UC-18 step 4). */
+/** Why the open note was not saved (UC-19 AF-02): its file could not be written, or the vault's keys are gone. */
+export type SaveFailure = NoteWriteProblem | 'locked';
+
+/**
+ * What a change from elsewhere did to the open note (AF-01): it was taken into the editor, merged with the typing when
+ * there was some, or, where both changed the same lines, kept as a conflict copy beside the note.
+ */
+export type NoteNotice = { kind: 'updated'; by: string } | { kind: 'conflict-copy'; by: string; copy: string };
+
+/** The note open for writing (UC-18 step 4, UC-19). */
 export interface OpenNote {
   path: string;
   name: string;
+  /** Its item; null for a file another app wrote, until it is saved. */
+  itemId: string | null;
+  /** The editor's text, its line breaks LF (the file keeps its own, FR-NO-08). */
   text: string;
   saving: SavingState;
+  failure: SaveFailure | null;
+  notice: NoteNotice | null;
+  /** Counts the times the text changed from elsewhere (AF-01), so the editor takes it in without losing its cursor. */
+  external: number;
 }
 
 export interface NotesState {
@@ -53,7 +77,11 @@ export interface NotesState {
   createProblem: NotesProblem | null;
   busy: boolean;
   open: OpenNote | null;
-  /** Reads the tree and the templates. */
+  /** Whether the open note shows in read mode, rendered (FR-NO-05). */
+  reading: boolean;
+  /** This device's writing mode and toolbar (FR-NO-07). */
+  writing: WritingSettings;
+  /** Reads the tree, the templates and the writing settings. */
   load: () => Promise<void>;
   /** Opens the new-note form on `folder` (`''`: the vault's root). */
   startCreating: (folder: string) => void;
@@ -65,17 +93,29 @@ export interface NotesState {
   openNote: (path: string) => Promise<void>;
   /** The User typed: the text is saved after a pause. */
   edit: (text: string) => void;
-  /** Saves typed text now. */
+  /** Saves typed text now: when the editor loses focus or closes, and before another note opens. */
   flush: () => Promise<void>;
-  /** Reads the tree again, and the open note's text unless typing waits to be saved: after a sync brought changes. */
+  /** Reads the tree again, and takes in a change of the open note's file (AF-01): after a sync brought changes. */
   refresh: () => Promise<void>;
+  /** Switches the open note between read mode and writing, in one action (FR-NO-05). */
+  toggleReading: () => void;
+  /** Reads this device's writing settings. */
+  loadWriting: () => Promise<void>;
+  /** Changes this device's writing settings (UC-19 step 4). */
+  setWriting: (settings: Partial<WritingSettings>) => Promise<void>;
+  /** Takes in another device's change when it is the open note's (AF-01), following it when it was renamed. */
+  receive: (change: RemoteChange) => void;
   /** The device signed out or its session ended: nothing of the vault stays on screen. */
   forget: () => void;
 }
 
-/** The part of sync the notes follow: a finished sync may have brought other devices' changes. */
+/**
+ * The part of sync the notes follow: a finished sync may have brought other devices' changes, and each change applied
+ * to a note says which, so the open note takes it in (UC-19 AF-01).
+ */
 export interface NotesSyncSource {
   subscribe(listener: (state: SyncState) => void): () => void;
+  onRemoteChange(listener: (change: RemoteChange) => void): () => void;
 }
 
 export interface NotesStoreOptions {
@@ -109,45 +149,122 @@ function problemOf(error: unknown): NotesProblem {
   return { kind: 'unavailable' };
 }
 
+function failureOf(error: unknown): SaveFailure {
+  if (error instanceof NoteWriteFailedError) {
+    return error.problem;
+  }
+  return problemOf(error).kind === 'locked' ? 'locked' : 'unknown';
+}
+
+/** Who changed a note when no sync said so: another app, through the vault folder (UC-17). */
+const ANOTHER_APP = 'another app';
+
 function foldersOf(folder: VaultTreeFolder): string[] {
   return folder.folders.flatMap((child) => [child.path, ...foldersOf(child)]);
 }
 
 /**
- * The notes on screen (UC-18): the vault folder's file tree, the new-note form with its folder and template, creating the
- * note and opening it for writing in a plain editor until UC-19's, which saves the text after a pause. A finished sync
- * reads the tree again, and the open note too unless typing waits to be saved.
+ * The notes on screen (UC-18, UC-19): the vault folder's file tree, the new-note form with its folder and template,
+ * creating a note and opening it for writing. The text is saved a pause after typing and whenever the editor asks,
+ * changing only what was typed in the file (FR-NO-08). A change from another device or app that lands in the open note
+ * is taken into the editor, merged with the typing, or kept as a conflict copy (AF-01); a save that fails keeps the text
+ * and says why, and the next change tries again (AF-02).
  */
 export function createNotesStore({ notes, sync, saveDelayMs = 400 }: NotesStoreOptions): StoreApi<NotesState> {
   const store = createStore<NotesState>()((set, get) => {
     let saveTimer: ReturnType<typeof setTimeout> | undefined;
-    let saving: Promise<void> | null = null;
+    /** The open note's file as last read or written: what the editor's text is a change of. */
+    let base: NoteDocument | null = null;
+    /** Saves and takes-in run one at a time, in order. */
+    let chain: Promise<void> = Promise.resolve();
 
     const withTree = async (service: Notes) => {
       const tree = await service.tree();
       set({ tree, folders: foldersOf(tree), loadProblem: null });
     };
 
-    const save = async (): Promise<void> => {
-      clearTimeout(saveTimer);
-      saveTimer = undefined;
-      const open = get().open;
-      if (notes === null || open?.saving !== 'unsaved') {
+    const serial = (work: () => Promise<void>): Promise<void> => {
+      chain = chain.then(work, work);
+      return chain;
+    };
+
+    /** Applies what saving did to the open note, typing done meanwhile included. */
+    const settle = async (service: Notes, path: string, sent: string, result: NoteSaveResult, by: string) => {
+      const now = get().open;
+      if (now?.path !== path) {
         return;
       }
-      set({ open: { ...open, saving: 'saving' } });
-      try {
-        await notes().write(open.path, open.text);
-        const now = get().open;
-        if (now?.path === open.path && now.saving === 'saving') {
-          set({ open: { ...now, saving: now.text === open.text ? 'saved' : 'unsaved' } });
-        }
-      } catch {
-        const now = get().open;
-        if (now?.path === open.path) {
-          set({ open: { ...now, saving: 'failed' } });
+      let { text, external, notice } = now;
+      // What was typed while saving goes onto what the file holds now; where it overlaps the change that landed, the
+      // base stays, so the next save merges the lines and keeps both (AF-01).
+      const rebased = text === sent ? result.document.text : rebaseText(sent, text, result.document.text);
+      if (rebased !== null) {
+        base = result.document;
+        if (rebased !== text) {
+          text = rebased;
+          external += 1;
         }
       }
+      if (result.outcome === 'reloaded' || result.outcome === 'merged') {
+        notice = { kind: 'updated', by };
+      } else if (result.outcome === 'conflict-copy' && result.conflictCopy !== undefined) {
+        notice = { kind: 'conflict-copy', by, copy: result.conflictCopy };
+        await withTree(service);
+      }
+      const saved = rebased !== null && text === result.document.text;
+      set({ open: { ...now, text, external, notice, failure: null, saving: saved ? 'saved' : 'unsaved' } });
+      if (!saved) {
+        schedule();
+      }
+    };
+
+    /** Saves the open note, or only takes in a change of its file when nothing was typed (`force`). */
+    const save = (options: { force?: boolean; by?: string } = {}): Promise<void> =>
+      serial(async () => {
+        clearTimeout(saveTimer);
+        saveTimer = undefined;
+        const open = get().open;
+        if (notes === null || open === null || base === null || (open.saving !== 'unsaved' && options.force !== true)) {
+          return;
+        }
+        const service = notes();
+        const sent = open.text;
+        const by = options.by ?? ANOTHER_APP;
+        set({ open: { ...open, saving: open.saving === 'unsaved' ? 'saving' : open.saving } });
+        try {
+          const result = await service.save({ path: open.path, base, next: base.withText(sent), by });
+          await settle(service, open.path, sent, result, by);
+        } catch (error) {
+          const now = get().open;
+          if (now?.path === open.path) {
+            set({ open: { ...now, saving: 'failed', failure: failureOf(error) } });
+          }
+        }
+      });
+
+    const schedule = () => {
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(() => {
+        void save();
+      }, saveDelayMs);
+    };
+
+    const show = async (service: Notes, path: string) => {
+      const opened = await service.open(path);
+      base = opened.document;
+      set({
+        open: {
+          path: opened.path,
+          name: noteTitle(opened.path),
+          itemId: opened.itemId,
+          text: opened.document.text,
+          saving: 'saved',
+          failure: null,
+          notice: null,
+          external: 0,
+        },
+        reading: false,
+      });
     };
 
     return {
@@ -160,6 +277,8 @@ export function createNotesStore({ notes, sync, saveDelayMs = 400 }: NotesStoreO
       createProblem: null,
       busy: false,
       open: null,
+      reading: false,
+      writing: DEFAULT_WRITING_SETTINGS,
 
       async load() {
         if (notes === null) {
@@ -168,7 +287,7 @@ export function createNotesStore({ notes, sync, saveDelayMs = 400 }: NotesStoreO
         try {
           const service = notes();
           await withTree(service);
-          set({ templates: await service.templates() });
+          set({ templates: await service.templates(), writing: await service.writingSettings() });
         } catch (error) {
           set({ loadProblem: problemOf(error) });
         }
@@ -193,14 +312,7 @@ export function createNotesStore({ notes, sync, saveDelayMs = 400 }: NotesStoreO
           const created = await service.create(input);
           set({ creating: null });
           await withTree(service);
-          set({
-            open: {
-              path: created.path,
-              name: noteTitle(created.path),
-              text: await service.read(created.path),
-              saving: 'saved',
-            },
-          });
+          await show(service, created.path);
           return true;
         } catch (error) {
           set({ createProblem: problemOf(error) });
@@ -229,29 +341,25 @@ export function createNotesStore({ notes, sync, saveDelayMs = 400 }: NotesStoreO
         }
         await get().flush();
         try {
-          const text = await notes().read(path);
-          set({ open: { path, name: noteTitle(path), text, saving: 'saved' }, loadProblem: null });
+          await show(notes(), path);
+          set({ loadProblem: null });
         } catch (error) {
+          base = null;
           set({ open: null, loadProblem: problemOf(error) });
         }
       },
 
       edit(text) {
         const open = get().open;
-        if (open === null) {
+        if (open === null || text === open.text) {
           return;
         }
         set({ open: { ...open, text, saving: 'unsaved' } });
-        clearTimeout(saveTimer);
-        saveTimer = setTimeout(() => {
-          saving = save();
-        }, saveDelayMs);
+        schedule();
       },
 
       async flush() {
-        await saving;
-        saving = save();
-        await saving;
+        await save();
       },
 
       async refresh() {
@@ -259,24 +367,38 @@ export function createNotesStore({ notes, sync, saveDelayMs = 400 }: NotesStoreO
           return;
         }
         try {
-          const service = notes();
-          await withTree(service);
-          const open = get().open;
-          if (open !== null && open.saving === 'saved') {
-            const text = await service.read(open.path);
-            const now = get().open;
-            if (now?.path === open.path && now.saving === 'saved') {
-              set({ open: { ...now, text } });
-            }
-          }
+          await withTree(notes());
         } catch {
           // The next sync or opening tries again; what is on screen stays.
+        }
+        await save({ force: true });
+      },
+
+      toggleReading() {
+        set({ reading: !get().reading });
+      },
+
+      async loadWriting() {
+        try {
+          set({ writing: (await notes?.().writingSettings()) ?? DEFAULT_WRITING_SETTINGS });
+        } catch {
+          // The defaults stay.
+        }
+      },
+
+      async setWriting(settings) {
+        set({ writing: { ...get().writing, ...settings } });
+        try {
+          await notes?.().setWritingSettings(settings);
+        } catch {
+          // Shown for now; the setting is kept the next time it can be.
         }
       },
 
       forget() {
         clearTimeout(saveTimer);
         saveTimer = undefined;
+        base = null;
         set({
           tree: null,
           folders: [],
@@ -285,9 +407,28 @@ export function createNotesStore({ notes, sync, saveDelayMs = 400 }: NotesStoreO
           creating: null,
           createProblem: null,
           open: null,
+          reading: false,
         });
       },
+
+      receive(change) {
+        const open = get().open;
+        if (open === null || (change.itemId !== open.itemId && change.name !== open.path)) {
+          return;
+        }
+        if (change.name !== open.path) {
+          // Renamed or moved on another device: the same note, at its new path.
+          set({ open: { ...open, path: change.name, name: noteTitle(change.name), itemId: change.itemId } });
+        }
+        void save({ force: true, by: change.by });
+      },
     };
+  });
+  // A change of another device applied to the open note is taken into the editor (AF-01).
+  sync?.onRemoteChange((change) => {
+    if (change.kind === 'note') {
+      store.getState().receive(change);
+    }
   });
   // A finished sync may have brought other devices' notes and changes.
   let lastSynced: number | null = null;

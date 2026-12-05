@@ -1,9 +1,11 @@
-import { describeNameProblem, type VaultTreeFolder } from '@mosaic/core';
-import { useEffect, useId, useRef, useState } from 'react';
+import { describeNameProblem, noteTitle, type VaultTreeFolder } from '@mosaic/core';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
-import type { NotesProblem, NotesState, OpenNote, SavingState } from '../stores/notes-store';
+import { NoteEditor } from '../editor/NoteEditor';
+import { renderMarkdown } from '../editor/render-markdown';
+import type { NoteNotice, NotesProblem, NotesState, OpenNote, SaveFailure, SavingState } from '../stores/notes-store';
 
 function describeProblem(problem: NotesProblem): string {
   switch (problem.kind) {
@@ -22,12 +24,28 @@ function describeProblem(problem: NotesProblem): string {
   }
 }
 
-const SAVING: Readonly<Record<SavingState, string>> = {
+const SAVING: Readonly<Record<Exclude<SavingState, 'failed'>, string>> = {
   saved: 'Saved.',
   unsaved: 'Not saved yet.',
   saving: 'Saving…',
-  failed: 'Not saved: the vault folder cannot be written. Your text stays here.',
 };
+
+const FAILURE: Readonly<Record<SaveFailure, string>> = {
+  permission: 'this device does not allow writing to the vault folder',
+  'disk-full': 'the disk is full',
+  quota: "the browser's storage for Mosaic is full",
+  'folder-missing': 'the vault folder is gone',
+  unknown: 'the vault folder cannot be written',
+  locked: "the vault's keys are not on this device: unlock the vault",
+};
+
+/** Where the open note's saving stands, and why it failed (UC-19 AF-02). */
+export function describeSaving(note: Pick<OpenNote, 'saving' | 'failure'>): string {
+  if (note.saving !== 'failed') {
+    return SAVING[note.saving];
+  }
+  return `Not saved: ${FAILURE[note.failure ?? 'unknown']}. Your text stays here, and is saved at your next change.`;
+}
 
 interface TreeActions {
   onOpen: (path: string) => void;
@@ -210,37 +228,80 @@ function NewNoteForm({ store }: { store: StoreApi<NotesState> }) {
   );
 }
 
+function describeNotice(notice: NoteNotice): string {
+  if (notice.kind === 'updated') {
+    return `Updated with a change from ${notice.by}.`;
+  }
+  return `${notice.by} changed the same lines: its version is saved beside this note as “${noteTitle(notice.copy)}”.`;
+}
+
+/** Ctrl+E, or Cmd+E on a Mac: the one action between read mode and writing (FR-NO-05). */
+function isReadingShortcut(event: KeyboardEvent): boolean {
+  return (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'e';
+}
+
 /**
- * Step 4: the note open for writing, in a plain editor until UC-19 brings live preview and the edit and read modes. The
- * text is saved a moment after typing stops, and when the editor loses focus.
+ * The note open for writing (UC-18 step 4, UC-19): in the device's writing mode, live preview or edit mode, with the
+ * formatting toolbar when it is on, and one action to read it rendered and back (FR-NO-04 to FR-NO-07). The text is
+ * saved a moment after typing stops, when the editor loses focus and when the note closes; what happened to a change
+ * from elsewhere (AF-01) and why a save failed (AF-02) are said beside it.
  */
-function NoteEditor({ note, store }: { note: OpenNote; store: StoreApi<NotesState> }) {
+function OpenNoteView({ note, store }: { note: OpenNote; store: StoreApi<NotesState> }) {
+  const writing = useStore(store, (state) => state.writing);
+  const reading = useStore(store, (state) => state.reading);
   const edit = useStore(store, (state) => state.edit);
   const flush = useStore(store, (state) => state.flush);
-  const editor = useRef<HTMLTextAreaElement>(null);
-
-  useEffect(() => {
-    editor.current?.focus();
-  }, [note.path]);
+  const toggleReading = useStore(store, (state) => state.toggleReading);
+  const rendered = useMemo(() => (reading ? renderMarkdown(note.text) : null), [reading, note.text]);
 
   return (
     <section aria-labelledby="note-heading" className="notes-editor">
-      <h2 id="note-heading">{note.name}</h2>
+      <div className="note-header">
+        <h2 id="note-heading">{note.name}</h2>
+        <button
+          type="button"
+          aria-pressed={reading}
+          aria-keyshortcuts="Control+E"
+          title="Read mode (Ctrl+E)"
+          onClick={toggleReading}
+        >
+          Read
+        </button>
+      </div>
       <p className="notes-path">{note.path}</p>
-      <textarea
-        ref={editor}
-        aria-label={`Text of ${note.name}`}
-        value={note.text}
-        spellCheck
-        onChange={(event) => {
-          edit(event.target.value);
-        }}
-        onBlur={() => {
-          void flush();
-        }}
-      />
+      {note.notice === null ? null : (
+        <p role="status" className="notes-notice">
+          {describeNotice(note.notice)}
+        </p>
+      )}
+      {reading ? (
+        <article
+          aria-label={note.name}
+          className="note-read"
+          tabIndex={0}
+          onKeyDown={(event) => {
+            if (isReadingShortcut(event.nativeEvent)) {
+              event.preventDefault();
+              toggleReading();
+            }
+          }}
+        >
+          {rendered}
+        </article>
+      ) : (
+        <NoteEditor
+          label={`Text of ${note.name}`}
+          text={note.text}
+          external={note.external}
+          mode={writing.mode}
+          toolbar={writing.toolbar}
+          onChange={edit}
+          onBlur={() => void flush()}
+          onToggleReading={toggleReading}
+        />
+      )}
       <p role="status" className={note.saving === 'failed' ? 'field-error' : 'notes-saving'}>
-        {SAVING[note.saving]}
+        {describeSaving(note)}
       </p>
     </section>
   );
@@ -259,10 +320,28 @@ export function NotesScreen({ store }: { store: StoreApi<NotesState> }) {
   const load = useStore(store, (state) => state.load);
   const startCreating = useStore(store, (state) => state.startCreating);
   const openNote = useStore(store, (state) => state.openNote);
+  const flush = useStore(store, (state) => state.flush);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Typing waiting to be saved is saved when the notes close, or the page is hidden or left (UC-19 step 3).
+  useEffect(() => {
+    const save = () => void flush();
+    const hidden = () => {
+      if (document.visibilityState === 'hidden') {
+        save();
+      }
+    };
+    window.addEventListener('pagehide', save);
+    document.addEventListener('visibilitychange', hidden);
+    return () => {
+      window.removeEventListener('pagehide', save);
+      document.removeEventListener('visibilitychange', hidden);
+      save();
+    };
+  }, [flush]);
 
   if (!available) {
     return (
@@ -299,7 +378,7 @@ export function NotesScreen({ store }: { store: StoreApi<NotesState> }) {
         </nav>
         <div className="notes-pane">
           {creating === null ? null : <NewNoteForm key={creating.folder} store={store} />}
-          {creating === null && open !== null ? <NoteEditor note={open} store={store} /> : null}
+          {creating === null && open !== null ? <OpenNoteView key={open.path} note={open} store={store} /> : null}
         </div>
       </div>
     </section>

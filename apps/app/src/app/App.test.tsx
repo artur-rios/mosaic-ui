@@ -501,6 +501,20 @@ describe('Creating a note (UC-18)', () => {
   });
 });
 
+describe("This device's settings (UC-19 step 4)", () => {
+  it('given a signed-in device, when a screen is shown, then the header links the settings', async () => {
+    // Arrange
+    const { router } = renderSignedIn('/vault/new', withPending(0));
+
+    // Act
+    await userEvent.click(await screen.findByRole('link', { name: 'Settings' }));
+
+    // Assert
+    expect(router.state.location.pathname).toBe('/settings');
+    expect(await screen.findByRole('heading', { name: 'Settings' })).toBeTruthy();
+  });
+});
+
 describe('Viewing the account (UC-07)', () => {
   it('given a signed-in device, when a screen is shown, then the header links the account screen', async () => {
     // Arrange

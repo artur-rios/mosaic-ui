@@ -1,14 +1,20 @@
 import {
   AgentDeviceRefusedError,
   AgentKeyStore,
+  MosaicError,
+  NoteDocument,
   Notes,
   TemplatesFolderNotSetError,
   VaultKeyStore,
   VaultLockedError,
+  type NoteSaveResult,
+  type RecordStoreSyncItems,
+  type SecureStorage,
   type SyncEngine,
+  type VaultStore,
 } from '@mosaic/core';
 
-import { describeError } from '../output';
+import { describeError, UsageError } from '../output';
 import type { Services } from '../services';
 import { openSync } from './sync';
 
@@ -44,16 +50,66 @@ export interface CreateNoteOptions {
   template?: string;
 }
 
-const SET_ONE = 'set one with `mosaic note templates-folder <folder>`';
+/** `mosaic note edit --json`'s shape: kept within a major version (NFR-24). The note's text is never in it. */
+export interface NoteEditedReport {
+  itemId: string | null;
+  /** The note's path in the vault folder, `/`-separated, with its `.md`. */
+  path: string;
+  /** Whether the text changed, so the note was saved; else nothing was written or synced. */
+  changed: boolean;
+  /**
+   * `unchanged`; `saved`; `merged` with a change the note had on disk meanwhile; or `conflict-copy` when that change was
+   * on the same lines: the note holds the edit and that version is `conflictCopy` beside it (UC-19 AF-01).
+   */
+  outcome: Exclude<NoteSaveResult['outcome'], 'reloaded'>;
+  conflictCopy: string | null;
+  /** Whether the sync after saving uploaded it; else it waits for the next one (UC-15 AF-02). */
+  synced: boolean;
+}
 
-/** The vault's notes over this CLI's data folder; `sync` saves the notes it creates (UC-18). */
-function notesOver(folder: Awaited<ReturnType<Services['openDataFolder']>>, sync: Pick<SyncEngine, 'save'>): Notes {
+export interface EditNoteOptions {
+  /** The note: its path in the vault folder, `.md` optional, in any case. */
+  note: string;
+  /** Take the new text from this file instead of an editor. */
+  from?: string;
+  /** Take the new text from standard input instead of an editor. */
+  stdin?: boolean;
+  /** False with --no-input: never open an editor (FR-CL-10). */
+  input: boolean;
+}
+
+/** No note of the vault folder has the path given. */
+export class NoteNotFoundError extends MosaicError {
+  constructor(message: string) {
+    super('note-not-found', message);
+  }
+}
+
+const SET_ONE = 'set one with `mosaic note templates-folder <folder>`';
+const GIVE_TEXT = 'give the text with --from <file> or --stdin';
+
+/** The vault's notes over this CLI's data folder; `sync` saves the notes it creates or changes (UC-18, UC-19). */
+function notesOver(
+  folder: Awaited<ReturnType<Services['openDataFolder']>>,
+  sync: Pick<SyncEngine, 'save'>,
+  items?: RecordStoreSyncItems,
+): Notes {
   return new Notes({
     vault: () => Promise.resolve(folder.vault),
-    items: () => Promise.reject(new Error('The CLI writes no note in place.')),
+    items: () => (items === undefined ? Promise.reject(new Error('Nothing is indexed here.')) : Promise.resolve(items)),
     sync,
     settings: () => Promise.resolve(folder.store),
   });
+}
+
+/** The vault's keys must be on this device to write notes: an agent device keeps no personal notes. */
+async function requireVault(storage: SecureStorage, action: string): Promise<void> {
+  if ((await new VaultKeyStore(storage).load()) === null) {
+    if ((await new AgentKeyStore(storage).load()) !== null) {
+      throw new AgentDeviceRefusedError(`An agent device cannot ${action}. Use a full device.`);
+    }
+    throw new VaultLockedError();
+  }
 }
 
 /**
@@ -68,12 +124,7 @@ export async function createNote(
 ): Promise<NoteCreatedReport> {
   const { engine, storage, folder, close } = await openSync(services, warn, 'sync notes');
   try {
-    if ((await new VaultKeyStore(storage).load()) === null) {
-      if ((await new AgentKeyStore(storage).load()) !== null) {
-        throw new AgentDeviceRefusedError('An agent device cannot create notes. Use a full device.');
-      }
-      throw new VaultLockedError();
-    }
+    await requireVault(storage, 'create notes');
     const created = await notesOver(folder, engine)
       .create({ name: options.name, folder: options.folder ?? '', template: options.template })
       .catch((error: unknown) => {
@@ -81,14 +132,85 @@ export async function createNote(
           ? new TemplatesFolderNotSetError(`No templates folder is set: ${SET_ONE}, or create a blank note.`)
           : error;
       });
-    return { ...created, synced: await uploaded(engine, warn) };
+    return { ...created, synced: await uploaded(engine, warn, 'created') };
   } finally {
     close();
   }
 }
 
-/** Syncs once after a note was created: whether it went up, else a warning without the note's name or text. */
-async function uploaded(engine: SyncEngine, warn: Warn): Promise<boolean> {
+/** The note `given` names: its exact path, else the one path that matches it in any case, `.md` optional. */
+async function findNote(vault: VaultStore, given: string): Promise<string> {
+  const wanted = given.replace(/\\/gu, '/').replace(/^\/+/u, '');
+  const withExtension = /\.md$/iu.test(wanted) ? wanted : `${wanted}.md`;
+  const notes = (await vault.list()).map((entry) => entry.path).filter((path) => /\.md$/iu.test(path));
+  if (notes.includes(withExtension)) {
+    return withExtension;
+  }
+  const matches = notes.filter((path) => path.toLowerCase() === withExtension.toLowerCase());
+  const [match] = matches;
+  if (match !== undefined && matches.length === 1) {
+    return match;
+  }
+  throw new NoteNotFoundError(
+    matches.length > 1
+      ? `Several notes match “${given}” in different case: give the path exactly as it is.`
+      : `No note in the vault folder is at “${given}”.`,
+  );
+}
+
+/**
+ * `mosaic note edit` (UC-19 AF-03, FR-CL-02): a note's new text from `$VISUAL` or `$EDITOR` on a private copy, or from
+ * `--from <file>` or `--stdin`. It is saved only if its text changed, byte for byte outside what changed (FR-NO-08):
+ * line breaks or a BOM the editor changed on its own stay as they were. A change the note had on disk meanwhile is
+ * merged, or kept as a conflict copy when it is on the same lines (AF-01). Then one sync uploads it. Without a terminal
+ * or with --no-input it needs `--from` or `--stdin` (FR-CL-10). An agent device keeps no personal notes: it is refused.
+ */
+export async function editNote(services: Services, warn: Warn, options: EditNoteOptions): Promise<NoteEditedReport> {
+  const { noteInput, terminal } = services;
+  if (options.from !== undefined && options.stdin === true) {
+    throw new UsageError('Give the text with either --from <file> or --stdin, not both.');
+  }
+  const fromEditor = options.from === undefined && options.stdin !== true;
+  if (fromEditor && (!options.input || !terminal.interactive)) {
+    throw new UsageError(
+      `The note's text is missing: without a terminal, or with --no-input, no editor is opened: ${GIVE_TEXT}.`,
+    );
+  }
+  if (fromEditor && noteInput.editor === null) {
+    throw new UsageError(`No editor is set: set $VISUAL or $EDITOR, or ${GIVE_TEXT}.`);
+  }
+  const { engine, items, storage, folder, close } = await openSync(services, warn, 'sync notes');
+  try {
+    await requireVault(storage, 'edit notes');
+    const path = await findNote(folder.vault, options.note);
+    const notes = notesOver(folder, engine, items);
+    const opened = await notes.open(path);
+    const given =
+      options.from !== undefined
+        ? await noteInput.readFile(options.from)
+        : options.stdin === true
+          ? await noteInput.readStdin()
+          : await noteInput.edit(path, opened.document.bytes);
+    const next = opened.document.withTextOf(NoteDocument.decode(given));
+    if (next === opened.document) {
+      return { itemId: opened.itemId, path, changed: false, outcome: 'unchanged', conflictCopy: null, synced: false };
+    }
+    const saved = await notes.save({ path, base: opened.document, next });
+    return {
+      itemId: await items.itemAt(path),
+      path,
+      changed: saved.outcome !== 'unchanged',
+      outcome: saved.outcome === 'reloaded' ? 'unchanged' : saved.outcome,
+      conflictCopy: saved.conflictCopy ?? null,
+      synced: await uploaded(engine, warn, 'saved'),
+    };
+  } finally {
+    close();
+  }
+}
+
+/** Syncs once after a note was created or saved: whether it went up, else a warning without its name or text. */
+async function uploaded(engine: SyncEngine, warn: Warn, done: 'created' | 'saved'): Promise<boolean> {
   const pending = 'the note waits on this device and uploads at the next sync (`mosaic sync`).';
   try {
     const done = await engine.sync();
@@ -102,7 +224,7 @@ async function uploaded(engine: SyncEngine, warn: Warn): Promise<boolean> {
     }
     return true;
   } catch (error) {
-    warn('sync-pending', `${describeError(error).message} The note was created: ${pending}`);
+    warn('sync-pending', `${describeError(error).message} The note was ${done}: ${pending}`);
     return false;
   }
 }
@@ -140,6 +262,17 @@ const NO_SAVE: Pick<SyncEngine, 'save'> = {
 
 export function formatNoteCreated(report: NoteCreatedReport): string {
   return report.synced ? `Created ${report.path} and uploaded it.` : `Created ${report.path}.`;
+}
+
+export function formatNoteEdited(report: NoteEditedReport): string {
+  if (!report.changed) {
+    return `No change to ${report.path}.`;
+  }
+  const merged = report.outcome === 'merged' ? ', merged with a change found in it' : '';
+  const saved = `Saved ${report.path}${merged}${report.synced ? ' and uploaded it' : ''}.`;
+  return report.conflictCopy === null
+    ? saved
+    : `${saved} It had changed on the same lines: that version is ${report.conflictCopy}.`;
 }
 
 export function formatNoteTemplates(report: NoteTemplatesReport): string {

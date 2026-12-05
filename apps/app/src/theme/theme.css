@@ -235,16 +235,145 @@ button:disabled {
   align-self: flex-start;
 }
 
-.notes-editor textarea {
-  width: 100%;
+.note-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.note-header button[aria-pressed='true'] {
+  background: var(--mosaic-accent);
+  color: var(--mosaic-surface);
+}
+
+/* The note's editor (UC-19): CodeMirror in the theme's colors, its toolbar above it. */
+.note-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-bottom: 0.5rem;
+}
+
+.note-toolbar button {
+  font-size: 0.875rem;
+  padding: 0.25rem 0.5rem;
+}
+
+.note-editor-text,
+.note-read {
   min-height: 20rem;
-  font: inherit;
   color: var(--mosaic-text);
   background: var(--mosaic-surface);
   border: 1px solid var(--mosaic-border);
   border-radius: 0.375rem;
+}
+
+.note-read {
+  padding: 0.25rem 1rem;
+  overflow-wrap: anywhere;
+}
+
+.note-editor-text .cm-editor {
+  min-height: 20rem;
+}
+
+.note-editor-text .cm-editor.cm-focused {
+  outline: 2px solid var(--mosaic-accent);
+}
+
+.note-editor-text .cm-content {
   padding: 0.75rem;
-  resize: vertical;
+  font: inherit;
+  caret-color: var(--mosaic-text);
+}
+
+.note-editor-text .cm-cursor {
+  border-left-color: var(--mosaic-text);
+}
+
+.note-editor-text .cm-selectionBackground,
+.note-editor-text .cm-focused .cm-selectionBackground {
+  background: color-mix(in srgb, var(--mosaic-accent) 30%, transparent);
+}
+
+/* Live preview (FR-NO-04): the formatting of the lines not being edited. */
+.cm-md-h1 {
+  font-size: 1.6em;
+  font-weight: 700;
+}
+
+.cm-md-h2 {
+  font-size: 1.4em;
+  font-weight: 700;
+}
+
+.cm-md-h3 {
+  font-size: 1.2em;
+  font-weight: 700;
+}
+
+.cm-md-h4,
+.cm-md-h5,
+.cm-md-h6,
+.cm-md-strong {
+  font-weight: 700;
+}
+
+.cm-md-em {
+  font-style: italic;
+}
+
+.cm-md-strike {
+  text-decoration: line-through;
+}
+
+.cm-md-code,
+.note-read code {
+  font-family: ui-monospace, monospace;
+  background: var(--mosaic-background);
+  border-radius: 0.25rem;
+}
+
+.cm-md-link {
+  color: var(--mosaic-accent);
+  text-decoration: underline;
+}
+
+.cm-md-quote,
+.note-read blockquote {
+  color: var(--mosaic-muted);
+  border-left: 3px solid var(--mosaic-border);
+  padding-left: 0.5rem;
+}
+
+.note-read blockquote {
+  margin-left: 0;
+}
+
+.note-read pre {
+  overflow-x: auto;
+  padding: 0.5rem;
+  background: var(--mosaic-background);
+}
+
+.note-read table {
+  border-collapse: collapse;
+}
+
+.note-read th,
+.note-read td {
+  border: 1px solid var(--mosaic-border);
+  padding: 0.25rem 0.5rem;
+}
+
+.note-image {
+  color: var(--mosaic-muted);
+  font-style: italic;
+}
+
+.notes-notice {
+  margin: 0.25rem 0;
 }
 
 .notes-path,

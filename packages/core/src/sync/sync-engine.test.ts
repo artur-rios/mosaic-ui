@@ -22,7 +22,7 @@ import { randomKey } from '../vault/vault-crypto';
 import { writeFieldRecord } from './field-merge';
 import { encryptItem } from './item-envelope';
 import { signRevision } from './revision-signature';
-import { ContentKeyUnavailableError, SyncEngine, type ContentKeyRing } from './sync-engine';
+import { ContentKeyUnavailableError, ItemChangedError, SyncEngine, type ContentKeyRing } from './sync-engine';
 import { RecordStoreSyncItems } from './sync-items';
 
 const PERSONAL = 'c3333333-0000-4000-8000-000000000000';
@@ -700,5 +700,111 @@ describe('SyncEngine', () => {
 
     expect(report).toMatchObject({ pulled: 1, rejected: 1 });
     expect((await agent.items.all()).map((item) => item.name)).toEqual(['project']);
+  });
+});
+
+describe('SyncEngine with a note open for writing (UC-19)', () => {
+  it('given a note saved here while a pull downloads its other version, when the pull applies it, then it merges with the save instead of overwriting it', async () => {
+    // Arrange
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const phone = await device(shared, 'Phone');
+    const { itemId } = await laptop.engine.save(note('List.md', 'a\nb\nc\n'));
+    await laptop.engine.sync();
+    await phone.engine.sync();
+    await laptop.engine.save(note('List.md', 'A\nb\nc\n', itemId));
+    await laptop.engine.sync();
+    const getItem = shared.remote.getItem.bind(shared.remote);
+    vi.spyOn(shared.remote, 'getItem').mockImplementationOnce(async (id) => {
+      await phone.engine.save(note('List.md', 'a\nb\nC\n', itemId));
+      return getItem(id);
+    });
+
+    // Act
+    const report = await phone.engine.pull();
+
+    // Assert
+    expect(report.merged).toBe(1);
+    const merged = await phone.items.get(itemId);
+    expect(read(merged?.body)).toBe('A\nb\nC\n');
+    expect(merged?.pending).toBe(true);
+  });
+
+  it('given the bytes a change was made from, when the item still holds them, then the change is saved', async () => {
+    // Arrange
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const { itemId } = await laptop.engine.save(note('n.md', 'first'));
+
+    // Act
+    await laptop.engine.save({ ...note('n.md', 'second', itemId), expectedBody: TEXT.encode('first') });
+
+    // Assert
+    expect(read((await laptop.items.get(itemId))?.body)).toBe('second');
+  });
+
+  it('given the bytes a change was made from, when the item changed since, then ItemChangedError and nothing is saved', async () => {
+    // Arrange
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const { itemId } = await laptop.engine.save(note('n.md', 'first'));
+    await laptop.engine.save(note('n.md', 'changed meanwhile', itemId));
+
+    // Act
+    const saving = laptop.engine.save({ ...note('n.md', 'second', itemId), expectedBody: TEXT.encode('first') });
+
+    // Assert
+    await expect(saving).rejects.toBeInstanceOf(ItemChangedError);
+    expect(read((await laptop.items.get(itemId))?.body)).toBe('changed meanwhile');
+  });
+
+  it('given another device changed a note, when it is pulled or merged, then listeners hear the item, its name and the device that signed it', async () => {
+    // Arrange
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const phone = await device(shared, 'Phone');
+    const { itemId } = await laptop.engine.save(note('List.md', 'a\nb\nc\n'));
+    await laptop.engine.sync();
+    const heard: unknown[] = [];
+    const unsubscribe = phone.engine.onRemoteChange((change) => heard.push(change));
+
+    // Act
+    await phone.engine.sync();
+    await laptop.engine.save(note('List.md', 'A\nb\nc\n', itemId));
+    await laptop.engine.sync();
+    await phone.engine.save(note('List.md', 'a\nb\nC\n', itemId));
+    await phone.engine.sync();
+    unsubscribe();
+    await laptop.engine.save(note('List.md', 'x\n', itemId));
+    await laptop.engine.sync();
+    await phone.engine.sync();
+
+    // Assert
+    expect(heard).toEqual([
+      { itemId, kind: 'note', name: 'List.md', by: 'Laptop' },
+      { itemId, kind: 'note', name: 'List.md', by: 'Laptop' },
+    ]);
+  });
+
+  it('given a stale upload whose item is gone from the remote, when it is sent again, then the change saved meanwhile is the one sent', async () => {
+    // Arrange
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const { itemId } = await laptop.engine.save(note('n.md', 'first'));
+    await laptop.engine.sync();
+    await laptop.engine.save(note('n.md', 'second', itemId));
+    const getItem = shared.remote.getItem.bind(shared.remote);
+    vi.spyOn(shared.remote, 'putItem').mockRejectedValueOnce(new RemoteConflictError(null));
+    vi.spyOn(shared.remote, 'getItem').mockImplementationOnce(async (id) => {
+      await laptop.engine.save(note('n.md', 'third', itemId));
+      await getItem(id);
+      return null;
+    });
+
+    // Act
+    await laptop.engine.push();
+
+    // Assert
+    expect(read((await laptop.items.get(itemId))?.body)).toBe('third');
   });
 });
