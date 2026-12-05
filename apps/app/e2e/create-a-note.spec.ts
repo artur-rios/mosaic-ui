@@ -3,6 +3,7 @@ import { expect, test } from '@playwright/test';
 import {
   anyHolds,
   editorOf,
+  expectNoteText,
   fileTree,
   newNoteForm,
   openNote,
@@ -52,9 +53,11 @@ test('given the file tree, when notes are created at the top and in a folder, wi
   await expect(editorOf(a, 'Idea')).toBeFocused();
   await expect(newNoteForm(a)).toHaveCount(0);
   await write(a, 'Idea', 'a thought\n');
-  await expect(await openNote(b, 'Idea', LIVE.timeout)).toHaveValue('a thought\n', LIVE);
+  await openNote(b, 'Idea', LIVE.timeout);
+  await expectNoteText(b, 'Idea', 'a thought\n', LIVE.timeout);
   await expect(b.getByText('Projects/Idea.md', { exact: true })).toBeVisible();
-  await expect(await openNote(b, 'Roadmap')).toHaveValue('ship it\n');
+  await openNote(b, 'Roadmap');
+  await expectNoteText(b, 'Roadmap', 'ship it\n');
   expect(anyHolds(uploads, 'Projects', 'Idea', 'Roadmap', 'thought')).toBe(false);
   await bContext.close();
 });
@@ -79,8 +82,10 @@ test('given no templates folder, when the User chooses one and creates a note fr
   await submitNewNote(a, 'Standup');
 
   // Assert
-  await expect(editorOf(a, 'Standup')).toHaveValue('# Meeting\n\n## Attendees\n');
-  await expect(await openNote(b, 'Standup', LIVE.timeout)).toHaveValue('# Meeting\n\n## Attendees\n', LIVE);
-  await expect(await openNote(a, 'Meeting')).toHaveValue('# Meeting\n\n## Attendees\n');
+  await expectNoteText(a, 'Standup', '# Meeting\n\n## Attendees\n');
+  await openNote(b, 'Standup', LIVE.timeout);
+  await expectNoteText(b, 'Standup', '# Meeting\n\n## Attendees\n', LIVE.timeout);
+  await openNote(a, 'Meeting');
+  await expectNoteText(a, 'Meeting', '# Meeting\n\n## Attendees\n');
   await bContext.close();
 });

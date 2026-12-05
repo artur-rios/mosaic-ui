@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 import {
   anyHolds,
   createNote,
-  editorOf,
+  expectNoteText,
   fileTree,
   openNote,
   syncStatus,
@@ -36,7 +36,8 @@ test('given two devices of a vault, when one writes a note, then the other has i
   await createNote(a, 'Groceries', 'milk\nbread\n');
 
   // Assert
-  await expect(await openNote(b, 'Groceries', LIVE.timeout)).toHaveValue('milk\nbread\n', LIVE);
+  await openNote(b, 'Groceries', LIVE.timeout);
+  await expectNoteText(b, 'Groceries', 'milk\nbread\n', LIVE.timeout);
   await expect(syncStatus(a)).toContainText('Synced.');
   expect(uploads.length).toBeGreaterThan(0);
   expect(anyHolds(uploads, 'milk', 'Groceries')).toBe(false);
@@ -58,8 +59,10 @@ test('given a device offline, when both write notes, then it shows its change wa
   await bContext.setOffline(false);
 
   // Assert
-  await expect(await openNote(b, 'While away', LIVE.timeout)).toHaveValue('typed on the laptop', LIVE);
-  await expect(await openNote(a, 'Offline', LIVE.timeout)).toHaveValue('typed on the train', LIVE);
+  await openNote(b, 'While away', LIVE.timeout);
+  await expectNoteText(b, 'While away', 'typed on the laptop', LIVE.timeout);
+  await openNote(a, 'Offline', LIVE.timeout);
+  await expectNoteText(a, 'Offline', 'typed on the train', LIVE.timeout);
   await expect(syncStatus(b)).toContainText('Synced.');
   await bContext.close();
 });
@@ -71,7 +74,8 @@ test('given a note both devices changed while one was offline, when it reconnect
   // Arrange
   const { a, b, bContext } = await twoDevices(page, browser);
   await createNote(a, 'List', 'a\nb\nc\n');
-  await expect(await openNote(b, 'List', LIVE.timeout)).toHaveValue('a\nb\nc\n', LIVE);
+  await openNote(b, 'List', LIVE.timeout);
+  await expectNoteText(b, 'List', 'a\nb\nc\n', LIVE.timeout);
   await bContext.setOffline(true);
   await write(b, 'List', 'a\nb\nC\n');
   await write(a, 'List', 'A\nb\nc\n');
@@ -81,8 +85,8 @@ test('given a note both devices changed while one was offline, when it reconnect
   await bContext.setOffline(false);
 
   // Assert: each device's open note is read again once its sync brought the other's change.
-  await expect(editorOf(b, 'List')).toHaveValue('A\nb\nC\n', LIVE);
-  await expect(editorOf(a, 'List')).toHaveValue('A\nb\nC\n', LIVE);
+  await expectNoteText(b, 'List', 'A\nb\nC\n', LIVE.timeout);
+  await expectNoteText(a, 'List', 'A\nb\nC\n', LIVE.timeout);
   await expect(fileTree(a).getByRole('button', { name: /^List/u })).toHaveCount(1);
   await bContext.close();
 });
