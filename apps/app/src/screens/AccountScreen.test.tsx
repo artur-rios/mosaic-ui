@@ -12,6 +12,7 @@ import {
   ADD_DEVICE_PATH,
   CHANGE_PASSPHRASE_PATH,
   CLOSE_ACCOUNT_PATH,
+  DEVICES_PATH,
   PRIVACY_PATH,
   SIGN_IN_PATH,
 } from './paths';
@@ -38,6 +39,7 @@ function show(status: AccountStatus) {
     [
       { path: ACCOUNT_PATH, element: <AccountScreen store={store} /> },
       { path: PRIVACY_PATH, element: <h1>Privacy</h1> },
+      { path: DEVICES_PATH, element: <h1>Devices</h1> },
       { path: CLOSE_ACCOUNT_PATH, element: <h1>Close the account</h1> },
       { path: CHANGE_PASSPHRASE_PATH, element: <h1>Change the vault passphrase</h1> },
       { path: SIGN_IN_PATH, element: <h1>Sign in</h1> },
@@ -148,14 +150,18 @@ describe('AccountScreen', () => {
     expect(router.state.location.pathname).toBe(PRIVACY_PATH);
   });
 
-  it('given this version, when shown, then the devices are not available yet', () => {
+  it('given the account screen, when the devices are chosen, then the device list opens (UC-14 step 1)', async () => {
+    // Arrange
+    const { router } = show(loaded());
+
     // Act
-    show(loaded());
+    await userEvent.click(
+      within(screen.getByRole('navigation', { name: 'Account' })).getByRole('link', { name: 'Devices' }),
+    );
 
     // Assert
-    const links = within(screen.getByRole('navigation', { name: 'Account' }));
-    expect(links.getByRole('button', { name: 'Devices' })).toHaveProperty('disabled', true);
-    expect(links.getAllByText('Not available in this version yet.')).toHaveLength(1);
+    expect(router.state.location.pathname).toBe(DEVICES_PATH);
+    expect(screen.queryByText('Not available in this version yet.')).toBeNull();
   });
 
   it('given the account screen, when changing the vault passphrase is chosen, then the change opens (UC-12 step 1)', async () => {

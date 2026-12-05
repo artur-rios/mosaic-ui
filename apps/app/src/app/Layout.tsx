@@ -1,3 +1,4 @@
+import type { SessionEndReason } from '@mosaic/core';
 import { Link, Navigate, Outlet, useLocation } from 'react-router';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
@@ -15,8 +16,17 @@ import { UpdateNotice } from './UpdateNotice';
  * UC-05 AF-01 and AF-02: a renewal found the device session ended, so the app says so and asks to sign in again,
  * taking the device to the sign-in screen, until it signs in.
  */
+const ENDED: Readonly<Record<SessionEndReason, string>> = {
+  ended: "This device's session has ended. Sign in again.",
+  removed:
+    'Another device of your account removed this one: it is signed out, and its keys and the account details it kept are removed from it. Sign in again to use it.',
+  'account-closed':
+    'The account was closed on another device: this device is signed out, and holds nothing of it any more.',
+};
+
 function SessionEndedNotice({ store }: { store: StoreApi<SessionState> }) {
   const ended = useStore(store, (state) => state.ended);
+  const reason = useStore(store, (state) => state.endReason);
   const { pathname } = useLocation();
 
   if (!ended) {
@@ -25,7 +35,7 @@ function SessionEndedNotice({ store }: { store: StoreApi<SessionState> }) {
   return (
     <>
       <p role="alert" className="shell-notice">
-        This device&apos;s session has ended. Sign in again.
+        {ENDED[reason ?? 'ended']}
       </p>
       {pathname === SIGN_IN_PATH ? null : <Navigate to={SIGN_IN_PATH} replace />}
     </>

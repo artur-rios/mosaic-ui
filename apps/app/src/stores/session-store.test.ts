@@ -71,3 +71,33 @@ describe('createSessionStore', () => {
     expect(store.getState()).toMatchObject({ signedIn: false, ended: false });
   });
 });
+
+describe('createSessionStore: why the session ended', () => {
+  it.each(['removed', 'account-closed', 'ended'] as const)(
+    'given the session ended as %s, when read, then it says why until the device signs in again',
+    (reason) => {
+      // Arrange
+      const store = createSessionStore();
+
+      // Act
+      store.getState().end(reason);
+      const ended = store.getState().endReason;
+      store.getState().resume();
+
+      // Assert
+      expect(ended).toBe(reason);
+      expect(store.getState().endReason).toBeNull();
+    },
+  );
+
+  it('given no reason, when the session ends, then it simply ended', () => {
+    // Arrange
+    const store = createSessionStore();
+
+    // Act
+    store.getState().end();
+
+    // Assert
+    expect(store.getState().endReason).toBe('ended');
+  });
+});

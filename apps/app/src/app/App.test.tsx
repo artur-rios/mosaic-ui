@@ -10,6 +10,7 @@ import { createAddDeviceStore } from '../stores/add-device-store';
 import { createCloseAccountStore, type CloseAccountState } from '../stores/close-account-store';
 import type { GoogleSignInState } from '../stores/google-sign-in-store';
 import type { HomeState } from '../stores/home-store';
+import { createDevicesStore } from '../stores/devices-store';
 import { createPairDeviceStore } from '../stores/pair-device-store';
 import type { PasswordResetState } from '../stores/password-reset-store';
 import type { RegistrationState } from '../stores/registration-store';
@@ -111,6 +112,7 @@ function renderApp(
           vaultRecovery: createVaultRecoveryStore({ recover: null }),
           addDevice: createAddDeviceStore({ addDevice: null }),
           pairDevice: createPairDeviceStore({ join: null, device: { name: 'Web', platform: 'Web' } }),
+          devices: createDevicesStore({ management: null }),
         },
       }}
     />,
@@ -278,6 +280,32 @@ describe('App', () => {
     expect(router.state.location.pathname).toBe('/sign-in');
     expect(screen.getByRole('heading', { name: 'Sign in to Mosaic' })).toBeTruthy();
   });
+
+  it.each([
+    [
+      'removed',
+      'Another device of your account removed this one: it is signed out, and its keys and the account details it kept are removed from it. Sign in again to use it.',
+    ],
+    [
+      'account-closed',
+      'The account was closed on another device: this device is signed out, and holds nothing of it any more.',
+    ],
+  ] as const)(
+    'given the session ended live as %s, when the app is told, then it says why (UC-14 step 5)',
+    async (reason, text) => {
+      // Arrange
+      const session = createSessionStore();
+      renderApp('/vault/unlock', createUpdateStore(null), session);
+
+      // Act
+      act(() => {
+        session.getState().end(reason);
+      });
+
+      // Assert
+      expect(await screen.findByRole('alert')).toHaveProperty('textContent', text);
+    },
+  );
 
   it('given the session resumed, when the device signs in again, then nothing is asked any more', async () => {
     // Arrange
