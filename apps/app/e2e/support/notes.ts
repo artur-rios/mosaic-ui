@@ -45,6 +45,14 @@ export async function openNotes(page: Page) {
   await expect(page.getByRole('heading', { name: 'Notes', level: 1 })).toBeVisible();
 }
 
+/** One device of a new account, holding the vault's keys, connected, and on the notes area. */
+export async function oneDevice(page: Page) {
+  const email = `known.${randomUUID()}@example.com`;
+  await createVault(page, email);
+  await openNotes(page);
+  return { email };
+}
+
 /** Two devices of a new account, both holding the vault's keys, connected, and on the notes area. */
 export async function twoDevices(page: Page, browser: Browser) {
   const email = `known.${randomUUID()}@example.com`;
