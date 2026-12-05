@@ -21,6 +21,18 @@ const mounted = new WeakMap<HTMLElement, ShownDiagram>();
 
 /** The heights diagrams were last shown at, by their text, so CodeMirror can place what is around them. */
 const heights = new Map<string, number>();
+const HEIGHTS_KEPT = 200;
+
+function remember(source: string, height: number): void {
+  heights.delete(source);
+  heights.set(source, height);
+  if (heights.size > HEIGHTS_KEPT) {
+    const oldest = heights.keys().next().value;
+    if (oldest !== undefined) {
+      heights.delete(oldest);
+    }
+  }
+}
 
 class DiagramWidget extends WidgetType {
   constructor(
@@ -45,7 +57,7 @@ class DiagramWidget extends WidgetType {
       mountDiagram(host, source, this.theme, {
         delayMs: DIAGRAM_EDIT_DELAY_MS,
         onShown: () => {
-          heights.set(source, host.offsetHeight);
+          remember(source, host.offsetHeight);
           // Its height is known once it shows.
           view.requestMeasure();
         },
