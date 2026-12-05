@@ -249,6 +249,12 @@ export class RecordStoreSyncItems implements SyncItems {
     return rows.find((row) => sameEntryName(row.path, path))?.itemId ?? null;
   }
 
+  /** Every file of the vault folder that is an item, by its path: the index, read once (UC-20). */
+  async files(): Promise<{ path: string; itemId: string }[]> {
+    await this.settled();
+    return this.store.db.select({ path: vaultFile.path, itemId: vaultFile.itemId }).from(vaultFile);
+  }
+
   /** The folders that are items, out of the Trash, by path (UC-20). */
   async folders(): Promise<FolderItem[]> {
     await this.settled();

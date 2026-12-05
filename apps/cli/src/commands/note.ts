@@ -91,7 +91,7 @@ const GIVE_TEXT = 'give the text with --from <file> or --stdin';
 /** The vault's notes over this CLI's data folder; `sync` saves the notes it creates or changes (UC-18, UC-19). */
 function notesOver(
   folder: Awaited<ReturnType<Services['openDataFolder']>>,
-  sync: Pick<SyncEngine, 'save'>,
+  sync: Pick<SyncEngine, 'save' | 'rename' | 'item'>,
   items?: RecordStoreSyncItems,
 ): Notes {
   return new Notes({
@@ -122,10 +122,10 @@ export async function createNote(
   warn: Warn,
   options: CreateNoteOptions,
 ): Promise<NoteCreatedReport> {
-  const { engine, storage, folder, close } = await openSync(services, warn, 'sync notes');
+  const { engine, items, storage, folder, close } = await openSync(services, warn, 'sync notes');
   try {
     await requireVault(storage, 'create notes');
-    const created = await notesOver(folder, engine)
+    const created = await notesOver(folder, engine, items)
       .create({ name: options.name, folder: options.folder ?? '', template: options.template })
       .catch((error: unknown) => {
         throw error instanceof TemplatesFolderNotSetError
@@ -256,8 +256,10 @@ export async function setTemplatesFolder(services: Services, templatesFolder: st
 }
 
 /** Listing templates and setting their folder save no item. */
-const NO_SAVE: Pick<SyncEngine, 'save'> = {
+const NO_SAVE: Pick<SyncEngine, 'save' | 'rename' | 'item'> = {
   save: () => Promise.reject(new Error('Nothing is saved here.')),
+  rename: () => Promise.reject(new Error('Nothing is saved here.')),
+  item: () => Promise.resolve(null),
 };
 
 export function formatNoteCreated(report: NoteCreatedReport): string {

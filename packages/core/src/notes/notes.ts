@@ -22,6 +22,7 @@ import {
   sameEntryName,
 } from './entry-names';
 import { NoteDocument } from './note-document';
+import { isShownPath, namesIn, spellFolder, VaultOrganizer, type CreatedFolder, type OrganizeResult } from './organize';
 
 /** A file of the vault as the file tree shows it: a note by its name without `.md`, any other file by its name. */
 export interface VaultTreeFile {
@@ -221,10 +222,10 @@ const SAVE_ATTEMPTS = 4;
 export interface NotesOptions {
   /** The vault folder (UC-18: the platform's, until UC-54 lets the User choose). */
   vault: () => Promise<VaultStore>;
-  /** The vault index, which says which item a file is. */
-  items: () => Promise<Pick<RecordStoreSyncItems, 'itemAt'>>;
-  /** Saving a note's change, which writes its file and queues its upload (UC-15). */
-  sync: Pick<SyncEngine, 'save'>;
+  /** The vault index, which says which item a file is, and the folders that are items (UC-20). */
+  items: () => Promise<Pick<RecordStoreSyncItems, 'itemAt' | 'folders' | 'files'>>;
+  /** Saving a note's change or an item's new name, which queues its upload (UC-15). */
+  sync: Pick<SyncEngine, 'save' | 'rename' | 'item'>;
   /** The device's settings, where the templates folder is kept. */
   settings: () => Promise<RecordStore>;
   /** The date a conflict copy is named after. */
@@ -233,11 +234,6 @@ export interface NotesOptions {
 
 const decoder = new TextDecoder();
 const encoder = new TextEncoder();
-
-/** Whether a vault path is shown: not a hidden file or folder (`.obsidian/…`), which other apps keep for themselves. */
-function isShown(path: string): boolean {
-  return !path.split('/').some((segment) => segment.startsWith('.'));
-}
 
 function byName(a: { name: string }, b: { name: string }): number {
   const left = a.name.toLowerCase();
@@ -249,37 +245,34 @@ function sortTree(folder: VaultTreeFolder): VaultTreeFolder {
   return { ...folder, folders: folder.folders.map(sortTree).sort(byName), files: [...folder.files].sort(byName) };
 }
 
-/** The tree of the vault's files from their paths: the folders exist while a file is in them. */
-export function vaultTree(paths: readonly string[]): VaultTreeFolder {
-  const root: VaultTreeFolder = { name: '', path: '', folders: [], files: [] };
-  for (const path of paths.filter(isShown)) {
-    const segments = path.split('/');
-    const name = segments.pop() ?? '';
-    let folder = root;
-    for (const segment of segments) {
-      const childPath = folder.path === '' ? segment : `${folder.path}/${segment}`;
-      let child = folder.folders.find((each) => each.name === segment);
-      if (child === undefined) {
-        child = { name: segment, path: childPath, folders: [], files: [] };
-        folder.folders.push(child);
-      }
-      folder = child;
-    }
-    folder.files.push({ name: isNotePath(name) ? noteTitle(name) : name, path, note: isNotePath(name) });
+/** The folder of `parent` named `segment`, made when it is not there yet; one that differs only in case when `loose`. */
+function childFolder(parent: VaultTreeFolder, segment: string, loose: boolean): VaultTreeFolder {
+  let child =
+    parent.folders.find((each) => each.name === segment) ??
+    (loose ? parent.folders.find((each) => sameEntryName(each.name, segment)) : undefined);
+  if (child === undefined) {
+    child = { name: segment, path: parent.path === '' ? segment : `${parent.path}/${segment}`, folders: [], files: [] };
+    parent.folders.push(child);
   }
-  return sortTree(root);
+  return child;
 }
 
-/** The names directly in `folder` (`''`: the root), files and folders, among the vault's `paths`. */
-function namesIn(folder: string, paths: readonly string[]): string[] {
-  const prefix = folder === '' ? '' : `${folder}/`;
-  const names = new Set<string>();
-  for (const path of paths) {
-    if (path.startsWith(prefix)) {
-      names.add(path.slice(prefix.length).split('/')[0] ?? '');
-    }
+/**
+ * The tree of the vault's files from their paths, and of the folders that are items (UC-20), which show while empty: a
+ * folder item merges with a folder of files spelled in another case, since every platform sees them as one.
+ */
+export function vaultTree(paths: readonly string[], folders: readonly string[] = []): VaultTreeFolder {
+  const root: VaultTreeFolder = { name: '', path: '', folders: [], files: [] };
+  for (const path of paths.filter(isShownPath)) {
+    const segments = path.split('/');
+    const name = segments.pop() ?? '';
+    const folder = segments.reduce((parent, segment) => childFolder(parent, segment, false), root);
+    folder.files.push({ name: isNotePath(name) ? noteTitle(name) : name, path, note: isNotePath(name) });
   }
-  return [...names];
+  for (const path of folders.filter(isShownPath)) {
+    path.split('/').reduce((parent, segment) => childFolder(parent, segment, true), root);
+  }
+  return sortTree(root);
 }
 
 /** A device's name as a file name can hold it: the characters FR-NO-17 forbids become hyphens. */
@@ -320,12 +313,50 @@ export function conflictCopyName(title: string, device: string, date: string, si
  * kind `note`, named by its path, encrypted with the personal content key.
  */
 export class Notes {
-  constructor(private readonly options: NotesOptions) {}
+  private readonly organizer: VaultOrganizer;
 
-  /** The vault folder's files as a tree (FR-NO-09), hidden files left out. */
+  constructor(private readonly options: NotesOptions) {
+    this.organizer = new VaultOrganizer(options);
+  }
+
+  /**
+   * The vault folder's files as a tree (FR-NO-09), hidden files left out, with the empty folders the User made. An
+   * organizing operation a stop left part way is finished first; when it cannot be yet, the tree shows what is there.
+   */
   async tree(): Promise<VaultTreeFolder> {
+    await this.organizer.recover().catch(() => undefined);
     const vault = await this.options.vault();
-    return vaultTree((await vault.list()).map((entry) => entry.path));
+    const folders = (await (await this.options.items()).folders()).map((folder) => folder.path);
+    return vaultTree(
+      (await vault.list()).map((entry) => entry.path),
+      folders,
+    );
+  }
+
+  /** Makes an empty folder (UC-20, FR-NO-09): `path` is its parent's path and its name. AF-01 as for a note. */
+  createFolder(path: string): Promise<CreatedFolder> {
+    return this.organizer.createFolder(path);
+  }
+
+  /**
+   * Renames a note, another file or a folder (UC-20), rewriting every link and embed to what moved (FR-NO-10): a note's
+   * name is taken without `.md`. AF-01 when the name cannot be used or is taken in its folder.
+   */
+  rename(path: string, name: string): Promise<OrganizeResult> {
+    return this.organizer.rename(path, name);
+  }
+
+  /**
+   * Moves a note, another file or a folder into `folder` (`''`: the vault's top), rewriting every link and embed to what
+   * moved (FR-NO-10). AF-02 when a folder would go into itself; AF-01 when its name is taken there.
+   */
+  move(path: string, folder: string): Promise<OrganizeResult> {
+    return this.organizer.move(path, folder);
+  }
+
+  /** Finishes an organizing operation a stop left part way (a crash, a closed tab), when there is one. */
+  recover(): Promise<void> {
+    return this.organizer.recover();
   }
 
   /**
@@ -336,8 +367,9 @@ export class Notes {
   async create({ name, folder, template }: CreateNoteInput): Promise<CreatedNote> {
     const vault = await this.options.vault();
     const paths = (await vault.list()).map((entry) => entry.path);
-    const target = this.resolveFolder(checkFolderPath(folder), paths);
-    const fileName = checkNoteName(name, namesIn(target, paths));
+    const folders = (await (await this.options.items()).folders()).map((each) => each.path);
+    const target = spellFolder(checkFolderPath(folder), paths, folders);
+    const fileName = checkNoteName(name, namesIn(target, [...paths, ...folders]));
     const body = template === undefined ? new Uint8Array() : await this.templateContent(vault, template);
     const path = target === '' ? fileName : `${target}/${fileName}`;
     const item = await this.options.sync.save({ kind: 'note', name: path, body });
@@ -523,7 +555,7 @@ export class Notes {
     const entries = await (await this.options.vault()).list(folder);
     const templates = entries
       .map((entry) => entry.path)
-      .filter((path) => isNotePath(path) && isShown(path))
+      .filter((path) => isNotePath(path) && isShownPath(path))
       .map((path) => ({ name: path.slice(folder.length + 1, -'.md'.length), path }))
       .sort(byName);
     return { folder, templates };
@@ -539,25 +571,5 @@ export class Notes {
       throw new TemplateNotFoundError();
     }
     return vault.read(template.path);
-  }
-
-  /**
-   * The folder a note goes in, spelled as the vault already spells it: a folder typed in another case is the one that
-   * exists, since every platform must see them as one (FR-NO-17). A file where a folder would go makes it taken.
-   */
-  private resolveFolder(folder: string, paths: readonly string[]): string {
-    if (folder === '') {
-      return '';
-    }
-    let resolved = '';
-    for (const segment of folder.split('/')) {
-      const prefix = resolved === '' ? '' : `${resolved}/`;
-      const existing = namesIn(resolved, paths).find((name) => sameEntryName(name, segment));
-      if (existing !== undefined && paths.includes(`${prefix}${existing}`)) {
-        throw new FolderNameInvalidError('taken');
-      }
-      resolved = `${prefix}${existing ?? segment}`;
-    }
-    return resolved;
   }
 }

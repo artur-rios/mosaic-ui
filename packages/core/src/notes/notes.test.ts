@@ -528,7 +528,11 @@ describe('Notes.open and Notes.save (UC-19)', () => {
     const locked = new Notes({
       vault: () => Promise.resolve(vault),
       items: () => Promise.resolve(items),
-      sync: { save: () => Promise.reject(new VaultLockedError()) },
+      sync: {
+        save: () => Promise.reject(new VaultLockedError()),
+        rename: engine.rename.bind(engine),
+        item: engine.item.bind(engine),
+      },
       settings: () => Promise.resolve(store),
     });
 
