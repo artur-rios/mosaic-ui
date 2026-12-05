@@ -18,8 +18,8 @@ import {
 // and in read mode, the PDF's page drawn by pdf.js from the vault's bytes; another device of the account syncs and
 // shows the image too. An SVG shows as a picture, its script never running. An image pasted is named for when it was
 // pasted, a file dropped goes where it fell. A file notes cannot show is a link, which downloads it on the web
-// (AF-03). A file larger than the item limit (2 MiB in these journeys) is refused by the server and says so (UC-15
-// AF-05); once the limit is known, the next one is refused before it is copied, saying the limit (AF-01).
+// (AF-03). A file larger than the account's item limit (2 MiB in these journeys), which the app reads with the
+// account's details once signed in, is refused before it is copied, saying the limit (AF-01).
 
 test.use({ serviceWorkers: 'block' });
 test.describe.configure({ timeout: 180_000 });
@@ -190,31 +190,37 @@ test('given a file notes cannot show, when its link is followed in read mode, th
   expect(await readFile(await saved.path())).toEqual(bytes);
 });
 
-test('given a file larger than the item limit, when added, then the server refuses it, which the sync says, and the next is refused before it is copied, saying the limit (AF-01)', async ({
+test('given a file larger than the item limit, when added, then it is refused before it is copied, saying the limit, and the next within it is added (AF-01)', async ({
   page,
   browser,
 }) => {
   // Arrange
   const { a } = await twoDevices(page, browser);
   await createNote(a, 'Videos', '');
-  const large = Buffer.alloc(3 * 1024 * 1024, 7);
 
-  // Act: the limit is not known yet: the server refuses the upload (UC-15 AF-05).
-  await attachControl(a).setInputFiles({ name: 'first.mp4', mimeType: 'video/mp4', buffer: large });
+  // Act: the account's item limit came with its details at sign-in.
+  await attachControl(a).setInputFiles({
+    name: 'first.mp4',
+    mimeType: 'video/mp4',
+    buffer: Buffer.alloc(3 * 1024 * 1024, 7),
+  });
 
-  // Assert
-  await expect(syncStatus(a)).toContainText(
-    '“attachments/first.mp4” is larger than the item limit (2.0 MB): it stays on this device.',
+  // Assert: refused before anything was copied into the vault.
+  await expect(a.getByRole('alert')).toHaveText(
+    '“first.mp4” is larger than the item limit (2.0 MB): it was not added.',
     LIVE,
   );
+  await expect(fileTree(a).getByText('first.mp4', { exact: true })).toHaveCount(0);
+  await expect(fileTree(a).getByText('attachments', { exact: true })).toHaveCount(0);
+  await expectNoteText(a, 'Videos', '');
 
-  // Act: now it is known.
-  await attachControl(a).setInputFiles({ name: 'second.mp4', mimeType: 'video/mp4', buffer: large });
+  // Act: a file within the limit.
+  await attachControl(a).setInputFiles({ name: 'clip.png', mimeType: 'image/png', buffer: PNG });
 
-  // Assert
-  await expect(a.getByRole('alert')).toHaveText(
-    '“second.mp4” is larger than the item limit (2.0 MB): it was not added.',
-  );
-  await expect(fileTree(a).getByText('second.mp4', { exact: true })).toHaveCount(0);
-  await expectNoteText(a, 'Videos', '![[first.mp4]]');
+  // Assert: added and synced, the refused one never having been.
+  await expectNoteText(a, 'Videos', '![[clip.png]]', LIVE.timeout);
+  await expect(fileTree(a).getByText('clip.png', { exact: true })).toBeVisible(LIVE);
+  await expect(syncStatus(a)).toContainText('Synced.', LIVE);
+  await expect(syncStatus(a)).not.toContainText('item limit');
+  await expect(fileTree(a).getByText('first.mp4', { exact: true })).toHaveCount(0);
 });

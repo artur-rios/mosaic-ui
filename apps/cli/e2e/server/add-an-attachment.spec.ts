@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { expect, test } from '@playwright/test';
@@ -10,8 +10,8 @@ import { assertBuilt, mosaic, temporaryFolders } from '../mosaic';
 
 // UC-23 through the built executable: one CLI of the account adds a file to a note with `mosaic note attach`, which
 // copies it into the attachments folder, embeds it at the note's end and syncs once; a second CLI of the account syncs
-// and has the same bytes. A file larger than the server's item limit (2 MiB in these journeys) is not uploaded: the
-// command exits 8 naming the limit, the file staying on its device (AF-01).
+// and has the same bytes. A file larger than the account's item limit (2 MiB in these journeys), which the command
+// reads with the account's details first, is refused before anything is copied: it exits 8 naming the limit (AF-01).
 
 const PASSPHRASE = 'a long and quiet river at night';
 const PASSWORD = 'correct horse battery';
@@ -76,7 +76,7 @@ test('given two CLIs of a vault, when one attaches a file to a note, then the ot
   expect(await readFile(join(second.vault, 'Trip.md'), 'utf8')).toBe('![[scan.bin]]');
 });
 
-test('given a file larger than the item limit, when attached, then the command exits 8 naming the limit and the file stays on this device (AF-01)', async () => {
+test('given a file larger than the item limit, when attached, then the command exits 8 naming the limit before anything is copied (AF-01)', async () => {
   // Arrange
   const email = `known.${randomUUID()}@example.com`;
   await syncingDevice(email, PASSPHRASE, 'create');
@@ -94,9 +94,11 @@ test('given a file larger than the item limit, when attached, then the command e
   expect(attached.exitCode).toBe(8);
   expect(errorOf(attached.stderr)).toMatchObject({
     error: {
-      code: 'item-too-large',
-      message: '“video.mp4” is larger than the item limit (2.0 MB): it stays on this device and is not uploaded.',
+      code: 'attachment-too-large',
+      message: '“video.mp4” is larger than the item limit (2.0 MB): it was not added.',
     },
   });
-  expect((await readFile(join(first.vault, 'attachments', 'video.mp4'))).length).toBe(3 * 1024 * 1024);
+  // Nothing was written: no attachments folder, and the note as it was.
+  expect(await readdir(first.vault)).toEqual(['Trip.md']);
+  expect(await readFile(join(first.vault, 'Trip.md'), 'utf8')).toBe('');
 });

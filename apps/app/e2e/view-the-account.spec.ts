@@ -91,8 +91,9 @@ test('given details received before, when the User signs out, then nothing of th
   await expect(detail(page, 'Name')).toHaveText('Ada Lovelace');
   await page.getByRole('button', { name: 'Sign out' }).click();
   await expect(page).toHaveURL(/\/sign-in$/u);
-  await signIn(page);
+  // Offline from the sign-in on: the app reads the account's details once signed in, which would keep them again.
   await page.route(`**${ACCOUNT_PATH}`, (route) => route.abort('internetdisconnected'));
+  await signIn(page);
 
   // Act
   await page.getByRole('link', { name: 'Account', exact: true }).click();
