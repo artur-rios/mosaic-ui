@@ -8,6 +8,7 @@ import {
   ItemTooLargeError,
   QuotaExceededError,
   RemoteBadResponseError,
+  RemoteConflictError,
   RemoteUnauthorizedError,
   RemoteUnavailableError,
   SubscriptionRequiredError,
@@ -332,6 +333,60 @@ describe('SyncEngine', () => {
     const kept = await tablet.items.get(itemId);
     expect(read(kept?.body)).toBe('from the phone');
     expect(kept?.rejection).toBe('removed-device');
+  });
+
+  describe('rollback (AF-08)', () => {
+    async function heldAtSecondRevision() {
+      const shared = await vault();
+      const laptop = await device(shared, 'Laptop');
+      const phone = await device(shared, 'Phone');
+      const { itemId } = await laptop.engine.save(note('Plans', 'first'));
+      await laptop.engine.sync();
+      const first = await shared.remote.getItem(itemId);
+      await laptop.engine.save(note('Plans', 'second', itemId));
+      await laptop.engine.sync();
+      await phone.engine.sync();
+      expect((await phone.items.get(itemId))?.revision).toBe('2');
+      if (first === null) {
+        throw new Error('The first revision is missing.');
+      }
+      return { shared, phone, itemId, first };
+    }
+
+    it.each([
+      ['an older revision replayed', (revision: string) => revision],
+      ['an older revision renumbered after the one held', () => '3'],
+    ])('given %s, when downloaded, then it is rejected as a rollback and the own version kept', async (_, number) => {
+      const { shared, phone, itemId, first } = await heldAtSecondRevision();
+      const replayed = { ...first, revision: number(first.revision) };
+      vi.spyOn(shared.remote, 'listChanges').mockResolvedValueOnce({
+        changes: [{ itemId, revision: replayed.revision }],
+        cursor: '3',
+      });
+      vi.spyOn(shared.remote, 'getItem').mockResolvedValueOnce(replayed);
+
+      const report = await phone.engine.sync();
+
+      expect(report).toMatchObject({ pulled: 0, rejected: 1 });
+      const kept = await phone.items.get(itemId);
+      expect(read(kept?.body)).toBe('second');
+      expect(kept?.revision).toBe('2');
+      expect(kept?.rejection).toBe('rollback');
+    });
+
+    it('given a change waiting on the revision held, when a stale upload finds an older current one, then it is a rollback', async () => {
+      const { shared, phone, itemId, first } = await heldAtSecondRevision();
+      await phone.engine.save(note('Plans', 'third', itemId));
+      vi.spyOn(shared.remote, 'putItem').mockRejectedValueOnce(new RemoteConflictError('1'));
+      vi.spyOn(shared.remote, 'getItem').mockResolvedValueOnce(first);
+
+      const report = await phone.engine.push();
+
+      expect(report.rejected).toBe(1);
+      const kept = await phone.items.get(itemId);
+      expect(read(kept?.body)).toBe('third');
+      expect(kept).toMatchObject({ revision: '2', pending: true, rejection: 'rollback' });
+    });
   });
 
   it('given a revision whose signature does not hold, when downloaded, then it is rejected (AF-08)', async () => {

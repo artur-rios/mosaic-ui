@@ -107,6 +107,21 @@ export class ContentKeyUnavailableError extends MosaicError {
 /** The device list as signatures are checked against it: the vault's devices and the removed signers. */
 type Signers = Pick<DeviceList, 'devices' | 'removedSigners'>;
 
+/**
+ * Whether a downloaded `revision` would take `local` back (AF-08): it is numbered at or before the revision this device
+ * already holds, or its signed base is older than that one, which a revision made after it never is, since each one is
+ * based on the item's current revision. A remote replaying an old revision, renumbered or not, is refused, and the
+ * device keeps its own version.
+ */
+function isRollback(revision: ItemRevision, local: LocalItem | null): boolean {
+  if (local?.revision === null || local?.revision === undefined) {
+    return false;
+  }
+  const held = Number(local.revision);
+  const base = revision.baseRevision === null ? null : Number(revision.baseRevision);
+  return !(Number(revision.revision) > held) || base === null || !(base >= held);
+}
+
 export interface SyncEngineOptions {
   remote: () => Remote;
   items: () => Promise<SyncItems>;
@@ -547,7 +562,7 @@ export class SyncEngine {
     let devices = await this.devices(false);
     const previouslyTrashed = local === null ? null : local.trashedAt !== null;
     const check = (list: Signers) => checkRevision(revision, list.devices, previouslyTrashed, list.removedSigners);
-    let rejection: DownloadRejection | null = await check(devices);
+    let rejection: DownloadRejection | null = isRollback(revision, local) ? 'rollback' : await check(devices);
     if (rejection === 'unknown-device') {
       // A device paired since the list was read is in the next one.
       devices = await this.devices(true);

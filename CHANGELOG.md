@@ -269,5 +269,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   removed signers with the last revision each one's signature is accepted for (`removedSigners`), so an item it wrote
   last is still read by every other device, while a revision it signs after its removal is set aside
   (`removed-device`). The Devices screen and `mosaic device list` still show only signed-in devices.
+- A device refuses a downloaded revision that would take an item back to an older version: one numbered at or before
+  the revision it holds, or whose signed base revision is older than that one, as a remote replaying an old revision
+  would serve. It is set aside as `rollback` and the device keeps its own version.
 - The local database's second migration, `0001_sync_item`: the sync records (each item, its revision and merge base,
   whether a change waits, and why one was set aside or refused) and the change feed's cursor.

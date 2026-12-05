@@ -9,8 +9,11 @@ import type { RevisionRejection } from './revision-check';
 export type UploadFailure =
   'quota-exceeded' | 'item-too-large' | 'subscription-required' | 'agent-refused' | 'key-unknown';
 
-/** Why a downloaded revision was not applied: rejected (AF-08), or encrypted with a key this device lacks. */
-export type DownloadRejection = RevisionRejection | 'key-unknown' | 'unreadable';
+/**
+ * Why a downloaded revision was not applied: rejected (AF-08), a rollback to a revision older than the one held (AF-08),
+ * or encrypted with a key this device lacks.
+ */
+export type DownloadRejection = RevisionRejection | 'rollback' | 'key-unknown' | 'unreadable';
 
 /** An item as this device holds it for sync. */
 export interface LocalItem {
