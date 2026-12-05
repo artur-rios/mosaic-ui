@@ -170,6 +170,8 @@ export function NoteEditor({
       }),
     });
     view.current = created;
+    // The note opens for writing (UC-18 step 4): the cursor is in it.
+    created.focus();
     return () => {
       created.destroy();
       view.current = null;

@@ -99,6 +99,8 @@ export interface NotesState {
   refresh: () => Promise<void>;
   /** Switches the open note between read mode and writing, in one action (FR-NO-05). */
   toggleReading: () => void;
+  /** Reads this device's writing settings. */
+  loadWriting: () => Promise<void>;
   /** Changes this device's writing settings (UC-19 step 4). */
   setWriting: (settings: Partial<WritingSettings>) => Promise<void>;
   /** Takes in another device's change when it is the open note's (AF-01), following it when it was renamed. */
@@ -374,6 +376,14 @@ export function createNotesStore({ notes, sync, saveDelayMs = 400 }: NotesStoreO
 
       toggleReading() {
         set({ reading: !get().reading });
+      },
+
+      async loadWriting() {
+        try {
+          set({ writing: (await notes?.().writingSettings()) ?? DEFAULT_WRITING_SETTINGS });
+        } catch {
+          // The defaults stay.
+        }
       },
 
       async setWriting(settings) {

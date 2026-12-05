@@ -637,4 +637,27 @@ describe('createNotesStore writing a note (UC-19)', () => {
     expect(reading).toBe(true);
     expect(notesStore.getState().reading).toBe(false);
   });
+
+  it('given writing settings that cannot be read, when loaded, then the defaults stay', async () => {
+    // Arrange
+    const notesStore = createNotesStore({ notes: () => notes, sync });
+    vi.spyOn(notes, 'writingSettings').mockRejectedValueOnce(new Error('database gone'));
+
+    // Act
+    await notesStore.getState().loadWriting();
+
+    // Assert
+    expect(notesStore.getState().writing).toEqual({ mode: 'live-preview', toolbar: true });
+  });
+
+  it('given no vault, when the writing settings are loaded, then the defaults stay', async () => {
+    // Arrange
+    const notesStore = createNotesStore({ notes: null, sync: null });
+
+    // Act
+    await notesStore.getState().loadWriting();
+
+    // Assert
+    expect(notesStore.getState().writing).toEqual({ mode: 'live-preview', toolbar: true });
+  });
 });

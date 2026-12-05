@@ -8,7 +8,10 @@ afterEach(() => {
 });
 
 // jsdom lays nothing out, so it has no client rectangles for a text range; CodeMirror measures them to scroll the
-// cursor into view. An empty list stands for "nothing to measure".
-const range = Range.prototype as Partial<Record<'getClientRects' | 'getBoundingClientRect', unknown>>;
-range.getClientRects ??= () => Object.assign([], { item: () => null }) as unknown as DOMRectList;
-range.getBoundingClientRect ??= () => new DOMRect();
+// cursor into view. An empty list stands for "nothing to measure". Tests in Node.js's own environment have no DOM.
+const domRange = (globalThis as { Range?: typeof Range }).Range;
+if (domRange !== undefined) {
+  const range = domRange.prototype as Partial<Record<'getClientRects' | 'getBoundingClientRect', unknown>>;
+  range.getClientRects ??= () => Object.assign([], { item: () => null }) as unknown as DOMRectList;
+  range.getBoundingClientRect ??= () => new DOMRect();
+}

@@ -19,6 +19,7 @@ import {
   PAIR_DEVICE_PATH,
   PRIVACY_PATH,
   RECOVER_VAULT_PATH,
+  SETTINGS_PATH,
 } from '../screens/paths';
 import { PrivacyScreen } from '../screens/PrivacyScreen';
 import { FORGOT_PASSWORD_PATH, ForgotPasswordScreen } from '../screens/ForgotPasswordScreen';
@@ -26,6 +27,7 @@ import { RESET_PASSWORD_PATH, ResetPasswordScreen } from '../screens/ResetPasswo
 import { SIGN_IN_PATH, SignInScreen, UNLOCK_VAULT_PATH } from '../screens/SignInScreen';
 import { UnlockVaultScreen } from '../screens/UnlockVaultScreen';
 import { ChangePassphraseScreen } from '../screens/ChangePassphraseScreen';
+import { SettingsScreen } from '../screens/SettingsScreen';
 import { RecoverVaultScreen } from '../screens/RecoverVaultScreen';
 import { VaultSetupScreen } from '../screens/VaultSetupScreen';
 import { useAppContext } from './context';
@@ -110,6 +112,11 @@ function NotesRoute() {
   return <NotesScreen store={stores.notes} />;
 }
 
+function SettingsRoute() {
+  const { stores } = useAppContext();
+  return <SettingsScreen notes={stores.notes} />;
+}
+
 function CloseAccountRoute() {
   const { stores } = useAppContext();
   return <CloseAccountScreen store={stores.closeAccount} />;
@@ -134,6 +141,7 @@ export const appRoutes: RouteObject[] = [
       { path: ADD_DEVICE_PATH, element: <AddDeviceRoute /> },
       { path: PAIR_DEVICE_PATH, element: <PairDeviceRoute /> },
       { path: NOTES_PATH, element: <NotesRoute /> },
+      { path: SETTINGS_PATH, element: <SettingsRoute /> },
       { path: ACCOUNT_PATH, element: <AccountRoute /> },
       { path: CLOSE_ACCOUNT_PATH, element: <CloseAccountRoute /> },
       { path: PRIVACY_PATH, element: <PrivacyScreen /> },

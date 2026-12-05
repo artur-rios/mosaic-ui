@@ -1,6 +1,8 @@
 import { NoteWriteFailedError, Notes, RecordStoreSyncItems, SyncEngine, type RecordStore } from '@mosaic/core';
 import { createMemoryRecordStore, MemoryRemote, MemoryVaultStore } from '@mosaic/core/testing';
-import { render, screen, within } from '@testing-library/react';
+import { EditorSelection } from '@codemirror/state';
+import { EditorView } from '@codemirror/view';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -54,6 +56,24 @@ function show() {
 
 function valueOf(element: HTMLElement): string {
   return (element as HTMLInputElement).value;
+}
+
+/** The editor of the open note named `name`. */
+async function editorOf(name: string): Promise<EditorView> {
+  const view = EditorView.findFromDOM(await screen.findByRole('textbox', { name: `Text of ${name}` }));
+  if (view === null) {
+    throw new Error('no editor');
+  }
+  return view;
+}
+
+/** Types `typed` at the end of the open note `name`, as the keyboard does. */
+async function typeIn(name: string, typed: string): Promise<EditorView> {
+  const view = await editorOf(name);
+  act(() => {
+    view.dispatch({ changes: { from: view.state.doc.length, insert: typed }, userEvent: 'input.type' });
+  });
+  return view;
 }
 
 function tree() {
@@ -177,7 +197,7 @@ describe('NotesScreen', () => {
     await user.click(within(form()).getByRole('button', { name: 'Create the note' }));
 
     // Assert
-    expect(valueOf(await screen.findByRole('textbox', { name: 'Text of Standup' }))).toBe('# Meeting\n');
+    expect((await editorOf('Standup')).state.doc.toString()).toBe('# Meeting\n');
     expect(await text('Standup.md')).toBe('# Meeting\n');
   });
 
@@ -231,7 +251,7 @@ describe('NotesScreen', () => {
     await user.click(await within(tree()).findByRole('button', { name: 'Idea' }));
 
     // Act
-    await user.type(await screen.findByRole('textbox', { name: 'Text of Idea' }), 'milk');
+    await typeIn('Idea', 'milk');
 
     // Assert
     await expect.poll(() => text('Idea.md')).toBe('milk');
@@ -250,13 +270,13 @@ describe('NotesScreen', () => {
     await user.click(await within(tree()).findByRole('button', { name: 'Idea' }));
 
     // Act
-    await user.type(await screen.findByRole('textbox', { name: 'Text of Idea' }), 'x');
+    const view = await typeIn('Idea', 'x');
 
     // Assert
     expect(
       await screen.findByText('Not saved: the disk is full. Your text stays here, and is saved at your next change.'),
     ).toBeTruthy();
-    expect(valueOf(screen.getByRole('textbox', { name: 'Text of Idea' }))).toBe('x');
+    expect(view.state.doc.toString()).toBe('x');
   });
 
   it('given a vault folder that cannot be read, when shown, then says so', async () => {
@@ -281,4 +301,133 @@ describe('NotesScreen', () => {
     // Assert
     expect(screen.getByText('Notes need a vault: sign in to a server and create or unlock it.')).toBeTruthy();
   });
+
+  it('given an open note, when Read is pressed, then the note shows rendered, and pressing it again goes back to writing (FR-NO-05)', async () => {
+    // Arrange
+    await file('Idea.md', '# Idea\n\nSome **bold** text <script>window.hacked = 1</script>\n');
+    const { user } = show();
+    await user.click(await within(tree()).findByRole('button', { name: 'Idea' }));
+    await editorOf('Idea');
+
+    // Act
+    await user.click(screen.getByRole('button', { name: 'Read' }));
+    const read = screen.getByRole('article', { name: 'Idea' });
+    const pressed = screen.getByRole('button', { name: 'Read' }).getAttribute('aria-pressed');
+    await user.click(screen.getByRole('button', { name: 'Read' }));
+
+    // Assert
+    expect(pressed).toBe('true');
+    expect(read.querySelector('h1')?.textContent).toBe('Idea');
+    expect(read.querySelector('strong')?.textContent).toBe('bold');
+    expect(read.querySelector('script')).toBeNull();
+    expect(screen.queryByRole('article', { name: 'Idea' })).toBeNull();
+    expect((await editorOf('Idea')).state.doc.toString()).toContain('**bold**');
+  });
+
+  it('given read mode, when Ctrl+E is pressed, then the note is back in the editor (FR-NO-05)', async () => {
+    // Arrange
+    await file('Idea.md', 'text');
+    const { user } = show();
+    await user.click(await within(tree()).findByRole('button', { name: 'Idea' }));
+    await user.click(await screen.findByRole('button', { name: 'Read' }));
+
+    // Act
+    fireEvent.keyDown(screen.getByRole('article', { name: 'Idea' }), { key: 'e', ctrlKey: true });
+
+    // Assert
+    expect(await editorOf('Idea')).toBeTruthy();
+  });
+
+  it('given edit mode and no toolbar on this device, when a note opens, then it shows the Markdown as typed and no toolbar (FR-NO-07)', async () => {
+    // Arrange
+    await file('Idea.md', 'Some **bold** text');
+    await notes.setWritingSettings({ mode: 'edit', toolbar: false });
+    const { user } = show();
+    await user.click(await within(tree()).findByRole('button', { name: 'Idea' }));
+
+    // Act
+    const view = await editorOf('Idea');
+
+    // Assert
+    expect(view.contentDOM.textContent).toBe('Some **bold** text');
+    expect(screen.queryByRole('toolbar', { name: 'Formatting' })).toBeNull();
+  });
+
+  it('given live preview with the toolbar, when a note opens, then the formatting shows and the toolbar formats the selection (FR-NO-04, FR-NO-06)', async () => {
+    // Arrange
+    await file('Idea.md', 'Some **bold** text\nplain words');
+    const { user } = show();
+    await user.click(await within(tree()).findByRole('button', { name: 'Idea' }));
+    const view = await editorOf('Idea');
+    act(() => {
+      view.dispatch({ selection: EditorSelection.range(25, 30) });
+    });
+
+    // Act
+    await user.click(
+      within(screen.getByRole('toolbar', { name: 'Formatting' })).getByRole('button', { name: 'Italic' }),
+    );
+
+    // Assert
+    expect(view.contentDOM.querySelector('.cm-line')?.textContent).toBe('Some bold text');
+    await expect.poll(() => text('Idea.md')).toBe('Some **bold** text\nplain *words*');
+  });
+
+  it('given typing, when the notes screen closes, then the text is saved at once', async () => {
+    // Arrange
+    await file('Idea.md', '');
+    const notesStore = createNotesStore({ notes: () => notes, sync: null, saveDelayMs: 60_000 });
+    const { unmount } = render(<NotesScreen store={notesStore} />);
+    await userEvent.setup().click(await within(tree()).findByRole('button', { name: 'Idea' }));
+    await typeIn('Idea', 'kept');
+
+    // Act
+    unmount();
+
+    // Assert
+    await expect.poll(() => text('Idea.md')).toBe('kept');
+  });
+
+  it('given typing, when the page is hidden, then the text is saved at once', async () => {
+    // Arrange
+    await file('Idea.md', '');
+    const notesStore = createNotesStore({ notes: () => notes, sync: null, saveDelayMs: 60_000 });
+    render(<NotesScreen store={notesStore} />);
+    await userEvent.setup().click(await within(tree()).findByRole('button', { name: 'Idea' }));
+    await typeIn('Idea', 'kept');
+
+    // Act
+    window.dispatchEvent(new Event('pagehide'));
+
+    // Assert
+    await expect.poll(() => text('Idea.md')).toBe('kept');
+  });
+
+  it.each([
+    [{ kind: 'updated', by: 'Phone' } as const, 'Updated with a change from Phone.'],
+    [
+      { kind: 'conflict-copy', by: 'Phone', copy: 'Notes/Idea (conflict copy from Phone, 2026-12-05).md' } as const,
+      'Phone changed the same lines: its version is saved beside this note as “Idea (conflict copy from Phone, 2026-12-05)”.',
+    ],
+  ])(
+    'given a change from elsewhere, when the note shows it, then says what happened (AF-01)',
+    async (notice, message) => {
+      // Arrange
+      await file('Idea.md', 'text');
+      const { notesStore, user } = show();
+      await user.click(await within(tree()).findByRole('button', { name: 'Idea' }));
+      await editorOf('Idea');
+
+      // Act
+      act(() => {
+        const open = notesStore.getState().open;
+        if (open !== null) {
+          notesStore.setState({ open: { ...open, notice } });
+        }
+      });
+
+      // Assert
+      expect(screen.getByText(message)).toBeTruthy();
+    },
+  );
 });

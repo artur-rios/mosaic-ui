@@ -45,3 +45,6 @@ export const NOTES_PATH = '/notes';
 
 /** The account's devices (UC-14), from the account screen: the list, and removing another device. */
 export const DEVICES_PATH = '/devices';
+
+/** This device's settings (UC-19 step 4): how notes open for writing and the formatting toolbar. */
+export const SETTINGS_PATH = '/settings';
