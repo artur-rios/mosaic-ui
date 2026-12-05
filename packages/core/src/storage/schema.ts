@@ -2,7 +2,7 @@
 // drizzle-kit (`npm run db:generate --workspace @mosaic/core`), applied at start on every platform.
 //
 // The entities (projects, work items, the vault index...) arrive with their use cases.
-import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 
 /** The device's own settings, one value per key: never a secret (those are in secure storage). */
 export const appSetting = sqliteTable('app_setting', {
@@ -54,4 +54,43 @@ export const vaultFile = sqliteTable('vault_file', {
   /** When this device last wrote the file, as the vault folder reports it, in milliseconds. */
   modifiedAt: integer('modified_at').notNull(),
   hash: text('hash').notNull(),
+});
+
+/**
+ * The links and embeds of the vault's notes (the System Requirements Document's §4.15 NoteLink, UC-21): one row per link,
+ * by the note it is in and where it starts, with its target as written and the file it leads to, resolved as Obsidian
+ * resolves it (null while no file does, so a note created later finds its backlinks). `target_name` is the name a file
+ * must have to change where the link leads: the rows to resolve again when such a file comes, goes or moves.
+ */
+export const noteLink = sqliteTable(
+  'note_link',
+  {
+    fromPath: text('from_path').notNull(),
+    /** Where the link starts in the note's text: orders the links of a note. */
+    position: integer('position').notNull(),
+    /** The path it is written with, `%XX` decoded in a Markdown link; `''` for one into the note itself. */
+    toTarget: text('to_target').notNull(),
+    /** `#Heading` or `#^block`, as written; null for the whole file. */
+    subpath: text('subpath'),
+    /** 1 for an embed (`![[…]]`, `![…](…)`). */
+    embed: integer('embed').notNull(),
+    targetName: text('target_name').notNull(),
+    /** The vault path of the file it leads to; null while it leads nowhere. */
+    toPath: text('to_path'),
+  },
+  (table) => [
+    primaryKey({ columns: [table.fromPath, table.position] }),
+    index('note_link_to_path').on(table.toPath),
+    index('note_link_target_name').on(table.targetName),
+  ],
+);
+
+/**
+ * The vault's files as the link index last read them (UC-21): their size and change time, so that a file changed since,
+ * by this device or another app, is read again, and one added or gone changes where links lead.
+ */
+export const noteLinkFile = sqliteTable('note_link_file', {
+  path: text('path').primaryKey(),
+  size: integer('size').notNull(),
+  modifiedAt: integer('modified_at').notNull(),
 });

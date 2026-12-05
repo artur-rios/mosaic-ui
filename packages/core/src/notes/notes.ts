@@ -21,6 +21,9 @@ import {
   noteTitle,
   sameEntryName,
 } from './entry-names';
+import { noteHeadings, type NoteHeading } from './headings';
+import type { Backlink, LinkIndex, OutgoingLink } from './link-index';
+import { LinkTargets } from './links';
 import { NoteDocument } from './note-document';
 import {
   isShownPath,
@@ -238,6 +241,8 @@ export interface NotesOptions {
   settings: () => Promise<RecordStore>;
   /** The date a conflict copy is named after. */
   clock?: Clock;
+  /** The link index (UC-21): backlinks, and the notes a rename reads; without it, a rename reads every note. */
+  links?: () => Promise<LinkIndex>;
 }
 
 const decoder = new TextDecoder();
@@ -315,6 +320,47 @@ export function conflictCopyName(title: string, device: string, date: string, si
   }
 }
 
+/** Extensions of files a link may lead to that are not notes: a missing one is not offered as a note to create. */
+const ATTACHMENT_EXTENSIONS = new Set(
+  'png jpg jpeg gif bmp svg webp avif ico tif tiff heic pdf mp3 wav m4a ogg oga flac 3gp webm mp4 m4v mov ogv mkv avi canvas'.split(
+    ' ',
+  ),
+);
+
+/** Where a note a link names would be created (UC-21 AF-01): its folder (`''`: the vault's top) and its name. */
+export interface NoteForLink {
+  folder: string;
+  name: string;
+}
+
+/**
+ * The note following a link to a missing file creates (UC-21 AF-01, UC-18), where Obsidian creates it by default: at the
+ * link's path, from the linking note's folder for a relative one, and at the vault's top for a bare name. Null when the
+ * link is not to a note (a missing attachment, the note itself) or leaves the vault.
+ */
+export function noteForLink(path: string, source: string): NoteForLink | null {
+  const trimmed = path.trim();
+  const name = trimmed.slice(trimmed.lastIndexOf('/') + 1);
+  const dot = name.lastIndexOf('.');
+  if (name === '' || (dot > 0 && ATTACHMENT_EXTENSIONS.has(name.slice(dot + 1).toLowerCase()))) {
+    return null;
+  }
+  const folder = source.includes('/') ? source.slice(0, source.lastIndexOf('/')) : '';
+  const segments =
+    trimmed.startsWith('./') || trimmed.startsWith('../') ? (folder === '' ? [] : folder.split('/')) : [];
+  for (const segment of trimmed.replace(/^\/+/u, '').split('/').slice(0, -1)) {
+    if (segment === '..') {
+      if (segments.length === 0) {
+        return null;
+      }
+      segments.pop();
+    } else if (segment !== '.' && segment !== '') {
+      segments.push(segment);
+    }
+  }
+  return { folder: segments.join('/'), name: isNotePath(name) ? name.slice(0, -3) : name };
+}
+
 /**
  * The vault's notes (UC-18): the file tree, creating a note in a folder, blank or from a template, and, until the editor
  * of UC-19, reading and writing a note's text. A note is a Markdown file of the vault folder that syncs as an item of
@@ -387,6 +433,46 @@ export class Notes {
     const path = target === '' ? fileName : `${target}/${fileName}`;
     const item = await this.options.sync.save({ kind: 'note', name: path, body });
     return { itemId: item.itemId, path };
+  }
+
+  /** The link index, or an error saying there is none here. */
+  private async linkIndex(): Promise<LinkIndex> {
+    if (this.options.links === undefined) {
+      throw new MosaicError('link-index-unavailable', 'Links are not indexed here.');
+    }
+    return this.options.links();
+  }
+
+  /** The links and embeds of the note at `path` (UC-21), each with the file it leads to, or none (AF-01). */
+  async links(path: string): Promise<OutgoingLink[]> {
+    return (await this.linkIndex()).linksOf(path);
+  }
+
+  /** The notes linking to the file at `path`, with each link's context (UC-21 step 3, FR-NO-12). */
+  async backlinks(path: string): Promise<Backlink[]> {
+    return (await this.linkIndex()).backlinks(path);
+  }
+
+  /** The vault's files as links lead to them: what `[[` suggests, and what a link written is resolved against. */
+  async linkTargets(): Promise<LinkTargets> {
+    return this.options.links === undefined
+      ? new LinkTargets((await (await this.options.vault()).list()).map((entry) => entry.path).filter(isShownPath))
+      : (await this.options.links()).targets();
+  }
+
+  /** Calls `listener` with the paths whose links were indexed, each time some were; answers how to stop. */
+  async onLinksChanged(listener: (paths: readonly string[]) => void): Promise<() => void> {
+    return (await this.linkIndex()).onChange(listener);
+  }
+
+  /** Builds the link index again from the files (FR-NO-19); UC-17 offers it to the User with the rest of the index. */
+  async rebuildLinks(): Promise<void> {
+    await (await this.linkIndex()).rebuild();
+  }
+
+  /** The headings of the note at `path` (UC-21 step 1): what `[[Note#` suggests. */
+  async headings(path: string): Promise<NoteHeading[]> {
+    return noteHeadings(await this.read(path));
   }
 
   /** A note's text. */
