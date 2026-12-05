@@ -6,7 +6,9 @@ import { fakeSafPlugin } from './testing/fake-tauri';
 
 const FOLDER = 'content://com.android.externalstorage.documents/tree/primary%3AVault';
 
-describeVaultStoreContract('SafVaultStore', () => Promise.resolve(new SafVaultStore(fakeSafPlugin(FOLDER), FOLDER)));
+describeVaultStoreContract('SafVaultStore', () => Promise.resolve(new SafVaultStore(fakeSafPlugin(FOLDER), FOLDER)), {
+  keepsFolders: true,
+});
 
 describe('SafVaultStore', () => {
   it('given a folder the app has no permission for, when read, then fails with the plugin message', async () => {

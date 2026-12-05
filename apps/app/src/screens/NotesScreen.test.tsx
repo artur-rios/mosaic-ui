@@ -431,3 +431,181 @@ describe('NotesScreen', () => {
     },
   );
 });
+
+describe('NotesScreen organizing the vault (UC-20)', () => {
+  function organizeForm(name: string) {
+    return screen.getByRole('form', { name });
+  }
+
+  /** A drag of one tree entry onto another, as a pointer does it. */
+  function dragOnto(source: HTMLElement, target: HTMLElement) {
+    const data = new Map<string, string>();
+    const dataTransfer = {
+      setData: (type: string, value: string) => data.set(type, value),
+      getData: (type: string) => data.get(type) ?? '',
+      get types() {
+        return [...data.keys()];
+      },
+      effectAllowed: 'all',
+      dropEffect: 'none',
+    };
+    fireEvent.dragStart(source, { dataTransfer });
+    fireEvent.dragOver(target, { dataTransfer });
+    fireEvent.drop(target, { dataTransfer });
+  }
+
+  it('given the New folder action, when a folder is created, then the tree shows it while empty (step 1)', async () => {
+    // Arrange
+    await file('Inbox.md', '');
+    const { user } = show();
+    await user.click(await within(tree()).findByRole('button', { name: 'New folder' }));
+
+    // Act
+    expect(valueOf(within(organizeForm('New folder')).getByLabelText('In the folder'))).toBe('');
+    await user.type(within(organizeForm('New folder')).getByLabelText('Name'), 'Projects');
+    await user.click(within(organizeForm('New folder')).getByRole('button', { name: 'Create the folder' }));
+
+    // Assert
+    expect(await within(tree()).findByText('Projects')).toBeTruthy();
+    expect(within(tree()).getByRole('status').textContent).toBe('Folder “Projects” created.');
+    expect(screen.queryByRole('form', { name: 'New folder' })).toBeNull();
+  });
+
+  it('given a folder in the tree, when a folder is created in it with a name taken, then says why (AF-01)', async () => {
+    // Arrange
+    await file('Projects/Later/x.md', '');
+    const { user } = show();
+    await user.click(await within(tree()).findByRole('button', { name: 'New folder in Projects' }));
+
+    // Act
+    expect(valueOf(within(organizeForm('New folder')).getByLabelText('In the folder'))).toBe('Projects');
+    await user.type(within(organizeForm('New folder')).getByLabelText('Name'), 'later');
+    await user.click(within(organizeForm('New folder')).getByRole('button', { name: 'Create the folder' }));
+
+    // Assert
+    expect((await within(organizeForm('New folder')).findByRole('alert')).textContent).toBe(
+      'That name is already used in this folder.',
+    );
+  });
+
+  it('given the open note, when renamed from the tree, then it stays open under its new name and links follow', async () => {
+    // Arrange
+    await file('Idea.md', 'text');
+    await file('Index.md', 'See [[Idea]]');
+    const { user } = show();
+    await user.click(await within(tree()).findByRole('button', { name: 'Idea' }));
+    await editorOf('Idea');
+    await user.click(within(tree()).getByRole('button', { name: 'Rename Idea.md' }));
+
+    // Act
+    const name = within(organizeForm('Rename')).getByLabelText('Name');
+    expect(valueOf(name)).toBe('Idea');
+    await user.clear(name);
+    await user.type(name, 'Plan');
+    await user.click(within(organizeForm('Rename')).getByRole('button', { name: 'Rename' }));
+
+    // Assert
+    expect(await screen.findByRole('heading', { name: 'Plan' })).toBeTruthy();
+    expect(await text('Plan.md')).toBe('text');
+    expect(await text('Index.md')).toBe('See [[Plan]]');
+    expect(within(tree()).getByRole('status').textContent).toBe(
+      'Renamed “Idea.md” to “Plan.md”. 1 link updated in 1 note.',
+    );
+  });
+
+  it('given a note, when moved with the folder picker, then it is in the folder and the picker leaves out its own folder', async () => {
+    // Arrange
+    await file('Inbox/Idea.md', '');
+    await file('Archive/Old.md', '');
+    await file('Index.md', '[i](Inbox/Idea.md)');
+    const { user } = show();
+    await user.click(await within(tree()).findByRole('button', { name: 'Move Inbox/Idea.md' }));
+
+    // Act
+    const picker = within(organizeForm('Move')).getByLabelText('Move to');
+    expect(
+      within(picker)
+        .getAllByRole('option')
+        .map((option) => option.textContent),
+    ).toEqual(['The top of the vault', 'Archive']);
+    await user.selectOptions(picker, 'Archive');
+    await user.click(within(organizeForm('Move')).getByRole('button', { name: 'Move' }));
+
+    // Assert
+    await expect.poll(() => text('Index.md')).toBe('[i](Archive/Idea.md)');
+    expect((await vault.list()).map((entry) => entry.path).sort()).toEqual([
+      'Archive/Idea.md',
+      'Archive/Old.md',
+      'Index.md',
+    ]);
+    // The folder the move emptied stays, as in Obsidian.
+    expect(await within(tree()).findByText('Inbox')).toBeTruthy();
+  });
+
+  it('given a folder, when moved, then the picker leaves out its own folder, itself and those inside it (AF-02)', async () => {
+    // Arrange
+    await file('Work/Projects/Sub/x.md', '');
+    await file('Other/y.md', '');
+    const { user } = show();
+    await user.click(await within(tree()).findByRole('button', { name: 'Move Work/Projects' }));
+
+    // Act
+    const picker = within(organizeForm('Move')).getByLabelText('Move to');
+
+    // Assert
+    expect(
+      within(picker)
+        .getAllByRole('option')
+        .map((option) => option.textContent),
+    ).toEqual(['The top of the vault', 'Other']);
+  });
+
+  it('given a folder dragged onto a folder inside it, when dropped, then says why and nothing moves (AF-02)', async () => {
+    // Arrange
+    await file('Projects/Sub/x.md', '');
+    show();
+    const projects = await within(tree()).findByText('Projects');
+
+    // Act
+    dragOnto(projects, within(tree()).getByText('Sub'));
+
+    // Assert
+    expect((await within(tree()).findByRole('alert')).textContent).toBe(
+      'A folder cannot be moved into itself or into a folder inside it.',
+    );
+    expect((await vault.list()).map((entry) => entry.path)).toEqual(['Projects/Sub/x.md']);
+  });
+
+  it('given a note dragged onto a folder, when dropped, then it moves there, and back to the top when dropped on the tree', async () => {
+    // Arrange
+    await file('Idea.md', '');
+    await file('Projects/x.md', '');
+    show();
+
+    // Act
+    dragOnto(await within(tree()).findByRole('button', { name: 'Idea' }), within(tree()).getByText('Projects'));
+    await expect
+      .poll(async () => (await vault.list()).map((entry) => entry.path).sort())
+      .toEqual(['Projects/Idea.md', 'Projects/x.md']);
+    dragOnto(await within(tree()).findByRole('button', { name: 'Idea' }), tree());
+
+    // Assert
+    await expect
+      .poll(async () => (await vault.list()).map((entry) => entry.path).sort())
+      .toEqual(['Idea.md', 'Projects/x.md']);
+  });
+
+  it('given the rename form, when cancelled, then it closes and nothing changes', async () => {
+    // Arrange
+    await file('Idea.md', '');
+    const { user } = show();
+    await user.click(await within(tree()).findByRole('button', { name: 'Rename Idea.md' }));
+
+    // Act
+    await user.click(within(organizeForm('Rename')).getByRole('button', { name: 'Cancel' }));
+
+    // Assert
+    expect(screen.queryByRole('form', { name: 'Rename' })).toBeNull();
+    expect((await vault.list()).map((entry) => entry.path)).toEqual(['Idea.md']);
+  });
+});

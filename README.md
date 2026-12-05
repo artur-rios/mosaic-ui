@@ -57,7 +57,9 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   Notes (`/notes`): the vault folder's file tree, from which a note is created at the top or in a folder, blank or
   from a template of the templates folder (a setting of the device, chosen from the new-note form), and written in a
   Markdown editor (UC-19) that saves as you type, changing only the bytes of what was typed. Read (or Ctrl+E) shows
-  the note rendered, without running HTML or loading images.
+  the note rendered, without running HTML or loading images. The tree also makes empty folders, and renames and
+  moves notes, files and folders (UC-20), by their Rename and Move actions or by dragging them onto a folder; the
+  links and embeds to what moved, in every note, are rewritten to follow it.
 - Settings (`/settings`) hold this device's own settings, never synced: the writing mode, live preview (the default:
   Markdown marks show only on the line being written) or edit mode (the Markdown as typed, with read mode a click
   away), and whether the formatting toolbar shows (on by default).
@@ -96,6 +98,11 @@ mosaic note create Standup --template Meeting
 mosaic note templates --json
 mosaic note edit Projects/Idea
 printf '# Plan\n' | mosaic note edit Plan --stdin --json --no-input
+mosaic folder create Projects
+mosaic note move Idea Projects --json
+mosaic note rename Projects/Idea Plan
+mosaic folder rename Projects Work --json
+mosaic folder move Work Archive
 mosaic sign-out --json
 ```
 
@@ -220,6 +227,18 @@ breaks, BOM and every other byte stay, even when the editor rewrote them on its 
 is merged, or kept beside it as a conflict copy when on the same lines; then it syncs once (`--json`:
 `{"itemId","path","changed","outcome","conflictCopy","synced"}`, `outcome` being `unchanged`, `saved`, `merged` or
 `conflict-copy`). An agent device cannot edit notes.
+
+`mosaic folder create <path>` makes an empty folder in the vault folder, its parents with it, and syncs once so every
+device has it (`--json`: `{"itemId","path","synced"}`). `mosaic note rename <note> <name>` and
+`mosaic note move <note> <folder>` rename a note in its folder or move it into another (`/` is the vault's top, a new
+folder is made); `mosaic folder rename <folder> <name>` and `mosaic folder move <folder> <to>` do the same for a
+folder and everything in it. Each is the same item under its new name, and every link and embed to what moved, in
+every note, is rewritten to follow it, only its link text changing; then it syncs once (`--json`:
+`{"kind","from","to","moved":[{"from","to"}],"updated","links","synced"}`, `updated` being the notes whose links
+changed). A name that cannot be used or is taken there exits 2 (`name-invalid`, `folder-name-invalid`), as do a folder
+moved into itself or a folder inside it (`folder-into-itself`) and a path that is not there (`note-not-found`,
+`entry-not-found`). An unreachable server leaves the change waiting with a `sync-pending` warning. An agent device
+cannot organize notes.
 
 `mosaic sign-out` signs the CLI out: the server ends its device session, and its session and keys leave the keychain
 or the key file, with the account details `mosaic account` kept; the data folder stays. When the server cannot be reached it signs out all the same, and the session

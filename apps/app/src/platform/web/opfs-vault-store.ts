@@ -127,6 +127,61 @@ export class OpfsVaultStore implements VaultStore {
     await this.delete(from);
   }
 
+  async makeFolder(path: string): Promise<void> {
+    assertVaultPath(path);
+    let folder = this.root;
+    for (const segment of path.split('/')) {
+      try {
+        folder = await folder.getDirectoryHandle(segment, { create: true });
+      } catch (error) {
+        throw isTypeMismatch(error) ? new VaultPathTakenError({ cause: error }) : error;
+      }
+    }
+  }
+
+  async removeFolder(path: string): Promise<boolean> {
+    assertVaultPath(path);
+    const segments = path.split('/');
+    const name = segments.pop() ?? '';
+    const parent = await this.folder(segments);
+    let folder: OpfsDirectoryHandle | null = null;
+    try {
+      folder = parent === null ? null : await parent.getDirectoryHandle(name);
+    } catch (error) {
+      if (!isMissing(error)) {
+        throw error;
+      }
+    }
+    if (parent === null || folder === null || !(await this.holdsOnlyFolders(folder))) {
+      return false;
+    }
+    await this.removeEmpty(parent, folder);
+    return true;
+  }
+
+  private async holdsOnlyFolders(folder: OpfsDirectoryHandle): Promise<boolean> {
+    for await (const child of folder.values()) {
+      if (child.kind !== 'directory' || !(await this.holdsOnlyFolders(child))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** Removes `folder` from `parent`, the empty folders in it first, each removal refused unless it is empty. */
+  private async removeEmpty(parent: OpfsDirectoryHandle, folder: OpfsDirectoryHandle): Promise<void> {
+    const children: OpfsDirectoryHandle[] = [];
+    for await (const child of folder.values()) {
+      if (child.kind === 'directory') {
+        children.push(child);
+      }
+    }
+    for (const child of children) {
+      await this.removeEmpty(folder, child);
+    }
+    await parent.removeEntry(folder.name);
+  }
+
   /** Whether anything stands at `path`, or a file stands where one of its folders would go. */
   private async isTaken(path: string): Promise<boolean> {
     const segments = path.split('/');

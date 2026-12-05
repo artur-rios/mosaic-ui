@@ -23,9 +23,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { exitCodeFor } from '../output';
 import { createFakeServices } from '../testing';
 import type { NoteInput } from '../platform/note-input';
+import type { Services } from '../services';
 import {
+  createFolder,
   createNote,
   editNote,
+  formatFolderCreated,
+  formatOrganized,
+  moveFolder,
+  moveNote,
+  renameFolder,
+  renameNote,
   formatNoteCreated,
   formatNoteEdited,
   formatNoteTemplates,
@@ -590,5 +598,231 @@ describe('formatNoteEdited', () => {
     ],
   ] as const)('given %j, when shown, then says %j', (report, message) => {
     expect(formatNoteEdited({ itemId: 'id', path: 'Idea.md', ...report })).toBe(message);
+  });
+});
+
+describe('organizing the vault (UC-20)', () => {
+  /** A CLI whose vault holds notes, every one synced, so the phone has them too. */
+  async function organized(files: Record<string, string>) {
+    const env = await setup();
+    for (const [path, content] of Object.entries(files)) {
+      await env.cli.engine.save({ kind: 'note', name: path, body: encoder.encode(content) });
+    }
+    await env.cli.engine.sync();
+    await env.phone.engine.sync();
+    return env;
+  }
+
+  async function paths(vault: MemoryVaultStore) {
+    return (await vault.list()).map((entry) => entry.path).sort();
+  }
+
+  it('given a folder path, when created, then the folder is made empty, uploaded, and the phone has it (step 1)', async () => {
+    // Arrange
+    const { cli, phone, services } = await organized({});
+
+    // Act
+    const report = await createFolder(services, warn, 'Projects/Later');
+
+    // Assert
+    expect(report).toEqual({ itemId: expect.any(String) as string, path: 'Projects/Later', synced: true });
+    expect(await cli.vault.list()).toEqual([]);
+    await phone.engine.sync();
+    expect((await new RecordStoreSyncItems(phone.store, { vault: phone.vault }).folders()).map((f) => f.path)).toEqual([
+      'Projects/Later',
+    ]);
+  });
+
+  it('given a folder name taken, when created, then it fails with code name-invalid, exit 2 (AF-01)', async () => {
+    // Arrange
+    const { services } = await organized({ 'Projects/Later/x.md': '' });
+
+    // Act
+    const act = createFolder(services, warn, 'projects/later');
+
+    // Assert
+    await expect(act).rejects.toMatchObject({ code: 'name-invalid' });
+    expect(exitCodeFor('name-invalid')).toBe(2);
+  });
+
+  it('given a note linked from another, when renamed, then it is the same item renamed, the link follows, and the phone has both', async () => {
+    // Arrange
+    const { cli, phone, services } = await organized({ 'Idea.md': 'idea', 'Index.md': 'See [[Idea|the idea]]\r\n' });
+    const itemId = await new RecordStoreSyncItems(cli.store, { vault: cli.vault }).itemAt('Idea.md');
+
+    // Act
+    const report = await renameNote(services, warn, { note: 'idea', name: 'Plan' });
+
+    // Assert
+    expect(report).toEqual({
+      kind: 'note',
+      from: 'Idea.md',
+      to: 'Plan.md',
+      moved: [{ from: 'Idea.md', to: 'Plan.md' }],
+      updated: ['Index.md'],
+      links: 1,
+      synced: true,
+    });
+    expect(await new RecordStoreSyncItems(cli.store, { vault: cli.vault }).itemAt('Plan.md')).toBe(itemId);
+    await phone.engine.sync();
+    expect(await paths(phone.vault)).toEqual(['Index.md', 'Plan.md']);
+    expect(await text(phone.vault, 'Index.md')).toBe('See [[Plan|the idea]]\r\n');
+  });
+
+  it('given a note, when moved into a new folder, then it is there and path links follow', async () => {
+    // Arrange
+    const { cli, services } = await organized({ 'Inbox/Idea.md': '', 'Index.md': '[i](Inbox/Idea.md)' });
+
+    // Act
+    const report = await moveNote(services, warn, { note: 'Inbox/Idea', folder: 'Archive/2026' });
+
+    // Assert
+    expect(report).toMatchObject({ kind: 'note', to: 'Archive/2026/Idea.md', links: 1 });
+    expect(await text(cli.vault, 'Index.md')).toBe('[i](Archive/2026/Idea.md)');
+  });
+
+  it('given a note in a folder, when moved to "/", then it is at the top of the vault', async () => {
+    // Arrange
+    const { cli, services } = await organized({ 'Inbox/Idea.md': '', 'Inbox/Other.md': '' });
+
+    // Act
+    const report = await moveNote(services, warn, { note: 'Inbox/Idea', folder: '/' });
+
+    // Assert
+    expect(report.to).toBe('Idea.md');
+    expect(await paths(cli.vault)).toEqual(['Idea.md', 'Inbox/Other.md']);
+  });
+
+  it('given a folder, when renamed, then everything in it moves, links follow, and the phone has the new structure', async () => {
+    // Arrange
+    const { phone, services } = await organized({
+      'Work/One.md': '',
+      'Work/Sub/Two.md': '',
+      'Index.md': '[[Work/One]] [[Work/Sub/Two]]',
+    });
+
+    // Act
+    const report = await renameFolder(services, warn, { folder: 'work', name: 'Jobs' });
+
+    // Assert
+    expect(report).toMatchObject({ kind: 'folder', from: 'Work', to: 'Jobs', links: 2, synced: true });
+    expect(report.moved).toHaveLength(2);
+    await phone.engine.sync();
+    expect(await paths(phone.vault)).toEqual(['Index.md', 'Jobs/One.md', 'Jobs/Sub/Two.md']);
+    expect(await text(phone.vault, 'Index.md')).toBe('[[Jobs/One]] [[Jobs/Sub/Two]]');
+  });
+
+  it('given a folder, when moved into another, then it is inside it', async () => {
+    // Arrange
+    const { cli, services } = await organized({ 'Work/One.md': '', 'Archive/x.md': '' });
+
+    // Act
+    const report = await moveFolder(services, warn, { folder: 'Work', to: 'Archive' });
+
+    // Assert
+    expect(report).toMatchObject({ kind: 'folder', from: 'Work', to: 'Archive/Work' });
+    expect(await paths(cli.vault)).toEqual(['Archive/Work/One.md', 'Archive/x.md']);
+  });
+
+  it('given a folder, when moved into a folder inside it, then it fails with code folder-into-itself, exit 2 (AF-02)', async () => {
+    // Arrange
+    const { cli, services } = await organized({ 'Work/Sub/One.md': '' });
+
+    // Act
+    const act = moveFolder(services, warn, { folder: 'Work', to: 'Work/Sub' });
+
+    // Assert
+    await expect(act).rejects.toMatchObject({ code: 'folder-into-itself' });
+    expect(exitCodeFor('folder-into-itself')).toBe(2);
+    expect(await paths(cli.vault)).toEqual(['Work/Sub/One.md']);
+  });
+
+  it.each([
+    ['a note named as a folder', () => renameFolder, { folder: 'Idea.md', name: 'X' }],
+    ['a folder that is not there', () => moveFolder, { folder: 'Nothing', to: '' }],
+  ])(
+    'given %s, when a folder command runs, then it fails with code entry-not-found, exit 2',
+    async (_case, command, options) => {
+      // Arrange
+      const { services } = await organized({ 'Idea.md': '' });
+
+      // Act
+      const act = (command() as (s: typeof services, w: typeof warn, o: typeof options) => Promise<unknown>)(
+        services,
+        warn,
+        options,
+      );
+
+      // Assert
+      await expect(act).rejects.toMatchObject({ code: 'entry-not-found' });
+      expect(exitCodeFor('entry-not-found')).toBe(2);
+    },
+  );
+
+  it('given a note that is not there, when renamed, then it fails with code note-not-found', async () => {
+    const { services } = await organized({});
+
+    await expect(renameNote(services, warn, { note: 'Nothing', name: 'X' })).rejects.toMatchObject({
+      code: 'note-not-found',
+    });
+  });
+
+  it.each([
+    ['createFolder', (s: Services) => createFolder(s, warn, 'X')],
+    ['renameNote', (s: Services) => renameNote(s, warn, { note: 'Idea', name: 'X' })],
+    ['moveNote', (s: Services) => moveNote(s, warn, { note: 'Idea', folder: 'X' })],
+    ['renameFolder', (s: Services) => renameFolder(s, warn, { folder: 'X', name: 'Y' })],
+    ['moveFolder', (s: Services) => moveFolder(s, warn, { folder: 'X', to: 'Y' })],
+  ])('given an agent device, when %s runs, then it is refused', async (_name, run) => {
+    // Arrange
+    const { services } = await setup({ holds: 'agent' });
+
+    // Act
+    const act = run(services);
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(AgentDeviceRefusedError);
+  });
+
+  it('given the server unreachable, when a note is renamed, then it is renamed here, waits to upload, and the warning names nothing', async () => {
+    // Arrange
+    const env = await organized({ 'Secret plan.md': 'secret words' });
+    env.remote.failNext('listChanges', new RemoteUnavailableError());
+    const warned = vi.fn();
+
+    // Act
+    const report = await renameNote(env.services, warned, { note: 'Secret plan', name: 'Hidden idea' });
+
+    // Assert
+    expect(report.synced).toBe(false);
+    expect(await paths(env.cli.vault)).toEqual(['Hidden idea.md']);
+    expect(warned).toHaveBeenCalledExactlyOnceWith('sync-pending', expect.stringContaining('next sync') as string);
+    expect(JSON.stringify(warned.mock.calls)).not.toMatch(/secret|Secret|Hidden/u);
+  });
+});
+
+describe('formatOrganized and formatFolderCreated', () => {
+  it.each([
+    [
+      { kind: 'note', from: 'Idea.md', to: 'Plan.md', moved: [], updated: [], links: 0, synced: true },
+      'Renamed Idea.md to Plan.md and uploaded it.',
+    ],
+    [
+      { kind: 'folder', from: 'Work', to: 'Archive/Work', moved: [], updated: ['A.md'], links: 1, synced: false },
+      'Moved Work to Archive/Work. 1 link updated in 1 note.',
+    ],
+    [
+      { kind: 'note', from: 'A.md', to: 'B.md', moved: [], updated: ['C.md', 'D.md'], links: 3, synced: false },
+      'Renamed A.md to B.md. 3 links updated in 2 notes.',
+    ],
+  ] as const)('given %j, when formatted, then says what was done', (report, expected) => {
+    expect(formatOrganized({ ...report, moved: [], updated: [...report.updated] })).toBe(expected);
+  });
+
+  it.each([
+    [{ itemId: 'x', path: 'Projects', synced: true }, 'Created the folder Projects and uploaded it.'],
+    [{ itemId: 'x', path: 'Projects', synced: false }, 'Created the folder Projects.'],
+  ])('given %j, when formatted, then says what was done', (report, expected) => {
+    expect(formatFolderCreated(report)).toBe(expected);
   });
 });

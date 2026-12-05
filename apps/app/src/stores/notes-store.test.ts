@@ -661,3 +661,174 @@ describe('createNotesStore writing a note (UC-19)', () => {
     expect(notesStore.getState().writing).toEqual({ mode: 'live-preview', toolbar: true });
   });
 });
+
+describe('createNotesStore organizing the vault (UC-20)', () => {
+  async function loaded() {
+    const notesStore = createNotesStore({ notes: () => notes, sync, saveDelayMs: 60_000 });
+    await notesStore.getState().load();
+    return notesStore;
+  }
+
+  async function note(path: string, content: string) {
+    return (await engine.save({ kind: 'note', name: path, body: encoder.encode(content) })).itemId;
+  }
+
+  it('given a folder chosen in the tree, when a folder is created in it, then the tree shows it and says so (step 1)', async () => {
+    // Arrange
+    await note('Projects/Idea.md', '');
+    const notesStore = await loaded();
+    notesStore.getState().startCreating('');
+
+    // Act
+    notesStore.getState().startNewFolder('Projects');
+    const opened = notesStore.getState().organizing;
+    const created = await notesStore.getState().createFolder('Projects', 'Later');
+
+    // Assert
+    expect(opened).toEqual({ action: 'new-folder', parent: 'Projects' });
+    expect(created).toBe(true);
+    const state = notesStore.getState();
+    expect(state.creating).toBeNull();
+    expect(state.organizing).toBeNull();
+    expect(state.folders).toEqual(['Projects', 'Projects/Later']);
+    expect(state.organized).toEqual({ action: 'created', path: 'Projects/Later' });
+  });
+
+  it('given a name taken in the folder, when a folder is created, then says why and keeps the form (AF-01)', async () => {
+    // Arrange
+    await note('Projects/Later/x.md', '');
+    const notesStore = await loaded();
+    notesStore.getState().startNewFolder('Projects');
+
+    // Act
+    const created = await notesStore.getState().createFolder('Projects', 'later');
+
+    // Assert
+    expect(created).toBe(false);
+    expect(notesStore.getState().organizeProblem).toEqual({ kind: 'name', problem: 'taken' });
+    expect(notesStore.getState().organizing).toEqual({ action: 'new-folder', parent: 'Projects' });
+  });
+
+  it.each([
+    ['Projects/Idea.md', { action: 'rename', path: 'Projects/Idea.md', kind: 'note', name: 'Idea' }],
+    ['Projects/pic.png', { action: 'rename', path: 'Projects/pic.png', kind: 'file', name: 'pic.png' }],
+    ['Projects', { action: 'rename', path: 'Projects', kind: 'folder', name: 'Projects' }],
+  ])('given %s in the tree, when renaming starts, then the form holds its name', async (path, expected) => {
+    // Arrange
+    await note('Projects/Idea.md', '');
+    await vault.write('Projects/pic.png', new Uint8Array([1]));
+    const notesStore = await loaded();
+
+    // Act
+    notesStore.getState().startRename(path);
+    const renaming = notesStore.getState().organizing;
+    notesStore.getState().startMove(path);
+
+    // Assert
+    expect(renaming).toEqual(expected);
+    expect(notesStore.getState().organizing).toEqual({ ...expected, action: 'move' });
+  });
+
+  it('given the open note, when renamed, then it stays open under its new name and the tree shows it', async () => {
+    // Arrange
+    const itemId = await note('Idea.md', 'text\n');
+    const notesStore = await loaded();
+    await notesStore.getState().openNote('Idea.md');
+    notesStore.getState().startRename('Idea.md');
+
+    // Act
+    const renamed = await notesStore.getState().rename('Idea.md', 'Plan');
+
+    // Assert
+    expect(renamed).toBe(true);
+    const state = notesStore.getState();
+    expect(state.open).toMatchObject({ path: 'Plan.md', name: 'Plan', itemId, text: 'text\n', saving: 'saved' });
+    expect(state.tree?.files.map((file) => file.path)).toEqual(['Plan.md']);
+    expect(state.organized).toEqual({ action: 'renamed', from: 'Idea.md', to: 'Plan.md', links: 0, notes: 0 });
+    expect(state.organizing).toBeNull();
+  });
+
+  it('given the open note links to a note renamed, when renamed, then the editor shows the new link, typing kept', async () => {
+    // Arrange
+    await note('Idea.md', '');
+    await note('Index.md', 'See [[Idea]]\nmore\n');
+    const notesStore = await loaded();
+    await notesStore.getState().openNote('Index.md');
+    notesStore.getState().edit('See [[Idea]]\nmore typed\n');
+
+    // Act
+    await notesStore.getState().rename('Idea.md', 'Plan');
+
+    // Assert
+    expect(notesStore.getState().open).toMatchObject({ text: 'See [[Plan]]\nmore typed\n', notice: null });
+    expect(await text('Index.md')).toBe('See [[Plan]]\nmore typed\n');
+    expect(notesStore.getState().organized).toMatchObject({ links: 1, notes: 1 });
+  });
+
+  it('given the open note typed in and in a folder moved, when moved, then the typing is saved at its new path only', async () => {
+    // Arrange
+    await note('Inbox/Idea.md', 'a\n');
+    const notesStore = await loaded();
+    await notesStore.getState().openNote('Inbox/Idea.md');
+    notesStore.getState().edit('a typed\n');
+
+    // Act
+    const moved = await notesStore.getState().move('Inbox', 'Archive');
+    await notesStore.getState().flush();
+
+    // Assert
+    expect(moved).toBe(true);
+    expect(notesStore.getState().open?.path).toBe('Archive/Inbox/Idea.md');
+    expect((await vault.list()).map((entry) => entry.path)).toEqual(['Archive/Inbox/Idea.md']);
+    expect(await text('Archive/Inbox/Idea.md')).toBe('a typed\n');
+    expect(notesStore.getState().organized).toMatchObject({ action: 'moved', to: 'Archive/Inbox' });
+  });
+
+  it.each([
+    ['a folder into itself', () => ['Projects', 'Projects/Sub'], { kind: 'into-itself' }],
+    ['a path that is gone', () => ['Gone.md', ''], { kind: 'not-found' }],
+  ])('given %s, when moved, then says why (AF-02)', async (_case, args, problem) => {
+    // Arrange
+    await note('Projects/Sub/x.md', '');
+    const notesStore = await loaded();
+    const [path = '', folder = ''] = args();
+
+    // Act
+    const moved = await notesStore.getState().move(path, folder);
+
+    // Assert
+    expect(moved).toBe(false);
+    expect(notesStore.getState().organizeProblem).toEqual(problem);
+  });
+
+  it('given the form open, when cancelled or a note creation starts, then it closes', async () => {
+    // Arrange
+    const notesStore = await loaded();
+    notesStore.getState().startNewFolder('');
+
+    // Act
+    notesStore.getState().cancelOrganizing();
+    const cancelled = notesStore.getState().organizing;
+    notesStore.getState().startMove('Nowhere.md');
+    notesStore.getState().startCreating('');
+
+    // Assert
+    expect(cancelled).toBeNull();
+    expect(notesStore.getState().organizing).toBeNull();
+  });
+
+  it('given no notes service or a busy store, when organizing, then nothing happens', async () => {
+    // Arrange
+    const none = createNotesStore({ notes: null, sync: null });
+
+    // Act
+    const results = [
+      await none.getState().createFolder('', 'x'),
+      await none.getState().rename('a.md', 'b'),
+      await none.getState().move('a.md', 'x'),
+    ];
+
+    // Assert
+    expect(results).toEqual([false, false, false]);
+  });
+});

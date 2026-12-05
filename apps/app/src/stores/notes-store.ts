@@ -1,18 +1,22 @@
 import {
   DEFAULT_WRITING_SETTINGS,
   EntryNameInvalidError,
+  EntryNotFoundError,
+  FolderIntoItselfError,
   FolderNameInvalidError,
   isMosaicError,
   rebaseText,
   NoteWriteFailedError,
   noteTitle,
   type CreateNoteInput,
+  type EntryKind,
   type EntryNameProblem,
   type NoteDocument,
   type Notes,
   type NoteSaveResult,
   type NoteTemplates,
   type NoteWriteProblem,
+  type OrganizeResult,
   type RemoteChange,
   type SyncState,
   type VaultTreeFolder,
@@ -29,6 +33,10 @@ export type NotesProblem =
   /** UC-18 AF-02: a template was asked for, and no templates folder is set. */
   | { kind: 'templates-folder-not-set' }
   | { kind: 'template-not-found' }
+  /** UC-20 AF-02: a folder cannot go into itself or a folder inside it. */
+  | { kind: 'into-itself' }
+  /** What was to be renamed or moved is no longer there (another device or app moved it). */
+  | { kind: 'not-found' }
   /** The vault's keys are not on this device: it was locked or signed out meanwhile. */
   | { kind: 'locked' }
   /** The vault folder or the database failed. */
@@ -45,6 +53,15 @@ export type SaveFailure = NoteWriteProblem | 'locked';
  * there was some, or, where both changed the same lines, kept as a conflict copy beside the note.
  */
 export type NoteNotice = { kind: 'updated'; by: string } | { kind: 'conflict-copy'; by: string; copy: string };
+
+/** The organizing form open in the notes pane (UC-20): a new folder in `parent`, or renaming or moving `path`. */
+export type OrganizeForm =
+  { action: 'new-folder'; parent: string } | { action: 'rename' | 'move'; path: string; kind: EntryKind; name: string };
+
+/** What the last organizing did, said beside the tree: a folder made, or a file or folder renamed or moved. */
+export type Organized =
+  | { action: 'created'; path: string }
+  | { action: 'renamed' | 'moved'; from: string; to: string; links: number; notes: number };
 
 /** The note open for writing (UC-18 step 4, UC-19). */
 export interface OpenNote {
@@ -77,6 +94,12 @@ export interface NotesState {
   createProblem: NotesProblem | null;
   busy: boolean;
   open: OpenNote | null;
+  /** The organizing form open (UC-20); null while closed. */
+  organizing: OrganizeForm | null;
+  /** Why the last organizing did nothing (AF-01, AF-02). */
+  organizeProblem: NotesProblem | null;
+  /** What the last organizing did. */
+  organized: Organized | null;
   /** Whether the open note shows in read mode, rendered (FR-NO-05). */
   reading: boolean;
   /** This device's writing mode and toolbar (FR-NO-07). */
@@ -95,6 +118,19 @@ export interface NotesState {
   edit: (text: string) => void;
   /** Saves typed text now: when the editor loses focus or closes, and before another note opens. */
   flush: () => Promise<void>;
+  /** Opens the new-folder form on `parent` (`''`: the vault's top). */
+  startNewFolder: (parent: string) => void;
+  /** Opens the rename form on the file or folder at `path`. */
+  startRename: (path: string) => void;
+  /** Opens the move form on the file or folder at `path`. */
+  startMove: (path: string) => void;
+  cancelOrganizing: () => void;
+  /** Makes an empty folder `name` in `parent`; answers whether it did, else `organizeProblem` says why (AF-01). */
+  createFolder: (parent: string, name: string) => Promise<boolean>;
+  /** Renames the file or folder at `path`, its links following; the open note follows it (UC-20). */
+  rename: (path: string, name: string) => Promise<boolean>;
+  /** Moves the file or folder at `path` into `folder`, its links following; the open note follows it (UC-20). */
+  move: (path: string, folder: string) => Promise<boolean>;
   /** Reads the tree again, and takes in a change of the open note's file (AF-01): after a sync brought changes. */
   refresh: () => Promise<void>;
   /** Switches the open note between read mode and writing, in one action (FR-NO-05). */
@@ -135,6 +171,12 @@ function problemOf(error: unknown): NotesProblem {
   if (error instanceof FolderNameInvalidError) {
     return { kind: 'folder', problem: error.problem };
   }
+  if (error instanceof FolderIntoItselfError) {
+    return { kind: 'into-itself' };
+  }
+  if (error instanceof EntryNotFoundError) {
+    return { kind: 'not-found' };
+  }
   if (isMosaicError(error)) {
     switch (error.code) {
       case 'templates-folder-not-set':
@@ -156,11 +198,33 @@ function failureOf(error: unknown): SaveFailure {
   return problemOf(error).kind === 'locked' ? 'locked' : 'unknown';
 }
 
+function counts(result: OrganizeResult) {
+  return { from: result.from, to: result.to, links: result.links, notes: result.updated.length };
+}
+
 /** Who changed a note when no sync said so: another app, through the vault folder (UC-17). */
 const ANOTHER_APP = 'another app';
 
 function foldersOf(folder: VaultTreeFolder): string[] {
   return folder.folders.flatMap((child) => [child.path, ...foldersOf(child)]);
+}
+
+/** The file or folder of the tree at `path`: its kind and its name as the tree shows it; null when it is not there. */
+function entryAt(folder: VaultTreeFolder, path: string): { kind: EntryKind; name: string } | null {
+  const file = folder.files.find((each) => each.path === path);
+  if (file !== undefined) {
+    return { kind: file.note ? 'note' : 'file', name: file.name };
+  }
+  for (const child of folder.folders) {
+    if (child.path === path) {
+      return { kind: 'folder', name: child.name };
+    }
+    const inner = entryAt(child, path);
+    if (inner !== null) {
+      return inner;
+    }
+  }
+  return null;
 }
 
 /**
@@ -218,29 +282,85 @@ export function createNotesStore({ notes, sync, saveDelayMs = 400 }: NotesStoreO
       }
     };
 
-    /** Saves the open note, or only takes in a change of its file when nothing was typed (`force`). */
-    const save = (options: { force?: boolean; by?: string } = {}): Promise<void> =>
-      serial(async () => {
-        clearTimeout(saveTimer);
-        saveTimer = undefined;
-        const open = get().open;
-        if (notes === null || open === null || base === null || (open.saving !== 'unsaved' && options.force !== true)) {
-          return;
+    /**
+     * Saves the open note, or only takes in a change of its file when nothing was typed (`force`); `quiet` for a change
+     * this device made itself (links rewritten by organizing), which needs no notice.
+     */
+    const saveNow = async (options: { force?: boolean; by?: string; quiet?: boolean } = {}): Promise<void> => {
+      clearTimeout(saveTimer);
+      saveTimer = undefined;
+      const open = get().open;
+      if (notes === null || open === null || base === null || (open.saving !== 'unsaved' && options.force !== true)) {
+        return;
+      }
+      const service = notes();
+      const sent = open.text;
+      const by = options.by ?? ANOTHER_APP;
+      set({ open: { ...open, saving: open.saving === 'unsaved' ? 'saving' : open.saving } });
+      try {
+        const result = await service.save({ path: open.path, base, next: base.withText(sent), by });
+        const quiet = options.quiet === true && result.outcome !== 'conflict-copy';
+        await settle(service, open.path, sent, quiet ? { ...result, outcome: 'saved' } : result, by);
+      } catch (error) {
+        const now = get().open;
+        if (now?.path === open.path) {
+          set({ open: { ...now, saving: 'failed', failure: failureOf(error) } });
         }
+      }
+    };
+
+    const save = (options: { force?: boolean; by?: string } = {}): Promise<void> => serial(() => saveNow(options));
+
+    /** Makes the open note follow what organizing did: its new path, and its links rewritten. */
+    const follow = async (result: OrganizeResult) => {
+      const open = get().open;
+      if (open === null) {
+        return;
+      }
+      const path = result.moved.find((each) => each.from === open.path)?.to ?? open.path;
+      if (path !== open.path) {
+        set({ open: { ...open, path, name: noteTitle(path) } });
+      }
+      if (result.updated.includes(path)) {
+        await saveNow({ force: true, quiet: true });
+      }
+    };
+
+    /** Runs an organizing operation after the typing is saved, saves waiting meanwhile, then reads the tree again. */
+    const organize = async (
+      work: (service: Notes) => Promise<OrganizeResult>,
+      summary: (result: OrganizeResult) => Organized,
+    ): Promise<boolean> => {
+      if (notes === null || get().busy) {
+        return false;
+      }
+      set({ busy: true, organizeProblem: null });
+      try {
+        await get().flush();
         const service = notes();
-        const sent = open.text;
-        const by = options.by ?? ANOTHER_APP;
-        set({ open: { ...open, saving: open.saving === 'unsaved' ? 'saving' : open.saving } });
-        try {
-          const result = await service.save({ path: open.path, base, next: base.withText(sent), by });
-          await settle(service, open.path, sent, result, by);
-        } catch (error) {
-          const now = get().open;
-          if (now?.path === open.path) {
-            set({ open: { ...now, saving: 'failed', failure: failureOf(error) } });
-          }
-        }
-      });
+        let result: OrganizeResult | undefined;
+        await serial(async () => {
+          result = await work(service);
+          await follow(result);
+        });
+        await withTree(service);
+        set({ organizing: null, organized: result === undefined ? null : summary(result) });
+        return true;
+      } catch (error) {
+        set({ organizeProblem: problemOf(error) });
+        return false;
+      } finally {
+        set({ busy: false });
+      }
+    };
+
+    const startOrganizing = (action: 'rename' | 'move', path: string) => {
+      const tree = get().tree;
+      const entry = tree === null ? null : entryAt(tree, path);
+      if (entry !== null) {
+        set({ organizing: { action, path, ...entry }, organizeProblem: null, creating: null });
+      }
+    };
 
     const schedule = () => {
       clearTimeout(saveTimer);
@@ -277,6 +397,9 @@ export function createNotesStore({ notes, sync, saveDelayMs = 400 }: NotesStoreO
       createProblem: null,
       busy: false,
       open: null,
+      organizing: null,
+      organizeProblem: null,
+      organized: null,
       reading: false,
       writing: DEFAULT_WRITING_SETTINGS,
 
@@ -294,7 +417,56 @@ export function createNotesStore({ notes, sync, saveDelayMs = 400 }: NotesStoreO
       },
 
       startCreating(folder) {
-        set({ creating: { folder }, createProblem: null });
+        set({ creating: { folder }, createProblem: null, organizing: null });
+      },
+
+      startNewFolder(parent) {
+        set({ organizing: { action: 'new-folder', parent }, organizeProblem: null, creating: null });
+      },
+
+      startRename(path) {
+        startOrganizing('rename', path);
+      },
+
+      startMove(path) {
+        startOrganizing('move', path);
+      },
+
+      cancelOrganizing() {
+        set({ organizing: null, organizeProblem: null });
+      },
+
+      async createFolder(parent, name) {
+        if (notes === null || get().busy) {
+          return false;
+        }
+        set({ busy: true, organizeProblem: null });
+        try {
+          const service = notes();
+          const created = await service.createFolder(parent === '' ? name : `${parent}/${name}`);
+          await withTree(service);
+          set({ organizing: null, organized: { action: 'created', path: created.path } });
+          return true;
+        } catch (error) {
+          set({ organizeProblem: problemOf(error) });
+          return false;
+        } finally {
+          set({ busy: false });
+        }
+      },
+
+      rename(path, name) {
+        return organize(
+          (service) => service.rename(path, name),
+          (result) => ({ action: 'renamed', ...counts(result) }),
+        );
+      },
+
+      move(path, folder) {
+        return organize(
+          (service) => service.move(path, folder),
+          (result) => ({ action: 'moved', ...counts(result) }),
+        );
       },
 
       cancelCreating() {
@@ -407,6 +579,9 @@ export function createNotesStore({ notes, sync, saveDelayMs = 400 }: NotesStoreO
           creating: null,
           createProblem: null,
           open: null,
+          organizing: null,
+          organizeProblem: null,
+          organized: null,
           reading: false,
         });
       },

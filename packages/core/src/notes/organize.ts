@@ -1,0 +1,563 @@
+import { eq } from 'drizzle-orm';
+
+import { loadSodium } from '../crypto/sodium';
+import { toHex } from '../encoding';
+import { MosaicError } from '../errors';
+import type { RecordStore } from '../storage/record-store';
+import { appSetting } from '../storage/schema';
+import { parentFolders } from '../storage/vault-path';
+import type { VaultStore } from '../storage/vault-store';
+import { ItemChangedError, type SyncEngine } from '../sync/sync-engine';
+import { FOLDER_KIND, type RecordStoreSyncItems } from '../sync/sync-items';
+import { randomUuid } from '../vault/content-keys';
+import {
+  checkFolderPath,
+  checkNoteName,
+  entryNameProblem,
+  EntryNameInvalidError,
+  FolderNameInvalidError,
+  isNameTaken,
+  isNotePath,
+  sameEntryName,
+} from './entry-names';
+import { applyLinkEdits, LinkTargets, linkEdits, type LinkEdit } from './links';
+import { NoteDocument } from './note-document';
+
+// Organizing the vault (UC-20): folders made, files and folders renamed and moved, every link and embed to what moved
+// rewritten in the other notes (FR-NO-09, FR-NO-10, FR-NO-17). A rename is the item's new name, never a new item.
+//
+// An operation is planned whole first (every file that moves, every folder item renamed, every link edit) and the plan
+// kept in the device's settings while it runs. Each step checks what is already done (a note's hash, an item's name, a
+// file's place), so a run stopped part way, by a crash or a closed tab, is finished by replaying the plan the next time
+// the notes are used, and nothing is done twice.
+
+/** The device setting that holds an organizing operation while it runs, so a stopped one is finished. */
+export const ORGANIZE_JOURNAL_KEY = 'notes.organize-journal';
+
+/** Nothing in the vault folder is at the path given. */
+export class EntryNotFoundError extends MosaicError {
+  constructor(message = 'Nothing in the vault folder is at that path.') {
+    super('entry-not-found', message);
+  }
+}
+
+/** UC-20 AF-02: a folder cannot go into itself or a folder inside it. */
+export class FolderIntoItselfError extends MosaicError {
+  constructor() {
+    super('folder-into-itself', 'A folder cannot be moved into itself or into a folder inside it.');
+  }
+}
+
+/** What a path of the vault is: a note, another file (an attachment, a drawing), or a folder. */
+export type EntryKind = 'note' | 'file' | 'folder';
+
+/** What renaming or moving did (UC-20 steps 3 and 4). */
+export interface OrganizeResult {
+  kind: EntryKind;
+  /** Its path before and after; the same when nothing changed. */
+  from: string;
+  to: string;
+  /** Every file that moved, by its path before and after; empty when nothing changed. */
+  moved: { from: string; to: string }[];
+  /** The notes whose links were rewritten, by their path now. */
+  updated: string[];
+  /** How many links and embeds were rewritten. */
+  links: number;
+}
+
+export interface CreatedFolder {
+  itemId: string;
+  path: string;
+}
+
+interface PlannedRewrite {
+  /** The note's path before the operation. */
+  path: string;
+  itemId: string | null;
+  /** The hashes of its bytes before and after the edits. */
+  before: string;
+  after: string;
+  edits: LinkEdit[];
+}
+
+interface Journal {
+  version: 1;
+  /** A folder item made for a folder the move empties, so it stays as in Obsidian. */
+  keep: { itemId: string; path: string } | null;
+  rewrites: PlannedRewrite[];
+  moves: { from: string; to: string; itemId: string | null }[];
+  folders: { itemId: string; to: string }[];
+  /** Folders to remove once emptied. */
+  prune: string[];
+}
+
+/** The targets of the links before and after the operation, for edits made again on a note changed meanwhile. */
+interface LiveTargets {
+  before: LinkTargets;
+  after: LinkTargets;
+  moved: ReadonlyMap<string, string>;
+}
+
+export interface OrganizerOptions {
+  vault: () => Promise<VaultStore>;
+  items: () => Promise<Pick<RecordStoreSyncItems, 'itemAt' | 'folders' | 'files'>>;
+  sync: Pick<SyncEngine, 'save' | 'rename' | 'item'>;
+  settings: () => Promise<RecordStore>;
+  newId?: () => string;
+}
+
+/** How many times a note changed while its links were rewritten is read again before the operation stops. */
+const WRITE_ATTEMPTS = 4;
+
+/** Whether a vault path is shown: not a hidden file or folder (`.obsidian/…`), which other apps keep for themselves. */
+export function isShownPath(path: string): boolean {
+  return !path.split('/').some((segment) => segment.startsWith('.'));
+}
+
+function folderOf(path: string): string {
+  const slash = path.lastIndexOf('/');
+  return slash === -1 ? '' : path.slice(0, slash);
+}
+
+function nameOf(path: string): string {
+  return path.slice(path.lastIndexOf('/') + 1);
+}
+
+function joinPath(folder: string, name: string): string {
+  return folder === '' ? name : `${folder}/${name}`;
+}
+
+/** Whether `path` is `folder` or under it, compared without case. */
+function within(path: string, folder: string): boolean {
+  const segments = folder.split('/');
+  const parts = path.split('/');
+  return (
+    parts.length >= segments.length && segments.every((segment, index) => sameEntryName(segment, parts[index] ?? ''))
+  );
+}
+
+/** `path`, under `from`, moved under `to`. */
+function moved(path: string, from: string, to: string): string {
+  return [to, ...path.split('/').slice(from.split('/').length)].filter((part) => part !== '').join('/');
+}
+
+/** The names directly in `folder` (`''`: the root), of files and folders, among the vault's `paths`. */
+export function namesIn(folder: string, paths: readonly string[]): string[] {
+  const names = new Set<string>();
+  for (const path of paths) {
+    if (folder === '' || (within(path, folder) && path.split('/').length > folder.split('/').length)) {
+      names.add(path.split('/')[folder === '' ? 0 : folder.split('/').length] ?? '');
+    }
+  }
+  names.delete('');
+  return [...names];
+}
+
+/**
+ * A folder as the vault already spells it: each name typed in another case is the one that exists, since every platform
+ * must see them as one (FR-NO-17); new names are kept as typed. A file where a folder would go makes it taken.
+ */
+export function spellFolder(folder: string, files: readonly string[], folders: readonly string[]): string {
+  let resolved = '';
+  for (const segment of folder === '' ? [] : folder.split('/')) {
+    const existing = namesIn(resolved, [...files, ...folders]).find((name) => sameEntryName(name, segment));
+    const path = joinPath(resolved, existing ?? segment);
+    if (files.some((file) => sameEntryName(file, path))) {
+      throw new FolderNameInvalidError('taken');
+    }
+    resolved = path;
+  }
+  return resolved;
+}
+
+async function hashOf(bytes: Uint8Array): Promise<string> {
+  const sodium = await loadSodium();
+  return toHex(sodium.crypto_generichash(32, Uint8Array.from(bytes), null));
+}
+
+/** A file or folder of the vault, as it is spelled there. */
+export interface Entry {
+  kind: EntryKind;
+  path: string;
+}
+
+/**
+ * Folders made, files and folders renamed and moved, links kept (UC-20). One operation runs at a time; a stopped one is
+ * finished by `recover` before the next starts.
+ */
+export class VaultOrganizer {
+  private queue: Promise<unknown> = Promise.resolve();
+  private readonly newId: () => string;
+
+  constructor(private readonly options: OrganizerOptions) {
+    this.newId = options.newId ?? randomUuid;
+  }
+
+  /**
+   * Makes a folder (UC-20 step 1, FR-NO-09): `path` is its parent's path and its name; the parent is spelled as the vault
+   * spells it and made with it. The name must be one the vault can hold and not used in the parent (AF-01). The folder
+   * is an item, so it reaches the other devices while empty.
+   */
+  createFolder(path: string): Promise<CreatedFolder> {
+    return this.serial(async () => {
+      const wanted = checkFolderPath(
+        path
+          .replace(/^\/+|\/+$/gu, '')
+          .split('/')
+          .slice(0, -1)
+          .join('/'),
+      );
+      const name =
+        path
+          .replace(/^\/+|\/+$/gu, '')
+          .split('/')
+          .pop() ?? '';
+      const problem = entryNameProblem(name);
+      if (problem !== null) {
+        throw new EntryNameInvalidError(problem);
+      }
+      const { files, folders } = await this.entries();
+      const parent = spellFolder(wanted, files, folders);
+      if (isNameTaken(name, namesIn(parent, [...files, ...folders]))) {
+        throw new EntryNameInvalidError('taken');
+      }
+      const target = joinPath(parent, name);
+      const item = await this.options.sync.save({ kind: FOLDER_KIND, name: target, body: new Uint8Array() });
+      return { itemId: item.itemId, path: target };
+    });
+  }
+
+  /**
+   * Renames the file or folder at `path` (UC-20): a note's name is taken without `.md`, which is added; another file's
+   * name is taken whole, with its extension. AF-01 when the name cannot be used or is taken in its folder.
+   */
+  rename(path: string, name: string): Promise<OrganizeResult> {
+    return this.serial(async () => {
+      const entry = await this.locate(path);
+      const { files, folders } = await this.entries();
+      const siblings = namesIn(folderOf(entry.path), [...files, ...folders]).filter(
+        (sibling) => !sameEntryName(sibling, nameOf(entry.path)),
+      );
+      let newName: string;
+      if (entry.kind === 'note') {
+        newName = checkNoteName(name, siblings);
+      } else {
+        const problem = entryNameProblem(name);
+        if (problem !== null) {
+          throw new EntryNameInvalidError(problem);
+        }
+        if (isNameTaken(name, siblings)) {
+          throw new EntryNameInvalidError('taken');
+        }
+        newName = name;
+      }
+      return this.organize(entry, joinPath(folderOf(entry.path), newName));
+    });
+  }
+
+  /**
+   * Moves the file or folder at `path` into `folder` (`''`: the vault's top), spelled as the vault spells it and made
+   * when new (UC-20). AF-02 when a folder would go into itself; AF-01 when its name is taken there.
+   */
+  move(path: string, folder: string): Promise<OrganizeResult> {
+    return this.serial(async () => {
+      const entry = await this.locate(path);
+      const { files, folders } = await this.entries();
+      const destination = spellFolder(checkFolderPath(folder), files, folders);
+      if (entry.kind === 'folder' && destination !== '' && within(destination, entry.path)) {
+        throw new FolderIntoItselfError();
+      }
+      if (sameEntryName(destination, folderOf(entry.path))) {
+        return this.organize(entry, entry.path);
+      }
+      if (isNameTaken(nameOf(entry.path), namesIn(destination, [...files, ...folders]))) {
+        throw new EntryNameInvalidError('taken');
+      }
+      return this.organize(entry, joinPath(destination, nameOf(entry.path)));
+    });
+  }
+
+  /** Finishes an operation a stop left part way (a crash, a closed tab), when there is one. */
+  recover(): Promise<void> {
+    return this.serial(async () => {
+      const journal = await this.journal();
+      if (journal !== null) {
+        await this.run(journal, null);
+      }
+    });
+  }
+
+  private serial<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(async () => {
+      const journal = await this.journal();
+      if (journal !== null) {
+        await this.run(journal, null);
+      }
+      return work();
+    });
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
+
+  /** The vault's files and the folders that are items. */
+  private async entries(): Promise<{ files: string[]; folders: string[] }> {
+    const files = (await (await this.options.vault()).list()).map((entry) => entry.path);
+    const folders = (await (await this.options.items()).folders()).map((folder) => folder.path);
+    return { files, folders };
+  }
+
+  /** The file or folder at `path`, compared without case, spelled as the vault spells it; EntryNotFoundError if none. */
+  async locate(path: string): Promise<Entry> {
+    const wanted = path.replace(/\\/gu, '/').replace(/^\/+|\/+$/gu, '');
+    if (wanted === '') {
+      throw new EntryNotFoundError();
+    }
+    const { files, folders } = await this.entries();
+    const file = files.find((each) => each === wanted) ?? files.find((each) => sameEntryName(each, wanted));
+    if (file !== undefined) {
+      return { kind: isNotePath(file) ? 'note' : 'file', path: file };
+    }
+    const depth = wanted.split('/').length;
+    const holder = [...folders, ...files].find((each) => within(each, wanted));
+    if (holder === undefined) {
+      throw new EntryNotFoundError();
+    }
+    return { kind: 'folder', path: holder.split('/').slice(0, depth).join('/') };
+  }
+
+  /** Plans moving `entry` to `target`, keeps the plan, and runs it. */
+  private async organize(entry: Entry, target: string): Promise<OrganizeResult> {
+    if (target === entry.path) {
+      return { kind: entry.kind, from: entry.path, to: target, moved: [], updated: [], links: 0 };
+    }
+    const vault = await this.options.vault();
+    const items = await this.options.items();
+    const all = (await vault.list()).map((each) => each.path);
+    const index = new Map((await items.files()).map((file) => [file.path, file.itemId]));
+    const folderItems = await items.folders();
+    const moves = (entry.kind === 'folder' ? all.filter((path) => within(path, entry.path)) : [entry.path]).map(
+      (path) => ({
+        from: path,
+        to: entry.kind === 'folder' ? moved(path, entry.path, target) : target,
+        itemId: index.get(path) ?? null,
+      }),
+    );
+    const movedMap = new Map(moves.map((move) => [move.from, move.to]));
+    const folders =
+      entry.kind === 'folder'
+        ? folderItems
+            .filter((folder) => within(folder.path, entry.path))
+            .map((folder) => ({ itemId: folder.itemId, to: moved(folder.path, entry.path, target) }))
+        : [];
+    const shown = all.filter(isShownPath);
+    const live: LiveTargets = {
+      before: new LinkTargets(shown),
+      after: new LinkTargets(shown.map((path) => movedMap.get(path) ?? path)),
+      moved: movedMap,
+    };
+    const rewrites: PlannedRewrite[] = [];
+    for (const path of shown.filter(isNotePath)) {
+      const bytes = await vault.read(path);
+      const document = NoteDocument.decode(bytes);
+      const edits = this.editsOf(document, path, live);
+      if (edits.length > 0) {
+        const next = document.withText(applyLinkEdits(document.text, edits));
+        rewrites.push({
+          path,
+          itemId: index.get(path) ?? null,
+          before: await hashOf(bytes),
+          after: await hashOf(next.bytes),
+          edits,
+        });
+      }
+    }
+    const journal: Journal = {
+      version: 1,
+      keep: this.emptied(entry, target, all, movedMap, folderItems),
+      rewrites,
+      moves,
+      folders,
+      prune: entry.kind === 'folder' ? [entry.path] : [],
+    };
+    await this.keepJournal(journal);
+    await this.run(journal, live);
+    return {
+      kind: entry.kind,
+      from: entry.path,
+      to: target,
+      moved: moves.map(({ from, to }) => ({ from, to })),
+      updated: rewrites.map((rewrite) => movedMap.get(rewrite.path) ?? rewrite.path),
+      links: rewrites.reduce((sum, rewrite) => sum + rewrite.edits.length, 0),
+    };
+  }
+
+  private editsOf(document: NoteDocument, path: string, live: LiveTargets): LinkEdit[] {
+    return linkEdits({
+      text: document.text,
+      source: { before: path, after: live.moved.get(path) ?? path },
+      before: live.before,
+      after: live.after,
+      moved: live.moved,
+    });
+  }
+
+  /** The folder a move out of it leaves holding nothing, which stays as a folder item; null when there is none. */
+  private emptied(
+    entry: Entry,
+    target: string,
+    all: readonly string[],
+    movedMap: ReadonlyMap<string, string>,
+    folderItems: readonly { path: string }[],
+  ): Journal['keep'] {
+    const source = folderOf(entry.path);
+    if (source === '' || sameEntryName(source, folderOf(target))) {
+      return null;
+    }
+    const holdsFile = all.some((path) => within(path, source) && !movedMap.has(path));
+    const holdsFolder = folderItems.some(
+      (folder) => within(folder.path, source) && !(entry.kind === 'folder' && within(folder.path, entry.path)),
+    );
+    return holdsFile || holdsFolder ? null : { itemId: this.newId(), path: source };
+  }
+
+  /** Runs a planned operation, each step only when it is not done yet, then forgets the plan. */
+  private async run(journal: Journal, live: LiveTargets | null): Promise<void> {
+    const { sync } = this.options;
+    if (journal.keep !== null && (await sync.item(journal.keep.itemId)) === null) {
+      await sync.save({
+        itemId: journal.keep.itemId,
+        kind: FOLDER_KIND,
+        name: journal.keep.path,
+        body: new Uint8Array(),
+      });
+    }
+    for (const rewrite of journal.rewrites) {
+      await this.rewrite(rewrite, journal, live);
+    }
+    for (const move of journal.moves) {
+      await this.moveOne(move);
+    }
+    for (const folder of journal.folders) {
+      const item = await sync.item(folder.itemId);
+      if (item !== null && item.name !== folder.to) {
+        await sync.rename(folder.itemId, folder.to);
+      }
+    }
+    for (const folder of journal.prune) {
+      await this.prune(folder);
+    }
+    await this.forgetJournal();
+  }
+
+  /**
+   * Rewrites a note's links, wherever it is now, when it still holds what the plan read: a note changed since is edited
+   * again from what it holds while the operation runs, and left as it is by a replay, which cannot know the vault before.
+   */
+  private async rewrite(rewrite: PlannedRewrite, journal: Journal, live: LiveTargets | null): Promise<void> {
+    const vault = await this.options.vault();
+    const movedTo = journal.moves.find((move) => move.from === rewrite.path)?.to;
+    for (let attempt = 1; ; attempt++) {
+      let at: string | null = null;
+      for (const path of movedTo === undefined ? [rewrite.path] : [rewrite.path, movedTo]) {
+        if (at === null && (await vault.stat(path)) !== null) {
+          at = path;
+        }
+      }
+      if (at === null) {
+        return;
+      }
+      const bytes = await vault.read(at);
+      const hash = await hashOf(bytes);
+      if (hash === rewrite.after || (hash !== rewrite.before && live === null)) {
+        return;
+      }
+      const document = NoteDocument.decode(bytes);
+      const edits =
+        hash === rewrite.before || live === null ? rewrite.edits : this.editsOf(document, rewrite.path, live);
+      const next = document.withText(applyLinkEdits(document.text, edits));
+      if (next === document) {
+        return;
+      }
+      try {
+        await this.writeNote(at, rewrite.itemId ?? (await (await this.options.items()).itemAt(at)), next.bytes, bytes);
+        return;
+      } catch (error) {
+        if (!(error instanceof ItemChangedError) || attempt >= WRITE_ATTEMPTS) {
+          throw error;
+        }
+      }
+    }
+  }
+
+  /** Saves a note's new bytes: through its item when it has one, else as a new item where it is. */
+  private async writeNote(path: string, itemId: string | null, body: Uint8Array, expected: Uint8Array): Promise<void> {
+    if (itemId === null) {
+      await (await this.options.vault()).write(path, body);
+      await this.options.sync.save({ kind: 'note', name: path, body });
+      return;
+    }
+    await this.options.sync.save({ itemId, kind: 'note', name: path, body, expectedBody: expected });
+  }
+
+  /** Moves one file: an item by its new name (the file follows), another file on disk. */
+  private async moveOne(move: Journal['moves'][number]): Promise<void> {
+    const { sync } = this.options;
+    const itemId = move.itemId ?? (await (await this.options.items()).itemAt(move.from));
+    if (itemId !== null) {
+      const item = await sync.item(itemId);
+      if (item !== null && item.name !== move.to) {
+        await sync.rename(itemId, move.to);
+      }
+      return;
+    }
+    const vault = await this.options.vault();
+    if ((await vault.stat(move.from)) !== null && (await vault.stat(move.to)) === null) {
+      await vault.move(move.from, move.to);
+      await this.prune(folderOf(move.from));
+    }
+  }
+
+  /** Removes `folder` and those holding it while they hold no file and are no folder item's. */
+  private async prune(folder: string): Promise<void> {
+    if (folder === '') {
+      return;
+    }
+    const vault = await this.options.vault();
+    const kept = (await (await this.options.items()).folders()).map((each) => each.path);
+    for (const path of [...parentFolders(folder), folder].reverse()) {
+      if (kept.some((each) => sameEntryName(each, path)) || !(await vault.removeFolder(path))) {
+        return;
+      }
+    }
+  }
+
+  private async journal(): Promise<Journal | null> {
+    const store = await this.options.settings();
+    const rows = await store.db
+      .select({ value: appSetting.value })
+      .from(appSetting)
+      .where(eq(appSetting.key, ORGANIZE_JOURNAL_KEY))
+      .limit(1);
+    const value = rows[0]?.value;
+    if (value === undefined) {
+      return null;
+    }
+    // A plan this version cannot read (from a newer one) is left alone rather than replayed wrongly.
+    const journal = JSON.parse(value) as Omit<Journal, 'version'> & { version: unknown };
+    return journal.version === 1 ? { ...journal, version: 1 } : null;
+  }
+
+  private async keepJournal(journal: Journal): Promise<void> {
+    const store = await this.options.settings();
+    const value = JSON.stringify(journal);
+    await store.db
+      .insert(appSetting)
+      .values({ key: ORGANIZE_JOURNAL_KEY, value })
+      .onConflictDoUpdate({ target: appSetting.key, set: { value } });
+  }
+
+  private async forgetJournal(): Promise<void> {
+    const store = await this.options.settings();
+    await store.db.delete(appSetting).where(eq(appSetting.key, ORGANIZE_JOURNAL_KEY));
+  }
+}

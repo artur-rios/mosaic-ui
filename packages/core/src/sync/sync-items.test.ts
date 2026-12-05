@@ -443,4 +443,141 @@ describe('RecordStoreSyncItems with the vault folder (UC-18)', () => {
     expect(found).toBe(NOTE.itemId);
     expect(missing).toBeNull();
   });
+
+  describe('organizing the vault (UC-20)', () => {
+    const FOLDER: LocalItem = {
+      ...ITEM,
+      itemId: 'f0000000-0000-4000-8000-000000000001',
+      kind: 'folder',
+      name: 'Projects/Empty',
+      body: new Uint8Array(),
+    };
+
+    it('given a note, when renamed, then its file is moved, not written again', async () => {
+      // Arrange
+      const items = new RecordStoreSyncItems(store, { vault, clock });
+      await items.put(NOTE);
+      clock.advance(1000);
+
+      // Act
+      await items.put({ ...NOTE, name: 'Projects/Shopping.md' });
+
+      // Assert
+      expect((await vault.stat('Projects/Shopping.md'))?.modifiedAt).toEqual(new Date('2026-12-05T10:00:00.000Z'));
+      expect(await vault.stat('Projects/Groceries.md')).toBeNull();
+      expect((await indexOf(NOTE.itemId))?.path).toBe('Projects/Shopping.md');
+    });
+
+    it('given a note, when renamed with a new body, then the file at the new name holds the new body', async () => {
+      // Arrange
+      const items = new RecordStoreSyncItems(store, { vault, clock });
+      await items.put(NOTE);
+
+      // Act
+      await items.put({ ...NOTE, name: 'Shopping.md', body: encoder.encode('eggs\n') });
+
+      // Assert
+      expect(await text('Shopping.md')).toBe('eggs\n');
+      expect((await vault.list()).map((entry) => entry.path)).toEqual(['Shopping.md']);
+      expect(decoder.decode((await items.get(NOTE.itemId))?.body)).toBe('eggs\n');
+    });
+
+    it('given a note, when renamed only in case, then one file is left, under the new case', async () => {
+      // Arrange
+      const items = new RecordStoreSyncItems(store, { vault, clock });
+      await items.put(NOTE);
+
+      // Act
+      await items.put({ ...NOTE, name: 'Projects/groceries.md' });
+
+      // Assert
+      expect((await vault.list()).map((entry) => entry.path)).toEqual(['Projects/groceries.md']);
+      expect(await text('Projects/groceries.md')).toBe('milk\n');
+    });
+
+    it('given the last note of a folder, when moved out, then the emptied folders are removed', async () => {
+      // Arrange
+      const items = new RecordStoreSyncItems(store, { vault, clock });
+      await items.put({ ...NOTE, name: 'A/B/Note.md' });
+
+      // Act
+      await items.put({ ...NOTE, name: 'Note.md' });
+
+      // Assert: no folder stands at A any more.
+      await vault.write('A', encoder.encode('a file'));
+      expect(await text('A')).toBe('a file');
+    });
+
+    it("given a note in a folder item's folder, when moved out, then the folder stays", async () => {
+      // Arrange
+      const items = new RecordStoreSyncItems(store, { vault, clock });
+      await items.put(FOLDER);
+      await items.put({ ...NOTE, name: 'Projects/Empty/Note.md' });
+
+      // Act
+      await items.put({ ...NOTE, name: 'Note.md' });
+
+      // Assert
+      await expect(vault.write('Projects/Empty', encoder.encode('x'))).rejects.toThrow();
+    });
+
+    it('given a folder, when put, then its folder is made in the vault folder, its body in the database', async () => {
+      // Arrange
+      const items = new RecordStoreSyncItems(store, { vault, clock });
+
+      // Act
+      await items.put(FOLDER);
+
+      // Assert
+      await expect(vault.write('Projects/Empty', encoder.encode('x'))).rejects.toThrow();
+      expect((await rowOf(FOLDER.itemId))?.body).toBe('');
+      expect(await items.folders()).toEqual([{ itemId: FOLDER.itemId, path: 'Projects/Empty' }]);
+      expect(await items.get(FOLDER.itemId)).toEqual(FOLDER);
+    });
+
+    it('given a folder, when renamed, then the new folder is made and the old one, emptied, removed', async () => {
+      // Arrange
+      const items = new RecordStoreSyncItems(store, { vault, clock });
+      await items.put(FOLDER);
+
+      // Act
+      await items.put({ ...FOLDER, name: 'Archive/Empty' });
+
+      // Assert
+      await expect(vault.write('Archive/Empty', encoder.encode('x'))).rejects.toThrow();
+      await vault.write('Projects', encoder.encode('a file'));
+      expect(await items.folders()).toEqual([{ itemId: FOLDER.itemId, path: 'Archive/Empty' }]);
+    });
+
+    it('given a folder in the Trash or where a file stands, when put, then it is not listed or not made', async () => {
+      // Arrange
+      const items = new RecordStoreSyncItems(store, { vault, clock });
+      await vault.write('Taken', encoder.encode('a file'));
+
+      // Act
+      await items.put({ ...FOLDER, name: 'Taken' });
+      await items.put({ ...FOLDER, itemId: LOW_ID, trashedAt: new Date('2026-12-05T11:00:00.000Z') });
+
+      // Assert
+      expect(await text('Taken')).toBe('a file');
+      expect(await items.folders()).toEqual([{ itemId: FOLDER.itemId, path: 'Taken' }]);
+    });
+
+    it('given a rename stopped after the file moved and before the index followed, when read and put again, then the file is found and kept', async () => {
+      // Arrange: the file is at the new name; the index and the record still say the old one.
+      const items = new RecordStoreSyncItems(store, { vault, clock });
+      await items.put({ ...NOTE, base: { name: NOTE.name, body: encoder.encode('base') } });
+      await vault.move('Projects/Groceries.md', 'Projects/Shopping.md');
+      await store.db.update(syncItem).set({ name: 'Projects/Shopping.md' }).where(eq(syncItem.itemId, NOTE.itemId));
+
+      // Act
+      const read = await items.get(NOTE.itemId);
+      await items.put({ ...NOTE, name: 'Projects/Shopping.md' });
+
+      // Assert
+      expect(decoder.decode(read?.body)).toBe('milk\n');
+      expect((await vault.list()).map((entry) => entry.path)).toEqual(['Projects/Shopping.md']);
+      expect((await indexOf(NOTE.itemId))?.path).toBe('Projects/Shopping.md');
+    });
+  });
 });

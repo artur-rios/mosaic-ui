@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { lstat, mkdir, open, readdir, readFile, rename, rm, unlink } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, readFile, rename, rm, rmdir, unlink } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 
 import { VaultFileNotFoundError, VaultPathTakenError } from '../storage/errors';
@@ -43,7 +43,7 @@ export class NodeVaultStore implements VaultStore {
   async write(path: string, content: Uint8Array): Promise<void> {
     const full = this.resolve(path);
     const folder = join(full, '..');
-    await this.makeFolder(folder);
+    await this.makeFolders(folder);
     if (await this.isFolder(full)) {
       throw new VaultPathTakenError();
     }
@@ -109,11 +109,58 @@ export class NodeVaultStore implements VaultStore {
     if ((await this.fileStats(source)) === null) {
       throw new VaultFileNotFoundError();
     }
-    await this.makeFolder(join(destination, '..'));
+    await this.makeFolders(join(destination, '..'));
     if ((await this.lstatOrNull(destination)) !== null) {
       throw new VaultPathTakenError();
     }
     await rename(source, destination);
+  }
+
+  async makeFolder(path: string): Promise<void> {
+    const full = this.resolve(path);
+    await this.makeFolders(full);
+    if (!(await this.isFolder(full))) {
+      throw new VaultPathTakenError();
+    }
+  }
+
+  async removeFolder(path: string): Promise<boolean> {
+    const full = this.resolve(path);
+    if (!(await this.isFolder(full))) {
+      return false;
+    }
+    const folders = await this.emptyFolders(full);
+    if (folders === null) {
+      return false;
+    }
+    // The deepest first, each only while empty: a file written meanwhile stops it there.
+    for (const folder of folders.reverse()) {
+      try {
+        await rmdir(folder);
+      } catch (error) {
+        if (errorCode(error) === 'ENOTEMPTY' || errorCode(error) === 'EEXIST') {
+          return false;
+        }
+        throw error;
+      }
+    }
+    return true;
+  }
+
+  /** `folder` and every folder in it, parents first, when nothing else is in them; null when something is. */
+  private async emptyFolders(folder: string): Promise<string[] | null> {
+    const folders = [folder];
+    for (const entry of await readdir(folder, { withFileTypes: true })) {
+      if (!entry.isDirectory()) {
+        return null;
+      }
+      const inner = await this.emptyFolders(join(folder, entry.name));
+      if (inner === null) {
+        return null;
+      }
+      folders.push(...inner);
+    }
+    return folders;
   }
 
   /** The absolute path of a vault path, which assertVaultPath keeps inside the root. */
@@ -143,7 +190,7 @@ export class NodeVaultStore implements VaultStore {
     return (await this.lstatOrNull(full))?.isDirectory() === true;
   }
 
-  private async makeFolder(folder: string): Promise<void> {
+  private async makeFolders(folder: string): Promise<void> {
     try {
       await mkdir(folder, { recursive: true });
     } catch (error) {

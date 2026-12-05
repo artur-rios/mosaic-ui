@@ -140,6 +140,54 @@ export class TauriFsVaultStore implements VaultStore {
     });
   }
 
+  async makeFolder(path: string): Promise<void> {
+    const full = this.resolve(path);
+    await this.makeFolders(path);
+    const info = await this.info(full);
+    if (info !== null && !info.isDirectory) {
+      throw new VaultPathTakenError();
+    }
+    await this.fs.mkdir(full, { recursive: true }).catch((error: unknown) => {
+      throw asError(error);
+    });
+  }
+
+  async removeFolder(path: string): Promise<boolean> {
+    const full = this.resolve(path);
+    if ((await this.info(full))?.isDirectory !== true) {
+      return false;
+    }
+    const folders = await this.emptyFolders(full);
+    if (folders === null) {
+      return false;
+    }
+    // The deepest first, each only while empty: the plugin refuses a folder a file was written to meanwhile.
+    for (const folder of folders.reverse()) {
+      try {
+        await this.fs.remove(folder);
+      } catch {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** `folder` and every folder in it, parents first, when nothing else is in them; null when something is. */
+  private async emptyFolders(folder: string): Promise<string[] | null> {
+    const folders = [folder];
+    for (const child of await this.fs.readDir(folder)) {
+      if (!child.isDirectory || child.isSymlink) {
+        return null;
+      }
+      const inner = await this.emptyFolders(`${folder}/${child.name}`);
+      if (inner === null) {
+        return null;
+      }
+      folders.push(...inner);
+    }
+    return folders;
+  }
+
   private resolve(path: string): string {
     assertVaultPath(path);
     return `${this.root}/${path}`;
