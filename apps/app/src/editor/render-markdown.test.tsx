@@ -175,3 +175,31 @@ describe('renderMarkdown links between notes (UC-21, FR-NO-11)', () => {
     expect(view.querySelector('a[data-note-link]')?.getAttribute('class')).toBe('note-link');
   });
 });
+
+describe('renderMarkdown tags (UC-22, FR-NO-13)', () => {
+  it('given tags, when rendered, then each is a link to its search, with no address, and code or addresses are left alone', () => {
+    // Act
+    const view = rendered(
+      '# Title #Work\n\nSome #idea/next, `#code`, [web](https://example.com/#x) and [see #inside](https://example.com).\n',
+    );
+
+    // Assert
+    const tags = [...view.querySelectorAll('[data-note-tag]')];
+    expect(tags.map((tag) => [tag.textContent, tag.getAttribute('data-note-tag'), tag.getAttribute('role')])).toEqual([
+      ['#Work', 'Work', 'link'],
+      ['#idea/next', 'idea/next', 'link'],
+    ]);
+    expect(tags.every((tag) => !tag.hasAttribute('href') && tag.getAttribute('tabindex') === '0')).toBe(true);
+    expect(view.querySelector('h1')?.textContent).toBe('Title #Work');
+    expect(view.textContent).toContain('see #inside');
+  });
+
+  it('given a tag beside a wikilink, when rendered, then both show, in order', () => {
+    // Act
+    const view = rendered('See [[Idea]] #todo and [[Plan]].\n');
+
+    // Assert
+    expect(view.querySelector('p')?.textContent).toBe('See Idea #todo and Plan.');
+    expect([...view.querySelectorAll('a')].map((anchor) => anchor.textContent)).toEqual(['Idea', '#todo', 'Plan']);
+  });
+});

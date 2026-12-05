@@ -109,7 +109,7 @@ function DevicesRoute() {
 
 function NotesRoute() {
   const { stores } = useAppContext();
-  return <NotesScreen store={stores.notes} />;
+  return <NotesScreen store={stores.notes} search={stores.search} />;
 }
 
 function SettingsRoute() {

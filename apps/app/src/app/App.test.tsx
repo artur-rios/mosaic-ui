@@ -12,6 +12,7 @@ import type { GoogleSignInState } from '../stores/google-sign-in-store';
 import type { HomeState } from '../stores/home-store';
 import { createSyncStore } from '../stores/sync-store';
 import { createNotesStore } from '../stores/notes-store';
+import { createSearchStore } from '../stores/search-store';
 import { createDevicesStore } from '../stores/devices-store';
 import { createPairDeviceStore } from '../stores/pair-device-store';
 import type { PasswordResetState } from '../stores/password-reset-store';
@@ -117,6 +118,7 @@ function renderApp(
           devices: createDevicesStore({ management: null }),
           sync: createSyncStore(null),
           notes: createNotesStore({ notes: null, sync: null }),
+          search: createSearchStore({ notes: null, web: true }),
         },
       }}
     />,

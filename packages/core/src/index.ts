@@ -22,6 +22,7 @@ export * from './notes/links';
 export * from './notes/note-document';
 export * from './notes/notes';
 export * from './notes/organize';
+export * from './notes/search';
 export * from './notes/tags';
 export * from './notes/text-changes';
 export * from './pairing/add-device';

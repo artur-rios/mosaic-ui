@@ -1,4 +1,4 @@
-import { noteForLink, parseLinks, type LinkTargets, type NoteLink } from '@mosaic/core';
+import { noteForLink, parseLinks, parseTags, type LinkTargets, type NoteLink, type NoteTagMention } from '@mosaic/core';
 import type { Link, Parent, PhrasingContent, Root, RootContent, Text } from 'mdast';
 
 // Read mode's links between notes (UC-21, FR-NO-11): `[[Note]]`, `[[Note|alias]]`, `[[Note#Heading]]`, `![[file]]` and
@@ -8,6 +8,9 @@ import type { Link, Parent, PhrasingContent, Root, RootContent, Text } from 'mda
 //
 // Which `[[…]]` is a link is the core's to say (`parseLinks`): not in code, not escaped, as Obsidian reads them. Each is
 // found in the text node at its place in the source.
+//
+// Tags (UC-22, FR-NO-13) are found the same way (`parseTags`) and shown as links the app follows to the notes with the
+// tag: no address either, the tag in a data attribute. A tag in the text of a link stays text.
 
 /** What read mode resolves links against: the note's path and the vault's files. */
 export interface ReadModeLinks {
@@ -79,8 +82,27 @@ function wikiLinkNode(links: ReadModeLinks | null, link: NoteLink): PhrasingCont
   };
 }
 
-/** Splits a text node at the wikilinks found in its part of the source. */
-function splitText(node: Text, source: string, wikilinks: readonly NoteLink[], links: ReadModeLinks | null) {
+function tagNode(tag: NoteTagMention): PhrasingContent {
+  return {
+    type: 'link',
+    url: '',
+    children: [{ type: 'text', value: `#${tag.tag}` }],
+    data: {
+      hName: 'a',
+      hProperties: { className: ['note-tag'], dataNoteTag: tag.tag, role: 'link', tabIndex: 0 },
+    },
+  };
+}
+
+/** A wikilink or a tag of the source, and what it shows as. */
+interface Inline {
+  start: number;
+  end: number;
+  node: () => PhrasingContent;
+}
+
+/** Splits a text node at the wikilinks and tags found in its part of the source. */
+function splitText(node: Text, source: string, inlines: readonly Inline[]) {
   const start = node.position?.start.offset;
   const end = node.position?.end.offset;
   if (start === undefined || end === undefined) {
@@ -88,9 +110,9 @@ function splitText(node: Text, source: string, wikilinks: readonly NoteLink[], l
   }
   const parts: PhrasingContent[] = [];
   let cursor = 0;
-  for (const link of wikilinks.filter((each) => each.start >= start && each.end <= end)) {
+  for (const inline of inlines.filter((each) => each.start >= start && each.end <= end)) {
     // The text holds the link as written, but for a table's escaped pipe, which Markdown unescapes.
-    const raw = source.slice(link.start, link.end);
+    const raw = source.slice(inline.start, inline.end);
     let at = node.value.indexOf(raw, cursor);
     let length = raw.length;
     if (at === -1) {
@@ -104,7 +126,7 @@ function splitText(node: Text, source: string, wikilinks: readonly NoteLink[], l
     if (at > cursor) {
       parts.push({ type: 'text', value: node.value.slice(cursor, at) });
     }
-    parts.push(wikiLinkNode(links, link));
+    parts.push(inline.node());
     cursor = at + length;
   }
   if (parts.length === 0) {
@@ -126,33 +148,40 @@ function noteLink(node: Link, links: ReadModeLinks | null): void {
   node.data = { ...node.data, hName: 'a', hProperties: { ...properties(links, path, subpath, false, text) } };
 }
 
-function visit(parent: Parent, source: string, wikilinks: readonly NoteLink[], links: ReadModeLinks | null): void {
+interface Found {
+  wikilinks: readonly Inline[];
+  tags: readonly Inline[];
+}
+
+function visit(parent: Parent, source: string, found: Found, links: ReadModeLinks | null, inLink: boolean): void {
   const children: RootContent[] = [];
   for (const child of parent.children) {
     if (child.type === 'text') {
-      children.push(...splitText(child, source, wikilinks, links));
+      const inlines = inLink ? found.wikilinks : [...found.wikilinks, ...found.tags].sort((a, b) => a.start - b.start);
+      children.push(...splitText(child, source, inlines));
       continue;
     }
     if (child.type === 'link' && child.url !== '' && !SCHEME.test(child.url) && !child.url.startsWith('#')) {
       noteLink(child, links);
     }
     if ('children' in child) {
-      visit(child, source, wikilinks, links);
+      visit(child, source, found, links, inLink || child.type === 'link' || child.type === 'linkReference');
     }
     children.push(child);
   }
   parent.children = children;
 }
 
-/** The remark plugin: links between notes as above, resolved against `links` when given. */
+/** The remark plugin: links between notes and tags as above, links resolved against `links` when given. */
 export function remarkNoteLinks(links: ReadModeLinks | null = null) {
   return (tree: Root, file: { toString(): string }): void => {
     const source = file.toString();
-    visit(
-      tree,
-      source,
-      parseLinks(source).filter((link) => link.syntax === 'wikilink'),
-      links,
-    );
+    const found: Found = {
+      wikilinks: parseLinks(source)
+        .filter((link) => link.syntax === 'wikilink')
+        .map((link) => ({ start: link.start, end: link.end, node: () => wikiLinkNode(links, link) })),
+      tags: parseTags(source).map((tag) => ({ start: tag.start, end: tag.end, node: () => tagNode(tag) })),
+    };
+    visit(tree, source, found, links, false);
   };
 }

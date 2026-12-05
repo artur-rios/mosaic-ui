@@ -53,8 +53,8 @@ import type { BuildConfig } from './build-config';
 import type { PlatformKind } from './detect';
 import type { GoogleClients, GoogleIdentity } from './google-identity';
 
-/** How long after a change of the vault folder the link index takes it in: changes close together go as one. */
-const LINK_INDEX_DELAY_MS = 50;
+/** How long after a change of the vault folder the note index takes it in: changes close together go as one. */
+const NOTE_INDEX_DELAY_MS = 50;
 
 /** What a platform supplies to the composition root: its own implementations of the core's interfaces (IR-12). */
 export interface PlatformAdapters {
@@ -289,19 +289,20 @@ export function createAppServices({
     },
   };
   const platformVault = once(() => platform.openVaultStore());
-  // The index of the notes' links (UC-21): kept in the device's records, built from the vault folder when missing, and
-  // told of every change the app makes there, which it indexes in the background so backlinks follow.
+  // The index of the notes' links, tags and text (UC-21, UC-22): kept in the device's records, built from the vault
+  // folder when missing, and told of every change the app makes there, which it indexes in the background so backlinks
+  // and searches follow.
   const noteIndex = once(
     async () =>
       new NoteIndex({
         vault: await platformVault(),
         store: await recordStore(),
         schedule: (run) => {
-          setTimeout(run, LINK_INDEX_DELAY_MS);
+          setTimeout(run, NOTE_INDEX_DELAY_MS);
         },
       }),
   );
-  // The vault folder as the app writes to it: each change reaches the link index.
+  // The vault folder as the app writes to it: each change reaches the note index.
   const vaultStore = once(async () =>
     watchedVault(await platformVault(), (paths) => {
       noteIndex()
@@ -347,7 +348,8 @@ export function createAppServices({
       await sync?.clear().catch(() => undefined);
     },
     async () => {
-      // The index of the links goes with them; the vault folder's files, where they stay, rebuild it when next used.
+      // The note index goes with them, the notes' text with it; the vault folder's files, where they stay, rebuild it
+      // when next used.
       await noteIndex()
         .then((index) => index.clear())
         .catch(() => undefined);
