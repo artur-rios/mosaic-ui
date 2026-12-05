@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import type { RecordStore } from '../storage/record-store';
 import { createMemoryRecordStore } from '../testing/memory-record-store';
-import { RecordStoreSyncItems, type LocalItem } from './sync-items';
+import { MemorySyncItems } from '../testing/memory-sync-items';
+import { RecordStoreSyncItems, type LocalItem, type SyncItems } from './sync-items';
 
 const ITEM: LocalItem = {
   itemId: '0b6f8c55-4a3e-4f0e-9a51-6f3c2b1d7e90',
@@ -19,7 +20,10 @@ const ITEM: LocalItem = {
   failure: null,
 };
 
-describe('RecordStoreSyncItems', () => {
+describe.each<[string, (store: RecordStore) => SyncItems]>([
+  ['RecordStoreSyncItems', (store) => new RecordStoreSyncItems(store)],
+  ['MemorySyncItems', () => new MemorySyncItems()],
+])('%s', (_name, make) => {
   let store: RecordStore;
   let close: () => void;
 
@@ -32,7 +36,7 @@ describe('RecordStoreSyncItems', () => {
   });
 
   it('given an item, when put and read back, then every field comes back', async () => {
-    const items = new RecordStoreSyncItems(store);
+    const items = make(store);
     const synced: LocalItem = {
       ...ITEM,
       trashedAt: new Date('2026-12-05T11:00:00.000Z'),
@@ -50,7 +54,7 @@ describe('RecordStoreSyncItems', () => {
   });
 
   it('given items, when one is put again, then it replaces the first and the list holds each once by change', async () => {
-    const items = new RecordStoreSyncItems(store);
+    const items = make(store);
     const later = {
       ...ITEM,
       itemId: 'b2222222-0000-4000-8000-000000000000',
@@ -69,7 +73,7 @@ describe('RecordStoreSyncItems', () => {
   });
 
   it('given a cursor, when kept and read, then it comes back; and clearing forgets items and cursor', async () => {
-    const items = new RecordStoreSyncItems(store);
+    const items = make(store);
     expect(await items.cursor()).toBeNull();
 
     await items.saveCursor('42');

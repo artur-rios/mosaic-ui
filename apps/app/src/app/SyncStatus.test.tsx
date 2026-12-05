@@ -12,7 +12,7 @@ function storeIn(state: Partial<SyncState>, sync = vi.fn(() => Promise.resolve({
 }
 
 function shown(): string {
-  return screen.getByRole('status', { name: 'Sync' }).textContent;
+  return screen.getByRole('region', { name: 'Sync' }).textContent;
 }
 
 describe('SyncStatus', () => {
@@ -111,7 +111,7 @@ describe('SyncStatus', () => {
     render(<SyncStatus store={store} />);
 
     await userEvent.click(
-      within(screen.getByRole('status', { name: 'Sync' })).getByRole('button', { name: 'Sync now' }),
+      within(screen.getByRole('region', { name: 'Sync' })).getByRole('button', { name: 'Sync now' }),
     );
 
     expect(sync).toHaveBeenCalledOnce();

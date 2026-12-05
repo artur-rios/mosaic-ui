@@ -92,7 +92,7 @@ export function SyncStatus({ store }: { store: StoreApi<SyncStoreState> }) {
   }
   const plans = plansOf(state.failure);
   return (
-    <section role="status" aria-label="Sync" aria-live="polite" className="sync-status" data-status={state.status}>
+    <section aria-label="Sync" aria-live="polite" className="sync-status" data-status={state.status}>
       <span className="sync-status-headline">{headline(state)}</span>
       {state.failure === null ? null : <span className="sync-status-failure"> {explain(state.failure)}</span>}
       {state.rejected === 0 ? null : (

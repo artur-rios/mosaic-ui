@@ -61,6 +61,15 @@ darkScheme.addEventListener('change', (event) => {
   context.stores.theme.getState().systemChanged(event.matches);
 });
 
+// The end-to-end journeys' way to the vault's sync (platform/e2e-hooks.ts): only in a build made for them. Vite
+// replaces the condition at build time, so every other build drops the module.
+if (import.meta.env.VITE_MOSAIC_E2E_HOOKS === 'true' && services.sync !== null) {
+  const engine = services.sync;
+  void import('./platform/e2e-hooks').then(({ e2eHooks }) => {
+    (window as { __mosaicE2E?: unknown }).__mosaicE2E = e2eHooks(engine);
+  });
+}
+
 const router = createBrowserRouter(appRoutes);
 
 if (platform.kind === 'web') {

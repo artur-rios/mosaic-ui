@@ -33,6 +33,8 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     // does. The Google client is the suite's own: the journeys fake Google's page (support/fake-google.ts).
     process.env.VITE_MOSAIC_API_URL = WEB_ORIGIN;
     process.env.VITE_GOOGLE_CLIENT_ID = E2E_GOOGLE_CLIENT_ID;
+    // Until the app has screens that make items, the sync journeys save and read notes through these hooks.
+    process.env.VITE_MOSAIC_E2E_HOOKS = 'true';
     await build({
       root: APP_ROOT,
       configFile: join(APP_ROOT, 'vite.config.ts'),
