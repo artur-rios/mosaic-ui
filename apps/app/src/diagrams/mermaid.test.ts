@@ -182,6 +182,21 @@ describe('renderMermaid cache', () => {
     expect(second).toBe(first);
   });
 
+  it('given many diagrams drawn since, when the first is rendered again, then it is drawn again', () => {
+    // Arrange
+    const first = renderMermaid('flowchart LR\n  First --> B', 'light');
+    for (let index = 0; index < 64; index++) {
+      renderMermaid(`flowchart LR\n  N${String(index)} --> B`, 'light');
+    }
+
+    // Act
+    const again = renderMermaid('flowchart LR\n  First --> B', 'light');
+
+    // Assert
+    expect(again).not.toBe(first);
+    expect(again).toEqual(first);
+  });
+
   it('given an invalid text again, when rendered, then answers the same error', () => {
     // Arrange
     const first = renderMermaid('flowchart LR\n  A --> [[[', 'light');
