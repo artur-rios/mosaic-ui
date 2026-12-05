@@ -225,3 +225,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   (`recovered-keys-not-kept`); nothing changes in the first three. An agent device is refused, and under
   `--no-input` without `--passphrase-stdin` it fails naming the option. `mosaic vault unlock` now names
   `mosaic vault recover` after a wrong passphrase.
+- Managing devices (UC-14): the account screen now leads to Devices (`/devices`), which lists the account's devices
+  still signed in (`GET /api/devices`), this one marked, each with its platform, client, kind, sign-in date and last
+  activity, and an agent device's projects ("Change projects" is not available yet). Removing another device asks
+  first, then the server ends its session and revokes its keys (`DELETE /api/devices/{id}`); the app says it is signed
+  out, that the keys it held are due to be replaced, which comes with a later version, offers to change the vault
+  passphrase meanwhile, and reminds the User to change the account password if the device was lost or stolen. The
+  device in use is pointed to signing out instead, a device already removed is said to be gone, and an agent device
+  cannot remove devices. In the browser, a removed device is told through its hub connection and signs out at once,
+  removing its keys and the account details it kept, and says why; the installed apps and the CLI find it at their
+  next request. The folder vault and the Dropbox and OneDrive remotes say managing devices is not available yet.
+- `mosaic device list` lists the account's devices (`--json`:
+  `{"devices":[{"id","name","platform","client","kind","projects","signedInAt","lastActiveAt","current"}],"keysDue"}`),
+  and `mosaic device remove <id>` removes another one once confirmed at a terminal, or with `--yes`; under
+  `--no-input` without `--yes` it fails naming it
+  (`--json`: `{"removed":true,"deviceId","name","keyReplacement","keysDue"}`). Removing this CLI exits 8
+  (`current-device-removal`) and points to `mosaic sign-out`, a device the account does not have exits 8
+  (`device-not-found`), and an agent device is refused.
