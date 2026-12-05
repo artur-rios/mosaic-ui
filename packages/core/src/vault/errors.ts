@@ -45,6 +45,28 @@ export class RecoveryKeyInvalidError extends MosaicError {
   }
 }
 
+/** The recovery key was not entered (UC-13 step 1): the app asks for it. */
+export class RecoveryKeyEmptyError extends MosaicError {
+  constructor() {
+    super('recovery-key-empty', 'Enter the recovery key.');
+  }
+}
+
+/**
+ * The recovery key opened the vault and the new passphrase replaced the forgotten one on the remote (UC-13 step 3), but
+ * this device could not keep the keys in its secure storage: the vault is recovered, and the device unlocks it with the
+ * new passphrase like any other (UC-10).
+ */
+export class RecoveredKeysNotKeptError extends MosaicError {
+  constructor(options?: ErrorOptions) {
+    super(
+      'recovered-keys-not-kept',
+      'The new vault passphrase is set, but this device could not keep its keys. Unlock the vault with the new passphrase.',
+      options,
+    );
+  }
+}
+
 /**
  * The remote stored the vault's keys, but this device could not keep them in its secure storage (UC-09 step 5): the
  * vault exists, and the device unlocks it with the passphrase like any other (UC-10).

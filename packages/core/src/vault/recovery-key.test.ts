@@ -51,6 +51,18 @@ describe('the recovery key', () => {
   });
 
   it.each([
+    ['without separators', '000G40R40M30E209185GR38E1W8124GK'],
+    ['with hyphens and tabs in other places', '000-G40R40-M30E2\t09185G-R38E1W8-124GK'],
+    ['with I and L for 1', '000G-40R4-0M30-E209-I85G-R38E-LW8i-24GK'],
+  ])('given a key typed %s, when parsed, then answers the same bytes', (_case, typed) => {
+    // Act
+    const parsed = parseRecoveryKey(typed);
+
+    // Assert
+    expect(parsed).toEqual(parseRecoveryKey('000G-40R4-0M30-E209-185G-R38E-1W81-24GK'));
+  });
+
+  it.each([
     ['too short', '0004-0R30-8121-GC1R-40M2-RC1G-6GW3'],
     ['too long', '000G-40R4-0M30-E209-185G-R38E-1W81-24GK-0000'],
     ['a U', 'U004-0R30-8121-GC1R-40M2-RC1G-6GW3-JF0K'],

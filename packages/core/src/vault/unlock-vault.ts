@@ -64,21 +64,41 @@ export class VaultUnlock {
     } finally {
       wipe(secret);
     }
-    const contentKeys = new Map<string, Uint8Array>();
     try {
-      const wrappedKeys = await remote.listContentKeys();
-      const personalKeyId = personalKeyOf(wrappedKeys);
-      for (const wrapped of wrappedKeys) {
-        contentKeys.set(wrapped.keyId, await openContentKey(vaultKey, wrapped));
+      const keys = await openVaultKeys(remote, vaultKey);
+      try {
+        await (await this.options.keys()).save(keys);
+      } finally {
+        wipe(...keys.contentKeys.values());
       }
-      // Which project uses which key, the projects' own records say (System Requirements Document §4.10,
-      // `Project.ContentKeyId`) once they sync (UC-15): the remote's keys do not.
-      const keys: VaultKeys = { vaultKey, personalKeyId, contentKeys, projectKeys: new Map() };
-      await (await this.options.keys()).save(keys);
     } finally {
-      wipe(vaultKey, ...contentKeys.values());
+      wipe(vaultKey);
     }
     this.sync.vaultUnlocked();
+  }
+}
+
+/**
+ * Every content key the remote holds, opened with the vault key on the device (UC-10 step 3, UC-13 step 4), with the one
+ * marked Personal as the personal key: the keys a full device keeps. PersonalKeyUnknownError when the remote marks none,
+ * or more than one, as personal; WrappedKeyUnreadableError when one does not open. Nothing is returned, and every key
+ * opened so far is overwritten, unless all of them opened. The vault key is the caller's to wipe; the content keys are
+ * the caller's to wipe once kept.
+ */
+export async function openVaultKeys(remote: Remote, vaultKey: Uint8Array): Promise<VaultKeys> {
+  const contentKeys = new Map<string, Uint8Array>();
+  try {
+    const wrappedKeys = await remote.listContentKeys();
+    const personalKeyId = personalKeyOf(wrappedKeys);
+    for (const wrapped of wrappedKeys) {
+      contentKeys.set(wrapped.keyId, await openContentKey(vaultKey, wrapped));
+    }
+    // Which project uses which key, the projects' own records say (System Requirements Document §4.10,
+    // `Project.ContentKeyId`) once they sync (UC-15): the remote's keys do not.
+    return { vaultKey, personalKeyId, contentKeys, projectKeys: new Map() };
+  } catch (error) {
+    wipe(...contentKeys.values());
+    throw error;
   }
 }
 
