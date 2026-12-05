@@ -7,7 +7,7 @@ import { FakeClock } from '../testing/fake-clock';
 import { createMemoryRecordStore } from '../testing/memory-record-store';
 import { MemoryVaultStore } from '../testing/memory-vault-store';
 import { describeVaultStoreContract } from '../testing/vault-store-contract';
-import { LinkIndex, watchedVault } from './link-index';
+import { NoteIndex, watchedVault } from './note-index';
 
 const encoder = new TextEncoder();
 
@@ -16,10 +16,10 @@ let close: () => void;
 let clock: FakeClock;
 let raw: MemoryVaultStore;
 let vault: VaultStore;
-let index: LinkIndex;
+let index: NoteIndex;
 
-function indexOver(options: { schedule?: (run: () => void) => void } = {}): LinkIndex {
-  return new LinkIndex({ vault: raw, store, ...options });
+function indexOver(options: { schedule?: (run: () => void) => void } = {}): NoteIndex {
+  return new NoteIndex({ vault: raw, store, ...options });
 }
 
 beforeEach(async () => {
@@ -91,7 +91,7 @@ describe('watchedVault (UC-21 step 2)', () => {
   });
 });
 
-describe('LinkIndex (UC-21, FR-NO-11, FR-NO-12, FR-NO-19)', () => {
+describe('NoteIndex (UC-21, FR-NO-11, FR-NO-12, FR-NO-19)', () => {
   it('given notes and no index yet, when backlinks are asked, then the index is built from the files and answers them with context (FR-NO-19)', async () => {
     // Arrange
     await raw.write('Idea.md', encoder.encode('# Idea\n'));

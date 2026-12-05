@@ -10,7 +10,7 @@ import {
   DeviceSessions,
   DeviceSessionStore,
   JoinByPairing,
-  LinkIndex,
+  NoteIndex,
   LiveSignOut,
   loadOrCreateDeviceKeys,
   Notes,
@@ -291,9 +291,9 @@ export function createAppServices({
   const platformVault = once(() => platform.openVaultStore());
   // The index of the notes' links (UC-21): kept in the device's records, built from the vault folder when missing, and
   // told of every change the app makes there, which it indexes in the background so backlinks follow.
-  const linkIndex = once(
+  const noteIndex = once(
     async () =>
-      new LinkIndex({
+      new NoteIndex({
         vault: await platformVault(),
         store: await recordStore(),
         schedule: (run) => {
@@ -304,7 +304,7 @@ export function createAppServices({
   // The vault folder as the app writes to it: each change reaches the link index.
   const vaultStore = once(async () =>
     watchedVault(await platformVault(), (paths) => {
-      linkIndex()
+      noteIndex()
         .then((index) => {
           index.changed(paths);
         })
@@ -337,7 +337,7 @@ export function createAppServices({
   const notes =
     sync === null
       ? null
-      : new Notes({ vault: vaultStore, items: syncItems, sync, settings: recordStore, links: linkIndex });
+      : new Notes({ vault: vaultStore, items: syncItems, sync, settings: recordStore, index: noteIndex });
   // What signing out, closing the account or an ended session removes from the device's records: the account details
   // kept for the account screen, and the vault's sync records.
   const localData = [
@@ -348,7 +348,7 @@ export function createAppServices({
     },
     async () => {
       // The index of the links goes with them; the vault folder's files, where they stay, rebuild it when next used.
-      await linkIndex()
+      await noteIndex()
         .then((index) => index.clear())
         .catch(() => undefined);
     },

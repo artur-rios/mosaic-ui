@@ -17,7 +17,7 @@ export * from './encoding';
 export * from './errors';
 export * from './notes/entry-names';
 export * from './notes/headings';
-export * from './notes/link-index';
+export * from './notes/note-index';
 export * from './notes/links';
 export * from './notes/note-document';
 export * from './notes/notes';

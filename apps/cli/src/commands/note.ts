@@ -2,7 +2,7 @@ import {
   AgentDeviceRefusedError,
   AgentKeyStore,
   EntryNotFoundError,
-  LinkIndex,
+  NoteIndex,
   MosaicError,
   NoteDocument,
   noteForLink,
@@ -148,13 +148,13 @@ function notesOver(
 ): Notes {
   // The links are indexed in the data folder's records: each command finds there what earlier ones indexed, and
   // indexes again only the files that changed since, by size and time (UC-21), or all of them when it is missing.
-  let links: Promise<LinkIndex> | null = null;
+  let links: Promise<NoteIndex> | null = null;
   return new Notes({
     vault: () => Promise.resolve(folder.vault),
     items: () => (items === undefined ? Promise.reject(new Error('Nothing is indexed here.')) : Promise.resolve(items)),
     sync,
     settings: () => Promise.resolve(folder.store),
-    links: () => (links ??= Promise.resolve(new LinkIndex({ vault: folder.vault, store: folder.store }))),
+    index: () => (links ??= Promise.resolve(new NoteIndex({ vault: folder.vault, store: folder.store }))),
   });
 }
 

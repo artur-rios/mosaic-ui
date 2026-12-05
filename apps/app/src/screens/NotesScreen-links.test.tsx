@@ -1,5 +1,5 @@
 import {
-  LinkIndex,
+  NoteIndex,
   Notes,
   RecordStoreSyncItems,
   SyncEngine,
@@ -28,7 +28,7 @@ let notes: Notes;
 beforeEach(async () => {
   ({ store, close } = await createMemoryRecordStore());
   const raw = new MemoryVaultStore();
-  const links = new LinkIndex({
+  const links = new NoteIndex({
     vault: raw,
     store,
     schedule: (run) => {
@@ -50,7 +50,7 @@ beforeEach(async () => {
     items: () => Promise.resolve(items),
     sync: engine,
     settings: () => Promise.resolve(store),
-    links: () => Promise.resolve(links),
+    index: () => Promise.resolve(links),
   });
   await notes.setWritingSettings({ mode: 'edit', toolbar: false });
 });

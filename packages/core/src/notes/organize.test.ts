@@ -11,7 +11,7 @@ import { MemoryVaultStore } from '../testing/memory-vault-store';
 import type { VaultStore } from '../storage/vault-store';
 import { randomKey } from '../vault/vault-crypto';
 import { EntryNameInvalidError, FolderNameInvalidError } from './entry-names';
-import { LinkIndex, watchedVault } from './link-index';
+import { NoteIndex, watchedVault } from './note-index';
 import { Notes } from './notes';
 import { EntryNotFoundError, FolderIntoItselfError, ORGANIZE_JOURNAL_KEY } from './organize';
 
@@ -26,7 +26,7 @@ let clock: FakeClock;
 let raw: MemoryVaultStore;
 /** The vault folder as the app writes through it, which tells the link index. */
 let vault: VaultStore;
-let links: LinkIndex;
+let links: NoteIndex;
 let items: RecordStoreSyncItems;
 let engine: SyncEngine;
 let notes: Notes;
@@ -37,7 +37,7 @@ function notesOver(): Notes {
     items: () => Promise.resolve(items),
     sync: engine,
     settings: () => Promise.resolve(store),
-    links: () => Promise.resolve(links),
+    index: () => Promise.resolve(links),
   });
 }
 
@@ -45,7 +45,7 @@ beforeEach(async () => {
   ({ store, close } = await createMemoryRecordStore());
   clock = new FakeClock(new Date('2027-01-14T09:00:00Z'));
   raw = new MemoryVaultStore(clock);
-  links = new LinkIndex({ vault: raw, store });
+  links = new NoteIndex({ vault: raw, store });
   vault = watchedVault(raw, (paths) => {
     links.changed(paths);
   });

@@ -54,7 +54,7 @@ export interface Backlink {
   links: BacklinkMention[];
 }
 
-export interface LinkIndexOptions {
+export interface NoteIndexOptions {
   /** The vault folder, read as it is: the index never writes to it. */
   vault: VaultStore;
   /** The device's records, where the index is kept. */
@@ -117,7 +117,7 @@ export function watchedVault(vault: VaultStore, onChange: (paths: readonly strin
  * on its first use, everything the files say differs from what was indexed (or the whole vault, when nothing was), then
  * every path reported since.
  */
-export class LinkIndex {
+export class NoteIndex {
   private readonly vault: VaultStore;
   private readonly store: RecordStore;
   private queue: Promise<unknown> = Promise.resolve();
@@ -130,7 +130,7 @@ export class LinkIndex {
   private scheduled = false;
   private readonly listeners = new Set<(paths: readonly string[]) => void>();
 
-  constructor(private readonly options: LinkIndexOptions) {
+  constructor(private readonly options: NoteIndexOptions) {
     this.vault = options.vault;
     this.store = options.store;
   }

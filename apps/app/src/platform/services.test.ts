@@ -1455,7 +1455,7 @@ describe('createAppServices notes (UC-18)', () => {
       throw new Error('no notes');
     }
     const heard = vi.fn();
-    await notes.onLinksChanged(heard);
+    await notes.onIndexChanged(heard);
 
     // Act
     await notes.create({ name: 'Idea', folder: '' });
