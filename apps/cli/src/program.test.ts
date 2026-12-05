@@ -1457,6 +1457,58 @@ describe('mosaic note (UC-18)', () => {
     expect(backlinks.stdout).toBe('1 note links to Idea.md:\nIndex.md\n  line 1: See [[Idea]] and [[Later]]\n');
   });
 
+  it('given note search --help and note tags --help, when run, then they describe the commands (UC-22)', async () => {
+    const notes = await mosaic(['note', '--help']);
+    const search = await mosaic(['note', 'search', '--help']);
+    const tags = await mosaic(['note', 'tags', '--help']);
+
+    expect(notes.stdout).toContain('search');
+    expect([search.exitCode, tags.exitCode]).toEqual([0, 0]);
+    expect(search.stdout).toContain('--tag <tag>');
+    expect(search.stdout).toContain('--limit <n>');
+    expect(search.stdout).toContain('mosaic note search weekly plan');
+    expect(tags.stdout).toContain('mosaic note tags --json');
+  });
+
+  it('given notes, when note search and note tags run, then they print the matches and the tags and exit 0 (UC-22)', async () => {
+    // Arrange
+    const { services, vault } = await noteServices();
+    await mosaic(['note', 'create', 'Plan'], services);
+    await mosaic(['note', 'create', 'Other'], services);
+    await vault.write('Plan.md', new TextEncoder().encode('The launch plan. #Work\n'));
+
+    // Act
+    const json = await mosaic(['note', 'search', 'launch', 'PLAN', '--json'], services);
+    const text = await mosaic(['note', 'search', '--tag', 'work'], services);
+    const none = await mosaic(['note', 'search', 'zebra'], services);
+    const tags = await mosaic(['note', 'tags', '--json'], services);
+
+    // Assert
+    expect([json.exitCode, text.exitCode, none.exitCode, tags.exitCode]).toEqual([0, 0, 0, 0]);
+    expect(JSON.parse(json.stdout)).toMatchObject({
+      tag: null,
+      total: 1,
+      results: [{ path: 'Plan.md', context: { text: 'The launch plan. #Work' }, line: 1 }],
+    });
+    expect(text.stdout).toBe('1 note matches with #work:\nPlan.md\n  line 1: The launch plan. **#Work**\n');
+    expect(none.stdout).toBe('No notes match.\n');
+    expect(JSON.parse(tags.stdout)).toEqual({ tags: [{ tag: 'work', notes: 1 }] });
+  });
+
+  it('given neither words nor a tag, when note search runs with --json, then it fails as usage and exits 2', async () => {
+    // Arrange
+    const { services } = await noteServices();
+
+    // Act
+    const result = await mosaic(['note', 'search', '--json'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(EXIT_CODES.usage);
+    expect(JSON.parse(result.stderr)).toMatchObject({
+      error: { code: 'usage', message: 'Give the words to search for, or a tag with --tag <tag>.' },
+    });
+  });
+
   it('given a folder moved into itself, when folder move runs with --json, then fails with folder-into-itself and exits 2 (AF-02)', async () => {
     // Arrange
     const { services } = await noteServices();
