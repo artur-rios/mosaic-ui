@@ -1,7 +1,7 @@
 import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { appSetting, bundledMigrations, type FetchLike } from '@mosaic/core';
+import { appSetting, bundledMigrations, RecordStoreSyncItems, type FetchLike } from '@mosaic/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { DataFolderUnusableError } from './platform/errors';
@@ -65,6 +65,37 @@ describe('createNodeServices', () => {
     // Assert
     expect(second.migration.applied).toBe(0);
     expect(settings).toEqual([{ key: 'theme', value: 'dark' }]);
+  });
+
+  it('given changes waiting in the data folder, when the waiting uploads are counted, then answers them; and none without a folder', async () => {
+    // Arrange
+    const { services: node } = await services();
+    const folder = await node.openDataFolder();
+    const item = {
+      itemId: 'item',
+      kind: 'note',
+      contentKeyId: 'key',
+      name: 'n',
+      body: new Uint8Array([1]),
+      trashedAt: null,
+      revision: null,
+      base: null,
+      pending: true,
+      changedAt: new Date('2026-12-05T10:00:00Z'),
+      rejection: null,
+      failure: null,
+    };
+    await new RecordStoreSyncItems(folder.store).put(item);
+    await new RecordStoreSyncItems(folder.store).put({ ...item, itemId: 'synced', pending: false });
+    folder.close();
+    const { services: unusable } = await services({ env: { MOSAIC_CLI_DATA_DIR: '/dev/null/data' } });
+
+    // Act
+    const count = await node.pendingUploads.count();
+
+    // Assert
+    expect(count).toBe(1);
+    expect(await unusable.pendingUploads.count()).toBe(0);
   });
 
   it("given an opened data folder, when a vault file is written, then it is in the folder's vault", async () => {

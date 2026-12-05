@@ -487,22 +487,6 @@ describe('ServerRemote', () => {
   );
 
   it.each<[string, (remote: Remote) => Promise<unknown>, string]>([
-    ['listChanges', (remote) => remote.listChanges(null), 'UC-15'],
-    ['getItem', (remote) => remote.getItem('item'), 'UC-15'],
-    [
-      'putItem',
-      (remote) =>
-        remote.putItem({
-          itemId: 'item',
-          baseRevision: null,
-          contentKeyId: 'key',
-          deviceId: 'device',
-          trashedAt: null,
-          signature: new Uint8Array(),
-          content: new Uint8Array(),
-        }),
-      'UC-15',
-    ],
     ['deleteItem', (remote) => remote.deleteItem('item'), 'UC-52'],
     ['putEnvelopes', (remote) => remote.putEnvelopes(sampleEnvelopes()), 'UC-59'],
     [

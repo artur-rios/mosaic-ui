@@ -31,7 +31,8 @@ export const EXIT_CODES = {
   /**
    * The remote refused the request, or answered something unexpected; or the vault passphrase or the recovery key does
    * not open the vault, or the account has no vault to unlock; or a pairing was not found, expired, declined or already used, or the keys it
-   * handed over did not open.
+   * handed over did not open; or a sync's upload was refused: the quota is full, an item is past the item limit, the
+   * server needs a subscription, or a change uses a content key this device does not hold.
    */
   remoteRefused: 8,
 } as const;
@@ -96,6 +97,10 @@ const CODE_EXIT: Readonly<Record<string, number>> = {
   'recovered-keys-not-kept': EXIT_CODES.secureStorage,
   'current-device-removal': EXIT_CODES.remoteRefused,
   'device-not-found': EXIT_CODES.remoteRefused,
+  'quota-exceeded': EXIT_CODES.remoteRefused,
+  'item-too-large': EXIT_CODES.remoteRefused,
+  'subscription-required': EXIT_CODES.remoteRefused,
+  'content-key-unavailable': EXIT_CODES.remoteRefused,
 };
 
 export function exitCodeFor(code: string): number {

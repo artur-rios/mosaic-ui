@@ -242,3 +242,36 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   (`--json`: `{"removed":true,"deviceId","name","keyReplacement","keysDue"}`). Removing this CLI exits 8
   (`current-device-removal`) and points to `mosaic sign-out`, a device the account does not have exits 8
   (`device-not-found`), and an agent device is refused.
+- Syncing changes (UC-15): every change is encrypted on the device with its content key (XChaCha20-Poly1305, its
+  item, key and format bound as additional data), signed with the device's Ed25519 key, and uploaded on the revision
+  it was based on (`PUT /api/items/{id}`); every other device's change is read from the change feed
+  (`GET /api/changes`, from the last revision seen) and downloaded (`GET /api/items/{id}/content`), its signature
+  checked against the account's devices (an agent device only in its projects, and never deleting), decrypted, and
+  applied. A note another device changed meanwhile merges three-way, line by line; a record keeps each field's later
+  change; a file becomes a conflict copy. Changes wait in the device's records while it is offline and upload when it
+  is back, and an expired access token is renewed and the upload sent again. The device syncs when it starts, when
+  the hub announces `ItemsChanged`, when the network returns, shortly after each change and on a timer while changes
+  wait. The header shows the sync state: synced, syncing, offline with the changes waiting, a full quota with the
+  use and the quota, an item past the item limit by name, a subscription needed on the hosted server (which, with
+  payments on, refuses every upload until billing exists, so nothing syncs through it yet), changes set aside
+  because their signature does not hold, and "Sync now"; "See plans" and "See bigger plans" are shown but not
+  available yet (UC-72, UC-73). Creating, unlocking, recovering and joining the vault start a sync; signing out warns
+  about changes not uploaded, and signing out, closing the account and an ended session remove the sync records.
+- The installed apps now keep the live connection to the server's hub too, by long polling through Tauri's HTTP
+  plugin: a device removed or an account closed elsewhere signs them out at once, as in the browser.
+- `mosaic sync` syncs once (`--json`:
+  `{"status","pulled","pushed","merged","conflictCopies","rejected","pending","items"}`): it exits 6
+  (`remote-unavailable`) when the server cannot be reached, saying how many changes wait, 8 with `quota-exceeded`,
+  `item-too-large`, `subscription-required`, `agent-device-refused` or `vault-locked` when an upload or the sync is
+  refused, and 7 when the session has ended. `mosaic sync status` reports what the data folder holds without reaching
+  the server (`--json`: `{"items","pending","rejected","failures":[{"itemId","name","reason"}]}`). `mosaic sign-out`
+  now asks first when changes wait in the data folder.
+- A device removed (or signed out) since stays a signer of what it uploaded before: the device list now carries the
+  removed signers with the last revision each one's signature is accepted for (`removedSigners`), so an item it wrote
+  last is still read by every other device, while a revision it signs after its removal is set aside
+  (`removed-device`). The Devices screen and `mosaic device list` still show only signed-in devices.
+- A device refuses a downloaded revision that would take an item back to an older version: one numbered at or before
+  the revision it holds, or whose signed base revision is older than that one, as a remote replaying an old revision
+  would serve. It is set aside as `rollback` and the device keeps its own version.
+- The local database's second migration, `0001_sync_item`: the sync records (each item, its revision and merge base,
+  whether a change waits, and why one was set aside or refused) and the change feed's cursor.

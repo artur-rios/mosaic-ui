@@ -6,6 +6,7 @@ export * from './memory-pairing';
 export * from './memory-record-store';
 export * from './memory-remote';
 export * from './memory-secure-storage';
+export * from './memory-sync-items';
 export * from './memory-vault-store';
 export * from './recording-notifier';
 export * from './remote-contract';

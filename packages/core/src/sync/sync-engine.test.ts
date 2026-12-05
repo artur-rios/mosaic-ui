@@ -1,0 +1,655 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { AgentDeviceRefusedError, SessionEndedError } from '../accounts/errors';
+import { VaultLockedError } from '../pairing/errors';
+import { loadSodium } from '../crypto/sodium';
+import type { AccountDevice } from '../devices/devices';
+import {
+  ItemTooLargeError,
+  QuotaExceededError,
+  RemoteBadResponseError,
+  RemoteConflictError,
+  RemoteUnauthorizedError,
+  RemoteUnavailableError,
+  SubscriptionRequiredError,
+} from '../remotes/errors';
+import { FakeClock } from '../testing/fake-clock';
+import { FakeLiveConnection } from '../testing/fake-live-connection';
+import { createMemoryRecordStore } from '../testing/memory-record-store';
+import { MemoryRemote } from '../testing/memory-remote';
+import { randomKey } from '../vault/vault-crypto';
+import { writeFieldRecord } from './field-merge';
+import { encryptItem } from './item-envelope';
+import { signRevision } from './revision-signature';
+import { ContentKeyUnavailableError, SyncEngine, type ContentKeyRing } from './sync-engine';
+import { RecordStoreSyncItems } from './sync-items';
+
+const PERSONAL = 'c3333333-0000-4000-8000-000000000000';
+const PROJECT = 'a1111111-0000-4000-8000-000000000000';
+const TEXT = new TextEncoder();
+const read = (body: Uint8Array | undefined) => new TextDecoder().decode(body);
+
+const closers: (() => void)[] = [];
+
+afterEach(() => {
+  for (const close of closers.splice(0)) {
+    close();
+  }
+  vi.useRealTimers();
+});
+
+interface Vault {
+  remote: MemoryRemote;
+  ring: ContentKeyRing;
+  clock: FakeClock;
+}
+
+async function vault(): Promise<Vault> {
+  return {
+    remote: new MemoryRemote(),
+    ring: {
+      keys: new Map([
+        [PERSONAL, await randomKey()],
+        [PROJECT, await randomKey()],
+      ]),
+      personalKeyId: PERSONAL,
+    },
+    clock: new FakeClock(new Date('2026-12-05T10:00:00.000Z')),
+  };
+}
+
+interface Device {
+  engine: SyncEngine;
+  items: RecordStoreSyncItems;
+  listed: AccountDevice;
+  privateKey: Uint8Array;
+}
+
+async function device(
+  { remote, ring, clock }: Vault,
+  name: string,
+  options: { kind?: 'Full' | 'Agent'; projects?: string[] | null; ring?: ContentKeyRing; listed?: boolean } = {},
+): Promise<Device> {
+  const sodium = await loadSodium();
+  const keys = sodium.crypto_sign_keypair();
+  const listed: AccountDevice = {
+    id: crypto.randomUUID(),
+    name,
+    platform: 'Linux',
+    client: options.kind === 'Agent' ? 'Cli' : 'App',
+    kind: options.kind ?? 'Full',
+    projects: options.projects ?? null,
+    signedInAt: clock.now(),
+    lastActiveAt: clock.now(),
+    current: false,
+    encryptionPublicKey: new Uint8Array(32),
+    signingPublicKey: keys.publicKey,
+  };
+  if (options.listed !== false) {
+    remote.addDevice(listed);
+  }
+  const { store, close } = await createMemoryRecordStore();
+  closers.push(close);
+  const items = new RecordStoreSyncItems(store);
+  const engine = new SyncEngine({
+    remote: () => remote,
+    items: () => Promise.resolve(items),
+    keys: () => Promise.resolve(options.ring ?? ring),
+    device: () => Promise.resolve({ id: listed.id, signingPrivateKey: keys.privateKey }),
+    clock,
+    retryMs: 60_000,
+    pushDelayMs: 0,
+  });
+  return { engine, items, listed, privateKey: keys.privateKey };
+}
+
+const note = (name: string, text: string, itemId?: string) => ({ itemId, kind: 'note', name, body: TEXT.encode(text) });
+
+describe('SyncEngine', () => {
+  it('given a note saved on one device, when both sync, then the other holds it decrypted and the remote only ciphertext', async () => {
+    // Arrange
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const phone = await device(shared, 'Phone');
+    const saved = await laptop.engine.save(note('Groceries', 'milk\n'));
+
+    // Act
+    const pushed = await laptop.engine.sync();
+    const pulled = await phone.engine.sync();
+
+    // Assert
+    expect(pushed).toMatchObject({ pushed: 1, pending: 0, state: { status: 'synced' } });
+    expect(pulled).toMatchObject({ pulled: 1, rejected: 0, state: { status: 'synced' } });
+    const received = await phone.items.get(saved.itemId);
+    expect(received).toMatchObject({ name: 'Groceries', kind: 'note', contentKeyId: PERSONAL, pending: false });
+    expect(read(received?.body)).toBe('milk\n');
+    expect(received?.revision).toBe((await laptop.items.get(saved.itemId))?.revision);
+    const stored = await shared.remote.getItem(saved.itemId);
+    expect(new TextDecoder('latin1').decode(stored?.content)).not.toContain('milk');
+    expect(new TextDecoder('latin1').decode(stored?.content)).not.toContain('Groceries');
+    expect(stored?.deviceId).toBe(laptop.listed.id);
+    expect(stored?.baseRevision).toBeNull();
+  });
+
+  it('given its own upload in the feed, when the uploader syncs again, then it does not download it', async () => {
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    await laptop.engine.save(note('a', 'b'));
+    await laptop.engine.sync();
+    shared.remote.calls.length = 0;
+
+    const report = await laptop.engine.sync();
+
+    expect(report.pulled).toBe(0);
+    expect(shared.remote.calls.map((call) => call.method)).not.toContain('getItem');
+  });
+
+  it('given the device offline, when it syncs, then its change stays queued and shows offline until the connection returns (AF-02)', async () => {
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    await laptop.engine.save(note('Offline', 'typed on the train'));
+    shared.remote.failNext('listChanges', new RemoteUnavailableError());
+
+    const offline = await laptop.engine.sync();
+
+    expect(offline).toMatchObject({ pushed: 0, pending: 1, state: { status: 'offline', pending: 1 } });
+    expect(laptop.engine.state.status).toBe('offline');
+    const online = await laptop.engine.sync();
+    expect(online).toMatchObject({ pushed: 1, pending: 0, state: { status: 'synced' } });
+  });
+
+  it('given changes made while a device was away, when it reconnects, then it fetches the feed from its last revision (AF-03)', async () => {
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const phone = await device(shared, 'Phone');
+    await laptop.engine.save(note('one', '1'));
+    await laptop.engine.sync();
+    await phone.engine.sync();
+    for (const name of ['two', 'three', 'four']) {
+      await laptop.engine.save(note(name, name));
+    }
+    await laptop.engine.sync();
+    shared.remote.calls.length = 0;
+
+    const report = await phone.engine.sync();
+
+    expect(report.pulled).toBe(3);
+    expect(shared.remote.calls.find((call) => call.method === 'listChanges')?.args).toEqual(['1']);
+    expect((await phone.items.all()).map((item) => item.name).sort()).toEqual(['four', 'one', 'three', 'two']);
+    expect(await phone.items.cursor()).toBe('4');
+  });
+
+  it('given a feed in pages, when a device syncs, then it reads every page', async () => {
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const phone = await device(shared, 'Phone');
+    await laptop.engine.save(note('one', '1'));
+    await laptop.engine.save(note('two', '2'));
+    await laptop.engine.sync();
+    const listChanges = shared.remote.listChanges.bind(shared.remote);
+    vi.spyOn(shared.remote, 'listChanges').mockImplementation(async (cursor) => {
+      const feed = await listChanges(cursor);
+      const first = feed.changes.slice(0, 1);
+      return feed.changes.length > 1 ? { changes: first, cursor: first[0]?.revision ?? '0', more: true } : feed;
+    });
+
+    const report = await phone.engine.sync();
+
+    expect(report.pulled).toBe(2);
+  });
+
+  it('given a note both devices changed, when the second uploads on a stale base, then it merges three-way and uploads again (AF-01)', async () => {
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const phone = await device(shared, 'Phone');
+    const { itemId } = await laptop.engine.save(note('List', 'a\nb\nc\n'));
+    await laptop.engine.sync();
+    await phone.engine.sync();
+    await laptop.engine.save(note('List', 'A\nb\nc\n', itemId));
+    await phone.engine.save(note('List', 'a\nb\nC\n', itemId));
+    await laptop.engine.sync();
+
+    // The phone uploads before it pulls: the server refuses the stale base, and the phone merges.
+    const pushed = await phone.engine.push();
+    await laptop.engine.sync();
+
+    expect(pushed).toMatchObject({ pushed: 1, merged: 1 });
+    expect(read((await phone.items.get(itemId))?.body)).toBe('A\nb\nC\n');
+    expect(read((await laptop.items.get(itemId))?.body)).toBe('A\nb\nC\n');
+    expect((await phone.items.get(itemId))?.base?.body).toEqual(TEXT.encode('A\nb\nC\n'));
+  });
+
+  it('given a pending note when another device changed it, when the device pulls, then it merges before it uploads', async () => {
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const phone = await device(shared, 'Phone');
+    const { itemId } = await laptop.engine.save(note('List', 'a\nb\nc\n'));
+    await laptop.engine.sync();
+    await phone.engine.sync();
+    await laptop.engine.save(note('List', 'A\nb\nc\n', itemId));
+    await laptop.engine.sync();
+    await phone.engine.save(note('Shopping', 'a\nb\nC\n', itemId));
+
+    const report = await phone.engine.sync();
+
+    expect(report).toMatchObject({ merged: 1, pushed: 1, state: { status: 'synced' } });
+    await laptop.engine.sync();
+    const merged = await laptop.items.get(itemId);
+    expect(read(merged?.body)).toBe('A\nb\nC\n');
+    expect(merged?.name).toBe('Shopping');
+  });
+
+  it('given a record both devices changed in different fields, when they sync, then each field keeps its change', async () => {
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const phone = await device(shared, 'Phone');
+    const record = (fields: Record<string, { v: unknown; t: number }>, itemId?: string) => ({
+      itemId,
+      kind: 'record',
+      name: 'Task',
+      body: writeFieldRecord({ fields }),
+    });
+    const { itemId } = await laptop.engine.save(record({ title: { v: 'x', t: 1 }, done: { v: false, t: 1 } }));
+    await laptop.engine.sync();
+    await phone.engine.sync();
+    await laptop.engine.save(record({ title: { v: 'Buy milk', t: 5 }, done: { v: false, t: 1 } }, itemId));
+    await phone.engine.save(record({ title: { v: 'x', t: 1 }, done: { v: true, t: 6 } }, itemId));
+    await laptop.engine.sync();
+
+    await phone.engine.sync();
+    await laptop.engine.sync();
+
+    expect(JSON.parse(read((await laptop.items.get(itemId))?.body))).toEqual({
+      fields: { done: { v: true, t: 6 }, title: { v: 'Buy milk', t: 5 } },
+    });
+  });
+
+  it('given a file both devices changed, when they sync, then the other device’s version is kept and this one becomes a conflict copy', async () => {
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const phone = await device(shared, 'Phone');
+    const file = (body: number[], itemId?: string) => ({
+      itemId,
+      kind: 'file',
+      name: 'scan.pdf',
+      body: new Uint8Array(body),
+    });
+    const { itemId } = await laptop.engine.save(file([1]));
+    await laptop.engine.sync();
+    await phone.engine.sync();
+    await laptop.engine.save(file([2], itemId));
+    await phone.engine.save(file([3], itemId));
+    await laptop.engine.sync();
+
+    const report = await phone.engine.sync();
+    await laptop.engine.sync();
+
+    expect(report.conflictCopies).toBe(1);
+    const items = await laptop.items.all();
+    expect(items).toHaveLength(2);
+    expect(items.find((item) => item.itemId === itemId)?.body).toEqual(new Uint8Array([2]));
+    const copy = items.find((item) => item.itemId !== itemId);
+    expect(copy?.body).toEqual(new Uint8Array([3]));
+    expect(copy?.name).toMatch(/^scan\.pdf \(conflict copy from Phone, 2026-12-05\)$/u);
+  });
+
+  it('given a revision signed by a device not in the vault, when downloaded, then it is rejected and the own version kept (AF-08)', async () => {
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const intruder = await device(shared, 'Removed', { listed: false });
+    const { itemId } = await laptop.engine.save(note('Mine', 'own words'));
+    await laptop.engine.sync();
+    await intruder.engine.pull();
+    await intruder.engine.save(note('Mine', 'forged words', itemId));
+    await intruder.engine.push();
+
+    const report = await laptop.engine.sync();
+
+    expect(report).toMatchObject({ pulled: 0, rejected: 1, state: { rejected: 1 } });
+    const kept = await laptop.items.get(itemId);
+    expect(read(kept?.body)).toBe('own words');
+    expect(kept?.rejection).toBe('unknown-device');
+  });
+
+  it('given an item a removed device wrote last, when another device syncs, then it reads it, and nothing it signs after (AF-08)', async () => {
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const phone = await device(shared, 'Phone');
+    const { itemId } = await phone.engine.save(note('Plans', 'from the phone'));
+    await phone.engine.sync();
+    await laptop.engine.sync();
+    await shared.remote.removeDevice(phone.listed.id);
+    const tablet = await device(shared, 'Tablet');
+
+    const report = await tablet.engine.sync();
+
+    expect(report).toMatchObject({ pulled: 1, rejected: 0 });
+    expect(read((await tablet.items.get(itemId))?.body)).toBe('from the phone');
+    // The removed phone still holds a copy and its key: whatever it uploads now is numbered after its removal.
+    await phone.engine.save(note('Plans', 'written after the removal', itemId));
+    await phone.engine.push();
+    const after = await tablet.engine.sync();
+    expect(after).toMatchObject({ pulled: 0, rejected: 1 });
+    const kept = await tablet.items.get(itemId);
+    expect(read(kept?.body)).toBe('from the phone');
+    expect(kept?.rejection).toBe('removed-device');
+  });
+
+  describe('rollback (AF-08)', () => {
+    async function heldAtSecondRevision() {
+      const shared = await vault();
+      const laptop = await device(shared, 'Laptop');
+      const phone = await device(shared, 'Phone');
+      const { itemId } = await laptop.engine.save(note('Plans', 'first'));
+      await laptop.engine.sync();
+      const first = await shared.remote.getItem(itemId);
+      await laptop.engine.save(note('Plans', 'second', itemId));
+      await laptop.engine.sync();
+      await phone.engine.sync();
+      expect((await phone.items.get(itemId))?.revision).toBe('2');
+      if (first === null) {
+        throw new Error('The first revision is missing.');
+      }
+      return { shared, phone, itemId, first };
+    }
+
+    it.each([
+      ['an older revision replayed', (revision: string) => revision],
+      ['an older revision renumbered after the one held', () => '3'],
+    ])('given %s, when downloaded, then it is rejected as a rollback and the own version kept', async (_, number) => {
+      const { shared, phone, itemId, first } = await heldAtSecondRevision();
+      const replayed = { ...first, revision: number(first.revision) };
+      vi.spyOn(shared.remote, 'listChanges').mockResolvedValueOnce({
+        changes: [{ itemId, revision: replayed.revision }],
+        cursor: '3',
+      });
+      vi.spyOn(shared.remote, 'getItem').mockResolvedValueOnce(replayed);
+
+      const report = await phone.engine.sync();
+
+      expect(report).toMatchObject({ pulled: 0, rejected: 1 });
+      const kept = await phone.items.get(itemId);
+      expect(read(kept?.body)).toBe('second');
+      expect(kept?.revision).toBe('2');
+      expect(kept?.rejection).toBe('rollback');
+    });
+
+    it('given a change waiting on the revision held, when a stale upload finds an older current one, then it is a rollback', async () => {
+      const { shared, phone, itemId, first } = await heldAtSecondRevision();
+      await phone.engine.save(note('Plans', 'third', itemId));
+      vi.spyOn(shared.remote, 'putItem').mockRejectedValueOnce(new RemoteConflictError('1'));
+      vi.spyOn(shared.remote, 'getItem').mockResolvedValueOnce(first);
+
+      const report = await phone.engine.push();
+
+      expect(report.rejected).toBe(1);
+      const kept = await phone.items.get(itemId);
+      expect(read(kept?.body)).toBe('third');
+      expect(kept).toMatchObject({ revision: '2', pending: true, rejection: 'rollback' });
+    });
+  });
+
+  it('given a revision whose signature does not hold, when downloaded, then it is rejected (AF-08)', async () => {
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const phone = await device(shared, 'Phone');
+    const itemId = crypto.randomUUID();
+    const content = await encryptItem(shared.ring.keys.get(PERSONAL) ?? new Uint8Array(), itemId, PERSONAL, {
+      kind: 'note',
+      name: 'n',
+      body: TEXT.encode('x'),
+    });
+    await shared.remote.putItem({
+      itemId,
+      baseRevision: null,
+      contentKeyId: PERSONAL,
+      deviceId: phone.listed.id,
+      trashedAt: null,
+      signature: await signRevision(laptop.privateKey, {
+        itemId,
+        baseRevision: null,
+        contentKeyId: PERSONAL,
+        trashedAt: null,
+        content,
+      }),
+      content,
+    });
+
+    const report = await laptop.engine.sync();
+
+    expect(report.rejected).toBe(1);
+    expect(await laptop.items.get(itemId)).toBeNull();
+    expect(laptop.engine.state.rejected).toBe(1);
+  });
+
+  it("given an agent device's revision outside its projects, when downloaded, then it is rejected (AF-08, AF-09)", async () => {
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const agent = await device(shared, 'Agent', { kind: 'Agent', projects: [PROJECT] });
+    await agent.engine.save({ kind: 'note', name: 'n', body: TEXT.encode('x'), contentKeyId: PERSONAL });
+    await agent.engine.sync();
+
+    const report = await laptop.engine.sync();
+
+    expect(report.rejected).toBe(1);
+  });
+
+  it('given the quota full, when uploading, then the change stays local and the state names the use and the quota (AF-04)', async () => {
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const { itemId } = await laptop.engine.save(note('Big', 'x'));
+    shared.remote.failNext('putItem', new QuotaExceededError(90, 92, true));
+
+    const report = await laptop.engine.sync();
+
+    expect(report.state).toMatchObject({
+      status: 'failing',
+      pending: 1,
+      failure: { reason: 'quota-exceeded', storedBytes: 90, quotaBytes: 92, paymentsEnabled: true },
+    });
+    expect((await laptop.items.get(itemId))?.failure).toBe('quota-exceeded');
+    expect(await laptop.engine.sync()).toMatchObject({ pushed: 1, state: { status: 'synced', failure: null } });
+    expect((await laptop.items.get(itemId))?.failure).toBeNull();
+  });
+
+  it('given an item past the item limit, when uploading, then the state names the item and the others still upload (AF-05)', async () => {
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    await laptop.engine.save(note('Huge video', 'x'));
+    shared.clock.advance(1000);
+    await laptop.engine.save(note('Small note', 'y'));
+    shared.remote.failNext('putItem', new ItemTooLargeError(300, 100, false));
+
+    const report = await laptop.engine.sync();
+
+    expect(report).toMatchObject({
+      pushed: 1,
+      pending: 1,
+      state: { status: 'failing', failure: { reason: 'item-too-large', itemName: 'Huge video', itemBytes: 100 } },
+    });
+  });
+
+  it.each<[Error, string]>([
+    [new SubscriptionRequiredError(true), 'subscription-required'],
+    [new AgentDeviceRefusedError(), 'agent-refused'],
+    [new RemoteUnauthorizedError(), 'signed-out'],
+    [new SessionEndedError(), 'signed-out'],
+  ])(
+    'given the upload refused with %s, when syncing, then the change stays queued and the state says %s',
+    async (error, reason) => {
+      const shared = await vault();
+      const laptop = await device(shared, 'Laptop');
+      await laptop.engine.save(note('n', 'x'));
+      shared.remote.failNext('putItem', error);
+
+      const report = await laptop.engine.sync();
+
+      expect(report.state).toMatchObject({ status: 'failing', pending: 1, failure: { reason } });
+    },
+  );
+
+  it('given an answer the device does not understand, when syncing, then the state says failing, not offline', async () => {
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    await laptop.engine.save(note('n', 'x'));
+    shared.remote.failNext('listChanges', new RemoteBadResponseError());
+
+    const report = await laptop.engine.sync();
+
+    expect(report.state).toMatchObject({ status: 'failing', pending: 1, failure: { reason: 'unexpected' } });
+  });
+
+  it('given a locked vault, when syncing, then nothing is sent and the state says locked', async () => {
+    const shared = await vault();
+    const { remote } = shared;
+    const { store, close } = await createMemoryRecordStore();
+    closers.push(close);
+    const engine = new SyncEngine({
+      remote: () => remote,
+      items: () => Promise.resolve(new RecordStoreSyncItems(store)),
+      keys: () => Promise.resolve(null),
+      device: () => Promise.resolve(null),
+    });
+
+    const report = await engine.sync();
+
+    expect(report.state.status).toBe('locked');
+    expect(remote.calls).toEqual([]);
+    await expect(engine.save(note('n', 'x'))).rejects.toBeInstanceOf(VaultLockedError);
+  });
+
+  it('given a change saved while its upload is in flight, when the upload ends, then the newer change still waits', async () => {
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const { itemId } = await laptop.engine.save(note('n', 'first'));
+    const putItem = shared.remote.putItem.bind(shared.remote);
+    vi.spyOn(shared.remote, 'putItem').mockImplementationOnce(async (upload) => {
+      shared.clock.advance(1000);
+      await laptop.engine.save(note('n', 'second', itemId));
+      return putItem(upload);
+    });
+
+    await laptop.engine.push();
+
+    const item = await laptop.items.get(itemId);
+    expect(item?.pending).toBe(true);
+    expect(read(item?.body)).toBe('second');
+    expect(item?.revision).toBe('1');
+    expect(await laptop.engine.push()).toMatchObject({ pushed: 1, pending: 0 });
+  });
+
+  it('given a sync running, when more are asked for, then they share one more sync after it', async () => {
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    shared.remote.calls.length = 0;
+
+    const reports = await Promise.all([laptop.engine.sync(), laptop.engine.sync(), laptop.engine.sync()]);
+
+    expect(reports.map((report) => report.state.status)).toEqual(['synced', 'synced', 'synced']);
+    expect(shared.remote.calls.filter((call) => call.method === 'listChanges')).toHaveLength(2);
+  });
+
+  it('given a started engine, when the server announces ItemsChanged or the connection returns, then it syncs', async () => {
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const phone = await device(shared, 'Phone');
+    const live = new FakeLiveConnection();
+    const states: string[] = [];
+    phone.engine.subscribe((state) => states.push(state.status));
+    phone.engine.start({ live });
+    await laptop.engine.save(note('Live', 'now'));
+    await laptop.engine.sync();
+
+    live.emit('ItemsChanged', { items: [{ id: 'x', revision: 1 }] });
+    await vi.waitFor(async () => {
+      expect(await phone.items.all()).toHaveLength(1);
+    });
+    await laptop.engine.save(note('Later', 'then'));
+    await laptop.engine.sync();
+    live.setState('reconnecting');
+    live.setState('connected');
+    await vi.waitFor(async () => {
+      expect(await phone.items.all()).toHaveLength(2);
+    });
+
+    expect(states).toContain('syncing');
+    expect(phone.engine.state.status).toBe('synced');
+    await phone.engine.stop();
+  });
+
+  it('given a started engine, when a change is saved, then it is uploaded without being asked', async () => {
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    laptop.engine.start({});
+
+    const { itemId } = await laptop.engine.save(note('Auto', 'pushed'));
+
+    await vi.waitFor(async () => {
+      expect((await laptop.items.get(itemId))?.pending).toBe(false);
+    });
+    await laptop.engine.stop();
+  });
+
+  it('given a started engine offline, when the retry time passes, then it syncs again', async () => {
+    vi.useFakeTimers();
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    await laptop.engine.save(note('Queued', 'x'));
+    shared.remote.failNext('listChanges', new RemoteUnavailableError());
+    laptop.engine.start({});
+    await vi.advanceTimersByTimeAsync(10);
+    await vi.waitFor(() => {
+      expect(laptop.engine.state.status).toBe('offline');
+    });
+
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    await vi.waitFor(() => {
+      expect(laptop.engine.state).toMatchObject({ status: 'synced', pending: 0 });
+    });
+    await laptop.engine.stop();
+  });
+
+  it('given changes waiting, when counted and cleared, then sign-out sees them and clearing forgets everything', async () => {
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    await laptop.engine.save(note('n', 'x'));
+
+    expect(await laptop.engine.pendingUploads.count()).toBe(1);
+    await laptop.engine.clear();
+
+    expect(await laptop.engine.pendingUploads.count()).toBe(0);
+    expect(await laptop.items.all()).toEqual([]);
+    expect(laptop.engine.state.pending).toBe(0);
+  });
+
+  it('given an agent device, when it saves without a project key, then it is refused before anything is stored', async () => {
+    const shared = await vault();
+    const agent = await device(shared, 'Agent', {
+      kind: 'Agent',
+      projects: [PROJECT],
+      ring: { keys: new Map([[PROJECT, await randomKey()]]), personalKeyId: null },
+    });
+
+    await expect(agent.engine.save(note('n', 'x'))).rejects.toBeInstanceOf(ContentKeyUnavailableError);
+    expect(await agent.items.all()).toEqual([]);
+  });
+
+  it('given an item encrypted with a key this device lacks, when downloaded, then it is set aside, not applied', async () => {
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const agent = await device(shared, 'Agent', {
+      kind: 'Agent',
+      projects: [PROJECT],
+      ring: { keys: new Map([[PROJECT, shared.ring.keys.get(PROJECT) ?? new Uint8Array()]]), personalKeyId: null },
+    });
+    await laptop.engine.save(note('personal', 'x'));
+    await laptop.engine.save({ ...note('project', 'y'), contentKeyId: PROJECT });
+    await laptop.engine.sync();
+
+    const report = await agent.engine.sync();
+
+    expect(report).toMatchObject({ pulled: 1, rejected: 1 });
+    expect((await agent.items.all()).map((item) => item.name)).toEqual(['project']);
+  });
+});

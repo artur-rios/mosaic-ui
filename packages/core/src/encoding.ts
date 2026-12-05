@@ -33,3 +33,13 @@ export async function sha256Hex(text: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
   return toHex(new Uint8Array(digest));
 }
+
+const encoder = new TextEncoder();
+
+/**
+ * `text` in UTF-8, as this realm's Uint8Array: libsodium refuses another realm's, which a web view's or a test DOM's
+ * TextEncoder may answer.
+ */
+export function utf8(text: string): Uint8Array {
+  return Uint8Array.from(encoder.encode(text));
+}

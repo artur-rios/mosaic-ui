@@ -1,0 +1,125 @@
+import type { SyncReport, SyncState } from '@mosaic/core';
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+
+import { createSyncStore } from '../stores/sync-store';
+import { SyncStatus } from './SyncStatus';
+
+function storeIn(state: Partial<SyncState>, sync = vi.fn(() => Promise.resolve({} as SyncReport))) {
+  const full: SyncState = { status: 'synced', pending: 0, rejected: 0, failure: null, lastSyncedAt: null, ...state };
+  return { store: createSyncStore({ state: full, subscribe: () => () => undefined, sync }), sync };
+}
+
+function shown(): string {
+  return screen.getByRole('region', { name: 'Sync' }).textContent;
+}
+
+describe('SyncStatus', () => {
+  it.each<[Partial<SyncState>, string]>([
+    [{ status: 'synced' }, 'Synced'],
+    [{ status: 'syncing' }, 'Syncing…'],
+    [{ status: 'idle' }, 'Not synced yet'],
+    [{ status: 'locked' }, 'Sync waits for the vault to be unlocked'],
+    [{ status: 'offline', pending: 1 }, 'Offline: 1 change waits to upload'],
+    [{ status: 'offline', pending: 3 }, 'Offline: 3 changes wait to upload'],
+    [{ status: 'synced', pending: 2 }, 'Synced, 2 changes waiting'],
+  ])('given the state %o, when shown, then says %s', (state, text) => {
+    // Act
+    render(<SyncStatus store={storeIn(state).store} />);
+
+    // Assert
+    expect(shown()).toContain(text);
+  });
+
+  it('given a full quota on a server that takes payments, when shown, then names the use and the quota, and the plans are not offered yet (AF-04)', () => {
+    // Act
+    render(
+      <SyncStatus
+        store={
+          storeIn({
+            status: 'failing',
+            pending: 1,
+            failure: { reason: 'quota-exceeded', storedBytes: 1_500_000, quotaBytes: 2_000_000, paymentsEnabled: true },
+          }).store
+        }
+      />,
+    );
+
+    // Assert
+    expect(shown()).toContain('The storage quota is full (1.4 MB of 1.9 MB used): changes stay on this device.');
+    const plans = screen.getByRole('button', { name: 'See bigger plans' });
+    expect(plans).toHaveProperty('disabled', true);
+  });
+
+  it('given an item past the limit, when shown, then names it and the limit (AF-05)', () => {
+    render(
+      <SyncStatus
+        store={
+          storeIn({
+            status: 'failing',
+            pending: 1,
+            failure: {
+              reason: 'item-too-large',
+              itemName: 'Holiday.mp4',
+              itemBytes: 104_857_600,
+              paymentsEnabled: false,
+            },
+          }).store
+        }
+      />,
+    );
+
+    expect(shown()).toContain('“Holiday.mp4” is larger than the item limit (100 MB): it stays on this device.');
+    expect(screen.queryByRole('button', { name: /plans/u })).toBeNull();
+  });
+
+  it('given no subscription, when shown, then says changes stay here and the plans are not offered yet (AF-10)', () => {
+    render(
+      <SyncStatus
+        store={
+          storeIn({ status: 'failing', failure: { reason: 'subscription-required', paymentsEnabled: true } }).store
+        }
+      />,
+    );
+
+    expect(shown()).toContain('Syncing through this server needs an active subscription: changes stay on this device.');
+    expect(screen.getByRole('button', { name: 'See plans' })).toHaveProperty('disabled', true);
+  });
+
+  it.each<[string, string]>([
+    ['agent-refused', "The server refused a change outside this device's projects."],
+    ['key-unknown', 'A change uses a content key this device does not hold.'],
+    ['signed-out', "This device's session has ended: sign in again to sync."],
+    ['unexpected', 'The server answered in a way this version does not understand: sync will try again.'],
+  ])('given the failure %s, when shown, then explains it', (reason, text) => {
+    render(<SyncStatus store={storeIn({ status: 'failing', failure: { reason: reason as 'unexpected' } }).store} />);
+
+    expect(shown()).toContain(text);
+  });
+
+  it('given rejected revisions, when shown, then reports them (AF-08)', () => {
+    render(<SyncStatus store={storeIn({ status: 'synced', rejected: 2 }).store} />);
+
+    expect(shown()).toContain(
+      '2 changes from other devices were set aside: their signature does not hold for a device allowed to make them, or this device cannot open them.',
+    );
+  });
+
+  it('given sync, when the user asks to sync now, then it syncs', async () => {
+    const { store, sync } = storeIn({ status: 'offline', pending: 1 });
+    render(<SyncStatus store={store} />);
+
+    await userEvent.click(
+      within(screen.getByRole('region', { name: 'Sync' })).getByRole('button', { name: 'Sync now' }),
+    );
+
+    expect(sync).toHaveBeenCalledOnce();
+  });
+
+  it('given no sync, when shown, then shows nothing', () => {
+    const { container } = render(<SyncStatus store={createSyncStore(null)} />);
+
+    expect(container.childElementCount).toBe(0);
+  });
+});

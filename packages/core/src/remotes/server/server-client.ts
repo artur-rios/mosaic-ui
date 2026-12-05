@@ -32,6 +32,23 @@ export interface RequestOptions<T> {
   parse: (json: unknown) => T;
 }
 
+/** A request whose body and answer are bytes: an item's ciphertext (UC-15). */
+export interface ExchangeOptions {
+  /** The body, sent as `application/octet-stream`. */
+  body?: Uint8Array;
+  /** Further headers, such as the item's `Mosaic-*` ones. */
+  headers?: Readonly<Record<string, string>>;
+  /** How long this request may take, its answer included: an item's upload or download can be large. */
+  timeoutMs?: number;
+}
+
+/** An answer as it came, for the caller to read: its status, headers and body's bytes. */
+export interface Exchange {
+  status: number;
+  headers: Headers;
+  body: Uint8Array;
+}
+
 export const DEFAULT_TIMEOUT_MS = 15_000;
 
 /** The server's address is not an HTTPS URL (plain HTTP is allowed only to this computer, for development). */
@@ -108,34 +125,18 @@ export class ServerClient {
    */
   async request<T>(method: string, path: string, options: RequestOptions<T>): Promise<T> {
     const authenticated = options.authenticated !== false;
-    let token: string | null = null;
-    if (authenticated) {
-      token = await this.accessToken();
-      if (token === null) {
-        throw new RemoteUnauthorizedError();
-      }
-    }
+    const body = options.body === undefined ? null : JSON.stringify(options.body);
+    const answer = await this.authorized(authenticated, (token) =>
+      this.send(method, path, { body, contentType: body === null ? null : 'application/json' }, token, this.timeoutMs),
+    );
 
-    let answer = await this.send(method, path, options, token);
-    // A 401 refuses the device session; an anonymous request sent none, so its 401 is a refusal like any other,
-    // whose messages say why (a sign-in's wrong credentials).
-    if (answer.status === 401 && token !== null) {
-      const renewed = await this.renewAccessToken(token);
-      if (renewed === null || renewed === token) {
-        throw new RemoteUnauthorizedError();
-      }
-      answer = await this.send(method, path, options, renewed);
-      if (answer.status === 401) {
-        throw new RemoteUnauthorizedError();
-      }
-    }
-
-    const { status, text, retryAfter } = answer;
-    if (status >= 500) {
-      throw new RemoteUnavailableError();
-    }
-    if (status < 200 || status >= 300) {
-      throw new RemoteRefusedError(status, serverErrors(text), retryAfterSeconds(retryAfter));
+    const text = new TextDecoder().decode(answer.body);
+    if (answer.status < 200 || answer.status >= 300) {
+      throw new RemoteRefusedError(
+        answer.status,
+        serverErrors(text),
+        retryAfterSeconds(answer.headers.get('Retry-After')),
+      );
     }
     try {
       return options.parse(text === '' ? undefined : JSON.parse(text));
@@ -144,33 +145,102 @@ export class ServerClient {
     }
   }
 
+  /**
+   * Sends an authenticated request whose body is bytes (an item's ciphertext) and answers what came back, whatever its
+   * status below 500, for the caller to read: the item endpoints answer bytes, and their refusals carry data the caller
+   * acts on (UC-15 AF-01, AF-04). A refused access token is renewed and the request sent once more (AF-06), and a
+   * server error or no answer fails it as for `request`.
+   */
+  exchange(method: string, path: string, options: ExchangeOptions = {}): Promise<Exchange> {
+    const body = options.body ?? null;
+    return this.authorized(true, (token) =>
+      this.send(
+        method,
+        path,
+        { body, contentType: body === null ? null : 'application/octet-stream', headers: options.headers },
+        token,
+        options.timeoutMs ?? this.timeoutMs,
+      ),
+    );
+  }
+
+  /** The refusal `answer` stands for, with the server's messages and its `Retry-After`. */
+  static refusal(answer: Exchange): RemoteRefusedError {
+    return new RemoteRefusedError(
+      answer.status,
+      serverErrors(new TextDecoder().decode(answer.body)),
+      retryAfterSeconds(answer.headers.get('Retry-After')),
+    );
+  }
+
+  /**
+   * Sends with the device session's access token when `authenticated`; a 401 to it is sent once more with the renewed
+   * token (UC-05 step 4), when there is one. A server error fails as unavailable.
+   */
+  private async authorized(
+    authenticated: boolean,
+    send: (token: string | null) => Promise<Exchange>,
+  ): Promise<Exchange> {
+    let token: string | null = null;
+    if (authenticated) {
+      token = await this.accessToken();
+      if (token === null) {
+        throw new RemoteUnauthorizedError();
+      }
+    }
+
+    let answer = await send(token);
+    // A 401 refuses the device session; an anonymous request sent none, so its 401 is a refusal like any other,
+    // whose messages say why (a sign-in's wrong credentials).
+    if (answer.status === 401 && token !== null) {
+      const renewed = await this.renewAccessToken(token);
+      if (renewed === null || renewed === token) {
+        throw new RemoteUnauthorizedError();
+      }
+      answer = await send(renewed);
+      if (answer.status === 401) {
+        throw new RemoteUnauthorizedError();
+      }
+    }
+    if (answer.status >= 500) {
+      throw new RemoteUnavailableError();
+    }
+    return answer;
+  }
+
   private async send(
     method: string,
     path: string,
-    options: RequestOptions<unknown>,
+    request: {
+      body: string | Uint8Array | null;
+      contentType: string | null;
+      headers?: Readonly<Record<string, string>>;
+    },
     token: string | null,
-  ): Promise<{ status: number; text: string; retryAfter: string | null }> {
-    const headers = new Headers({ Accept: 'application/json' });
+    timeoutMs: number,
+  ): Promise<Exchange> {
+    const headers = new Headers({ Accept: 'application/json', ...request.headers });
     if (token !== null) {
       headers.set('Authorization', `Bearer ${token}`);
     }
-    if (options.body !== undefined) {
-      headers.set('Content-Type', 'application/json');
+    if (request.contentType !== null) {
+      headers.set('Content-Type', request.contentType);
     }
 
-    const signal = AbortSignal.timeout(this.timeoutMs);
+    const signal = AbortSignal.timeout(timeoutMs);
     try {
       const response = await this.fetch(new URL(path, this.root).href, {
         method,
         headers,
-        body: options.body === undefined ? null : JSON.stringify(options.body),
+        // A Uint8Array is a fetch body; TypeScript's DOM types want its buffer typed as an ArrayBuffer.
+        body: request.body as BodyInit | null,
         redirect: 'error',
         signal,
       });
       return {
         status: response.status,
-        retryAfter: response.headers.get('Retry-After'),
-        text: await response.text(),
+        headers: response.headers,
+        body: new Uint8Array(await response.arrayBuffer()),
       };
     } catch (error) {
       if (signal.aborted) {

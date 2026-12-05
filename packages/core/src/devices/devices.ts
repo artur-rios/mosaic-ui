@@ -44,11 +44,25 @@ export function anyKeyDue(keys: KeysDue): boolean {
   return keys.vaultKey || keys.contentKeyIds.length > 0;
 }
 
+/**
+ * A device off the list (removed, signed out) that signed revisions still current (UC-15 AF-08): its signature is
+ * accepted on revisions numbered up to `removedAtRevision`, the last number the account had taken when it left, and on
+ * none after.
+ */
+export interface RemovedSigner {
+  id: string;
+  kind: DeviceKind;
+  signingPublicKey: Uint8Array;
+  removedAtRevision: number;
+}
+
 /** The device list: the account's devices, the earliest signed in first, and the keys due. */
 export interface DeviceList {
   devices: AccountDevice[];
   /** The keys due to be replaced; null for an agent device, which replaces none. */
   keysDue: KeysDue | null;
+  /** The devices off the list whose signatures still vouch for what they uploaded before they left. */
+  removedSigners: RemovedSigner[];
 }
 
 /** A device removed (UC-14 step 3), with the keys due now, its own included. */

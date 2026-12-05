@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { fromBase64, sameBytes, sha256Hex, toBase64 } from './encoding';
+import { fromBase64, sameBytes, sha256Hex, toBase64, utf8 } from './encoding';
 
 describe('base64', () => {
   it.each([
@@ -60,5 +60,16 @@ describe('sameBytes', () => {
 
     // Assert
     expect(answer).toBe(same);
+  });
+});
+
+describe('utf8', () => {
+  it("given text, when encoded, then answers its UTF-8 bytes as this realm's Uint8Array", () => {
+    // Act
+    const bytes = utf8('é:1');
+
+    // Assert
+    expect(bytes).toEqual(new Uint8Array([0xc3, 0xa9, 0x3a, 0x31]));
+    expect(Object.getPrototypeOf(bytes)).toBe(Uint8Array.prototype);
   });
 });

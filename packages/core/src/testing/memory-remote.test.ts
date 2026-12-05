@@ -65,4 +65,42 @@ describe('MemoryRemote', () => {
     // Assert
     expect((await remote.getItem('item-1'))?.content).toEqual(new Uint8Array([1, 2]));
   });
+
+  it('given a device that uploaded, when it is removed, then it leaves the list as a signer bound to the last revision', async () => {
+    // Arrange
+    const remote = new MemoryRemote();
+    const key = new Uint8Array(32).fill(3);
+    const base = {
+      name: 'Phone',
+      platform: 'Android',
+      client: 'App',
+      kind: 'Full',
+      projects: null,
+      signedInAt: new Date(),
+      lastActiveAt: new Date(),
+      encryptionPublicKey: key,
+      signingPublicKey: key,
+    } as const;
+    remote.addDevice({ ...base, id: 'laptop', current: true });
+    remote.addDevice({ ...base, id: 'phone', current: false });
+    const upload = {
+      baseRevision: null,
+      contentKeyId: 'key-1',
+      deviceId: 'phone',
+      trashedAt: null,
+      signature: new Uint8Array(64),
+      content: new Uint8Array([1]),
+    };
+    await remote.putItem({ ...upload, itemId: 'item-1' });
+    await remote.putItem({ ...upload, itemId: 'item-2' });
+
+    // Act
+    await remote.removeDevice('phone');
+    await remote.putItem({ ...upload, itemId: 'item-3', deviceId: 'laptop' });
+
+    // Assert
+    const list = await remote.listDevices();
+    expect(list.devices.map((device) => device.id)).toEqual(['laptop']);
+    expect(list.removedSigners).toEqual([{ id: 'phone', kind: 'Full', signingPublicKey: key, removedAtRevision: 2 }]);
+  });
 });

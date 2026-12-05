@@ -726,8 +726,8 @@ describe('createAppServices vaultCreation (UC-09)', () => {
     await prepared?.store();
 
     // Assert
-    const request = fetch.mock.calls.at(-1);
-    expect(request?.[0]).toBe('https://mosaic-api.example.com/api/vault');
+    // The sync that creating the vault hands off to (UC-15) may follow.
+    const request = fetch.mock.calls.find(([url]) => url.endsWith('/api/vault'));
     expect(request?.[1].method).toBe('POST');
     expect(new Headers(request?.[1].headers).get('Authorization')).toBe('Bearer access-1');
     const body = JSON.parse(request?.[1].body as string) as { passphraseEnvelope: { opsLimit: number } };
@@ -825,7 +825,10 @@ describe('createAppServices vaultUnlock (UC-10)', () => {
 
     // Assert
     expect(
-      fetch.mock.calls.map(([url, init]) => [url, init.method, new Headers(init.headers).get('Authorization')]),
+      // The sync that unlocking hands off to (UC-15) may follow.
+      fetch.mock.calls
+        .slice(0, 2)
+        .map(([url, init]) => [url, init.method, new Headers(init.headers).get('Authorization')]),
     ).toEqual([
       ['https://mosaic-api.example.com/api/vault', 'GET', 'Bearer access-1'],
       ['https://mosaic-api.example.com/api/keys', 'GET', 'Bearer access-1'],
@@ -1043,7 +1046,10 @@ describe('createAppServices pairing (UC-11)', () => {
     // Assert
     expect(joined?.deviceId).toBe('paired-device');
     expect(
-      fetch.mock.calls.map(([url, init]) => [url, init.method, new Headers(init.headers).get('Authorization')]),
+      // The sync that joining hands off to (UC-15) may follow.
+      fetch.mock.calls
+        .slice(0, 3)
+        .map(([url, init]) => [url, init.method, new Headers(init.headers).get('Authorization')]),
     ).toEqual([
       ['https://mosaic-api.example.com/api/pairings/request', 'PUT', null],
       ['https://mosaic-api.example.com/api/pairings/claim', 'POST', null],
@@ -1129,7 +1135,10 @@ describe('createAppServices vaultRecovery (UC-13)', () => {
 
     // Assert
     expect(
-      fetch.mock.calls.map(([url, init]) => [url, init.method, new Headers(init.headers).get('Authorization')]),
+      // The sync that recovering hands off to (UC-15) may follow.
+      fetch.mock.calls
+        .slice(0, 3)
+        .map(([url, init]) => [url, init.method, new Headers(init.headers).get('Authorization')]),
     ).toEqual([
       ['https://mosaic-api.example.com/api/vault', 'GET', 'Bearer access-1'],
       ['https://mosaic-api.example.com/api/keys', 'GET', 'Bearer access-1'],
@@ -1197,7 +1206,7 @@ describe('createAppServices: managing devices (UC-14)', () => {
     const list = await services.deviceManagement?.().list();
 
     // Assert
-    expect(list).toEqual({ devices: [], keysDue: null });
+    expect(list).toEqual({ devices: [], keysDue: null, removedSigners: [] });
     expect(fetch.mock.calls[0]?.[0]).toBe('https://mosaic-api.example.com/api/devices');
     expect(new Headers(fetch.mock.calls[0]?.[1].headers).get('authorization')).toBe('Bearer access');
   });
@@ -1228,7 +1237,7 @@ describe('createAppServices: managing devices (UC-14)', () => {
     const secrets = await services.secureStorage();
     expect(await secrets.get(DEVICE_SESSION_SECRET)).toBeNull();
     expect(await secrets.get(DEVICE_KEYS_SECRET)).toBeNull();
-    expect(liveConnection).toHaveBeenCalledWith('https://mosaic-api.example.com', expect.any(Function));
+    expect(liveConnection).toHaveBeenCalledWith('https://mosaic-api.example.com', expect.any(Function), undefined);
     expect(services.liveSignOut?.()).toBe(services.liveSignOut?.());
   });
 
@@ -1246,14 +1255,134 @@ describe('createAppServices: managing devices (UC-14)', () => {
   });
 
   it.each(['desktop', 'android'] as const)(
-    'given the %s app, when composed, then it keeps no live connection and learns of its removal at its next renewal',
+    'given the %s app, when composed, then its live connection reaches the hub through the platform fetch (UC-15)',
     (kind) => {
+      // Arrange
+      const fetch = vi.fn<FetchLike>();
+      const liveConnection = vi.fn(() => new FakeLiveConnection());
+      const services = createAppServices({
+        version: '0.1.0',
+        buildConfig: BUILD,
+        platform: memoryPlatform(kind, { fetch }),
+        liveConnection,
+      });
+
       // Act
-      const services = createAppServices({ version: '0.1.0', buildConfig: BUILD, platform: memoryPlatform(kind) });
+      services.liveSignOut?.();
 
       // Assert
-      expect(services.liveSignOut).toBeNull();
-      expect(services.deviceManagement).not.toBeNull();
+      expect(liveConnection).toHaveBeenCalledWith('https://mosaic-api.example.com', expect.any(Function), fetch);
+      expect(services.live?.()).toBe(liveConnection.mock.results[0]?.value);
     },
   );
+});
+
+describe('createAppServices sync', () => {
+  const stored = {
+    accountId: 'account',
+    deviceId: 'c0ffee00-0000-4000-8000-000000000001',
+    accessToken: 'access-1',
+    accessTokenExpiresAt: '2999-01-01T00:00:00Z',
+    renewalToken: 'renewal-1',
+    renewalTokenExpiresAt: '2999-01-01T00:00:00Z',
+  };
+  const KEY_ID = 'c3333333-0000-4000-8000-000000000000';
+
+  async function unlockedServices(fetch: FetchLike) {
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: BUILD,
+      platform: memoryPlatform('web', { fetch }),
+    });
+    await (await services.deviceSessions()).save(stored);
+    await new VaultKeyStore(await services.secureStorage()).save({
+      vaultKey: await randomKey(),
+      personalKeyId: KEY_ID,
+      contentKeys: new Map([[KEY_ID, await randomKey()]]),
+      projectKeys: new Map(),
+    });
+    return services;
+  }
+
+  it('given an unlocked device, when a change is saved and synced, then its ciphertext is put with the access token and the device signature', async () => {
+    // Arrange
+    const fetch = vi.fn<FetchLike>((url) =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify(
+            url.includes('/api/changes')
+              ? { data: { changes: [], cursor: 0, more: false } }
+              : { data: { id: 'x', revision: 1, size: 1 } },
+          ),
+        ),
+      ),
+    );
+    const services = await unlockedServices(fetch);
+    const saved = await services.sync?.save({
+      kind: 'note',
+      name: 'Groceries',
+      body: new TextEncoder().encode('milk'),
+    });
+
+    // Act
+    const report = await services.sync?.sync();
+
+    // Assert
+    expect(report).toMatchObject({ pushed: 1, pending: 0, state: { status: 'synced' } });
+    const put = fetch.mock.calls.find(([, init]) => init.method === 'PUT');
+    expect(put?.[0]).toBe(`https://mosaic-api.example.com/api/items/${saved?.itemId ?? ''}`);
+    const headers = new Headers(put?.[1].headers);
+    expect(headers.get('Authorization')).toBe('Bearer access-1');
+    expect(headers.get('Mosaic-Content-Key')).toBe(KEY_ID);
+    expect(fromBase64(headers.get('Mosaic-Signature') ?? '')).toHaveLength(64);
+    expect(new TextDecoder('latin1').decode(put?.[1].body as Uint8Array)).not.toContain('milk');
+  });
+
+  it('given a change waiting to upload, when the device signs out, then it is warned, and discarding forgets the change (UC-06 AF-01)', async () => {
+    // Arrange
+    const fetch = vi.fn<FetchLike>(() => Promise.resolve(new Response('{}')));
+    const services = await unlockedServices(fetch);
+    await services.sync?.save({ kind: 'note', name: 'Unsent', body: new Uint8Array([1]) });
+    const signOut = await services.signOut();
+
+    // Act
+    const refused = signOut.signOut({ discardPendingChanges: false });
+
+    // Assert
+    await expect(refused).rejects.toBeInstanceOf(PendingChangesError);
+    await signOut.signOut({ discardPendingChanges: true });
+    expect(await services.sync?.items()).toEqual([]);
+  });
+
+  it('given a session the server ended, when it is found ended, then the sync records are forgotten with it', async () => {
+    // Arrange
+    const fetch = vi.fn<FetchLike>(() => Promise.resolve(new Response('{}', { status: 401 })));
+    const services = await unlockedServices(fetch);
+    await (await services.deviceSessions()).save({ ...stored, accessTokenExpiresAt: '2000-01-01T00:00:00Z' });
+    await services.sync?.save({ kind: 'note', name: 'n', body: new Uint8Array([1]) });
+    const ended = vi.fn();
+    services.onSessionEnded(ended);
+
+    // Act
+    await services.sync?.sync();
+
+    // Assert
+    await vi.waitFor(() => {
+      expect(ended).toHaveBeenCalled();
+    });
+    expect(await services.sync?.items()).toEqual([]);
+  });
+
+  it('given no configured server, when composed, then there is no sync and no live connection', () => {
+    // Act
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: { ...BUILD, serverUrl: null },
+      platform: memoryPlatform(),
+    });
+
+    // Assert
+    expect(services.sync).toBeNull();
+    expect(services.live).toBeNull();
+  });
 });

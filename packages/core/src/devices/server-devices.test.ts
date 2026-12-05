@@ -100,6 +100,59 @@ describe('ServerRemote devices', () => {
     expect(list.keysDue).toBeNull();
   });
 
+  it('given removed devices signed revisions, when the devices are listed, then each comes as a signer with its bound', async () => {
+    // Arrange
+    const { remote } = remoteAnswering(200, {
+      data: {
+        devices: [listed()],
+        keyReplacement: null,
+        removedSigners: [{ id: AGENT, kind: 'Agent', signingPublicKey: KEY, removedAtRevision: 12 }],
+      },
+      success: true,
+    });
+
+    // Act
+    const list = await remote.listDevices();
+
+    // Assert
+    expect(list.devices.map((device) => device.id)).toEqual([LAPTOP]);
+    expect(list.removedSigners).toEqual([
+      { id: AGENT, kind: 'Agent', signingPublicKey: new Uint8Array(32).fill(6), removedAtRevision: 12 },
+    ]);
+  });
+
+  it('given an answer without removed signers, when the devices are listed, then there are none', async () => {
+    // Arrange
+    const { remote } = remoteAnswering(200, { data: { devices: [listed()], keyReplacement: null }, success: true });
+
+    // Act
+    const list = await remote.listDevices();
+
+    // Assert
+    expect(list.removedSigners).toEqual([]);
+  });
+
+  it.each([
+    ['a removal revision that is not a number', { removedAtRevision: '12' }],
+    ['a negative removal revision', { removedAtRevision: -1 }],
+    ['a signer without a key', { signingPublicKey: '' }],
+  ])(
+    'given a removed signer with %s, when the devices are listed, then it is a bad response',
+    async (_case, overrides) => {
+      // Arrange
+      const signer = { id: AGENT, kind: 'Full', signingPublicKey: KEY, removedAtRevision: 3, ...overrides };
+      const { remote } = remoteAnswering(200, {
+        data: { devices: [listed()], keyReplacement: null, removedSigners: [signer] },
+      });
+
+      // Act
+      const act = remote.listDevices();
+
+      // Assert
+      await expect(act).rejects.toBeInstanceOf(RemoteBadResponseError);
+    },
+  );
+
   it.each([
     ['a device without a name', { name: '' }],
     ['a kind that is not one there is', { kind: 'Robot' }],

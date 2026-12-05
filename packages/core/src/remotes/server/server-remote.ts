@@ -6,18 +6,28 @@ import { SERVER_MESSAGES } from '../../accounts/server-messages';
 import { fromBase64, toBase64 } from '../../encoding';
 import { NotAvailableYetError } from '../../errors';
 import { VaultNotFoundError } from '../../vault/errors';
-import { RemoteEnvelopeChangedError, RemoteRefusedError, RemoteVaultExistsError } from '../errors';
+import {
+  ItemTooLargeError,
+  QuotaExceededError,
+  RemoteBadResponseError,
+  RemoteConflictError,
+  RemoteEnvelopeChangedError,
+  RemoteRefusedError,
+  RemoteVaultExistsError,
+  SubscriptionRequiredError,
+} from '../errors';
 import {
   isContentKeyKind,
   type ChangeFeed,
   type ItemRevision,
+  type ItemUpload,
   type NewVault,
   type Remote,
   type VaultEnvelope,
   type VaultEnvelopes,
   type WrappedContentKey,
 } from '../remote';
-import type { ServerClient } from './server-client';
+import { ServerClient, type Exchange } from './server-client';
 
 export interface ServerAbout {
   version: string;
@@ -31,7 +41,98 @@ function parseAbout(json: unknown): ServerAbout {
   return { version };
 }
 
-const SYNC = 'Syncing through a Mosaic server';
+/** The headers an item's revision travels with (System Requirements Document §5.5): its body is the ciphertext. */
+const ITEM_HEADERS = {
+  baseRevision: 'Mosaic-Base-Revision',
+  contentKey: 'Mosaic-Content-Key',
+  signature: 'Mosaic-Signature',
+  trashedAt: 'Mosaic-Trashed-At',
+  revision: 'Mosaic-Revision',
+  device: 'Mosaic-Device',
+} as const;
+
+/** How long an item's upload or download may take: a file can be large. */
+const ITEM_TIMEOUT_MS = 120_000;
+
+function parseChanges(json: unknown): ChangeFeed {
+  const data = (json as { data?: { changes?: unknown; cursor?: unknown; more?: unknown } | null } | null)?.data;
+  if (!Array.isArray(data?.changes) || typeof data.cursor !== 'number') {
+    throw new TypeError('The answer is not a change feed.');
+  }
+  return {
+    changes: data.changes.map((change: unknown) => {
+      const { id, revision } = (change ?? {}) as { id?: unknown; revision?: unknown };
+      if (typeof id !== 'string' || typeof revision !== 'number') {
+        throw new TypeError('A change names no item or revision.');
+      }
+      return { itemId: id, revision: String(revision) };
+    }),
+    cursor: String(data.cursor),
+    more: data.more === true,
+  };
+}
+
+/** The `data` of a refusal's JSON envelope; an empty object when it has none. */
+function answerData(answer: Exchange): Record<string, unknown> {
+  try {
+    const data = (JSON.parse(new TextDecoder().decode(answer.body)) as { data?: unknown } | null)?.data;
+    return typeof data === 'object' && data !== null ? (data as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function numberOrNull(value: unknown): number | null {
+  return typeof value === 'number' ? value : null;
+}
+
+/** The error an item upload's refusal stands for (UC-15 AF-01, AF-04, AF-05, AF-09, AF-10). */
+function uploadRefusal(answer: Exchange): Error {
+  const data = answerData(answer);
+  const payments = data.paymentsEnabled === true;
+  switch (answer.status) {
+    case 409:
+      return new RemoteConflictError(typeof data.currentRevision === 'number' ? String(data.currentRevision) : null);
+    case 413:
+      return data.quotaBytes !== undefined && data.quotaBytes !== null
+        ? new QuotaExceededError(numberOrNull(data.storedBytes), numberOrNull(data.quotaBytes), payments)
+        : new ItemTooLargeError(numberOrNull(data.size), numberOrNull(data.itemBytes), payments);
+    case 402:
+      return new SubscriptionRequiredError(payments);
+    case 403:
+      return new AgentDeviceRefusedError();
+    default:
+      return ServerClient.refusal(answer);
+  }
+}
+
+function requiredHeader(headers: Headers, name: string): string {
+  const value = headers.get(name);
+  if (value === null || value === '') {
+    throw new TypeError(`The answer has no ${name}.`);
+  }
+  return value;
+}
+
+function parseItem(itemId: string, answer: Exchange): ItemRevision {
+  const { headers } = answer;
+  const trashedAt = headers.get(ITEM_HEADERS.trashedAt);
+  const baseRevision = headers.get(ITEM_HEADERS.baseRevision);
+  const trashed = trashedAt === null || trashedAt === '' ? null : new Date(trashedAt);
+  if (trashed !== null && Number.isNaN(trashed.getTime())) {
+    throw new TypeError('The trash time is not a date.');
+  }
+  return {
+    itemId,
+    revision: requiredHeader(headers, ITEM_HEADERS.revision),
+    baseRevision: baseRevision === null || baseRevision === '' ? null : baseRevision,
+    contentKeyId: requiredHeader(headers, ITEM_HEADERS.contentKey),
+    deviceId: requiredHeader(headers, ITEM_HEADERS.device),
+    trashedAt: trashed,
+    signature: fromBase64(requiredHeader(headers, ITEM_HEADERS.signature)),
+    content: answer.body,
+  };
+}
 
 function envelopeBody(envelope: VaultEnvelope) {
   return {
@@ -128,16 +229,66 @@ export class ServerRemote implements Remote {
     return this.client.request('GET', 'api/about', { authenticated: false, parse: parseAbout });
   }
 
-  listChanges(): Promise<ChangeFeed> {
-    return notYet(SYNC, 'UC-15');
+  /**
+   * `GET /api/changes?since=` (UC-15 step 5, AF-03): the items whose current revision is newer than `cursor`, a page at
+   * a time; `more` says another page follows.
+   */
+  listChanges(cursor: string | null): Promise<ChangeFeed> {
+    return this.client.request('GET', `api/changes?since=${encodeURIComponent(cursor ?? '0')}`, {
+      parse: parseChanges,
+    });
   }
 
-  getItem(): Promise<ItemRevision | null> {
-    return notYet(SYNC, 'UC-15');
+  /**
+   * `GET /api/items/{id}/content` (UC-15 step 5): the item's current revision, its ciphertext as the body and the rest
+   * in headers; null when the server has no such item.
+   */
+  async getItem(itemId: string): Promise<ItemRevision | null> {
+    const answer = await this.client.exchange('GET', `api/items/${encodeURIComponent(itemId)}/content`, {
+      timeoutMs: ITEM_TIMEOUT_MS,
+    });
+    if (answer.status === 404) {
+      return null;
+    }
+    if (answer.status !== 200) {
+      throw answer.status === 403 ? new AgentDeviceRefusedError() : ServerClient.refusal(answer);
+    }
+    try {
+      return parseItem(itemId, answer);
+    } catch (error) {
+      throw new RemoteBadResponseError({ cause: error });
+    }
   }
 
-  putItem(): Promise<string> {
-    return notYet(SYNC, 'UC-15');
+  /**
+   * `PUT /api/items/{id}` (UC-15 steps 2–3): the ciphertext as the body, the base, the content key, the signature and
+   * the trash time in headers. 409 is RemoteConflictError with the current revision (AF-01), 413 QuotaExceededError
+   * (AF-04) or ItemTooLargeError (AF-05), 402 SubscriptionRequiredError (AF-10), 403 AgentDeviceRefusedError (AF-09).
+   */
+  async putItem(upload: ItemUpload): Promise<string> {
+    const headers: Record<string, string> = {
+      [ITEM_HEADERS.contentKey]: upload.contentKeyId,
+      [ITEM_HEADERS.signature]: toBase64(upload.signature),
+    };
+    if (upload.baseRevision !== null) {
+      headers[ITEM_HEADERS.baseRevision] = upload.baseRevision;
+    }
+    if (upload.trashedAt !== null) {
+      headers[ITEM_HEADERS.trashedAt] = upload.trashedAt.toISOString();
+    }
+    const answer = await this.client.exchange('PUT', `api/items/${encodeURIComponent(upload.itemId)}`, {
+      body: upload.content,
+      headers,
+      timeoutMs: ITEM_TIMEOUT_MS,
+    });
+    if (answer.status !== 200) {
+      throw uploadRefusal(answer);
+    }
+    const revision = answerData(answer).revision;
+    if (typeof revision !== 'number') {
+      throw new RemoteBadResponseError();
+    }
+    return String(revision);
   }
 
   deleteItem(): Promise<boolean> {

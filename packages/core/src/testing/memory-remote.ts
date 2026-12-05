@@ -1,4 +1,4 @@
-import type { AccountDevice, DeviceList, KeysDue, RemovedDevice } from '../devices/devices';
+import type { AccountDevice, DeviceList, KeysDue, RemovedDevice, RemovedSigner } from '../devices/devices';
 import { CurrentDeviceRemovalError, DeviceNotFoundError } from '../devices/errors';
 import { sameBytes } from '../encoding';
 import { RemoteConflictError, RemoteEnvelopeChangedError, RemoteVaultExistsError } from '../remotes/errors';
@@ -57,6 +57,7 @@ export class MemoryRemote implements Remote {
   private envelopes: VaultEnvelopes | null = null;
   private readonly devices: AccountDevice[] = [];
   private keysDue: KeysDue = { vaultKey: false, contentKeyIds: [] };
+  private readonly removedSigners: RemovedSigner[] = [];
   private sequence = 0;
 
   constructor(readonly kind: RemoteKind = 'server') {}
@@ -161,6 +162,7 @@ export class MemoryRemote implements Remote {
     return this.call('listDevices', [], () => ({
       devices: this.devices.map((device) => ({ ...device })),
       keysDue: { vaultKey: this.keysDue.vaultKey, contentKeyIds: [...this.keysDue.contentKeyIds] },
+      removedSigners: this.removedSigners.map((signer) => ({ ...signer })),
     }));
   }
 
@@ -175,6 +177,13 @@ export class MemoryRemote implements Remote {
         throw new CurrentDeviceRemovalError();
       }
       this.devices.splice(this.devices.indexOf(device), 1);
+      // As the server does: the device's signature still holds for what was numbered before its removal.
+      this.removedSigners.push({
+        id: device.id,
+        kind: device.kind,
+        signingPublicKey: device.signingPublicKey,
+        removedAtRevision: this.sequence,
+      });
       if (device.kind === 'Full') {
         this.keysDue = { vaultKey: true, contentKeyIds: [] };
       } else if (!this.keysDue.vaultKey) {
