@@ -936,6 +936,51 @@ describe('mosaic vault change-passphrase (UC-12)', () => {
   });
 });
 
+describe('mosaic vault recover (UC-13)', () => {
+  it('given vault recover --help, when run, then lists --passphrase-stdin, --no-input and --json, with the warning', async () => {
+    // Act
+    const result = await mosaic(['vault', 'recover', '--help']);
+
+    // Assert
+    expect(result.exitCode).toBe(0);
+    for (const option of ['--passphrase-stdin', '--no-input', '--json']) {
+      expect(result.stdout).toContain(option);
+    }
+    expect(result.stdout).toContain(
+      'If you lose both the vault passphrase and the recovery key, nobody can open the vault again.',
+    );
+  });
+
+  it('given vault recover --json --no-input without the recovery key, when run, then fails naming --passphrase-stdin and exits 2 (FR-CL-10)', async () => {
+    // Arrange
+    const storage = new MemorySecureStorage();
+    await new DeviceSessionStore(storage).save({
+      accountId: 'account',
+      deviceId: 'device',
+      accessToken: 'access-1',
+      accessTokenExpiresAt: '2999-01-01T00:00:00Z',
+      renewalToken: 'renewal-1',
+      renewalTokenExpiresAt: '2999-01-01T00:00:00Z',
+    });
+    const services = createFakeServices({
+      sessions: () => ({ renewSession: () => Promise.reject(new SessionEndedError()) }),
+      vaultRemote: () => {
+        throw new Error('Not expected.');
+      },
+      chooseSecureStorage: () => Promise.resolve({ keychain: 'available', backend: 'keychain', storage }),
+    });
+
+    // Act
+    const result = await mosaic(['vault', 'recover', '--json', '--no-input'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(2);
+    expect(result.stdout).toBe('');
+    expect((JSON.parse(result.stderr) as { error: { code: string; message: string } }).error.code).toBe('usage');
+    expect(result.stderr).toContain('--passphrase-stdin');
+  });
+});
+
 describe('mosaic pair (UC-11)', () => {
   it('given pair --help, when run, then lists --code, --name, --no-input and --json', async () => {
     // Act

@@ -165,6 +165,9 @@ describe('exitCodeFor', () => {
     ['passphrase-mismatch', 2],
     ['current-passphrase-empty', 2],
     ['remote-envelope-changed', 8],
+    ['recovery-key-empty', 2],
+    ['recovery-key-invalid', 2],
+    ['recovered-keys-not-kept', 5],
     ['internal', 1],
     ['something-new', 1],
   ])('given the code %s, when mapped, then answers exit status %i', (code, expected) => {

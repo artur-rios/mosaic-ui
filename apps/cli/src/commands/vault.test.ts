@@ -142,7 +142,7 @@ describe('unlockVault', () => {
     await expect(act).rejects.toMatchObject({
       code: 'vault-secret-wrong',
       message:
-        'This passphrase does not open the vault. If you forgot it, the recovery key opens the vault: recovering it is not available in this version yet.',
+        'This passphrase does not open the vault. If you forgot it, recover the vault with its recovery key: `mosaic vault recover`.',
     });
     expect(await storage.get(VAULT_KEYS_SECRET)).toBeNull();
   });

@@ -16,7 +16,10 @@ export const EXIT_CODES = {
   notAvailableYet: 3,
   /** The data folder or the database cannot be used. */
   localData: 4,
-  /** There is no keychain and no key file the user opted in to, or the key file is not private. */
+  /**
+   * There is no keychain and no key file the user opted in to, or the key file is not private; or a recovered vault's
+   * keys could not be kept, though its new passphrase is set.
+   */
   secureStorage: 5,
   /** The remote cannot be reached, or did not answer in time. */
   remoteUnreachable: 6,
@@ -26,8 +29,8 @@ export const EXIT_CODES = {
    */
   signInNeeded: 7,
   /**
-   * The remote refused the request, or answered something unexpected; or the vault passphrase does not open the vault,
-   * or the account has no vault to unlock; or a pairing was not found, expired, declined or already used, or the keys it
+   * The remote refused the request, or answered something unexpected; or the vault passphrase or the recovery key does
+   * not open the vault, or the account has no vault to unlock; or a pairing was not found, expired, declined or already used, or the keys it
    * handed over did not open.
    */
   remoteRefused: 8,
@@ -88,6 +91,9 @@ const CODE_EXIT: Readonly<Record<string, number>> = {
   'passphrase-mismatch': EXIT_CODES.usage,
   'current-passphrase-empty': EXIT_CODES.usage,
   'remote-envelope-changed': EXIT_CODES.remoteRefused,
+  'recovery-key-empty': EXIT_CODES.usage,
+  'recovery-key-invalid': EXIT_CODES.usage,
+  'recovered-keys-not-kept': EXIT_CODES.secureStorage,
 };
 
 export function exitCodeFor(code: string): number {

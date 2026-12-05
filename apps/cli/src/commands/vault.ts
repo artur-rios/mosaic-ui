@@ -37,7 +37,7 @@ class PassphraseWrongError extends MosaicError {
   constructor(error: VaultSecretWrongError) {
     super(
       error.code,
-      'This passphrase does not open the vault. If you forgot it, the recovery key opens the vault: recovering it is not available in this version yet.',
+      'This passphrase does not open the vault. If you forgot it, recover the vault with its recovery key: `mosaic vault recover`.',
       { cause: error },
     );
   }
