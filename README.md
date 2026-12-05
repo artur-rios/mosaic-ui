@@ -247,10 +247,6 @@ PostgreSQL and a fake Heimdall in containers, which stop when the run ends. mosa
 | `MOSAIC_API_GIT_URL` | Else a shallow clone of this repository (default: mosaic-api on Forgejo; CI uses its GitHub mirror) |
 | `MOSAIC_API_REF`     | The branch or tag cloned (default `develop`)                                                        |
 
-The suite builds the web app with `VITE_MOSAIC_E2E_HOOKS=true`, which exposes `window.__mosaicE2E`
-(`apps/app/src/platform/e2e-hooks.ts`): saving and reading notes for the sync journeys until the app has screens that
-make items. No other build holds it; never set it for a build people use.
-
 CI (Jenkins, through `yggdrasil.yml`) runs these checks, which also run on a machine of your own:
 
 - `lint-and-test` (`ci/lint-and-test.sh`): lint and formatting, types, the migrations check, and the unit tests with
