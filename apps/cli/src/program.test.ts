@@ -12,10 +12,11 @@ import {
   SessionEndedError,
   VaultKeyStore,
   type AccountDetails,
+  type AccountDevice,
   type CloseAccountResult,
   type DeviceSession,
 } from '@mosaic/core';
-import { MemorySecureStorage } from '@mosaic/core/testing';
+import { MemoryRemote, MemorySecureStorage } from '@mosaic/core/testing';
 import { describe, expect, it } from 'vitest';
 
 import { DataFolderUnusableError } from './platform/errors';
@@ -1065,5 +1066,112 @@ describe('mosaic device add (UC-11)', () => {
     expect((JSON.parse(result.stderr) as { error: { message: string } }).error.message).toContain(
       'No option approves it for you.',
     );
+  });
+});
+
+describe('mosaic device list and remove (UC-14)', () => {
+  const stored: DeviceSession = {
+    accountId: 'account',
+    deviceId: 'laptop',
+    accessToken: 'access-1',
+    accessTokenExpiresAt: '2999-01-01T00:00:00Z',
+    renewalToken: 'renewal-1',
+    renewalTokenExpiresAt: '2999-01-01T00:00:00Z',
+  };
+
+  function device(id: string, current = false): AccountDevice {
+    return {
+      id,
+      name: `Device ${id}`,
+      platform: 'Linux',
+      client: 'Cli',
+      kind: 'Full',
+      projects: null,
+      signedInAt: new Date('2026-12-01T10:00:00Z'),
+      lastActiveAt: new Date('2026-12-05T09:30:00Z'),
+      current,
+      encryptionPublicKey: new Uint8Array(32),
+      signingPublicKey: new Uint8Array(32),
+    };
+  }
+
+  async function deviceServices() {
+    const storage = new MemorySecureStorage();
+    await new DeviceSessionStore(storage).save(stored);
+    const remote = new MemoryRemote();
+    remote.addDevice(device('laptop', true));
+    remote.addDevice(device('phone'));
+    const services = createFakeServices({
+      sessions: () => ({ renewSession: () => Promise.reject(new SessionEndedError()) }),
+      vaultRemote: () => remote,
+      chooseSecureStorage: () => Promise.resolve({ keychain: 'available', backend: 'keychain', storage }),
+    });
+    return { services, remote };
+  }
+
+  it('given device --help, when run, then lists list and remove', async () => {
+    // Act
+    const result = await mosaic(['device', '--help']);
+
+    // Assert
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain('list');
+    expect(result.stdout).toContain('remove');
+  });
+
+  it('given a signed-in CLI, when device list runs with --json, then prints the devices and exits 0', async () => {
+    // Arrange
+    const { services } = await deviceServices();
+
+    // Act
+    const result = await mosaic(['device', 'list', '--json'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(0);
+    const report = JSON.parse(result.stdout) as { devices: { id: string; current: boolean }[] };
+    expect(report.devices.map((each) => [each.id, each.current])).toEqual([
+      ['laptop', true],
+      ['phone', false],
+    ]);
+    expect(result.stdout).not.toContain('access-1');
+  });
+
+  it('given device remove --json --no-input without --yes, when run, then fails naming --yes and exits 2 (FR-CL-10)', async () => {
+    // Arrange
+    const { services, remote } = await deviceServices();
+
+    // Act
+    const result = await mosaic(['device', 'remove', 'phone', '--json', '--no-input'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(EXIT_CODES.usage);
+    expect(result.stderr).toContain('Pass --yes to remove it without asking.');
+    expect((await remote.listDevices()).devices).toHaveLength(2);
+  });
+
+  it('given device remove --yes --json, when run, then removes it and exits 0', async () => {
+    // Arrange
+    const { services, remote } = await deviceServices();
+
+    // Act
+    const result = await mosaic(['device', 'remove', 'phone', '--yes', '--json', '--no-input'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({ removed: true, deviceId: 'phone', keyReplacement: 'deferred' });
+    expect((await remote.listDevices()).devices.map((each) => each.id)).toEqual(['laptop']);
+  });
+
+  it('given this CLI, when device remove names it, then it is refused with exit 8, pointing to sign-out (AF-01)', async () => {
+    // Arrange
+    const { services } = await deviceServices();
+
+    // Act
+    const result = await mosaic(['device', 'remove', 'laptop', '--yes', '--json'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(EXIT_CODES.remoteRefused);
+    expect(JSON.parse(result.stderr)).toMatchObject({ error: { code: 'current-device-removal' } });
+    expect(result.stderr).toContain('mosaic sign-out');
   });
 });
