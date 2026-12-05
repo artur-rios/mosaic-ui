@@ -7,10 +7,13 @@ import remarkParse from 'remark-parse';
 import remarkRehype from 'remark-rehype';
 import { unified } from 'unified';
 
+import { remarkNoteLinks, type ReadModeLinks } from './note-links-plugin';
+
 // Read mode (FR-NO-05): the note's Markdown, GitHub's extensions included, rendered to React elements, never to HTML
 // the page parses. HTML written in the note is dropped (remark-rehype keeps none without allowDangerousHtml), so no
 // script, frame or handler reaches the page (NFR-19). Links keep only addresses that open a web page, write an email or
-// jump inside the note; images load nothing, remote or not, and show their description (embeds come with UC-23).
+// jump inside the note; images load nothing, remote or not, and show their description (embeds come with UC-23). Links
+// to the vault's notes and files (UC-21) are the app's to follow: they carry no address (./note-links-plugin.ts).
 
 const SAFE_ADDRESS = /^(?:https?:|mailto:|#)/iu;
 const WEB_ADDRESS = /^https?:/iu;
@@ -62,15 +65,22 @@ export function rehypeSafeNote() {
   };
 }
 
-const processor = unified()
-  .use(remarkParse)
-  .use(remarkGfm)
-  .use(remarkRehype)
-  .use(rehypeSafeNote)
-  .use(rehypeReact, { Fragment, jsx, jsxs })
-  .freeze();
+function processorFor(links: ReadModeLinks | null) {
+  return unified()
+    .use(remarkParse)
+    .use(remarkGfm)
+    .use(remarkNoteLinks, links)
+    .use(remarkRehype)
+    .use(rehypeSafeNote)
+    .use(rehypeReact, { Fragment, jsx, jsxs });
+}
 
-/** The note's Markdown as React elements, for read mode. */
-export function renderMarkdown(text: string): ReactNode {
-  return processor.processSync(text).result;
+const unlinked = processorFor(null).freeze();
+
+/**
+ * The note's Markdown as React elements, for read mode; its links to other notes resolved against `links`, when given,
+ * so those leading nowhere show as missing.
+ */
+export function renderMarkdown(text: string, links?: ReadModeLinks): ReactNode {
+  return (links === undefined ? unlinked : processorFor(links)).processSync(text).result;
 }
