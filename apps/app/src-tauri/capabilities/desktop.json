@@ -1,8 +1,19 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "desktop",
-  "description": "The updates of the Windows and Linux apps (signed: the release build sets the public key).",
+  "description": "What the Windows and Linux apps add: their vault folder, Mosaic in the Documents folder (or in the home folder's Documents where the system names none), and the updates (signed: the release build sets the public key).",
   "windows": ["main"],
   "platforms": ["linux", "windows"],
-  "permissions": ["updater:default"]
+  "permissions": [
+    "updater:default",
+    {
+      "identifier": "fs:scope",
+      "allow": [
+        { "path": "$DOCUMENT/Mosaic" },
+        { "path": "$DOCUMENT/Mosaic/**" },
+        { "path": "$HOME/Documents/Mosaic" },
+        { "path": "$HOME/Documents/Mosaic/**" }
+      ]
+    }
+  ]
 }

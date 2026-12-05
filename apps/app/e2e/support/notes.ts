@@ -1,0 +1,124 @@
+import { randomUUID } from 'node:crypto';
+
+import { expect, type Browser, type BrowserContext, type Page, type Request } from '@playwright/test';
+
+// Two devices of one account through the web app's screens, and the notes area they write in (UC-18), for the journeys
+// that create notes and sync them (UC-15, UC-18): each browser context is a device with a vault folder of its own.
+
+const PASSWORD = 'correct horse battery';
+const PASSPHRASE = 'a long and quiet river at night';
+/** Argon2id derivations of 256 MiB each, in the browser. */
+const KEYS_MADE = { timeout: 30_000 };
+
+async function signIn(page: Page, email: string, landing: RegExp) {
+  await page.goto('/sign-in');
+  await page.getByLabel('Email').fill(email);
+  await page.getByLabel('Password').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page).toHaveURL(landing);
+}
+
+async function createVault(page: Page, email: string) {
+  await signIn(page, email, /\/vault\/new$/u);
+  await page.getByLabel('Vault passphrase', { exact: true }).fill(PASSPHRASE);
+  await page.getByLabel('Repeat the vault passphrase').fill(PASSPHRASE);
+  await page.getByRole('button', { name: "Create the vault's keys" }).click();
+  await expect(page.getByLabel('Recovery key', { exact: true })).toBeVisible(KEYS_MADE);
+  await page.getByRole('checkbox', { name: 'I saved the recovery key somewhere safe' }).check();
+  await page.getByRole('button', { name: 'Turn on sync' }).click();
+  await expect(page.getByRole('heading', { name: 'Your vault is ready' })).toBeVisible();
+}
+
+async function unlockVault(browser: Browser, email: string): Promise<{ context: BrowserContext; page: Page }> {
+  const context = await browser.newContext({ serviceWorkers: 'block' });
+  const page = await context.newPage();
+  await signIn(page, email, /\/vault\/unlock$/u);
+  await page.getByLabel('Vault passphrase').fill(PASSPHRASE);
+  await page.getByRole('button', { name: 'Unlock' }).click();
+  await expect(page).toHaveURL(/\/$/u, KEYS_MADE);
+  return { context, page };
+}
+
+/** Goes to the notes area from the header, as the User does. */
+export async function openNotes(page: Page) {
+  await page.getByRole('link', { name: 'Notes', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Notes', level: 1 })).toBeVisible();
+}
+
+/** Two devices of a new account, both holding the vault's keys, connected, and on the notes area. */
+export async function twoDevices(page: Page, browser: Browser) {
+  const email = `known.${randomUUID()}@example.com`;
+  await createVault(page, email);
+  const other = await unlockVault(browser, email);
+  await openNotes(page);
+  await openNotes(other.page);
+  return { a: page, b: other.page, bContext: other.context };
+}
+
+export function fileTree(page: Page) {
+  return page.getByRole('navigation', { name: 'Files' });
+}
+
+export function newNoteForm(page: Page) {
+  return page.getByRole('form', { name: 'New note' });
+}
+
+export function editorOf(page: Page, name: string) {
+  return page.getByRole('textbox', { name: `Text of ${name}`, exact: true });
+}
+
+export function syncStatus(page: Page) {
+  return page.getByRole('region', { name: 'Sync' });
+}
+
+/** Fills the open new-note form with `name` and `folder` and submits it; the form may then say why not (AF-01). */
+export async function submitNewNote(page: Page, name: string, folder?: string) {
+  const form = newNoteForm(page);
+  await form.getByLabel('Name', { exact: true }).fill(name);
+  if (folder !== undefined) {
+    await form.getByLabel('Folder', { exact: true }).fill(folder);
+  }
+  await form.getByRole('button', { name: 'Create the note' }).click();
+}
+
+/** Creates a note from the file tree's New note action and writes `text` in it, waiting until it is saved. */
+export async function createNote(page: Page, name: string, text: string, folder?: string) {
+  await fileTree(page).getByRole('button', { name: 'New note', exact: true }).click();
+  await submitNewNote(page, name, folder);
+  await write(page, name, text);
+}
+
+/** Replaces the open note's text with `text`, waiting until its file holds it. */
+export async function write(page: Page, name: string, text: string) {
+  const editor = editorOf(page, name);
+  await expect(editor).toBeFocused();
+  await editor.fill(text);
+  await expect(page.getByRole('status').filter({ hasText: /^Saved\.$/u })).toBeVisible();
+}
+
+/** Opens the note at `name` in the file tree once it is there, and answers its editor. */
+export async function openNote(page: Page, name: string, timeout = 10_000) {
+  await fileTree(page).getByRole('button', { name, exact: true }).click({ timeout });
+  const editor = editorOf(page, name);
+  await expect(editor).toBeVisible();
+  return editor;
+}
+
+/** The note uploads `page` makes from now on: their bodies, to check they hold nothing of the notes in the clear. */
+export function uploadsOf(page: Page): Request[] {
+  const uploads: Request[] = [];
+  page.on('request', (request) => {
+    if (request.method() === 'PUT' && new URL(request.url()).pathname.startsWith('/api/items/')) {
+      uploads.push(request);
+    }
+  });
+  return uploads;
+}
+
+/** Whether any upload holds one of `plain`, compared by inclusion in its bytes read as Latin-1. */
+export function anyHolds(uploads: Request[], ...plain: string[]): boolean {
+  return uploads.some((upload) => {
+    const body = upload.postDataBuffer()?.toString('latin1') ?? '';
+    return plain.some((text) => body.includes(text));
+  });
+}

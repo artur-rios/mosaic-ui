@@ -1,4 +1,4 @@
-import type { LocalItem, SyncItems } from '../sync/sync-items';
+import type { LocalItem, LocalItemState, SyncItems } from '../sync/sync-items';
 
 function copy(item: LocalItem): LocalItem {
   return {
@@ -29,6 +29,17 @@ export class MemorySyncItems implements SyncItems {
 
   all(): Promise<LocalItem[]> {
     return Promise.resolve([...this.items.values()].sort(byChange).map(copy));
+  }
+
+  async states(): Promise<LocalItemState[]> {
+    return (await this.all()).map(({ itemId, kind, name, pending, rejection, failure }) => ({
+      itemId,
+      kind,
+      name,
+      pending,
+      rejection,
+      failure,
+    }));
   }
 
   async pending(): Promise<LocalItem[]> {

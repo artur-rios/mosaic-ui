@@ -1,4 +1,4 @@
-import { readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 
@@ -104,12 +104,12 @@ describe('the mosaic executable', () => {
     const home = await folders.make();
 
     // Act
-    const result = await mosaic(['nope', '--json'], home);
+    const result = await mosaic(['frobnicate', '--json'], home);
 
     // Assert
     expect(result.exitCode).toBe(2);
     expect(result.stdout).toBe('');
-    expect(JSON.parse(result.stderr)).toEqual({ error: { code: 'usage', message: "unknown command 'nope'" } });
+    expect(JSON.parse(result.stderr)).toEqual({ error: { code: 'usage', message: "unknown command 'frobnicate'" } });
   });
 
   it('given a data folder that is a file, when about --json runs, then prints the error as JSON and exits 4', async () => {
@@ -186,5 +186,37 @@ describe('the mosaic executable', () => {
     expect(result.exitCode).toBe(6);
     expect(result.stdout).toBe('');
     expect(result.stderr).toContain('"code":"remote-unavailable"');
+  });
+
+  it("given a templates folder in the vault folder, when note templates-folder and note templates run, then the device's templates are listed (UC-18)", async () => {
+    // Arrange
+    const home = await folders.make();
+    const dataDir = join(home, 'data');
+    await mkdir(join(dataDir, 'vault', 'Templates'), { recursive: true });
+    await writeFile(join(dataDir, 'vault', 'Templates', 'Weekly.md'), '# Week\n');
+    const env = { MOSAIC_CLI_DATA_DIR: dataDir };
+
+    // Act
+    const set = await mosaic(['note', 'templates-folder', 'Templates', '--json'], home, { env });
+    const listed = await mosaic(['note', 'templates', '--json'], home, { env });
+
+    // Assert
+    expect(set).toMatchObject({ exitCode: 0, stdout: '{"folder":"Templates"}\n' });
+    expect(listed).toMatchObject({ exitCode: 0, stdout: '{"folder":"Templates","templates":["Weekly"]}\n' });
+  });
+
+  it('given a signed-out CLI, when note create runs, then asks to sign in and exits 7 without writing the note', async () => {
+    // Arrange
+    const home = await folders.make();
+    const dataDir = join(home, 'data');
+    const env = { MOSAIC_CLI_DATA_DIR: dataDir, MOSAIC_CLI_KEY_FILE: '1', MOSAIC_CLI_SERVER_URL: 'http://127.0.0.1:9' };
+
+    // Act
+    const result = await mosaic(['note', 'create', 'Idea', '--json'], home, { env });
+
+    // Assert
+    expect(result.exitCode).toBe(7);
+    expect(result.stderr).toContain('"code":"not-signed-in"');
+    await expect(stat(join(dataDir, 'vault', 'Idea.md'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
 });

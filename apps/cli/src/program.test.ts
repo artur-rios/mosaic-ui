@@ -16,7 +16,7 @@ import {
   type CloseAccountResult,
   type DeviceSession,
 } from '@mosaic/core';
-import { MemoryRemote, MemorySecureStorage } from '@mosaic/core/testing';
+import { createMemoryRecordStore, MemoryRemote, MemorySecureStorage, MemoryVaultStore } from '@mosaic/core/testing';
 import { describe, expect, it } from 'vitest';
 
 import { DataFolderUnusableError } from './platform/errors';
@@ -170,7 +170,7 @@ describe('mosaic', () => {
   });
 
   it.each([
-    [['nope', '--json'], "unknown command 'nope'"],
+    [['frobnicate', '--json'], "unknown command 'frobnicate'"],
     [['about', '--json', '--bogus'], "unknown option '--bogus'"],
     [['about', 'extra', '--json'], "too many arguments for 'about'. Expected 0 arguments but got 1: extra."],
   ])('given the wrong command line %o in JSON mode, when run, then fails as a usage error', async (argv, message) => {
@@ -185,11 +185,11 @@ describe('mosaic', () => {
 
   it('given the wrong command line in text mode, when run, then prints the problem and exits 2', async () => {
     // Act
-    const result = await mosaic(['nope']);
+    const result = await mosaic(['frobnicate']);
 
     // Assert
     expect(result.exitCode).toBe(2);
-    expect(result.stderr).toContain("error: unknown command 'nope'");
+    expect(result.stderr).toContain("error: unknown command 'frobnicate'");
   });
 
   it('given no command, when run, then prints the usage on stderr and exits 2', async () => {
@@ -1239,5 +1239,104 @@ describe('mosaic sync', () => {
 
     expect(result.exitCode).toBe(0);
     expect(JSON.parse(result.stdout)).toEqual({ items: 0, pending: 0, rejected: 0, failures: [] });
+  });
+});
+
+describe('mosaic note (UC-18)', () => {
+  async function noteServices() {
+    const storage = new MemorySecureStorage();
+    await new DeviceSessionStore(storage).save({
+      accountId: 'account',
+      deviceId: 'c0ffee00-0000-4000-8000-000000000001',
+      accessToken: 'access-1',
+      accessTokenExpiresAt: '2999-01-01T00:00:00Z',
+      renewalToken: 'renewal-1',
+      renewalTokenExpiresAt: '2999-01-01T00:00:00Z',
+    });
+    await new VaultKeyStore(storage).save({
+      vaultKey: new Uint8Array(32),
+      personalKeyId: 'c3333333-0000-4000-8000-000000000000',
+      contentKeys: new Map([['c3333333-0000-4000-8000-000000000000', new Uint8Array(32)]]),
+      projectKeys: new Map(),
+    });
+    const { store } = await createMemoryRecordStore();
+    const vault = new MemoryVaultStore();
+    const remote = new MemoryRemote();
+    const services = createFakeServices({
+      sessions: () => ({ renewSession: () => Promise.reject(new SessionEndedError()) }),
+      vaultRemote: () => remote,
+      chooseSecureStorage: () => Promise.resolve({ keychain: 'available', backend: 'keychain', storage }),
+      openDataFolder: () =>
+        Promise.resolve({
+          dataDir: '/home/user/.local/share/mosaic-cli',
+          store,
+          vault,
+          migration: { applied: 0, schemaVersion: 3 },
+          close: () => undefined,
+        }),
+    });
+    return { services, vault };
+  }
+
+  it('given note --help, when run, then lists create, templates and templates-folder', async () => {
+    const result = await mosaic(['note', '--help']);
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain('Usage: mosaic note [options] [command]');
+    expect(result.stdout).toContain('create');
+    expect(result.stdout).toContain('templates-folder');
+  });
+
+  it('given note create --help, when run, then lists --folder and --template', async () => {
+    const result = await mosaic(['note', 'create', '--help']);
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain('--folder <folder>');
+    expect(result.stdout).toContain('--template <name>');
+  });
+
+  it('given an unlocked CLI, when note create runs with --json, then prints where the note is and exits 0', async () => {
+    // Arrange
+    const { services, vault } = await noteServices();
+
+    // Act
+    const result = await mosaic(['note', 'create', 'Idea', '--folder', 'Projects', '--json'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({
+      itemId: expect.any(String) as string,
+      path: 'Projects/Idea.md',
+      synced: true,
+    });
+    expect(await vault.stat('Projects/Idea.md')).not.toBeNull();
+  });
+
+  it('given a name in use, when note create runs with --json, then fails with name-invalid and exits 2 (AF-01)', async () => {
+    // Arrange
+    const { services } = await noteServices();
+    await mosaic(['note', 'create', 'Idea'], services);
+
+    // Act
+    const result = await mosaic(['note', 'create', 'IDEA.md', '--json'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(EXIT_CODES.usage);
+    expect(JSON.parse(result.stderr)).toMatchObject({ error: { code: 'name-invalid' } });
+  });
+
+  it('given a templates folder set, when note templates runs, then lists its templates', async () => {
+    // Arrange
+    const { services, vault } = await noteServices();
+    await vault.write('Templates/Meeting.md', new Uint8Array());
+    const set = await mosaic(['note', 'templates-folder', 'Templates', '--json'], services);
+
+    // Act
+    const result = await mosaic(['note', 'templates'], services);
+
+    // Assert
+    expect(JSON.parse(set.stdout)).toEqual({ folder: 'Templates' });
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toBe('Templates in Templates:\n  Meeting\n');
   });
 });

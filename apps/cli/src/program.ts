@@ -23,6 +23,14 @@ import { formatPair, pair, type PairOptions } from './commands/pair';
 import { formatRenewSession, renewSession } from './commands/session';
 import { formatSignIn, signIn, type SignInOptions } from './commands/sign-in';
 import { formatSignOut, signOut, type SignOutOptions } from './commands/sign-out';
+import {
+  createNote,
+  formatNoteCreated,
+  formatNoteTemplates,
+  formatTemplatesFolder,
+  noteTemplates,
+  setTemplatesFolder,
+} from './commands/note';
 import { formatSync, formatSyncStatus, syncNow, syncStatus } from './commands/sync';
 import { formatUnlockVault, unlockVault, type UnlockVaultOptions } from './commands/vault';
 import { changePassphrase, formatChangePassphrase, type ChangePassphraseOptions } from './commands/change-passphrase';
@@ -330,6 +338,59 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         output.warning(code, message);
       });
       output.result(report, formatSyncStatus);
+    });
+
+  const note = program.command('note').description("the vault's notes: Markdown files in this CLI's vault folder");
+
+  note
+    .command('create')
+    .description('create a note in the vault folder, blank or from a template, then sync once to upload it (UC-18)')
+    .argument('<name>', 'the note\'s name; ".md" is added when missing')
+    .option(
+      '--folder <folder>',
+      'the folder it goes in, "/"-separated, made if missing; the top of the vault without it',
+    )
+    .option('--template <name>', 'a template of the templates folder, by name (see `mosaic note templates`)')
+    .addHelpText(
+      'after',
+      [
+        '',
+        'A name cannot be empty, hold \\ / : * ? " < > | or control characters, be a name Windows reserves, end with a',
+        "space or a period, or be another note's or folder's name in its folder in any case: it exits 2 saying why.",
+        'Unreachable, the note stays on this device and uploads at the next `mosaic sync`.',
+        '',
+        'Examples:',
+        '  mosaic note create Groceries',
+        '  mosaic note create "Weekly review" --folder Work/Reviews --template Weekly',
+        '  mosaic note create Idea --folder Projects --json',
+      ].join('\n'),
+    )
+    .action(async (name: string, options: { folder?: string; template?: string }) => {
+      const report = await createNote(
+        services,
+        (code, message) => {
+          output.warning(code, message);
+        },
+        { name, ...options },
+      );
+      output.result(report, formatNoteCreated);
+    });
+
+  note
+    .command('templates')
+    .description("list the templates folder's templates, by the name --template takes")
+    .addHelpText('after', ['', 'Examples:', '  mosaic note templates', '  mosaic note templates --json'].join('\n'))
+    .action(async () => {
+      output.result(await noteTemplates(services), formatNoteTemplates);
+    });
+
+  note
+    .command('templates-folder')
+    .description("set the vault folder's folder whose notes are this device's templates (UC-18 AF-02)")
+    .argument('<folder>', 'the folder, "/"-separated')
+    .addHelpText('after', ['', 'Examples:', '  mosaic note templates-folder Templates'].join('\n'))
+    .action(async (folder: string) => {
+      output.result(await setTemplatesFolder(services, folder), formatTemplatesFolder);
     });
 
   const vault = program.command('vault').description('the vault of the account this CLI is signed in to');

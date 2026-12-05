@@ -8,6 +8,7 @@ import type { CloseAccountState } from '../stores/close-account-store';
 import type { DevicesState } from '../stores/devices-store';
 import type { GoogleSignInState } from '../stores/google-sign-in-store';
 import type { HomeState } from '../stores/home-store';
+import type { NotesState } from '../stores/notes-store';
 import type { PairDeviceState } from '../stores/pair-device-store';
 import type { PasswordResetState } from '../stores/password-reset-store';
 import type { RegistrationState } from '../stores/registration-store';
@@ -42,6 +43,7 @@ export interface AppStores {
   pairDevice: StoreApi<PairDeviceState>;
   devices: StoreApi<DevicesState>;
   sync: StoreApi<SyncStoreState>;
+  notes: StoreApi<NotesState>;
 }
 
 export interface AppContextValue {

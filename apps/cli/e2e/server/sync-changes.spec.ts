@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { expect, test } from '@playwright/test';
@@ -9,7 +10,7 @@ import { assertBuilt, mosaic, temporaryFolders } from '../mosaic';
 
 // UC-15 through the built executable: another device of the account creates the vault and saves a note through the
 // core's sync engine, as the app does; the CLI signs in, unlocks the vault, and `mosaic sync` downloads the note,
-// checked against the device list and decrypted, then `mosaic sync status` reports it from the data folder alone.
+// checked against the device list and decrypted, then `mosaic sync status` reports it from the data folder alone; the note is a file of the CLI's vault folder.
 // Unreachable, `mosaic sync` exits 6 (AF-02). A note whose last writer was removed since still syncs, its signer
 // checked against the removed signers up to its removal (AF-08). Nothing of the note is ever in the output.
 
@@ -46,7 +47,7 @@ test('given a note saved on another device, when the CLI syncs, then it download
   // Arrange
   const email = `known.${randomUUID()}@example.com`;
   const other = await syncingDevice(email, PASSPHRASE, 'create');
-  await other.save({ kind: 'note', name: 'Bread', body: new TextEncoder().encode(NOTE_TEXT) });
+  await other.save({ kind: 'note', name: 'Bread.md', body: new TextEncoder().encode(NOTE_TEXT) });
   expect((await other.sync()).state.status).toBe('synced');
   const { home, env } = await unlockedCli(email);
 
@@ -68,6 +69,8 @@ test('given a note saved on another device, when the CLI syncs, then it download
   });
   expect(status.exitCode).toBe(0);
   expect(JSON.parse(status.stdout)).toEqual({ items: 1, pending: 0, rejected: 0, failures: [] });
+  // The note is a Markdown file of the CLI's vault folder (UC-18).
+  expect(await readFile(join(home, 'data', 'vault', 'Bread.md'), 'utf8')).toBe(NOTE_TEXT);
   const shown = result.stdout + result.stderr + status.stdout + status.stderr;
   expect(shown.includes(NOTE_TEXT)).toBe(false);
   // A second sync has nothing new: the feed is read from the last revision seen (AF-03).
@@ -79,7 +82,7 @@ test('given a note last written by a device removed since, when the CLI syncs, t
   // Arrange
   const email = `known.${randomUUID()}@example.com`;
   const other = await syncingDevice(email, PASSPHRASE, 'create');
-  await other.save({ kind: 'note', name: 'Bread', body: new TextEncoder().encode(NOTE_TEXT) });
+  await other.save({ kind: 'note', name: 'Bread.md', body: new TextEncoder().encode(NOTE_TEXT) });
   expect((await other.sync()).state.status).toBe('synced');
   const { home, env } = await unlockedCli(email);
   const listed = await mosaic(['device', 'list', '--json'], home, { env });

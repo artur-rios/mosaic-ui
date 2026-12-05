@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(() => Promise.resolve('invoked')) }));
-vi.mock('@tauri-apps/api/path', () => ({ appDataDir: vi.fn(() => Promise.resolve('/data')) }));
+vi.mock('@tauri-apps/api/path', () => ({
+  appDataDir: vi.fn(() => Promise.resolve('/data')),
+  documentDir: vi.fn(() => Promise.resolve('/home/ada/Documents')),
+  homeDir: vi.fn(() => Promise.resolve('/home/ada')),
+}));
 vi.mock('@tauri-apps/plugin-fs', () => ({
   readFile: vi.fn(),
   writeFile: vi.fn(() => Promise.resolve()),
@@ -34,6 +38,8 @@ describe('loadTauriModules', () => {
     expect(fs.writeFile).toHaveBeenCalledWith('/data/vault/.mosaic-tmp-1', new Uint8Array([1]), { createNew: true });
     expect(await modules.invoke('secure_get', { name: 'x' })).toBe('invoked');
     expect(await modules.appDataDir()).toBe('/data');
+    expect(await modules.documentDir()).toBe('/home/ada/Documents');
+    expect(await modules.homeDir()).toBe('/home/ada');
     expect(modules.preferences).toBe(localStorage);
   });
 

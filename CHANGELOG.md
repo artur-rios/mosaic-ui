@@ -275,3 +275,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   would serve. It is set aside as `rollback` and the device keeps its own version.
 - The local database's second migration, `0001_sync_item`: the sync records (each item, its revision and merge base,
   whether a change waits, and why one was set aside or refused) and the change feed's cursor.
+- Creating a note (UC-18): signed in, the header links Notes (`/notes`), which shows the vault folder's file tree,
+  folders first, notes without their `.md`. "New note", at the top of the tree or on a folder, asks for the note's
+  name, its folder (an existing one, or a new path made with the note) and, once a templates folder is set, a
+  template or a blank note; with none set it says so and offers to choose one. A name that is empty, holds
+  `\ / : * ? " < > |` or a control character, is a name Windows reserves (`CON`, `NUL`, `COM1`…), ends with a space
+  or a period, is longer than 255 bytes, or is already a note's or folder's name in that folder in any case is refused
+  saying why, and the form asks again. The note is created as a Markdown file of the vault folder, the template's
+  content copied into it, and opens for writing in a plain text editor that saves as you type (the full editor comes
+  with UC-19); it uploads at once, its folder and name inside the encrypted envelope only, and appears in every other
+  device's vault folder and file tree. The Today dashboard's new-note action comes with the dashboard (UC-38).
+- The vault folder: the Windows and Linux apps keep it in `Mosaic` in the user's Documents folder, created when
+  missing (the apps' file system access is limited to it); the Android app in its own storage until UC-54 lets a
+  folder be chosen; the web version in the browser's private storage; the CLI in `vault` under its data folder.
+- Notes now live in the vault folder as Markdown files instead of the device's database, which keeps only the index
+  and the sync state; notes already synced into the database move to files the first time the device opens it. Two
+  devices that create a note of the same name in a folder each keep both, the later one numbered (`Idea 1.md`).
+  Signing out of the web version deletes its copy of the vault folder; the installed apps and the CLI keep theirs.
+- `mosaic note create <name> [--folder <folder>] [--template <name>]` creates a note in the CLI's vault folder with the
+  same rules, then syncs once (`--json`: `{"itemId","path","synced"}`): a name or folder it cannot have exits 2
+  (`name-invalid`, `folder-name-invalid`), a template without a templates folder exits 2
+  (`templates-folder-not-set`, `template-not-found`), and an unreachable server leaves the note waiting with a
+  `sync-pending` warning. `mosaic note templates-folder <folder>` sets the templates folder and `mosaic note templates`
+  lists its templates (`--json`: `{"folder","templates"}`). An agent device is refused.
+- The local database's third migration, `0002_vault_file`: the vault folder's index (each note file's path, item,
+  modification time and hash), and a sync record's body may be empty when its note is a file.

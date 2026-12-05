@@ -1,5 +1,5 @@
 import { RecordStoreSyncItems, type RecordStore } from '@mosaic/core';
-import { createMemoryRecordStore } from '@mosaic/core/testing';
+import { createMemoryRecordStore, MemoryVaultStore } from '@mosaic/core/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { createFakeServices } from '../testing';
@@ -21,7 +21,7 @@ async function servicesOver(): Promise<{ store: RecordStore; services: ReturnTyp
       Promise.resolve({
         dataDir: '/home/user/.local/share/mosaic-cli',
         store,
-        vault: undefined as never,
+        vault: new MemoryVaultStore(),
         migration: { applied: 0, schemaVersion: 2 },
         close: () => undefined,
       }),
@@ -33,7 +33,7 @@ describe('forgetAccount', () => {
   it('given sync records in the data folder, when the account is forgotten, then they go with it', async () => {
     // Arrange
     const { store, services } = await servicesOver();
-    const items = new RecordStoreSyncItems(store);
+    const items = new RecordStoreSyncItems(store, { vault: new MemoryVaultStore() });
     await items.put({
       itemId: 'item',
       kind: 'note',

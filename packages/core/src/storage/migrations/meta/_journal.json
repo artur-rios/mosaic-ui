@@ -15,6 +15,13 @@
       "when": 1796438299081,
       "tag": "0001_sync_item",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1796444656655,
+      "tag": "0002_vault_file",
+      "breakpoints": true
     }
   ]
 }

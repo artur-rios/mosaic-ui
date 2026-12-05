@@ -4,7 +4,11 @@ import { UnsafePathError } from './errors';
 // store: no way out of the vault (absolute paths, `..`), nothing Windows would read differently (a drive, a
 // stream after `:`, a reserved device name, a trailing dot or space), and no control characters.
 const FORBIDDEN_CHARACTERS = /[<>:"|?*\\]/u;
-const WINDOWS_DEVICE_NAME = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/iu;
+/**
+ * A name Windows reserves for a device, alone or with any extension (and the spaces it ignores before one): CON, PRN,
+ * AUX, NUL, COM0 to COM9 and LPT0 to LPT9, with the superscript digits ¹ ² ³ Windows also reads as digits there.
+ */
+export const WINDOWS_RESERVED_NAME = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])\s*(\..*)?$/iu;
 
 function hasControlCharacter(segment: string): boolean {
   for (let index = 0; index < segment.length; index += 1) {
@@ -24,7 +28,7 @@ function isSafeSegment(segment: string): boolean {
     !hasControlCharacter(segment) &&
     !segment.endsWith('.') &&
     !segment.endsWith(' ') &&
-    !WINDOWS_DEVICE_NAME.test(segment)
+    !WINDOWS_RESERVED_NAME.test(segment)
   );
 }
 

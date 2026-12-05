@@ -8,12 +8,14 @@ import { GOOGLE_CALLBACK_PATH, GoogleCallbackScreen } from '../screens/GoogleCal
 import { HomeScreen } from '../screens/HomeScreen';
 import { InvitationScreen, VAULT_SETUP_PATH } from '../screens/InvitationScreen';
 import { NotFoundScreen } from '../screens/NotFoundScreen';
+import { NotesScreen } from '../screens/NotesScreen';
 import { PairDeviceScreen } from '../screens/PairDeviceScreen';
 import {
   ACCOUNT_PATH,
   ADD_DEVICE_PATH,
   CHANGE_PASSPHRASE_PATH,
   DEVICES_PATH,
+  NOTES_PATH,
   PAIR_DEVICE_PATH,
   PRIVACY_PATH,
   RECOVER_VAULT_PATH,
@@ -103,6 +105,11 @@ function DevicesRoute() {
   return <DevicesScreen store={stores.devices} signOut={stores.signOut} />;
 }
 
+function NotesRoute() {
+  const { stores } = useAppContext();
+  return <NotesScreen store={stores.notes} />;
+}
+
 function CloseAccountRoute() {
   const { stores } = useAppContext();
   return <CloseAccountScreen store={stores.closeAccount} />;
@@ -126,6 +133,7 @@ export const appRoutes: RouteObject[] = [
       { path: DEVICES_PATH, element: <DevicesRoute /> },
       { path: ADD_DEVICE_PATH, element: <AddDeviceRoute /> },
       { path: PAIR_DEVICE_PATH, element: <PairDeviceRoute /> },
+      { path: NOTES_PATH, element: <NotesRoute /> },
       { path: ACCOUNT_PATH, element: <AccountRoute /> },
       { path: CLOSE_ACCOUNT_PATH, element: <CloseAccountRoute /> },
       { path: PRIVACY_PATH, element: <PrivacyScreen /> },

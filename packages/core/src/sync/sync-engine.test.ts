@@ -17,6 +17,7 @@ import { FakeClock } from '../testing/fake-clock';
 import { FakeLiveConnection } from '../testing/fake-live-connection';
 import { createMemoryRecordStore } from '../testing/memory-record-store';
 import { MemoryRemote } from '../testing/memory-remote';
+import { MemoryVaultStore } from '../testing/memory-vault-store';
 import { randomKey } from '../vault/vault-crypto';
 import { writeFieldRecord } from './field-merge';
 import { encryptItem } from './item-envelope';
@@ -61,6 +62,7 @@ async function vault(): Promise<Vault> {
 interface Device {
   engine: SyncEngine;
   items: RecordStoreSyncItems;
+  vault: MemoryVaultStore;
   listed: AccountDevice;
   privateKey: Uint8Array;
 }
@@ -90,7 +92,8 @@ async function device(
   }
   const { store, close } = await createMemoryRecordStore();
   closers.push(close);
-  const items = new RecordStoreSyncItems(store);
+  const vault = new MemoryVaultStore(clock);
+  const items = new RecordStoreSyncItems(store, { vault, clock });
   const engine = new SyncEngine({
     remote: () => remote,
     items: () => Promise.resolve(items),
@@ -100,7 +103,7 @@ async function device(
     retryMs: 60_000,
     pushDelayMs: 0,
   });
-  return { engine, items, listed, privateKey: keys.privateKey };
+  return { engine, items, vault, listed, privateKey: keys.privateKey };
 }
 
 const note = (name: string, text: string, itemId?: string) => ({ itemId, kind: 'note', name, body: TEXT.encode(text) });
@@ -129,6 +132,52 @@ describe('SyncEngine', () => {
     expect(new TextDecoder('latin1').decode(stored?.content)).not.toContain('Groceries');
     expect(stored?.deviceId).toBe(laptop.listed.id);
     expect(stored?.baseRevision).toBeNull();
+  });
+
+  it("given a note created in a folder on one device, when both sync, then it is a Markdown file in the other's vault folder (UC-18)", async () => {
+    // Arrange
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const phone = await device(shared, 'Phone');
+    const saved = await laptop.engine.save(note('Projects/App/Idea.md', '# Idea\n'));
+
+    // Act
+    await laptop.engine.sync();
+    await phone.engine.sync();
+
+    // Assert
+    expect(read(await laptop.vault.read('Projects/App/Idea.md'))).toBe('# Idea\n');
+    expect(read(await phone.vault.read('Projects/App/Idea.md'))).toBe('# Idea\n');
+    const stored = new TextDecoder('latin1').decode((await shared.remote.getItem(saved.itemId))?.content);
+    expect(stored).not.toContain('Projects');
+    expect(stored).not.toContain('Idea');
+  });
+
+  it('given two devices that each created a note with the same name, when both sync until settled, then both hold the two notes under the same two names', async () => {
+    // Arrange
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const phone = await device(shared, 'Phone');
+    const first = await laptop.engine.save(note('Ideas.md', 'from the laptop\n'));
+    const second = await phone.engine.save(note('ideas.md', 'from the phone\n'));
+
+    // Act
+    for (let round = 0; round < 3; round += 1) {
+      await laptop.engine.sync();
+      await phone.engine.sync();
+    }
+
+    // Assert
+    const names = async (on: Device) =>
+      Object.fromEntries((await on.items.states()).map((state) => [state.itemId, state.name]));
+    expect(await names(laptop)).toEqual(await names(phone));
+    const settled = await names(laptop);
+    expect(new Set([settled[first.itemId], settled[second.itemId]]).size).toBe(2);
+    for (const on of [laptop, phone]) {
+      expect(read(await on.vault.read(settled[first.itemId] ?? ''))).toBe('from the laptop\n');
+      expect(read(await on.vault.read(settled[second.itemId] ?? ''))).toBe('from the phone\n');
+      expect(await on.engine.pendingUploads.count()).toBe(0);
+    }
   });
 
   it('given its own upload in the feed, when the uploader syncs again, then it does not download it', async () => {
@@ -506,7 +555,7 @@ describe('SyncEngine', () => {
     closers.push(close);
     const engine = new SyncEngine({
       remote: () => remote,
-      items: () => Promise.resolve(new RecordStoreSyncItems(store)),
+      items: () => Promise.resolve(new RecordStoreSyncItems(store, { vault: new MemoryVaultStore() })),
       keys: () => Promise.resolve(null),
       device: () => Promise.resolve(null),
     });

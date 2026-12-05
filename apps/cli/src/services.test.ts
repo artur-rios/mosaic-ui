@@ -85,8 +85,9 @@ describe('createNodeServices', () => {
       rejection: null,
       failure: null,
     };
-    await new RecordStoreSyncItems(folder.store).put(item);
-    await new RecordStoreSyncItems(folder.store).put({ ...item, itemId: 'synced', pending: false });
+    const items = new RecordStoreSyncItems(folder.store, { vault: folder.vault });
+    await items.put(item);
+    await items.put({ ...item, itemId: 'synced', name: 'm', pending: false });
     folder.close();
     const { services: unusable } = await services({ env: { MOSAIC_CLI_DATA_DIR: '/dev/null/data' } });
 

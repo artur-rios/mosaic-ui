@@ -168,6 +168,10 @@ describe('exitCodeFor', () => {
     ['recovery-key-empty', 2],
     ['recovery-key-invalid', 2],
     ['recovered-keys-not-kept', 5],
+    ['name-invalid', 2],
+    ['folder-name-invalid', 2],
+    ['templates-folder-not-set', 2],
+    ['template-not-found', 2],
     ['internal', 1],
     ['something-new', 1],
   ])('given the code %s, when mapped, then answers exit status %i', (code, expected) => {

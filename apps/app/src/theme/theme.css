@@ -62,7 +62,7 @@ a {
 }
 
 .shell-sign-in,
-.shell-account {
+.shell-notes {
   margin-left: auto;
 }
 
@@ -177,4 +177,79 @@ button:disabled {
   gap: 0.5rem;
   padding-left: 0;
   list-style: none;
+}
+
+/* The notes (UC-18): the file tree beside the new-note form or the open note; one above the other on a phone. */
+.notes-layout {
+  display: grid;
+  grid-template-columns: minmax(10rem, 14rem) 1fr;
+  gap: 1rem;
+  align-items: start;
+}
+
+@media (width < 40rem) {
+  .notes-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+.notes-tree ul {
+  margin: 0.25rem 0;
+  padding-left: 1rem;
+  list-style: none;
+}
+
+.notes-tree > ul {
+  padding-left: 0;
+}
+
+.notes-tree summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.notes-file button {
+  border: none;
+  background: none;
+  padding: 0.125rem 0;
+  text-align: left;
+}
+
+.notes-file button[aria-current='page'] {
+  color: var(--mosaic-accent);
+  font-weight: 600;
+}
+
+.notes-new-here {
+  font-size: 0.875rem;
+  padding: 0.125rem 0.5rem;
+}
+
+.notes-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.notes-templates-folder button {
+  align-self: flex-start;
+}
+
+.notes-editor textarea {
+  width: 100%;
+  min-height: 20rem;
+  font: inherit;
+  color: var(--mosaic-text);
+  background: var(--mosaic-surface);
+  border: 1px solid var(--mosaic-border);
+  border-radius: 0.375rem;
+  padding: 0.75rem;
+  resize: vertical;
+}
+
+.notes-path,
+.notes-saving {
+  margin: 0.25rem 0;
+  color: var(--mosaic-muted);
+  font-size: 0.875rem;
 }

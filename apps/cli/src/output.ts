@@ -101,6 +101,10 @@ const CODE_EXIT: Readonly<Record<string, number>> = {
   'item-too-large': EXIT_CODES.remoteRefused,
   'subscription-required': EXIT_CODES.remoteRefused,
   'content-key-unavailable': EXIT_CODES.remoteRefused,
+  'name-invalid': EXIT_CODES.usage,
+  'folder-name-invalid': EXIT_CODES.usage,
+  'templates-folder-not-set': EXIT_CODES.usage,
+  'template-not-found': EXIT_CODES.usage,
 };
 
 export function exitCodeFor(code: string): number {

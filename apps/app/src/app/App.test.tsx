@@ -11,6 +11,7 @@ import { createCloseAccountStore, type CloseAccountState } from '../stores/close
 import type { GoogleSignInState } from '../stores/google-sign-in-store';
 import type { HomeState } from '../stores/home-store';
 import { createSyncStore } from '../stores/sync-store';
+import { createNotesStore } from '../stores/notes-store';
 import { createDevicesStore } from '../stores/devices-store';
 import { createPairDeviceStore } from '../stores/pair-device-store';
 import type { PasswordResetState } from '../stores/password-reset-store';
@@ -115,6 +116,7 @@ function renderApp(
           pairDevice: createPairDeviceStore({ join: null, device: { name: 'Web', platform: 'Web' } }),
           devices: createDevicesStore({ management: null }),
           sync: createSyncStore(null),
+          notes: createNotesStore({ notes: null, sync: null }),
         },
       }}
     />,
@@ -473,6 +475,29 @@ describe('Signing out (UC-06)', () => {
     // Assert
     expect(router.state.location.pathname).toBe('/');
     expect(screen.queryByText('This device is signed out.')).toBeNull();
+  });
+});
+
+describe('Creating a note (UC-18)', () => {
+  it('given a signed-in device, when a screen is shown, then the header links the notes', async () => {
+    // Arrange
+    const { router } = renderSignedIn('/vault/new', withPending(0));
+
+    // Act
+    await userEvent.click(await screen.findByRole('link', { name: 'Notes' }));
+
+    // Assert
+    expect(router.state.location.pathname).toBe('/notes');
+    expect(await screen.findByRole('heading', { name: 'Notes' })).toBeTruthy();
+  });
+
+  it('given a signed-out device, when a screen is shown, then the header does not link the notes', async () => {
+    // Act
+    renderApp('/');
+
+    // Assert
+    expect(await screen.findByRole('link', { name: 'Sign in' })).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'Notes' })).toBeNull();
   });
 });
 
