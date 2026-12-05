@@ -49,7 +49,7 @@ test('given a signed-in device, when the User opens the account screen, then it 
   await expect(page.locator('dt', { hasText: 'Plan' })).toHaveCount(0);
   await expect(page.getByText(/may be out of date/u)).toHaveCount(0);
   const links = page.getByRole('navigation', { name: 'Account' });
-  await expect(links.getByRole('button', { name: 'Devices' })).toBeDisabled();
+  await expect(links.getByRole('link', { name: 'Devices' })).toHaveAttribute('href', '/devices');
   await expect(links.getByRole('link', { name: 'Change the vault passphrase' })).toBeVisible();
   await expect(links.getByRole('link', { name: 'Close the account' })).toBeVisible();
   // The privacy notice is linked from the account screen (FR-AC-16).
