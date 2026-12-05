@@ -401,3 +401,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 <folder>` sets the device's attachments folder. An agent device is refused.
 - `mosaic account --json` also says the account's item limit, `storage.itemBytes` (null for no limit, no plan yet,
   or a server that does not say it).
+- Pinning a note (UC-24): Pin, beside Rename and Move in the file tree and beside Read on the open note, pins a note,
+  and the same action, then Unpin, unpins it. The pinned notes show by name in a Pinned section above the file tree,
+  each opening its note, and are marked in the tree; the Today dashboard will list them. A pin is a record that syncs
+  to every device as an encrypted item of its own, naming the note by its item, so it follows the note when it is
+  renamed, moved or edited anywhere; two devices pinning or unpinning at once end with the latest change on both. A
+  note deleted, to the Trash on any device or from the vault folder by another app, loses its pin, and keeps none when
+  it comes back.
+- `mosaic note pin <note>` and `mosaic note unpin <note>`: sync, pin or unpin the note as asked (a note already so is
+  left so) and sync again (`--json`: `{"itemId","path","pinned","changed","synced"}`). `mosaic note pinned` lists the
+  pinned notes by name after one sync, removing the pins of notes deleted since (`--json`:
+  `{"notes":[{"itemId","path","title"}]}`). An agent device is refused.
