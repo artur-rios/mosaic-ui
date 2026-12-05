@@ -1340,6 +1340,50 @@ describe('mosaic note (UC-18)', () => {
     expect(result.stdout).toBe('Templates in Templates:\n  Meeting\n');
   });
 
+  it('given note attach --help, when run, then names the note, the file and where files go', async () => {
+    const result = await mosaic(['note', 'attach', '--help']);
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain('Usage: mosaic note attach [options] <note> <file>');
+    expect(result.stdout).toContain('mosaic note attachments-folder');
+  });
+
+  it('given a note and a file, when note attach runs with --json, then prints what was added and exits 0 (UC-23)', async () => {
+    // Arrange
+    const { services, vault } = await noteServices();
+    await mosaic(['note', 'create', 'Trip'], services);
+    const withFile = {
+      ...services,
+      noteInput: { ...services.noteInput, readFile: () => Promise.resolve(new Uint8Array([1, 2, 3])) },
+    };
+
+    // Act
+    const result = await mosaic(['note', 'attach', 'Trip', 'photo.png', '--json'], withFile);
+
+    // Assert
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({
+      itemId: expect.any(String) as string,
+      path: 'attachments/photo.png',
+      note: 'Trip.md',
+      embed: '![[photo.png]]',
+      synced: true,
+    });
+    expect(await vault.read('attachments/photo.png')).toEqual(new Uint8Array([1, 2, 3]));
+  });
+
+  it('given a folder, when note attachments-folder runs, then says files go there', async () => {
+    // Arrange
+    const { services } = await noteServices();
+
+    // Act
+    const result = await mosaic(['note', 'attachments-folder', 'Media'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toBe('Files added to notes go to Media.\n');
+  });
+
   it('given note edit --help, when run, then lists --from and --stdin and names $VISUAL and $EDITOR', async () => {
     const result = await mosaic(['note', 'edit', '--help']);
 

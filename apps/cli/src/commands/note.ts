@@ -2,6 +2,7 @@ import {
   AgentDeviceRefusedError,
   AgentKeyStore,
   EntryNotFoundError,
+  formatBytes,
   NoteIndex,
   MosaicError,
   NoteDocument,
@@ -37,6 +38,33 @@ export interface NoteCreatedReport {
   path: string;
   /** Whether the sync after it uploaded it; else it waits on this device for the next one (UC-15 AF-02). */
   synced: boolean;
+}
+
+/** `mosaic note attach --json`'s shape: kept within a major version (NFR-24). The file's bytes are never in it. */
+export interface NoteAttachedReport {
+  /** The attachment's item. */
+  itemId: string;
+  /** Where the file is in the vault folder, `/`-separated. */
+  path: string;
+  /** The note it was embedded in. */
+  note: string;
+  /** The embed added at the note's end: `![[…]]`, by the shortest link that leads to the file. */
+  embed: string;
+  /** Whether the sync after it uploaded them; else they wait on this device for the next one (UC-15 AF-02). */
+  synced: boolean;
+}
+
+export interface AttachToNoteOptions {
+  /** The note, as `mosaic note edit` takes it. */
+  note: string;
+  /** The file to add, on this computer. */
+  file: string;
+}
+
+/** `mosaic note attachments-folder --json`'s shape. */
+export interface AttachmentsFolderReport {
+  /** The folder files added to notes go to, `/`-separated; `''` is the vault folder's top. */
+  folder: string;
 }
 
 /** `mosaic note templates --json`'s shape: kept within a major version (NFR-24). */
@@ -302,6 +330,61 @@ export async function editNote(services: Services, warn: Warn, options: EditNote
   }
 }
 
+/** `text` with `embed` on a line of its own at its end, in the note's own line breaks. */
+function withEmbedAtEnd(text: string, embed: string): string {
+  if (text === '') {
+    return embed;
+  }
+  const lineBreak = text.includes('\r\n') ? '\r\n' : '\n';
+  return text.endsWith('\n') ? `${text}${embed}${lineBreak}` : `${text}${lineBreak}${embed}`;
+}
+
+/**
+ * `mosaic note attach <note> <file>` (UC-23, FR-CL-02): copies the file into the attachments folder under a free name
+ * (step 2), adds its embed at the note's end (step 3), then syncs once to upload both. A file larger than the item limit
+ * is refused before it is copied once this device knows the limit; the server is the one that knows it, so on the
+ * first refusal the file stays on this device, not uploaded, and the command fails saying the limit (AF-01).
+ * Unreachable, both wait for the next sync, a warning saying so. An agent device keeps no personal notes: refused.
+ */
+export async function attachToNote(
+  services: Services,
+  warn: Warn,
+  options: AttachToNoteOptions,
+): Promise<NoteAttachedReport> {
+  const { engine, items, storage, folder, close } = await openSync(services, warn, 'sync notes');
+  try {
+    await requireVault(storage, 'add files to notes');
+    const note = await findNote(folder.vault, options.note);
+    const name = options.file.replace(/\\/gu, '/').split('/').pop() ?? '';
+    const content = await services.noteInput.readFile(options.file);
+    const notes = notesOver(folder, engine, items);
+    const added = await notes.addAttachment({ name, content, note });
+    const opened = await notes.open(note);
+    await notes.save({
+      path: note,
+      base: opened.document,
+      next: opened.document.withText(withEmbedAtEnd(opened.document.text, added.embed)),
+    });
+    // The sync's warnings wait: a file the server refused for its size ends the command instead.
+    const warnings: [string, string][] = [];
+    const synced = await uploaded(engine, (code, message) => warnings.push([code, message]), 'saved');
+    const failure = engine.state.failure;
+    if (failure?.reason === 'item-too-large' && failure.itemName === added.path) {
+      const limit = typeof failure.itemBytes === 'number' ? ` (${formatBytes(failure.itemBytes)})` : '';
+      throw new MosaicError(
+        'item-too-large',
+        `“${name}” is larger than the item limit${limit}: it stays on this device and is not uploaded.`,
+      );
+    }
+    for (const [code, message] of warnings) {
+      warn(code, message);
+    }
+    return { itemId: added.itemId, path: added.path, note, embed: added.embed, synced };
+  } finally {
+    close();
+  }
+}
+
 /** Syncs once after a note was created or saved: whether it went up, else a warning without its name or text. */
 async function uploaded(
   engine: SyncEngine,
@@ -470,6 +553,21 @@ export async function setTemplatesFolder(services: Services, templatesFolder: st
   }
 }
 
+/** `mosaic note attachments-folder <folder>` (UC-23 step 2): where files added to notes go on this device. */
+export async function setAttachmentsFolder(
+  services: Services,
+  attachmentsFolder: string,
+): Promise<AttachmentsFolderReport> {
+  const folder = await services.openDataFolder();
+  try {
+    const notes = notesOver(folder, NO_SAVE);
+    await notes.setAttachmentsFolder(attachmentsFolder);
+    return { folder: await notes.attachmentsFolder() };
+  } finally {
+    folder.close();
+  }
+}
+
 /**
  * Syncs once before a note's links are read, so they are the vault's as every device left it. Unreachable, they are
  * read as this device last synced them, a warning saying so without naming any note.
@@ -579,6 +677,17 @@ const NO_SAVE: Pick<SyncEngine, 'save' | 'rename' | 'item'> = {
 
 export function formatNoteCreated(report: NoteCreatedReport): string {
   return report.synced ? `Created ${report.path} and uploaded it.` : `Created ${report.path}.`;
+}
+
+export function formatNoteAttached(report: NoteAttachedReport): string {
+  const added = `Added ${report.path} to ${report.note} as ${report.embed}`;
+  return report.synced ? `${added} and uploaded them.` : `${added}.`;
+}
+
+export function formatAttachmentsFolder(report: AttachmentsFolderReport): string {
+  return report.folder === ''
+    ? 'Files added to notes go to the top of the vault folder.'
+    : `Files added to notes go to ${report.folder}.`;
 }
 
 export function formatNoteEdited(report: NoteEditedReport): string {

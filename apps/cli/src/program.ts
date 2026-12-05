@@ -45,6 +45,10 @@ import {
   formatNoteEdited,
   formatNoteTemplates,
   formatTemplatesFolder,
+  formatNoteAttached,
+  formatAttachmentsFolder,
+  attachToNote,
+  setAttachmentsFolder,
   noteTemplates,
   setTemplatesFolder,
 } from './commands/note';
@@ -446,6 +450,50 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     .addHelpText('after', ['', 'Examples:', '  mosaic note templates-folder Templates'].join('\n'))
     .action(async (folder: string) => {
       output.result(await setTemplatesFolder(services, folder), formatTemplatesFolder);
+    });
+
+  note
+    .command('attach')
+    .description("add a file to the vault and embed it at a note's end, then sync once to upload both (UC-23)")
+    .argument('<note>', 'the note\'s path in the vault folder, "/"-separated; ".md" and the case are optional')
+    .argument('<file>', 'the file to add, on this computer')
+    .addHelpText(
+      'after',
+      [
+        '',
+        'The file is copied into the attachments folder (`attachments` at the top of the vault folder, or the one set',
+        'with `mosaic note attachments-folder`) under its name, made valid and numbered when taken, and `![[name]]`',
+        "goes on a line of its own at the note's end. Images and PDFs show inside the note in the app. A file larger",
+        "than the server's item limit is not uploaded: it stays on this device and the command exits 8 naming the",
+        'limit. Unreachable, both wait on this device and upload at the next `mosaic sync`. An agent device keeps no',
+        'personal notes: it is refused.',
+        '',
+        'Examples:',
+        '  mosaic note attach Trip ~/Downloads/ticket.pdf',
+        '  mosaic note attach Projects/Idea sketch.png --json',
+      ].join('\n'),
+    )
+    .action(async (name: string, file: string) => {
+      const report = await attachToNote(
+        services,
+        (code, message) => {
+          output.warning(code, message);
+        },
+        { note: name, file },
+      );
+      output.result(report, formatNoteAttached);
+    });
+
+  note
+    .command('attachments-folder')
+    .description("set the vault folder's folder that files added to notes go to on this device (UC-23)")
+    .argument('<folder>', 'the folder, "/"-separated; "/" for the top of the vault folder')
+    .addHelpText(
+      'after',
+      ['', 'Examples:', '  mosaic note attachments-folder Media', '  mosaic note attachments-folder /'].join('\n'),
+    )
+    .action(async (folder: string) => {
+      output.result(await setAttachmentsFolder(services, folder), formatAttachmentsFolder);
     });
 
   const linksHelp = [
