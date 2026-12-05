@@ -20,6 +20,7 @@ import {
   generateRecoveryKey,
   type FetchLike,
 } from '@mosaic/core';
+import { FakeLiveConnection } from '@mosaic/core/testing';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { BuildConfig } from './build-config';
@@ -1164,4 +1165,95 @@ describe('createAppServices vaultRecovery (UC-13)', () => {
     // Assert
     expect(services.vaultRecovery).toBeNull();
   });
+});
+
+describe('createAppServices: managing devices (UC-14)', () => {
+  const live = {
+    accountId: 'account',
+    deviceId: 'device',
+    accessToken: 'access',
+    accessTokenExpiresAt: '2999-01-01T00:00:00Z',
+    renewalToken: 'renewal',
+    renewalTokenExpiresAt: '2999-01-01T00:00:00Z',
+  };
+
+  function json(status: number, body: unknown): Response {
+    return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+  }
+
+  it('given a signed-in device, when it lists the devices, then they are read from the server with its access token', async () => {
+    // Arrange
+    const fetch = vi.fn<FetchLike>(() =>
+      Promise.resolve(json(200, { data: { devices: [], keyReplacement: null }, success: true })),
+    );
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: BUILD,
+      platform: memoryPlatform('web', { fetch }),
+    });
+    await (await services.deviceSessions()).save(live);
+
+    // Act
+    const list = await services.deviceManagement?.().list();
+
+    // Assert
+    expect(list).toEqual({ devices: [], keysDue: null });
+    expect(fetch.mock.calls[0]?.[0]).toBe('https://mosaic-api.example.com/api/devices');
+    expect(new Headers(fetch.mock.calls[0]?.[1].headers).get('authorization')).toBe('Bearer access');
+  });
+
+  it('given a device connected live, when the hub says it was removed, then its session and keys go and the app is told it was removed (step 5)', async () => {
+    // Arrange
+    const connection = new FakeLiveConnection();
+    const liveConnection = vi.fn(() => connection);
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: BUILD,
+      platform: memoryPlatform(),
+      liveConnection,
+    });
+    await (await services.deviceSessions()).save(live);
+    await services.deviceKeys();
+    const told = vi.fn();
+    services.onSessionEnded(told);
+    services.liveSignOut?.().start();
+
+    // Act
+    connection.emit('DeviceSignedOut', { reason: 'DeviceRemoved' });
+
+    // Assert
+    await vi.waitFor(() => {
+      expect(told).toHaveBeenCalledWith('removed');
+    });
+    const secrets = await services.secureStorage();
+    expect(await secrets.get(DEVICE_SESSION_SECRET)).toBeNull();
+    expect(await secrets.get(DEVICE_KEYS_SECRET)).toBeNull();
+    expect(liveConnection).toHaveBeenCalledWith('https://mosaic-api.example.com', expect.any(Function));
+    expect(services.liveSignOut?.()).toBe(services.liveSignOut?.());
+  });
+
+  it('given no configured server, when composed, then there are no devices to manage and no live connection', () => {
+    // Act
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: { ...BUILD, serverUrl: null },
+      platform: memoryPlatform(),
+    });
+
+    // Assert
+    expect(services.deviceManagement).toBeNull();
+    expect(services.liveSignOut).toBeNull();
+  });
+
+  it.each(['desktop', 'android'] as const)(
+    'given the %s app, when composed, then it keeps no live connection and learns of its removal at its next renewal',
+    (kind) => {
+      // Act
+      const services = createAppServices({ version: '0.1.0', buildConfig: BUILD, platform: memoryPlatform(kind) });
+
+      // Assert
+      expect(services.liveSignOut).toBeNull();
+      expect(services.deviceManagement).not.toBeNull();
+    },
+  );
 });

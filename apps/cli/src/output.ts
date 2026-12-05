@@ -94,6 +94,8 @@ const CODE_EXIT: Readonly<Record<string, number>> = {
   'recovery-key-empty': EXIT_CODES.usage,
   'recovery-key-invalid': EXIT_CODES.usage,
   'recovered-keys-not-kept': EXIT_CODES.secureStorage,
+  'current-device-removal': EXIT_CODES.remoteRefused,
+  'device-not-found': EXIT_CODES.remoteRefused,
 };
 
 export function exitCodeFor(code: string): number {

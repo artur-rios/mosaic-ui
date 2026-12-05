@@ -5,7 +5,14 @@ import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
 import type { AccountState, AccountStatus } from '../stores/account-store';
-import { ADD_DEVICE_PATH, CHANGE_PASSPHRASE_PATH, CLOSE_ACCOUNT_PATH, PRIVACY_PATH, SIGN_IN_PATH } from './paths';
+import {
+  ADD_DEVICE_PATH,
+  CHANGE_PASSPHRASE_PATH,
+  CLOSE_ACCOUNT_PATH,
+  DEVICES_PATH,
+  PRIVACY_PATH,
+  SIGN_IN_PATH,
+} from './paths';
 
 const NOT_KNOWN_YET = 'Not known yet: it shows after your next sign-in.';
 
@@ -99,18 +106,6 @@ function AccountBody({ status, retry }: { status: AccountStatus; retry: () => vo
   }
 }
 
-/** An entry of the account screen whose use case comes in a later version. */
-function NotYet({ name }: { name: string }) {
-  return (
-    <li>
-      <button type="button" disabled>
-        {name}
-      </button>{' '}
-      <span>Not available in this version yet.</span>
-    </li>
-  );
-}
-
 /**
  * The account screen (UC-07): the identity's name and email, the creation date, the plan on a server with payments,
  * the storage used, and the links to the privacy notice (FR-AC-16), the devices (UC-14), the vault passphrase (UC-12)
@@ -141,7 +136,9 @@ export function AccountScreen({ store }: { store: StoreApi<AccountState> }) {
           <li>
             <Link to={ADD_DEVICE_PATH}>Add a device</Link>
           </li>
-          <NotYet name="Devices" />
+          <li>
+            <Link to={DEVICES_PATH}>Devices</Link>
+          </li>
           <li>
             <Link to={CHANGE_PASSPHRASE_PATH}>Change the vault passphrase</Link>
           </li>

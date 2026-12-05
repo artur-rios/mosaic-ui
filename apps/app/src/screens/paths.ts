@@ -39,3 +39,6 @@ export const CHANGE_PASSPHRASE_PATH = '/vault/passphrase';
 
 /** Recovering the vault with its recovery key and a new passphrase (UC-13), offered where the vault is unlocked. */
 export const RECOVER_VAULT_PATH = '/vault/recover';
+
+/** The account's devices (UC-14), from the account screen: the list, and removing another device. */
+export const DEVICES_PATH = '/devices';

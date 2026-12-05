@@ -6,7 +6,8 @@ import { protectedStatus } from './support/device-session';
 
 // UC-08, closing the account, through the web app, mosaic-api and the fake Heimdall: a device signs in with a password,
 // re-authenticates with it (and its code) and confirms, and mosaic-api deletes the account. A second device of the same
-// account, in a browser context of its own, finds its session ended on its next contact and asks to sign in again.
+// account, in a browser context of its own, is told through its hub connection that the account was closed, signs out
+// at once and asks to sign in again (UC-14 made the browser keep that connection while signed in).
 // Access tokens are read from the requests only to be checked against the server, compared by status, so no failure
 // message ever shows one. The service worker is kept out, so the offline journey's interception sees the app's request.
 
@@ -80,12 +81,15 @@ test('given two devices of one account, when the User closes it from one with th
   await expect(page.getByRole('link', { name: 'Account', exact: true })).toHaveCount(0);
   // The closing device's token, not expired yet, no longer works.
   expect(await protectedStatus(await accessTokenOf(await closure))).toBe(401);
-  // Step 5: the other device, on its next contact, finds its session ended and asks to sign in again.
-  await other.getByRole('link', { name: 'Account', exact: true }).click();
+  // Step 5: the other device is told live, through its hub connection, and asks to sign in again.
   await expect(
-    other.getByRole('alert').filter({ hasText: "This device's session has ended. Sign in again." }),
+    other.getByRole('alert').filter({
+      hasText: 'The account was closed on another device: this device is signed out, and holds nothing of it any more.',
+    }),
   ).toBeVisible();
   await expect(other).toHaveURL(/\/sign-in$/u);
+  await other.reload();
+  await expect(other.getByRole('link', { name: 'Sign in' })).toBeVisible();
   await otherContext.close();
 });
 

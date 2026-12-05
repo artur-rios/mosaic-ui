@@ -12,6 +12,13 @@ import {
   type ResetPasswordOptions,
 } from './commands/password-reset';
 import { addDevice, formatAddDevice, type AddDeviceOptions } from './commands/device';
+import {
+  formatDeviceList,
+  formatRemoveDevice,
+  listDevices,
+  removeDevice,
+  type RemoveDeviceOptions,
+} from './commands/devices';
 import { formatPair, pair, type PairOptions } from './commands/pair';
 import { formatRenewSession, renewSession } from './commands/session';
 import { formatSignIn, signIn, type SignInOptions } from './commands/sign-in';
@@ -250,6 +257,43 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         output.warning(code, message);
       });
       output.result(report, formatAddDevice);
+    });
+
+  device
+    .command('list')
+    .description(
+      "this account's devices still signed in, this one marked: platform, client, kind, an agent's projects, sign-in and last activity",
+    )
+    .addHelpText('after', ['', 'Examples:', '  mosaic device list', '  mosaic device list --json'].join('\n'))
+    .action(async () => {
+      const report = await listDevices(services, (code, message) => {
+        output.warning(code, message);
+      });
+      output.result(report, formatDeviceList);
+    });
+
+  device
+    .command('remove')
+    .description(
+      'remove another device of this account: its session ends and its keys are revoked; to remove this one, use `mosaic sign-out`',
+    )
+    .argument('<id>', 'the device to remove, as `mosaic device list` shows its id')
+    .option('--yes', 'remove it without asking; needed with --no-input or without a terminal')
+    .addHelpText(
+      'after',
+      [
+        '',
+        'Examples:',
+        '  mosaic device remove 4f1c2a7e-0000-4000-8000-000000000000',
+        '  mosaic device remove 4f1c2a7e-0000-4000-8000-000000000000 --yes --json --no-input',
+      ].join('\n'),
+    )
+    .action(async (deviceId: string, options: Pick<RemoveDeviceOptions, 'yes'>) => {
+      const { input } = program.opts<{ input: boolean }>();
+      const report = await removeDevice(services, { deviceId, yes: options.yes, input }, (code, message) => {
+        output.warning(code, message);
+      });
+      output.result(report, formatRemoveDevice);
     });
 
   const vault = program.command('vault').description('the vault of the account this CLI is signed in to');

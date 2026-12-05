@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { NodeVaultStore } from '../../node/node-vault-store';
 import { MemoryVaultStore } from '../../testing/memory-vault-store';
 import { describeRemoteContract } from '../../testing/remote-contract';
+import { NotAvailableYetError } from '../../errors';
 import { RemoteBadResponseError, RemoteUnavailableError } from '../errors';
 import type { ItemUpload } from '../remote';
 import { encodeItemFile } from './folder-files';
@@ -46,6 +47,26 @@ describe('FolderRemote', () => {
     // Assert
     expect(remote.kind).toBe('folder');
   });
+
+  it.each([
+    ['listed', (remote: FolderRemote) => remote.listDevices()],
+    ['removed', (remote: FolderRemote) => remote.removeDevice()],
+  ])(
+    'given a folder vault, when its devices are %s, then it is not available until its signed device list (UC-56)',
+    async (_case, act) => {
+      // Arrange
+      const remote = new FolderRemote(new MemoryVaultStore());
+
+      // Act
+      const attempt = act(remote);
+
+      // Assert
+      await expect(attempt).rejects.toBeInstanceOf(NotAvailableYetError);
+      await expect(attempt).rejects.toThrow(
+        "Managing a folder vault's devices is not available yet: it comes with UC-56.",
+      );
+    },
+  );
 
   it('given uploads, when stored, then each revision is a file under a random name, the older one removed', async () => {
     // Arrange

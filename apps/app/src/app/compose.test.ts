@@ -1,4 +1,5 @@
 import {
+  DeviceManagement,
   InvalidServerAddressError,
   ServerClient,
   ServerRemote,
@@ -10,7 +11,7 @@ import {
   type DeviceSession,
   type FetchLike,
 } from '@mosaic/core';
-import { MemoryRemote, MemorySecureStorage } from '@mosaic/core/testing';
+import { FakeLiveConnection, MemoryRemote, MemorySecureStorage } from '@mosaic/core/testing';
 import { describe, expect, it, vi } from 'vitest';
 
 import { createAppServices, type AppServices } from '../platform/services';
@@ -800,5 +801,85 @@ describe('createAppContext vault recovery (UC-13)', () => {
       state: 'entering',
       problem: { kind: 'no-server' },
     });
+  });
+});
+
+describe('createAppContext: managing devices (UC-14)', () => {
+  const BUILD = {
+    serverUrl: 'https://api.example.com',
+    googleClientId: null,
+    googleDesktopClientId: null,
+    googleDesktopClientSecret: null,
+    dropboxAppKey: null,
+    microsoftClientId: null,
+  };
+  const LIVE_SESSION: DeviceSession = { ...SESSION, accessTokenExpiresAt: '2999-01-01T00:00:00Z' };
+
+  it('given a device signed in, when composed, then it connects live, and disconnects once it signs out', async () => {
+    // Arrange
+    const connection = new FakeLiveConnection();
+    const base = createAppServices({
+      version: '0.1.0',
+      buildConfig: BUILD,
+      platform: memoryPlatform(),
+      liveConnection: () => connection,
+    });
+    await (await base.deviceSessions()).save(LIVE_SESSION);
+
+    // Act
+    const context = createAppContext(base, { storage, systemPrefersDark: false });
+    await vi.waitFor(() => {
+      expect(connection.state).toBe('connected');
+    });
+    context.stores.session.getState().signedOut();
+
+    // Assert
+    await vi.waitFor(() => {
+      expect(connection.state).toBe('disconnected');
+    });
+  });
+
+  it('given the device connected live, when the hub says another device removed it, then the app asks to sign in again saying so (step 5)', async () => {
+    // Arrange
+    const connection = new FakeLiveConnection();
+    const base = createAppServices({
+      version: '0.1.0',
+      buildConfig: BUILD,
+      platform: memoryPlatform(),
+      liveConnection: () => connection,
+    });
+    await (await base.deviceSessions()).save(LIVE_SESSION);
+    const context = createAppContext(base, { storage, systemPrefersDark: false });
+    await vi.waitFor(() => {
+      expect(connection.state).toBe('connected');
+    });
+
+    // Act
+    connection.emit('DeviceSignedOut', { reason: 'DeviceRemoved' });
+
+    // Assert
+    await vi.waitFor(() => {
+      expect(context.stores.session.getState()).toMatchObject({ signedIn: false, ended: true, endReason: 'removed' });
+    });
+    expect(await (await base.deviceSessions()).load()).toBeNull();
+    expect(context.stores.devices.getState().status).toEqual({ state: 'loading' });
+    await vi.waitFor(() => {
+      expect(connection.state).toBe('disconnected');
+    });
+  });
+
+  it('given a server, when composed, then the devices store manages the devices through it', async () => {
+    // Arrange
+    const management = new DeviceManagement({ remote: () => new MemoryRemote() });
+
+    // Act
+    const context = createAppContext(services({ deviceManagement: () => management }), {
+      storage,
+      systemPrefersDark: false,
+    });
+    await context.stores.devices.getState().load();
+
+    // Assert
+    expect(context.stores.devices.getState().status).toMatchObject({ state: 'listed', list: { devices: [] } });
   });
 });

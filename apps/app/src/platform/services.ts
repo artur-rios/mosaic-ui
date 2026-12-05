@@ -5,9 +5,12 @@ import {
   AgentKeyStore,
   CloseAccount,
   createRecordStore,
+  createServerLiveConnection,
+  DeviceManagement,
   DeviceSessions,
   DeviceSessionStore,
   JoinByPairing,
+  LiveSignOut,
   loadOrCreateDeviceKeys,
   noPendingUploads,
   RecordStoreAccountCache,
@@ -27,10 +30,12 @@ import {
   type DeviceKeys,
   type ExclusiveLock,
   type FetchLike,
+  type LiveConnection,
   type Notifier,
   type PendingUploads,
   type RecordStore,
   type SecureStorage,
+  type SessionEndReason,
   type SqlExecutor,
   type VaultStore,
 } from '@mosaic/core';
@@ -97,11 +102,23 @@ export interface AppServices {
    */
   readonly session: (() => DeviceSessions) | null;
   /**
-   * Registers `listener`, told when a renewal finds the session ended (UC-05 AF-01, AF-02) after the stored session,
-   * the device's keys and the account details it kept are removed, as when the account was closed from another
-   * device (UC-08 step 5); answers what unregisters it.
+   * Registers `listener`, told why when the session is found ended after the stored session, the device's keys and the
+   * account details it kept are removed: a renewal found it ended (UC-05 AF-01, AF-02), or the server said so live
+   * because another device removed this one (UC-14 step 5) or closed the account (UC-08 step 5); answers what
+   * unregisters it.
    */
-  readonly onSessionEnded: (listener: () => void) => () => void;
+  readonly onSessionEnded: (listener: (reason: SessionEndReason) => void) => () => void;
+  /**
+   * The live connection to the configured server's sync hub, kept while the device is signed in, which signs the device
+   * out when the server says so (UC-14 step 5, UC-08 step 5). One per app; null without a server, and in the installed
+   * apps, which learn it at their next renewal until sync brings them a live connection through Tauri (UC-15).
+   */
+  readonly liveSignOut: (() => LiveSignOut) | null;
+  /**
+   * Managing the account's devices (UC-14) on the configured server: the list, and removing another device. Null without
+   * a server, until a folder or a drive carries a signed device list (UC-56 to UC-58).
+   */
+  readonly deviceManagement: (() => DeviceManagement) | null;
   /**
    * Signing this device out (UC-06): the server ends its session, then its session and keys leave secure storage, the
    * account details kept for the account screen leave its records, and the keys read from it are forgotten, so the
@@ -164,7 +181,12 @@ export interface AppServicesOptions {
   projects?: DeviceProjects;
   /** Waits between a new device's claims (UC-11); tests pass one that does not wait. */
   pairingWait?: (ms: number) => Promise<void>;
+  /** Makes the live connection to a server's sync hub: SignalR's, or a fake in tests. */
+  liveConnection?: (baseUrl: string, accessToken: () => Promise<string | null>) => LiveConnection;
 }
+
+const serverLiveConnection = (baseUrl: string, accessToken: () => Promise<string | null>): LiveConnection =>
+  createServerLiveConnection({ baseUrl, accessToken });
 
 /** What `once` makes: the shared value, and a way to forget it so the next call opens it again. */
 interface Once<T> {
@@ -201,16 +223,18 @@ export function createAppServices({
   argon2idLimits,
   projects,
   pairingWait,
+  liveConnection = serverLiveConnection,
 }: AppServicesOptions): AppServices {
   const { serverUrl } = buildConfig;
   let client: ServerClient | undefined;
   let remote: ServerRemote | undefined;
   let accounts: AccountsClient | undefined;
   let session: DeviceSessions | undefined;
+  let liveSignOut: LiveSignOut | undefined;
   const secureStorage = once(() => platform.openSecureStorage());
   const deviceSessions = once(async () => new DeviceSessionStore(await secureStorage()));
   const deviceKeys = once(async () => loadOrCreateDeviceKeys(await secureStorage()));
-  const endedListeners = new Set<() => void>();
+  const endedListeners = new Set<(reason: SessionEndReason) => void>();
   const recordStore = once(async () => {
     const store = createRecordStore(await platform.openSqlExecutor());
     await store.migrate();
@@ -254,13 +278,25 @@ export function createAppServices({
         await removeDeviceData(await secureStorage(), { localData: [() => accountCache.clear()] });
         deviceKeys.forget();
       },
-      onEnded: () => {
+      onEnded: (reason) => {
         for (const listener of [...endedListeners]) {
-          listener();
+          listener(reason);
         }
       },
     });
     return session;
+  };
+  // The hub's token is the session's, renewed on the way; one that cannot be had connects without one and is refused.
+  const liveSignOutOf = (baseUrl: string): LiveSignOut => {
+    liveSignOut ??= new LiveSignOut({
+      connection: liveConnection(baseUrl, () =>
+        sessionOf(baseUrl)
+          .accessToken()
+          .catch(() => null),
+      ),
+      sessions: sessionOf(baseUrl),
+    });
+    return liveSignOut;
   };
   const serverRemote = (baseUrl: string): ServerRemote => {
     remote ??= new ServerRemote(serverClient(baseUrl));
@@ -311,6 +347,15 @@ export function createAppServices({
         endedListeners.delete(listener);
       };
     },
+    // In the browser only: the installed apps reach the server through Tauri's HTTP plugin, and their content security
+    // policy admits no other connection, so they learn of their removal at their next renewal or request instead.
+    liveSignOut: serverUrl === null || platform.kind !== 'web' ? null : () => liveSignOutOf(serverUrl),
+    deviceManagement:
+      serverUrl === null
+        ? null
+        : () =>
+            // Authenticated, on the same client: the access token is renewed first when it has expired.
+            new DeviceManagement({ remote: () => serverRemote(serverUrl) }),
     signOut: async () =>
       new SignOut({
         storage: await secureStorage(),

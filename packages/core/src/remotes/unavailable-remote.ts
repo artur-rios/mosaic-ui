@@ -1,3 +1,4 @@
+import type { DeviceList, RemovedDevice } from '../devices/devices';
 import { NotAvailableYetError } from '../errors';
 import type { ChangeFeed, ItemRevision, Remote, RemoteKind, VaultEnvelopes, WrappedContentKey } from './remote';
 
@@ -50,6 +51,14 @@ export abstract class UnavailableRemote implements Remote {
   }
 
   deleteContentKey(): Promise<boolean> {
+    return this.notYet();
+  }
+
+  listDevices(): Promise<DeviceList> {
+    return this.notYet();
+  }
+
+  removeDevice(): Promise<RemovedDevice> {
     return this.notYet();
   }
 

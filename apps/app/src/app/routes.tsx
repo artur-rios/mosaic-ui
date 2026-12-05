@@ -3,6 +3,7 @@ import type { RouteObject } from 'react-router';
 import { AccountScreen } from '../screens/AccountScreen';
 import { AddDeviceScreen } from '../screens/AddDeviceScreen';
 import { CLOSE_ACCOUNT_PATH, CloseAccountScreen } from '../screens/CloseAccountScreen';
+import { DevicesScreen } from '../screens/DevicesScreen';
 import { GOOGLE_CALLBACK_PATH, GoogleCallbackScreen } from '../screens/GoogleCallbackScreen';
 import { HomeScreen } from '../screens/HomeScreen';
 import { InvitationScreen, VAULT_SETUP_PATH } from '../screens/InvitationScreen';
@@ -12,6 +13,7 @@ import {
   ACCOUNT_PATH,
   ADD_DEVICE_PATH,
   CHANGE_PASSPHRASE_PATH,
+  DEVICES_PATH,
   PAIR_DEVICE_PATH,
   PRIVACY_PATH,
   RECOVER_VAULT_PATH,
@@ -96,6 +98,11 @@ function PairDeviceRoute() {
   return <PairDeviceScreen store={stores.pairDevice} />;
 }
 
+function DevicesRoute() {
+  const { stores } = useAppContext();
+  return <DevicesScreen store={stores.devices} signOut={stores.signOut} />;
+}
+
 function CloseAccountRoute() {
   const { stores } = useAppContext();
   return <CloseAccountScreen store={stores.closeAccount} />;
@@ -116,6 +123,7 @@ export const appRoutes: RouteObject[] = [
       { path: UNLOCK_VAULT_PATH, element: <UnlockVaultRoute /> },
       { path: CHANGE_PASSPHRASE_PATH, element: <ChangePassphraseRoute /> },
       { path: RECOVER_VAULT_PATH, element: <RecoverVaultRoute /> },
+      { path: DEVICES_PATH, element: <DevicesRoute /> },
       { path: ADD_DEVICE_PATH, element: <AddDeviceRoute /> },
       { path: PAIR_DEVICE_PATH, element: <PairDeviceRoute /> },
       { path: ACCOUNT_PATH, element: <AccountRoute /> },

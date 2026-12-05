@@ -1,0 +1,71 @@
+import type { DeviceClient, DevicePlatform } from '../accounts/accounts-client';
+
+// The account's devices (UC-14, FR-DV-01, FR-DV-05) as every remote carries them: the server in its tables (System
+// Requirements Document §5.4), a folder or a drive as a signed device list (FR-DV-08, UC-56 to UC-58).
+
+/** A full device holds the vault key; an agent device only its projects' content keys (UC-11). */
+export type DeviceKind = 'Full' | 'Agent';
+
+/** A device of the account, as the device list shows it (UC-14 step 1). */
+export interface AccountDevice {
+  id: string;
+  name: string;
+  platform: DevicePlatform;
+  client: DeviceClient;
+  kind: DeviceKind;
+  /**
+   * An agent device's projects, as the identifiers of the content keys sealed to it, sorted; null for a full device,
+   * and for another agent device when an agent device asks.
+   */
+  projects: string[] | null;
+  signedInAt: Date;
+  /** When it last renewed its session or connected live, to within a few minutes. */
+  lastActiveAt: Date;
+  /** Whether it is the device asking. */
+  current: boolean;
+  encryptionPublicKey: Uint8Array;
+  signingPublicKey: Uint8Array;
+}
+
+/**
+ * The keys removed devices held that are due to be replaced (UC-14 step 4, FR-VK-19, FR-VK-20): the vault key, which a
+ * full device held and with it every content key, or the content keys of removed agent devices' projects.
+ */
+export interface KeysDue {
+  vaultKey: boolean;
+  /** The content keys due, sorted; empty when the vault key is due, which covers them all. */
+  contentKeyIds: string[];
+}
+
+export const NO_KEYS_DUE: KeysDue = { vaultKey: false, contentKeyIds: [] };
+
+/** Whether any key is due to be replaced. */
+export function anyKeyDue(keys: KeysDue): boolean {
+  return keys.vaultKey || keys.contentKeyIds.length > 0;
+}
+
+/** The device list: the account's devices, the earliest signed in first, and the keys due. */
+export interface DeviceList {
+  devices: AccountDevice[];
+  /** The keys due to be replaced; null for an agent device, which replaces none. */
+  keysDue: KeysDue | null;
+}
+
+/** A device removed (UC-14 step 3), with the keys due now, its own included. */
+export interface RemovedDevice {
+  deviceId: string;
+  keysDue: KeysDue;
+}
+
+/** The device asking, as the list marks it; null when the list does not hold it (its session just ended). */
+export function currentDevice(list: DeviceList): AccountDevice | null {
+  return list.devices.find((device) => device.current) ?? null;
+}
+
+/**
+ * Whether the device asking may remove `device`: it is another device of the account (AF-01), and the device asking is
+ * a full device (AF-04).
+ */
+export function canRemove(list: DeviceList, device: AccountDevice): boolean {
+  return !device.current && currentDevice(list)?.kind === 'Full';
+}

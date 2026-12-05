@@ -1,3 +1,5 @@
+import type { DeviceList, RemovedDevice } from '../../devices/devices';
+import { parseDeviceList, parseRemovedDevice, translateDeviceRefusal } from '../../devices/server-devices';
 import { DEFAULT_RETRY_AFTER_SECONDS } from '../../accounts/accounts-client';
 import { AgentDeviceRefusedError, TooManyAttemptsError } from '../../accounts/errors';
 import { SERVER_MESSAGES } from '../../accounts/server-messages';
@@ -114,7 +116,8 @@ function notYet<T>(feature: string, useCase: string): Promise<T> {
  * endpoints are defined, on both sides, by the use cases that use them: until then each operation fails naming its
  * use case, rather than guessing at a contract the server does not have yet: `about` (`GET /api/about`), creating
  * the vault (`POST /api/vault`, UC-09), reading its envelopes and content keys (`GET /api/vault`, `GET /api/keys`,
- * UC-10) and replacing its passphrase envelope (`PUT /api/vault/passphrase-envelope`, UC-12), today.
+ * UC-10), replacing its passphrase envelope (`PUT /api/vault/passphrase-envelope`, UC-12) and listing and removing the
+ * account's devices (`GET /api/devices`, `DELETE /api/devices/{id}`, UC-14), today.
  */
 export class ServerRemote implements Remote {
   readonly kind = 'server';
@@ -245,5 +248,28 @@ export class ServerRemote implements Remote {
 
   deleteContentKey(): Promise<boolean> {
     return notYet('Retiring a replaced content key on a Mosaic server', 'UC-59');
+  }
+
+  /**
+   * `GET /api/devices` (UC-14 step 1): the account's devices still signed in, the one asking marked, and the keys due to
+   * be replaced; an agent device gets its own projects only, and no keys due.
+   */
+  listDevices(): Promise<DeviceList> {
+    return this.client.request('GET', 'api/devices', { parse: parseDeviceList });
+  }
+
+  /**
+   * `DELETE /api/devices/{id}` (UC-14 step 3): the server ends the device's session, revokes its keys, tells it live and
+   * answers the keys due. 409 is CurrentDeviceRemovalError (AF-01), 404 DeviceNotFoundError (AF-02), 403
+   * AgentDeviceRefusedError (AF-04), 429 TooManyAttemptsError.
+   */
+  async removeDevice(deviceId: string): Promise<RemovedDevice> {
+    try {
+      return await this.client.request('DELETE', `api/devices/${encodeURIComponent(deviceId)}`, {
+        parse: parseRemovedDevice,
+      });
+    } catch (error) {
+      throw translateDeviceRefusal(error);
+    }
   }
 }

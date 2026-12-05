@@ -69,6 +69,8 @@ mosaic vault recover
 printf '%s\n%s\n' "$RECOVERY_KEY" "$NEW" | mosaic vault recover --json --no-input --passphrase-stdin
 mosaic pair --code 7KQM-4WXD --name "Build box"
 mosaic device add
+mosaic device list --json
+mosaic device remove <id> --yes
 mosaic sign-out --json
 ```
 
@@ -151,6 +153,15 @@ asks `Approve this device? [y/N]`: approve only if the new device shows the same
 asked at a terminal: under `--no-input` or without a terminal it fails, and no option approves for you (`--json`:
 `{"approved","deviceKind","requester":{"name","platform","client"},"fingerprint"}`). An agent device cannot add
 devices.
+
+`mosaic device list` lists the account's devices still signed in, this one marked, with each one's id, platform,
+client, kind, an agent device's projects, sign-in date and last activity, and says when keys removed devices held are
+due to be replaced (`--json`: `{"devices":[…],"keysDue":{"vaultKey","contentKeyIds"}}`). `mosaic device remove <id>`
+removes another device: its session ends and its keys are revoked, and it removes what it holds of the account when
+it next reaches the server. It asks first at a terminal, or takes `--yes`; under `--no-input` without `--yes` it fails
+naming it. It refuses this CLI (use `mosaic sign-out`) and an agent device. Replacing the keys the removed device held
+comes with a later version: until then it says so, and suggests `mosaic vault change-passphrase` and changing the
+account password if the device was lost or stolen.
 
 `mosaic sign-out` signs the CLI out: the server ends its device session, and its session and keys leave the keychain
 or the key file, with the account details `mosaic account` kept; the data folder stays. When the server cannot be reached it signs out all the same, and the session

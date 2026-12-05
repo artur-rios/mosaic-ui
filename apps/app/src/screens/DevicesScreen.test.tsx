@@ -1,0 +1,252 @@
+import type { AccountDevice, DeviceList } from '@mosaic/core';
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { createMemoryRouter, RouterProvider } from 'react-router';
+import { describe, expect, it, vi } from 'vitest';
+import { createStore } from 'zustand/vanilla';
+
+import type { DevicesState, DevicesStatus } from '../stores/devices-store';
+import type { SignOutState } from '../stores/sign-out-store';
+import { DevicesScreen } from './DevicesScreen';
+import { CHANGE_PASSPHRASE_PATH, DEVICES_PATH } from './paths';
+
+function device(id: string, overrides: Partial<AccountDevice> = {}): AccountDevice {
+  return {
+    id,
+    name: `Device ${id}`,
+    platform: 'Linux',
+    client: 'App',
+    kind: 'Full',
+    projects: null,
+    signedInAt: new Date('2026-12-01T10:00:00Z'),
+    lastActiveAt: new Date('2026-12-05T10:00:00Z'),
+    current: false,
+    encryptionPublicKey: new Uint8Array(32),
+    signingPublicKey: new Uint8Array(32),
+    ...overrides,
+  };
+}
+
+const LAPTOP = device('laptop', { name: 'Laptop', current: true });
+const PHONE = device('phone', { name: 'Phone', platform: 'Android' });
+const AGENT = device('agent', { name: 'Claude', client: 'Cli', kind: 'Agent', projects: ['project-1'] });
+
+function listed(change: Partial<Extract<DevicesStatus, { state: 'listed' }>> = {}, list?: DeviceList): DevicesStatus {
+  return {
+    state: 'listed',
+    list: list ?? { devices: [LAPTOP, PHONE, AGENT], keysDue: { vaultKey: false, contentKeyIds: [] } },
+    confirming: null,
+    removing: false,
+    removal: null,
+    problem: null,
+    ...change,
+  };
+}
+
+/** The screen over a store fixed at `status`, its actions recorded. */
+function show(status: DevicesStatus) {
+  const actions = {
+    load: vi.fn<() => Promise<void>>(() => Promise.resolve()),
+    askToRemove: vi.fn<(device: AccountDevice) => void>(),
+    confirm: vi.fn<() => Promise<void>>(() => Promise.resolve()),
+    cancel: vi.fn<() => void>(),
+    dismiss: vi.fn<() => void>(),
+    forget: vi.fn<() => void>(),
+  };
+  const store = createStore<DevicesState>()(() => ({ status, ...actions }));
+  const start = vi.fn(() => Promise.resolve());
+  const signOut = createStore<SignOutState>()(() => ({
+    status: { state: 'idle' },
+    start,
+    confirm: vi.fn(() => Promise.resolve()),
+    cancel: vi.fn(),
+    dismiss: vi.fn(),
+  }));
+  const router = createMemoryRouter(
+    [
+      { path: DEVICES_PATH, element: <DevicesScreen store={store} signOut={signOut} /> },
+      { path: CHANGE_PASSPHRASE_PATH, element: <h1>Change the vault passphrase</h1> },
+    ],
+    { initialEntries: [DEVICES_PATH] },
+  );
+  render(<RouterProvider router={router} />);
+  return { router, start, ...actions };
+}
+
+function item(name: string) {
+  return within(screen.getByRole('listitem', { name }));
+}
+
+describe('DevicesScreen', () => {
+  it('given the screen opened, when shown, then it reads the devices', () => {
+    // Act
+    const { load } = show({ state: 'loading' });
+
+    // Assert
+    expect(load).toHaveBeenCalledOnce();
+    expect(screen.getByRole('heading', { name: 'Devices' })).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toBe('Loading the devices…');
+  });
+
+  it('given the devices, when shown, then each has its details and the device in use is marked (step 1)', () => {
+    // Act
+    show(listed());
+
+    // Assert
+    expect(item('Laptop').getByText('This device')).toBeTruthy();
+    expect(item('Laptop').getByText('Linux · Mosaic app · Full device')).toBeTruthy();
+    expect(item('Phone').getByText('Android · Mosaic app · Full device')).toBeTruthy();
+    expect(item('Phone').queryByText('This device')).toBeNull();
+    expect(item('Phone').getByText('December 1, 2026')).toBeTruthy();
+    expect(item('Phone').getByText('December 5, 2026')).toBeTruthy();
+    expect(item('Claude').getByText('Linux · Mosaic CLI · Agent device')).toBeTruthy();
+  });
+
+  it('given an agent device, when shown, then its projects show and changing them is not available yet (UC-60, AF-05)', () => {
+    // Act
+    show(listed());
+
+    // Assert
+    expect(item('Claude').getByText('project-1')).toBeTruthy();
+    expect(item('Claude').getByRole('button', { name: 'Change projects' })).toHaveProperty('disabled', true);
+    expect(item('Claude').getByText('Not available in this version yet.')).toBeTruthy();
+    expect(item('Phone').queryByRole('button', { name: 'Change projects' })).toBeNull();
+  });
+
+  it('given another device, when the User removes it, then its removal is asked to be confirmed (step 2)', async () => {
+    // Arrange
+    const { askToRemove } = show(listed());
+
+    // Act
+    await userEvent.click(item('Phone').getByRole('button', { name: 'Remove' }));
+
+    // Assert
+    expect(askToRemove).toHaveBeenCalledExactlyOnceWith(PHONE);
+  });
+
+  it('given a removal to confirm, when shown, then it says what happens, and the User confirms or cancels', async () => {
+    // Arrange
+    const { confirm, cancel } = show(listed({ confirming: PHONE }));
+    const dialog = within(screen.getByRole('alertdialog', { name: 'Remove Phone?' }));
+
+    // Act
+    await userEvent.click(dialog.getByRole('button', { name: 'Remove the device' }));
+    await userEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
+
+    // Assert
+    expect(
+      dialog.getByText(
+        'It is signed out at once, and removes its keys and the account details it kept when it next reaches the server. The files in its vault folder stay.',
+      ),
+    ).toBeTruthy();
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it('given the device in use was chosen, when shown, then it is refused and signing out is offered instead (AF-01)', async () => {
+    // Arrange
+    const { start } = show(listed({ problem: { kind: 'current-device' } }));
+
+    // Act
+    await userEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Sign out' }));
+
+    // Assert
+    expect(screen.getByRole('alert').textContent).toContain(
+      "This is the device you are using. Sign it out instead: removing is for the account's other devices.",
+    );
+    expect(start).toHaveBeenCalledOnce();
+  });
+
+  it('given an agent device is in use, when shown, then no device can be removed from it (AF-04)', () => {
+    // Act
+    show(listed({}, { devices: [PHONE, { ...AGENT, current: true }], keysDue: null }));
+
+    // Assert
+    expect(screen.queryByRole('button', { name: 'Remove' })).toBeNull();
+    expect(screen.getByText('An agent device cannot remove devices. Use a full device.')).toBeTruthy();
+  });
+
+  it("given a full device removed, when shown, then it says the vault's keys are to be replaced later, and offers the passphrase change and a password reminder (step 4)", async () => {
+    // Arrange
+    const { router } = show(
+      listed({
+        removal: { name: 'Phone', replacement: { state: 'deferred', keysDue: { vaultKey: true, contentKeyIds: [] } } },
+      }),
+    );
+    const said = screen.getByRole('status');
+
+    // Act
+    await userEvent.click(within(said).getByRole('link', { name: 'Change the vault passphrase' }));
+
+    // Assert
+    expect(said.textContent).toContain('Phone is removed: it is signed out.');
+    expect(said.textContent).toContain(
+      "The removed device held the vault's keys; replacing them comes with a later version.",
+    );
+    expect(said.textContent).toContain(
+      'If the device was lost or stolen, also change your account password, so it cannot be used to sign in again.',
+    );
+    expect(router.state.location.pathname).toBe(CHANGE_PASSPHRASE_PATH);
+  });
+
+  it("given an agent device removed, when shown, then it says its projects' keys are to be replaced later", () => {
+    // Act
+    show(
+      listed({
+        removal: {
+          name: 'Claude',
+          replacement: { state: 'deferred', keysDue: { vaultKey: false, contentKeyIds: ['project-1'] } },
+        },
+      }),
+    );
+
+    // Assert
+    expect(screen.getByRole('status').textContent).toContain(
+      "The removed device held its projects' keys; replacing them comes with a later version.",
+    );
+  });
+
+  it('given a device removed from an account without keys due, when shown, then no replacement is spoken of', () => {
+    // Act
+    show(listed({ removal: { name: 'Phone', replacement: { state: 'none' } } }));
+
+    // Assert
+    expect(screen.getByRole('status').textContent).not.toContain('replacing them');
+    expect(screen.queryByRole('link', { name: 'Change the vault passphrase' })).toBeNull();
+  });
+
+  it.each([
+    [
+      { kind: 'offline' } as const,
+      'Managing devices needs a connection to the server, and this device cannot reach it.',
+    ],
+    [
+      { kind: 'not-found' } as const,
+      'This account has no such device any more: it may have been removed from another device.',
+    ],
+    [
+      { kind: 'too-many-attempts', retryAfterSeconds: 90 } as const,
+      'Too many removals. Wait 90 seconds and try again.',
+    ],
+  ])('given the removal did nothing (%j), when shown, then it says why', (problem, text) => {
+    // Act
+    show(listed({ problem }));
+
+    // Assert
+    expect(screen.getByRole('alert').textContent).toBe(text);
+  });
+
+  it('given the list could not be read, when the User tries again, then it is read again', async () => {
+    // Arrange
+    const { load } = show({ state: 'failed', problem: { kind: 'offline' } });
+
+    // Act
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+
+    // Assert
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Managing devices needs a connection to the server, and this device cannot reach it.',
+    );
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+});

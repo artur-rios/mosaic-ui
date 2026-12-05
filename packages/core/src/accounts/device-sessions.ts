@@ -28,9 +28,18 @@ export interface DeviceSessionsOptions {
    * failure here does not stop the session reading as ended.
    */
   forget?: () => Promise<void>;
-  /** Told once a renewal finds the session ended (AF-01, AF-02), after the stored session is removed. */
-  onEnded?: () => void;
+  /**
+   * Told once the session is found ended, after the stored session is removed, with why: a renewal found it ended (AF-01,
+   * AF-02), or the server said so live (`end`).
+   */
+  onEnded?: (reason: SessionEndReason) => void;
 }
+
+/**
+ * Why the device's session ended under it: a renewal found it ended (UC-05 AF-01, AF-02), another device removed it
+ * (UC-14 step 5), or the account was closed from another device (UC-08 step 5).
+ */
+export type SessionEndReason = 'ended' | 'removed' | 'account-closed';
 
 const runNow: ExclusiveLock = (task) => task();
 
@@ -109,6 +118,23 @@ export class DeviceSessions {
     return (await this.renewFrom(session.renewalToken)).accessToken;
   }
 
+  /**
+   * Ends the session on this device because the server said it ended, live through the sync hub (UC-14 step 5, UC-08
+   * step 5): the stored session is removed with whatever `forget` removes, and `onEnded` told `reason`, as a renewal that
+   * finds it ended does. Nothing happens when the device holds no session any more: it was told already.
+   */
+  async end(reason: SessionEndReason): Promise<void> {
+    await this.lock(async () => {
+      if ((await this.options.store.load()) === null) {
+        return;
+      }
+      await this.options.store.clear();
+      // What could not be removed stays until the next sign-out; the session has ended all the same.
+      await this.options.forget?.().catch(() => undefined);
+      this.options.onEnded?.(reason);
+    });
+  }
+
   /** Renews the stored session now, whatever its access token's expiry; NotSignedInError when there is none. */
   async renew(): Promise<DeviceSession> {
     const session = await this.options.store.load();
@@ -149,7 +175,7 @@ export class DeviceSessions {
           await this.options.store.clear();
           // What could not be removed stays until the next sign-out; the session has ended all the same.
           await this.options.forget?.().catch(() => undefined);
-          this.options.onEnded?.();
+          this.options.onEnded?.('ended');
         } else if (error instanceof TooManyAttemptsError) {
           this.waitUntil = this.clock.now().getTime() + error.retryAfterSeconds * 1000;
         }

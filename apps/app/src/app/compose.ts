@@ -18,6 +18,7 @@ import { createUpdateStore } from '../stores/update-store';
 import { createVaultSetupStore } from '../stores/vault-setup-store';
 import { createVaultUnlockStore } from '../stores/vault-unlock-store';
 import { createChangePassphraseStore } from '../stores/change-passphrase-store';
+import { createDevicesStore } from '../stores/devices-store';
 import { createVaultRecoveryStore } from '../stores/vault-recovery-store';
 import type { AppContextValue } from './context';
 
@@ -127,6 +128,8 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
       closeAccount.getState().dismiss();
     },
   });
+  // Managing the account's devices (UC-14), from the account screen.
+  const devices = createDevicesStore({ management: services.deviceManagement });
   // Once the device holds no session, the sign-in screens start over rather than lead on to the vault as they did.
   // What the account screen showed is forgotten with it, and so is a vault being created or unlocked: the keys went too.
   function forgetSignIns() {
@@ -138,12 +141,28 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     changePassphrase.getState().reset();
     vaultRecovery.getState().reset();
     pairDevice.getState().cancel();
+    devices.getState().forget();
   }
-  // A renewal that finds the session ended (UC-05 AF-01, AF-02) asks to sign in again.
-  services.onSessionEnded(() => {
-    session.getState().end();
+  // A renewal that finds the session ended (UC-05 AF-01, AF-02), or the server saying live that another device removed
+  // this one (UC-14 step 5) or closed the account (UC-08 step 5), asks to sign in again, saying why.
+  services.onSessionEnded((reason) => {
+    session.getState().end(reason);
     forgetSignIns();
   });
+  // While the device is signed in it stays connected live, so the server can sign it out at once (UC-14 step 5).
+  const live = services.liveSignOut;
+  if (live !== null) {
+    session.subscribe((state, previous) => {
+      if (state.signedIn === previous.signedIn) {
+        return;
+      }
+      if (state.signedIn) {
+        live().start();
+      } else {
+        void live().stop();
+      }
+    });
+  }
   // A forgotten password is reset through the server (UC-04); the vault and its passphrase stay as they are.
   const passwordReset = createPasswordResetStore({ accounts: services.accounts });
   return {
@@ -166,6 +185,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
       vaultRecovery,
       addDevice,
       pairDevice,
+      devices,
     },
   };
 }
