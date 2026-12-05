@@ -254,6 +254,23 @@ describe('createNotesStore links (UC-21)', () => {
     expect(notesStore.getState().open?.jump).toMatchObject({ line: 2 });
   });
 
+  it('given backlinks or the link index that never answer, when a note is opened, then it opens all the same', async () => {
+    // Arrange
+    await note('Idea.md', '# Idea\n');
+    const never = new Promise<never>(() => undefined);
+    vi.spyOn(notes, 'backlinks').mockReturnValue(never);
+    vi.spyOn(notes, 'onLinksChanged').mockReturnValue(never);
+    const notesStore = createNotesStore({ notes: () => notes, sync: null });
+    await notesStore.getState().load();
+
+    // Act
+    await notesStore.getState().openNote('Idea.md');
+
+    // Assert
+    expect(notesStore.getState().open?.text).toBe('# Idea\n');
+    expect(notesStore.getState().backlinks).toBeNull();
+  });
+
   it('given backlinks that cannot be read, when the note opens, then they are said to be unavailable', async () => {
     // Arrange
     await note('Idea.md', '');
