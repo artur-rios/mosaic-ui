@@ -56,7 +56,11 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   data folder for the CLI. The local database keeps only their index and sync state. Signed in, the header links
   Notes (`/notes`): the vault folder's file tree, from which a note is created at the top or in a folder, blank or
   from a template of the templates folder (a setting of the device, chosen from the new-note form), and written in a
-  plain text editor until UC-19's.
+  Markdown editor (UC-19) that saves as you type, changing only the bytes of what was typed. Read (or Ctrl+E) shows
+  the note rendered, without running HTML or loading images.
+- Settings (`/settings`) hold this device's own settings, never synced: the writing mode, live preview (the default:
+  Markdown marks show only on the line being written) or edit mode (the Markdown as typed, with read mode a click
+  away), and whether the formatting toolbar shows (on by default).
 - The web version's image (`apps/app/web/Dockerfile`, built from the repository's root) serves the app, `/healthz`
   and the public pages: `/features`, `/prices`, `/terms`, `/refund-policy` and `/privacy`.
 
@@ -90,6 +94,8 @@ mosaic note create Idea --folder Projects --json
 mosaic note templates-folder Templates
 mosaic note create Standup --template Meeting
 mosaic note templates --json
+mosaic note edit Projects/Idea
+printf '# Plan\n' | mosaic note edit Plan --stdin --json --no-input
 mosaic sign-out --json
 ```
 
@@ -203,6 +209,17 @@ saying why; so does a template without a templates folder (`templates-folder-not
 `sync-pending` warning (`"synced":false`). `mosaic note templates-folder <folder>` sets the device's templates folder
 and `mosaic note templates` lists the names `--template` takes (`--json`: `{"folder","templates"}`). An agent device
 cannot create notes.
+
+`mosaic note edit <note>` writes a note: its path in the vault folder, in any case, `.md` optional (a path that is no
+note exits 2, `note-not-found`). Without options it opens `$VISUAL`, else `$EDITOR` (`EDITOR="code --wait"` works), on
+a private copy: a folder only the user can open and a file only the user can read (mode 0600), removed when the editor
+exits; the copy is the only place the text is written outside the vault folder. That needs a terminal: with
+`--no-input`, or without a terminal, it exits 2 naming `--from <file>` and `--stdin`, which take the text from a file
+or standard input instead. The note is saved only when its text changed, and only what changed is written: its line
+breaks, BOM and every other byte stay, even when the editor rewrote them on its own. A change the note had meanwhile
+is merged, or kept beside it as a conflict copy when on the same lines; then it syncs once (`--json`:
+`{"itemId","path","changed","outcome","conflictCopy","synced"}`, `outcome` being `unchanged`, `saved`, `merged` or
+`conflict-copy`). An agent device cannot edit notes.
 
 `mosaic sign-out` signs the CLI out: the server ends its device session, and its session and keys leave the keychain
 or the key file, with the account details `mosaic account` kept; the data folder stays. When the server cannot be reached it signs out all the same, and the session
