@@ -50,6 +50,13 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   admits. Changes wait in the device's database while it is offline. A hosted server with payments on refuses every
   upload until billing exists (M-09), so nothing syncs through it yet: the header says a subscription is needed and the
   changes wait on the device. A server with payments off syncs.
+- Notes (UC-18) are Markdown files of the device's vault folder: `Mosaic` in the user's Documents folder on Windows
+  and Linux (created when missing; the apps' file system access is limited to it), the app's own storage on Android
+  until a folder can be chosen (UC-54), the browser's private storage (OPFS) in the web version, and `vault` under the
+  data folder for the CLI. The local database keeps only their index and sync state. Signed in, the header links
+  Notes (`/notes`): the vault folder's file tree, from which a note is created at the top or in a folder, blank or
+  from a template of the templates folder (a setting of the device, chosen from the new-note form), and written in a
+  plain text editor until UC-19's.
 - The web version's image (`apps/app/web/Dockerfile`, built from the repository's root) serves the app, `/healthz`
   and the public pages: `/features`, `/prices`, `/terms`, `/refund-policy` and `/privacy`.
 
@@ -79,6 +86,10 @@ mosaic device list --json
 mosaic device remove <id> --yes
 mosaic sync --json
 mosaic sync status
+mosaic note create Idea --folder Projects --json
+mosaic note templates-folder Templates
+mosaic note create Standup --template Meeting
+mosaic note templates --json
 mosaic sign-out --json
 ```
 
@@ -181,6 +192,17 @@ on refuses every upload until billing exists) or a locked vault (`vault-locked`)
 `mosaic sync status` reports, from the data folder alone, how many
 items it holds, how many changes wait and which uploads were refused, and why (`--json`:
 `{"items","pending","rejected","failures":[{"itemId","name","reason"}]}`).
+
+`mosaic note create <name>` creates a note in the CLI's vault folder (`vault` under the data folder), at its top or
+in `--folder` (made when missing), blank or a copy of `--template`, then syncs once to upload it (`--json`:
+`{"itemId","path","synced"}`). The name gets its `.md` when it has none. A name or folder the vault folder cannot hold
+(empty, with `\ / : * ? " < > |` or a control character, a name Windows reserves, ending with a space or a period,
+longer than 255 bytes, or already used in that folder in any case) exits 2 (`name-invalid`, `folder-name-invalid`),
+saying why; so does a template without a templates folder (`templates-folder-not-set`) or not in it
+(`template-not-found`). When the server cannot be reached the note stays and uploads at the next `mosaic sync`, with a
+`sync-pending` warning (`"synced":false`). `mosaic note templates-folder <folder>` sets the device's templates folder
+and `mosaic note templates` lists the names `--template` takes (`--json`: `{"folder","templates"}`). An agent device
+cannot create notes.
 
 `mosaic sign-out` signs the CLI out: the server ends its device session, and its session and keys leave the keychain
 or the key file, with the account details `mosaic account` kept; the data folder stays. When the server cannot be reached it signs out all the same, and the session
