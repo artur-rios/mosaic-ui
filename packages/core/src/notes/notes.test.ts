@@ -10,8 +10,10 @@ import { createMemoryRecordStore } from '../testing/memory-record-store';
 import { MemoryRemote } from '../testing/memory-remote';
 import { MemoryVaultStore } from '../testing/memory-vault-store';
 import { randomKey } from '../vault/vault-crypto';
+import { AttachmentTooLargeError, ATTACHMENTS_FOLDER_KEY } from './attachments';
 import { EntryNameInvalidError, FolderNameInvalidError } from './entry-names';
 import {
+  AttachmentWriteFailedError,
   NoteWriteFailedError,
   Notes,
   TemplateNotFoundError,
@@ -571,6 +573,188 @@ describe('Notes.open and Notes.save (UC-19)', () => {
       await expect(saving).rejects.not.toHaveProperty('message', expect.stringMatching(/Secret|secret/u));
     },
   );
+});
+
+describe('Notes attachments (UC-23)', () => {
+  const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff]);
+
+  it('given a file picked for a note, when added, then it is copied into the attachments folder under its name, an attachment waiting to upload, and embedded by name (main flow)', async () => {
+    // Arrange
+    await file('Trip.md', '# Trip\n');
+
+    // Act
+    const added = await notes.addAttachment({ name: 'photo.png', content: PNG, note: 'Trip.md' });
+
+    // Assert
+    expect(added).toMatchObject({ path: 'attachments/photo.png', embed: '![[photo.png]]' });
+    expect(await vault.read('attachments/photo.png')).toEqual(PNG);
+    const item = await items.get(added.itemId);
+    expect(item).toMatchObject({ kind: 'attachment', name: 'attachments/photo.png', pending: true });
+    expect(item?.body).toEqual(PNG);
+  });
+
+  it('given a file of that name in the attachments folder in another case, when added, then it takes the next free numbered name', async () => {
+    // Arrange
+    await notes.addAttachment({ name: 'Photo.PNG', content: PNG, note: 'Trip.md' });
+
+    // Act
+    const added = await notes.addAttachment({ name: 'photo.png', content: new Uint8Array([1]), note: 'Trip.md' });
+
+    // Assert
+    expect(added).toMatchObject({ path: 'attachments/photo 1.png', embed: '![[photo 1.png]]' });
+    expect(await vault.read('attachments/Photo.PNG')).toEqual(PNG);
+  });
+
+  it('given a file of that name elsewhere in the vault, when added, then the embed is its full path, the shortest that finds it', async () => {
+    // Arrange
+    await file('Trips/Trip.md', '');
+    await file('Trips/photo.png', 'another');
+
+    // Act
+    const added = await notes.addAttachment({ name: 'photo.png', content: PNG, note: 'Trips/Trip.md' });
+
+    // Assert
+    expect(added.embed).toBe('![[attachments/photo.png]]');
+  });
+
+  it('given no attachments folder chosen, when asked, then it is "attachments" at the top of the vault', async () => {
+    // Act
+    const folder = await notes.attachmentsFolder();
+
+    // Assert
+    expect(folder).toBe('attachments');
+  });
+
+  it('given an attachments folder chosen, when a file is added, then it goes there, spelled as the vault spells it, and the setting stays on this device', async () => {
+    // Arrange
+    await file('media/old.png', 'x');
+    await notes.setAttachmentsFolder('/Media/Images/');
+
+    // Act
+    const added = await notes.addAttachment({ name: 'photo.png', content: PNG, note: 'Trip.md' });
+
+    // Assert
+    expect(await notes.attachmentsFolder()).toBe('Media/Images');
+    expect(added.path).toBe('media/Images/photo.png');
+    const rows = await store.db.select().from(appSetting);
+    expect(rows).toContainEqual({ key: ATTACHMENTS_FOLDER_KEY, value: 'Media/Images' });
+  });
+
+  it('given the top of the vault chosen as the attachments folder, when a file is added, then it goes at the top', async () => {
+    // Arrange
+    await notes.setAttachmentsFolder('/');
+
+    // Act
+    const added = await notes.addAttachment({ name: 'photo.png', content: PNG, note: 'Trip.md' });
+
+    // Assert
+    expect(await notes.attachmentsFolder()).toBe('');
+    expect(added.path).toBe('photo.png');
+  });
+
+  it('given an attachments folder chosen, when cleared, then it is "attachments" again; a name the vault cannot hold is refused', async () => {
+    // Arrange
+    await notes.setAttachmentsFolder('Media');
+
+    // Act
+    await notes.setAttachmentsFolder(null);
+    const invalid = notes.setAttachmentsFolder('Me:dia');
+
+    // Assert
+    expect(await notes.attachmentsFolder()).toBe('attachments');
+    await expect(invalid).rejects.toBeInstanceOf(FolderNameInvalidError);
+  });
+
+  it('given an item limit the remote said and a file larger than it once encrypted, when added, then it is refused before copying, saying the limit (AF-01)', async () => {
+    // Arrange
+    const limited = new Notes({
+      vault: () => Promise.resolve(vault),
+      items: () => Promise.resolve(items),
+      sync: {
+        save: engine.save.bind(engine),
+        rename: engine.rename.bind(engine),
+        item: engine.item.bind(engine),
+        knownItemLimit: () => 100,
+      },
+      settings: () => Promise.resolve(store),
+    });
+
+    // Act
+    const adding = limited.addAttachment({ name: 'video.mp4', content: new Uint8Array(100), note: 'Trip.md' });
+
+    // Assert
+    await expect(adding).rejects.toBeInstanceOf(AttachmentTooLargeError);
+    await expect(adding).rejects.toMatchObject({ limitBytes: 100 });
+    expect(await vault.list()).toEqual([]);
+    expect(await items.all()).toEqual([]);
+  });
+
+  it('given an item limit the remote said and a file within it, when added, then it is added', async () => {
+    // Arrange
+    const limited = new Notes({
+      vault: () => Promise.resolve(vault),
+      items: () => Promise.resolve(items),
+      sync: {
+        save: engine.save.bind(engine),
+        rename: engine.rename.bind(engine),
+        item: engine.item.bind(engine),
+        knownItemLimit: () => 1000,
+      },
+      settings: () => Promise.resolve(store),
+    });
+
+    // Act
+    const added = await limited.addAttachment({ name: 'photo.png', content: PNG, note: 'Trip.md' });
+
+    // Assert
+    expect(added.path).toBe('attachments/photo.png');
+  });
+
+  it('given a locked vault, when a file is added, then it fails as locked and nothing is written', async () => {
+    // Arrange
+    const locked = new Notes({
+      vault: () => Promise.resolve(vault),
+      items: () => Promise.resolve(items),
+      sync: new SyncEngine({
+        remote: () => new MemoryRemote(),
+        items: () => Promise.resolve(items),
+        keys: () => Promise.resolve(null),
+        device: () => Promise.resolve(null),
+      }),
+      settings: () => Promise.resolve(store),
+    });
+
+    // Act
+    const adding = locked.addAttachment({ name: 'photo.png', content: PNG, note: 'Trip.md' });
+
+    // Assert
+    await expect(adding).rejects.toMatchObject({ code: 'vault-locked' });
+    expect(await vault.list()).toEqual([]);
+  });
+
+  it('given the copy fails to be written, when a file is added, then it fails saying why without naming it', async () => {
+    // Arrange
+    vi.spyOn(engine, 'save').mockRejectedValueOnce(Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }));
+
+    // Act
+    const adding = notes.addAttachment({ name: 'Secret.png', content: PNG, note: 'Trip.md' });
+
+    // Assert
+    await expect(adding).rejects.toBeInstanceOf(AttachmentWriteFailedError);
+    await expect(adding).rejects.toMatchObject({ code: 'attachment-write-failed', problem: 'disk-full' });
+    await expect(adding).rejects.not.toHaveProperty('message', expect.stringMatching(/Secret/u));
+  });
+
+  it('given an attachment, when its file is read, then answers its bytes as they are', async () => {
+    // Arrange
+    const added = await notes.addAttachment({ name: 'photo.png', content: PNG, note: 'Trip.md' });
+
+    // Act
+    const bytes = await notes.readFile(added.path);
+
+    // Assert
+    expect(bytes).toEqual(PNG);
+  });
 });
 
 describe('Notes writing settings (FR-NO-07)', () => {

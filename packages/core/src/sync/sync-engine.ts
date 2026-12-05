@@ -17,7 +17,8 @@ import {
 import type { LiveConnection, Unsubscribe } from '../remotes/live-connection';
 import type { ItemRevision, Remote } from '../remotes/remote';
 import { randomUuid } from '../vault/content-keys';
-import { decryptItem, encryptItem, ItemUnreadableError, type ItemPlaintext } from './item-envelope';
+import { ATTACHMENT_KIND } from '../notes/attachments';
+import { decryptItem, encryptItem, encryptedItemSize, ItemUnreadableError, type ItemPlaintext } from './item-envelope';
 import { BUILT_IN_ITEM_KINDS, mergeItems, type ItemKinds } from './item-merge';
 import { checkRevision } from './revision-check';
 import { signRevision } from './revision-signature';
@@ -194,6 +195,19 @@ function isOffline(error: unknown): boolean {
   return error instanceof RemoteUnavailableError || error instanceof RemoteTimeoutError;
 }
 
+/**
+ * The name of an item's conflict copy (UC-16): `<name> <tag>`, the tag before an attachment's extension, so the copy
+ * stays a file of its type in the vault folder.
+ */
+function conflictCopyItemName(item: LocalItem, tag: string): string {
+  const slash = item.name.lastIndexOf('/');
+  const dot = item.name.lastIndexOf('.');
+  if (item.kind === ATTACHMENT_KIND && dot > slash + 1) {
+    return `${item.name.slice(0, dot)} ${tag}${item.name.slice(dot)}`;
+  }
+  return `${item.name} ${tag}`;
+}
+
 function plaintextOf(item: LocalItem): ItemPlaintext {
   return { kind: item.kind, name: item.name, body: item.body };
 }
@@ -247,6 +261,8 @@ export class SyncEngine {
   private pushTimer: ReturnType<typeof setTimeout> | undefined;
   /** The remote's device list, which signatures are checked against (AF-08), and when it was read. */
   private deviceList: { list: Signers; at: number } | null = null;
+  /** The item limit the remote said when it last refused an item as too large (AF-05); null before. */
+  private itemLimit: { bytes: number; paymentsEnabled: boolean } | null = null;
 
   /** The changes waiting to upload, which signing out warns about (UC-06 AF-01). */
   readonly pendingUploads: PendingUploads = {
@@ -279,6 +295,15 @@ export class SyncEngine {
   onRemoteChange(listener: (change: RemoteChange) => void): Unsubscribe {
     this.remoteListeners.add(listener);
     return () => this.remoteListeners.delete(listener);
+  }
+
+  /**
+   * The item limit the remote said when it refused an item as too large (AF-05, FR-SY-13), in bytes of encrypted
+   * content; null while it has said none since this engine started or was cleared. A remote names its limit only then,
+   * so a file larger than it is refused before it is added (UC-23 AF-01) and not sent again while it waits.
+   */
+  knownItemLimit(): number | null {
+    return this.itemLimit?.bytes ?? null;
   }
 
   /** The device's items, the earliest changed first. */
@@ -465,6 +490,7 @@ export class SyncEngine {
     this.sessionRejections.clear();
     this.failureDetails.clear();
     this.deviceList = null;
+    this.itemLimit = null;
     this.current = { status: 'idle', pending: 0, rejected: 0, failure: null, lastSyncedAt: null };
     this.emit();
   }
@@ -778,7 +804,7 @@ export class SyncEngine {
     await items.put({
       ...local,
       itemId: this.newId(),
-      name: `${local.name} (conflict copy from ${own?.name ?? 'this device'}, ${date})`,
+      name: conflictCopyItemName(local, `(conflict copy from ${own?.name ?? 'this device'}, ${date})`),
       revision: null,
       base: null,
       pending: true,
@@ -811,6 +837,15 @@ export class SyncEngine {
       const key = ring.keys.get(local.contentKeyId);
       if (key === undefined) {
         await this.fail(local, 'key-unknown');
+        return 'next';
+      }
+      if (this.itemLimit !== null && encryptedItemSize(plaintextOf(local)) > this.itemLimit.bytes) {
+        // Refused already at this size: it waits, failing, without being sent again.
+        this.failureDetails.set(local.itemId, {
+          itemBytes: this.itemLimit.bytes,
+          paymentsEnabled: this.itemLimit.paymentsEnabled,
+        });
+        await this.fail(local, 'item-too-large');
         return 'next';
       }
       const content = await encryptItem(key, local.itemId, local.contentKeyId, plaintextOf(local));
@@ -909,6 +944,9 @@ export class SyncEngine {
       return 'stop';
     }
     if (error instanceof ItemTooLargeError) {
+      if (error.itemBytes !== null) {
+        this.itemLimit = { bytes: error.itemBytes, paymentsEnabled: error.paymentsEnabled };
+      }
       this.failureDetails.set(local.itemId, { itemBytes: error.itemBytes, paymentsEnabled: error.paymentsEnabled });
       await this.fail(local, 'item-too-large');
       return 'next';

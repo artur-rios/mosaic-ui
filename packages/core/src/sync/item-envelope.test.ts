@@ -1,13 +1,25 @@
 import { describe, expect, it } from 'vitest';
 
 import { randomKey } from '../vault/vault-crypto';
-import { decryptItem, encryptItem, ItemUnreadableError, itemAdditionalData } from './item-envelope';
+import { decryptItem, encryptItem, encryptedItemSize, ItemUnreadableError, itemAdditionalData } from './item-envelope';
 
 const ITEM = '0b6f8c55-4a3e-4f0e-9a51-6f3c2b1d7e90';
 const KEY_ID = 'a1111111-0000-4000-8000-000000000000';
 const TEXT = new TextEncoder();
 
 describe('item envelope', () => {
+  it('given an item, when its encrypted size is asked before encrypting, then it is the size of its content once encrypted', async () => {
+    // Arrange
+    const key = await randomKey();
+    const item = { kind: 'attachment', name: 'attachments/café.png', body: new Uint8Array(1000) };
+
+    // Act
+    const size = encryptedItemSize(item);
+
+    // Assert
+    expect(size).toBe((await encryptItem(key, ITEM, KEY_ID, item)).length);
+  });
+
   it('given an item, when encrypted and decrypted with its key, then its kind, name and body come back', async () => {
     const key = await randomKey();
     const body = TEXT.encode('# Groceries\n\n- milk\n');

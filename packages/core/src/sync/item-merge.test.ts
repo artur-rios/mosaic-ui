@@ -12,6 +12,7 @@ describe('mergeItems', () => {
   it('given the built-in kinds, when their strategies are asked, then notes merge three-way, records by field and files as copies', () => {
     expect(BUILT_IN_ITEM_KINDS.strategyOf('note')).toBe('three-way');
     expect(BUILT_IN_ITEM_KINDS.strategyOf('record')).toBe('fields');
+    expect(BUILT_IN_ITEM_KINDS.strategyOf('attachment')).toBe('conflict-copy');
     expect(BUILT_IN_ITEM_KINDS.strategyOf('file')).toBe('conflict-copy');
     expect(BUILT_IN_ITEM_KINDS.strategyOf('drawing')).toBe('conflict-copy');
     expect(BUILT_IN_ITEM_KINDS.strategyOf('folder')).toBe('name');

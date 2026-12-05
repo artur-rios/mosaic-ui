@@ -25,7 +25,7 @@ export const BUILT_IN_ITEM_KINDS: ItemKinds = itemKinds({
   note: 'three-way',
   record: 'fields',
   folder: 'name',
-  file: 'conflict-copy',
+  attachment: 'conflict-copy',
 });
 
 export type ItemMerge =

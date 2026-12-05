@@ -2,6 +2,7 @@ import { and, asc, eq, inArray, isNotNull } from 'drizzle-orm';
 
 import { loadSodium } from '../crypto/sodium';
 import { fromBase64, sameBytes, toBase64, toHex } from '../encoding';
+import { ATTACHMENT_KIND } from '../notes/attachments';
 import { sameEntryName } from '../notes/entry-names';
 import { systemClock, type Clock } from '../platform/clock';
 import { VaultFileNotFoundError, VaultPathTakenError } from '../storage/errors';
@@ -71,10 +72,17 @@ export interface SyncItems {
 const CURSOR_KEY = 'sync.cursor';
 
 /**
- * The kinds whose body is a file of the vault folder: notes (UC-18). Drawings and attachments join them with their use
- * cases (UC-23, UC-26).
+ * The kinds whose body is a file of the vault folder: notes (UC-18) and attachments (UC-23). Drawings join them with
+ * their use case (UC-26).
  */
-export const VAULT_FILE_KINDS: ReadonlySet<string> = new Set(['note']);
+export const VAULT_FILE_KINDS: ReadonlySet<string> = new Set(['note', ATTACHMENT_KIND]);
+
+/**
+ * The kinds whose merge base keeps only its name (the System Requirements Document's §4.15: the merge base is for
+ * notes): a file merges by keeping both versions (UC-16 AF-01), never by its bytes, so a second copy of them, perhaps
+ * of many megabytes, would only weigh on the database.
+ */
+const NAME_ONLY_BASE_KINDS: ReadonlySet<string> = new Set([ATTACHMENT_KIND]);
 
 /**
  * The kind of a folder the User made (UC-20): an item named by the folder's path, with no body, so that an empty folder
@@ -132,7 +140,7 @@ function toRow(item: LocalItem, inVault: boolean): Row {
     trashedAt: item.trashedAt === null ? null : item.trashedAt.getTime(),
     revision: item.revision,
     baseName: item.base?.name ?? null,
-    baseBody: item.base === null ? null : toBase64(item.base.body),
+    baseBody: item.base === null ? null : NAME_ONLY_BASE_KINDS.has(item.kind) ? '' : toBase64(item.base.body),
     pending: item.pending ? 1 : 0,
     changedAt: item.changedAt.getTime(),
     rejection: item.rejection,
@@ -223,6 +231,10 @@ export class RecordStoreSyncItems implements SyncItems {
     return rows.map(stateOf);
   }
 
+  /**
+   * The waiting changes, but for a file whose bytes are gone (another app removed it) and whose merge base keeps none:
+   * it waits, rather than upload an empty file over every device's copy.
+   */
   async pending(): Promise<LocalItem[]> {
     await this.settled();
     const rows = await this.store.db
@@ -230,7 +242,10 @@ export class RecordStoreSyncItems implements SyncItems {
       .from(syncItem)
       .where(eq(syncItem.pending, 1))
       .orderBy(asc(syncItem.changedAt), asc(syncItem.itemId));
-    return Promise.all(rows.map((row) => this.itemOf(row)));
+    const read = await Promise.all(rows.map((row) => this.read(row)));
+    return read
+      .filter(({ item, missing }) => !(missing && NAME_ONLY_BASE_KINDS.has(item.kind)))
+      .map(({ item }) => item);
   }
 
   async countPending(): Promise<number> {
@@ -329,15 +344,20 @@ export class RecordStoreSyncItems implements SyncItems {
 
   /** The item of a row, its body read from its file when it is one; a file gone missing reads as the merge base. */
   private async itemOf(row: Row): Promise<LocalItem> {
+    return (await this.read(row)).item;
+  }
+
+  /** The item of a row, and whether its file is gone. */
+  private async read(row: Row): Promise<{ item: LocalItem; missing: boolean }> {
     if (row.body !== null) {
-      return fromRow(row, fromBase64(row.body));
+      return { item: fromRow(row, fromBase64(row.body)), missing: false };
     }
     const index = await this.indexed(row.itemId);
     // A rename stopped after the file moved and before the index followed finds it at the item's name.
     const paths = index === undefined ? [] : index.path === row.name ? [index.path] : [index.path, row.name];
     for (const path of paths) {
       try {
-        return fromRow(row, await this.vault.read(path));
+        return { item: fromRow(row, await this.vault.read(path)), missing: false };
       } catch (error) {
         if (!(error instanceof VaultFileNotFoundError)) {
           throw error;
@@ -345,7 +365,7 @@ export class RecordStoreSyncItems implements SyncItems {
       }
     }
     // Another app removed the file; picking that up as a deletion is UC-17's.
-    return fromRow(row, row.baseBody === null ? new Uint8Array() : fromBase64(row.baseBody));
+    return { item: fromRow(row, row.baseBody === null ? new Uint8Array() : fromBase64(row.baseBody)), missing: true };
   }
 
   private belongsInVault(item: LocalItem): boolean {
