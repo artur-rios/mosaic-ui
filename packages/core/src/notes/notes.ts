@@ -34,6 +34,7 @@ import { noteHeadings, type NoteHeading } from './headings';
 import { LinkTargets } from './links';
 import type { Backlink, NoteIndex, NoteSearchOptions, NoteSearchResults, OutgoingLink, TagCount } from './note-index';
 import { NoteDocument } from './note-document';
+import { NotePins, type PinChange, type PinnedNote } from './note-pins';
 import {
   isShownPath,
   namesIn,
@@ -277,8 +278,11 @@ const SAVE_ATTEMPTS = 4;
 export interface NotesOptions {
   /** The vault folder (UC-18: the platform's, until UC-54 lets the User choose). */
   vault: () => Promise<VaultStore>;
-  /** The vault index, which says which item a file is, and the folders that are items (UC-20). */
-  items: () => Promise<Pick<RecordStoreSyncItems, 'itemAt' | 'folders' | 'files'>>;
+  /**
+   * The vault index, which says which item a file is, the folders that are items (UC-20), and the records of the notes'
+   * pins with where their notes stand (UC-24).
+   */
+  items: () => Promise<Pick<RecordStoreSyncItems, 'itemAt' | 'folders' | 'files' | 'ofKind' | 'summary'>>;
   /**
    * Saving a note's change or an item's new name, which queues its upload (UC-15), and the item limit the remote said
    * when it last refused an item as too large, which an attachment is checked against too (UC-23 AF-01).
@@ -421,9 +425,11 @@ export function noteForLink(path: string, source: string): NoteForLink | null {
  */
 export class Notes {
   private readonly organizer: VaultOrganizer;
+  private readonly pins: NotePins;
 
   constructor(private readonly options: NotesOptions) {
     this.organizer = new VaultOrganizer(options);
+    this.pins = new NotePins(options);
   }
 
   /**
@@ -464,6 +470,40 @@ export class Notes {
    */
   move(path: string, folder: string): Promise<OrganizeResult> {
     return this.organizer.move(path, folder);
+  }
+
+  /**
+   * The pinned notes (UC-24, FR-NO-18), by title without case, then by path: what the Today dashboard lists among its
+   * notes (UC-38 step 4). A deleted note is never among them (AF-02).
+   */
+  pinnedNotes(): Promise<PinnedNote[]> {
+    return this.pins.pinned();
+  }
+
+  /** Whether the note at `path` is pinned (UC-24). */
+  isPinned(path: string): Promise<boolean> {
+    return this.pins.isPinned(path);
+  }
+
+  /**
+   * Pins the note at `path` (UC-24 steps 1 and 2): a record naming its item, which waits to upload; or unpins it when it
+   * is pinned (AF-01). NotANoteError for another file, EntryNotFoundError when nothing is there.
+   */
+  togglePin(path: string): Promise<PinChange> {
+    return this.pins.toggle(path);
+  }
+
+  /** Pins or unpins the note at `path`, as asked; nothing changes when it already is. Errors as `togglePin`. */
+  setPinned(path: string, pinned: boolean): Promise<PinChange> {
+    return this.pins.set(path, pinned);
+  }
+
+  /**
+   * Releases the pins of deleted notes (AF-02): in the Trash, here or by another device's change, or removed from the
+   * vault folder by another app. Answers how many pinned notes were released; their release waits to upload.
+   */
+  reconcilePins(): Promise<number> {
+    return this.pins.reconcile();
   }
 
   /** Finishes an organizing operation a stop left part way (a crash, a closed tab), when there is one. */

@@ -78,6 +78,10 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   link to any other file opens it with the system, or downloads it on the web. Programs and scripts are never
   started. A file larger than the account's item limit, which the app reads with the account's details once signed
   in, is refused before it is copied.
+- Pinned notes (UC-24): Pin, beside Rename and Move in the file tree and beside Read on the open note, pins a note;
+  on a pinned note the same action says Unpin. The pinned notes show by name in a Pinned section above the file tree
+  and are marked in it, on every device: a pin syncs as an encrypted record of its own that follows the note through
+  renames, moves and edits. A note deleted, on any device or by another app, loses its pin.
 - The web version's image (`apps/app/web/Dockerfile`, built from the repository's root) serves the app, `/healthz`
   and the public pages: `/features`, `/prices`, `/terms`, `/refund-policy` and `/privacy`.
 
@@ -115,6 +119,9 @@ mosaic note edit Projects/Idea
 printf '# Plan\n' | mosaic note edit Plan --stdin --json --no-input
 mosaic note attach Projects/Idea ~/Downloads/sketch.png --json
 mosaic note attachments-folder Media
+mosaic note pin Projects/Plan --json
+mosaic note unpin Projects/Plan
+mosaic note pinned
 mosaic folder create Projects
 mosaic note move Idea Projects --json
 mosaic note rename Projects/Idea Plan
@@ -261,6 +268,15 @@ is copied, and the command exits 8 (`attachment-too-large`) naming the limit. Wh
 that does not say it, nothing kept), a file larger than the server's item limit is copied but not uploaded: it stays on
 this device and the command exits 8 (`item-too-large`) naming the limit. An unreachable server leaves both waiting
 with a `sync-pending` warning. An agent device cannot add files to notes.
+
+`mosaic note pin <note>` pins a note and `mosaic note unpin <note>` unpins it: each syncs first, so it acts on the
+pin as every device left it, leaves a note already as asked as it is (`"changed":false`, exit 0), and syncs again to
+upload the change (`--json`: `{"itemId","path","pinned","changed","synced"}`). The pin names the note's item, so it
+follows the note when it is renamed or moved. `mosaic note pinned` lists the pinned notes by name after one sync, the
+list the Today dashboard will show (`--json`: `{"notes":[{"itemId","path","title"}]}`); the pins of notes deleted since,
+on any device or by another app, are removed first and that uploaded. An unreachable server leaves a change waiting
+with a `sync-pending` warning, and the list as this device last synced it with a `notes-out-of-date` warning. An agent
+device cannot pin notes.
 
 `mosaic folder create <path>` makes an empty folder in the vault folder, its parents with it, and syncs once so every
 device has it (`--json`: `{"itemId","path","synced"}`). `mosaic note rename <note> <name>` and

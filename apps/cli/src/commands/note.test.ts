@@ -1,4 +1,5 @@
 import {
+  Notes,
   AgentDeviceRefusedError,
   AgentKeyStore,
   DeviceSessionStore,
@@ -54,6 +55,10 @@ import {
   formatNoteTags,
   noteTags,
   searchNotes,
+  formatNotePinned,
+  formatPinnedNotes,
+  pinNote,
+  pinnedNotes,
 } from './note';
 
 const KEY_ID = 'c3333333-0000-4000-8000-000000000000';
@@ -1525,5 +1530,202 @@ describe('formatNoteAttached and formatAttachmentsFolder', () => {
     ['', 'Files added to notes go to the top of the vault folder.'],
   ])('given the folder %j, when shown, then it says where files go', (folder, shown) => {
     expect(formatAttachmentsFolder({ folder })).toBe(shown);
+  });
+});
+
+describe('note pins (UC-24, FR-CL-02)', () => {
+  /** A CLI whose vault holds notes, every one synced, so the phone has them too. */
+  async function pinning(paths: readonly string[]) {
+    const env = await setup();
+    for (const path of paths) {
+      await env.cli.engine.save({ kind: 'note', name: path, body: encoder.encode('text') });
+    }
+    await env.cli.engine.sync();
+    await env.phone.engine.sync();
+    return env;
+  }
+
+  /** The notes of a device, as the app reads them there. */
+  function notesOf(device: Awaited<ReturnType<typeof deviceOf>>): Notes {
+    const items = new RecordStoreSyncItems(device.store, { vault: device.vault });
+    return new Notes({
+      vault: () => Promise.resolve(device.vault),
+      items: () => Promise.resolve(items),
+      sync: device.engine,
+      settings: () => Promise.resolve(device.store),
+    });
+  }
+
+  it('given a note, when pinned, then the pin is uploaded and the phone lists it among its pinned notes (main flow)', async () => {
+    // Arrange
+    const { phone, services } = await pinning(['Work/Plan.md']);
+
+    // Act
+    const report = await pinNote(services, warn, { note: 'work/plan', pinned: true });
+
+    // Assert
+    expect(report).toEqual({
+      itemId: expect.any(String) as string,
+      path: 'Work/Plan.md',
+      pinned: true,
+      changed: true,
+      synced: true,
+    });
+    await phone.engine.sync();
+    expect(await notesOf(phone).pinnedNotes()).toEqual([
+      { itemId: report.itemId, path: 'Work/Plan.md', title: 'Plan' },
+    ]);
+  });
+
+  it('given a note pinned on the phone that this CLI has not synced, when pinned or unpinned here, then it acts on the pin as the phone left it', async () => {
+    // Arrange
+    const { phone, services } = await pinning(['Plan.md']);
+    await notesOf(phone).setPinned('Plan.md', true);
+    await phone.engine.sync();
+
+    // Act
+    const pinned = await pinNote(services, warn, { note: 'Plan', pinned: true });
+    const unpinned = await pinNote(services, warn, { note: 'Plan', pinned: false });
+
+    // Assert
+    expect(pinned).toMatchObject({ pinned: true, changed: false, synced: true });
+    expect(unpinned).toMatchObject({ pinned: false, changed: true, synced: true });
+    await phone.engine.sync();
+    expect(await notesOf(phone).isPinned('Plan.md')).toBe(false);
+  });
+
+  it('given pinned notes, one renamed on the phone, when listed, then they come by title at their paths now', async () => {
+    // Arrange
+    const { cli, phone, services } = await pinning(['zebra.md', 'Work/Plan.md', 'Idea.md']);
+    await pinNote(services, warn, { note: 'zebra', pinned: true });
+    await pinNote(services, warn, { note: 'Work/Plan', pinned: true });
+    await phone.engine.sync();
+    await notesOf(phone).rename('Work/Plan.md', 'Apple');
+    await phone.engine.sync();
+
+    // Act
+    const report = await pinnedNotes(services, warn);
+
+    // Assert
+    const items = new RecordStoreSyncItems(cli.store, { vault: cli.vault });
+    expect(report).toEqual({
+      notes: [
+        { itemId: await items.itemAt('Work/Apple.md'), path: 'Work/Apple.md', title: 'Apple' },
+        { itemId: await items.itemAt('zebra.md'), path: 'zebra.md', title: 'zebra' },
+      ],
+    });
+  });
+
+  it('given a pinned note the phone put in the Trash, when listed, then it is not among them and its pin is released and uploaded (AF-02)', async () => {
+    // Arrange
+    const { phone, services } = await pinning(['Plan.md', 'Idea.md']);
+    await pinNote(services, warn, { note: 'Plan', pinned: true });
+    await pinNote(services, warn, { note: 'Idea', pinned: true });
+    await phone.engine.sync();
+    const phoneItems = new RecordStoreSyncItems(phone.store, { vault: phone.vault });
+    const itemId = (await phoneItems.itemAt('Plan.md')) ?? '';
+    await phone.engine.save({
+      itemId,
+      kind: 'note',
+      name: 'Plan.md',
+      body: encoder.encode('text'),
+      trashedAt: new Date(),
+    });
+    await phone.engine.sync();
+
+    // Act
+    const report = await pinnedNotes(services, warn);
+
+    // Assert
+    expect(report.notes.map((note) => note.path)).toEqual(['Idea.md']);
+    const pins = await phoneItems.ofKind('pin');
+    await phone.engine.sync();
+    expect((await phoneItems.ofKind('pin')).filter((pin) => pin.trashedAt !== null)).toHaveLength(1);
+    expect(pins.filter((pin) => pin.trashedAt !== null)).toHaveLength(0);
+  });
+
+  it('given no pinned note, when listed, then the list is empty', async () => {
+    // Arrange
+    const { services } = await pinning(['Plan.md']);
+
+    // Act
+    const report = await pinnedNotes(services, warn);
+
+    // Assert
+    expect(report).toEqual({ notes: [] });
+  });
+
+  it('given a path no note has, when pinned, then it fails with note-not-found, exit 2', async () => {
+    // Arrange
+    const { services } = await pinning([]);
+
+    // Act
+    const act = pinNote(services, warn, { note: 'Nothing', pinned: true });
+
+    // Assert
+    await expect(act).rejects.toMatchObject({ code: 'note-not-found' });
+    expect(exitCodeFor('note-not-found')).toBe(2);
+  });
+
+  it.each([
+    ['pin', (s: Services) => pinNote(s, warn, { note: 'Plan', pinned: true })],
+    ['unpin', (s: Services) => pinNote(s, warn, { note: 'Plan', pinned: false })],
+    ['pinned', (s: Services) => pinnedNotes(s, warn)],
+  ])('given an agent device, when %s runs, then it is refused', async (_name, run) => {
+    // Arrange
+    const { services } = await setup({ holds: 'agent' });
+
+    // Act
+    const act = run(services);
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(AgentDeviceRefusedError);
+  });
+
+  it('given the server unreachable, when a note is pinned, then it is pinned here, waits to upload, and the warning names nothing', async () => {
+    // Arrange
+    const env = await pinning(['Secret plan.md']);
+    env.remote.failNext('listChanges', new RemoteUnavailableError());
+    env.remote.failNext('listChanges', new RemoteUnavailableError());
+    const warned = vi.fn();
+
+    // Act
+    const report = await pinNote(env.services, warned, { note: 'Secret plan', pinned: true });
+
+    // Assert
+    expect(report).toMatchObject({ pinned: true, changed: true, synced: false });
+    expect(warned).toHaveBeenCalledWith('sync-pending', expect.stringContaining('next sync') as string);
+    expect(JSON.stringify(warned.mock.calls)).not.toMatch(/secret|Secret/u);
+  });
+});
+
+describe('formatNotePinned and formatPinnedNotes', () => {
+  it.each([
+    [true, true, true, 'Pinned Plan.md and uploaded the pin.'],
+    [true, true, false, 'Pinned Plan.md.'],
+    [true, false, true, 'Plan.md was already pinned.'],
+    [false, true, true, 'Unpinned Plan.md and uploaded the change.'],
+    [false, true, false, 'Unpinned Plan.md.'],
+    [false, false, true, 'Plan.md was not pinned.'],
+  ])(
+    'given pinned %s, changed %s and synced %s, when shown, then it says what was done',
+    (pinned, changed, synced, shown) => {
+      expect(formatNotePinned({ itemId: 'i', path: 'Plan.md', pinned, changed, synced })).toBe(shown);
+    },
+  );
+
+  it('given pinned notes, when shown, then each path is on its line', () => {
+    expect(
+      formatPinnedNotes({
+        notes: [
+          { itemId: 'a', path: 'Idea.md', title: 'Idea' },
+          { itemId: 'b', path: 'Work/Plan.md', title: 'Plan' },
+        ],
+      }),
+    ).toBe('Pinned notes:\n  Idea.md\n  Work/Plan.md');
+  });
+
+  it('given no pinned note, when shown, then it says so and how to pin one', () => {
+    expect(formatPinnedNotes({ notes: [] })).toBe('No note is pinned: pin one with `mosaic note pin <note>`.');
   });
 });

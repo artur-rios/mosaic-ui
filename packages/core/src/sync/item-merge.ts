@@ -1,3 +1,4 @@
+import { PIN_KIND } from '../notes/pins';
 import { mergeFields, readFieldRecord, writeFieldRecord } from './field-merge';
 import type { ItemPlaintext } from './item-envelope';
 import { mergeText, type MergeLabels } from './three-way-merge';
@@ -24,6 +25,8 @@ export function itemKinds(strategies: Readonly<Record<string, MergeStrategy>>): 
 export const BUILT_IN_ITEM_KINDS: ItemKinds = itemKinds({
   note: 'three-way',
   record: 'fields',
+  // A note's pin (UC-24): a record.
+  [PIN_KIND]: 'fields',
   folder: 'name',
   attachment: 'conflict-copy',
 });

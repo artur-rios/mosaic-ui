@@ -29,6 +29,7 @@ import {
   type NoteTemplates,
   type NoteWriteProblem,
   type OrganizeResult,
+  type PinnedNote,
   type RemoteChange,
   type SyncState,
   type VaultTreeFolder,
@@ -76,6 +77,12 @@ export type OrganizeForm =
 export type Organized =
   | { action: 'created'; path: string }
   | { action: 'renamed' | 'moved'; from: string; to: string; links: number; notes: number };
+
+/** What the last pin action did (UC-24): the note at `path` is pinned now, or unpinned (AF-01). */
+export interface PinChangeShown {
+  path: string;
+  pinned: boolean;
+}
 
 /**
  * What following a link found instead of a note to open (UC-21): the heading it names is not in the note, which opened at
@@ -169,6 +176,17 @@ export interface NotesState {
   attachmentsFolder: string;
   /** Why the last choice of the attachments folder did nothing. */
   attachmentsFolderProblem: NotesProblem | null;
+  /** The pinned notes (UC-24), by title, read with the tree: never a deleted note's (AF-02). */
+  pinned: PinnedNote[];
+  /** What the last pin action did. */
+  pinChange: PinChangeShown | null;
+  /** Why the last pin action did nothing. */
+  pinProblem: NotesProblem | null;
+  /**
+   * Pins the note at `path`, or unpins it when it is pinned (UC-24 steps 1 and 2, AF-01); answers whether it did, else
+   * `pinProblem` says why.
+   */
+  togglePin: (path: string) => Promise<boolean>;
   /** Reads the tree, the templates and the writing settings. */
   load: () => Promise<void>;
   /** Opens the new-note form on `folder` (`''`: the vault's root). */
@@ -366,7 +384,16 @@ export function createNotesStore({
 
     const withTree = async (service: Notes) => {
       const tree = await service.tree();
-      set({ tree, folders: foldersOf(tree), loadProblem: null, targets: targetsOf(tree) });
+      const pinned = await service.pinnedNotes();
+      set({ tree, folders: foldersOf(tree), loadProblem: null, targets: targetsOf(tree), pinned });
+    };
+
+    /**
+     * Releases the pins of notes deleted since (UC-24 AF-02): put in the Trash by a sync, or removed by another app. What
+     * cannot be released now (a locked vault) is tried at the next reading; the pinned notes never list them meanwhile.
+     */
+    const releasePins = async (service: Notes) => {
+      await service.reconcilePins().catch(() => 0);
     };
 
     /** Each jump asked for has its own number, so the same line asked again jumps again. */
@@ -515,7 +542,7 @@ export function createNotesStore({
       if (notes === null || get().busy) {
         return false;
       }
-      set({ busy: true, organizeProblem: null });
+      set({ busy: true, organizeProblem: null, pinChange: null });
       try {
         await get().flush();
         const service = notes();
@@ -591,6 +618,9 @@ export function createNotesStore({
       attachProblem: null,
       attachmentsFolder: DEFAULT_ATTACHMENTS_FOLDER,
       attachmentsFolderProblem: null,
+      pinned: [],
+      pinChange: null,
+      pinProblem: null,
 
       async load() {
         if (notes === null) {
@@ -599,6 +629,7 @@ export function createNotesStore({
         try {
           const service = notes();
           void watchLinks(service);
+          await releasePins(service);
           await withTree(service);
           set({
             templates: await service.templates(),
@@ -665,6 +696,24 @@ export function createNotesStore({
 
       cancelCreating() {
         set({ creating: null, createProblem: null });
+      },
+
+      async togglePin(path) {
+        if (notes === null || get().busy) {
+          return false;
+        }
+        set({ busy: true, pinProblem: null, pinChange: null, organized: null });
+        try {
+          const service = notes();
+          const change = await service.togglePin(path);
+          set({ pinned: await service.pinnedNotes(), pinChange: { path, pinned: change.pinned } });
+          return true;
+        } catch (error) {
+          set({ pinProblem: problemOf(error) });
+          return false;
+        } finally {
+          set({ busy: false });
+        }
       },
 
       async create(input) {
@@ -848,7 +897,9 @@ export function createNotesStore({
           return;
         }
         try {
-          await withTree(notes());
+          const service = notes();
+          await releasePins(service);
+          await withTree(service);
         } catch {
           // The next sync or opening tries again; what is on screen stays.
         }
@@ -901,6 +952,9 @@ export function createNotesStore({
           attachProblem: null,
           attachmentsFolder: DEFAULT_ATTACHMENTS_FOLDER,
           attachmentsFolderProblem: null,
+          pinned: [],
+          pinChange: null,
+          pinProblem: null,
         });
       },
 

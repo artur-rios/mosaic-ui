@@ -1,4 +1,12 @@
-import { describeNameProblem, formatBytes, noteTitle, tagKey, type Backlink, type VaultTreeFolder } from '@mosaic/core';
+import {
+  describeNameProblem,
+  formatBytes,
+  noteTitle,
+  tagKey,
+  type Backlink,
+  type PinnedNote,
+  type VaultTreeFolder,
+} from '@mosaic/core';
 import { useEffect, useId, useMemo, useRef, useState, type SyntheticEvent } from 'react';
 import { useStore } from 'zustand';
 import { createStore, type StoreApi } from 'zustand/vanilla';
@@ -15,6 +23,7 @@ import type {
   OpenNote,
   OrganizeForm,
   Organized,
+  PinChangeShown,
   SaveFailure,
   SavingState,
 } from '../stores/notes-store';
@@ -80,6 +89,11 @@ export function describeOrganized(organized: Organized): string {
     : `${done} ${plural(organized.links, 'link')} updated in ${plural(organized.notes, 'note')}.`;
 }
 
+/** What the last pin action did (UC-24), said beside the tree. */
+export function describePinChange(change: PinChangeShown): string {
+  return `${change.pinned ? 'Pinned' : 'Unpinned'} “${noteTitle(change.path)}”.`;
+}
+
 /** The search's state where the screen has none to show: nothing is ever searched. */
 const NO_SEARCH = createStore<Pick<SearchState, 'query' | 'tag'>>()(() => ({ query: '', tag: null }));
 
@@ -97,7 +111,11 @@ interface TreeActions {
   onMove: (path: string) => void;
   /** Moves the dragged entry into `folder` (`''`: the vault's top). */
   onDropInto: (path: string, folder: string) => void;
+  /** Pins the note at `path`, or unpins it when it is pinned (UC-24, AF-01). */
+  onTogglePin: (path: string) => void;
   openPath: string | null;
+  /** The paths of the pinned notes. */
+  pinnedPaths: ReadonlySet<string>;
 }
 
 /** Makes a tree entry draggable onto a folder; Move is the keyboard's way to do the same. */
@@ -132,8 +150,35 @@ function dropTarget(folder: string, actions: TreeActions) {
   };
 }
 
-/** Rename and Move for a file or folder of the tree (UC-20). */
-function EntryActions({ path, actions }: { path: string; actions: TreeActions }) {
+/** Pin or Unpin for a note of the tree (UC-24): one action, which unpins a pinned note (AF-01). */
+function PinAction({ path, actions }: { path: string; actions: TreeActions }) {
+  const pinned = actions.pinnedPaths.has(path);
+  return (
+    <button
+      type="button"
+      aria-label={`${pinned ? 'Unpin' : 'Pin'} ${path}`}
+      onClick={() => {
+        actions.onTogglePin(path);
+      }}
+    >
+      {pinned ? 'Unpin' : 'Pin'}
+    </button>
+  );
+}
+
+/** A pinned note's mark in the tree; its Unpin action says the same to a screen reader. */
+function PinMark() {
+  return (
+    <span className="notes-pin-mark" aria-hidden="true" title="Pinned">
+      <svg viewBox="0 0 16 16" width="12" height="12" focusable="false">
+        <path d="M10.5 1.5 14.5 5.5 12 6.5 9.5 9 10 12.5 8.5 14 5.5 11 2 14.5 1.5 14 5 10.5 2 7.5 3.5 6 7 6.5 9.5 4Z" />
+      </svg>
+    </span>
+  );
+}
+
+/** Rename and Move for a file or folder of the tree (UC-20), and Pin for a note (UC-24). */
+function EntryActions({ path, actions, note = false }: { path: string; actions: TreeActions; note?: boolean }) {
   return (
     <span className="notes-entry-actions">
       <button
@@ -154,6 +199,7 @@ function EntryActions({ path, actions }: { path: string; actions: TreeActions })
       >
         Move
       </button>
+      {note ? <PinAction path={path} actions={actions} /> : null}
     </span>
   );
 }
@@ -224,7 +270,8 @@ function FolderContents({ folder, actions }: { folder: VaultTreeFolder; actions:
               {file.name}
             </span>
           )}
-          <EntryActions path={file.path} actions={actions} />
+          {file.note && actions.pinnedPaths.has(file.path) ? <PinMark /> : null}
+          <EntryActions path={file.path} actions={actions} note={file.note} />
         </li>
       ))}
     </ul>
@@ -703,6 +750,8 @@ function OpenNoteView({
   const follow = useStore(store, (state) => state.follow);
   const headings = useStore(store, (state) => state.headings);
   const toggleReading = useStore(store, (state) => state.toggleReading);
+  const pinned = useStore(store, (state) => state.pinned.some((each) => each.path === note.path));
+  const togglePin = useStore(store, (state) => state.togglePin);
   const article = useRef<HTMLElement>(null);
   // Embeds of the vault's images and PDFs are read from the vault (UC-23 step 3).
   const files = useMemo<EmbedFiles>(() => ({ read: readFile }), [readFile]);
@@ -746,6 +795,14 @@ function OpenNoteView({
           onClick={toggleReading}
         >
           Read
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            void togglePin(note.path);
+          }}
+        >
+          {pinned ? 'Unpin' : 'Pin'}
         </button>
       </div>
       <p className="notes-path">{note.path}</p>
@@ -822,6 +879,47 @@ function OpenNoteView({
 }
 
 /**
+ * The pinned notes (UC-24), above the file tree, by title: each opens from its name, its folder beside it. It shows
+ * while a note is pinned; the Today dashboard lists the same notes once it exists (UC-38).
+ */
+function PinnedNotes({
+  pinned,
+  openPath,
+  onOpen,
+}: {
+  pinned: readonly PinnedNote[];
+  openPath: string | null;
+  onOpen: (path: string) => void;
+}) {
+  const id = useId();
+  if (pinned.length === 0) {
+    return null;
+  }
+  return (
+    <section aria-labelledby={id} className="notes-pinned">
+      <h2 id={id}>Pinned</h2>
+      <ul>
+        {pinned.map((note) => (
+          <li key={note.itemId} className="notes-file">
+            <button
+              type="button"
+              className="notes-file-name"
+              aria-current={openPath === note.path ? 'page' : undefined}
+              onClick={() => {
+                onOpen(note.path);
+              }}
+            >
+              {note.title}
+            </button>
+            {note.path.includes('/') ? <span className="notes-path"> {note.path}</span> : null}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/**
  * The vault's notes (UC-18): the vault folder's file tree, from which a note is created in a folder or at the vault's top,
  * blank or from a template, and opened for writing; and where the vault is organized (UC-20): folders made, files and
  * folders renamed and moved, by their actions or by dragging them onto a folder or the tree. Above the tree, the vault is
@@ -836,6 +934,10 @@ export function NotesScreen({ store, search }: { store: StoreApi<NotesState>; se
   const organizing = useStore(store, (state) => state.organizing);
   const organizeProblem = useStore(store, (state) => state.organizeProblem);
   const organized = useStore(store, (state) => state.organized);
+  const pinned = useStore(store, (state) => state.pinned);
+  const pinChange = useStore(store, (state) => state.pinChange);
+  const pinProblem = useStore(store, (state) => state.pinProblem);
+  const togglePin = useStore(store, (state) => state.togglePin);
   const open = useStore(store, (state) => state.open);
   const load = useStore(store, (state) => state.load);
   const startCreating = useStore(store, (state) => state.startCreating);
@@ -884,7 +986,9 @@ export function NotesScreen({ store, search }: { store: StoreApi<NotesState>; se
     onRename: startRename,
     onMove: startMove,
     onDropInto: (path, folder) => void move(path, folder),
+    onTogglePin: (path) => void togglePin(path),
     openPath: open?.path ?? null,
+    pinnedPaths: new Set(pinned.map((note) => note.path)),
   };
   const empty = tree !== null && tree.folders.length === 0 && tree.files.length === 0;
 
@@ -900,6 +1004,7 @@ export function NotesScreen({ store, search }: { store: StoreApi<NotesState>; se
               onOpen={(path, line) => void openNote(path, line === null ? undefined : { line })}
             />
           )}
+          {searching ? null : <PinnedNotes pinned={pinned} openPath={actions.openPath} onOpen={actions.onOpen} />}
           {searching ? null : (
             <nav aria-label="Files" className="notes-tree" {...dropTarget('', actions)}>
               <div className="notes-tree-actions">
@@ -928,6 +1033,16 @@ export function NotesScreen({ store, search }: { store: StoreApi<NotesState>; se
               {organized === null ? null : (
                 <p role="status" className="notes-organized">
                   {describeOrganized(organized)}
+                </p>
+              )}
+              {pinProblem === null ? null : (
+                <p role="alert" className="field-error">
+                  {describeProblem(pinProblem)}
+                </p>
+              )}
+              {pinChange === null ? null : (
+                <p role="status" className="notes-organized">
+                  {describePinChange(pinChange)}
                 </p>
               )}
               {empty ? <p>The vault holds no notes yet.</p> : null}

@@ -6,7 +6,7 @@ import { expect, type Browser, type BrowserContext, type Page, type Request } fr
 // that create notes and sync them (UC-15, UC-18): each browser context is a device with a vault folder of its own.
 
 const PASSWORD = 'correct horse battery';
-const PASSPHRASE = 'a long and quiet river at night';
+export const PASSPHRASE = 'a long and quiet river at night';
 /** Argon2id derivations of 256 MiB each, in the browser. */
 const KEYS_MADE = { timeout: 30_000 };
 
@@ -52,7 +52,7 @@ export async function twoDevices(page: Page, browser: Browser) {
   const other = await unlockVault(browser, email);
   await openNotes(page);
   await openNotes(other.page);
-  return { a: page, b: other.page, bContext: other.context };
+  return { a: page, b: other.page, bContext: other.context, email };
 }
 
 export function fileTree(page: Page) {

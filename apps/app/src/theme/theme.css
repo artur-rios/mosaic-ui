@@ -596,3 +596,26 @@ button:disabled {
   outline: 2px solid var(--mosaic-accent);
   outline-offset: 2px;
 }
+
+/* The pinned notes (UC-24): above the file tree, and marked in it. */
+.notes-pinned h2 {
+  margin: 0 0 0.25rem;
+  font-size: 1rem;
+}
+
+.notes-pinned ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.notes-pin-mark {
+  display: inline-flex;
+  margin-left: 0.25rem;
+  color: var(--mosaic-accent);
+  vertical-align: middle;
+}
+
+.notes-pin-mark svg {
+  fill: currentcolor;
+}

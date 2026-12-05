@@ -51,6 +51,10 @@ import {
   setAttachmentsFolder,
   noteTemplates,
   setTemplatesFolder,
+  formatNotePinned,
+  formatPinnedNotes,
+  pinNote,
+  pinnedNotes,
 } from './commands/note';
 import { formatSync, formatSyncStatus, syncNow, syncStatus } from './commands/sync';
 import { formatUnlockVault, unlockVault, type UnlockVaultOptions } from './commands/vault';
@@ -660,6 +664,60 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     )
     .action(async (given: string, folder: string) => {
       output.result(await moveNote(services, warnOf, { note: given, folder }), formatOrganized);
+    });
+
+  const pinHelp = [
+    '',
+    "It syncs once first, so it acts on the note's pin as every device left it, and once after, to upload the change.",
+    'A pin names the note, not its path: it follows the note when it is renamed or moved, and every device lists it.',
+    'A note already as asked is left so, and the command still exits 0. Unreachable, the change waits on this device',
+    'and uploads at the next `mosaic sync`. An agent device keeps no personal notes: it is refused.',
+  ];
+
+  note
+    .command('pin')
+    .description('pin a note, so the Today dashboard and every device list it among the pinned notes (UC-24)')
+    .argument('<note>', 'the note\'s path in the vault folder, "/"-separated; ".md" and the case are optional')
+    .addHelpText(
+      'after',
+      [...pinHelp, '', 'Examples:', '  mosaic note pin Projects/Plan', '  mosaic note unpin Projects/Plan --json'].join(
+        '\n',
+      ),
+    )
+    .action(async (given: string) => {
+      output.result(await pinNote(services, warnOf, { note: given, pinned: true }), formatNotePinned);
+    });
+
+  note
+    .command('unpin')
+    .description('unpin a note, so it leaves the pinned notes on every device (UC-24)')
+    .argument('<note>', 'the note\'s path in the vault folder, "/"-separated; ".md" and the case are optional')
+    .addHelpText(
+      'after',
+      [...pinHelp, '', 'Examples:', '  mosaic note unpin Projects/Plan', '  mosaic note pinned'].join('\n'),
+    )
+    .action(async (given: string) => {
+      output.result(await pinNote(services, warnOf, { note: given, pinned: false }), formatNotePinned);
+    });
+
+  note
+    .command('pinned')
+    .description('list the pinned notes by name, after one sync (UC-24)')
+    .addHelpText(
+      'after',
+      [
+        '',
+        "It syncs once first, so the pins are the vault's as every device left them; unreachable, they are as this device",
+        'last synced them, a warning saying so. The pin of a note deleted since, on any device or by another app, is',
+        'removed and that change uploaded. An agent device keeps no personal notes: it is refused.',
+        '',
+        'Examples:',
+        '  mosaic note pinned',
+        '  mosaic note pinned --json',
+      ].join('\n'),
+    )
+    .action(async () => {
+      output.result(await pinnedNotes(services, warnOf), formatPinnedNotes);
     });
 
   const folder = program.command('folder').description("the vault folder's folders: made, renamed and moved (UC-20)");
