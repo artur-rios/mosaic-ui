@@ -1,0 +1,242 @@
+import {
+  AgentDeviceRefusedError,
+  DeviceSessionStore,
+  MosaicError,
+  NotSignedInError,
+  RecordStoreSyncItems,
+  RemoteBadResponseError,
+  SessionEndedError,
+  storedKeyRing,
+  storedSigningDevice,
+  SyncEngine,
+  VaultLockedError,
+  type SyncFailure,
+  type SyncReport as EngineReport,
+  type SyncStatus,
+  type UploadFailure,
+} from '@mosaic/core';
+
+import { requireSecureStorage } from '../platform/secure-storage';
+import { SERVER_URL_OVERRIDE, type Services } from '../services';
+import { deviceSessionsIn } from './session';
+
+type Warn = (code: string, message: string) => void;
+
+/** `mosaic sync --json`'s shape: kept within a major version (NFR-24). No content, key or name is in it. */
+export interface SyncReport {
+  status: SyncStatus;
+  /** Revisions downloaded and applied. */
+  pulled: number;
+  /** Changes uploaded. */
+  pushed: number;
+  /** Items merged with another device's change (AF-01). */
+  merged: number;
+  /** Conflict copies made (UC-16). */
+  conflictCopies: number;
+  /** Revisions from other devices set aside (AF-08). */
+  rejected: number;
+  /** Changes still waiting to upload. */
+  pending: number;
+  /** Items on this device. */
+  items: number;
+}
+
+/** An item whose upload the server refused, and why. */
+export interface SyncStatusFailure {
+  itemId: string;
+  name: string;
+  reason: UploadFailure;
+}
+
+/** `mosaic sync status --json`'s shape: kept within a major version (NFR-24). */
+export interface SyncStatusReport {
+  items: number;
+  pending: number;
+  rejected: number;
+  failures: SyncStatusFailure[];
+}
+
+/** The server could not be reached: what waits stays on this device (UC-15 AF-02). */
+export class SyncOfflineError extends MosaicError {
+  constructor(pending: number) {
+    super(
+      'remote-unavailable',
+      pending === 0
+        ? 'The server cannot be reached: nothing waits on this device.'
+        : `The server cannot be reached: ${changes(pending)} ${pending === 1 ? 'waits' : 'wait'} on this device and ${pending === 1 ? 'uploads' : 'upload'} at the next sync.`,
+    );
+  }
+}
+
+function changes(count: number): string {
+  return count === 1 ? '1 change' : `${String(count)} changes`;
+}
+
+/** The error a failing sync ends `mosaic sync` with, its code naming why (FR-CL-03). */
+function failureError(failure: SyncFailure, pending: number): MosaicError {
+  const waiting = `${changes(pending)} ${pending === 1 ? 'waits' : 'wait'} on this device.`;
+  switch (failure.reason) {
+    case 'quota-exceeded':
+      return new MosaicError('quota-exceeded', `The vault's storage quota is full: ${waiting}`);
+    case 'item-too-large':
+      return new MosaicError(
+        'item-too-large',
+        `${failure.itemName === undefined ? 'An item' : `“${failure.itemName}”`} is larger than the item limit: ${waiting}`,
+      );
+    case 'subscription-required':
+      return new MosaicError(
+        'subscription-required',
+        `Syncing through this server needs an active subscription: ${waiting}`,
+      );
+    case 'agent-refused':
+      return new AgentDeviceRefusedError("The server refused a change outside this device's projects.");
+    case 'key-unknown':
+      return new MosaicError(
+        'content-key-unavailable',
+        `A change uses a content key this device does not hold: ${waiting}`,
+      );
+    case 'signed-out':
+      return new SessionEndedError();
+    case 'unexpected':
+      return new RemoteBadResponseError();
+  }
+}
+
+interface Opened {
+  engine: SyncEngine;
+  items: RecordStoreSyncItems;
+  close: () => void;
+}
+
+/** The sync engine over this CLI's data folder and keychain, with its session renewed as needed. */
+async function open(services: Services, warn: Warn): Promise<Opened> {
+  const { sessions: anonymous, vaultRemote } = services;
+  if (anonymous === null || vaultRemote === null) {
+    throw new MosaicError(
+      'no-server',
+      `This CLI has no server to sync through: set ${SERVER_URL_OVERRIDE} to the server's address.`,
+    );
+  }
+  const storage = requireSecureStorage(await services.chooseSecureStorage(warn));
+  if ((await new DeviceSessionStore(storage).load()) === null) {
+    throw new NotSignedInError();
+  }
+  // A session found ended takes its keys, the account details and the sync records with it (UC-05 AF-01).
+  const sessions = deviceSessionsIn(services, storage, (renewalToken) => anonymous().renewSession(renewalToken));
+  const folder = await services.openDataFolder();
+  const items = new RecordStoreSyncItems(folder.store);
+  const engine = new SyncEngine({
+    remote: () => vaultRemote(sessions),
+    items: () => Promise.resolve(items),
+    keys: () => storedKeyRing(storage),
+    device: () => storedSigningDevice(storage),
+  });
+  return {
+    engine,
+    items,
+    close: () => {
+      folder.close();
+    },
+  };
+}
+
+function reportOf(done: EngineReport, items: number): SyncReport {
+  return {
+    status: done.state.status,
+    pulled: done.pulled,
+    pushed: done.pushed,
+    merged: done.merged,
+    conflictCopies: done.conflictCopies,
+    rejected: done.rejected,
+    pending: done.pending,
+    items,
+  };
+}
+
+/**
+ * `mosaic sync` (UC-15, FR-CL-02): one sync, then done. Downloads every change since the last one seen, checked,
+ * decrypted and merged (AF-01, AF-03, AF-08), and uploads every change waiting, encrypted and signed. Unreachable, it
+ * fails as such, exit 6, and the changes wait (AF-02); refused uploads fail with why (AF-04, AF-05, AF-09, AF-10).
+ */
+export async function syncNow(services: Services, warn: Warn): Promise<SyncReport> {
+  const { engine, items, close } = await open(services, warn);
+  try {
+    const done = await engine.sync();
+    const { status, failure } = done.state;
+    if (status === 'locked') {
+      throw new VaultLockedError();
+    }
+    if (status === 'offline') {
+      throw new SyncOfflineError(done.pending);
+    }
+    if (failure !== null) {
+      throw failureError(failure, done.pending);
+    }
+    return reportOf(done, (await items.all()).length);
+  } finally {
+    close();
+  }
+}
+
+/** `mosaic sync status` (UC-15 step 5): what this device holds and what waits, read from its data folder only. */
+export async function syncStatus(services: Services, warn: Warn): Promise<SyncStatusReport> {
+  const { items, close } = await open(services, warn);
+  try {
+    const all = await items.all();
+    return {
+      items: all.length,
+      pending: all.filter((item) => item.pending).length,
+      rejected: all.filter((item) => item.rejection !== null).length,
+      failures: all.flatMap((item) =>
+        item.pending && item.failure !== null ? [{ itemId: item.itemId, name: item.name, reason: item.failure }] : [],
+      ),
+    };
+  } finally {
+    close();
+  }
+}
+
+function setAside(rejected: number): string {
+  return rejected === 1
+    ? '1 change from another device was set aside: its signature does not hold for a device allowed to make it, or this device cannot open it.'
+    : `${String(rejected)} changes from other devices were set aside: their signature does not hold for a device allowed to make them, or this device cannot open them.`;
+}
+
+export function formatSync(report: SyncReport): string {
+  const parts = [`${String(report.pulled)} downloaded`, `${String(report.pushed)} uploaded`];
+  if (report.merged > 0) {
+    parts.push(`${String(report.merged)} merged`);
+  }
+  if (report.conflictCopies > 0) {
+    parts.push(`${String(report.conflictCopies)} conflict ${report.conflictCopies === 1 ? 'copy' : 'copies'} made`);
+  }
+  const lines = [`Synced: ${parts.join(', ')}.`];
+  if (report.rejected > 0) {
+    lines.push(setAside(report.rejected));
+  }
+  return lines.join('\n');
+}
+
+const FAILURE_TEXT: Readonly<Record<UploadFailure, string>> = {
+  'quota-exceeded': "the vault's storage quota is full.",
+  'item-too-large': 'larger than the item limit.',
+  'subscription-required': 'syncing needs an active subscription.',
+  'agent-refused': "outside this device's projects.",
+  'key-unknown': 'its content key is not on this device.',
+};
+
+export function formatSyncStatus(report: SyncStatusReport): string {
+  const items = report.items === 1 ? '1 item' : `${String(report.items)} items`;
+  const waiting =
+    report.pending === 0
+      ? 'nothing waits to upload.'
+      : `${changes(report.pending)} ${report.pending === 1 ? 'waits' : 'wait'} to upload.`;
+  const lines = [`${items} on this device; ${waiting}`];
+  if (report.rejected > 0) {
+    lines.push(setAside(report.rejected));
+  }
+  for (const failure of report.failures) {
+    lines.push(`${failure.name}: ${FAILURE_TEXT[failure.reason]}`);
+  }
+  return lines.join('\n');
+}

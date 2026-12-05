@@ -5,7 +5,7 @@ import {
   AccountsClient,
   createRecordStore,
   MosaicError,
-  noPendingUploads,
+  RecordStoreSyncItems,
   noProjects,
   obtainGoogleIdTokenWithCode,
   ServerClient,
@@ -114,7 +114,7 @@ export interface Services {
   readonly pairedRemote: ((session: DeviceSession) => Remote) | null;
   /** Waits `ms` milliseconds, between a new device's claims (UC-11); tests pass one that does not wait. */
   readonly wait: (ms: number) => Promise<void>;
-  /** The changes waiting to upload, which signing out warns about: none until sync (UC-15). */
+  /** The changes waiting to upload, which signing out warns about (UC-06 AF-01): those in the data folder (UC-15). */
   readonly pendingUploads: PendingUploads;
   /** Google sign-in with the build's desktop client, or null when the build has none. */
   readonly google: GoogleSignInSource | null;
@@ -158,7 +158,7 @@ export function createNodeServices(options: NodeServicesOptions): Services {
       renewAccessToken: (refused) => session.refused(refused),
     });
 
-  return {
+  const services: Services = {
     version,
     serverUrl,
     devicePlatform: options.platform === 'win32' ? 'Windows' : 'Linux',
@@ -188,7 +188,23 @@ export function createNodeServices(options: NodeServicesOptions): Services {
       new Promise((resolve) => {
         setTimeout(resolve, ms);
       }),
-    pendingUploads: noPendingUploads,
+    // The changes waiting in the data folder's sync records (UC-15), which signing out warns about (UC-06 AF-01). A data
+    // folder that cannot be opened holds none.
+    pendingUploads: {
+      count: async () => {
+        let folder;
+        try {
+          folder = await services.openDataFolder();
+        } catch {
+          return 0;
+        }
+        try {
+          return await new RecordStoreSyncItems(folder.store).countPending();
+        } finally {
+          folder.close();
+        }
+      },
+    },
     google:
       googleClient === null
         ? null
@@ -238,4 +254,5 @@ export function createNodeServices(options: NodeServicesOptions): Services {
       });
     },
   };
+  return services;
 }

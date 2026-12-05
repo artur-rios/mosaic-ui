@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { AgentDeviceRefusedError } from '../accounts/errors';
+import { AgentDeviceRefusedError, SessionEndedError } from '../accounts/errors';
 import { VaultLockedError } from '../pairing/errors';
 import { loadSodium } from '../crypto/sodium';
 import type { AccountDevice } from '../devices/devices';
@@ -394,6 +394,7 @@ describe('SyncEngine', () => {
     [new SubscriptionRequiredError(true), 'subscription-required'],
     [new AgentDeviceRefusedError(), 'agent-refused'],
     [new RemoteUnauthorizedError(), 'signed-out'],
+    [new SessionEndedError(), 'signed-out'],
   ])(
     'given the upload refused with %s, when syncing, then the change stays queued and the state says %s',
     async (error, reason) => {

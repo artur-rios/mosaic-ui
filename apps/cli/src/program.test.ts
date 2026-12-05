@@ -1175,3 +1175,69 @@ describe('mosaic device list and remove (UC-14)', () => {
     expect(result.stderr).toContain('mosaic sign-out');
   });
 });
+
+describe('mosaic sync', () => {
+  async function syncServices(unlocked: boolean) {
+    const storage = new MemorySecureStorage();
+    await new DeviceSessionStore(storage).save({
+      accountId: 'account',
+      deviceId: 'c0ffee00-0000-4000-8000-000000000001',
+      accessToken: 'access-1',
+      accessTokenExpiresAt: '2999-01-01T00:00:00Z',
+      renewalToken: 'renewal-1',
+      renewalTokenExpiresAt: '2999-01-01T00:00:00Z',
+    });
+    if (unlocked) {
+      await new VaultKeyStore(storage).save({
+        vaultKey: new Uint8Array(32),
+        personalKeyId: 'c3333333-0000-4000-8000-000000000000',
+        contentKeys: new Map([['c3333333-0000-4000-8000-000000000000', new Uint8Array(32)]]),
+        projectKeys: new Map(),
+      });
+    }
+    const remote = new MemoryRemote();
+    return createFakeServices({
+      sessions: () => ({ renewSession: () => Promise.reject(new SessionEndedError()) }),
+      vaultRemote: () => remote,
+      chooseSecureStorage: () => Promise.resolve({ keychain: 'available', backend: 'keychain', storage }),
+    });
+  }
+
+  it('given sync --help, when run, then describes it and its status command', async () => {
+    const result = await mosaic(['sync', '--help']);
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain('Usage: mosaic sync [options] [command]');
+    expect(result.stdout).toContain('status');
+  });
+
+  it('given an unlocked CLI with nothing to sync, when sync runs with --json, then reports it synced and exits 0', async () => {
+    const result = await mosaic(['sync', '--json'], await syncServices(true));
+
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({
+      status: 'synced',
+      pulled: 0,
+      pushed: 0,
+      merged: 0,
+      conflictCopies: 0,
+      rejected: 0,
+      pending: 0,
+      items: 0,
+    });
+  });
+
+  it('given a locked vault, when sync runs with --json, then fails asking to unlock it and exits 8', async () => {
+    const result = await mosaic(['sync', '--json'], await syncServices(false));
+
+    expect(result.exitCode).toBe(EXIT_CODES.remoteRefused);
+    expect(JSON.parse(result.stderr)).toMatchObject({ error: { code: 'vault-locked' } });
+  });
+
+  it('given sync status --json, when run, then reports what this device holds and exits 0', async () => {
+    const result = await mosaic(['sync', 'status', '--json'], await syncServices(true));
+
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({ items: 0, pending: 0, rejected: 0, failures: [] });
+  });
+});

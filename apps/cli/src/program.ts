@@ -23,6 +23,7 @@ import { formatPair, pair, type PairOptions } from './commands/pair';
 import { formatRenewSession, renewSession } from './commands/session';
 import { formatSignIn, signIn, type SignInOptions } from './commands/sign-in';
 import { formatSignOut, signOut, type SignOutOptions } from './commands/sign-out';
+import { formatSync, formatSyncStatus, syncNow, syncStatus } from './commands/sync';
 import { formatUnlockVault, unlockVault, type UnlockVaultOptions } from './commands/vault';
 import { changePassphrase, formatChangePassphrase, type ChangePassphraseOptions } from './commands/change-passphrase';
 import { formatRecoverVault, recoverVault, type RecoverVaultOptions } from './commands/recover';
@@ -294,6 +295,41 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         output.warning(code, message);
       });
       output.result(report, formatRemoveDevice);
+    });
+
+  const sync = program
+    .command('sync')
+    .description(
+      "sync the vault once: download every other device's change since the last sync, checked and merged, and upload this device's waiting changes, encrypted and signed",
+    )
+    .addHelpText(
+      'after',
+      [
+        '',
+        'Unreachable, it exits 6 and the changes wait on this device for the next sync.',
+        '',
+        'Examples:',
+        '  mosaic sync',
+        '  mosaic sync --json',
+        '  mosaic sync status',
+      ].join('\n'),
+    )
+    .action(async () => {
+      const report = await syncNow(services, (code, message) => {
+        output.warning(code, message);
+      });
+      output.result(report, formatSync);
+    });
+
+  sync
+    .command('status')
+    .description('show what this device holds and what waits to upload, without reaching the server')
+    .addHelpText('after', ['', 'Examples:', '  mosaic sync status', '  mosaic sync status --json'].join('\n'))
+    .action(async () => {
+      const report = await syncStatus(services, (code, message) => {
+        output.warning(code, message);
+      });
+      output.result(report, formatSyncStatus);
     });
 
   const vault = program.command('vault').description('the vault of the account this CLI is signed in to');

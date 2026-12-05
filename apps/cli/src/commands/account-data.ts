@@ -1,8 +1,11 @@
-import { RecordStoreAccountCache } from '@mosaic/core';
+import { RecordStoreAccountCache, RecordStoreSyncItems } from '@mosaic/core';
 
 import type { Services } from '../services';
 
-/** Removes the account details kept in the data folder (UC-06); a folder that cannot be used kept none. */
+/**
+ * Removes the account details and the vault's sync records kept in the data folder (UC-06, UC-15); a folder that cannot be
+ * used kept none.
+ */
 export async function forgetAccount(services: Services): Promise<void> {
   let folder;
   try {
@@ -12,6 +15,7 @@ export async function forgetAccount(services: Services): Promise<void> {
   }
   try {
     await new RecordStoreAccountCache(folder.store).clear();
+    await new RecordStoreSyncItems(folder.store).clear();
   } finally {
     folder.close();
   }

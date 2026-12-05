@@ -1,4 +1,4 @@
-import { AgentDeviceRefusedError } from '../accounts/errors';
+import { AgentDeviceRefusedError, NotSignedInError, SessionEndedError } from '../accounts/errors';
 import type { PendingUploads } from '../accounts/sign-out';
 import type { AccountDevice } from '../devices/devices';
 import { sameBytes } from '../encoding';
@@ -141,6 +141,16 @@ const nothing = (): Work => ({ pulled: 0, pushed: 0, merged: 0, conflictCopies: 
 
 class Offline extends Error {}
 class SignedOut extends Error {}
+
+/** The device session is gone: refused by the server, found ended at its renewal, or never there. */
+function isSignedOut(error: unknown): boolean {
+  return (
+    error instanceof SignedOut ||
+    error instanceof RemoteUnauthorizedError ||
+    error instanceof SessionEndedError ||
+    error instanceof NotSignedInError
+  );
+}
 
 function isOffline(error: unknown): boolean {
   return error instanceof RemoteUnavailableError || error instanceof RemoteTimeoutError;
@@ -434,7 +444,7 @@ export class SyncEngine {
     } catch (error) {
       if (error instanceof Offline || isOffline(error)) {
         status = 'offline';
-      } else if (error instanceof SignedOut || error instanceof RemoteUnauthorizedError) {
+      } else if (isSignedOut(error)) {
         status = 'failing';
         failed = { reason: 'signed-out' };
       } else {
@@ -743,7 +753,7 @@ export class SyncEngine {
     if (isOffline(error)) {
       throw new Offline();
     }
-    if (error instanceof RemoteUnauthorizedError) {
+    if (isSignedOut(error)) {
       throw new SignedOut();
     }
     if (error instanceof QuotaExceededError) {
