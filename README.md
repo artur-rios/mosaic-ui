@@ -44,6 +44,10 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
 - The installed apps open Heimdall's password-reset and invitation links (`mosaic://reset-password?token=…`,
   `mosaic://invitation?code=…`), and the Windows and Linux apps update themselves from the signed update manifest of
   each release. The web version serves the same pages at `/reset-password` and `/invitation`.
+- Signed in with the vault unlocked, the app syncs with the configured server (UC-15) and shows the sync state in the
+  header. It stays connected to the server's hub (`/hubs/sync`) for live announcements: the browser through SignalR's
+  own connection, the installed apps by long polling through Tauri's HTTP plugin, which their content security policy
+  admits. Changes wait in the device's database while it is offline.
 - The web version's image (`apps/app/web/Dockerfile`, built from the repository's root) serves the app, `/healthz`
   and the public pages: `/features`, `/prices`, `/terms`, `/refund-policy` and `/privacy`.
 
@@ -71,6 +75,8 @@ mosaic pair --code 7KQM-4WXD --name "Build box"
 mosaic device add
 mosaic device list --json
 mosaic device remove <id> --yes
+mosaic sync --json
+mosaic sync status
 mosaic sign-out --json
 ```
 
@@ -163,6 +169,15 @@ naming it. It refuses this CLI (use `mosaic sign-out`) and an agent device. Repl
 comes with a later version: until then it says so, and suggests `mosaic vault change-passphrase` and changing the
 account password if the device was lost or stolen.
 
+`mosaic sync` syncs the vault once: it downloads every other device's change since the last sync, checks each
+signature against the account's devices, decrypts and merges it, and uploads this device's waiting changes, encrypted
+and signed (`--json`: `{"status","pulled","pushed","merged","conflictCopies","rejected","pending","items"}`). When the
+server cannot be reached it exits 6 and the changes wait for the next sync; a full quota (`quota-exceeded`), an item
+past the item limit (`item-too-large`), a server that needs a subscription (`subscription-required`) or a locked vault
+(`vault-locked`) exit 8, and an ended session 7. `mosaic sync status` reports, from the data folder alone, how many
+items it holds, how many changes wait and which uploads were refused, and why (`--json`:
+`{"items","pending","rejected","failures":[{"itemId","name","reason"}]}`).
+
 `mosaic sign-out` signs the CLI out: the server ends its device session, and its session and keys leave the keychain
 or the key file, with the account details `mosaic account` kept; the data folder stays. When the server cannot be reached it signs out all the same, and the session
 ends when its renewal token expires, or when another device removes this one (`--json`:
@@ -227,6 +242,10 @@ PostgreSQL and a fake Heimdall in containers, which stop when the run ends. mosa
 | `MOSAIC_API_SOURCE`  | A checkout of mosaic-api, built as it is (`MOSAIC_API_SOURCE=../mosaic-api`)                        |
 | `MOSAIC_API_GIT_URL` | Else a shallow clone of this repository (default: mosaic-api on Forgejo; CI uses its GitHub mirror) |
 | `MOSAIC_API_REF`     | The branch or tag cloned (default `develop`)                                                        |
+
+The suite builds the web app with `VITE_MOSAIC_E2E_HOOKS=true`, which exposes `window.__mosaicE2E`
+(`apps/app/src/platform/e2e-hooks.ts`): saving and reading notes for the sync journeys until the app has screens that
+make items. No other build holds it; never set it for a build people use.
 
 CI (Jenkins, through `yggdrasil.yml`) runs these checks, which also run on a machine of your own:
 
