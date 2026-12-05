@@ -14,6 +14,7 @@ import type { RegistrationState } from '../stores/registration-store';
 import type { SessionState } from '../stores/session-store';
 import type { SignInState } from '../stores/sign-in-store';
 import type { SignOutState } from '../stores/sign-out-store';
+import type { SyncStoreState } from '../stores/sync-store';
 import type { ThemeState } from '../stores/theme-store';
 import type { UpdateState } from '../stores/update-store';
 import type { VaultSetupState } from '../stores/vault-setup-store';
@@ -40,6 +41,7 @@ export interface AppStores {
   addDevice: StoreApi<AddDeviceState>;
   pairDevice: StoreApi<PairDeviceState>;
   devices: StoreApi<DevicesState>;
+  sync: StoreApi<SyncStoreState>;
 }
 
 export interface AppContextValue {

@@ -7,6 +7,7 @@ import type { AccountDevice } from '../devices/devices';
 import {
   ItemTooLargeError,
   QuotaExceededError,
+  RemoteBadResponseError,
   RemoteUnauthorizedError,
   RemoteUnavailableError,
   SubscriptionRequiredError,
@@ -407,6 +408,17 @@ describe('SyncEngine', () => {
     },
   );
 
+  it('given an answer the device does not understand, when syncing, then the state says failing, not offline', async () => {
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    await laptop.engine.save(note('n', 'x'));
+    shared.remote.failNext('listChanges', new RemoteBadResponseError());
+
+    const report = await laptop.engine.sync();
+
+    expect(report.state).toMatchObject({ status: 'failing', pending: 1, failure: { reason: 'unexpected' } });
+  });
+
   it('given a locked vault, when syncing, then nothing is sent and the state says locked', async () => {
     const shared = await vault();
     const { remote } = shared;
@@ -444,6 +456,17 @@ describe('SyncEngine', () => {
     expect(read(item?.body)).toBe('second');
     expect(item?.revision).toBe('1');
     expect(await laptop.engine.push()).toMatchObject({ pushed: 1, pending: 0 });
+  });
+
+  it('given a sync running, when more are asked for, then they share one more sync after it', async () => {
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    shared.remote.calls.length = 0;
+
+    const reports = await Promise.all([laptop.engine.sync(), laptop.engine.sync(), laptop.engine.sync()]);
+
+    expect(reports.map((report) => report.state.status)).toEqual(['synced', 'synced', 'synced']);
+    expect(shared.remote.calls.filter((call) => call.method === 'listChanges')).toHaveLength(2);
   });
 
   it('given a started engine, when the server announces ItemsChanged or the connection returns, then it syncs', async () => {

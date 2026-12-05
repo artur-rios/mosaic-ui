@@ -13,6 +13,7 @@ import { createAddDeviceStore } from '../stores/add-device-store';
 import { createPairDeviceStore } from '../stores/pair-device-store';
 import { createSignInStore } from '../stores/sign-in-store';
 import { createSignOutStore } from '../stores/sign-out-store';
+import { createSyncStore } from '../stores/sync-store';
 import { createThemeStore, type PreferenceStorage } from '../stores/theme-store';
 import { createUpdateStore } from '../stores/update-store';
 import { createVaultSetupStore } from '../stores/vault-setup-store';
@@ -28,6 +29,8 @@ export interface BrowserEnvironment {
   systemPrefersDark: boolean;
   /** The browser's or web view's user agent, which names the device for the device list. */
   userAgent?: string;
+  /** Registers a handler for the network coming back (the window's `online` event), which syncs at once (UC-15 AF-02). */
+  onOnline?: (handler: () => void) => () => void;
 }
 
 /** Makes the app's stores from its services: the React side of the composition root. */
@@ -149,20 +152,25 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     session.getState().end(reason);
     forgetSignIns();
   });
-  // While the device is signed in it stays connected live, so the server can sign it out at once (UC-14 step 5).
+  // The vault's sync state in the header (UC-15 step 5).
+  const sync = createSyncStore(services.sync);
+  // While the device is signed in it stays connected live, so the server can sign it out at once (UC-14 step 5), and
+  // it syncs: at once, at every change announced live or saved here, when the network returns, and on a timer while
+  // changes wait (UC-15).
   const live = services.liveSignOut;
-  if (live !== null) {
-    session.subscribe((state, previous) => {
-      if (state.signedIn === previous.signedIn) {
-        return;
-      }
-      if (state.signedIn) {
-        live().start();
-      } else {
-        void live().stop();
-      }
-    });
-  }
+  const engine = services.sync;
+  session.subscribe((state, previous) => {
+    if (state.signedIn === previous.signedIn) {
+      return;
+    }
+    if (state.signedIn) {
+      live?.().start();
+      engine?.start({ live: services.live?.() ?? null, onOnline: environment.onOnline });
+    } else {
+      void live?.().stop();
+      void engine?.stop();
+    }
+  });
   // A forgotten password is reset through the server (UC-04); the vault and its passphrase stay as they are.
   const passwordReset = createPasswordResetStore({ accounts: services.accounts });
   return {
@@ -186,6 +194,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
       addDevice,
       pairDevice,
       devices,
+      sync,
     },
   };
 }

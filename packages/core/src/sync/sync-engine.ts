@@ -42,7 +42,11 @@ export interface SigningDevice {
  */
 export type SyncStatus = 'idle' | 'synced' | 'syncing' | 'offline' | 'failing' | 'locked';
 
-export type SyncFailureReason = UploadFailure | 'signed-out';
+/**
+ * Why sync fails: an item's upload refused, the session found ended, or an answer from the remote this version does not
+ * understand (`unexpected`), which a retry or an update may cure.
+ */
+export type SyncFailureReason = UploadFailure | 'signed-out' | 'unexpected';
 
 export interface SyncFailure {
   reason: SyncFailureReason;
@@ -185,7 +189,7 @@ export class SyncEngine {
   private readonly sessionRejections = new Set<string>();
   private current: SyncState = { status: 'idle', pending: 0, rejected: 0, failure: null, lastSyncedAt: null };
   private running: Promise<SyncReport> | null = null;
-  private again = false;
+  private queued: Promise<SyncReport> | null = null;
   private started = false;
   private triggers: Unsubscribe[] = [];
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -262,12 +266,7 @@ export class SyncEngine {
 
   /** Downloads and applies every change since the last revision seen, then uploads every queued change. */
   sync(): Promise<SyncReport> {
-    return this.serialized(async (ring, device) => {
-      const work = nothing();
-      await this.pullWith(ring, work);
-      await this.pushWith(ring, device, work);
-      return work;
-    });
+    return this.serialized(this.fullSync);
   }
 
   /** Downloads and applies every change since the last revision seen (AF-03). */
@@ -320,7 +319,27 @@ export class SyncEngine {
     this.syncSoon();
   }
 
+  /** Stops syncing on its own; answers once a sync running now has ended. */
   async stop(): Promise<void> {
+    this.halt();
+    await this.running?.catch(() => undefined);
+  }
+
+  /**
+   * Forgets every item, the cursor and the state: signing out leaves nothing of the vault's sync behind. It does not wait
+   * for a sync running now, which may be the one that found the session ended and is waiting for this.
+   */
+  async clear(): Promise<void> {
+    this.halt();
+    await (await this.options.items()).clear();
+    this.sessionRejections.clear();
+    this.failureDetails.clear();
+    this.deviceList = null;
+    this.current = { status: 'idle', pending: 0, rejected: 0, failure: null, lastSyncedAt: null };
+    this.emit();
+  }
+
+  private halt(): void {
     this.started = false;
     for (const unsubscribe of this.triggers.splice(0)) {
       unsubscribe();
@@ -329,17 +348,6 @@ export class SyncEngine {
     clearTimeout(this.pushTimer);
     this.retryTimer = undefined;
     this.pushTimer = undefined;
-    await this.running?.catch(() => undefined);
-  }
-
-  /** Forgets every item, the cursor and the state: signing out leaves nothing of the vault's sync behind. */
-  async clear(): Promise<void> {
-    await this.stop();
-    await (await this.options.items()).clear();
-    this.sessionRejections.clear();
-    this.deviceList = null;
-    this.current = { status: 'idle', pending: 0, rejected: 0, failure: null, lastSyncedAt: null };
-    this.emit();
   }
 
   private syncSoon(): void {
@@ -370,27 +378,45 @@ export class SyncEngine {
     }, this.retryMs);
   }
 
+  /**
+   * Runs `work` now, or, while a sync runs, once after it: every request made meanwhile shares that one follow-up, a
+   * full sync, which does whatever any of them asked.
+   */
   private serialized(work: (ring: ContentKeyRing, device: SigningDevice) => Promise<Work>): Promise<SyncReport> {
-    if (this.running !== null) {
-      this.again = true;
-      return this.running.then(
-        () => this.serialized(work),
-        () => this.serialized(work),
-      );
+    if (this.queued !== null) {
+      return this.queued;
     }
-    this.again = false;
+    if (this.running === null) {
+      return this.begin(work);
+    }
+    const queued = (async () => {
+      while (this.running !== null) {
+        await this.running.catch(() => undefined);
+      }
+      this.queued = null;
+      return this.begin(this.fullSync);
+    })();
+    this.queued = queued;
+    return queued;
+  }
+
+  private begin(work: (ring: ContentKeyRing, device: SigningDevice) => Promise<Work>): Promise<SyncReport> {
     const run = this.run(work).finally(() => {
       this.running = null;
-      if (this.again) {
-        this.again = false;
-        this.syncSoon();
-      } else {
+      if (this.queued === null) {
         this.scheduleRetry();
       }
     });
     this.running = run;
     return run;
   }
+
+  private readonly fullSync = async (ring: ContentKeyRing, device: SigningDevice): Promise<Work> => {
+    const work = nothing();
+    await this.pullWith(ring, work);
+    await this.pushWith(ring, device, work);
+    return work;
+  };
 
   private async run(work: (ring: ContentKeyRing, device: SigningDevice) => Promise<Work>): Promise<SyncReport> {
     const [ring, device] = await Promise.all([this.options.keys(), this.options.device()]);
@@ -401,7 +427,7 @@ export class SyncEngine {
     }
     await this.publish({ status: 'syncing' });
     let status: SyncStatus = 'synced';
-    let signedOut = false;
+    let failed: SyncFailure | null = null;
     let done = nothing();
     try {
       done = await work(ring, device);
@@ -410,13 +436,14 @@ export class SyncEngine {
         status = 'offline';
       } else if (error instanceof SignedOut || error instanceof RemoteUnauthorizedError) {
         status = 'failing';
-        signedOut = true;
+        failed = { reason: 'signed-out' };
       } else {
-        status = 'offline';
+        status = 'failing';
+        failed = { reason: 'unexpected' };
       }
     }
     const all = await items.all();
-    const failure = signedOut ? { reason: 'signed-out' as const } : this.failureOf(all);
+    const failure = failed ?? this.failureOf(all);
     const state = await this.publish({
       status: status === 'synced' && failure !== null ? 'failing' : status,
       pending: all.filter((item) => item.pending).length,

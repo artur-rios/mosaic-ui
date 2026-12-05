@@ -13,12 +13,17 @@ import {
   LiveSignOut,
   loadOrCreateDeviceKeys,
   noPendingUploads,
+  RecordStoreSyncItems,
   RecordStoreAccountCache,
   removeDeviceData,
   ServerClient,
   ServerPairing,
   ServerRemote,
   SignOut,
+  storedKeyRing,
+  storedSigningDevice,
+  SyncEngine,
+  syncHandOff,
   VaultCreation,
   VaultKeyStore,
   VaultUnlock,
@@ -109,11 +114,22 @@ export interface AppServices {
    */
   readonly onSessionEnded: (listener: (reason: SessionEndReason) => void) => () => void;
   /**
-   * The live connection to the configured server's sync hub, kept while the device is signed in, which signs the device
-   * out when the server says so (UC-14 step 5, UC-08 step 5). One per app; null without a server, and in the installed
-   * apps, which learn it at their next renewal until sync brings them a live connection through Tauri (UC-15).
+   * Keeps the live connection to the configured server's sync hub while the device is signed in, and signs the device
+   * out when the server says so (UC-14 step 5, UC-08 step 5). One per app; null without a server.
    */
   readonly liveSignOut: (() => LiveSignOut) | null;
+  /**
+   * The live connection to the configured server's sync hub, which `liveSignOut` starts and stops and sync listens to
+   * (UC-15 step 3): SignalR's own in the browser, long polling through the platform's fetch in the installed apps, whose
+   * content security policy admits no other connection. Null without a server.
+   */
+  readonly live: (() => LiveConnection) | null;
+  /**
+   * Syncing the vault's items with the configured server (UC-15): the changes saved on the device, encrypted, signed and
+   * uploaded, and the other devices' downloaded, checked and merged. Null without a server, until a folder or a drive
+   * can be the remote (UC-56).
+   */
+  readonly sync: SyncEngine | null;
   /**
    * Managing the account's devices (UC-14) on the configured server: the list, and removing another device. Null without
    * a server, until a folder or a drive carries a signed device list (UC-56 to UC-58).
@@ -173,7 +189,7 @@ export interface AppServicesOptions {
   version: string;
   buildConfig: BuildConfig;
   platform: PlatformAdapters;
-  /** The changes waiting to upload, which signing out warns about: none until sync (UC-15). */
+  /** The changes waiting to upload, which signing out warns about: sync's (UC-15) by default. */
   pendingUploads?: PendingUploads;
   /** The Argon2id limits of new vault envelopes: libsodium's moderate ones, or lighter ones in tests. */
   argon2idLimits?: Argon2idLimits;
@@ -181,12 +197,18 @@ export interface AppServicesOptions {
   projects?: DeviceProjects;
   /** Waits between a new device's claims (UC-11); tests pass one that does not wait. */
   pairingWait?: (ms: number) => Promise<void>;
-  /** Makes the live connection to a server's sync hub: SignalR's, or a fake in tests. */
-  liveConnection?: (baseUrl: string, accessToken: () => Promise<string | null>) => LiveConnection;
+  /**
+   * Makes the live connection to a server's sync hub: SignalR's, or a fake in tests. Given a fetch, it reaches the hub
+   * through it by long polling (the installed apps).
+   */
+  liveConnection?: (baseUrl: string, accessToken: () => Promise<string | null>, fetch?: FetchLike) => LiveConnection;
 }
 
-const serverLiveConnection = (baseUrl: string, accessToken: () => Promise<string | null>): LiveConnection =>
-  createServerLiveConnection({ baseUrl, accessToken });
+const serverLiveConnection = (
+  baseUrl: string,
+  accessToken: () => Promise<string | null>,
+  fetch?: FetchLike,
+): LiveConnection => createServerLiveConnection({ baseUrl, accessToken, fetch });
 
 /** What `once` makes: the shared value, and a way to forget it so the next call opens it again. */
 interface Once<T> {
@@ -219,7 +241,7 @@ export function createAppServices({
   version,
   buildConfig,
   platform,
-  pendingUploads = noPendingUploads,
+  pendingUploads,
   argon2idLimits,
   projects,
   pairingWait,
@@ -231,6 +253,7 @@ export function createAppServices({
   let accounts: AccountsClient | undefined;
   let session: DeviceSessions | undefined;
   let liveSignOut: LiveSignOut | undefined;
+  let live: LiveConnection | undefined;
   const secureStorage = once(() => platform.openSecureStorage());
   const deviceSessions = once(async () => new DeviceSessionStore(await secureStorage()));
   const deviceKeys = once(async () => loadOrCreateDeviceKeys(await secureStorage()));
@@ -254,6 +277,27 @@ export function createAppServices({
       }
     },
   };
+  // The vault's sync (UC-15) on the configured server: its records in the device's SQLite, its keys in secure storage.
+  const sync =
+    serverUrl === null
+      ? null
+      : new SyncEngine({
+          // Authenticated, on the same client: a refused access token is renewed and the request sent again (AF-06).
+          remote: () => serverRemote(serverUrl),
+          items: async () => new RecordStoreSyncItems(await recordStore()),
+          keys: async () => storedKeyRing(await secureStorage()),
+          device: async () => storedSigningDevice(await secureStorage()),
+        });
+  const syncOrNone = sync === null ? undefined : syncHandOff(sync);
+  // What signing out, closing the account or an ended session removes from the device's records: the account details
+  // kept for the account screen, and the vault's sync records.
+  const localData = [
+    () => accountCache.clear(),
+    async () => {
+      // Records that cannot be opened kept nothing on this run.
+      await sync?.clear().catch(() => undefined);
+    },
+  ];
   const accountsOf = (baseUrl: string): AccountsClient => {
     accounts ??= new AccountsClient(serverClient(baseUrl));
     return accounts;
@@ -275,7 +319,7 @@ export function createAppServices({
       lock: platform.sessionLock,
       // An ended session leaves nothing of the account behind (UC-08 step 5): the keys and details go as at sign-out.
       forget: async () => {
-        await removeDeviceData(await secureStorage(), { localData: [() => accountCache.clear()] });
+        await removeDeviceData(await secureStorage(), { localData });
         deviceKeys.forget();
       },
       onEnded: (reason) => {
@@ -288,15 +332,20 @@ export function createAppServices({
   };
   // The hub's token is the session's, renewed on the way; one that cannot be had connects without one and is refused.
   const liveSignOutOf = (baseUrl: string): LiveSignOut => {
-    liveSignOut ??= new LiveSignOut({
-      connection: liveConnection(baseUrl, () =>
+    liveSignOut ??= new LiveSignOut({ connection: liveOf(baseUrl), sessions: sessionOf(baseUrl) });
+    return liveSignOut;
+  };
+  // The browser connects to the hub itself; the installed apps through Tauri's HTTP plugin, by long polling.
+  const liveOf = (baseUrl: string): LiveConnection => {
+    live ??= liveConnection(
+      baseUrl,
+      () =>
         sessionOf(baseUrl)
           .accessToken()
           .catch(() => null),
-      ),
-      sessions: sessionOf(baseUrl),
-    });
-    return liveSignOut;
+      platform.kind === 'web' ? undefined : platform.fetch,
+    );
+    return live;
   };
   const serverRemote = (baseUrl: string): ServerRemote => {
     remote ??= new ServerRemote(serverClient(baseUrl));
@@ -347,9 +396,9 @@ export function createAppServices({
         endedListeners.delete(listener);
       };
     },
-    // In the browser only: the installed apps reach the server through Tauri's HTTP plugin, and their content security
-    // policy admits no other connection, so they learn of their removal at their next renewal or request instead.
-    liveSignOut: serverUrl === null || platform.kind !== 'web' ? null : () => liveSignOutOf(serverUrl),
+    liveSignOut: serverUrl === null ? null : () => liveSignOutOf(serverUrl),
+    live: serverUrl === null ? null : () => liveOf(serverUrl),
+    sync,
     deviceManagement:
       serverUrl === null
         ? null
@@ -361,8 +410,8 @@ export function createAppServices({
         storage: await secureStorage(),
         // Authenticated, on the same client: the access token is renewed first when it has expired.
         endSession: serverUrl === null ? null : () => accountsOf(serverUrl).signOut(),
-        pendingUploads,
-        localData: [() => accountCache.clear()],
+        pendingUploads: pendingUploads ?? sync?.pendingUploads ?? noPendingUploads,
+        localData,
         onSignedOut: deviceKeys.forget,
       }),
     closeAccount:
@@ -373,7 +422,7 @@ export function createAppServices({
               storage: await secureStorage(),
               // Authenticated, on the same client: the access token is renewed first when it has expired.
               close: (reauth) => accountsOf(serverUrl).closeAccount(reauth),
-              localData: [() => accountCache.clear()],
+              localData,
               onClosed: deviceKeys.forget,
             }),
     vaultCreation:
@@ -385,6 +434,7 @@ export function createAppServices({
               remote: () => serverRemote(serverUrl),
               keys: async () => new VaultKeyStore(await secureStorage()),
               limits: argon2idLimits,
+              sync: syncOrNone,
             }),
     vaultUnlock:
       serverUrl === null
@@ -394,6 +444,7 @@ export function createAppServices({
               // Authenticated, on the same client: the access token is renewed first when it has expired.
               remote: () => serverRemote(serverUrl),
               keys: async () => new VaultKeyStore(await secureStorage()),
+              sync: syncOrNone,
             }),
     vaultPassphraseChange:
       serverUrl === null
@@ -414,6 +465,7 @@ export function createAppServices({
               remote: () => serverRemote(serverUrl),
               keys: async () => new VaultKeyStore(await secureStorage()),
               limits: argon2idLimits,
+              sync: syncOrNone,
             }),
     addDevice:
       serverUrl === null
@@ -449,6 +501,7 @@ export function createAppServices({
               vaultKeys: async () => new VaultKeyStore(await secureStorage()),
               agentKeys: async () => new AgentKeyStore(await secureStorage()),
               wait: pairingWait,
+              sync: syncOrNone,
             }),
     notifier: platform.notifier,
     updater: platform.updater ?? null,

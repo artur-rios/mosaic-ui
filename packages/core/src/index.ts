@@ -33,6 +33,7 @@ export type * from './remotes/live-connection';
 export * from './remotes/onedrive/onedrive-remote';
 export type * from './remotes/remote';
 export * from './remotes/server/server-client';
+export * from './remotes/server/fetch-http-client';
 export * from './remotes/server/server-live-connection';
 export * from './remotes/server/server-remote';
 export * from './remotes/unavailable-remote';

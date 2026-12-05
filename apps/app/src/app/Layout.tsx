@@ -10,6 +10,7 @@ import type { SessionState } from '../stores/session-store';
 import { parseThemePreference } from '../theme/theme';
 import { useAppContext } from './context';
 import { SignOutButton, SignOutNotices } from './SignOut';
+import { SyncStatus } from './SyncStatus';
 import { UpdateNotice } from './UpdateNotice';
 
 /**
@@ -100,6 +101,7 @@ export function Layout() {
           </select>
         </label>
       </header>
+      {signedIn ? <SyncStatus store={stores.sync} /> : null}
       <UpdateNotice store={stores.update} />
       <SessionEndedNotice store={stores.session} />
       <SignOutNotices store={stores.signOut} />

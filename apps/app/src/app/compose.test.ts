@@ -839,6 +839,51 @@ describe('createAppContext: managing devices (UC-14)', () => {
     });
   });
 
+  it('given a device signed in, when the hub announces changes, then it syncs, and stops syncing once it signs out (UC-15)', async () => {
+    // Arrange
+    const connection = new FakeLiveConnection();
+    const base = createAppServices({
+      version: '0.1.0',
+      buildConfig: BUILD,
+      platform: memoryPlatform(),
+      liveConnection: () => connection,
+    });
+    await (await base.deviceSessions()).save(LIVE_SESSION);
+    const sync = vi.spyOn(base.sync ?? ({} as never), 'sync');
+    const online = new Set<() => void>();
+    const context = createAppContext(base, {
+      storage,
+      systemPrefersDark: false,
+      onOnline: (handler) => {
+        online.add(handler);
+        return () => online.delete(handler);
+      },
+    });
+    await vi.waitFor(() => {
+      expect(connection.state).toBe('connected');
+    });
+    sync.mockClear();
+
+    // Act
+    connection.emit('ItemsChanged', { items: [] });
+    for (const handler of online) {
+      handler();
+    }
+
+    // Assert
+    await vi.waitFor(() => {
+      expect(sync).toHaveBeenCalledTimes(2);
+    });
+    expect(context.stores.sync.getState().available).toBe(true);
+    context.stores.session.getState().signedOut();
+    await vi.waitFor(() => {
+      expect(online.size).toBe(0);
+    });
+    sync.mockClear();
+    connection.emit('ItemsChanged', { items: [] });
+    expect(sync).not.toHaveBeenCalled();
+  });
+
   it('given the device connected live, when the hub says another device removed it, then the app asks to sign in again saying so (step 5)', async () => {
     // Arrange
     const connection = new FakeLiveConnection();

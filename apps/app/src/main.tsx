@@ -50,6 +50,12 @@ const context = createAppContext(services, {
   storage: localStorage,
   systemPrefersDark: darkScheme.matches,
   userAgent: navigator.userAgent,
+  onOnline: (handler) => {
+    window.addEventListener('online', handler);
+    return () => {
+      window.removeEventListener('online', handler);
+    };
+  },
 });
 darkScheme.addEventListener('change', (event) => {
   context.stores.theme.getState().systemChanged(event.matches);

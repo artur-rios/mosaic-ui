@@ -1,4 +1,5 @@
 import { loadSodium } from '../crypto/sodium';
+import { utf8 } from '../encoding';
 
 // Every revision a device uploads is signed with its Ed25519 key (FR-SY-20), and every device checks the signature
 // before it applies one (FR-SY-21). The signature covers the UTF-8 of these lines, joined by "\n":
@@ -28,7 +29,7 @@ export interface SignedRevision {
 /** The bytes a revision's signature covers. */
 export async function revisionSigningInput(revision: SignedRevision): Promise<Uint8Array> {
   const sodium = await loadSodium();
-  return new TextEncoder().encode(
+  return utf8(
     [
       'mosaic:revision:1',
       revision.itemId,

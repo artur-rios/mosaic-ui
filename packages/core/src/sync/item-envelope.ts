@@ -1,4 +1,5 @@
 import { loadSodium } from '../crypto/sodium';
+import { utf8 } from '../encoding';
 import { MosaicError } from '../errors';
 import { NONCE_BYTES } from '../vault/vault-crypto';
 
@@ -34,7 +35,7 @@ export class ItemUnreadableError extends MosaicError {
 
 /** The additional data that binds an item's ciphertext to the item and its content key. */
 export function itemAdditionalData(itemId: string, contentKeyId: string): Uint8Array {
-  return new TextEncoder().encode(`mosaic:item:${itemId.toLowerCase()}:${contentKeyId.toLowerCase()}:${FORMAT}`);
+  return utf8(`mosaic:item:${itemId.toLowerCase()}:${contentKeyId.toLowerCase()}:${FORMAT}`);
 }
 
 /** Encrypts `item` with its content key `key` (the key `contentKeyId` names) as the item `itemId`. */
@@ -45,7 +46,7 @@ export async function encryptItem(
   item: ItemPlaintext,
 ): Promise<Uint8Array> {
   const sodium = await loadSodium();
-  const header = new TextEncoder().encode(JSON.stringify({ kind: item.kind, name: item.name }));
+  const header = utf8(JSON.stringify({ kind: item.kind, name: item.name }));
   const plaintext = new Uint8Array(HEADER_LENGTH_BYTES + header.length + item.body.length);
   new DataView(plaintext.buffer).setUint32(0, header.length, false);
   plaintext.set(header, HEADER_LENGTH_BYTES);
