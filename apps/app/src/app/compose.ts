@@ -6,6 +6,7 @@ import { createAccountStore } from '../stores/account-store';
 import { createCloseAccountStore } from '../stores/close-account-store';
 import { createGoogleSignInStore } from '../stores/google-sign-in-store';
 import { createHomeStore } from '../stores/home-store';
+import { createNotesStore } from '../stores/notes-store';
 import { createPasswordResetStore } from '../stores/password-reset-store';
 import { createRegistrationStore } from '../stores/registration-store';
 import { createSessionStore } from '../stores/session-store';
@@ -133,6 +134,8 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
   });
   // Managing the account's devices (UC-14), from the account screen.
   const devices = createDevicesStore({ management: services.deviceManagement });
+  // The vault's notes (UC-18): read again whenever a sync brought other devices' changes.
+  const notes = createNotesStore({ notes: services.notes, sync: services.sync });
   // Once the device holds no session, the sign-in screens start over rather than lead on to the vault as they did.
   // What the account screen showed is forgotten with it, and so is a vault being created or unlocked: the keys went too.
   function forgetSignIns() {
@@ -145,6 +148,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     vaultRecovery.getState().reset();
     pairDevice.getState().cancel();
     devices.getState().forget();
+    notes.getState().forget();
   }
   // A renewal that finds the session ended (UC-05 AF-01, AF-02), or the server saying live that another device removed
   // this one (UC-14 step 5) or closed the account (UC-08 step 5), asks to sign in again, saying why.
@@ -195,6 +199,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
       pairDevice,
       devices,
       sync,
+      notes,
     },
   };
 }

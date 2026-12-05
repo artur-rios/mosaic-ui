@@ -1386,3 +1386,75 @@ describe('createAppServices sync', () => {
     expect(services.live).toBeNull();
   });
 });
+
+describe('createAppServices notes (UC-18)', () => {
+  const stored = {
+    accountId: '1d4e8b52-7c1a-4f6e-9a0b-3c5d7e9f1a2b',
+    deviceId: '7c9e6679-7425-40de-944b-e07fc1f90ae7',
+    accessToken: 'access-1',
+    accessTokenExpiresAt: '2999-01-01T00:00:00Z',
+    renewalToken: 'renewal-1',
+    renewalTokenExpiresAt: '2999-01-31T00:00:00Z',
+  };
+  const KEY_ID = 'c3333333-0000-4000-8000-000000000000';
+
+  async function unlocked(kind: 'web' | 'desktop') {
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: BUILD,
+      platform: memoryPlatform(kind, { fetch: vi.fn<FetchLike>(() => Promise.resolve(new Response('{}'))) }),
+    });
+    await (await services.deviceSessions()).save(stored);
+    await new VaultKeyStore(await services.secureStorage()).save({
+      vaultKey: await randomKey(),
+      personalKeyId: KEY_ID,
+      contentKeys: new Map([[KEY_ID, await randomKey()]]),
+      projectKeys: new Map(),
+    });
+    return services;
+  }
+
+  it('given an unlocked device, when a note is created, then it is a file of the vault store and waits to sync', async () => {
+    // Arrange
+    const services = await unlocked('web');
+
+    // Act
+    const created = await services.notes?.().create({ name: 'Idea', folder: 'Projects' });
+
+    // Assert
+    expect(created?.path).toBe('Projects/Idea.md');
+    expect(await (await services.vaultStore()).stat('Projects/Idea.md')).not.toBeNull();
+    expect(await services.sync?.pendingUploads.count()).toBe(1);
+  });
+
+  it.each([
+    ['the browser', 'web' as const, null],
+    ['an installed app', 'desktop' as const, 0],
+  ])(
+    "given a note on %s, when the device signs out, then the copy goes or the vault folder's file stays (FR-DV-04)",
+    async (_case, kind, size) => {
+      // Arrange
+      const services = await unlocked(kind);
+      await services.notes?.().create({ name: 'Idea', folder: '' });
+      const signOut = await services.signOut();
+
+      // Act
+      await signOut.signOut({ discardPendingChanges: true });
+
+      // Assert
+      expect((await (await services.vaultStore()).stat('Idea.md'))?.size ?? null).toBe(size);
+    },
+  );
+
+  it('given no configured server, when composed, then there are no notes to keep', () => {
+    // Act
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: { ...BUILD, serverUrl: null },
+      platform: memoryPlatform(),
+    });
+
+    // Assert
+    expect(services.notes).toBeNull();
+  });
+});

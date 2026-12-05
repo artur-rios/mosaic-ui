@@ -12,6 +12,7 @@ import {
   JoinByPairing,
   LiveSignOut,
   loadOrCreateDeviceKeys,
+  Notes,
   noPendingUploads,
   RecordStoreSyncItems,
   RecordStoreAccountCache,
@@ -130,6 +131,11 @@ export interface AppServices {
    * can be the remote (UC-56).
    */
   readonly sync: SyncEngine | null;
+  /**
+   * The vault's notes (UC-18): the vault folder's file tree, creating a note, blank or from a template, and its text. A
+   * note syncs as an item, so there are none without a server, until UC-54 lets a vault be kept on the device.
+   */
+  readonly notes: (() => Notes) | null;
   /**
    * Managing the account's devices (UC-14) on the configured server: the list, and removing another device. Null without
    * a server, until a folder or a drive carries a signed device list (UC-56 to UC-58).
@@ -300,6 +306,7 @@ export function createAppServices({
           device: async () => storedSigningDevice(await secureStorage()),
         });
   const syncOrNone = sync === null ? undefined : syncHandOff(sync);
+  const notes = sync === null ? null : new Notes({ vault: vaultStore, items: syncItems, sync, settings: recordStore });
   // What signing out, closing the account or an ended session removes from the device's records: the account details
   // kept for the account screen, and the vault's sync records.
   const localData = [
@@ -410,6 +417,7 @@ export function createAppServices({
     liveSignOut: serverUrl === null ? null : () => liveSignOutOf(serverUrl),
     live: serverUrl === null ? null : () => liveOf(serverUrl),
     sync,
+    notes: notes === null ? null : () => notes,
     deviceManagement:
       serverUrl === null
         ? null
