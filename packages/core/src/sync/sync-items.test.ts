@@ -496,6 +496,42 @@ describe('RecordStoreSyncItems with the vault folder (UC-18)', () => {
     expect(missing).toBeNull();
   });
 
+  it('given records of two kinds and a note, when the items of one kind are asked for, then answers those, bodies and all (UC-24)', async () => {
+    // Arrange
+    const items = new RecordStoreSyncItems(store, { vault, clock });
+    const pin: LocalItem = { ...ITEM, itemId: LOW_ID, kind: 'pin', name: 'pin', body: encoder.encode('{"fields":{}}') };
+    const trashed: LocalItem = { ...pin, itemId: HIGH_ID, trashedAt: new Date('2026-12-05T11:00:00.000Z') };
+    await items.put(NOTE);
+    await items.put(pin);
+    await items.put(trashed);
+    await items.put({ ...ITEM, itemId: 'c0000000-0000-4000-8000-000000000000', kind: 'record', name: 'Settings' });
+
+    // Act
+    const pins = await items.ofKind('pin');
+
+    // Assert
+    expect(pins).toEqual([pin, trashed]);
+  });
+
+  it('given a note in the Trash and one out of it, when summed up, then answers each kind, name and Trash time without reading the file', async () => {
+    // Arrange
+    const items = new RecordStoreSyncItems(store, { vault, clock });
+    const trashedAt = new Date('2026-12-05T11:00:00.000Z');
+    await items.put(NOTE);
+    await items.put({ ...NOTE, itemId: HIGH_ID, name: 'Old.md', trashedAt });
+    await vault.delete(NOTE.name);
+
+    // Act
+    const live = await items.summary(NOTE.itemId);
+    const inTrash = await items.summary(HIGH_ID);
+    const unknown = await items.summary(LOW_ID);
+
+    // Assert
+    expect(live).toEqual({ itemId: NOTE.itemId, kind: 'note', name: NOTE.name, trashedAt: null });
+    expect(inTrash).toEqual({ itemId: HIGH_ID, kind: 'note', name: 'Old.md', trashedAt });
+    expect(unknown).toBeNull();
+  });
+
   describe('organizing the vault (UC-20)', () => {
     const FOLDER: LocalItem = {
       ...ITEM,

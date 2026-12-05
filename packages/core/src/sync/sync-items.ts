@@ -90,6 +90,14 @@ const NAME_ONLY_BASE_KINDS: ReadonlySet<string> = new Set([ATTACHMENT_KIND]);
  */
 export const FOLDER_KIND = 'folder';
 
+/** Where an item stands, without its body: its kind, its name and whether it is in the Trash. */
+export interface ItemSummary {
+  itemId: string;
+  kind: string;
+  name: string;
+  trashedAt: Date | null;
+}
+
 /** A folder of the vault that is an item: one the User made, which stays while empty (UC-20). */
 export interface FolderItem {
   itemId: string;
@@ -262,6 +270,30 @@ export class RecordStoreSyncItems implements SyncItems {
     await this.settled();
     const rows = await this.store.db.select().from(vaultFile);
     return rows.find((row) => sameEntryName(row.path, path))?.itemId ?? null;
+  }
+
+  /** The items of `kind`, in the Trash or out of it, bodies and all, the earliest changed first: a kind of record. */
+  async ofKind(kind: string): Promise<LocalItem[]> {
+    await this.settled();
+    const rows = await this.store.db
+      .select()
+      .from(syncItem)
+      .where(eq(syncItem.kind, kind))
+      .orderBy(asc(syncItem.changedAt), asc(syncItem.itemId));
+    return Promise.all(rows.map((row) => this.itemOf(row)));
+  }
+
+  /** Where the item `itemId` stands, its file left unread; null when this device holds no such item. */
+  async summary(itemId: string): Promise<ItemSummary | null> {
+    await this.settled();
+    const row = (
+      await this.store.db
+        .select({ itemId: syncItem.itemId, kind: syncItem.kind, name: syncItem.name, trashedAt: syncItem.trashedAt })
+        .from(syncItem)
+        .where(eq(syncItem.itemId, itemId))
+        .limit(1)
+    )[0];
+    return row === undefined ? null : { ...row, trashedAt: row.trashedAt === null ? null : new Date(row.trashedAt) };
   }
 
   /** Every file of the vault folder that is an item, by its path: the index, read once (UC-20). */
