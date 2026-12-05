@@ -10,6 +10,7 @@ import {
   storedSigningDevice,
   SyncEngine,
   VaultLockedError,
+  type SecureStorage,
   type SyncFailure,
   type SyncReport as EngineReport,
   type SyncStatus,
@@ -17,7 +18,7 @@ import {
 } from '@mosaic/core';
 
 import { requireSecureStorage } from '../platform/secure-storage';
-import { SERVER_URL_OVERRIDE, type Services } from '../services';
+import { SERVER_URL_OVERRIDE, type DataFolder, type Services } from '../services';
 import { deviceSessionsIn } from './session';
 
 type Warn = (code: string, message: string) => void;
@@ -102,19 +103,23 @@ function failureError(failure: SyncFailure, pending: number): MosaicError {
   }
 }
 
-interface Opened {
+export interface OpenedSync {
   engine: SyncEngine;
   items: RecordStoreSyncItems;
+  /** The secure storage holding the session and the keys. */
+  storage: SecureStorage;
+  /** The data folder the items and the vault folder are in. */
+  folder: DataFolder;
   close: () => void;
 }
 
 /** The sync engine over this CLI's data folder and keychain, with its session renewed as needed. */
-async function open(services: Services, warn: Warn): Promise<Opened> {
+export async function openSync(services: Services, warn: Warn, purpose = 'sync'): Promise<OpenedSync> {
   const { sessions: anonymous, vaultRemote } = services;
   if (anonymous === null || vaultRemote === null) {
     throw new MosaicError(
       'no-server',
-      `This CLI has no server to sync through: set ${SERVER_URL_OVERRIDE} to the server's address.`,
+      `This CLI has no server to ${purpose} through: set ${SERVER_URL_OVERRIDE} to the server's address.`,
     );
   }
   const storage = requireSecureStorage(await services.chooseSecureStorage(warn));
@@ -134,6 +139,8 @@ async function open(services: Services, warn: Warn): Promise<Opened> {
   return {
     engine,
     items,
+    storage,
+    folder,
     close: () => {
       folder.close();
     },
@@ -159,7 +166,7 @@ function reportOf(done: EngineReport, items: number): SyncReport {
  * fails as such, exit 6, and the changes wait (AF-02); refused uploads fail with why (AF-04, AF-05, AF-09, AF-10).
  */
 export async function syncNow(services: Services, warn: Warn): Promise<SyncReport> {
-  const { engine, items, close } = await open(services, warn);
+  const { engine, items, close } = await openSync(services, warn);
   try {
     const done = await engine.sync();
     const { status, failure } = done.state;
@@ -180,7 +187,7 @@ export async function syncNow(services: Services, warn: Warn): Promise<SyncRepor
 
 /** `mosaic sync status` (UC-15 step 5): what this device holds and what waits, read from its data folder only. */
 export async function syncStatus(services: Services, warn: Warn): Promise<SyncStatusReport> {
-  const { items, close } = await open(services, warn);
+  const { items, close } = await openSync(services, warn);
   try {
     const all = await items.states();
     return {

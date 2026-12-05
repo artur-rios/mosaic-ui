@@ -61,8 +61,8 @@ export interface CreatedNote {
 
 /** UC-18 AF-02: a template was asked for, but no templates folder is set. */
 export class TemplatesFolderNotSetError extends MosaicError {
-  constructor() {
-    super('templates-folder-not-set', 'No templates folder is set: choose one, or create a blank note.');
+  constructor(message = 'No templates folder is set: choose one, or create a blank note.') {
+    super('templates-folder-not-set', message);
   }
 }
 
