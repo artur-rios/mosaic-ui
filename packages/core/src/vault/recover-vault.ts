@@ -79,10 +79,11 @@ export class VaultRecovery {
     }
     const secret = parseRecoveryKey(recoveryKey);
     let vaultKey: Uint8Array;
-    const remote = this.options.remote();
+    let remote: Remote;
     let replaced: VaultEnvelope;
     try {
       checkNewPassphrase(next, repeated);
+      remote = this.options.remote();
       const envelopes = await remote.getEnvelopes();
       if (envelopes === null) {
         throw new VaultNotFoundError();
@@ -93,10 +94,10 @@ export class VaultRecovery {
       wipe(secret);
     }
 
-    const store = await this.options.keys();
     const nextSecret = passphraseBytes(next);
     let opened: VaultKeys | null = null;
     try {
+      const store = await this.options.keys();
       const held = await store.load();
       const holdsThisVault = held !== null && sameBytes(held.vaultKey, vaultKey);
       if (held !== null) {
