@@ -82,6 +82,10 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   on a pinned note the same action says Unpin. The pinned notes show by name in a Pinned section above the file tree
   and are marked in it, on every device: a pin syncs as an encrypted record of its own that follows the note through
   renames, moves and edits. A note deleted, on any device or by another app, loses its pin.
+- Mermaid diagrams (UC-25): a ` ```mermaid ` code block shows as its diagram (drawn by [Pele](https://pele.run):
+  Mermaid's syntax, Pele's own layout) in live preview, in place of the block while the cursor is elsewhere and below
+  it while it is edited, and in read mode, in the theme's colors. Invalid text shows its error in the diagram's place.
+  A diagram is an image of the SVG drawn on the device, so nothing in it runs or loads.
 - The web version's image (`apps/app/web/Dockerfile`, built from the repository's root) serves the app, `/healthz`
   and the public pages: `/features`, `/prices`, `/terms`, `/refund-policy` and `/privacy`.
 

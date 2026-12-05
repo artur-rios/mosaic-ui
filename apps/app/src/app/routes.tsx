@@ -1,4 +1,5 @@
 import type { RouteObject } from 'react-router';
+import { useStore } from 'zustand';
 
 import { AccountScreen } from '../screens/AccountScreen';
 import { AddDeviceScreen } from '../screens/AddDeviceScreen';
@@ -109,7 +110,8 @@ function DevicesRoute() {
 
 function NotesRoute() {
   const { stores } = useAppContext();
-  return <NotesScreen store={stores.notes} search={stores.search} />;
+  const theme = useStore(stores.theme, (state) => state.theme);
+  return <NotesScreen store={stores.notes} search={stores.search} theme={theme} />;
 }
 
 function SettingsRoute() {

@@ -7,6 +7,8 @@ import remarkParse from 'remark-parse';
 import remarkRehype from 'remark-rehype';
 import { unified } from 'unified';
 
+import { isMermaidInfo, mountDiagram, type ShownDiagram } from '../diagrams/diagram-view';
+import type { Theme } from '../theme/theme';
 import { mountEmbed, type EmbedFiles } from './embeds';
 import { EMBED_ELEMENT, remarkNoteLinks, type ReadModeLinks } from './note-links-plugin';
 
@@ -15,7 +17,8 @@ import { EMBED_ELEMENT, remarkNoteLinks, type ReadModeLinks } from './note-links
 // script, frame or handler reaches the page (NFR-19). Links keep only addresses that open a web page, write an email or
 // jump inside the note; Markdown images load nothing, remote or not, and show their description. Links to the vault's
 // notes and files (UC-21) are the app's to follow: they carry no address (./note-links-plugin.ts). Embeds of the vault's
-// images and PDFs (UC-23) show in place, from the vault's bytes only (./embeds.ts).
+// images and PDFs (UC-23) show in place, from the vault's bytes only (./embeds.ts). Mermaid code blocks (UC-25) show as
+// their diagrams, images of the SVG Pele draws (../diagrams/diagram-view.ts).
 
 const SAFE_ADDRESS = /^(?:https?:|mailto:|#)/iu;
 const WEB_ADDRESS = /^https?:/iu;
@@ -67,6 +70,74 @@ export function rehypeSafeNote() {
   };
 }
 
+/** The tag name of a Mermaid diagram shown in place: read mode's renderer gives it its component. */
+const DIAGRAM_ELEMENT = 'mosaic-diagram';
+
+function textContent(node: ElementContent): string {
+  return node.type === 'text' ? node.value : node.type === 'element' ? node.children.map(textContent).join('') : '';
+}
+
+/** The Mermaid diagram a `pre` holds (a block whose language is `mermaid`), as its element, or the `pre` as it is. */
+function diagramOf(pre: Element): Element {
+  const code = pre.children[0];
+  const classes = code?.type === 'element' && code.tagName === 'code' ? code.properties.className : undefined;
+  const language = Array.isArray(classes)
+    ? classes.find((name) => typeof name === 'string' && name.startsWith('language-'))
+    : undefined;
+  if (code === undefined || typeof language !== 'string' || !isMermaidInfo(language.slice('language-'.length))) {
+    return pre;
+  }
+  // The block's text, less the line break remark-rehype ends it with.
+  const source = textContent(code).replace(/\n$/u, '');
+  return { type: 'element', tagName: DIAGRAM_ELEMENT, properties: { dataDiagramSource: source }, children: [] };
+}
+
+function withDiagrams<T extends RootContent | ElementContent>(child: T): T | Element {
+  if (child.type !== 'element') {
+    return child;
+  }
+  if (child.tagName === 'pre') {
+    return diagramOf(child);
+  }
+  child.children = child.children.map(withDiagrams);
+  return child;
+}
+
+/** The rehype step that turns Mermaid code blocks into diagrams (UC-25), anywhere in the note (in quotes and lists too). */
+export function rehypeDiagrams() {
+  return (tree: Root): void => {
+    tree.children = tree.children.map(withDiagrams);
+  };
+}
+
+/** The theme diagrams are drawn in (UC-25 AF-02); light where none is given. */
+export const DiagramThemeContext = createContext<Theme>('light');
+
+/** A Mermaid diagram drawn in place (UC-25 step 2), or its error (AF-01), drawn again when the theme switches (AF-02). */
+function NoteDiagram({ 'data-diagram-source': source = '' }: { 'data-diagram-source'?: string }) {
+  const theme = useContext(DiagramThemeContext);
+  const host = useRef<HTMLDivElement>(null);
+  const shown = useRef<ShownDiagram | null>(null);
+  useEffect(() => {
+    if (host.current === null) {
+      return;
+    }
+    if (shown.current === null) {
+      shown.current = mountDiagram(host.current, source, theme);
+    } else {
+      shown.current.update(source, theme);
+    }
+  }, [source, theme]);
+  useEffect(
+    () => () => {
+      shown.current?.destroy();
+      shown.current = null;
+    },
+    [],
+  );
+  return <div ref={host} className="note-diagram" />;
+}
+
 /** The vault's files, which embeds are read from; none where read mode has no vault to read. */
 export const EmbedFilesContext = createContext<EmbedFiles | null>(null);
 
@@ -90,7 +161,10 @@ function NoteEmbed({ 'data-embed-path': path, children }: { 'data-embed-path'?: 
   );
 }
 
-const components = { [EMBED_ELEMENT]: NoteEmbed } as unknown as RehypeReactOptions['components'];
+const components = {
+  [EMBED_ELEMENT]: NoteEmbed,
+  [DIAGRAM_ELEMENT]: NoteDiagram,
+} as unknown as RehypeReactOptions['components'];
 
 function processorFor(links: ReadModeLinks | null) {
   return unified()
@@ -98,6 +172,7 @@ function processorFor(links: ReadModeLinks | null) {
     .use(remarkGfm)
     .use(remarkNoteLinks, links)
     .use(remarkRehype)
+    .use(rehypeDiagrams)
     .use(rehypeSafeNote)
     .use(rehypeReact, { Fragment, jsx, jsxs, components });
 }

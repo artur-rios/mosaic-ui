@@ -412,3 +412,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   left so) and sync again (`--json`: `{"itemId","path","pinned","changed","synced"}`). `mosaic note pinned` lists the
   pinned notes by name after one sync, removing the pins of notes deleted since (`--json`:
   `{"notes":[{"itemId","path","title"}]}`). An agent device is refused.
+- Mermaid diagrams (UC-25): a ` ```mermaid ` code block shows as its diagram, drawn by Pele (`pele` 1.13.0), in
+  live preview in place of the block while the cursor is elsewhere, and in read mode. With the cursor in the block,
+  its text shows to be edited with the diagram below it, drawn again as the typing pauses; a click on a diagram puts
+  the cursor in its block. Invalid text shows the error in the diagram's place, and the rest of the note as usual. The
+  diagram is in the theme's colors and is drawn again when the theme switches or follows the system's. It is an image
+  of the SVG drawn on the device: nothing in the text runs, links or loads anything, and the diagram is named by its
+  `accTitle` or `title` for screen readers. Pele loads with the first diagram shown. The CLI keeps diagrams as the
+  text they are.

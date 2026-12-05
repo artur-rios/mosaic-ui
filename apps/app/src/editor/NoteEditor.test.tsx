@@ -372,3 +372,41 @@ describe('NoteEditor attachments (UC-23)', () => {
     expect(screen.queryByLabelText('Attach a file')).toBeNull();
   });
 });
+
+describe('NoteEditor diagrams (UC-25)', () => {
+  const NOTE = '# Plan\n\n```mermaid\nflowchart LR\n  A[Start] --> B[Done]\n```\n\nAfter.';
+
+  it('given a Mermaid block in live preview, when shown with the cursor elsewhere, then its diagram shows in its place', async () => {
+    // Act
+    const { content } = show({ text: NOTE });
+
+    // Assert
+    const diagram = await screen.findByRole('img', { name: 'Mermaid diagram' });
+    expect(content.contains(diagram)).toBe(true);
+    expect(lines(content)).not.toContain('flowchart LR');
+  });
+
+  it('given edit mode, when shown, then the block stays text', () => {
+    // Act
+    const { content } = show({ text: NOTE, mode: 'edit' });
+
+    // Assert
+    expect(lines(content)).toContain('flowchart LR');
+    expect(content.querySelector('.cm-diagram')).toBeNull();
+  });
+
+  it('given the theme switched, when shown again, then the diagram is drawn in the new theme (AF-02)', async () => {
+    // Arrange
+    const { rerender } = show({ text: NOTE, theme: 'light' });
+    await screen.findByRole('img', { name: 'Mermaid diagram' });
+
+    // Act
+    rerender({ theme: 'dark' });
+
+    // Assert
+    await vi.waitFor(() => {
+      const image = screen.getByRole<HTMLImageElement>('img', { name: 'Mermaid diagram' });
+      expect(decodeURIComponent(image.src)).toContain('--pele-fg:#f5f1e8;');
+    });
+  });
+});

@@ -13,7 +13,7 @@ import { createStore, type StoreApi } from 'zustand/vanilla';
 
 import { NoteEditor, type NoteEditorLinks } from '../editor/NoteEditor';
 import type { EmbedFiles } from '../editor/embeds';
-import { EmbedFilesContext, renderMarkdown } from '../editor/render-markdown';
+import { DiagramThemeContext, EmbedFilesContext, renderMarkdown } from '../editor/render-markdown';
 import type {
   AttachProblem,
   LinkNotice,
@@ -28,6 +28,7 @@ import type {
   SavingState,
 } from '../stores/notes-store';
 import type { SearchState } from '../stores/search-store';
+import type { Theme } from '../theme/theme';
 import { NoteSearch } from './NoteSearch';
 
 export function describeProblem(problem: NotesProblem): string {
@@ -731,10 +732,12 @@ function isReadingShortcut(event: KeyboardEvent): boolean {
 function OpenNoteView({
   note,
   store,
+  theme,
   onTag,
 }: {
   note: OpenNote;
   store: StoreApi<NotesState>;
+  theme: Theme;
   /** Searches the notes with a tag pressed in read mode, where the vault is searched. */
   onTag?: (tag: string) => void;
 }) {
@@ -853,7 +856,9 @@ function OpenNoteView({
             }
           }}
         >
-          <EmbedFilesContext.Provider value={files}>{rendered}</EmbedFilesContext.Provider>
+          <DiagramThemeContext value={theme}>
+            <EmbedFilesContext.Provider value={files}>{rendered}</EmbedFilesContext.Provider>
+          </DiagramThemeContext>
         </article>
       ) : (
         <NoteEditor
@@ -868,6 +873,7 @@ function OpenNoteView({
           links={links}
           jump={note.jump}
           attach={attach}
+          theme={theme}
         />
       )}
       <p role="status" className={note.saving === 'failed' ? 'field-error' : 'notes-saving'}>
@@ -926,7 +932,16 @@ function PinnedNotes({
  * searched (UC-22): while a search is typed or a tag picked, its results show in the tree's place. The Today dashboard's
  * new-note action comes with UC-38.
  */
-export function NotesScreen({ store, search }: { store: StoreApi<NotesState>; search?: StoreApi<SearchState> }) {
+export function NotesScreen({
+  store,
+  search,
+  theme = 'light',
+}: {
+  store: StoreApi<NotesState>;
+  search?: StoreApi<SearchState>;
+  /** The app's theme, whose colors the notes' diagrams are drawn in (UC-25). */
+  theme?: Theme;
+}) {
   const available = useStore(store, (state) => state.available);
   const tree = useStore(store, (state) => state.tree);
   const loadProblem = useStore(store, (state) => state.loadProblem);
@@ -1058,6 +1073,7 @@ export function NotesScreen({ store, search }: { store: StoreApi<NotesState>; se
               key={open.path}
               note={open}
               store={store}
+              theme={theme}
               onTag={
                 search === undefined
                   ? undefined

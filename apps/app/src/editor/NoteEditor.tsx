@@ -8,6 +8,8 @@ import { tags } from '@lezer/highlight';
 import { textChanges, type LinkTargets, type NoteHeading, type WritingMode } from '@mosaic/core';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 
+import type { Theme } from '../theme/theme';
+import { diagramPreview, diagramTheme } from './diagram-preview';
 import type { EmbedFiles } from './embeds';
 import { FORMATTING_ACTIONS, type FormattingAction } from './formatting';
 import { livePreview } from './live-preview';
@@ -85,7 +87,12 @@ export interface NoteEditorProps {
    * it, nothing can be attached here.
    */
   attach?: (files: readonly File[], via: AttachVia) => Promise<readonly string[]>;
+  /** The theme, whose colors live preview draws Mermaid diagrams in (UC-25). */
+  theme?: Theme;
 }
+
+/** What live preview adds to the editor: the formatting (FR-NO-04) and the diagrams (UC-25). */
+const LIVE_PREVIEW = [livePreview, diagramPreview];
 
 /** The links' settings for the editor's state: the callbacks read through `callbacks`, so they are always the latest. */
 function linkSettings(
@@ -183,11 +190,13 @@ export function NoteEditor({
   links,
   jump = null,
   attach,
+  theme = 'light',
 }: NoteEditorProps) {
   const parent = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const modes = useRef(new Compartment());
   const linking = useRef(new Compartment());
+  const theming = useRef(new Compartment());
   const callbacks = useRef({ onChange, onBlur, onToggleReading, links, attach });
   useEffect(() => {
     callbacks.current = { onChange, onBlur, onToggleReading, links, attach };
@@ -248,7 +257,8 @@ export function NoteEditor({
           autocompletion({ override: [wikiLinkCompletions], icons: false }),
           EditorView.lineWrapping,
           EditorView.contentAttributes.of({ 'aria-label': label, id, spellcheck: 'true' }),
-          modes.current.of(mode === 'live-preview' ? livePreview : []),
+          modes.current.of(mode === 'live-preview' ? LIVE_PREVIEW : []),
+          theming.current.of(diagramTheme.of(theme)),
           EditorView.updateListener.of((update) => {
             if (update.docChanged && !update.transactions.some((each) => each.annotation(fromElsewhere) === true)) {
               callbacks.current.onChange(update.state.doc.toString());
@@ -318,12 +328,17 @@ export function NoteEditor({
   useEffect(() => {
     view.current?.dispatch({
       effects: [
-        modes.current.reconfigure(mode === 'live-preview' ? livePreview : []),
+        modes.current.reconfigure(mode === 'live-preview' ? LIVE_PREVIEW : []),
         linking.current.reconfigure(linkSettings(callbacks.current.links, mode, callbacks)),
       ],
     });
     // The callbacks are read through their ref: only what the links resolve against reconfigures them.
   }, [mode, links?.source, links?.targets]);
+
+  useEffect(() => {
+    // A theme switch draws the diagrams again in its colors (UC-25 AF-02).
+    view.current?.dispatch({ effects: theming.current.reconfigure(diagramTheme.of(theme)) });
+  }, [theme]);
 
   useEffect(() => {
     const current = view.current;
