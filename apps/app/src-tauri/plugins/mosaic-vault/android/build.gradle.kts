@@ -32,6 +32,9 @@ dependencies {
     // ActivityResult, for the folder picker's answer.
     implementation("androidx.activity:activity-ktx:1.13.0")
     implementation("androidx.documentfile:documentfile:1.1.0")
+    // FileProvider, which hands a file of the vault to the app that opens it. 1.18.0, the release activity-ktx
+    // 1.13.0 already brings: 1.19 needs compileSdk 37, and CI's Android image carries the SDK of 36.
+    implementation("androidx.core:core:1.18.0")
     testImplementation("junit:junit:4.13.2")
     implementation(project(":tauri-android"))
 }

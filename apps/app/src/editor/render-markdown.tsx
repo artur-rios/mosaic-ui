@@ -1,19 +1,21 @@
 import type { Element, ElementContent, Root, RootContent } from 'hast';
-import type { ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, type ReactNode } from 'react';
 import { Fragment, jsx, jsxs } from 'react/jsx-runtime';
-import rehypeReact from 'rehype-react';
+import rehypeReact, { type Options as RehypeReactOptions } from 'rehype-react';
 import remarkGfm from 'remark-gfm';
 import remarkParse from 'remark-parse';
 import remarkRehype from 'remark-rehype';
 import { unified } from 'unified';
 
-import { remarkNoteLinks, type ReadModeLinks } from './note-links-plugin';
+import { mountEmbed, type EmbedFiles } from './embeds';
+import { EMBED_ELEMENT, remarkNoteLinks, type ReadModeLinks } from './note-links-plugin';
 
 // Read mode (FR-NO-05): the note's Markdown, GitHub's extensions included, rendered to React elements, never to HTML
 // the page parses. HTML written in the note is dropped (remark-rehype keeps none without allowDangerousHtml), so no
 // script, frame or handler reaches the page (NFR-19). Links keep only addresses that open a web page, write an email or
-// jump inside the note; images load nothing, remote or not, and show their description (embeds come with UC-23). Links
-// to the vault's notes and files (UC-21) are the app's to follow: they carry no address (./note-links-plugin.ts).
+// jump inside the note; Markdown images load nothing, remote or not, and show their description. Links to the vault's
+// notes and files (UC-21) are the app's to follow: they carry no address (./note-links-plugin.ts). Embeds of the vault's
+// images and PDFs (UC-23) show in place, from the vault's bytes only (./embeds.ts).
 
 const SAFE_ADDRESS = /^(?:https?:|mailto:|#)/iu;
 const WEB_ADDRESS = /^https?:/iu;
@@ -65,6 +67,31 @@ export function rehypeSafeNote() {
   };
 }
 
+/** The vault's files, which embeds are read from; none where read mode has no vault to read. */
+export const EmbedFilesContext = createContext<EmbedFiles | null>(null);
+
+/** An embed of an image or a PDF of the vault, drawn in place (UC-23 step 3); its name where no file can be read. */
+function NoteEmbed({ 'data-embed-path': path, children }: { 'data-embed-path'?: string; children?: ReactNode }) {
+  const files = useContext(EmbedFilesContext);
+  const host = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (files === null || path === undefined || host.current === null) {
+      return;
+    }
+    const shown = mountEmbed(host.current, path, files);
+    return () => {
+      shown.destroy();
+    };
+  }, [files, path]);
+  return (
+    <span ref={host} className="note-embed-view" data-embed-path={path}>
+      {children}
+    </span>
+  );
+}
+
+const components = { [EMBED_ELEMENT]: NoteEmbed } as unknown as RehypeReactOptions['components'];
+
 function processorFor(links: ReadModeLinks | null) {
   return unified()
     .use(remarkParse)
@@ -72,7 +99,7 @@ function processorFor(links: ReadModeLinks | null) {
     .use(remarkNoteLinks, links)
     .use(remarkRehype)
     .use(rehypeSafeNote)
-    .use(rehypeReact, { Fragment, jsx, jsxs });
+    .use(rehypeReact, { Fragment, jsx, jsxs, components });
 }
 
 const unlinked = processorFor(null).freeze();

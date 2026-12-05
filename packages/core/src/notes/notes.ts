@@ -8,8 +8,17 @@ import type { RecordStore } from '../storage/record-store';
 import { appSetting } from '../storage/schema';
 import type { VaultStore } from '../storage/vault-store';
 import { ItemChangedError, type SyncEngine } from '../sync/sync-engine';
+import { encryptedItemSize } from '../sync/item-envelope';
 import type { RecordStoreSyncItems } from '../sync/sync-items';
 import { mergeText } from '../sync/three-way-merge';
+import {
+  ATTACHMENT_KIND,
+  ATTACHMENTS_FOLDER_KEY,
+  attachmentName,
+  AttachmentTooLargeError,
+  DEFAULT_ATTACHMENTS_FOLDER,
+  embedText,
+} from './attachments';
 import {
   checkFolderPath,
   checkNoteName,
@@ -22,6 +31,7 @@ import {
   sameEntryName,
 } from './entry-names';
 import { noteHeadings, type NoteHeading } from './headings';
+import { LinkTargets } from './links';
 import type { Backlink, NoteIndex, NoteSearchOptions, NoteSearchResults, OutgoingLink, TagCount } from './note-index';
 import { NoteDocument } from './note-document';
 import {
@@ -76,6 +86,23 @@ export interface CreateNoteInput {
 export interface CreatedNote {
   itemId: string;
   path: string;
+}
+
+/** A file to add to a note (UC-23 step 1): picked, dropped or pasted. */
+export interface AddAttachmentInput {
+  /** The file's name as it came: what it is named in the vault, made valid and unused (step 2). */
+  name: string;
+  /** The file's bytes, copied as they are. */
+  content: Uint8Array;
+  /** The note it is added to, by its path: its embed is the shortest link from there. */
+  note: string;
+}
+
+/** The attachment added: its item, its path in the vault, and its embed to insert in the note (step 3). */
+export interface AddedAttachment {
+  itemId: string;
+  path: string;
+  embed: string;
 }
 
 /** UC-18 AF-02: a template was asked for, but no templates folder is set. */
@@ -157,6 +184,24 @@ const WRITE_PROBLEM_TEXT: Readonly<Record<NoteWriteProblem, string>> = {
   unknown: 'The note cannot be written to the vault folder.',
 };
 
+const ATTACHMENT_WRITE_PROBLEM_TEXT: Readonly<Record<NoteWriteProblem, string>> = {
+  permission: 'The file cannot be added: this device does not allow writing to the vault folder.',
+  'disk-full': 'The file cannot be added: the disk is full.',
+  quota: "The file cannot be added: the browser's storage for Mosaic is full.",
+  'folder-missing': 'The file cannot be added: the vault folder is gone.',
+  unknown: 'The file cannot be added to the vault folder.',
+};
+
+/** UC-23: the attachment's copy could not be written, and why. The message never names the file. */
+export class AttachmentWriteFailedError extends MosaicError {
+  constructor(
+    readonly problem: NoteWriteProblem,
+    options?: ErrorOptions,
+  ) {
+    super('attachment-write-failed', ATTACHMENT_WRITE_PROBLEM_TEXT[problem], options);
+  }
+}
+
 /** UC-19 AF-02: the note's file could not be written, and why. The message never names the note. */
 export class NoteWriteFailedError extends MosaicError {
   constructor(
@@ -234,8 +279,17 @@ export interface NotesOptions {
   vault: () => Promise<VaultStore>;
   /** The vault index, which says which item a file is, and the folders that are items (UC-20). */
   items: () => Promise<Pick<RecordStoreSyncItems, 'itemAt' | 'folders' | 'files'>>;
-  /** Saving a note's change or an item's new name, which queues its upload (UC-15). */
-  sync: Pick<SyncEngine, 'save' | 'rename' | 'item'>;
+  /**
+   * Saving a note's change or an item's new name, which queues its upload (UC-15), and the item limit the remote said
+   * when it last refused an item as too large, which an attachment is checked against too (UC-23 AF-01).
+   */
+  sync: Pick<SyncEngine, 'save' | 'rename' | 'item'> & Partial<Pick<SyncEngine, 'knownItemLimit'>>;
+  /**
+   * The account's item limit, as its details last said it (UC-07, FR-AC-14: AccountView.itemLimit), which a file added
+   * to a note is checked against before it is copied (UC-23 AF-01); null while not known (offline before any was read,
+   * a server that does not say it), when only the remote's refusals tell it.
+   */
+  itemLimit?: () => Promise<number | null>;
   /** The device's settings, where the templates folder is kept. */
   settings: () => Promise<RecordStore>;
   /** The date a conflict copy is named after. */
@@ -432,6 +486,68 @@ export class Notes {
     const path = target === '' ? fileName : `${target}/${fileName}`;
     const item = await this.options.sync.save({ kind: 'note', name: path, body });
     return { itemId: item.itemId, path };
+  }
+
+  /**
+   * Adds a file to a note (UC-23 steps 2 and 3, FR-NO-16): copies it into the attachments folder under a name every
+   * platform can keep and none in the folder uses (FR-NO-17), as an item of kind `attachment` that waits to upload
+   * (step 4), and answers its embed for the note. A file larger than the item limit, once encrypted, is refused before
+   * anything is copied (AF-01): the account's, or the one the remote said when it refused an item, the smaller when both
+   * are known. With neither known, the file is copied and the remote judges it (UC-15 AF-05). A write that fails throws
+   * AttachmentWriteFailedError saying why.
+   */
+  async addAttachment({ name, content, note }: AddAttachmentInput): Promise<AddedAttachment> {
+    const vault = await this.options.vault();
+    const paths = (await vault.list()).map((entry) => entry.path);
+    const folders = (await (await this.options.items()).folders()).map((each) => each.path);
+    const target = spellFolder(checkFolderPath(await this.attachmentsFolder()), paths, folders);
+    const fileName = attachmentName(name, namesIn(target, [...paths, ...folders]));
+    const path = target === '' ? fileName : `${target}/${fileName}`;
+    const limit = await this.itemLimit();
+    if (limit !== null && encryptedItemSize({ kind: ATTACHMENT_KIND, name: path, body: content }) > limit) {
+      throw new AttachmentTooLargeError(limit);
+    }
+    let itemId: string;
+    try {
+      ({ itemId } = await this.options.sync.save({ kind: ATTACHMENT_KIND, name: path, body: content }));
+    } catch (error) {
+      if (isMosaicError(error) && !(error instanceof VaultFileNotFoundError)) {
+        throw error;
+      }
+      throw new AttachmentWriteFailedError(noteWriteProblemOf(error), { cause: error });
+    }
+    const targets = new LinkTargets([...paths, path].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
+    return { itemId, path, embed: embedText(path, note, targets) };
+  }
+
+  /** The smallest item limit known (UC-23 AF-01): the account's, the remote's last refusal's, or null for neither. */
+  private async itemLimit(): Promise<number | null> {
+    const account = (await this.options.itemLimit?.().catch(() => null)) ?? null;
+    const remote = this.options.sync.knownItemLimit?.() ?? null;
+    if (account === null || remote === null) {
+      return account ?? remote;
+    }
+    return Math.min(account, remote);
+  }
+
+  /** The bytes of the file at `path`, an attachment above all, as they are (UC-23 step 3). */
+  async readFile(path: string): Promise<Uint8Array> {
+    return (await this.options.vault()).read(path);
+  }
+
+  /** The attachments folder: the one this device chose, else `attachments` at the vault's top; `''` is the top. */
+  async attachmentsFolder(): Promise<string> {
+    return (await this.setting(ATTACHMENTS_FOLDER_KEY)) ?? DEFAULT_ATTACHMENTS_FOLDER;
+  }
+
+  /** Chooses this device's attachments folder (`''` or `/` for the vault's top), or the default again with null. */
+  async setAttachmentsFolder(folder: string | null): Promise<void> {
+    if (folder === null) {
+      const store = await this.options.settings();
+      await store.db.delete(appSetting).where(eq(appSetting.key, ATTACHMENTS_FOLDER_KEY));
+      return;
+    }
+    await this.setSetting(ATTACHMENTS_FOLDER_KEY, checkFolderPath(folder));
   }
 
   /** The note index, or an error saying there is none here. */

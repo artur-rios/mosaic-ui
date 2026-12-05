@@ -1,12 +1,23 @@
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
 import type { EditorState, Range } from '@codemirror/state';
-import { Decoration, ViewPlugin, type DecorationSet, type EditorView, type ViewUpdate } from '@codemirror/view';
+import {
+  Decoration,
+  ViewPlugin,
+  WidgetType,
+  type DecorationSet,
+  type EditorView,
+  type ViewUpdate,
+} from '@codemirror/view';
 import type { SyntaxNodeRef } from '@lezer/common';
+
+import { mountEmbed, type EmbedFiles, type MountedEmbed } from './embeds';
+import { linkSpanning, noteLinks, shownEmbedTarget } from './wiki-links';
 
 // Live preview (FR-NO-04): Markdown's formatting shows as it is typed, and its marks (`**`, `#`, `>`, a link's brackets
 // and address) are hidden on every line but those holding the cursor or the selection, where the Markdown shows as
-// typed so it can be edited; a wikilink (UC-21) shows as its target or its alias. The file is never changed by it: these
-// are decorations of the view only.
+// typed so it can be edited; a wikilink (UC-21) shows as its target or its alias, and an embed of an image or a PDF of
+// the vault (UC-23) as the file itself, drawn from the vault's bytes. The file is never changed by it: these are
+// decorations of the view only.
 
 const HIDE = Decoration.replace({});
 
@@ -21,6 +32,44 @@ const MARKS: Readonly<Record<string, Decoration>> = {
 
 const HEADINGS = [1, 2, 3, 4, 5, 6].map((level) => Decoration.mark({ class: `cm-md-h${String(level)}` }));
 const QUOTE = Decoration.mark({ class: 'cm-md-quote' });
+
+/** What each embed shown in place holds, to let it go when CodeMirror takes the widget away. */
+const mounted = new WeakMap<HTMLElement, MountedEmbed>();
+
+/** An image or a PDF of the vault in place of its embed (UC-23 step 3), kept while the same file shows there. */
+class EmbedWidget extends WidgetType {
+  constructor(
+    readonly path: string,
+    readonly files: EmbedFiles,
+  ) {
+    super();
+  }
+
+  override eq(other: EmbedWidget): boolean {
+    return other.path === this.path && other.files === this.files;
+  }
+
+  toDOM(view: EditorView): HTMLElement {
+    const host = document.createElement('span');
+    host.className = 'cm-embed';
+    const shown = mountEmbed(host, this.path, this.files);
+    mounted.set(host, shown);
+    // Its height is known once the file shows.
+    void shown.ready.then(() => {
+      view.requestMeasure();
+    });
+    return host;
+  }
+
+  override destroy(dom: HTMLElement): void {
+    mounted.get(dom)?.destroy();
+    mounted.delete(dom);
+  }
+
+  override ignoreEvent(): boolean {
+    return false;
+  }
+}
 
 /** The numbers of the lines the selection touches, where marks show. */
 function activeLines(state: EditorState): Set<number> {
@@ -89,6 +138,16 @@ function hiddenWikiLinkRanges(state: EditorState, node: SyntaxNodeRef): { from: 
   ];
 }
 
+/** The embed at a `WikiLink` node shown in place, or null. */
+function embedAt(state: EditorState, node: SyntaxNodeRef): Range<Decoration> | null {
+  const config = state.facet(noteLinks);
+  const link = config?.files === undefined ? null : linkSpanning(state, node.from, node.to);
+  const target = config === null || link === null ? null : shownEmbedTarget(config, link);
+  return target === null || config?.files === undefined
+    ? null
+    : Decoration.replace({ widget: new EmbedWidget(target, config.files) }).range(node.from, node.to);
+}
+
 function decorations(view: EditorView): DecorationSet {
   const { state } = view;
   const active = activeLines(state);
@@ -112,6 +171,13 @@ function decorations(view: EditorView): DecorationSet {
         if (mark !== undefined && node.to > node.from) {
           ranges.push(mark.range(node.from, node.to));
         }
+        const embed =
+          node.name === 'WikiLink' && !active.has(state.doc.lineAt(node.from).number) ? embedAt(state, node) : null;
+        if (embed !== null) {
+          // The file shows in place of the whole embed: nothing in it is hidden or marked.
+          ranges.push(embed);
+          return false;
+        }
         const hidden =
           node.name === 'Link'
             ? hiddenLinkRanges(node)
@@ -131,6 +197,7 @@ function decorations(view: EditorView): DecorationSet {
             ranges.push(HIDE.range(range.from, range.to));
           }
         }
+        return undefined;
       },
     });
   }
@@ -151,6 +218,7 @@ export const livePreview = ViewPlugin.fromClass(
         update.docChanged ||
         update.selectionSet ||
         update.viewportChanged ||
+        update.startState.facet(noteLinks) !== update.state.facet(noteLinks) ||
         syntaxTree(update.startState) !== syntaxTree(update.state)
       ) {
         this.decorations = decorations(update.view);

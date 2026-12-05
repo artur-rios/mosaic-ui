@@ -136,7 +136,11 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
   // Managing the account's devices (UC-14), from the account screen.
   const devices = createDevicesStore({ management: services.deviceManagement });
   // The vault's notes (UC-18): read again whenever a sync brought other devices' changes.
-  const notes = createNotesStore({ notes: services.notes, sync: services.sync });
+  const notes = createNotesStore({
+    notes: services.notes,
+    sync: services.sync,
+    ...(services.openFile === null ? {} : { openFile: services.openFile }),
+  });
   // The vault's search (UC-22): the web version's covers only the notes the browser has downloaded (AF-02).
   const search = createSearchStore({ notes: services.notes, web: services.platform === 'web' });
   // Once the device holds no session, the sign-in screens start over rather than lead on to the vault as they did.
@@ -164,7 +168,8 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
   const sync = createSyncStore(services.sync);
   // While the device is signed in it stays connected live, so the server can sign it out at once (UC-14 step 5), and
   // it syncs: at once, at every change announced live or saved here, when the network returns, and on a timer while
-  // changes wait (UC-15).
+  // changes wait (UC-15). Its account's details load once it is signed in, kept on the device: their item limit is what
+  // a file added to a note is checked against before it is copied (UC-23 AF-01).
   const live = services.liveSignOut;
   const engine = services.sync;
   session.subscribe((state, previous) => {
@@ -174,6 +179,9 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     if (state.signedIn) {
       live?.().start();
       engine?.start({ live: services.live?.() ?? null, onOnline: environment.onOnline });
+      if (services.account !== null) {
+        void account.getState().load();
+      }
     } else {
       void live?.().stop();
       void engine?.stop();

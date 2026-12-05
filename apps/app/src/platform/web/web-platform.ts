@@ -1,5 +1,6 @@
 import type { PlatformAdapters } from '../services';
 import { BrowserStorageUnavailableError } from '../errors';
+import { downloadVaultFile } from './download-file';
 import { createWebGoogleIdentity, type WebGoogleIdentityOptions } from './web-google-identity';
 import { OpfsVaultStore, type OpfsDirectoryHandle } from './opfs-vault-store';
 import { WebNotifier, browserNotificationApi } from './web-notifier';
@@ -50,8 +51,8 @@ function startSqliteWorker(): SqlWorkerPort {
 /**
  * The web version's implementations (IR-12): SQLite in WebAssembly and the vault's files on the Origin Private
  * File System, secrets wrapped by a non-extractable key in IndexedDB, the browser's notifications, Google sign-in
- * through Google's page and a redirect back, with the web client, and the device session renewed under a lock the
- * origin's tabs share.
+ * through Google's page and a redirect back, with the web client, the device session renewed under a lock the
+ * origin's tabs share, and the vault's other files downloaded to be opened.
  */
 export function createWebPlatform(options: WebPlatformOptions): PlatformAdapters {
   const { storage, locks } = options;
@@ -72,6 +73,8 @@ export function createWebPlatform(options: WebPlatformOptions): PlatformAdapters
     },
     openSecureStorage: () => WebSecureStorage.open({ indexedDB: options.indexedDB, subtle: options.subtle }),
     notifier: new WebNotifier(browserNotificationApi()),
+    // A file that is not a note is downloaded (UC-23 AF-03): a page cannot hand it to another app.
+    openVaultFile: downloadVaultFile,
     googleIdentity: ({ webClientId }) =>
       webClientId === null || options.google === undefined
         ? null

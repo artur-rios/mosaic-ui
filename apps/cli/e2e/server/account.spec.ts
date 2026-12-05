@@ -60,7 +60,7 @@ test('given a signed-in CLI, when it reads the account with --json, then it repo
     name: 'Ada Lovelace',
     email,
     plan: null,
-    storage: { storedBytes: 0, quotaBytes: 5368709120 },
+    storage: { storedBytes: 0, quotaBytes: 5368709120, itemBytes: 2097152 },
     current: true,
   });
   expect(Math.abs(Date.parse(String(report.createdAt)) - Date.now())).toBeLessThan(10 * 60_000);

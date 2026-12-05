@@ -285,7 +285,7 @@ describe('formatSignOut', () => {
         email: 'ada@example.com',
         createdAt: '2026-12-01T09:30:00+00:00',
         plan: null,
-        storage: { storedBytes: 0, quotaBytes: null },
+        storage: { storedBytes: 0, quotaBytes: null, itemBytes: null },
       },
       fetchedAt: '2026-12-03T08:00:00.000Z',
     });

@@ -3,6 +3,7 @@ import {
   AgentKeyStore,
   DeviceSessionStore,
   EntryNameInvalidError,
+  ItemTooLargeError,
   loadOrCreateDeviceKeys,
   NotSignedInError,
   randomKey,
@@ -15,6 +16,7 @@ import {
   TemplatesFolderNotSetError,
   VaultKeyStore,
   VaultLockedError,
+  type AccountDetails,
   type AccountDevice,
 } from '@mosaic/core';
 import { createMemoryRecordStore, MemoryRemote, MemorySecureStorage, MemoryVaultStore } from '@mosaic/core/testing';
@@ -23,10 +25,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { exitCodeFor } from '../output';
 import { createFakeServices } from '../testing';
 import type { NoteInput } from '../platform/note-input';
-import type { Services } from '../services';
+import type { Services, SignedInAccounts } from '../services';
 import {
+  attachToNote,
   createFolder,
   createNote,
+  formatAttachmentsFolder,
+  formatNoteAttached,
+  setAttachmentsFolder,
   editNote,
   formatFolderCreated,
   formatOrganized,
@@ -130,7 +136,15 @@ function noteInputOf(given: Uint8Array, editor: string | null = 'vi') {
 }
 
 async function setup(
-  options: { holds?: Holds; signedIn?: boolean; server?: boolean; interactive?: boolean; noteInput?: NoteInput } = {},
+  options: {
+    holds?: Holds;
+    signedIn?: boolean;
+    server?: boolean;
+    interactive?: boolean;
+    noteInput?: NoteInput;
+    /** What `GET /api/accounts/me` answers (UC-07); by default the server's account endpoints are not expected. */
+    account?: () => Promise<AccountDetails>;
+  } = {},
 ) {
   const remote = new MemoryRemote();
   const contentKey = await randomKey();
@@ -140,8 +154,18 @@ async function setup(
   }
   const phone = await deviceOf(remote, PHONE_ID, contentKey);
   const server = options.server ?? true;
+  const account = options.account;
+  const signedIn =
+    server && account !== undefined
+      ? (): SignedInAccounts => ({
+          signOut: () => Promise.reject(new Error('Not expected.')),
+          account,
+          closeAccount: () => Promise.reject(new Error('Not expected.')),
+        })
+      : null;
   const services = createFakeServices({
     sessions: server ? () => ({ renewSession: () => Promise.reject(new SessionEndedError()) }) : null,
+    signedIn,
     vaultRemote: server ? () => remote : null,
     chooseSecureStorage: () => Promise.resolve({ keychain: 'available', backend: 'keychain', storage: cli.storage }),
     ...(options.noteInput === undefined ? {} : { noteInput: options.noteInput }),
@@ -1249,5 +1273,257 @@ describe('formatNoteTags', () => {
 
   it('given no tag, when formatted, then says so', () => {
     expect(formatNoteTags({ tags: [] })).toBe('No note has a tag.');
+  });
+});
+
+describe('attachToNote (UC-23, FR-CL-02)', () => {
+  const PDF = encoder.encode('%PDF-1.7 a small document');
+
+  const ACCOUNT: AccountDetails = {
+    name: null,
+    email: null,
+    createdAt: '2026-12-01T09:30:00+00:00',
+    plan: null,
+    storage: { storedBytes: 0, quotaBytes: null, itemBytes: null },
+  };
+
+  /** The account's details as the server answers them, with `itemBytes` as its item limit. */
+  function accountLimited(itemBytes: number | null) {
+    return vi.fn(() => Promise.resolve({ ...ACCOUNT, storage: { ...ACCOUNT.storage, itemBytes } }));
+  }
+
+  async function withNote(text: string, file: Uint8Array = PDF, account?: () => Promise<AccountDetails>) {
+    const env = await setup({ noteInput: noteInputOf(file).input, ...(account === undefined ? {} : { account }) });
+    await env.cli.engine.save({ kind: 'note', name: 'Trip.md', body: encoder.encode(text) });
+    await env.cli.engine.sync();
+    return env;
+  }
+
+  it('given a note and a file, when attached, then the file is in the attachments folder, its embed ends the note, a sync uploads both, and another device gets the same bytes (main flow)', async () => {
+    // Arrange
+    const { cli, phone, services } = await withNote('# Trip\n');
+
+    // Act
+    const report = await attachToNote(services, warn, { note: 'trip', file: '/home/user/Downloads/ticket.pdf' });
+
+    // Assert
+    expect(report).toEqual({
+      itemId: expect.any(String) as string,
+      path: 'attachments/ticket.pdf',
+      note: 'Trip.md',
+      embed: '![[ticket.pdf]]',
+      synced: true,
+    });
+    expect(await text(cli.vault, 'Trip.md')).toBe('# Trip\n![[ticket.pdf]]\n');
+    await phone.engine.sync();
+    expect(await phone.vault.read('attachments/ticket.pdf')).toEqual(PDF);
+    expect(await text(phone.vault, 'Trip.md')).toBe('# Trip\n![[ticket.pdf]]\n');
+  });
+
+  it.each([
+    ['', '![[ticket.pdf]]'],
+    ['no line break', 'no line break\n![[ticket.pdf]]'],
+    ['crlf\r\n', 'crlf\r\n![[ticket.pdf]]\r\n'],
+  ])(
+    'given the note %j, when a file is attached, then the embed goes on a line of its own, as its line breaks are',
+    async (before, after) => {
+      // Arrange
+      const { cli, services } = await withNote(before);
+
+      // Act
+      await attachToNote(services, warn, { note: 'Trip', file: 'ticket.pdf' });
+
+      // Assert
+      expect(await text(cli.vault, 'Trip.md')).toBe(after);
+    },
+  );
+
+  it('given a file of the same name in the attachments folder, when attached, then it is numbered (step 2)', async () => {
+    // Arrange
+    const { cli, services } = await withNote('');
+    await cli.vault.write('attachments/ticket.pdf', encoder.encode('older'));
+
+    // Act
+    const report = await attachToNote(services, warn, { note: 'Trip', file: 'ticket.pdf' });
+
+    // Assert
+    expect(report.path).toBe('attachments/ticket 1.pdf');
+    expect(report.embed).toBe('![[ticket 1.pdf]]');
+  });
+
+  it('given an attachments folder chosen, when attached, then the file goes there', async () => {
+    // Arrange
+    const { services } = await withNote('');
+    const chosen = await setAttachmentsFolder(services, 'Files/Media');
+
+    // Act
+    const report = await attachToNote(services, warn, { note: 'Trip', file: 'ticket.pdf' });
+
+    // Assert
+    expect(chosen).toEqual({ folder: 'Files/Media' });
+    expect(report.path).toBe('Files/Media/ticket.pdf');
+  });
+
+  it('given a file larger than the server takes, when attached, then it fails with code item-too-large saying the limit, and the file waits on this device (AF-01)', async () => {
+    // Arrange
+    const { cli, remote, services } = await withNote('# Trip\n');
+    remote.failNext('putItem', new ItemTooLargeError(PDF.length + 100, 2 * 1024 * 1024, false));
+
+    // Act
+    const act = attachToNote(services, warn, { note: 'Trip', file: 'ticket.pdf' });
+
+    // Assert
+    await expect(act).rejects.toMatchObject({
+      code: 'item-too-large',
+      message: '“ticket.pdf” is larger than the item limit (2.0 MB): it stays on this device and is not uploaded.',
+    });
+    expect(exitCodeFor('item-too-large')).toBe(8);
+    expect(await cli.vault.read('attachments/ticket.pdf')).toEqual(PDF);
+  });
+
+  it("given a file larger than the account's item limit, when attached, then it fails with code attachment-too-large saying the limit, exit 8, before anything is copied or uploaded (AF-01)", async () => {
+    // Arrange
+    const account = accountLimited(PDF.length);
+    const { cli, remote, services } = await withNote('# Trip\n', PDF, account);
+    const put = vi.spyOn(remote, 'putItem');
+
+    // Act
+    const act = attachToNote(services, warn, { note: 'Trip', file: 'ticket.pdf' });
+
+    // Assert
+    await expect(act).rejects.toMatchObject({
+      code: 'attachment-too-large',
+      message: `“ticket.pdf” is larger than the item limit (${String(PDF.length)} bytes): it was not added.`,
+    });
+    expect(exitCodeFor('attachment-too-large')).toBe(8);
+    expect(account).toHaveBeenCalledOnce();
+    expect((await cli.vault.list()).map((entry) => entry.path)).toEqual(['Trip.md']);
+    expect(await text(cli.vault, 'Trip.md')).toBe('# Trip\n');
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it("given a file within the account's item limit, when attached, then it is added and uploaded", async () => {
+    // Arrange
+    const { cli, services } = await withNote('', PDF, accountLimited(2 * 1024 * 1024));
+
+    // Act
+    const report = await attachToNote(services, warn, { note: 'Trip', file: 'ticket.pdf' });
+
+    // Assert
+    expect(report.synced).toBe(true);
+    expect(await cli.vault.read('attachments/ticket.pdf')).toEqual(PDF);
+  });
+
+  it("given the account's details read before and the server unreachable now, when a file larger than the kept item limit is attached, then it is refused before it is copied", async () => {
+    // Arrange
+    let online = true;
+    const account = vi.fn(() =>
+      online
+        ? Promise.resolve({ ...ACCOUNT, storage: { ...ACCOUNT.storage, itemBytes: PDF.length } })
+        : Promise.reject(new RemoteUnavailableError()),
+    );
+    const { cli, services } = await withNote('', PDF, account);
+    await attachToNote(services, warn, { note: 'Trip', file: 'small.pdf' }).catch(() => undefined);
+    online = false;
+
+    // Act
+    const act = attachToNote(services, warn, { note: 'Trip', file: 'ticket.pdf' });
+
+    // Assert
+    await expect(act).rejects.toMatchObject({ code: 'attachment-too-large' });
+    expect((await cli.vault.list()).map((entry) => entry.path)).toEqual(['Trip.md']);
+  });
+
+  it.each([
+    ['the server does not say it (an older server)', () => Promise.resolve(ACCOUNT)],
+    ['the details cannot be read', () => Promise.reject(new RemoteUnavailableError())],
+  ])(
+    "given the account's item limit not known because %s, when attached, then the file is copied and the server's refusal says the limit (UC-15 AF-05)",
+    async (_, account) => {
+      // Arrange
+      const { cli, remote, services } = await withNote('# Trip\n', PDF, account);
+      remote.failNext('putItem', new ItemTooLargeError(PDF.length + 100, 2 * 1024 * 1024, false));
+
+      // Act
+      const act = attachToNote(services, warn, { note: 'Trip', file: 'ticket.pdf' });
+
+      // Assert
+      await expect(act).rejects.toMatchObject({ code: 'item-too-large' });
+      expect(await cli.vault.read('attachments/ticket.pdf')).toEqual(PDF);
+    },
+  );
+
+  it('given the server unreachable, when attached, then both wait on this device and a warning says so', async () => {
+    // Arrange
+    const { cli, remote, services } = await withNote('');
+    remote.failNext('listChanges', new RemoteUnavailableError());
+    const warned = vi.fn();
+
+    // Act
+    const report = await attachToNote(services, warned, { note: 'Trip', file: 'ticket.pdf' });
+
+    // Assert
+    expect(report.synced).toBe(false);
+    expect(await cli.vault.read('attachments/ticket.pdf')).toEqual(PDF);
+    expect(warned).toHaveBeenCalledExactlyOnceWith('sync-pending', expect.stringContaining('next sync') as string);
+  });
+
+  it('given no such note, when attached, then it fails saying so and nothing is copied', async () => {
+    // Arrange
+    const { cli, services } = await withNote('');
+
+    // Act
+    const act = attachToNote(services, warn, { note: 'Elsewhere', file: 'ticket.pdf' });
+
+    // Assert
+    await expect(act).rejects.toMatchObject({ code: 'note-not-found' });
+    expect((await cli.vault.list()).map((entry) => entry.path)).toEqual(['Trip.md']);
+  });
+
+  it('given an agent device, when a file is attached, then it is refused and nothing is written', async () => {
+    // Arrange
+    const { cli, services } = await setup({ holds: 'agent', noteInput: noteInputOf(PDF).input });
+
+    // Act
+    const act = attachToNote(services, warn, { note: 'Trip', file: 'ticket.pdf' });
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(AgentDeviceRefusedError);
+    expect(await cli.vault.list()).toEqual([]);
+  });
+
+  it('given a folder that cannot be one, when chosen as the attachments folder, then it fails with exit 2', async () => {
+    // Arrange
+    const { services } = await setup();
+
+    // Act
+    const act = setAttachmentsFolder(services, 'a|b');
+
+    // Assert
+    await expect(act).rejects.toMatchObject({ code: 'folder-name-invalid' });
+  });
+});
+
+describe('formatNoteAttached and formatAttachmentsFolder', () => {
+  it.each([
+    [true, 'Added attachments/ticket.pdf to Trip.md as ![[ticket.pdf]] and uploaded them.'],
+    [false, 'Added attachments/ticket.pdf to Trip.md as ![[ticket.pdf]].'],
+  ])('given synced %s, when shown, then it says what was added where', (synced, shown) => {
+    expect(
+      formatNoteAttached({
+        itemId: 'i',
+        path: 'attachments/ticket.pdf',
+        note: 'Trip.md',
+        embed: '![[ticket.pdf]]',
+        synced,
+      }),
+    ).toBe(shown);
+  });
+
+  it.each([
+    ['Files', 'Files added to notes go to Files.'],
+    ['', 'Files added to notes go to the top of the vault folder.'],
+  ])('given the folder %j, when shown, then it says where files go', (folder, shown) => {
+    expect(formatAttachmentsFolder({ folder })).toBe(shown);
   });
 });

@@ -1,4 +1,12 @@
-import { noteForLink, parseLinks, parseTags, type LinkTargets, type NoteLink, type NoteTagMention } from '@mosaic/core';
+import {
+  embedKindOf,
+  noteForLink,
+  parseLinks,
+  parseTags,
+  type LinkTargets,
+  type NoteLink,
+  type NoteTagMention,
+} from '@mosaic/core';
 import type { Link, Parent, PhrasingContent, Root, RootContent, Text } from 'mdast';
 
 // Read mode's links between notes (UC-21, FR-NO-11): `[[Note]]`, `[[Note|alias]]`, `[[Note#Heading]]`, `![[file]]` and
@@ -8,6 +16,10 @@ import type { Link, Parent, PhrasingContent, Root, RootContent, Text } from 'mda
 //
 // Which `[[…]]` is a link is the core's to say (`parseLinks`): not in code, not escaped, as Obsidian reads them. Each is
 // found in the text node at its place in the source.
+//
+// An embed of an image or a PDF of the vault (UC-23 step 3) is a `mosaic-embed` element naming the file it shows, which
+// read mode draws from the vault's bytes (./render-markdown.tsx); an embed of another file stays a link, which opens it
+// with the system (AF-03).
 //
 // Tags (UC-22, FR-NO-13) are found the same way (`parseTags`) and shown as links the app follows to the notes with the
 // tag: no address either, the tag in a data attribute. A tag in the text of a link stays text.
@@ -72,8 +84,21 @@ function shownText(link: NoteLink): string {
   return link.path === '' ? heading : heading === '' ? link.path : `${link.path} > ${heading}`;
 }
 
+/** The tag name of an embed shown in place: read mode's renderer gives it its component. */
+export const EMBED_ELEMENT = 'mosaic-embed';
+
 function wikiLinkNode(links: ReadModeLinks | null, link: NoteLink): PhrasingContent {
   const text = shownText(link);
+  const target =
+    links === null || !link.embed || link.path === '' ? null : links.targets.resolve(link.path, links.source);
+  if (target !== null && (embedKindOf(target) === 'image' || embedKindOf(target) === 'pdf')) {
+    return {
+      type: 'link',
+      url: '',
+      children: [{ type: 'text', value: target.slice(target.lastIndexOf('/') + 1) }],
+      data: { hName: EMBED_ELEMENT, hProperties: { dataEmbedPath: target } },
+    };
+  }
   return {
     type: 'link',
     url: '',

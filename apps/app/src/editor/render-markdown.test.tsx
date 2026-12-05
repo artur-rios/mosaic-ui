@@ -1,8 +1,24 @@
-import { render } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { LinkTargets } from '@mosaic/core';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { renderMarkdown } from './render-markdown';
+import type { ShownPdf } from './pdf-view';
+import { EmbedFilesContext, renderMarkdown } from './render-markdown';
+
+const pdfShown = vi.hoisted(() => ({ calls: [] as Uint8Array[] }));
+
+vi.mock('./pdf-view', () => ({
+  renderPdf: (container: HTMLElement, bytes: Uint8Array): ShownPdf => {
+    pdfShown.calls.push(bytes);
+    container.textContent = 'a drawn PDF';
+    return { ready: Promise.resolve(), destroy: () => undefined };
+  },
+}));
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  pdfShown.calls = [];
+});
 
 function rendered(text: string): HTMLElement {
   return render(<div data-testid="read">{renderMarkdown(text)}</div>).getByTestId('read');
@@ -84,7 +100,10 @@ describe('renderMarkdown (read mode, FR-NO-05)', () => {
 });
 
 describe('renderMarkdown links between notes (UC-21, FR-NO-11)', () => {
-  const links = { source: 'Daily/Today.md', targets: new LinkTargets(['Idea.md', 'Daily/Plan.md', 'photo.png']) };
+  const links = {
+    source: 'Daily/Today.md',
+    targets: new LinkTargets(['Idea.md', 'Daily/Plan.md', 'archive.zip', 'photo.png']),
+  };
 
   function linked(text: string): HTMLElement {
     return render(<div data-testid="read">{renderMarkdown(text, links)}</div>).getByTestId('read');
@@ -142,11 +161,11 @@ describe('renderMarkdown links between notes (UC-21, FR-NO-11)', () => {
 
   it('given embeds and links to a note beside this one, when rendered, then they lead to it', () => {
     // Act
-    const view = linked('![[photo.png]] [[Plan]] [x](Plan.md) [y](../Idea.md) [web](https://example.com)');
+    const view = linked('![[archive.zip]] [[Plan]] [x](Plan.md) [y](../Idea.md) [web](https://example.com)');
 
     // Assert
     expect(noteLinksIn(view).map(({ text, path, className }) => ({ text, path, className }))).toEqual([
-      { text: 'photo.png', path: 'photo.png', className: 'note-link note-embed' },
+      { text: 'archive.zip', path: 'archive.zip', className: 'note-link note-embed' },
       { text: 'Plan', path: 'Plan', className: 'note-link' },
       { text: 'x', path: 'Plan.md', className: 'note-link' },
       { text: 'y', path: '../Idea.md', className: 'note-link' },
@@ -201,5 +220,64 @@ describe('renderMarkdown tags (UC-22, FR-NO-13)', () => {
     // Assert
     expect(view.querySelector('p')?.textContent).toBe('See Idea #todo and Plan.');
     expect([...view.querySelectorAll('a')].map((anchor) => anchor.textContent)).toEqual(['Idea', '#todo', 'Plan']);
+  });
+});
+
+describe('renderMarkdown embeds of attachments (UC-23 step 3)', () => {
+  const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+  const links = {
+    source: 'Trip.md',
+    targets: new LinkTargets(['Trip.md', 'attachments/photo.png', 'attachments/paper.pdf', 'attachments/data.zip']),
+  };
+
+  function embedded(text: string, read = vi.fn(() => Promise.resolve(PNG))) {
+    vi.stubGlobal('URL', { ...URL, createObjectURL: () => 'blob:mosaic/1', revokeObjectURL: () => undefined });
+    const view = render(
+      <EmbedFilesContext.Provider value={{ read }}>
+        <div data-testid="read">{renderMarkdown(text, links)}</div>
+      </EmbedFilesContext.Provider>,
+    ).getByTestId('read');
+    return { view, read };
+  }
+
+  it('given an embed of an image of the vault, when rendered, then the image shows in place from its bytes, not as a link', async () => {
+    // Act
+    const { view, read } = embedded('Look: ![[photo.png]]');
+
+    // Assert
+    const image = await screen.findByRole('img', { name: 'photo.png' });
+    expect(image.getAttribute('src')).toBe('blob:mosaic/1');
+    expect(read).toHaveBeenCalledWith('attachments/photo.png');
+    expect(view.querySelector('a[data-note-link]')).toBeNull();
+  });
+
+  it('given an embed of a PDF of the vault, when rendered, then it is drawn in place from its bytes', async () => {
+    // Act
+    const { view } = embedded('![[paper.pdf]]');
+
+    // Assert
+    await screen.findByRole('group', { name: 'paper.pdf' });
+    expect(pdfShown.calls).toEqual([PNG]);
+    expect(view.textContent).toBe('a drawn PDF');
+  });
+
+  it('given an embed of a file notes cannot show, when rendered, then it is a link to it, which opens it with the system (AF-03)', () => {
+    // Act
+    const { view, read } = embedded('![[data.zip]]');
+
+    // Assert
+    const link = view.querySelector('a[data-note-link]');
+    expect(link?.textContent).toBe('data.zip');
+    expect(link?.getAttribute('class')).toBe('note-link note-embed');
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('given an embed of an image and no vault files to read, when rendered, then its name shows and nothing loads', () => {
+    // Act
+    const view = render(<div data-testid="read">{renderMarkdown('![[photo.png]]', links)}</div>).getByTestId('read');
+
+    // Assert
+    expect(view.querySelector('img')).toBeNull();
+    expect(view.textContent).toBe('photo.png');
   });
 });

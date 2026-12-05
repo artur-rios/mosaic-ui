@@ -2696,6 +2696,7 @@ version = "0.1.0"
 dependencies = [
  "mosaic-keychain",
  "mosaic-loopback",
+ "mosaic-open",
  "mosaic-sql",
  "serde",
  "serde_json",
@@ -2727,6 +2728,14 @@ dependencies = [
 
 [[package]]
 name = "mosaic-loopback"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "mosaic-open"
 version = "0.1.0"
 dependencies = [
  "serde",

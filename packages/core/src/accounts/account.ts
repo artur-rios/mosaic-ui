@@ -25,11 +25,16 @@ export interface AccountPlan {
   renewsAt: string | null;
 }
 
-/** What the account stores on the server, against its quota. */
+/** What the account stores on the server, against its quota, and the largest item it may upload. */
 export interface AccountStorage {
   storedBytes: number;
   /** The most it may store; null for no limit, or no plan yet. */
   quotaBytes: number | null;
+  /**
+   * The largest item it may upload, in bytes of encrypted content (FR-SY-13), which a file added to a note is checked
+   * against before it is copied (UC-23 AF-01); null for no limit, no plan yet, or a server that does not say it.
+   */
+  itemBytes: number | null;
 }
 
 /**
@@ -99,7 +104,12 @@ function detailsOf(data: Record<string, unknown>): AccountDetails {
     email: optionalText(data, 'email'),
     createdAt,
     plan: planOf(data.plan),
-    storage: { storedBytes: count(storage, 'storedBytes', false) ?? 0, quotaBytes: count(storage, 'quotaBytes', true) },
+    storage: {
+      storedBytes: count(storage, 'storedBytes', false) ?? 0,
+      quotaBytes: count(storage, 'quotaBytes', true),
+      // A server older than UC-23 does not say it: not known, as no limit is.
+      itemBytes: count(storage, 'itemBytes', true),
+    },
   };
 }
 
@@ -200,12 +210,41 @@ function isOffline(error: unknown): boolean {
  */
 export class AccountView {
   private readonly clock: Clock;
+  /** The last load: whose account it read, and its details; what itemLimit answers from first. */
+  private last: Promise<{ accountId: string; details: AccountDetails }> | null = null;
 
   constructor(private readonly options: AccountViewOptions) {
     this.clock = options.clock ?? systemClock;
   }
 
   async load(): Promise<AccountReading> {
+    const loading = this.read();
+    this.last = loading.then(({ accountId, reading }) => ({ accountId, details: reading.details }));
+    // A load that fails leaves nothing to answer from: itemLimit reads what was kept instead.
+    this.last.catch(() => undefined);
+    return (await loading).reading;
+  }
+
+  /**
+   * The account's item limit (UC-23 AF-01), from its details as this device last had them: the last load's, waiting
+   * for one in progress, else the ones kept for the signed-in account. It never asks the server, so a file added offline
+   * is not held up. Null when not known: nothing loaded or kept, another account's, or details that cannot be read;
+   * the item limit the server says when it refuses an upload stands in then (UC-15 AF-05).
+   */
+  async itemLimit(): Promise<number | null> {
+    const accountId = await this.options.accountId().catch(() => null);
+    if (accountId === null) {
+      return null;
+    }
+    const loaded = await this.last?.catch(() => null);
+    if (loaded?.accountId === accountId) {
+      return loaded.details.storage.itemBytes;
+    }
+    const kept = await this.options.cache.load().catch(() => null);
+    return kept?.accountId === accountId ? kept.details.storage.itemBytes : null;
+  }
+
+  private async read(): Promise<{ accountId: string; reading: AccountReading }> {
     const accountId = await this.options.accountId();
     if (accountId === null) {
       throw new NotSignedInError();
@@ -222,12 +261,16 @@ export class AccountView {
       if (kept?.accountId !== accountId) {
         throw error;
       }
-      return { details: kept.details, fetchedAt: kept.fetchedAt, current: false };
+      return { accountId, reading: { details: kept.details, fetchedAt: kept.fetchedAt, current: false } };
+    }
+    // A device that signed out meanwhile keeps nothing of the account (UC-06): they are not this device's any longer.
+    if ((await this.options.accountId().catch(() => null)) !== accountId) {
+      throw new NotSignedInError();
     }
     const fetchedAt = this.clock.now().toISOString();
     // Keeping them is for later: failing to keep them does not stop showing them now.
     await this.options.cache.save({ accountId, details, fetchedAt }).catch(() => undefined);
-    return { details, fetchedAt, current: true };
+    return { accountId, reading: { details, fetchedAt, current: true } };
   }
 }
 

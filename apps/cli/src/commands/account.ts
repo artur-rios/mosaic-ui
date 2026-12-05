@@ -18,8 +18,9 @@ export { forgetAccount } from './account-data';
 /**
  * `mosaic account --json`'s shape: kept within a major version (NFR-24). The account's details as the server gives
  * them (`name` and `email` null until a sign-in has copied them, `plan` null on a server without payments, `quotaBytes`
- * null for no limit), whether they are `current` or kept from before because the server cannot be reached (UC-07
- * AF-01), and when they were received. No token is in it.
+ * null for no limit, `itemBytes` null for no limit, no plan yet or a server that does not say it), whether they are
+ * `current` or kept from before because the server cannot be reached (UC-07 AF-01), and when they were received. No
+ * token is in it.
  */
 export type AccountReport = AccountDetails & { current: boolean; receivedAt: string };
 

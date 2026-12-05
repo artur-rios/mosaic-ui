@@ -4,6 +4,7 @@ import { Facet, type EditorState, type Range } from '@codemirror/state';
 import { Decoration, EditorView, keymap, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view';
 import type { MarkdownConfig } from '@lezer/markdown';
 import {
+  embedKindOf,
   headingLinkText,
   isNotePath,
   linkText,
@@ -15,6 +16,8 @@ import {
   type NoteHeading,
   type NoteLink,
 } from '@mosaic/core';
+
+import type { EmbedFiles } from './embeds';
 
 // Links between notes in the editor (UC-21): Obsidian's `[[…]]` as a node of the Markdown tree, the suggestions typing
 // `[[` opens (step 1), links marked as leading to a note or to none (AF-01), and following them (step 3).
@@ -31,6 +34,20 @@ export interface NoteLinksConfig {
   follow: (link: { path: string; subpath: string | null }) => void;
   /** Whether the editor is in live preview, where a plain click on a link off the line being edited follows it. */
   livePreview: boolean;
+  /** The vault's files, which live preview shows embedded images and PDFs from (UC-23); none shows none. */
+  files?: EmbedFiles;
+}
+
+/**
+ * The file an embed at `link` shows in place in live preview (UC-23 step 3): an image or a PDF of the vault; null for any
+ * other link, which shows as a link (AF-03).
+ */
+export function shownEmbedTarget(config: NoteLinksConfig, link: Pick<NoteLink, 'embed' | 'path'>): string | null {
+  if (!config.livePreview || config.files === undefined || !link.embed || link.path === '') {
+    return null;
+  }
+  const target = config.targets.resolve(link.path, config.source);
+  return target !== null && (embedKindOf(target) === 'image' || embedKindOf(target) === 'pdf') ? target : null;
 }
 
 /** The link settings of an editor; none means links are plain text. */
@@ -211,6 +228,11 @@ function linksOf(state: EditorState): NoteLink[] {
   return links;
 }
 
+/** The link spanning `from` to `to` in the text, as the core reads it, if any. */
+export function linkSpanning(state: EditorState, from: number, to: number): NoteLink | null {
+  return linksOf(state).find((link) => link.start <= from && link.end >= to) ?? null;
+}
+
 /** The link at `pos` in the text, if any. */
 function linkAt(state: EditorState, pos: number): NoteLink | null {
   return linksOf(state).find((link) => pos >= link.start && pos <= link.end) ?? null;
@@ -311,6 +333,10 @@ export function followLinkAt(view: EditorView, pos: number, modifier: boolean): 
     return false;
   }
   if (!modifier && !(config.livePreview && !lineIsEdited(view.state, pos))) {
+    return false;
+  }
+  if (!modifier && shownEmbedTarget(config, link) !== null) {
+    // An image or a PDF shown in place: a click goes to the text, as on the file shown.
     return false;
   }
   config.follow({ path: link.path, subpath: link.subpath });

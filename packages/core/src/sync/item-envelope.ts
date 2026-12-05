@@ -38,6 +38,15 @@ export function itemAdditionalData(itemId: string, contentKeyId: string): Uint8A
   return utf8(`mosaic:item:${itemId.toLowerCase()}:${contentKeyId.toLowerCase()}:${FORMAT}`);
 }
 
+/**
+ * The size of `item`'s content once encrypted, without encrypting it: what a remote counts against its item limit and
+ * quota (FR-SY-13, FR-SY-14).
+ */
+export function encryptedItemSize(item: ItemPlaintext): number {
+  const header = utf8(JSON.stringify({ kind: item.kind, name: item.name }));
+  return 1 + NONCE_BYTES + TAG_BYTES + HEADER_LENGTH_BYTES + header.length + item.body.length;
+}
+
 /** Encrypts `item` with its content key `key` (the key `contentKeyId` names) as the item `itemId`. */
 export async function encryptItem(
   key: Uint8Array,

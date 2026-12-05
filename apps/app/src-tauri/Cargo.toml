@@ -22,6 +22,7 @@ tauri-build = { version = "=2.8.0", features = [] }
 [dependencies]
 mosaic-keychain = { path = "crates/mosaic-keychain" }
 mosaic-loopback = { path = "crates/mosaic-loopback" }
+mosaic-open = { path = "crates/mosaic-open" }
 mosaic-sql = { path = "crates/mosaic-sql" }
 tauri-plugin-mosaic-google = { path = "plugins/mosaic-google" }
 tauri-plugin-mosaic-vault = { path = "plugins/mosaic-vault" }
@@ -50,6 +51,7 @@ strip = true
 members = [
   "crates/mosaic-keychain",
   "crates/mosaic-loopback",
+  "crates/mosaic-open",
   "crates/mosaic-sql",
   "plugins/mosaic-google",
   "plugins/mosaic-vault",

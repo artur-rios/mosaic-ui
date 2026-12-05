@@ -1,0 +1,14 @@
+[package]
+name = "mosaic-open"
+version = "0.1.0"
+description = "Which file of the vault folder the system may open, and where it is"
+edition = "2024"
+rust-version = "1.88"
+license-file = "../../../../../LICENSE"
+publish = false
+
+[dependencies]
+serde = { version = "=1.0.229", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "=1.0.154"

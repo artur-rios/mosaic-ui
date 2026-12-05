@@ -537,6 +537,124 @@ describe('SyncEngine', () => {
     },
   );
 
+  it('given an attachment saved on one device, when both sync, then the other holds its bytes in its vault folder, byte for byte (UC-23 step 4)', async () => {
+    // Arrange
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const phone = await device(shared, 'Phone');
+    const bytes = Uint8Array.from({ length: 4096 }, (_, index) => (index * 37) % 256);
+    const saved = await laptop.engine.save({ kind: 'attachment', name: 'attachments/photo.png', body: bytes });
+
+    // Act
+    await laptop.engine.sync();
+    const pulled = await phone.engine.sync();
+
+    // Assert
+    expect(pulled).toMatchObject({ pulled: 1, state: { status: 'synced' } });
+    expect(await phone.vault.read('attachments/photo.png')).toEqual(bytes);
+    expect((await phone.items.get(saved.itemId))?.kind).toBe('attachment');
+    const stored = await shared.remote.getItem(saved.itemId);
+    expect(new TextDecoder('latin1').decode(stored?.content)).not.toContain('photo.png');
+  });
+
+  it('given the quota full, when an attachment uploads, then it stays in the vault folder, waiting, and the state says the quota (UC-23 AF-02)', async () => {
+    // Arrange
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const bytes = new Uint8Array([1, 2, 3]);
+    await laptop.engine.save({ kind: 'attachment', name: 'attachments/scan.pdf', body: bytes });
+    shared.remote.failNext('putItem', new QuotaExceededError(90, 92, false));
+
+    // Act
+    const report = await laptop.engine.sync();
+
+    // Assert
+    expect(report.state).toMatchObject({ status: 'failing', pending: 1, failure: { reason: 'quota-exceeded' } });
+    expect(await laptop.vault.read('attachments/scan.pdf')).toEqual(bytes);
+  });
+
+  it('given an item refused past the item limit, when the limit is asked, then it is the one the server said; none before', async () => {
+    // Arrange
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    await laptop.engine.save(note('Huge video', 'x'));
+    shared.remote.failNext('putItem', new ItemTooLargeError(300, 100, false));
+    const before = laptop.engine.knownItemLimit();
+
+    // Act
+    await laptop.engine.sync();
+
+    // Assert
+    expect(before).toBeNull();
+    expect(laptop.engine.knownItemLimit()).toBe(100);
+  });
+
+  it('given an item limit the server said, when an item larger than it waits, then it is refused without uploading it again (AF-05)', async () => {
+    // Arrange
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const { itemId } = await laptop.engine.save(note('First', 'x'));
+    shared.remote.failNext('putItem', new ItemTooLargeError(300, 60, false));
+    await laptop.engine.sync();
+    await laptop.engine.save(note('Big', 'y'.repeat(100)));
+    const put = vi.spyOn(shared.remote, 'putItem');
+
+    // Act
+    const report = await laptop.engine.sync();
+
+    // Assert
+    expect(put).not.toHaveBeenCalled();
+    expect(report.state).toMatchObject({
+      status: 'failing',
+      pending: 2,
+      failure: { reason: 'item-too-large', itemBytes: 60 },
+    });
+    expect((await laptop.items.get(itemId))?.failure).toBe('item-too-large');
+  });
+
+  it('given an item limit the server said, when the device signs out (sync cleared), then the limit is forgotten', async () => {
+    // Arrange
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    await laptop.engine.save(note('First', 'x'));
+    shared.remote.failNext('putItem', new ItemTooLargeError(300, 60, false));
+    await laptop.engine.sync();
+
+    // Act
+    await laptop.engine.clear();
+
+    // Assert
+    expect(laptop.engine.knownItemLimit()).toBeNull();
+  });
+
+  it('given an attachment both devices changed, when they sync, then the conflict copy is named before its extension (UC-16 AF-01)', async () => {
+    // Arrange
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const phone = await device(shared, 'Phone');
+    const file = (body: number[], itemId?: string) => ({
+      itemId,
+      kind: 'attachment',
+      name: 'attachments/scan.pdf',
+      body: new Uint8Array(body),
+    });
+    const { itemId } = await laptop.engine.save(file([1]));
+    await laptop.engine.sync();
+    await phone.engine.sync();
+    await laptop.engine.save(file([2], itemId));
+    await phone.engine.save(file([3], itemId));
+    await laptop.engine.sync();
+
+    // Act
+    await phone.engine.sync();
+
+    // Assert
+    expect(await phone.vault.read('attachments/scan.pdf')).toEqual(new Uint8Array([2]));
+    expect(await phone.vault.read('attachments/scan (conflict copy from Phone, 2026-12-05).pdf')).toEqual(
+      new Uint8Array([3]),
+    );
+  });
+
   it('given an answer the device does not understand, when syncing, then the state says failing, not offline', async () => {
     const shared = await vault();
     const laptop = await device(shared, 'Laptop');

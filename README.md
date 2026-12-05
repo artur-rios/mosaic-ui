@@ -57,7 +57,7 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   Notes (`/notes`): the vault folder's file tree, from which a note is created at the top or in a folder, blank or
   from a template of the templates folder (a setting of the device, chosen from the new-note form), and written in a
   Markdown editor (UC-19) that saves as you type, changing only the bytes of what was typed. Read (or Ctrl+E) shows
-  the note rendered, without running HTML or loading images. The tree also makes empty folders, and renames and
+  the note rendered, without running HTML or loading images from anywhere but the vault. The tree also makes empty folders, and renames and
   moves notes, files and folders (UC-20), by their Rename and Move actions or by dragging them onto a folder; the
   links and embeds to what moved, in every note, are rewritten to follow it.
   Links between notes (UC-21): typing `[[` suggests the vault's notes by name (`![[` every file) and writes the
@@ -70,7 +70,14 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   The links are indexed in the local database and the index is rebuilt from the files when missing.
 - Settings (`/settings`) hold this device's own settings, never synced: the writing mode, live preview (the default:
   Markdown marks show only on the line being written) or edit mode (the Markdown as typed, with read mode a click
-  away), and whether the formatting toolbar shows (on by default).
+  away), whether the formatting toolbar shows (on by default), and the attachments folder, where files added to notes
+  go (`attachments` at the vault's top by default; empty for the top itself).
+- Attachments (UC-23): Attach a file above the editor, or a file dropped onto the text or pasted, goes into the
+  attachments folder and its embed `![[name]]` in at the cursor. Images (PNG, JPEG, GIF, WebP, BMP, SVG) and PDFs
+  show inside the note in live preview and read mode, from the vault's bytes only (PDFs through pdf.js, bundled); a
+  link to any other file opens it with the system, or downloads it on the web. Programs and scripts are never
+  started. A file larger than the account's item limit, which the app reads with the account's details once signed
+  in, is refused before it is copied.
 - The web version's image (`apps/app/web/Dockerfile`, built from the repository's root) serves the app, `/healthz`
   and the public pages: `/features`, `/prices`, `/terms`, `/refund-policy` and `/privacy`.
 
@@ -106,6 +113,8 @@ mosaic note create Standup --template Meeting
 mosaic note templates --json
 mosaic note edit Projects/Idea
 printf '# Plan\n' | mosaic note edit Plan --stdin --json --no-input
+mosaic note attach Projects/Idea ~/Downloads/sketch.png --json
+mosaic note attachments-folder Media
 mosaic folder create Projects
 mosaic note move Idea Projects --json
 mosaic note rename Projects/Idea Plan
@@ -144,9 +153,10 @@ ended (a renewal token used twice, or one unused past its expiry), the CLI remov
 
 `mosaic account` shows the account's name and email (as the server last copied them from the identity service at a
 sign-in), its creation date, its plan on a server with payments, and the storage used against the quota (`--json`:
-`{"name","email","createdAt","plan","storage":{"storedBytes","quotaBytes"},"current","receivedAt"}`, where `name`
-and `email` are null until a sign-in has copied them, `plan` is null on a server without payments and `quotaBytes`
-null for no limit). The details are kept in the data folder: when the server cannot be reached, it reports the last
+`{"name","email","createdAt","plan","storage":{"storedBytes","quotaBytes","itemBytes"},"current","receivedAt"}`,
+where `name` and `email` are null until a sign-in has copied them, `plan` is null on a server without payments,
+`quotaBytes` null for no limit, and `itemBytes`, the largest item the account may upload, null for no limit, no plan
+yet, or a server that does not say it). The details are kept in the data folder: when the server cannot be reached, it reports the last
 ones received with `"current":false` and an `account-out-of-date` warning on stderr. An agent device is refused.
 
 `mosaic vault unlock` joins the vault of the account the CLI is signed in to as a full device, with the vault
@@ -241,6 +251,17 @@ is merged, or kept beside it as a conflict copy when on the same lines; then it 
 `{"itemId","path","changed","outcome","conflictCopy","synced"}`, `outcome` being `unchanged`, `saved`, `merged` or
 `conflict-copy`). An agent device cannot edit notes.
 
+`mosaic note attach <note> <file>` adds a file of this computer to the vault: it is copied into the attachments folder
+(`attachments` at the vault folder's top, or the one `mosaic note attachments-folder <folder>` sets for this device,
+`/` being the top) under its own name, made valid and numbered when taken (`ticket 1.pdf`), and `![[name]]`, the
+shortest link that leads to it, goes on a line of its own at the note's end, in the note's own line breaks; then it
+syncs once (`--json`: `{"itemId","path","note","embed","synced"}`). It reads the account's item limit first, as
+`mosaic account` does (offline, the one kept from before): a file larger than it, encrypted, is refused before anything
+is copied, and the command exits 8 (`attachment-too-large`) naming the limit. Where the limit is not known (a server
+that does not say it, nothing kept), a file larger than the server's item limit is copied but not uploaded: it stays on
+this device and the command exits 8 (`item-too-large`) naming the limit. An unreachable server leaves both waiting
+with a `sync-pending` warning. An agent device cannot add files to notes.
+
 `mosaic folder create <path>` makes an empty folder in the vault folder, its parents with it, and syncs once so every
 device has it (`--json`: `{"itemId","path","synced"}`). `mosaic note rename <note> <name>` and
 `mosaic note move <note> <folder>` rename a note in its folder or move it into another (`/` is the vault's top, a new
@@ -296,17 +317,17 @@ account finds its session ended at its next contact, and removes its session, it
 status 0, or `{"error":{"code","message"}}` on stderr and a non-zero status. Warnings go to stderr, so stdout holds the
 result alone.
 
-| Exit status | Meaning                                                                          |
-| ----------- | -------------------------------------------------------------------------------- |
-| 0           | Done                                                                             |
-| 1           | An unexpected failure                                                            |
-| 2           | The command line is wrong                                                        |
-| 3           | Not available yet                                                                |
-| 4           | The local data cannot be used                                                    |
-| 5           | Secure storage cannot be used                                                    |
-| 6           | The remote cannot be reached                                                     |
-| 7           | Sign in again                                                                    |
-| 8           | The remote refused the request, or the vault passphrase or recovery key is wrong |
+| Exit status | Meaning                                                                                                         |
+| ----------- | --------------------------------------------------------------------------------------------------------------- |
+| 0           | Done                                                                                                            |
+| 1           | An unexpected failure                                                                                           |
+| 2           | The command line is wrong                                                                                       |
+| 3           | Not available yet                                                                                               |
+| 4           | The local data cannot be used                                                                                   |
+| 5           | Secure storage cannot be used                                                                                   |
+| 6           | The remote cannot be reached                                                                                    |
+| 7           | Sign in again                                                                                                   |
+| 8           | The remote refused the request, a file is past the item limit, or the vault passphrase or recovery key is wrong |
 
 | Variable                | What it does                                                                                                                                               |
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What the plugin's FileProvider shares: only the copies of the vault's files handed to another app (OpenedFiles). -->
+<paths>
+    <cache-path name="opened" path="opened/" />
+</paths>

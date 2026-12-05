@@ -2,7 +2,7 @@ import { Notes, RecordStoreSyncItems, SyncEngine, type RecordStore } from '@mosa
 import { createMemoryRecordStore, MemoryRemote, MemoryVaultStore } from '@mosaic/core/testing';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createNotesStore } from '../stores/notes-store';
 import { SettingsScreen } from './SettingsScreen';
@@ -74,5 +74,57 @@ describe('SettingsScreen (UC-19 step 4)', () => {
     // Assert
     expect(screen.getByText(/Writing settings need a vault/u)).toBeTruthy();
     expect(screen.queryByRole('radio')).toBeNull();
+  });
+});
+
+describe('SettingsScreen attachments folder (UC-23)', () => {
+  it('given a folder chosen on this device, when shown, then it is the one shown', async () => {
+    // Arrange
+    await notes.setAttachmentsFolder('Files');
+
+    // Act
+    render(<SettingsScreen notes={createNotesStore({ notes: () => notes, sync: null })} />);
+
+    // Assert
+    await vi.waitFor(() => {
+      expect(screen.getByRole('textbox', { name: 'Attachments folder' })).toHaveProperty('value', 'Files');
+    });
+  });
+
+  it('given another folder typed, when saved, then files added to notes go there from now on', async () => {
+    // Arrange
+    render(<SettingsScreen notes={createNotesStore({ notes: () => notes, sync: null })} />);
+    const user = userEvent.setup();
+    const field = await screen.findByRole('textbox', { name: 'Attachments folder' });
+    await vi.waitFor(() => {
+      expect(field).toHaveProperty('value', 'attachments');
+    });
+
+    // Act
+    await user.clear(field);
+    await user.type(field, 'Media/Images');
+    await user.click(screen.getByRole('button', { name: 'Save the folder' }));
+
+    // Assert
+    await vi.waitFor(async () => {
+      expect(await notes.attachmentsFolder()).toBe('Media/Images');
+    });
+    expect(await screen.findByText('Files added to notes now go to “Media/Images”.')).toBeTruthy();
+  });
+
+  it('given a folder that cannot be one, when saved, then it says why and keeps the folder', async () => {
+    // Arrange
+    render(<SettingsScreen notes={createNotesStore({ notes: () => notes, sync: null })} />);
+    const user = userEvent.setup();
+    const field = await screen.findByRole('textbox', { name: 'Attachments folder' });
+
+    // Act
+    await user.clear(field);
+    await user.type(field, 'a/../b');
+    await user.click(screen.getByRole('button', { name: 'Save the folder' }));
+
+    // Assert
+    expect((await screen.findByRole('alert')).textContent).toMatch(/^The folder cannot be used\./u);
+    expect(await notes.attachmentsFolder()).toBe('attachments');
   });
 });

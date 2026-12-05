@@ -44,7 +44,7 @@ const DETAILS = {
   email: 'ada@example.com',
   createdAt: '2026-12-01T09:30:00+00:00',
   plan: null,
-  storage: { storedBytes: 0, quotaBytes: null },
+  storage: { storedBytes: 0, quotaBytes: null, itemBytes: null },
 };
 
 function fakeTerminal(interactive: boolean, answers: string[] = [], stdin = '') {

@@ -184,4 +184,24 @@ describe('createTauriPlatform', () => {
     expect(desktop.updater).toBe(tauri.updater);
     expect(android.updater).toBeUndefined();
   });
+
+  it.each([
+    ['desktop', 'open_vault_file'],
+    ['android', 'plugin:mosaic-vault|open_file'],
+  ] as const)(
+    'given the %s app, when a file of the vault is opened, then the shell is asked to open it (UC-23 AF-03)',
+    async (kind, command) => {
+      // Arrange
+      const invoke = vi.fn(() => Promise.resolve(null));
+      const platform = createTauriPlatform(kind, await modules({ invoke }));
+      const vault = await platform.openVaultStore();
+      await vault.write('data.zip', new Uint8Array([1]));
+
+      // Act
+      await platform.openVaultFile?.(vault, 'data.zip');
+
+      // Assert
+      expect(invoke).toHaveBeenCalledWith(command, expect.any(Object));
+    },
+  );
 });

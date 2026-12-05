@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { BrowserStorageUnavailableError, SecureStorageUnavailableError } from '../errors';
 import { OpfsVaultStore } from './opfs-vault-store';
 import { FakeDirectoryHandle } from './testing/fake-opfs';
+import { downloadVaultFile } from './download-file';
 import { browserStorage, createWebPlatform, SESSION_LOCK_NAME, type BrowserLocks } from './web-platform';
 import { WebNotifier } from './web-notifier';
 
@@ -139,5 +140,13 @@ describe('createWebPlatform: renewing the session (UC-05)', () => {
 
     // Assert
     expect(platform.sessionLock).toBeUndefined();
+  });
+
+  it('given the web version, when a file of the vault is opened, then it is downloaded (UC-23 AF-03)', () => {
+    // Act
+    const platform = createWebPlatform({ storage: undefined });
+
+    // Assert
+    expect(platform.openVaultFile).toBe(downloadVaultFile);
   });
 });

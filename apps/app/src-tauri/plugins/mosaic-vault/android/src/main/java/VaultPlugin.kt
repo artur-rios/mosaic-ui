@@ -1,10 +1,13 @@
 package com.arturrios.mosaic.vault
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.util.Base64
+import android.webkit.MimeTypeMap
 import androidx.activity.result.ActivityResult
+import androidx.core.content.FileProvider
 import androidx.documentfile.provider.DocumentFile
 import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
@@ -15,6 +18,7 @@ import app.tauri.plugin.JSArray
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import org.json.JSONObject
+import java.io.File
 import java.security.SecureRandom
 import java.util.concurrent.Executors
 
@@ -44,6 +48,15 @@ class MoveArgs {
     lateinit var folder: String
     lateinit var from: String
     lateinit var to: String
+}
+
+@InvokeArg
+class OpenFileArgs {
+    lateinit var name: String
+    lateinit var mediaType: String
+
+    /** The file's bytes, in base64. */
+    lateinit var content: String
 }
 
 /** A failure the page reads by its code (apps/app/src/platform/tauri/saf-vault-store.ts). */
@@ -177,6 +190,46 @@ class VaultPlugin(private val activity: Activity) : Plugin(activity) {
             source.delete()
         }
         null
+    }
+
+    /**
+     * Opens a file of the vault in the app the user picks for it (UC-23 AF-03): a copy in the app's cache, which the
+     * app is let read through the plugin's FileProvider. The copies of files opened before go first. Programs are
+     * refused; a file no app opens says so (`no-app`).
+     */
+    @Command
+    fun openFile(invoke: Invoke) {
+        worker.execute {
+            try {
+                val args = invoke.parseArgs(OpenFileArgs::class.java)
+                val name = OpenedFiles.fileName(args.name) ?: throw VaultFailure("Not a file name.", "unsafe-path")
+                if (OpenedFiles.isProgram(name)) throw VaultFailure("Mosaic does not start programs.", "program")
+                val opened = File(activity.cacheDir, OpenedFiles.FOLDER)
+                opened.deleteRecursively()
+                val file = File(File(opened, temporaryName()), name)
+                if (file.parentFile?.mkdirs() != true) throw VaultFailure("The file cannot be copied.")
+                file.writeBytes(Base64.decode(args.content, Base64.DEFAULT))
+                val uri = FileProvider.getUriForFile(activity, activity.packageName + OpenedFiles.AUTHORITY_SUFFIX, file)
+                val type = OpenedFiles.mediaType(name, args.mediaType) {
+                    MimeTypeMap.getSingleton().getMimeTypeFromExtension(it)
+                }
+                val intent = Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri, type)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                activity.runOnUiThread {
+                    try {
+                        activity.startActivity(intent)
+                        invoke.resolve()
+                    } catch (failure: ActivityNotFoundException) {
+                        invoke.reject("No app on this device opens this file.", "no-app")
+                    }
+                }
+            } catch (failure: VaultFailure) {
+                invoke.reject(failure.message, failure.code)
+            } catch (failure: Exception) {
+                invoke.reject(failure.message ?: failure.javaClass.simpleName)
+            }
+        }
     }
 
     /** Runs `task` on the plugin's thread, answering its result, or its failure with the failure's code. */

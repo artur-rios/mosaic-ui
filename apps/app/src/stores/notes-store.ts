@@ -1,4 +1,7 @@
 import {
+  AttachmentTooLargeError,
+  AttachmentWriteFailedError,
+  DEFAULT_ATTACHMENTS_FOLDER,
   DEFAULT_WRITING_SETTINGS,
   EntryNameInvalidError,
   EntryNotFoundError,
@@ -7,12 +10,14 @@ import {
   findSubpath,
   isMosaicError,
   isNotePath,
+  isProgramFile,
   LinkTargets,
   noteForLink,
   noteHeadings,
   rebaseText,
   NoteWriteFailedError,
   noteTitle,
+  pastedImageName,
   type Backlink,
   type CreateNoteInput,
   type EntryKind,
@@ -30,6 +35,8 @@ import {
   type WritingSettings,
 } from '@mosaic/core';
 import { createStore, type StoreApi } from 'zustand/vanilla';
+
+import type { AttachVia } from '../editor/NoteEditor';
 
 /** Why a note was not created or the notes not read, in the terms the screen speaks. */
 export type NotesProblem =
@@ -77,7 +84,19 @@ export type Organized =
 export type LinkNotice =
   | { kind: 'heading-missing'; heading: string; note: string }
   | { kind: 'not-a-note'; path: string }
-  | { kind: 'not-in-vault'; path: string };
+  | { kind: 'not-in-vault'; path: string }
+  /** UC-23 AF-03: a file that is not a note, which the system could not open. */
+  | { kind: 'cannot-open'; path: string }
+  /** A program, an installer or a script: the app never starts one (UC-23 AF-03). */
+  | { kind: 'program'; path: string };
+
+/**
+ * Why a file was not added to the open note (UC-23), named by the file: it is larger than the server's item limit
+ * (AF-01), it could not be written, or the notes failed otherwise.
+ */
+export type AttachProblem = { name: string } & (
+  { kind: 'too-large'; limitBytes: number } | { kind: 'write-failed'; problem: NoteWriteProblem } | NotesProblem
+);
 
 /** Where the open note shows from: a line, and the heading on it for read mode; each `seq` asks again. */
 export interface NoteJump {
@@ -144,6 +163,12 @@ export interface NotesState {
   backlinks: Backlink[] | 'unavailable' | null;
   /** What the last link followed found instead of a note to open. */
   linkNotice: LinkNotice | null;
+  /** Why the last file was not added to the open note (UC-23). */
+  attachProblem: AttachProblem | null;
+  /** The folder this device puts attachments in (UC-23 step 2): `''` is the vault's top. */
+  attachmentsFolder: string;
+  /** Why the last choice of the attachments folder did nothing. */
+  attachmentsFolderProblem: NotesProblem | null;
   /** Reads the tree, the templates and the writing settings. */
   load: () => Promise<void>;
   /** Opens the new-note form on `folder` (`''`: the vault's root). */
@@ -164,6 +189,15 @@ export interface NotesState {
   headings: (path: string) => Promise<NoteHeading[]>;
   /** Reads the open note's backlinks again (FR-NO-12). */
   loadBacklinks: () => Promise<void>;
+  /**
+   * Adds `files` to the vault for the open note (UC-23 steps 1 and 2), a pasted image named for when it was pasted;
+   * answers their embeds, in order, for the editor to insert. Stops at the first refused, which `attachProblem` names.
+   */
+  attach: (files: readonly File[], via: AttachVia) => Promise<string[]>;
+  /** The bytes of the vault's file at `path`, which an embed shows (step 3). */
+  readFile: (path: string) => Promise<Uint8Array>;
+  /** Chooses this device's attachments folder (`''` for the vault's top). */
+  chooseAttachmentsFolder: (folder: string) => Promise<void>;
   /** The User typed: the text is saved after a pause. */
   edit: (text: string) => void;
   /** Saves typed text now: when the editor loses focus or closes, and before another note opens. */
@@ -185,7 +219,7 @@ export interface NotesState {
   refresh: () => Promise<void>;
   /** Switches the open note between read mode and writing, in one action (FR-NO-05). */
   toggleReading: () => void;
-  /** Reads this device's writing settings. */
+  /** Reads this device's writing settings, and its attachments folder. */
   loadWriting: () => Promise<void>;
   /** Changes this device's writing settings (UC-19 step 4). */
   setWriting: (settings: Partial<WritingSettings>) => Promise<void>;
@@ -210,6 +244,13 @@ export interface NotesStoreOptions {
   sync: NotesSyncSource | null;
   /** How long after the last keystroke the text is saved. */
   saveDelayMs?: number;
+  /**
+   * Opens the vault's file at `path` with the system (UC-23 AF-03): with its app where the app is installed, a download
+   * on the web. Without it, a link to a file that is not a note says so.
+   */
+  openFile?: (path: string) => Promise<void>;
+  /** The time a pasted image is named after. */
+  now?: () => Date;
 }
 
 const NO_TEMPLATES: NoteTemplates = { folder: null, templates: [] };
@@ -240,6 +281,21 @@ function problemOf(error: unknown): NotesProblem {
     }
   }
   return { kind: 'unavailable' };
+}
+
+function attachProblemOf(name: string, error: unknown): AttachProblem {
+  if (error instanceof AttachmentTooLargeError) {
+    return { name, kind: 'too-large', limitBytes: error.limitBytes };
+  }
+  if (error instanceof AttachmentWriteFailedError) {
+    return { name, kind: 'write-failed', problem: error.problem };
+  }
+  return { name, ...problemOf(error) };
+}
+
+/** The name a file is added under: a pasted image's is when it was pasted, as Obsidian names it. */
+function attachedName(file: File, via: AttachVia, now: () => Date): string {
+  return via === 'paste' && file.type.startsWith('image/') ? pastedImageName(now(), file.type) : file.name;
 }
 
 function failureOf(error: unknown): SaveFailure {
@@ -294,7 +350,13 @@ function entryAt(folder: VaultTreeFolder, path: string): { kind: EntryKind; name
  * is taken into the editor, merged with the typing, or kept as a conflict copy (AF-01); a save that fails keeps the text
  * and says why, and the next change tries again (AF-02).
  */
-export function createNotesStore({ notes, sync, saveDelayMs = 400 }: NotesStoreOptions): StoreApi<NotesState> {
+export function createNotesStore({
+  notes,
+  sync,
+  saveDelayMs = 400,
+  openFile,
+  now = () => new Date(),
+}: NotesStoreOptions): StoreApi<NotesState> {
   const store = createStore<NotesState>()((set, get) => {
     let saveTimer: ReturnType<typeof setTimeout> | undefined;
     /** The open note's file as last read or written: what the editor's text is a change of. */
@@ -526,6 +588,9 @@ export function createNotesStore({ notes, sync, saveDelayMs = 400 }: NotesStoreO
       targets: NO_TARGETS,
       backlinks: null,
       linkNotice: null,
+      attachProblem: null,
+      attachmentsFolder: DEFAULT_ATTACHMENTS_FOLDER,
+      attachmentsFolderProblem: null,
 
       async load() {
         if (notes === null) {
@@ -535,7 +600,11 @@ export function createNotesStore({ notes, sync, saveDelayMs = 400 }: NotesStoreO
           const service = notes();
           void watchLinks(service);
           await withTree(service);
-          set({ templates: await service.templates(), writing: await service.writingSettings() });
+          set({
+            templates: await service.templates(),
+            writing: await service.writingSettings(),
+            attachmentsFolder: await service.attachmentsFolder(),
+          });
         } catch (error) {
           set({ loadProblem: problemOf(error) });
         }
@@ -684,7 +753,19 @@ export function createNotesStore({ notes, sync, saveDelayMs = 400 }: NotesStoreO
           return;
         }
         if (!isNotePath(target)) {
-          set({ linkNotice: { kind: 'not-a-note', path: target } });
+          if (openFile === undefined) {
+            set({ linkNotice: { kind: 'not-a-note', path: target } });
+            return;
+          }
+          if (isProgramFile(target)) {
+            set({ linkNotice: { kind: 'program', path: target } });
+            return;
+          }
+          try {
+            await openFile(target);
+          } catch {
+            set({ linkNotice: { kind: 'cannot-open', path: target } });
+          }
           return;
         }
         await get().openNote(target, { subpath: link.subpath });
@@ -695,6 +776,59 @@ export function createNotesStore({ notes, sync, saveDelayMs = 400 }: NotesStoreO
       },
 
       loadBacklinks,
+
+      async attach(files, via) {
+        const open = get().open;
+        if (notes === null || open === null) {
+          return [];
+        }
+        const service = notes();
+        const embeds: string[] = [];
+        set({ attachProblem: null });
+        for (const file of files) {
+          const name = attachedName(file, via, now);
+          try {
+            const added = await service.addAttachment({
+              name,
+              content: new Uint8Array(await file.arrayBuffer()),
+              note: open.path,
+            });
+            embeds.push(added.embed);
+          } catch (error) {
+            set({ attachProblem: attachProblemOf(name, error) });
+            break;
+          }
+        }
+        if (embeds.length > 0) {
+          try {
+            await withTree(service);
+          } catch {
+            // The next sync or opening reads it again.
+          }
+        }
+        return embeds;
+      },
+
+      async readFile(path) {
+        if (notes === null) {
+          throw new Error('No vault to read files from.');
+        }
+        return notes().readFile(path);
+      },
+
+      async chooseAttachmentsFolder(folder) {
+        if (notes === null) {
+          return;
+        }
+        set({ attachmentsFolderProblem: null });
+        try {
+          const service = notes();
+          await service.setAttachmentsFolder(folder);
+          set({ attachmentsFolder: await service.attachmentsFolder(), attachmentsFolderProblem: null });
+        } catch (error) {
+          set({ attachmentsFolderProblem: problemOf(error) });
+        }
+      },
 
       edit(text) {
         const open = get().open;
@@ -727,7 +861,10 @@ export function createNotesStore({ notes, sync, saveDelayMs = 400 }: NotesStoreO
 
       async loadWriting() {
         try {
-          set({ writing: (await notes?.().writingSettings()) ?? DEFAULT_WRITING_SETTINGS });
+          set({
+            writing: (await notes?.().writingSettings()) ?? DEFAULT_WRITING_SETTINGS,
+            attachmentsFolder: (await notes?.().attachmentsFolder()) ?? DEFAULT_ATTACHMENTS_FOLDER,
+          });
         } catch {
           // The defaults stay.
         }
@@ -761,6 +898,9 @@ export function createNotesStore({ notes, sync, saveDelayMs = 400 }: NotesStoreO
           targets: NO_TARGETS,
           backlinks: null,
           linkNotice: null,
+          attachProblem: null,
+          attachmentsFolder: DEFAULT_ATTACHMENTS_FOLDER,
+          attachmentsFolderProblem: null,
         });
       },
 

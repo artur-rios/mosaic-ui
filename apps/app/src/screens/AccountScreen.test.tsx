@@ -22,7 +22,7 @@ const details: AccountDetails = {
   email: 'ada@example.com',
   createdAt: '2026-12-01T12:00:00+00:00',
   plan: null,
-  storage: { storedBytes: 1536, quotaBytes: null },
+  storage: { storedBytes: 1536, quotaBytes: null, itemBytes: null },
 };
 
 function loaded(changes: Partial<AccountDetails> = {}, current = true): AccountStatus {
@@ -95,7 +95,7 @@ describe('AccountScreen', () => {
 
   it('given a quota, when shown, then the storage reads against it', () => {
     // Act
-    show(loaded({ storage: { storedBytes: 1073741824, quotaBytes: 5368709120 } }));
+    show(loaded({ storage: { storedBytes: 1073741824, quotaBytes: 5368709120, itemBytes: null } }));
 
     // Assert
     expect(detail('Storage')).toBe('1 GB of 5 GB stored');

@@ -1,2 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" />
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!--
+          Hands a copy of a file of the vault to the app the user opens it with (UC-23 AF-03): only for the one file,
+          read only, through a grant on its content address. Nothing else of the app is shared.
+        -->
+        <provider
+            android:name="com.arturrios.mosaic.vault.VaultFileProvider"
+            android:authorities="${applicationId}.mosaic-vault.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/mosaic_vault_files" />
+        </provider>
+    </application>
+</manifest>

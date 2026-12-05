@@ -2,6 +2,7 @@
 
 mod google;
 mod keychain;
+mod open;
 mod sql;
 
 /// The updater's public key (minisign, base64), set by the release build from a Jenkins credential
@@ -46,6 +47,7 @@ pub fn run() {
             keychain::secure_set,
             keychain::secure_delete,
             google::google_authorize,
+            open::open_vault_file,
         ])
         .run(tauri::generate_context!())
         .expect("Mosaic could not start");

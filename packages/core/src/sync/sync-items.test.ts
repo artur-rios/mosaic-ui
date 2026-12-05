@@ -332,6 +332,58 @@ describe('RecordStoreSyncItems with the vault folder (UC-18)', () => {
     expect(read?.body).toEqual(new Uint8Array());
   });
 
+  describe('attachments (UC-23)', () => {
+    const BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const ATTACHMENT: LocalItem = {
+      ...ITEM,
+      itemId: 'a7777777-0000-4000-8000-000000000000',
+      kind: 'attachment',
+      name: 'attachments/photo.png',
+      body: BYTES,
+    };
+
+    it('given an attachment, when put, then its bytes are the file at its path, byte for byte, and not in the database', async () => {
+      // Arrange
+      const items = new RecordStoreSyncItems(store, { vault, clock });
+
+      // Act
+      await items.put(ATTACHMENT);
+
+      // Assert
+      expect(await vault.read('attachments/photo.png')).toEqual(BYTES);
+      expect((await rowOf(ATTACHMENT.itemId))?.body).toBeNull();
+      expect((await indexOf(ATTACHMENT.itemId))?.path).toBe('attachments/photo.png');
+      expect((await items.get(ATTACHMENT.itemId))?.body).toEqual(BYTES);
+    });
+
+    it('given an attachment synced, when its merge base is kept, then only its name is: files merge by keeping both, not by their bytes', async () => {
+      // Arrange
+      const items = new RecordStoreSyncItems(store, { vault, clock });
+
+      // Act
+      await items.put({ ...ATTACHMENT, revision: '4', pending: false, base: { name: ATTACHMENT.name, body: BYTES } });
+
+      // Assert
+      expect((await rowOf(ATTACHMENT.itemId))?.baseBody).toBe('');
+      expect((await items.get(ATTACHMENT.itemId))?.base).toEqual({ name: ATTACHMENT.name, body: new Uint8Array() });
+    });
+
+    it('given an attachment waiting to upload whose file was removed outside Mosaic, when the waiting changes are read, then it is not among them, so no empty file uploads', async () => {
+      // Arrange
+      const items = new RecordStoreSyncItems(store, { vault, clock });
+      await items.put({ ...ATTACHMENT, revision: '4', base: { name: ATTACHMENT.name, body: BYTES } });
+      await items.put(NOTE);
+      await vault.delete('attachments/photo.png');
+
+      // Act
+      const pending = await items.pending();
+
+      // Assert
+      expect(pending.map((item) => item.itemId)).toEqual([NOTE.itemId]);
+      expect(await items.countPending()).toBe(2);
+    });
+  });
+
   it('given a note at a path, when another note arrives there with a greater identifier, then the arriving one takes a numbered name to upload', async () => {
     // Arrange
     const items = new RecordStoreSyncItems(store, { vault, clock });
