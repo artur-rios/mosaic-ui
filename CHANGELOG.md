@@ -322,3 +322,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   An agent device is refused.
 - The local database's third migration, `0002_vault_file`: the vault folder's index (each note file's path, item,
   modification time and hash), and a sync record's body may be empty when its note is a file.
+- Organizing the vault (UC-20): the file tree's "New folder", at its top or on a folder, makes an empty folder, which
+  every other device gets while still empty. Every note, file and folder has Rename and Move; Move picks the folder
+  from a list that leaves out its own folder and, for a folder, itself and those inside it, since a folder cannot go
+  into itself. A note or folder can also be dragged onto a folder or the tree, Move being the keyboard's way to do the
+  same. Names follow the same rules as a new note's in the target folder. A rename or a move is the same item under
+  its new, encrypted name, never a deleted item and a new one; a folder moves with everything in it, and a folder a
+  move empties stays, as in Obsidian. The open note follows a rename or move of itself or its folder.
+- Links follow what moved: every `[[Note]]`, `[[Note|alias]]`, `[[Note#Heading]]`, `![[file]]`, `[text](path.md)`
+  and `![alt](file)` in the vault's notes that leads to a renamed or moved note, file or folder is rewritten to lead
+  to it again, its alias and heading kept and its style kept (a bare name, a path from the vault's top, a relative
+  path, URL encoding); only the link text changes, every other byte of those notes staying as it was. Links are read
+  as Obsidian resolves them, and those in code blocks, inline code and `%% comments %%` are left alone.
+- An organizing operation interrupted part way, by a crash or a closed tab, is finished the next time the notes are
+  used: it is planned whole and kept on the device while it runs, each step checking what is already done. Two
+  devices that rename the same folder differently at the same time end with one name on both, the whole folder under
+  it.
+- `mosaic folder create <path>`, `mosaic folder rename <folder> <name>`, `mosaic folder move <folder> <to>`,
+  `mosaic note rename <note> <name>` and `mosaic note move <note> <folder>` organize the CLI's vault folder with the
+  same rules and link rewriting, then sync once (`--json`: `{"itemId","path","synced"}` for a new folder,
+  `{"kind","from","to","moved","updated","links","synced"}` otherwise; `/` is the vault's top). A name it cannot have
+  exits 2 (`name-invalid`, `folder-name-invalid`), as do a folder moved into itself (`folder-into-itself`) and a path
+  that is not there (`note-not-found`, `entry-not-found`). An agent device is refused.
