@@ -349,12 +349,6 @@ export class Notes {
     return decoder.decode(await (await this.options.vault()).read(path));
   }
 
-  /** Saves a note's text whole: the plain editor's save, which the editor of UC-19 replaces with `save`. */
-  async write(path: string, text: string): Promise<void> {
-    const vault = await this.options.vault();
-    await this.write1(vault, path, encoder.encode(text));
-  }
-
   /** Opens a note for writing (UC-19 step 1): its file as a document, and its item. */
   async open(path: string): Promise<OpenedNote> {
     const document = NoteDocument.decode(await (await this.options.vault()).read(path));
@@ -396,7 +390,7 @@ export class Notes {
       if (sameBytes(next.bytes, base.bytes)) {
         return { outcome: 'unchanged', document: base };
       }
-      await this.write1(vault, path, next.bytes, disk === null ? undefined : base.bytes);
+      await this.write(vault, path, next.bytes, disk === null ? undefined : base.bytes);
       return { outcome: 'saved', document: next };
     }
     const current = NoteDocument.decode(disk);
@@ -407,11 +401,11 @@ export class Notes {
     if (!merged.conflicted) {
       const document = current.withText(merged.text);
       if (document !== current) {
-        await this.write1(vault, path, document.bytes, current.bytes);
+        await this.write(vault, path, document.bytes, current.bytes);
       }
       return { outcome: 'merged', document };
     }
-    await this.write1(vault, path, next.bytes, current.bytes);
+    await this.write(vault, path, next.bytes, current.bytes);
     const conflictCopy = await this.writeConflictCopy(vault, path, current.bytes, by);
     return { outcome: 'conflict-copy', document: next, conflictCopy };
   }
@@ -432,7 +426,7 @@ export class Notes {
    * Writes a note's file and queues its upload, refused with ItemChangedError when its item no longer holds `expected`.
    * A file another app wrote becomes an item where it is.
    */
-  private async write1(vault: VaultStore, path: string, body: Uint8Array, expected?: Uint8Array): Promise<void> {
+  private async write(vault: VaultStore, path: string, body: Uint8Array, expected?: Uint8Array): Promise<void> {
     const itemId = await (await this.options.items()).itemAt(path);
     if (itemId === null) {
       // Written first, so the index takes the file in place rather than moving it aside as someone else's.

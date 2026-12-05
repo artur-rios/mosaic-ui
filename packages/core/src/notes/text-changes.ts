@@ -111,3 +111,44 @@ export function applyTextChanges(text: string, changes: readonly TextChange[]): 
   }
   return result + text.slice(at);
 }
+
+/** Where `position` of a text lands once `changes` are applied, before or after text inserted exactly there. */
+function mapPosition(position: number, changes: readonly TextChange[], after: boolean): number {
+  let delta = 0;
+  for (const change of changes) {
+    const inserted = change.from === change.to;
+    if (change.to < position || (change.to === position && (after || !inserted))) {
+      delta += change.insert.length - (change.to - change.from);
+    }
+  }
+  return position + delta;
+}
+
+function overlap(a: TextChange, b: TextChange): boolean {
+  const ranges = a.from < b.to && b.from < a.to;
+  const insertedInside = (x: TextChange, y: TextChange) => x.from === x.to && y.from < x.from && x.from < y.to;
+  return ranges || insertedInside(a, b) || insertedInside(b, a);
+}
+
+/**
+ * `theirs` with the changes that made `ours` from `base` applied to it as well, character by character: what was typed
+ * while another change landed (UC-19 AF-01). Text both inserted at one place goes theirs first. Null when a change of
+ * ours overlaps one of theirs, which only a three-way merge of the lines can settle.
+ */
+export function rebaseText(base: string, ours: string, theirs: string): string | null {
+  const mine = textChanges(base, ours);
+  const other = textChanges(base, theirs);
+  const mapped: TextChange[] = [];
+  for (const change of mine) {
+    if (other.some((each) => overlap(change, each))) {
+      return null;
+    }
+    const inserted = change.from === change.to;
+    mapped.push({
+      from: mapPosition(change.from, other, true),
+      to: mapPosition(change.to, other, inserted),
+      insert: change.insert,
+    });
+  }
+  return applyTextChanges(theirs, mapped);
+}

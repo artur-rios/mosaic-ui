@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
-import type { NotesProblem, NotesState, OpenNote, SavingState } from '../stores/notes-store';
+import type { NotesProblem, NotesState, OpenNote, SaveFailure, SavingState } from '../stores/notes-store';
 
 function describeProblem(problem: NotesProblem): string {
   switch (problem.kind) {
@@ -22,12 +22,28 @@ function describeProblem(problem: NotesProblem): string {
   }
 }
 
-const SAVING: Readonly<Record<SavingState, string>> = {
+const SAVING: Readonly<Record<Exclude<SavingState, 'failed'>, string>> = {
   saved: 'Saved.',
   unsaved: 'Not saved yet.',
   saving: 'Saving…',
-  failed: 'Not saved: the vault folder cannot be written. Your text stays here.',
 };
+
+const FAILURE: Readonly<Record<SaveFailure, string>> = {
+  permission: 'this device does not allow writing to the vault folder',
+  'disk-full': 'the disk is full',
+  quota: "the browser's storage for Mosaic is full",
+  'folder-missing': 'the vault folder is gone',
+  unknown: 'the vault folder cannot be written',
+  locked: "the vault's keys are not on this device: unlock the vault",
+};
+
+/** Where the open note's saving stands, and why it failed (UC-19 AF-02). */
+export function describeSaving(note: Pick<OpenNote, 'saving' | 'failure'>): string {
+  if (note.saving !== 'failed') {
+    return SAVING[note.saving];
+  }
+  return `Not saved: ${FAILURE[note.failure ?? 'unknown']}. Your text stays here, and is saved at your next change.`;
+}
 
 interface TreeActions {
   onOpen: (path: string) => void;
@@ -240,7 +256,7 @@ function NoteEditor({ note, store }: { note: OpenNote; store: StoreApi<NotesStat
         }}
       />
       <p role="status" className={note.saving === 'failed' ? 'field-error' : 'notes-saving'}>
-        {SAVING[note.saving]}
+        {describeSaving(note)}
       </p>
     </section>
   );

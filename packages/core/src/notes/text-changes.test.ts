@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { applyTextChanges, textChanges } from './text-changes';
+import { applyTextChanges, rebaseText, textChanges } from './text-changes';
 
 /** A small deterministic generator, so a failing case is the same on every run. */
 function generator(seed: number): () => number {
@@ -114,5 +114,45 @@ describe('textChanges', () => {
 
     // Assert
     expect(applyTextChanges(before, changes)).toBe(after);
+  });
+});
+
+describe('rebaseText', () => {
+  it('given changes in different places of one line, when rebased, then both are kept', () => {
+    // Act
+    const rebased = rebaseText('the quick fox', 'the slow fox', 'the quick fox jumps');
+
+    // Assert
+    expect(rebased).toBe('the slow fox jumps');
+  });
+
+  it('given changes on neighbouring lines, when rebased, then both are kept', () => {
+    // Act
+    const rebased = rebaseText('a\nb\nc\nd\n', 'a\nb\nc\nD\n', 'a\nb\nC\nd\n');
+
+    // Assert
+    expect(rebased).toBe('a\nb\nC\nD\n');
+  });
+
+  it('given text typed where the other side changed it too, when rebased, then there is no answer', () => {
+    // Act
+    const rebased = rebaseText('milk', 'eggs', 'bread');
+
+    // Assert
+    expect(rebased).toBeNull();
+  });
+
+  it('given nothing changed on one side, when rebased, then the other side is the answer', () => {
+    // Assert
+    expect(rebaseText('a', 'a', 'b')).toBe('b');
+    expect(rebaseText('a', 'b', 'a')).toBe('b');
+  });
+
+  it('given text inserted where the other side inserted too, when rebased, then ours goes after theirs', () => {
+    // Act
+    const rebased = rebaseText('ab', 'aXb', 'aYb');
+
+    // Assert
+    expect(rebased).toBe('aYXb');
   });
 });

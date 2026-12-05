@@ -1,4 +1,4 @@
-import { Notes, RecordStoreSyncItems, SyncEngine, type RecordStore } from '@mosaic/core';
+import { NoteWriteFailedError, Notes, RecordStoreSyncItems, SyncEngine, type RecordStore } from '@mosaic/core';
 import { createMemoryRecordStore, MemoryRemote, MemoryVaultStore } from '@mosaic/core/testing';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -238,11 +238,11 @@ describe('NotesScreen', () => {
     expect(await screen.findByText('Saved.')).toBeTruthy();
   });
 
-  it('given a save that fails, when typing, then says the text is not saved and keeps it', async () => {
+  it('given a save that fails, when typing, then says why the text is not saved and keeps it (UC-19 AF-02)', async () => {
     // Arrange
     await file('Idea.md', '');
     const failing = Object.assign(Object.create(notes) as Notes, {
-      write: () => Promise.reject(new Error('disk full')),
+      save: () => Promise.reject(new NoteWriteFailedError('disk-full')),
     });
     const notesStore = createNotesStore({ notes: () => failing, sync: null, saveDelayMs: 0 });
     render(<NotesScreen store={notesStore} />);
@@ -254,7 +254,7 @@ describe('NotesScreen', () => {
 
     // Assert
     expect(
-      await screen.findByText('Not saved: the vault folder cannot be written. Your text stays here.'),
+      await screen.findByText('Not saved: the disk is full. Your text stays here, and is saved at your next change.'),
     ).toBeTruthy();
     expect(valueOf(screen.getByRole('textbox', { name: 'Text of Idea' }))).toBe('x');
   });
