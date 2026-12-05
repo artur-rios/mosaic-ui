@@ -95,6 +95,28 @@ export interface ItemChangeInput {
   /** The content key: the personal key when absent and the item is new; required on an agent device. */
   contentKeyId?: string;
   trashedAt?: Date | null;
+  /**
+   * The body the change was made from (UC-19 AF-01): when the item no longer holds it, another change arrived meanwhile,
+   * and the save is refused with ItemChangedError so the caller merges it first.
+   */
+  expectedBody?: Uint8Array;
+}
+
+/** Another device's change was applied to an item, or merged into this device's (UC-15 step 4, AF-01). */
+export interface RemoteChange {
+  itemId: string;
+  kind: string;
+  /** The item's name now. */
+  name: string;
+  /** The name of the device that signed the change. */
+  by: string;
+}
+
+/** The item changed since the change being saved was made from it (UC-19 AF-01): merge, then save again. */
+export class ItemChangedError extends MosaicError {
+  constructor() {
+    super('item-changed', 'The item changed since this change was made: merge the change in and save again.');
+  }
 }
 
 /** An item names a content key this device does not hold (an agent device saving outside its projects). */
@@ -212,6 +234,9 @@ export class SyncEngine {
   private readonly conflictRetries: number;
   private readonly newId: () => string;
   private readonly listeners = new Set<(state: SyncState) => void>();
+  private readonly remoteListeners = new Set<(change: RemoteChange) => void>();
+  /** The last task holding each item: an item's record is read and written by one task at a time. */
+  private readonly itemLocks = new Map<string, Promise<void>>();
   private readonly sessionRejections = new Set<string>();
   private current: SyncState = { status: 'idle', pending: 0, rejected: 0, failure: null, lastSyncedAt: null };
   private running: Promise<SyncReport> | null = null;
@@ -247,6 +272,15 @@ export class SyncEngine {
     return () => this.listeners.delete(listener);
   }
 
+  /**
+   * Registers `listener`, told of every change of another device applied or merged here, so an editor holding the item
+   * can take it in (UC-19 AF-01); answers what unregisters it.
+   */
+  onRemoteChange(listener: (change: RemoteChange) => void): Unsubscribe {
+    this.remoteListeners.add(listener);
+    return () => this.remoteListeners.delete(listener);
+  }
+
   /** The device's items, the earliest changed first. */
   async items(): Promise<LocalItem[]> {
     return (await this.options.items()).all();
@@ -266,13 +300,32 @@ export class SyncEngine {
       throw new VaultLockedError();
     }
     const items = await this.options.items();
-    const existing = change.itemId === undefined ? null : await items.get(change.itemId);
+    const itemId = change.itemId ?? this.newId();
+    const item = await this.locked(itemId, async () => {
+      const existing = change.itemId === undefined ? null : await items.get(change.itemId);
+      if (change.expectedBody !== undefined && existing !== null && !sameBytes(existing.body, change.expectedBody)) {
+        throw new ItemChangedError();
+      }
+      return this.store(items, ring, itemId, existing, change);
+    });
+    await this.publish({ pending: await items.countPending() });
+    this.schedulePush();
+    return item;
+  }
+
+  private async store(
+    items: SyncItems,
+    ring: ContentKeyRing,
+    itemId: string,
+    existing: LocalItem | null,
+    change: ItemChangeInput,
+  ): Promise<LocalItem> {
     const contentKeyId = change.contentKeyId ?? existing?.contentKeyId ?? ring.personalKeyId;
     if (contentKeyId === null || !ring.keys.has(contentKeyId)) {
       throw new ContentKeyUnavailableError();
     }
     const item: LocalItem = {
-      itemId: change.itemId ?? this.newId(),
+      itemId,
       kind: change.kind,
       contentKeyId,
       name: change.name,
@@ -286,9 +339,33 @@ export class SyncEngine {
       failure: null,
     };
     await items.put(item);
-    await this.publish({ pending: await items.countPending() });
-    this.schedulePush();
     return item;
+  }
+
+  /** Runs `work` once every task before it holding `itemId` is done, and holds it until `work` ends. */
+  private async locked<T>(itemId: string, work: () => Promise<T>): Promise<T> {
+    const previous = this.itemLocks.get(itemId) ?? Promise.resolve();
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const tail = previous.then(() => held);
+    this.itemLocks.set(itemId, tail);
+    await previous;
+    try {
+      return await work();
+    } finally {
+      release();
+      if (this.itemLocks.get(itemId) === tail) {
+        this.itemLocks.delete(itemId);
+      }
+    }
+  }
+
+  private heard(change: RemoteChange): void {
+    for (const listener of [...this.remoteListeners]) {
+      listener(change);
+    }
   }
 
   /** Downloads and applies every change since the last revision seen, then uploads every queued change. */
@@ -541,13 +618,19 @@ export class SyncEngine {
       work.rejected += 1;
       return;
     }
-    if (!local?.pending) {
-      await this.apply(revision, theirs.plaintext);
-      work.pulled += 1;
-      return;
-    }
-    await this.merge(local, revision, theirs.plaintext, theirs.signer, work);
+    const items = await this.options.items();
+    const name = await this.locked(revision.itemId, async () => {
+      // Read again: a change saved here while the revision was checked is merged, not overwritten.
+      const now = await items.get(revision.itemId);
+      if (now?.pending === true) {
+        await this.merge(now, revision, theirs.plaintext, theirs.signer, work);
+      } else {
+        await this.apply(revision, theirs.plaintext);
+      }
+      return (await items.get(revision.itemId))?.name ?? theirs.plaintext.name;
+    });
     work.pulled += 1;
+    this.heard({ itemId: revision.itemId, kind: theirs.plaintext.kind, name, by: theirs.signer });
   }
 
   /**
@@ -598,7 +681,10 @@ export class SyncEngine {
       this.sessionRejections.add(itemId);
       return;
     }
-    await (await this.options.items()).put({ ...local, rejection });
+    const items = await this.options.items();
+    await this.locked(itemId, async () => {
+      await items.put({ ...((await items.get(itemId)) ?? local), rejection });
+    });
   }
 
   private async devices(fresh: boolean): Promise<Signers> {
@@ -737,31 +823,41 @@ export class SyncEngine {
     const current = await this.options.remote().getItem(local.itemId);
     if (current === null) {
       // The item is gone from the remote: this change makes it again.
-      const again = { ...local, revision: null };
-      await items.put(again);
-      return again;
+      return this.locked(local.itemId, async () => {
+        const again = { ...((await items.get(local.itemId)) ?? local), revision: null };
+        await items.put(again);
+        return again;
+      });
     }
     const theirs = await this.open(ring, current, local);
     if (theirs === null) {
       work.rejected += 1;
       return null;
     }
-    await this.merge(local, current, theirs.plaintext, theirs.signer, work);
-    return items.get(local.itemId);
+    const merged = await this.locked(local.itemId, async () => {
+      await this.merge((await items.get(local.itemId)) ?? local, current, theirs.plaintext, theirs.signer, work);
+      return items.get(local.itemId);
+    });
+    if (merged !== null) {
+      this.heard({ itemId: merged.itemId, kind: merged.kind, name: merged.name, by: theirs.signer });
+    }
+    return merged;
   }
 
   /** Records that `uploaded` is stored as `revision`; a change saved meanwhile stays queued on that base. */
   private async uploaded(uploaded: LocalItem, revision: string): Promise<void> {
     const items = await this.options.items();
-    const now = (await items.get(uploaded.itemId)) ?? uploaded;
-    const changedMeanwhile = now.changedAt.getTime() !== uploaded.changedAt.getTime() || !sameContent(now, uploaded);
-    await items.put({
-      ...now,
-      revision,
-      base: { name: uploaded.name, body: uploaded.body },
-      pending: changedMeanwhile,
-      failure: null,
-      rejection: null,
+    await this.locked(uploaded.itemId, async () => {
+      const now = (await items.get(uploaded.itemId)) ?? uploaded;
+      const changedMeanwhile = now.changedAt.getTime() !== uploaded.changedAt.getTime() || !sameContent(now, uploaded);
+      await items.put({
+        ...now,
+        revision,
+        base: { name: uploaded.name, body: uploaded.body },
+        pending: changedMeanwhile,
+        failure: null,
+        rejection: null,
+      });
     });
   }
 
@@ -800,7 +896,8 @@ export class SyncEngine {
 
   private async fail(local: LocalItem, failure: UploadFailure): Promise<void> {
     const items = await this.options.items();
-    const now = (await items.get(local.itemId)) ?? local;
-    await items.put({ ...now, failure });
+    await this.locked(local.itemId, async () => {
+      await items.put({ ...((await items.get(local.itemId)) ?? local), failure });
+    });
   }
 }
