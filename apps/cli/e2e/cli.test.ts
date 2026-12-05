@@ -104,12 +104,12 @@ describe('the mosaic executable', () => {
     const home = await folders.make();
 
     // Act
-    const result = await mosaic(['nope', '--json'], home);
+    const result = await mosaic(['frobnicate', '--json'], home);
 
     // Assert
     expect(result.exitCode).toBe(2);
     expect(result.stdout).toBe('');
-    expect(JSON.parse(result.stderr)).toEqual({ error: { code: 'usage', message: "unknown command 'nope'" } });
+    expect(JSON.parse(result.stderr)).toEqual({ error: { code: 'usage', message: "unknown command 'frobnicate'" } });
   });
 
   it('given a data folder that is a file, when about --json runs, then prints the error as JSON and exits 4', async () => {
