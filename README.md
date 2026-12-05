@@ -47,7 +47,9 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
 - Signed in with the vault unlocked, the app syncs with the configured server (UC-15) and shows the sync state in the
   header. It stays connected to the server's hub (`/hubs/sync`) for live announcements: the browser through SignalR's
   own connection, the installed apps by long polling through Tauri's HTTP plugin, which their content security policy
-  admits. Changes wait in the device's database while it is offline.
+  admits. Changes wait in the device's database while it is offline. A hosted server with payments on refuses every
+  upload until billing exists (M-09), so nothing syncs through it yet: the header says a subscription is needed and the
+  changes wait on the device. A server with payments off syncs.
 - The web version's image (`apps/app/web/Dockerfile`, built from the repository's root) serves the app, `/healthz`
   and the public pages: `/features`, `/prices`, `/terms`, `/refund-policy` and `/privacy`.
 
@@ -174,8 +176,9 @@ signature against the account's devices (a device removed since only on what it 
 decrypts and merges it, and uploads this device's waiting changes, encrypted and signed (`--json`:
 `{"status","pulled","pushed","merged","conflictCopies","rejected","pending","items"}`). When the server cannot be
 reached it exits 6 and the changes wait for the next sync; a full quota (`quota-exceeded`), an item past the item
-limit (`item-too-large`), a server that needs a subscription (`subscription-required`) or a locked vault
-(`vault-locked`) exit 8, and an ended session 7. `mosaic sync status` reports, from the data folder alone, how many
+limit (`item-too-large`), a server that needs a subscription (`subscription-required`: a hosted server with payments
+on refuses every upload until billing exists) or a locked vault (`vault-locked`) exit 8, and an ended session 7.
+`mosaic sync status` reports, from the data folder alone, how many
 items it holds, how many changes wait and which uploads were refused, and why (`--json`:
 `{"items","pending","rejected","failures":[{"itemId","name","reason"}]}`).
 

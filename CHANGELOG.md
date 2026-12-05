@@ -252,8 +252,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   is back, and an expired access token is renewed and the upload sent again. The device syncs when it starts, when
   the hub announces `ItemsChanged`, when the network returns, shortly after each change and on a timer while changes
   wait. The header shows the sync state: synced, syncing, offline with the changes waiting, a full quota with the
-  use and the quota, an item past the item limit by name, a subscription needed on the hosted server, changes set
-  aside because their signature does not hold, and "Sync now"; "See plans" and "See bigger plans" are shown but not
+  use and the quota, an item past the item limit by name, a subscription needed on the hosted server (which, with
+  payments on, refuses every upload until billing exists, so nothing syncs through it yet), changes set aside
+  because their signature does not hold, and "Sync now"; "See plans" and "See bigger plans" are shown but not
   available yet (UC-72, UC-73). Creating, unlocking, recovering and joining the vault start a sync; signing out warns
   about changes not uploaded, and signing out, closing the account and an ended session remove the sync records.
 - The installed apps now keep the live connection to the server's hub too, by long polling through Tauri's HTTP
