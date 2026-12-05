@@ -34,11 +34,21 @@ function linkIn(page: Page, name: string, text: string) {
     .filter({ hasText: new RegExp(`^${text}$`, 'u') });
 }
 
-/** Picks the suggestion holding `label` once it is the one selected, as Enter does. */
+/**
+ * Picks the suggestion labelled `label` with the mouse, once the list holds the answer to everything typed. While the
+ * suggestions for the latest keystroke are still being read, the list shows the previous ones disabled
+ * (`cm-tooltip-autocomplete-disabled`), and Enter there types a line break; a click applies the suggestion at once,
+ * where Enter is also ignored for the list's first 75 ms (@codemirror/autocomplete's `interactionDelay`).
+ */
 async function pick(page: Page, label: string) {
-  const option = page.getByRole('option').filter({ hasText: label }).first();
-  await expect(option).toHaveAttribute('aria-selected', 'true');
-  await page.keyboard.press('Enter');
+  const list = page.locator('.cm-tooltip-autocomplete:not(.cm-tooltip-autocomplete-disabled)');
+  const option = list
+    .getByRole('listbox', { name: 'Completions' })
+    .getByRole('option')
+    .filter({ has: page.locator('.cm-completionLabel', { hasText: new RegExp(`^${label}$`, 'u') }) });
+  await expect(option).toHaveCount(1);
+  await option.click();
+  await expect(list).toHaveCount(0);
 }
 
 test('given notes, when a link is typed from the suggestions and followed, then the note opens at its heading, lists its backlinks with context, also from another device, and a missing note can be created (main flow, AF-01, AF-02)', async ({
@@ -56,8 +66,10 @@ test('given notes, when a link is typed from the suggestions and followed, then 
   // Act: `[[` suggests the notes by name, then `#` the chosen note's headings (step 1).
   await a.keyboard.type('See [[Ide');
   await pick(a, 'Idea');
+  await expectNoteText(a, 'Index', 'See [[Idea]]');
   await a.keyboard.type(' and [[Idea#Pl');
   await pick(a, 'Plan');
+  await expectNoteText(a, 'Index', 'See [[Idea]] and [[Idea#Plan]]');
   await a.keyboard.type(' and [[Idea#Gone]] and [[Later]]');
 
   // Assert: the shortest link that leads to the note, as Obsidian writes it.
