@@ -65,6 +65,8 @@ mosaic vault unlock
 printf %s "$PASSPHRASE" | mosaic vault unlock --json --no-input --passphrase-stdin
 mosaic vault change-passphrase
 printf '%s\n%s\n' "$CURRENT" "$NEW" | mosaic vault change-passphrase --json --no-input --passphrase-stdin
+mosaic vault recover
+printf '%s\n%s\n' "$RECOVERY_KEY" "$NEW" | mosaic vault recover --json --no-input --passphrase-stdin
 mosaic pair --code 7KQM-4WXD --name "Build box"
 mosaic device add
 mosaic sign-out --json
@@ -106,7 +108,8 @@ three times), or reads it from standard input with `--passphrase-stdin`, never f
 content keys come from the server and are opened here; the keys go to the keychain or the key file, so the passphrase
 is asked once (`--json`: `{"unlocked":true,"alreadyUnlocked":false}`, `"alreadyUnlocked":true` when the CLI already
 held them and asked nothing). A wrong passphrase exits 8 (`vault-secret-wrong`), and so does an account without a vault
-(`vault-not-found`): create it in the app first. The CLI never creates a vault.
+(`vault-not-found`): create it in the app first, or, if you forgot the passphrase, run `mosaic vault recover`. The CLI
+never creates a vault.
 
 `mosaic vault change-passphrase` changes the vault passphrase from a CLI that holds the vault's keys: it asks for the
 current passphrase and the new one twice without echo (the new one again when its entries differ or it is empty, up to
@@ -118,6 +121,18 @@ nothing, and so does a change another device made meanwhile (`remote-envelope-ch
 current. A CLI without the vault's keys is refused (`vault-locked`: run `mosaic vault unlock` first), and so is an
 agent device; under `--no-input` without `--passphrase-stdin` it fails naming the option. If you lose both the vault
 passphrase and the recovery key, nobody can open the vault again.
+
+`mosaic vault recover` recovers the vault when its passphrase is forgotten, with the recovery key shown when the vault
+was created in the app: it asks for the recovery key (case, spaces and hyphens do not matter) and the new passphrase
+twice without echo (each again when the key cannot be one, or the new entries differ or are empty, up to three times),
+or reads the recovery key, then the new passphrase, one per line, from standard input with `--passphrase-stdin`, never
+from an argument. The recovery key opens the vault here, and only the new passphrase envelope goes to the server; the
+keys go to the keychain or the key file, as `mosaic vault unlock` keeps them, and the recovery key stays the same
+(`--json`: `{"recovered":true}`). Text that cannot be a recovery key exits 2 (`recovery-key-invalid`), a recovery key
+that does not open the vault exits 8 (`vault-secret-wrong`), and so does a passphrase changed meanwhile on another
+device (`remote-envelope-changed`): nothing changes in either. An agent device is refused, and under `--no-input`
+without `--passphrase-stdin` it fails naming the option. If you lose both the vault passphrase and the recovery key,
+nobody can open the vault again.
 
 `mosaic pair` joins a vault without the passphrase, with the 8-character code a device that has it unlocked shows in
 the app's "Add a device": given with `--code` (with or without its hyphen) or asked at a terminal, and `--name` for
@@ -157,17 +172,17 @@ account finds its session ended at its next contact, and removes its session, it
 status 0, or `{"error":{"code","message"}}` on stderr and a non-zero status. Warnings go to stderr, so stdout holds the
 result alone.
 
-| Exit status | Meaning                                                          |
-| ----------- | ---------------------------------------------------------------- |
-| 0           | Done                                                             |
-| 1           | An unexpected failure                                            |
-| 2           | The command line is wrong                                        |
-| 3           | Not available yet                                                |
-| 4           | The local data cannot be used                                    |
-| 5           | Secure storage cannot be used                                    |
-| 6           | The remote cannot be reached                                     |
-| 7           | Sign in again                                                    |
-| 8           | The remote refused the request, or the vault passphrase is wrong |
+| Exit status | Meaning                                                                          |
+| ----------- | -------------------------------------------------------------------------------- |
+| 0           | Done                                                                             |
+| 1           | An unexpected failure                                                            |
+| 2           | The command line is wrong                                                        |
+| 3           | Not available yet                                                                |
+| 4           | The local data cannot be used                                                    |
+| 5           | Secure storage cannot be used                                                    |
+| 6           | The remote cannot be reached                                                     |
+| 7           | Sign in again                                                                    |
+| 8           | The remote refused the request, or the vault passphrase or recovery key is wrong |
 
 | Variable                | What it does                                                                                                                                               |
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |

@@ -36,3 +36,6 @@ export const PAIR_DEVICE_PATH = '/pair';
 
 /** Changing the vault passphrase (UC-12), from the account screen. */
 export const CHANGE_PASSPHRASE_PATH = '/vault/passphrase';
+
+/** Recovering the vault with its recovery key and a new passphrase (UC-13), offered where the vault is unlocked. */
+export const RECOVER_VAULT_PATH = '/vault/recover';

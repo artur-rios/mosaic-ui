@@ -38,6 +38,20 @@ export interface VaultSyncHandOff {
 /** Until sync exists (UC-15), nothing is uploaded or downloaded: the keys exist and the data stays where it is. */
 export const noVaultSync: VaultSyncHandOff = { vaultCreated: () => undefined, vaultUnlocked: () => undefined };
 
+/**
+ * A passphrase being set, typed twice (UC-09 step 1, UC-12 step 1, UC-13 step 3): PassphraseEmptyError when it is empty
+ * or only spaces, PassphraseMismatchError when the two entries differ (UC-09 AF-01, UC-12 AF-02, UC-13 AF-02). It is
+ * otherwise taken as typed: normalized to NFC when derived, never trimmed.
+ */
+export function checkNewPassphrase(passphrase: string, repeated: string): void {
+  if (passphrase.trim() === '') {
+    throw new PassphraseEmptyError();
+  }
+  if (passphrase !== repeated) {
+    throw new PassphraseMismatchError();
+  }
+}
+
 /** The projects on the device when the vault is created, each of which gets its own content key. */
 export interface DeviceProjects {
   /** The projects' identifiers. */
@@ -106,12 +120,7 @@ export class VaultCreation {
    * each content key with the vault key. Argon2id runs twice here, which takes a moment on purpose.
    */
   async prepare(passphrase: string, repeated: string): Promise<PreparedVault> {
-    if (passphrase.trim() === '') {
-      throw new PassphraseEmptyError();
-    }
-    if (passphrase !== repeated) {
-      throw new PassphraseMismatchError();
-    }
+    checkNewPassphrase(passphrase, repeated);
 
     const projects = await this.projects.list();
     const vaultKey = await randomKey();

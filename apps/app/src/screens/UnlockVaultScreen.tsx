@@ -5,7 +5,7 @@ import type { StoreApi } from 'zustand/vanilla';
 
 import type { VaultUnlockProblem, VaultUnlockState } from '../stores/vault-unlock-store';
 import { Field } from './Field';
-import { PAIR_DEVICE_PATH, VAULT_HOME_PATH, VAULT_SETUP_PATH } from './paths';
+import { PAIR_DEVICE_PATH, RECOVER_VAULT_PATH, VAULT_HOME_PATH, VAULT_SETUP_PATH } from './paths';
 import type { UnlockReason } from './VaultSetupScreen';
 
 function isUnlockReason(state: unknown): state is UnlockReason {
@@ -35,18 +35,6 @@ function describeProblem(problem: VaultUnlockProblem): string {
     case 'no-server':
       return 'This app has no server to unlock the vault from.';
   }
-}
-
-/** Another way in, whose use case comes in a later version. */
-function NotYet({ name }: { name: string }) {
-  return (
-    <li>
-      <button type="button" disabled>
-        {name}
-      </button>{' '}
-      <span>Not available in this version yet.</span>
-    </li>
-  );
 }
 
 /** Step 2: the passphrase, once. It lives in this screen only, until it is used. */
@@ -107,8 +95,8 @@ function EnterPassphrase({
 /**
  * Unlocking the vault on this device (UC-10), where signing in leads when the account has a vault, and where creating
  * one leads when another device created it meanwhile (UC-09 AF-03): the passphrase once (step 2), the progress while the
- * keys are derived and unwrapped on the device (step 3), then the vault's home. A wrong passphrase says so and offers
- * the recovery key (AF-01, UC-13), pairing from another device is offered instead (AF-02, UC-11), and an unreachable
+ * keys are derived and unwrapped on the device (step 3), then the vault's home. The recovery key is offered for a
+ * forgotten passphrase, and a wrong passphrase says to use it (AF-01, UC-13); pairing from another device is offered instead (AF-02, UC-11), and an unreachable
  * server says unlocking needs a connection the first time (AF-04). A device that already holds the keys goes straight
  * on to the vault (FR-VK-08).
  */
@@ -152,11 +140,13 @@ export function UnlockVaultScreen({ store }: { store: StoreApi<VaultUnlockState>
           Unlocking the vault… This takes a moment.
         </p>
       ) : null}
-      {status.state === 'entering' && status.problem?.kind === 'passphrase-wrong' ? (
+      {status.state === 'entering' ? (
         <section aria-label="Forgot the passphrase?">
           <p>The recovery key you saved when the vault was created opens it too; then you choose a new passphrase.</p>
           <ul>
-            <NotYet name="Use the recovery key" />
+            <li>
+              <Link to={RECOVER_VAULT_PATH}>Use the recovery key</Link>
+            </li>
           </ul>
         </section>
       ) : null}

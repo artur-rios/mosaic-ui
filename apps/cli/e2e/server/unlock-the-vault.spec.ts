@@ -85,7 +85,7 @@ test('given a wrong passphrase, when the CLI unlocks the vault, then it fails na
     JSON.parse(result.stderr.trim().split('\n').at(-1) ?? '{}') as { error?: { code: string; message: string } }
   ).error;
   expect(error?.code).toBe('vault-secret-wrong');
-  expect(error?.message).toContain('the recovery key opens the vault');
+  expect(error?.message).toContain('mosaic vault recover');
   expect(await vaultKeyIn(keyFile)).toBeNull();
 });
 

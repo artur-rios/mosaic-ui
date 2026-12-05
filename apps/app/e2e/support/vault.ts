@@ -16,6 +16,8 @@ import { WEB_ORIGIN } from './web-origin';
 /** The vault key the creating device keeps, in base64, to compare with what a joining device holds. */
 export interface CreatedVault {
   vaultKey: string;
+  /** The recovery key the creation showed, as the User wrote it down (UC-13). */
+  recoveryKey: string;
 }
 
 /** The device that created the vault, unlocked: it adds devices (UC-11) as a full device of the app does. */
@@ -25,8 +27,8 @@ export interface UnlockedDevice extends CreatedVault {
 
 /** Creates `email`'s account's vault with `passphrase`, from a device of its own, with libsodium's moderate limits. */
 export async function createVaultFor(email: string, passphrase: string): Promise<CreatedVault> {
-  const { vaultKey } = await unlockedDeviceFor(email, passphrase);
-  return { vaultKey };
+  const { vaultKey, recoveryKey } = await unlockedDeviceFor(email, passphrase);
+  return { vaultKey, recoveryKey };
 }
 
 /** Creates `email`'s account's vault as createVaultFor does, and answers the device that created it, unlocked. */
@@ -36,13 +38,15 @@ export async function unlockedDeviceFor(email: string, passphrase: string): Prom
   const remote = new ServerRemote(client);
   const keys = new VaultKeyStore(new MemorySecureStorage());
   const creation = new VaultCreation({ remote: () => remote, keys: () => Promise.resolve(keys) });
-  await (await creation.prepare(passphrase, passphrase)).store();
+  const prepared = await creation.prepare(passphrase, passphrase);
+  const recoveryKey = prepared.recoveryKey;
+  await prepared.store();
   const held = await keys.load();
   if (held === null) {
     throw new Error('The creating device holds no keys.');
   }
   const adding = new AddDevice({ host: () => new ServerPairing(client), keys: () => Promise.resolve(keys) });
-  return { vaultKey: toBase64(held.vaultKey), adding };
+  return { vaultKey: toBase64(held.vaultKey), recoveryKey, adding };
 }
 
 /**

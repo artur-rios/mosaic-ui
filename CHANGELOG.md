@@ -205,3 +205,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   current one then the new one. `--json` answers `{"changed":true}`. A wrong current passphrase or a change made
   meanwhile on another device exits 8 and changes nothing, a CLI without the vault's keys and an agent device are
   refused, and under `--no-input` without `--passphrase-stdin` it fails naming the option.
+- Recovering the vault (UC-13): the unlock screen now offers "Use the recovery key" (`/vault/recover`), which asks for
+  the recovery key shown when the vault was created (read ignoring case, spaces and hyphens, with O, I and L as 0, 1
+  and 1) and a new passphrase twice, with the warning that losing both the passphrase and the recovery key makes the
+  vault unrecoverable. The device reads the envelopes and the content keys from the server, opens the recovery
+  envelope and every content key with the recovery key, wraps the vault key with a key derived from the new passphrase
+  with a fresh salt at libsodium's moderate Argon2id limits while it says this takes a moment, replaces the passphrase
+  envelope (`PUT /api/vault/passphrase-envelope`, naming the one it read), and only then keeps the keys in its secure
+  storage and goes on to the vault, reminding the User to keep the recovery key safe. The recovery envelope does not
+  change, so the same recovery key keeps working. Text that cannot be a recovery key, a recovery key that does not
+  open the vault (which repeats that without the passphrase or the recovery key the vault cannot be recovered), a new
+  passphrase empty or typed differently, an unreachable server, too many changes, and a passphrase changed meanwhile
+  on another device each say so, and nothing changes. The recovery key and the passphrases never leave the device.
+- `mosaic vault recover` recovers the vault with its recovery key: the recovery key and the new passphrase twice are
+  asked without echo, or read with `--passphrase-stdin` as two lines, the recovery key then the new passphrase.
+  `--json` answers `{"recovered":true}`. Text that cannot be a recovery key exits 2 (`recovery-key-invalid`), a
+  recovery key that does not open the vault 8 (`vault-secret-wrong`), a passphrase changed meanwhile on another
+  device 8 (`remote-envelope-changed`), and keys the CLI could not keep once the new passphrase is set 5
+  (`recovered-keys-not-kept`); nothing changes in the first three. An agent device is refused, and under
+  `--no-input` without `--passphrase-stdin` it fails naming the option. `mosaic vault unlock` now names
+  `mosaic vault recover` after a wrong passphrase.

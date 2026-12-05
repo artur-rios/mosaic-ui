@@ -5,6 +5,7 @@ import {
   VaultCreation,
   VaultKeyStore,
   VaultPassphraseChange,
+  VaultRecovery,
   VaultUnlock,
   type DeviceSession,
   type FetchLike,
@@ -748,6 +749,54 @@ describe('createAppContext vault passphrase change (UC-12)', () => {
 
     // Assert
     expect(context.stores.changePassphrase.getState().status).toEqual({
+      state: 'entering',
+      problem: { kind: 'no-server' },
+    });
+  });
+});
+
+describe('createAppContext vault recovery (UC-13)', () => {
+  it('given a vault recovered, when the device signs out, then the recovery screen starts afresh', async () => {
+    // Arrange
+    const remote = new MemoryRemote();
+    const limits = { opsLimit: 1, memLimit: 8192 };
+    const creation = new VaultCreation({
+      remote: () => remote,
+      keys: () => Promise.resolve(new VaultKeyStore(new MemorySecureStorage())),
+      limits,
+    });
+    const prepared = await creation.prepare('a quiet river', 'a quiet river');
+    const recoveryKey = prepared.recoveryKey;
+    await prepared.store();
+    const recovery = new VaultRecovery({
+      remote: () => remote,
+      keys: () => Promise.resolve(new VaultKeyStore(new MemorySecureStorage())),
+      limits,
+    });
+    const context = createAppContext(services({ vaultRecovery: () => recovery }), {
+      storage,
+      systemPrefersDark: false,
+    });
+    await context.stores.vaultRecovery.getState().recover(recoveryKey, 'a windy hill', 'a windy hill');
+    const recovered = context.stores.vaultRecovery.getState().status;
+
+    // Act
+    await context.stores.signOut.getState().start();
+
+    // Assert
+    expect(recovered).toEqual({ state: 'recovered' });
+    expect(context.stores.vaultRecovery.getState().status).toEqual({ state: 'entering', problem: null });
+  });
+
+  it('given no server, when the vault is recovered, then the recovery says there is none', async () => {
+    // Arrange
+    const context = createAppContext(services(), { storage, systemPrefersDark: false });
+
+    // Act
+    await context.stores.vaultRecovery.getState().recover('0000', 'a windy hill', 'a windy hill');
+
+    // Assert
+    expect(context.stores.vaultRecovery.getState().status).toEqual({
       state: 'entering',
       problem: { kind: 'no-server' },
     });

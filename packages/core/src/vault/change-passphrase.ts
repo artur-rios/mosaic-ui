@@ -1,11 +1,7 @@
 import { VaultLockedError } from '../pairing/errors';
 import type { Remote } from '../remotes/remote';
-import {
-  CurrentPassphraseEmptyError,
-  PassphraseEmptyError,
-  PassphraseMismatchError,
-  VaultNotFoundError,
-} from './errors';
+import { checkNewPassphrase } from './create-vault';
+import { CurrentPassphraseEmptyError, VaultNotFoundError } from './errors';
 import {
   DEFAULT_ARGON2ID_LIMITS,
   passphraseBytes,
@@ -60,12 +56,7 @@ export class VaultPassphraseChange {
     if (current === '') {
       throw new CurrentPassphraseEmptyError();
     }
-    if (next.trim() === '') {
-      throw new PassphraseEmptyError();
-    }
-    if (next !== repeated) {
-      throw new PassphraseMismatchError();
-    }
+    checkNewPassphrase(next, repeated);
     if (!(await this.holdsKeys())) {
       throw new VaultLockedError();
     }

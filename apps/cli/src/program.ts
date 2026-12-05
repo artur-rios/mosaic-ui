@@ -18,6 +18,7 @@ import { formatSignIn, signIn, type SignInOptions } from './commands/sign-in';
 import { formatSignOut, signOut, type SignOutOptions } from './commands/sign-out';
 import { formatUnlockVault, unlockVault, type UnlockVaultOptions } from './commands/vault';
 import { changePassphrase, formatChangePassphrase, type ChangePassphraseOptions } from './commands/change-passphrase';
+import { formatRecoverVault, recoverVault, type RecoverVaultOptions } from './commands/recover';
 import { EXIT_CODES, Output, UsageError, type Streams } from './output';
 import type { Services } from './services';
 
@@ -305,6 +306,34 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         output.warning(code, message);
       });
       output.result(report, formatChangePassphrase);
+    });
+
+  vault
+    .command('recover')
+    .description(
+      'recover the vault with its recovery key when the passphrase is forgotten, and set a new passphrase; this device keeps its keys',
+    )
+    .option(
+      '--passphrase-stdin',
+      'read the recovery key, then the new vault passphrase, from standard input, one per line; without it they are asked at a terminal, without echo',
+    )
+    .addHelpText(
+      'after',
+      [
+        '',
+        'If you lose both the vault passphrase and the recovery key, nobody can open the vault again.',
+        '',
+        'Examples:',
+        '  mosaic vault recover',
+        '  printf \'%s\\n%s\\n\' "$RECOVERY_KEY" "$NEW" | mosaic vault recover --json --no-input --passphrase-stdin',
+      ].join('\n'),
+    )
+    .action(async (options: Omit<RecoverVaultOptions, 'input' | 'limits'>) => {
+      const { input } = program.opts<{ input: boolean }>();
+      const report = await recoverVault(services, { ...options, input }, (code, message) => {
+        output.warning(code, message);
+      });
+      output.result(report, formatRecoverVault);
     });
 
   const session = program.command('session').description("this CLI's device session");
