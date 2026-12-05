@@ -344,3 +344,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `{"kind","from","to","moved","updated","links","synced"}` otherwise; `/` is the vault's top). A name it cannot have
   exits 2 (`name-invalid`, `folder-name-invalid`), as do a folder moved into itself (`folder-into-itself`) and a path
   that is not there (`note-not-found`, `entry-not-found`). An agent device is refused.
+- Linking notes (UC-21): typing `[[` in the editor suggests the vault's notes by name (`![[`, every file) and writes
+  the shortest link that leads to the one picked, as Obsidian does; `[[Note#` suggests that note's headings and `|`
+  starts an alias. Links are followed by Ctrl+click (Cmd+click), Alt+Enter, a click in live preview off the line being
+  written, or a click or Enter on them in read mode, where they are links that never leave the app. The note opens at
+  the heading named, or at its start with a notice when the heading is gone; a link to a note that does not exist yet
+  is shown dashed and labelled as missing, and following it opens the new-note form with its name and folder filled
+  in.
+- Backlinks (FR-NO-12): under the open note, the notes linking to it, each link's line as context, opening the note
+  at that line. They follow the notes as they are saved, created, renamed, moved, deleted or arrive from other
+  devices.
+- The link index: every link of the vault's notes, kept in the local database, resolved as Obsidian resolves links
+  and resolved again when a file is created, renamed, moved or deleted, links to nothing kept. Files changed by other
+  apps are indexed again by size and time, and a missing index is rebuilt from the files. Renaming or moving now
+  reads only the notes that may link to what moved.
+- The local database's fourth migration, `0003_note_link`: the link index (`note_link`) and the files it has read
+  (`note_link_file`).
+- `mosaic note links <note>` and `mosaic note backlinks <note>`: a note's links with where each leads, and the notes
+  linking to it with each link's line, after one sync (`--json`: `{"path","links"}` and `{"path","backlinks"}`); a
+  `notes-out-of-date` warning when the server cannot be reached. An agent device is refused.
