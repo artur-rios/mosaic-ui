@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { fromBase64, sha256Hex, toBase64 } from './encoding';
+import { fromBase64, sameBytes, sha256Hex, toBase64 } from './encoding';
 
 describe('base64', () => {
   it.each([
@@ -45,5 +45,20 @@ describe('sha256Hex', () => {
 
     // Assert
     expect(hash).toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+  });
+});
+
+describe('sameBytes', () => {
+  it.each([
+    ['the same bytes', [1, 2, 3], [1, 2, 3], true],
+    ['different bytes', [1, 2, 3], [1, 2, 4], false],
+    ['a shorter list', [1, 2, 3], [1, 2], false],
+    ['two empty lists', [], [], true],
+  ])('given %s, when compared, then answers whether they are equal', (_case, a, b, same) => {
+    // Act
+    const answer = sameBytes(new Uint8Array(a), new Uint8Array(b));
+
+    // Assert
+    expect(answer).toBe(same);
   });
 });

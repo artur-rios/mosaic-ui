@@ -37,6 +37,10 @@ export abstract class UnavailableRemote implements Remote {
     return this.notYet();
   }
 
+  replacePassphraseEnvelope(): Promise<void> {
+    return this.notYet();
+  }
+
   listContentKeys(): Promise<WrappedContentKey[]> {
     return this.notYet();
   }

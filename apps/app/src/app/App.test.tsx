@@ -20,6 +20,7 @@ import { createThemeStore } from '../stores/theme-store';
 import { createUpdateStore } from '../stores/update-store';
 import { createVaultSetupStore } from '../stores/vault-setup-store';
 import { createVaultUnlockStore } from '../stores/vault-unlock-store';
+import { createChangePassphraseStore } from '../stores/change-passphrase-store';
 import { App } from './App';
 import { appRoutes } from './routes';
 
@@ -105,6 +106,7 @@ function renderApp(
           closeAccount,
           vaultSetup: createVaultSetupStore({ creation: null }),
           vaultUnlock: createVaultUnlockStore({ unlock: null }),
+          changePassphrase: createChangePassphraseStore({ change: null }),
           addDevice: createAddDeviceStore({ addDevice: null }),
           pairDevice: createPairDeviceStore({ join: null, device: { name: 'Web', platform: 'Web' } }),
         },

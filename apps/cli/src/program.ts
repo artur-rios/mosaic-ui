@@ -17,6 +17,7 @@ import { formatRenewSession, renewSession } from './commands/session';
 import { formatSignIn, signIn, type SignInOptions } from './commands/sign-in';
 import { formatSignOut, signOut, type SignOutOptions } from './commands/sign-out';
 import { formatUnlockVault, unlockVault, type UnlockVaultOptions } from './commands/vault';
+import { changePassphrase, formatChangePassphrase, type ChangePassphraseOptions } from './commands/change-passphrase';
 import { EXIT_CODES, Output, UsageError, type Streams } from './output';
 import type { Services } from './services';
 
@@ -276,6 +277,34 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         output.warning(code, message);
       });
       output.result(report, formatUnlockVault);
+    });
+
+  vault
+    .command('change-passphrase')
+    .description(
+      'change the vault passphrase from this unlocked device; every device keeps its keys, and a new device unlocks with the new one',
+    )
+    .option(
+      '--passphrase-stdin',
+      'read the current vault passphrase, then the new one, from standard input, one per line; without it they are asked at a terminal, without echo',
+    )
+    .addHelpText(
+      'after',
+      [
+        '',
+        'If you lose both the vault passphrase and the recovery key, nobody can open the vault again.',
+        '',
+        'Examples:',
+        '  mosaic vault change-passphrase',
+        '  printf \'%s\\n%s\\n\' "$CURRENT" "$NEW" | mosaic vault change-passphrase --json --no-input --passphrase-stdin',
+      ].join('\n'),
+    )
+    .action(async (options: Omit<ChangePassphraseOptions, 'input' | 'limits'>) => {
+      const { input } = program.opts<{ input: boolean }>();
+      const report = await changePassphrase(services, { ...options, input }, (code, message) => {
+        output.warning(code, message);
+      });
+      output.result(report, formatChangePassphrase);
     });
 
   const session = program.command('session').description("this CLI's device session");

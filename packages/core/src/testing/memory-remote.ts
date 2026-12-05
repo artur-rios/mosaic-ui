@@ -1,4 +1,5 @@
-import { RemoteConflictError, RemoteVaultExistsError } from '../remotes/errors';
+import { sameBytes } from '../encoding';
+import { RemoteConflictError, RemoteEnvelopeChangedError, RemoteVaultExistsError } from '../remotes/errors';
 import type {
   ChangeFeed,
   ItemRevision,
@@ -10,6 +11,7 @@ import type {
   VaultEnvelopes,
   WrappedContentKey,
 } from '../remotes/remote';
+import { VaultNotFoundError } from '../vault/errors';
 
 type RemoteMethod = Exclude<keyof Remote, 'kind'>;
 
@@ -115,6 +117,18 @@ export class MemoryRemote implements Remote {
   putEnvelopes(envelopes: VaultEnvelopes): Promise<void> {
     return this.call('putEnvelopes', [envelopes], () => {
       this.envelopes = copyEnvelopes(envelopes);
+    });
+  }
+
+  replacePassphraseEnvelope(envelope: VaultEnvelope, replaced: VaultEnvelope): Promise<void> {
+    return this.call('replacePassphraseEnvelope', [envelope, replaced], () => {
+      if (this.envelopes === null) {
+        throw new VaultNotFoundError();
+      }
+      if (!sameBytes(this.envelopes.passphrase.wrappedKey, replaced.wrappedKey)) {
+        throw new RemoteEnvelopeChangedError();
+      }
+      this.envelopes = copyEnvelopes({ passphrase: envelope, recovery: this.envelopes.recovery });
     });
   }
 

@@ -189,3 +189,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `[y/N]` at a terminal. Under `--no-input` or without a terminal it fails, since approving is always a person's
   answer. An agent device is refused, and an agent device to add needs at least one project (none exist yet).
 - Signing out and closing the account now also remove an agent device's projects' keys.
+- Changing the vault passphrase (UC-12): the account screen's "Change the vault passphrase" (`/vault/passphrase`)
+  asks for the current passphrase and the new one twice, with the warning that losing both the passphrase and the
+  recovery key makes the vault unrecoverable. The device reads the passphrase envelope from the server, opens it with
+  the current passphrase, derives a key from the new one with a fresh salt at libsodium's moderate Argon2id limits
+  while it says this takes a moment, wraps the same vault key again, and replaces only the passphrase envelope
+  (`PUT /api/vault/passphrase-envelope`, naming the wrapped key it replaces); the recovery envelope, the content keys
+  and every item stay as they are, and every device keeps its keys. A wrong current passphrase, a new one empty or
+  typed differently, an unreachable server, too many changes, and a change made meanwhile on another device each say
+  so, and nothing changes. The remotes gain `replacePassphraseEnvelope`: the server's and the folder's, which refuse
+  an envelope replaced since it was read (`remote-envelope-changed`); the Dropbox and OneDrive remotes say it is not
+  available yet.
+- `mosaic vault change-passphrase` changes the vault passphrase from a CLI that holds the vault's keys: the current
+  passphrase and the new one twice are asked without echo, or read with `--passphrase-stdin` as two lines, the
+  current one then the new one. `--json` answers `{"changed":true}`. A wrong current passphrase or a change made
+  meanwhile on another device exits 8 and changes nothing, a CLI without the vault's keys and an agent device are
+  refused, and under `--no-input` without `--passphrase-stdin` it fails naming the option.

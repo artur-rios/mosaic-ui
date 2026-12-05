@@ -5,7 +5,7 @@ import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
 import type { AccountState, AccountStatus } from '../stores/account-store';
-import { ADD_DEVICE_PATH, CLOSE_ACCOUNT_PATH, PRIVACY_PATH, SIGN_IN_PATH } from './paths';
+import { ADD_DEVICE_PATH, CHANGE_PASSPHRASE_PATH, CLOSE_ACCOUNT_PATH, PRIVACY_PATH, SIGN_IN_PATH } from './paths';
 
 const NOT_KNOWN_YET = 'Not known yet: it shows after your next sign-in.';
 
@@ -142,7 +142,9 @@ export function AccountScreen({ store }: { store: StoreApi<AccountState> }) {
             <Link to={ADD_DEVICE_PATH}>Add a device</Link>
           </li>
           <NotYet name="Devices" />
-          <NotYet name="Vault passphrase" />
+          <li>
+            <Link to={CHANGE_PASSPHRASE_PATH}>Change the vault passphrase</Link>
+          </li>
           <li>
             <Link to={CLOSE_ACCOUNT_PATH}>Close the account</Link>
           </li>

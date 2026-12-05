@@ -4,7 +4,7 @@ import { NotAvailableYetError } from '../errors';
 import { DropboxRemote } from './dropbox/dropbox-remote';
 import { OneDriveRemote } from './onedrive/onedrive-remote';
 import type { Remote } from './remote';
-import { sampleEnvelopes, sampleVault } from '../testing/sample-vault';
+import { sampleEnvelope, sampleEnvelopes, sampleVault } from '../testing/sample-vault';
 
 const calls: [string, (remote: Remote) => Promise<unknown>][] = [
   ['listChanges', (remote) => remote.listChanges(null)],
@@ -26,6 +26,7 @@ const calls: [string, (remote: Remote) => Promise<unknown>][] = [
   ['createVault', (remote) => remote.createVault(sampleVault())],
   ['getEnvelopes', (remote) => remote.getEnvelopes()],
   ['putEnvelopes', (remote) => remote.putEnvelopes(sampleEnvelopes())],
+  ['replacePassphraseEnvelope', (remote) => remote.replacePassphraseEnvelope(sampleEnvelope(2), sampleEnvelope(1))],
   ['listContentKeys', (remote) => remote.listContentKeys()],
   ['putContentKey', (remote) => remote.putContentKey({ keyId: 'key', kind: 'Project', wrappedKey: new Uint8Array() })],
   ['deleteContentKey', (remote) => remote.deleteContentKey('key')],

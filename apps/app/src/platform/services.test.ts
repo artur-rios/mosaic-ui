@@ -14,6 +14,8 @@ import {
   VaultKeyStore,
   wrapContentKey,
   wrapVaultKey,
+  unwrapVaultKey,
+  fromBase64,
   type FetchLike,
 } from '@mosaic/core';
 import { describe, expect, it, vi } from 'vitest';
@@ -840,6 +842,90 @@ describe('createAppServices vaultUnlock (UC-10)', () => {
 
     // Assert
     expect(services.vaultUnlock).toBeNull();
+  });
+});
+
+describe('createAppServices vaultPassphraseChange (UC-12)', () => {
+  const stored = {
+    accountId: 'account',
+    deviceId: 'device',
+    accessToken: 'access-1',
+    accessTokenExpiresAt: '2999-01-01T00:00:00Z',
+    renewalToken: 'renewal-1',
+    renewalTokenExpiresAt: '2999-01-01T00:00:00Z',
+  };
+  const LIGHT = { opsLimit: 1, memLimit: 8192 };
+
+  it('given an unlocked device, when it changes the passphrase, then it reads the envelope and replaces it on the server with the access token, wrapped with the configured limits', async () => {
+    // Arrange
+    const vaultKey = await randomKey();
+    const wrapped = await wrapVaultKey(vaultKey, passphraseBytes('a quiet river'), 'passphrase', LIGHT);
+    const recovery = await wrapVaultKey(vaultKey, new Uint8Array(20), 'recovery', LIGHT);
+    const body = (envelope: typeof wrapped) => ({
+      ...envelope,
+      wrappedKey: toBase64(envelope.wrappedKey),
+      salt: toBase64(envelope.salt),
+    });
+    const vault = { data: { passphraseEnvelope: body(wrapped), recoveryEnvelope: body(recovery) } };
+    const fetch = vi.fn<FetchLike>((url) =>
+      Promise.resolve(
+        new Response(JSON.stringify(url.endsWith('/api/vault') ? vault : { data: { replaced: true } }), {
+          status: 200,
+        }),
+      ),
+    );
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: BUILD,
+      platform: memoryPlatform('web', { fetch }),
+      argon2idLimits: LIGHT,
+    });
+    await (await services.deviceSessions()).save(stored);
+    await new VaultKeyStore(await services.secureStorage()).save({
+      vaultKey,
+      personalKeyId: 'personal',
+      contentKeys: new Map([['personal', await randomKey()]]),
+      projectKeys: new Map(),
+    });
+
+    // Act
+    await services.vaultPassphraseChange?.().change('a quiet river', 'a windy hill', 'a windy hill');
+
+    // Assert
+    expect(
+      fetch.mock.calls.map(([url, init]) => [url, init.method, new Headers(init.headers).get('Authorization')]),
+    ).toEqual([
+      ['https://mosaic-api.example.com/api/vault', 'GET', 'Bearer access-1'],
+      ['https://mosaic-api.example.com/api/vault/passphrase-envelope', 'PUT', 'Bearer access-1'],
+    ]);
+    const sent = JSON.parse(fetch.mock.calls[1]?.[1].body as string) as {
+      passphraseEnvelope: { wrappedKey: string; salt: string; opsLimit: number; memLimit: number };
+      replacedWrappedKey: string;
+    };
+    expect(sent.replacedWrappedKey).toBe(toBase64(wrapped.wrappedKey));
+    expect({ opsLimit: sent.passphraseEnvelope.opsLimit, memLimit: sent.passphraseEnvelope.memLimit }).toEqual(LIGHT);
+    const opened = await unwrapVaultKey(
+      {
+        ...sent.passphraseEnvelope,
+        wrappedKey: fromBase64(sent.passphraseEnvelope.wrappedKey),
+        salt: fromBase64(sent.passphraseEnvelope.salt),
+      },
+      passphraseBytes('a windy hill'),
+      'passphrase',
+    );
+    expect(opened).toEqual(vaultKey);
+  });
+
+  it('given no configured server, when composed, then there is no passphrase to change', () => {
+    // Act
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: { ...BUILD, serverUrl: null },
+      platform: memoryPlatform(),
+    });
+
+    // Assert
+    expect(services.vaultPassphraseChange).toBeNull();
   });
 });
 

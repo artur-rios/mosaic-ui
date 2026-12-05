@@ -24,6 +24,19 @@ export class RemoteVaultExistsError extends MosaicError {
   }
 }
 
+/**
+ * The passphrase envelope is no longer the one the device read and opened (UC-12): another device changed the vault
+ * passphrase meanwhile. Nothing was replaced; the device asks for the passphrase now current and starts again.
+ */
+export class RemoteEnvelopeChangedError extends MosaicError {
+  constructor() {
+    super(
+      'remote-envelope-changed',
+      'The vault passphrase was changed on another device meanwhile. Nothing changed here: enter the current passphrase again.',
+    );
+  }
+}
+
 /** The remote could not be reached: offline, refused connection, a folder that is gone, a server error. */
 export class RemoteUnavailableError extends MosaicError {
   constructor(options?: ErrorOptions) {

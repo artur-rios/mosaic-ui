@@ -63,6 +63,8 @@ mosaic account --json
 mosaic account close
 mosaic vault unlock
 printf %s "$PASSPHRASE" | mosaic vault unlock --json --no-input --passphrase-stdin
+mosaic vault change-passphrase
+printf '%s\n%s\n' "$CURRENT" "$NEW" | mosaic vault change-passphrase --json --no-input --passphrase-stdin
 mosaic pair --code 7KQM-4WXD --name "Build box"
 mosaic device add
 mosaic sign-out --json
@@ -105,6 +107,17 @@ content keys come from the server and are opened here; the keys go to the keycha
 is asked once (`--json`: `{"unlocked":true,"alreadyUnlocked":false}`, `"alreadyUnlocked":true` when the CLI already
 held them and asked nothing). A wrong passphrase exits 8 (`vault-secret-wrong`), and so does an account without a vault
 (`vault-not-found`): create it in the app first. The CLI never creates a vault.
+
+`mosaic vault change-passphrase` changes the vault passphrase from a CLI that holds the vault's keys: it asks for the
+current passphrase and the new one twice without echo (the new one again when its entries differ or it is empty, up to
+three times), or reads the current one, then the new one, one per line, from standard input with `--passphrase-stdin`,
+never from an argument. The current passphrase is checked by opening the passphrase envelope the server holds now, and
+only the new envelope goes to the server: every device keeps its keys, and a new device unlocks with the new
+passphrase (`--json`: `{"changed":true}`). A wrong current passphrase exits 8 (`vault-secret-wrong`) and changes
+nothing, and so does a change another device made meanwhile (`remote-envelope-changed`): enter the passphrase now
+current. A CLI without the vault's keys is refused (`vault-locked`: run `mosaic vault unlock` first), and so is an
+agent device; under `--no-input` without `--passphrase-stdin` it fails naming the option. If you lose both the vault
+passphrase and the recovery key, nobody can open the vault again.
 
 `mosaic pair` joins a vault without the passphrase, with the 8-character code a device that has it unlocked shows in
 the app's "Add a device": given with `--code` (with or without its hyphen) or asked at a terminal, and `--name` for

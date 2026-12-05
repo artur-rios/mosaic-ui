@@ -162,6 +162,9 @@ describe('exitCodeFor', () => {
     ['sealed-key-unreadable', 8],
     ['agent-projects-required', 2],
     ['vault-locked', 8],
+    ['passphrase-mismatch', 2],
+    ['current-passphrase-empty', 2],
+    ['remote-envelope-changed', 8],
     ['internal', 1],
     ['something-new', 1],
   ])('given the code %s, when mapped, then answers exit status %i', (code, expected) => {
