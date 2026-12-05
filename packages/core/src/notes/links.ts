@@ -126,8 +126,8 @@ function closingRun(text: string, from: number, to: number, run: number): number
   return -1;
 }
 
-/** The parts of `text` that are code or comments, where nothing is a link, in order. */
-function codeRegions(text: string): Range[] {
+/** The parts of `text` that are code or comments, where nothing is a link or a tag, in order. */
+export function codeRegions(text: string): Range[] {
   const regions: Range[] = [];
   let from = 0;
   for (const [start, end] of fencedBlocks(text)) {
