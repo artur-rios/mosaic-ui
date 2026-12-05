@@ -36,6 +36,7 @@ describe('assertVaultPath', () => {
     ['a Windows device name', 'CON'],
     ['a Windows device name with an extension', 'notes/nul.txt'],
     ['a numbered Windows device name', 'lpt9.md'],
+    ['a superscript-numbered Windows device name', 'COM¹.md'],
   ])('given %s, when checked, then refuses it without naming the path', (_case, path) => {
     // Act
     const act = () => {
