@@ -3,7 +3,7 @@ import { AgentDeviceRefusedError, TooManyAttemptsError } from '../accounts/error
 import { SERVER_MESSAGES } from '../accounts/server-messages';
 import { fromBase64 } from '../encoding';
 import { RemoteRefusedError } from '../remotes/errors';
-import type { AccountDevice, DeviceKind, DeviceList, KeysDue, RemovedDevice } from './devices';
+import type { AccountDevice, DeviceKind, DeviceList, KeysDue, RemovedDevice, RemovedSigner } from './devices';
 import { CurrentDeviceRemovalError, DeviceNotFoundError } from './errors';
 
 // The device endpoints of a Mosaic server (System Requirements Document §5.4) as ServerRemote reads them:
@@ -69,6 +69,20 @@ function parseDevice(json: unknown): AccountDevice {
   };
 }
 
+function parseRemovedSigner(json: unknown): RemovedSigner {
+  const signer = record(json, 'removed signer');
+  const bound = signer.removedAtRevision;
+  if (typeof bound !== 'number' || !Number.isSafeInteger(bound) || bound < 0) {
+    throw new TypeError("The answer's removedAtRevision is not a revision.");
+  }
+  return {
+    id: text(signer, 'id'),
+    kind: oneOf(signer, 'kind', KINDS),
+    signingPublicKey: fromBase64(text(signer, 'signingPublicKey')),
+    removedAtRevision: bound,
+  };
+}
+
 function parseKeysDue(json: unknown): KeysDue {
   const due = record(json, 'key replacement');
   return { vaultKey: due.vaultKey === true, contentKeyIds: identifiers(due.contentKeyIds, 'content key identifiers') };
@@ -80,10 +94,14 @@ export function parseDeviceList(json: unknown): DeviceList {
   if (!Array.isArray(data.devices)) {
     throw new TypeError('The answer has no devices.');
   }
+  if (data.removedSigners !== undefined && !Array.isArray(data.removedSigners)) {
+    throw new TypeError('The answer has no removed signers.');
+  }
   return {
     devices: data.devices.map(parseDevice),
     keysDue:
       data.keyReplacement === null || data.keyReplacement === undefined ? null : parseKeysDue(data.keyReplacement),
+    removedSigners: (data.removedSigners ?? []).map(parseRemovedSigner),
   };
 }
 

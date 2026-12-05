@@ -10,7 +10,8 @@ import { assertBuilt, mosaic, temporaryFolders } from '../mosaic';
 // UC-15 through the built executable: another device of the account creates the vault and saves a note through the
 // core's sync engine, as the app does; the CLI signs in, unlocks the vault, and `mosaic sync` downloads the note,
 // checked against the device list and decrypted, then `mosaic sync status` reports it from the data folder alone.
-// Unreachable, `mosaic sync` exits 6 (AF-02). Nothing of the note is ever in the output.
+// Unreachable, `mosaic sync` exits 6 (AF-02). A note whose last writer was removed since still syncs, its signer
+// checked against the removed signers up to its removal (AF-08). Nothing of the note is ever in the output.
 
 const PASSWORD = 'correct horse battery';
 const PASSPHRASE = 'a long and quiet river at night';
@@ -72,6 +73,32 @@ test('given a note saved on another device, when the CLI syncs, then it download
   // A second sync has nothing new: the feed is read from the last revision seen (AF-03).
   const again = await mosaic(['sync', '--json'], home, { env });
   expect(JSON.parse(again.stdout)).toMatchObject({ pulled: 0, pushed: 0, items: 1 });
+});
+
+test('given a note last written by a device removed since, when the CLI syncs, then it still reads it (AF-08)', async () => {
+  // Arrange
+  const email = `known.${randomUUID()}@example.com`;
+  const other = await syncingDevice(email, PASSPHRASE, 'create');
+  await other.save({ kind: 'note', name: 'Bread', body: new TextEncoder().encode(NOTE_TEXT) });
+  expect((await other.sync()).state.status).toBe('synced');
+  const { home, env } = await unlockedCli(email);
+  const listed = await mosaic(['device', 'list', '--json'], home, { env });
+  const devices = (JSON.parse(listed.stdout) as { devices: { id: string; current: boolean }[] }).devices;
+  const writer = devices.find((device) => !device.current);
+  expect(writer).toBeDefined();
+  const removal = await mosaic(['device', 'remove', writer?.id ?? '', '--yes', '--json', '--no-input'], home, { env });
+  expect(removal.exitCode).toBe(0);
+
+  // Act
+  const result = await mosaic(['sync', '--json', '--no-input'], home, { env });
+
+  // Assert: the removed writer is off the device list, yet its note, written before the removal, is read.
+  expect(result.exitCode).toBe(0);
+  expect(JSON.parse(result.stdout)).toMatchObject({ status: 'synced', pulled: 1, rejected: 0, items: 1 });
+  const after = await mosaic(['device', 'list', '--json'], home, { env });
+  expect((JSON.parse(after.stdout) as { devices: { id: string }[] }).devices.map((device) => device.id)).not.toContain(
+    writer?.id,
+  );
 });
 
 test('given the server unreachable, when the CLI syncs, then it exits 6 saying the server cannot be reached (AF-02)', async () => {

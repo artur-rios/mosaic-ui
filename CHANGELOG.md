@@ -265,5 +265,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   refused, and 7 when the session has ended. `mosaic sync status` reports what the data folder holds without reaching
   the server (`--json`: `{"items","pending","rejected","failures":[{"itemId","name","reason"}]}`). `mosaic sign-out`
   now asks first when changes wait in the data folder.
+- A device removed (or signed out) since stays a signer of what it uploaded before: the device list now carries the
+  removed signers with the last revision each one's signature is accepted for (`removedSigners`), so an item it wrote
+  last is still read by every other device, while a revision it signs after its removal is set aside
+  (`removed-device`). The Devices screen and `mosaic device list` still show only signed-in devices.
 - The local database's second migration, `0001_sync_item`: the sync records (each item, its revision and merge base,
   whether a change waits, and why one was set aside or refused) and the change feed's cursor.

@@ -1,6 +1,6 @@
 import { AgentDeviceRefusedError, NotSignedInError, SessionEndedError } from '../accounts/errors';
 import type { PendingUploads } from '../accounts/sign-out';
-import type { AccountDevice } from '../devices/devices';
+import type { DeviceList } from '../devices/devices';
 import { sameBytes } from '../encoding';
 import { MosaicError } from '../errors';
 import { VaultLockedError } from '../pairing/errors';
@@ -104,6 +104,9 @@ export class ContentKeyUnavailableError extends MosaicError {
   }
 }
 
+/** The device list as signatures are checked against it: the vault's devices and the removed signers. */
+type Signers = Pick<DeviceList, 'devices' | 'removedSigners'>;
+
 export interface SyncEngineOptions {
   remote: () => Remote;
   items: () => Promise<SyncItems>;
@@ -111,8 +114,6 @@ export interface SyncEngineOptions {
   keys: () => Promise<ContentKeyRing | null>;
   /** This device's identifier and signing key; null when it has none (signed out). */
   device: () => Promise<SigningDevice | null>;
-  /** The vault's devices, which signatures are checked against (AF-08): the remote's device list by default. */
-  devices?: () => Promise<AccountDevice[]>;
   kinds?: ItemKinds;
   clock?: Clock;
   /** How long to wait before trying again while offline, failing or with changes queued. */
@@ -204,7 +205,8 @@ export class SyncEngine {
   private triggers: Unsubscribe[] = [];
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private pushTimer: ReturnType<typeof setTimeout> | undefined;
-  private deviceList: { devices: AccountDevice[]; at: number } | null = null;
+  /** The remote's device list, which signatures are checked against (AF-08), and when it was read. */
+  private deviceList: { list: Signers; at: number } | null = null;
 
   /** The changes waiting to upload, which signing out warns about (UC-06 AF-01). */
   readonly pendingUploads: PendingUploads = {
@@ -544,11 +546,12 @@ export class SyncEngine {
   ): Promise<{ plaintext: ItemPlaintext; signer: string } | null> {
     let devices = await this.devices(false);
     const previouslyTrashed = local === null ? null : local.trashedAt !== null;
-    let rejection: DownloadRejection | null = await checkRevision(revision, devices, previouslyTrashed);
+    const check = (list: Signers) => checkRevision(revision, list.devices, previouslyTrashed, list.removedSigners);
+    let rejection: DownloadRejection | null = await check(devices);
     if (rejection === 'unknown-device') {
       // A device paired since the list was read is in the next one.
       devices = await this.devices(true);
-      rejection = await checkRevision(revision, devices, previouslyTrashed);
+      rejection = await check(devices);
     }
     let plaintext: ItemPlaintext | null = null;
     if (rejection === null) {
@@ -571,7 +574,7 @@ export class SyncEngine {
       return null;
     }
     this.sessionRejections.delete(revision.itemId);
-    const signer = devices.find((device) => device.id.toLowerCase() === revision.deviceId.toLowerCase());
+    const signer = devices.devices.find((device) => device.id.toLowerCase() === revision.deviceId.toLowerCase());
     return { plaintext, signer: signer?.name ?? 'another device' };
   }
 
@@ -583,17 +586,15 @@ export class SyncEngine {
     await (await this.options.items()).put({ ...local, rejection });
   }
 
-  private async devices(fresh: boolean): Promise<AccountDevice[]> {
+  private async devices(fresh: boolean): Promise<Signers> {
     const now = this.clock.now().getTime();
     if (!fresh && this.deviceList !== null && now - this.deviceList.at < DEVICE_LIST_MAX_AGE_MS) {
-      return this.deviceList.devices;
+      return this.deviceList.list;
     }
-    const devices =
-      this.options.devices !== undefined
-        ? await this.options.devices()
-        : (await this.options.remote().listDevices()).devices;
-    this.deviceList = { devices, at: now };
-    return devices;
+    const { devices, removedSigners } = await this.options.remote().listDevices();
+    const list = { devices, removedSigners };
+    this.deviceList = { list, at: now };
+    return list;
   }
 
   /** Stores another device's revision as this device's copy and as the merge base (step 4). */
@@ -645,7 +646,7 @@ export class SyncEngine {
     work.conflictCopies += 1;
     await this.apply(revision, theirs);
     const ownId = await this.ownId();
-    const own = (await this.devices(false)).find((device) => device.id === ownId);
+    const own = (await this.devices(false)).devices.find((device) => device.id === ownId);
     const date = this.clock.now().toISOString().slice(0, 10);
     await items.put({
       ...local,

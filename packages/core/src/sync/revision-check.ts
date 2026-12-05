@@ -1,33 +1,65 @@
-import type { AccountDevice } from '../devices/devices';
+import type { AccountDevice, DeviceKind, RemovedSigner } from '../devices/devices';
 import type { ItemRevision } from '../remotes/remote';
 import { verifyRevision } from './revision-signature';
 
 /**
- * Why a downloaded revision is rejected (UC-15 AF-08, FR-SY-21): its signer is not a device of the vault (a removed
- * device included), its signature is missing or not its signer's, or its signer is an agent device that changed an item
- * outside its projects or deleted one (FR-SY-22, System Requirements Document §7).
+ * Why a downloaded revision is rejected (UC-15 AF-08, FR-SY-21): its signer is not a device of the vault, its
+ * signature is missing or not its signer's, its signer left the vault (removed, signed out) before the revision was
+ * numbered, or its signer is an agent device that changed an item outside its projects or deleted one (FR-SY-22,
+ * System Requirements Document §7).
  */
-export type RevisionRejection = 'unknown-device' | 'bad-signature' | 'agent-outside-projects' | 'agent-deletion';
+export type RevisionRejection =
+  'unknown-device' | 'bad-signature' | 'removed-device' | 'agent-outside-projects' | 'agent-deletion';
+
+interface Signer {
+  kind: DeviceKind;
+  projects: string[] | null;
+  signingPublicKey: Uint8Array;
+  /** The last revision number its signature is accepted for; null for a device still on the list. */
+  removedAtRevision: number | null;
+}
+
+function signerOf(
+  deviceId: string,
+  devices: readonly AccountDevice[],
+  removed: readonly RemovedSigner[],
+): Signer | null {
+  const id = deviceId.toLowerCase();
+  const listed = devices.find((device) => device.id.toLowerCase() === id);
+  if (listed !== undefined) {
+    return { ...listed, removedAtRevision: null };
+  }
+  const left = removed.find((signer) => signer.id.toLowerCase() === id);
+  // A removed agent device's projects went with it; the server held it to them while it could upload.
+  return left === undefined ? null : { ...left, projects: null };
+}
 
 /**
- * Checks a downloaded `revision` against the vault's `devices` (the remote's device list) before it is applied: null
- * when it may be, or why not. `previouslyTrashed` is whether the device's own copy of the item was in the Trash, null
- * when it has none; an agent device that changes that is deleting or restoring, which it may not.
+ * Checks a downloaded `revision` against the vault's `devices` (the remote's device list) and the `removed` signers
+ * before it is applied: null when it may be, or why not. `previouslyTrashed` is whether the device's own copy of the
+ * item was in the Trash, null when it has none; an agent device that changes that is deleting or restoring, which it
+ * may not.
  *
- * An agent device's projects are what the list says; when the list hides them (an agent device asking about another),
- * only its signature is checked, the server having already held it to its projects.
+ * A removed signer's signature holds for revisions numbered up to its `removedAtRevision`, so what it wrote before it
+ * left stays readable, and is rejected after it. An agent device's projects are what the list says; when the list
+ * hides them (an agent device asking about another, or a removed agent device), only its signature is checked, the
+ * server having already held it to its projects.
  */
 export async function checkRevision(
   revision: ItemRevision,
   devices: readonly AccountDevice[],
   previouslyTrashed: boolean | null,
+  removed: readonly RemovedSigner[] = [],
 ): Promise<RevisionRejection | null> {
-  const signer = devices.find((device) => device.id.toLowerCase() === revision.deviceId.toLowerCase());
-  if (signer === undefined) {
+  const signer = signerOf(revision.deviceId, devices, removed);
+  if (signer === null) {
     return 'unknown-device';
   }
   if (!(await verifyRevision(signer.signingPublicKey, revision, revision.signature))) {
     return 'bad-signature';
+  }
+  if (signer.removedAtRevision !== null && !(Number(revision.revision) <= signer.removedAtRevision)) {
+    return 'removed-device';
   }
   if (signer.kind !== 'Agent') {
     return null;

@@ -1206,7 +1206,7 @@ describe('createAppServices: managing devices (UC-14)', () => {
     const list = await services.deviceManagement?.().list();
 
     // Assert
-    expect(list).toEqual({ devices: [], keysDue: null });
+    expect(list).toEqual({ devices: [], keysDue: null, removedSigners: [] });
     expect(fetch.mock.calls[0]?.[0]).toBe('https://mosaic-api.example.com/api/devices');
     expect(new Headers(fetch.mock.calls[0]?.[1].headers).get('authorization')).toBe('Bearer access');
   });

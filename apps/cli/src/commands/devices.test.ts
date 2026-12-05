@@ -114,6 +114,20 @@ describe('listDevices', () => {
     });
   });
 
+  it('given a removed device, when the devices are listed, then it is not among them though it still signs (UC-15)', async () => {
+    // Arrange
+    const { services, remote } = await setup();
+    await remote.removeDevice('phone');
+
+    // Act
+    const report = await listDevices(services, warn);
+
+    // Assert
+    expect((await remote.listDevices()).removedSigners.map((signer) => signer.id)).toEqual(['phone']);
+    expect(report.devices.map((each) => each.id)).toEqual(['laptop', 'agent']);
+    expect(Object.keys(report)).toEqual(['devices', 'keysDue']);
+  });
+
   it('given the list, when it is printed, then each device reads on its own lines with this one marked', async () => {
     // Arrange
     const { services } = await setup();

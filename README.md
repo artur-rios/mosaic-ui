@@ -170,10 +170,11 @@ comes with a later version: until then it says so, and suggests `mosaic vault ch
 account password if the device was lost or stolen.
 
 `mosaic sync` syncs the vault once: it downloads every other device's change since the last sync, checks each
-signature against the account's devices, decrypts and merges it, and uploads this device's waiting changes, encrypted
-and signed (`--json`: `{"status","pulled","pushed","merged","conflictCopies","rejected","pending","items"}`). When the
-server cannot be reached it exits 6 and the changes wait for the next sync; a full quota (`quota-exceeded`), an item
-past the item limit (`item-too-large`), a server that needs a subscription (`subscription-required`) or a locked vault
+signature against the account's devices (a device removed since only on what it uploaded before its removal),
+decrypts and merges it, and uploads this device's waiting changes, encrypted and signed (`--json`:
+`{"status","pulled","pushed","merged","conflictCopies","rejected","pending","items"}`). When the server cannot be
+reached it exits 6 and the changes wait for the next sync; a full quota (`quota-exceeded`), an item past the item
+limit (`item-too-large`), a server that needs a subscription (`subscription-required`) or a locked vault
 (`vault-locked`) exit 8, and an ended session 7. `mosaic sync status` reports, from the data folder alone, how many
 items it holds, how many changes wait and which uploads were refused, and why (`--json`:
 `{"items","pending","rejected","failures":[{"itemId","name","reason"}]}`).

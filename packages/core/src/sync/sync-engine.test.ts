@@ -310,6 +310,30 @@ describe('SyncEngine', () => {
     expect(kept?.rejection).toBe('unknown-device');
   });
 
+  it('given an item a removed device wrote last, when another device syncs, then it reads it, and nothing it signs after (AF-08)', async () => {
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const phone = await device(shared, 'Phone');
+    const { itemId } = await phone.engine.save(note('Plans', 'from the phone'));
+    await phone.engine.sync();
+    await laptop.engine.sync();
+    await shared.remote.removeDevice(phone.listed.id);
+    const tablet = await device(shared, 'Tablet');
+
+    const report = await tablet.engine.sync();
+
+    expect(report).toMatchObject({ pulled: 1, rejected: 0 });
+    expect(read((await tablet.items.get(itemId))?.body)).toBe('from the phone');
+    // The removed phone still holds a copy and its key: whatever it uploads now is numbered after its removal.
+    await phone.engine.save(note('Plans', 'written after the removal', itemId));
+    await phone.engine.push();
+    const after = await tablet.engine.sync();
+    expect(after).toMatchObject({ pulled: 0, rejected: 1 });
+    const kept = await tablet.items.get(itemId);
+    expect(read(kept?.body)).toBe('from the phone');
+    expect(kept?.rejection).toBe('removed-device');
+  });
+
   it('given a revision whose signature does not hold, when downloaded, then it is rejected (AF-08)', async () => {
     const shared = await vault();
     const laptop = await device(shared, 'Laptop');

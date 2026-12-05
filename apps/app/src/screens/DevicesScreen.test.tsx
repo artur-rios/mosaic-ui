@@ -34,7 +34,11 @@ const AGENT = device('agent', { name: 'Claude', client: 'Cli', kind: 'Agent', pr
 function listed(change: Partial<Extract<DevicesStatus, { state: 'listed' }>> = {}, list?: DeviceList): DevicesStatus {
   return {
     state: 'listed',
-    list: list ?? { devices: [LAPTOP, PHONE, AGENT], keysDue: { vaultKey: false, contentKeyIds: [] } },
+    list: list ?? {
+      devices: [LAPTOP, PHONE, AGENT],
+      keysDue: { vaultKey: false, contentKeyIds: [] },
+      removedSigners: [],
+    },
     confirming: null,
     removing: false,
     removal: null,
@@ -159,7 +163,7 @@ describe('DevicesScreen', () => {
 
   it('given an agent device is in use, when shown, then no device can be removed from it (AF-04)', () => {
     // Act
-    show(listed({}, { devices: [PHONE, { ...AGENT, current: true }], keysDue: null }));
+    show(listed({}, { devices: [PHONE, { ...AGENT, current: true }], keysDue: null, removedSigners: [] }));
 
     // Assert
     expect(screen.queryByRole('button', { name: 'Remove' })).toBeNull();

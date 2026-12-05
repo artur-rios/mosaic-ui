@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { loadSodium } from '../crypto/sodium';
-import type { AccountDevice } from '../devices/devices';
+import type { AccountDevice, RemovedSigner } from '../devices/devices';
 import type { ItemRevision } from '../remotes/remote';
 import { checkRevision } from './revision-check';
 import { signRevision } from './revision-signature';
@@ -110,5 +110,64 @@ describe('checkRevision (AF-08)', () => {
     const agent = await device('Agent', null);
 
     expect(await checkRevision(await revision(agent, { contentKeyId: PROJECT_KEY }), [agent.listed], false)).toBeNull();
+  });
+
+  describe('a removed device', () => {
+    function removedSigner(signer: { listed: AccountDevice }, removedAtRevision: number): RemovedSigner {
+      const { id, kind, signingPublicKey } = signer.listed;
+      return { id, kind, signingPublicKey, removedAtRevision };
+    }
+
+    it.each([
+      ['below', '3'],
+      ['at', '4'],
+    ])('given a revision it signed numbered %s its removal, when checked, then it is accepted', async (_, number) => {
+      const removed = await device('Full');
+      const laptop = await device('Full');
+
+      expect(
+        await checkRevision(await revision(removed, { revision: number }), [laptop.listed], false, [
+          removedSigner(removed, 4),
+        ]),
+      ).toBeNull();
+    });
+
+    it('given a revision it signed numbered after its removal, when checked, then it is rejected', async () => {
+      const removed = await device('Full');
+      const laptop = await device('Full');
+
+      expect(
+        await checkRevision(await revision(removed, { revision: '5' }), [laptop.listed], false, [
+          removedSigner(removed, 4),
+        ]),
+      ).toBe('removed-device');
+    });
+
+    it('given a revision numbered before its removal whose signature is not its own, when checked, then it is rejected', async () => {
+      const removed = await device('Full');
+      const forger = await device('Full');
+      const forged = await revision(forger, { deviceId: removed.listed.id, revision: '2' });
+
+      expect(await checkRevision(forged, [], false, [removedSigner(removed, 4)])).toBe('bad-signature');
+    });
+
+    it('given a removed agent device that put an item in the Trash before its removal, when checked, then it is rejected', async () => {
+      const agent = await device('Agent');
+
+      expect(
+        await checkRevision(await revision(agent, { revision: '2', trashedAt: new Date() }), [], false, [
+          removedSigner(agent, 4),
+        ]),
+      ).toBe('agent-deletion');
+    });
+
+    it('given a signer neither listed nor removed, when checked, then it stays an unknown device', async () => {
+      const removed = await device('Full');
+      const stranger = await device('Full');
+
+      expect(
+        await checkRevision(await revision(stranger, { revision: '2' }), [], false, [removedSigner(removed, 4)]),
+      ).toBe('unknown-device');
+    });
   });
 });
