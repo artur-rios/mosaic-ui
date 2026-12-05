@@ -1384,6 +1384,44 @@ describe('mosaic note (UC-18)', () => {
     expect(result.stdout).toBe('Files added to notes go to Media.\n');
   });
 
+  it('given note pin --help, when run, then names the note and says a pinned note stays so', async () => {
+    const result = await mosaic(['note', 'pin', '--help']);
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain('Usage: mosaic note pin [options] <note>');
+    expect(result.stdout).toContain('mosaic note unpin');
+  });
+
+  it('given a note, when note pin, note pinned and note unpin run with --json, then each prints its report and exits 0 (UC-24)', async () => {
+    // Arrange
+    const { services } = await noteServices();
+    await mosaic(['note', 'create', 'Plan', '--folder', 'Work'], services);
+
+    // Act
+    const pinned = await mosaic(['note', 'pin', 'work/plan', '--json'], services);
+    const listed = await mosaic(['note', 'pinned', '--json'], services);
+    const again = await mosaic(['note', 'pin', 'Work/Plan'], services);
+    const unpinned = await mosaic(['note', 'unpin', 'Work/Plan'], services);
+    const none = await mosaic(['note', 'pinned'], services);
+
+    // Assert
+    const report = JSON.parse(pinned.stdout) as { itemId: string };
+    expect(pinned.exitCode).toBe(0);
+    expect(report).toEqual({
+      itemId: expect.any(String) as string,
+      path: 'Work/Plan.md',
+      pinned: true,
+      changed: true,
+      synced: true,
+    });
+    expect(JSON.parse(listed.stdout)).toEqual({
+      notes: [{ itemId: report.itemId, path: 'Work/Plan.md', title: 'Plan' }],
+    });
+    expect(again.stdout).toBe('Work/Plan.md was already pinned.\n');
+    expect(unpinned.stdout).toBe('Unpinned Work/Plan.md and uploaded the change.\n');
+    expect(none.stdout).toBe('No note is pinned: pin one with `mosaic note pin <note>`.\n');
+  });
+
   it('given note edit --help, when run, then lists --from and --stdin and names $VISUAL and $EDITOR', async () => {
     const result = await mosaic(['note', 'edit', '--help']);
 

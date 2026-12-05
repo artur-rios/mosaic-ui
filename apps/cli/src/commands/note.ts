@@ -22,6 +22,7 @@ import {
   type NoteSearchResult,
   type OrganizeResult,
   type OutgoingLink,
+  type PinnedNote,
   type DeviceSessions,
   type RecordStoreSyncItems,
   type SecureStorage,
@@ -195,6 +196,26 @@ export interface NoteSearchReport {
 export interface NoteTagsReport {
   /** Each tag of the vault's notes, by key, sorted, with how many notes have it. */
   tags: TagCount[];
+}
+
+/** `mosaic note pin|unpin --json`'s shape: kept within a major version (NFR-24). The note's text is never in it. */
+export interface NotePinnedReport {
+  /** The note's item: its pin names it, so the pin follows the note when it is renamed or moved. */
+  itemId: string;
+  /** The note's path in the vault folder, `/`-separated, with its `.md`. */
+  path: string;
+  /** Whether the note is pinned now. */
+  pinned: boolean;
+  /** Whether that changed anything; false when it already was so. */
+  changed: boolean;
+  /** Whether the sync after it uploaded the change; else it waits on this device for the next one (UC-15 AF-02). */
+  synced: boolean;
+}
+
+/** `mosaic note pinned --json`'s shape: kept within a major version (NFR-24). */
+export interface PinnedNotesReport {
+  /** The pinned notes by title without case, then by path: each note's item, its path, and its name without `.md`. */
+  notes: PinnedNote[];
 }
 
 export interface SearchNotesOptions {
@@ -431,7 +452,7 @@ async function uploaded(
   engine: SyncEngine,
   warn: Warn,
   done: 'created' | 'saved' | 'renamed' | 'moved',
-  subject: 'note' | 'folder' = 'note',
+  subject: 'note' | 'folder' | 'pin' = 'note',
 ): Promise<boolean> {
   const pending = `the ${subject} waits on this device and uploads at the next sync (\`mosaic sync\`).`;
   try {
@@ -709,12 +730,72 @@ export function noteBacklinks(services: Services, warn: Warn, given: string): Pr
   return readingLinks(services, warn, given, async (notes, path) => ({ path, backlinks: await notes.backlinks(path) }));
 }
 
+/**
+ * `mosaic note pin|unpin <note>` (UC-24, FR-CL-02): pins or unpins a note, as asked, then syncs once to upload it. It
+ * downloads the other devices' changes first, so it acts on the pin as they left it: a note already as asked is left so
+ * (`changed: false`), which makes the command safe to repeat. Unreachable, it acts on this device's copy and the change
+ * waits for the next sync, a warning saying so. An agent device keeps no personal notes: it is refused.
+ */
+export async function pinNote(
+  services: Services,
+  warn: Warn,
+  options: { note: string; pinned: boolean },
+): Promise<NotePinnedReport> {
+  const { engine, items, storage, folder, close } = await openSync(services, warn, 'sync notes');
+  try {
+    await requireVault(storage, options.pinned ? 'pin notes' : 'unpin notes');
+    await engine.pull();
+    const path = await findNote(folder.vault, options.note);
+    const change = await notesOver(folder, engine, items).setPinned(path, options.pinned);
+    return { ...change, synced: await uploaded(engine, warn, 'saved', 'pin') };
+  } finally {
+    close();
+  }
+}
+
+/**
+ * `mosaic note pinned` (UC-24): the pinned notes by title, after one sync, as the Today dashboard will list them (UC-38).
+ * The pins of notes deleted since, on any device or by another app, are released first (AF-02) and that uploaded.
+ * An agent device is refused.
+ */
+export async function pinnedNotes(services: Services, warn: Warn): Promise<PinnedNotesReport> {
+  const { engine, items, storage, folder, close } = await openSync(services, warn, 'sync notes');
+  try {
+    await requireVault(storage, 'read notes');
+    await pulled(engine, warn);
+    const notes = notesOver(folder, engine, items);
+    await notes.reconcilePins();
+    if ((await items.countPending()) > 0) {
+      // A release that cannot go up now waits for the next sync: the list is right on this device meanwhile.
+      await engine.sync();
+    }
+    return { notes: await notes.pinnedNotes() };
+  } finally {
+    close();
+  }
+}
+
 /** Listing templates and setting their folder save no item. */
 const NO_SAVE: Pick<SyncEngine, 'save' | 'rename' | 'item'> = {
   save: () => Promise.reject(new Error('Nothing is saved here.')),
   rename: () => Promise.reject(new Error('Nothing is saved here.')),
   item: () => Promise.resolve(null),
 };
+
+export function formatNotePinned(report: NotePinnedReport): string {
+  if (!report.changed) {
+    return `${report.path} was ${report.pinned ? 'already' : 'not'} pinned.`;
+  }
+  const done = `${report.pinned ? 'Pinned' : 'Unpinned'} ${report.path}`;
+  return report.synced ? `${done} and uploaded the ${report.pinned ? 'pin' : 'change'}.` : `${done}.`;
+}
+
+export function formatPinnedNotes(report: PinnedNotesReport): string {
+  if (report.notes.length === 0) {
+    return 'No note is pinned: pin one with `mosaic note pin <note>`.';
+  }
+  return ['Pinned notes:', ...report.notes.map((note) => `  ${note.path}`)].join('\n');
+}
 
 export function formatNoteCreated(report: NoteCreatedReport): string {
   return report.synced ? `Created ${report.path} and uploaded it.` : `Created ${report.path}.`;
