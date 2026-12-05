@@ -106,7 +106,10 @@ test('given a wrong passphrase, when entered, then the app says so and offers th
     second.page.getByText('This passphrase does not open the vault. Check it and try again, or use the recovery key.'),
   ).toBeVisible(KEYS_MADE);
   await expect(second.page.getByLabel('Vault passphrase')).toHaveAttribute('aria-invalid', 'true');
-  await expect(second.page.getByRole('button', { name: 'Use the recovery key' })).toBeDisabled();
+  await expect(second.page.getByRole('link', { name: 'Use the recovery key' })).toHaveAttribute(
+    'href',
+    '/vault/recover',
+  );
   await expect(second.page).toHaveURL(/\/vault\/unlock$/u);
   await enterPassphrase(second.page, PASSPHRASE);
   await expect(second.page.getByRole('heading', { name: 'Mosaic' })).toBeVisible(KEYS_MADE);

@@ -18,6 +18,7 @@ import { createUpdateStore } from '../stores/update-store';
 import { createVaultSetupStore } from '../stores/vault-setup-store';
 import { createVaultUnlockStore } from '../stores/vault-unlock-store';
 import { createChangePassphraseStore } from '../stores/change-passphrase-store';
+import { createVaultRecoveryStore } from '../stores/vault-recovery-store';
 import type { AppContextValue } from './context';
 
 /** What the stores read from the browser at start. */
@@ -112,6 +113,8 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
   const vaultUnlock = createVaultUnlockStore({ unlock: services.vaultUnlock });
   // Changing the vault passphrase (UC-12), from the account screen of an unlocked device.
   const changePassphrase = createChangePassphraseStore({ change: services.vaultPassphraseChange });
+  // Recovering the vault with its recovery key (UC-13), offered where the vault is unlocked.
+  const vaultRecovery = createVaultRecoveryStore({ recover: services.vaultRecovery });
   // Adding a device from this one (UC-11), which hands it the vault's keys sealed to it.
   const addDevice = createAddDeviceStore({ addDevice: services.addDevice });
   // Joining the vault from another device (UC-11): the claim answers this device's session, kept with the keys.
@@ -133,6 +136,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     void vaultSetup.getState().cancel();
     vaultUnlock.getState().reset();
     changePassphrase.getState().reset();
+    vaultRecovery.getState().reset();
     pairDevice.getState().cancel();
   }
   // A renewal that finds the session ended (UC-05 AF-01, AF-02) asks to sign in again.
@@ -159,6 +163,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
       vaultSetup,
       vaultUnlock,
       changePassphrase,
+      vaultRecovery,
       addDevice,
       pairDevice,
     },

@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createStore } from 'zustand/vanilla';
 
 import type { VaultUnlockProblem, VaultUnlockState, VaultUnlockStatus } from '../stores/vault-unlock-store';
-import { PAIR_DEVICE_PATH, UNLOCK_VAULT_PATH, VAULT_HOME_PATH, VAULT_SETUP_PATH } from './paths';
+import { PAIR_DEVICE_PATH, RECOVER_VAULT_PATH, UNLOCK_VAULT_PATH, VAULT_HOME_PATH, VAULT_SETUP_PATH } from './paths';
 import { UnlockVaultScreen } from './UnlockVaultScreen';
 
 /** The screen over a store fixed at `status`, its actions recorded. */
@@ -21,6 +21,7 @@ function show(status: VaultUnlockStatus, state?: unknown) {
       { path: UNLOCK_VAULT_PATH, element: <UnlockVaultScreen store={store} /> },
       { path: VAULT_HOME_PATH, element: <h1>Home</h1> },
       { path: VAULT_SETUP_PATH, element: <h1>Create your vault</h1> },
+      { path: RECOVER_VAULT_PATH, element: <h1>Recover your vault</h1> },
     ],
     { initialEntries: [{ pathname: UNLOCK_VAULT_PATH, state }] },
   );
@@ -39,7 +40,7 @@ describe('UnlockVaultScreen', () => {
     expect(screen.queryByLabelText('Vault passphrase')).toBeNull();
   });
 
-  it('given a device without the keys, when shown, then asks for the passphrase once and offers pairing from another device (step 2, AF-02)', () => {
+  it('given a device without the keys, when shown, then asks for the passphrase once and offers the recovery key and pairing from another device (step 2, AF-02, UC-13 step 1)', () => {
     // Act
     show({ state: 'entering', problem: null });
 
@@ -50,7 +51,11 @@ describe('UnlockVaultScreen', () => {
     expect(within(others).getByRole('link', { name: 'Pair from another device' }).getAttribute('href')).toBe(
       PAIR_DEVICE_PATH,
     );
-    expect(screen.queryByRole('button', { name: 'Use the recovery key' })).toBeNull();
+    const recovery = screen.getByRole('region', { name: 'Forgot the passphrase?' });
+    expect(within(recovery).getByRole('link', { name: 'Use the recovery key' }).getAttribute('href')).toBe(
+      RECOVER_VAULT_PATH,
+    );
+    expect(screen.queryByText('Not available in this version yet.')).toBeNull();
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
@@ -77,9 +82,9 @@ describe('UnlockVaultScreen', () => {
     expect(screen.queryByRole('region', { name: 'Other ways in' })).toBeNull();
   });
 
-  it('given a wrong passphrase, when shown, then the field says so and the recovery key is offered, not yet available (AF-01)', () => {
-    // Act
-    show({ state: 'entering', problem: { kind: 'passphrase-wrong' } });
+  it('given a wrong passphrase, when shown, then the field says so and the recovery key leads on to recovering the vault (AF-01, UC-13)', async () => {
+    // Arrange
+    const { router } = show({ state: 'entering', problem: { kind: 'passphrase-wrong' } });
 
     // Assert
     const field = screen.getByLabelText('Vault passphrase');
@@ -88,8 +93,8 @@ describe('UnlockVaultScreen', () => {
       screen.getByText('This passphrase does not open the vault. Check it and try again, or use the recovery key.').id,
     ).toBe(field.getAttribute('aria-describedby'));
     const recovery = screen.getByRole('region', { name: 'Forgot the passphrase?' });
-    expect(within(recovery).getByRole('button', { name: 'Use the recovery key' })).toHaveProperty('disabled', true);
-    expect(within(recovery).getByText('Not available in this version yet.')).toBeTruthy();
+    await userEvent.click(within(recovery).getByRole('link', { name: 'Use the recovery key' }));
+    expect(router.state.location.pathname).toBe(RECOVER_VAULT_PATH);
   });
 
   it('given no passphrase, when shown, then the field asks for it', () => {

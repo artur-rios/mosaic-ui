@@ -21,6 +21,7 @@ import { createUpdateStore } from '../stores/update-store';
 import { createVaultSetupStore } from '../stores/vault-setup-store';
 import { createVaultUnlockStore } from '../stores/vault-unlock-store';
 import { createChangePassphraseStore } from '../stores/change-passphrase-store';
+import { createVaultRecoveryStore } from '../stores/vault-recovery-store';
 import { App } from './App';
 import { appRoutes } from './routes';
 
@@ -107,6 +108,7 @@ function renderApp(
           vaultSetup: createVaultSetupStore({ creation: null }),
           vaultUnlock: createVaultUnlockStore({ unlock: null }),
           changePassphrase: createChangePassphraseStore({ change: null }),
+          vaultRecovery: createVaultRecoveryStore({ recover: null }),
           addDevice: createAddDeviceStore({ addDevice: null }),
           pairDevice: createPairDeviceStore({ join: null, device: { name: 'Web', platform: 'Web' } }),
         },
@@ -200,6 +202,15 @@ describe('App', () => {
     // Assert
     expect(await screen.findByRole('heading', { name: 'Unlock your vault' })).toBeTruthy();
     expect(await screen.findByLabelText('Vault passphrase')).toBeTruthy();
+  });
+
+  it('given the vault recovery path, when opened, then asks for the recovery key and a new passphrase (UC-13)', async () => {
+    // Act
+    renderApp('/vault/recover');
+
+    // Assert
+    expect(await screen.findByRole('heading', { name: 'Recover your vault' })).toBeTruthy();
+    expect(screen.getByLabelText('Recovery key')).toBeTruthy();
   });
 
   it('given any screen, when the shell is shown, then it links to signing in', async () => {

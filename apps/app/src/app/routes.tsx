@@ -14,6 +14,7 @@ import {
   CHANGE_PASSPHRASE_PATH,
   PAIR_DEVICE_PATH,
   PRIVACY_PATH,
+  RECOVER_VAULT_PATH,
 } from '../screens/paths';
 import { PrivacyScreen } from '../screens/PrivacyScreen';
 import { FORGOT_PASSWORD_PATH, ForgotPasswordScreen } from '../screens/ForgotPasswordScreen';
@@ -21,6 +22,7 @@ import { RESET_PASSWORD_PATH, ResetPasswordScreen } from '../screens/ResetPasswo
 import { SIGN_IN_PATH, SignInScreen, UNLOCK_VAULT_PATH } from '../screens/SignInScreen';
 import { UnlockVaultScreen } from '../screens/UnlockVaultScreen';
 import { ChangePassphraseScreen } from '../screens/ChangePassphraseScreen';
+import { RecoverVaultScreen } from '../screens/RecoverVaultScreen';
 import { VaultSetupScreen } from '../screens/VaultSetupScreen';
 import { useAppContext } from './context';
 import { Layout } from './Layout';
@@ -79,6 +81,11 @@ function ChangePassphraseRoute() {
   return <ChangePassphraseScreen store={stores.changePassphrase} />;
 }
 
+function RecoverVaultRoute() {
+  const { stores } = useAppContext();
+  return <RecoverVaultScreen store={stores.vaultRecovery} />;
+}
+
 function AddDeviceRoute() {
   const { stores } = useAppContext();
   return <AddDeviceScreen store={stores.addDevice} />;
@@ -108,6 +115,7 @@ export const appRoutes: RouteObject[] = [
       { path: VAULT_SETUP_PATH, element: <VaultSetupRoute /> },
       { path: UNLOCK_VAULT_PATH, element: <UnlockVaultRoute /> },
       { path: CHANGE_PASSPHRASE_PATH, element: <ChangePassphraseRoute /> },
+      { path: RECOVER_VAULT_PATH, element: <RecoverVaultRoute /> },
       { path: ADD_DEVICE_PATH, element: <AddDeviceRoute /> },
       { path: PAIR_DEVICE_PATH, element: <PairDeviceRoute /> },
       { path: ACCOUNT_PATH, element: <AccountRoute /> },

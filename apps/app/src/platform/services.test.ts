@@ -16,6 +16,8 @@ import {
   wrapVaultKey,
   unwrapVaultKey,
   fromBase64,
+  formatRecoveryKey,
+  generateRecoveryKey,
   type FetchLike,
 } from '@mosaic/core';
 import { describe, expect, it, vi } from 'vitest';
@@ -1061,5 +1063,105 @@ describe('createAppServices pairing (UC-11)', () => {
     // Assert
     expect(services.addDevice).toBeNull();
     expect(services.joinByPairing).toBeNull();
+  });
+});
+
+describe('createAppServices vaultRecovery (UC-13)', () => {
+  const stored = {
+    accountId: 'account',
+    deviceId: 'device',
+    accessToken: 'access-1',
+    accessTokenExpiresAt: '2999-01-01T00:00:00Z',
+    renewalToken: 'renewal-1',
+    renewalTokenExpiresAt: '2999-01-01T00:00:00Z',
+  };
+  const LIGHT = { opsLimit: 1, memLimit: 8192 };
+  const KEY_ID = 'c3333333-0000-4000-8000-000000000000';
+
+  it('given a signed-in device and the recovery key, when it recovers the vault, then it reads the envelopes and keys and replaces the passphrase envelope it read with the access token, and keeps the keys', async () => {
+    // Arrange
+    const vaultKey = await randomKey();
+    const recoveryKey = await generateRecoveryKey();
+    const body = (envelope: Awaited<ReturnType<typeof wrapVaultKey>>) => ({
+      ...envelope,
+      wrappedKey: toBase64(envelope.wrappedKey),
+      salt: toBase64(envelope.salt),
+    });
+    const forgotten = await wrapVaultKey(vaultKey, passphraseBytes('a forgotten river'), 'passphrase', LIGHT);
+    const vault = {
+      data: {
+        passphraseEnvelope: body(forgotten),
+        recoveryEnvelope: body(await wrapVaultKey(vaultKey, recoveryKey, 'recovery', LIGHT)),
+      },
+    };
+    const keys = {
+      data: {
+        contentKeys: [
+          {
+            id: KEY_ID,
+            kind: 'Personal',
+            wrappedKey: toBase64(await wrapContentKey(vaultKey, KEY_ID, 'Personal', await randomKey())),
+          },
+        ],
+      },
+    };
+    const fetch = vi.fn<FetchLike>((url) =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify(
+            url.endsWith('/api/vault') ? vault : url.endsWith('/api/keys') ? keys : { data: { replaced: true } },
+          ),
+          { status: 200 },
+        ),
+      ),
+    );
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: BUILD,
+      platform: memoryPlatform('web', { fetch }),
+      argon2idLimits: LIGHT,
+    });
+    await (await services.deviceSessions()).save(stored);
+
+    // Act
+    await services.vaultRecovery?.().recover(formatRecoveryKey(recoveryKey), 'a windy hill', 'a windy hill');
+
+    // Assert
+    expect(
+      fetch.mock.calls.map(([url, init]) => [url, init.method, new Headers(init.headers).get('Authorization')]),
+    ).toEqual([
+      ['https://mosaic-api.example.com/api/vault', 'GET', 'Bearer access-1'],
+      ['https://mosaic-api.example.com/api/keys', 'GET', 'Bearer access-1'],
+      ['https://mosaic-api.example.com/api/vault/passphrase-envelope', 'PUT', 'Bearer access-1'],
+    ]);
+    const sent = JSON.parse(fetch.mock.calls[2]?.[1].body as string) as {
+      passphraseEnvelope: { wrappedKey: string; salt: string; opsLimit: number; memLimit: number };
+      replacedWrappedKey: string;
+    };
+    expect(sent.replacedWrappedKey).toBe(toBase64(forgotten.wrappedKey));
+    expect({ opsLimit: sent.passphraseEnvelope.opsLimit, memLimit: sent.passphraseEnvelope.memLimit }).toEqual(LIGHT);
+    const opened = await unwrapVaultKey(
+      {
+        ...sent.passphraseEnvelope,
+        wrappedKey: fromBase64(sent.passphraseEnvelope.wrappedKey),
+        salt: fromBase64(sent.passphraseEnvelope.salt),
+      },
+      passphraseBytes('a windy hill'),
+      'passphrase',
+    );
+    expect(opened).toEqual(vaultKey);
+    expect((await new VaultKeyStore(await services.secureStorage()).load())?.vaultKey).toEqual(vaultKey);
+  });
+
+  it('given no configured server, when composed, then there is no vault to recover', () => {
+    // Act
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: { ...BUILD, serverUrl: null },
+      platform: memoryPlatform(),
+    });
+
+    // Assert
+    expect(services.vaultRecovery).toBeNull();
   });
 });

@@ -20,6 +20,7 @@ import {
   VaultKeyStore,
   VaultUnlock,
   VaultPassphraseChange,
+  VaultRecovery,
   type AccountCache,
   type Argon2idLimits,
   type DeviceProjects,
@@ -129,6 +130,13 @@ export interface AppServices {
    * a server, until a folder or a drive can be the remote (UC-56).
    */
   readonly vaultPassphraseChange: (() => VaultPassphraseChange) | null;
+  /**
+   * Recovering the vault with its recovery key (UC-13) on the configured server: the envelopes and the content keys are
+   * read from the server and opened on the device with the recovery key, the passphrase envelope is replaced with one
+   * made from the new passphrase, and the keys go into secure storage. Null without a server, until a folder or a drive
+   * can be the remote (UC-56).
+   */
+  readonly vaultRecovery: (() => VaultRecovery) | null;
   /**
    * Adding a device from this one (UC-11, the Other device's side) through the configured server, with this device's
    * session and the vault keys it holds. Null without a server, until a folder or a drive carries pairings (UC-56).
@@ -347,6 +355,16 @@ export function createAppServices({
         ? null
         : () =>
             new VaultPassphraseChange({
+              // Authenticated, on the same client: the access token is renewed first when it has expired.
+              remote: () => serverRemote(serverUrl),
+              keys: async () => new VaultKeyStore(await secureStorage()),
+              limits: argon2idLimits,
+            }),
+    vaultRecovery:
+      serverUrl === null
+        ? null
+        : () =>
+            new VaultRecovery({
               // Authenticated, on the same client: the access token is renewed first when it has expired.
               remote: () => serverRemote(serverUrl),
               keys: async () => new VaultKeyStore(await secureStorage()),
