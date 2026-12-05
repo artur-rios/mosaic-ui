@@ -14,7 +14,7 @@ const details: AccountDetails = {
   email: 'ada@example.com',
   createdAt: '2026-12-01T09:30:00+00:00',
   plan: null,
-  storage: { storedBytes: 0, quotaBytes: null },
+  storage: { storedBytes: 0, quotaBytes: null, itemBytes: null },
 };
 
 const reading: AccountReading = { details, fetchedAt: '2026-12-04T12:00:00.000Z', current: true };

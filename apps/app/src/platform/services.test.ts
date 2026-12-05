@@ -1,4 +1,5 @@
 import {
+  AttachmentTooLargeError,
   DEVICE_KEYS_SECRET,
   DEVICE_SESSION_SECRET,
   InvalidServerAddressError,
@@ -510,7 +511,7 @@ describe('createAppServices account', () => {
     email: 'ada@example.com',
     createdAt: '2026-12-01T09:30:00+00:00',
     plan: null,
-    storage: { storedBytes: 0, quotaBytes: null },
+    storage: { storedBytes: 0, quotaBytes: null, itemBytes: null },
   };
 
   it('given a signed-in device, when the account is viewed, then it is read with the access token and kept in the records (UC-07)', async () => {
@@ -595,6 +596,30 @@ describe('createAppServices account', () => {
     expect(await (await services.deviceSessions()).load()).toBeNull();
   });
 
+  it("given the account viewed, when its item limit is asked, then it is the details' own, from the same view (UC-23 AF-01)", async () => {
+    // Arrange
+    const fetch = vi.fn<FetchLike>(() =>
+      Promise.resolve(
+        new Response(JSON.stringify({ data: { ...details, storage: { ...details.storage, itemBytes: 2097152 } } })),
+      ),
+    );
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: BUILD,
+      platform: memoryPlatform('web', { fetch }),
+    });
+    await (await services.deviceSessions()).save(stored);
+    await services.account?.().load();
+
+    // Act
+    const limit = await services.account?.().itemLimit();
+
+    // Assert
+    expect(services.account?.()).toBe(services.account?.());
+    expect(limit).toBe(2097152);
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
   it('given no configured server, when composed, then there is no account to view', () => {
     // Act
     const services = createAppServices({
@@ -622,7 +647,7 @@ describe('createAppServices closeAccount (UC-08)', () => {
     email: 'ada@example.com',
     createdAt: '2026-12-01T09:30:00+00:00',
     plan: null,
-    storage: { storedBytes: 0, quotaBytes: null },
+    storage: { storedBytes: 0, quotaBytes: null, itemBytes: null },
   };
   const closed = { data: { closed: true, requiresTwoFactor: false } };
 
@@ -1533,6 +1558,60 @@ describe('createAppServices notes (UC-18)', () => {
     const { db } = await services.recordStore();
     expect(await db.select().from(noteText)).toEqual([]);
     expect(await db.select().from(noteTag)).toEqual([]);
+  });
+
+  it("given the account's details loaded, when a file larger than its item limit is added, then it is refused before it is copied (UC-23 AF-01)", async () => {
+    // Arrange
+    const account = {
+      name: null,
+      email: null,
+      createdAt: '2026-12-01T09:30:00+00:00',
+      plan: null,
+      storage: { storedBytes: 0, quotaBytes: null, itemBytes: 1024 },
+    };
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: BUILD,
+      platform: memoryPlatform('web', {
+        fetch: (url) =>
+          Promise.resolve(new Response(JSON.stringify(url.endsWith('/api/accounts/me') ? { data: account } : {}))),
+      }),
+    });
+    await (await services.deviceSessions()).save(stored);
+    await new VaultKeyStore(await services.secureStorage()).save({
+      vaultKey: await randomKey(),
+      personalKeyId: KEY_ID,
+      contentKeys: new Map([[KEY_ID, await randomKey()]]),
+      projectKeys: new Map(),
+    });
+    await services.account?.().load();
+    const notes = services.notes?.();
+    if (notes === undefined) {
+      throw new Error('no notes');
+    }
+
+    // Act
+    const adding = notes.addAttachment({ name: 'video.mp4', content: new Uint8Array(2048), note: 'Trip.md' });
+
+    // Assert
+    await expect(adding).rejects.toBeInstanceOf(AttachmentTooLargeError);
+    expect(await (await services.vaultStore()).list()).toEqual([]);
+    expect(await services.sync?.pendingUploads.count()).toBe(0);
+  });
+
+  it('given the account details never loaded, when a file is added, then it is copied for the server to judge', async () => {
+    // Arrange
+    const services = await unlocked('web');
+
+    // Act
+    const added = await services.notes?.().addAttachment({
+      name: 'video.mp4',
+      content: new Uint8Array(2048),
+      note: 'Trip.md',
+    });
+
+    // Assert
+    expect(added?.path).toBe('attachments/video.mp4');
   });
 
   it('given no configured server, when composed, then there are no notes to keep', () => {

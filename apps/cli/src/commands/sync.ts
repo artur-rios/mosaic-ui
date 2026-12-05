@@ -10,6 +10,7 @@ import {
   storedSigningDevice,
   SyncEngine,
   VaultLockedError,
+  type DeviceSessions,
   type SecureStorage,
   type SyncFailure,
   type SyncReport as EngineReport,
@@ -110,6 +111,8 @@ export interface OpenedSync {
   storage: SecureStorage;
   /** The data folder the items and the vault folder are in. */
   folder: DataFolder;
+  /** The device session the engine's requests carry, renewed as needed: for the command's other requests too. */
+  sessions: DeviceSessions;
   close: () => void;
 }
 
@@ -141,6 +144,7 @@ export async function openSync(services: Services, warn: Warn, purpose = 'sync')
     items,
     storage,
     folder,
+    sessions,
     close: () => {
       folder.close();
     },

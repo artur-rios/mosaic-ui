@@ -652,7 +652,7 @@ describe('mosaic account (UC-07)', () => {
     email: 'ada@example.com',
     createdAt: '2026-12-01T09:30:00+00:00',
     plan: null,
-    storage: { storedBytes: 0, quotaBytes: null },
+    storage: { storedBytes: 0, quotaBytes: null, itemBytes: null },
   };
 
   async function accountServices(read: () => Promise<AccountDetails>) {

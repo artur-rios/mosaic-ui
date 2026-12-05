@@ -4,6 +4,7 @@ import { VaultLockedError } from '../pairing/errors';
 import { FakeClock } from '../testing/fake-clock';
 import type { RecordStore } from '../storage/record-store';
 import { appSetting } from '../storage/schema';
+import { encryptedItemSize } from '../sync/item-envelope';
 import { ItemChangedError, SyncEngine } from '../sync/sync-engine';
 import { RecordStoreSyncItems } from '../sync/sync-items';
 import { createMemoryRecordStore } from '../testing/memory-record-store';
@@ -708,6 +709,96 @@ describe('Notes attachments (UC-23)', () => {
 
     // Assert
     expect(added.path).toBe('attachments/photo.png');
+  });
+
+  /** Notes whose account details say `account` as the item limit, and whose sync learned `remote` from a refusal. */
+  function withLimits(account: () => Promise<number | null>, remote: number | null = null): Notes {
+    return new Notes({
+      vault: () => Promise.resolve(vault),
+      items: () => Promise.resolve(items),
+      sync: {
+        save: engine.save.bind(engine),
+        rename: engine.rename.bind(engine),
+        item: engine.item.bind(engine),
+        knownItemLimit: () => remote,
+      },
+      settings: () => Promise.resolve(store),
+      itemLimit: account,
+    });
+  }
+
+  it("given the account's item limit and a file larger than it once encrypted, when added, then it is refused before copying, saying the limit (AF-01)", async () => {
+    // Arrange
+    const limited = withLimits(() => Promise.resolve(100));
+
+    // Act
+    const adding = limited.addAttachment({ name: 'video.mp4', content: new Uint8Array(60), note: 'Trip.md' });
+
+    // Assert
+    await expect(adding).rejects.toBeInstanceOf(AttachmentTooLargeError);
+    await expect(adding).rejects.toMatchObject({ limitBytes: 100 });
+    expect(await vault.list()).toEqual([]);
+    expect(await items.all()).toEqual([]);
+  });
+
+  it("given the account's item limit, when a file exactly at it once encrypted is added, then it is added, and one byte more is refused", async () => {
+    // Arrange
+    const envelope = encryptedItemSize({ kind: 'attachment', name: 'attachments/clip.mp4', body: new Uint8Array(0) });
+    const limited = withLimits(() => Promise.resolve(envelope + 64));
+
+    // Act
+    const fits = await limited.addAttachment({ name: 'clip.mp4', content: new Uint8Array(64), note: 'Trip.md' });
+    const over = limited.addAttachment({ name: 'clap.mp4', content: new Uint8Array(65), note: 'Trip.md' });
+
+    // Assert
+    expect(fits.path).toBe('attachments/clip.mp4');
+    await expect(over).rejects.toBeInstanceOf(AttachmentTooLargeError);
+    expect((await vault.list()).map((entry) => entry.path)).toEqual(['attachments/clip.mp4']);
+  });
+
+  it.each([
+    ['the account says the smaller', 100, 1000],
+    ['a refusal of the remote said the smaller since', 1000, 100],
+  ])(
+    'given both an account item limit and one the remote said, when %s, then the smaller applies',
+    async (_, account, remote) => {
+      // Arrange
+      const limited = withLimits(() => Promise.resolve(account), remote);
+
+      // Act
+      const adding = limited.addAttachment({ name: 'video.mp4', content: new Uint8Array(200), note: 'Trip.md' });
+
+      // Assert
+      await expect(adding).rejects.toMatchObject({ limitBytes: 100 });
+    },
+  );
+
+  it.each([
+    ['not known (offline, or an older server)', () => Promise.resolve(null)],
+    ['unreadable', () => Promise.reject(new Error('unreadable'))],
+  ])(
+    "given the account's item limit %s, when a file is added, then the limit a refusal of the remote said applies",
+    async (_, account) => {
+      // Arrange
+      const limited = withLimits(account, 100);
+
+      // Act
+      const adding = limited.addAttachment({ name: 'video.mp4', content: new Uint8Array(200), note: 'Trip.md' });
+
+      // Assert
+      await expect(adding).rejects.toMatchObject({ limitBytes: 100 });
+    },
+  );
+
+  it('given no item limit known at all, when a large file is added, then it is copied, for the remote to judge (UC-15 AF-05)', async () => {
+    // Arrange
+    const limited = withLimits(() => Promise.resolve(null));
+
+    // Act
+    const added = await limited.addAttachment({ name: 'video.mp4', content: new Uint8Array(4096), note: 'Trip.md' });
+
+    // Assert
+    expect(added.path).toBe('attachments/video.mp4');
   });
 
   it('given a locked vault, when a file is added, then it fails as locked and nothing is written', async () => {

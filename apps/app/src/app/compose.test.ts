@@ -394,7 +394,10 @@ describe('createAppContext', () => {
 
     // Assert
     expect(context.stores.signOut.getState().status).toEqual({ state: 'signed-out', serverSession: 'ended' });
-    expect(requests).toEqual([{ url: 'https://api.example.com/api/sessions/current', method: 'DELETE' }]);
+    // Besides the account's details, read once signed in (UC-23 AF-01), the one request is the sign-out's.
+    expect(requests.filter(({ url }) => !url.endsWith('/api/accounts/me'))).toEqual([
+      { url: 'https://api.example.com/api/sessions/current', method: 'DELETE' },
+    ]);
     expect(await (await base.deviceSessions()).load()).toBeNull();
     expect(context.stores.session.getState()).toMatchObject({ signedIn: false, ended: false });
   });
@@ -516,7 +519,7 @@ describe('createAppContext', () => {
       email: 'ada@example.com',
       createdAt: '2026-12-01T09:30:00+00:00',
       plan: null,
-      storage: { storedBytes: 0, quotaBytes: null },
+      storage: { storedBytes: 0, quotaBytes: null, itemBytes: null },
     };
     const fetch: FetchLike = (url) =>
       Promise.resolve(new Response(url.endsWith('/api/accounts/me') ? JSON.stringify({ data: account }) : '{}'));
@@ -545,6 +548,70 @@ describe('createAppContext', () => {
     expect(context.stores.account.getState().status).toEqual({ state: 'idle' });
   });
 
+  it("given a device signed in, when composed, then the account's details load in the background, its item limit with them (UC-07, UC-23 AF-01)", async () => {
+    // Arrange
+    const account = {
+      name: 'Ada Lovelace',
+      email: 'ada@example.com',
+      createdAt: '2026-12-01T09:30:00+00:00',
+      plan: null,
+      storage: { storedBytes: 0, quotaBytes: null, itemBytes: 2097152 },
+    };
+    const fetch = vi.fn<FetchLike>((url) =>
+      Promise.resolve(new Response(url.endsWith('/api/accounts/me') ? JSON.stringify({ data: account }) : '{}')),
+    );
+    const base = createAppServices({
+      version: '0.1.0',
+      buildConfig: {
+        serverUrl: 'https://api.example.com',
+        googleClientId: null,
+        googleDesktopClientId: null,
+        googleDesktopClientSecret: null,
+        dropboxAppKey: null,
+        microsoftClientId: null,
+      },
+      platform: memoryPlatform('web', { fetch }),
+    });
+    await (await base.deviceSessions()).save({ ...SESSION, accessTokenExpiresAt: '2999-01-01T00:00:00Z' });
+
+    // Act
+    const context = createAppContext(base, { storage, systemPrefersDark: false });
+
+    // Assert
+    await vi.waitFor(() => {
+      expect(context.stores.account.getState().status).toMatchObject({ state: 'loaded' });
+    });
+    expect(fetch).toHaveBeenCalledWith('https://api.example.com/api/accounts/me', expect.anything());
+    expect(await base.account?.().itemLimit()).toBe(2097152);
+  });
+
+  it("given a device signed out, when composed, then the account's details are not asked for", async () => {
+    // Arrange
+    const fetch = vi.fn<FetchLike>(() => Promise.resolve(new Response('{}')));
+    const base = createAppServices({
+      version: '0.1.0',
+      buildConfig: {
+        serverUrl: 'https://api.example.com',
+        googleClientId: null,
+        googleDesktopClientId: null,
+        googleDesktopClientSecret: null,
+        dropboxAppKey: null,
+        microsoftClientId: null,
+      },
+      platform: memoryPlatform('web', { fetch }),
+    });
+
+    // Act
+    const context = createAppContext(base, { storage, systemPrefersDark: false });
+    await vi.waitFor(() => {
+      expect(context.stores.home.getState().localData).toMatchObject({ state: 'ready' });
+    });
+
+    // Assert
+    expect(fetch.mock.calls.map(([url]) => url)).not.toContain('https://api.example.com/api/accounts/me');
+    expect(context.stores.account.getState().status).toEqual({ state: 'idle' });
+  });
+
   it('given no server, when the account is loaded, then it says there is no server', async () => {
     // Arrange
     const context = createAppContext(services(), { storage, systemPrefersDark: false });
@@ -563,7 +630,7 @@ describe('createAppContext', () => {
       email: 'ada@example.com',
       createdAt: '2026-12-01T09:30:00+00:00',
       plan: null,
-      storage: { storedBytes: 0, quotaBytes: null },
+      storage: { storedBytes: 0, quotaBytes: null, itemBytes: null },
     };
     const fetch: FetchLike = (_url, init) =>
       Promise.resolve(

@@ -26,7 +26,7 @@ const details: AccountDetails = {
   email: 'ada@example.com',
   createdAt: '2026-12-01T09:30:00+00:00',
   plan: null,
-  storage: { storedBytes: 1536, quotaBytes: null },
+  storage: { storedBytes: 1536, quotaBytes: null, itemBytes: 2097152 },
 };
 
 class MemoryAccountCache implements AccountCache {
@@ -56,7 +56,7 @@ describe('parseAccount', () => {
         email: 'ada@example.com',
         createdAt: '2026-12-01T09:30:00+00:00',
         plan: { plan: 'SyncPlus', renewsAt: '2027-01-01T00:00:00+00:00' },
-        storage: { storedBytes: 1536, quotaBytes: 10737418240 },
+        storage: { storedBytes: 1536, quotaBytes: 10737418240, itemBytes: 209715200 },
       },
     };
 
@@ -69,11 +69,11 @@ describe('parseAccount', () => {
       email: 'ada@example.com',
       createdAt: '2026-12-01T09:30:00+00:00',
       plan: { plan: 'SyncPlus', renewsAt: '2027-01-01T00:00:00+00:00' },
-      storage: { storedBytes: 1536, quotaBytes: 10737418240 },
+      storage: { storedBytes: 1536, quotaBytes: 10737418240, itemBytes: 209715200 },
     });
   });
 
-  it('given an account without a name or email yet, no plan section and no quota, when parsed, then keeps them as none', () => {
+  it('given an account without a name or email yet, no plan section, no quota and no item limit, when parsed, then keeps them as none', () => {
     // Arrange
     const json = {
       data: {
@@ -81,7 +81,7 @@ describe('parseAccount', () => {
         email: null,
         createdAt: '2026-12-01T09:30:00+00:00',
         plan: null,
-        storage: { storedBytes: 0, quotaBytes: null },
+        storage: { storedBytes: 0, quotaBytes: null, itemBytes: null },
       },
     };
 
@@ -94,8 +94,16 @@ describe('parseAccount', () => {
       email: null,
       createdAt: '2026-12-01T09:30:00+00:00',
       plan: null,
-      storage: { storedBytes: 0, quotaBytes: null },
+      storage: { storedBytes: 0, quotaBytes: null, itemBytes: null },
     });
+  });
+
+  it('given a server that does not say the item limit yet, when parsed, then the item limit is not known', () => {
+    // Act
+    const parsed = parseAccount({ data: { ...details, storage: { storedBytes: 0, quotaBytes: 1024 } } });
+
+    // Assert
+    expect(parsed.storage).toEqual({ storedBytes: 0, quotaBytes: 1024, itemBytes: null });
   });
 
   it('given a plan section without a plan, when parsed, then the account has no plan on a server with plans', () => {
@@ -113,6 +121,7 @@ describe('parseAccount', () => {
     ['stored bytes that are not a number', { data: { ...details, storage: { storedBytes: '1', quotaBytes: null } } }],
     ['a name that is not text', { data: { ...details, name: 42 } }],
     ['an unknown plan', { data: { ...details, plan: { plan: 'Gold', renewsAt: null } } }],
+    ['an item limit that is not a count', { data: { ...details, storage: { storedBytes: 0, itemBytes: -1 } } }],
   ])('given an answer with %s, when parsed, then it is refused', (_, json) => {
     // Act
     const act = () => parseAccount(json);
@@ -236,6 +245,26 @@ describe('AccountView', () => {
     expect(asked).toBe(false);
   });
 
+  it('given the device signed out while the details were on their way, when they arrive, then they are not kept (UC-06)', async () => {
+    // Arrange
+    const cache = new MemoryAccountCache();
+    let current: string | null = accountId;
+    const view = new AccountView({
+      accountId: () => Promise.resolve(current),
+      fetch: () => {
+        current = null;
+        return Promise.resolve(details);
+      },
+      cache,
+    });
+
+    // Act
+    await view.load().catch(() => undefined);
+
+    // Assert
+    expect(cache.cached).toBeNull();
+  });
+
   it('given the kept details cannot be saved, when loaded, then still shows the current ones', async () => {
     // Arrange
     const cache = new MemoryAccountCache();
@@ -270,6 +299,162 @@ describe('AccountView', () => {
 
     // Assert
     await expect(act).rejects.toBeInstanceOf(RemoteUnavailableError);
+  });
+});
+
+describe('AccountView.itemLimit', () => {
+  const kept = (itemBytes: number | null, owner = accountId): CachedAccount => ({
+    accountId: owner,
+    details: { ...details, storage: { ...details.storage, itemBytes } },
+    fetchedAt: '2026-12-03T08:00:00.000Z',
+  });
+
+  it('given the details were loaded, when the item limit is asked, then it is theirs, without asking the server again (UC-23 AF-01)', async () => {
+    // Arrange
+    let asked = 0;
+    const view = new AccountView({
+      accountId: signedIn,
+      fetch: () => {
+        asked += 1;
+        return Promise.resolve(details);
+      },
+      cache: new MemoryAccountCache(),
+    });
+    await view.load();
+
+    // Act
+    const limit = await view.itemLimit();
+
+    // Assert
+    expect(limit).toBe(2097152);
+    expect(asked).toBe(1);
+  });
+
+  it('given the details are being loaded, when the item limit is asked, then it waits for them', async () => {
+    // Arrange
+    let answer: (value: AccountDetails) => void = () => undefined;
+    const answered = new Promise<AccountDetails>((resolve) => {
+      answer = resolve;
+    });
+    const view = new AccountView({ accountId: signedIn, fetch: () => answered, cache: new MemoryAccountCache() });
+    const loading = view.load();
+
+    // Act
+    const asking = view.itemLimit();
+    answer({ ...details, storage: { ...details.storage, itemBytes: 512 } });
+
+    // Assert
+    expect(await asking).toBe(512);
+    await loading;
+  });
+
+  it('given nothing loaded here but details kept for the account, when the item limit is asked, then it is the kept one, without asking the server', async () => {
+    // Arrange
+    const cache = new MemoryAccountCache();
+    cache.cached = kept(1024);
+    let asked = false;
+    const view = new AccountView({
+      accountId: signedIn,
+      fetch: () => {
+        asked = true;
+        return Promise.resolve(details);
+      },
+      cache,
+    });
+
+    // Act
+    const limit = await view.itemLimit();
+
+    // Assert
+    expect(limit).toBe(1024);
+    expect(asked).toBe(false);
+  });
+
+  it('given the device offline and details kept, when the details are loaded, then the item limit is the kept one', async () => {
+    // Arrange
+    const cache = new MemoryAccountCache();
+    cache.cached = kept(4096);
+    const view = new AccountView({
+      accountId: signedIn,
+      fetch: () => Promise.reject(new RemoteUnavailableError()),
+      cache,
+    });
+    await view.load();
+
+    // Act
+    const limit = await view.itemLimit();
+
+    // Assert
+    expect(limit).toBe(4096);
+  });
+
+  it.each([
+    ['nothing was kept', null],
+    ["the details kept are another account's", kept(1024, '11111111-2222-4333-8444-555555555555')],
+    ['the details kept say no limit', kept(null)],
+  ])('given %s, when the item limit is asked, then it is not known', async (_, cached) => {
+    // Arrange
+    const cache = new MemoryAccountCache();
+    cache.cached = cached;
+    const view = new AccountView({ accountId: signedIn, fetch: () => Promise.resolve(details), cache });
+
+    // Act
+    const limit = await view.itemLimit();
+
+    // Assert
+    expect(limit).toBeNull();
+  });
+
+  it('given a load the server refused and nothing kept, when the item limit is asked, then it is not known', async () => {
+    // Arrange
+    const view = new AccountView({
+      accountId: signedIn,
+      fetch: () => Promise.reject(new SessionEndedError()),
+      cache: new MemoryAccountCache(),
+    });
+    await view.load().catch(() => undefined);
+
+    // Act
+    const limit = await view.itemLimit();
+
+    // Assert
+    expect(limit).toBeNull();
+  });
+
+  it('given details loaded for an account the device has since left, when the item limit is asked, then it is not known', async () => {
+    // Arrange
+    let current: string | null = accountId;
+    const view = new AccountView({
+      accountId: () => Promise.resolve(current),
+      fetch: () => Promise.resolve(details),
+      cache: new MemoryAccountCache(),
+    });
+    await view.load();
+    current = null;
+
+    // Act
+    const limit = await view.itemLimit();
+
+    // Assert
+    expect(limit).toBeNull();
+  });
+
+  it('given the session or the kept details cannot be read, when the item limit is asked, then it is not known', async () => {
+    // Arrange
+    const cache = new MemoryAccountCache();
+    cache.load = () => Promise.reject(new Error('unreadable'));
+    const unreadableCache = new AccountView({ accountId: signedIn, fetch: () => Promise.resolve(details), cache });
+    const unreadableSession = new AccountView({
+      accountId: () => Promise.reject(new Error('no keychain')),
+      fetch: () => Promise.resolve(details),
+      cache: new MemoryAccountCache(),
+    });
+
+    // Act
+    const limits = await Promise.all([unreadableCache.itemLimit(), unreadableSession.itemLimit()]);
+
+    // Assert
+    expect(limits).toEqual([null, null]);
   });
 });
 

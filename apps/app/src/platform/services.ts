@@ -103,7 +103,8 @@ export interface AppServices {
   readonly recordStore: () => Promise<RecordStore>;
   /**
    * The account's details as the account screen shows them (UC-07): from the server with the device session, or,
-   * offline, the ones kept in the device's records (AF-01). Null without a server.
+   * offline, the ones kept in the device's records (AF-01). One view for the app, whose item limit the notes check a
+   * file against before copying it (UC-23 AF-01). Null without a server.
    */
   readonly account: (() => AccountView) | null;
   readonly vaultStore: () => Promise<VaultStore>;
@@ -342,10 +343,28 @@ export function createAppServices({
           device: async () => storedSigningDevice(await secureStorage()),
         });
   const syncOrNone = sync === null ? undefined : syncHandOff(sync);
+  // The account's details (UC-07): one view, so the notes find the item limit of the details it last loaded.
+  const accountView =
+    serverUrl === null
+      ? null
+      : new AccountView({
+          accountId: async () => (await (await deviceSessions()).load())?.accountId ?? null,
+          // Authenticated, on the same client: a refused access token is renewed and the read retried (AF-02).
+          fetch: () => accountsOf(serverUrl).account(),
+          cache: accountCache,
+        });
   const notes =
     sync === null
       ? null
-      : new Notes({ vault: vaultStore, items: syncItems, sync, settings: recordStore, index: noteIndex });
+      : new Notes({
+          vault: vaultStore,
+          items: syncItems,
+          sync,
+          settings: recordStore,
+          index: noteIndex,
+          // A file larger than the account's item limit is refused before it is copied (UC-23 AF-01).
+          ...(accountView === null ? {} : { itemLimit: () => accountView.itemLimit() }),
+        });
   // What signing out, closing the account or an ended session removes from the device's records: the account details
   // kept for the account screen, and the vault's sync records.
   const localData = [
@@ -439,16 +458,7 @@ export function createAppServices({
             desktopClientSecret: buildConfig.googleDesktopClientSecret,
           }) ?? null),
     recordStore,
-    account:
-      serverUrl === null
-        ? null
-        : () =>
-            new AccountView({
-              accountId: async () => (await (await deviceSessions()).load())?.accountId ?? null,
-              // Authenticated, on the same client: a refused access token is renewed and the read retried (AF-02).
-              fetch: () => accountsOf(serverUrl).account(),
-              cache: accountCache,
-            }),
+    account: accountView === null ? null : () => accountView,
     vaultStore,
     secureStorage,
     deviceKeys,

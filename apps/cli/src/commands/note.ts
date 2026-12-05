@@ -1,6 +1,9 @@
 import {
+  AccountView,
   AgentDeviceRefusedError,
   AgentKeyStore,
+  AttachmentTooLargeError,
+  DeviceSessionStore,
   EntryNotFoundError,
   formatBytes,
   NoteIndex,
@@ -8,6 +11,7 @@ import {
   NoteDocument,
   noteForLink,
   Notes,
+  RecordStoreAccountCache,
   tagKey,
   TemplatesFolderNotSetError,
   VaultKeyStore,
@@ -18,6 +22,7 @@ import {
   type NoteSearchResult,
   type OrganizeResult,
   type OutgoingLink,
+  type DeviceSessions,
   type RecordStoreSyncItems,
   type SecureStorage,
   type SyncEngine,
@@ -209,6 +214,7 @@ function notesOver(
   folder: Awaited<ReturnType<Services['openDataFolder']>>,
   sync: Pick<SyncEngine, 'save' | 'rename' | 'item'>,
   items?: RecordStoreSyncItems,
+  itemLimit?: () => Promise<number | null>,
 ): Notes {
   // The notes' links, tags and text are indexed in the data folder's records: each command finds there what earlier
   // ones indexed, and indexes again only the files that changed since, by size and time (UC-21, UC-22), or all of them
@@ -220,7 +226,33 @@ function notesOver(
     sync,
     settings: () => Promise.resolve(folder.store),
     index: () => (index ??= Promise.resolve(new NoteIndex({ vault: folder.vault, store: folder.store }))),
+    ...(itemLimit === undefined ? {} : { itemLimit }),
   });
+}
+
+/**
+ * The account's item limit (UC-23 AF-01): its details read from the server with the device session (UC-07), kept in
+ * the data folder as `mosaic account` keeps them, or, when the server cannot be reached or refuses, the ones kept
+ * there before; null when none are known, and the server's refusal of the upload says the limit instead.
+ */
+async function accountItemLimit(
+  services: Services,
+  storage: SecureStorage,
+  sessions: DeviceSessions,
+  folder: Awaited<ReturnType<Services['openDataFolder']>>,
+): Promise<number | null> {
+  const { signedIn } = services;
+  if (signedIn === null) {
+    return null;
+  }
+  const view = new AccountView({
+    accountId: async () => (await new DeviceSessionStore(storage).load())?.accountId ?? null,
+    fetch: () => signedIn(sessions).account(),
+    cache: new RecordStoreAccountCache(folder.store),
+  });
+  // Not known is no reason to stop: the upload's refusal says the limit then.
+  await view.load().catch(() => undefined);
+  return view.itemLimit();
 }
 
 /** The vault's keys must be on this device to write notes: an agent device keeps no personal notes. */
@@ -341,24 +373,33 @@ function withEmbedAtEnd(text: string, embed: string): string {
 
 /**
  * `mosaic note attach <note> <file>` (UC-23, FR-CL-02): copies the file into the attachments folder under a free name
- * (step 2), adds its embed at the note's end (step 3), then syncs once to upload both. A file larger than the item limit
- * is refused before it is copied once this device knows the limit; the server is the one that knows it, so on the
- * first refusal the file stays on this device, not uploaded, and the command fails saying the limit (AF-01).
- * Unreachable, both wait for the next sync, a warning saying so. An agent device keeps no personal notes: refused.
+ * (step 2), adds its embed at the note's end (step 3), then syncs once to upload both. A file larger than the account's
+ * item limit, read with its details (UC-07) or kept from before, is refused before anything is copied, saying the
+ * limit (AF-01). With no limit known (a server that does not say it, nothing kept) the server's refusal of the upload
+ * says it: the file stays on this device, not uploaded, and the command fails. Both exit 8. Unreachable, both wait for
+ * the next sync, a warning saying so. An agent device keeps no personal notes: refused.
  */
 export async function attachToNote(
   services: Services,
   warn: Warn,
   options: AttachToNoteOptions,
 ): Promise<NoteAttachedReport> {
-  const { engine, items, storage, folder, close } = await openSync(services, warn, 'sync notes');
+  const { engine, items, storage, folder, sessions, close } = await openSync(services, warn, 'sync notes');
   try {
     await requireVault(storage, 'add files to notes');
     const note = await findNote(folder.vault, options.note);
     const name = options.file.replace(/\\/gu, '/').split('/').pop() ?? '';
     const content = await services.noteInput.readFile(options.file);
-    const notes = notesOver(folder, engine, items);
-    const added = await notes.addAttachment({ name, content, note });
+    const itemLimit = await accountItemLimit(services, storage, sessions, folder);
+    const notes = notesOver(folder, engine, items, () => Promise.resolve(itemLimit));
+    const added = await notes.addAttachment({ name, content, note }).catch((error: unknown) => {
+      throw error instanceof AttachmentTooLargeError
+        ? new MosaicError(
+            error.code,
+            `“${name}” is larger than the item limit (${formatBytes(error.limitBytes)}): it was not added.`,
+          )
+        : error;
+    });
     const opened = await notes.open(note);
     await notes.save({
       path: note,

@@ -280,10 +280,16 @@ export interface NotesOptions {
   /** The vault index, which says which item a file is, and the folders that are items (UC-20). */
   items: () => Promise<Pick<RecordStoreSyncItems, 'itemAt' | 'folders' | 'files'>>;
   /**
-   * Saving a note's change or an item's new name, which queues its upload (UC-15), and the item limit the remote said,
-   * when it said one, which an attachment is checked against before it is copied (UC-23 AF-01).
+   * Saving a note's change or an item's new name, which queues its upload (UC-15), and the item limit the remote said
+   * when it last refused an item as too large, which an attachment is checked against too (UC-23 AF-01).
    */
   sync: Pick<SyncEngine, 'save' | 'rename' | 'item'> & Partial<Pick<SyncEngine, 'knownItemLimit'>>;
+  /**
+   * The account's item limit, as its details last said it (UC-07, FR-AC-14: AccountView.itemLimit), which a file added
+   * to a note is checked against before it is copied (UC-23 AF-01); null while not known (offline before any was read,
+   * a server that does not say it), when only the remote's refusals tell it.
+   */
+  itemLimit?: () => Promise<number | null>;
   /** The device's settings, where the templates folder is kept. */
   settings: () => Promise<RecordStore>;
   /** The date a conflict copy is named after. */
@@ -485,8 +491,10 @@ export class Notes {
   /**
    * Adds a file to a note (UC-23 steps 2 and 3, FR-NO-16): copies it into the attachments folder under a name every
    * platform can keep and none in the folder uses (FR-NO-17), as an item of kind `attachment` that waits to upload
-   * (step 4), and answers its embed for the note. A file larger than the item limit the remote said is refused before
-   * anything is copied (AF-01); a write that fails throws AttachmentWriteFailedError saying why.
+   * (step 4), and answers its embed for the note. A file larger than the item limit, once encrypted, is refused before
+   * anything is copied (AF-01): the account's, or the one the remote said when it refused an item, the smaller when both
+   * are known. With neither known, the file is copied and the remote judges it (UC-15 AF-05). A write that fails throws
+   * AttachmentWriteFailedError saying why.
    */
   async addAttachment({ name, content, note }: AddAttachmentInput): Promise<AddedAttachment> {
     const vault = await this.options.vault();
@@ -495,7 +503,7 @@ export class Notes {
     const target = spellFolder(checkFolderPath(await this.attachmentsFolder()), paths, folders);
     const fileName = attachmentName(name, namesIn(target, [...paths, ...folders]));
     const path = target === '' ? fileName : `${target}/${fileName}`;
-    const limit = this.options.sync.knownItemLimit?.() ?? null;
+    const limit = await this.itemLimit();
     if (limit !== null && encryptedItemSize({ kind: ATTACHMENT_KIND, name: path, body: content }) > limit) {
       throw new AttachmentTooLargeError(limit);
     }
@@ -510,6 +518,16 @@ export class Notes {
     }
     const targets = new LinkTargets([...paths, path].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
     return { itemId, path, embed: embedText(path, note, targets) };
+  }
+
+  /** The smallest item limit known (UC-23 AF-01): the account's, the remote's last refusal's, or null for neither. */
+  private async itemLimit(): Promise<number | null> {
+    const account = (await this.options.itemLimit?.().catch(() => null)) ?? null;
+    const remote = this.options.sync.knownItemLimit?.() ?? null;
+    if (account === null || remote === null) {
+      return account ?? remote;
+    }
+    return Math.min(account, remote);
   }
 
   /** The bytes of the file at `path`, an attachment above all, as they are (UC-23 step 3). */

@@ -33,7 +33,7 @@ const DETAILS: AccountDetails = {
   email: 'ada@example.com',
   createdAt: '2026-12-01T09:30:00+00:00',
   plan: null,
-  storage: { storedBytes: 1536, quotaBytes: 5368709120 },
+  storage: { storedBytes: 1536, quotaBytes: 5368709120, itemBytes: null },
 };
 
 interface Setup {
@@ -253,7 +253,7 @@ describe('formatAccount', () => {
 
   it('given no quota, when formatted, then says there is no limit', () => {
     // Act
-    const text = formatAccount({ ...report, storage: { storedBytes: 0, quotaBytes: null } });
+    const text = formatAccount({ ...report, storage: { storedBytes: 0, quotaBytes: null, itemBytes: null } });
 
     // Assert
     expect(text).toContain('Storage:  0 B stored, no limit');

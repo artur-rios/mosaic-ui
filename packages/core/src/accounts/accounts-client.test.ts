@@ -781,7 +781,7 @@ describe('AccountsClient.account', () => {
     email: 'ada@example.com',
     createdAt: '2026-12-01T09:30:00+00:00',
     plan: null,
-    storage: { storedBytes: 0, quotaBytes: null },
+    storage: { storedBytes: 0, quotaBytes: null, itemBytes: null },
   };
 
   it('given a signed-in device, when it reads the account, then gets it with its access token (UC-07 step 2)', async () => {

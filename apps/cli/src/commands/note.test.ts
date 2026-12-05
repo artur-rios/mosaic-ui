@@ -16,6 +16,7 @@ import {
   TemplatesFolderNotSetError,
   VaultKeyStore,
   VaultLockedError,
+  type AccountDetails,
   type AccountDevice,
 } from '@mosaic/core';
 import { createMemoryRecordStore, MemoryRemote, MemorySecureStorage, MemoryVaultStore } from '@mosaic/core/testing';
@@ -24,7 +25,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { exitCodeFor } from '../output';
 import { createFakeServices } from '../testing';
 import type { NoteInput } from '../platform/note-input';
-import type { Services } from '../services';
+import type { Services, SignedInAccounts } from '../services';
 import {
   attachToNote,
   createFolder,
@@ -135,7 +136,15 @@ function noteInputOf(given: Uint8Array, editor: string | null = 'vi') {
 }
 
 async function setup(
-  options: { holds?: Holds; signedIn?: boolean; server?: boolean; interactive?: boolean; noteInput?: NoteInput } = {},
+  options: {
+    holds?: Holds;
+    signedIn?: boolean;
+    server?: boolean;
+    interactive?: boolean;
+    noteInput?: NoteInput;
+    /** What `GET /api/accounts/me` answers (UC-07); by default the server's account endpoints are not expected. */
+    account?: () => Promise<AccountDetails>;
+  } = {},
 ) {
   const remote = new MemoryRemote();
   const contentKey = await randomKey();
@@ -145,8 +154,18 @@ async function setup(
   }
   const phone = await deviceOf(remote, PHONE_ID, contentKey);
   const server = options.server ?? true;
+  const account = options.account;
+  const signedIn =
+    server && account !== undefined
+      ? (): SignedInAccounts => ({
+          signOut: () => Promise.reject(new Error('Not expected.')),
+          account,
+          closeAccount: () => Promise.reject(new Error('Not expected.')),
+        })
+      : null;
   const services = createFakeServices({
     sessions: server ? () => ({ renewSession: () => Promise.reject(new SessionEndedError()) }) : null,
+    signedIn,
     vaultRemote: server ? () => remote : null,
     chooseSecureStorage: () => Promise.resolve({ keychain: 'available', backend: 'keychain', storage: cli.storage }),
     ...(options.noteInput === undefined ? {} : { noteInput: options.noteInput }),
@@ -1260,8 +1279,21 @@ describe('formatNoteTags', () => {
 describe('attachToNote (UC-23, FR-CL-02)', () => {
   const PDF = encoder.encode('%PDF-1.7 a small document');
 
-  async function withNote(text: string, file: Uint8Array = PDF) {
-    const env = await setup({ noteInput: noteInputOf(file).input });
+  const ACCOUNT: AccountDetails = {
+    name: null,
+    email: null,
+    createdAt: '2026-12-01T09:30:00+00:00',
+    plan: null,
+    storage: { storedBytes: 0, quotaBytes: null, itemBytes: null },
+  };
+
+  /** The account's details as the server answers them, with `itemBytes` as its item limit. */
+  function accountLimited(itemBytes: number | null) {
+    return vi.fn(() => Promise.resolve({ ...ACCOUNT, storage: { ...ACCOUNT.storage, itemBytes } }));
+  }
+
+  async function withNote(text: string, file: Uint8Array = PDF, account?: () => Promise<AccountDetails>) {
+    const env = await setup({ noteInput: noteInputOf(file).input, ...(account === undefined ? {} : { account }) });
     await env.cli.engine.save({ kind: 'note', name: 'Trip.md', body: encoder.encode(text) });
     await env.cli.engine.sync();
     return env;
@@ -1348,6 +1380,78 @@ describe('attachToNote (UC-23, FR-CL-02)', () => {
     expect(exitCodeFor('item-too-large')).toBe(8);
     expect(await cli.vault.read('attachments/ticket.pdf')).toEqual(PDF);
   });
+
+  it("given a file larger than the account's item limit, when attached, then it fails with code attachment-too-large saying the limit, exit 8, before anything is copied or uploaded (AF-01)", async () => {
+    // Arrange
+    const account = accountLimited(PDF.length);
+    const { cli, remote, services } = await withNote('# Trip\n', PDF, account);
+    const put = vi.spyOn(remote, 'putItem');
+
+    // Act
+    const act = attachToNote(services, warn, { note: 'Trip', file: 'ticket.pdf' });
+
+    // Assert
+    await expect(act).rejects.toMatchObject({
+      code: 'attachment-too-large',
+      message: `“ticket.pdf” is larger than the item limit (${String(PDF.length)} bytes): it was not added.`,
+    });
+    expect(exitCodeFor('attachment-too-large')).toBe(8);
+    expect(account).toHaveBeenCalledOnce();
+    expect((await cli.vault.list()).map((entry) => entry.path)).toEqual(['Trip.md']);
+    expect(await text(cli.vault, 'Trip.md')).toBe('# Trip\n');
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it("given a file within the account's item limit, when attached, then it is added and uploaded", async () => {
+    // Arrange
+    const { cli, services } = await withNote('', PDF, accountLimited(2 * 1024 * 1024));
+
+    // Act
+    const report = await attachToNote(services, warn, { note: 'Trip', file: 'ticket.pdf' });
+
+    // Assert
+    expect(report.synced).toBe(true);
+    expect(await cli.vault.read('attachments/ticket.pdf')).toEqual(PDF);
+  });
+
+  it("given the account's details read before and the server unreachable now, when a file larger than the kept item limit is attached, then it is refused before it is copied", async () => {
+    // Arrange
+    let online = true;
+    const account = vi.fn(() =>
+      online
+        ? Promise.resolve({ ...ACCOUNT, storage: { ...ACCOUNT.storage, itemBytes: PDF.length } })
+        : Promise.reject(new RemoteUnavailableError()),
+    );
+    const { cli, services } = await withNote('', PDF, account);
+    await attachToNote(services, warn, { note: 'Trip', file: 'small.pdf' }).catch(() => undefined);
+    online = false;
+
+    // Act
+    const act = attachToNote(services, warn, { note: 'Trip', file: 'ticket.pdf' });
+
+    // Assert
+    await expect(act).rejects.toMatchObject({ code: 'attachment-too-large' });
+    expect((await cli.vault.list()).map((entry) => entry.path)).toEqual(['Trip.md']);
+  });
+
+  it.each([
+    ['the server does not say it (an older server)', () => Promise.resolve(ACCOUNT)],
+    ['the details cannot be read', () => Promise.reject(new RemoteUnavailableError())],
+  ])(
+    "given the account's item limit not known because %s, when attached, then the file is copied and the server's refusal says the limit (UC-15 AF-05)",
+    async (_, account) => {
+      // Arrange
+      const { cli, remote, services } = await withNote('# Trip\n', PDF, account);
+      remote.failNext('putItem', new ItemTooLargeError(PDF.length + 100, 2 * 1024 * 1024, false));
+
+      // Act
+      const act = attachToNote(services, warn, { note: 'Trip', file: 'ticket.pdf' });
+
+      // Assert
+      await expect(act).rejects.toMatchObject({ code: 'item-too-large' });
+      expect(await cli.vault.read('attachments/ticket.pdf')).toEqual(PDF);
+    },
+  );
 
   it('given the server unreachable, when attached, then both wait on this device and a warning says so', async () => {
     // Arrange
