@@ -248,3 +248,20 @@ describe('createNotesStore opening files that are not notes (UC-23 AF-03)', () =
     expect(notesStore.getState().linkNotice).toEqual({ kind: 'cannot-open', path: 'data.zip' });
   });
 });
+
+describe('createNotesStore never starting programs (UC-23 AF-03)', () => {
+  it('given a link to a program in the vault, when followed, then it is not opened and it says why', async () => {
+    // Arrange
+    const openFile = vi.fn(() => Promise.resolve());
+    const notesStore = await opened({ openFile });
+    await vault.write('setup.exe', new Uint8Array([1]));
+    await notesStore.getState().refresh();
+
+    // Act
+    await notesStore.getState().follow({ path: 'setup.exe', subpath: null });
+
+    // Assert
+    expect(openFile).not.toHaveBeenCalled();
+    expect(notesStore.getState().linkNotice).toEqual({ kind: 'program', path: 'setup.exe' });
+  });
+});

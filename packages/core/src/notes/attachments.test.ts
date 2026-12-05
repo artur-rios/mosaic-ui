@@ -4,6 +4,7 @@ import {
   attachmentName,
   embedKindOf,
   embedText,
+  isProgramFile,
   mediaTypeOf,
   pastedImageName,
   AttachmentTooLargeError,
@@ -223,4 +224,41 @@ describe('AttachmentTooLargeError', () => {
     expect(error.limitBytes).toBe(52_428_800);
     expect(error.message).toBe('The file is larger than the item limit (50 MB): it was not added.');
   });
+});
+
+describe('isProgramFile', () => {
+  it.each([
+    'setup.exe',
+    'Tools/install.MSI',
+    'run.bat',
+    'run.cmd',
+    'script.ps1',
+    'macro.vbs',
+    'app.js',
+    'link.lnk',
+    'page.hta',
+    'tool.jar',
+    'App.AppImage',
+    'launcher.desktop',
+    'build.sh',
+    'app.apk',
+    'tool.py',
+  ])('given %s, a file the system would run, when checked, then it is a program', (path) => {
+    // Act
+    const program = isProgramFile(path);
+
+    // Assert
+    expect(program).toBe(true);
+  });
+
+  it.each(['data.zip', 'paper.pdf', 'photo.png', 'notes.txt', 'Readme', 'sheet.xlsx', 'exe', 'archive.exe.zip'])(
+    'given %s, a document, when checked, then it is not a program',
+    (path) => {
+      // Act
+      const program = isProgramFile(path);
+
+      // Assert
+      expect(program).toBe(false);
+    },
+  );
 });

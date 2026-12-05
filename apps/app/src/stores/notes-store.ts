@@ -10,6 +10,7 @@ import {
   findSubpath,
   isMosaicError,
   isNotePath,
+  isProgramFile,
   LinkTargets,
   noteForLink,
   noteHeadings,
@@ -85,7 +86,9 @@ export type LinkNotice =
   | { kind: 'not-a-note'; path: string }
   | { kind: 'not-in-vault'; path: string }
   /** UC-23 AF-03: a file that is not a note, which the system could not open. */
-  | { kind: 'cannot-open'; path: string };
+  | { kind: 'cannot-open'; path: string }
+  /** A program, an installer or a script: the app never starts one (UC-23 AF-03). */
+  | { kind: 'program'; path: string };
 
 /**
  * Why a file was not added to the open note (UC-23), named by the file: it is larger than the server's item limit
@@ -752,6 +755,10 @@ export function createNotesStore({
         if (!isNotePath(target)) {
           if (openFile === undefined) {
             set({ linkNotice: { kind: 'not-a-note', path: target } });
+            return;
+          }
+          if (isProgramFile(target)) {
+            set({ linkNotice: { kind: 'program', path: target } });
             return;
           }
           try {

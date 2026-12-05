@@ -264,6 +264,33 @@ describe('createAppServices', () => {
   });
 });
 
+describe('createAppServices: opening files of the vault (UC-23 AF-03)', () => {
+  it('given a platform that opens files, when a file is opened, then it is opened from the vault store', async () => {
+    // Arrange
+    const platform = memoryPlatform();
+    const opened: { vault: unknown; path: string }[] = [];
+    platform.openVaultFile = (vault, path) => {
+      opened.push({ vault, path });
+      return Promise.resolve();
+    };
+    const services = createAppServices({ version: '0.1.0', buildConfig: BUILD, platform });
+
+    // Act
+    await services.openFile?.('attachments/data.zip');
+
+    // Assert
+    expect(opened).toEqual([{ vault: await services.vaultStore(), path: 'attachments/data.zip' }]);
+  });
+
+  it('given a platform that opens no files, when composed, then there is no way to open one', () => {
+    // Act
+    const services = createAppServices({ version: '0.1.0', buildConfig: BUILD, platform: memoryPlatform() });
+
+    // Assert
+    expect(services.openFile).toBeNull();
+  });
+});
+
 describe('createAppServices: the device session (UC-05)', () => {
   const stored = {
     accountId: 'account',

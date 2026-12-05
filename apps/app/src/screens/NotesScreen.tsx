@@ -568,6 +568,8 @@ export function describeLinkNotice(notice: LinkNotice): string {
       return `“${notice.path}” is not in the vault.`;
     case 'cannot-open':
       return `“${notice.path}” cannot be opened: no app on this device opens it.`;
+    case 'program':
+      return `“${notice.path}” is a program or a script: Mosaic does not start programs from the vault.`;
   }
 }
 

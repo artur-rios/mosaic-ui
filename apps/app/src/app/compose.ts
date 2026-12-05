@@ -136,7 +136,11 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
   // Managing the account's devices (UC-14), from the account screen.
   const devices = createDevicesStore({ management: services.deviceManagement });
   // The vault's notes (UC-18): read again whenever a sync brought other devices' changes.
-  const notes = createNotesStore({ notes: services.notes, sync: services.sync });
+  const notes = createNotesStore({
+    notes: services.notes,
+    sync: services.sync,
+    ...(services.openFile === null ? {} : { openFile: services.openFile }),
+  });
   // The vault's search (UC-22): the web version's covers only the notes the browser has downloaded (AF-02).
   const search = createSearchStore({ notes: services.notes, web: services.platform === 'web' });
   // Once the device holds no session, the sign-in screens start over rather than lead on to the vault as they did.

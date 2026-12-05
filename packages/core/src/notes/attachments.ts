@@ -73,6 +73,75 @@ export function embedKindOf(path: string): EmbedKind {
   return Object.hasOwn(MEDIA_TYPES, extension) ? 'image' : 'other';
 }
 
+/**
+ * Extensions of files the system runs rather than shows: programs, installers, scripts and shortcuts to them, on Windows,
+ * Linux and Android. The installed apps never open these with the system (UC-23 AF-03): a file that came from the
+ * vault is no program to start. The desktop shell checks again (src-tauri/crates/mosaic-open), which must list the same.
+ */
+const PROGRAM_EXTENSIONS: ReadonlySet<string> = new Set([
+  'apk',
+  'app',
+  'appimage',
+  'appx',
+  'appxbundle',
+  'bat',
+  'bin',
+  'cmd',
+  'com',
+  'cpl',
+  'deb',
+  'desktop',
+  'dll',
+  'exe',
+  'gadget',
+  'hta',
+  'inf',
+  'ins',
+  'isp',
+  'jar',
+  'js',
+  'jse',
+  'ksh',
+  'lnk',
+  'msc',
+  'msi',
+  'msix',
+  'msixbundle',
+  'msp',
+  'mst',
+  'pif',
+  'ps1',
+  'ps1xml',
+  'ps2',
+  'psc1',
+  'psm1',
+  'py',
+  'pyc',
+  'pyw',
+  'reg',
+  'rpm',
+  'run',
+  'scf',
+  'scr',
+  'sct',
+  'sh',
+  'shb',
+  'url',
+  'vb',
+  'vbe',
+  'vbs',
+  'ws',
+  'wsc',
+  'wsf',
+  'wsh',
+  'xbap',
+]);
+
+/** Whether the file at `path` is one the system would run (a program, an installer, a script): never opened. */
+export function isProgramFile(path: string): boolean {
+  return PROGRAM_EXTENSIONS.has(extensionOf(path));
+}
+
 /** The media type of the file at `path` as the web view reads it; `application/octet-stream` for any other. */
 export function mediaTypeOf(path: string): string {
   const extension = extensionOf(path);

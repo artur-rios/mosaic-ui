@@ -74,6 +74,11 @@ export interface PlatformAdapters {
    * browser's tabs); none where the app has one window.
    */
   sessionLock?: ExclusiveLock;
+  /**
+   * Opens a file of the vault with the system (UC-23 AF-03): in its app on Windows, Linux and Android, as a download on
+   * the web.
+   */
+  openVaultFile?: (vault: VaultStore, path: string) => Promise<void>;
 }
 
 /** Everything the screens and stores reach the platform and the remotes through, made once at start. */
@@ -141,6 +146,8 @@ export interface AppServices {
    * note syncs as an item, so there are none without a server, until UC-54 lets a vault be kept on the device.
    */
   readonly notes: (() => Notes) | null;
+  /** Opens the vault's file at `path` with the system (UC-23 AF-03); null where the platform cannot. */
+  readonly openFile: ((path: string) => Promise<void>) | null;
   /**
    * Managing the account's devices (UC-14) on the configured server: the list, and removing another device. Null without
    * a server, until a folder or a drive carries a signed device list (UC-56 to UC-58).
@@ -457,6 +464,12 @@ export function createAppServices({
     live: serverUrl === null ? null : () => liveOf(serverUrl),
     sync,
     notes: notes === null ? null : () => notes,
+    openFile:
+      platform.openVaultFile === undefined
+        ? null
+        : async (path) => {
+            await platform.openVaultFile?.(await vaultStore(), path);
+          },
     deviceManagement:
       serverUrl === null
         ? null
