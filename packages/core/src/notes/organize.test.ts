@@ -408,3 +408,38 @@ describe('Notes organizing, interrupted (UC-20)', () => {
     expect(await paths()).toEqual(['Plan.md']);
   });
 });
+
+describe('Notes.entry (UC-20)', () => {
+  it.each([
+    ['projects/idea.md', 'note', 'Projects/Idea.md'],
+    ['PROJECTS', 'folder', 'Projects'],
+    ['/Projects/', 'folder', 'Projects'],
+    ['Projects/pic.png', 'file', 'Projects/pic.png'],
+    ['Empty', 'folder', 'Empty'],
+  ])('given %s, when looked up, then it is a %s spelled as the vault spells it', async (given, kind, path) => {
+    // Arrange
+    await note('Projects/Idea.md', '');
+    await vault.write('Projects/pic.png', new Uint8Array([1]));
+    await notes.createFolder('Empty');
+
+    // Act
+    const entry = await notes.entry(given);
+
+    // Assert
+    expect(entry).toEqual({ kind, path });
+  });
+
+  it.each([['Nothing'], [''], ['Projects/Idea.md/x']])(
+    'given %j, when looked up, then nothing is there',
+    async (given) => {
+      // Arrange
+      await note('Projects/Idea.md', '');
+
+      // Act
+      const looking = notes.entry(given);
+
+      // Assert
+      await expect(looking).rejects.toBeInstanceOf(EntryNotFoundError);
+    },
+  );
+});

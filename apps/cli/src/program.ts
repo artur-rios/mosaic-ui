@@ -24,8 +24,15 @@ import { formatRenewSession, renewSession } from './commands/session';
 import { formatSignIn, signIn, type SignInOptions } from './commands/sign-in';
 import { formatSignOut, signOut, type SignOutOptions } from './commands/sign-out';
 import {
+  createFolder,
   createNote,
   editNote,
+  formatFolderCreated,
+  formatOrganized,
+  moveFolder,
+  moveNote,
+  renameFolder,
+  renameNote,
   formatNoteCreated,
   formatNoteEdited,
   formatNoteTemplates,
@@ -431,6 +438,119 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     .addHelpText('after', ['', 'Examples:', '  mosaic note templates-folder Templates'].join('\n'))
     .action(async (folder: string) => {
       output.result(await setTemplatesFolder(services, folder), formatTemplatesFolder);
+    });
+
+  const organizeHelp = [
+    'Links and embeds to what moved, in every note of the vault folder, are rewritten to follow it: only their link',
+    'text changes, every other byte of those notes staying as it was. A name taken in the target folder, in any case,',
+    'or one the vault cannot hold exits 2 saying why. Unreachable, the change waits on this device and uploads at the',
+    'next `mosaic sync`.',
+  ];
+  const warnOf = (code: string, message: string) => {
+    output.warning(code, message);
+  };
+
+  note
+    .command('rename')
+    .description('rename a note in its folder; links to it in other notes follow, then sync once (UC-20)')
+    .argument('<note>', 'the note\'s path in the vault folder, "/"-separated; ".md" and the case are optional')
+    .argument('<name>', 'its new name; ".md" is added when missing')
+    .addHelpText(
+      'after',
+      [
+        '',
+        ...organizeHelp,
+        '',
+        'Examples:',
+        '  mosaic note rename Idea Plan',
+        '  mosaic note rename Projects/Idea Plan --json',
+      ].join('\n'),
+    )
+    .action(async (given: string, name: string) => {
+      output.result(await renameNote(services, warnOf, { note: given, name }), formatOrganized);
+    });
+
+  note
+    .command('move')
+    .description('move a note into another folder; links to it in other notes follow, then sync once (UC-20)')
+    .argument('<note>', 'the note\'s path in the vault folder, "/"-separated; ".md" and the case are optional')
+    .argument('<folder>', 'the folder it goes in, "/"-separated, made if missing; "/" is the top of the vault')
+    .addHelpText(
+      'after',
+      [
+        '',
+        ...organizeHelp,
+        '',
+        'Examples:',
+        '  mosaic note move Inbox/Idea Projects',
+        '  mosaic note move Projects/Idea / --json',
+      ].join('\n'),
+    )
+    .action(async (given: string, folder: string) => {
+      output.result(await moveNote(services, warnOf, { note: given, folder }), formatOrganized);
+    });
+
+  const folder = program.command('folder').description("the vault folder's folders: made, renamed and moved (UC-20)");
+
+  folder
+    .command('create')
+    .description('create an empty folder in the vault folder, then sync once so every device has it (UC-20)')
+    .argument('<path>', 'the folder, "/"-separated; the folders holding it are made if missing')
+    .addHelpText(
+      'after',
+      [
+        '',
+        'A name cannot be empty, hold \\ / : * ? " < > | or control characters, be a name Windows reserves, end with a',
+        "space or a period, or be another file's or folder's name in its folder in any case: it exits 2 saying why.",
+        '',
+        'Examples:',
+        '  mosaic folder create Projects',
+        '  mosaic folder create Work/Reviews --json',
+      ].join('\n'),
+    )
+    .action(async (path: string) => {
+      output.result(await createFolder(services, warnOf, path), formatFolderCreated);
+    });
+
+  folder
+    .command('rename')
+    .description('rename a folder, everything in it with it; links to all of it follow, then sync once (UC-20)')
+    .argument('<folder>', 'the folder\'s path in the vault folder, "/"-separated, in any case')
+    .argument('<name>', 'its new name')
+    .addHelpText(
+      'after',
+      [
+        '',
+        ...organizeHelp,
+        '',
+        'Examples:',
+        '  mosaic folder rename Projects Work',
+        '  mosaic folder rename Work/Old Archive --json',
+      ].join('\n'),
+    )
+    .action(async (given: string, name: string) => {
+      output.result(await renameFolder(services, warnOf, { folder: given, name }), formatOrganized);
+    });
+
+  folder
+    .command('move')
+    .description('move a folder, everything in it with it, into another; links follow, then sync once (UC-20)')
+    .argument('<folder>', 'the folder\'s path in the vault folder, "/"-separated, in any case')
+    .argument('<to>', 'the folder it goes in, made if missing; "/" is the top of the vault; never itself or inside it')
+    .addHelpText(
+      'after',
+      [
+        '',
+        ...organizeHelp,
+        'A folder cannot go into itself or a folder inside it: that exits 2.',
+        '',
+        'Examples:',
+        '  mosaic folder move Projects Archive',
+        '  mosaic folder move Archive/Projects / --json',
+      ].join('\n'),
+    )
+    .action(async (given: string, to: string) => {
+      output.result(await moveFolder(services, warnOf, { folder: given, to }), formatOrganized);
     });
 
   const vault = program.command('vault').description('the vault of the account this CLI is signed in to');

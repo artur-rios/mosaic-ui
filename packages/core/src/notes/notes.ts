@@ -22,7 +22,15 @@ import {
   sameEntryName,
 } from './entry-names';
 import { NoteDocument } from './note-document';
-import { isShownPath, namesIn, spellFolder, VaultOrganizer, type CreatedFolder, type OrganizeResult } from './organize';
+import {
+  isShownPath,
+  namesIn,
+  spellFolder,
+  VaultOrganizer,
+  type CreatedFolder,
+  type Entry,
+  type OrganizeResult,
+} from './organize';
 
 /** A file of the vault as the file tree shows it: a note by its name without `.md`, any other file by its name. */
 export interface VaultTreeFile {
@@ -331,6 +339,11 @@ export class Notes {
       (await vault.list()).map((entry) => entry.path),
       folders,
     );
+  }
+
+  /** The file or folder at `path`, in any case, and what it is; EntryNotFoundError when nothing is there. */
+  entry(path: string): Promise<Entry> {
+    return this.organizer.locate(path);
   }
 
   /** Makes an empty folder (UC-20, FR-NO-09): `path` is its parent's path and its name. AF-01 as for a note. */

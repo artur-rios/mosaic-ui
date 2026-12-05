@@ -1,6 +1,7 @@
 import {
   AgentDeviceRefusedError,
   AgentKeyStore,
+  EntryNotFoundError,
   MosaicError,
   NoteDocument,
   Notes,
@@ -8,6 +9,7 @@ import {
   VaultKeyStore,
   VaultLockedError,
   type NoteSaveResult,
+  type OrganizeResult,
   type RecordStoreSyncItems,
   type SecureStorage,
   type SyncEngine,
@@ -83,6 +85,34 @@ export class NoteNotFoundError extends MosaicError {
   constructor(message: string) {
     super('note-not-found', message);
   }
+}
+
+/** `mosaic folder create --json`'s shape: kept within a major version (NFR-24). */
+export interface FolderCreatedReport {
+  itemId: string;
+  /** The folder's path in the vault folder, `/`-separated, its parent spelled as the vault spells it. */
+  path: string;
+  /** Whether the sync after it uploaded it; else it waits on this device for the next one. */
+  synced: boolean;
+}
+
+/**
+ * `mosaic note rename|move` and `mosaic folder rename|move --json`'s shape: kept within a major version (NFR-24). Paths
+ * only, never a note's text.
+ */
+export interface OrganizedReport {
+  /** What was renamed or moved: a note, another file, or a folder. */
+  kind: OrganizeResult['kind'];
+  from: string;
+  to: string;
+  /** Every file that moved, by its path before and after; empty when nothing changed. */
+  moved: { from: string; to: string }[];
+  /** The notes whose links and embeds were rewritten to follow, by their path now. */
+  updated: string[];
+  /** How many links and embeds were rewritten. */
+  links: number;
+  /** Whether the sync after it uploaded the change; else it waits on this device for the next one. */
+  synced: boolean;
 }
 
 const SET_ONE = 'set one with `mosaic note templates-folder <folder>`';
@@ -210,8 +240,13 @@ export async function editNote(services: Services, warn: Warn, options: EditNote
 }
 
 /** Syncs once after a note was created or saved: whether it went up, else a warning without its name or text. */
-async function uploaded(engine: SyncEngine, warn: Warn, done: 'created' | 'saved'): Promise<boolean> {
-  const pending = 'the note waits on this device and uploads at the next sync (`mosaic sync`).';
+async function uploaded(
+  engine: SyncEngine,
+  warn: Warn,
+  done: 'created' | 'saved' | 'renamed' | 'moved',
+  subject: 'note' | 'folder' = 'note',
+): Promise<boolean> {
+  const pending = `the ${subject} waits on this device and uploads at the next sync (\`mosaic sync\`).`;
   try {
     const done = await engine.sync();
     if (done.state.status === 'offline') {
@@ -224,9 +259,126 @@ async function uploaded(engine: SyncEngine, warn: Warn, done: 'created' | 'saved
     }
     return true;
   } catch (error) {
-    warn('sync-pending', `${describeError(error).message} The note was ${done}: ${pending}`);
+    warn('sync-pending', `${describeError(error).message} The ${subject} was ${done}: ${pending}`);
     return false;
   }
+}
+
+/** Runs one organizing command over an unlocked full device's vault, then `report` syncs once (UC-20). */
+async function organizing<T, R>(
+  services: Services,
+  warn: Warn,
+  action: string,
+  work: (notes: Notes, vault: VaultStore) => Promise<T>,
+  report: (result: T, engine: SyncEngine) => Promise<R>,
+): Promise<R> {
+  const { engine, items, storage, folder, close } = await openSync(services, warn, 'sync notes');
+  try {
+    await requireVault(storage, action);
+    return await report(await work(notesOver(folder, engine, items), folder.vault), engine);
+  } finally {
+    close();
+  }
+}
+
+/** A rename or move run, then one sync when anything moved. */
+function organizedReport(
+  services: Services,
+  warn: Warn,
+  action: string,
+  work: (notes: Notes, vault: VaultStore) => Promise<OrganizeResult>,
+): Promise<OrganizedReport> {
+  return organizing(services, warn, action, work, async (result, engine) => {
+    const subject = result.kind === 'folder' ? 'folder' : 'note';
+    const done = folderOf(result.from) === folderOf(result.to) ? 'renamed' : 'moved';
+    return {
+      kind: result.kind,
+      from: result.from,
+      to: result.to,
+      moved: result.moved,
+      updated: result.updated,
+      links: result.links,
+      synced: result.moved.length === 0 ? true : await uploaded(engine, warn, done, subject),
+    };
+  });
+}
+
+function folderOf(path: string): string {
+  return path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
+}
+
+/** The folder `given` names, spelled as the vault spells it: one that is a file, or nothing, is not found. */
+async function findFolder(notes: Notes, given: string): Promise<string> {
+  const entry = await notes.entry(given).catch((error: unknown) => {
+    throw error instanceof EntryNotFoundError
+      ? new EntryNotFoundError(`No folder in the vault folder is at “${given}”.`)
+      : error;
+  });
+  if (entry.kind !== 'folder') {
+    throw new EntryNotFoundError(`“${given}” is a file, not a folder: use \`mosaic note\` for a note.`);
+  }
+  return entry.path;
+}
+
+/**
+ * `mosaic folder create` (UC-20 step 1): an empty folder in the vault folder, its parents made with it, then one sync
+ * so the other devices have it while it is empty. AF-01 as for a note's name. An agent device is refused.
+ */
+export function createFolder(services: Services, warn: Warn, path: string): Promise<FolderCreatedReport> {
+  return organizing(
+    services,
+    warn,
+    'create folders',
+    (notes) => notes.createFolder(path),
+    async (created, engine) => ({ ...created, synced: await uploaded(engine, warn, 'created', 'folder') }),
+  );
+}
+
+/**
+ * `mosaic note rename` (UC-20): a note's new name in its folder, `.md` optional, the same item renamed; every link and
+ * embed to it in other notes follows, only their link text changing. Then one sync.
+ */
+export function renameNote(
+  services: Services,
+  warn: Warn,
+  options: { note: string; name: string },
+): Promise<OrganizedReport> {
+  return organizedReport(services, warn, 'rename notes', async (notes, vault) =>
+    notes.rename(await findNote(vault, options.note), options.name),
+  );
+}
+
+/** `mosaic note move` (UC-20): a note into another folder (`/`: the vault's top), made when new; its links follow. */
+export function moveNote(
+  services: Services,
+  warn: Warn,
+  options: { note: string; folder: string },
+): Promise<OrganizedReport> {
+  return organizedReport(services, warn, 'move notes', async (notes, vault) =>
+    notes.move(await findNote(vault, options.note), options.folder),
+  );
+}
+
+/** `mosaic folder rename` (UC-20): a folder's new name, everything in it moving with it; links to all of it follow. */
+export function renameFolder(
+  services: Services,
+  warn: Warn,
+  options: { folder: string; name: string },
+): Promise<OrganizedReport> {
+  return organizedReport(services, warn, 'rename folders', async (notes) =>
+    notes.rename(await findFolder(notes, options.folder), options.name),
+  );
+}
+
+/** `mosaic folder move` (UC-20): a folder into another (`/`: the vault's top); never into itself or inside it (AF-02). */
+export function moveFolder(
+  services: Services,
+  warn: Warn,
+  options: { folder: string; to: string },
+): Promise<OrganizedReport> {
+  return organizedReport(services, warn, 'move folders', async (notes) =>
+    notes.move(await findFolder(notes, options.folder), options.to),
+  );
 }
 
 /** `mosaic note templates` (FR-NO-03): the templates folder and its templates, read from the data folder only. */
@@ -275,6 +427,22 @@ export function formatNoteEdited(report: NoteEditedReport): string {
   return report.conflictCopy === null
     ? saved
     : `${saved} It had changed on the same lines: that version is ${report.conflictCopy}.`;
+}
+
+export function formatFolderCreated(report: FolderCreatedReport): string {
+  return report.synced ? `Created the folder ${report.path} and uploaded it.` : `Created the folder ${report.path}.`;
+}
+
+function plural(count: number, word: string): string {
+  return `${String(count)} ${word}${count === 1 ? '' : 's'}`;
+}
+
+export function formatOrganized(report: OrganizedReport): string {
+  const verb = folderOf(report.from) === folderOf(report.to) ? 'Renamed' : 'Moved';
+  const done = `${verb} ${report.from} to ${report.to}${report.synced ? ' and uploaded it' : ''}.`;
+  return report.links === 0
+    ? done
+    : `${done} ${plural(report.links, 'link')} updated in ${plural(report.updated.length, 'note')}.`;
 }
 
 export function formatNoteTemplates(report: NoteTemplatesReport): string {

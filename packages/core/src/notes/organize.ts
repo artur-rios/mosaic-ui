@@ -176,7 +176,7 @@ async function hashOf(bytes: Uint8Array): Promise<string> {
 }
 
 /** A file or folder of the vault, as it is spelled there. */
-interface Entry {
+export interface Entry {
   kind: EntryKind;
   path: string;
 }
@@ -306,8 +306,8 @@ export class VaultOrganizer {
     return { files, folders };
   }
 
-  /** The file or folder at `path`, compared without case, spelled as the vault spells it. */
-  private async locate(path: string): Promise<Entry> {
+  /** The file or folder at `path`, compared without case, spelled as the vault spells it; EntryNotFoundError if none. */
+  async locate(path: string): Promise<Entry> {
     const wanted = path.replace(/\\/gu, '/').replace(/^\/+|\/+$/gu, '');
     if (wanted === '') {
       throw new EntryNotFoundError();

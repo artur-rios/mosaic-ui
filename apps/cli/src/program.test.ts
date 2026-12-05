@@ -1388,4 +1388,51 @@ describe('mosaic note (UC-18)', () => {
       error: { code: 'usage', message: expect.stringContaining('--stdin') as string },
     });
   });
+
+  it('given note --help and folder --help, when run, then list the organizing commands (UC-20)', async () => {
+    const notes = await mosaic(['note', '--help']);
+    const folders = await mosaic(['folder', '--help']);
+
+    expect(notes.stdout).toMatch(/rename[\s\S]*move|move[\s\S]*rename/u);
+    expect(folders.exitCode).toBe(0);
+    expect(folders.stdout).toContain('Usage: mosaic folder [options] [command]');
+    for (const command of ['create', 'rename', 'move']) {
+      expect(folders.stdout).toContain(command);
+    }
+  });
+
+  it('given a folder created, a note moved into it and the folder renamed with --json, when run, then each prints what it did and links follow (UC-20)', async () => {
+    // Arrange
+    const { services, vault } = await noteServices();
+    await mosaic(['note', 'create', 'Idea'], services);
+    await mosaic(['note', 'create', 'Index'], services);
+    await vault.write('Index.md', new TextEncoder().encode('[[Idea]]'));
+
+    // Act
+    const created = await mosaic(['folder', 'create', 'Projects', '--json'], services);
+    const moved = await mosaic(['note', 'move', 'Idea', 'Projects', '--json'], services);
+    const renamed = await mosaic(['folder', 'rename', 'Projects', 'Work', '--json'], services);
+    const note = await mosaic(['note', 'rename', 'Work/Idea', 'Plan'], services);
+
+    // Assert
+    expect([created.exitCode, moved.exitCode, renamed.exitCode, note.exitCode]).toEqual([0, 0, 0, 0]);
+    expect(JSON.parse(created.stdout)).toMatchObject({ path: 'Projects', synced: true });
+    expect(JSON.parse(moved.stdout)).toMatchObject({ kind: 'note', to: 'Projects/Idea.md' });
+    expect(JSON.parse(renamed.stdout)).toMatchObject({ kind: 'folder', from: 'Projects', to: 'Work' });
+    expect(note.stdout).toBe('Renamed Work/Idea.md to Work/Plan.md and uploaded it. 1 link updated in 1 note.\n');
+    expect(new TextDecoder().decode(await vault.read('Index.md'))).toBe('[[Plan]]');
+  });
+
+  it('given a folder moved into itself, when folder move runs with --json, then fails with folder-into-itself and exits 2 (AF-02)', async () => {
+    // Arrange
+    const { services } = await noteServices();
+    await mosaic(['note', 'create', 'Idea', '--folder', 'Work/Sub'], services);
+
+    // Act
+    const result = await mosaic(['folder', 'move', 'Work', 'Work/Sub', '--json'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(EXIT_CODES.usage);
+    expect(JSON.parse(result.stderr)).toMatchObject({ error: { code: 'folder-into-itself' } });
+  });
 });
