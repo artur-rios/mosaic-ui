@@ -1,0 +1,753 @@
+import { AgentDeviceRefusedError } from '../accounts/errors';
+import type { PendingUploads } from '../accounts/sign-out';
+import type { AccountDevice } from '../devices/devices';
+import { sameBytes } from '../encoding';
+import { MosaicError } from '../errors';
+import { VaultLockedError } from '../pairing/errors';
+import { systemClock, type Clock } from '../platform/clock';
+import {
+  ItemTooLargeError,
+  QuotaExceededError,
+  RemoteConflictError,
+  RemoteTimeoutError,
+  RemoteUnauthorizedError,
+  RemoteUnavailableError,
+  SubscriptionRequiredError,
+} from '../remotes/errors';
+import type { LiveConnection, Unsubscribe } from '../remotes/live-connection';
+import type { ItemRevision, Remote } from '../remotes/remote';
+import { randomUuid } from '../vault/content-keys';
+import { decryptItem, encryptItem, ItemUnreadableError, type ItemPlaintext } from './item-envelope';
+import { BUILT_IN_ITEM_KINDS, mergeItems, type ItemKinds } from './item-merge';
+import { checkRevision } from './revision-check';
+import { signRevision } from './revision-signature';
+import type { DownloadRejection, LocalItem, SyncItems, UploadFailure } from './sync-items';
+
+/** The content keys this device holds: every one on a full device, its projects' on an agent device. */
+export interface ContentKeyRing {
+  keys: ReadonlyMap<string, Uint8Array>;
+  /** The key of items outside a project, which a new item uses unless it names one; null on an agent device. */
+  personalKeyId: string | null;
+}
+
+/** This device as sync signs with it: its identifier on the remote and its Ed25519 secret key (FR-SY-20). */
+export interface SigningDevice {
+  id: string;
+  signingPrivateKey: Uint8Array;
+}
+
+/**
+ * The sync state the app shows (UC-15 step 5): synced, syncing, offline with changes queued (AF-02), failing with why
+ * (AF-04, AF-05, AF-09, AF-10, or a session that ended), or locked while the vault's keys are not on the device.
+ */
+export type SyncStatus = 'idle' | 'synced' | 'syncing' | 'offline' | 'failing' | 'locked';
+
+export type SyncFailureReason = UploadFailure | 'signed-out';
+
+export interface SyncFailure {
+  reason: SyncFailureReason;
+  /** The item an item's own failure is about, by its name (AF-05: which file is too large). */
+  itemName?: string;
+  storedBytes?: number | null;
+  quotaBytes?: number | null;
+  itemBytes?: number | null;
+  /** Whether the server takes payments, so the app offers its plans (UC-72, UC-73). */
+  paymentsEnabled?: boolean;
+}
+
+export interface SyncState {
+  status: SyncStatus;
+  /** How many changes wait to upload. */
+  pending: number;
+  /** How many downloaded revisions were rejected (AF-08) or could not be read here. */
+  rejected: number;
+  failure: SyncFailure | null;
+  lastSyncedAt: Date | null;
+}
+
+/** What one sync did. */
+export interface SyncReport {
+  /** Revisions downloaded and applied. */
+  pulled: number;
+  /** Changes uploaded. */
+  pushed: number;
+  /** Items merged with another device's change (AF-01). */
+  merged: number;
+  /** Conflict copies made (UC-16). */
+  conflictCopies: number;
+  /** Revisions rejected or unreadable. */
+  rejected: number;
+  /** Changes still waiting. */
+  pending: number;
+  state: SyncState;
+}
+
+/** A change to save: a new item when it names none. */
+export interface ItemChangeInput {
+  itemId?: string;
+  kind: string;
+  name: string;
+  body: Uint8Array;
+  /** The content key: the personal key when absent and the item is new; required on an agent device. */
+  contentKeyId?: string;
+  trashedAt?: Date | null;
+}
+
+/** An item names a content key this device does not hold (an agent device saving outside its projects). */
+export class ContentKeyUnavailableError extends MosaicError {
+  constructor() {
+    super('content-key-unavailable', 'This device holds no such content key: choose one of its projects.');
+  }
+}
+
+export interface SyncEngineOptions {
+  remote: () => Remote;
+  items: () => Promise<SyncItems>;
+  /** The vault's content keys on this device; null while it holds none (locked, or signed out). */
+  keys: () => Promise<ContentKeyRing | null>;
+  /** This device's identifier and signing key; null when it has none (signed out). */
+  device: () => Promise<SigningDevice | null>;
+  /** The vault's devices, which signatures are checked against (AF-08): the remote's device list by default. */
+  devices?: () => Promise<AccountDevice[]>;
+  kinds?: ItemKinds;
+  clock?: Clock;
+  /** How long to wait before trying again while offline, failing or with changes queued. */
+  retryMs?: number;
+  /** How long after a save the change is uploaded, so quick edits go up together. */
+  pushDelayMs?: number;
+  /** How many times an upload refused as stale is merged and sent again before it waits for the next sync. */
+  conflictRetries?: number;
+  newId?: () => string;
+}
+
+export interface SyncTriggers {
+  /** The server's live connection: `ItemsChanged` and every (re)connection start a sync (FR-SY-10, AF-03). */
+  live?: LiveConnection | null;
+  /** Registers a handler for the network coming back (the browser's `online` event); answers what unregisters it. */
+  onOnline?: (handler: () => void) => Unsubscribe;
+}
+
+export const DEFAULT_SYNC_RETRY_MS = 30_000;
+export const DEFAULT_PUSH_DELAY_MS = 500;
+const DEVICE_LIST_MAX_AGE_MS = 60_000;
+
+type Work = Omit<SyncReport, 'state' | 'pending'>;
+
+const nothing = (): Work => ({ pulled: 0, pushed: 0, merged: 0, conflictCopies: 0, rejected: 0 });
+
+class Offline extends Error {}
+class SignedOut extends Error {}
+
+function isOffline(error: unknown): boolean {
+  return error instanceof RemoteUnavailableError || error instanceof RemoteTimeoutError;
+}
+
+function plaintextOf(item: LocalItem): ItemPlaintext {
+  return { kind: item.kind, name: item.name, body: item.body };
+}
+
+function sameContent(a: LocalItem, b: LocalItem): boolean {
+  return (
+    a.name === b.name &&
+    a.kind === b.kind &&
+    a.contentKeyId === b.contentKeyId &&
+    (a.trashedAt?.getTime() ?? null) === (b.trashedAt?.getTime() ?? null) &&
+    sameBytes(a.body, b.body)
+  );
+}
+
+/** The most pressing failure among the items': the account's before an item's own. */
+const FAILURE_ORDER: readonly UploadFailure[] = [
+  'subscription-required',
+  'quota-exceeded',
+  'item-too-large',
+  'agent-refused',
+  'key-unknown',
+];
+
+/**
+ * The sync engine (UC-15): every change is encrypted with its content key, signed with the device's key and uploaded
+ * on the revision it was based on; every other device's change is fetched from the change feed, checked against the
+ * vault's devices, decrypted, and applied or merged. Changes wait in the device's records while it is offline (AF-02)
+ * and upload when it is back; the feed is read from the last revision seen (AF-03).
+ *
+ * One sync runs at a time: one asked for meanwhile runs after it. Nothing of an item, a key or a signature is ever
+ * logged or put in an error.
+ */
+export class SyncEngine {
+  private readonly kinds: ItemKinds;
+  private readonly clock: Clock;
+  private readonly retryMs: number;
+  private readonly pushDelayMs: number;
+  private readonly conflictRetries: number;
+  private readonly newId: () => string;
+  private readonly listeners = new Set<(state: SyncState) => void>();
+  private readonly sessionRejections = new Set<string>();
+  private current: SyncState = { status: 'idle', pending: 0, rejected: 0, failure: null, lastSyncedAt: null };
+  private running: Promise<SyncReport> | null = null;
+  private again = false;
+  private started = false;
+  private triggers: Unsubscribe[] = [];
+  private retryTimer: ReturnType<typeof setTimeout> | undefined;
+  private pushTimer: ReturnType<typeof setTimeout> | undefined;
+  private deviceList: { devices: AccountDevice[]; at: number } | null = null;
+
+  /** The changes waiting to upload, which signing out warns about (UC-06 AF-01). */
+  readonly pendingUploads: PendingUploads = {
+    count: async () => (await this.options.items()).countPending(),
+  };
+
+  constructor(private readonly options: SyncEngineOptions) {
+    this.kinds = options.kinds ?? BUILT_IN_ITEM_KINDS;
+    this.clock = options.clock ?? systemClock;
+    this.retryMs = options.retryMs ?? DEFAULT_SYNC_RETRY_MS;
+    this.pushDelayMs = options.pushDelayMs ?? DEFAULT_PUSH_DELAY_MS;
+    this.conflictRetries = options.conflictRetries ?? 3;
+    this.newId = options.newId ?? randomUuid;
+  }
+
+  get state(): SyncState {
+    return this.current;
+  }
+
+  /** Registers `listener`, told every new state; answers what unregisters it. */
+  subscribe(listener: (state: SyncState) => void): Unsubscribe {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  /** The device's items, the earliest changed first. */
+  async items(): Promise<LocalItem[]> {
+    return (await this.options.items()).all();
+  }
+
+  async item(itemId: string): Promise<LocalItem | null> {
+    return (await this.options.items()).get(itemId);
+  }
+
+  /**
+   * Saves a change on the device (UC-15 step 1) and queues it to upload: at once when the engine is started, at the next
+   * sync otherwise. VaultLockedError without the vault's keys, ContentKeyUnavailableError for a key this device lacks.
+   */
+  async save(change: ItemChangeInput): Promise<LocalItem> {
+    const ring = await this.options.keys();
+    if (ring === null) {
+      throw new VaultLockedError();
+    }
+    const items = await this.options.items();
+    const existing = change.itemId === undefined ? null : await items.get(change.itemId);
+    const contentKeyId = change.contentKeyId ?? existing?.contentKeyId ?? ring.personalKeyId;
+    if (contentKeyId === null || !ring.keys.has(contentKeyId)) {
+      throw new ContentKeyUnavailableError();
+    }
+    const item: LocalItem = {
+      itemId: change.itemId ?? this.newId(),
+      kind: change.kind,
+      contentKeyId,
+      name: change.name,
+      body: change.body.slice(),
+      trashedAt: change.trashedAt === undefined ? (existing?.trashedAt ?? null) : change.trashedAt,
+      revision: existing?.revision ?? null,
+      base: existing?.base ?? null,
+      pending: true,
+      changedAt: this.clock.now(),
+      rejection: existing?.rejection ?? null,
+      failure: null,
+    };
+    await items.put(item);
+    await this.publish({ pending: await items.countPending() });
+    this.schedulePush();
+    return item;
+  }
+
+  /** Downloads and applies every change since the last revision seen, then uploads every queued change. */
+  sync(): Promise<SyncReport> {
+    return this.serialized(async (ring, device) => {
+      const work = nothing();
+      await this.pullWith(ring, work);
+      await this.pushWith(ring, device, work);
+      return work;
+    });
+  }
+
+  /** Downloads and applies every change since the last revision seen (AF-03). */
+  pull(): Promise<SyncReport> {
+    return this.serialized(async (ring) => {
+      const work = nothing();
+      await this.pullWith(ring, work);
+      return work;
+    });
+  }
+
+  /** Uploads every queued change, merging those another device changed first (AF-01). */
+  push(): Promise<SyncReport> {
+    return this.serialized(async (ring, device) => {
+      const work = nothing();
+      await this.pushWith(ring, device, work);
+      return work;
+    });
+  }
+
+  /**
+   * Keeps the device in sync: a sync now, at every `ItemsChanged` and (re)connection of `live`, when the network returns,
+   * shortly after every save, and every `retryMs` while offline, failing or with changes queued.
+   */
+  start(triggers: SyncTriggers): void {
+    if (this.started) {
+      return;
+    }
+    this.started = true;
+    const { live, onOnline } = triggers;
+    if (live !== undefined && live !== null) {
+      this.triggers.push(
+        live.on('ItemsChanged', () => {
+          this.syncSoon();
+        }),
+        live.onStateChange((state) => {
+          if (state === 'connected') {
+            this.syncSoon();
+          }
+        }),
+      );
+    }
+    if (onOnline !== undefined) {
+      this.triggers.push(
+        onOnline(() => {
+          this.syncSoon();
+        }),
+      );
+    }
+    this.syncSoon();
+  }
+
+  async stop(): Promise<void> {
+    this.started = false;
+    for (const unsubscribe of this.triggers.splice(0)) {
+      unsubscribe();
+    }
+    clearTimeout(this.retryTimer);
+    clearTimeout(this.pushTimer);
+    this.retryTimer = undefined;
+    this.pushTimer = undefined;
+    await this.running?.catch(() => undefined);
+  }
+
+  /** Forgets every item, the cursor and the state: signing out leaves nothing of the vault's sync behind. */
+  async clear(): Promise<void> {
+    await this.stop();
+    await (await this.options.items()).clear();
+    this.sessionRejections.clear();
+    this.deviceList = null;
+    this.current = { status: 'idle', pending: 0, rejected: 0, failure: null, lastSyncedAt: null };
+    this.emit();
+  }
+
+  private syncSoon(): void {
+    void this.sync().catch(() => undefined);
+  }
+
+  private schedulePush(): void {
+    if (!this.started) {
+      return;
+    }
+    clearTimeout(this.pushTimer);
+    this.pushTimer = setTimeout(() => {
+      this.pushTimer = undefined;
+      this.syncSoon();
+    }, this.pushDelayMs);
+  }
+
+  private scheduleRetry(): void {
+    clearTimeout(this.retryTimer);
+    this.retryTimer = undefined;
+    const { status, pending } = this.current;
+    if (!this.started || (status !== 'offline' && status !== 'failing' && pending === 0)) {
+      return;
+    }
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = undefined;
+      this.syncSoon();
+    }, this.retryMs);
+  }
+
+  private serialized(work: (ring: ContentKeyRing, device: SigningDevice) => Promise<Work>): Promise<SyncReport> {
+    if (this.running !== null) {
+      this.again = true;
+      return this.running.then(
+        () => this.serialized(work),
+        () => this.serialized(work),
+      );
+    }
+    this.again = false;
+    const run = this.run(work).finally(() => {
+      this.running = null;
+      if (this.again) {
+        this.again = false;
+        this.syncSoon();
+      } else {
+        this.scheduleRetry();
+      }
+    });
+    this.running = run;
+    return run;
+  }
+
+  private async run(work: (ring: ContentKeyRing, device: SigningDevice) => Promise<Work>): Promise<SyncReport> {
+    const [ring, device] = await Promise.all([this.options.keys(), this.options.device()]);
+    const items = await this.options.items();
+    if (ring === null || device === null) {
+      const state = await this.publish({ status: 'locked', pending: await items.countPending() });
+      return { ...nothing(), pending: state.pending, state };
+    }
+    await this.publish({ status: 'syncing' });
+    let status: SyncStatus = 'synced';
+    let signedOut = false;
+    let done = nothing();
+    try {
+      done = await work(ring, device);
+    } catch (error) {
+      if (error instanceof Offline || isOffline(error)) {
+        status = 'offline';
+      } else if (error instanceof SignedOut || error instanceof RemoteUnauthorizedError) {
+        status = 'failing';
+        signedOut = true;
+      } else {
+        status = 'offline';
+      }
+    }
+    const all = await items.all();
+    const failure = signedOut ? { reason: 'signed-out' as const } : this.failureOf(all);
+    const state = await this.publish({
+      status: status === 'synced' && failure !== null ? 'failing' : status,
+      pending: all.filter((item) => item.pending).length,
+      rejected: all.filter((item) => item.rejection !== null).length + this.sessionRejections.size,
+      failure,
+      lastSyncedAt: status === 'synced' ? this.clock.now() : this.current.lastSyncedAt,
+    });
+    return { ...done, pending: state.pending, state };
+  }
+
+  private failureOf(items: readonly LocalItem[]): SyncFailure | null {
+    for (const reason of FAILURE_ORDER) {
+      const item = items.find((each) => each.pending && each.failure === reason);
+      if (item !== undefined) {
+        const details = this.failureDetails.get(item.itemId);
+        return { reason, ...details, ...(reason === 'item-too-large' ? { itemName: item.name } : {}) };
+      }
+    }
+    return null;
+  }
+
+  /** The sizes and limits an item's last refusal named, kept for the state while the item waits. */
+  private readonly failureDetails = new Map<string, Omit<SyncFailure, 'reason' | 'itemName'>>();
+
+  private async publish(change: Partial<SyncState>): Promise<SyncState> {
+    this.current = { ...this.current, ...change };
+    this.emit();
+    return Promise.resolve(this.current);
+  }
+
+  private emit(): void {
+    for (const listener of [...this.listeners]) {
+      listener(this.current);
+    }
+  }
+
+  // Pulling ---------------------------------------------------------------------------------------------------------
+
+  private async pullWith(ring: ContentKeyRing, work: Work): Promise<void> {
+    const items = await this.options.items();
+    const remote = this.options.remote();
+    let cursor = await items.cursor();
+    for (;;) {
+      const feed = await remote.listChanges(cursor);
+      for (const change of feed.changes) {
+        const local = await items.get(change.itemId);
+        if (local !== null && local.revision === change.revision) {
+          continue;
+        }
+        const revision = await remote.getItem(change.itemId);
+        if (revision === null || (local !== null && local.revision === revision.revision)) {
+          continue;
+        }
+        await this.receive(ring, revision, local, work);
+      }
+      cursor = feed.cursor;
+      await items.saveCursor(cursor);
+      if (feed.more !== true || feed.changes.length === 0) {
+        break;
+      }
+    }
+  }
+
+  /** Checks, decrypts and applies a downloaded revision, merging it with a change waiting here. */
+  private async receive(ring: ContentKeyRing, revision: ItemRevision, local: LocalItem | null, work: Work) {
+    const theirs = await this.open(ring, revision, local);
+    if (theirs === null) {
+      work.rejected += 1;
+      return;
+    }
+    if (!local?.pending) {
+      await this.apply(revision, theirs.plaintext);
+      work.pulled += 1;
+      return;
+    }
+    await this.merge(local, revision, theirs.plaintext, theirs.signer, work);
+    work.pulled += 1;
+  }
+
+  /**
+   * The plaintext of a downloaded revision and its signer's name, once its signature holds for a device allowed to make
+   * it (AF-08) and its key opens it; null when it is rejected, which is recorded on the device's own copy.
+   */
+  private async open(
+    ring: ContentKeyRing,
+    revision: ItemRevision,
+    local: LocalItem | null,
+  ): Promise<{ plaintext: ItemPlaintext; signer: string } | null> {
+    let devices = await this.devices(false);
+    const previouslyTrashed = local === null ? null : local.trashedAt !== null;
+    let rejection: DownloadRejection | null = await checkRevision(revision, devices, previouslyTrashed);
+    if (rejection === 'unknown-device') {
+      // A device paired since the list was read is in the next one.
+      devices = await this.devices(true);
+      rejection = await checkRevision(revision, devices, previouslyTrashed);
+    }
+    let plaintext: ItemPlaintext | null = null;
+    if (rejection === null) {
+      const key = ring.keys.get(revision.contentKeyId);
+      if (key === undefined) {
+        rejection = 'key-unknown';
+      } else {
+        try {
+          plaintext = await decryptItem(key, revision.itemId, revision.contentKeyId, revision.content);
+        } catch (error) {
+          if (!(error instanceof ItemUnreadableError)) {
+            throw error;
+          }
+          rejection = 'unreadable';
+        }
+      }
+    }
+    if (rejection !== null || plaintext === null) {
+      await this.reject(revision.itemId, local, rejection ?? 'unreadable');
+      return null;
+    }
+    this.sessionRejections.delete(revision.itemId);
+    const signer = devices.find((device) => device.id.toLowerCase() === revision.deviceId.toLowerCase());
+    return { plaintext, signer: signer?.name ?? 'another device' };
+  }
+
+  private async reject(itemId: string, local: LocalItem | null, rejection: DownloadRejection): Promise<void> {
+    if (local === null) {
+      this.sessionRejections.add(itemId);
+      return;
+    }
+    await (await this.options.items()).put({ ...local, rejection });
+  }
+
+  private async devices(fresh: boolean): Promise<AccountDevice[]> {
+    const now = this.clock.now().getTime();
+    if (!fresh && this.deviceList !== null && now - this.deviceList.at < DEVICE_LIST_MAX_AGE_MS) {
+      return this.deviceList.devices;
+    }
+    const devices =
+      this.options.devices !== undefined
+        ? await this.options.devices()
+        : (await this.options.remote().listDevices()).devices;
+    this.deviceList = { devices, at: now };
+    return devices;
+  }
+
+  /** Stores another device's revision as this device's copy and as the merge base (step 4). */
+  private async apply(revision: ItemRevision, plaintext: ItemPlaintext): Promise<void> {
+    await (
+      await this.options.items()
+    ).put({
+      itemId: revision.itemId,
+      kind: plaintext.kind,
+      contentKeyId: revision.contentKeyId,
+      name: plaintext.name,
+      body: plaintext.body,
+      trashedAt: revision.trashedAt,
+      revision: revision.revision,
+      base: { name: plaintext.name, body: plaintext.body },
+      pending: false,
+      changedAt: this.clock.now(),
+      rejection: null,
+      failure: null,
+    });
+  }
+
+  /**
+   * Merges this device's waiting change `local` with another device's `revision` (AF-01, FR-SY-04): a merged item stays
+   * queued on the new base; a conflict copy keeps the other device's version as the item and this device's as a new
+   * item, queued, for the User to resolve (UC-16).
+   */
+  private async merge(local: LocalItem, revision: ItemRevision, theirs: ItemPlaintext, signer: string, work: Work) {
+    const items = await this.options.items();
+    const base = local.base === null ? null : { kind: local.kind, name: local.base.name, body: local.base.body };
+    const merged = mergeItems(this.kinds.strategyOf(local.kind), base, plaintextOf(local), theirs, {
+      ours: 'this device',
+      theirs: signer,
+    });
+    if (merged.outcome === 'merged') {
+      work.merged += 1;
+      await items.put({
+        ...local,
+        kind: merged.item.kind,
+        name: merged.item.name,
+        body: merged.item.body,
+        revision: revision.revision,
+        base: { name: theirs.name, body: theirs.body },
+        pending: !(merged.item.name === theirs.name && sameBytes(merged.item.body, theirs.body)),
+        rejection: null,
+      });
+      return;
+    }
+    work.conflictCopies += 1;
+    await this.apply(revision, theirs);
+    const ownId = await this.ownId();
+    const own = (await this.devices(false)).find((device) => device.id === ownId);
+    const date = this.clock.now().toISOString().slice(0, 10);
+    await items.put({
+      ...local,
+      itemId: this.newId(),
+      name: `${local.name} (conflict copy from ${own?.name ?? 'this device'}, ${date})`,
+      revision: null,
+      base: null,
+      pending: true,
+      changedAt: this.clock.now(),
+      rejection: null,
+      failure: null,
+    });
+  }
+
+  private async ownId(): Promise<string | null> {
+    return (await this.options.device())?.id ?? null;
+  }
+
+  // Pushing ---------------------------------------------------------------------------------------------------------
+
+  private async pushWith(ring: ContentKeyRing, device: SigningDevice, work: Work): Promise<void> {
+    const items = await this.options.items();
+    for (const queued of await items.pending()) {
+      const outcome = await this.upload(ring, device, queued, work);
+      if (outcome === 'stop') {
+        break;
+      }
+    }
+  }
+
+  /** Uploads one queued item; 'stop' when no other upload can succeed now (the account's quota or subscription). */
+  private async upload(ring: ContentKeyRing, device: SigningDevice, queued: LocalItem, work: Work) {
+    let local: LocalItem | null = queued;
+    for (let attempt = 0; local !== null && local.pending && attempt <= this.conflictRetries; attempt++) {
+      const key = ring.keys.get(local.contentKeyId);
+      if (key === undefined) {
+        await this.fail(local, 'key-unknown');
+        return 'next';
+      }
+      const content = await encryptItem(key, local.itemId, local.contentKeyId, plaintextOf(local));
+      const signed = {
+        itemId: local.itemId,
+        baseRevision: local.revision,
+        contentKeyId: local.contentKeyId,
+        trashedAt: local.trashedAt,
+        content,
+      };
+      let revision: string;
+      try {
+        revision = await this.options.remote().putItem({
+          ...signed,
+          deviceId: device.id,
+          signature: await signRevision(device.signingPrivateKey, signed),
+        });
+      } catch (error) {
+        if (error instanceof RemoteConflictError) {
+          local = await this.refresh(ring, local, work);
+          continue;
+        }
+        return this.refused(local, error);
+      }
+      await this.uploaded(local, revision);
+      this.failureDetails.delete(local.itemId);
+      work.pushed += 1;
+      return 'next';
+    }
+    return 'next';
+  }
+
+  /** After a stale upload: the current revision, merged into the waiting change; null when it cannot be. */
+  private async refresh(ring: ContentKeyRing, local: LocalItem, work: Work): Promise<LocalItem | null> {
+    const items = await this.options.items();
+    const current = await this.options.remote().getItem(local.itemId);
+    if (current === null) {
+      // The item is gone from the remote: this change makes it again.
+      const again = { ...local, revision: null };
+      await items.put(again);
+      return again;
+    }
+    const theirs = await this.open(ring, current, local);
+    if (theirs === null) {
+      work.rejected += 1;
+      return null;
+    }
+    await this.merge(local, current, theirs.plaintext, theirs.signer, work);
+    return items.get(local.itemId);
+  }
+
+  /** Records that `uploaded` is stored as `revision`; a change saved meanwhile stays queued on that base. */
+  private async uploaded(uploaded: LocalItem, revision: string): Promise<void> {
+    const items = await this.options.items();
+    const now = (await items.get(uploaded.itemId)) ?? uploaded;
+    const changedMeanwhile = now.changedAt.getTime() !== uploaded.changedAt.getTime() || !sameContent(now, uploaded);
+    await items.put({
+      ...now,
+      revision,
+      base: { name: uploaded.name, body: uploaded.body },
+      pending: changedMeanwhile,
+      failure: null,
+      rejection: null,
+    });
+  }
+
+  private async refused(local: LocalItem, error: unknown): Promise<'next' | 'stop'> {
+    if (isOffline(error)) {
+      throw new Offline();
+    }
+    if (error instanceof RemoteUnauthorizedError) {
+      throw new SignedOut();
+    }
+    if (error instanceof QuotaExceededError) {
+      this.failureDetails.set(local.itemId, {
+        storedBytes: error.storedBytes,
+        quotaBytes: error.quotaBytes,
+        paymentsEnabled: error.paymentsEnabled,
+      });
+      await this.fail(local, 'quota-exceeded');
+      return 'stop';
+    }
+    if (error instanceof SubscriptionRequiredError) {
+      this.failureDetails.set(local.itemId, { paymentsEnabled: error.paymentsEnabled });
+      await this.fail(local, 'subscription-required');
+      return 'stop';
+    }
+    if (error instanceof ItemTooLargeError) {
+      this.failureDetails.set(local.itemId, { itemBytes: error.itemBytes, paymentsEnabled: error.paymentsEnabled });
+      await this.fail(local, 'item-too-large');
+      return 'next';
+    }
+    if (error instanceof AgentDeviceRefusedError) {
+      await this.fail(local, 'agent-refused');
+      return 'next';
+    }
+    throw error;
+  }
+
+  private async fail(local: LocalItem, failure: UploadFailure): Promise<void> {
+    const items = await this.options.items();
+    const now = (await items.get(local.itemId)) ?? local;
+    await items.put({ ...now, failure });
+  }
+}

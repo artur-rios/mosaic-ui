@@ -80,3 +80,50 @@ export class RemoteBadResponseError extends MosaicError {
     super('remote-bad-response', 'The remote answered with something unexpected.', options);
   }
 }
+
+/**
+ * The upload would take the account past its storage quota (UC-15 AF-04, FR-SY-14): the change stays on the device.
+ * The hosted server's app offers a bigger plan (UC-73) when `paymentsEnabled`.
+ */
+export class QuotaExceededError extends MosaicError {
+  readonly storedBytes: number | null;
+  readonly quotaBytes: number | null;
+  readonly paymentsEnabled: boolean;
+
+  constructor(storedBytes: number | null, quotaBytes: number | null, paymentsEnabled: boolean) {
+    super('quota-exceeded', "The vault's storage quota is full: the change stays on this device.");
+    this.storedBytes = storedBytes;
+    this.quotaBytes = quotaBytes;
+    this.paymentsEnabled = paymentsEnabled;
+  }
+}
+
+/** The item is larger than the item limit (UC-15 AF-05, FR-SY-13): it stays on the device. */
+export class ItemTooLargeError extends MosaicError {
+  readonly size: number | null;
+  readonly itemBytes: number | null;
+  readonly paymentsEnabled: boolean;
+
+  constructor(size: number | null, itemBytes: number | null, paymentsEnabled: boolean) {
+    super('item-too-large', 'The item is larger than the item limit: it stays on this device.');
+    this.size = size;
+    this.itemBytes = itemBytes;
+    this.paymentsEnabled = paymentsEnabled;
+  }
+}
+
+/**
+ * The hosted server syncs only for an active subscription (UC-15 AF-10, FR-BL-02): changes stay on the device, and the
+ * app offers the plans (UC-72).
+ */
+export class SubscriptionRequiredError extends MosaicError {
+  readonly paymentsEnabled: boolean;
+
+  constructor(paymentsEnabled = true) {
+    super(
+      'subscription-required',
+      'Syncing through this server needs an active subscription: changes stay on this device.',
+    );
+    this.paymentsEnabled = paymentsEnabled;
+  }
+}

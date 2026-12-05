@@ -49,6 +49,8 @@ export interface ChangeFeed {
   changes: ItemChange[];
   /** Opaque; passed to the next listChanges to get what changed after this one. */
   cursor: string;
+  /** Whether more changes follow this page: the next listChanges from `cursor` answers them. Absent: none. */
+  more?: boolean;
 }
 
 /**
