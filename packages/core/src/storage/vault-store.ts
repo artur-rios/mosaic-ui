@@ -32,4 +32,14 @@ export interface VaultStore {
    * VaultPathTakenError when `to` is taken; neither changes anything.
    */
   move(from: string, to: string): Promise<void>;
+  /**
+   * Makes the folder at `path` and the folders that hold it, as an empty folder when it is new (UC-20): a folder stays
+   * when its last file is deleted or moved out, as on a disk. VaultPathTakenError when a file stands there.
+   */
+  makeFolder(path: string): Promise<void>;
+  /**
+   * Removes the folder at `path` when it holds no file at any depth, the empty folders in it going with it; answers
+   * whether it did. A folder holding anything else, a file, or nothing at `path` answers false and stays as it is.
+   */
+  removeFolder(path: string): Promise<boolean>;
 }

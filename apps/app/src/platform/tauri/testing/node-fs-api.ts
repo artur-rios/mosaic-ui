@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/only-throw-error --
    The fs plugin rejects with the system's message, a string: so does this stand-in. */
-import { lstat, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readFile, rename, rm, rmdir, writeFile } from 'node:fs/promises';
 
 import type { FsApi, FsFileInfo } from '../tauri-fs-vault-store';
 
@@ -44,7 +44,10 @@ export function nodeFsApi(): FsApi {
       })),
     ),
     lstat: plain(async (path: string) => info(await lstat(path))),
-    remove: plain((path: string) => rm(path)),
+    // As the plugin does without `recursive`: a file, or a folder only when it is empty.
+    remove: plain(async (path: string) => {
+      await ((await lstat(path)).isDirectory() ? rmdir(path) : rm(path));
+    }),
     rename: plain((from: string, to: string) => rename(from, to)),
     exists: async (path: string) => {
       try {

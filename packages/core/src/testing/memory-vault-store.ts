@@ -15,9 +15,10 @@ function settle<T>(work: () => T): Promise<T> {
   });
 }
 
-/** A VaultStore in memory, for tests. Folders exist while a file is in them, as in Git. */
+/** A VaultStore in memory, for tests. A folder stays once made, empty or not, as on a disk. */
 export class MemoryVaultStore implements VaultStore {
   private readonly files = new Map<string, StoredFile>();
+  private readonly folders = new Set<string>();
 
   constructor(private readonly clock: Clock = systemClock) {}
 
@@ -31,6 +32,7 @@ export class MemoryVaultStore implements VaultStore {
       if (!this.canHoldFile(path)) {
         throw new VaultPathTakenError();
       }
+      this.addFolders(path);
       this.files.set(path, { content: content.slice(), modifiedAt: this.clock.now() });
     });
   }
@@ -70,9 +72,48 @@ export class MemoryVaultStore implements VaultStore {
       if (this.files.has(to) || !this.canHoldFile(to)) {
         throw new VaultPathTakenError();
       }
+      this.addFolders(to);
       this.files.delete(from);
       this.files.set(to, file);
     });
+  }
+
+  makeFolder(path: string): Promise<void> {
+    return settle(() => {
+      assertVaultPath(path);
+      if (this.folders.has(path)) {
+        return;
+      }
+      if (this.files.has(path) || !this.canHoldFile(path)) {
+        throw new VaultPathTakenError();
+      }
+      for (const folder of [...parentFolders(path), path]) {
+        this.folders.add(folder);
+      }
+    });
+  }
+
+  removeFolder(path: string): Promise<boolean> {
+    return settle(() => {
+      assertVaultPath(path);
+      const prefix = `${path}/`;
+      if (!this.folders.has(path) || [...this.files.keys()].some((file) => file.startsWith(prefix))) {
+        return false;
+      }
+      for (const folder of [...this.folders]) {
+        if (folder === path || folder.startsWith(prefix)) {
+          this.folders.delete(folder);
+        }
+      }
+      return true;
+    });
+  }
+
+  /** Makes the folders that hold `path`. */
+  private addFolders(path: string): void {
+    for (const folder of parentFolders(path)) {
+      this.folders.add(folder);
+    }
   }
 
   private file(path: string): StoredFile {
@@ -86,7 +127,7 @@ export class MemoryVaultStore implements VaultStore {
 
   /** No file stands where one of the path's folders goes, and no folder is at the path itself. */
   private canHoldFile(path: string): boolean {
-    const isFolder = [...this.files.keys()].some((existing) => existing.startsWith(`${path}/`));
+    const isFolder = this.folders.has(path);
     return !isFolder && parentFolders(path).every((folder) => !this.files.has(folder));
   }
 

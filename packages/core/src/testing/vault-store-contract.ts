@@ -6,11 +6,24 @@ import type { VaultStore } from '../storage/vault-store';
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
+/** What a VaultStore cannot do on its platform yet, which the contract then checks it answers safely. */
+export interface VaultStoreLimits {
+  /**
+   * It cannot remove folders: `removeFolder` answers false and leaves everything (the Storage Access Framework store,
+   * until its plugin has the command).
+   */
+  keepsFolders?: boolean;
+}
+
 /**
  * The behavior every VaultStore shares, run against each implementation (the in-memory fake, the Node.js file
  * system), so that the fake used by unit tests behaves like the real ones.
  */
-export function describeVaultStoreContract(name: string, create: () => Promise<VaultStore>): void {
+export function describeVaultStoreContract(
+  name: string,
+  create: () => Promise<VaultStore>,
+  limits: VaultStoreLimits = {},
+): void {
   describe(`${name} (VaultStore contract)`, () => {
     it('given a written file, when read, then answers its bytes', async () => {
       // Arrange
@@ -260,6 +273,127 @@ export function describeVaultStoreContract(name: string, create: () => Promise<V
       await expect(act).rejects.toThrow(VaultPathTakenError);
     });
 
+    it('given a file deleted or moved out of its folder, when a file is written at the folder path, then fails as taken', async () => {
+      // Arrange
+      const store = await create();
+      await store.write('a/one.md', encoder.encode('one'));
+      await store.write('b/two.md', encoder.encode('two'));
+      await store.delete('a/one.md');
+      await store.move('b/two.md', 'two.md');
+
+      // Act
+      const writeA = await store.write('a', encoder.encode('x')).catch((error: unknown) => error);
+      const writeB = await store.write('b', encoder.encode('x')).catch((error: unknown) => error);
+
+      // Assert: the folders stay, empty, as on a disk.
+      expect(writeA).toBeInstanceOf(VaultPathTakenError);
+      expect(writeB).toBeInstanceOf(VaultPathTakenError);
+    });
+
+    it('given no folder, when made, then it stands at its path, empty, and holds files written in it', async () => {
+      // Arrange
+      const store = await create();
+
+      // Act
+      await store.makeFolder('Projects/App');
+      await store.makeFolder('Projects/App');
+
+      // Assert
+      expect(await store.list()).toEqual([]);
+      await expect(store.write('Projects/App', encoder.encode('x'))).rejects.toThrow(VaultPathTakenError);
+      await store.write('Projects/App/idea.md', encoder.encode('idea'));
+      expect(decoder.decode(await store.read('Projects/App/idea.md'))).toBe('idea');
+    });
+
+    it('given a file where the folder or one of its parents goes, when the folder is made, then fails as taken', async () => {
+      // Arrange
+      const store = await create();
+      await store.write('notes', encoder.encode('a file'));
+
+      // Act
+      const atPath = await store.makeFolder('notes').catch((error: unknown) => error);
+      const under = await store.makeFolder('notes/inner').catch((error: unknown) => error);
+
+      // Assert
+      expect(atPath).toBeInstanceOf(VaultPathTakenError);
+      expect(under).toBeInstanceOf(VaultPathTakenError);
+      expect(decoder.decode(await store.read('notes'))).toBe('a file');
+    });
+
+    it('given a folder holding a file at any depth, when removed, then answers false and keeps everything', async () => {
+      // Arrange
+      const store = await create();
+      await store.write('a/b/c/note.md', encoder.encode('note'));
+
+      // Act
+      const removed = await store.removeFolder('a');
+
+      // Assert
+      expect(removed).toBe(false);
+      expect(decoder.decode(await store.read('a/b/c/note.md'))).toBe('note');
+    });
+
+    it('given no folder, or a file, at a path, when removed as a folder, then answers false and keeps the file', async () => {
+      // Arrange
+      const store = await create();
+      await store.write('note.md', encoder.encode('note'));
+
+      // Act
+      const missing = await store.removeFolder('missing');
+      const file = await store.removeFolder('note.md');
+
+      // Assert
+      expect(missing).toBe(false);
+      expect(file).toBe(false);
+      expect(decoder.decode(await store.read('note.md'))).toBe('note');
+    });
+
+    if (limits.keepsFolders === true) {
+      it('given an empty folder, when removed, then answers false: the platform keeps folders', async () => {
+        // Arrange
+        const store = await create();
+        await store.makeFolder('a/b');
+
+        // Act
+        const removed = await store.removeFolder('a');
+
+        // Assert
+        expect(removed).toBe(false);
+      });
+    } else {
+      it('given a folder holding only empty folders, when removed, then answers true and it is gone with them', async () => {
+        // Arrange
+        const store = await create();
+        await store.makeFolder('a/b/c');
+        await store.write('a/x/note.md', encoder.encode('note'));
+        await store.delete('a/x/note.md');
+        await store.write('keep/note.md', encoder.encode('kept'));
+
+        // Act
+        const removed = await store.removeFolder('a');
+
+        // Assert
+        expect(removed).toBe(true);
+        await store.write('a', encoder.encode('a file now'));
+        expect(decoder.decode(await store.read('a'))).toBe('a file now');
+        expect(decoder.decode(await store.read('keep/note.md'))).toBe('kept');
+      });
+
+      it('given an empty folder inside another, when removed, then its parent stays', async () => {
+        // Arrange
+        const store = await create();
+        await store.makeFolder('a/b');
+
+        // Act
+        const removed = await store.removeFolder('a/b');
+
+        // Assert
+        expect(removed).toBe(true);
+        await expect(store.write('a', encoder.encode('x'))).rejects.toThrow(VaultPathTakenError);
+        await store.write('a/b', encoder.encode('a file now'));
+      });
+    }
+
     it.each([
       ['read', (store: VaultStore) => store.read('../outside.md')],
       ['write', (store: VaultStore) => store.write('../outside.md', new Uint8Array())],
@@ -268,6 +402,8 @@ export function describeVaultStoreContract(name: string, create: () => Promise<V
       ['delete', (store: VaultStore) => store.delete('../outside.md')],
       ['move from', (store: VaultStore) => store.move('../outside.md', 'inside.md')],
       ['move to', (store: VaultStore) => store.move('inside.md', '../outside.md')],
+      ['makeFolder', (store: VaultStore) => store.makeFolder('../outside')],
+      ['removeFolder', (store: VaultStore) => store.removeFolder('..')],
     ])('given an unsafe path, when calling %s, then refuses it', async (_operation, call) => {
       // Arrange
       const store = await create();

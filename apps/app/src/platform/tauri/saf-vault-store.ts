@@ -10,6 +10,9 @@ import {
 
 import type { Invoke } from './invoke';
 
+/** The prefix of a file the plugin is writing, which its listings leave out (VaultPaths.TEMPORARY_PREFIX in Kotlin). */
+const TEMPORARY_PREFIX = '.mosaic-tmp-';
+
 /** A failure of the Storage Access Framework plugin that is not about the path: its message. */
 export class SafVaultStoreError extends Error {
   override readonly name = 'SafVaultStoreError';
@@ -80,6 +83,28 @@ export class SafVaultStore implements VaultStore {
     assertVaultPath(from);
     assertVaultPath(to);
     await this.call('move', { from, to });
+  }
+
+  /**
+   * The plugin has no command for a folder alone: writing a temporary file in it makes the folder and its parents, and
+   * deleting the file leaves the folder, empty. The plugin's listings leave temporary files out meanwhile.
+   */
+  async makeFolder(path: string): Promise<void> {
+    assertVaultPath(path);
+    const bytes = globalThis.crypto.getRandomValues(new Uint8Array(8));
+    const temporary = `${path}/${TEMPORARY_PREFIX}${[...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('')}`;
+    await this.call('write', { path: temporary, content: '' });
+    await this.call('delete', { path: temporary });
+  }
+
+  /**
+   * The plugin cannot remove a folder yet: folders stay, empty, until the use case that lets the User pick this folder
+   * (UC-54) gives it the command. Answers false, as for a folder that holds something.
+   */
+  // eslint-disable-next-line @typescript-eslint/require-await -- refusing an unsafe path as the other stores do
+  async removeFolder(path: string): Promise<boolean> {
+    assertVaultPath(path);
+    return false;
   }
 
   private async call(command: string, args: Record<string, unknown>): Promise<unknown> {
