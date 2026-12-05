@@ -22,11 +22,15 @@ function splitLines(text: string): string[] {
   return text === '' ? [] : text.split(/(?<=\n)/u);
 }
 
+/** The most cells the table between the common ends may have: past it, the lines between stay unpaired. */
+const MAX_PAIRING_CELLS = 4_000_000;
+
 /**
  * For each line of `a`, the index of the line of `b` a longest common subsequence pairs it with: undefined when none.
- * Lines common to both ends are paired first, so the table covers only what lies between.
+ * Lines common to both ends are paired first, so the table covers only what lies between; when that is too large to
+ * compare in reasonable memory, those lines are left unpaired, which reads as one change.
  */
-function pair(a: readonly string[], b: readonly string[]): (number | undefined)[] {
+export function pairLines(a: readonly string[], b: readonly string[]): (number | undefined)[] {
   const pairs: (number | undefined)[] = new Array<number | undefined>(a.length).fill(undefined);
   let start = 0;
   while (start < a.length && start < b.length && a[start] === b[start]) {
@@ -42,6 +46,9 @@ function pair(a: readonly string[], b: readonly string[]): (number | undefined)[
   }
   const rows = endA - start;
   const columns = endB - start;
+  if ((rows + 1) * (columns + 1) > MAX_PAIRING_CELLS) {
+    return pairs;
+  }
   // lengths[i][j]: the longest common subsequence of a[start+i..endA) and b[start+j..endB).
   const width = columns + 1;
   const lengths = new Uint32Array((rows + 1) * width);
@@ -83,8 +90,8 @@ export function mergeText(base: string, ours: string, theirs: string, labels: Me
   const o = splitLines(base);
   const a = splitLines(ours);
   const b = splitLines(theirs);
-  const toA = pair(o, a);
-  const toB = pair(o, b);
+  const toA = pairLines(o, a);
+  const toB = pairLines(o, b);
   const out: string[] = [];
   let conflicted = false;
   let i = 0;
