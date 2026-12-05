@@ -1,4 +1,5 @@
 import { render } from '@testing-library/react';
+import { LinkTargets } from '@mosaic/core';
 import { describe, expect, it } from 'vitest';
 
 import { renderMarkdown } from './render-markdown';
@@ -79,5 +80,98 @@ describe('renderMarkdown (read mode, FR-NO-05)', () => {
     expect(view.querySelector('img')).toBeNull();
     const placeholders = [...view.querySelectorAll('.note-image')].map((each) => each.textContent);
     expect(placeholders).toEqual(['Image: a tracking pixel', 'Image: diagram', 'Image']);
+  });
+});
+
+describe('renderMarkdown links between notes (UC-21, FR-NO-11)', () => {
+  const links = { source: 'Daily/Today.md', targets: new LinkTargets(['Idea.md', 'Daily/Plan.md', 'photo.png']) };
+
+  function linked(text: string): HTMLElement {
+    return render(<div data-testid="read">{renderMarkdown(text, links)}</div>).getByTestId('read');
+  }
+
+  function noteLinksIn(view: HTMLElement) {
+    return [...view.querySelectorAll('a[data-note-link]')].map((link) => ({
+      text: link.textContent,
+      path: link.getAttribute('data-note-link'),
+      subpath: link.getAttribute('data-note-subpath'),
+      className: link.getAttribute('class'),
+      label: link.getAttribute('aria-label'),
+    }));
+  }
+
+  it('given wikilinks, when rendered, then each is a link to its note, by its alias or its target, with no address (NFR-19)', () => {
+    // Act
+    const view = linked('See [[Idea|the idea]], [[Idea#Next steps]] and [[#Top]].');
+
+    // Assert
+    expect(noteLinksIn(view)).toEqual([
+      { text: 'the idea', path: 'Idea', subpath: null, className: 'note-link', label: null },
+      { text: 'Idea > Next steps', path: 'Idea', subpath: '#Next steps', className: 'note-link', label: null },
+      { text: 'Top', path: '', subpath: '#Top', className: 'note-link', label: null },
+    ]);
+    const first = view.querySelector('a[data-note-link]');
+    expect(first?.hasAttribute('href')).toBe(false);
+    expect(first?.getAttribute('role')).toBe('link');
+    expect(first?.getAttribute('tabindex')).toBe('0');
+    expect(view.textContent).toBe('See the idea, Idea > Next steps and Top.');
+  });
+
+  it('given links to notes and files that do not exist, when rendered, then they show as missing and say so (AF-01)', () => {
+    // Act
+    const view = linked('[[Later]] and ![[gone.png]]');
+
+    // Assert
+    expect(noteLinksIn(view)).toEqual([
+      {
+        text: 'Later',
+        path: 'Later',
+        subpath: null,
+        className: 'note-link note-link-missing',
+        label: 'Later (no note yet: follow it to create it)',
+      },
+      {
+        text: 'gone.png',
+        path: 'gone.png',
+        subpath: null,
+        className: 'note-link note-embed note-link-missing',
+        label: 'gone.png (not in the vault)',
+      },
+    ]);
+  });
+
+  it('given embeds and links to a note beside this one, when rendered, then they lead to it', () => {
+    // Act
+    const view = linked('![[photo.png]] [[Plan]] [x](Plan.md) [y](../Idea.md) [web](https://example.com)');
+
+    // Assert
+    expect(noteLinksIn(view).map(({ text, path, className }) => ({ text, path, className }))).toEqual([
+      { text: 'photo.png', path: 'photo.png', className: 'note-link note-embed' },
+      { text: 'Plan', path: 'Plan', className: 'note-link' },
+      { text: 'x', path: 'Plan.md', className: 'note-link' },
+      { text: 'y', path: '../Idea.md', className: 'note-link' },
+    ]);
+    expect(view.querySelector('a[href="https://example.com"]')?.textContent).toBe('web');
+  });
+
+  it('given wikilinks in code, escaped, or in emphasis and tables, when rendered, then only real links become links', () => {
+    // Act
+    const view = linked(
+      '`[[Idea]]` \\[[Idea]] &amp; **[[Idea]]**\n\n```\n[[Idea]]\n```\n\n| a |\n| - |\n| [[Idea\\|in a table]] |\n',
+    );
+
+    // Assert
+    expect(noteLinksIn(view).map((link) => link.text)).toEqual(['Idea', 'in a table']);
+    expect(view.querySelector('strong a[data-note-link]')?.textContent).toBe('Idea');
+    expect(view.querySelector('code')?.textContent).toBe('[[Idea]]');
+    expect(view.textContent).toContain('[[Idea]] & ');
+  });
+
+  it('given no vault to resolve against, when rendered, then wikilinks are links all the same', () => {
+    // Act
+    const view = rendered('[[Idea]]');
+
+    // Assert
+    expect(view.querySelector('a[data-note-link]')?.getAttribute('class')).toBe('note-link');
   });
 });

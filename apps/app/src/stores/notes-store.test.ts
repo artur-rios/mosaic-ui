@@ -398,6 +398,7 @@ describe('createNotesStore', () => {
       failure: null,
       notice: null,
       external: 0,
+      jump: null,
     });
     expect(notesStore.getState().reading).toBe(false);
   });

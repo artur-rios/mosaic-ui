@@ -1423,6 +1423,40 @@ describe('mosaic note (UC-18)', () => {
     expect(new TextDecoder().decode(await vault.read('Index.md'))).toBe('[[Plan]]');
   });
 
+  it('given note links --help and note backlinks --help, when run, then they describe the commands (UC-21)', async () => {
+    const notes = await mosaic(['note', '--help']);
+    const links = await mosaic(['note', 'links', '--help']);
+    const backlinks = await mosaic(['note', 'backlinks', '--help']);
+
+    expect(notes.stdout).toMatch(/links[\s\S]*backlinks|backlinks[\s\S]*links/u);
+    expect([links.exitCode, backlinks.exitCode]).toEqual([0, 0]);
+    expect(links.stdout).toContain('mosaic note links Index --json');
+    expect(backlinks.stdout).toContain('mosaic note backlinks Projects/Idea');
+  });
+
+  it('given a note linking to another, when note links and note backlinks run, then they print the links and exit 0 (UC-21)', async () => {
+    // Arrange
+    const { services, vault } = await noteServices();
+    await mosaic(['note', 'create', 'Idea'], services);
+    await mosaic(['note', 'create', 'Index'], services);
+    await vault.write('Index.md', new TextEncoder().encode('See [[Idea]] and [[Later]]\n'));
+
+    // Act
+    const links = await mosaic(['note', 'links', 'Index', '--json'], services);
+    const backlinks = await mosaic(['note', 'backlinks', 'idea'], services);
+
+    // Assert
+    expect([links.exitCode, backlinks.exitCode]).toEqual([0, 0]);
+    expect(JSON.parse(links.stdout)).toMatchObject({
+      path: 'Index.md',
+      links: [
+        { path: 'Idea', target: 'Idea.md', line: 1 },
+        { path: 'Later', target: null, line: 1 },
+      ],
+    });
+    expect(backlinks.stdout).toBe('1 note links to Idea.md:\nIndex.md\n  line 1: See [[Idea]] and [[Later]]\n');
+  });
+
   it('given a folder moved into itself, when folder move runs with --json, then fails with folder-into-itself and exits 2 (AF-02)', async () => {
     // Arrange
     const { services } = await noteServices();

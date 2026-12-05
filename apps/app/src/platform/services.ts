@@ -10,6 +10,7 @@ import {
   DeviceSessions,
   DeviceSessionStore,
   JoinByPairing,
+  LinkIndex,
   LiveSignOut,
   loadOrCreateDeviceKeys,
   Notes,
@@ -30,6 +31,7 @@ import {
   VaultUnlock,
   VaultPassphraseChange,
   VaultRecovery,
+  watchedVault,
   type AccountCache,
   type Argon2idLimits,
   type DeviceProjects,
@@ -50,6 +52,9 @@ import type { Updater } from '../stores/update-store';
 import type { BuildConfig } from './build-config';
 import type { PlatformKind } from './detect';
 import type { GoogleClients, GoogleIdentity } from './google-identity';
+
+/** How long after a change of the vault folder the link index takes it in: changes close together go as one. */
+const LINK_INDEX_DELAY_MS = 50;
 
 /** What a platform supplies to the composition root: its own implementations of the core's interfaces (IR-12). */
 export interface PlatformAdapters {
@@ -283,7 +288,30 @@ export function createAppServices({
       }
     },
   };
-  const vaultStore = once(() => platform.openVaultStore());
+  const platformVault = once(() => platform.openVaultStore());
+  // The index of the notes' links (UC-21): kept in the device's records, built from the vault folder when missing, and
+  // told of every change the app makes there, which it indexes in the background so backlinks follow.
+  const linkIndex = once(
+    async () =>
+      new LinkIndex({
+        vault: await platformVault(),
+        store: await recordStore(),
+        schedule: (run) => {
+          setTimeout(run, LINK_INDEX_DELAY_MS);
+        },
+      }),
+  );
+  // The vault folder as the app writes to it: each change reaches the link index.
+  const vaultStore = once(async () =>
+    watchedVault(await platformVault(), (paths) => {
+      linkIndex()
+        .then((index) => {
+          index.changed(paths);
+        })
+        // Records that cannot be opened index nothing; the index is compared with the files when next used.
+        .catch(() => undefined);
+    }),
+  );
   // The vault's items as sync keeps them (UC-15): their state in the device's SQLite, notes' bodies as files of the vault
   // folder (UC-18). Signing out leaves an installed app's vault folder in place, and takes the browser's copy with it
   // (FR-DV-04).
@@ -306,7 +334,10 @@ export function createAppServices({
           device: async () => storedSigningDevice(await secureStorage()),
         });
   const syncOrNone = sync === null ? undefined : syncHandOff(sync);
-  const notes = sync === null ? null : new Notes({ vault: vaultStore, items: syncItems, sync, settings: recordStore });
+  const notes =
+    sync === null
+      ? null
+      : new Notes({ vault: vaultStore, items: syncItems, sync, settings: recordStore, links: linkIndex });
   // What signing out, closing the account or an ended session removes from the device's records: the account details
   // kept for the account screen, and the vault's sync records.
   const localData = [
@@ -314,6 +345,12 @@ export function createAppServices({
     async () => {
       // Records that cannot be opened kept nothing on this run.
       await sync?.clear().catch(() => undefined);
+    },
+    async () => {
+      // The index of the links goes with them; the vault folder's files, where they stay, rebuild it when next used.
+      await linkIndex()
+        .then((index) => index.clear())
+        .catch(() => undefined);
     },
   ];
   const accountsOf = (baseUrl: string): AccountsClient => {

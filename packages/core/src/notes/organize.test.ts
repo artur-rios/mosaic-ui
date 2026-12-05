@@ -6,9 +6,12 @@ import { ItemChangedError, SyncEngine } from '../sync/sync-engine';
 import { RecordStoreSyncItems } from '../sync/sync-items';
 import { createMemoryRecordStore } from '../testing/memory-record-store';
 import { MemoryRemote } from '../testing/memory-remote';
+import { FakeClock } from '../testing/fake-clock';
 import { MemoryVaultStore } from '../testing/memory-vault-store';
+import type { VaultStore } from '../storage/vault-store';
 import { randomKey } from '../vault/vault-crypto';
 import { EntryNameInvalidError, FolderNameInvalidError } from './entry-names';
+import { LinkIndex, watchedVault } from './link-index';
 import { Notes } from './notes';
 import { EntryNotFoundError, FolderIntoItselfError, ORGANIZE_JOURNAL_KEY } from './organize';
 
@@ -18,7 +21,12 @@ const decoder = new TextDecoder();
 
 let store: RecordStore;
 let close: () => void;
-let vault: MemoryVaultStore;
+let clock: FakeClock;
+/** The vault folder as another app sees it: its changes are reported to no one. */
+let raw: MemoryVaultStore;
+/** The vault folder as the app writes through it, which tells the link index. */
+let vault: VaultStore;
+let links: LinkIndex;
 let items: RecordStoreSyncItems;
 let engine: SyncEngine;
 let notes: Notes;
@@ -29,12 +37,18 @@ function notesOver(): Notes {
     items: () => Promise.resolve(items),
     sync: engine,
     settings: () => Promise.resolve(store),
+    links: () => Promise.resolve(links),
   });
 }
 
 beforeEach(async () => {
   ({ store, close } = await createMemoryRecordStore());
-  vault = new MemoryVaultStore();
+  clock = new FakeClock(new Date('2027-01-14T09:00:00Z'));
+  raw = new MemoryVaultStore(clock);
+  links = new LinkIndex({ vault: raw, store });
+  vault = watchedVault(raw, (paths) => {
+    links.changed(paths);
+  });
   items = new RecordStoreSyncItems(store, { vault });
   const key = await randomKey();
   engine = new SyncEngine({
@@ -442,4 +456,75 @@ describe('Notes.entry (UC-20)', () => {
       await expect(looking).rejects.toBeInstanceOf(EntryNotFoundError);
     },
   );
+});
+
+describe('Notes organizing with the link index (UC-20, UC-21)', () => {
+  it('given an index, when a note is renamed, then only the notes that move or link by its names are read', async () => {
+    // Arrange
+    await note('Idea.md', '');
+    await note('Index.md', 'See [[Idea]].\n');
+    await note('Elsewhere.md', '[[Other]]\n');
+    await note('Archive/Plan.md', '');
+    await note('Daily/Today.md', '[[Plan]]\n');
+    await links.idle();
+    const read = vi.spyOn(raw, 'read');
+
+    // Act
+    const result = await notes.rename('Idea.md', 'Plan');
+
+    // Assert: Today's link by the name the note takes would lead to it, so it is written with its path.
+    expect(result.updated).toEqual(['Daily/Today.md', 'Index.md']);
+    expect(await text('Index.md')).toBe('See [[Plan]].\n');
+    expect(await text('Daily/Today.md')).toBe('[[Archive/Plan]]\n');
+    expect(read.mock.calls.map(([path]) => path)).not.toContain('Elsewhere.md');
+  });
+
+  it('given a link another app added since the index read the note, when its target is renamed, then that link follows too', async () => {
+    // Arrange
+    await note('Idea.md', '');
+    await note('Index.md', 'Nothing yet.\n');
+    await links.idle();
+    clock.advance(1000);
+    await raw.write('Index.md', encoder.encode('Now [[Idea]].\n'));
+
+    // Act
+    await notes.rename('Idea.md', 'Plan');
+
+    // Assert
+    expect(await text('Index.md')).toBe('Now [[Plan]].\n');
+  });
+
+  it('given a renamed note, when its backlinks are read, then the notes linking to it are there', async () => {
+    // Arrange
+    await note('Idea.md', '');
+    await note('Index.md', '[[Idea]]\n');
+
+    // Act
+    await notes.rename('Idea.md', 'Plan');
+
+    // Assert
+    expect((await notes.backlinks('Plan.md')).map((backlink) => backlink.source)).toEqual(['Index.md']);
+    expect(await notes.backlinks('Idea.md')).toEqual([]);
+  });
+
+  it('given no index, when a note is renamed, then every note is read for links, as before', async () => {
+    // Arrange
+    await note('Idea.md', '');
+    await note('Index.md', '[[Idea]]\n');
+    await note('Other.md', 'nothing\n');
+    const read = vi.spyOn(raw, 'read');
+    const unindexed = new Notes({
+      vault: () => Promise.resolve(vault),
+      items: () => Promise.resolve(items),
+      sync: engine,
+      settings: () => Promise.resolve(store),
+    });
+
+    // Act
+    await unindexed.rename('Idea.md', 'Plan');
+
+    // Assert
+    expect(await text('Index.md')).toBe('[[Plan]]\n');
+    expect(read.mock.calls.map(([path]) => path)).toContain('Other.md');
+  });
 });

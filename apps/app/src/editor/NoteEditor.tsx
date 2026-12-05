@@ -1,14 +1,23 @@
+import { autocompletion } from '@codemirror/autocomplete';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { Annotation, Compartment, EditorState } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
-import { textChanges, type WritingMode } from '@mosaic/core';
+import { textChanges, type LinkTargets, type NoteHeading, type WritingMode } from '@mosaic/core';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 
 import { FORMATTING_ACTIONS, type FormattingAction } from './formatting';
 import { livePreview } from './live-preview';
+import {
+  followLinks,
+  noteLinks,
+  wikiLinkCompletions,
+  wikiLinkDecorations,
+  wikiLinkSyntax,
+  type NoteLinksConfig,
+} from './wiki-links';
 
 /** Marks a change that came from elsewhere (UC-19 AF-01): it is not the User's typing, so it is not reported back. */
 const fromElsewhere = Annotation.define<boolean>();
@@ -29,6 +38,15 @@ const markdownStyle = HighlightStyle.define([
   { tag: tags.processingInstruction, color: 'var(--mosaic-muted)' },
 ]);
 
+/** The vault as the editor's links see it (UC-21): what `[[` suggests, what links lead to, and following one. */
+export interface NoteEditorLinks {
+  /** The open note's path. */
+  source: string;
+  targets: LinkTargets;
+  headings: (path: string) => Promise<NoteHeading[]>;
+  follow: (link: { path: string; subpath: string | null }) => void;
+}
+
 export interface NoteEditorProps {
   /** The editor's accessible name. */
   label: string;
@@ -42,6 +60,31 @@ export interface NoteEditorProps {
   onBlur: () => void;
   /** The one action that switches to read mode (FR-NO-05): Ctrl+E, or Cmd+E on a Mac. */
   onToggleReading: () => void;
+  /** Links between notes (UC-21); without them, `[[…]]` is plain text. */
+  links?: NoteEditorLinks;
+  /** A line to put the cursor at and show (a followed link's heading, UC-21 step 3); each new `seq` jumps again. */
+  jump?: { line: number; seq: number } | null;
+}
+
+/** The links' settings for the editor's state: the callbacks read through `callbacks`, so they are always the latest. */
+function linkSettings(
+  links: NoteEditorLinks | undefined,
+  mode: WritingMode,
+  callbacks: { current: { links?: NoteEditorLinks } },
+) {
+  if (links === undefined) {
+    return [];
+  }
+  const config: NoteLinksConfig = {
+    source: links.source,
+    targets: links.targets,
+    headings: (path) => callbacks.current.links?.headings(path) ?? Promise.resolve([]),
+    follow: (link) => {
+      callbacks.current.links?.follow(link);
+    },
+    livePreview: mode === 'live-preview',
+  };
+  return noteLinks.of(config);
 }
 
 /** The formatting toolbar (FR-NO-06): one tab stop, its buttons reached with the arrow keys, Home and End. */
@@ -115,13 +158,16 @@ export function NoteEditor({
   onChange,
   onBlur,
   onToggleReading,
+  links,
+  jump = null,
 }: NoteEditorProps) {
   const parent = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const modes = useRef(new Compartment());
-  const callbacks = useRef({ onChange, onBlur, onToggleReading });
+  const linking = useRef(new Compartment());
+  const callbacks = useRef({ onChange, onBlur, onToggleReading, links });
   useEffect(() => {
-    callbacks.current = { onChange, onBlur, onToggleReading };
+    callbacks.current = { onChange, onBlur, onToggleReading, links };
   });
   const id = `note-editor-${label.replace(/\W+/gu, '-')}`;
 
@@ -151,8 +197,12 @@ export function NoteEditor({
             ...historyKeymap,
             ...defaultKeymap,
           ]),
-          markdown({ base: markdownLanguage }),
+          markdown({ base: markdownLanguage, extensions: [wikiLinkSyntax] }),
           syntaxHighlighting(markdownStyle),
+          linking.current.of(linkSettings(links, mode, callbacks)),
+          wikiLinkDecorations,
+          followLinks,
+          autocompletion({ override: [wikiLinkCompletions], icons: false }),
           EditorView.lineWrapping,
           EditorView.contentAttributes.of({ 'aria-label': label, id, spellcheck: 'true' }),
           modes.current.of(mode === 'live-preview' ? livePreview : []),
@@ -195,8 +245,27 @@ export function NoteEditor({
   }, [external]);
 
   useEffect(() => {
-    view.current?.dispatch({ effects: modes.current.reconfigure(mode === 'live-preview' ? livePreview : []) });
-  }, [mode]);
+    view.current?.dispatch({
+      effects: [
+        modes.current.reconfigure(mode === 'live-preview' ? livePreview : []),
+        linking.current.reconfigure(linkSettings(callbacks.current.links, mode, callbacks)),
+      ],
+    });
+    // The callbacks are read through their ref: only what the links resolve against reconfigures them.
+  }, [mode, links?.source, links?.targets]);
+
+  useEffect(() => {
+    const current = view.current;
+    if (current === null || jump === null) {
+      return;
+    }
+    const { doc } = current.state;
+    const at = doc.line(Math.min(Math.max(jump.line, 1), doc.lines)).from;
+    current.dispatch({ selection: { anchor: at }, effects: EditorView.scrollIntoView(at, { y: 'start' }) });
+    current.focus();
+    // A jump is asked for by its sequence number: the same line asked again jumps again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jump?.seq]);
 
   return (
     <div className="note-editor">

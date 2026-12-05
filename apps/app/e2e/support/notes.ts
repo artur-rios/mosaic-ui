@@ -158,3 +158,24 @@ export function anyHolds(uploads: Request[], ...plain: string[]): boolean {
     return plain.some((text) => body.includes(text));
   });
 }
+
+/** The line of the open note `name` its cursor is on, from 1, read from the editor's state as `noteText` reads it. */
+export async function cursorLine(page: Page, name: string): Promise<number> {
+  return editorOf(page, name).evaluate((content) => {
+    const view = (
+      content as {
+        cmTile?: {
+          root?: {
+            view?: {
+              state: { selection: { main: { head: number } }; doc: { lineAt(pos: number): { number: number } } };
+            };
+          };
+        };
+      }
+    ).cmTile?.root?.view;
+    if (view === undefined) {
+      throw new Error('The editor view is not where @codemirror/view kept it: update cursorLine.');
+    }
+    return view.state.doc.lineAt(view.state.selection.main.head).number;
+  });
+}

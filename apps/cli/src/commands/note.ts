@@ -2,14 +2,18 @@ import {
   AgentDeviceRefusedError,
   AgentKeyStore,
   EntryNotFoundError,
+  LinkIndex,
   MosaicError,
   NoteDocument,
+  noteForLink,
   Notes,
   TemplatesFolderNotSetError,
   VaultKeyStore,
   VaultLockedError,
+  type Backlink,
   type NoteSaveResult,
   type OrganizeResult,
+  type OutgoingLink,
   type RecordStoreSyncItems,
   type SecureStorage,
   type SyncEngine,
@@ -115,6 +119,24 @@ export interface OrganizedReport {
   synced: boolean;
 }
 
+/** `mosaic note links --json`'s shape: kept within a major version (NFR-24). */
+export interface NoteLinksReport {
+  /** The note's path in the vault folder, with its `.md`. */
+  path: string;
+  /**
+   * Its links and embeds in order: `path` as written (`''` into the note itself), `target` the vault path it leads to,
+   * or null when nothing is there (a note not created yet, UC-21 AF-01), and its `line` from 1.
+   */
+  links: OutgoingLink[];
+}
+
+/** `mosaic note backlinks --json`'s shape: kept within a major version (NFR-24). */
+export interface NoteBacklinksReport {
+  path: string;
+  /** The notes linking to it by path, each link with its line as context (FR-NO-12): the link at `start`..`end`. */
+  backlinks: Backlink[];
+}
+
 const SET_ONE = 'set one with `mosaic note templates-folder <folder>`';
 const GIVE_TEXT = 'give the text with --from <file> or --stdin';
 
@@ -124,11 +146,15 @@ function notesOver(
   sync: Pick<SyncEngine, 'save' | 'rename' | 'item'>,
   items?: RecordStoreSyncItems,
 ): Notes {
+  // The links are indexed in the data folder's records: each command finds there what earlier ones indexed, and
+  // indexes again only the files that changed since, by size and time (UC-21), or all of them when it is missing.
+  let links: Promise<LinkIndex> | null = null;
   return new Notes({
     vault: () => Promise.resolve(folder.vault),
     items: () => (items === undefined ? Promise.reject(new Error('Nothing is indexed here.')) : Promise.resolve(items)),
     sync,
     settings: () => Promise.resolve(folder.store),
+    links: () => (links ??= Promise.resolve(new LinkIndex({ vault: folder.vault, store: folder.store }))),
   });
 }
 
@@ -407,6 +433,54 @@ export async function setTemplatesFolder(services: Services, templatesFolder: st
   }
 }
 
+/**
+ * Syncs once before a note's links are read, so they are the vault's as every device left it. Unreachable, they are
+ * read as this device last synced them, a warning saying so without naming any note.
+ */
+async function pulled(engine: SyncEngine, warn: Warn): Promise<void> {
+  const stale = 'they are as this device last synced them.';
+  const done = await engine.sync();
+  if (done.state.status === 'offline') {
+    warn('notes-out-of-date', `The server cannot be reached: ${stale}`);
+  } else if (done.state.status !== 'synced') {
+    warn('notes-out-of-date', `The sync did not finish: ${stale}`);
+  }
+}
+
+/** Reads a note's links over an unlocked full device's vault, after one sync. */
+async function readingLinks<R>(
+  services: Services,
+  warn: Warn,
+  given: string,
+  read: (notes: Notes, path: string) => Promise<R>,
+): Promise<R> {
+  const { engine, items, storage, folder, close } = await openSync(services, warn, 'sync notes');
+  try {
+    await requireVault(storage, 'read notes');
+    await pulled(engine, warn);
+    const path = await findNote(folder.vault, given);
+    return await read(notesOver(folder, NO_SAVE, items), path);
+  } finally {
+    close();
+  }
+}
+
+/**
+ * `mosaic note links <note>` (UC-21): a note's links and embeds, in order, each with where it leads in the vault or
+ * that nothing is there. Read after one sync, from the link index. An agent device keeps no personal notes: refused.
+ */
+export function noteLinks(services: Services, warn: Warn, given: string): Promise<NoteLinksReport> {
+  return readingLinks(services, warn, given, async (notes, path) => ({ path, links: await notes.links(path) }));
+}
+
+/**
+ * `mosaic note backlinks <note>` (UC-21, FR-NO-12): the notes linking to a note, each link with its line as context.
+ * Read after one sync, from the link index. An agent device is refused.
+ */
+export function noteBacklinks(services: Services, warn: Warn, given: string): Promise<NoteBacklinksReport> {
+  return readingLinks(services, warn, given, async (notes, path) => ({ path, backlinks: await notes.backlinks(path) }));
+}
+
 /** Listing templates and setting their folder save no item. */
 const NO_SAVE: Pick<SyncEngine, 'save' | 'rename' | 'item'> = {
   save: () => Promise.reject(new Error('Nothing is saved here.')),
@@ -443,6 +517,43 @@ export function formatOrganized(report: OrganizedReport): string {
   return report.links === 0
     ? done
     : `${done} ${plural(report.links, 'link')} updated in ${plural(report.updated.length, 'note')}.`;
+}
+
+/** Where a link leads, as `formatNoteLinks` says it. */
+function leadsTo(link: OutgoingLink, source: string): string {
+  const subpath = link.subpath ?? '';
+  const where = link.target === null ? `${link.path}${subpath}` : `${link.target}${subpath}`;
+  const notes = [
+    ...(link.embed ? ['embed'] : []),
+    ...(link.target === null ? [noteForLink(link.path, source) === null ? 'not in the vault' : 'no note yet'] : []),
+  ];
+  return notes.length === 0 ? where : `${where} (${notes.join(', ')})`;
+}
+
+export function formatNoteLinks(report: NoteLinksReport): string {
+  if (report.links.length === 0) {
+    return `${report.path} links to nothing.`;
+  }
+  return [
+    `${report.path} has ${plural(report.links.length, 'link')}:`,
+    ...report.links.map(
+      (link) => `  line ${String(link.line)}: ${link.path === '' ? (link.subpath ?? '') : leadsTo(link, report.path)}`,
+    ),
+  ].join('\n');
+}
+
+export function formatNoteBacklinks(report: NoteBacklinksReport): string {
+  const count = report.backlinks.length;
+  if (count === 0) {
+    return `No note links to ${report.path}.`;
+  }
+  return [
+    `${plural(count, 'note')} ${count === 1 ? 'links' : 'link'} to ${report.path}:`,
+    ...report.backlinks.flatMap((backlink) => [
+      backlink.source,
+      ...backlink.links.map((link) => `  line ${String(link.context.line)}: ${link.context.text}`),
+    ]),
+  ].join('\n');
 }
 
 export function formatNoteTemplates(report: NoteTemplatesReport): string {

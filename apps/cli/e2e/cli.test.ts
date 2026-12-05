@@ -219,4 +219,23 @@ describe('the mosaic executable', () => {
     expect(result.stderr).toContain('"code":"not-signed-in"');
     await expect(stat(join(dataDir, 'vault', 'Idea.md'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
+
+  it('given a signed-out CLI, when note links and note backlinks run, then they ask to sign in and exit 7 (UC-21)', async () => {
+    // Arrange
+    const home = await folders.make();
+    const env = {
+      MOSAIC_CLI_DATA_DIR: join(home, 'data'),
+      MOSAIC_CLI_KEY_FILE: '1',
+      MOSAIC_CLI_SERVER_URL: 'http://127.0.0.1:9',
+    };
+
+    // Act
+    const links = await mosaic(['note', 'links', 'Idea', '--json'], home, { env });
+    const backlinks = await mosaic(['note', 'backlinks', 'Idea', '--json'], home, { env });
+
+    // Assert
+    expect([links.exitCode, backlinks.exitCode]).toEqual([7, 7]);
+    expect(links.stderr).toContain('"code":"not-signed-in"');
+    expect(backlinks.stderr).toContain('"code":"not-signed-in"');
+  });
 });

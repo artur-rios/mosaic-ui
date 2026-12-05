@@ -20,7 +20,8 @@ import {
   isNotePath,
   sameEntryName,
 } from './entry-names';
-import { applyLinkEdits, LinkTargets, linkEdits, type LinkEdit } from './links';
+import type { LinkIndex } from './link-index';
+import { applyLinkEdits, fileNameKeys, LinkTargets, linkEdits, type LinkEdit } from './links';
 import { NoteDocument } from './note-document';
 
 // Organizing the vault (UC-20): folders made, files and folders renamed and moved, every link and embed to what moved
@@ -103,6 +104,11 @@ export interface OrganizerOptions {
   items: () => Promise<Pick<RecordStoreSyncItems, 'itemAt' | 'folders' | 'files'>>;
   sync: Pick<SyncEngine, 'save' | 'rename' | 'item'>;
   settings: () => Promise<RecordStore>;
+  /**
+   * The link index (UC-21): when given, only the notes that move or hold a link named like a file that moves are read
+   * for links to rewrite, after the index takes in what other apps changed; without it, every note is.
+   */
+  links?: () => Promise<Pick<LinkIndex, 'refresh' | 'sourcesNamed'>>;
   newId?: () => string;
 }
 
@@ -356,7 +362,7 @@ export class VaultOrganizer {
       moved: movedMap,
     };
     const rewrites: PlannedRewrite[] = [];
-    for (const path of shown.filter(isNotePath)) {
+    for (const path of await this.linkingNotes(shown, moves)) {
       const bytes = await vault.read(path);
       const document = NoteDocument.decode(bytes);
       const edits = this.editsOf(document, path, live);
@@ -389,6 +395,25 @@ export class VaultOrganizer {
       updated: rewrites.map((rewrite) => movedMap.get(rewrite.path) ?? rewrite.path),
       links: rewrites.reduce((sum, rewrite) => sum + rewrite.edits.length, 0),
     };
+  }
+
+  /**
+   * The notes whose links a move may change: every note, or, with the link index, the notes that move (their relative
+   * links and the folder their names are looked for from change) and those holding a link named like a file that moves,
+   * before or after (where else could a link by name lead, or stop leading).
+   */
+  private async linkingNotes(shown: readonly string[], moves: Journal['moves']): Promise<string[]> {
+    const notes = shown.filter(isNotePath);
+    if (this.options.links === undefined) {
+      return notes;
+    }
+    const index = await this.options.links();
+    await index.refresh();
+    const named = new Set(
+      await index.sourcesNamed(moves.flatMap((move) => [...fileNameKeys(move.from), ...fileNameKeys(move.to)])),
+    );
+    const moving = new Set(moves.map((move) => move.from));
+    return notes.filter((path) => moving.has(path) || named.has(path));
   }
 
   private editsOf(document: NoteDocument, path: string, live: LiveTargets): LinkEdit[] {

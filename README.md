@@ -60,6 +60,14 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   the note rendered, without running HTML or loading images. The tree also makes empty folders, and renames and
   moves notes, files and folders (UC-20), by their Rename and Move actions or by dragging them onto a folder; the
   links and embeds to what moved, in every note, are rewritten to follow it.
+  Links between notes (UC-21): typing `[[` suggests the vault's notes by name (`![[` every file) and writes the
+  shortest link that leads to the one picked, as Obsidian does; `[[Note#` suggests its headings, and `|` starts an
+  alias. A link is followed by Ctrl+click (Cmd+click on a Mac), Alt+Enter at the cursor, a click in live preview off
+  the line being written, or a click or Enter in read mode: its note opens at the heading named, or at its start when
+  that heading is gone. A link to a note that does not exist yet is dashed and says so; following it opens the
+  new-note form with its name and folder filled in. Under the open note, Backlinks lists the notes linking to it, each
+  link's line as context, opening at that line, and follows the notes as they are saved or arrive from other devices.
+  The links are indexed in the local database and the index is rebuilt from the files when missing.
 - Settings (`/settings`) hold this device's own settings, never synced: the writing mode, live preview (the default:
   Markdown marks show only on the line being written) or edit mode (the Markdown as typed, with read mode a click
   away), and whether the formatting toolbar shows (on by default).
@@ -103,6 +111,8 @@ mosaic note move Idea Projects --json
 mosaic note rename Projects/Idea Plan
 mosaic folder rename Projects Work --json
 mosaic folder move Work Archive
+mosaic note links Index
+mosaic note backlinks Projects/Idea --json
 mosaic sign-out --json
 ```
 
@@ -239,6 +249,16 @@ changed). A name that cannot be used or is taken there exits 2 (`name-invalid`, 
 moved into itself or a folder inside it (`folder-into-itself`) and a path that is not there (`note-not-found`,
 `entry-not-found`). An unreachable server leaves the change waiting with a `sync-pending` warning. An agent device
 cannot organize notes.
+
+`mosaic note links <note>` lists a note's links and embeds in order, each with its line and the vault file it leads
+to, resolved as Obsidian resolves it, or that nothing is there (`--json`:
+`{"path","links":[{"syntax","embed","path","subpath","display","target","line"}]}`, `path` as written and `target`
+null when missing). `mosaic note backlinks <note>` lists the notes linking to a note, each link with its line as
+context (`--json`: `{"path","backlinks":[{"source","links":[{"embed","subpath","display","context":{"line","text",
+"start","end"}}]}]}`, the link being `text` from `start` to `end`). Both sync once first so the other devices' notes
+count; when the server cannot be reached they answer from this device with a `notes-out-of-date` warning. They read
+the link index kept in the data folder, which each command brings up to date with the files that changed. An agent
+device cannot read notes.
 
 `mosaic sign-out` signs the CLI out: the server ends its device session, and its session and keys leave the keychain
 or the key file, with the account details `mosaic account` kept; the data folder stays. When the server cannot be reached it signs out all the same, and the session

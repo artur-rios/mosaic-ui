@@ -2,6 +2,7 @@ import {
   DEVICE_KEYS_SECRET,
   DEVICE_SESSION_SECRET,
   InvalidServerAddressError,
+  noteLinkFile,
   PendingChangesError,
   RecordStoreAccountCache,
   SERVER_MESSAGES,
@@ -1445,6 +1446,43 @@ describe('createAppServices notes (UC-18)', () => {
       expect((await (await services.vaultStore()).stat('Idea.md'))?.size ?? null).toBe(size);
     },
   );
+
+  it('given notes linking each other, when they are created and written, then the backlinks follow, in the background too (UC-21)', async () => {
+    // Arrange
+    const services = await unlocked('web');
+    const notes = services.notes?.();
+    if (notes === undefined) {
+      throw new Error('no notes');
+    }
+    const heard = vi.fn();
+    await notes.onLinksChanged(heard);
+
+    // Act
+    await notes.create({ name: 'Idea', folder: '' });
+    const index = await notes.create({ name: 'Index', folder: '' });
+    const opened = await notes.open(index.path);
+    await notes.save({ path: index.path, base: opened.document, next: opened.document.withText('See [[Idea]].\n') });
+
+    // Assert
+    expect((await notes.backlinks('Idea.md')).map((backlink) => backlink.source)).toEqual(['Index.md']);
+    await vi.waitFor(() => {
+      expect(heard).toHaveBeenCalled();
+    });
+  });
+
+  it('given an index of the links, when the device signs out, then it is forgotten with the sync records', async () => {
+    // Arrange
+    const services = await unlocked('desktop');
+    await services.notes?.().create({ name: 'Idea', folder: '' });
+    expect(await services.notes?.().backlinks('Idea.md')).toEqual([]);
+    const signOut = await services.signOut();
+
+    // Act
+    await signOut.signOut({ discardPendingChanges: true });
+
+    // Assert
+    expect(await (await services.recordStore()).db.select().from(noteLinkFile)).toEqual([]);
+  });
 
   it('given no configured server, when composed, then there are no notes to keep', () => {
     // Act

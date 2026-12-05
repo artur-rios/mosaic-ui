@@ -22,6 +22,13 @@
       "when": 1796444656655,
       "tag": "0002_vault_file",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1796457138427,
+      "tag": "0003_note_link",
+      "breakpoints": true
     }
   ]
 }

@@ -369,6 +369,25 @@ button:disabled {
   text-decoration: underline;
 }
 
+/* Links between notes (UC-21): a link to a note that does not exist is dashed and muted, never by color alone. */
+.cm-wikilink,
+.note-read .note-link {
+  color: var(--mosaic-accent);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.cm-wikilink-missing,
+.note-read .note-link-missing {
+  color: var(--mosaic-muted);
+  text-decoration-style: dashed;
+}
+
+.note-read .note-link:focus-visible {
+  outline: 2px solid var(--mosaic-accent);
+  outline-offset: 2px;
+}
+
 .cm-md-quote,
 .note-read blockquote {
   color: var(--mosaic-muted);
@@ -410,4 +429,39 @@ button:disabled {
   margin: 0.25rem 0;
   color: var(--mosaic-muted);
   font-size: 0.875rem;
+}
+
+.notes-backlinks {
+  margin-top: 1rem;
+}
+
+.notes-backlinks h3 {
+  font-size: 1rem;
+  margin: 0 0 0.5rem;
+}
+
+.notes-backlinks ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.notes-backlinks ul ul {
+  margin: 0.25rem 0 0.5rem 1rem;
+}
+
+.notes-backlink-context {
+  text-align: left;
+  font-size: 0.875rem;
+  color: var(--mosaic-muted);
+  background: none;
+  border: none;
+  padding: 0.125rem 0;
+  cursor: pointer;
+}
+
+.notes-backlink-context mark {
+  color: var(--mosaic-text);
+  background: none;
+  font-weight: 600;
 }

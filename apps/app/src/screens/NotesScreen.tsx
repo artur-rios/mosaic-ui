@@ -1,11 +1,12 @@
-import { describeNameProblem, noteTitle, type VaultTreeFolder } from '@mosaic/core';
-import { useEffect, useId, useMemo, useState } from 'react';
+import { describeNameProblem, noteTitle, type Backlink, type VaultTreeFolder } from '@mosaic/core';
+import { useEffect, useId, useMemo, useRef, useState, type SyntheticEvent } from 'react';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
-import { NoteEditor } from '../editor/NoteEditor';
+import { NoteEditor, type NoteEditorLinks } from '../editor/NoteEditor';
 import { renderMarkdown } from '../editor/render-markdown';
 import type {
+  LinkNotice,
   NoteNotice,
   NotesProblem,
   NotesState,
@@ -432,7 +433,7 @@ function NewNoteForm({ store }: { store: StoreApi<NotesState> }) {
   const create = useStore(store, (state) => state.create);
   const cancel = useStore(store, (state) => state.cancelCreating);
   const chooseTemplatesFolder = useStore(store, (state) => state.chooseTemplatesFolder);
-  const [name, setName] = useState('');
+  const [name, setName] = useState(creating?.name ?? '');
   const [folder, setFolder] = useState(creating?.folder ?? '');
   const [template, setTemplate] = useState('');
   const [templatesFolder, setTemplatesFolder] = useState('');
@@ -549,6 +550,97 @@ function describeNotice(notice: NoteNotice): string {
   return `${notice.by} changed the same lines: its version is saved beside this note as “${noteTitle(notice.copy)}”.`;
 }
 
+/** What following a link found instead of a note to open (UC-21). */
+export function describeLinkNotice(notice: LinkNotice): string {
+  switch (notice.kind) {
+    case 'heading-missing':
+      return `“${notice.note}” has no heading “${notice.heading}”: it opens at its start.`;
+    case 'not-a-note':
+      return `“${notice.path}” is not a note, so it does not open here.`;
+    case 'not-in-vault':
+      return `“${notice.path}” is not in the vault.`;
+  }
+}
+
+/** A backlink's context: its line, the link in it marked. */
+function BacklinkContext({ text, start, end }: { text: string; start: number; end: number }) {
+  return (
+    <>
+      {text.slice(0, start)}
+      <mark>{text.slice(start, end)}</mark>
+      {text.slice(end)}
+    </>
+  );
+}
+
+/**
+ * The notes linking to the open one (UC-21 step 3, FR-NO-12), each with the line of each of its links as context: the
+ * note opens from its name, and at that line from its context. It follows the notes as they change or arrive.
+ */
+function Backlinks({ store }: { store: StoreApi<NotesState> }) {
+  const backlinks = useStore(store, (state) => state.backlinks);
+  const openNote = useStore(store, (state) => state.openNote);
+  const id = useId();
+
+  let content;
+  if (backlinks === null) {
+    content = <p>Reading the notes that link here…</p>;
+  } else if (backlinks === 'unavailable') {
+    content = <p>The notes that link here cannot be read right now.</p>;
+  } else if (backlinks.length === 0) {
+    content = <p>No notes link here yet.</p>;
+  } else {
+    content = (
+      <ul>
+        {backlinks.map((backlink: Backlink) => (
+          <li key={backlink.source}>
+            <button
+              type="button"
+              className="notes-file-name"
+              onClick={() => {
+                void openNote(backlink.source);
+              }}
+            >
+              {noteTitle(backlink.source)}
+            </button>
+            {backlink.source.includes('/') ? <span className="notes-path"> {backlink.source}</span> : null}
+            <ul>
+              {backlink.links.map((link) => (
+                <li key={`${String(link.context.line)}:${String(link.context.start)}`}>
+                  <button
+                    type="button"
+                    className="notes-backlink-context"
+                    onClick={() => {
+                      void openNote(backlink.source, { line: link.context.line });
+                    }}
+                  >
+                    <BacklinkContext {...link.context} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </li>
+        ))}
+      </ul>
+    );
+  }
+  return (
+    <section aria-labelledby={id} className="notes-backlinks">
+      <h3 id={id}>Backlinks</h3>
+      {content}
+    </section>
+  );
+}
+
+/** The link an event in read mode happened on, if any: a link to a note or file of the vault (UC-21). */
+function noteLinkOf(event: SyntheticEvent): { path: string; subpath: string | null } | null {
+  const element = event.target instanceof Element ? event.target.closest('[data-note-link]') : null;
+  if (element === null) {
+    return null;
+  }
+  return { path: element.getAttribute('data-note-link') ?? '', subpath: element.getAttribute('data-note-subpath') };
+}
+
 /** Ctrl+E, or Cmd+E on a Mac: the one action between read mode and writing (FR-NO-05). */
 function isReadingShortcut(event: KeyboardEvent): boolean {
   return (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'e';
@@ -563,10 +655,40 @@ function isReadingShortcut(event: KeyboardEvent): boolean {
 function OpenNoteView({ note, store }: { note: OpenNote; store: StoreApi<NotesState> }) {
   const writing = useStore(store, (state) => state.writing);
   const reading = useStore(store, (state) => state.reading);
+  const targets = useStore(store, (state) => state.targets);
+  const linkNotice = useStore(store, (state) => state.linkNotice);
   const edit = useStore(store, (state) => state.edit);
   const flush = useStore(store, (state) => state.flush);
+  const follow = useStore(store, (state) => state.follow);
+  const headings = useStore(store, (state) => state.headings);
   const toggleReading = useStore(store, (state) => state.toggleReading);
-  const rendered = useMemo(() => (reading ? renderMarkdown(note.text) : null), [reading, note.text]);
+  const article = useRef<HTMLElement>(null);
+  const links = useMemo<NoteEditorLinks>(
+    () => ({
+      source: note.path,
+      targets,
+      headings,
+      follow: (link) => void follow(link),
+    }),
+    [note.path, targets, headings, follow],
+  );
+  const rendered = useMemo(
+    () => (reading ? renderMarkdown(note.text, { source: note.path, targets }) : null),
+    [reading, note.text, note.path, targets],
+  );
+  const jumpSeq = note.jump?.seq;
+  const jumpHeading = note.jump?.heading ?? null;
+
+  // In read mode, a followed link's heading is scrolled to (UC-21 step 3).
+  useEffect(() => {
+    if (!reading || jumpHeading === null || article.current === null) {
+      return;
+    }
+    const heading = [...article.current.querySelectorAll('h1, h2, h3, h4, h5, h6')].find(
+      (element) => element.textContent.trim() === jumpHeading,
+    );
+    heading?.scrollIntoView({ block: 'start' });
+  }, [reading, jumpSeq, jumpHeading]);
 
   return (
     <section aria-labelledby="note-heading" className="notes-editor">
@@ -588,13 +710,30 @@ function OpenNoteView({ note, store }: { note: OpenNote; store: StoreApi<NotesSt
           {describeNotice(note.notice)}
         </p>
       )}
+      {linkNotice === null ? null : (
+        <p role="status" className="notes-notice">
+          {describeLinkNotice(linkNotice)}
+        </p>
+      )}
       {reading ? (
         <article
+          ref={article}
           aria-label={note.name}
           className="note-read"
           tabIndex={0}
+          onClick={(event) => {
+            const link = noteLinkOf(event);
+            if (link !== null) {
+              event.preventDefault();
+              void follow(link);
+            }
+          }}
           onKeyDown={(event) => {
-            if (isReadingShortcut(event.nativeEvent)) {
+            const link = event.key === 'Enter' ? noteLinkOf(event) : null;
+            if (link !== null) {
+              event.preventDefault();
+              void follow(link);
+            } else if (isReadingShortcut(event.nativeEvent)) {
               event.preventDefault();
               toggleReading();
             }
@@ -612,11 +751,14 @@ function OpenNoteView({ note, store }: { note: OpenNote; store: StoreApi<NotesSt
           onChange={edit}
           onBlur={() => void flush()}
           onToggleReading={toggleReading}
+          links={links}
+          jump={note.jump}
         />
       )}
       <p role="status" className={note.saving === 'failed' ? 'field-error' : 'notes-saving'}>
         {describeSaving(note)}
       </p>
+      <Backlinks store={store} />
     </section>
   );
 }
@@ -724,7 +866,7 @@ export function NotesScreen({ store }: { store: StoreApi<NotesState> }) {
           {tree === null ? null : <FolderContents folder={tree} actions={actions} />}
         </nav>
         <div className="notes-pane">
-          {creating === null ? null : <NewNoteForm key={creating.folder} store={store} />}
+          {creating === null ? null : <NewNoteForm key={`${creating.folder}\n${creating.name ?? ''}`} store={store} />}
           {organizing === null ? null : <OrganizePane form={organizing} store={store} />}
           {creating === null && organizing === null && open !== null ? (
             <OpenNoteView key={open.path} note={open} store={store} />

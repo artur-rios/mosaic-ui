@@ -1,10 +1,13 @@
+import { acceptCompletion, currentCompletions, startCompletion } from '@codemirror/autocomplete';
 import { EditorSelection } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
-import { NoteEditor, type NoteEditorProps } from './NoteEditor';
+import { LinkTargets } from '@mosaic/core';
+
+import { NoteEditor, type NoteEditorLinks, type NoteEditorProps } from './NoteEditor';
 
 function show(overrides: Partial<NoteEditorProps> = {}) {
   const props: NoteEditorProps = {
@@ -167,5 +170,78 @@ describe('NoteEditor (UC-19)', () => {
 
     // Assert
     expect(props.onBlur).toHaveBeenCalled();
+  });
+});
+
+describe('NoteEditor links (UC-21)', () => {
+  function links(overrides: Partial<NoteEditorLinks> = {}): NoteEditorLinks {
+    return {
+      source: 'Daily.md',
+      targets: new LinkTargets(['Idea.md', 'Daily.md']),
+      headings: vi.fn(() => Promise.resolve([{ level: 1, text: 'Plan', line: 1 }])),
+      follow: vi.fn(),
+      ...overrides,
+    };
+  }
+
+  it('given [[ typed, when suggestions open, then the vault’s notes are offered and the picked one is linked (step 1)', async () => {
+    // Arrange
+    const { view } = show({ text: '', links: links() });
+    view.dispatch({ changes: { from: 0, insert: 'See [[Ide' }, selection: { anchor: 9 } });
+
+    // Act
+    startCompletion(view);
+    await vi.waitFor(() => {
+      expect(currentCompletions(view.state).map((option) => option.label)).toEqual(['Idea']);
+    });
+    // The editor takes a pick a moment after the suggestions open, as for a person.
+    await vi.waitFor(() => {
+      expect(acceptCompletion(view)).toBe(true);
+    });
+
+    // Assert
+    expect(view.state.doc.toString()).toBe('See [[Idea]]');
+  });
+
+  it('given a link and the keyboard, when Alt+Enter is pressed on it, then it is followed (step 3)', () => {
+    // Arrange
+    const options = links();
+    const { view } = show({ text: '[[Idea#Plan]]', links: options });
+    view.dispatch({ selection: EditorSelection.cursor(4) });
+
+    // Act
+    view.contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', altKey: true, bubbles: true }));
+
+    // Assert
+    expect(options.follow).toHaveBeenCalledWith({ path: 'Idea', subpath: '#Plan' });
+  });
+
+  it('given a link to a note that does not exist, when shown, then it is marked missing (AF-01)', () => {
+    // Act
+    const { content } = show({ text: '[[Later]]', mode: 'edit', links: links() });
+
+    // Assert
+    expect(content.querySelector('.cm-wikilink-missing')?.textContent).toBe('Later');
+  });
+
+  it('given a line to jump to, when shown and when asked again, then the cursor is at the start of that line (AF-02)', () => {
+    // Arrange
+    const { view, rerender } = show({ text: 'one\ntwo\nthree\n', jump: { line: 2, seq: 1 } });
+    const first = view.state.selection.main.head;
+
+    // Act
+    rerender({ jump: { line: 3, seq: 2 } });
+
+    // Assert
+    expect(first).toBe(4);
+    expect(view.state.selection.main.head).toBe(8);
+  });
+
+  it('given a line past the end, when jumped to, then the cursor goes to the last line', () => {
+    // Act
+    const { view } = show({ text: 'one\ntwo', jump: { line: 9, seq: 1 } });
+
+    // Assert
+    expect(view.state.selection.main.head).toBe(4);
   });
 });

@@ -45,7 +45,7 @@ function escaped(text: string, index: number): boolean {
 }
 
 /** The fenced code blocks of `text`: from their opening fence to the end of their closing one, or of the text. */
-function fencedBlocks(text: string): Range[] {
+export function fencedBlocks(text: string): Range[] {
   const blocks: Range[] = [];
   let open: { start: number; marker: string } | null = null;
   let offset = 0;
@@ -466,6 +466,75 @@ export class LinkTargets {
     const target = joined(folderOf(source), path);
     return target === null ? null : this.exact(target);
   }
+
+  /** Every file, once, as the vault spells it. */
+  files(): string[] {
+    return [...this.byPath.values()];
+  }
+}
+
+/**
+ * The text a new link to `target` from the note at `source` is written with, as Obsidian writes it by default
+ * ("shortest path when possible"): the file's name when that name leads to it from the note, else its path from the
+ * vault's top; a note's without `.md`.
+ */
+export function linkText(target: string, source: string, targets: LinkTargets): string {
+  const full = isNote(target) ? target.slice(0, -3) : target;
+  const name = nameOf(full);
+  return targets.resolve(name, source) === target ? name : full;
+}
+
+/**
+ * What the files a link may lead to are named, compared as names are: the last segment of its path, from the note's
+ * folder for a relative one; `''` when it names no file. A file whose name is not this cannot change where it leads.
+ */
+export function linkNameKey(path: string, source: string): string {
+  const effective = path.startsWith('./') || path.startsWith('../') ? joined(folderOf(source), path) : path;
+  return effective === null ? '' : comparable(nameOf(effective));
+}
+
+/** The keys a file answers to as a link's target: its name, and a note's also without `.md`. */
+export function fileNameKeys(path: string): string[] {
+  const name = comparable(nameOf(path));
+  return isNote(name) ? [name, name.slice(0, -3)] : [name];
+}
+
+/** How far a backlink's context reaches on each side of its link before it is cut. */
+export const CONTEXT_REACH = 120;
+
+/** A link's context (FR-NO-12): its line, trimmed and cut around it when long, and where the link is in it. */
+export interface LinkContext {
+  /** The line's number in the note, from 1. */
+  line: number;
+  text: string;
+  /** Where the link is in `text`: `[start, end)`. */
+  start: number;
+  end: number;
+}
+
+/** The line a link is on, as its context in the backlinks of the note it leads to. */
+export function linkContext(text: string, link: NoteLink): LinkContext {
+  const lineStart = text.lastIndexOf('\n', link.start - 1) + 1;
+  const newline = text.indexOf('\n', link.end);
+  let lineEnd = newline === -1 ? text.length : newline;
+  if (text[lineEnd - 1] === '\r') {
+    lineEnd--;
+  }
+  const line = text.slice(0, lineStart).split('\n').length;
+  let [from, to] = trimmedRange(text, lineStart, lineEnd);
+  from = Math.min(from, link.start);
+  to = Math.max(to, link.end);
+  const cutBefore = link.start - from > CONTEXT_REACH;
+  const cutAfter = to - link.end > CONTEXT_REACH;
+  const start = cutBefore ? link.start - CONTEXT_REACH : from;
+  const end = cutAfter ? link.end + CONTEXT_REACH : to;
+  const before = cutBefore ? '…' : '';
+  return {
+    line,
+    text: `${before}${text.slice(start, end)}${cutAfter ? '…' : ''}`,
+    start: before.length + link.start - start,
+    end: before.length + link.end - start,
+  };
 }
 
 // Rewriting -------------------------------------------------------------------------------------------------------

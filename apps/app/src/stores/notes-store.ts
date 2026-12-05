@@ -4,14 +4,21 @@ import {
   EntryNotFoundError,
   FolderIntoItselfError,
   FolderNameInvalidError,
+  findSubpath,
   isMosaicError,
+  isNotePath,
+  LinkTargets,
+  noteForLink,
+  noteHeadings,
   rebaseText,
   NoteWriteFailedError,
   noteTitle,
+  type Backlink,
   type CreateNoteInput,
   type EntryKind,
   type EntryNameProblem,
   type NoteDocument,
+  type NoteHeading,
   type Notes,
   type NoteSaveResult,
   type NoteTemplates,
@@ -63,6 +70,28 @@ export type Organized =
   | { action: 'created'; path: string }
   | { action: 'renamed' | 'moved'; from: string; to: string; links: number; notes: number };
 
+/**
+ * What following a link found instead of a note to open (UC-21): the heading it names is not in the note, which opened at
+ * its start (AF-02); it leads to a file that is not a note; or to nothing, and is not a link to a note to create.
+ */
+export type LinkNotice =
+  | { kind: 'heading-missing'; heading: string; note: string }
+  | { kind: 'not-a-note'; path: string }
+  | { kind: 'not-in-vault'; path: string };
+
+/** Where the open note shows from: a line, and the heading on it for read mode; each `seq` asks again. */
+export interface NoteJump {
+  line: number;
+  heading: string | null;
+  seq: number;
+}
+
+/** A link followed (UC-21 step 3): its path as written (`''` for the note itself) and its heading or block. */
+export interface FollowedLink {
+  path: string;
+  subpath: string | null;
+}
+
 /** The note open for writing (UC-18 step 4, UC-19). */
 export interface OpenNote {
   path: string;
@@ -76,6 +105,8 @@ export interface OpenNote {
   notice: NoteNotice | null;
   /** Counts the times the text changed from elsewhere (AF-01), so the editor takes it in without losing its cursor. */
   external: number;
+  /** Where to show it from, when a link or a backlink opened it (UC-21); null for its start. */
+  jump: NoteJump | null;
 }
 
 export interface NotesState {
@@ -88,8 +119,11 @@ export interface NotesState {
   templates: NoteTemplates;
   /** Why the tree or a note could not be read. */
   loadProblem: NotesProblem | null;
-  /** The new-note form, open on the folder it was started from (step 1); null while closed. */
-  creating: { folder: string } | null;
+  /**
+   * The new-note form, open on the folder it was started from (step 1), with a name when a link to a missing note
+   * offered it (UC-21 AF-01); null while closed.
+   */
+  creating: { folder: string; name?: string } | null;
   /** Why the last creation or the templates folder's choice did nothing (AF-01, AF-02). */
   createProblem: NotesProblem | null;
   busy: boolean;
@@ -104,6 +138,12 @@ export interface NotesState {
   reading: boolean;
   /** This device's writing mode and toolbar (FR-NO-07). */
   writing: WritingSettings;
+  /** The vault's files as links lead to them (UC-21): what `[[` suggests and links are resolved against. */
+  targets: LinkTargets;
+  /** The open note's backlinks with their context (FR-NO-12): null while read, `unavailable` when they cannot be. */
+  backlinks: Backlink[] | 'unavailable' | null;
+  /** What the last link followed found instead of a note to open. */
+  linkNotice: LinkNotice | null;
   /** Reads the tree, the templates and the writing settings. */
   load: () => Promise<void>;
   /** Opens the new-note form on `folder` (`''`: the vault's root). */
@@ -113,7 +153,17 @@ export interface NotesState {
   create: (input: CreateNoteInput) => Promise<boolean>;
   /** Sets the templates folder (AF-02) and reads its templates. */
   chooseTemplatesFolder: (folder: string) => Promise<void>;
-  openNote: (path: string) => Promise<void>;
+  /** Opens the note at `path`, at a line or at a link's heading or block (UC-21) when given. */
+  openNote: (path: string, at?: { line?: number; subpath?: string | null }) => Promise<void>;
+  /**
+   * Follows a link of the open note (UC-21 step 3): opens its note at its heading (at its start when the heading is gone,
+   * AF-02), or, when no note is there, opens the new-note form on the name and folder the link gives (AF-01).
+   */
+  follow: (link: FollowedLink) => Promise<void>;
+  /** The headings of the note at `path`, for `[[Note#` (UC-21 step 1). */
+  headings: (path: string) => Promise<NoteHeading[]>;
+  /** Reads the open note's backlinks again (FR-NO-12). */
+  loadBacklinks: () => Promise<void>;
   /** The User typed: the text is saved after a pause. */
   edit: (text: string) => void;
   /** Saves typed text now: when the editor loses focus or closes, and before another note opens. */
@@ -163,6 +213,7 @@ export interface NotesStoreOptions {
 }
 
 const NO_TEMPLATES: NoteTemplates = { folder: null, templates: [] };
+const NO_TARGETS = new LinkTargets([]);
 
 function problemOf(error: unknown): NotesProblem {
   if (error instanceof EntryNameInvalidError) {
@@ -205,6 +256,15 @@ function counts(result: OrganizeResult) {
 /** Who changed a note when no sync said so: another app, through the vault folder (UC-17). */
 const ANOTHER_APP = 'another app';
 
+function filesOf(folder: VaultTreeFolder): string[] {
+  return [...folder.files.map((file) => file.path), ...folder.folders.flatMap(filesOf)];
+}
+
+/** The tree's files as links lead to them: every file the tree shows. */
+function targetsOf(tree: VaultTreeFolder): LinkTargets {
+  return new LinkTargets(filesOf(tree).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
+}
+
 function foldersOf(folder: VaultTreeFolder): string[] {
   return folder.folders.flatMap((child) => [child.path, ...foldersOf(child)]);
 }
@@ -244,7 +304,65 @@ export function createNotesStore({ notes, sync, saveDelayMs = 400 }: NotesStoreO
 
     const withTree = async (service: Notes) => {
       const tree = await service.tree();
-      set({ tree, folders: foldersOf(tree), loadProblem: null });
+      set({ tree, folders: foldersOf(tree), loadProblem: null, targets: targetsOf(tree) });
+    };
+
+    /** Each jump asked for has its own number, so the same line asked again jumps again. */
+    let jumps = 0;
+    const jumpTo = (text: string, line: number): NoteJump => ({
+      line,
+      heading: noteHeadings(text).find((heading) => heading.line === line)?.text ?? null,
+      seq: ++jumps,
+    });
+
+    /** Where `at` asks the note to show from; says when its heading is gone (AF-02), which shows it from its start. */
+    const jumpFor = (path: string, text: string, at?: { line?: number; subpath?: string | null }): NoteJump | null => {
+      if (at?.subpath !== undefined && at.subpath !== null) {
+        const line = findSubpath(text, at.subpath);
+        if (line === null) {
+          set({
+            linkNotice: { kind: 'heading-missing', heading: at.subpath.replace(/^#/u, ''), note: noteTitle(path) },
+          });
+        }
+        return line === null ? { line: 1, heading: null, seq: ++jumps } : jumpTo(text, line);
+      }
+      return at?.line === undefined ? null : jumpTo(text, at.line);
+    };
+
+    let backlinksAsked = 0;
+    const loadBacklinks = async () => {
+      const open = get().open;
+      const asked = ++backlinksAsked;
+      if (notes === null || open === null) {
+        set({ backlinks: null });
+        return;
+      }
+      let backlinks: Backlink[] | 'unavailable';
+      try {
+        backlinks = await notes().backlinks(open.path);
+      } catch {
+        backlinks = 'unavailable';
+      }
+      // Only the latest reading of the note still open counts.
+      if (asked === backlinksAsked && get().open?.path === open.path) {
+        set({ backlinks });
+      }
+    };
+
+    /** Follows the vault's links being indexed: the open note's backlinks are read again. */
+    let watching = false;
+    const watchLinks = async (service: Notes) => {
+      if (watching) {
+        return;
+      }
+      watching = true;
+      try {
+        await service.onLinksChanged(() => {
+          void loadBacklinks();
+        });
+      } catch {
+        watching = false;
+      }
     };
 
     const serial = (work: () => Promise<void>): Promise<void> => {
@@ -320,6 +438,7 @@ export function createNotesStore({ notes, sync, saveDelayMs = 400 }: NotesStoreO
       const path = result.moved.find((each) => each.from === open.path)?.to ?? open.path;
       if (path !== open.path) {
         set({ open: { ...open, path, name: noteTitle(path) } });
+        void loadBacklinks();
       }
       if (result.updated.includes(path)) {
         await saveNow({ force: true, quiet: true });
@@ -369,7 +488,7 @@ export function createNotesStore({ notes, sync, saveDelayMs = 400 }: NotesStoreO
       }, saveDelayMs);
     };
 
-    const show = async (service: Notes, path: string) => {
+    const show = async (service: Notes, path: string, at?: { line?: number; subpath?: string | null }) => {
       const opened = await service.open(path);
       base = opened.document;
       set({
@@ -382,9 +501,11 @@ export function createNotesStore({ notes, sync, saveDelayMs = 400 }: NotesStoreO
           failure: null,
           notice: null,
           external: 0,
+          jump: jumpFor(opened.path, opened.document.text, at),
         },
-        reading: false,
+        backlinks: null,
       });
+      void loadBacklinks();
     };
 
     return {
@@ -402,6 +523,9 @@ export function createNotesStore({ notes, sync, saveDelayMs = 400 }: NotesStoreO
       organized: null,
       reading: false,
       writing: DEFAULT_WRITING_SETTINGS,
+      targets: NO_TARGETS,
+      backlinks: null,
+      linkNotice: null,
 
       async load() {
         if (notes === null) {
@@ -409,6 +533,7 @@ export function createNotesStore({ notes, sync, saveDelayMs = 400 }: NotesStoreO
         }
         try {
           const service = notes();
+          void watchLinks(service);
           await withTree(service);
           set({ templates: await service.templates(), writing: await service.writingSettings() });
         } catch (error) {
@@ -482,7 +607,7 @@ export function createNotesStore({ notes, sync, saveDelayMs = 400 }: NotesStoreO
           await get().flush();
           const service = notes();
           const created = await service.create(input);
-          set({ creating: null });
+          set({ creating: null, reading: false, linkNotice: null });
           await withTree(service);
           await show(service, created.path);
           return true;
@@ -507,19 +632,69 @@ export function createNotesStore({ notes, sync, saveDelayMs = 400 }: NotesStoreO
         }
       },
 
-      async openNote(path) {
+      async openNote(path, at) {
         if (notes === null) {
           return;
         }
         await get().flush();
+        set({ linkNotice: null, reading: at === undefined ? false : get().reading });
         try {
-          await show(notes(), path);
+          await show(notes(), path, at);
           set({ loadProblem: null });
         } catch (error) {
           base = null;
           set({ open: null, loadProblem: problemOf(error) });
         }
       },
+
+      async follow(link) {
+        const open = get().open;
+        if (notes === null || open === null) {
+          return;
+        }
+        const service = notes();
+        set({ linkNotice: null });
+        if (link.path === '') {
+          // A heading of this note: it stays open, and shows from there.
+          const jump = jumpFor(open.path, open.text, { subpath: link.subpath });
+          const now = get().open;
+          if (now !== null) {
+            set({ open: { ...now, jump } });
+          }
+          return;
+        }
+        let target = get().targets.resolve(link.path, open.path);
+        if (target === null) {
+          // A file may have come since the tree was read.
+          try {
+            await withTree(service);
+            target = get().targets.resolve(link.path, open.path);
+          } catch {
+            // Resolved against what is on screen.
+          }
+        }
+        if (target === null) {
+          const placed = noteForLink(link.path, open.path);
+          if (placed === null) {
+            set({ linkNotice: { kind: 'not-in-vault', path: link.path } });
+            return;
+          }
+          await get().flush();
+          set({ creating: { folder: placed.folder, name: placed.name }, createProblem: null, organizing: null });
+          return;
+        }
+        if (!isNotePath(target)) {
+          set({ linkNotice: { kind: 'not-a-note', path: target } });
+          return;
+        }
+        await get().openNote(target, { subpath: link.subpath });
+      },
+
+      async headings(path) {
+        return notes === null ? [] : notes().headings(path);
+      },
+
+      loadBacklinks,
 
       edit(text) {
         const open = get().open;
@@ -583,6 +758,9 @@ export function createNotesStore({ notes, sync, saveDelayMs = 400 }: NotesStoreO
           organizeProblem: null,
           organized: null,
           reading: false,
+          targets: NO_TARGETS,
+          backlinks: null,
+          linkNotice: null,
         });
       },
 
@@ -594,6 +772,7 @@ export function createNotesStore({ notes, sync, saveDelayMs = 400 }: NotesStoreO
         if (change.name !== open.path) {
           // Renamed or moved on another device: the same note, at its new path.
           set({ open: { ...open, path: change.name, name: noteTitle(change.name), itemId: change.itemId } });
+          void loadBacklinks();
         }
         void save({ force: true, by: change.by });
       },

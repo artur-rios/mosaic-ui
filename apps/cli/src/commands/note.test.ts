@@ -34,8 +34,12 @@ import {
   moveNote,
   renameFolder,
   renameNote,
+  formatNoteBacklinks,
   formatNoteCreated,
   formatNoteEdited,
+  formatNoteLinks,
+  noteBacklinks,
+  noteLinks,
   formatNoteTemplates,
   formatTemplatesFolder,
   noteTemplates,
@@ -824,5 +828,203 @@ describe('formatOrganized and formatFolderCreated', () => {
     [{ itemId: 'x', path: 'Projects', synced: false }, 'Created the folder Projects.'],
   ])('given %j, when formatted, then says what was done', (report, expected) => {
     expect(formatFolderCreated(report)).toBe(expected);
+  });
+});
+
+describe('note links and backlinks (UC-21)', () => {
+  async function linked(files: Record<string, string>) {
+    const env = await setup();
+    for (const [path, content] of Object.entries(files)) {
+      await env.cli.engine.save({ kind: 'note', name: path, body: encoder.encode(content) });
+    }
+    await env.cli.engine.sync();
+    return env;
+  }
+
+  it("given a note's links, when listed, then it syncs first and answers each link, where it leads, or that nothing is there", async () => {
+    // Arrange
+    const env = await linked({ 'Index.md': '# Index\n[[Idea#Plan|the plan]]\n![[pic.png]] [[Later]]\n' });
+    await env.phone.engine.sync();
+    await env.phone.engine.save({ kind: 'note', name: 'Projects/Idea.md', body: encoder.encode('## Plan') });
+    await env.phone.engine.sync();
+
+    // Act
+    const report = await noteLinks(env.services, warn, 'index');
+
+    // Assert
+    expect(report).toEqual({
+      path: 'Index.md',
+      links: [
+        {
+          syntax: 'wikilink',
+          embed: false,
+          path: 'Idea',
+          subpath: '#Plan',
+          display: 'the plan',
+          target: 'Projects/Idea.md',
+          line: 2,
+        },
+        { syntax: 'wikilink', embed: true, path: 'pic.png', subpath: null, display: null, target: null, line: 3 },
+        { syntax: 'wikilink', embed: false, path: 'Later', subpath: null, display: null, target: null, line: 3 },
+      ],
+    });
+  });
+
+  it('given notes linking to a note, from this device and from another, when its backlinks are listed, then each comes with the line of each link', async () => {
+    // Arrange
+    const env = await linked({ 'Idea.md': '', 'Index.md': 'one\nSee [[Idea]] and [[Idea|again]].\n' });
+    await env.phone.engine.sync();
+    await env.phone.engine.save({ kind: 'note', name: 'Phone.md', body: encoder.encode('[i](Idea.md)') });
+    await env.phone.engine.sync();
+
+    // Act
+    const report = await noteBacklinks(env.services, warn, 'Idea.md');
+
+    // Assert
+    expect(report).toEqual({
+      path: 'Idea.md',
+      backlinks: [
+        {
+          source: 'Index.md',
+          links: [
+            {
+              embed: false,
+              subpath: null,
+              display: null,
+              context: { line: 2, text: 'See [[Idea]] and [[Idea|again]].', start: 4, end: 12 },
+            },
+            {
+              embed: false,
+              subpath: null,
+              display: 'again',
+              context: { line: 2, text: 'See [[Idea]] and [[Idea|again]].', start: 17, end: 31 },
+            },
+          ],
+        },
+        {
+          source: 'Phone.md',
+          links: [
+            {
+              embed: false,
+              subpath: null,
+              display: 'i',
+              context: { line: 1, text: '[i](Idea.md)', start: 0, end: 12 },
+            },
+          ],
+        },
+      ],
+    });
+  });
+
+  it('given a note changed by another app since the last command, when its backlinks are listed again, then they follow the files', async () => {
+    // Arrange
+    const env = await linked({ 'Idea.md': '', 'Index.md': '[[Idea]]\n' });
+    const first = await noteBacklinks(env.services, warn, 'Idea');
+    await env.cli.vault.write('Index.md', encoder.encode('no link now\n'));
+    await env.cli.vault.write('Other.md', encoder.encode('[[Idea]]\n'));
+
+    // Act
+    const second = await noteBacklinks(env.services, warn, 'Idea');
+
+    // Assert
+    expect(first.backlinks.map((backlink) => backlink.source)).toEqual(['Index.md']);
+    expect(second.backlinks.map((backlink) => backlink.source)).toEqual(['Other.md']);
+  });
+
+  it('given the server unreachable, when links are listed, then they come from this device and a warning without any note says so', async () => {
+    // Arrange
+    const env = await linked({ 'Idea.md': '', 'Secret plan.md': '[[Idea]] secret words\n' });
+    env.remote.failNext('listChanges', new RemoteUnavailableError());
+    const warned = vi.fn();
+
+    // Act
+    const report = await noteBacklinks(env.services, warned, 'Idea');
+
+    // Assert
+    expect(report.backlinks.map((backlink) => backlink.source)).toEqual(['Secret plan.md']);
+    expect(warned).toHaveBeenCalledExactlyOnceWith(
+      'notes-out-of-date',
+      expect.stringContaining('last synced') as string,
+    );
+    expect(JSON.stringify(warned.mock.calls)).not.toMatch(/secret|Idea/iu);
+  });
+
+  it('given an agent device, when links or backlinks are listed, then it is refused', async () => {
+    const { services } = await setup({ holds: 'agent' });
+
+    await expect(noteLinks(services, warn, 'Idea')).rejects.toBeInstanceOf(AgentDeviceRefusedError);
+    await expect(noteBacklinks(services, warn, 'Idea')).rejects.toBeInstanceOf(AgentDeviceRefusedError);
+  });
+
+  it('given a note that is not there, when its links are listed, then it fails with code note-not-found, exit 2', async () => {
+    const { services } = await linked({});
+
+    await expect(noteLinks(services, warn, 'Gone')).rejects.toMatchObject({ code: 'note-not-found' });
+    expect(exitCodeFor('note-not-found')).toBe(2);
+  });
+});
+
+describe('formatNoteLinks', () => {
+  it('given links, when formatted, then each says its line and where it leads, or that nothing is there', () => {
+    // Act
+    const text = formatNoteLinks({
+      path: 'Index.md',
+      links: [
+        {
+          syntax: 'wikilink',
+          embed: false,
+          path: 'Idea',
+          subpath: '#Plan',
+          display: 'the plan',
+          target: 'Idea.md',
+          line: 2,
+        },
+        { syntax: 'wikilink', embed: false, path: 'Later', subpath: null, display: null, target: null, line: 3 },
+        { syntax: 'wikilink', embed: true, path: 'pic.png', subpath: null, display: null, target: null, line: 4 },
+      ],
+    });
+
+    // Assert
+    expect(text).toBe(
+      [
+        'Index.md has 3 links:',
+        '  line 2: Idea.md#Plan',
+        '  line 3: Later (no note yet)',
+        '  line 4: pic.png (embed, not in the vault)',
+      ].join('\n'),
+    );
+  });
+
+  it('given no links, when formatted, then says so', () => {
+    expect(formatNoteLinks({ path: 'Idea.md', links: [] })).toBe('Idea.md links to nothing.');
+  });
+});
+
+describe('formatNoteBacklinks', () => {
+  it('given backlinks, when formatted, then each note is listed with the line of each link', () => {
+    // Act
+    const text = formatNoteBacklinks({
+      path: 'Idea.md',
+      backlinks: [
+        {
+          source: 'Index.md',
+          links: [
+            {
+              embed: false,
+              subpath: null,
+              display: null,
+              context: { line: 2, text: 'See [[Idea]].', start: 4, end: 12 },
+            },
+          ],
+        },
+      ],
+    });
+
+    // Assert
+    expect(text).toBe(['1 note links to Idea.md:', 'Index.md', '  line 2: See [[Idea]].'].join('\n'));
+  });
+
+  it('given no backlinks, when formatted, then says so', () => {
+    expect(formatNoteBacklinks({ path: 'Idea.md', backlinks: [] })).toBe('No note links to Idea.md.');
   });
 });
