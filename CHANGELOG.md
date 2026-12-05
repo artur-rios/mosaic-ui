@@ -389,9 +389,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   page by page by pdf.js, loaded only when a note shows one, with its worker and decoders in the app's build. A link
   to another file opens it with the system: in its app on Windows, Linux and Android, as a download on the web;
   programs, installers and scripts are never started. An attachment syncs as an item of its own, its bytes as they
-  are; a file larger than the server's item limit stays on the device and the sync says so with the limit, and once
-  the limit is known the next one is refused before it is copied.
+  are. A file larger than the account's item limit is refused before it is copied, saying the limit: the app reads
+  the account's details, the item limit with them, once the device is signed in, and keeps them for offline use. Where
+  the limit is not known (a server that does not say it, nothing read yet), the file is copied, stays on the device
+  and the sync says so with the limit the server refused it at, and the next one is refused before it is copied.
 - `mosaic note attach <note> <file>`: copies the file into the attachments folder, embeds it at the note's end and
-  syncs once (`--json`: `{"itemId","path","note","embed","synced"}`); a file the server refuses for its size stays on
-  the device and the command exits 8 (`item-too-large`) naming the limit. `mosaic note attachments-folder <folder>`
-  sets the device's attachments folder. An agent device is refused.
+  syncs once (`--json`: `{"itemId","path","note","embed","synced"}`). It reads the account's item limit first (or the
+  one kept from before, offline): a file larger than it is refused before anything is copied, exit 8
+  (`attachment-too-large`) naming the limit. Where the limit is not known, a file the server refuses for its size
+  stays on the device and the command exits 8 (`item-too-large`) naming the limit. `mosaic note attachments-folder
+<folder>` sets the device's attachments folder. An agent device is refused.
+- `mosaic account --json` also says the account's item limit, `storage.itemBytes` (null for no limit, no plan yet,
+  or a server that does not say it).
