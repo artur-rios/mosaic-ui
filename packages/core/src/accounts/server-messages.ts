@@ -71,6 +71,10 @@ export const SERVER_MESSAGES = {
   pairingNotRequested: 'No device has asked to pair yet.',
   pairingFinished: 'This pairing is finished: it was approved, declined, used or has expired.',
   pairingDeclined: 'The device you pair from declined this pairing.',
+  agentDeviceCannotRemove: 'An agent device cannot remove devices. Use a full device.',
+  currentDeviceCannotBeRemoved:
+    "This is the device you are using. Sign it out instead: removing is for the account's other devices.",
+  deviceNotFound: 'This account has no such device.',
 } as const;
 
 /** The registration's fields that the server can refuse, and the messages that name each one. */

@@ -2,9 +2,11 @@
 // changed (System Requirements Document §3.17, §4.15, §5.3, §5.5). It sees only ciphertext and the metadata NFR-07
 // allows; encryption, signatures and merging happen before and after, in the vault and sync code.
 //
-// Devices, pairing and the issue counters join this interface with their use cases (UC-11, UC-14, UC-61). Each
+// Pairing and the issue counters join this interface with their use cases (UC-11, UC-61). Each
 // remote keeps the vault's keys its own way: the server in its tables (System Requirements Document §5.3), a folder or
 // a drive as files (§4.15); the vault code above never knows which.
+
+import type { DeviceList, RemovedDevice } from '../devices/devices';
 
 export type RemoteKind = 'server' | 'folder' | 'dropbox' | 'onedrive';
 
@@ -139,4 +141,17 @@ export interface Remote {
   putContentKey(key: WrappedContentKey): Promise<void>;
   /** Removes a content key; answers whether there was one. */
   deleteContentKey(keyId: string): Promise<boolean>;
+
+  /**
+   * The account's devices (UC-14 step 1, FR-DV-01): each device still signed in, the earliest first, the one asking
+   * marked, and the keys removed devices held that are due to be replaced (step 4).
+   */
+  listDevices(): Promise<DeviceList>;
+  /**
+   * Removes another device of the account (UC-14 steps 2–3, FR-DV-02, FR-DV-03): its session ends, the keys sealed to it
+   * are revoked, it is told so live, and the keys it held become due. Removing a device already removed answers the
+   * same. CurrentDeviceRemovalError for the device asking (AF-01), DeviceNotFoundError for a device the account does not
+   * have (AF-02), AgentDeviceRefusedError when an agent device asks (AF-04), TooManyAttemptsError past the limit.
+   */
+  removeDevice(deviceId: string): Promise<RemovedDevice>;
 }

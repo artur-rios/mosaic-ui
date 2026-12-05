@@ -1,4 +1,5 @@
-import { MosaicError } from '../../errors';
+import type { DeviceList, RemovedDevice } from '../../devices/devices';
+import { MosaicError, NotAvailableYetError } from '../../errors';
 import { sameBytes, sha256Hex, toHex } from '../../encoding';
 import type { VaultStore } from '../../storage/vault-store';
 import { VaultNotFoundError } from '../../vault/errors';
@@ -43,6 +44,7 @@ import {
 // item file to find an item's current revision.
 
 const ITEMS = 'items';
+const FOLDER_DEVICES = "Managing a folder vault's devices";
 const ENVELOPES = 'vault/envelopes';
 const KEYS = 'keys';
 const IDENTIFIER = /^[A-Za-z0-9-]{1,64}$/u;
@@ -186,6 +188,16 @@ export class FolderRemote implements Remote {
 
   deleteContentKey(keyId: string): Promise<boolean> {
     return guard(() => this.files.delete(keyPath(keyId)));
+  }
+
+  /** A folder vault's devices are a signed device list (FR-DV-08), which comes with UC-56. */
+  listDevices(): Promise<DeviceList> {
+    return Promise.reject(new NotAvailableYetError(FOLDER_DEVICES, 'UC-56'));
+  }
+
+  /** Removing a device from the signed device list, and replacing its keys, come with UC-56. */
+  removeDevice(): Promise<RemovedDevice> {
+    return Promise.reject(new NotAvailableYetError(FOLDER_DEVICES, 'UC-56'));
   }
 
   /**

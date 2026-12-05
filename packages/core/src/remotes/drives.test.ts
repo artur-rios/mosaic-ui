@@ -30,6 +30,8 @@ const calls: [string, (remote: Remote) => Promise<unknown>][] = [
   ['listContentKeys', (remote) => remote.listContentKeys()],
   ['putContentKey', (remote) => remote.putContentKey({ keyId: 'key', kind: 'Project', wrappedKey: new Uint8Array() })],
   ['deleteContentKey', (remote) => remote.deleteContentKey('key')],
+  ['listDevices', (remote) => remote.listDevices()],
+  ['removeDevice', (remote) => remote.removeDevice('device')],
 ];
 
 describe.each<[string, () => Remote, string, string, string]>([

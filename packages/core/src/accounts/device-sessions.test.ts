@@ -25,7 +25,7 @@ interface Bed {
   store: DeviceSessionStore;
   clock: FakeClock;
   renew: ReturnType<typeof vi.fn<(token: string) => Promise<DeviceSession>>>;
-  ended: ReturnType<typeof vi.fn<() => void>>;
+  ended: ReturnType<typeof vi.fn<(reason?: string) => void>>;
   sessions: DeviceSessions;
 }
 
@@ -43,7 +43,7 @@ async function bed(
     next += 1;
     return Promise.resolve(sessionNumbered(next, '2026-12-04T13:00:00Z'));
   });
-  const ended = vi.fn<() => void>();
+  const ended = vi.fn<(reason?: string) => void>();
   const sessions = new DeviceSessions({ store, renew, clock, onEnded: ended, ...options });
   return { store, clock, renew, ended, sessions };
 }
@@ -396,5 +396,59 @@ describe('DeviceSessions, when the server limits renewals (NFR-08)', () => {
     expect((second as TooManyAttemptsError).retryAfterSeconds).toBe(20);
     expect(renew).toHaveBeenCalledOnce();
     expect(await store.load()).toEqual(sessionNumbered(1));
+  });
+});
+
+describe('DeviceSessions.end', () => {
+  it('given a stored session, when the server says it ended, then it is removed with the rest and the app told why', async () => {
+    // Arrange (UC-14 step 5): the hub told the device it was removed.
+    const forget = vi.fn(() => Promise.resolve());
+    const { sessions, renew, store, ended } = await bed(sessionNumbered(1), { forget });
+
+    // Act
+    await sessions.end('removed');
+
+    // Assert
+    expect(await store.load()).toBeNull();
+    expect(forget).toHaveBeenCalledOnce();
+    expect(ended).toHaveBeenCalledWith('removed');
+    expect(renew).not.toHaveBeenCalled();
+  });
+
+  it('given no stored session, when it is ended, then nothing is removed nor told twice', async () => {
+    // Arrange
+    const forget = vi.fn(() => Promise.resolve());
+    const { sessions, ended } = await bed(null, { forget });
+
+    // Act
+    await sessions.end('removed');
+
+    // Assert
+    expect(forget).not.toHaveBeenCalled();
+    expect(ended).not.toHaveBeenCalled();
+  });
+
+  it('given forgetting the rest fails, when it is ended, then it still reads as ended and the app is told', async () => {
+    // Arrange
+    const { sessions, store, ended } = await bed(sessionNumbered(1), { forget: () => Promise.reject(new Error('x')) });
+
+    // Act
+    await sessions.end('account-closed');
+
+    // Assert
+    expect(await store.load()).toBeNull();
+    expect(ended).toHaveBeenCalledWith('account-closed');
+  });
+
+  it('given a renewal finds the session ended, when the app is told, then the reason is that it ended', async () => {
+    // Arrange
+    const { sessions, renew, ended } = await bed(sessionNumbered(1));
+    renew.mockRejectedValueOnce(new SessionEndedError());
+
+    // Act
+    await sessions.renew().catch(() => undefined);
+
+    // Assert
+    expect(ended).toHaveBeenCalledWith('ended');
   });
 });

@@ -1,3 +1,5 @@
+import type { AccountDevice, DeviceList, KeysDue, RemovedDevice } from '../devices/devices';
+import { CurrentDeviceRemovalError, DeviceNotFoundError } from '../devices/errors';
 import { sameBytes } from '../encoding';
 import { RemoteConflictError, RemoteEnvelopeChangedError, RemoteVaultExistsError } from '../remotes/errors';
 import type {
@@ -53,6 +55,8 @@ export class MemoryRemote implements Remote {
   private readonly keys = new Map<string, WrappedContentKey>();
   private readonly failures = new Map<RemoteMethod, Error[]>();
   private envelopes: VaultEnvelopes | null = null;
+  private readonly devices: AccountDevice[] = [];
+  private keysDue: KeysDue = { vaultKey: false, contentKeyIds: [] };
   private sequence = 0;
 
   constructor(readonly kind: RemoteKind = 'server') {}
@@ -146,6 +150,39 @@ export class MemoryRemote implements Remote {
 
   deleteContentKey(keyId: string): Promise<boolean> {
     return this.call('deleteContentKey', [keyId], () => this.keys.delete(keyId));
+  }
+
+  /** Gives the account `device`, as signing it in would; mark one `current`, the device asking. */
+  addDevice(device: AccountDevice): void {
+    this.devices.push({ ...device, projects: device.projects === null ? null : [...device.projects] });
+  }
+
+  listDevices(): Promise<DeviceList> {
+    return this.call('listDevices', [], () => ({
+      devices: this.devices.map((device) => ({ ...device })),
+      keysDue: { vaultKey: this.keysDue.vaultKey, contentKeyIds: [...this.keysDue.contentKeyIds] },
+    }));
+  }
+
+  /** Removes another device as the server does: the current one and unknown ones are refused. */
+  removeDevice(deviceId: string): Promise<RemovedDevice> {
+    return this.call('removeDevice', [deviceId], () => {
+      const device = this.devices.find((each) => each.id === deviceId);
+      if (device === undefined) {
+        throw new DeviceNotFoundError();
+      }
+      if (device.current) {
+        throw new CurrentDeviceRemovalError();
+      }
+      this.devices.splice(this.devices.indexOf(device), 1);
+      if (device.kind === 'Full') {
+        this.keysDue = { vaultKey: true, contentKeyIds: [] };
+      } else if (!this.keysDue.vaultKey) {
+        const ids = new Set([...this.keysDue.contentKeyIds, ...(device.projects ?? [])]);
+        this.keysDue = { vaultKey: false, contentKeyIds: [...ids].sort() };
+      }
+      return { deviceId, keysDue: { ...this.keysDue, contentKeyIds: [...this.keysDue.contentKeyIds] } };
+    });
   }
 
   private call<T>(method: RemoteMethod, args: unknown[], work: () => T): Promise<T> {
