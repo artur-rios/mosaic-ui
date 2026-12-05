@@ -1,11 +1,13 @@
-import { describeNameProblem, noteTitle, tagKey, type Backlink, type VaultTreeFolder } from '@mosaic/core';
+import { describeNameProblem, formatBytes, noteTitle, tagKey, type Backlink, type VaultTreeFolder } from '@mosaic/core';
 import { useEffect, useId, useMemo, useRef, useState, type SyntheticEvent } from 'react';
 import { useStore } from 'zustand';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
 import { NoteEditor, type NoteEditorLinks } from '../editor/NoteEditor';
-import { renderMarkdown } from '../editor/render-markdown';
+import type { EmbedFiles } from '../editor/embeds';
+import { EmbedFilesContext, renderMarkdown } from '../editor/render-markdown';
 import type {
+  AttachProblem,
   LinkNotice,
   NoteNotice,
   NotesProblem,
@@ -19,7 +21,7 @@ import type {
 import type { SearchState } from '../stores/search-store';
 import { NoteSearch } from './NoteSearch';
 
-function describeProblem(problem: NotesProblem): string {
+export function describeProblem(problem: NotesProblem): string {
   switch (problem.kind) {
     case 'name':
       return describeNameProblem(problem.problem);
@@ -564,6 +566,20 @@ export function describeLinkNotice(notice: LinkNotice): string {
       return `“${notice.path}” is not a note, so it does not open here.`;
     case 'not-in-vault':
       return `“${notice.path}” is not in the vault.`;
+    case 'cannot-open':
+      return `“${notice.path}” cannot be opened: no app on this device opens it.`;
+  }
+}
+
+/** Why a file was not added to the note (UC-23). */
+export function describeAttachProblem(problem: AttachProblem): string {
+  switch (problem.kind) {
+    case 'too-large':
+      return `“${problem.name}” is larger than the item limit (${formatBytes(problem.limitBytes)}): it was not added.`;
+    case 'write-failed':
+      return `“${problem.name}” was not added: ${FAILURE[problem.problem]}.`;
+    default:
+      return `“${problem.name}” was not added. ${describeProblem(problem)}`;
   }
 }
 
@@ -677,20 +693,26 @@ function OpenNoteView({
   const reading = useStore(store, (state) => state.reading);
   const targets = useStore(store, (state) => state.targets);
   const linkNotice = useStore(store, (state) => state.linkNotice);
+  const attachProblem = useStore(store, (state) => state.attachProblem);
+  const attach = useStore(store, (state) => state.attach);
+  const readFile = useStore(store, (state) => state.readFile);
   const edit = useStore(store, (state) => state.edit);
   const flush = useStore(store, (state) => state.flush);
   const follow = useStore(store, (state) => state.follow);
   const headings = useStore(store, (state) => state.headings);
   const toggleReading = useStore(store, (state) => state.toggleReading);
   const article = useRef<HTMLElement>(null);
+  // Embeds of the vault's images and PDFs are read from the vault (UC-23 step 3).
+  const files = useMemo<EmbedFiles>(() => ({ read: readFile }), [readFile]);
   const links = useMemo<NoteEditorLinks>(
     () => ({
       source: note.path,
       targets,
       headings,
       follow: (link) => void follow(link),
+      files,
     }),
-    [note.path, targets, headings, follow],
+    [note.path, targets, headings, follow, files],
   );
   const rendered = useMemo(
     () => (reading ? renderMarkdown(note.text, { source: note.path, targets }) : null),
@@ -735,6 +757,11 @@ function OpenNoteView({
           {describeLinkNotice(linkNotice)}
         </p>
       )}
+      {attachProblem === null ? null : (
+        <p role="alert" className="field-error">
+          {describeAttachProblem(attachProblem)}
+        </p>
+      )}
       {reading ? (
         <article
           ref={article}
@@ -767,7 +794,7 @@ function OpenNoteView({
             }
           }}
         >
-          {rendered}
+          <EmbedFilesContext.Provider value={files}>{rendered}</EmbedFilesContext.Provider>
         </article>
       ) : (
         <NoteEditor
@@ -781,6 +808,7 @@ function OpenNoteView({
           onToggleReading={toggleReading}
           links={links}
           jump={note.jump}
+          attach={attach}
         />
       )}
       <p role="status" className={note.saving === 'failed' ? 'field-error' : 'notes-saving'}>
