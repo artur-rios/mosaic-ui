@@ -31,6 +31,10 @@ import {
   formatOrganized,
   moveFolder,
   moveNote,
+  noteBacklinks,
+  noteLinks,
+  formatNoteBacklinks,
+  formatNoteLinks,
   renameFolder,
   renameNote,
   formatNoteCreated,
@@ -438,6 +442,61 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     .addHelpText('after', ['', 'Examples:', '  mosaic note templates-folder Templates'].join('\n'))
     .action(async (folder: string) => {
       output.result(await setTemplatesFolder(services, folder), formatTemplatesFolder);
+    });
+
+  const linksHelp = [
+    '',
+    "It syncs once first, so the links are the vault's as every device left them; unreachable, they are read as this",
+    'device last synced them, a warning saying so. Links are resolved as Obsidian resolves them: by path, else by name,',
+    'the nearest note first. An agent device keeps no personal notes: it is refused.',
+  ];
+
+  note
+    .command('links')
+    .description("list a note's links and embeds, each with the file it leads to or that nothing is there (UC-21)")
+    .argument('<note>', 'the note\'s path in the vault folder, "/"-separated; ".md" and the case are optional')
+    .addHelpText(
+      'after',
+      [...linksHelp, '', 'Examples:', '  mosaic note links Index', '  mosaic note links Index --json'].join('\n'),
+    )
+    .action(async (given: string) => {
+      output.result(
+        await noteLinks(
+          services,
+          (code, message) => {
+            output.warning(code, message);
+          },
+          given,
+        ),
+        formatNoteLinks,
+      );
+    });
+
+  note
+    .command('backlinks')
+    .description('list the notes linking to a note, with the line of each link (UC-21)')
+    .argument('<note>', 'the note\'s path in the vault folder, "/"-separated; ".md" and the case are optional')
+    .addHelpText(
+      'after',
+      [
+        ...linksHelp,
+        '',
+        'Examples:',
+        '  mosaic note backlinks Projects/Idea',
+        '  mosaic note backlinks Idea --json',
+      ].join('\n'),
+    )
+    .action(async (given: string) => {
+      output.result(
+        await noteBacklinks(
+          services,
+          (code, message) => {
+            output.warning(code, message);
+          },
+          given,
+        ),
+        formatNoteBacklinks,
+      );
     });
 
   const organizeHelp = [
