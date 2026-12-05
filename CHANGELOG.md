@@ -380,3 +380,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   with each one's context and line, and the vault's tags with their notes counted, after one sync (`--json`:
   `{"tag","total","results":[{"path","title","context","line"}]}` with matches as offsets, and
   `{"tags":[{"tag","notes"}]}`); a search nothing matches exits 0 with no result. An agent device is refused.
+- Adding an attachment (UC-23): Attach a file above the editor, a file dropped onto the text or pasted adds it to
+  the vault's attachments folder (`attachments` at the vault's top, or the folder set on the Settings screen for this
+  device) under its name, made valid and numbered when taken, and its embed `![[name]]` goes in at the cursor, by the
+  shortest link; an image pasted is named `Pasted image YYYYMMDDHHMMSS.png`, as Obsidian names it. PNG, JPEG, GIF,
+  WebP, BMP and SVG images and PDFs show inside the note, in live preview and in read mode, from the vault's bytes
+  only: images through an address of those bytes in the page, an SVG as a picture that runs no script, PDFs drawn
+  page by page by pdf.js, loaded only when a note shows one, with its worker and decoders in the app's build. A link
+  to another file opens it with the system: in its app on Windows, Linux and Android, as a download on the web;
+  programs, installers and scripts are never started. An attachment syncs as an item of its own, its bytes as they
+  are; a file larger than the server's item limit stays on the device and the sync says so with the limit, and once
+  the limit is known the next one is refused before it is copied.
+- `mosaic note attach <note> <file>`: copies the file into the attachments folder, embeds it at the note's end and
+  syncs once (`--json`: `{"itemId","path","note","embed","synced"}`); a file the server refuses for its size stays on
+  the device and the command exits 8 (`item-too-large`) naming the limit. `mosaic note attachments-folder <folder>`
+  sets the device's attachments folder. An agent device is refused.

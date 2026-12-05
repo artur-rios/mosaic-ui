@@ -57,7 +57,7 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   Notes (`/notes`): the vault folder's file tree, from which a note is created at the top or in a folder, blank or
   from a template of the templates folder (a setting of the device, chosen from the new-note form), and written in a
   Markdown editor (UC-19) that saves as you type, changing only the bytes of what was typed. Read (or Ctrl+E) shows
-  the note rendered, without running HTML or loading images. The tree also makes empty folders, and renames and
+  the note rendered, without running HTML or loading images from anywhere but the vault. The tree also makes empty folders, and renames and
   moves notes, files and folders (UC-20), by their Rename and Move actions or by dragging them onto a folder; the
   links and embeds to what moved, in every note, are rewritten to follow it.
   Links between notes (UC-21): typing `[[` suggests the vault's notes by name (`![[` every file) and writes the
@@ -70,7 +70,13 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   The links are indexed in the local database and the index is rebuilt from the files when missing.
 - Settings (`/settings`) hold this device's own settings, never synced: the writing mode, live preview (the default:
   Markdown marks show only on the line being written) or edit mode (the Markdown as typed, with read mode a click
-  away), and whether the formatting toolbar shows (on by default).
+  away), whether the formatting toolbar shows (on by default), and the attachments folder, where files added to notes
+  go (`attachments` at the vault's top by default; empty for the top itself).
+- Attachments (UC-23): Attach a file above the editor, or a file dropped onto the text or pasted, goes into the
+  attachments folder and its embed `![[name]]` in at the cursor. Images (PNG, JPEG, GIF, WebP, BMP, SVG) and PDFs
+  show inside the note in live preview and read mode, from the vault's bytes only (PDFs through pdf.js, bundled); a
+  link to any other file opens it with the system, or downloads it on the web. Programs and scripts are never
+  started.
 - The web version's image (`apps/app/web/Dockerfile`, built from the repository's root) serves the app, `/healthz`
   and the public pages: `/features`, `/prices`, `/terms`, `/refund-policy` and `/privacy`.
 
@@ -106,6 +112,8 @@ mosaic note create Standup --template Meeting
 mosaic note templates --json
 mosaic note edit Projects/Idea
 printf '# Plan\n' | mosaic note edit Plan --stdin --json --no-input
+mosaic note attach Projects/Idea ~/Downloads/sketch.png --json
+mosaic note attachments-folder Media
 mosaic folder create Projects
 mosaic note move Idea Projects --json
 mosaic note rename Projects/Idea Plan
@@ -240,6 +248,14 @@ breaks, BOM and every other byte stay, even when the editor rewrote them on its 
 is merged, or kept beside it as a conflict copy when on the same lines; then it syncs once (`--json`:
 `{"itemId","path","changed","outcome","conflictCopy","synced"}`, `outcome` being `unchanged`, `saved`, `merged` or
 `conflict-copy`). An agent device cannot edit notes.
+
+`mosaic note attach <note> <file>` adds a file of this computer to the vault: it is copied into the attachments folder
+(`attachments` at the vault folder's top, or the one `mosaic note attachments-folder <folder>` sets for this device,
+`/` being the top) under its own name, made valid and numbered when taken (`ticket 1.pdf`), and `![[name]]`, the
+shortest link that leads to it, goes on a line of its own at the note's end, in the note's own line breaks; then it
+syncs once (`--json`: `{"itemId","path","note","embed","synced"}`). A file larger than the server's item limit is not
+uploaded: it stays on this device and the command exits 8 (`item-too-large`) naming the limit. An unreachable server
+leaves both waiting with a `sync-pending` warning. An agent device cannot add files to notes.
 
 `mosaic folder create <path>` makes an empty folder in the vault folder, its parents with it, and syncs once so every
 device has it (`--json`: `{"itemId","path","synced"}`). `mosaic note rename <note> <name>` and
