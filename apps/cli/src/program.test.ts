@@ -1339,4 +1339,53 @@ describe('mosaic note (UC-18)', () => {
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toBe('Templates in Templates:\n  Meeting\n');
   });
+
+  it('given note edit --help, when run, then lists --from and --stdin and names $VISUAL and $EDITOR', async () => {
+    const result = await mosaic(['note', 'edit', '--help']);
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain('--from <file>');
+    expect(result.stdout).toContain('--stdin');
+    expect(result.stdout).toContain('$VISUAL');
+  });
+
+  it('given a note, when note edit --stdin runs with --json, then saves the text and prints the report without it', async () => {
+    // Arrange
+    const { services, vault } = await noteServices();
+    await mosaic(['note', 'create', 'Idea'], services);
+    const withStdin = {
+      ...services,
+      noteInput: { ...services.noteInput, readStdin: () => Promise.resolve(new TextEncoder().encode('secret plan')) },
+    };
+
+    // Act
+    const result = await mosaic(['note', 'edit', 'idea', '--stdin', '--json', '--no-input'], withStdin);
+
+    // Assert
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({
+      itemId: expect.any(String) as string,
+      path: 'Idea.md',
+      changed: true,
+      outcome: 'saved',
+      conflictCopy: null,
+      synced: true,
+    });
+    expect(new TextDecoder().decode(await vault.read('Idea.md'))).toBe('secret plan');
+    expect(result.stdout + result.stderr).not.toContain('secret');
+  });
+
+  it('given --no-input, when note edit runs without --from or --stdin, then fails naming them and exits 2 (FR-CL-10)', async () => {
+    // Arrange
+    const { services } = await noteServices();
+
+    // Act
+    const result = await mosaic(['note', 'edit', 'Idea', '--json', '--no-input'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(EXIT_CODES.usage);
+    expect(JSON.parse(result.stderr)).toMatchObject({
+      error: { code: 'usage', message: expect.stringContaining('--stdin') as string },
+    });
+  });
 });

@@ -25,7 +25,9 @@ import { formatSignIn, signIn, type SignInOptions } from './commands/sign-in';
 import { formatSignOut, signOut, type SignOutOptions } from './commands/sign-out';
 import {
   createNote,
+  editNote,
   formatNoteCreated,
+  formatNoteEdited,
   formatNoteTemplates,
   formatTemplatesFolder,
   noteTemplates,
@@ -374,6 +376,44 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         { name, ...options },
       );
       output.result(report, formatNoteCreated);
+    });
+
+  note
+    .command('edit')
+    .description(
+      'write a note: in $VISUAL or $EDITOR, or from a file or standard input; saved only if it changed, then synced once (UC-19)',
+    )
+    .argument('<note>', 'the note\'s path in the vault folder, "/"-separated; ".md" and the case are optional')
+    .option('--from <file>', "take the note's new text from this file instead of an editor")
+    .option('--stdin', "take the note's new text from standard input instead of an editor")
+    .addHelpText(
+      'after',
+      [
+        '',
+        'Without --from or --stdin the note opens in $VISUAL, else $EDITOR, as a private copy (readable by you only,',
+        'in a folder of its own) that is removed when the editor exits; it needs a terminal, so with --no-input or',
+        'without one the command exits 2 naming --from and --stdin. Only the text that changed is written: line',
+        'breaks (CRLF or LF), a BOM, tabs and every other byte stay as they were. A change the note had meanwhile is',
+        'merged, or kept beside it as a conflict copy when it is on the same lines. Unreachable, the note stays on',
+        'this device and uploads at the next `mosaic sync`.',
+        '',
+        'Examples:',
+        '  mosaic note edit Groceries',
+        '  EDITOR="code --wait" mosaic note edit Projects/Idea',
+        '  mosaic note edit Projects/Idea.md --from ~/draft.md --json --no-input',
+        '  printf "# Plan\\n" | mosaic note edit Plan --stdin --json --no-input',
+      ].join('\n'),
+    )
+    .action(async (name: string, options: { from?: string; stdin?: boolean }) => {
+      const { input } = program.opts<{ input: boolean }>();
+      const report = await editNote(
+        services,
+        (code, message) => {
+          output.warning(code, message);
+        },
+        { note: name, ...options, input },
+      );
+      output.result(report, formatNoteEdited);
     });
 
   note

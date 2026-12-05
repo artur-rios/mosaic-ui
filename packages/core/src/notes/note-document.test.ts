@@ -206,4 +206,52 @@ describe('NoteDocument.withText (FR-NO-08)', () => {
       }
     }
   });
+
+  describe('NoteDocument.withTextOf (UC-19 AF-03)', () => {
+    it('given a whole new file for a CRLF note whose editor wrote LF, when taken, then only the changed text is new and the breaks stay CRLF', () => {
+      // Arrange
+      const document = NoteDocument.decode(encoder.encode('# List\r\nmilk\r\n'));
+      const edited = NoteDocument.decode(encoder.encode('# List\nmilk\neggs\n'));
+
+      // Act
+      const next = document.withTextOf(edited);
+
+      // Assert
+      expect(new TextDecoder().decode(next.bytes)).toBe('# List\r\nmilk\r\neggs\r\n');
+    });
+
+    it("given a note without line breaks, when a CRLF file is taken, then its breaks are the new file's", () => {
+      // Arrange
+      const document = NoteDocument.decode(new Uint8Array());
+      const edited = NoteDocument.decode(encoder.encode('a\r\nb\r\n'));
+
+      // Act
+      const next = document.withTextOf(edited);
+
+      // Assert
+      expect(new TextDecoder().decode(next.bytes)).toBe('a\r\nb\r\n');
+    });
+
+    it('given an empty note, when a file with a BOM is taken, then the note is that file as given', () => {
+      // Arrange
+      const bytes = Uint8Array.from([...BOM, ...encoder.encode('olá\r\n')]);
+
+      // Act
+      const next = NoteDocument.decode(new Uint8Array()).withTextOf(NoteDocument.decode(bytes));
+
+      // Assert
+      expect(next.bytes).toEqual(bytes);
+    });
+
+    it('given the same text with other breaks and no BOM, when taken, then the note is unchanged', () => {
+      // Arrange
+      const document = NoteDocument.decode(Uint8Array.from([...BOM, ...encoder.encode('a\r\nb')]));
+
+      // Act
+      const next = document.withTextOf(NoteDocument.decode(encoder.encode('a\nb')));
+
+      // Assert
+      expect(next).toBe(document);
+    });
+  });
 });

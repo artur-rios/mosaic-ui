@@ -96,6 +96,8 @@ export class NoteDocument {
   readonly text: string;
   /** The line break new lines get: the file's first, or LF. */
   readonly lineBreak: LineBreak;
+  /** Whether the file has a line break at all, so that `lineBreak` is its own. */
+  private readonly broken: boolean;
   private readonly lines: Line[];
   /** Where each line starts in the text. */
   private readonly offsets: number[];
@@ -111,14 +113,28 @@ export class NoteDocument {
     this.text = this.lines.map((line) => line.text).join('\n');
     const first = this.lines.find((line) => line.breakEnd > line.end);
     this.lineBreak = first === undefined ? '\n' : breakOf(bytes, first);
+    this.broken = first !== undefined;
   }
 
   static decode(bytes: Uint8Array): NoteDocument {
     return new NoteDocument(bytes.slice());
   }
 
+  /**
+   * The document holding `other`'s text, a whole new file given for this one (the CLI's editor, `--from`, `--stdin`):
+   * its bytes this one's with only the text that changed replaced, so line breaks or a BOM an editor changed on its own
+   * stay as they were. A file without line breaks has none to keep: new ones are then `other`'s; an empty file has
+   * nothing to keep, so it becomes `other` as given.
+   */
+  withTextOf(other: NoteDocument): NoteDocument {
+    if (this.bytes.length === 0) {
+      return other.bytes.length === 0 ? this : other;
+    }
+    return this.withText(other.text, this.broken ? this.lineBreak : other.lineBreak);
+  }
+
   /** The document holding `text`, its bytes this one's with only what changed replaced. */
-  withText(text: string): NoteDocument {
+  withText(text: string, lineBreak: LineBreak = this.lineBreak): NoteDocument {
     const normalized = text.replace(/\r\n?/gu, '\n');
     const changes = textChanges(this.text, normalized);
     if (changes.length === 0) {
@@ -130,7 +146,7 @@ export class NoteDocument {
       const from = this.byteAt(change.from, 'start');
       const to = this.byteAt(change.to, 'end');
       const insert = from.before + change.insert + to.after;
-      parts.push(this.bytes.subarray(at, from.byte), encoder.encode(insert.replace(/\n/gu, this.lineBreak)));
+      parts.push(this.bytes.subarray(at, from.byte), encoder.encode(insert.replace(/\n/gu, lineBreak)));
       at = to.byte;
     }
     parts.push(this.bytes.subarray(at));

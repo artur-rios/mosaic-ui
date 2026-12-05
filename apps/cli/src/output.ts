@@ -105,6 +105,8 @@ const CODE_EXIT: Readonly<Record<string, number>> = {
   'folder-name-invalid': EXIT_CODES.usage,
   'templates-folder-not-set': EXIT_CODES.usage,
   'template-not-found': EXIT_CODES.usage,
+  'note-not-found': EXIT_CODES.usage,
+  'note-input-unreadable': EXIT_CODES.usage,
 };
 
 export function exitCodeFor(code: string): number {

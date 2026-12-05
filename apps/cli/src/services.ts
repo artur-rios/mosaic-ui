@@ -32,6 +32,7 @@ import { DataFolderUnusableError } from './platform/errors';
 import { authorizeThroughLoopback, GOOGLE_SIGN_IN_TIMEOUT_MS } from './platform/google-loopback';
 import { defaultAddonEnvironment, loadKeyringAddon, type KeyringAddon } from './platform/keyring-addon';
 import { chooseSecureStorage, KEY_FILE_OPT_IN, type SecureStorageChoice } from './platform/secure-storage';
+import { createNodeNoteInput, type NoteInput } from './platform/note-input';
 import { createNodeTerminal, type Terminal } from './platform/terminal';
 import { version } from './version';
 
@@ -120,6 +121,8 @@ export interface Services {
   readonly google: GoogleSignInSource | null;
   /** Standard input: a person to ask, or data. */
   readonly terminal: Terminal;
+  /** Where `mosaic note edit` takes a note's text from: the editor, a file or standard input (UC-19 AF-03). */
+  readonly noteInput: NoteInput;
   openDataFolder(): Promise<DataFolder>;
   chooseSecureStorage(warn: (code: string, message: string) => void): Promise<SecureStorageChoice>;
 }
@@ -216,6 +219,7 @@ export function createNodeServices(options: NodeServicesOptions): Services {
               authorize: (url) => authorizeThroughLoopback(url, { show, timeoutMs: GOOGLE_SIGN_IN_TIMEOUT_MS }),
             }),
     terminal: options.terminal ?? createNodeTerminal(),
+    noteInput: createNodeNoteInput({ env: options.env, platform: options.platform }),
 
     async openDataFolder() {
       const folder = dataDir();

@@ -32,6 +32,12 @@ export function createFakeServices(overrides: Partial<Services> = {}): Services 
     pendingUploads: noPendingUploads,
     google: null,
     terminal: nonInteractiveTerminal,
+    noteInput: {
+      editor: null,
+      edit: () => Promise.reject(new Error('An editor was opened.')),
+      readFile: () => Promise.reject(new Error('A file was read.')),
+      readStdin: () => Promise.reject(new Error('Standard input was read.')),
+    },
     async openDataFolder() {
       const { store, close } = await createMemoryRecordStore();
       return {

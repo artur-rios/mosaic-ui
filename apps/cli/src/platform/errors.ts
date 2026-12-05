@@ -30,3 +30,17 @@ export class InputCancelledError extends MosaicError {
     super('input-cancelled', 'Cancelled.');
   }
 }
+
+/** The editor that `mosaic note edit` opened did not finish well, so nothing of the note changed (UC-19 AF-03). */
+export class EditorFailedError extends MosaicError {
+  constructor(how: string, options?: ErrorOptions) {
+    super('editor-failed', `The editor ${how}: the note is unchanged.`, options);
+  }
+}
+
+/** The file `--from` names cannot be read. */
+export class NoteInputUnreadableError extends MosaicError {
+  constructor(path: string, options?: ErrorOptions) {
+    super('note-input-unreadable', `${path} cannot be read: the note is unchanged.`, options);
+  }
+}
