@@ -512,8 +512,11 @@ export interface LinkContext {
   end: number;
 }
 
-/** The line a link is on, as its context in the backlinks of the note it leads to. */
-export function linkContext(text: string, link: NoteLink): LinkContext {
+/**
+ * The line a link is on, as its context in the backlinks of the note it leads to; and the same for anything else in a
+ * note's text, such as a tag (UC-22).
+ */
+export function linkContext(text: string, link: Pick<NoteLink, 'start' | 'end'>): LinkContext {
   const lineStart = text.lastIndexOf('\n', link.start - 1) + 1;
   const newline = text.indexOf('\n', link.end);
   let lineEnd = newline === -1 ? text.length : newline;

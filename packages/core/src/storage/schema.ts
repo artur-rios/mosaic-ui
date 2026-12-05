@@ -94,3 +94,31 @@ export const noteLinkFile = sqliteTable('note_link_file', {
   size: integer('size').notNull(),
   modifiedAt: integer('modified_at').notNull(),
 });
+
+/**
+ * The tags of the vault's notes (the System Requirements Document's §4.15 NoteTag, FR-NO-13): one row per tag of a note,
+ * the tag as its key (`tagKey`: without `#`, lowercased in NFC), so the notes with a tag are found ignoring case.
+ */
+export const noteTag = sqliteTable(
+  'note_tag',
+  {
+    path: text('path').notNull(),
+    tag: text('tag').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.path, table.tag] }), index('note_tag_tag').on(table.tag)],
+);
+
+/**
+ * The text of the vault's notes, as the search index reads it (FR-NO-14): its name without `.md`, its folder and its
+ * Markdown. The search index itself, `note_search`, is an SQLite FTS5 table over these rows (`content=note_text`), which
+ * triggers keep in step; Drizzle does not describe it, so its migration is written by hand (0004_note_search.sql).
+ */
+export const noteText = sqliteTable('note_text', {
+  /** The row's identifier, the search index's rowid. */
+  id: integer('id').primaryKey(),
+  path: text('path').notNull().unique(),
+  title: text('title').notNull(),
+  /** The note's folder, `''` at the vault's top: a search finds the notes of a folder by its name. */
+  folder: text('folder').notNull(),
+  body: text('body').notNull(),
+});

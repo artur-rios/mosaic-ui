@@ -22,7 +22,7 @@ import {
   sameEntryName,
 } from './entry-names';
 import { noteHeadings, type NoteHeading } from './headings';
-import type { Backlink, NoteIndex, OutgoingLink } from './note-index';
+import type { Backlink, NoteIndex, NoteSearchOptions, NoteSearchResults, OutgoingLink, TagCount } from './note-index';
 import { NoteDocument } from './note-document';
 import {
   isShownPath,
@@ -452,9 +452,27 @@ export class Notes {
     return (await this.noteIndex()).backlinks(path);
   }
 
-  /** Calls `listener` with the paths whose links were indexed, each time some were; answers how to stop. */
+  /** Calls `listener` with the paths whose links, tags and text were indexed, each time some were; answers how to stop. */
   async onIndexChanged(listener: (paths: readonly string[]) => void): Promise<() => void> {
     return (await this.noteIndex()).onChange(listener);
+  }
+
+  /**
+   * Searches the vault's notes (UC-22, FR-NO-14): those matching what the User typed, best first, with their context
+   * highlighted; with a tag, only the notes with it (FR-NO-13), and with a tag alone, every note that has it.
+   */
+  async search(query: string, options?: NoteSearchOptions): Promise<NoteSearchResults> {
+    return (await this.noteIndex()).search(query, options);
+  }
+
+  /** The tags of the vault's notes, each with how many notes have it (FR-NO-13): what a tag is picked from. */
+  async tags(): Promise<TagCount[]> {
+    return (await this.noteIndex()).tags();
+  }
+
+  /** Brings the note index up to date with the vault folder, changes other apps made included (UC-17). */
+  async refreshIndex(): Promise<void> {
+    await (await this.noteIndex()).refresh();
   }
 
   /** Builds the note index again from the files (FR-NO-19); UC-17 offers it to the User. */

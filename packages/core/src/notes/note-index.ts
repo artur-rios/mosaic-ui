@@ -1,10 +1,10 @@
-import { and, eq, inArray, notInArray } from 'drizzle-orm';
+import { and, count, countDistinct, eq, gte, inArray, lt, notInArray, or, sql, type SQL } from 'drizzle-orm';
 
 import { VaultFileNotFoundError } from '../storage/errors';
 import type { RecordStore } from '../storage/record-store';
-import { noteLink, noteLinkFile } from '../storage/schema';
+import { noteLink, noteLinkFile, noteTag, noteText } from '../storage/schema';
 import type { VaultEntry, VaultStore } from '../storage/vault-store';
-import { isNotePath } from './entry-names';
+import { isNotePath, noteTitle } from './entry-names';
 import {
   fileNameKeys,
   linkContext,
@@ -16,12 +16,24 @@ import {
 } from './links';
 import { NoteDocument } from './note-document';
 import { isShownPath } from './organize';
+import {
+  HIGHLIGHT_END,
+  HIGHLIGHT_START,
+  markedText,
+  matchLine,
+  searchQuery,
+  SNIPPET_CUT,
+  type MarkedText,
+} from './search';
+import { isTagUnder, noteTags, parseTags, tagKey } from './tags';
 
-// The link index (UC-21, the System Requirements Document's §4.15 NoteLink): every link and embed of the vault's notes,
-// with the file each leads to, so a note's backlinks (FR-NO-12) and the notes a rename must look at (UC-20) are found
-// without reading the whole vault. It follows the files, never the other way round: the vault the app writes through
-// reports each path it changes (`watchedVault`), the files' size and change time say what another app changed since
-// the index last read them, and an empty index is a missing one, rebuilt from the files (FR-NO-19).
+// The note index (the System Requirements Document's §4.15 NoteLink, NoteTag and search index): every link and embed of
+// the vault's notes, with the file each leads to, so a note's backlinks (FR-NO-12) and the notes a rename must look at
+// (UC-20) are found without reading the whole vault (UC-21); every note's tags (FR-NO-13); and every note's text, in an
+// SQLite FTS5 table, for full-text search (FR-NO-14, UC-22). It follows the files, never the other way round: the vault
+// the app writes through reports each path it changes (`watchedVault`), the files' size and change time say what
+// another app changed since the index last read them, and an empty index is a missing one, rebuilt from the files
+// (FR-NO-19). Each note changed is read once, and its links, tags and text are kept together.
 //
 // Resolution is by name (Obsidian's), so a file that comes, goes or moves can change where other notes' links lead: the
 // links whose target bears one of its names are resolved again.
@@ -54,6 +66,44 @@ export interface Backlink {
   links: BacklinkMention[];
 }
 
+/** A note a search found (UC-22 step 2). */
+export interface NoteSearchResult {
+  path: string;
+  /** The note's name, without `.md`, and where the search matched in it. */
+  title: MarkedText;
+  /** The part of the note around its best match, or around its tag for a tag alone; its start when only the name matched. */
+  context: MarkedText;
+  /** The line of the context's first match, from 1; null when the search matched only the note's name or folder. */
+  line: number | null;
+}
+
+export interface NoteSearchResults {
+  /** The best matches, best first (by path for a tag alone), up to the limit. */
+  results: NoteSearchResult[];
+  /** How many notes match in all. */
+  total: number;
+}
+
+export interface NoteSearchOptions {
+  /** Only the notes with this tag, or one nested under it (`#area` takes in `#area/topic`), in any case. */
+  tag?: string;
+  /** How many results to answer at most; 50 when not given. */
+  limit?: number;
+}
+
+/** A tag of the vault's notes, as its key, and how many notes have it. */
+export interface TagCount {
+  tag: string;
+  notes: number;
+}
+
+/** How many results a search answers when not told. */
+export const SEARCH_LIMIT = 50;
+/** How many words of a note a search result's context shows at most. */
+const CONTEXT_WORDS = 24;
+/** How the name, the folder and the text weigh in a search's ranking (FTS5's bm25): a match in the name first. */
+const RANK = sql.raw('bm25(note_search, 10.0, 4.0, 1.0)');
+
 export interface NoteIndexOptions {
   /** The vault folder, read as it is: the index never writes to it. */
   vault: VaultStore;
@@ -81,6 +131,19 @@ function chunks<T>(values: readonly T[], size: number): T[][] {
 
 function byPath(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function folderOf(path: string): string {
+  const slash = path.lastIndexOf('/');
+  return slash === -1 ? '' : path.slice(0, slash);
+}
+
+/** The notes with the tag `key` or one nested under it: `key/…` sorts from `key/` to just before `key0`. */
+function taggedNotes(key: string): SQL {
+  return sql`${noteText.path} IN (SELECT ${noteTag.path} FROM ${noteTag} WHERE ${or(
+    eq(noteTag.tag, key),
+    and(gte(noteTag.tag, `${key}/`), lt(noteTag.tag, `${key}0`)),
+  )})`;
 }
 
 /**
@@ -248,6 +311,92 @@ export class NoteIndex {
     });
   }
 
+  /**
+   * The notes matching what the User typed (UC-22, FR-NO-14), best first, each with its name and the part of its text
+   * around a match highlighted: every word as the start of a word, in any case and with or without accents, a quoted
+   * phrase as it is; with `tag`, only notes with that tag (FR-NO-13), and with a tag alone, every note that has it.
+   * Nothing typed that can match, and no tag, finds nothing.
+   */
+  search(query: string, options: NoteSearchOptions = {}): Promise<NoteSearchResults> {
+    return this.serial(async () => {
+      await this.settle();
+      const match = searchQuery(query);
+      const key = tagKey(options.tag ?? '');
+      const tag = key === '' ? null : key;
+      const limit = options.limit ?? SEARCH_LIMIT;
+      if (match !== null) {
+        return this.matching(match, tag, limit);
+      }
+      return tag === null ? { results: [], total: 0 } : this.tagged(tag, limit);
+    });
+  }
+
+  /** The tags of the vault's notes, by key, each with how many notes have it (FR-NO-13). */
+  tags(): Promise<TagCount[]> {
+    return this.serial(async () => {
+      await this.settle();
+      const rows = await this.store.db
+        .select({ tag: noteTag.tag, notes: count() })
+        .from(noteTag)
+        .groupBy(noteTag.tag)
+        .orderBy(noteTag.tag);
+      return rows.map((row) => ({ tag: row.tag, notes: row.notes }));
+    });
+  }
+
+  /** The notes the FTS5 query `match` finds, with `tag` when given. */
+  private async matching(match: string, tag: string | null, limit: number): Promise<NoteSearchResults> {
+    const { db } = this.store;
+    const where = sql`note_search MATCH ${match}${tag === null ? sql`` : sql` AND ${taggedNotes(tag)}`}`;
+    const from = sql`note_search JOIN ${noteText} ON ${noteText.id} = note_search.rowid`;
+    const rows = await db.values<[string, string, string, string]>(
+      sql`SELECT ${noteText.path}, highlight(note_search, 0, ${HIGHLIGHT_START}, ${HIGHLIGHT_END}),
+        snippet(note_search, 2, ${HIGHLIGHT_START}, ${HIGHLIGHT_END}, ${SNIPPET_CUT}, ${CONTEXT_WORDS}), ${noteText.body}
+        FROM ${from} WHERE ${where} ORDER BY ${RANK}, ${noteText.path} LIMIT ${limit}`,
+    );
+    const [total] = await db.values<[unknown]>(sql`SELECT count(*) FROM ${from} WHERE ${where}`);
+    return {
+      results: rows.map(([path, title, snippet, body]) => ({
+        path,
+        title: markedText(title),
+        context: markedText(snippet),
+        line: matchLine(body, snippet),
+      })),
+      total: Number(total?.[0] ?? 0),
+    };
+  }
+
+  /** The notes with the tag `key`, or one nested under it, by path, each with the line of its first such tag. */
+  private async tagged(key: string, limit: number): Promise<NoteSearchResults> {
+    const { db } = this.store;
+    const rows = await db
+      .select({ path: noteText.path, title: noteText.title, body: noteText.body })
+      .from(noteText)
+      .where(taggedNotes(key))
+      .orderBy(noteText.path)
+      .limit(limit);
+    const [total] = await db
+      .select({ notes: countDistinct(noteText.path) })
+      .from(noteText)
+      .where(taggedNotes(key));
+    return {
+      results: rows.map(({ path, title, body }) => {
+        const mention = parseTags(body).find((each) => isTagUnder(tagKey(each.tag), key));
+        const context = mention === undefined ? { line: 1, text: '', start: 0, end: 0 } : linkContext(body, mention);
+        return {
+          path,
+          title: { text: title, matches: [] },
+          context: {
+            text: context.text,
+            matches: mention === undefined ? [] : [{ start: context.start, end: context.end }],
+          },
+          line: mention === undefined ? null : context.line,
+        };
+      }),
+      total: total?.notes ?? 0,
+    };
+  }
+
   /** The notes holding a link whose target is named one of `keys` (`fileNameKeys`): those a rename may change. */
   sourcesNamed(keys: readonly string[]): Promise<string[]> {
     return this.serial(async () => {
@@ -326,7 +475,8 @@ export class NoteIndex {
     this.files = new Set();
     this.targetsCache = null;
     this.dirty.clear();
-    await this.store.db.batch([this.store.db.delete(noteLink), this.store.db.delete(noteLinkFile)]);
+    const { db } = this.store;
+    await db.batch([db.delete(noteLink), db.delete(noteTag), db.delete(noteText), db.delete(noteLinkFile)]);
   }
 
   private currentTargets(): LinkTargets {
@@ -348,7 +498,7 @@ export class NoteIndex {
 
   /**
    * Indexes `changes` (each path's entry now, null when it is gone): the file set first, then each changed note's links,
-   * then every other link a file that came or went may lead elsewhere; tells the listeners.
+   * tags and text, then every other link a file that came or went may lead elsewhere; tells the listeners.
    */
   private async apply(changes: ReadonlyMap<string, VaultEntry | null>): Promise<void> {
     if (changes.size === 0) {
@@ -394,16 +544,25 @@ export class NoteIndex {
         targetName: linkNameKey(link.path, path),
         toPath: targets.resolve(link.path, path),
       }));
+      const tags = isNotePath(path) ? noteTags(text).map((tag) => ({ path, tag })) : [];
+      const note = { path, title: noteTitle(path), folder: folderOf(path), body: text };
       const file = { path, size: entry.size, modifiedAt: entry.modifiedAt.getTime() };
       await db.batch([
         db.delete(noteLink).where(eq(noteLink.fromPath, path)),
         ...chunks(rows, ROWS_PER_INSERT).map((chunk) => db.insert(noteLink).values(chunk)),
+        db.delete(noteTag).where(eq(noteTag.path, path)),
+        ...chunks(tags, ROWS_PER_INSERT).map((chunk) => db.insert(noteTag).values(chunk)),
+        isNotePath(path)
+          ? db.insert(noteText).values(note).onConflictDoUpdate({ target: noteText.path, set: note })
+          : db.delete(noteText).where(eq(noteText.path, path)),
         db.insert(noteLinkFile).values(file).onConflictDoUpdate({ target: noteLinkFile.path, set: file }),
       ]);
     }
     for (const chunk of chunks(gone, VALUES_PER_QUERY)) {
       await db.batch([
         db.delete(noteLink).where(inArray(noteLink.fromPath, chunk)),
+        db.delete(noteTag).where(inArray(noteTag.path, chunk)),
+        db.delete(noteText).where(inArray(noteText.path, chunk)),
         db.delete(noteLinkFile).where(inArray(noteLinkFile.path, chunk)),
       ]);
     }
