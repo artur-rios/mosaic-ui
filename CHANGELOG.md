@@ -363,3 +363,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `mosaic note links <note>` and `mosaic note backlinks <note>`: a note's links with where each leads, and the notes
   linking to it with each link's line, after one sync (`--json`: `{"path","links"}` and `{"path","backlinks"}`); a
   `notes-out-of-date` warning when the server cannot be reached. An agent device is refused.
+- Searching the vault (UC-22): above the Notes screen's file tree, a search of the notes' full text, names and
+  folders, in any case and with or without accents, each word matching the words it starts, `"quoted words"` a
+  phrase. The results take the tree's place, best first, each with the part of its note around a match, the matches
+  marked; the arrow keys move through them, and a result opens its note at the matched line. A search nothing
+  matches says so. The web version says its results cover only the notes the browser has downloaded.
+- Tags (FR-NO-13): `#tags` in the notes' text as Obsidian reads them (not in code, comments or front matter, not
+  only digits, nested with `/`), in any case. A tag picked from the vault's tags lists the notes with it, or one
+  nested under it, alone or with the words searched; a tag pressed in read mode does the same.
+- The note index, the link index widened: with each note's links it keeps its tags and its text, searched through
+  SQLite's FTS5 (`unicode61` with accents removed), on the web, the installed apps and the CLI alike. It follows the
+  notes as they are saved, renamed, moved, deleted, synced in or changed by other apps.
+- The local database's fifth migration, `0004_note_search`: the notes' tags (`note_tag`), their text (`note_text`)
+  and its full-text index (`note_search`); the note index is read again from the files after the upgrade.
+- `mosaic note search [words...] [--tag <tag>] [--limit <n>]` and `mosaic note tags`: the notes matching, best first,
+  with each one's context and line, and the vault's tags with their notes counted, after one sync (`--json`:
+  `{"tag","total","results":[{"path","title","context","line"}]}` with matches as offsets, and
+  `{"tags":[{"tag","notes"}]}`); a search nothing matches exits 0 with no result. An agent device is refused.
