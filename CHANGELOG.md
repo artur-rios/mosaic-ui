@@ -467,7 +467,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   renamed or moved on one device while another deleted it comes back out of every Trash with the change (of a folder
   deleted, only what was changed comes back, in its folder; the rest stays in the Trash), its pin still released, and
   the deleting device says “Plan” came back from the Trash, naming the device that edited it. Typing still waiting in
-  a note another device deleted is saved, and brings it back the same way. Two deletions keep the later time, and a
+  a note another device deleted is saved, and brings it back the same way, as are strokes still waiting in a drawing,
+  whose canvas stays open and says what brought it back. Two deletions keep the later time, and a
   note restored on one device while renamed in the Trash on another comes back. An open note or drawing another device
   deleted, with nothing waiting to be saved, closes and says which device did. The installed apps' capability lets the app read
   and write `$APPDATA/trash`. The device's database adds `sync_item.base_trashed_at` (migration 0005).

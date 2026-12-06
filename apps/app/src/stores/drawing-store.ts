@@ -28,9 +28,14 @@ export type DrawingSaveFailure = NoteWriteProblem | 'locked';
 
 /**
  * What happened to a change another device made to the open drawing: it shows in the canvas (nothing was drawn here
- * meanwhile), or this drawing was kept and theirs saved beside it as a conflict copy.
+ * meanwhile), this drawing was kept and theirs saved beside it as a conflict copy, or it put the drawing in the Trash
+ * while something drawn here waited to be saved, which brought it back (`came-back`, UC-50: a change wins over a
+ * deletion).
  */
-export type DrawingNotice = { kind: 'updated'; by: string } | { kind: 'conflict-copy'; by: string; copy: string };
+export type DrawingNotice =
+  | { kind: 'updated'; by: string }
+  | { kind: 'conflict-copy'; by: string; copy: string }
+  | { kind: 'came-back'; by: string };
 
 export interface DrawingState {
   /** The open drawing's vault path; null when none is open. */
@@ -193,6 +198,7 @@ export function createDrawingStore({ notes, sync, saveDelayMs = 1000 }: DrawingS
             path,
             base,
             next,
+            itemId,
             ...(options.by === undefined ? {} : { by: options.by }),
           });
           if (turn === opening) {
@@ -308,8 +314,20 @@ export function createDrawingStore({ notes, sync, saveDelayMs = 1000 }: DrawingS
         if (path === null || get().status !== 'ready' || (change.itemId !== itemId && change.name !== path)) {
           return;
         }
+        if (change.trashed && pending !== null) {
+          // Put in the Trash on another device while something drawn here waits: saved, it brings the same drawing back
+          // out of the Trash, and the canvas stays (UC-50: a change wins over a deletion).
+          const turn = opening;
+          void save({ force: true, by: change.by }).then(() => {
+            if (turn === opening && get().saving === 'saved') {
+              set({ notice: { kind: 'came-back', by: change.by } });
+            }
+          });
+          return;
+        }
         if (change.trashed) {
-          // Put in the Trash on another device: the drawing closes, nothing saved back, which would make it again.
+          // Put in the Trash on another device, nothing drawn waiting: the drawing closes, nothing saved back, which
+          // would make it again.
           const { name } = get();
           reset();
           set({ name, status: 'trashed', trashedBy: change.by });

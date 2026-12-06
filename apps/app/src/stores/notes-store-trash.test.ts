@@ -243,4 +243,32 @@ describe('createDrawingStore trash (UC-50)', () => {
     expect(drawingStore.getState()).toMatchObject({ status: 'trashed', trashedBy: 'Phone', name: 'Sketch' });
     expect(await vault.list()).toEqual([]);
   });
+
+  it('given strokes waiting in the open drawing, when another device put it in the Trash, then they are saved, bring the same drawing back, and it stays open saying so', async () => {
+    // Arrange
+    const sync = new FakeSync();
+    const itemId = await drawing('Sketch.excalidraw');
+    const drawingStore = createDrawingStore({ notes: () => notes, sync, saveDelayMs: 60_000 });
+    await drawingStore.getState().open('Sketch.excalidraw');
+    const drawn =
+      '{"type":"excalidraw","version":2,"elements":[{"id":"r","type":"rectangle","x":0,"y":0,"width":10,"height":10,"version":1}],"appState":{},"files":{}}';
+    drawingStore.getState().change(() => drawn);
+    await engine.setTrashed(itemId, new Date('2027-01-14T09:00:00.000Z'));
+
+    // Act
+    sync.heard({ itemId, kind: 'drawing', name: 'Sketch.excalidraw', by: 'Phone', trashed: true, cameBack: false });
+    await drawingStore.getState().flush();
+
+    // Assert
+    expect(drawingStore.getState()).toMatchObject({
+      path: 'Sketch.excalidraw',
+      status: 'ready',
+      saving: 'saved',
+      trashedBy: null,
+      notice: { kind: 'came-back', by: 'Phone' },
+    });
+    expect(await items.get(itemId)).toMatchObject({ trashedAt: null, pending: true });
+    expect(decoder.decode(await vault.read('Sketch.excalidraw'))).toBe(drawn);
+    expect(await trash.list()).toEqual([]);
+  });
 });

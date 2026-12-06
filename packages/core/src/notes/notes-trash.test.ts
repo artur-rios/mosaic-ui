@@ -458,4 +458,36 @@ describe('Notes.trash (UC-50)', () => {
       await back(on, 'Plan.md', 'typed\n', 'typed');
     }
   });
+
+  it('given an open drawing deleted on another device, when strokes made before that arrived are saved, then they bring the same drawing back out of the Trash', async () => {
+    // Arrange
+    const shared = await sharedVault();
+    const a = await device(shared, 'Laptop');
+    const b = await device(shared, 'Phone');
+    const { itemId } = await a.notes.createDrawing({ name: 'Sketch', folder: '' });
+    await a.engine.sync();
+    await b.engine.sync();
+    const opened = await b.notes.openDrawing('Sketch.excalidraw');
+    await a.notes.trash('Sketch.excalidraw');
+    await a.engine.sync();
+    await b.engine.sync();
+    expect(await files(b)).toEqual([]);
+    const drawn = encoder.encode(
+      '{"type":"excalidraw","version":2,"elements":[{"id":"r","type":"rectangle","x":0,"y":0,"width":10,"height":10,"version":1}],"appState":{},"files":{}}',
+    );
+
+    // Act
+    const saved = await b.notes.saveDrawing({ path: 'Sketch.excalidraw', itemId, base: opened.bytes, next: drawn });
+    await b.engine.sync();
+    await a.engine.sync();
+
+    // Assert
+    expect(saved).toEqual({ outcome: 'saved', bytes: drawn });
+    for (const on of [a, b]) {
+      expect(await on.items.itemAt('Sketch.excalidraw')).toBe(itemId);
+      expect(await on.raw.read('Sketch.excalidraw')).toEqual(drawn);
+      expect((await on.items.get(itemId))?.trashedAt).toBeNull();
+      expect(await on.trash.list()).toEqual([]);
+    }
+  });
 });

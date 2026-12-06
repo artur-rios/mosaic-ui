@@ -184,6 +184,11 @@ export interface SaveDrawingInput {
   next: Uint8Array;
   /** Who wrote a change found on disk, for its conflict copy's name: the device that signed it, or another app. */
   by?: string;
+  /**
+   * The drawing's item, as it was opened: when another device put it in the Trash meanwhile, what was drawn brings that
+   * same drawing back out of it (UC-50: a change wins over a deletion) rather than making a new one.
+   */
+  itemId?: string | null;
 }
 
 /**
@@ -712,11 +717,20 @@ export class Notes {
    * conflict copy named after `by` and the date (FR-SY-07), since a drawing has no lines to merge. Only a valid drawing
    * is ever written (DrawingInvalidError otherwise). A write that fails throws DrawingWriteFailedError saying why.
    */
-  async saveDrawing({ path, base, next, by = 'another app' }: SaveDrawingInput): Promise<DrawingSaveResult> {
+  async saveDrawing({
+    path,
+    base,
+    next,
+    by = 'another app',
+    itemId = null,
+  }: SaveDrawingInput): Promise<DrawingSaveResult> {
     parseDrawing(next);
     try {
       for (let attempt = 1; ; attempt++) {
         try {
+          if (itemId !== null && (await this.drawnOutOfTrash(itemId, path, base, next))) {
+            return { outcome: 'saved', bytes: next };
+          }
           return await this.saveDrawingOnce(path, base, next, by);
         } catch (error) {
           if (!(error instanceof ItemChangedError) || attempt >= SAVE_ATTEMPTS) {
@@ -730,6 +744,27 @@ export class Notes {
       }
       throw new DrawingWriteFailedError(noteWriteProblemOf(error), { cause: error });
     }
+  }
+
+  /**
+   * What was drawn on a drawing another device put in the Trash since it was opened here (UC-50): the same drawing comes
+   * back out of the Trash at `path` with it, the canvas's as a drawing's change always is. False when the drawing is
+   * not in the Trash, or nothing was drawn.
+   */
+  private async drawnOutOfTrash(itemId: string, path: string, base: Uint8Array, next: Uint8Array): Promise<boolean> {
+    const item = await this.options.sync.item(itemId);
+    if (item?.trashedAt == null || item.kind !== DRAWING_KIND || sameBytes(next, base)) {
+      return false;
+    }
+    await this.options.sync.save({
+      itemId,
+      kind: DRAWING_KIND,
+      name: path,
+      body: next,
+      trashedAt: null,
+      expectedBody: item.body,
+    });
+    return true;
   }
 
   private async saveDrawingOnce(

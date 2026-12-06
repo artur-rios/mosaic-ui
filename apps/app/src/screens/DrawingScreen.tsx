@@ -33,9 +33,14 @@ function nameOf(path: string): string {
 
 /** What happened to another device's change to the open drawing. */
 function describeNotice(notice: DrawingNotice): string {
-  return notice.kind === 'updated'
-    ? `${notice.by} changed this drawing: it shows their change.`
-    : `${notice.by} changed this drawing too: yours is kept, and theirs is saved as “${nameOf(notice.copy)}”.`;
+  switch (notice.kind) {
+    case 'updated':
+      return `${notice.by} changed this drawing: it shows their change.`;
+    case 'conflict-copy':
+      return `${notice.by} changed this drawing too: yours is kept, and theirs is saved as “${nameOf(notice.copy)}”.`;
+    case 'came-back':
+      return `${notice.by} moved this drawing to the Trash: what you drew brought it back.`;
+  }
 }
 
 const PROBLEMS = {

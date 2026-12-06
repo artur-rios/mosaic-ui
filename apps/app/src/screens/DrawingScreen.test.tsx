@@ -280,6 +280,21 @@ describe('DrawingScreen deleting the drawing (UC-50)', () => {
     expect(screen.queryByRole('button', { name: 'Delete the drawing' })).toBeNull();
   });
 
+  it('given strokes that brought the drawing back after another device put it in the Trash, when shown, then the canvas stays and the screen says so', async () => {
+    // Arrange
+    const { drawingStore } = await shown();
+    await screen.findByTestId('canvas');
+
+    // Act
+    act(() => {
+      drawingStore.setState({ notice: { kind: 'came-back', by: 'Phone' } });
+    });
+
+    // Assert
+    expect(screen.getByText('Phone moved this drawing to the Trash: what you drew brought it back.')).toBeTruthy();
+    expect(screen.getByTestId('canvas')).toBeTruthy();
+  });
+
   it('given the vault locked, when Delete is pressed, then the drawing stays open and the screen says why', async () => {
     // Arrange
     const { user, drawingStore } = await shown();
