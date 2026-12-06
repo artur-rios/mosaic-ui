@@ -45,8 +45,12 @@ export function ImageExport({ store }: { store: StoreApi<ImageExportState> }) {
   const saveAs = useStore(store, (state) => state.saveAs);
   const saveToVault = useStore(store, (state) => state.saveToVault);
   const cancel = useStore(store, (state) => state.cancel);
+  const reset = useStore(store, (state) => state.reset);
   const id = useId();
   const open = request !== null;
+
+  // What was said of an export belongs to the screen it was made on: it goes with it.
+  useEffect(() => reset, [reset]);
 
   // Escape closes it, as it would a dialog of the system's.
   useEffect(() => {

@@ -191,3 +191,22 @@ describe('ImageExport (UC-27)', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 });
+
+describe('ImageExport leaving its screen (UC-27)', () => {
+  it('given an image saved, when the screen it was saved from goes, then nothing of it is said on the next screen', async () => {
+    // Arrange
+    const store = createImageExportStore({ saveFile: () => Promise.resolve(true), notes: null });
+    store.getState().start(request());
+    await store.getState().saveAs();
+    const first = render(<ImageExport store={store} />);
+    expect(screen.getByRole('status').textContent).toContain('Saved “Plan diagram.png”.');
+
+    // Act
+    first.unmount();
+    render(<ImageExport store={store} />);
+
+    // Assert
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(store.getState().saved).toBeNull();
+  });
+});

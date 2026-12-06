@@ -48,6 +48,8 @@ export interface ImageExportState {
   saveToVault: () => Promise<void>;
   /** Closes the export without saving anything. */
   cancel: () => void;
+  /** Forgets the export and what the last one saved: the screen it was shown on went. */
+  reset: () => void;
 }
 
 export interface ImageExportStoreOptions {
@@ -159,6 +161,10 @@ export function createImageExportStore({
 
       cancel() {
         set({ ...IDLE });
+      },
+
+      reset() {
+        set({ ...IDLE, saved: null });
       },
     };
   });
