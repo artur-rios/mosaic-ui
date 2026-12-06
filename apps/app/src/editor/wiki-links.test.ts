@@ -509,6 +509,28 @@ describe('drawings in live preview (UC-26 step 3, FR-DG-06)', () => {
     expect(links.follow).toHaveBeenCalledWith({ path: 'Plan.excalidraw', subpath: null });
   });
 
+  it('given a drawing shown in place, when its preview is pressed with the mouse, then the drawing opens', async () => {
+    // Arrange
+    const links = withDrawings();
+    const view = editor('![[Plan.excalidraw]]\nnext', 25, links, [livePreview]);
+    const image = await vi.waitFor(() => {
+      const shown = view.contentDOM.querySelector('img.note-embed-drawing');
+      expect(shown).not.toBeNull();
+      return shown as HTMLElement;
+    });
+
+    // A browser finds no position of the text under a picture: the preview's own place says where it is.
+    vi.spyOn(view, 'posAtCoords').mockReturnValue(null);
+
+    // Act
+    const event = new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true });
+    image.dispatchEvent(event);
+
+    // Assert
+    expect(links.follow).toHaveBeenCalledWith({ path: 'Plan.excalidraw', subpath: null });
+    expect(event.defaultPrevented).toBe(true);
+  });
+
   it("given a drawing shown, when the theme switches, then it is drawn again in the new theme's colors", async () => {
     // Arrange
     const theming = new Compartment();

@@ -355,7 +355,9 @@ export const followLinks = [
       if (event.button !== 0) {
         return false;
       }
-      const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+      // A file shown in place (an image, a PDF, a drawing's preview) has no text under it: its own place is the link's.
+      const shown = event.target instanceof Element ? event.target.closest('.cm-embed') : null;
+      const pos = shown === null ? view.posAtCoords({ x: event.clientX, y: event.clientY }) : view.posAtDOM(shown);
       if (pos === null || !followLinkAt(view, pos, event.ctrlKey || event.metaKey)) {
         return false;
       }
