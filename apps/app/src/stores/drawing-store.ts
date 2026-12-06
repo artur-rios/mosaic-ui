@@ -59,6 +59,11 @@ export interface DrawingState {
   discard: () => void;
   /** A change of another device to the open drawing: shown, or kept beside this one. */
   receive: (change: RemoteChange) => void;
+  /**
+   * The open drawing's scene as drawn now, saved or not yet, which an export draws (UC-27); null when none is open. It
+   * saves nothing.
+   */
+  current: () => DrawingScene | null;
   forget: () => void;
 }
 
@@ -278,6 +283,17 @@ export function createDrawingStore({ notes, sync, saveDelayMs = 1000 }: DrawingS
           set({ path: change.name, name: nameOf(change.name) });
         }
         void save({ force: true, by: change.by });
+      },
+
+      current() {
+        if (get().status !== 'ready' || base === null) {
+          return null;
+        }
+        try {
+          return parseDrawing(pending === null ? base : encoder.encode(pending()));
+        } catch {
+          return get().scene;
+        }
       },
 
       forget() {

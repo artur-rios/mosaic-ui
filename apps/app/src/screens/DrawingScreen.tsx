@@ -2,9 +2,15 @@ import { lazy, Suspense, useEffect, type ComponentType } from 'react';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
+import type { DrawingScene } from '@mosaic/core';
+
 import type { DrawingCanvasProps } from '../drawings/DrawingCanvas';
+import { exportDrawing } from '../drawings/drawing-export';
+import type { ImageFormat } from '../export/image-format';
 import type { DrawingNotice, DrawingState } from '../stores/drawing-store';
+import type { ImageExportState } from '../stores/image-export-store';
 import type { Theme } from '../theme/theme';
+import { ImageExport } from './ImageExport';
 import { describeSaveFailure } from './NotesScreen';
 
 // Excalidraw loads with the first drawing opened, never with the app: its code, its styles and its fonts are a chunk of
@@ -41,7 +47,8 @@ const PROBLEMS = {
 /**
  * A drawing open in the canvas, full screen (UC-26 step 2, FR-DG-05): Excalidraw in the app's theme, saved a pause
  * after drawing stops, when the page is hidden or left and when it closes; Close goes back to where the User was. A file
- * that is not a valid drawing is refused and left as it is (AF-02).
+ * that is not a valid drawing is refused and left as it is (AF-02). Export saves the drawing as drawn as a PNG or an SVG
+ * (UC-27, FR-DG-08), Excalidraw's own export being off in the canvas.
  */
 export function DrawingScreen({
   store,
@@ -49,6 +56,8 @@ export function DrawingScreen({
   theme,
   onClose,
   canvas: Canvas = ExcalidrawCanvas,
+  exports,
+  exportImage = exportDrawing,
 }: {
   store: StoreApi<DrawingState>;
   /** The drawing's vault path; null when none was named. */
@@ -58,6 +67,10 @@ export function DrawingScreen({
   onClose: () => void;
   /** The canvas: Excalidraw's, loaded lazily. */
   canvas?: ComponentType<DrawingCanvasProps>;
+  /** Exporting the drawing as an image (UC-27); without it, no export is offered. */
+  exports?: StoreApi<ImageExportState>;
+  /** Draws a scene as an image: Excalidraw's export. */
+  exportImage?: (scene: DrawingScene, theme: Theme, format: ImageFormat) => Promise<Uint8Array>;
 }) {
   const status = useStore(store, (state) => state.status);
   const name = useStore(store, (state) => state.name);
@@ -71,6 +84,7 @@ export function DrawingScreen({
   const flush = useStore(store, (state) => state.flush);
   const close = useStore(store, (state) => state.close);
   const discard = useStore(store, (state) => state.discard);
+  const current = useStore(store, (state) => state.current);
 
   useEffect(() => {
     if (path !== null) {
@@ -114,6 +128,27 @@ export function DrawingScreen({
           </p>
         )}
         <div className="drawing-actions">
+          {exports !== undefined && problem === null && status === 'ready' && path !== null ? (
+            <button
+              type="button"
+              aria-label="Export the drawing"
+              onClick={() => {
+                // The drawing as drawn now, saved or not yet, in the theme the canvas shows (UC-27 step 1).
+                const drawn = current();
+                if (drawn === null) {
+                  return;
+                }
+                exports.getState().start({
+                  subject: 'drawing',
+                  name: shownName,
+                  from: path,
+                  render: (format) => exportImage(drawn, theme, format),
+                });
+              }}
+            >
+              Export
+            </button>
+          ) : null}
           {saving === 'failed' ? (
             <button
               type="button"
@@ -144,6 +179,7 @@ export function DrawingScreen({
           </button>
         </div>
       </header>
+      {exports === undefined ? null : <ImageExport store={exports} />}
       {problem !== null ? (
         <p role="alert" className="drawing-problem">
           {problem}

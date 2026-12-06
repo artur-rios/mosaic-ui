@@ -9,6 +9,7 @@ import type { CloseAccountState } from '../stores/close-account-store';
 import type { DevicesState } from '../stores/devices-store';
 import type { GoogleSignInState } from '../stores/google-sign-in-store';
 import type { HomeState } from '../stores/home-store';
+import type { ImageExportState } from '../stores/image-export-store';
 import type { NotesState } from '../stores/notes-store';
 import type { PairDeviceState } from '../stores/pair-device-store';
 import type { PasswordResetState } from '../stores/password-reset-store';
@@ -50,6 +51,8 @@ export interface AppStores {
   search: StoreApi<SearchState>;
   /** The drawing open in the canvas (UC-26). */
   drawing: StoreApi<DrawingState>;
+  /** Exporting a diagram or a drawing as an image (UC-27). */
+  imageExport: StoreApi<ImageExportState>;
 }
 
 export interface AppContextValue {

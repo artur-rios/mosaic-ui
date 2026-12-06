@@ -121,6 +121,7 @@ function NotesRoute() {
       search={stores.search}
       theme={theme}
       onOpenDrawing={(path) => void navigate(drawingPathOf(path))}
+      exports={stores.imageExport}
     />
   );
 }
@@ -137,6 +138,7 @@ function DrawingRoute() {
       store={stores.drawing}
       path={params.get('path')}
       theme={theme}
+      exports={stores.imageExport}
       onClose={() => {
         // The first page this app opened has no page before it to go back to.
         void (location.key === 'default' ? navigate(NOTES_PATH, { replace: true }) : navigate(-1));
