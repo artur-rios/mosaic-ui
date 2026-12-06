@@ -6,12 +6,17 @@
   "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "dependencies": {
+    "@excalidraw/excalidraw": "0.18.1",
+    "@mosaic/core": "0.1.0",
     "@napi-rs/keyring": "2.1.2",
+    "@resvg/resvg-wasm": "2.6.2",
     "commander": "15.1.0",
-    "@mosaic/core": "0.1.0"
+    "jsdom": "31.0.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   },
   "scripts": {
-    "build": "vite build && node scripts/build-sea.ts",
+    "build": "vite build && vite build --config vite.drawing-export.config.ts && node scripts/build-sea.ts",
     "typecheck": "tsc --noEmit"
   }
 }

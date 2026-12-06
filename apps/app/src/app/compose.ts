@@ -7,6 +7,7 @@ import { createCloseAccountStore } from '../stores/close-account-store';
 import { createGoogleSignInStore } from '../stores/google-sign-in-store';
 import { createHomeStore } from '../stores/home-store';
 import { createDrawingStore } from '../stores/drawing-store';
+import { createImageExportStore } from '../stores/image-export-store';
 import { createNotesStore } from '../stores/notes-store';
 import { createPasswordResetStore } from '../stores/password-reset-store';
 import { createRegistrationStore } from '../stores/registration-store';
@@ -144,6 +145,14 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
   });
   // The drawing open in the canvas (UC-26): saved through the notes, kept in step with other devices' changes.
   const drawing = createDrawingStore({ notes: services.notes, sync: services.sync });
+  // Exporting a diagram or a drawing as an image (UC-27): saved where the User says, or into the vault, where the tree
+  // shows it at once (AF-02).
+  const imageExport = createImageExportStore({
+    saveFile: services.saveFile,
+    notes: services.notes,
+    web: services.platform === 'web',
+    onSavedToVault: () => void notes.getState().refresh(),
+  });
   // The vault's search (UC-22): the web version's covers only the notes the browser has downloaded (AF-02).
   const search = createSearchStore({ notes: services.notes, web: services.platform === 'web' });
   // Once the device holds no session, the sign-in screens start over rather than lead on to the vault as they did.
@@ -218,6 +227,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
       notes,
       search,
       drawing,
+      imageExport,
     },
   };
 }

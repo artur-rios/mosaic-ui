@@ -330,7 +330,8 @@ function problemOf(error: unknown): NotesProblem {
   return { kind: 'unavailable' };
 }
 
-function attachProblemOf(name: string, error: unknown): AttachProblem {
+/** Why a file was not added to the vault (UC-23 AF-01, UC-27 AF-02), named by the file. */
+export function attachProblemOf(name: string, error: unknown): AttachProblem {
   if (error instanceof AttachmentTooLargeError) {
     return { name, kind: 'too-large', limitBytes: error.limitBytes };
   }

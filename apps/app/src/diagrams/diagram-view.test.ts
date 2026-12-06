@@ -294,3 +294,65 @@ describe('isMermaidInfo', () => {
     expect(mermaid).toBe(expected);
   });
 });
+
+describe('mountDiagram: exporting the diagram (UC-27 step 1)', () => {
+  it('given a way to export, when a valid diagram shows, then an action exports the text of the diagram shown', async () => {
+    // Arrange
+    const host = element();
+    const onExport = vi.fn();
+
+    // Act
+    const shown = mountDiagram(host, FLOWCHART, 'light', { load: recording().load, onExport });
+    await shown.ready;
+    const button = host.querySelector<HTMLButtonElement>('button.note-diagram-export');
+    button?.click();
+
+    // Assert
+    expect(button?.getAttribute('aria-label')).toBe('Export the diagram');
+    expect(button?.textContent).toBe('Export');
+    expect(host.querySelector('img')).not.toBeNull();
+    expect(onExport).toHaveBeenCalledWith(FLOWCHART);
+  });
+
+  it('given a way to export, when an invalid diagram shows its error, then no export is offered (AF-01)', async () => {
+    // Arrange
+    const host = element();
+
+    // Act
+    const shown = mountDiagram(host, 'bad diagram', 'light', { load: recording().load, onExport: vi.fn() });
+    await shown.ready;
+
+    // Assert
+    expect(host.querySelector('[role="status"]')).not.toBeNull();
+    expect(host.querySelector('button')).toBeNull();
+  });
+
+  it('given an exported diagram edited, when the edit shows, then the action exports the text now shown', async () => {
+    // Arrange
+    vi.useFakeTimers();
+    const host = element();
+    const onExport = vi.fn();
+    const shown = mountDiagram(host, FLOWCHART, 'light', { load: recording().load, onExport });
+    await shown.ready;
+
+    // Act
+    shown.update('flowchart LR\n  A --> C', 'light');
+    await vi.runAllTimersAsync();
+    host.querySelector<HTMLButtonElement>('button.note-diagram-export')?.click();
+
+    // Assert
+    expect(onExport).toHaveBeenLastCalledWith('flowchart LR\n  A --> C');
+  });
+
+  it('given no way to export, when a diagram shows, then no export is offered', async () => {
+    // Arrange
+    const host = element();
+
+    // Act
+    const shown = mountDiagram(host, FLOWCHART, 'light', { load: recording().load });
+    await shown.ready;
+
+    // Assert
+    expect(host.querySelector('button')).toBeNull();
+  });
+});

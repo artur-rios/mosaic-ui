@@ -56,6 +56,13 @@ import type { GoogleClients, GoogleIdentity } from './google-identity';
 /** How long after a change of the vault folder the note index takes it in: changes close together go as one. */
 const NOTE_INDEX_DELAY_MS = 50;
 
+/** A file the app made, to save outside the vault (UC-27 step 2): its name, its bytes and their media type. */
+export interface FileToSave {
+  name: string;
+  bytes: Uint8Array;
+  mediaType: string;
+}
+
 /** What a platform supplies to the composition root: its own implementations of the core's interfaces (IR-12). */
 export interface PlatformAdapters {
   kind: PlatformKind;
@@ -79,6 +86,11 @@ export interface PlatformAdapters {
    * the web.
    */
   openVaultFile?: (vault: VaultStore, path: string) => Promise<void>;
+  /**
+   * Saves a file the app made where the User chooses (UC-27 steps 2 and 3): the system's save dialog in the installed
+   * apps, a download on the web. Answers false when the User cancelled.
+   */
+  saveFile?: (file: FileToSave) => Promise<boolean>;
 }
 
 /** Everything the screens and stores reach the platform and the remotes through, made once at start. */
@@ -149,6 +161,11 @@ export interface AppServices {
   readonly notes: (() => Notes) | null;
   /** Opens the vault's file at `path` with the system (UC-23 AF-03); null where the platform cannot. */
   readonly openFile: ((path: string) => Promise<void>) | null;
+  /**
+   * Saves a file the app made where the User chooses (UC-27 step 2), answering false when they cancelled; null where the
+   * platform cannot.
+   */
+  readonly saveFile: ((file: FileToSave) => Promise<boolean>) | null;
   /**
    * Managing the account's devices (UC-14) on the configured server: the list, and removing another device. Null without
    * a server, until a folder or a drive carries a signed device list (UC-56 to UC-58).
@@ -480,6 +497,7 @@ export function createAppServices({
         : async (path) => {
             await platform.openVaultFile?.(await vaultStore(), path);
           },
+    saveFile: platform.saveFile ?? null,
     deviceManagement:
       serverUrl === null
         ? null

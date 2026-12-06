@@ -13,7 +13,13 @@ import { createStore, type StoreApi } from 'zustand/vanilla';
 
 import { NoteEditor, type NoteEditorLinks } from '../editor/NoteEditor';
 import type { EmbedFiles } from '../editor/embeds';
-import { DiagramThemeContext, EmbedFilesContext, renderMarkdown } from '../editor/render-markdown';
+import { exportDiagram } from '../diagrams/diagram-export';
+import {
+  DiagramExportContext,
+  DiagramThemeContext,
+  EmbedFilesContext,
+  renderMarkdown,
+} from '../editor/render-markdown';
 import type {
   AttachProblem,
   LinkNotice,
@@ -27,8 +33,10 @@ import type {
   SaveFailure,
   SavingState,
 } from '../stores/notes-store';
+import type { ImageExportState } from '../stores/image-export-store';
 import type { SearchState } from '../stores/search-store';
 import type { Theme } from '../theme/theme';
+import { ImageExport } from './ImageExport';
 import { NoteSearch } from './NoteSearch';
 
 export function describeProblem(problem: NotesProblem): string {
@@ -829,12 +837,15 @@ function OpenNoteView({
   store,
   theme,
   onTag,
+  onExportDiagram,
 }: {
   note: OpenNote;
   store: StoreApi<NotesState>;
   theme: Theme;
   /** Searches the notes with a tag pressed in read mode, where the vault is searched. */
   onTag?: (tag: string) => void;
+  /** Exports a diagram of the note, given its text (UC-27); without it, diagrams offer no export. */
+  onExportDiagram?: (source: string) => void;
 }) {
   const writing = useStore(store, (state) => state.writing);
   const reading = useStore(store, (state) => state.reading);
@@ -958,7 +969,9 @@ function OpenNoteView({
           }}
         >
           <DiagramThemeContext value={theme}>
-            <EmbedFilesContext.Provider value={files}>{rendered}</EmbedFilesContext.Provider>
+            <DiagramExportContext value={onExportDiagram ?? null}>
+              <EmbedFilesContext.Provider value={files}>{rendered}</EmbedFilesContext.Provider>
+            </DiagramExportContext>
           </DiagramThemeContext>
         </article>
       ) : (
@@ -975,6 +988,7 @@ function OpenNoteView({
           jump={note.jump}
           attach={attach}
           theme={theme}
+          {...(onExportDiagram === undefined ? {} : { onExportDiagram })}
         />
       )}
       <p role="status" className={note.saving === 'failed' ? 'field-error' : 'notes-saving'}>
@@ -1038,9 +1052,12 @@ export function NotesScreen({
   search,
   theme = 'light',
   onOpenDrawing,
+  exports,
 }: {
   store: StoreApi<NotesState>;
   search?: StoreApi<SearchState>;
+  /** Exporting a note's diagrams as images (UC-27); without it, diagrams offer no export. */
+  exports?: StoreApi<ImageExportState>;
   /** The app's theme, whose colors the notes' diagrams and drawings' previews are drawn in (UC-25, UC-26). */
   theme?: Theme;
   /** Opens a drawing in the canvas (UC-26, FR-DG-05): the app's route to it. */
@@ -1194,6 +1211,7 @@ export function NotesScreen({
           )}
         </div>
         <div className="notes-pane">
+          {exports === undefined ? null : <ImageExport store={exports} />}
           {creating === null ? null : <NewNoteForm key={`${creating.folder}\n${creating.name ?? ''}`} store={store} />}
           {creatingDrawing === null ? null : <NewDrawingForm key={creatingDrawing.folder} store={store} />}
           {organizing === null ? null : <OrganizePane form={organizing} store={store} />}
@@ -1203,6 +1221,19 @@ export function NotesScreen({
               note={open}
               store={store}
               theme={theme}
+              {...(exports === undefined
+                ? {}
+                : {
+                    // A diagram exports as the note shows it, in the theme, named after the note (UC-27 step 1).
+                    onExportDiagram: (source: string) => {
+                      exports.getState().start({
+                        subject: 'diagram',
+                        name: `${open.name} diagram`,
+                        from: open.path,
+                        render: (format) => exportDiagram(source, theme, format),
+                      });
+                    },
+                  })}
               onTag={
                 search === undefined
                   ? undefined

@@ -5,7 +5,9 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { DrawingCanvasProps } from '../drawings/DrawingCanvas';
+import type { FileToSave } from '../platform/services';
 import { createDrawingStore } from '../stores/drawing-store';
+import { createImageExportStore } from '../stores/image-export-store';
 import { DrawingScreen } from './DrawingScreen';
 
 // The canvas screen (UC-26 step 2, FR-DG-05): the drawing full screen, saved as it is drawn and on close, and a file
@@ -242,5 +244,85 @@ describe('DrawingScreen (UC-26)', () => {
 
     // Assert
     expect(screen.getByTestId('canvas').getAttribute('data-elements')).toBe('1');
+  });
+});
+
+describe('DrawingScreen exporting the drawing (UC-27, FR-DG-08)', () => {
+  async function exporting(theme: 'light' | 'dark' = 'light') {
+    await engine.save({ kind: 'drawing', name: 'Sketches/Plan.excalidraw', body: emptyDrawing() });
+    const drawingStore = createDrawingStore({ notes: () => notes, sync: null, saveDelayMs: 60_000 });
+    const saved: FileToSave[] = [];
+    const exports = createImageExportStore({
+      saveFile: (file) => {
+        saved.push(file);
+        return Promise.resolve(true);
+      },
+      notes: () => notes,
+    });
+    const exportImage = vi.fn((scene: { elements: readonly unknown[] }, shownTheme: string, format: string) =>
+      Promise.resolve(new TextEncoder().encode(`${format}:${shownTheme}:${String(scene.elements.length)}`)),
+    );
+    render(
+      <DrawingScreen
+        store={drawingStore}
+        path="Sketches/Plan.excalidraw"
+        theme={theme}
+        onClose={vi.fn()}
+        canvas={FakeCanvas}
+        exports={exports}
+        exportImage={exportImage}
+      />,
+    );
+    return { user: userEvent.setup(), saved, exportImage };
+  }
+
+  it('given something drawn and not saved yet, when exported as PNG, then the image of the drawing as drawn, in the theme, is saved under its name', async () => {
+    // Arrange
+    const { user, saved } = await exporting('dark');
+    await user.click(await screen.findByRole('button', { name: 'Draw a rectangle' }));
+
+    // Act
+    await user.click(screen.getByRole('button', { name: 'Export the drawing' }));
+    await user.click(screen.getByRole('button', { name: 'Save as…' }));
+
+    // Assert
+    expect(saved.map((file) => [file.name, decoder.decode(file.bytes)])).toEqual([['Plan.png', 'png:dark:1']]);
+    expect(screen.getByText('Saved “Plan.png”.')).toBeTruthy();
+  });
+
+  it('given a drawing, when exported as SVG into the vault, then it is an attachment beside the others (AF-02)', async () => {
+    // Arrange
+    const { user } = await exporting();
+    await screen.findByTestId('canvas');
+
+    // Act
+    await user.click(screen.getByRole('button', { name: 'Export the drawing' }));
+    await user.click(screen.getByRole('radio', { name: 'SVG' }));
+    await user.click(screen.getByRole('button', { name: 'Save to the vault' }));
+
+    // Assert
+    expect(await screen.findByText('Saved to the vault as “attachments/Plan.svg”.')).toBeTruthy();
+    expect(decoder.decode(await vault.read('attachments/Plan.svg'))).toBe('svg:light:0');
+  });
+
+  it('given a file that is not a valid drawing, when shown, then no export is offered', async () => {
+    // Arrange
+    await vault.write('Sketches/Plan.excalidraw', encoder.encode('not a drawing'));
+
+    // Act
+    render(
+      <DrawingScreen
+        store={createDrawingStore({ notes: () => notes, sync: null })}
+        path="Sketches/Plan.excalidraw"
+        theme="light"
+        onClose={vi.fn()}
+        canvas={FakeCanvas}
+        exports={createImageExportStore({ saveFile: null, notes: () => notes })}
+      />,
+    );
+
+    // Assert
+    await screen.findByRole('alert');
+    expect(screen.queryByRole('button', { name: 'Export the drawing' })).toBeNull();
   });
 });

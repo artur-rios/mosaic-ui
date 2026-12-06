@@ -382,3 +382,54 @@ describe('createDrawingStore (UC-26)', () => {
     expect(drawingStore.getState().path).toBe('Other.excalidraw');
   });
 });
+
+describe('createDrawingStore: the drawing as drawn now (UC-27)', () => {
+  it('given a change not saved yet, when the drawing is asked for, then it is the scene drawn, without saving it', async () => {
+    // Arrange
+    const drawingStore = await opened({ saveDelayMs: 60_000 });
+    drawingStore.getState().change(() => scene([RECTANGLE], '#fafafa'));
+
+    // Act
+    const drawn = drawingStore.getState().current();
+
+    // Assert
+    expect(drawn?.elements).toEqual([RECTANGLE]);
+    expect(drawn?.appState).toEqual({ viewBackgroundColor: '#fafafa' });
+    expect(drawingStore.getState().saving).toBe('unsaved');
+    expect(JSON.parse(await text('Plan.excalidraw'))).toMatchObject({ elements: [] });
+  });
+
+  it('given nothing drawn since it opened, when the drawing is asked for, then it is the scene the file holds', async () => {
+    // Arrange
+    const drawingStore = await opened();
+
+    // Act
+    const drawn = drawingStore.getState().current();
+
+    // Assert
+    expect(drawn).toEqual(drawingStore.getState().scene);
+  });
+
+  it('given the canvas answering something that is no drawing, when the drawing is asked for, then it is the scene shown', async () => {
+    // Arrange
+    const drawingStore = await opened({ saveDelayMs: 60_000 });
+    drawingStore.getState().change(() => 'not a drawing');
+
+    // Act
+    const drawn = drawingStore.getState().current();
+
+    // Assert
+    expect(drawn).toEqual(drawingStore.getState().scene);
+  });
+
+  it('given no drawing open, when the drawing is asked for, then there is none', () => {
+    // Arrange
+    const drawingStore = createDrawingStore({ notes: () => notes, sync: null });
+
+    // Act
+    const drawn = drawingStore.getState().current();
+
+    // Assert
+    expect(drawn).toBeNull();
+  });
+});

@@ -3,7 +3,7 @@ import { LinkTargets } from '@mosaic/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { ShownPdf } from './pdf-view';
-import { DiagramThemeContext, EmbedFilesContext, renderMarkdown } from './render-markdown';
+import { DiagramExportContext, DiagramThemeContext, EmbedFilesContext, renderMarkdown } from './render-markdown';
 
 const pdfShown = vi.hoisted(() => ({ calls: [] as Uint8Array[] }));
 
@@ -428,5 +428,36 @@ describe('renderMarkdown diagrams (UC-25, FR-DG-01)', () => {
     expect(view.querySelectorAll('script, [onerror], [onclick], a, svg')).toHaveLength(0);
     expect(image.getAttribute('src')?.startsWith('data:image/svg+xml')).toBe(true);
     expect((window as { __pwned?: unknown }).__pwned).toBeUndefined();
+  });
+});
+
+describe('renderMarkdown: exporting diagrams (UC-27 step 1)', () => {
+  it('given a way to export, when a diagram shows in read mode, then its action exports its text', async () => {
+    // Arrange
+    const onExport = vi.fn();
+    render(
+      <DiagramExportContext value={onExport}>
+        {renderMarkdown('```mermaid\nflowchart LR\n  A[Start] --> B[Done]\n```\n')}
+      </DiagramExportContext>,
+    );
+
+    // Act
+    (await screen.findByRole('button', { name: 'Export the diagram' })).click();
+
+    // Assert
+    expect(onExport).toHaveBeenCalledWith('flowchart LR\n  A[Start] --> B[Done]');
+  });
+
+  it('given a way to export, when an invalid diagram shows in read mode, then no export is offered (AF-01)', async () => {
+    // Act
+    render(
+      <DiagramExportContext value={vi.fn()}>
+        {renderMarkdown('```mermaid\nflowchart LR\n  A --> [[[\n```\n')}
+      </DiagramExportContext>,
+    );
+
+    // Assert
+    await screen.findByRole('status');
+    expect(screen.queryByRole('button')).toBeNull();
   });
 });

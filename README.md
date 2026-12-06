@@ -91,6 +91,10 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   as it is drawn; `![[name.excalidraw]]` in a note shows its preview, which opens it. Excalidraw and its fonts come
   from the app (`apps/app/scripts/excalidraw-assets.ts` copies the fonts into the build and fails it if Excalidraw
   would load anything from a CDN), and its AI, Mermaid, embed, library, collaboration and file tools are off.
+- Exporting (UC-27): Export on a diagram (live preview or read mode) or on a drawing's canvas saves it as PNG or SVG,
+  in the theme it shows in: where the system's save dialog says in the installed apps, as a download on the web, or
+  into the vault's attachments folder with Save to the vault, where it syncs as any attachment. A diagram's PNG is its
+  SVG drawn at twice its size in the web view; a drawing's come from Excalidraw, with the app's own fonts.
 - The web version's image (`apps/app/web/Dockerfile`, built from the repository's root) serves the app, `/healthz`
   and the public pages: `/features`, `/prices`, `/terms`, `/refund-policy` and `/privacy`.
 
@@ -133,6 +137,8 @@ mosaic note unpin Projects/Plan
 mosaic note pinned
 mosaic drawing create Plan --folder Sketches --json
 mosaic drawing list
+mosaic drawing export Sketches/Plan --format png
+mosaic drawing export Sketches/Plan --format svg --output ~/plan.svg --json
 mosaic folder create Projects
 mosaic note move Idea Projects --json
 mosaic note rename Projects/Idea Plan
@@ -294,6 +300,16 @@ device cannot pin notes.
 `{"itemId","path","synced"}`). `mosaic drawing list` lists the vault's drawings by path after one sync (`--json`:
 `{"drawings":[{"path","itemId"}]}`, `itemId` null for a file another app put there not synced yet). Drawings are drawn in
 the app: the CLI does not edit them. An agent device cannot make or list drawings.
+
+`mosaic drawing export <drawing> --format png|svg [--output <file>] [--force]` writes a drawing of the vault as an image
+on this computer, after one sync (UC-27): Excalidraw's SVG on the drawing's background, light, with its fonts written
+in, or a PNG of it at twice its size. `--output` is the drawing's name with the format's extension in the working
+folder without it (`--json`: `{"path","format","output","bytes"}`). It is drawn inside the executable, which holds
+Excalidraw, its Latin fonts and resvg: nothing is fetched. Text in Chinese, Japanese or Korean is left out of a PNG,
+as the CLI holds no CJK font (an SVG keeps the text, in the fonts of whatever shows it). A file already at the output
+is never replaced without `--force` (exit 2, `output-exists`); a file that is not a valid drawing exits 4
+(`drawing-invalid`) and no drawing at that path exits 2 (`drawing-not-found`), writing nothing. An agent device cannot
+export drawings.
 
 `mosaic folder create <path>` makes an empty folder in the vault folder, its parents with it, and syncs once so every
 device has it (`--json`: `{"itemId","path","synced"}`). `mosaic note rename <note> <name>` and

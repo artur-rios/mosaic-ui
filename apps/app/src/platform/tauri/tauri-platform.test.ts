@@ -38,6 +38,8 @@ async function modules(overrides: Partial<TauriModules> = {}): Promise<TauriModu
     },
     fetch: () => Promise.resolve(new Response('{}')),
     updater: { check: () => Promise.resolve(null) },
+    saveDialog: () => Promise.resolve(null),
+    writeChosenFile: () => Promise.resolve(),
     preferences: {
       getItem: (key) => preferences.get(key) ?? null,
       setItem: (key, value) => preferences.set(key, value),
@@ -202,6 +204,31 @@ describe('createTauriPlatform', () => {
 
       // Assert
       expect(invoke).toHaveBeenCalledWith(command, expect.any(Object));
+    },
+  );
+
+  it.each(['desktop', 'android'] as const)(
+    'given the %s app, when an image the app made is saved, then it is written where the save dialog says (UC-27 step 2)',
+    async (kind) => {
+      // Arrange
+      const written: { path: string; data: Uint8Array }[] = [];
+      const platform = createTauriPlatform(
+        kind,
+        await modules({
+          saveDialog: () => Promise.resolve('/home/ada/Pictures/Plan.png'),
+          writeChosenFile: (path, data) => {
+            written.push({ path, data });
+            return Promise.resolve();
+          },
+        }),
+      );
+
+      // Act
+      const saved = await platform.saveFile?.({ name: 'Plan.png', bytes: new Uint8Array([1]), mediaType: 'image/png' });
+
+      // Assert
+      expect(saved).toBe(true);
+      expect(written).toEqual([{ path: '/home/ada/Pictures/Plan.png', data: new Uint8Array([1]) }]);
     },
   );
 });

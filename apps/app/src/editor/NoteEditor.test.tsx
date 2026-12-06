@@ -410,3 +410,31 @@ describe('NoteEditor diagrams (UC-25)', () => {
     });
   });
 });
+
+describe('NoteEditor exporting diagrams (UC-27 step 1)', () => {
+  const NOTE = '# Plan\n\n```mermaid\nflowchart LR\n  A[Start] --> B[Done]\n```\n\nAfter.';
+
+  it('given a way to export, when a diagram shows in live preview, then its action exports its text, the latest way given', async () => {
+    // Arrange
+    const first = vi.fn();
+    const latest = vi.fn();
+    const { rerender } = show({ text: NOTE, onExportDiagram: first });
+    rerender({ onExportDiagram: latest });
+
+    // Act
+    (await screen.findByRole('button', { name: 'Export the diagram' })).click();
+
+    // Assert
+    expect(latest).toHaveBeenCalledWith('flowchart LR\n  A[Start] --> B[Done]');
+    expect(first).not.toHaveBeenCalled();
+  });
+
+  it('given no way to export, when a diagram shows, then no export is offered', async () => {
+    // Act
+    show({ text: NOTE });
+
+    // Assert
+    await screen.findByRole('img', { name: 'Mermaid diagram' });
+    expect(screen.queryByRole('button', { name: 'Export the diagram' })).toBeNull();
+  });
+});

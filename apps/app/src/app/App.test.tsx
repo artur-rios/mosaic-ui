@@ -12,6 +12,7 @@ import type { GoogleSignInState } from '../stores/google-sign-in-store';
 import type { HomeState } from '../stores/home-store';
 import { createSyncStore } from '../stores/sync-store';
 import { createDrawingStore } from '../stores/drawing-store';
+import { createImageExportStore } from '../stores/image-export-store';
 import { createNotesStore } from '../stores/notes-store';
 import { createSearchStore } from '../stores/search-store';
 import { createDevicesStore } from '../stores/devices-store';
@@ -122,6 +123,7 @@ function renderApp(
           notes,
           search: createSearchStore({ notes: null, web: true }),
           drawing: createDrawingStore({ notes: null, sync: null }),
+          imageExport: createImageExportStore({ saveFile: null, notes: null }),
         },
       }}
     />,

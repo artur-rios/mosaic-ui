@@ -126,3 +126,19 @@ export function renderMermaid(text: string, theme: Theme): DiagramResult {
   }
   return result;
 }
+
+/**
+ * Draws a diagram's text as an image file (UC-27, FR-DG-07): the SVG the note shows, in a theme's colors, on that
+ * theme's background, so the file reads the same wherever it is opened, and as inert as the note's. Answers why it
+ * cannot be drawn as renderMermaid does (AF-01: then nothing is exported).
+ */
+export function renderMermaidImage(text: string, theme: Theme): DiagramResult {
+  const result = renderMermaid(text, theme);
+  if ('error' in result) {
+    return result;
+  }
+  // The outer SVG is ours (themed): its opening tag ends at the first `>`.
+  const start = result.svg.indexOf('>') + 1;
+  const background = `<rect width="100%" height="100%" fill="${DIAGRAM_COLORS[theme].bg}"/>`;
+  return { ...result, svg: `${result.svg.slice(0, start)}${background}${result.svg.slice(start)}` };
+}

@@ -292,6 +292,34 @@ describe('createAppServices: opening files of the vault (UC-23 AF-03)', () => {
   });
 });
 
+describe('createAppServices: saving the images the app makes (UC-27)', () => {
+  it("given a platform that saves files, when an image is saved, then it is the platform's saving", async () => {
+    // Arrange
+    const platform = memoryPlatform();
+    const saved: string[] = [];
+    platform.saveFile = (file) => {
+      saved.push(file.name);
+      return Promise.resolve(true);
+    };
+    const services = createAppServices({ version: '0.1.0', buildConfig: BUILD, platform });
+
+    // Act
+    const answer = await services.saveFile?.({ name: 'Plan.png', bytes: new Uint8Array([1]), mediaType: 'image/png' });
+
+    // Assert
+    expect(answer).toBe(true);
+    expect(saved).toEqual(['Plan.png']);
+  });
+
+  it('given a platform that saves no files, when composed, then there is no way to save one', () => {
+    // Act
+    const services = createAppServices({ version: '0.1.0', buildConfig: BUILD, platform: memoryPlatform() });
+
+    // Assert
+    expect(services.saveFile).toBeNull();
+  });
+});
+
 describe('createAppServices: the device session (UC-05)', () => {
   const stored = {
     accountId: 'account',

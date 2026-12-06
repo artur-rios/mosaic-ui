@@ -10,6 +10,7 @@ import {
   MosaicError,
   NoteDocument,
   noteForLink,
+  parseDrawing,
   Notes,
   RecordStoreAccountCache,
   tagKey,
@@ -32,6 +33,7 @@ import {
   type VaultStore,
 } from '@mosaic/core';
 
+import type { ImageFormat } from '../drawings/drawing-assets';
 import { describeError, UsageError } from '../output';
 import type { Services } from '../services';
 import { openSync } from './sync';
@@ -106,6 +108,34 @@ export interface CreateDrawingOptions {
 export interface DrawingsReport {
   /** The vault's drawings by path: each one's path, `/`-separated, and its item (null for a file another app wrote). */
   drawings: VaultDrawing[];
+}
+
+/** `mosaic drawing export --json`'s shape: kept within a major version (NFR-24). The image's bytes are never in it. */
+export interface DrawingExportedReport {
+  /** The drawing's path in the vault folder, `/`-separated, with its `.excalidraw`. */
+  path: string;
+  format: ImageFormat;
+  /** Where the image was written on this computer: its full path. */
+  output: string;
+  /** The image's size, in bytes. */
+  bytes: number;
+}
+
+export interface ExportDrawingOptions {
+  /** The drawing: its path in the vault folder, `.excalidraw` optional, in any case. */
+  drawing: string;
+  format: ImageFormat;
+  /** Where to write the image, relative to the working folder; the drawing's name with the format's extension by default. */
+  output?: string;
+  /** Replace a file already at the output. */
+  force: boolean;
+}
+
+/** No drawing of the vault folder has the path given. */
+export class DrawingNotFoundError extends MosaicError {
+  constructor(message: string) {
+    super('drawing-not-found', message);
+  }
 }
 
 export interface CreateNoteOptions {
@@ -368,6 +398,55 @@ export async function listDrawings(services: Services, warn: Warn): Promise<Draw
   } finally {
     close();
   }
+}
+
+/**
+ * `mosaic drawing export` (UC-27, FR-DG-08): a drawing of the vault as a PNG or SVG image on this computer, after one
+ * sync, so it is the drawing as every device left it. It is drawn as the app's export draws it, light: an SVG with its
+ * fonts inlined, a PNG at twice its size. A file that is not a valid drawing is not drawn (UC-26 AF-02), and a file
+ * already at the output is replaced only with --force: in both cases nothing is written. An agent device keeps no
+ * drawings: it is refused.
+ */
+export async function exportDrawing(
+  services: Services,
+  warn: Warn,
+  options: ExportDrawingOptions,
+): Promise<DrawingExportedReport> {
+  const { engine, items, storage, folder, close } = await openSync(services, warn, 'sync drawings');
+  try {
+    await requireVault(storage, 'export drawings');
+    await pulled(engine, warn);
+    const drawings = (await notesOver(folder, NO_SAVE, items).drawings()).map((drawing) => drawing.path);
+    const path = findDrawing(drawings, options.drawing);
+    const scene = parseDrawing(await folder.vault.read(path));
+    const image = await services.drawingImages.render(scene, options.format);
+    const name = (path.split('/').at(-1) ?? path).replace(/\.excalidraw$/iu, '');
+    const output = await services.outputFiles.write(options.output ?? `${name}.${options.format}`, image, {
+      force: options.force,
+    });
+    return { path, format: options.format, output, bytes: image.length };
+  } finally {
+    close();
+  }
+}
+
+/** The drawing `given` names among `drawings`: its exact path, else the one that matches it in any case, `.excalidraw` optional. */
+function findDrawing(drawings: string[], given: string): string {
+  const wanted = given.replace(/\\/gu, '/').replace(/^\/+/u, '');
+  const withExtension = /\.excalidraw$/iu.test(wanted) ? wanted : `${wanted}.excalidraw`;
+  if (drawings.includes(withExtension)) {
+    return withExtension;
+  }
+  const matches = drawings.filter((path) => path.toLowerCase() === withExtension.toLowerCase());
+  const [match] = matches;
+  if (match !== undefined && matches.length === 1) {
+    return match;
+  }
+  throw new DrawingNotFoundError(
+    matches.length > 1
+      ? `Several drawings match “${given}” in different case: give the path exactly as it is.`
+      : `No drawing in the vault folder is at “${given}”: \`mosaic drawing list\` lists them.`,
+  );
 }
 
 /** The note `given` names: its exact path, else the one path that matches it in any case, `.md` optional. */
@@ -862,6 +941,10 @@ export function formatNoteCreated(report: NoteCreatedReport): string {
 export function formatDrawingCreated(report: DrawingCreatedReport): string {
   const done = report.synced ? `Created ${report.path} and uploaded it.` : `Created ${report.path}.`;
   return `${done} Open it in the app to draw: drawings are not edited in a terminal.`;
+}
+
+export function formatDrawingExported(report: DrawingExportedReport): string {
+  return `Exported ${report.path} as ${report.format.toUpperCase()} to ${report.output}.`;
 }
 
 export function formatDrawings(report: DrawingsReport): string {

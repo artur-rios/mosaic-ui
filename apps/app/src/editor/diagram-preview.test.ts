@@ -4,7 +4,7 @@ import { EditorView } from '@codemirror/view';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { DIAGRAM_COLORS } from '../diagrams/mermaid';
-import { diagramPreview, diagramTheme } from './diagram-preview';
+import { diagramExport, diagramPreview, diagramTheme } from './diagram-preview';
 import { livePreview } from './live-preview';
 
 // Pele failing on its own, for the test that needs it.
@@ -35,7 +35,12 @@ afterEach(() => {
 
 const theming = new Compartment();
 
-function editor(doc: string, cursor: number, theme: 'light' | 'dark' = 'light'): EditorView {
+function editor(
+  doc: string,
+  cursor: number,
+  theme: 'light' | 'dark' = 'light',
+  onExport: ((source: string) => void) | null = null,
+): EditorView {
   const parent = document.createElement('div');
   document.body.append(parent);
   const view = new EditorView({
@@ -48,6 +53,7 @@ function editor(doc: string, cursor: number, theme: 'light' | 'dark' = 'light'):
         livePreview,
         diagramPreview,
         theming.of(diagramTheme.of(theme)),
+        diagramExport.of(onExport),
       ],
     }),
   });
@@ -261,5 +267,33 @@ describe('diagramPreview colors (UC-25 AF-02, FR-DG-03)', () => {
     await vi.waitFor(() => {
       expect(svgOf(imageOf(view))).toContain(`--pele-fg:${DIAGRAM_COLORS.dark.fg};`);
     });
+  });
+});
+
+describe('diagramPreview: exporting a diagram (UC-27 step 1)', () => {
+  it('given a way to export, when a diagram shows, then its action exports its text and leaves the cursor where it was', async () => {
+    // Arrange
+    const onExport = vi.fn();
+    const view = editor(NOTE, NOTE.length, 'light', onExport);
+    await shownImage(view);
+    const button = view.contentDOM.querySelector<HTMLButtonElement>('.cm-diagram button.note-diagram-export');
+
+    // Act
+    button?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+    button?.click();
+
+    // Assert
+    expect(onExport).toHaveBeenCalledWith('flowchart LR\n  A[Start] --> B[Done]');
+    expect(view.state.selection.main.head).toBe(NOTE.length);
+    expect(lines(view)).not.toContain('flowchart LR');
+  });
+
+  it('given no way to export, when a diagram shows, then no export is offered', async () => {
+    // Act
+    const view = editor(NOTE, NOTE.length);
+    await shownImage(view);
+
+    // Assert
+    expect(view.contentDOM.querySelector('.cm-diagram button')).toBeNull();
   });
 });

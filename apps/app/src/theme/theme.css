@@ -152,6 +152,23 @@ button:disabled {
   gap: 0.5rem;
 }
 
+/* Exporting a diagram or a drawing (UC-27): above the drawing's full-screen canvas too. */
+.image-export {
+  z-index: 30;
+}
+
+.image-export fieldset {
+  display: flex;
+  gap: 1rem;
+  margin: 0 0 1rem;
+  border: 0;
+  padding: 0;
+}
+
+.image-export legend {
+  margin-bottom: 0.5rem;
+}
+
 /* The account screen (UC-07): its details as a two-column list, and the entries that come later. */
 .account-details {
   display: grid;
@@ -435,8 +452,17 @@ button:disabled {
 
 /* Mermaid diagrams (UC-25), in live preview and read mode: drawn at their own size, at most the note's width. */
 .note-diagram {
+  position: relative;
   display: block;
   margin: 0.5rem 0;
+}
+
+/* A diagram's export (UC-27): at its top right, over the diagram's own background. */
+.note-diagram-export {
+  position: absolute;
+  top: 0.25rem;
+  right: 0.25rem;
+  font-size: 0.8125rem;
 }
 
 .note-diagram-image {

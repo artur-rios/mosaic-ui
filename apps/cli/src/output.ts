@@ -14,7 +14,10 @@ export const EXIT_CODES = {
   usage: 2,
   /** The command's behavior arrives with a later use case. */
   notAvailableYet: 3,
-  /** The data folder or the database cannot be used. */
+  /**
+   * The data folder or the database cannot be used; or a file of the vault is not what the command needs: a drawing to
+   * export that is not a valid Excalidraw file (UC-27).
+   */
   localData: 4,
   /**
    * There is no keychain and no key file the user opted in to, or the key file is not private; or a recovered vault's
@@ -112,6 +115,10 @@ const CODE_EXIT: Readonly<Record<string, number>> = {
   'entry-not-found': EXIT_CODES.usage,
   'folder-into-itself': EXIT_CODES.usage,
   'note-input-unreadable': EXIT_CODES.usage,
+  'drawing-not-found': EXIT_CODES.usage,
+  'output-exists': EXIT_CODES.usage,
+  'output-unwritable': EXIT_CODES.usage,
+  'drawing-invalid': EXIT_CODES.localData,
 };
 
 export function exitCodeFor(code: string): number {

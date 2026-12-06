@@ -103,6 +103,24 @@ describe('createAppContext', () => {
     expect(context.stores.theme.getState().theme).toBe('dark');
   });
 
+  it.each([
+    ['web', 'download'],
+    ['desktop', 'dialog'],
+  ] as const)(
+    'given the %s platform saving files and no vault, when composed, then images export by its saving and not into a vault (UC-27)',
+    (platform, savesBy) => {
+      // Act
+      const context = createAppContext(services({ platform, saveFile: () => Promise.resolve(true) }), {
+        storage,
+        systemPrefersDark: false,
+      });
+
+      // Assert
+      const exports = context.stores.imageExport.getState();
+      expect([exports.savesBy, exports.canSaveToVault]).toEqual([savesBy, false]);
+    },
+  );
+
   it("given the platform's database, when composed, then opens and migrates it at start", async () => {
     // Arrange
     const recordStore = vi.fn(services().recordStore);
