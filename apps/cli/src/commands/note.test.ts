@@ -1299,9 +1299,23 @@ describe('attachToNote (UC-23, FR-CL-02)', () => {
 
   async function withNote(text: string, file: Uint8Array = PDF, account?: () => Promise<AccountDetails>) {
     const env = await setup({ noteInput: noteInputOf(file).input, ...(account === undefined ? {} : { account }) });
-    await env.cli.engine.save({ kind: 'note', name: 'Trip.md', body: encoder.encode(text) });
+    const { itemId: noteId } = await env.cli.engine.save({ kind: 'note', name: 'Trip.md', body: encoder.encode(text) });
     await env.cli.engine.sync();
-    return env;
+    return { ...env, noteId };
+  }
+
+  /**
+   * The server refusing the attached file for its size: every upload but the note's. Not `failNext`, which refuses
+   * whichever upload comes first: the file and the note's new text, saved in the same millisecond, upload in the order
+   * of their random ids, so the note's would be refused instead about half the time.
+   */
+  function refuseFileForItsSize(remote: MemoryRemote, noteId: string) {
+    const putItem = remote.putItem.bind(remote);
+    vi.spyOn(remote, 'putItem').mockImplementation((upload) =>
+      upload.itemId === noteId
+        ? putItem(upload)
+        : Promise.reject(new ItemTooLargeError(PDF.length + 100, 2 * 1024 * 1024, false)),
+    );
   }
 
   it('given a note and a file, when attached, then the file is in the attachments folder, its embed ends the note, a sync uploads both, and another device gets the same bytes (main flow)', async () => {
@@ -1371,8 +1385,8 @@ describe('attachToNote (UC-23, FR-CL-02)', () => {
 
   it('given a file larger than the server takes, when attached, then it fails with code item-too-large saying the limit, and the file waits on this device (AF-01)', async () => {
     // Arrange
-    const { cli, remote, services } = await withNote('# Trip\n');
-    remote.failNext('putItem', new ItemTooLargeError(PDF.length + 100, 2 * 1024 * 1024, false));
+    const { cli, remote, services, noteId } = await withNote('# Trip\n');
+    refuseFileForItsSize(remote, noteId);
 
     // Act
     const act = attachToNote(services, warn, { note: 'Trip', file: 'ticket.pdf' });
@@ -1446,8 +1460,8 @@ describe('attachToNote (UC-23, FR-CL-02)', () => {
     "given the account's item limit not known because %s, when attached, then the file is copied and the server's refusal says the limit (UC-15 AF-05)",
     async (_, account) => {
       // Arrange
-      const { cli, remote, services } = await withNote('# Trip\n', PDF, account);
-      remote.failNext('putItem', new ItemTooLargeError(PDF.length + 100, 2 * 1024 * 1024, false));
+      const { cli, remote, services, noteId } = await withNote('# Trip\n', PDF, account);
+      refuseFileForItsSize(remote, noteId);
 
       // Act
       const act = attachToNote(services, warn, { note: 'Trip', file: 'ticket.pdf' });
