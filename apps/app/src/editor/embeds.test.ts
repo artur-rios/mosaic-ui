@@ -136,3 +136,81 @@ describe('mountEmbed (UC-23 step 3)', () => {
     expect(host.textContent).toBe('“photo.png” cannot be shown.');
   });
 });
+
+describe('mountEmbed drawings (UC-26 step 3, FR-DG-06)', () => {
+  const DRAWING = new TextEncoder().encode(JSON.stringify({ type: 'excalidraw', elements: [{ type: 'rectangle' }] }));
+
+  it('given a drawing of the vault, when shown, then it is an image of its SVG preview in the theme, from an address in this page, and opens the canvas', async () => {
+    // Arrange
+    const { vault } = files(DRAWING);
+    const host = element();
+    const drawingPreview = vi.fn(() => Promise.resolve('<svg xmlns="http://www.w3.org/2000/svg"></svg>'));
+
+    // Act
+    const shown = mountEmbed(host, 'Sketches/Plan.excalidraw', vault, { theme: 'dark', drawingPreview });
+    await shown.ready;
+
+    // Assert
+    expect(drawingPreview).toHaveBeenCalledWith(DRAWING, 'dark');
+    const image = host.querySelector('img');
+    expect(image?.className).toBe('note-embed-drawing');
+    expect(image?.getAttribute('src')).toBe('blob:mosaic/1');
+    expect(image?.getAttribute('alt')).toBe('Drawing Plan.excalidraw: open it to draw');
+    expect(made[0]?.type).toBe('image/svg+xml');
+    expect(await made[0]?.text()).toBe('<svg xmlns="http://www.w3.org/2000/svg"></svg>');
+    shown.destroy();
+    expect(revoked).toEqual(['blob:mosaic/1']);
+  });
+
+  it('given no theme, when a drawing is shown, then it is drawn in the light one', async () => {
+    // Arrange
+    const { vault } = files(DRAWING);
+    const drawingPreview = vi.fn(() => Promise.resolve('<svg></svg>'));
+
+    // Act
+    await mountEmbed(element(), 'Plan.excalidraw', vault, { drawingPreview }).ready;
+
+    // Assert
+    expect(drawingPreview).toHaveBeenCalledWith(DRAWING, 'light');
+  });
+
+  it('given a drawing that is not valid, when shown, then it says it cannot be shown, and no image is made (AF-02)', async () => {
+    // Arrange
+    const { vault } = files(new TextEncoder().encode('not a drawing'));
+    const host = element();
+    const drawingPreview = vi.fn(() => Promise.reject(new Error('invalid')));
+
+    // Act
+    await mountEmbed(host, 'Plan.excalidraw', vault, { drawingPreview }).ready;
+
+    // Assert
+    expect(host.textContent).toBe('“Plan.excalidraw” cannot be shown.');
+    expect(made).toEqual([]);
+  });
+
+  it('given a drawing taken away while it is drawn, when the drawing is ready, then nothing is shown', async () => {
+    // Arrange
+    const { vault } = files(DRAWING);
+    const host = element();
+    let finish: (svg: string) => void = () => undefined;
+    const drawingPreview = vi.fn(
+      () =>
+        new Promise<string>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const shown = mountEmbed(host, 'Plan.excalidraw', vault, { drawingPreview });
+    await vi.waitFor(() => {
+      expect(drawingPreview).toHaveBeenCalled();
+    });
+
+    // Act
+    shown.destroy();
+    finish('<svg></svg>');
+    await shown.ready;
+
+    // Assert
+    expect(host.querySelector('img')).toBeNull();
+    expect(made).toEqual([]);
+  });
+});

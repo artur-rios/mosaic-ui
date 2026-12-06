@@ -6,6 +6,7 @@ import { createAccountStore } from '../stores/account-store';
 import { createCloseAccountStore } from '../stores/close-account-store';
 import { createGoogleSignInStore } from '../stores/google-sign-in-store';
 import { createHomeStore } from '../stores/home-store';
+import { createDrawingStore } from '../stores/drawing-store';
 import { createNotesStore } from '../stores/notes-store';
 import { createPasswordResetStore } from '../stores/password-reset-store';
 import { createRegistrationStore } from '../stores/registration-store';
@@ -141,6 +142,8 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     sync: services.sync,
     ...(services.openFile === null ? {} : { openFile: services.openFile }),
   });
+  // The drawing open in the canvas (UC-26): saved through the notes, kept in step with other devices' changes.
+  const drawing = createDrawingStore({ notes: services.notes, sync: services.sync });
   // The vault's search (UC-22): the web version's covers only the notes the browser has downloaded (AF-02).
   const search = createSearchStore({ notes: services.notes, web: services.platform === 'web' });
   // Once the device holds no session, the sign-in screens start over rather than lead on to the vault as they did.
@@ -157,6 +160,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     devices.getState().forget();
     notes.getState().forget();
     search.getState().forget();
+    drawing.getState().forget();
   }
   // A renewal that finds the session ended (UC-05 AF-01, AF-02), or the server saying live that another device removed
   // this one (UC-14 step 5) or closed the account (UC-08 step 5), asks to sign in again, saying why.
@@ -213,6 +217,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
       sync,
       notes,
       search,
+      drawing,
     },
   };
 }

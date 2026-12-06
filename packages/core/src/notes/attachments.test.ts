@@ -158,6 +158,8 @@ describe('embedKindOf', () => {
     ['diagram.svg', 'image'],
     ['x.bmp', 'image'],
     ['paper.PDF', 'pdf'],
+    ['Sketches/Plan.excalidraw', 'drawing'],
+    ['Plan.Excalidraw', 'drawing'],
     ['Idea.md', 'note'],
     ['archive.zip', 'other'],
     ['README', 'other'],

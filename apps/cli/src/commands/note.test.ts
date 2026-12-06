@@ -1,5 +1,6 @@
 import {
   Notes,
+  emptyDrawing,
   AgentDeviceRefusedError,
   AgentKeyStore,
   DeviceSessionStore,
@@ -29,6 +30,10 @@ import type { NoteInput } from '../platform/note-input';
 import type { Services, SignedInAccounts } from '../services';
 import {
   attachToNote,
+  createDrawing,
+  formatDrawingCreated,
+  formatDrawings,
+  listDrawings,
   createFolder,
   createNote,
   formatAttachmentsFolder,
@@ -1741,5 +1746,156 @@ describe('formatNotePinned and formatPinnedNotes', () => {
 
   it('given no pinned note, when shown, then it says so and how to pin one', () => {
     expect(formatPinnedNotes({ notes: [] })).toBe('No note is pinned: pin one with `mosaic note pin <note>`.');
+  });
+});
+
+describe('createDrawing (UC-26)', () => {
+  it('given a name and a folder, when a drawing is created, then an empty drawing is in the vault folder, uploaded, and another device gets it (FR-DG-04)', async () => {
+    // Arrange
+    const { cli, phone, services } = await setup();
+
+    // Act
+    const report = await createDrawing(services, warn, { name: 'Plan', folder: 'Sketches' });
+
+    // Assert
+    expect(report).toEqual({
+      itemId: expect.any(String) as string,
+      path: 'Sketches/Plan.excalidraw',
+      synced: true,
+    });
+    expect(await cli.vault.read('Sketches/Plan.excalidraw')).toEqual(emptyDrawing());
+    await phone.engine.sync();
+    expect(await phone.vault.read('Sketches/Plan.excalidraw')).toEqual(emptyDrawing());
+  });
+
+  it.each([
+    ['', 'empty'],
+    ['a:b', 'forbidden-character'],
+    ['plan', 'taken'],
+  ])(
+    'given the name %j, when a drawing is created, then it fails with code name-invalid, exit 2 (AF-01)',
+    async (name, problem) => {
+      // Arrange
+      const { cli, services } = await setup();
+      await cli.vault.write('Plan.excalidraw', emptyDrawing());
+
+      // Act
+      const act = createDrawing(services, warn, { name });
+
+      // Assert
+      await expect(act).rejects.toBeInstanceOf(EntryNameInvalidError);
+      await expect(act).rejects.toMatchObject({ code: 'name-invalid', problem });
+      expect(exitCodeFor('name-invalid')).toBe(2);
+    },
+  );
+
+  it('given the server unreachable, when a drawing is created, then it stays here, waits to upload, and the warning names nothing', async () => {
+    // Arrange
+    const env = await setup();
+    env.remote.failNext('listChanges', new RemoteUnavailableError());
+    env.remote.failNext('listChanges', new RemoteUnavailableError());
+    const warned = vi.fn();
+
+    // Act
+    const report = await createDrawing(env.services, warned, { name: 'Secret plan' });
+
+    // Assert
+    expect(report).toMatchObject({ path: 'Secret plan.excalidraw', synced: false });
+    expect(warned).toHaveBeenCalledWith('sync-pending', expect.stringContaining('next sync') as string);
+    expect(JSON.stringify(warned.mock.calls)).not.toMatch(/secret|Secret/u);
+  });
+
+  it('given an agent device, when a drawing is created, then it is refused and nothing is written', async () => {
+    // Arrange
+    const { cli, services } = await setup({ holds: 'agent' });
+
+    // Act
+    const act = createDrawing(services, warn, { name: 'Plan' });
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(AgentDeviceRefusedError);
+    expect(await cli.vault.list()).toEqual([]);
+  });
+
+  it('given a locked vault, when a drawing is created, then it asks to unlock it first and nothing is written', async () => {
+    // Arrange
+    const { cli, services } = await setup({ holds: 'nothing' });
+
+    // Act
+    const act = createDrawing(services, warn, { name: 'Plan' });
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(VaultLockedError);
+    expect(await cli.vault.list()).toEqual([]);
+  });
+});
+
+describe('listDrawings (FR-CL-02)', () => {
+  it('given drawings made here and on the phone, when listed, then each is listed by path with its item after a sync', async () => {
+    // Arrange
+    const { cli, phone, services } = await setup();
+    await createDrawing(services, warn, { name: 'Plan', folder: 'Work' });
+    await phone.engine.sync();
+    const phoneNotes = new Notes({
+      vault: () => Promise.resolve(phone.vault),
+      items: () => Promise.resolve(new RecordStoreSyncItems(phone.store, { vault: phone.vault })),
+      sync: phone.engine,
+      settings: () => Promise.resolve(phone.store),
+    });
+    await phoneNotes.createDrawing({ name: 'Route', folder: '' });
+    await phone.engine.sync();
+    await cli.vault.write('Idea.md', encoder.encode('x'));
+
+    // Act
+    const report = await listDrawings(services, warn);
+
+    // Assert
+    const items = new RecordStoreSyncItems(cli.store, { vault: cli.vault });
+    expect(report).toEqual({
+      drawings: [
+        { path: 'Route.excalidraw', itemId: await items.itemAt('Route.excalidraw') },
+        { path: 'Work/Plan.excalidraw', itemId: await items.itemAt('Work/Plan.excalidraw') },
+      ],
+    });
+  });
+
+  it('given an agent device, when drawings are listed, then it is refused', async () => {
+    // Arrange
+    const { services } = await setup({ holds: 'agent' });
+
+    // Act
+    const act = listDrawings(services, warn);
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(AgentDeviceRefusedError);
+  });
+});
+
+describe('formatDrawingCreated and formatDrawings', () => {
+  it.each([
+    [
+      true,
+      'Created Plan.excalidraw and uploaded it. Open it in the app to draw: drawings are not edited in a terminal.',
+    ],
+    [false, 'Created Plan.excalidraw. Open it in the app to draw: drawings are not edited in a terminal.'],
+  ])('given synced %s, when shown, then it says what was done and where to draw', (synced, shown) => {
+    expect(formatDrawingCreated({ itemId: 'i', path: 'Plan.excalidraw', synced })).toBe(shown);
+  });
+
+  it('given drawings, when shown, then each path is on its line', () => {
+    expect(
+      formatDrawings({
+        drawings: [
+          { path: 'Plan.excalidraw', itemId: 'a' },
+          { path: 'Work/Route.excalidraw', itemId: null },
+        ],
+      }),
+    ).toBe('Drawings:\n  Plan.excalidraw\n  Work/Route.excalidraw');
+  });
+
+  it('given no drawing, when shown, then it says so and how to make one', () => {
+    expect(formatDrawings({ drawings: [] })).toBe(
+      'The vault has no drawing: make one with `mosaic drawing create <name>`.',
+    );
   });
 });

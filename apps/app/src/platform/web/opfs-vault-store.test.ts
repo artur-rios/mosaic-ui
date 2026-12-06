@@ -42,6 +42,72 @@ describe('OpfsVaultStore', () => {
     expect(entries.map((entry) => entry.path)).toEqual(['kept.md']);
   });
 
+  it("given a file being written, when listed, then the browser's swap file for it is left out", async () => {
+    // Arrange
+    const root = new FakeDirectoryHandle();
+    const store = new OpfsVaultStore(root);
+    await store.write('note.md', new TextEncoder().encode('old'));
+    const writing = await (root.children.get('note.md') as FakeFileHandle).createWritable();
+    await writing.write(new TextEncoder().encode('new'));
+
+    // Act
+    const entries = await store.list();
+
+    // Assert
+    expect(entries.map((entry) => entry.path)).toEqual(['note.md']);
+    await writing.close();
+  });
+
+  it('given a file removed after its folder listed it, when listed, then the files still there are listed', async () => {
+    // Arrange
+    const root = new FakeDirectoryHandle();
+    const store = new OpfsVaultStore(root);
+    await store.write('gone.md', new Uint8Array([1]));
+    await store.write('kept.md', new Uint8Array([2]));
+    const gone = root.children.get('gone.md') as FakeFileHandle;
+    gone.getFile = () => Promise.reject(new DOMException('gone.md was not found.', 'NotFoundError'));
+
+    // Act
+    const entries = await store.list();
+
+    // Assert
+    expect(entries.map((entry) => entry.path)).toEqual(['kept.md']);
+  });
+
+  it('given a folder removed after its parent listed it, when listed, then the files still there are listed', async () => {
+    // Arrange
+    const root = new FakeDirectoryHandle();
+    const store = new OpfsVaultStore(root);
+    await store.write('gone/inside.md', new Uint8Array([1]));
+    await store.write('kept.md', new Uint8Array([2]));
+    const gone = root.children.get('gone') as FakeDirectoryHandle;
+    gone.values = async function* () {
+      yield* [];
+      await Promise.reject(new DOMException('gone was not found.', 'NotFoundError'));
+    };
+
+    // Act
+    const entries = await store.list();
+
+    // Assert
+    expect(entries.map((entry) => entry.path)).toEqual(['kept.md']);
+  });
+
+  it('given an error listing a folder that is not about the path, when listed, then passes it on', async () => {
+    // Arrange
+    const root = new FakeDirectoryHandle();
+    const store = new OpfsVaultStore(root);
+    await store.write('note.md', new Uint8Array([1]));
+    const note = root.children.get('note.md') as FakeFileHandle;
+    note.getFile = () => Promise.reject(new DOMException('No permission.', 'NotAllowedError'));
+
+    // Act
+    const act = store.list();
+
+    // Assert
+    await expect(act).rejects.toThrow('No permission.');
+  });
+
   it('given a folder at the destination, when a file is moved there, then fails as taken', async () => {
     // Arrange
     const store = new OpfsVaultStore(new FakeDirectoryHandle());

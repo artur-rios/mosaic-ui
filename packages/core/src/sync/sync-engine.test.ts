@@ -655,6 +655,52 @@ describe('SyncEngine', () => {
     );
   });
 
+  it('given a drawing saved on one device, when both sync, then the other holds it in its vault folder, byte for byte (UC-26 step 2)', async () => {
+    // Arrange
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const phone = await device(shared, 'Phone');
+    const bytes = new TextEncoder().encode('{\r\n  "type": "excalidraw",\r\n  "elements": []\r\n}');
+    const saved = await laptop.engine.save({ kind: 'drawing', name: 'Sketches/Plan.excalidraw', body: bytes });
+
+    // Act
+    await laptop.engine.sync();
+    const pulled = await phone.engine.sync();
+
+    // Assert
+    expect(pulled).toMatchObject({ pulled: 1, state: { status: 'synced' } });
+    expect(await phone.vault.read('Sketches/Plan.excalidraw')).toEqual(bytes);
+    expect((await phone.items.get(saved.itemId))?.kind).toBe('drawing');
+  });
+
+  it('given a drawing both devices changed, when they sync, then both are kept, the conflict copy named before its extension (FR-SY-07)', async () => {
+    // Arrange
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const phone = await device(shared, 'Phone');
+    const file = (body: number[], itemId?: string) => ({
+      itemId,
+      kind: 'drawing',
+      name: 'Plan.excalidraw',
+      body: new Uint8Array(body),
+    });
+    const { itemId } = await laptop.engine.save(file([1]));
+    await laptop.engine.sync();
+    await phone.engine.sync();
+    await laptop.engine.save(file([2], itemId));
+    await phone.engine.save(file([3], itemId));
+    await laptop.engine.sync();
+
+    // Act
+    await phone.engine.sync();
+
+    // Assert
+    expect(await phone.vault.read('Plan.excalidraw')).toEqual(new Uint8Array([2]));
+    expect(await phone.vault.read('Plan (conflict copy from Phone, 2026-12-05).excalidraw')).toEqual(
+      new Uint8Array([3]),
+    );
+  });
+
   it('given an answer the device does not understand, when syncing, then the state says failing, not offline', async () => {
     const shared = await vault();
     const laptop = await device(shared, 'Laptop');

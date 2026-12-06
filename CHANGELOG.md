@@ -420,3 +420,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   of the SVG drawn on the device: nothing in the text runs, links or loads anything, and the diagram is named by its
   `accTitle` or `title` for screen readers. Pele loads with the first diagram shown. The CLI keeps diagrams as the
   text they are.
+- Drawings (UC-26): New drawing, in the file tree and on each folder, makes an Excalidraw drawing (`.excalidraw`, in
+  Excalidraw's own format, which Excalidraw and Obsidian open as it is), named as a note is. A drawing opens full
+  screen on Excalidraw's canvas (`@excalidraw/excalidraw` 0.18.1), from the tree, a link or its preview, in the app's
+  theme, and Close goes back to where it was opened from. What is drawn is saved a second after drawing stops, when
+  the page is hidden or left and when the canvas closes, and syncs as an encrypted item of its own; when another
+  device changed the drawing meanwhile, the canvas shows their change if nothing was drawn here, and otherwise keeps
+  this drawing and saves theirs as a conflict copy, saying so. An embed `![[Plan.excalidraw]]` shows the drawing's
+  preview in live preview and read mode, in the theme's colors, and opens it when pressed; another device's change
+  shows in it. A file that is not a valid drawing is not opened, and never written. Excalidraw, its styles and its
+  fonts load with the first drawing or preview, from the app itself: nothing of a drawing loads from outside, and
+  Excalidraw's AI and Mermaid tools, web embeds, libraries, collaboration, file loading and export are off. The web
+  version caches Excalidraw and its Latin fonts to work offline, and its CJK font (13 MB) as it is used. The Windows,
+  Linux and Android apps' content security policy now lets the app read its own files with `fetch`, as Excalidraw does
+  to put its fonts in a preview.
+- `mosaic drawing create <name> [--folder <folder>]` makes an empty drawing and syncs once (`--json`:
+  `{"itemId","path","synced"}`), and `mosaic drawing list` lists the vault's drawings after one sync (`--json`:
+  `{"drawings":[{"path","itemId"}]}`). Drawings are drawn in the app. An agent device is refused.
+
+### Fixed
+
+- On the web, adding an attachment, or anything else that lists the vault's files, no longer fails with "The vault
+  folder cannot be used right now." while a note is being saved or synced: Chromium lists a file's swap file
+  (`<name>.crswap`) while it is written and removes it when the write ends, and the vault now leaves swap files out
+  and passes over a file or folder removed while it lists them.

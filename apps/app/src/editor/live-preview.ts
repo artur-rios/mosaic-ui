@@ -10,6 +10,10 @@ import {
 } from '@codemirror/view';
 import type { SyntaxNodeRef } from '@lezer/common';
 
+import { embedKindOf } from '@mosaic/core';
+
+import type { Theme } from '../theme/theme';
+import { diagramTheme } from './diagram-preview';
 import { mountEmbed, type EmbedFiles, type MountedEmbed } from './embeds';
 import { linkSpanning, noteLinks, shownEmbedTarget } from './wiki-links';
 
@@ -36,23 +40,27 @@ const QUOTE = Decoration.mark({ class: 'cm-md-quote' });
 /** What each embed shown in place holds, to let it go when CodeMirror takes the widget away. */
 const mounted = new WeakMap<HTMLElement, MountedEmbed>();
 
-/** An image or a PDF of the vault in place of its embed (UC-23 step 3), kept while the same file shows there. */
+/**
+ * An image, a PDF or a drawing's preview of the vault in place of its embed (UC-23 step 3, UC-26 step 3), kept while the
+ * same file shows there in the same theme. The vault's files given anew (a drawing changed) show it again.
+ */
 class EmbedWidget extends WidgetType {
   constructor(
     readonly path: string,
     readonly files: EmbedFiles,
+    readonly theme: Theme,
   ) {
     super();
   }
 
   override eq(other: EmbedWidget): boolean {
-    return other.path === this.path && other.files === this.files;
+    return other.path === this.path && other.files === this.files && other.theme === this.theme;
   }
 
   toDOM(view: EditorView): HTMLElement {
     const host = document.createElement('span');
     host.className = 'cm-embed';
-    const shown = mountEmbed(host, this.path, this.files);
+    const shown = mountEmbed(host, this.path, this.files, { theme: this.theme });
     mounted.set(host, shown);
     // Its height is known once the file shows.
     void shown.ready.then(() => {
@@ -145,7 +153,14 @@ function embedAt(state: EditorState, node: SyntaxNodeRef): Range<Decoration> | n
   const target = config === null || link === null ? null : shownEmbedTarget(config, link);
   return target === null || config?.files === undefined
     ? null
-    : Decoration.replace({ widget: new EmbedWidget(target, config.files) }).range(node.from, node.to);
+    : Decoration.replace({
+        // Only a drawing is drawn in the theme's colors: an image or a PDF stays as it is when the theme switches.
+        widget: new EmbedWidget(
+          target,
+          config.files,
+          embedKindOf(target) === 'drawing' ? state.facet(diagramTheme) : 'light',
+        ),
+      }).range(node.from, node.to);
 }
 
 function decorations(view: EditorView): DecorationSet {
@@ -219,6 +234,7 @@ export const livePreview = ViewPlugin.fromClass(
         update.selectionSet ||
         update.viewportChanged ||
         update.startState.facet(noteLinks) !== update.state.facet(noteLinks) ||
+        update.startState.facet(diagramTheme) !== update.state.facet(diagramTheme) ||
         syntaxTree(update.startState) !== syntaxTree(update.state)
       ) {
         this.decorations = decorations(update.view);

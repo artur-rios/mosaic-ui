@@ -141,21 +141,38 @@ function NoteDiagram({ 'data-diagram-source': source = '' }: { 'data-diagram-sou
 /** The vault's files, which embeds are read from; none where read mode has no vault to read. */
 export const EmbedFilesContext = createContext<EmbedFiles | null>(null);
 
-/** An embed of an image or a PDF of the vault, drawn in place (UC-23 step 3); its name where no file can be read. */
-function NoteEmbed({ 'data-embed-path': path, children }: { 'data-embed-path'?: string; children?: ReactNode }) {
+/**
+ * An embed of an image, a PDF or a drawing of the vault, drawn in place (UC-23 step 3, UC-26 step 3); its name where no
+ * file can be read. A drawing's is a link that opens it, drawn again when the theme switches.
+ */
+function NoteEmbed({
+  'data-embed-path': path,
+  children,
+  ...link
+}: {
+  'data-embed-path'?: string;
+  'data-note-link'?: string;
+  role?: 'link';
+  tabIndex?: number;
+  'aria-label'?: string;
+  children?: ReactNode;
+}) {
   const files = useContext(EmbedFilesContext);
+  const theme = useContext(DiagramThemeContext);
   const host = useRef<HTMLSpanElement>(null);
+  const drawing = link['data-note-link'] !== undefined;
+  const drawnIn = drawing ? theme : 'light';
   useEffect(() => {
     if (files === null || path === undefined || host.current === null) {
       return;
     }
-    const shown = mountEmbed(host.current, path, files);
+    const shown = mountEmbed(host.current, path, files, { theme: drawnIn });
     return () => {
       shown.destroy();
     };
-  }, [files, path]);
+  }, [files, path, drawnIn]);
   return (
-    <span ref={host} className="note-embed-view" data-embed-path={path}>
+    <span ref={host} className="note-embed-view" data-embed-path={path} {...link}>
       {children}
     </span>
   );

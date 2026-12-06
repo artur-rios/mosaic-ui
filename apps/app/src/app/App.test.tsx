@@ -11,6 +11,7 @@ import { createCloseAccountStore, type CloseAccountState } from '../stores/close
 import type { GoogleSignInState } from '../stores/google-sign-in-store';
 import type { HomeState } from '../stores/home-store';
 import { createSyncStore } from '../stores/sync-store';
+import { createDrawingStore } from '../stores/drawing-store';
 import { createNotesStore } from '../stores/notes-store';
 import { createSearchStore } from '../stores/search-store';
 import { createDevicesStore } from '../stores/devices-store';
@@ -92,6 +93,7 @@ function renderApp(
     forget: () => undefined,
   }));
   const router = createMemoryRouter(appRoutes, { initialEntries: [path] });
+  const notes = createNotesStore({ notes: null, sync: null });
   render(
     <App
       router={router}
@@ -117,13 +119,14 @@ function renderApp(
           pairDevice: createPairDeviceStore({ join: null, device: { name: 'Web', platform: 'Web' } }),
           devices: createDevicesStore({ management: null }),
           sync: createSyncStore(null),
-          notes: createNotesStore({ notes: null, sync: null }),
+          notes,
           search: createSearchStore({ notes: null, web: true }),
+          drawing: createDrawingStore({ notes: null, sync: null }),
         },
       }}
     />,
   );
-  return { router, theme, session };
+  return { router, theme, session, notes };
 }
 
 describe('App', () => {
@@ -500,6 +503,45 @@ describe('Creating a note (UC-18)', () => {
     // Assert
     expect(await screen.findByRole('link', { name: 'Sign in' })).toBeTruthy();
     expect(screen.queryByRole('link', { name: 'Notes' })).toBeNull();
+  });
+});
+
+describe('Making a drawing (UC-26)', () => {
+  it('given a drawing asked to open on the notes screen, when it opens, then the canvas route shows it, and Close goes back to the notes', async () => {
+    // Arrange
+    const { router, notes } = renderApp('/notes');
+    await screen.findByRole('heading', { name: 'Notes' });
+
+    // Act
+    act(() => {
+      notes.setState({ drawingToOpen: { path: 'Sketches/Plan.excalidraw', seq: 1 } });
+    });
+
+    // Assert
+    await vi.waitFor(() => {
+      expect(router.state.location.pathname).toBe('/drawing');
+    });
+    expect(router.state.location.search).toBe('?path=Sketches%2FPlan.excalidraw');
+    expect(await screen.findByRole('region', { name: 'Drawing Plan' })).toBeTruthy();
+    expect(notes.getState().drawingToOpen).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Close the drawing' }));
+    await vi.waitFor(() => {
+      expect(router.state.location.pathname).toBe('/notes');
+    });
+  });
+
+  it('given the canvas route opened directly, when it is closed, then the notes show', async () => {
+    // Arrange
+    const { router } = renderApp('/drawing?path=Plan.excalidraw');
+    await screen.findByRole('region', { name: 'Drawing Plan' });
+
+    // Act
+    await userEvent.click(screen.getByRole('button', { name: 'Close the drawing' }));
+
+    // Assert
+    await vi.waitFor(() => {
+      expect(router.state.location.pathname).toBe('/notes');
+    });
   });
 });
 

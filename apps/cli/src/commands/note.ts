@@ -28,6 +28,7 @@ import {
   type SecureStorage,
   type SyncEngine,
   type TagCount,
+  type VaultDrawing,
   type VaultStore,
 } from '@mosaic/core';
 
@@ -84,6 +85,27 @@ export interface NoteTemplatesReport {
 /** `mosaic note templates-folder --json`'s shape. */
 export interface TemplatesFolderReport {
   folder: string;
+}
+
+/** `mosaic drawing create --json`'s shape: kept within a major version (NFR-24). */
+export interface DrawingCreatedReport {
+  itemId: string;
+  /** Where the drawing is in the vault folder, `/`-separated, with its `.excalidraw`. */
+  path: string;
+  /** Whether the sync after it uploaded it; else it waits on this device for the next one (UC-15 AF-02). */
+  synced: boolean;
+}
+
+export interface CreateDrawingOptions {
+  name: string;
+  /** The folder of the vault folder the drawing goes in; none or `''` is its top. */
+  folder?: string;
+}
+
+/** `mosaic drawing list --json`'s shape: kept within a major version (NFR-24). */
+export interface DrawingsReport {
+  /** The vault's drawings by path: each one's path, `/`-separated, and its item (null for a file another app wrote). */
+  drawings: VaultDrawing[];
 }
 
 export interface CreateNoteOptions {
@@ -312,6 +334,42 @@ export async function createNote(
   }
 }
 
+/**
+ * `mosaic drawing create` (UC-26 step 1, FR-DG-04, FR-CL-02): an empty Excalidraw drawing in the vault folder, named as
+ * a note is (AF-01), then one sync to upload it. Drawing on it is the app's: the CLI does not edit drawings (FR-CL-02).
+ * Unreachable, the drawing stays and waits for the next sync, a warning saying so. An agent device keeps no drawings: it
+ * is refused.
+ */
+export async function createDrawing(
+  services: Services,
+  warn: Warn,
+  options: CreateDrawingOptions,
+): Promise<DrawingCreatedReport> {
+  const { engine, items, storage, folder, close } = await openSync(services, warn, 'sync drawings');
+  try {
+    await requireVault(storage, 'create drawings');
+    const created = await notesOver(folder, engine, items).createDrawing({
+      name: options.name,
+      folder: options.folder ?? '',
+    });
+    return { ...created, synced: await uploaded(engine, warn, 'created', 'drawing') };
+  } finally {
+    close();
+  }
+}
+
+/** `mosaic drawing list` (FR-CL-02: drawings are listed): the vault's drawings by path, after one sync. Agents refused. */
+export async function listDrawings(services: Services, warn: Warn): Promise<DrawingsReport> {
+  const { engine, items, storage, folder, close } = await openSync(services, warn, 'sync drawings');
+  try {
+    await requireVault(storage, 'read drawings');
+    await pulled(engine, warn);
+    return { drawings: await notesOver(folder, engine, items).drawings() };
+  } finally {
+    close();
+  }
+}
+
 /** The note `given` names: its exact path, else the one path that matches it in any case, `.md` optional. */
 async function findNote(vault: VaultStore, given: string): Promise<string> {
   const wanted = given.replace(/\\/gu, '/').replace(/^\/+/u, '');
@@ -452,7 +510,7 @@ async function uploaded(
   engine: SyncEngine,
   warn: Warn,
   done: 'created' | 'saved' | 'renamed' | 'moved',
-  subject: 'note' | 'folder' | 'pin' = 'note',
+  subject: 'note' | 'folder' | 'pin' | 'drawing' = 'note',
 ): Promise<boolean> {
   const pending = `the ${subject} waits on this device and uploads at the next sync (\`mosaic sync\`).`;
   try {
@@ -799,6 +857,18 @@ export function formatPinnedNotes(report: PinnedNotesReport): string {
 
 export function formatNoteCreated(report: NoteCreatedReport): string {
   return report.synced ? `Created ${report.path} and uploaded it.` : `Created ${report.path}.`;
+}
+
+export function formatDrawingCreated(report: DrawingCreatedReport): string {
+  const done = report.synced ? `Created ${report.path} and uploaded it.` : `Created ${report.path}.`;
+  return `${done} Open it in the app to draw: drawings are not edited in a terminal.`;
+}
+
+export function formatDrawings(report: DrawingsReport): string {
+  if (report.drawings.length === 0) {
+    return 'The vault has no drawing: make one with `mosaic drawing create <name>`.';
+  }
+  return ['Drawings:', ...report.drawings.map((drawing) => `  ${drawing.path}`)].join('\n');
 }
 
 export function formatNoteAttached(report: NoteAttachedReport): string {

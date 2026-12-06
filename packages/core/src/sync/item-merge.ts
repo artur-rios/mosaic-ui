@@ -1,3 +1,4 @@
+import { DRAWING_KIND } from '../notes/drawings';
 import { PIN_KIND } from '../notes/pins';
 import { mergeFields, readFieldRecord, writeFieldRecord } from './field-merge';
 import type { ItemPlaintext } from './item-envelope';
@@ -29,6 +30,8 @@ export const BUILT_IN_ITEM_KINDS: ItemKinds = itemKinds({
   [PIN_KIND]: 'fields',
   folder: 'name',
   attachment: 'conflict-copy',
+  // A drawing changed on both sides is kept twice (FR-SY-07): Excalidraw's JSON has no lines to merge.
+  [DRAWING_KIND]: 'conflict-copy',
 });
 
 export type ItemMerge =
