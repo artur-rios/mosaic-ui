@@ -144,6 +144,10 @@ mosaic note move Idea Projects --json
 mosaic note rename Projects/Idea Plan
 mosaic folder rename Projects Work --json
 mosaic folder move Work Archive
+mosaic note delete Projects/Idea --json
+mosaic drawing delete Sketches/Plan
+mosaic attachment delete attachments/sketch.png
+mosaic folder delete Archive --json
 mosaic note links Index
 mosaic note backlinks Projects/Idea --json
 mosaic note search weekly plan
@@ -322,6 +326,16 @@ changed). A name that cannot be used or is taken there exits 2 (`name-invalid`, 
 moved into itself or a folder inside it (`folder-into-itself`) and a path that is not there (`note-not-found`,
 `entry-not-found`). An unreachable server leaves the change waiting with a `sync-pending` warning. An agent device
 cannot organize notes.
+
+`mosaic note delete <note>`, `mosaic drawing delete <drawing>`, `mosaic attachment delete <file>` and
+`mosaic folder delete <folder>` move what they name to the Trash (UC-50), a folder with everything in it at one time
+(AF-01), with no confirmation: the Trash is the undo. The files leave the vault folder for the Trash area, `trash` in the
+data folder, kept by item; then the command syncs once, and every device moves them to its own Trash. Links to them
+stay as written and lead nowhere, and the pins of the notes that went are released (`--json`:
+`{"kind","path","trashedAt","files","folders","unpinned","synced"}`, `trashedAt` the one deletion time of everything
+that went). A path that is not there, or not of the command's kind, exits 2 (`note-not-found`, `drawing-not-found`,
+`entry-not-found`). An unreachable server leaves the deletion waiting with a `sync-pending` warning. An agent device
+cannot delete (exit 8, `agent-device-refused`).
 
 `mosaic note links <note>` lists a note's links and embeds in order, each with its line and the vault file it leads
 to, resolved as Obsidian resolves it, or that nothing is there (`--json`:
