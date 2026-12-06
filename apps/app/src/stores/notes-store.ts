@@ -24,6 +24,7 @@ import {
   type Backlink,
   type CreateDrawingInput,
   type CreateNoteInput,
+  type DeletedToTrash,
   type EntryKind,
   type EntryNameProblem,
   type NoteDocument,
@@ -77,10 +78,20 @@ export type NoteNotice = { kind: 'updated'; by: string } | { kind: 'conflict-cop
 export type OrganizeForm =
   { action: 'new-folder'; parent: string } | { action: 'rename' | 'move'; path: string; kind: EntryKind; name: string };
 
-/** What the last organizing did, said beside the tree: a folder made, or a file or folder renamed or moved. */
+/**
+ * What the last organizing did, said beside the tree: a folder made, a file or folder renamed or moved, or one put in
+ * the Trash (UC-50), with how many files and folders in it went with it.
+ */
 export type Organized =
   | { action: 'created'; path: string }
-  | { action: 'renamed' | 'moved'; from: string; to: string; links: number; notes: number };
+  | { action: 'renamed' | 'moved'; from: string; to: string; links: number; notes: number }
+  | { action: 'trashed'; kind: EntryKind; path: string; files: number; folders: number };
+
+/** The open note another device put in the Trash (UC-50), which closed: its path, and the device's name. */
+export interface TrashedNotice {
+  path: string;
+  by: string;
+}
 
 /** What the last pin action did (UC-24): the note at `path` is pinned now, or unpinned (AF-01). */
 export interface PinChangeShown {
@@ -192,6 +203,8 @@ export interface NotesState {
   pinChange: PinChangeShown | null;
   /** Why the last pin action did nothing. */
   pinProblem: NotesProblem | null;
+  /** The open note another device put in the Trash (UC-50), said where it was. */
+  trashedNotice: TrashedNotice | null;
   /** The new-drawing form's folder while it is open (UC-26 step 1). */
   creatingDrawing: { folder: string } | null;
   /** Why the drawing was not created (AF-01). */
@@ -262,6 +275,11 @@ export interface NotesState {
   rename: (path: string, name: string) => Promise<boolean>;
   /** Moves the file or folder at `path` into `folder`, its links following; the open note follows it (UC-20). */
   move: (path: string, folder: string) => Promise<boolean>;
+  /**
+   * Puts the note, file or folder at `path` in the Trash (UC-50), a folder with everything in it (AF-01), after the
+   * typing is saved; the open note closes when it went. No confirmation: the Trash is the undo. Answers whether it went.
+   */
+  trash: (path: string) => Promise<boolean>;
   /** Reads the tree again, and takes in a change of the open note's file (AF-01): after a sync brought changes. */
   refresh: () => Promise<void>;
   /** Switches the open note between read mode and writing, in one action (FR-NO-05). */
@@ -653,6 +671,7 @@ export function createNotesStore({
       pinned: [],
       pinChange: null,
       pinProblem: null,
+      trashedNotice: null,
       creatingDrawing: null,
       drawingProblem: null,
       drawingToOpen: null,
@@ -768,6 +787,43 @@ export function createNotesStore({
         );
       },
 
+      async trash(path) {
+        if (notes === null || get().busy) {
+          return false;
+        }
+        set({ busy: true, organizeProblem: null, organized: null, pinChange: null, trashedNotice: null });
+        try {
+          // The typing is saved first, so the Trash keeps the note as it was written.
+          await get().flush();
+          const service = notes();
+          let result: DeletedToTrash | undefined;
+          await serial(async () => {
+            result = await service.trash(path);
+            const open = get().open;
+            if (open !== null && result.files.includes(open.path)) {
+              clearTimeout(saveTimer);
+              saveTimer = undefined;
+              base = null;
+              set({ open: null, backlinks: null });
+            }
+          });
+          await withTree(service);
+          if (result !== undefined) {
+            const { kind, files, folders } = result;
+            set({
+              organizing: null,
+              organized: { action: 'trashed', kind, path: result.path, files: files.length, folders: folders.length },
+            });
+          }
+          return true;
+        } catch (error) {
+          set({ organizeProblem: problemOf(error) });
+          return false;
+        } finally {
+          set({ busy: false });
+        }
+      },
+
       cancelCreating() {
         set({ creating: null, createProblem: null });
       },
@@ -829,7 +885,7 @@ export function createNotesStore({
           return;
         }
         await get().flush();
-        set({ linkNotice: null, reading: at === undefined ? false : get().reading });
+        set({ linkNotice: null, trashedNotice: null, reading: at === undefined ? false : get().reading });
         try {
           await show(notes(), path, at);
           set({ loadProblem: null });
@@ -1033,6 +1089,7 @@ export function createNotesStore({
           pinned: [],
           pinChange: null,
           pinProblem: null,
+          trashedNotice: null,
           creatingDrawing: null,
           drawingProblem: null,
           drawingToOpen: null,
@@ -1042,6 +1099,15 @@ export function createNotesStore({
       receive(change) {
         const open = get().open;
         if (open === null || (change.itemId !== open.itemId && change.name !== open.path)) {
+          return;
+        }
+        if (change.trashed) {
+          // Put in the Trash on another device (UC-50): the note closes, what was saved of it in the Trash; nothing is
+          // saved back, which would make it again.
+          clearTimeout(saveTimer);
+          saveTimer = undefined;
+          base = null;
+          set({ open: null, backlinks: null, trashedNotice: { path: open.path, by: change.by } });
           return;
         }
         if (change.name !== open.path) {

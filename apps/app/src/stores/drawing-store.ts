@@ -18,9 +18,10 @@ import type { SavingState } from './notes-store';
 
 /**
  * Where the drawing stands: nothing open (`idle`), being read, open in the canvas (`ready`), not a valid drawing
- * (`invalid`, AF-02), not in the vault (`missing`), or not readable (`failed`).
+ * (`invalid`, AF-02), not in the vault (`missing`), not readable (`failed`), or put in the Trash, here or on another
+ * device, which closed it (`trashed`, UC-50).
  */
-export type DrawingStatus = 'idle' | 'loading' | 'ready' | 'invalid' | 'missing' | 'failed';
+export type DrawingStatus = 'idle' | 'loading' | 'ready' | 'invalid' | 'missing' | 'failed' | 'trashed';
 
 /** Why the drawing was not saved: the vault folder's problem, a locked vault, or something else. */
 export type DrawingSaveFailure = NoteWriteProblem | 'locked';
@@ -44,6 +45,10 @@ export interface DrawingState {
   saving: SavingState;
   failure: DrawingSaveFailure | null;
   notice: DrawingNotice | null;
+  /** The device that put the drawing in the Trash (UC-50); null when it was this one, or it is not in the Trash. */
+  trashedBy: string | null;
+  /** Why putting the drawing in the Trash failed; null when it did not. */
+  trashProblem: DrawingSaveFailure | null;
   /** Opens the drawing at `path`, the one open before saved first. */
   open: (path: string) => Promise<void>;
   /**
@@ -57,6 +62,11 @@ export interface DrawingState {
   close: () => Promise<boolean>;
   /** Closes the drawing without saving what waits: after a save failed, the User's choice. */
   discard: () => void;
+  /**
+   * Puts the open drawing in the Trash (UC-50), what was drawn saved first, and closes it; answers false, the drawing
+   * still open, when it could not. No confirmation: the Trash is the undo.
+   */
+  trash: () => Promise<boolean>;
   /** A change of another device to the open drawing: shown, or kept beside this one. */
   receive: (change: RemoteChange) => void;
   /**
@@ -108,6 +118,8 @@ const CLOSED = {
   saving: 'saved',
   failure: null,
   notice: null,
+  trashedBy: null,
+  trashProblem: null,
 } as const satisfies Partial<DrawingState>;
 
 /**
@@ -273,9 +285,34 @@ export function createDrawingStore({ notes, sync, saveDelayMs = 1000 }: DrawingS
         reset();
       },
 
+      async trash() {
+        const { path, name } = get();
+        if (notes === null || path === null) {
+          return false;
+        }
+        set({ trashProblem: null });
+        try {
+          await get().flush();
+          await notes().trash(path);
+        } catch (error) {
+          set({ trashProblem: failureOf(error) });
+          return false;
+        }
+        reset();
+        set({ name, status: 'trashed' });
+        return true;
+      },
+
       receive(change) {
         const { path } = get();
         if (path === null || get().status !== 'ready' || (change.itemId !== itemId && change.name !== path)) {
+          return;
+        }
+        if (change.trashed) {
+          // Put in the Trash on another device: the drawing closes, nothing saved back, which would make it again.
+          const { name } = get();
+          reset();
+          set({ name, status: 'trashed', trashedBy: change.by });
           return;
         }
         if (change.name !== path) {
