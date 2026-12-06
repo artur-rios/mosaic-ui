@@ -1261,6 +1261,7 @@ describe('mosaic note (UC-18)', () => {
     });
     const { store } = await createMemoryRecordStore();
     const vault = new MemoryVaultStore();
+    const trash = new MemoryVaultStore();
     const remote = new MemoryRemote();
     const services = createFakeServices({
       sessions: () => ({ renewSession: () => Promise.reject(new SessionEndedError()) }),
@@ -1271,12 +1272,12 @@ describe('mosaic note (UC-18)', () => {
           dataDir: '/home/user/.local/share/mosaic-cli',
           store,
           vault,
-          trash: new MemoryVaultStore(),
+          trash,
           migration: { applied: 0, schemaVersion: 3 },
           close: () => undefined,
         }),
     });
-    return { services, vault };
+    return { services, vault, trash };
   }
 
   it('given note --help, when run, then lists create, templates and templates-folder', async () => {
@@ -1686,6 +1687,58 @@ describe('mosaic note (UC-18)', () => {
     expect(JSON.parse(result.stderr)).toMatchObject({
       error: { code: 'usage', message: 'Give the words to search for, or a tag with --tag <tag>.' },
     });
+  });
+
+  it('given note, drawing, attachment and folder --help, when run, then each lists delete, and delete --help says the Trash is the undo (UC-50)', async () => {
+    const groups = await Promise.all(
+      ['note', 'drawing', 'attachment', 'folder'].map((group) => mosaic([group, '--help'])),
+    );
+    const help = await mosaic(['folder', 'delete', '--help']);
+
+    expect(groups.map((group) => group.exitCode)).toEqual([0, 0, 0, 0]);
+    for (const group of groups) {
+      expect(group.stdout).toContain('delete');
+    }
+    expect(help.stdout).toContain('mosaic folder delete Projects --json');
+    expect(help.stdout).toContain('Trash');
+  });
+
+  it('given a note and a folder, when deleted with and without --json, then each prints what went to the Trash and exits 0 (UC-50)', async () => {
+    // Arrange
+    const { services, vault, trash } = await noteServices();
+    await mosaic(['note', 'create', 'Idea'], services);
+    await mosaic(['note', 'create', 'Plan', '--folder', 'Work'], services);
+    await mosaic(['note', 'create', 'Later', '--folder', 'Work'], services);
+
+    // Act
+    const note = await mosaic(['note', 'delete', 'idea'], services);
+    const folder = await mosaic(['folder', 'delete', 'work', '--json'], services);
+
+    // Assert
+    expect([note.exitCode, folder.exitCode]).toEqual([0, 0]);
+    expect(note.stdout).toBe('Moved Idea.md to the Trash and uploaded the change.\n');
+    expect(JSON.parse(folder.stdout)).toMatchObject({
+      kind: 'folder',
+      path: 'Work',
+      files: ['Work/Later.md', 'Work/Plan.md'],
+      folders: ['Work'],
+      unpinned: 0,
+      synced: true,
+    });
+    expect(await vault.list()).toEqual([]);
+    expect((await trash.list()).length).toBe(3);
+  });
+
+  it('given a drawing that is not there, when drawing delete runs with --json, then it fails with drawing-not-found and exits 2 (UC-50)', async () => {
+    // Arrange
+    const { services } = await noteServices();
+
+    // Act
+    const result = await mosaic(['drawing', 'delete', 'Nothing', '--json'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(EXIT_CODES.usage);
+    expect(JSON.parse(result.stderr)).toMatchObject({ error: { code: 'drawing-not-found' } });
   });
 
   it('given a folder moved into itself, when folder move runs with --json, then fails with folder-into-itself and exits 2 (AF-02)', async () => {

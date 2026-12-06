@@ -62,6 +62,11 @@ import {
   formatPinnedNotes,
   pinNote,
   pinnedNotes,
+  deleteAttachment,
+  deleteDrawing,
+  deleteFolder,
+  deleteNote,
+  formatDeleted,
 } from './commands/note';
 import { formatSync, formatSyncStatus, syncNow, syncStatus } from './commands/sync';
 import { formatUnlockVault, unlockVault, type UnlockVaultOptions } from './commands/vault';
@@ -632,6 +637,12 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
   const warnOf = (code: string, message: string) => {
     output.warning(code, message);
   };
+  const deleteHelp = [
+    "It leaves the vault folder for the Trash, kept by item in this CLI's data folder outside the vault, and syncs once:",
+    'every device moves it to its Trash too. Nothing asks to confirm: the Trash is the undo, until it is emptied. Links',
+    'and embeds to it stay as written and lead nowhere; a pin of a note that went is released. An agent device keeps no',
+    'personal notes: it is refused. Unreachable, the deletion waits on this device and uploads at the next `mosaic sync`.',
+  ];
 
   note
     .command('rename')
@@ -671,6 +682,25 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     )
     .action(async (given: string, folder: string) => {
       output.result(await moveNote(services, warnOf, { note: given, folder }), formatOrganized);
+    });
+
+  note
+    .command('delete')
+    .description('move a note to the Trash, then sync once so every device does (UC-50)')
+    .argument('<note>', 'the note\'s path in the vault folder, "/"-separated; ".md" and the case are optional')
+    .addHelpText(
+      'after',
+      [
+        '',
+        ...deleteHelp,
+        '',
+        'Examples:',
+        '  mosaic note delete Idea',
+        '  mosaic note delete Projects/Idea --json',
+      ].join('\n'),
+    )
+    .action(async (given: string) => {
+      output.result(await deleteNote(services, warnOf, { note: given }), formatDeleted);
     });
 
   const pinHelp = [
@@ -818,7 +848,51 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
       );
     });
 
-  const folder = program.command('folder').description("the vault folder's folders: made, renamed and moved (UC-20)");
+  drawing
+    .command('delete')
+    .description('move a drawing to the Trash, then sync once so every device does (UC-50)')
+    .argument('<drawing>', 'the drawing, "/"-separated, ".excalidraw" optional, in any case')
+    .addHelpText(
+      'after',
+      [
+        '',
+        ...deleteHelp,
+        '',
+        'Examples:',
+        '  mosaic drawing delete Sketch',
+        '  mosaic drawing delete "Home/Floor plan" --json',
+      ].join('\n'),
+    )
+    .action(async (given: string) => {
+      output.result(await deleteDrawing(services, warnOf, { drawing: given }), formatDeleted);
+    });
+
+  const attachment = program
+    .command('attachment')
+    .description("the vault's attachments: the images, PDFs and other files added to notes (UC-23)");
+
+  attachment
+    .command('delete')
+    .description('move an attachment to the Trash, then sync once so every device does (UC-50)')
+    .argument('<file>', 'the file\'s path in the vault folder, "/"-separated, in any case; not a note or a drawing')
+    .addHelpText(
+      'after',
+      [
+        '',
+        ...deleteHelp,
+        '',
+        'Examples:',
+        '  mosaic attachment delete attachments/scan.png',
+        '  mosaic attachment delete "attachments/Trip ticket.pdf" --json',
+      ].join('\n'),
+    )
+    .action(async (given: string) => {
+      output.result(await deleteAttachment(services, warnOf, { file: given }), formatDeleted);
+    });
+
+  const folder = program
+    .command('folder')
+    .description("the vault folder's folders: made, renamed, moved and deleted (UC-20, UC-50)");
 
   folder
     .command('create')
@@ -879,6 +953,27 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     )
     .action(async (given: string, to: string) => {
       output.result(await moveFolder(services, warnOf, { folder: given, to }), formatOrganized);
+    });
+
+  folder
+    .command('delete')
+    .description('move a folder and everything in it to the Trash, as one, then sync once so every device does (UC-50)')
+    .argument('<folder>', 'the folder\'s path in the vault folder, "/"-separated, in any case')
+    .addHelpText(
+      'after',
+      [
+        '',
+        ...deleteHelp,
+        'Its notes, drawings, attachments and the folders in it go with it, at one time, and come back together. The',
+        'folder holding it stays.',
+        '',
+        'Examples:',
+        '  mosaic folder delete Archive/Old',
+        '  mosaic folder delete Projects --json',
+      ].join('\n'),
+    )
+    .action(async (given: string) => {
+      output.result(await deleteFolder(services, warnOf, { folder: given }), formatDeleted);
     });
 
   const vault = program.command('vault').description('the vault of the account this CLI is signed in to');
