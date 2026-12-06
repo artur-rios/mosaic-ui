@@ -5,7 +5,16 @@ function copy(item: LocalItem): LocalItem {
     ...item,
     body: item.body.slice(),
     trashedAt: item.trashedAt === null ? null : new Date(item.trashedAt),
-    base: item.base === null ? null : { name: item.base.name, body: item.base.body.slice() },
+    base:
+      item.base === null
+        ? null
+        : {
+            name: item.base.name,
+            body: item.base.body.slice(),
+            ...(item.base.trashedAt === undefined
+              ? {}
+              : { trashedAt: item.base.trashedAt === null ? null : new Date(item.base.trashedAt) }),
+          },
     changedAt: new Date(item.changedAt),
   };
 }

@@ -23,7 +23,8 @@ export const syncItem = sqliteTable('sync_item', {
   name: text('name').notNull(),
   /**
    * The body, in base64: the same text on every platform's SQLite. Null while it is the item's file in the vault folder
-   * (`vault_file`): a note's, unless the note is in the Trash or its name is not a path the vault folder can hold.
+   * (`vault_file`), or, in the Trash, its file in the device's Trash area (UC-50): a note's, a drawing's or an
+   * attachment's, unless its name is not a path the vault folder can hold or the device has no Trash area.
    */
   body: text('body'),
   /** When it was put in the Trash, in milliseconds; null outside it. */
@@ -33,6 +34,11 @@ export const syncItem = sqliteTable('sync_item', {
   /** The name and body of the version both sides last had; null for an item never synced. */
   baseName: text('base_name'),
   baseBody: text('base_body'),
+  /**
+   * When the version both sides last had was put in the Trash, in milliseconds; null when it was not (or for an item
+   * never synced): a merge takes the Trash time from the side that changed it (UC-50).
+   */
+  baseTrashedAt: integer('base_trashed_at'),
   /** 1 while a change waits to upload. */
   pending: integer('pending').notNull().default(0),
   /** When it last changed on this device, in milliseconds. */

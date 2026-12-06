@@ -59,6 +59,23 @@ describe.each<[string, (store: RecordStore) => SyncItems]>([
     expect(await items.get('another')).toBeNull();
   });
 
+  it('given an item whose merge base was in the Trash, when put and read back, then the base keeps its Trash time (UC-50)', async () => {
+    // Arrange
+    const items = make(store);
+    const synced: LocalItem = {
+      ...ITEM,
+      revision: '4',
+      base: { name: 'Groceries', body: new Uint8Array([1]), trashedAt: new Date('2026-12-05T11:00:00.000Z') },
+      pending: false,
+    };
+
+    // Act
+    await items.put(synced);
+
+    // Assert
+    expect((await items.get(ITEM.itemId))?.base).toEqual(synced.base);
+  });
+
   it('given items, when one is put again, then it replaces the first and the list holds each once by change', async () => {
     const items = make(store);
     const later = {
@@ -717,4 +734,235 @@ describe('RecordStoreSyncItems with the vault folder (UC-18)', () => {
       expect((await indexOf(NOTE.itemId))?.path).toBe('Projects/Shopping.md');
     });
   });
+});
+
+describe('RecordStoreSyncItems with a Trash area (UC-50)', () => {
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+  const NOTE: LocalItem = { ...ITEM, name: 'Projects/Groceries.md', body: encoder.encode('milk\n') };
+  const TRASHED_AT = new Date('2026-12-05T11:00:00.000Z');
+  let store: RecordStore;
+  let close: () => void;
+  let vault: MemoryVaultStore;
+  let trash: MemoryVaultStore;
+  let clock: FakeClock;
+
+  beforeEach(async () => {
+    ({ store, close } = await createMemoryRecordStore());
+    clock = new FakeClock(new Date('2026-12-05T10:00:00.000Z'));
+    vault = new MemoryVaultStore(clock);
+    trash = new MemoryVaultStore(clock);
+  });
+
+  afterEach(() => {
+    close();
+  });
+
+  async function rowOf(itemId: string) {
+    return (await store.db.select().from(syncItem).where(eq(syncItem.itemId, itemId)))[0];
+  }
+
+  async function paths(store: MemoryVaultStore): Promise<string[]> {
+    return (await store.list()).map((entry) => entry.path);
+  }
+
+  it('given a note, when put in the Trash, then its file leaves the vault folder and the index for the Trash area, by its item', async () => {
+    // Arrange
+    const items = new RecordStoreSyncItems(store, { vault, trash, clock });
+    await items.put(NOTE);
+
+    // Act
+    await items.put({ ...NOTE, trashedAt: TRASHED_AT });
+
+    // Assert
+    expect(await paths(vault)).toEqual([]);
+    expect(await store.db.select().from(vaultFile)).toEqual([]);
+    expect(decoder.decode(await trash.read(NOTE.itemId))).toBe('milk\n');
+    expect((await rowOf(NOTE.itemId))?.body).toBeNull();
+    expect(await items.get(NOTE.itemId)).toEqual({ ...NOTE, trashedAt: TRASHED_AT });
+    expect(await items.summary(NOTE.itemId)).toEqual({
+      itemId: NOTE.itemId,
+      kind: 'note',
+      name: 'Projects/Groceries.md',
+      trashedAt: TRASHED_AT,
+    });
+  });
+
+  it.each([
+    ['an attachment', 'attachment', 'Files/scan.png'],
+    ['a drawing', 'drawing', 'Sketch.excalidraw'],
+  ])(
+    'given %s, when put in the Trash, then its bytes are kept byte for byte in the Trash area',
+    async (_case, kind, name) => {
+      // Arrange
+      const bytes = new Uint8Array([0x89, 0x50, 0x00, 0xff, 0x0d, 0x0a]);
+      const items = new RecordStoreSyncItems(store, { vault, trash, clock });
+      const file: LocalItem = { ...ITEM, kind, name, body: bytes };
+      await items.put(file);
+
+      // Act
+      await items.put({ ...file, trashedAt: TRASHED_AT });
+
+      // Assert
+      expect(await paths(vault)).toEqual([]);
+      expect(await trash.read(ITEM.itemId)).toEqual(bytes);
+      expect((await items.get(ITEM.itemId))?.body).toEqual(bytes);
+    },
+  );
+
+  it('given a note in the Trash, when put back out of it, then its file returns to its path and leaves the Trash area', async () => {
+    // Arrange
+    const items = new RecordStoreSyncItems(store, { vault, trash, clock });
+    await items.put({ ...NOTE, trashedAt: TRASHED_AT });
+
+    // Act
+    await items.put({ ...NOTE, trashedAt: null });
+
+    // Assert
+    expect(decoder.decode(await vault.read('Projects/Groceries.md'))).toBe('milk\n');
+    expect(await paths(trash)).toEqual([]);
+    expect(await items.itemAt('Projects/Groceries.md')).toBe(NOTE.itemId);
+  });
+
+  it('given the last note of a folder, when put in the Trash, then the emptied folder goes, unless a folder item keeps it', async () => {
+    // Arrange
+    const items = new RecordStoreSyncItems(store, { vault, trash, clock });
+    const kept: LocalItem = { ...NOTE, itemId: 'b2222222-0000-4000-8000-000000000000', name: 'Kept/Note.md' };
+    await items.put(NOTE);
+    await items.put(kept);
+    await items.put({
+      ...ITEM,
+      itemId: 'c3333333-0000-4000-8000-000000000000',
+      kind: 'folder',
+      name: 'Kept',
+      body: new Uint8Array(),
+    });
+
+    // Act
+    await items.put({ ...NOTE, trashedAt: TRASHED_AT });
+    await items.put({ ...kept, trashedAt: TRASHED_AT });
+
+    // Assert
+    expect(await vault.removeFolder('Projects')).toBe(false);
+    await expect(vault.write('Kept', encoder.encode('x'))).rejects.toThrow();
+  });
+
+  it('given a folder item, when put in the Trash, then it is no longer listed and its folder goes once empty', async () => {
+    // Arrange
+    const items = new RecordStoreSyncItems(store, { vault, trash, clock });
+    const folder: LocalItem = { ...ITEM, kind: 'folder', name: 'Empty', body: new Uint8Array() };
+    await items.put(folder);
+
+    // Act
+    await items.put({ ...folder, trashedAt: TRASHED_AT });
+
+    // Assert
+    expect(await items.folders()).toEqual([]);
+    expect(await vault.removeFolder('Empty')).toBe(false);
+    expect(await paths(trash)).toEqual([]);
+  });
+
+  it('given a note in the Trash arriving from another device, when put, then it goes only to the Trash area', async () => {
+    // Arrange
+    const items = new RecordStoreSyncItems(store, { vault, trash, clock });
+
+    // Act
+    await items.put({ ...NOTE, trashedAt: TRASHED_AT, revision: '9', pending: false });
+
+    // Assert
+    expect(await paths(vault)).toEqual([]);
+    expect(await paths(trash)).toEqual([NOTE.itemId]);
+  });
+
+  it('given notes in the Trash kept in the database by an earlier version, when the items are first used, then their bodies move to the Trash area', async () => {
+    // Arrange
+    await store.db.insert(syncItem).values({
+      itemId: NOTE.itemId,
+      kind: 'note',
+      contentKeyId: NOTE.contentKeyId,
+      name: NOTE.name,
+      body: toBase64(NOTE.body),
+      trashedAt: TRASHED_AT.getTime(),
+      revision: '3',
+      baseName: NOTE.name,
+      baseBody: toBase64(NOTE.body),
+      pending: 0,
+      changedAt: NOTE.changedAt.getTime(),
+      rejection: null,
+      failure: null,
+    });
+    const items = new RecordStoreSyncItems(store, { vault, trash, clock });
+
+    // Act
+    await items.states();
+
+    // Assert
+    expect(decoder.decode(await trash.read(NOTE.itemId))).toBe('milk\n');
+    expect((await rowOf(NOTE.itemId))?.body).toBeNull();
+    expect(await paths(vault)).toEqual([]);
+  });
+
+  it('given a trashing stopped after its record and before its file left, when the items are first used, then the file leaves', async () => {
+    // Arrange
+    const items = new RecordStoreSyncItems(store, { vault, trash, clock });
+    await items.put(NOTE);
+    await trash.write(NOTE.itemId, NOTE.body);
+    await store.db.update(syncItem).set({ trashedAt: TRASHED_AT.getTime() }).where(eq(syncItem.itemId, NOTE.itemId));
+    const again = new RecordStoreSyncItems(store, { vault, trash, clock });
+
+    // Act
+    await again.states();
+
+    // Assert
+    expect(await paths(vault)).toEqual([]);
+    expect(await store.db.select().from(vaultFile)).toEqual([]);
+    expect(decoder.decode((await again.get(NOTE.itemId))?.body)).toBe('milk\n');
+  });
+
+  it('given a file in the Trash area that no item in the Trash holds, when the items are first used, then it is removed', async () => {
+    // Arrange
+    const items = new RecordStoreSyncItems(store, { vault, trash, clock });
+    await items.put(NOTE);
+    await trash.write(NOTE.itemId, NOTE.body);
+    await trash.write('d4444444-0000-4000-8000-000000000000', encoder.encode('left behind'));
+    const again = new RecordStoreSyncItems(store, { vault, trash, clock });
+
+    // Act
+    await again.states();
+
+    // Assert
+    expect(await paths(trash)).toEqual([]);
+    expect(decoder.decode(await vault.read('Projects/Groceries.md'))).toBe('milk\n');
+  });
+
+  it('given an attachment in the Trash whose copy there is gone, when the waiting changes are read, then it waits rather than upload nothing', async () => {
+    // Arrange
+    const items = new RecordStoreSyncItems(store, { vault, trash, clock });
+    const file: LocalItem = { ...ITEM, kind: 'attachment', name: 'scan.png', body: new Uint8Array([1, 2]) };
+    await items.put({ ...file, trashedAt: TRASHED_AT });
+    await trash.delete(ITEM.itemId);
+
+    // Act
+    const pending = await items.pending();
+
+    // Assert
+    expect(pending).toEqual([]);
+    expect((await items.get(ITEM.itemId))?.body).toEqual(new Uint8Array());
+  });
+
+  it.each(['keep-files', 'delete-files'] as const)(
+    'given items in the Trash, when cleared (%s), then the Trash area is emptied',
+    async (onClear) => {
+      // Arrange
+      const items = new RecordStoreSyncItems(store, { vault, trash, clock, onClear });
+      await items.put({ ...NOTE, trashedAt: TRASHED_AT });
+
+      // Act
+      await items.clear();
+
+      // Assert
+      expect(await paths(trash)).toEqual([]);
+      expect(await items.states()).toEqual([]);
+    },
+  );
 });

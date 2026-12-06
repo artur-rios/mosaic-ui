@@ -33,8 +33,11 @@ export interface LocalItem {
   trashedAt: Date | null;
   /** The remote's revision this copy is based on; null for an item never uploaded. */
   revision: string | null;
-  /** The version both sides last had, the three-way merge's base; null for an item never synced. */
-  base: { name: string; body: Uint8Array } | null;
+  /**
+   * The version both sides last had, the three-way merge's base; null for an item never synced. `trashedAt` is when it
+   * was in the Trash (UC-50), absent or null when it was not.
+   */
+  base: { name: string; body: Uint8Array; trashedAt?: Date | null } | null;
   /** Whether a change waits to upload. */
   pending: boolean;
   changedAt: Date;
@@ -118,6 +121,14 @@ function stateOf(row: Row): LocalItemState {
   };
 }
 
+function baseOf(row: Row): LocalItem['base'] {
+  if (row.baseName === null || row.baseBody === null) {
+    return null;
+  }
+  const base = { name: row.baseName, body: fromBase64(row.baseBody) };
+  return row.baseTrashedAt === null ? base : { ...base, trashedAt: new Date(row.baseTrashedAt) };
+}
+
 function fromRow(row: Row, body: Uint8Array): LocalItem {
   return {
     itemId: row.itemId,
@@ -127,8 +138,7 @@ function fromRow(row: Row, body: Uint8Array): LocalItem {
     body,
     trashedAt: row.trashedAt === null ? null : new Date(row.trashedAt),
     revision: row.revision,
-    base:
-      row.baseName === null || row.baseBody === null ? null : { name: row.baseName, body: fromBase64(row.baseBody) },
+    base: baseOf(row),
     pending: row.pending === 1,
     changedAt: new Date(row.changedAt),
     rejection: row.rejection as DownloadRejection | null,
@@ -136,17 +146,19 @@ function fromRow(row: Row, body: Uint8Array): LocalItem {
   };
 }
 
-function toRow(item: LocalItem, inVault: boolean): Row {
+/** The item's row; `filed` when its body is a file, of the vault folder or of the Trash area, rather than in the row. */
+function toRow(item: LocalItem, filed: boolean): Row {
   return {
     itemId: item.itemId,
     kind: item.kind,
     contentKeyId: item.contentKeyId,
     name: item.name,
-    body: inVault ? null : toBase64(item.body),
+    body: filed ? null : toBase64(item.body),
     trashedAt: item.trashedAt === null ? null : item.trashedAt.getTime(),
     revision: item.revision,
     baseName: item.base?.name ?? null,
     baseBody: item.base === null ? null : NAME_ONLY_BASE_KINDS.has(item.kind) ? '' : toBase64(item.base.body),
+    baseTrashedAt: item.base?.trashedAt?.getTime() ?? null,
     pending: item.pending ? 1 : 0,
     changedAt: item.changedAt.getTime(),
     rejection: item.rejection,
@@ -159,6 +171,18 @@ async function fileHash(content: Uint8Array): Promise<string> {
   const sodium = await loadSodium();
   // Copied into this realm's Uint8Array: libsodium refuses another realm's, which a web view's or a test DOM's may be.
   return toHex(sodium.crypto_generichash(32, Uint8Array.from(content), null));
+}
+
+/** The bytes of the file at `path` in `store`; null when there is none. */
+async function readOrNull(store: VaultStore, path: string): Promise<Uint8Array | null> {
+  try {
+    return await store.read(path);
+  } catch (error) {
+    if (error instanceof VaultFileNotFoundError) {
+      return null;
+    }
+    throw error;
+  }
 }
 
 /** `path` with ` <n>` before its extension: `Notes/Idea.md` → `Notes/Idea 2.md`. */
@@ -185,6 +209,13 @@ export interface RecordStoreSyncItemsOptions {
   /** The vault folder, where notes' bodies are files (UC-18). */
   vault: VaultStore;
   /**
+   * The device's Trash area (UC-50): a folder of the app's own, outside the vault folder, where the file of a note, a
+   * drawing or an attachment in the Trash is kept under its item's identifier, so that other apps and the note index
+   * never see it, and restoring it (UC-51) finds its last content. Without one, such a file's body is kept in the
+   * database instead.
+   */
+  trash?: VaultStore;
+  /**
    * What clearing does with the notes' files: keeps them (the installed apps and the CLI, whose vault folder is the
    * User's, FR-DV-04), or deletes them (the browser, whose copy of the vault goes with the session).
    */
@@ -195,19 +226,23 @@ export interface RecordStoreSyncItemsOptions {
 /**
  * The sync records in the device's SQLite (Technology Stack Document §4), with notes' bodies as files of the vault folder
  * (UC-18, the System Requirements Document's §4.15): an item's state, merge base and, for other kinds, its body stay in
- * SQLite; a note's body is the Markdown file at its name, a path in the vault, indexed in `vault_file`. A note in the
- * Trash leaves the vault folder for the database (the app's Trash area), and so does one whose name the vault folder
- * cannot hold, so nothing sync holds is lost.
+ * SQLite; a note's body is the Markdown file at its name, a path in the vault, indexed in `vault_file`. A note, a drawing
+ * or an attachment in the Trash leaves the vault folder for the device's Trash area (UC-50), a folder of the app's own
+ * where its file is kept under its item's identifier, its record keeping its name (where it was) and when it was put
+ * there; one whose name the vault folder cannot hold stays in the database, so nothing sync holds is lost.
  *
  * The vault folder holds one file per path, compared without case (FR-NO-17): when another device's note arrives at a
  * path a note of this device holds, the one with the greater identifier takes the next free numbered name and the
  * rename waits to upload, so every device settles on the same names; a file there that is no item's, from another app,
  * is taken when it holds the same content and moved aside to a numbered name otherwise.
  *
- * The first use moves the bodies of notes an earlier version kept in SQLite to their files.
+ * The first use moves the bodies of notes an earlier version kept in SQLite to their files, and those of files in the Trash
+ * to the Trash area; it also finishes a trashing a stop left part way and removes what the Trash area holds for no item
+ * in the Trash.
  */
 export class RecordStoreSyncItems implements SyncItems {
   private readonly vault: VaultStore;
+  private readonly trash: VaultStore | undefined;
   private readonly clock: Clock;
   private settling: Promise<void> | undefined;
 
@@ -216,6 +251,7 @@ export class RecordStoreSyncItems implements SyncItems {
     private readonly options: RecordStoreSyncItemsOptions,
   ) {
     this.vault = options.vault;
+    this.trash = options.trash;
     this.clock = options.clock ?? systemClock;
   }
 
@@ -339,12 +375,20 @@ export class RecordStoreSyncItems implements SyncItems {
         await this.vault.delete(path);
       }
     }
+    // The Trash area is the app's own, never the User's folder: it goes with the records that name its files.
+    for (const { path } of (await this.trash?.list()) ?? []) {
+      await this.trash?.delete(path);
+    }
     await this.store.db.delete(vaultFile);
     await this.store.db.delete(syncItem);
     await this.store.db.delete(appSetting).where(eq(appSetting.key, CURSOR_KEY));
   }
 
-  /** Moves, once, the bodies of notes an earlier version kept in SQLite to their files. */
+  /**
+   * Moves, once, the bodies of notes an earlier version kept in SQLite to their files, and those of files in the Trash to
+   * the Trash area; finishes a trashing stopped before the file left the vault folder; and removes the Trash area's
+   * files no item in the Trash holds (a restoring stopped before it removed its copy).
+   */
   private settled(): Promise<void> {
     this.settling ??= (async () => {
       const rows = await this.store.db
@@ -353,15 +397,41 @@ export class RecordStoreSyncItems implements SyncItems {
         .where(and(inArray(syncItem.kind, [...VAULT_FILE_KINDS]), isNotNull(syncItem.body)));
       for (const row of rows) {
         const item = await this.itemOf(row);
-        if (this.belongsInVault(item)) {
+        if (this.belongsInVault(item) || this.inTrashArea(item)) {
           await this.store1(item);
         }
       }
+      await this.settleTrash();
     })().catch((error: unknown) => {
       this.settling = undefined;
       throw error;
     });
     return this.settling;
+  }
+
+  /** The Trash area's half of settling: trashings finished, and files no item in the Trash holds removed. */
+  private async settleTrash(): Promise<void> {
+    const trash = this.trash;
+    if (trash === undefined) {
+      return;
+    }
+    const trashed = (
+      await this.store.db
+        .select()
+        .from(syncItem)
+        .where(and(inArray(syncItem.kind, [...VAULT_FILE_KINDS]), isNotNull(syncItem.trashedAt)))
+    ).filter((row) => row.body === null);
+    for (const row of trashed) {
+      if ((await this.indexed(row.itemId)) !== undefined) {
+        await this.store1(await this.itemOf(row));
+      }
+    }
+    const held = new Set(trashed.map((row) => row.itemId));
+    for (const { path } of await trash.list()) {
+      if (!held.has(path)) {
+        await trash.delete(path);
+      }
+    }
   }
 
   private async row(itemId: string): Promise<Row | undefined> {
@@ -382,16 +452,19 @@ export class RecordStoreSyncItems implements SyncItems {
     if (row.body !== null) {
       return { item: fromRow(row, fromBase64(row.body)), missing: false };
     }
+    if (this.trash !== undefined && row.trashedAt !== null && VAULT_FILE_KINDS.has(row.kind)) {
+      const kept = await readOrNull(this.trash, row.itemId);
+      if (kept !== null) {
+        return { item: fromRow(row, kept), missing: false };
+      }
+    }
     const index = await this.indexed(row.itemId);
     // A rename stopped after the file moved and before the index followed finds it at the item's name.
     const paths = index === undefined ? [] : index.path === row.name ? [index.path] : [index.path, row.name];
     for (const path of paths) {
-      try {
-        return { item: fromRow(row, await this.vault.read(path)), missing: false };
-      } catch (error) {
-        if (!(error instanceof VaultFileNotFoundError)) {
-          throw error;
-        }
+      const read = await readOrNull(this.vault, path);
+      if (read !== null) {
+        return { item: fromRow(row, read), missing: false };
       }
     }
     // Another app removed the file; picking that up as a deletion is UC-17's.
@@ -402,12 +475,40 @@ export class RecordStoreSyncItems implements SyncItems {
     return VAULT_FILE_KINDS.has(item.kind) && item.trashedAt === null && isVaultPath(item.name);
   }
 
-  /** Keeps `item`: its body in its file when it belongs in the vault folder and the folder can hold it, else in SQLite. */
+  /** Whether the item's body is a file of the Trash area: a note's, a drawing's or an attachment's, in the Trash. */
+  private inTrashArea(item: Pick<LocalItem, 'kind' | 'trashedAt'>): boolean {
+    return this.trash !== undefined && VAULT_FILE_KINDS.has(item.kind) && item.trashedAt !== null;
+  }
+
+  /**
+   * Keeps `item`: its body in its file when it belongs in the vault folder and the folder can hold it, in the Trash area
+   * when it is a file in the Trash, else in SQLite.
+   */
   private async store1(item: LocalItem): Promise<void> {
     if (item.kind === FOLDER_KIND) {
       await this.storeFolder(item);
       return;
     }
+    if (this.trash !== undefined && this.inTrashArea(item)) {
+      await this.toTrash(this.trash, item);
+      return;
+    }
+    const wasTrashed =
+      this.trash !== undefined && VAULT_FILE_KINDS.has(item.kind) ? await this.inTrashNow(item) : false;
+    await this.storeOut(item);
+    if (wasTrashed) {
+      // Out of the Trash (UC-51): its copy there goes once the item is kept elsewhere.
+      await this.trash?.delete(item.itemId);
+    }
+  }
+
+  /** Whether the item's record says its body is a file of the Trash area now. */
+  private async inTrashNow(item: LocalItem): Promise<boolean> {
+    const row = await this.row(item.itemId);
+    return row?.body === null && row.trashedAt !== null;
+  }
+
+  private async storeOut(item: LocalItem): Promise<void> {
     if (this.belongsInVault(item)) {
       try {
         const placed = await this.place(item);
@@ -423,10 +524,32 @@ export class RecordStoreSyncItems implements SyncItems {
     await this.saveRow(item, false);
   }
 
+  /**
+   * Puts a file in the Trash area (UC-50 step 2): its bytes are written there under its item first, then its record says
+   * so, then it leaves the vault folder and the index, and the folders it emptied go; a stop at any point leaves it where
+   * the record says, and the next first use finishes it. Bytes already there are not written again.
+   */
+  private async toTrash(trash: VaultStore, item: LocalItem): Promise<void> {
+    const kept = await trash.stat(item.itemId);
+    if (kept?.size !== item.body.length || !sameBytes(await trash.read(item.itemId), item.body)) {
+      await trash.write(item.itemId, item.body);
+    }
+    await this.saveRow(item, true);
+    const index = await this.indexed(item.itemId);
+    if (index !== undefined) {
+      await this.unplace(item.itemId);
+      await this.pruneAfter(index.path);
+    }
+  }
+
   /** Keeps a folder item, making its folder when it is out of the Trash, and removing its old one when emptied. */
   private async storeFolder(item: LocalItem): Promise<void> {
     const previous = await this.row(item.itemId);
     await this.saveRow(item, false);
+    if (item.trashedAt !== null && isVaultPath(item.name)) {
+      // In the Trash (UC-50 AF-01): its folder goes once nothing is in it.
+      await this.prune(item.name);
+    }
     if (item.trashedAt === null && isVaultPath(item.name)) {
       try {
         await this.vault.makeFolder(item.name);
