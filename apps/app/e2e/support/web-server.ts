@@ -13,6 +13,7 @@ const TYPES: Record<string, string> = {
   '.wasm': 'application/wasm',
   '.webmanifest': 'application/manifest+json',
   '.json': 'application/json',
+  '.woff2': 'font/woff2',
 };
 
 /** The server's paths: what the proxy forwards to mosaic-api. */

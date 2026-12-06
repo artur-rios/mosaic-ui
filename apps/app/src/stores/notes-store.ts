@@ -1,13 +1,16 @@
 import {
+  ATTACHMENT_KIND,
   AttachmentTooLargeError,
   AttachmentWriteFailedError,
   DEFAULT_ATTACHMENTS_FOLDER,
   DEFAULT_WRITING_SETTINGS,
+  DRAWING_KIND,
   EntryNameInvalidError,
   EntryNotFoundError,
   FolderIntoItselfError,
   FolderNameInvalidError,
   findSubpath,
+  isDrawingPath,
   isMosaicError,
   isNotePath,
   isProgramFile,
@@ -19,6 +22,7 @@ import {
   noteTitle,
   pastedImageName,
   type Backlink,
+  type CreateDrawingInput,
   type CreateNoteInput,
   type EntryKind,
   type EntryNameProblem,
@@ -113,6 +117,12 @@ export interface NoteJump {
 }
 
 /** A link followed (UC-21 step 3): its path as written (`''` for the note itself) and its heading or block. */
+/** A drawing to open in the canvas (UC-26, FR-DG-05): each ask has its own number, so the same drawing opens again. */
+export interface DrawingToOpen {
+  path: string;
+  seq: number;
+}
+
 export interface FollowedLink {
   path: string;
   subpath: string | null;
@@ -182,6 +192,25 @@ export interface NotesState {
   pinChange: PinChangeShown | null;
   /** Why the last pin action did nothing. */
   pinProblem: NotesProblem | null;
+  /** The new-drawing form's folder while it is open (UC-26 step 1). */
+  creatingDrawing: { folder: string } | null;
+  /** Why the drawing was not created (AF-01). */
+  drawingProblem: NotesProblem | null;
+  /** The drawing the screen is to open in the canvas, until it says it did. */
+  drawingToOpen: DrawingToOpen | null;
+  /**
+   * Counts the changes to the vault's embedded files that other devices made (UC-26 step 3): embeds show again when it
+   * changes, so a drawing's preview follows the drawing.
+   */
+  embedsVersion: number;
+  startCreatingDrawing: (folder: string) => void;
+  cancelCreatingDrawing: () => void;
+  /** Creates an empty drawing; answers whether it did, and asks for it to open. */
+  createDrawing: (input: CreateDrawingInput) => Promise<boolean>;
+  /** Asks for the drawing at `path` to open in the canvas, the open note saved first. */
+  openDrawing: (path: string) => Promise<void>;
+  /** The screen opened the drawing asked for. */
+  drawingOpened: () => void;
   /**
    * Pins the note at `path`, or unpins it when it is pinned (UC-24 steps 1 and 2, AF-01); answers whether it did, else
    * `pinProblem` says why.
@@ -398,6 +427,8 @@ export function createNotesStore({
 
     /** Each jump asked for has its own number, so the same line asked again jumps again. */
     let jumps = 0;
+    /** Each drawing asked to open has its own number too. */
+    let drawingAsks = 0;
     const jumpTo = (text: string, line: number): NoteJump => ({
       line,
       heading: noteHeadings(text).find((heading) => heading.line === line)?.text ?? null,
@@ -621,6 +652,48 @@ export function createNotesStore({
       pinned: [],
       pinChange: null,
       pinProblem: null,
+      creatingDrawing: null,
+      drawingProblem: null,
+      drawingToOpen: null,
+      embedsVersion: 0,
+
+      startCreatingDrawing(folder) {
+        set({ creatingDrawing: { folder }, drawingProblem: null, creating: null, organizing: null });
+      },
+
+      cancelCreatingDrawing() {
+        set({ creatingDrawing: null, drawingProblem: null });
+      },
+
+      async createDrawing(input) {
+        if (notes === null || get().busy) {
+          return false;
+        }
+        set({ busy: true, drawingProblem: null });
+        try {
+          await get().flush();
+          const service = notes();
+          const created = await service.createDrawing(input);
+          set({ creatingDrawing: null });
+          await withTree(service);
+          await get().openDrawing(created.path);
+          return true;
+        } catch (error) {
+          set({ drawingProblem: problemOf(error) });
+          return false;
+        } finally {
+          set({ busy: false });
+        }
+      },
+
+      async openDrawing(path) {
+        await get().flush();
+        set({ drawingToOpen: { path, seq: ++drawingAsks }, linkNotice: null });
+      },
+
+      drawingOpened() {
+        set({ drawingToOpen: null });
+      },
 
       async load() {
         if (notes === null) {
@@ -642,7 +715,7 @@ export function createNotesStore({
       },
 
       startCreating(folder) {
-        set({ creating: { folder }, createProblem: null, organizing: null });
+        set({ creating: { folder }, createProblem: null, organizing: null, creatingDrawing: null });
       },
 
       startNewFolder(parent) {
@@ -801,6 +874,10 @@ export function createNotesStore({
           set({ creating: { folder: placed.folder, name: placed.name }, createProblem: null, organizing: null });
           return;
         }
+        if (isDrawingPath(target)) {
+          await get().openDrawing(target);
+          return;
+        }
         if (!isNotePath(target)) {
           if (openFile === undefined) {
             set({ linkNotice: { kind: 'not-a-note', path: target } });
@@ -955,6 +1032,9 @@ export function createNotesStore({
           pinned: [],
           pinChange: null,
           pinProblem: null,
+          creatingDrawing: null,
+          drawingProblem: null,
+          drawingToOpen: null,
         });
       },
 
@@ -976,6 +1056,9 @@ export function createNotesStore({
   sync?.onRemoteChange((change) => {
     if (change.kind === 'note') {
       store.getState().receive(change);
+    } else if (change.kind === DRAWING_KIND || change.kind === ATTACHMENT_KIND) {
+      // An embedded file changed: the open note's embeds show it again (UC-26 step 3).
+      store.setState((state) => ({ embedsVersion: state.embedsVersion + 1 }));
     }
   });
   // A finished sync may have brought other devices' notes and changes.

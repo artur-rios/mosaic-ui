@@ -20,6 +20,15 @@ import {
   embedText,
 } from './attachments';
 import {
+  checkDrawingName,
+  DRAWING_EXTENSION,
+  DRAWING_KIND,
+  emptyDrawing,
+  isDrawingPath,
+  parseDrawing,
+  type DrawingScene,
+} from './drawings';
+import {
   checkFolderPath,
   checkNoteName,
   FORBIDDEN_NAME_CHARACTERS,
@@ -51,6 +60,8 @@ export interface VaultTreeFile {
   path: string;
   /** Whether it is a note: a Markdown file, which opens for writing. */
   note: boolean;
+  /** Set when it is a drawing (UC-26): an `.excalidraw` file, which opens in the canvas. */
+  drawing?: true;
 }
 
 /** A folder of the vault and what it holds, folders first, each sorted by name without case. */
@@ -144,6 +155,49 @@ export interface WritingSettings {
 
 export const DEFAULT_WRITING_SETTINGS: WritingSettings = { mode: 'live-preview', toolbar: true };
 
+export interface CreateDrawingInput {
+  /** The drawing's name, with or without `.excalidraw`. */
+  name: string;
+  /** The folder it goes in, as a vault path; `''` (or `/`) for the vault's root. A folder that does not exist is made. */
+  folder: string;
+}
+
+/** A drawing opened in the canvas (UC-26 step 1): its path, its item (null for a file another app wrote), its file and scene. */
+export interface OpenedDrawing {
+  path: string;
+  itemId: string | null;
+  bytes: Uint8Array;
+  scene: DrawingScene;
+}
+
+export interface SaveDrawingInput {
+  path: string;
+  /** The file as it was opened or last saved: a file that is no longer this changed meanwhile. */
+  base: Uint8Array;
+  /** The file to write: the canvas's scene, as Excalidraw writes it. */
+  next: Uint8Array;
+  /** Who wrote a change found on disk, for its conflict copy's name: the device that signed it, or another app. */
+  by?: string;
+}
+
+/**
+ * What saving a drawing did: nothing changed (`unchanged`); the file is the canvas's (`saved`); the file had changed and
+ * nothing was drawn, so the change is taken as it is (`reloaded`); or both changed, so the file keeps what was drawn and
+ * the other version is a conflict copy beside it (`conflict-copy`, FR-SY-07). `bytes` is the file as it is now.
+ */
+export interface DrawingSaveResult {
+  outcome: 'unchanged' | 'saved' | 'reloaded' | 'conflict-copy';
+  bytes: Uint8Array;
+  /** The conflict copy's path, when one was made. */
+  conflictCopy?: string;
+}
+
+/** A drawing of the vault (FR-CL-02: drawings are listed): its path, and its item (null for a file another app wrote). */
+export interface VaultDrawing {
+  path: string;
+  itemId: string | null;
+}
+
 /** A note opened for writing (UC-19): its path, its item (null for a file another app wrote) and its file. */
 export interface OpenedNote {
   path: string;
@@ -200,6 +254,24 @@ export class AttachmentWriteFailedError extends MosaicError {
     options?: ErrorOptions,
   ) {
     super('attachment-write-failed', ATTACHMENT_WRITE_PROBLEM_TEXT[problem], options);
+  }
+}
+
+const DRAWING_WRITE_PROBLEM_TEXT: Readonly<Record<NoteWriteProblem, string>> = {
+  permission: 'The drawing cannot be saved: this device does not allow writing to the vault folder.',
+  'disk-full': 'The drawing cannot be saved: the disk is full.',
+  quota: "The drawing cannot be saved: the browser's storage for Mosaic is full.",
+  'folder-missing': 'The drawing cannot be saved: the vault folder is gone.',
+  unknown: 'The drawing cannot be saved to the vault folder.',
+};
+
+/** UC-26: the drawing's file could not be written, and why. The message never names the drawing. */
+export class DrawingWriteFailedError extends MosaicError {
+  constructor(
+    readonly problem: NoteWriteProblem,
+    options?: ErrorOptions,
+  ) {
+    super('drawing-write-failed', DRAWING_WRITE_PROBLEM_TEXT[problem], options);
   }
 }
 
@@ -337,7 +409,12 @@ export function vaultTree(paths: readonly string[], folders: readonly string[] =
     const segments = path.split('/');
     const name = segments.pop() ?? '';
     const folder = segments.reduce((parent, segment) => childFolder(parent, segment, false), root);
-    folder.files.push({ name: isNotePath(name) ? noteTitle(name) : name, path, note: isNotePath(name) });
+    folder.files.push({
+      name: isNotePath(name) ? noteTitle(name) : name,
+      path,
+      note: isNotePath(name),
+      ...(isDrawingPath(name) ? { drawing: true as const } : {}),
+    });
   }
   for (const path of folders.filter(isShownPath)) {
     path.split('/').reduce((parent, segment) => childFolder(parent, segment, true), root);
@@ -361,25 +438,32 @@ function utf8Bytes(text: string): number {
 
 /**
  * The conflict copy's file name among `siblings`: `<title> (conflict copy from <device>, <date>).md`, then ` 2`, ` 3`…
- * before `.md` while taken, the title shortened when the name would pass 255 bytes (FR-NO-17).
+ * before `.md` while taken, the title shortened when the name would pass 255 bytes (FR-NO-17). A drawing's copy ends
+ * with `.excalidraw` instead, so it stays a drawing (UC-16 AF-01).
  */
-export function conflictCopyName(title: string, device: string, date: string, siblings: readonly string[]): string {
+export function conflictCopyName(
+  title: string,
+  device: string,
+  date: string,
+  siblings: readonly string[],
+  extension: '.md' | typeof DRAWING_EXTENSION = '.md',
+): string {
   for (let n = 1; ; n++) {
-    const tail = ` (conflict copy from ${device}, ${date})${n === 1 ? '' : ` ${String(n)}`}.md`;
+    const tail = ` (conflict copy from ${device}, ${date})${n === 1 ? '' : ` ${String(n)}`}${extension}`;
     let head = title;
     while (head !== '' && utf8Bytes(head + tail) > MAX_NAME_BYTES) {
       head = Array.from(head).slice(0, -1).join('');
     }
     const name = head + tail;
     if (!isNameTaken(name, siblings)) {
-      return checkNoteName(name, siblings);
+      return extension === '.md' ? checkNoteName(name, siblings) : checkDrawingName(name, siblings);
     }
   }
 }
 
 /** Extensions of files a link may lead to that are not notes: a missing one is not offered as a note to create. */
 const ATTACHMENT_EXTENSIONS = new Set(
-  'png jpg jpeg gif bmp svg webp avif ico tif tiff heic pdf mp3 wav m4a ogg oga flac 3gp webm mp4 m4v mov ogv mkv avi canvas'.split(
+  'png jpg jpeg gif bmp svg webp avif ico tif tiff heic pdf mp3 wav m4a ogg oga flac 3gp webm mp4 m4v mov ogv mkv avi canvas excalidraw'.split(
     ' ',
   ),
 );
@@ -544,12 +628,14 @@ export class Notes {
     const fileName = attachmentName(name, namesIn(target, [...paths, ...folders]));
     const path = target === '' ? fileName : `${target}/${fileName}`;
     const limit = await this.itemLimit();
-    if (limit !== null && encryptedItemSize({ kind: ATTACHMENT_KIND, name: path, body: content }) > limit) {
+    // A drawing added to a note is a drawing all the same (UC-26), which keeps both versions alike (FR-SY-07).
+    const kind = isDrawingPath(path) ? DRAWING_KIND : ATTACHMENT_KIND;
+    if (limit !== null && encryptedItemSize({ kind, name: path, body: content }) > limit) {
       throw new AttachmentTooLargeError(limit);
     }
     let itemId: string;
     try {
-      ({ itemId } = await this.options.sync.save({ kind: ATTACHMENT_KIND, name: path, body: content }));
+      ({ itemId } = await this.options.sync.save({ kind, name: path, body: content }));
     } catch (error) {
       if (isMosaicError(error) && !(error instanceof VaultFileNotFoundError)) {
         throw error;
@@ -568,6 +654,93 @@ export class Notes {
       return account ?? remote;
     }
     return Math.min(account, remote);
+  }
+
+  /**
+   * Creates a drawing (UC-26 step 1, FR-DG-04): checks its name and its folder as a note's (AF-01), writes an empty
+   * Excalidraw scene as `<name>.excalidraw`, an item of kind `drawing` waiting to upload. Answers its item and path.
+   */
+  async createDrawing({ name, folder }: CreateDrawingInput): Promise<CreatedNote> {
+    const vault = await this.options.vault();
+    const paths = (await vault.list()).map((entry) => entry.path);
+    const folders = (await (await this.options.items()).folders()).map((each) => each.path);
+    const target = spellFolder(checkFolderPath(folder), paths, folders);
+    const fileName = checkDrawingName(name, namesIn(target, [...paths, ...folders]));
+    const path = target === '' ? fileName : `${target}/${fileName}`;
+    const item = await this.options.sync.save({ kind: DRAWING_KIND, name: path, body: emptyDrawing() });
+    return { itemId: item.itemId, path };
+  }
+
+  /**
+   * Opens a drawing for the canvas (UC-26 step 1, FR-DG-05): its file, read as an Excalidraw scene. A file that is not
+   * one is DrawingInvalidError (AF-02); nothing is written to it, now or later, since it never opens.
+   */
+  async openDrawing(path: string): Promise<OpenedDrawing> {
+    const bytes = await (await this.options.vault()).read(path);
+    const scene = parseDrawing(bytes);
+    const itemId = await (await this.options.items()).itemAt(path);
+    return { path, itemId, bytes, scene };
+  }
+
+  /**
+   * Saves a drawing from the canvas (UC-26 step 2), only when it changed, and queues its upload. The file on disk is read
+   * first: when it is no longer `base`, another device or app changed it while it was open, and that change is taken
+   * when nothing was drawn; otherwise the file keeps what was drawn and the other version is kept beside it as a
+   * conflict copy named after `by` and the date (FR-SY-07), since a drawing has no lines to merge. Only a valid drawing
+   * is ever written (DrawingInvalidError otherwise). A write that fails throws DrawingWriteFailedError saying why.
+   */
+  async saveDrawing({ path, base, next, by = 'another app' }: SaveDrawingInput): Promise<DrawingSaveResult> {
+    parseDrawing(next);
+    try {
+      for (let attempt = 1; ; attempt++) {
+        try {
+          return await this.saveDrawingOnce(path, base, next, by);
+        } catch (error) {
+          if (!(error instanceof ItemChangedError) || attempt >= SAVE_ATTEMPTS) {
+            throw error;
+          }
+        }
+      }
+    } catch (error) {
+      if (isMosaicError(error) && !(error instanceof VaultFileNotFoundError)) {
+        throw error;
+      }
+      throw new DrawingWriteFailedError(noteWriteProblemOf(error), { cause: error });
+    }
+  }
+
+  private async saveDrawingOnce(
+    path: string,
+    base: Uint8Array,
+    next: Uint8Array,
+    by: string,
+  ): Promise<DrawingSaveResult> {
+    const vault = await this.options.vault();
+    const disk = await this.onDisk(vault, path);
+    if (disk === null || sameBytes(disk, base)) {
+      if (sameBytes(next, base)) {
+        return { outcome: 'unchanged', bytes: base };
+      }
+      await this.write(vault, path, next, disk === null ? undefined : base, DRAWING_KIND);
+      return { outcome: 'saved', bytes: next };
+    }
+    if (sameBytes(next, base)) {
+      return { outcome: 'reloaded', bytes: disk };
+    }
+    await this.write(vault, path, next, disk, DRAWING_KIND);
+    const conflictCopy = await this.writeConflictCopy(vault, path, disk, by, DRAWING_KIND);
+    return { outcome: 'conflict-copy', bytes: next, conflictCopy };
+  }
+
+  /** The vault's drawings (FR-CL-02), hidden files left out, by path, each with its item. */
+  async drawings(): Promise<VaultDrawing[]> {
+    const vault = await this.options.vault();
+    const index = new Map((await (await this.options.items()).files()).map((file) => [file.path, file.itemId]));
+    return (await vault.list())
+      .map((entry) => entry.path)
+      .filter((path) => isDrawingPath(path) && isShownPath(path))
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+      .map((path) => ({ path, itemId: index.get(path) ?? null }));
   }
 
   /** The bytes of the file at `path`, an attachment above all, as they are (UC-23 step 3). */
@@ -723,7 +896,13 @@ export class Notes {
    * Writes a note's file and queues its upload, refused with ItemChangedError when its item no longer holds `expected`.
    * A file another app wrote becomes an item where it is.
    */
-  private async write(vault: VaultStore, path: string, body: Uint8Array, expected?: Uint8Array): Promise<void> {
+  private async write(
+    vault: VaultStore,
+    path: string,
+    body: Uint8Array,
+    expected?: Uint8Array,
+    kind = 'note',
+  ): Promise<void> {
     const itemId = await (await this.options.items()).itemAt(path);
     if (itemId === null) {
       // Written first, so the index takes the file in place rather than moving it aside as someone else's.
@@ -731,7 +910,7 @@ export class Notes {
     }
     await this.options.sync.save({
       ...(itemId === null ? {} : { itemId, ...(expected === undefined ? {} : { expectedBody: expected }) }),
-      kind: 'note',
+      kind,
       name: path,
       body,
     });
@@ -741,16 +920,31 @@ export class Notes {
    * Writes `body` as a conflict copy beside the note at `path` (FR-SY-05, UC-16): `<note> (conflict copy from <by>,
    * <date>).md`, numbered when that is taken, a new note that syncs like any other. Answers its path.
    */
-  private async writeConflictCopy(vault: VaultStore, path: string, body: Uint8Array, by: string): Promise<string> {
+  private async writeConflictCopy(
+    vault: VaultStore,
+    path: string,
+    body: Uint8Array,
+    by: string,
+    kind = 'note',
+  ): Promise<string> {
     const slash = path.lastIndexOf('/');
     const folder = slash === -1 ? '' : path.slice(0, slash);
     const siblings = (await vault.list(folder === '' ? undefined : folder)).map(
       (entry) => entry.path.slice(folder === '' ? 0 : folder.length + 1).split('/')[0] ?? '',
     );
     const date = (this.options.clock ?? systemClock).now().toISOString().slice(0, 10);
-    const name = conflictCopyName(noteTitle(path), safeDeviceName(by), date, siblings);
+    const name =
+      kind === DRAWING_KIND
+        ? conflictCopyName(
+            path.slice(slash + 1, -DRAWING_EXTENSION.length),
+            safeDeviceName(by),
+            date,
+            siblings,
+            DRAWING_EXTENSION,
+          )
+        : conflictCopyName(noteTitle(path), safeDeviceName(by), date, siblings);
     const copy = folder === '' ? name : `${folder}/${name}`;
-    await this.options.sync.save({ kind: 'note', name: copy, body });
+    await this.options.sync.save({ kind, name: copy, body });
     return copy;
   }
 

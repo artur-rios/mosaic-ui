@@ -15,9 +15,16 @@ vi.mock('./pdf-view', () => ({
   },
 }));
 
+// A drawing's preview is drawn by Excalidraw: a stand-in here, which says the theme it drew in.
+const renderDrawingSvg = vi.hoisted(() =>
+  vi.fn((_scene: unknown, theme: string) => Promise.resolve(`<svg data-theme="${theme}"></svg>`)),
+);
+vi.mock('../drawings/excalidraw-export', () => ({ renderDrawingSvg }));
+
 afterEach(() => {
   vi.unstubAllGlobals();
   pdfShown.calls = [];
+  renderDrawingSvg.mockClear();
 });
 
 function rendered(text: string): HTMLElement {
@@ -279,6 +286,52 @@ describe('renderMarkdown embeds of attachments (UC-23 step 3)', () => {
     // Assert
     expect(view.querySelector('img')).toBeNull();
     expect(view.textContent).toBe('photo.png');
+  });
+});
+
+describe('renderMarkdown embeds of drawings (UC-26 step 3, FR-DG-06)', () => {
+  const DRAWING = new TextEncoder().encode(JSON.stringify({ type: 'excalidraw', elements: [{ type: 'rectangle' }] }));
+  const links = { source: 'Trip.md', targets: new LinkTargets(['Trip.md', 'Sketches/Plan.excalidraw']) };
+
+  function embedded(text: string, theme: 'light' | 'dark' = 'light') {
+    vi.stubGlobal('URL', { ...URL, createObjectURL: () => 'blob:mosaic/1', revokeObjectURL: () => undefined });
+    const read = vi.fn(() => Promise.resolve(DRAWING.slice()));
+    const view = render(
+      <DiagramThemeContext value={theme}>
+        <EmbedFilesContext.Provider value={{ read }}>
+          <div data-testid="read">{renderMarkdown(text, links)}</div>
+        </EmbedFilesContext.Provider>
+      </DiagramThemeContext>,
+    ).getByTestId('read');
+    return { view, read };
+  }
+
+  it('given an embed of a drawing, when rendered, then its preview shows in the theme, as a link that opens the drawing', async () => {
+    // Act
+    const { view, read } = embedded('![[Plan.excalidraw]]', 'dark');
+
+    // Assert
+    const image = await screen.findByRole('img', { name: 'Drawing Plan.excalidraw: open it to draw' });
+    expect(image.getAttribute('src')).toBe('blob:mosaic/1');
+    expect(read).toHaveBeenCalledWith('Sketches/Plan.excalidraw');
+    expect(renderDrawingSvg).toHaveBeenCalledWith(expect.anything(), 'dark');
+    const link = view.querySelector('[data-note-link]');
+    expect(link?.getAttribute('data-note-link')).toBe('Sketches/Plan.excalidraw');
+    expect(link?.getAttribute('role')).toBe('link');
+    expect(link?.getAttribute('tabindex')).toBe('0');
+    expect(link?.getAttribute('aria-label')).toBe('Open the drawing Plan.excalidraw');
+    expect(link?.contains(image)).toBe(true);
+  });
+
+  it('given an embed of a drawing not in the vault, when rendered, then it is a link marked as not in the vault (AF-03)', () => {
+    // Act
+    const { view, read } = embedded('![[Gone.excalidraw]]');
+
+    // Assert
+    const link = view.querySelector('a[data-note-link]');
+    expect(link?.getAttribute('class')).toBe('note-link note-embed note-link-missing');
+    expect(link?.getAttribute('aria-label')).toBe('Gone.excalidraw (not in the vault)');
+    expect(read).not.toHaveBeenCalled();
   });
 });
 

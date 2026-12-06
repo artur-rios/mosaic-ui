@@ -1,0 +1,246 @@
+import { emptyDrawing, Notes, RecordStoreSyncItems, SyncEngine, type RecordStore } from '@mosaic/core';
+import { createMemoryRecordStore, MemoryRemote, MemoryVaultStore } from '@mosaic/core/testing';
+import { act, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { DrawingCanvasProps } from '../drawings/DrawingCanvas';
+import { createDrawingStore } from '../stores/drawing-store';
+import { DrawingScreen } from './DrawingScreen';
+
+// The canvas screen (UC-26 step 2, FR-DG-05): the drawing full screen, saved as it is drawn and on close, and a file
+// that is not a drawing refused (AF-02). Excalidraw itself is a stand-in here, which draws a rectangle when asked.
+
+const PERSONAL = 'c3333333-0000-4000-8000-000000000000';
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+const RECTANGLE = { id: 'r', type: 'rectangle', x: 0, y: 0, width: 10, height: 10, version: 1 };
+
+let store: RecordStore;
+let close: () => void;
+let vault: MemoryVaultStore;
+let engine: SyncEngine;
+let notes: Notes;
+
+beforeEach(async () => {
+  ({ store, close } = await createMemoryRecordStore());
+  vault = new MemoryVaultStore();
+  const items = new RecordStoreSyncItems(store, { vault });
+  engine = new SyncEngine({
+    remote: () => new MemoryRemote(),
+    items: () => Promise.resolve(items),
+    keys: () => Promise.resolve({ keys: new Map([[PERSONAL, new Uint8Array(32)]]), personalKeyId: PERSONAL }),
+    device: () => Promise.resolve(null),
+  });
+  notes = new Notes({
+    vault: () => Promise.resolve(vault),
+    items: () => Promise.resolve(items),
+    sync: engine,
+    settings: () => Promise.resolve(store),
+  });
+});
+
+afterEach(() => {
+  close();
+});
+
+const drawn = JSON.stringify({
+  type: 'excalidraw',
+  version: 2,
+  source: 'mosaic',
+  elements: [RECTANGLE],
+  appState: {},
+  files: {},
+});
+
+/** Excalidraw's stand-in: says what it shows, and draws a rectangle when its button is pressed. */
+function FakeCanvas({ scene, theme, name, onChange }: DrawingCanvasProps) {
+  return (
+    <div data-testid="canvas" data-theme={theme} data-name={name} data-elements={String(scene.elements.length)}>
+      <button
+        type="button"
+        onClick={() => {
+          onChange(() => drawn);
+        }}
+      >
+        Draw a rectangle
+      </button>
+    </div>
+  );
+}
+
+async function shown(path: string | null = 'Sketches/Plan.excalidraw', theme: 'light' | 'dark' = 'light') {
+  await engine.save({ kind: 'drawing', name: 'Sketches/Plan.excalidraw', body: emptyDrawing() });
+  const drawingStore = createDrawingStore({ notes: () => notes, sync: null, saveDelayMs: 60_000 });
+  const onClose = vi.fn();
+  const view = render(
+    <DrawingScreen store={drawingStore} path={path} theme={theme} onClose={onClose} canvas={FakeCanvas} />,
+  );
+  return { drawingStore, onClose, user: userEvent.setup(), view };
+}
+
+describe('DrawingScreen (UC-26)', () => {
+  it('given a drawing, when opened, then its canvas shows it full screen in the theme, named', async () => {
+    // Act
+    await shown('Sketches/Plan.excalidraw', 'dark');
+
+    // Assert
+    const canvas = await screen.findByTestId('canvas');
+    expect(canvas.getAttribute('data-theme')).toBe('dark');
+    expect(canvas.getAttribute('data-name')).toBe('Plan');
+    expect(screen.getByRole('heading', { name: 'Plan' })).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Drawing Plan' }).className).toContain('drawing-screen');
+    expect(screen.getByRole('status').textContent).toBe('Saved.');
+  });
+
+  it('given something drawn, when Close is pressed, then it is saved and the screen closes (FR-DG-05)', async () => {
+    // Arrange
+    const { user, onClose } = await shown();
+    await user.click(await screen.findByRole('button', { name: 'Draw a rectangle' }));
+    expect(screen.getByRole('status').textContent).toBe('Not saved yet.');
+
+    // Act
+    await user.click(screen.getByRole('button', { name: 'Close the drawing' }));
+
+    // Assert
+    await vi.waitFor(() => {
+      expect(onClose).toHaveBeenCalledOnce();
+    });
+    expect(decoder.decode(await vault.read('Sketches/Plan.excalidraw'))).toBe(drawn);
+  });
+
+  it('given something drawn, when the page is hidden, then it is saved at once', async () => {
+    // Arrange
+    const { user } = await shown();
+    await user.click(await screen.findByRole('button', { name: 'Draw a rectangle' }));
+
+    // Act
+    act(() => {
+      window.dispatchEvent(new Event('pagehide'));
+    });
+
+    // Assert
+    await vi.waitFor(async () => {
+      expect(decoder.decode(await vault.read('Sketches/Plan.excalidraw'))).toBe(drawn);
+    });
+  });
+
+  it('given something drawn, when the screen goes (a route left), then it is saved', async () => {
+    // Arrange
+    const { user, view } = await shown();
+    await user.click(await screen.findByRole('button', { name: 'Draw a rectangle' }));
+
+    // Act
+    view.unmount();
+
+    // Assert
+    await vi.waitFor(async () => {
+      expect(decoder.decode(await vault.read('Sketches/Plan.excalidraw'))).toBe(drawn);
+    });
+  });
+
+  it('given a file that is not a valid drawing, when opened, then it says Mosaic cannot open it, shows no canvas and leaves it as it is (AF-02)', async () => {
+    // Arrange
+    await vault.write('Broken.excalidraw', encoder.encode('not a drawing'));
+
+    // Act
+    const { user, onClose } = await shown('Broken.excalidraw');
+
+    // Assert
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe(
+      'Mosaic cannot open this drawing: it is not a valid Excalidraw file. It is left as it is.',
+    );
+    expect(screen.queryByTestId('canvas')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Close the drawing' }));
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(decoder.decode(await vault.read('Broken.excalidraw'))).toBe('not a drawing');
+  });
+
+  it('given a drawing not in the vault, when opened, then it says so', async () => {
+    // Act
+    await shown('Gone.excalidraw');
+
+    // Assert
+    expect((await screen.findByRole('alert')).textContent).toBe('This drawing is not in the vault.');
+  });
+
+  it('given no drawing named, when shown, then it says so', async () => {
+    // Act
+    await shown(null);
+
+    // Assert
+    expect((await screen.findByRole('alert')).textContent).toBe('This drawing is not in the vault.');
+  });
+
+  it('given the vault cannot be read, when opened, then it says the drawing cannot be opened now', async () => {
+    // Arrange
+    vi.spyOn(notes, 'openDrawing').mockRejectedValueOnce(new Error('disk'));
+
+    // Act
+    await shown();
+
+    // Assert
+    expect((await screen.findByRole('alert')).textContent).toBe('The drawing cannot be opened right now.');
+  });
+
+  it('given a save that fails, when Close is pressed, then it stays, says why, and offers to close without saving', async () => {
+    // Arrange
+    const { user, onClose, drawingStore } = await shown();
+    vi.spyOn(notes, 'saveDrawing').mockRejectedValue(new Error('disk'));
+    await user.click(await screen.findByRole('button', { name: 'Draw a rectangle' }));
+
+    // Act
+    await user.click(screen.getByRole('button', { name: 'Close the drawing' }));
+
+    // Assert
+    expect((await screen.findByRole('status')).textContent).toBe(
+      'Not saved: the vault folder cannot be written. The drawing stays here, and is saved at your next change.',
+    );
+    expect(onClose).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Close without saving' }));
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(drawingStore.getState().path).toBeNull();
+  });
+
+  it.each([
+    [{ kind: 'updated', by: 'Phone' }, 'Phone changed this drawing: it shows their change.'],
+    [
+      { kind: 'conflict-copy', by: 'Phone', copy: 'Sketches/Plan (conflict copy from Phone, 2026-12-06).excalidraw' },
+      'Phone changed this drawing too: yours is kept, and theirs is saved as “Plan (conflict copy from Phone, 2026-12-06)”.',
+    ],
+  ] as const)(
+    'given a change from another device, when it lands, then the screen says what happened',
+    async (notice, said) => {
+      // Arrange
+      const { drawingStore } = await shown();
+      await screen.findByTestId('canvas');
+
+      // Act
+      act(() => {
+        drawingStore.setState({ notice });
+      });
+
+      // Assert
+      expect(screen.getByText(said)).toBeTruthy();
+    },
+  );
+
+  it('given a change from another device shown, when the scene is given anew, then the canvas starts over from it', async () => {
+    // Arrange
+    const { drawingStore } = await shown();
+    await screen.findByTestId('canvas');
+    const scene = drawingStore.getState().scene;
+
+    // Act
+    act(() => {
+      drawingStore.setState((state) => ({
+        scene: { elements: [RECTANGLE], appState: scene?.appState ?? {}, files: {} },
+        sceneSeq: state.sceneSeq + 1,
+      }));
+    });
+
+    // Assert
+    expect(screen.getByTestId('canvas').getAttribute('data-elements')).toBe('1');
+  });
+});

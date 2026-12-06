@@ -1422,6 +1422,42 @@ describe('mosaic note (UC-18)', () => {
     expect(none.stdout).toBe('No note is pinned: pin one with `mosaic note pin <note>`.\n');
   });
 
+  it('given drawing --help and drawing create --help, when run, then they list the commands and say drawings are drawn in the app (UC-26)', async () => {
+    const drawings = await mosaic(['drawing', '--help']);
+    const create = await mosaic(['drawing', 'create', '--help']);
+
+    expect([drawings.exitCode, create.exitCode]).toEqual([0, 0]);
+    expect(drawings.stdout).toContain('Usage: mosaic drawing [options] [command]');
+    expect(drawings.stdout).toMatch(/create[\s\S]*list/u);
+    expect(create.stdout).toContain('Usage: mosaic drawing create [options] <name>');
+    expect(create.stdout).toContain('--folder <folder>');
+    expect(create.stdout).toContain('not edited in a terminal');
+  });
+
+  it('given drawing create and drawing list with --json, when run, then each prints its report and exits 0 (UC-26)', async () => {
+    // Arrange
+    const { services, vault } = await noteServices();
+
+    // Act
+    const created = await mosaic(['drawing', 'create', 'Plan', '--folder', 'Work', '--json'], services);
+    const listed = await mosaic(['drawing', 'list', '--json'], services);
+    const taken = await mosaic(['drawing', 'create', 'plan.excalidraw', '--folder', 'Work', '--json'], services);
+    const shown = await mosaic(['drawing', 'list'], services);
+
+    // Assert
+    const report = JSON.parse(created.stdout) as { itemId: string };
+    expect(created.exitCode).toBe(0);
+    expect(report).toEqual({ itemId: expect.any(String) as string, path: 'Work/Plan.excalidraw', synced: true });
+    expect(JSON.parse(new TextDecoder().decode(await vault.read('Work/Plan.excalidraw')))).toMatchObject({
+      type: 'excalidraw',
+      elements: [],
+    });
+    expect(JSON.parse(listed.stdout)).toEqual({ drawings: [{ path: 'Work/Plan.excalidraw', itemId: report.itemId }] });
+    expect(taken.exitCode).toBe(EXIT_CODES.usage);
+    expect(JSON.parse(taken.stderr)).toMatchObject({ error: { code: 'name-invalid' } });
+    expect(shown.stdout).toBe('Drawings:\n  Work/Plan.excalidraw\n');
+  });
+
   it('given note edit --help, when run, then lists --from and --stdin and names $VISUAL and $EDITOR', async () => {
     const result = await mosaic(['note', 'edit', '--help']);
 

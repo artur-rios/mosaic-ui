@@ -38,16 +38,19 @@ export interface NoteLinksConfig {
   files?: EmbedFiles;
 }
 
+/** The kinds of file an embed shows in place: images and PDFs (UC-23), and drawings' previews (UC-26). */
+const SHOWN_IN_PLACE = new Set(['image', 'pdf', 'drawing']);
+
 /**
- * The file an embed at `link` shows in place in live preview (UC-23 step 3): an image or a PDF of the vault; null for any
- * other link, which shows as a link (AF-03).
+ * The file an embed at `link` shows in place in live preview (UC-23 step 3, UC-26 step 3): an image, a PDF or a drawing
+ * of the vault; null for any other link, which shows as a link (AF-03).
  */
 export function shownEmbedTarget(config: NoteLinksConfig, link: Pick<NoteLink, 'embed' | 'path'>): string | null {
   if (!config.livePreview || config.files === undefined || !link.embed || link.path === '') {
     return null;
   }
   const target = config.targets.resolve(link.path, config.source);
-  return target !== null && (embedKindOf(target) === 'image' || embedKindOf(target) === 'pdf') ? target : null;
+  return target !== null && SHOWN_IN_PLACE.has(embedKindOf(target)) ? target : null;
 }
 
 /** The link settings of an editor; none means links are plain text. */
@@ -335,8 +338,10 @@ export function followLinkAt(view: EditorView, pos: number, modifier: boolean): 
   if (!modifier && !(config.livePreview && !lineIsEdited(view.state, pos))) {
     return false;
   }
-  if (!modifier && shownEmbedTarget(config, link) !== null) {
-    // An image or a PDF shown in place: a click goes to the text, as on the file shown.
+  const shown = modifier ? null : shownEmbedTarget(config, link);
+  if (shown !== null && embedKindOf(shown) !== 'drawing') {
+    // An image or a PDF shown in place: a click goes to the text, as on the file shown. A drawing's preview opens it
+    // (UC-26 step 3).
     return false;
   }
   config.follow({ path: link.path, subpath: link.subpath });
@@ -350,7 +355,9 @@ export const followLinks = [
       if (event.button !== 0) {
         return false;
       }
-      const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+      // A file shown in place (an image, a PDF, a drawing's preview) has no text under it: its own place is the link's.
+      const shown = event.target instanceof Element ? event.target.closest('.cm-embed') : null;
+      const pos = shown === null ? view.posAtCoords({ x: event.clientX, y: event.clientY }) : view.posAtDOM(shown);
       if (pos === null || !followLinkAt(view, pos, event.ctrlKey || event.metaKey)) {
         return false;
       }

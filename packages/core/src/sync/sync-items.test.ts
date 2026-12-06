@@ -384,6 +384,55 @@ describe('RecordStoreSyncItems with the vault folder (UC-18)', () => {
     });
   });
 
+  describe('drawings (UC-26)', () => {
+    const DRAWING_BYTES = new TextEncoder().encode('{\n  "type": "excalidraw",\n  "elements": []\n}');
+    const DRAWING: LocalItem = {
+      ...ITEM,
+      itemId: 'a8888888-0000-4000-8000-000000000000',
+      kind: 'drawing',
+      name: 'Sketches/Plan.excalidraw',
+      body: DRAWING_BYTES,
+    };
+
+    it('given a drawing, when put, then its bytes are the file at its path, byte for byte, and not in the database', async () => {
+      // Arrange
+      const items = new RecordStoreSyncItems(store, { vault, clock });
+
+      // Act
+      await items.put(DRAWING);
+
+      // Assert
+      expect(await vault.read('Sketches/Plan.excalidraw')).toEqual(DRAWING_BYTES);
+      expect((await rowOf(DRAWING.itemId))?.body).toBeNull();
+      expect((await indexOf(DRAWING.itemId))?.path).toBe('Sketches/Plan.excalidraw');
+      expect((await items.get(DRAWING.itemId))?.body).toEqual(DRAWING_BYTES);
+    });
+
+    it('given a drawing synced, when its merge base is kept, then only its name is: drawings merge by keeping both versions', async () => {
+      // Arrange
+      const items = new RecordStoreSyncItems(store, { vault, clock });
+
+      // Act
+      await items.put({ ...DRAWING, revision: '4', pending: false, base: { name: DRAWING.name, body: DRAWING_BYTES } });
+
+      // Assert
+      expect((await rowOf(DRAWING.itemId))?.baseBody).toBe('');
+    });
+
+    it('given a drawing waiting to upload whose file was removed outside Mosaic, when the waiting changes are read, then it is not among them, so no empty file uploads', async () => {
+      // Arrange
+      const items = new RecordStoreSyncItems(store, { vault, clock });
+      await items.put({ ...DRAWING, revision: '4', base: { name: DRAWING.name, body: DRAWING_BYTES } });
+      await vault.delete('Sketches/Plan.excalidraw');
+
+      // Act
+      const pending = await items.pending();
+
+      // Assert
+      expect(pending).toEqual([]);
+    });
+  });
+
   it('given a note at a path, when another note arrives there with a greater identifier, then the arriving one takes a numbered name to upload', async () => {
     // Arrange
     const items = new RecordStoreSyncItems(store, { vault, clock });

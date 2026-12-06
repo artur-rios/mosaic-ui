@@ -6,6 +6,9 @@ import { EditorView } from '@codemirror/view';
 import { LinkTargets, type NoteHeading } from '@mosaic/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { Compartment } from '@codemirror/state';
+
+import { diagramTheme } from './diagram-preview';
 import { livePreview } from './live-preview';
 import {
   followLinkAt,
@@ -16,6 +19,12 @@ import {
   wikiLinkSyntax,
   type NoteLinksConfig,
 } from './wiki-links';
+
+// A drawing's preview is drawn by Excalidraw: a stand-in here, which says the theme it drew in.
+const renderDrawingSvg = vi.hoisted(() =>
+  vi.fn((_scene: unknown, theme: string) => Promise.resolve(`<svg data-theme="${theme}"></svg>`)),
+);
+vi.mock('../drawings/excalidraw-export', () => ({ renderDrawingSvg }));
 
 const views: EditorView[] = [];
 
@@ -456,5 +465,118 @@ describe('embeds in live preview (UC-23 step 3)', () => {
 
     // Assert
     expect(view.contentDOM.querySelector('img.note-embed-image')).toBeNull();
+  });
+});
+
+describe('drawings in live preview (UC-26 step 3, FR-DG-06)', () => {
+  const DRAWING = new TextEncoder().encode(JSON.stringify({ type: 'excalidraw', elements: [{ type: 'rectangle' }] }));
+  const FILES = new LinkTargets(['Daily.md', 'Sketches/Plan.excalidraw']);
+
+  function withDrawings() {
+    vi.stubGlobal('URL', { ...URL, createObjectURL: () => 'blob:mosaic/1', revokeObjectURL: vi.fn() });
+    return config({ livePreview: true, targets: FILES, files: { read: () => Promise.resolve(DRAWING.slice()) } });
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    renderDrawingSvg.mockClear();
+  });
+
+  it('given an embed of a drawing off the line being edited, when shown, then its preview takes its place', async () => {
+    // Act
+    const view = editor('![[Plan.excalidraw]]\nnext', 25, withDrawings(), [livePreview]);
+
+    // Assert
+    await vi.waitFor(() => {
+      expect(view.contentDOM.querySelector('img.note-embed-drawing')?.getAttribute('src')).toBe('blob:mosaic/1');
+    });
+    expect(renderDrawingSvg).toHaveBeenCalledWith(
+      expect.objectContaining({ elements: [{ type: 'rectangle' }] }),
+      'light',
+    );
+  });
+
+  it('given a drawing shown in place, when clicked without Ctrl, then it is followed: the drawing opens (FR-DG-05)', () => {
+    // Arrange
+    const links = withDrawings();
+    const view = editor('![[Plan.excalidraw]]\nnext', 25, links, [livePreview]);
+
+    // Act
+    const handled = followLinkAt(view, 3, false);
+
+    // Assert
+    expect(handled).toBe(true);
+    expect(links.follow).toHaveBeenCalledWith({ path: 'Plan.excalidraw', subpath: null });
+  });
+
+  it('given a drawing shown in place, when its preview is pressed with the mouse, then the drawing opens', async () => {
+    // Arrange
+    const links = withDrawings();
+    const view = editor('![[Plan.excalidraw]]\nnext', 25, links, [livePreview]);
+    const image = await vi.waitFor(() => {
+      const shown = view.contentDOM.querySelector('img.note-embed-drawing');
+      expect(shown).not.toBeNull();
+      return shown as HTMLElement;
+    });
+
+    // A browser finds no position of the text under a picture: the preview's own place says where it is.
+    vi.spyOn(view, 'posAtCoords').mockReturnValue(null);
+
+    // Act
+    const event = new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true });
+    image.dispatchEvent(event);
+
+    // Assert
+    expect(links.follow).toHaveBeenCalledWith({ path: 'Plan.excalidraw', subpath: null });
+    expect(event.defaultPrevented).toBe(true);
+  });
+
+  it("given a drawing shown, when the theme switches, then it is drawn again in the new theme's colors", async () => {
+    // Arrange
+    const theming = new Compartment();
+    const view = editor('![[Plan.excalidraw]]\nnext', 25, withDrawings(), [
+      livePreview,
+      theming.of(diagramTheme.of('light')),
+    ]);
+    await vi.waitFor(() => {
+      expect(view.contentDOM.querySelector('img.note-embed-drawing')).not.toBeNull();
+    });
+
+    // Act
+    view.dispatch({ effects: theming.reconfigure(diagramTheme.of('dark')) });
+
+    // Assert
+    await vi.waitFor(() => {
+      expect(renderDrawingSvg).toHaveBeenCalledWith(expect.anything(), 'dark');
+    });
+  });
+
+  it('given the vault files read anew, when the editor is given them, then the drawing is shown again from its file', async () => {
+    // Arrange
+    const links = withDrawings();
+    const linking = new Compartment();
+    const read = vi.fn(() => Promise.resolve(DRAWING.slice()));
+    const view = editor('![[Plan.excalidraw]]\nnext', 25, links, [livePreview, linking.of([])]);
+    await vi.waitFor(() => {
+      expect(view.contentDOM.querySelector('img.note-embed-drawing')).not.toBeNull();
+    });
+
+    // Act
+    view.dispatch({ effects: linking.reconfigure(noteLinks.of({ ...links, files: { read } })) });
+
+    // Assert
+    await vi.waitFor(() => {
+      expect(read).toHaveBeenCalledWith('Sketches/Plan.excalidraw');
+    });
+  });
+
+  it('given an embed of a drawing not in the vault, when shown, then it stays a link marked as not in the vault (AF-03)', () => {
+    // Act
+    const view = editor('![[Gone.excalidraw]]\nnext', 25, withDrawings(), [livePreview]);
+
+    // Assert
+    expect(view.contentDOM.querySelector('img.note-embed-drawing')).toBeNull();
+    const link = view.contentDOM.querySelector('.cm-wikilink-missing');
+    expect(link?.getAttribute('title')).toBe('“Gone.excalidraw” is not in the vault');
   });
 });

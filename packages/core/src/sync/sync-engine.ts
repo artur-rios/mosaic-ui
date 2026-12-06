@@ -18,6 +18,7 @@ import type { LiveConnection, Unsubscribe } from '../remotes/live-connection';
 import type { ItemRevision, Remote } from '../remotes/remote';
 import { randomUuid } from '../vault/content-keys';
 import { ATTACHMENT_KIND } from '../notes/attachments';
+import { DRAWING_KIND } from '../notes/drawings';
 import { decryptItem, encryptItem, encryptedItemSize, ItemUnreadableError, type ItemPlaintext } from './item-envelope';
 import { BUILT_IN_ITEM_KINDS, mergeItems, type ItemKinds } from './item-merge';
 import { checkRevision } from './revision-check';
@@ -196,13 +197,13 @@ function isOffline(error: unknown): boolean {
 }
 
 /**
- * The name of an item's conflict copy (UC-16): `<name> <tag>`, the tag before an attachment's extension, so the copy
- * stays a file of its type in the vault folder.
+ * The name of an item's conflict copy (UC-16): `<name> <tag>`, the tag before an attachment's or a drawing's extension,
+ * so the copy stays a file of its type in the vault folder.
  */
 function conflictCopyItemName(item: LocalItem, tag: string): string {
   const slash = item.name.lastIndexOf('/');
   const dot = item.name.lastIndexOf('.');
-  if (item.kind === ATTACHMENT_KIND && dot > slash + 1) {
+  if ((item.kind === ATTACHMENT_KIND || item.kind === DRAWING_KIND) && dot > slash + 1) {
     return `${item.name.slice(0, dot)} ${tag}${item.name.slice(dot)}`;
   }
   return `${item.name} ${tag}`;
