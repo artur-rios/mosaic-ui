@@ -437,6 +437,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `mosaic drawing create <name> [--folder <folder>]` makes an empty drawing and syncs once (`--json`:
   `{"itemId","path","synced"}`), and `mosaic drawing list` lists the vault's drawings after one sync (`--json`:
   `{"drawings":[{"path","itemId"}]}`). Drawings are drawn in the app. An agent device is refused.
+- `mosaic drawing export <drawing> --format png|svg [--output <file>] [--force]` (UC-27) writes a drawing of the vault
+  as an image after one sync: Excalidraw's SVG, light, with its fonts written in, or a PNG of it at twice its size
+  (`--json`: `{"path","format","output","bytes"}`). The executable draws it itself, with Excalidraw under jsdom and
+  resvg, and holds Excalidraw's Latin fonts, their TrueType copies made at build time with Excalidraw's own WOFF2
+  decoder, and resvg's WebAssembly: nothing is fetched, and the build fails if the renderer names a CDN. It holds no
+  CJK font, so Chinese, Japanese or Korean text is left out of a PNG. An existing file is replaced only with
+  `--force` (exit 2, `output-exists`); an invalid drawing exits 4 (`drawing-invalid`). An agent device is refused.
+  The renderer is a bundle of its own in the executable, loaded by this command alone, so the others start as fast as
+  before. The CLI now depends on jsdom 31.0.1, @excalidraw/excalidraw 0.18.1, React 19.3.1 and @resvg/resvg-wasm
+  2.6.2.
 - Exporting a diagram or a drawing (UC-27): Export, on a Mermaid diagram drawn in live preview or read mode and on the
   drawing's canvas, saves it as a PNG or an SVG image. A diagram's image is the SVG the note shows, in the theme it
   shows in and on that theme's background, named after the note (`Plan diagram.svg`); its PNG is drawn at twice its
