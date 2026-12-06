@@ -106,7 +106,11 @@ const DRAGGED_PATH = 'application/x-mosaic-path';
 
 interface TreeActions {
   onOpen: (path: string) => void;
+  /** Opens a drawing in the canvas (UC-26, FR-DG-05). */
+  onOpenDrawing: (path: string) => void;
   onCreateIn: (folder: string) => void;
+  /** Opens the new-drawing form for a folder (UC-26 step 1). */
+  onCreateDrawingIn: (folder: string) => void;
   onNewFolderIn: (folder: string) => void;
   onRename: (path: string) => void;
   onMove: (path: string) => void;
@@ -228,6 +232,16 @@ function FolderItem({ folder, actions }: { folder: VaultTreeFolder; actions: Tre
           <button
             type="button"
             className="notes-new-here"
+            aria-label={`New drawing in ${folder.path}`}
+            onClick={() => {
+              actions.onCreateDrawingIn(folder.path);
+            }}
+          >
+            New drawing here
+          </button>
+          <button
+            type="button"
+            className="notes-new-here"
             aria-label={`New folder in ${folder.path}`}
             onClick={() => {
               actions.onNewFolderIn(folder.path);
@@ -262,6 +276,18 @@ function FolderContents({ folder, actions }: { folder: VaultTreeFolder; actions:
               {...draggable(file.path)}
               onClick={() => {
                 actions.onOpen(file.path);
+              }}
+            >
+              {file.name}
+            </button>
+          ) : file.drawing === true ? (
+            <button
+              type="button"
+              className="notes-file-name notes-drawing-name"
+              aria-label={`Open the drawing ${file.path}`}
+              {...draggable(file.path)}
+              onClick={() => {
+                actions.onOpenDrawing(file.path);
               }}
             >
               {file.name}
@@ -479,6 +505,70 @@ function OrganizePane({ form, store }: { form: OrganizeForm; store: StoreApi<Not
  * Steps 1–3 and both alternative flows: the note's name and folder, its template, and the templates folder to choose
  * when none is set (AF-02). The form stays open, saying why, until the note is created (AF-01).
  */
+/** A new drawing (UC-26 step 1): its name, checked as a note's (AF-01), and its folder, the top of the vault by default. */
+function NewDrawingForm({ store }: { store: StoreApi<NotesState> }) {
+  const creating = useStore(store, (state) => state.creatingDrawing);
+  const folders = useStore(store, (state) => state.folders);
+  const problem = useStore(store, (state) => state.drawingProblem);
+  const busy = useStore(store, (state) => state.busy);
+  const createDrawing = useStore(store, (state) => state.createDrawing);
+  const cancel = useStore(store, (state) => state.cancelCreatingDrawing);
+  const [name, setName] = useState('');
+  const [folder, setFolder] = useState(creating?.folder ?? '');
+  const id = useId();
+
+  return (
+    <form
+      aria-label="New drawing"
+      className="notes-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void createDrawing({ name, folder });
+      }}
+    >
+      <h2>New drawing</h2>
+      <div className="field">
+        <label htmlFor={`${id}-name`}>Name</label>
+        <input
+          id={`${id}-name`}
+          type="text"
+          autoComplete="off"
+          value={name}
+          autoFocus
+          onChange={(event) => {
+            setName(event.target.value);
+          }}
+        />
+      </div>
+      <div className="field">
+        <label htmlFor={`${id}-folder`}>Folder</label>
+        <input
+          id={`${id}-folder`}
+          type="text"
+          autoComplete="off"
+          list={`${id}-folders`}
+          placeholder="The top of the vault"
+          value={folder}
+          onChange={(event) => {
+            setFolder(event.target.value);
+          }}
+        />
+        <datalist id={`${id}-folders`}>
+          {folders.map((path) => (
+            <option key={path} value={path} />
+          ))}
+        </datalist>
+      </div>
+      <OrganizeFooter
+        problem={problem}
+        busy={busy}
+        cancel={cancel}
+        submit={busy ? 'Creating…' : 'Create the drawing'}
+      />
+    </form>
+  );
+}
+
 function NewNoteForm({ store }: { store: StoreApi<NotesState> }) {
   const creating = useStore(store, (state) => state.creating);
   const folders = useStore(store, (state) => state.folders);
@@ -748,6 +838,7 @@ function OpenNoteView({
   const attachProblem = useStore(store, (state) => state.attachProblem);
   const attach = useStore(store, (state) => state.attach);
   const readFile = useStore(store, (state) => state.readFile);
+  const embedsVersion = useStore(store, (state) => state.embedsVersion);
   const edit = useStore(store, (state) => state.edit);
   const flush = useStore(store, (state) => state.flush);
   const follow = useStore(store, (state) => state.follow);
@@ -756,8 +847,13 @@ function OpenNoteView({
   const pinned = useStore(store, (state) => state.pinned.some((each) => each.path === note.path));
   const togglePin = useStore(store, (state) => state.togglePin);
   const article = useRef<HTMLElement>(null);
-  // Embeds of the vault's images and PDFs are read from the vault (UC-23 step 3).
-  const files = useMemo<EmbedFiles>(() => ({ read: readFile }), [readFile]);
+  // Embeds of the vault's images, PDFs and drawings are read from the vault (UC-23 step 3), anew when one changed on
+  // another device, so a drawing's preview follows it (UC-26 step 3).
+  const files = useMemo<EmbedFiles>(
+    () => ({ read: readFile }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [readFile, embedsVersion],
+  );
   const links = useMemo<NoteEditorLinks>(
     () => ({
       source: note.path,
@@ -936,11 +1032,14 @@ export function NotesScreen({
   store,
   search,
   theme = 'light',
+  onOpenDrawing,
 }: {
   store: StoreApi<NotesState>;
   search?: StoreApi<SearchState>;
-  /** The app's theme, whose colors the notes' diagrams are drawn in (UC-25). */
+  /** The app's theme, whose colors the notes' diagrams and drawings' previews are drawn in (UC-25, UC-26). */
   theme?: Theme;
+  /** Opens a drawing in the canvas (UC-26, FR-DG-05): the app's route to it. */
+  onOpenDrawing?: (path: string) => void;
 }) {
   const available = useStore(store, (state) => state.available);
   const tree = useStore(store, (state) => state.tree);
@@ -956,6 +1055,11 @@ export function NotesScreen({
   const open = useStore(store, (state) => state.open);
   const load = useStore(store, (state) => state.load);
   const startCreating = useStore(store, (state) => state.startCreating);
+  const creatingDrawing = useStore(store, (state) => state.creatingDrawing);
+  const startCreatingDrawing = useStore(store, (state) => state.startCreatingDrawing);
+  const openDrawing = useStore(store, (state) => state.openDrawing);
+  const drawingToOpen = useStore(store, (state) => state.drawingToOpen);
+  const drawingOpened = useStore(store, (state) => state.drawingOpened);
   const startNewFolder = useStore(store, (state) => state.startNewFolder);
   const startRename = useStore(store, (state) => state.startRename);
   const startMove = useStore(store, (state) => state.startMove);
@@ -967,6 +1071,15 @@ export function NotesScreen({
   useEffect(() => {
     void load();
   }, [load]);
+
+  // A drawing asked to open (from the tree, a link or its preview, or just created) opens in the canvas.
+  useEffect(() => {
+    if (drawingToOpen === null || onOpenDrawing === undefined) {
+      return;
+    }
+    drawingOpened();
+    onOpenDrawing(drawingToOpen.path);
+  }, [drawingToOpen, drawingOpened, onOpenDrawing]);
 
   // Typing waiting to be saved is saved when the notes close, or the page is hidden or left (UC-19 step 3).
   useEffect(() => {
@@ -996,7 +1109,9 @@ export function NotesScreen({
 
   const actions: TreeActions = {
     onOpen: (path) => void openNote(path),
+    onOpenDrawing: (path) => void openDrawing(path),
     onCreateIn: startCreating,
+    onCreateDrawingIn: startCreatingDrawing,
     onNewFolderIn: startNewFolder,
     onRename: startRename,
     onMove: startMove,
@@ -1034,6 +1149,14 @@ export function NotesScreen({
                 <button
                   type="button"
                   onClick={() => {
+                    startCreatingDrawing('');
+                  }}
+                >
+                  New drawing
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
                     startNewFolder('');
                   }}
                 >
@@ -1067,8 +1190,9 @@ export function NotesScreen({
         </div>
         <div className="notes-pane">
           {creating === null ? null : <NewNoteForm key={`${creating.folder}\n${creating.name ?? ''}`} store={store} />}
+          {creatingDrawing === null ? null : <NewDrawingForm key={creatingDrawing.folder} store={store} />}
           {organizing === null ? null : <OrganizePane form={organizing} store={store} />}
-          {creating === null && organizing === null && open !== null ? (
+          {creating === null && creatingDrawing === null && organizing === null && open !== null ? (
             <OpenNoteView
               key={open.path}
               note={open}

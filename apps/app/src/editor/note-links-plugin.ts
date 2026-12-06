@@ -91,12 +91,27 @@ function wikiLinkNode(links: ReadModeLinks | null, link: NoteLink): PhrasingCont
   const text = shownText(link);
   const target =
     links === null || !link.embed || link.path === '' ? null : links.targets.resolve(link.path, links.source);
-  if (target !== null && (embedKindOf(target) === 'image' || embedKindOf(target) === 'pdf')) {
+  const kind = target === null ? null : embedKindOf(target);
+  if (target !== null && (kind === 'image' || kind === 'pdf' || kind === 'drawing')) {
+    const name = target.slice(target.lastIndexOf('/') + 1);
     return {
       type: 'link',
       url: '',
-      children: [{ type: 'text', value: target.slice(target.lastIndexOf('/') + 1) }],
-      data: { hName: EMBED_ELEMENT, hProperties: { dataEmbedPath: target } },
+      children: [{ type: 'text', value: name }],
+      data: {
+        hName: EMBED_ELEMENT,
+        // A drawing's preview is a link to it: following it opens the drawing (UC-26 step 3).
+        hProperties:
+          kind === 'drawing'
+            ? {
+                dataEmbedPath: target,
+                dataNoteLink: target,
+                role: 'link',
+                tabIndex: 0,
+                ariaLabel: `Open the drawing ${name}`,
+              }
+            : { dataEmbedPath: target },
+      },
     };
   }
   return {

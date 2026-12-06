@@ -332,8 +332,9 @@ export function NoteEditor({
         linking.current.reconfigure(linkSettings(callbacks.current.links, mode, callbacks)),
       ],
     });
-    // The callbacks are read through their ref: only what the links resolve against reconfigures them.
-  }, [mode, links?.source, links?.targets]);
+    // The callbacks are read through their ref: only what the links resolve against, and the files embeds show (given
+    // anew when one changed), reconfigure them.
+  }, [mode, links?.source, links?.targets, links?.files]);
 
   useEffect(() => {
     // A theme switch draws the diagrams again in its colors (UC-25 AF-02).
