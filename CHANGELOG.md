@@ -455,3 +455,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   version downloads it. Save to the vault adds it to the attachments folder instead, as an attachment that syncs,
   under an unused name and within the item limit. An invalid diagram offers no export. The installed apps' capability
   adds the save dialog (`dialog:allow-save`), which lets the app write the one file the User chose.
+
+### Fixed
+
+- On the web, adding an attachment, or anything else that lists the vault's files, no longer fails with "The vault
+  folder cannot be used right now." while a note is being saved or synced: Chromium lists a file's swap file
+  (`<name>.crswap`) while it is written and removes it when the write ends, and the vault now leaves swap files out
+  and passes over a file or folder removed while it lists them.

@@ -47,6 +47,14 @@ function isTypeMismatch(error: unknown): boolean {
 }
 
 /**
+ * Chromium's swap file for a file being written (`<name>.crswap`), which its folder lists while the writable is open,
+ * and which is gone once it is closed: never a file of the vault.
+ */
+function isSwapFile(name: string): boolean {
+  return name.endsWith('.crswap');
+}
+
+/**
  * The vault's files in the Origin Private File System, for the web version (FR-SY-18, FR-VK-23). A write goes
  * through a writable stream, which the browser keeps in a swap file until it is closed, so a reader sees the old
  * bytes or the new ones, never a part. A move is a copy and a removal: OPFS has no rename every browser offers.
@@ -208,13 +216,24 @@ export class OpfsVaultStore implements VaultStore {
     return false;
   }
 
+  /**
+   * Adds the files under `folder` to `entries`. The folder may change while it is listed, as the app writes, moves and
+   * syncs files meanwhile: a write's swap file is left out, and a file or folder removed after it was listed is not
+   * there any more.
+   */
   private async collect(folder: OpfsDirectoryHandle, prefix: string, entries: VaultEntry[]): Promise<void> {
     for await (const child of folder.values()) {
       const path = prefix === '' ? child.name : `${prefix}/${child.name}`;
-      if (child.kind === 'directory') {
-        await this.collect(child, path, entries);
-      } else if (isVaultPath(path)) {
-        entries.push(await this.entry(path, child));
+      try {
+        if (child.kind === 'directory') {
+          await this.collect(child, path, entries);
+        } else if (isVaultPath(path) && !isSwapFile(child.name)) {
+          entries.push(await this.entry(path, child));
+        }
+      } catch (error) {
+        if (!isMissing(error)) {
+          throw error;
+        }
       }
     }
   }

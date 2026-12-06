@@ -136,30 +136,35 @@ test('given a note, when an SVG is picked, an image pasted and a file dropped, t
     [...PNG],
   );
 
-  // Assert
+  // Assert: in the tree (a sync may show it there first) and in the note, where the cursor was.
   await expect(fileTree(a).getByText(/^Pasted image \d{14}\.png$/u)).toBeVisible(LIVE);
+  await expect
+    .poll(() => noteText(a, 'Ideas'))
+    .toMatch(/^!\[\[Pasted image \d{14}\.png\]\]one\ntwo!\[\[diagram\.svg\]\]$/u);
 
-  // Act: a file dropped onto the line "one".
-  const line = editorOf(a, 'Ideas')
-    .locator('.cm-line')
-    .filter({ hasText: /^.*one$/u });
-  const box = await line.boundingBox();
-  if (box === null) {
-    throw new Error('The line is not shown.');
-  }
-  const dropped = await a.evaluateHandle(
-    (bytes) => {
+  // Act: a file dropped onto the end of the line "one". The page above the note moves as sync says what it does, so
+  // the line is measured where the drop happens, in the same task.
+  await editorOf(a, 'Ideas').evaluate(
+    (editor, bytes) => {
+      const line = [...editor.querySelectorAll('.cm-line')].find((each) => each.textContent.endsWith('one'));
+      if (line === undefined) {
+        throw new Error('The line is not shown.');
+      }
+      const box = line.getBoundingClientRect();
       const data = new DataTransfer();
       data.items.add(new File([new Uint8Array(bytes)], 'drop.png', { type: 'image/png' }));
-      return data;
+      editor.dispatchEvent(
+        new DragEvent('drop', {
+          dataTransfer: data,
+          clientX: box.right - 2,
+          clientY: box.top + box.height / 2,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
     },
     [...PNG],
   );
-  await editorOf(a, 'Ideas').dispatchEvent('drop', {
-    dataTransfer: dropped,
-    clientX: box.x + box.width - 2,
-    clientY: box.y + box.height / 2,
-  });
 
   // Assert
   await expect(fileTree(a).getByText('drop.png', { exact: true })).toBeVisible(LIVE);
