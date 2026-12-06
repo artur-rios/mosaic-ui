@@ -1,4 +1,5 @@
 import { createContext, useContext } from 'react';
+import type { DrawingState } from '../stores/drawing-store';
 import type { StoreApi } from 'zustand/vanilla';
 
 import type { AccountState } from '../stores/account-store';
@@ -47,6 +48,8 @@ export interface AppStores {
   notes: StoreApi<NotesState>;
   /** The vault's search (UC-22). */
   search: StoreApi<SearchState>;
+  /** The drawing open in the canvas (UC-26). */
+  drawing: StoreApi<DrawingState>;
 }
 
 export interface AppContextValue {

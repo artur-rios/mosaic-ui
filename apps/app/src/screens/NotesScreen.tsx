@@ -67,6 +67,11 @@ const FAILURE: Readonly<Record<SaveFailure, string>> = {
   locked: "the vault's keys are not on this device: unlock the vault",
 };
 
+/** Why a file of the vault could not be written, as the notes and the drawing screens say it. */
+export function describeSaveFailure(failure: SaveFailure): string {
+  return FAILURE[failure];
+}
+
 /** Where the open note's saving stands, and why it failed (UC-19 AF-02). */
 export function describeSaving(note: Pick<OpenNote, 'saving' | 'failure'>): string {
   if (note.saving !== 'failed') {

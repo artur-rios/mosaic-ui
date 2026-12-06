@@ -43,6 +43,14 @@ export const RECOVER_VAULT_PATH = '/vault/recover';
 /** The vault's notes (UC-18): the file tree, creating a note and writing it. */
 export const NOTES_PATH = '/notes';
 
+/** A drawing open in the canvas (UC-26, FR-DG-05): its vault path in `?path=`. */
+export const DRAWING_PATH = '/drawing';
+
+/** The canvas route of the drawing at a vault path. */
+export function drawingPathOf(path: string): string {
+  return `${DRAWING_PATH}?${new URLSearchParams({ path }).toString()}`;
+}
+
 /** The account's devices (UC-14), from the account screen: the list, and removing another device. */
 export const DEVICES_PATH = '/devices';
 

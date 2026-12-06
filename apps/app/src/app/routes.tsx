@@ -1,10 +1,11 @@
-import type { RouteObject } from 'react-router';
+import { useLocation, useNavigate, useSearchParams, type RouteObject } from 'react-router';
 import { useStore } from 'zustand';
 
 import { AccountScreen } from '../screens/AccountScreen';
 import { AddDeviceScreen } from '../screens/AddDeviceScreen';
 import { CLOSE_ACCOUNT_PATH, CloseAccountScreen } from '../screens/CloseAccountScreen';
 import { DevicesScreen } from '../screens/DevicesScreen';
+import { DrawingScreen } from '../screens/DrawingScreen';
 import { GOOGLE_CALLBACK_PATH, GoogleCallbackScreen } from '../screens/GoogleCallbackScreen';
 import { HomeScreen } from '../screens/HomeScreen';
 import { InvitationScreen, VAULT_SETUP_PATH } from '../screens/InvitationScreen';
@@ -16,6 +17,8 @@ import {
   ADD_DEVICE_PATH,
   CHANGE_PASSPHRASE_PATH,
   DEVICES_PATH,
+  DRAWING_PATH,
+  drawingPathOf,
   NOTES_PATH,
   PAIR_DEVICE_PATH,
   PRIVACY_PATH,
@@ -111,7 +114,35 @@ function DevicesRoute() {
 function NotesRoute() {
   const { stores } = useAppContext();
   const theme = useStore(stores.theme, (state) => state.theme);
-  return <NotesScreen store={stores.notes} search={stores.search} theme={theme} />;
+  const navigate = useNavigate();
+  return (
+    <NotesScreen
+      store={stores.notes}
+      search={stores.search}
+      theme={theme}
+      onOpenDrawing={(path) => void navigate(drawingPathOf(path))}
+    />
+  );
+}
+
+/** A drawing in the canvas (UC-26); Close goes back to where it was opened from, else to the notes. */
+function DrawingRoute() {
+  const { stores } = useAppContext();
+  const theme = useStore(stores.theme, (state) => state.theme);
+  const [params] = useSearchParams();
+  const navigate = useNavigate();
+  const location = useLocation();
+  return (
+    <DrawingScreen
+      store={stores.drawing}
+      path={params.get('path')}
+      theme={theme}
+      onClose={() => {
+        // The first page this app opened has no page before it to go back to.
+        void (location.key === 'default' ? navigate(NOTES_PATH, { replace: true }) : navigate(-1));
+      }}
+    />
+  );
 }
 
 function SettingsRoute() {
@@ -143,6 +174,7 @@ export const appRoutes: RouteObject[] = [
       { path: ADD_DEVICE_PATH, element: <AddDeviceRoute /> },
       { path: PAIR_DEVICE_PATH, element: <PairDeviceRoute /> },
       { path: NOTES_PATH, element: <NotesRoute /> },
+      { path: DRAWING_PATH, element: <DrawingRoute /> },
       { path: SETTINGS_PATH, element: <SettingsRoute /> },
       { path: ACCOUNT_PATH, element: <AccountRoute /> },
       { path: CLOSE_ACCOUNT_PATH, element: <CloseAccountRoute /> },
