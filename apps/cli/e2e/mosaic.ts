@@ -26,6 +26,8 @@ export interface RunOptions {
   executable?: string;
   /** What standard input holds; without it, standard input stays open and empty. */
   input?: string;
+  /** The working folder: the tests' own by default. */
+  cwd?: string;
 }
 
 /**
@@ -41,7 +43,7 @@ export function mosaic(args: string[], home: string, options: RunOptions = {}): 
     const child = execFile(
       options.executable ?? executable,
       args,
-      { env, timeout: 20_000 },
+      { env, timeout: 20_000, ...(options.cwd === undefined ? {} : { cwd: options.cwd }) },
       (error, stdout, stderr) => {
         const code = (error as { code?: unknown } | null)?.code;
         resolve({ exitCode: typeof code === 'number' ? code : 0, stdout, stderr });
