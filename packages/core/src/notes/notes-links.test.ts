@@ -66,6 +66,8 @@ describe('noteForLink (UC-21 AF-01)', () => {
     { path: 'Version 1.2', source: 'Index.md', expected: { folder: '', name: 'Version 1.2' } },
     { path: '../Later', source: 'Index.md', expected: null },
     { path: 'photo.PNG', source: 'Index.md', expected: null },
+    // A missing drawing is not a note to create (UC-26 AF-03).
+    { path: 'Sketches/Plan.excalidraw', source: 'Index.md', expected: null },
     { path: 'Folder/', source: 'Index.md', expected: null },
     { path: '', source: 'Index.md', expected: null },
   ];

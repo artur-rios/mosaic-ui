@@ -1,5 +1,6 @@
 import { MosaicError } from '../errors';
 import { formatBytes } from '../sizes';
+import { isDrawingPath } from './drawings';
 import { entryNameProblem, FORBIDDEN_NAME_CHARACTERS, isNameTaken, MAX_NAME_BYTES } from './entry-names';
 import { linkText, type LinkTargets } from './links';
 
@@ -28,8 +29,11 @@ const MAX_EXTENSION_BYTES = 32;
  */
 const LINK_CHARACTERS: readonly string[] = ['#', '^', '[', ']'];
 
-/** What an embed shows inside the note: an image, a PDF, a note, or a link that opens the file (AF-03). */
-export type EmbedKind = 'image' | 'pdf' | 'note' | 'other';
+/**
+ * What an embed shows inside the note: an image, a PDF, a drawing's preview (UC-26 step 3), a note, or a link that opens
+ * the file (AF-03).
+ */
+export type EmbedKind = 'image' | 'pdf' | 'drawing' | 'note' | 'other';
 
 /** The media type of each extension shown inside notes, which its bytes are given as to the web view. */
 const MEDIA_TYPES: Readonly<Record<string, string>> = {
@@ -69,6 +73,9 @@ export function embedKindOf(path: string): EmbedKind {
   }
   if (extension === 'pdf') {
     return 'pdf';
+  }
+  if (isDrawingPath(path)) {
+    return 'drawing';
   }
   return Object.hasOwn(MEDIA_TYPES, extension) ? 'image' : 'other';
 }

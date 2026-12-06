@@ -3,6 +3,7 @@ import { and, asc, eq, inArray, isNotNull } from 'drizzle-orm';
 import { loadSodium } from '../crypto/sodium';
 import { fromBase64, sameBytes, toBase64, toHex } from '../encoding';
 import { ATTACHMENT_KIND } from '../notes/attachments';
+import { DRAWING_KIND } from '../notes/drawings';
 import { sameEntryName } from '../notes/entry-names';
 import { systemClock, type Clock } from '../platform/clock';
 import { VaultFileNotFoundError, VaultPathTakenError } from '../storage/errors';
@@ -71,18 +72,15 @@ export interface SyncItems {
 
 const CURSOR_KEY = 'sync.cursor';
 
-/**
- * The kinds whose body is a file of the vault folder: notes (UC-18) and attachments (UC-23). Drawings join them with
- * their use case (UC-26).
- */
-export const VAULT_FILE_KINDS: ReadonlySet<string> = new Set(['note', ATTACHMENT_KIND]);
+/** The kinds whose body is a file of the vault folder: notes (UC-18), attachments (UC-23) and drawings (UC-26). */
+export const VAULT_FILE_KINDS: ReadonlySet<string> = new Set(['note', ATTACHMENT_KIND, DRAWING_KIND]);
 
 /**
  * The kinds whose merge base keeps only its name (the System Requirements Document's §4.15: the merge base is for
  * notes): a file merges by keeping both versions (UC-16 AF-01), never by its bytes, so a second copy of them, perhaps
  * of many megabytes, would only weigh on the database.
  */
-const NAME_ONLY_BASE_KINDS: ReadonlySet<string> = new Set([ATTACHMENT_KIND]);
+const NAME_ONLY_BASE_KINDS: ReadonlySet<string> = new Set([ATTACHMENT_KIND, DRAWING_KIND]);
 
 /**
  * The kind of a folder the User made (UC-20): an item named by the folder's path, with no body, so that an empty folder
