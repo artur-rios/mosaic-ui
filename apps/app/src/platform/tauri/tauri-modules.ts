@@ -2,6 +2,7 @@
 // shell, so the web version's bundle loads none of it.
 import { invoke } from '@tauri-apps/api/core';
 import { appDataDir, documentDir, homeDir } from '@tauri-apps/api/path';
+import { save } from '@tauri-apps/plugin-dialog';
 import { exists, lstat, mkdir, readDir, readFile, remove, rename, writeFile } from '@tauri-apps/plugin-fs';
 import { fetch } from '@tauri-apps/plugin-http';
 import { isPermissionGranted, requestPermission, sendNotification } from '@tauri-apps/plugin-notification';
@@ -37,6 +38,9 @@ export function loadTauriModules(preferences: PreferenceStorage): TauriModules {
           : { version: update.version, downloadAndInstall: () => update.downloadAndInstall() };
       },
     },
+    saveDialog: (options) => save(options),
+    // The place the save dialog answered, which it let the page write (the fs plugin's scope): replaced, as the User chose.
+    writeChosenFile: (path, data) => writeFile(path, data),
     preferences,
   };
 }

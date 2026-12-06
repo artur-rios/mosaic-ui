@@ -1,13 +1,14 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "What the app's page may use on every platform: the device's database, its vault folder, the servers it syncs with, notifications, folder pickers, the links it opens and Google sign-in on Android.",
+  "description": "What the app's page may use on every platform: the device's database, its vault folder, the servers it syncs with, notifications, folder pickers, the save dialog for the images it exports (which lets the page write the one file chosen), the links it opens and Google sign-in on Android.",
   "windows": ["main"],
   "permissions": [
     "core:default",
     "sql:allow-load",
     "notification:default",
     "dialog:allow-open",
+    "dialog:allow-save",
     "deep-link:default",
     "mosaic-vault:default",
     "mosaic-google:default",

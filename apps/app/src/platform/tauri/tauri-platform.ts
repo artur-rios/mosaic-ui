@@ -7,6 +7,7 @@ import { createAndroidGoogleIdentity } from './android-google-identity';
 import { createDesktopGoogleIdentity } from './desktop-google-identity';
 import type { Invoke } from './invoke';
 import { openVaultFile } from './open-vault-file';
+import { saveFileWithDialog, type SaveDialog } from './save-file';
 import { SafVaultStore } from './saf-vault-store';
 import { TauriFsError, TauriFsVaultStore, type FsApi } from './tauri-fs-vault-store';
 import { TauriNotifier, type NotificationPlugin } from './tauri-notifier';
@@ -26,6 +27,10 @@ export interface TauriModules {
   fetch: (url: string, init: RequestInit & { maxRedirections?: number }) => Promise<Response>;
   /** The updater plugin; only the desktop apps use it. */
   updater: Updater;
+  /** The dialog plugin's save dialog: where the User chooses to save a file the app made (UC-27). */
+  saveDialog: SaveDialog;
+  /** Writes the file at the place the save dialog answered, replacing what is there. */
+  writeChosenFile: (path: string, data: Uint8Array) => Promise<void>;
   /** Where the app keeps its display preferences; on Android, the vault folder the user picked. */
   preferences: PreferenceStorage;
 }
@@ -81,6 +86,8 @@ export function createTauriPlatform(kind: 'desktop' | 'android', tauri: TauriMod
     notifier: new TauriNotifier(tauri.notification),
     // A file that is not a note opens in the system's app for it (UC-23 AF-03).
     openVaultFile: (vault, path) => openVaultFile(kind, tauri.invoke, vault, path),
+    // An image the app made is saved where the system's save dialog says (UC-27 step 2).
+    saveFile: (file) => saveFileWithDialog({ save: tauri.saveDialog, write: tauri.writeChosenFile }, file),
     googleIdentity({ webClientId, desktopClientId, desktopClientSecret }) {
       if (kind === 'android') {
         return webClientId === null ? null : createAndroidGoogleIdentity({ webClientId, invoke: tauri.invoke });

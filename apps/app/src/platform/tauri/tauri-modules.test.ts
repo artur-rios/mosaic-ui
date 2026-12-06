@@ -16,6 +16,7 @@ vi.mock('@tauri-apps/plugin-fs', () => ({
   rename: vi.fn(),
   exists: vi.fn(),
 }));
+vi.mock('@tauri-apps/plugin-dialog', () => ({ save: vi.fn(() => Promise.resolve('/home/ada/Plan.png')) }));
 vi.mock('@tauri-apps/plugin-http', () => ({ fetch: vi.fn() }));
 vi.mock('@tauri-apps/plugin-updater', () => ({ check: vi.fn() }));
 vi.mock('@tauri-apps/plugin-notification', () => ({
@@ -64,5 +65,27 @@ describe('loadTauriModules', () => {
     expect(found?.version).toBe('2.0.0');
     expect(downloadAndInstall).toHaveBeenCalledOnce();
     expect(none).toBeNull();
+  });
+
+  it('given the save dialog, when an image is saved, then the place chosen is written, replacing what the User chose to replace (UC-27)', async () => {
+    // Arrange
+    const fs = await import('@tauri-apps/plugin-fs');
+    const dialog = await import('@tauri-apps/plugin-dialog');
+    const { loadTauriModules } = await import('./tauri-modules');
+    const modules = loadTauriModules(localStorage);
+    const options = {
+      title: 'Save the image',
+      defaultPath: 'Plan.png',
+      filters: [{ name: 'PNG image', extensions: ['png'] }],
+    };
+
+    // Act
+    const chosen = await modules.saveDialog(options);
+    await modules.writeChosenFile('/home/ada/Plan.png', new Uint8Array([2]));
+
+    // Assert
+    expect(chosen).toBe('/home/ada/Plan.png');
+    expect(dialog.save).toHaveBeenCalledWith(options);
+    expect(fs.writeFile).toHaveBeenLastCalledWith('/home/ada/Plan.png', new Uint8Array([2]));
   });
 });
