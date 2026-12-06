@@ -8,7 +8,7 @@ import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
-import { EXCALIDRAW_ASSETS_FOLDER, excalidrawAssets } from './scripts/excalidraw-assets';
+import { EXCALIDRAW_ASSETS_FOLDER, EXCALIDRAW_LOCALES_FOLDER, excalidrawAssets } from './scripts/excalidraw-assets';
 
 // Set by `tauri android dev` so that a device reaches the dev server over the network.
 const tauriDevHost = process.env.TAURI_DEV_HOST;
@@ -40,10 +40,11 @@ export default defineConfig({
         ],
       },
       workbox: {
-        // SQLite's WebAssembly is part of the app: cached with it. So are Excalidraw's fonts for Latin text, so a
-        // drawing shows offline (UC-26); its CJK font, Xiaolai (13 MB in 200 files), is cached as it is used instead.
+        // SQLite's WebAssembly is part of the app: cached with it. So are Excalidraw and its fonts for Latin text, so
+        // a drawing shows offline (UC-26); its CJK font, Xiaolai (13 MB in 200 files), is cached as it is used instead.
         globPatterns: ['**/*.{js,css,html,svg,png,wasm,webmanifest,woff2}'],
-        globIgnores: [`${EXCALIDRAW_ASSETS_FOLDER}/fonts/Xiaolai/**`],
+        // Excalidraw's languages other than English are never loaded: not cached either.
+        globIgnores: [`${EXCALIDRAW_ASSETS_FOLDER}/fonts/Xiaolai/**`, `${EXCALIDRAW_LOCALES_FOLDER}/**`],
         runtimeCaching: [
           {
             urlPattern: ({ sameOrigin, url }) =>

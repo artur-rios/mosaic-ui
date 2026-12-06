@@ -101,6 +101,34 @@ describe('withOwnFallback', () => {
   );
 });
 
+describe('excalidrawAssets chunk names', () => {
+  type ChunkFileNames = (chunk: { facadeModuleId: string | null }) => string;
+
+  function chunkFileNames(): ChunkFileNames {
+    const plugin = excalidrawAssets({ dist: '/nowhere' });
+    const config = (
+      plugin.config as () => { build: { rolldownOptions: { output: { chunkFileNames: ChunkFileNames } } } }
+    )();
+    return config.build.rolldownOptions.output.chunkFileNames;
+  }
+
+  it.each([
+    [
+      '/x/node_modules/@excalidraw/excalidraw/dist/prod/locales/ko-KR-MTYHY66A.js',
+      'assets/excalidraw-locales/[name]-[hash].js',
+    ],
+    ['/x/node_modules/@excalidraw/excalidraw/dist/prod/locales/en-B4ZKOASM.js', 'assets/[name]-[hash].js'],
+    ['/x/node_modules/@excalidraw/excalidraw/dist/prod/locales/percentages-BXMCSKIN.js', 'assets/[name]-[hash].js'],
+    ['/x/src/drawings/DrawingCanvas.tsx', 'assets/[name]-[hash].js'],
+  ])('given the chunk of %s, when named, then it is %s: languages the app never shows are kept apart', (id, name) => {
+    expect(chunkFileNames()({ facadeModuleId: id })).toBe(name);
+  });
+
+  it('given a chunk of no module, when named, then it is named as Vite names it', () => {
+    expect(chunkFileNames()({ facadeModuleId: null })).toBe('assets/[name]-[hash].js');
+  });
+});
+
 describe('excalidrawAssets', () => {
   it("given a chunk of Excalidraw, when transformed, then its fallback is the app's folder", () => {
     // Arrange

@@ -4,6 +4,7 @@
 // `excalidraw-assets/fonts/`, serves them from the package while developing, rewrites the CDN fallback to that same
 // folder of the app, and fails the build if any chunk still names a CDN: a newer Excalidraw that loads from elsewhere
 // stops the build rather than reach outside. The app points Excalidraw at the folder (src/drawings/excalidraw-assets.ts).
+// Excalidraw's languages but English go in a folder of their own, which the PWA leaves out of its cache.
 import { readdir, readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join, relative, sep } from 'node:path';
@@ -12,6 +13,25 @@ import type { Plugin } from 'vite';
 
 /** The app's folder of Excalidraw's assets: what `window.EXCALIDRAW_ASSET_PATH` names, from the app's origin. */
 export const EXCALIDRAW_ASSETS_FOLDER = 'excalidraw-assets';
+
+/**
+ * Where the chunks of Excalidraw's languages go, but English's: the app shows Excalidraw in English (`langCode`), so
+ * they are never loaded, and the PWA does not cache them (vite.config.ts).
+ */
+export const EXCALIDRAW_LOCALES_FOLDER = 'assets/excalidraw-locales';
+
+/** Vite's own name for a chunk. */
+const CHUNK_NAME = 'assets/[name]-[hash].js';
+
+/** A language's module of Excalidraw, but English's and the list of languages' completeness. */
+const UNUSED_LOCALE = /\/@excalidraw\/excalidraw\/dist\/[a-z]+\/locales\/(?!en-|percentages-)[^/]+\.js$/u;
+
+/** The file name of a chunk whose first module is `facadeModuleId`. */
+function chunkFileName({ facadeModuleId }: { facadeModuleId: string | null }): string {
+  return facadeModuleId !== null && UNUSED_LOCALE.test(facadeModuleId.split(sep).join('/'))
+    ? `${EXCALIDRAW_LOCALES_FOLDER}/[name]-[hash].js`
+    : CHUNK_NAME;
+}
 
 /** Addresses of CDNs that no built chunk may name. */
 const CDN = /https:\/\/(?:esm\.sh|unpkg\.com|cdn\.jsdelivr\.net)\//u;
@@ -55,6 +75,9 @@ export function excalidrawAssets({ dist = excalidrawDistFolder() }: ExcalidrawAs
   let rewritten = false;
   return {
     name: 'mosaic:excalidraw-assets',
+    config() {
+      return { build: { rolldownOptions: { output: { chunkFileNames: chunkFileName } } } };
+    },
     transform(code, id) {
       if (!id.includes('@excalidraw/excalidraw/dist/')) {
         return null;
