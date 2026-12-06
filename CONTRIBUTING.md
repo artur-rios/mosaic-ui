@@ -87,7 +87,11 @@ version: one of Excalidraw's dependencies (`@radix-ui/react-tabs` 1.0.2) still a
 otherwise install beside the app's; move the overrides with `react` and `react-dom` in `apps/app/package.json`.
 `@excalidraw/excalidraw` is the drawings' canvas: before moving it to a new version, check that the build still finds
 its font fallback to rewrite (`apps/app/scripts/excalidraw-assets.ts` fails the build otherwise) and that
-`@excalidraw/mermaid-to-excalidraw` is still the package `vite.config.ts` aliases away.
+`@excalidraw/mermaid-to-excalidraw` is still the package `vite.config.ts` aliases away. That package, and Mermaid
+with it, is never installed: the workspace `apps/app/stubs/no-mermaid-to-excalidraw` has its name and the version
+Excalidraw asks for, so npm links it instead; give it the new version when Excalidraw asks for another
+(`src/drawings/no-mermaid.test.ts` fails otherwise). The root `package.json` also overrides Excalidraw's `nanoid`
+with the latest 3.x: Excalidraw 0.18.1 pins 3.3.3, which has known advisories.
 
 ## Branches and pull requests
 

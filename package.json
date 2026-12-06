@@ -11,7 +11,8 @@
   "workspaces": [
     "packages/core",
     "apps/app",
-    "apps/cli"
+    "apps/cli",
+    "apps/app/stubs/no-mermaid-to-excalidraw"
   ],
   "scripts": {
     "lint": "eslint . && prettier --check .",
@@ -40,6 +41,9 @@
   },
   "overrides": {
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "@excalidraw/excalidraw": {
+      "nanoid": "3.3.20"
+    }
   }
 }

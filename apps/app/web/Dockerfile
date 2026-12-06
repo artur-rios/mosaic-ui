@@ -20,6 +20,7 @@ COPY package.json package-lock.json ./
 COPY packages/core/package.json packages/core/
 COPY apps/app/package.json apps/app/
 COPY apps/cli/package.json apps/cli/
+COPY apps/app/stubs/no-mermaid-to-excalidraw/package.json apps/app/stubs/no-mermaid-to-excalidraw/
 RUN npm ci --no-audit --no-fund --ignore-scripts
 
 COPY tsconfig.base.json ./

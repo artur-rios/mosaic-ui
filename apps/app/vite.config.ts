@@ -73,6 +73,8 @@ export default defineConfig({
   envPrefix: ['VITE_', 'TAURI_ENV_'],
   resolve: {
     // Excalidraw's Mermaid conversion, and Mermaid with it, stay out of the app (UC-26): see src/drawings/no-mermaid.ts.
+    // npm installs a stand-in in its place (apps/app/stubs/no-mermaid-to-excalidraw); the alias keeps it out of the
+    // bundle even if the real package comes back with a new Excalidraw.
     alias: {
       '@excalidraw/mermaid-to-excalidraw': fileURLToPath(new URL('./src/drawings/no-mermaid.ts', import.meta.url)),
     },
