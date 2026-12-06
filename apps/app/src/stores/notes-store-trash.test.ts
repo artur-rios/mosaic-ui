@@ -158,13 +158,50 @@ describe('createNotesStore trash (UC-50)', () => {
     await engine.setTrashed(itemId, new Date('2027-01-14T09:00:00.000Z'));
 
     // Act
-    sync.heard({ itemId, kind: 'note', name: 'Plan.md', by: 'Phone', trashed: true });
+    sync.heard({ itemId, kind: 'note', name: 'Plan.md', by: 'Phone', trashed: true, cameBack: false });
     await notesStore.getState().flush();
 
     // Assert
     expect(notesStore.getState().open).toBeNull();
-    expect(notesStore.getState().trashedNotice).toEqual({ path: 'Plan.md', by: 'Phone' });
+    expect(notesStore.getState().trashNotice).toEqual({ kind: 'trashed', path: 'Plan.md', by: 'Phone' });
     expect(await vault.list()).toEqual([]);
+  });
+});
+
+describe('createNotesStore when a deletion meets an edit (UC-50: the edit wins)', () => {
+  it('given typing waiting in the open note, when another device put it in the Trash, then the typing is saved and brings the same note back, still open', async () => {
+    // Arrange
+    const sync = new FakeSync();
+    const itemId = await note('Plan.md', 'old\n');
+    const notesStore = await loaded(sync);
+    await notesStore.getState().openNote('Plan.md');
+    notesStore.getState().edit('typed\n');
+    await engine.setTrashed(itemId, new Date('2027-01-14T09:00:00.000Z'));
+    expect(await vault.list()).toEqual([]);
+
+    // Act
+    sync.heard({ itemId, kind: 'note', name: 'Plan.md', by: 'Phone', trashed: true, cameBack: false });
+    await notesStore.getState().flush();
+
+    // Assert
+    expect(notesStore.getState().open).toMatchObject({ path: 'Plan.md', text: 'typed\n', saving: 'saved' });
+    expect(notesStore.getState().trashNotice).toBeNull();
+    expect(await items.get(itemId)).toMatchObject({ trashedAt: null, pending: true });
+    expect(decoder.decode(await vault.read('Plan.md'))).toBe('typed\n');
+    expect(await trash.list()).toEqual([]);
+  });
+
+  it('given a note deleted here, when another device edited it meanwhile and it comes back, then the notes say so, naming that device', async () => {
+    // Arrange
+    const sync = new FakeSync();
+    const itemId = await note('Work/Plan.md');
+    const notesStore = await loaded(sync);
+
+    // Act
+    sync.heard({ itemId, kind: 'note', name: 'Work/Plan.md', by: 'Phone', trashed: false, cameBack: true });
+
+    // Assert
+    expect(notesStore.getState().trashNotice).toEqual({ kind: 'came-back', path: 'Work/Plan.md', by: 'Phone' });
   });
 });
 
@@ -199,7 +236,7 @@ describe('createDrawingStore trash (UC-50)', () => {
     await engine.setTrashed(itemId, new Date('2027-01-14T09:00:00.000Z'));
 
     // Act
-    sync.heard({ itemId, kind: 'drawing', name: 'Sketch.excalidraw', by: 'Phone', trashed: true });
+    sync.heard({ itemId, kind: 'drawing', name: 'Sketch.excalidraw', by: 'Phone', trashed: true, cameBack: false });
     await drawingStore.getState().flush();
 
     // Assert

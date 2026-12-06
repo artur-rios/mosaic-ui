@@ -87,8 +87,13 @@ export type Organized =
   | { action: 'renamed' | 'moved'; from: string; to: string; links: number; notes: number }
   | { action: 'trashed'; kind: EntryKind; path: string; files: number; folders: number };
 
-/** The open note another device put in the Trash (UC-50), which closed: its path, and the device's name. */
-export interface TrashedNotice {
+/**
+ * What another device's change did about the Trash (UC-50), said by the notes: it put the open note there, which closed
+ * (`trashed`); or it changed a note, drawing or file deleted here, which came back, a change winning over a deletion
+ * (`came-back`). With its path then, and that device's name.
+ */
+export interface TrashNotice {
+  kind: 'trashed' | 'came-back';
   path: string;
   by: string;
 }
@@ -204,7 +209,7 @@ export interface NotesState {
   /** Why the last pin action did nothing. */
   pinProblem: NotesProblem | null;
   /** The open note another device put in the Trash (UC-50), said where it was. */
-  trashedNotice: TrashedNotice | null;
+  trashNotice: TrashNotice | null;
   /** The new-drawing form's folder while it is open (UC-26 step 1). */
   creatingDrawing: { folder: string } | null;
   /** Why the drawing was not created (AF-01). */
@@ -555,7 +560,13 @@ export function createNotesStore({
       const by = options.by ?? ANOTHER_APP;
       set({ open: { ...open, saving: open.saving === 'unsaved' ? 'saving' : open.saving } });
       try {
-        const result = await service.save({ path: open.path, base, next: base.withText(sent), by });
+        const result = await service.save({
+          path: open.path,
+          base,
+          next: base.withText(sent),
+          by,
+          itemId: open.itemId,
+        });
         const quiet = options.quiet === true && result.outcome !== 'conflict-copy';
         await settle(service, open.path, sent, quiet ? { ...result, outcome: 'saved' } : result, by);
       } catch (error) {
@@ -671,7 +682,7 @@ export function createNotesStore({
       pinned: [],
       pinChange: null,
       pinProblem: null,
-      trashedNotice: null,
+      trashNotice: null,
       creatingDrawing: null,
       drawingProblem: null,
       drawingToOpen: null,
@@ -791,7 +802,7 @@ export function createNotesStore({
         if (notes === null || get().busy) {
           return false;
         }
-        set({ busy: true, organizeProblem: null, organized: null, pinChange: null, trashedNotice: null });
+        set({ busy: true, organizeProblem: null, organized: null, pinChange: null, trashNotice: null });
         try {
           // The typing is saved first, so the Trash keeps the note as it was written.
           await get().flush();
@@ -885,7 +896,7 @@ export function createNotesStore({
           return;
         }
         await get().flush();
-        set({ linkNotice: null, trashedNotice: null, reading: at === undefined ? false : get().reading });
+        set({ linkNotice: null, trashNotice: null, reading: at === undefined ? false : get().reading });
         try {
           await show(notes(), path, at);
           set({ loadProblem: null });
@@ -1089,7 +1100,7 @@ export function createNotesStore({
           pinned: [],
           pinChange: null,
           pinProblem: null,
-          trashedNotice: null,
+          trashNotice: null,
           creatingDrawing: null,
           drawingProblem: null,
           drawingToOpen: null,
@@ -1101,13 +1112,13 @@ export function createNotesStore({
         if (open === null || (change.itemId !== open.itemId && change.name !== open.path)) {
           return;
         }
-        if (change.trashed) {
-          // Put in the Trash on another device (UC-50): the note closes, what was saved of it in the Trash; nothing is
-          // saved back, which would make it again.
+        if (change.trashed && open.saving !== 'unsaved') {
+          // Put in the Trash on another device (UC-50): the note closes, what was saved of it in the Trash. Typing still
+          // waiting is saved instead, which brings it back: a change wins over a deletion.
           clearTimeout(saveTimer);
           saveTimer = undefined;
           base = null;
-          set({ open: null, backlinks: null, trashedNotice: { path: open.path, by: change.by } });
+          set({ open: null, backlinks: null, trashNotice: { kind: 'trashed', path: open.path, by: change.by } });
           return;
         }
         if (change.name !== open.path) {
@@ -1121,6 +1132,10 @@ export function createNotesStore({
   });
   // A change of another device applied to the open note is taken into the editor (AF-01).
   sync?.onRemoteChange((change) => {
+    if (change.cameBack) {
+      // Deleted here, and changed on another device meanwhile: it came back (UC-50), which the notes say.
+      store.setState({ trashNotice: { kind: 'came-back', path: change.name, by: change.by } });
+    }
     if (change.kind === 'note') {
       store.getState().receive(change);
     } else if (change.kind === DRAWING_KIND || change.kind === ATTACHMENT_KIND) {

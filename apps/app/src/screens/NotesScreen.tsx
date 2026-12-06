@@ -32,6 +32,7 @@ import type {
   PinChangeShown,
   SaveFailure,
   SavingState,
+  TrashNotice,
 } from '../stores/notes-store';
 import type { ImageExportState } from '../stores/image-export-store';
 import type { SearchState } from '../stores/search-store';
@@ -113,6 +114,15 @@ export function describeOrganized(organized: Organized): string {
   return organized.links === 0
     ? done
     : `${done} ${plural(organized.links, 'link')} updated in ${plural(organized.notes, 'note')}.`;
+}
+
+/**
+ * A note, drawing or file deleted here that came back because another device changed it meanwhile (UC-50): named by its
+ * title, with that device's name, never its text.
+ */
+export function describeCameBack(notice: TrashNotice): string {
+  const name = notice.path.slice(notice.path.lastIndexOf('/') + 1).replace(/\.md$/iu, '');
+  return `“${name}” came back from the Trash: ${notice.by} edited it after it was deleted.`;
 }
 
 /** What the last pin action did (UC-24), said beside the tree. */
@@ -1108,7 +1118,7 @@ export function NotesScreen({
   const pinProblem = useStore(store, (state) => state.pinProblem);
   const togglePin = useStore(store, (state) => state.togglePin);
   const trash = useStore(store, (state) => state.trash);
-  const trashedNotice = useStore(store, (state) => state.trashedNotice);
+  const trashNotice = useStore(store, (state) => state.trashNotice);
   const open = useStore(store, (state) => state.open);
   const load = useStore(store, (state) => state.load);
   const startCreating = useStore(store, (state) => state.startCreating);
@@ -1236,6 +1246,11 @@ export function NotesScreen({
                   {describeProblem(pinProblem)}
                 </p>
               )}
+              {trashNotice?.kind === 'came-back' ? (
+                <p role="status" className="notes-organized">
+                  {describeCameBack(trashNotice)}
+                </p>
+              ) : null}
               {pinChange === null ? null : (
                 <p role="status" className="notes-organized">
                   {describePinChange(pinChange)}
@@ -1251,9 +1266,9 @@ export function NotesScreen({
           {creating === null ? null : <NewNoteForm key={`${creating.folder}\n${creating.name ?? ''}`} store={store} />}
           {creatingDrawing === null ? null : <NewDrawingForm key={creatingDrawing.folder} store={store} />}
           {organizing === null ? null : <OrganizePane form={organizing} store={store} />}
-          {open === null && trashedNotice !== null ? (
+          {open === null && trashNotice?.kind === 'trashed' ? (
             <p role="status" className="notes-notice">
-              {`${trashedNotice.by} moved “${trashedNotice.path}” to the Trash.`}
+              {`${trashNotice.by} moved “${trashNotice.path}” to the Trash.`}
             </p>
           ) : null}
           {creating === null && creatingDrawing === null && organizing === null && open !== null ? (

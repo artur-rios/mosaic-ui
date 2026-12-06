@@ -110,12 +110,29 @@ describe('NotesScreen deleting to the Trash (UC-50)', () => {
 
     // Act
     act(() => {
-      notesStore.getState().receive({ itemId, kind: 'note', name: 'Plan.md', by: 'Phone', trashed: true });
+      notesStore
+        .getState()
+        .receive({ itemId, kind: 'note', name: 'Plan.md', by: 'Phone', trashed: true, cameBack: false });
     });
 
     // Assert
     expect(await screen.findByText('Phone moved “Plan.md” to the Trash.')).toBeTruthy();
     expect(screen.queryByRole('heading', { name: 'Plan', level: 2 })).toBeNull();
+  });
+
+  it('given a note deleted here, when it comes back because another device edited it, then the tree says so, naming that device and the note, not its text', async () => {
+    // Arrange
+    const { notesStore } = await shown(['Plan.md', 'Work/Idea.md']);
+
+    // Act
+    act(() => {
+      notesStore.setState({ trashNotice: { kind: 'came-back', path: 'Work/Idea.md', by: 'Phone' } });
+    });
+
+    // Assert
+    expect(
+      within(files()).getByText('“Idea” came back from the Trash: Phone edited it after it was deleted.'),
+    ).toBeTruthy();
   });
 
   it.each([
