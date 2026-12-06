@@ -86,6 +86,11 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   Mermaid's syntax, Pele's own layout) in live preview, in place of the block while the cursor is elsewhere and below
   it while it is edited, and in read mode, in the theme's colors. Invalid text shows its error in the diagram's place.
   A diagram is an image of the SVG drawn on the device, so nothing in it runs or loads.
+- Drawings (UC-26): New drawing in the file tree makes an Excalidraw drawing, a `.excalidraw` file of the vault that
+  Excalidraw and Obsidian open as it is. It opens full screen on Excalidraw's canvas, in the app's theme, and is saved
+  as it is drawn; `![[name.excalidraw]]` in a note shows its preview, which opens it. Excalidraw and its fonts come
+  from the app (`apps/app/scripts/excalidraw-assets.ts` copies the fonts into the build and fails it if Excalidraw
+  would load anything from a CDN), and its AI, Mermaid, embed, library, collaboration and file tools are off.
 - The web version's image (`apps/app/web/Dockerfile`, built from the repository's root) serves the app, `/healthz`
   and the public pages: `/features`, `/prices`, `/terms`, `/refund-policy` and `/privacy`.
 
@@ -126,6 +131,8 @@ mosaic note attachments-folder Media
 mosaic note pin Projects/Plan --json
 mosaic note unpin Projects/Plan
 mosaic note pinned
+mosaic drawing create Plan --folder Sketches --json
+mosaic drawing list
 mosaic folder create Projects
 mosaic note move Idea Projects --json
 mosaic note rename Projects/Idea Plan
@@ -281,6 +288,12 @@ list the Today dashboard will show (`--json`: `{"notes":[{"itemId","path","title
 on any device or by another app, are removed first and that uploaded. An unreachable server leaves a change waiting
 with a `sync-pending` warning, and the list as this device last synced it with a `notes-out-of-date` warning. An agent
 device cannot pin notes.
+
+`mosaic drawing create <name>` makes an empty Excalidraw drawing, `<name>.excalidraw`, at the vault folder's top or in
+`--folder`, named as a note is (exit 2, `name-invalid`, when it cannot be), and syncs once (`--json`:
+`{"itemId","path","synced"}`). `mosaic drawing list` lists the vault's drawings by path after one sync (`--json`:
+`{"drawings":[{"path","itemId"}]}`, `itemId` null for a file another app put there not synced yet). Drawings are drawn in
+the app: the CLI does not edit them. An agent device cannot make or list drawings.
 
 `mosaic folder create <path>` makes an empty folder in the vault folder, its parents with it, and syncs once so every
 device has it (`--json`: `{"itemId","path","synced"}`). `mosaic note rename <note> <name>` and
