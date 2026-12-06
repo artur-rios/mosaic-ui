@@ -113,9 +113,22 @@ export function rehypeDiagrams() {
 /** The theme diagrams are drawn in (UC-25 AF-02); light where none is given. */
 export const DiagramThemeContext = createContext<Theme>('light');
 
-/** A Mermaid diagram drawn in place (UC-25 step 2), or its error (AF-01), drawn again when the theme switches (AF-02). */
+/** How a diagram is exported (UC-27 step 1), given its text; null where read mode offers no export. */
+export const DiagramExportContext = createContext<((source: string) => void) | null>(null);
+
+/**
+ * A Mermaid diagram drawn in place (UC-25 step 2), or its error (AF-01), drawn again when the theme switches (AF-02); a
+ * diagram drawn offers its export where read mode is given a way (UC-27 step 1).
+ */
 function NoteDiagram({ 'data-diagram-source': source = '' }: { 'data-diagram-source'?: string }) {
   const theme = useContext(DiagramThemeContext);
+  const exporting = useContext(DiagramExportContext);
+  // The export the diagram offers is the latest the context gives.
+  const latestExport = useRef(exporting);
+  useEffect(() => {
+    latestExport.current = exporting;
+  });
+  const offersExport = exporting !== null;
   const host = useRef<HTMLDivElement>(null);
   const shown = useRef<ShownDiagram | null>(null);
   useEffect(() => {
@@ -123,11 +136,16 @@ function NoteDiagram({ 'data-diagram-source': source = '' }: { 'data-diagram-sou
       return;
     }
     if (shown.current === null) {
-      shown.current = mountDiagram(host.current, source, theme);
+      shown.current = mountDiagram(
+        host.current,
+        source,
+        theme,
+        offersExport ? { onExport: (text) => latestExport.current?.(text) } : {},
+      );
     } else {
       shown.current.update(source, theme);
     }
-  }, [source, theme]);
+  }, [source, theme, offersExport]);
   useEffect(
     () => () => {
       shown.current?.destroy();

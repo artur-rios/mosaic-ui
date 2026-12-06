@@ -9,7 +9,7 @@ import { textChanges, type LinkTargets, type NoteHeading, type WritingMode } fro
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 
 import type { Theme } from '../theme/theme';
-import { diagramPreview, diagramTheme } from './diagram-preview';
+import { diagramExport, diagramPreview, diagramTheme } from './diagram-preview';
 import type { EmbedFiles } from './embeds';
 import { FORMATTING_ACTIONS, type FormattingAction } from './formatting';
 import { livePreview } from './live-preview';
@@ -89,6 +89,8 @@ export interface NoteEditorProps {
   attach?: (files: readonly File[], via: AttachVia) => Promise<readonly string[]>;
   /** The theme, whose colors live preview draws Mermaid diagrams in (UC-25). */
   theme?: Theme;
+  /** Exports a diagram, given its text (UC-27 step 1); without it, live preview's diagrams offer no export. */
+  onExportDiagram?: (source: string) => void;
 }
 
 /** What live preview adds to the editor: the formatting (FR-NO-04) and the diagrams (UC-25). */
@@ -191,15 +193,16 @@ export function NoteEditor({
   jump = null,
   attach,
   theme = 'light',
+  onExportDiagram,
 }: NoteEditorProps) {
   const parent = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const modes = useRef(new Compartment());
   const linking = useRef(new Compartment());
   const theming = useRef(new Compartment());
-  const callbacks = useRef({ onChange, onBlur, onToggleReading, links, attach });
+  const callbacks = useRef({ onChange, onBlur, onToggleReading, links, attach, onExportDiagram });
   useEffect(() => {
-    callbacks.current = { onChange, onBlur, onToggleReading, links, attach };
+    callbacks.current = { onChange, onBlur, onToggleReading, links, attach, onExportDiagram };
   });
 
   /** Adds `files` and inserts their embeds where the cursor is once they are in the vault (steps 2 and 3). */
@@ -259,6 +262,13 @@ export function NoteEditor({
           EditorView.contentAttributes.of({ 'aria-label': label, id, spellcheck: 'true' }),
           modes.current.of(mode === 'live-preview' ? LIVE_PREVIEW : []),
           theming.current.of(diagramTheme.of(theme)),
+          diagramExport.of(
+            onExportDiagram === undefined
+              ? null
+              : (source) => {
+                  callbacks.current.onExportDiagram?.(source);
+                },
+          ),
           EditorView.updateListener.of((update) => {
             if (update.docChanged && !update.transactions.some((each) => each.annotation(fromElsewhere) === true)) {
               callbacks.current.onChange(update.state.doc.toString());

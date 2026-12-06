@@ -4,7 +4,9 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { DIAGRAM_COLORS } from '../diagrams/mermaid';
+import { DIAGRAM_COLORS, renderMermaidImage } from '../diagrams/mermaid';
+import type { FileToSave } from '../platform/services';
+import { createImageExportStore } from '../stores/image-export-store';
 import { createNotesStore } from '../stores/notes-store';
 import type { Theme } from '../theme/theme';
 import { NotesScreen } from './NotesScreen';
@@ -90,5 +92,75 @@ describe('NotesScreen diagrams (UC-25)', () => {
         `--pele-fg:${DIAGRAM_COLORS.dark.fg};`,
       );
     });
+  });
+});
+
+describe('NotesScreen exporting diagrams (UC-27, FR-DG-07)', () => {
+  async function exporting(theme: Theme) {
+    const saved: FileToSave[] = [];
+    const notesStore = createNotesStore({ notes: () => notes, sync: null, saveDelayMs: 0 });
+    // As the app composes them: an image added to the vault shows in the tree.
+    const exports = createImageExportStore({
+      saveFile: (file) => {
+        saved.push(file);
+        return Promise.resolve(true);
+      },
+      notes: () => notes,
+      onSavedToVault: () => void notesStore.getState().refresh(),
+    });
+    render(<NotesScreen store={notesStore} theme={theme} exports={exports} />);
+    const user = userEvent.setup();
+    await user.click(
+      await within(screen.getByRole('navigation', { name: 'Files' })).findByRole('button', { name: 'Plan' }),
+    );
+    return { user, saved };
+  }
+
+  it("given a diagram in live preview, when exported as SVG, then its image in the theme's colors is saved under the note's name", async () => {
+    // Arrange
+    const { user, saved } = await exporting('dark');
+
+    // Act
+    await user.click(await screen.findByRole('button', { name: 'Export the diagram' }));
+    const dialog = screen.getByRole('dialog', { name: 'Export the diagram' });
+    await user.click(within(dialog).getByRole('radio', { name: 'SVG' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Save as…' }));
+
+    // Assert
+    const image = renderMermaidImage('flowchart LR\n  A[Start] --> B[Done]', 'dark');
+    expect(saved.map((file) => [file.name, new TextDecoder().decode(file.bytes)])).toEqual([
+      ['Plan diagram.svg', 'svg' in image ? image.svg : ''],
+    ]);
+    expect(screen.getByText('Saved “Plan diagram.svg”.')).toBeTruthy();
+  });
+
+  it('given a diagram in read mode, when exported into the vault, then it is an attachment and the tree shows it (AF-02)', async () => {
+    // Arrange
+    const { user } = await exporting('light');
+    await user.click(screen.getByRole('button', { name: 'Read' }));
+    const read = screen.getByRole('article', { name: 'Plan' });
+
+    // Act
+    await user.click(await within(read).findByRole('button', { name: 'Export the diagram' }));
+    await user.click(screen.getByRole('radio', { name: 'SVG' }));
+    await user.click(screen.getByRole('button', { name: 'Save to the vault' }));
+
+    // Assert
+    expect(await screen.findByText('Saved to the vault as “attachments/Plan diagram.svg”.')).toBeTruthy();
+    expect(new TextDecoder().decode(await vault.read('attachments/Plan diagram.svg'))).toContain('<svg');
+    const tree = screen.getByRole('navigation', { name: 'Files' });
+    expect(await within(tree).findByText('Plan diagram.svg')).toBeTruthy();
+  });
+
+  it('given an invalid diagram, when shown, then no export is offered (AF-01)', async () => {
+    // Arrange
+    await vault.write('Plan.md', new TextEncoder().encode('# Plan\n\n```mermaid\nflowchart LR\n  A --> [[[\n```\n'));
+
+    // Act
+    await exporting('light');
+
+    // Assert
+    await screen.findByText('This diagram cannot be drawn.');
+    expect(screen.queryByRole('button', { name: 'Export the diagram' })).toBeNull();
   });
 });

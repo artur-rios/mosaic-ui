@@ -12,9 +12,18 @@ import type { Theme } from '../theme/theme';
 // typed, shows the same way. An invalid diagram shows its error in the same place (AF-01). A block inside a quote keeps
 // its text here (its `>` marks are on every line); read mode draws it. The file is never changed: these are decorations
 // of the view only, made from the parsed Markdown, so a block reaching over lines can be replaced (a plugin may not).
+// A diagram drawn offers its export (UC-27) when the editor is given a way to export it (diagramExport).
 
 /** The theme diagrams are drawn in (AF-02): the editor is reconfigured with the new one when it switches. */
 export const diagramTheme = Facet.define<Theme, Theme>({ combine: (themes) => themes[0] ?? 'light' });
+
+/**
+ * How a diagram is exported (UC-27 step 1), given its text: each diagram drawn offers it, none when it is null (the
+ * default).
+ */
+export const diagramExport = Facet.define<((source: string) => void) | null, ((source: string) => void) | null>({
+  combine: (handlers) => handlers.find((handler) => handler !== null) ?? null,
+});
 
 /** What each diagram shown holds, to update it in place and let it go when CodeMirror takes the widget away. */
 const mounted = new WeakMap<HTMLElement, ShownDiagram>();
@@ -52,10 +61,12 @@ class DiagramWidget extends WidgetType {
     const host = document.createElement('div');
     host.className = this.below ? 'cm-diagram cm-diagram-below' : 'cm-diagram';
     const { source } = this;
+    const onExport = view.state.facet(diagramExport);
     mounted.set(
       host,
       mountDiagram(host, source, this.theme, {
         delayMs: DIAGRAM_EDIT_DELAY_MS,
+        ...(onExport === null ? {} : { onExport }),
         onShown: () => {
           remember(source, host.offsetHeight);
           // Its height is known once it shows.
@@ -85,9 +96,9 @@ class DiagramWidget extends WidgetType {
     mounted.delete(dom);
   }
 
-  override ignoreEvent(): boolean {
-    // A click on the diagram puts the cursor in its block, to edit it.
-    return false;
+  override ignoreEvent(event: Event): boolean {
+    // A click on the diagram puts the cursor in its block, to edit it; one on its export only exports it.
+    return event.target instanceof Element && event.target.closest('.note-diagram-export') !== null;
   }
 }
 

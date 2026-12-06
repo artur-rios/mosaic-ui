@@ -7,7 +7,8 @@ import type { DiagramResult } from './mermaid';
 // is needed. Its colors are the theme's, set in the SVG itself, so a theme switch draws it again (AF-02).
 //
 // Pele loads with the first diagram shown, not with the app. Drawing is synchronous; an edit redraws once the typing
-// pauses, off the keystroke's path, and the diagram shown stays until the new one is ready, so nothing flickers.
+// pauses, off the keystroke's path, and the diagram shown stays until the new one is ready, so nothing flickers. A
+// diagram drawn, never an error, offers its export (UC-27) when the view is given a way to export it.
 
 export type DiagramRenderer = (text: string, theme: Theme) => DiagramResult;
 
@@ -33,6 +34,11 @@ export interface DiagramViewOptions {
   /** Told each time something new shows, so the editor can measure it. */
   onShown?: () => void;
   load?: DiagramRendererLoader;
+  /**
+   * Exports the diagram (UC-27 step 1), given the text of the one shown: an action beside a diagram drawn offers it, and
+   * none beside an error (AF-01). Without it, nothing is offered.
+   */
+  onExport?: (source: string) => void;
 }
 
 export interface ShownDiagram {
@@ -48,6 +54,19 @@ const CANNOT = 'The diagram cannot be drawn.';
 
 function addressOf(svg: string): string {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+function exportButton(document: Document, exportShown: () => void): HTMLButtonElement {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'note-diagram-export';
+  button.textContent = 'Export';
+  button.setAttribute('aria-label', 'Export the diagram');
+  button.addEventListener('click', (event) => {
+    event.preventDefault();
+    exportShown();
+  });
+  return button;
 }
 
 function errorElement(document: Document, message: string): HTMLElement {
@@ -68,18 +87,20 @@ export function mountDiagram(
   host: HTMLElement,
   source: string,
   theme: Theme,
-  { delayMs = 0, onShown, load = loadMermaid }: DiagramViewOptions = {},
+  { delayMs = 0, onShown, load = loadMermaid, onExport }: DiagramViewOptions = {},
 ): ShownDiagram {
   const document = host.ownerDocument;
   host.classList.add('note-diagram');
   let wanted = { source, theme };
   let shown: DiagramResult | null = null;
+  /** The text of the diagram shown, which its export exports. */
+  let shownSource = source;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let destroyed = false;
   /** Counts the drawings asked for: an image decoded after a newer one was asked for is not shown. */
   let asked = 0;
 
-  const show = async (result: DiagramResult) => {
+  const show = async (result: DiagramResult, drawnSource: string) => {
     if (result === shown) {
       return;
     }
@@ -101,7 +122,17 @@ export function mountDiagram(
       await image.decode().catch(() => undefined);
     }
     if (!destroyed && turn === asked) {
-      host.replaceChildren(image);
+      shownSource = drawnSource;
+      host.replaceChildren(
+        ...(onExport === undefined
+          ? [image]
+          : [
+              image,
+              exportButton(document, () => {
+                onExport(shownSource);
+              }),
+            ]),
+      );
       onShown?.();
     }
   };
@@ -111,12 +142,13 @@ export function mountDiagram(
       return Promise.resolve();
     }
     let result: DiagramResult;
+    const drawnSource = wanted.source;
     try {
-      result = renderer === null ? { error: CANNOT } : renderer(wanted.source, wanted.theme);
+      result = renderer === null ? { error: CANNOT } : renderer(drawnSource, wanted.theme);
     } catch {
       result = { error: CANNOT };
     }
-    return show(result);
+    return show(result, drawnSource);
   };
 
   const known = loaded.get(load);

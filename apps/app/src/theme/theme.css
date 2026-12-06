@@ -452,8 +452,17 @@ button:disabled {
 
 /* Mermaid diagrams (UC-25), in live preview and read mode: drawn at their own size, at most the note's width. */
 .note-diagram {
+  position: relative;
   display: block;
   margin: 0.5rem 0;
+}
+
+/* A diagram's export (UC-27): at its top right, over the diagram's own background. */
+.note-diagram-export {
+  position: absolute;
+  top: 0.25rem;
+  right: 0.25rem;
+  font-size: 0.8125rem;
 }
 
 .note-diagram-image {
