@@ -14,7 +14,14 @@ export default defineConfig({
       },
       {
         extends: true,
-        test: { name: 'cli', root: 'apps/cli', include: ['src/**/*.test.ts'], environment: 'node' },
+        test: {
+          name: 'cli',
+          root: 'apps/cli',
+          include: ['src/**/*.test.ts', 'scripts/**/*.test.ts'],
+          environment: 'node',
+          // Excalidraw, which `mosaic drawing export` runs (UC-27), imports JSON as only a bundler can: Vite loads it.
+          server: { deps: { inline: [/@excalidraw\/excalidraw/u] } },
+        },
       },
       {
         // The app's modules, stores and components, in jsdom (the Testing Specification, §3 and §6). A test that
