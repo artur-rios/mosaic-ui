@@ -52,6 +52,7 @@ import {
   type CreatedFolder,
   type Entry,
   type OrganizeResult,
+  type TrashResult,
 } from './organize';
 
 /** A file of the vault as the file tree shows it: a note by its name without `.md`, any other file by its name. */
@@ -72,6 +73,11 @@ export interface VaultTreeFolder {
   path: string;
   folders: VaultTreeFolder[];
   files: VaultTreeFile[];
+}
+
+/** What deleting to the Trash did (UC-50), and how many pinned notes it released (UC-24 AF-02). */
+export interface DeletedToTrash extends TrashResult {
+  unpinned: number;
 }
 
 /** A template: a note of the templates folder (FR-NO-03), named by its path in that folder without `.md`. */
@@ -359,7 +365,7 @@ export interface NotesOptions {
    * Saving a note's change or an item's new name, which queues its upload (UC-15), and the item limit the remote said
    * when it last refused an item as too large, which an attachment is checked against too (UC-23 AF-01).
    */
-  sync: Pick<SyncEngine, 'save' | 'rename' | 'item'> & Partial<Pick<SyncEngine, 'knownItemLimit'>>;
+  sync: Pick<SyncEngine, 'save' | 'rename' | 'item' | 'setTrashed'> & Partial<Pick<SyncEngine, 'knownItemLimit'>>;
   /**
    * The account's item limit, as its details last said it (UC-07, FR-AC-14: AccountView.itemLimit), which a file added
    * to a note is checked against before it is copied (UC-23 AF-01); null while not known (offline before any was read,
@@ -554,6 +560,18 @@ export class Notes {
    */
   move(path: string, folder: string): Promise<OrganizeResult> {
     return this.organizer.move(path, folder);
+  }
+
+  /**
+   * Deletes the note, drawing, attachment or folder at `path`, in any case, to the Trash (UC-50, FR-TR-01): its files
+   * leave the vault folder for the device's Trash area, a folder's contents with it (AF-01), and every item waits to
+   * upload marked trashed with the one deletion time (step 3); the pins of the notes that went are released (UC-24
+   * AF-02). EntryNotFoundError when nothing is there.
+   */
+  async trash(path: string): Promise<DeletedToTrash> {
+    const result = await this.organizer.trash(path);
+    const unpinned = await this.pins.reconcile();
+    return { ...result, unpinned };
   }
 
   /**

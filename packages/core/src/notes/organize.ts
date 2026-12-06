@@ -3,6 +3,7 @@ import { eq } from 'drizzle-orm';
 import { loadSodium } from '../crypto/sodium';
 import { toHex } from '../encoding';
 import { MosaicError } from '../errors';
+import { systemClock, type Clock } from '../platform/clock';
 import type { RecordStore } from '../storage/record-store';
 import { appSetting } from '../storage/schema';
 import { parentFolders } from '../storage/vault-path';
@@ -10,6 +11,8 @@ import type { VaultStore } from '../storage/vault-store';
 import { ItemChangedError, type SyncEngine } from '../sync/sync-engine';
 import { FOLDER_KIND, type RecordStoreSyncItems } from '../sync/sync-items';
 import { randomUuid } from '../vault/content-keys';
+import { ATTACHMENT_KIND } from './attachments';
+import { DRAWING_KIND, isDrawingPath } from './drawings';
 import {
   checkFolderPath,
   checkNoteName,
@@ -34,6 +37,9 @@ import { NoteDocument } from './note-document';
 
 /** The device setting that holds an organizing operation while it runs, so a stopped one is finished. */
 export const ORGANIZE_JOURNAL_KEY = 'notes.organize-journal';
+
+/** The device setting that holds a deletion to the Trash while it runs (UC-50), so a stopped one is finished. */
+export const TRASH_JOURNAL_KEY = 'notes.trash-journal';
 
 /** Nothing in the vault folder is at the path given. */
 export class EntryNotFoundError extends MosaicError {
@@ -71,6 +77,19 @@ export interface CreatedFolder {
   path: string;
 }
 
+/**
+ * What deleting to the Trash did (UC-50): what was deleted, as the vault spells it, and when, the one time every item it
+ * took has (so the Trash lists and restores a folder with its contents as one, UC-51); the files that left the vault
+ * folder, and the folders that went with it (AF-01), by their paths, sorted.
+ */
+export interface TrashResult {
+  kind: EntryKind;
+  path: string;
+  trashedAt: Date;
+  files: string[];
+  folders: string[];
+}
+
 interface PlannedRewrite {
   /** The note's path before the operation. */
   path: string;
@@ -92,6 +111,18 @@ interface Journal {
   prune: string[];
 }
 
+/**
+ * A deletion to the Trash, planned whole (UC-50): each file and folder item it takes, by its item (one made for a file no
+ * item holds, or for a folder only its files imply), all at the one time `at`.
+ */
+interface TrashJournal {
+  version: 1;
+  at: number;
+  keep: { itemId: string; path: string } | null;
+  files: { path: string; itemId: string; kind: string; isNew: boolean }[];
+  folders: { path: string; itemId: string; isNew: boolean }[];
+}
+
 /** The targets of the links before and after the operation, for edits made again on a note changed meanwhile. */
 interface LiveTargets {
   before: LinkTargets;
@@ -102,7 +133,7 @@ interface LiveTargets {
 export interface OrganizerOptions {
   vault: () => Promise<VaultStore>;
   items: () => Promise<Pick<RecordStoreSyncItems, 'itemAt' | 'folders' | 'files'>>;
-  sync: Pick<SyncEngine, 'save' | 'rename' | 'item'>;
+  sync: Pick<SyncEngine, 'save' | 'rename' | 'item' | 'setTrashed'>;
   settings: () => Promise<RecordStore>;
   /**
    * The link index (UC-21): when given, only the notes that move or hold a link named like a file that moves are read
@@ -110,6 +141,8 @@ export interface OrganizerOptions {
    */
   index?: () => Promise<Pick<NoteIndex, 'refresh' | 'sourcesNamed'>>;
   newId?: () => string;
+  /** When a deletion puts things in the Trash. */
+  clock?: Clock;
 }
 
 /** How many times a note changed while its links were rewritten is read again before the operation stops. */
@@ -127,6 +160,15 @@ function folderOf(path: string): string {
 
 function nameOf(path: string): string {
   return path.slice(path.lastIndexOf('/') + 1);
+}
+
+/** The kind of item a file of the vault is, by its name: a note, a drawing, or an attachment. */
+function fileKind(path: string): string {
+  return isNotePath(path) ? 'note' : isDrawingPath(path) ? DRAWING_KIND : ATTACHMENT_KIND;
+}
+
+function sortedPaths(paths: readonly string[]): string[] {
+  return [...paths].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
 function joinPath(folder: string, name: string): string {
@@ -194,9 +236,11 @@ export interface Entry {
 export class VaultOrganizer {
   private queue: Promise<unknown> = Promise.resolve();
   private readonly newId: () => string;
+  private readonly clock: Clock;
 
   constructor(private readonly options: OrganizerOptions) {
     this.newId = options.newId ?? randomUuid;
+    this.clock = options.clock ?? systemClock;
   }
 
   /**
@@ -283,14 +327,63 @@ export class VaultOrganizer {
     });
   }
 
+  /**
+   * Deletes the file or folder at `path` to the Trash (UC-50 steps 1 and 2, FR-TR-01): each file leaves the vault folder
+   * for the device's Trash area and each item waits to upload marked trashed, all at one time. A folder takes everything
+   * in it (AF-01): its files, the folders made in it, and itself, as a folder item made for it when only its files
+   * implied it, so the Trash holds it as one entry; hidden files, which other apps keep for themselves, stay. A file no
+   * item holds becomes an item in the Trash. Links to what went stay as written and lead nowhere (UC-20 AF-03). The
+   * folder a deletion empties stays, as a folder of its own, as in Obsidian. EntryNotFoundError when nothing is there.
+   */
+  trash(path: string): Promise<TrashResult> {
+    return this.serial(async () => {
+      const entry = await this.locate(path);
+      const vault = await this.options.vault();
+      const items = await this.options.items();
+      const all = (await vault.list()).map((each) => each.path);
+      const index = new Map((await items.files()).map((file) => [file.path, file.itemId]));
+      const folderItems = await items.folders();
+      const going = (entry.kind === 'folder' ? all.filter((each) => within(each, entry.path)) : [entry.path]).filter(
+        isShownPath,
+      );
+      const files = going.map((each) => {
+        const itemId = index.get(each);
+        return { path: each, itemId: itemId ?? this.newId(), kind: fileKind(each), isNew: itemId === undefined };
+      });
+      const folders: TrashJournal['folders'] = [];
+      if (entry.kind === 'folder') {
+        folders.push(
+          ...folderItems
+            .filter((folder) => within(folder.path, entry.path))
+            .map((folder) => ({ path: folder.path, itemId: folder.itemId, isNew: false })),
+        );
+        if (!folders.some((folder) => sameEntryName(folder.path, entry.path))) {
+          folders.push({ path: entry.path, itemId: this.newId(), isNew: true });
+        }
+      }
+      const leaving = new Set(going);
+      const journal: TrashJournal = {
+        version: 1,
+        at: this.clock.now().getTime(),
+        keep: this.emptiedBy(entry, all, leaving, folderItems),
+        files,
+        folders,
+      };
+      await this.keepTrashJournal(journal);
+      await this.runTrash(journal);
+      return {
+        kind: entry.kind,
+        path: entry.path,
+        trashedAt: new Date(journal.at),
+        files: sortedPaths(files.map((file) => file.path)),
+        folders: sortedPaths(folders.map((folder) => folder.path)),
+      };
+    });
+  }
+
   /** Finishes an operation a stop left part way (a crash, a closed tab), when there is one. */
   recover(): Promise<void> {
-    return this.serial(async () => {
-      const journal = await this.journal();
-      if (journal !== null) {
-        await this.run(journal, null);
-      }
-    });
+    return this.serial(() => Promise.resolve());
   }
 
   private serial<T>(work: () => Promise<T>): Promise<T> {
@@ -299,10 +392,90 @@ export class VaultOrganizer {
       if (journal !== null) {
         await this.run(journal, null);
       }
+      const trash = await this.trashJournal();
+      if (trash !== null) {
+        await this.runTrash(trash);
+      }
       return work();
     });
     this.queue = run.catch(() => undefined);
     return run;
+  }
+
+  /**
+   * The folder a deletion leaves holding nothing shown, which stays as a folder item; null when there is none: the vault's
+   * top, a folder still holding something, or one that is a folder item already.
+   */
+  private emptiedBy(
+    entry: Entry,
+    all: readonly string[],
+    leaving: ReadonlySet<string>,
+    folderItems: readonly { path: string }[],
+  ): TrashJournal['keep'] {
+    const source = folderOf(entry.path);
+    if (source === '') {
+      return null;
+    }
+    const holdsFile = all.some((each) => isShownPath(each) && within(each, source) && !leaving.has(each));
+    const holdsFolder = folderItems.some(
+      (folder) => within(folder.path, source) && !(entry.kind === 'folder' && within(folder.path, entry.path)),
+    );
+    return holdsFile || holdsFolder ? null : { itemId: this.newId(), path: source };
+  }
+
+  /**
+   * Runs a planned deletion, each step only when it is not done yet, then forgets the plan: the folder it empties kept,
+   * each file put in the Trash (one no item holds made an item there, and its file removed), then each folder item.
+   */
+  private async runTrash(journal: TrashJournal): Promise<void> {
+    const { sync } = this.options;
+    const at = new Date(journal.at);
+    if (journal.keep !== null && (await sync.item(journal.keep.itemId)) === null) {
+      await sync.save({
+        itemId: journal.keep.itemId,
+        kind: FOLDER_KIND,
+        name: journal.keep.path,
+        body: new Uint8Array(),
+      });
+    }
+    const vault = await this.options.vault();
+    for (const file of journal.files) {
+      const item = await sync.item(file.itemId);
+      if (item === null && file.isNew) {
+        const body = await vault.read(file.path).catch(() => null);
+        if (body !== null) {
+          await sync.save({ itemId: file.itemId, kind: file.kind, name: file.path, body, trashedAt: at });
+        }
+      } else if (item !== null && item.trashedAt === null) {
+        await sync.setTrashed(file.itemId, at);
+      }
+      if (file.isNew && (await vault.stat(file.path)) !== null && (await sync.item(file.itemId)) !== null) {
+        if ((await (await this.options.items()).itemAt(file.path)) === null) {
+          await vault.delete(file.path);
+        }
+      }
+    }
+    for (const folder of journal.folders) {
+      const item = await sync.item(folder.itemId);
+      if (item === null && folder.isNew) {
+        await sync.save({
+          itemId: folder.itemId,
+          kind: FOLDER_KIND,
+          name: folder.path,
+          body: new Uint8Array(),
+          trashedAt: at,
+        });
+      } else if (item !== null && item.trashedAt === null) {
+        await sync.setTrashed(folder.itemId, at);
+      }
+    }
+    for (const folder of journal.folders) {
+      await this.prune(folder.path);
+    }
+    for (const file of journal.files) {
+      await this.prune(folderOf(file.path));
+    }
+    await this.forgetTrashJournal();
   }
 
   /** The vault's files and the folders that are items. */
@@ -570,6 +743,36 @@ export class VaultOrganizer {
     // A plan this version cannot read (from a newer one) is left alone rather than replayed wrongly.
     const journal = JSON.parse(value) as Omit<Journal, 'version'> & { version: unknown };
     return journal.version === 1 ? { ...journal, version: 1 } : null;
+  }
+
+  private async trashJournal(): Promise<TrashJournal | null> {
+    const store = await this.options.settings();
+    const rows = await store.db
+      .select({ value: appSetting.value })
+      .from(appSetting)
+      .where(eq(appSetting.key, TRASH_JOURNAL_KEY))
+      .limit(1);
+    const value = rows[0]?.value;
+    if (value === undefined) {
+      return null;
+    }
+    // A plan this version cannot read (from a newer one) is left alone rather than replayed wrongly.
+    const journal = JSON.parse(value) as Omit<TrashJournal, 'version'> & { version: unknown };
+    return journal.version === 1 ? { ...journal, version: 1 } : null;
+  }
+
+  private async keepTrashJournal(journal: TrashJournal): Promise<void> {
+    const store = await this.options.settings();
+    const value = JSON.stringify(journal);
+    await store.db
+      .insert(appSetting)
+      .values({ key: TRASH_JOURNAL_KEY, value })
+      .onConflictDoUpdate({ target: appSetting.key, set: { value } });
+  }
+
+  private async forgetTrashJournal(): Promise<void> {
+    const store = await this.options.settings();
+    await store.db.delete(appSetting).where(eq(appSetting.key, TRASH_JOURNAL_KEY));
   }
 
   private async keepJournal(journal: Journal): Promise<void> {
