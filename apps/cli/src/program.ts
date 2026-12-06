@@ -24,8 +24,12 @@ import { formatRenewSession, renewSession } from './commands/session';
 import { formatSignIn, signIn, type SignInOptions } from './commands/sign-in';
 import { formatSignOut, signOut, type SignOutOptions } from './commands/sign-out';
 import {
+  createDrawing,
   createFolder,
   createNote,
+  formatDrawingCreated,
+  formatDrawings,
+  listDrawings,
   editNote,
   formatFolderCreated,
   formatOrganized,
@@ -718,6 +722,55 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     )
     .action(async () => {
       output.result(await pinnedNotes(services, warnOf), formatPinnedNotes);
+    });
+
+  const drawing = program
+    .command('drawing')
+    .description("the vault's Excalidraw drawings: made and listed here, drawn in the app (UC-26)");
+
+  drawing
+    .command('create')
+    .description('create an empty drawing in the vault folder, then sync once to upload it (UC-26)')
+    .argument('<name>', 'the drawing\'s name; ".excalidraw" is added when missing')
+    .option(
+      '--folder <folder>',
+      'the folder it goes in, "/"-separated, made if missing; the top of the vault without it',
+    )
+    .addHelpText(
+      'after',
+      [
+        '',
+        'A name cannot be empty, hold \\ / : * ? " < > | or control characters, be a name Windows reserves, end with a',
+        "space or a period, or be another file's or folder's name in its folder in any case: it exits 2 saying why.",
+        'Drawings are not edited in a terminal: open the drawing in the app to draw on it. Embed it in a note with',
+        '![[name.excalidraw]]. Unreachable, the drawing stays on this device and uploads at the next `mosaic sync`.',
+        '',
+        'Examples:',
+        '  mosaic drawing create Sketch',
+        '  mosaic drawing create "Floor plan" --folder Home --json',
+      ].join('\n'),
+    )
+    .action(async (name: string, options: { folder?: string }) => {
+      output.result(await createDrawing(services, warnOf, { name, ...options }), formatDrawingCreated);
+    });
+
+  drawing
+    .command('list')
+    .description("list the vault's drawings by path, after one sync")
+    .addHelpText(
+      'after',
+      [
+        '',
+        "It syncs once first, so the list is the vault's as every device left it; unreachable, it is as this device last",
+        'synced it, a warning saying so. An agent device keeps no drawings: it is refused.',
+        '',
+        'Examples:',
+        '  mosaic drawing list',
+        '  mosaic drawing list --json',
+      ].join('\n'),
+    )
+    .action(async () => {
+      output.result(await listDrawings(services, warnOf), formatDrawings);
     });
 
   const folder = program.command('folder').description("the vault folder's folders: made, renamed and moved (UC-20)");
