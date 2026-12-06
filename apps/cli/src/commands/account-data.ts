@@ -16,7 +16,7 @@ export async function forgetAccount(services: Services): Promise<void> {
   try {
     await new RecordStoreAccountCache(folder.store).clear();
     // The vault's files stay in the data folder, as the installed apps' vault folder stays (FR-DV-04).
-    await new RecordStoreSyncItems(folder.store, { vault: folder.vault }).clear();
+    await new RecordStoreSyncItems(folder.store, { vault: folder.vault, trash: folder.trash }).clear();
   } finally {
     folder.close();
   }

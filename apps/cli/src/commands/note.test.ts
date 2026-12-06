@@ -130,13 +130,14 @@ async function deviceOf(remote: MemoryRemote, id: string, contentKey: Uint8Array
   const { store, close } = await createMemoryRecordStore();
   closers.push(close);
   const vault = new MemoryVaultStore();
+  const trash = new MemoryVaultStore();
   const engine = new SyncEngine({
     remote: () => remote,
-    items: () => Promise.resolve(new RecordStoreSyncItems(store, { vault })),
+    items: () => Promise.resolve(new RecordStoreSyncItems(store, { vault, trash })),
     keys: () => storedKeyRing(storage),
     device: () => storedSigningDevice(storage),
   });
-  return { storage, store, vault, engine };
+  return { storage, store, vault, trash, engine };
 }
 
 /** Where a test's edited text comes from: the bytes an editor, a file or standard input give. */
@@ -198,6 +199,7 @@ async function setup(
         dataDir: '/home/user/.local/share/mosaic-cli',
         store: cli.store,
         vault: cli.vault,
+        trash: cli.trash,
         migration: { applied: 0, schemaVersion: 3 },
         close: () => undefined,
       }),

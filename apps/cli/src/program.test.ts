@@ -1271,6 +1271,7 @@ describe('mosaic note (UC-18)', () => {
           dataDir: '/home/user/.local/share/mosaic-cli',
           store,
           vault,
+          trash: new MemoryVaultStore(),
           migration: { applied: 0, schemaVersion: 3 },
           close: () => undefined,
         }),

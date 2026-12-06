@@ -33,6 +33,35 @@ describe('createWebPlatform', () => {
     expect(persisted).toEqual([true]);
   });
 
+  it("given a browser with OPFS, when the Trash area is opened, then it keeps its files under trash/, beside the vault's and outside it (UC-50)", async () => {
+    // Arrange
+    const root = new FakeDirectoryHandle();
+    const platform = createWebPlatform({
+      storage: { getDirectory: () => Promise.resolve(root), persist: () => Promise.resolve(true) },
+    });
+
+    // Act
+    const trash = await platform.openTrashStore();
+    await trash.write('0b6f8c55-4a3e-4f0e-9a51-6f3c2b1d7e90', new Uint8Array([1]));
+    const vault = await platform.openVaultStore();
+
+    // Assert
+    expect(trash).toBeInstanceOf(OpfsVaultStore);
+    expect([...root.children.keys()].sort()).toEqual(['trash', 'vault']);
+    expect(await vault.list()).toEqual([]);
+  });
+
+  it('given a browser without OPFS, when the Trash area is opened, then says the browser cannot keep files', async () => {
+    // Arrange
+    const platform = createWebPlatform({ storage: undefined });
+
+    // Act
+    const act = platform.openTrashStore();
+
+    // Assert
+    await expect(act).rejects.toThrow(BrowserStorageUnavailableError);
+  });
+
   it('given a browser without OPFS, when the vault store is opened, then says the browser cannot keep files', async () => {
     // Arrange
     const platform = createWebPlatform({ storage: undefined });

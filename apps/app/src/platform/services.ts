@@ -70,6 +70,11 @@ export interface PlatformAdapters {
   fetch?: FetchLike;
   openSqlExecutor: () => Promise<SqlExecutor>;
   openVaultStore: () => Promise<VaultStore>;
+  /**
+   * Opens the device's Trash area (UC-50): a folder of the app's own, outside the vault folder, where the files of notes,
+   * drawings and attachments in the Trash are kept by item, out of reach of other apps and the note index.
+   */
+  openTrashStore: () => Promise<VaultStore>;
   openSecureStorage: () => Promise<SecureStorage>;
   notifier: Notifier;
   /** The installed app's updater, where it has one (Windows and Linux). */
@@ -339,12 +344,14 @@ export function createAppServices({
     }),
   );
   // The vault's items as sync keeps them (UC-15): their state in the device's SQLite, notes' bodies as files of the vault
-  // folder (UC-18). Signing out leaves an installed app's vault folder in place, and takes the browser's copy with it
+  // folder (UC-18), and those in the Trash in the platform's Trash area, which the note index never sees (UC-50).
+  // Signing out leaves an installed app's vault folder in place, and takes the browser's copy and the Trash area with it
   // (FR-DV-04).
   const syncItems = once(
     async () =>
       new RecordStoreSyncItems(await recordStore(), {
         vault: await vaultStore(),
+        trash: await platform.openTrashStore(),
         onClear: platform.kind === 'web' ? 'delete-files' : 'keep-files',
       }),
   );

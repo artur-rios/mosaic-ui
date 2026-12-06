@@ -107,6 +107,32 @@ describe('createTauriPlatform', () => {
     expect(await readFile(join(await tauri.appDataDir(), 'vault', 'note.md'))).toEqual(Buffer.from([3]));
   });
 
+  it.each([
+    ['the desktop apps', 'desktop' as const, null],
+    ['Android with no folder picked', 'android' as const, null],
+    ['Android with a vault folder picked', 'android' as const, 'content://tree/primary%3AVault'],
+  ])(
+    "given %s, when the Trash area is opened, then it is trash in the app's own data folder, outside the vault folder (UC-50)",
+    async (_case, kind, picked) => {
+      // Arrange
+      const tauri = await modules();
+      if (picked !== null) {
+        tauri.preferences.setItem(VAULT_FOLDER_KEY, picked);
+      }
+      const platform = createTauriPlatform(kind, tauri);
+
+      // Act
+      const trash = await platform.openTrashStore();
+      await trash.write('0b6f8c55-4a3e-4f0e-9a51-6f3c2b1d7e90', new Uint8Array([4]));
+
+      // Assert
+      expect(trash).toBeInstanceOf(TauriFsVaultStore);
+      expect(await readFile(join(await tauri.appDataDir(), 'trash', '0b6f8c55-4a3e-4f0e-9a51-6f3c2b1d7e90'))).toEqual(
+        Buffer.from([4]),
+      );
+    },
+  );
+
   it('given the installed apps, when composed, then use the SQL plugin, the keychain and system notifications', async () => {
     // Arrange
     const platform = createTauriPlatform('desktop', await modules());

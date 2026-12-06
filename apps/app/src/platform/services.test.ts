@@ -24,7 +24,7 @@ import {
   generateRecoveryKey,
   type FetchLike,
 } from '@mosaic/core';
-import { FakeLiveConnection } from '@mosaic/core/testing';
+import { FakeLiveConnection, MemoryVaultStore } from '@mosaic/core/testing';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { BuildConfig } from './build-config';
@@ -1551,6 +1551,40 @@ describe('createAppServices notes (UC-18)', () => {
       expect(heard).toHaveBeenCalled();
     });
   });
+
+  it.each(['web' as const, 'desktop' as const])(
+    "given a note on %s, when deleted, then its file leaves the vault store for the platform's Trash area, which signing out empties (UC-50)",
+    async (kind) => {
+      // Arrange
+      const trash = new MemoryVaultStore();
+      const services = createAppServices({
+        version: '0.1.0',
+        buildConfig: BUILD,
+        platform: memoryPlatform(kind, {
+          fetch: vi.fn<FetchLike>(() => Promise.resolve(new Response('{}'))),
+          openTrashStore: () => Promise.resolve(trash),
+        }),
+      });
+      await (await services.deviceSessions()).save(stored);
+      await new VaultKeyStore(await services.secureStorage()).save({
+        vaultKey: await randomKey(),
+        personalKeyId: KEY_ID,
+        contentKeys: new Map([[KEY_ID, await randomKey()]]),
+        projectKeys: new Map(),
+      });
+      const created = await services.notes?.().create({ name: 'Idea', folder: '' });
+
+      // Act
+      await services.notes?.().trash('Idea.md');
+      const kept = (await trash.list()).map((entry) => entry.path);
+      await (await services.signOut()).signOut({ discardPendingChanges: true });
+
+      // Assert
+      expect(await (await services.vaultStore()).stat('Idea.md')).toBeNull();
+      expect(kept).toEqual([created?.itemId]);
+      expect(await trash.list()).toEqual([]);
+    },
+  );
 
   it('given an index of the links, when the device signs out, then it is forgotten with the sync records', async () => {
     // Arrange

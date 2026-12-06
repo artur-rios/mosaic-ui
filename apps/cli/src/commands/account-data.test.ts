@@ -13,20 +13,26 @@ afterEach(() => {
   }
 });
 
-async function servicesOver(): Promise<{ store: RecordStore; services: ReturnType<typeof createFakeServices> }> {
+async function servicesOver(): Promise<{
+  store: RecordStore;
+  trash: MemoryVaultStore;
+  services: ReturnType<typeof createFakeServices>;
+}> {
   const { store, close } = await createMemoryRecordStore();
   closers.push(close);
+  const trash = new MemoryVaultStore();
   const services = createFakeServices({
     openDataFolder: () =>
       Promise.resolve({
         dataDir: '/home/user/.local/share/mosaic-cli',
         store,
         vault: new MemoryVaultStore(),
+        trash,
         migration: { applied: 0, schemaVersion: 2 },
         close: () => undefined,
       }),
   });
-  return { store, services };
+  return { store, trash, services };
 }
 
 describe('forgetAccount', () => {
@@ -56,6 +62,32 @@ describe('forgetAccount', () => {
     // Assert
     expect(await items.all()).toEqual([]);
     expect(await items.cursor()).toBeNull();
+  });
+
+  it('given files in the Trash area, when the account is forgotten, then they go with the sync records (UC-50)', async () => {
+    // Arrange
+    const { store, trash, services } = await servicesOver();
+    const items = new RecordStoreSyncItems(store, { vault: new MemoryVaultStore(), trash });
+    await items.put({
+      itemId: 'b2222222-0000-4000-8000-000000000000',
+      kind: 'note',
+      contentKeyId: 'key',
+      name: 'n.md',
+      body: new Uint8Array([1]),
+      trashedAt: new Date('2026-12-05T11:00:00Z'),
+      revision: '3',
+      base: null,
+      pending: false,
+      changedAt: new Date('2026-12-05T10:00:00Z'),
+      rejection: null,
+      failure: null,
+    });
+
+    // Act
+    await forgetAccount(services);
+
+    // Assert
+    expect(await trash.list()).toEqual([]);
   });
 
   it('given a data folder that cannot be opened, when the account is forgotten, then nothing fails', async () => {

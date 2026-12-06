@@ -40,11 +40,13 @@ import { createNodeOutputFiles, type OutputFiles } from './platform/output-files
 import { createNodeTerminal, type Terminal } from './platform/terminal';
 import { version } from './version';
 
-/** The CLI's data folder, opened: its database migrated (IR-13) and its copy of the vault. */
+/** The CLI's data folder, opened: its database migrated (IR-13), its copy of the vault and its Trash area. */
 export interface DataFolder {
   dataDir: string;
   store: RecordStore;
   vault: VaultStore;
+  /** The Trash area (UC-50): `trash` in the data folder, beside the vault, where files in the Trash are kept by item. */
+  trash: VaultStore;
   /** What opening it applied. */
   migration: MigrationReport;
   close(): void;
@@ -213,7 +215,10 @@ export function createNodeServices(options: NodeServicesOptions): Services {
           return 0;
         }
         try {
-          return await new RecordStoreSyncItems(folder.store, { vault: folder.vault }).countPending();
+          return await new RecordStoreSyncItems(folder.store, {
+            vault: folder.vault,
+            trash: folder.trash,
+          }).countPending();
         } finally {
           folder.close();
         }
@@ -261,6 +266,7 @@ export function createNodeServices(options: NodeServicesOptions): Services {
         dataDir: folder,
         store,
         vault: new NodeVaultStore(join(folder, 'vault')),
+        trash: new NodeVaultStore(join(folder, 'trash')),
         migration,
         close: () => {
           sqlite.close();

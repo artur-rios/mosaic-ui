@@ -298,6 +298,7 @@ describe('formatSignOut', () => {
           dataDir: '/home/user/.local/share/mosaic-cli',
           store: records.store,
           vault: new MemoryVaultStore(),
+          trash: new MemoryVaultStore(),
           migration: { applied: 0, schemaVersion: 1 },
           close: closed,
         }),
