@@ -463,9 +463,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   Android, `trash` in the CLI's data folder), kept by item until the Trash is emptied. Each item uploads marked
   trashed with its deletion time, in its signed revision, and the other devices move their copy to their own Trash
   area; the notes' search, tags and backlinks drop it, links to it lead nowhere, and a pinned note's pin is released.
-  The folder a deletion empties stays, as in Obsidian. A change made to a note on one device while another deleted it
-  stays with it in the Trash, and a note restored on one device while another renamed it comes back. An open note or
-  drawing another device deleted closes and says which device did. The installed apps' capability lets the app read
+  The folder a deletion empties stays, as in Obsidian. A change wins over a deletion: a note, drawing or file edited,
+  renamed or moved on one device while another deleted it comes back out of every Trash with the change (of a folder
+  deleted, only what was changed comes back, in its folder; the rest stays in the Trash), its pin still released, and
+  the deleting device says “Plan” came back from the Trash, naming the device that edited it. Typing still waiting in
+  a note another device deleted is saved, and brings it back the same way. Two deletions keep the later time, and a
+  note restored on one device while renamed in the Trash on another comes back. An open note or drawing another device
+  deleted, with nothing waiting to be saved, closes and says which device did. The installed apps' capability lets the app read
   and write `$APPDATA/trash`. The device's database adds `sync_item.base_trashed_at` (migration 0005).
 - `mosaic note delete <note>`, `mosaic drawing delete <drawing>`, `mosaic attachment delete <file>` and
   `mosaic folder delete <folder>` (UC-50) move what they name to the Trash and sync once (`--json`:

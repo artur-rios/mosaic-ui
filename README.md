@@ -333,9 +333,10 @@ cannot organize notes.
 data folder, kept by item; then the command syncs once, and every device moves them to its own Trash. Links to them
 stay as written and lead nowhere, and the pins of the notes that went are released (`--json`:
 `{"kind","path","trashedAt","files","folders","unpinned","synced"}`, `trashedAt` the one deletion time of everything
-that went). A path that is not there, or not of the command's kind, exits 2 (`note-not-found`, `drawing-not-found`,
-`entry-not-found`). An unreachable server leaves the deletion waiting with a `sync-pending` warning. An agent device
-cannot delete (exit 8, `agent-device-refused`).
+that went). A change wins over a deletion: what another device edits, renames or moves before it hears of the
+deletion comes back out of the Trash on every device with that change. A path that is not there, or not of the
+command's kind, exits 2 (`note-not-found`, `drawing-not-found`, `entry-not-found`). An unreachable server leaves the
+deletion waiting with a `sync-pending` warning. An agent device cannot delete (exit 8, `agent-device-refused`).
 
 `mosaic note links <note>` lists a note's links and embeds in order, each with its line and the vault file it leads
 to, resolved as Obsidian resolves it, or that nothing is there (`--json`:
