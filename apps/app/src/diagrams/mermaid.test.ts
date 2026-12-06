@@ -3,7 +3,7 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { DIAGRAM_COLORS, renderMermaid } from './mermaid';
+import { DIAGRAM_COLORS, renderMermaid, renderMermaidImage } from './mermaid';
 
 // Vitest empties the CSS a test imports, even raw: the theme's file is read as it is.
 const themeCss = readFileSync(join(import.meta.dirname, '../theme/theme.css'), 'utf8');
@@ -253,5 +253,41 @@ describe('renderMermaid with hostile text (NFR-19)', () => {
     // Assert
     expect(diagram.svg).not.toMatch(/<b>|<script/iu);
     expect(diagram.svg).toContain('&lt;b&gt;');
+  });
+});
+
+describe('renderMermaidImage (UC-27, FR-DG-07)', () => {
+  it.each(['light', 'dark'] as const)(
+    "given a valid diagram in the %s theme, when drawn as an image, then it is the diagram on the theme's background, standalone and inert",
+    (theme) => {
+      // Act
+      const image = renderMermaidImage(FLOWCHART, theme);
+
+      // Assert
+      if ('error' in image) {
+        throw new Error(image.error);
+      }
+      const shown = drawn(FLOWCHART, theme);
+      expect(image.svg.startsWith('<svg xmlns="http://www.w3.org/2000/svg"')).toBe(true);
+      expect(image.svg).toContain(`<rect width="100%" height="100%" fill="${DIAGRAM_COLORS[theme].bg}"/>`);
+      expect(image.svg).toContain(`--pele-fg:${DIAGRAM_COLORS[theme].fg};`);
+      expect(image.svg).toContain('>Start</text>');
+      expect({ width: image.width, height: image.height, name: image.name }).toEqual({
+        width: shown.width,
+        height: shown.height,
+        name: shown.name,
+      });
+      for (const pattern of UNSAFE) {
+        expect(image.svg).not.toMatch(pattern);
+      }
+    },
+  );
+
+  it('given an invalid diagram, when drawn as an image, then answers why it cannot be (AF-01)', () => {
+    // Act
+    const image = renderMermaidImage('flowchart LR\n  A -->', 'light');
+
+    // Assert
+    expect(Object.keys(image)).toEqual(['error']);
   });
 });
