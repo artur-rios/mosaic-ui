@@ -16,7 +16,7 @@
     "react-dom": "19.3.1"
   },
   "scripts": {
-    "build": "vite build && node scripts/build-sea.ts",
+    "build": "vite build && vite build --config vite.drawing-export.config.ts && node scripts/build-sea.ts",
     "typecheck": "tsc --noEmit"
   }
 }

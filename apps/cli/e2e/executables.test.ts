@@ -22,6 +22,22 @@ describe.each([
     expect(bytes.includes(BUNDLE_MARKER)).toBe(true);
   });
 
+  it(`given the build, when ${executable} is inspected, then it holds the drawing renderer, resvg and the fonts but the CJK one (UC-27)`, async () => {
+    // Act
+    const bytes = await readFile(join(dist, target, executable));
+
+    // Assert
+    for (const key of [
+      'drawing-export.cjs',
+      'resvg.wasm',
+      'excalidraw/fonts/Excalifont/',
+      'excalidraw/fonts/Virgil/Virgil-Regular.ttf',
+    ]) {
+      expect(bytes.includes(key)).toBe(true);
+    }
+    expect(bytes.includes('excalidraw/fonts/Xiaolai/')).toBe(false);
+  });
+
   it(`given the build, when its folder is inspected, then the keychain's add-on is beside the executable`, async () => {
     // Act
     const bytes = await readFile(join(dist, target, addon));
@@ -29,5 +45,28 @@ describe.each([
     // Assert
     expect([...bytes.subarray(0, magic.length)]).toEqual(magic);
     expect((await stat(join(dist, target, addon))).size).toBeGreaterThan(100_000);
+  });
+});
+
+describe('the bundles (UC-27, NFR-19)', () => {
+  it.each(['mosaic.cjs', 'drawing-export.cjs'])(
+    'given %s, when read, then it names no CDN: a drawing is exported with what the executable holds',
+    async (bundle) => {
+      // Act
+      const code = await readFile(join(dist, bundle), 'utf8');
+
+      // Assert
+      expect(code).not.toMatch(/esm\.sh|unpkg\.com|jsdelivr/u);
+    },
+  );
+
+  it("given the CLI's bundle, when read, then it holds none of the renderer: the other commands start without it", async () => {
+    // Act
+    const code = await readFile(join(dist, 'mosaic.cjs'), 'utf8');
+
+    // Assert
+    expect(code).not.toContain('ASSETS_FALLBACK_URL');
+    expect(code).not.toContain('class JSDOM');
+    expect(code).not.toContain('new Resvg(');
   });
 });

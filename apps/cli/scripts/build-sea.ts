@@ -8,6 +8,9 @@
 // from nodejs.org and checked against the checksum pinned below and against nodejs.org's published SHASUMS256.txt.
 // The keychain's add-on (@napi-rs/keyring) cannot go inside an executable, so each platform's `.node` file ships
 // beside it: taken from the package that package-lock.json pins, checked against the lockfile's integrity hash.
+// What `mosaic drawing export` draws with (UC-27) goes inside each executable as its assets: Excalidraw's fonts, their
+// TrueType copies and resvg's WebAssembly module, which the bundle's build writes under dist/drawing-assets with a list
+// of them, dist/drawing-assets.json (scripts/drawing-bundle.ts).
 //
 // Run on Linux x64 (the `cli` check's image), with the Node.js version pinned here: `npm run build:cli`.
 // Downloads are kept in apps/cli/.cache (ignored by git) and checked again each time they are used.
@@ -126,7 +129,7 @@ async function addon(target: Target): Promise<string> {
   return join(unpacked, 'package', target.addonFile);
 }
 
-async function build(target: Target, baseExecutable: string): Promise<void> {
+async function build(target: Target, baseExecutable: string, assets: Record<string, string>): Promise<void> {
   const outDir = join(distDir, target.name);
   await rm(outDir, { recursive: true, force: true });
   await mkdir(outDir, { recursive: true });
@@ -140,6 +143,7 @@ async function build(target: Target, baseExecutable: string): Promise<void> {
       output,
       executable: baseExecutable,
       disableExperimentalSEAWarning: true,
+      assets,
       // Neither can be made for another platform than the one building, and Linux's alone would differ.
       useCodeCache: false,
       useSnapshot: false,
@@ -169,6 +173,17 @@ if ((await readIfPresent(bundle)) === null) {
   fail(`${bundle} is missing: run the bundle first (npm run build:cli does both)`);
 }
 
+// The drawing assets by the key the executable reads them with, each file's path made full.
+const listed = await readIfPresent(join(distDir, 'drawing-assets.json'));
+if (listed === null) {
+  fail('dist/drawing-assets.json is missing: run the bundle first (npm run build:cli does both)');
+}
+const assets = Object.fromEntries(
+  Object.entries(JSON.parse(new TextDecoder().decode(listed)) as Record<string, string>).map(([key, file]) => [
+    key,
+    join(distDir, ...file.split('/')),
+  ]),
+);
 for (const target of TARGETS) {
-  await build(target, target.name === 'win-x64' ? await windowsNode() : process.execPath);
+  await build(target, target.name === 'win-x64' ? await windowsNode() : process.execPath, assets);
 }
