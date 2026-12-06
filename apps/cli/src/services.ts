@@ -27,12 +27,16 @@ import {
 import { NodeVaultStore, openNodeSqlite } from '@mosaic/core/node';
 
 import { buildConfig, type GoogleClient } from './build-config';
+import type { DrawingImages, RenderDrawing } from './drawings/drawing-assets';
+import { loadRenderer } from './drawings/load-renderer';
+import { seaDrawingAssets } from './drawings/sea-assets';
 import { resolveDataDir } from './platform/data-dir';
 import { DataFolderUnusableError } from './platform/errors';
 import { authorizeThroughLoopback, GOOGLE_SIGN_IN_TIMEOUT_MS } from './platform/google-loopback';
 import { defaultAddonEnvironment, loadKeyringAddon, type KeyringAddon } from './platform/keyring-addon';
 import { chooseSecureStorage, KEY_FILE_OPT_IN, type SecureStorageChoice } from './platform/secure-storage';
 import { createNodeNoteInput, type NoteInput } from './platform/note-input';
+import { createNodeOutputFiles, type OutputFiles } from './platform/output-files';
 import { createNodeTerminal, type Terminal } from './platform/terminal';
 import { version } from './version';
 
@@ -123,6 +127,10 @@ export interface Services {
   readonly terminal: Terminal;
   /** Where `mosaic note edit` takes a note's text from: the editor, a file or standard input (UC-19 AF-03). */
   readonly noteInput: NoteInput;
+  /** What `mosaic drawing export` draws a drawing's image with (UC-27). */
+  readonly drawingImages: DrawingImages;
+  /** Where `mosaic drawing export` writes the image, on this computer. */
+  readonly outputFiles: OutputFiles;
   openDataFolder(): Promise<DataFolder>;
   chooseSecureStorage(warn: (code: string, message: string) => void): Promise<SecureStorageChoice>;
 }
@@ -137,6 +145,8 @@ export interface NodeServicesOptions {
   fetch?: FetchLike;
   /** Google's desktop client: the build's by default. */
   googleClient?: GoogleClient | null;
+  /** The working folder: the process's by default. */
+  cwd?: () => string;
 }
 
 export function createNodeServices(options: NodeServicesOptions): Services {
@@ -152,6 +162,7 @@ export function createNodeServices(options: NodeServicesOptions): Services {
       : () => (accounts ??= new AccountsClient(new ServerClient({ baseUrl: serverUrl, fetch: options.fetch })));
   const googleClient = options.googleClient === undefined ? buildConfig.googleClient : options.googleClient;
   const fetch: FetchLike = options.fetch ?? ((url, init) => globalThis.fetch(url, init));
+  let renderer: RenderDrawing | undefined;
   // A client of its own for each use: its requests carry the access token, renewed with the anonymous client's renewal.
   const authenticated = (baseUrl: string, session: SessionTokens) =>
     new ServerClient({
@@ -220,6 +231,14 @@ export function createNodeServices(options: NodeServicesOptions): Services {
             }),
     terminal: options.terminal ?? createNodeTerminal(),
     noteInput: createNodeNoteInput({ env: options.env, platform: options.platform }),
+    drawingImages: {
+      // The renderer, with jsdom, Excalidraw and resvg, is loaded by this command alone (src/drawings/load-renderer.ts).
+      render(scene, format) {
+        renderer ??= loadRenderer();
+        return renderer(scene, format, seaDrawingAssets());
+      },
+    },
+    outputFiles: createNodeOutputFiles({ cwd: options.cwd ?? (() => process.cwd()) }),
 
     async openDataFolder() {
       const folder = dataDir();

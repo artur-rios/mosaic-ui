@@ -1458,6 +1458,66 @@ describe('mosaic note (UC-18)', () => {
     expect(shown.stdout).toBe('Drawings:\n  Work/Plan.excalidraw\n');
   });
 
+  it('given drawing export --help, when run, then it lists the formats, --output and --force, and says CJK text is left out of a PNG (UC-27)', async () => {
+    const result = await mosaic(['drawing', 'export', '--help']);
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain('Usage: mosaic drawing export [options] <drawing>');
+    expect(result.stdout).toMatch(/--format <format>[\s\S]*choices: "png", "svg"/u);
+    expect(result.stdout).toContain('--output <file>');
+    expect(result.stdout).toContain('--force');
+    expect(result.stdout).toContain('Chinese, Japanese or Korean');
+    expect(result.stdout).toContain('agent device');
+  });
+
+  it('given a drawing, when drawing export runs with and without --json, then it writes the image and prints its report (UC-27)', async () => {
+    // Arrange
+    const { services } = await noteServices();
+    const written: [string, number[], boolean][] = [];
+    const exporting: Services = {
+      ...services,
+      drawingImages: { render: (_scene, format) => Promise.resolve(new TextEncoder().encode(format)) },
+      outputFiles: {
+        write: (path, bytes, { force }) => {
+          written.push([path, [...bytes], force]);
+          return Promise.resolve(`/home/user/${path}`);
+        },
+      },
+    };
+    await mosaic(['drawing', 'create', 'Plan', '--folder', 'Work'], exporting);
+
+    // Act
+    const json = await mosaic(['drawing', 'export', 'Work/Plan', '--format', 'svg', '--json'], exporting);
+    const text = await mosaic(
+      ['drawing', 'export', 'work/plan', '--format', 'png', '-o', 'a.png', '--force'],
+      exporting,
+    );
+
+    // Assert
+    expect([json.exitCode, text.exitCode]).toEqual([0, 0]);
+    expect(JSON.parse(json.stdout)).toEqual({
+      path: 'Work/Plan.excalidraw',
+      format: 'svg',
+      output: '/home/user/Plan.svg',
+      bytes: 3,
+    });
+    expect(text.stdout).toBe('Exported Work/Plan.excalidraw as PNG to /home/user/a.png.\n');
+    expect(written).toEqual([
+      ['Plan.svg', [...new TextEncoder().encode('svg')], false],
+      ['a.png', [...new TextEncoder().encode('png')], true],
+    ]);
+  });
+
+  it.each([
+    ['no --format', ['drawing', 'export', 'Plan']],
+    ['a format it does not make', ['drawing', 'export', 'Plan', '--format', 'jpg']],
+  ])('given %s, when drawing export runs, then it exits 2 and draws nothing (UC-27)', async (_given, argv) => {
+    const result = await mosaic([...argv, '--json']);
+
+    expect(result.exitCode).toBe(EXIT_CODES.usage);
+    expect(JSON.parse(result.stderr)).toMatchObject({ error: { code: 'usage' } });
+  });
+
   it('given note edit --help, when run, then lists --from and --stdin and names $VISUAL and $EDITOR', async () => {
     const result = await mosaic(['note', 'edit', '--help']);
 

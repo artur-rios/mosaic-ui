@@ -4,10 +4,12 @@ import {
   AgentDeviceRefusedError,
   AgentKeyStore,
   DeviceSessionStore,
+  DrawingInvalidError,
   EntryNameInvalidError,
   ItemTooLargeError,
   loadOrCreateDeviceKeys,
   NotSignedInError,
+  parseDrawing,
   randomKey,
   RecordStoreSyncItems,
   RemoteUnavailableError,
@@ -26,12 +28,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { exitCodeFor } from '../output';
 import { createFakeServices } from '../testing';
+import type { DrawingImages } from '../drawings/drawing-assets';
 import type { NoteInput } from '../platform/note-input';
+import { OutputExistsError, type OutputFiles } from '../platform/output-files';
 import type { Services, SignedInAccounts } from '../services';
 import {
   attachToNote,
   createDrawing,
+  DrawingNotFoundError,
+  exportDrawing,
   formatDrawingCreated,
+  formatDrawingExported,
   formatDrawings,
   listDrawings,
   createFolder,
@@ -154,6 +161,8 @@ async function setup(
     noteInput?: NoteInput;
     /** What `GET /api/accounts/me` answers (UC-07); by default the server's account endpoints are not expected. */
     account?: () => Promise<AccountDetails>;
+    /** Other services, as `mosaic drawing export`'s images and files (UC-27). */
+    services?: Partial<Services>;
   } = {},
 ) {
   const remote = new MemoryRemote();
@@ -192,6 +201,7 @@ async function setup(
         migration: { applied: 0, schemaVersion: 3 },
         close: () => undefined,
       }),
+    ...options.services,
   });
   return { remote, cli, phone, services };
 }
@@ -1854,6 +1864,174 @@ describe('listDrawings (FR-CL-02)', () => {
 
     // Assert
     await expect(act).rejects.toBeInstanceOf(AgentDeviceRefusedError);
+  });
+});
+
+/** `mosaic drawing export`'s images and files, faked: an image of a few bytes, written nowhere. */
+function exporting(write: OutputFiles['write'] = (path) => Promise.resolve(`/home/user/${path}`)) {
+  const render = vi.fn<DrawingImages['render']>(() => Promise.resolve(new Uint8Array([1, 2, 3, 4])));
+  const written = vi.fn<OutputFiles['write']>(write);
+  return { render, written, services: { drawingImages: { render }, outputFiles: { write: written } } };
+}
+
+/** A drawing of one rectangle, as Excalidraw saves it. */
+function drawingWith(id: string): Uint8Array {
+  return encoder.encode(
+    JSON.stringify({ type: 'excalidraw', version: 2, elements: [{ id, type: 'rectangle' }], appState: {}, files: {} }),
+  );
+}
+
+describe('exportDrawing (UC-27, FR-DG-08)', () => {
+  it('given a drawing made on the phone, when exported as PNG, then after one sync its scene is drawn and written as its name in the working folder', async () => {
+    // Arrange
+    const images = exporting();
+    const { phone, services } = await setup({ services: images.services });
+    const phoneNotes = new Notes({
+      vault: () => Promise.resolve(phone.vault),
+      items: () => Promise.resolve(new RecordStoreSyncItems(phone.store, { vault: phone.vault })),
+      sync: phone.engine,
+      settings: () => Promise.resolve(phone.store),
+    });
+    await phoneNotes.createDrawing({ name: 'Plan', folder: 'Work' });
+    await phone.engine.sync();
+
+    // Act
+    const report = await exportDrawing(services, warn, { drawing: 'Work/Plan', format: 'png', force: false });
+
+    // Assert
+    expect(images.render).toHaveBeenCalledWith(parseDrawing(emptyDrawing()), 'png');
+    expect(images.written).toHaveBeenCalledWith('Plan.png', new Uint8Array([1, 2, 3, 4]), { force: false });
+    expect(report).toEqual({
+      path: 'Work/Plan.excalidraw',
+      format: 'png',
+      output: '/home/user/Plan.png',
+      bytes: 4,
+    });
+  });
+
+  it('given --output and --force, when exported as SVG, then the image is written there, replacing a file', async () => {
+    // Arrange
+    const images = exporting();
+    const { cli, services } = await setup({ services: images.services });
+    await cli.vault.write('Plan.excalidraw', drawingWith('r1'));
+
+    // Act
+    await exportDrawing(services, warn, {
+      drawing: 'plan.EXCALIDRAW',
+      format: 'svg',
+      output: 'out/plan.svg',
+      force: true,
+    });
+
+    // Assert
+    expect(images.render).toHaveBeenCalledWith(
+      { elements: [{ id: 'r1', type: 'rectangle' }], appState: {}, files: {} },
+      'svg',
+    );
+    expect(images.written).toHaveBeenCalledWith('out/plan.svg', new Uint8Array([1, 2, 3, 4]), { force: true });
+  });
+
+  it.each([
+    ['no drawing at that path', 'Missing'],
+    ['a note at that path', 'Idea'],
+  ])(
+    'given %s, when exported, then it fails with code drawing-not-found, exit 2, and nothing is drawn or written',
+    async (_given, drawing) => {
+      // Arrange
+      const images = exporting();
+      const { cli, services } = await setup({ services: images.services });
+      await cli.vault.write('Idea.md', encoder.encode('x'));
+
+      // Act
+      const act = exportDrawing(services, warn, { drawing, format: 'png', force: false });
+
+      // Assert
+      await expect(act).rejects.toBeInstanceOf(DrawingNotFoundError);
+      await expect(act).rejects.toMatchObject({ code: 'drawing-not-found' });
+      expect(exitCodeFor('drawing-not-found')).toBe(2);
+      expect(images.render).not.toHaveBeenCalled();
+      expect(images.written).not.toHaveBeenCalled();
+    },
+  );
+
+  it('given a file that is not a valid drawing, when exported, then it fails with code drawing-invalid, exit 4, and nothing is drawn or written', async () => {
+    // Arrange
+    const images = exporting();
+    const { cli, services } = await setup({ services: images.services });
+    await cli.vault.write('Broken.excalidraw', encoder.encode('{"type":"not excalidraw"}'));
+
+    // Act
+    const act = exportDrawing(services, warn, { drawing: 'Broken', format: 'svg', force: false });
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(DrawingInvalidError);
+    await expect(act).rejects.toMatchObject({ code: 'drawing-invalid' });
+    expect(exitCodeFor('drawing-invalid')).toBe(4);
+    expect(images.render).not.toHaveBeenCalled();
+    expect(images.written).not.toHaveBeenCalled();
+  });
+
+  it('given a file already where the image would go, when exported without --force, then it fails with code output-exists and the drawing is unchanged', async () => {
+    // Arrange
+    const images = exporting(() => Promise.reject(new OutputExistsError()));
+    const { cli, services } = await setup({ services: images.services });
+    await cli.vault.write('Plan.excalidraw', drawingWith('r1'));
+
+    // Act
+    const act = exportDrawing(services, warn, { drawing: 'Plan', format: 'png', force: false });
+
+    // Assert
+    await expect(act).rejects.toMatchObject({ code: 'output-exists' });
+    expect(await cli.vault.read('Plan.excalidraw')).toEqual(drawingWith('r1'));
+  });
+
+  it('given the server unreachable, when exported, then the copy here is drawn and a warning says it may be out of date', async () => {
+    // Arrange
+    const images = exporting();
+    const env = await setup({ services: images.services });
+    await env.cli.vault.write('Plan.excalidraw', drawingWith('r1'));
+    env.remote.failNext('listChanges', new RemoteUnavailableError());
+    const warned = vi.fn();
+
+    // Act
+    const report = await exportDrawing(env.services, warned, { drawing: 'Plan', format: 'png', force: false });
+
+    // Assert
+    expect(report.path).toBe('Plan.excalidraw');
+    expect(warned).toHaveBeenCalledWith('notes-out-of-date', expect.stringContaining('cannot be reached') as string);
+  });
+
+  it('given an agent device, when a drawing is exported, then it is refused and nothing is drawn or written', async () => {
+    // Arrange
+    const images = exporting();
+    const { services } = await setup({ holds: 'agent', services: images.services });
+
+    // Act
+    const act = exportDrawing(services, warn, { drawing: 'Plan', format: 'png', force: false });
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(AgentDeviceRefusedError);
+    expect(images.render).not.toHaveBeenCalled();
+    expect(images.written).not.toHaveBeenCalled();
+  });
+
+  it('given a locked vault, when a drawing is exported, then it asks to unlock it first', async () => {
+    // Arrange
+    const { services } = await setup({ holds: 'nothing', services: exporting().services });
+
+    // Act
+    const act = exportDrawing(services, warn, { drawing: 'Plan', format: 'png', force: false });
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(VaultLockedError);
+  });
+});
+
+describe('formatDrawingExported', () => {
+  it('given an export, when shown, then it says which drawing went where, and as what', () => {
+    expect(
+      formatDrawingExported({ path: 'Work/Plan.excalidraw', format: 'png', output: '/home/user/Plan.png', bytes: 4 }),
+    ).toBe('Exported Work/Plan.excalidraw as PNG to /home/user/Plan.png.');
   });
 });
 

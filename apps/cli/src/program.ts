@@ -1,4 +1,4 @@
-import { Command, CommanderError } from 'commander';
+import { Command, CommanderError, Option } from 'commander';
 
 import { about, formatAbout } from './commands/about';
 import { account, formatAccount } from './commands/account';
@@ -20,11 +20,14 @@ import {
   type RemoveDeviceOptions,
 } from './commands/devices';
 import { formatPair, pair, type PairOptions } from './commands/pair';
+import { IMAGE_FORMATS, type ImageFormat } from './drawings/drawing-assets';
 import { formatRenewSession, renewSession } from './commands/session';
 import { formatSignIn, signIn, type SignInOptions } from './commands/sign-in';
 import { formatSignOut, signOut, type SignOutOptions } from './commands/sign-out';
 import {
   createDrawing,
+  exportDrawing,
+  formatDrawingExported,
   createFolder,
   createNote,
   formatDrawingCreated,
@@ -726,7 +729,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
 
   const drawing = program
     .command('drawing')
-    .description("the vault's Excalidraw drawings: made and listed here, drawn in the app (UC-26)");
+    .description("the vault's Excalidraw drawings: made, listed and exported here, drawn in the app (UC-26, UC-27)");
 
   drawing
     .command('create')
@@ -771,6 +774,48 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     )
     .action(async () => {
       output.result(await listDrawings(services, warnOf), formatDrawings);
+    });
+
+  drawing
+    .command('export')
+    .description('export a drawing as a PNG or SVG image on this computer, after one sync (UC-27)')
+    .argument('<drawing>', 'the drawing, "/"-separated, ".excalidraw" optional, in any case')
+    .addOption(
+      new Option('--format <format>', 'the image format: a PNG at twice its size, or an SVG')
+        .choices(IMAGE_FORMATS)
+        .makeOptionMandatory(),
+    )
+    .option(
+      '-o, --output <file>',
+      "where to write it; the drawing's name with the format's extension, here, without it",
+    )
+    .option('--force', 'replace a file already there')
+    .addHelpText(
+      'after',
+      [
+        '',
+        'The image is drawn as the app exports it, on its background, light: an SVG with its fonts inside it, a PNG at',
+        'twice its size. It is made here, from the drawing and the fonts this executable holds: nothing is fetched.',
+        'Text in Chinese, Japanese or Korean is left out of a PNG, as the CLI holds no font for it; an SVG keeps it, in',
+        'the fonts of the computer that shows it. A file already where the image would go is never replaced without',
+        '--force: it exits 2. A file that is not a valid drawing exits 4, and nothing is written. An agent device keeps',
+        'no drawings: it is refused.',
+        '',
+        'Examples:',
+        '  mosaic drawing export Sketch --format png',
+        '  mosaic drawing export "Home/Floor plan" --format svg --output ~/plan.svg --json',
+      ].join('\n'),
+    )
+    .action(async (name: string, options: { format: ImageFormat; output?: string; force?: boolean }) => {
+      output.result(
+        await exportDrawing(services, warnOf, {
+          drawing: name,
+          format: options.format,
+          ...(options.output === undefined ? {} : { output: options.output }),
+          force: options.force === true,
+        }),
+        formatDrawingExported,
+      );
     });
 
   const folder = program.command('folder').description("the vault folder's folders: made, renamed and moved (UC-20)");

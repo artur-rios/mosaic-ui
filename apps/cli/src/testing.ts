@@ -38,6 +38,8 @@ export function createFakeServices(overrides: Partial<Services> = {}): Services 
       readFile: () => Promise.reject(new Error('A file was read.')),
       readStdin: () => Promise.reject(new Error('Standard input was read.')),
     },
+    drawingImages: { render: () => Promise.reject(new Error('An image was drawn.')) },
+    outputFiles: { write: () => Promise.reject(new Error('A file was written.')) },
     async openDataFolder() {
       const { store, close } = await createMemoryRecordStore();
       return {
