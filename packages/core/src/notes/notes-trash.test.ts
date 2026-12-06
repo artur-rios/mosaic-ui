@@ -357,4 +357,105 @@ describe('Notes.trash (UC-50)', () => {
     expect(await b.notes.pinnedNotes()).toEqual([]);
     expect(released).toBe(0);
   });
+
+  /** Writes `text` into the note at `path` on `on` as the editor does: opened, then saved over what it read. */
+  async function edit(on: Device, path: string, text: string) {
+    const { document } = await on.notes.open(path);
+    await on.notes.save({ path, base: document, next: document.withText(text) });
+  }
+
+  /** Whether the note at `path` is back on `on`: its file in the vault holding `text`, found, unpinned, no Trash copy. */
+  async function back(on: Device, path: string, text: string, word: string) {
+    expect(decoder.decode(await on.raw.read(path))).toBe(text);
+    expect((await on.notes.search(word)).total).toBe(1);
+    expect(await on.notes.pinnedNotes()).toEqual([]);
+    const itemId = await on.items.itemAt(path);
+    expect((await on.items.get(itemId ?? ''))?.trashedAt).toBeNull();
+    expect(await on.trash.stat(itemId ?? '')).toBeNull();
+  }
+
+  it.each([
+    ['the deletion', 'a'],
+    ['the edit', 'b'],
+  ] as const)(
+    'given a pinned note deleted on one device while edited on the other, when %s syncs first, then the edit wins: it is back on both, out of every Trash, with its pin released',
+    async (_first, first) => {
+      // Arrange
+      const shared = await sharedVault();
+      const a = await device(shared, 'Laptop');
+      const b = await device(shared, 'Phone');
+      await write(a, 'Plan.md', 'the roadmap\n');
+      await a.notes.togglePin('Plan.md');
+      await a.engine.sync();
+      await b.engine.sync();
+
+      // Act
+      await a.notes.trash('Plan.md');
+      await edit(b, 'Plan.md', 'the roadmap, edited\n');
+      for (const on of first === 'a' ? [a, b, a] : [b, a, b]) {
+        await on.engine.sync();
+      }
+      await a.notes.reconcilePins();
+      await b.notes.reconcilePins();
+
+      // Assert
+      for (const on of [a, b]) {
+        await back(on, 'Plan.md', 'the roadmap, edited\n', 'edited');
+      }
+    },
+  );
+
+  it('given a folder deleted on one device while one of its notes is edited on the other, when both sync, then that note is back in its folder on both and the rest stays in the Trash (AF-01)', async () => {
+    // Arrange
+    const shared = await sharedVault();
+    const a = await device(shared, 'Laptop');
+    const b = await device(shared, 'Phone');
+    await write(a, 'Projects/Plan.md', 'the plan\n');
+    await write(a, 'Projects/Later/Idea.md', 'an idea\n');
+    await a.engine.sync();
+    await b.engine.sync();
+
+    // Act
+    await a.notes.trash('Projects');
+    await edit(b, 'Projects/Plan.md', 'the plan, edited\n');
+    await a.engine.sync();
+    await b.engine.sync();
+    await a.engine.sync();
+
+    // Assert
+    for (const on of [a, b]) {
+      expect(await files(on)).toEqual(['Projects/Plan.md']);
+      await back(on, 'Projects/Plan.md', 'the plan, edited\n', 'edited');
+      expect((await on.notes.tree()).folders.map((folder) => folder.path)).toEqual(['Projects']);
+      expect((await trashedItems(on)).map((item) => item.name)).toEqual(['Projects', 'Projects/Later/Idea.md']);
+      expect((await on.trash.list()).length).toBe(1);
+    }
+  });
+
+  it('given the open note deleted on another device, when typing made before that arrived is saved, then it brings the same note back out of the Trash with the typing', async () => {
+    // Arrange
+    const shared = await sharedVault();
+    const a = await device(shared, 'Laptop');
+    const b = await device(shared, 'Phone');
+    const itemId = await write(a, 'Plan.md', 'the plan\n');
+    await a.engine.sync();
+    await b.engine.sync();
+    const { document } = await b.notes.open('Plan.md');
+    await a.notes.trash('Plan.md');
+    await a.engine.sync();
+    await b.engine.sync();
+    expect(await files(b)).toEqual([]);
+
+    // Act
+    const saved = await b.notes.save({ path: 'Plan.md', itemId, base: document, next: document.withText('typed\n') });
+    await b.engine.sync();
+    await a.engine.sync();
+
+    // Assert
+    expect(saved.outcome).toBe('saved');
+    for (const on of [a, b]) {
+      expect(await on.items.itemAt('Plan.md')).toBe(itemId);
+      await back(on, 'Plan.md', 'typed\n', 'typed');
+    }
+  });
 });

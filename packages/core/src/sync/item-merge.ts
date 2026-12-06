@@ -110,27 +110,66 @@ function sameTime(a: Date | null, b: Date | null): boolean {
   return (a?.getTime() ?? null) === (b?.getTime() ?? null);
 }
 
+/** What a side holds of an item for `mergeTrashedAt`: whether it is in the Trash, its name and its body. */
+export interface TrashSide {
+  trashedAt: Date | null;
+  name: string;
+  body: Uint8Array;
+}
+
+/** The merge base for `mergeTrashedAt`; its body null when it is not kept (a file's, whose base keeps its name only). */
+export interface TrashBase {
+  trashedAt: Date | null;
+  name: string;
+  body: Uint8Array | null;
+}
+
 /**
- * Whether an item both sides changed ends in the Trash, and since when (UC-50): as its name merges, the side that changed
- * it from `base` wins (`base` is undefined when unknown), so an edit on one device and a deletion on the other end with
- * the item in the Trash, the edit in it, and a restoring (UC-51) is not undone by a change made to the item while it was
- * in the Trash. When both changed it, or the base is unknown, the Trash wins, at the later time: nothing is lost, since
- * the item can still be restored.
+ * The side whose deletion the other side's change overrules (UC-50), or null: one side put the item in the Trash and
+ * the other, keeping it out, changed its name or its body since `base` (other bytes, not the same ones saved again;
+ * without the base's body, other bytes than the deleted ones). A change wins over a deletion: someone was still working
+ * on it, deleting it again is one action, and nothing goes to the Trash behind the back of whoever was writing in it.
  */
-export function mergeTrashedAt(base: Date | null | undefined, ours: Date | null, theirs: Date | null): Date | null {
-  if (sameTime(ours, theirs)) {
-    return ours;
+export function overruledDeletion(
+  base: TrashBase | undefined,
+  ours: TrashSide,
+  theirs: TrashSide,
+): 'ours' | 'theirs' | null {
+  if (base?.trashedAt !== null) {
+    return null;
+  }
+  const deleted = (side: TrashSide) => side.trashedAt !== null;
+  const kept = (side: TrashSide, deleter: TrashSide) =>
+    side.trashedAt === null && (side.name !== base.name || !sameBytes(side.body, base.body ?? deleter.body));
+  if (deleted(ours) && kept(theirs, ours)) {
+    return 'ours';
+  }
+  return deleted(theirs) && kept(ours, theirs) ? 'theirs' : null;
+}
+
+/**
+ * Whether an item both sides changed ends in the Trash, and since when (UC-50). A change wins over a deletion
+ * (`overruledDeletion`): the item is out of the Trash. Otherwise the side that changed whether it is in the Trash wins,
+ * as a name does, so a restoring (UC-51) is not undone by a rename made in the Trash. When both put it there, or `base`
+ * is unknown (undefined), the Trash wins, at the later time.
+ */
+export function mergeTrashedAt(base: TrashBase | undefined, ours: TrashSide, theirs: TrashSide): Date | null {
+  if (sameTime(ours.trashedAt, theirs.trashedAt)) {
+    return ours.trashedAt;
+  }
+  if (overruledDeletion(base, ours, theirs) !== null) {
+    return null;
   }
   if (base !== undefined) {
-    if (sameTime(ours, base)) {
-      return theirs;
+    if (sameTime(ours.trashedAt, base.trashedAt)) {
+      return theirs.trashedAt;
     }
-    if (sameTime(theirs, base)) {
-      return ours;
+    if (sameTime(theirs.trashedAt, base.trashedAt)) {
+      return ours.trashedAt;
     }
   }
-  if (ours === null || theirs === null) {
-    return ours ?? theirs;
+  if (ours.trashedAt === null || theirs.trashedAt === null) {
+    return ours.trashedAt ?? theirs.trashedAt;
   }
-  return ours.getTime() >= theirs.getTime() ? ours : theirs;
+  return ours.trashedAt.getTime() >= theirs.trashedAt.getTime() ? ours.trashedAt : theirs.trashedAt;
 }

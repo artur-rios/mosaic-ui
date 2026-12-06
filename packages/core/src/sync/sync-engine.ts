@@ -20,7 +20,7 @@ import { randomUuid } from '../vault/content-keys';
 import { ATTACHMENT_KIND } from '../notes/attachments';
 import { DRAWING_KIND } from '../notes/drawings';
 import { decryptItem, encryptItem, encryptedItemSize, ItemUnreadableError, type ItemPlaintext } from './item-envelope';
-import { BUILT_IN_ITEM_KINDS, mergeItems, mergeTrashedAt, type ItemKinds } from './item-merge';
+import { BUILT_IN_ITEM_KINDS, mergeItems, mergeTrashedAt, overruledDeletion, type ItemKinds } from './item-merge';
 import { checkRevision } from './revision-check';
 import { signRevision } from './revision-signature';
 import type { DownloadRejection, LocalItem, LocalItemState, SyncItems, UploadFailure } from './sync-items';
@@ -114,6 +114,22 @@ export interface RemoteChange {
   by: string;
   /** Whether the item is in the Trash now (UC-50): put there by the change, or still there. */
   trashed: boolean;
+  /**
+   * Whether the change brought the item back out of this device's Trash because it was edited, renamed or moved after it
+   * was deleted (UC-50: a change wins over a deletion); a restoring alone (UC-51) changes neither, and is not this.
+   */
+  cameBack: boolean;
+}
+
+/** Whether `after` is `before`, an item in the Trash here, brought back out of it with its body or name changed. */
+function cameBack(before: LocalItem | null, after: LocalItem | null): boolean {
+  return (
+    before !== null &&
+    after !== null &&
+    before.trashedAt !== null &&
+    after.trashedAt === null &&
+    (before.name !== after.name || !sameBytes(before.body, after.body))
+  );
 }
 
 /** The item changed since the change being saved was made from it (UC-19 AF-01): merge, then save again. */
@@ -706,7 +722,7 @@ export class SyncEngine {
       return;
     }
     const items = await this.options.items();
-    const held = await this.locked(revision.itemId, async () => {
+    const { before, held } = await this.locked(revision.itemId, async () => {
       // Read again: a change saved here while the revision was checked is merged, not overwritten.
       const now = await items.get(revision.itemId);
       if (now?.pending === true) {
@@ -714,7 +730,7 @@ export class SyncEngine {
       } else {
         await this.apply(revision, theirs.plaintext);
       }
-      return items.get(revision.itemId);
+      return { before: now, held: await items.get(revision.itemId) };
     });
     work.pulled += 1;
     this.heard({
@@ -722,7 +738,8 @@ export class SyncEngine {
       kind: theirs.plaintext.kind,
       name: held?.name ?? theirs.plaintext.name,
       by: theirs.signer,
-      trashed: (held?.trashedAt ?? revision.trashedAt) !== null,
+      trashed: (held === null ? revision.trashedAt : held.trashedAt) !== null,
+      cameBack: cameBack(before, held),
     });
   }
 
@@ -821,21 +838,33 @@ export class SyncEngine {
   /**
    * Merges this device's waiting change `local` with another device's `revision` (AF-01, FR-SY-04): a merged item stays
    * queued on the new base; a conflict copy keeps the other device's version as the item and this device's as a new
-   * item, queued, for the User to resolve (UC-16). Whether it is in the Trash merges as its name does (UC-50,
-   * `mergeTrashedAt`), and a conflict copy follows the item there: every version is kept, in the Trash or out of it.
+   * item, queued, for the User to resolve (UC-16). Whether it is in the Trash merges by `mergeTrashedAt` (UC-50): a
+   * change wins over a deletion; a conflict copy follows the item, in the Trash or out of it.
    */
   private async merge(local: LocalItem, revision: ItemRevision, theirs: ItemPlaintext, signer: string, work: Work) {
     const items = await this.options.items();
     const base = local.base === null ? null : { kind: local.kind, name: local.base.name, body: local.base.body };
-    const merged = mergeItems(this.kinds.strategyOf(local.kind), base, plaintextOf(local), theirs, {
-      ours: 'this device',
-      theirs: signer,
-    });
-    const trashedAt = mergeTrashedAt(
-      local.base === null ? undefined : (local.base.trashedAt ?? null),
-      local.trashedAt,
-      revision.trashedAt,
-    );
+    const strategy = this.kinds.strategyOf(local.kind);
+    // A file's base keeps its name only: whether its bytes changed is told against the bytes deleted.
+    const trashBase =
+      local.base === null
+        ? undefined
+        : {
+            name: local.base.name,
+            body: strategy === 'conflict-copy' ? null : local.base.body,
+            trashedAt: local.base.trashedAt ?? null,
+          };
+    const theirSide = { ...theirs, trashedAt: revision.trashedAt };
+    const trashedAt = mergeTrashedAt(trashBase, local, theirSide);
+    const overruled = overruledDeletion(trashBase, local, theirSide);
+    let merged = mergeItems(strategy, base, plaintextOf(local), theirs, { ours: 'this device', theirs: signer });
+    if (merged.outcome === 'conflict-copy' && overruled !== null && local.kind === theirs.kind) {
+      // A file one side deleted and the other changed (UC-50): the change wins, whole; there is nothing to keep twice.
+      const named = mergeItems('name', base, plaintextOf(local), theirs);
+      if (named.outcome === 'merged') {
+        merged = { ...named, item: { ...named.item, body: overruled === 'ours' ? theirs.body : local.body } };
+      }
+    }
     if (merged.outcome === 'merged') {
       work.merged += 1;
       await items.put({
@@ -955,9 +984,10 @@ export class SyncEngine {
       work.rejected += 1;
       return null;
     }
-    const merged = await this.locked(local.itemId, async () => {
-      await this.merge((await items.get(local.itemId)) ?? local, current, theirs.plaintext, theirs.signer, work);
-      return items.get(local.itemId);
+    const { before, merged } = await this.locked(local.itemId, async () => {
+      const now = (await items.get(local.itemId)) ?? local;
+      await this.merge(now, current, theirs.plaintext, theirs.signer, work);
+      return { before: now, merged: await items.get(local.itemId) };
     });
     if (merged !== null) {
       this.heard({
@@ -966,6 +996,7 @@ export class SyncEngine {
         name: merged.name,
         by: theirs.signer,
         trashed: merged.trashedAt !== null,
+        cameBack: cameBack(before, merged),
       });
     }
     return merged;

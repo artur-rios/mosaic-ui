@@ -219,6 +219,11 @@ export interface SaveNoteInput {
   next: NoteDocument;
   /** Who wrote a change found on disk, for its conflict copy's name: the device that signed it, or another app. */
   by?: string;
+  /**
+   * The note's item, as it was opened: when another device put it in the Trash meanwhile, this change brings that same
+   * note back out of it (UC-50: a change wins over a deletion) rather than making a new one.
+   */
+  itemId?: string | null;
 }
 
 /**
@@ -852,10 +857,14 @@ export class Notes {
    * an item where it is. A write that fails throws NoteWriteFailedError saying why (AF-02); the vault's other errors
    * (locked, no key) pass as they are.
    */
-  async save({ path, base, next, by = 'another app' }: SaveNoteInput): Promise<NoteSaveResult> {
+  async save({ path, base, next, by = 'another app', itemId = null }: SaveNoteInput): Promise<NoteSaveResult> {
     try {
       for (let attempt = 1; ; attempt++) {
         try {
+          const back = itemId === null ? null : await this.saveOutOfTrash(itemId, path, base, next);
+          if (back !== null) {
+            return back;
+          }
           return await this.saveOnce(path, base, next, by);
         } catch (error) {
           if (!(error instanceof ItemChangedError) || attempt >= SAVE_ATTEMPTS) {
@@ -869,6 +878,36 @@ export class Notes {
       }
       throw new NoteWriteFailedError(noteWriteProblemOf(error), { cause: error });
     }
+  }
+
+  /**
+   * A change to a note another device put in the Trash since it was opened here (UC-50): the same note comes back out of
+   * the Trash at `path` with the change, merged with what it holds there when that differs from what was opened. Null
+   * when the note is not in the Trash, or nothing was changed.
+   */
+  private async saveOutOfTrash(
+    itemId: string,
+    path: string,
+    base: NoteDocument,
+    next: NoteDocument,
+  ): Promise<NoteSaveResult | null> {
+    const item = await this.options.sync.item(itemId);
+    if (item?.trashedAt == null || item.kind !== 'note' || sameBytes(next.bytes, base.bytes)) {
+      return null;
+    }
+    const trashed = NoteDocument.decode(item.body);
+    const document = sameBytes(item.body, base.bytes)
+      ? next
+      : trashed.withText(mergeText(base.text, next.text, trashed.text).text);
+    await this.options.sync.save({
+      itemId,
+      kind: 'note',
+      name: path,
+      body: document.bytes,
+      trashedAt: null,
+      expectedBody: item.body,
+    });
+    return { outcome: document === next ? 'saved' : 'merged', document };
   }
 
   private async saveOnce(path: string, base: NoteDocument, next: NoteDocument, by: string): Promise<NoteSaveResult> {

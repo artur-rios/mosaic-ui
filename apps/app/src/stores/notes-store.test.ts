@@ -492,7 +492,7 @@ describe('createNotesStore writing a note (UC-19)', () => {
   /** Another device's version written as sync writes it, then announced. */
   async function arrives(itemId: string, content: string, path = 'List.md', by = 'Phone') {
     await engine.save({ itemId, kind: 'note', name: path, body: encoder.encode(content) });
-    sync.change({ itemId, kind: 'note', name: path, by, trashed: false });
+    sync.change({ itemId, kind: 'note', name: path, by, trashed: false, cameBack: false });
   }
 
   it('given nothing typed, when another device changes the open note, then the editor shows the new text (AF-01)', async () => {
@@ -576,7 +576,7 @@ describe('createNotesStore writing a note (UC-19)', () => {
     const read = vi.spyOn(notes, 'save');
 
     // Act
-    sync.change({ itemId: 'another', kind: 'note', name: 'Other.md', by: 'Phone', trashed: false });
+    sync.change({ itemId: 'another', kind: 'note', name: 'Other.md', by: 'Phone', trashed: false, cameBack: false });
 
     // Assert
     expect(read).not.toHaveBeenCalled();
@@ -589,7 +589,7 @@ describe('createNotesStore writing a note (UC-19)', () => {
 
     // Act
     await engine.save({ itemId, kind: 'note', name: 'Groceries.md', body: encoder.encode('a\n') });
-    sync.change({ itemId, kind: 'note', name: 'Groceries.md', by: 'Phone', trashed: false });
+    sync.change({ itemId, kind: 'note', name: 'Groceries.md', by: 'Phone', trashed: false, cameBack: false });
 
     // Assert
     await vi.waitFor(() => {
