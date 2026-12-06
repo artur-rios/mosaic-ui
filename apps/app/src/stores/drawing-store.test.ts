@@ -235,7 +235,7 @@ describe('createDrawingStore (UC-26)', () => {
     await vault.write('Plan.excalidraw', encoder.encode(scene([ELLIPSE])));
 
     // Act
-    send({ itemId, kind: 'drawing', name: 'Plan.excalidraw', by: 'Phone' });
+    send({ itemId, kind: 'drawing', name: 'Plan.excalidraw', by: 'Phone', trashed: false });
     await drawingStore.getState().flush();
 
     // Assert
@@ -255,7 +255,7 @@ describe('createDrawingStore (UC-26)', () => {
     await vault.write('Plan.excalidraw', encoder.encode(scene([ELLIPSE])));
 
     // Act
-    send({ itemId, kind: 'drawing', name: 'Plan.excalidraw', by: 'Phone' });
+    send({ itemId, kind: 'drawing', name: 'Plan.excalidraw', by: 'Phone', trashed: false });
     await drawingStore.getState().flush();
 
     // Assert
@@ -278,7 +278,7 @@ describe('createDrawingStore (UC-26)', () => {
     await vault.move('Plan.excalidraw', 'Route.excalidraw');
 
     // Act
-    send({ itemId, kind: 'drawing', name: 'Route.excalidraw', by: 'Phone' });
+    send({ itemId, kind: 'drawing', name: 'Route.excalidraw', by: 'Phone', trashed: false });
     await drawingStore.getState().flush();
 
     // Assert
@@ -293,8 +293,8 @@ describe('createDrawingStore (UC-26)', () => {
     const before = drawingStore.getState().sceneSeq;
 
     // Act
-    send({ itemId: 'other', kind: 'drawing', name: 'Other.excalidraw', by: 'Phone' });
-    send({ itemId: 'note', kind: 'note', name: 'Plan.excalidraw', by: 'Phone' });
+    send({ itemId: 'other', kind: 'drawing', name: 'Other.excalidraw', by: 'Phone', trashed: false });
+    send({ itemId: 'note', kind: 'note', name: 'Plan.excalidraw', by: 'Phone', trashed: false });
     await drawingStore.getState().flush();
 
     // Assert

@@ -20,7 +20,7 @@ import { randomUuid } from '../vault/content-keys';
 import { ATTACHMENT_KIND } from '../notes/attachments';
 import { DRAWING_KIND } from '../notes/drawings';
 import { decryptItem, encryptItem, encryptedItemSize, ItemUnreadableError, type ItemPlaintext } from './item-envelope';
-import { BUILT_IN_ITEM_KINDS, mergeItems, type ItemKinds } from './item-merge';
+import { BUILT_IN_ITEM_KINDS, mergeItems, mergeTrashedAt, type ItemKinds } from './item-merge';
 import { checkRevision } from './revision-check';
 import { signRevision } from './revision-signature';
 import type { DownloadRejection, LocalItem, LocalItemState, SyncItems, UploadFailure } from './sync-items';
@@ -112,6 +112,8 @@ export interface RemoteChange {
   name: string;
   /** The name of the device that signed the change. */
   by: string;
+  /** Whether the item is in the Trash now (UC-50): put there by the change, or still there. */
+  trashed: boolean;
 }
 
 /** The item changed since the change being saved was made from it (UC-19 AF-01): merge, then save again. */
@@ -211,6 +213,10 @@ function conflictCopyItemName(item: LocalItem, tag: string): string {
 
 function plaintextOf(item: LocalItem): ItemPlaintext {
   return { kind: item.kind, name: item.name, body: item.body };
+}
+
+function sameTime(a: Date | null, b: Date | null): boolean {
+  return (a?.getTime() ?? null) === (b?.getTime() ?? null);
 }
 
 function sameContent(a: LocalItem, b: LocalItem): boolean {
@@ -392,6 +398,34 @@ export class SyncEngine {
       this.schedulePush();
     }
     return renamed;
+  }
+
+  /**
+   * Puts an item in the Trash at `trashedAt` (UC-50 step 2), or brings it out of it with null (UC-51): only its Trash
+   * time changes, so it stays the same item, and the change uploads as its next revision, signed with that time
+   * (FR-SY-20, FR-TR-05). Any kind: a file leaves the vault folder for the Trash area; a record stays among its kind,
+   * which views leave out while it is in the Trash. Answers the item as saved; null when there is no such item.
+   * VaultLockedError without the vault's keys.
+   */
+  async setTrashed(itemId: string, trashedAt: Date | null): Promise<LocalItem | null> {
+    if ((await this.options.keys()) === null) {
+      throw new VaultLockedError();
+    }
+    const items = await this.options.items();
+    const changed = await this.locked(itemId, async () => {
+      const existing = await items.get(itemId);
+      if (existing === null) {
+        return null;
+      }
+      const item: LocalItem = { ...existing, trashedAt, pending: true, changedAt: this.clock.now(), failure: null };
+      await items.put(item);
+      return item;
+    });
+    if (changed !== null) {
+      await this.publish({ pending: await items.countPending() });
+      this.schedulePush();
+    }
+    return changed;
   }
 
   /** Runs `work` once every task before it holding `itemId` is done, and holds it until `work` ends. */
@@ -672,7 +706,7 @@ export class SyncEngine {
       return;
     }
     const items = await this.options.items();
-    const name = await this.locked(revision.itemId, async () => {
+    const held = await this.locked(revision.itemId, async () => {
       // Read again: a change saved here while the revision was checked is merged, not overwritten.
       const now = await items.get(revision.itemId);
       if (now?.pending === true) {
@@ -680,10 +714,16 @@ export class SyncEngine {
       } else {
         await this.apply(revision, theirs.plaintext);
       }
-      return (await items.get(revision.itemId))?.name ?? theirs.plaintext.name;
+      return items.get(revision.itemId);
     });
     work.pulled += 1;
-    this.heard({ itemId: revision.itemId, kind: theirs.plaintext.kind, name, by: theirs.signer });
+    this.heard({
+      itemId: revision.itemId,
+      kind: theirs.plaintext.kind,
+      name: held?.name ?? theirs.plaintext.name,
+      by: theirs.signer,
+      trashed: (held?.trashedAt ?? revision.trashedAt) !== null,
+    });
   }
 
   /**
@@ -751,8 +791,15 @@ export class SyncEngine {
     return list;
   }
 
-  /** Stores another device's revision as this device's copy and as the merge base (step 4). */
-  private async apply(revision: ItemRevision, plaintext: ItemPlaintext): Promise<void> {
+  /**
+   * Stores another device's revision as this device's copy and as the merge base (step 4); with `trashedAt` other than
+   * the revision's, a merge's (UC-50), the copy keeps that and waits to upload it.
+   */
+  private async apply(
+    revision: ItemRevision,
+    plaintext: ItemPlaintext,
+    trashedAt: Date | null = revision.trashedAt,
+  ): Promise<void> {
     await (
       await this.options.items()
     ).put({
@@ -761,10 +808,10 @@ export class SyncEngine {
       contentKeyId: revision.contentKeyId,
       name: plaintext.name,
       body: plaintext.body,
-      trashedAt: revision.trashedAt,
+      trashedAt,
       revision: revision.revision,
-      base: { name: plaintext.name, body: plaintext.body },
-      pending: false,
+      base: { name: plaintext.name, body: plaintext.body, trashedAt: revision.trashedAt },
+      pending: !sameTime(trashedAt, revision.trashedAt),
       changedAt: this.clock.now(),
       rejection: null,
       failure: null,
@@ -774,7 +821,8 @@ export class SyncEngine {
   /**
    * Merges this device's waiting change `local` with another device's `revision` (AF-01, FR-SY-04): a merged item stays
    * queued on the new base; a conflict copy keeps the other device's version as the item and this device's as a new
-   * item, queued, for the User to resolve (UC-16).
+   * item, queued, for the User to resolve (UC-16). Whether it is in the Trash merges as its name does (UC-50,
+   * `mergeTrashedAt`), and a conflict copy follows the item there: every version is kept, in the Trash or out of it.
    */
   private async merge(local: LocalItem, revision: ItemRevision, theirs: ItemPlaintext, signer: string, work: Work) {
     const items = await this.options.items();
@@ -783,6 +831,11 @@ export class SyncEngine {
       ours: 'this device',
       theirs: signer,
     });
+    const trashedAt = mergeTrashedAt(
+      local.base === null ? undefined : (local.base.trashedAt ?? null),
+      local.trashedAt,
+      revision.trashedAt,
+    );
     if (merged.outcome === 'merged') {
       work.merged += 1;
       await items.put({
@@ -790,15 +843,20 @@ export class SyncEngine {
         kind: merged.item.kind,
         name: merged.item.name,
         body: merged.item.body,
+        trashedAt,
         revision: revision.revision,
-        base: { name: theirs.name, body: theirs.body },
-        pending: !(merged.item.name === theirs.name && sameBytes(merged.item.body, theirs.body)),
+        base: { name: theirs.name, body: theirs.body, trashedAt: revision.trashedAt },
+        pending: !(
+          merged.item.name === theirs.name &&
+          sameBytes(merged.item.body, theirs.body) &&
+          sameTime(trashedAt, revision.trashedAt)
+        ),
         rejection: null,
       });
       return;
     }
     work.conflictCopies += 1;
-    await this.apply(revision, theirs);
+    await this.apply(revision, theirs, trashedAt);
     const ownId = await this.ownId();
     const own = (await this.devices(false)).devices.find((device) => device.id === ownId);
     const date = this.clock.now().toISOString().slice(0, 10);
@@ -806,6 +864,7 @@ export class SyncEngine {
       ...local,
       itemId: this.newId(),
       name: conflictCopyItemName(local, `(conflict copy from ${own?.name ?? 'this device'}, ${date})`),
+      trashedAt,
       revision: null,
       base: null,
       pending: true,
@@ -901,7 +960,13 @@ export class SyncEngine {
       return items.get(local.itemId);
     });
     if (merged !== null) {
-      this.heard({ itemId: merged.itemId, kind: merged.kind, name: merged.name, by: theirs.signer });
+      this.heard({
+        itemId: merged.itemId,
+        kind: merged.kind,
+        name: merged.name,
+        by: theirs.signer,
+        trashed: merged.trashedAt !== null,
+      });
     }
     return merged;
   }
@@ -915,7 +980,7 @@ export class SyncEngine {
       await items.put({
         ...now,
         revision,
-        base: { name: uploaded.name, body: uploaded.body },
+        base: { name: uploaded.name, body: uploaded.body, trashedAt: uploaded.trashedAt },
         pending: changedMeanwhile,
         failure: null,
         rejection: null,

@@ -21,7 +21,7 @@ import { MemoryVaultStore } from '../testing/memory-vault-store';
 import { randomKey } from '../vault/vault-crypto';
 import { writeFieldRecord } from './field-merge';
 import { encryptItem } from './item-envelope';
-import { signRevision } from './revision-signature';
+import { signRevision, verifyRevision } from './revision-signature';
 import { ContentKeyUnavailableError, ItemChangedError, SyncEngine, type ContentKeyRing } from './sync-engine';
 import { RecordStoreSyncItems } from './sync-items';
 
@@ -63,6 +63,7 @@ interface Device {
   engine: SyncEngine;
   items: RecordStoreSyncItems;
   vault: MemoryVaultStore;
+  trash: MemoryVaultStore;
   listed: AccountDevice;
   privateKey: Uint8Array;
 }
@@ -93,7 +94,8 @@ async function device(
   const { store, close } = await createMemoryRecordStore();
   closers.push(close);
   const vault = new MemoryVaultStore(clock);
-  const items = new RecordStoreSyncItems(store, { vault, clock });
+  const trash = new MemoryVaultStore(clock);
+  const items = new RecordStoreSyncItems(store, { vault, trash, clock });
   const engine = new SyncEngine({
     remote: () => remote,
     items: () => Promise.resolve(items),
@@ -103,7 +105,7 @@ async function device(
     retryMs: 60_000,
     pushDelayMs: 0,
   });
-  return { engine, items, vault, listed, privateKey: keys.privateKey };
+  return { engine, items, vault, trash, listed, privateKey: keys.privateKey };
 }
 
 const note = (name: string, text: string, itemId?: string) => ({ itemId, kind: 'note', name, body: TEXT.encode(text) });
@@ -945,8 +947,8 @@ describe('SyncEngine with a note open for writing (UC-19)', () => {
 
     // Assert
     expect(heard).toEqual([
-      { itemId, kind: 'note', name: 'List.md', by: 'Laptop' },
-      { itemId, kind: 'note', name: 'List.md', by: 'Laptop' },
+      { itemId, kind: 'note', name: 'List.md', by: 'Laptop', trashed: false },
+      { itemId, kind: 'note', name: 'List.md', by: 'Laptop', trashed: false },
     ]);
   });
 
@@ -1103,5 +1105,216 @@ describe('SyncEngine organizing the vault (UC-20)', () => {
     await expect(phone.vault.write('Projects/Secret plans', TEXT.encode('x'))).rejects.toThrow();
     const stored = new TextDecoder('latin1').decode((await shared.remote.getItem(made.itemId))?.content);
     expect(stored).not.toContain('Secret');
+  });
+});
+
+describe('SyncEngine putting items in the Trash (UC-50)', () => {
+  const T = new Date('2026-12-05T11:00:00.000Z');
+  const file = (name: string, body: number[], itemId?: string) => ({
+    itemId,
+    kind: 'attachment',
+    name,
+    body: new Uint8Array(body),
+  });
+
+  it('given a synced note, when put in the Trash and both sync, then the revision is marked trashed with its time, signed, and the other device moves its copy to its Trash area', async () => {
+    // Arrange
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const phone = await device(shared, 'Phone');
+    const { itemId } = await laptop.engine.save(note('Projects/Idea.md', '# Idea\n'));
+    await laptop.engine.sync();
+    await phone.engine.sync();
+    const heard: unknown[] = [];
+    phone.engine.onRemoteChange((change) => heard.push(change));
+
+    // Act
+    const trashed = await laptop.engine.setTrashed(itemId, T);
+    await laptop.engine.sync();
+    await phone.engine.sync();
+
+    // Assert
+    expect(trashed).toMatchObject({ itemId, trashedAt: T, pending: true });
+    const stored = await shared.remote.getItem(itemId);
+    if (stored === null) {
+      throw new Error('The remote holds no such item.');
+    }
+    const key = laptop.listed.signingPublicKey;
+    expect(stored.trashedAt).toEqual(T);
+    expect(await verifyRevision(key, stored, stored.signature)).toBe(true);
+    expect(await verifyRevision(key, { ...stored, trashedAt: null }, stored.signature)).toBe(false);
+    expect(await phone.items.get(itemId)).toMatchObject({ trashedAt: T, pending: false, name: 'Projects/Idea.md' });
+    expect(await phone.vault.list()).toEqual([]);
+    expect(read(await phone.trash.read(itemId))).toBe('# Idea\n');
+    expect(heard).toEqual([{ itemId, kind: 'note', name: 'Projects/Idea.md', by: 'Laptop', trashed: true }]);
+  });
+
+  it('given a record, when put in the Trash, then it uploads marked trashed and stays among its kind with its Trash time, for views to hide', async () => {
+    // Arrange
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const phone = await device(shared, 'Phone');
+    const { itemId } = await laptop.engine.save({
+      kind: 'record',
+      name: 'Task',
+      body: writeFieldRecord({ fields: {} }),
+    });
+    await laptop.engine.sync();
+
+    // Act
+    await laptop.engine.setTrashed(itemId, T);
+    await laptop.engine.sync();
+    await phone.engine.sync();
+
+    // Assert
+    expect((await phone.items.ofKind('record')).map((item) => item.trashedAt)).toEqual([T]);
+  });
+
+  it('given no such item, or a locked vault, when put in the Trash, then nothing is saved', async () => {
+    // Arrange
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const { itemId } = await laptop.engine.save(note('n.md', 'x'));
+    const locked = new SyncEngine({
+      remote: () => shared.remote,
+      items: () => Promise.resolve(laptop.items),
+      keys: () => Promise.resolve(null),
+      device: () => Promise.resolve(null),
+    });
+
+    // Act
+    const missing = await laptop.engine.setTrashed('d4444444-0000-4000-8000-000000000000', T);
+
+    // Assert
+    expect(missing).toBeNull();
+    await expect(locked.setTrashed(itemId, T)).rejects.toBeInstanceOf(VaultLockedError);
+    expect((await laptop.items.get(itemId))?.trashedAt).toBeNull();
+  });
+
+  it('given a note put in the Trash on one device while edited on the other, when the trash uploads first, then both end with it in the Trash holding the edit', async () => {
+    // Arrange
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const phone = await device(shared, 'Phone');
+    const { itemId } = await laptop.engine.save(note('List.md', 'a\nb\n'));
+    await laptop.engine.sync();
+    await phone.engine.sync();
+    await laptop.engine.setTrashed(itemId, T);
+    await phone.engine.save(note('List.md', 'a\nb\nc\n', itemId));
+    await laptop.engine.sync();
+
+    // Act
+    const report = await phone.engine.sync();
+    await laptop.engine.sync();
+
+    // Assert
+    expect(report).toMatchObject({ merged: 1, pushed: 1, conflictCopies: 0 });
+    for (const each of [laptop, phone]) {
+      const item = await each.items.get(itemId);
+      expect(item?.trashedAt).toEqual(T);
+      expect(read(item?.body)).toBe('a\nb\nc\n');
+      expect(await each.vault.list()).toEqual([]);
+    }
+  });
+
+  it('given a note edited on one device while put in the Trash on the other, when the edit uploads first, then both end with it in the Trash holding the edit', async () => {
+    // Arrange
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const phone = await device(shared, 'Phone');
+    const { itemId } = await laptop.engine.save(note('List.md', 'a\nb\n'));
+    await laptop.engine.sync();
+    await phone.engine.sync();
+    await phone.engine.save(note('List.md', 'a\nb\nc\n', itemId));
+    await laptop.engine.setTrashed(itemId, T);
+    await phone.engine.sync();
+
+    // Act
+    const report = await laptop.engine.sync();
+    await phone.engine.sync();
+
+    // Assert
+    expect(report).toMatchObject({ merged: 1, pushed: 1 });
+    for (const each of [laptop, phone]) {
+      const item = await each.items.get(itemId);
+      expect(item?.trashedAt).toEqual(T);
+      expect(read(item?.body)).toBe('a\nb\nc\n');
+      expect(read(await each.trash.read(itemId))).toBe('a\nb\nc\n');
+    }
+  });
+
+  it('given an attachment put in the Trash on one device while changed on the other, when they sync, then it is in the Trash with the change and the version trashed is a conflict copy beside it there', async () => {
+    // Arrange
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const phone = await device(shared, 'Phone');
+    const { itemId } = await laptop.engine.save(file('scan.png', [1]));
+    await laptop.engine.sync();
+    await phone.engine.sync();
+    await phone.engine.save(file('scan.png', [2], itemId));
+    await phone.engine.sync();
+    await laptop.engine.setTrashed(itemId, T);
+
+    // Act
+    const report = await laptop.engine.sync();
+    await phone.engine.sync();
+
+    // Assert
+    expect(report.conflictCopies).toBe(1);
+    for (const each of [laptop, phone]) {
+      const items = await each.items.all();
+      expect(items).toHaveLength(2);
+      expect(items.every((item) => item.trashedAt?.getTime() === T.getTime())).toBe(true);
+      expect(items.find((item) => item.itemId === itemId)?.body).toEqual(new Uint8Array([2]));
+      expect(items.find((item) => item.itemId !== itemId)?.body).toEqual(new Uint8Array([1]));
+      expect(await each.vault.list()).toEqual([]);
+    }
+  });
+
+  it('given an attachment put in the Trash on one device while moved on the other, when they sync, then it is one item in the Trash under its new name', async () => {
+    // Arrange
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const phone = await device(shared, 'Phone');
+    const { itemId } = await laptop.engine.save(file('scan.png', [1]));
+    await laptop.engine.sync();
+    await phone.engine.sync();
+    await phone.engine.rename(itemId, 'Archive/scan.png');
+    await phone.engine.sync();
+    await laptop.engine.setTrashed(itemId, T);
+
+    // Act
+    const report = await laptop.engine.sync();
+    await phone.engine.sync();
+
+    // Assert
+    expect(report.conflictCopies).toBe(0);
+    for (const each of [laptop, phone]) {
+      expect(await each.items.all()).toMatchObject([{ itemId, name: 'Archive/scan.png', trashedAt: T }]);
+    }
+  });
+
+  it('given a note in the Trash, when brought out of it on one device while renamed in the Trash on the other, then the side that changed whether it is in the Trash wins', async () => {
+    // Arrange
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const phone = await device(shared, 'Phone');
+    const { itemId } = await laptop.engine.save(note('List.md', 'a\n'));
+    await laptop.engine.setTrashed(itemId, T);
+    await laptop.engine.sync();
+    await phone.engine.sync();
+    await phone.engine.rename(itemId, 'Shopping.md');
+    await phone.engine.sync();
+    await laptop.engine.setTrashed(itemId, null);
+
+    // Act
+    await laptop.engine.sync();
+    await phone.engine.sync();
+
+    // Assert
+    for (const each of [laptop, phone]) {
+      expect(await each.items.get(itemId)).toMatchObject({ trashedAt: null, name: 'Shopping.md' });
+      expect(read(await each.vault.read('Shopping.md'))).toBe('a\n');
+    }
   });
 });

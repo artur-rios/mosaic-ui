@@ -1,3 +1,4 @@
+import { sameBytes } from '../encoding';
 import { DRAWING_KIND } from '../notes/drawings';
 import { PIN_KIND } from '../notes/pins';
 import { mergeFields, readFieldRecord, writeFieldRecord } from './field-merge';
@@ -98,6 +99,38 @@ export function mergeItems(
     case 'name':
       return { outcome: 'merged', item: { kind: ours.kind, name, body: ours.body }, conflicted: false };
     case 'conflict-copy':
-      return { outcome: 'conflict-copy' };
+      // The same bytes on both sides (one side only renamed it, or put it in the Trash): one file, nothing to keep twice.
+      return sameBytes(ours.body, theirs.body)
+        ? { outcome: 'merged', item: { kind: ours.kind, name, body: ours.body }, conflicted: false }
+        : { outcome: 'conflict-copy' };
   }
+}
+
+function sameTime(a: Date | null, b: Date | null): boolean {
+  return (a?.getTime() ?? null) === (b?.getTime() ?? null);
+}
+
+/**
+ * Whether an item both sides changed ends in the Trash, and since when (UC-50): as its name merges, the side that changed
+ * it from `base` wins (`base` is undefined when unknown), so an edit on one device and a deletion on the other end with
+ * the item in the Trash, the edit in it, and a restoring (UC-51) is not undone by a change made to the item while it was
+ * in the Trash. When both changed it, or the base is unknown, the Trash wins, at the later time: nothing is lost, since
+ * the item can still be restored.
+ */
+export function mergeTrashedAt(base: Date | null | undefined, ours: Date | null, theirs: Date | null): Date | null {
+  if (sameTime(ours, theirs)) {
+    return ours;
+  }
+  if (base !== undefined) {
+    if (sameTime(ours, base)) {
+      return theirs;
+    }
+    if (sameTime(theirs, base)) {
+      return ours;
+    }
+  }
+  if (ours === null || theirs === null) {
+    return ours ?? theirs;
+  }
+  return ours.getTime() >= theirs.getTime() ? ours : theirs;
 }

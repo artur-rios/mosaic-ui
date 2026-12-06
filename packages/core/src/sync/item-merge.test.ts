@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { writeFieldRecord } from './field-merge';
 import type { ItemPlaintext } from './item-envelope';
-import { BUILT_IN_ITEM_KINDS, itemKinds, mergeItems } from './item-merge';
+import { BUILT_IN_ITEM_KINDS, itemKinds, mergeItems, mergeTrashedAt } from './item-merge';
 
 const TEXT = new TextEncoder();
 const note = (name: string, text: string): ItemPlaintext => ({ kind: 'note', name, body: TEXT.encode(text) });
@@ -63,11 +63,13 @@ describe('mergeItems', () => {
     }
   });
 
-  it('given a file, or bodies the strategy cannot read, or a kind changed, when merged, then it asks for a conflict copy', () => {
+  it('given a file changed on both sides, or bodies the strategy cannot read, or a kind changed, when merged, then it asks for a conflict copy', () => {
     const file: ItemPlaintext = { kind: 'file', name: 'a.pdf', body: new Uint8Array([1]) };
     const broken: ItemPlaintext = { kind: 'record', name: 'r', body: TEXT.encode('not json') };
 
-    expect(mergeItems('conflict-copy', file, file, file)).toEqual({ outcome: 'conflict-copy' });
+    expect(mergeItems('conflict-copy', file, file, { ...file, body: new Uint8Array([2]) })).toEqual({
+      outcome: 'conflict-copy',
+    });
     expect(mergeItems('fields', broken, broken, broken)).toEqual({ outcome: 'conflict-copy' });
     expect(mergeItems('three-way', null, note('n', 'a'), { ...note('n', 'b'), kind: 'record' })).toEqual({
       outcome: 'conflict-copy',
@@ -100,5 +102,38 @@ describe('mergeItems', () => {
 
     expect(here).toEqual({ outcome: 'merged', item: folder('Archive/Projects'), conflicted: false });
     expect(there).toEqual(here);
+  });
+
+  it('given a file with the same bytes on both sides, only renamed or put in the Trash on one, when merged, then it is one file under the merged name (UC-50)', () => {
+    const file = (name: string): ItemPlaintext => ({ kind: 'attachment', name, body: new Uint8Array([1, 2]) });
+
+    const merged = mergeItems('conflict-copy', file('scan.png'), file('scan.png'), file('Archive/scan.png'));
+
+    expect(merged).toEqual({ outcome: 'merged', item: file('Archive/scan.png'), conflicted: false });
+  });
+});
+
+describe('mergeTrashedAt (UC-50)', () => {
+  const T1 = new Date('2026-12-05T11:00:00.000Z');
+  const T2 = new Date('2026-12-05T12:00:00.000Z');
+
+  it('given only one side changed whether the item is in the Trash, when merged, then that side wins, as a name does', () => {
+    expect(mergeTrashedAt(null, T1, null)).toEqual(T1);
+    expect(mergeTrashedAt(null, null, T1)).toEqual(T1);
+    expect(mergeTrashedAt(T1, null, T1)).toBeNull();
+    expect(mergeTrashedAt(T1, T1, null)).toBeNull();
+  });
+
+  it('given both sides the same, when merged, then that is kept', () => {
+    expect(mergeTrashedAt(null, null, null)).toBeNull();
+    expect(mergeTrashedAt(null, T1, new Date(T1))).toEqual(T1);
+  });
+
+  it('given both sides changed it, or no merge base, when merged, then the Trash wins, at the later time', () => {
+    expect(mergeTrashedAt(T1, null, T2)).toEqual(T2);
+    expect(mergeTrashedAt(null, T1, T2)).toEqual(T2);
+    expect(mergeTrashedAt(null, T2, T1)).toEqual(T2);
+    expect(mergeTrashedAt(undefined, null, T1)).toEqual(T1);
+    expect(mergeTrashedAt(undefined, T1, null)).toEqual(T1);
   });
 });
