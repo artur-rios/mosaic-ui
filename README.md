@@ -91,6 +91,10 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   as it is drawn; `![[name.excalidraw]]` in a note shows its preview, which opens it. Excalidraw and its fonts come
   from the app (`apps/app/scripts/excalidraw-assets.ts` copies the fonts into the build and fails it if Excalidraw
   would load anything from a CDN), and its AI, Mermaid, embed, library, collaboration and file tools are off.
+- Exporting (UC-27): Export on a diagram (live preview or read mode) or on a drawing's canvas saves it as PNG or SVG,
+  in the theme it shows in: where the system's save dialog says in the installed apps, as a download on the web, or
+  into the vault's attachments folder with Save to the vault, where it syncs as any attachment. A diagram's PNG is its
+  SVG drawn at twice its size in the web view; a drawing's come from Excalidraw, with the app's own fonts.
 - The web version's image (`apps/app/web/Dockerfile`, built from the repository's root) serves the app, `/healthz`
   and the public pages: `/features`, `/prices`, `/terms`, `/refund-policy` and `/privacy`.
 

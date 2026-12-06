@@ -437,3 +437,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `mosaic drawing create <name> [--folder <folder>]` makes an empty drawing and syncs once (`--json`:
   `{"itemId","path","synced"}`), and `mosaic drawing list` lists the vault's drawings after one sync (`--json`:
   `{"drawings":[{"path","itemId"}]}`). Drawings are drawn in the app. An agent device is refused.
+- Exporting a diagram or a drawing (UC-27): Export, on a Mermaid diagram drawn in live preview or read mode and on the
+  drawing's canvas, saves it as a PNG or an SVG image. A diagram's image is the SVG the note shows, in the theme it
+  shows in and on that theme's background, named after the note (`Plan diagram.svg`); its PNG is drawn at twice its
+  size. A drawing's are Excalidraw's own, drawn as it is on the canvas, saved or not yet, its fonts in the SVG from the
+  app's own copy. The Windows, Linux and Android apps ask where to save it with the system's save dialog; the web
+  version downloads it. Save to the vault adds it to the attachments folder instead, as an attachment that syncs,
+  under an unused name and within the item limit. An invalid diagram offers no export. The installed apps' capability
+  adds the save dialog (`dialog:allow-save`), which lets the app write the one file the User chose.
