@@ -2,7 +2,8 @@ import type { OpfsDirectoryHandle, OpfsFile, OpfsFileHandle, OpfsWritable } from
 
 // An Origin Private File System in memory, for tests: the part of FileSystemDirectoryHandle and
 // FileSystemFileHandle the OPFS vault store uses, failing with the DOMException names browsers use. A writable
-// keeps what is written aside until it is closed, as the browser's swap file does.
+// keeps what is written aside until it is closed, as the browser's swap file does; and, as Chromium's does, that swap
+// file (`<name>.crswap`) is listed in the file's folder while the writable is open, and gone once it is closed.
 
 function notFound(name: string): DOMException {
   return new DOMException(`${name} was not found.`, 'NotFoundError');
@@ -16,10 +17,18 @@ export class FakeFileHandle implements OpfsFileHandle {
   readonly kind = 'file';
   content = new Uint8Array();
   lastModified = Date.now();
+  /** Removed from its folder: the browser then says it is not found. */
+  removed = false;
 
-  constructor(readonly name: string) {}
+  constructor(
+    readonly name: string,
+    private readonly parent: FakeDirectoryHandle | null = null,
+  ) {}
 
   getFile(): Promise<OpfsFile> {
+    if (this.removed) {
+      return Promise.reject(notFound(this.name));
+    }
     const bytes = this.content.slice();
     return Promise.resolve({
       size: bytes.byteLength,
@@ -30,6 +39,15 @@ export class FakeFileHandle implements OpfsFileHandle {
 
   createWritable(): Promise<OpfsWritable> {
     const chunks: Uint8Array[] = [];
+    const swapName = `${this.name}.crswap`;
+    const swap = new FakeFileHandle(swapName, this.parent);
+    this.parent?.children.set(swapName, swap);
+    const closeSwap = () => {
+      swap.removed = true;
+      if (this.parent?.children.get(swapName) === swap) {
+        this.parent.children.delete(swapName);
+      }
+    };
     return Promise.resolve({
       write: (data: Uint8Array) => {
         chunks.push(data.slice());
@@ -45,6 +63,7 @@ export class FakeFileHandle implements OpfsFileHandle {
         }
         this.content = content;
         this.lastModified = Date.now();
+        closeSwap();
         return Promise.resolve();
       },
     });
@@ -76,7 +95,7 @@ export class FakeDirectoryHandle implements OpfsDirectoryHandle {
       if (options?.create !== true) {
         return Promise.reject(notFound(name));
       }
-      const created = new FakeFileHandle(name);
+      const created = new FakeFileHandle(name, this);
       this.children.set(name, created);
       return Promise.resolve(created);
     }
@@ -92,6 +111,9 @@ export class FakeDirectoryHandle implements OpfsDirectoryHandle {
       return Promise.reject(new DOMException(`${name} is not empty.`, 'InvalidModificationError'));
     }
     this.children.delete(name);
+    if (child.kind === 'file') {
+      child.removed = true;
+    }
     return Promise.resolve();
   }
 

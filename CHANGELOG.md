@@ -437,3 +437,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `mosaic drawing create <name> [--folder <folder>]` makes an empty drawing and syncs once (`--json`:
   `{"itemId","path","synced"}`), and `mosaic drawing list` lists the vault's drawings after one sync (`--json`:
   `{"drawings":[{"path","itemId"}]}`). Drawings are drawn in the app. An agent device is refused.
+
+### Fixed
+
+- On the web, adding an attachment, or anything else that lists the vault's files, no longer fails with "The vault
+  folder cannot be used right now." while a note is being saved or synced: Chromium lists a file's swap file
+  (`<name>.crswap`) while it is written and removes it when the write ends, and the vault now leaves swap files out
+  and passes over a file or folder removed while it lists them.
