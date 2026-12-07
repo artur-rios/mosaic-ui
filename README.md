@@ -120,11 +120,18 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   (`/projects/<key>`). A project created offline waits on the device with its key. Two devices offline can give two
   projects one name or key: once both sync, every device numbers the younger one's (`Work 2`, `work-2`). Projects in
   the Trash do not count. An agent device cannot create a project.
+- Renaming a project (UC-29): Rename in a project's board changes its name, its key, or both, checked as on creation,
+  its own name and key free to it, each refusal said under its field. A new key moves the board to `/projects/<new key>`,
+  on this device and on any other whose board of the project is open once the change syncs; the old key addresses
+  nothing. Two devices offline that rename one project keep, for each of its name and key, the change made last; two
+  projects given one name or key offline are settled as created ones are, the project created first keeping it. An
+  agent device cannot rename a project, and the other devices reject any change it makes to one.
 - The Inbox (FR-PJ-03): every vault has one, a normal project named Inbox with the key `inbox`, the columns To do,
-  Doing and Done and a Board view, listed first; no project can take its name or key. The device that creates the
+  Doing and Done and a Board view, listed first. It can be renamed and given another key, but no other project can
+  take the name Inbox or the key `inbox`, even then, and the Inbox can take them back. The device that creates the
   vault makes it, and a full device that unlocks, recovers or pairs into a vault made before the Inbox existed makes it
   then. Its items' identifiers and its content key are derived from the vault key, so two devices making it at once,
-  online or not, make the same Inbox, which syncs into one.
+  online or not, make the same Inbox, which syncs into one; a rename made since wins over them on every device.
 - The web version's image (`apps/app/web/Dockerfile`, built from the repository's root) serves the app, `/healthz`
   and the public pages: `/features`, `/prices`, `/terms`, `/refund-policy` and `/privacy`.
 
@@ -181,6 +188,7 @@ mosaic attachment delete attachments/sketch.png
 mosaic folder delete Archive --json
 mosaic project create --kind normal "Home renovation"
 mosaic project create --kind issue "Mosaic app" --key app --json
+mosaic project rename app --name "Mosaic" --key mosaic --json
 mosaic project list
 mosaic trash list
 mosaic trash restore Archive
@@ -405,6 +413,17 @@ with a `projects-out-of-date` warning. On a full device it also settles two proj
 key offline, numbering the younger one's (`Work 2`, `work-2`), and uploads that; an agent device lists its projects.
 `mosaic vault unlock`, `mosaic vault recover` and `mosaic pair`, as a full device, make the vault's Inbox when the server
 holds none; it uploads with the next sync.
+
+`mosaic project rename <project> [--name <name>] [--key <key>]` renames the project with the key `<project>`, gives it
+another key, or both, as the app does (UC-29), with at least one of `--name` and `--key` (exit 2, `usage`, without
+either): it syncs once first, so the new name and key are checked against every device's projects as on creation, the
+project's own being free to it, then once more to upload the change (`--json`:
+`{"project":{"id","kind","name","key","inbox","openWorkItems"},"previous":{"name","key"},"synced"}`). The new key
+addresses the project and its issues; the old one addresses nothing (exit 2, `project-not-found`, as for any key no
+project has). A name or key refused exits 2 saying why, as for `project create`; the Inbox can be renamed too, but no
+other project takes the name Inbox or the key `inbox`, even then (`project-name-reserved`, `project-key-reserved`). An
+unreachable server leaves the change waiting on this device with `projects-out-of-date` and `sync-pending` warnings. An
+agent device cannot rename a project (exit 8, `agent-device-refused`).
 
 `mosaic trash list` lists the Trash after one sync (UC-51), the latest deletion first: each note, drawing, file and
 folder deleted, with its deletion date, the days left before it is purged, 30 days after its deletion by this

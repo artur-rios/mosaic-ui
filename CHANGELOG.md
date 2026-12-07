@@ -551,6 +551,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   make the same items, which merge into one Inbox, and the same key: a device whose wrapping of a key the server
   refuses as taken checks that the server's opens to the same key, and goes on. A device that holds an Inbox under
   other identifiers, as once the vault key is replaced (FR-VK-20), makes none.
+- Renaming a project (UC-29): Rename in a project's board changes its name, its key, or both, the new name unique
+  ignoring case and the key valid and unique as on creation, its own free to it, each refusal said under its field; a
+  new key moves the board to the new key's path, here and on another device whose board of the project is open once
+  the change syncs. `mosaic project rename <project> [--name <name>] [--key <key>]` does the same from the CLI (exit 2
+  for a refused name or key, or a key no project has, 8 on an agent device). Only the fields changed are saved, so two
+  devices renaming one project offline keep, for each field, the change made last, and the Inbox's rename wins over
+  the records every device made it with. Two projects renamed, or one renamed and one created, offline with one name or
+  key are settled as on creation: the project created first keeps it. The old key addresses nothing: every record of a
+  project, and later its issues, names it by its identifier. The Inbox can be renamed too, and the name Inbox and the
+  key `inbox` stay left to it: no other project takes them (`project-name-reserved`, `project-key-reserved`).
 
 ### Changed
 
@@ -561,6 +571,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   device's version and is named after it, as the editor's and the canvas's copies already were. Every conflict copy,
   from sync, the editor, the canvas or a note brought back from the Trash, is named and numbered the same way, in the
   same folder as its file. Notes that already hold conflict markers are left as they are.
+- The other devices now reject every change an agent device makes to a project's record, not only a project it
+  creates: only a full device renames a project or gives it another key (UC-29). An agent device no longer saves the
+  numbered names and keys of projects two devices gave one name offline; it lists them numbered and leaves saving
+  them to a full device.
 
 ### Fixed
 
