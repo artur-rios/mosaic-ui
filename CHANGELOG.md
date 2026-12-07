@@ -506,10 +506,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   deletion is sent to the server (`DELETE /api/items/{id}`), after uploading the item's Trash change if it had not yet,
   and once done its file leaves the device's Trash area. Offline, it waits among the changes the sync status counts,
   through a restart, and is sent once the connection returns (AF-01). Every other device removes the item when the
-  change feed names its deletion, from its Trash, or from its vault folder if it restored the item meanwhile: the
-  deletion wins, and an upload over a deleted item (410) is dropped. A restoring that reached the server first wins
-  instead: the server refuses the deletion, the item comes back, and the Trash says it was restored on another device.
-  The device's database adds `sync_item.deleting` (migration 0007).
+  change feed names its deletion, from its Trash, or from its vault folder if it holds the item there with no change
+  waiting. A note, drawing or file held out of the Trash with a change to its text, strokes or name not synced yet, the
+  open editor's typing and the canvas's strokes still waiting included, is kept instead, when the feed names the
+  deletion or the server refuses its upload (410): as a new item, in the same content key, at the same path or a
+  numbered name if that path is taken now, uploaded like any new file; the deleted item stays deleted (FR-SY-27). The
+  editor or canvas stays open on it, and the notes say “Plan” came back: you changed it after it was deleted. Of a
+  folder deleted with its notes, only the changed ones come back, their folder with them. A restoring that reached the
+  server first wins instead: the server refuses the deletion, the item comes back, and the Trash says it was restored
+  on another device. The device's database adds `sync_item.deleting` (migration 0007).
 - `mosaic trash delete <path or id>` and `mosaic trash empty` (UC-52) delete permanently, then sync once (`--json`:
   `{"id","kind","path","files","folders","synced","restoredElsewhere"}` and
   `{"entries":[{"id","kind","path"}],"synced","restoredElsewhere"}`). At a terminal they ask first; with `--no-input`,

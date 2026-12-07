@@ -108,6 +108,8 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   deletes it from every device for good, a folder with what went with it. Offline, the entry leaves the Trash at once
   and the deletion waits among the changes the sync status counts until the connection returns. If another device
   restored the item before the deletion reached the server, the restoring wins, and the Trash says the item is back.
+  A device that changed the note, drawing or file and had not synced the change keeps it as a new one at the same
+  path (or a numbered name if that path is taken now), still open in its editor, and says it came back.
 - The web version's image (`apps/app/web/Dockerfile`, built from the repository's root) serves the app, `/healthz`
   and the public pages: `/features`, `/prices`, `/terms`, `/refund-policy` and `/privacy`.
 
