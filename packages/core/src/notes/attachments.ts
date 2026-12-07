@@ -1,7 +1,7 @@
 import { MosaicError } from '../errors';
 import { formatBytes } from '../sizes';
 import { isDrawingPath } from './drawings';
-import { entryNameProblem, FORBIDDEN_NAME_CHARACTERS, isNameTaken, MAX_NAME_BYTES } from './entry-names';
+import { FORBIDDEN_NAME_CHARACTERS, freeEntryName } from './entry-names';
 import { linkText, type LinkTargets } from './links';
 
 // Attachments (UC-23, FR-NO-16): files the User adds to a note, copied into the vault's attachments folder under a name
@@ -19,9 +19,6 @@ export const ATTACHMENTS_FOLDER_KEY = 'notes.attachments-folder';
 
 /** What an attachment's name becomes when nothing of the name given can be kept. */
 const FALLBACK_NAME = 'Attachment';
-
-/** The longest extension kept whole when a name is shortened, the period included. */
-const MAX_EXTENSION_BYTES = 32;
 
 /**
  * Characters a name may hold (FR-NO-17) that an embed's link cannot: `#` and `^` start a heading or a block, `[` and `]`
@@ -56,8 +53,6 @@ const IMAGE_EXTENSIONS: Readonly<Record<string, string>> = {
   'image/svg+xml': 'svg',
   'image/bmp': 'bmp',
 };
-
-const encoder = new TextEncoder();
 
 function extensionOf(path: string): string {
   const name = path.slice(path.lastIndexOf('/') + 1);
@@ -189,40 +184,14 @@ function cleaned(name: string): string {
   return safe.replace(/[ .]+$/u, '').replace(/^\.+/u, '');
 }
 
-function utf8Bytes(text: string): number {
-  return encoder.encode(text).length;
-}
-
-/** `stem` and `tail` within the longest name, the stem shortened by whole characters when needed. */
-function fitted(stem: string, tail: string): string {
-  let head = stem;
-  while (head !== '' && utf8Bytes(head + tail) > MAX_NAME_BYTES) {
-    head = Array.from(head).slice(0, -1).join('');
-  }
-  return head + tail;
-}
-
 /**
  * The name an attachment named `name` takes in a folder holding `siblings` (UC-23 step 2): valid on every platform
  * (FR-NO-17) and in an embed, and unused in the folder in any case: numbered before its extension, ` 1`, ` 2`…, while it
  * is taken or Windows reserves it, and shortened to fit 255 bytes.
  */
 export function attachmentName(name: string, siblings: Iterable<string>): string {
-  const taken = [...siblings];
   const given = cleaned(name.normalize('NFC'));
-  const clean = given.trim() === '' ? FALLBACK_NAME : given;
-  const dot = clean.lastIndexOf('.');
-  // An "extension" too long to be one is part of the name, which can then be shortened.
-  const [stem, extension] =
-    dot > 0 && utf8Bytes(clean.slice(dot)) <= MAX_EXTENSION_BYTES
-      ? [clean.slice(0, dot), clean.slice(dot)]
-      : [clean, ''];
-  for (let n = 0; ; n++) {
-    const candidate = fitted(stem, `${n === 0 ? '' : ` ${String(n)}`}${extension}`);
-    if (entryNameProblem(candidate) === null && !isNameTaken(candidate, taken)) {
-      return candidate;
-    }
-  }
+  return freeEntryName(given.trim() === '' ? FALLBACK_NAME : given, siblings);
 }
 
 /** The embed of the file at `target` in the note at `source`: the shortest link that finds it, as Obsidian writes it. */
