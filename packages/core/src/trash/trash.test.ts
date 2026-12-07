@@ -248,6 +248,16 @@ describe('findTrashEntry (UC-51 step 2)', () => {
     expect(find).toThrow('2 items in the Trash were at “OLD.md”: give the identifier of the one to restore.');
   });
 
+  it('given an entry to delete permanently, when a file deleted with its folder or a shared path is given, then the refusal says to delete (UC-52)', () => {
+    // Act
+    const inFolder = () => findTrashEntry(entries, 'Work/Idea.md', 'delete');
+    const ambiguous = () => findTrashEntry(entries, 'OLD.md', 'delete');
+
+    // Assert
+    expect(inFolder).toThrow('“Work/Idea.md” went to the Trash with the folder “Work”: delete the folder.');
+    expect(ambiguous).toThrow('2 items in the Trash were at “OLD.md”: give the identifier of the one to delete.');
+  });
+
   it('given a path nothing in the Trash was at, when found, then refuses', () => {
     // Act
     const find = () => findTrashEntry(entries, 'Nothing.md');

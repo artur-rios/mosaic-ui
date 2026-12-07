@@ -42,6 +42,7 @@ import { LinkTargets } from './links';
 import type { Backlink, NoteIndex, NoteSearchOptions, NoteSearchResults, OutgoingLink, TagCount } from './note-index';
 import { NoteDocument } from './note-document';
 import { NotePins, type PinChange, type PinnedNote } from './note-pins';
+import { PIN_KIND, readPinRecord } from './pins';
 import {
   isShownPath,
   namesIn,
@@ -81,6 +82,17 @@ export interface VaultTreeFolder {
   path: string;
   folders: VaultTreeFolder[];
   files: VaultTreeFile[];
+}
+
+/** What deleting a Trash entry permanently did (UC-52 step 2). */
+export interface DeletedPermanently {
+  /** The entry deleted: an item, or a folder with what was deleted with it. */
+  entry: TrashEntry;
+  /**
+   * How many of its items wait to be deleted from the remote at the next sync (AF-01); the others were never uploaded
+   * and are gone already.
+   */
+  waiting: number;
 }
 
 /** What deleting to the Trash did (UC-50), and how many pinned notes it released (UC-24 AF-02). */
@@ -383,7 +395,7 @@ export interface NotesOptions {
    * Saving a note's change or an item's new name, which queues its upload (UC-15), and the item limit the remote said
    * when it last refused an item as too large, which an attachment is checked against too (UC-23 AF-01).
    */
-  sync: Pick<SyncEngine, 'save' | 'rename' | 'item' | 'setTrashed' | 'saveConflictCopy'> &
+  sync: Pick<SyncEngine, 'save' | 'rename' | 'item' | 'setTrashed' | 'saveConflictCopy' | 'deletePermanently'> &
     Partial<Pick<SyncEngine, 'knownItemLimit'>>;
   /**
    * The account's item limit, as its details last said it (UC-07, FR-AC-14: AccountView.itemLimit), which a file added
@@ -633,6 +645,42 @@ export class Notes {
    */
   async restore(given: string): Promise<RestoredFromTrash> {
     return this.organizer.restore(findTrashEntry(await this.trashEntries(), given));
+  }
+
+  /**
+   * Deletes what `given` names in the Trash permanently, its identifier or where it was, in any case (UC-52 step 2,
+   * FR-TR-04): every item of the entry, a folder's whole group with it, and the released pins of its notes (UC-24
+   * AF-02), leave the Trash at once and wait to be deleted from the remote at the next sync (AF-01), after which their
+   * files leave the Trash area. TrashEntryNotFoundError, TrashEntryAmbiguousError and TrashEntryInFolderError say why
+   * nothing was.
+   */
+  async deletePermanently(given: string): Promise<DeletedPermanently> {
+    return this.deleteEntry(findTrashEntry(await this.trashEntries(), given, 'delete'));
+  }
+
+  /** Empties the Trash (UC-52): deletes every entry in it permanently, as `deletePermanently` does each. */
+  async emptyTrash(): Promise<DeletedPermanently[]> {
+    const deleted: DeletedPermanently[] = [];
+    for (const entry of await this.trashEntries()) {
+      deleted.push(await this.deleteEntry(entry));
+    }
+    return deleted;
+  }
+
+  private async deleteEntry(entry: TrashEntry): Promise<DeletedPermanently> {
+    const notes = new Set(entry.items.filter((item) => item.kind === 'note').map((item) => item.itemId));
+    const pins =
+      notes.size === 0
+        ? []
+        : (await (await this.options.items()).ofKind(PIN_KIND))
+            .filter((pin) => pin.trashedAt !== null && notes.has(readPinRecord(pin.body)?.note ?? ''))
+            .map((pin) => pin.itemId);
+    let waiting = 0;
+    for (const itemId of [...entry.items.map((item) => item.itemId), ...pins]) {
+      const deleted = await this.options.sync.deletePermanently(itemId);
+      waiting += deleted !== null && !deleted.removed && !pins.includes(itemId) ? 1 : 0;
+    }
+    return { entry, waiting };
   }
 
   /** Finishes an organizing operation a stop left part way (a crash, a closed tab), when there is one. */

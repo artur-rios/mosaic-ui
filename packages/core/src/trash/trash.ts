@@ -172,31 +172,40 @@ export class TrashEntryNotFoundError extends MosaicError {
   }
 }
 
+/** What is done to the entry found: restored (UC-51) or deleted permanently (UC-52), which a refusal names. */
+export type TrashAction = 'restore' | 'delete';
+
 /** The path given is that of more than one entry of the Trash: deleted there more than once. */
 export class TrashEntryAmbiguousError extends MosaicError {
-  constructor(given: string, count: number) {
+  constructor(given: string, count: number, action: TrashAction = 'restore') {
     super(
       'trash-entry-ambiguous',
-      `${String(count)} items in the Trash were at “${given}”: give the identifier of the one to restore.`,
+      `${String(count)} items in the Trash were at “${given}”: give the identifier of the one to ${action}.`,
     );
   }
 }
 
-/** What was given went to the Trash with its folder (UC-50 AF-01), which is restored whole. */
+/** What was given went to the Trash with its folder (UC-50 AF-01), which is restored, or deleted, whole. */
 export class TrashEntryInFolderError extends MosaicError {
   constructor(
     readonly path: string,
     readonly folder: string,
+    action: TrashAction = 'restore',
   ) {
-    super('trash-entry-in-folder', `“${path}” went to the Trash with the folder “${folder}”: restore the folder.`);
+    super('trash-entry-in-folder', `“${path}” went to the Trash with the folder “${folder}”: ${action} the folder.`);
   }
 }
 
 /**
  * The entry `given` names among `entries`: by its identifier, in any case, or by where it was, in any case and with
- * either slash. An item deleted with its folder is restored with it: naming it says which folder.
+ * either slash. An item deleted with its folder is restored, or deleted permanently, with it: naming it says which
+ * folder. `action` is what the refusals say to do.
  */
-export function findTrashEntry(entries: readonly TrashEntry[], given: string): TrashEntry {
+export function findTrashEntry(
+  entries: readonly TrashEntry[],
+  given: string,
+  action: TrashAction = 'restore',
+): TrashEntry {
   const id = given.trim().toLowerCase();
   const byId = entries.find((entry) => entry.id.toLowerCase() === id);
   if (byId !== undefined) {
@@ -205,7 +214,7 @@ export function findTrashEntry(entries: readonly TrashEntry[], given: string): T
   const wanted = given.replace(/\\/gu, '/').replace(/^\/+|\/+$/gu, '');
   const byName = entries.filter((entry) => sameEntryName(entry.path, wanted));
   if (byName.length > 1) {
-    throw new TrashEntryAmbiguousError(wanted, byName.length);
+    throw new TrashEntryAmbiguousError(wanted, byName.length, action);
   }
   const [found] = byName;
   if (found !== undefined) {
@@ -214,7 +223,7 @@ export function findTrashEntry(entries: readonly TrashEntry[], given: string): T
   for (const entry of entries) {
     const inner = entry.items.find((item) => item.itemId.toLowerCase() === id || sameEntryName(item.path, wanted));
     if (inner !== undefined) {
-      throw new TrashEntryInFolderError(inner.path, entry.path);
+      throw new TrashEntryInFolderError(inner.path, entry.path, action);
     }
   }
   throw new TrashEntryNotFoundError(wanted);
