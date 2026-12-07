@@ -1,6 +1,8 @@
 import {
   AgentKeyStore,
+  inboxIdentity,
   Projects,
+  VaultInbox,
   VaultKeyStore,
   VaultLockedError,
   type Project,
@@ -97,6 +99,60 @@ async function settled(opened: OpenedSync, projects: Projects): Promise<void> {
   if ((await projects.settle()) > 0) {
     // A change that cannot go up now waits for the next sync: the list is right on this device meanwhile.
     await opened.engine.sync();
+  }
+}
+
+/**
+ * Makes the vault's Inbox (FR-PJ-03) on this CLI once it holds the vault's keys, unless the server holds it: its project
+ * is found under the identifier every full device derives from the vault key. Made here, it goes up with the next sync,
+ * the way the CLI's other changes do; when the server cannot be asked, it is made here all the same, and merges into
+ * the one another device may have made. An agent device makes none.
+ */
+export async function makeInbox(services: Services, warn: Warn): Promise<void> {
+  // The command that unlocked the vault already said where the keys are kept: it is not said twice.
+  const opened = await openSync(
+    services,
+    (code, message) => {
+      if (code !== 'key-file') {
+        warn(code, message);
+      }
+    },
+    'sync projects',
+  );
+  try {
+    const vault = await new VaultKeyStore(opened.storage).load();
+    if (vault === null) {
+      return;
+    }
+    const { projectId } = await inboxIdentity(vault.vaultKey);
+    const remote = services.vaultRemote?.(opened.sessions);
+    if ((await remote?.getItem(projectId).catch(() => null)) != null) {
+      return;
+    }
+    await new VaultInbox({
+      keys: opened.contentKeys,
+      items: () => Promise.resolve(opened.items),
+      sync: opened.engine,
+    }).ensure();
+  } finally {
+    opened.close();
+  }
+}
+
+/**
+ * This CLI now holds the vault's keys (unlocked, recovered, or paired as a full device): the vault gets its Inbox if it
+ * has none (FR-PJ-03). The vault stays unlocked whatever happens to the Inbox, which a failure here leaves for the next
+ * device that unlocks the vault, a warning saying so.
+ */
+export async function inboxOnUnlocking(services: Services, warn: Warn): Promise<void> {
+  if (services.sessions === null || services.vaultRemote === null) {
+    // No server to sync the vault through: its Inbox is made where one is.
+    return;
+  }
+  try {
+    await makeInbox(services, warn);
+  } catch {
+    warn('inbox-not-made', 'The vault is unlocked, but its Inbox could not be made on this device now.');
   }
 }
 

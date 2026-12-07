@@ -6,15 +6,19 @@ import {
   VaultCreation,
   VaultKeyStore,
   VaultNotFoundError,
+  inboxIdentity,
+  RecordStoreSyncItems,
   type DeviceSession,
+  type ItemRevision,
   type VaultKeys,
 } from '@mosaic/core';
-import { MemoryRemote, MemorySecureStorage } from '@mosaic/core/testing';
-import { describe, expect, it, vi } from 'vitest';
+import { createMemoryRecordStore, MemoryRemote, MemorySecureStorage, MemoryVaultStore } from '@mosaic/core/testing';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { Terminal } from '../platform/terminal';
 import type { SessionTokens } from '../services';
 import { createFakeServices } from '../testing';
+import { listProjects } from './project';
 import { formatUnlockVault, unlockVault } from './vault';
 
 const PASSPHRASE = 'a long and quiet river';
@@ -74,7 +78,21 @@ async function setup({
     await new DeviceSessionStore(storage).save(stored);
   }
   const tokens: (string | null)[] = [];
+  // One data folder for every command of a test, as a CLI's is.
+  const folder = await createMemoryRecordStore();
+  closers.push(folder.close);
+  const vaultFolder = new MemoryVaultStore();
+  const trashFolder = new MemoryVaultStore();
   const services = createFakeServices({
+    openDataFolder: () =>
+      Promise.resolve({
+        dataDir: '/home/user/.local/share/mosaic-cli',
+        store: folder.store,
+        vault: vaultFolder,
+        trash: trashFolder,
+        migration: { applied: 1, schemaVersion: 1 },
+        close: () => undefined,
+      }),
     terminal,
     sessions: server ? () => ({ renewSession: () => Promise.reject(new SessionEndedError()) }) : null,
     vaultRemote: server
@@ -95,6 +113,14 @@ async function setup({
 
 const warnNothing = () => undefined;
 
+const closers: (() => void)[] = [];
+
+afterEach(() => {
+  for (const close of closers.splice(0)) {
+    close();
+  }
+});
+
 describe('unlockVault', () => {
   it('given a signed-in CLI and the passphrase on standard input, when it unlocks the vault, then it keeps the same keys as the device that created it (UC-10 main flow)', async () => {
     // Arrange
@@ -108,9 +134,73 @@ describe('unlockVault', () => {
     expect(report).toEqual({ unlocked: true, alreadyUnlocked: false });
     const held = await new VaultKeyStore(storage).load();
     expect(held?.vaultKey).toEqual(created?.vaultKey);
-    expect(held?.contentKeys).toEqual(created?.contentKeys);
+    for (const [keyId, key] of created?.contentKeys ?? []) {
+      expect(held?.contentKeys.get(keyId)).toEqual(key);
+    }
     expect(held?.personalKeyId).toBe(created?.personalKeyId);
     expect(tokens).toContain('access-1');
+  });
+
+  it('given a vault without an Inbox, when the CLI unlocks it, then the vault gets its Inbox here, project list shows it, and the next sync uploads it (FR-PJ-03)', async () => {
+    // Arrange
+    const { terminal } = terminalOf({ interactive: false, stdin: `${PASSPHRASE}\n` });
+    const { services, remote, created } = await setup({ terminal });
+
+    // Act
+    await unlockVault(services, { passphraseStdin: true, input: false }, warnNothing);
+
+    // Assert
+    const identity = await inboxIdentity(created?.vaultKey ?? new Uint8Array(32));
+    expect(remote.calls.map((call) => call.method)).not.toContain('putItem');
+    const listed = await listProjects(services, warnNothing);
+    expect(listed.projects).toEqual([
+      { id: identity.projectId, kind: 'normal', name: 'Inbox', key: 'inbox', inbox: true, openWorkItems: 0 },
+    ]);
+    for (const itemId of [identity.projectId, ...identity.columnIds, identity.viewId]) {
+      expect(await remote.getItem(itemId)).not.toBeNull();
+    }
+    expect((await remote.listContentKeys()).map((key) => key.keyId)).toContain(identity.keyId);
+  });
+
+  it('given a vault whose Inbox another device made, when the CLI unlocks it, then it makes none, and project list shows that one', async () => {
+    // Arrange
+    const { terminal } = terminalOf({ interactive: false, stdin: `${PASSPHRASE}\n` });
+    const { services, remote, created } = await setup({ terminal });
+    const identity = await inboxIdentity(created?.vaultKey ?? new Uint8Array(32));
+    // The server holds the Inbox's project: its revision as the server answers it, read only for being there.
+    vi.spyOn(remote, 'getItem').mockImplementation((itemId) =>
+      Promise.resolve(itemId === identity.projectId ? ({ itemId } as ItemRevision) : null),
+    );
+
+    // Act
+    await unlockVault(services, { passphraseStdin: true, input: false }, warnNothing);
+
+    // Assert
+    const folder = await services.openDataFolder();
+    expect(await new RecordStoreSyncItems(folder.store, { vault: folder.vault, trash: folder.trash }).all()).toEqual(
+      [],
+    );
+    expect(remote.calls.map((call) => call.method)).not.toContain('putContentKey');
+  });
+
+  it('given keys kept in a key file, when the CLI unlocks and makes the Inbox, then the key file is warned about once', async () => {
+    // Arrange
+    const { terminal } = terminalOf({ interactive: false, stdin: `${PASSPHRASE}\n` });
+    const { services, storage } = await setup({ terminal });
+    const keyFile: typeof services = {
+      ...services,
+      chooseSecureStorage: (warn) => {
+        warn('key-file', 'There is no system keychain.');
+        return Promise.resolve({ keychain: 'unavailable', backend: 'key-file', storage });
+      },
+    };
+    const warn = vi.fn();
+
+    // Act
+    await unlockVault(keyFile, { passphraseStdin: true, input: false }, warn);
+
+    // Assert
+    expect(warn.mock.calls.filter(([code]) => code === 'key-file')).toHaveLength(1);
   });
 
   it('given a CLI that already holds the keys, when it unlocks, then says so without asking or reading anything (FR-VK-08)', async () => {

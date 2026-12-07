@@ -15,6 +15,7 @@ import {
   VaultKeyStore,
   VaultUnlock,
   type DeviceSession,
+  inboxIdentity,
 } from '@mosaic/core';
 import { MemoryRemote, MemorySecureStorage } from '@mosaic/core/testing';
 import { describe, expect, it, vi } from 'vitest';
@@ -138,6 +139,23 @@ describe('recoverVault', () => {
     expect((await new VaultKeyStore(storage).load())?.vaultKey).toEqual(keys.vaultKey);
     expect(await unlocks(remote, NEW_PASSPHRASE)).toBe(true);
     expect(await unlocks(remote, FORGOTTEN)).toBe(false);
+  });
+
+  it('given a vault without an Inbox, when recovered, then this CLI makes the Inbox, its key held for it (FR-PJ-03)', async () => {
+    // Arrange
+    const { terminal } = terminalOf({ interactive: false, stdin: 'placeholder' });
+    const { services, remote, storage, keys, recoveryKey } = await setup({ terminal });
+    terminal.readStdin = () => Promise.resolve(`${recoveryKey}\n${NEW_PASSPHRASE}\n`);
+
+    // Act
+    await recoverVault(services, { passphraseStdin: true, input: false, limits: LIGHT }, warnNothing);
+
+    // Assert
+    const identity = await inboxIdentity(keys.vaultKey);
+    const held = await new VaultKeyStore(storage).load();
+    expect(held?.projectKeys.get(identity.projectId)).toBe(identity.keyId);
+    expect(held?.contentKeys.has(identity.keyId)).toBe(true);
+    expect(remote.calls.map((call) => call.method)).toContain('getItem');
   });
 
   it('given the recovery key in lower case with spaces and Windows line ends, when recovered, then reads it as the same key', async () => {
