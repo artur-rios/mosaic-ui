@@ -1424,6 +1424,33 @@ describe('mosaic note (UC-18)', () => {
     expect(none.stdout).toBe('No note is pinned: pin one with `mosaic note pin <note>`.\n');
   });
 
+  it('given a note with a conflict copy, when note conflicts runs with and without --json, then each lists it and exits 0, and note conflicts --help says how to resolve one (UC-16)', async () => {
+    // Arrange
+    const { services } = await noteServices();
+    await mosaic(['note', 'create', 'Plan'], services);
+    await mosaic(['note', 'create', 'Plan (conflict copy from Phone, 2026-12-05)'], services);
+
+    // Act
+    const json = await mosaic(['note', 'conflicts', '--json'], services);
+    const text = await mosaic(['note', 'conflicts'], services);
+    const help = await mosaic(['note', 'conflicts', '--help']);
+
+    // Assert
+    expect([json.exitCode, text.exitCode, help.exitCode]).toEqual([0, 0, 0]);
+    expect(JSON.parse(json.stdout)).toEqual({
+      files: [
+        {
+          path: 'Plan.md',
+          kind: 'note',
+          copies: [{ path: 'Plan (conflict copy from Phone, 2026-12-05).md', device: 'Phone', date: '2026-12-05' }],
+        },
+      ],
+    });
+    expect(text.stdout).toContain('  Plan.md\n    Plan (conflict copy from Phone, 2026-12-05).md\n');
+    expect(help.stdout).toContain('Usage: mosaic note conflicts [options]');
+    expect(help.stdout).toContain('mosaic note delete');
+  });
+
   it('given drawing --help and drawing create --help, when run, then they list the commands and say drawings are drawn in the app (UC-26)', async () => {
     const drawings = await mosaic(['drawing', '--help']);
     const create = await mosaic(['drawing', 'create', '--help']);

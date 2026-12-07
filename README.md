@@ -135,6 +135,7 @@ mosaic note attachments-folder Media
 mosaic note pin Projects/Plan --json
 mosaic note unpin Projects/Plan
 mosaic note pinned
+mosaic note conflicts --json
 mosaic drawing create Plan --folder Sketches --json
 mosaic drawing list
 mosaic drawing export Sketches/Plan --format png
@@ -326,6 +327,18 @@ changed). A name that cannot be used or is taken there exits 2 (`name-invalid`, 
 moved into itself or a folder inside it (`folder-into-itself`) and a path that is not there (`note-not-found`,
 `entry-not-found`). An unreachable server leaves the change waiting with a `sync-pending` warning. An agent device
 cannot organize notes.
+
+`mosaic note conflicts` lists, after one sync, the notes, drawings and files that have conflict copies beside them
+(UC-16): when two devices changed the same lines of a note, or the same drawing or file, the device that merged kept
+its own version and wrote the other beside it, in the same folder, as `<name> (conflict copy from <device>,
+<YYYY-MM-DD>)`, numbered ` 2`, ` 3`… when that name is taken the same day; no conflict markers are written into a note
+(`--json`: `{"files":[{"path","kind","copies":[{"path","device","date"}]}]}`, `kind` being `note`, `drawing` or
+`attachment`). A copy is an ordinary file that syncs like any other: compare it with its file, edit the file, then
+delete the copy with `mosaic note delete` (`mosaic drawing delete`, `mosaic attachment delete`), after which the file
+is no longer listed on any device. Which file a copy belongs to is read from its name, so the copies another device
+or an Obsidian user made count, and a copy renamed by hand becomes an ordinary file; renaming or moving a file takes
+its copies along. An unreachable server leaves the list as this device last synced it, with a `notes-out-of-date`
+warning. An agent device cannot list them.
 
 `mosaic note delete <note>`, `mosaic drawing delete <drawing>`, `mosaic attachment delete <file>` and
 `mosaic folder delete <folder>` move what they name to the Trash (UC-50), a folder with everything in it at one time

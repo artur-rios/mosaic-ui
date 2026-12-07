@@ -19,6 +19,7 @@ import {
   VaultKeyStore,
   VaultLockedError,
   type Backlink,
+  type ConflictedFile,
   type DeletedToTrash,
   type MarkedText,
   type NoteSaveResult,
@@ -284,6 +285,16 @@ export interface NotePinnedReport {
   changed: boolean;
   /** Whether the sync after it uploaded the change; else it waits on this device for the next one (UC-15 AF-02). */
   synced: boolean;
+}
+
+/** `mosaic note conflicts --json`'s shape: kept within a major version (NFR-24). No file's content is ever in it. */
+export interface NoteConflictsReport {
+  /**
+   * The vault's files with conflict copies beside them (UC-16), by path without case: each file's path, its kind (`note`,
+   * `drawing` or `attachment`) and its copies, the earliest first, each with its path and the device and the date its
+   * name gives.
+   */
+  files: ConflictedFile[];
 }
 
 /** `mosaic note pinned --json`'s shape: kept within a major version (NFR-24). */
@@ -1006,6 +1017,16 @@ export async function pinnedNotes(services: Services, warn: Warn): Promise<Pinne
   }
 }
 
+/**
+ * `mosaic note conflicts` (UC-16, FR-CL-02): the vault's notes, drawings and attachments with conflict copies beside
+ * them, after one sync, which makes the copies of the changes it merges. A copy is an ordinary file: it is compared with
+ * its file in an editor, and deleted to the Trash with `mosaic note delete` (`drawing delete`, `attachment delete`),
+ * which clears the file's mark on every device once none is left. An agent device keeps no personal notes: it is refused.
+ */
+export function noteConflicts(services: Services, warn: Warn): Promise<NoteConflictsReport> {
+  return readingNotes(services, warn, 'read notes', async (notes) => ({ files: await notes.conflicts() }));
+}
+
 /** Listing templates and setting their folder save no item. */
 const NO_SAVE: Pick<SyncEngine, 'save' | 'rename' | 'item' | 'setTrashed' | 'saveConflictCopy'> = {
   save: () => Promise.reject(new Error('Nothing is saved here.')),
@@ -1021,6 +1042,18 @@ export function formatNotePinned(report: NotePinnedReport): string {
   }
   const done = `${report.pinned ? 'Pinned' : 'Unpinned'} ${report.path}`;
   return report.synced ? `${done} and uploaded the ${report.pinned ? 'pin' : 'change'}.` : `${done}.`;
+}
+
+export function formatNoteConflicts(report: NoteConflictsReport): string {
+  if (report.files.length === 0) {
+    return 'No note, drawing or file has a conflict copy.';
+  }
+  return [
+    'Files with conflict copies:',
+    ...report.files.flatMap((file) => [`  ${file.path}`, ...file.copies.map((copy) => `    ${copy.path}`)]),
+    "Once resolved, delete a copy with `mosaic note delete <copy>` (a drawing's or a file's with `mosaic drawing",
+    'delete` or `mosaic attachment delete`).',
+  ].join('\n');
 }
 
 export function formatPinnedNotes(report: PinnedNotesReport): string {
