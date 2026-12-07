@@ -120,6 +120,11 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   (`/projects/<key>`). A project created offline waits on the device with its key. Two devices offline can give two
   projects one name or key: once both sync, every device numbers the younger one's (`Work 2`, `work-2`). Projects in
   the Trash do not count. An agent device cannot create a project.
+- The Inbox (FR-PJ-03): every vault has one, a normal project named Inbox with the key `inbox`, the columns To do,
+  Doing and Done and a Board view, listed first; no project can take its name or key. The device that creates the
+  vault makes it, and a full device that unlocks, recovers or pairs into a vault made before the Inbox existed makes it
+  then. Its items' identifiers and its content key are derived from the vault key, so two devices making it at once,
+  online or not, make the same Inbox, which syncs into one.
 - The web version's image (`apps/app/web/Dockerfile`, built from the repository's root) serves the app, `/healthz`
   and the public pages: `/features`, `/prices`, `/terms`, `/refund-policy` and `/privacy`.
 
@@ -398,6 +403,8 @@ after one sync, the Inbox first, then by name, each with its key, kind and open 
 `{"projects":[{"id","kind","name","key","inbox","openWorkItems"}]}`); unreachable, as this device last synced them,
 with a `projects-out-of-date` warning. On a full device it also settles two projects that two devices gave one name or
 key offline, numbering the younger one's (`Work 2`, `work-2`), and uploads that; an agent device lists its projects.
+`mosaic vault unlock`, `mosaic vault recover` and `mosaic pair`, as a full device, make the vault's Inbox when the server
+holds none; it uploads with the next sync.
 
 `mosaic trash list` lists the Trash after one sync (UC-51), the latest deletion first: each note, drawing, file and
 folder deleted, with its deletion date, the days left before it is purged, 30 days after its deletion by this
