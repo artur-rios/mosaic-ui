@@ -132,7 +132,7 @@ export async function openSync(services: Services, warn: Warn, purpose = 'sync')
   // A session found ended takes its keys, the account details and the sync records with it (UC-05 AF-01).
   const sessions = deviceSessionsIn(services, storage, (renewalToken) => anonymous().renewSession(renewalToken));
   const folder = await services.openDataFolder();
-  const items = new RecordStoreSyncItems(folder.store, { vault: folder.vault });
+  const items = new RecordStoreSyncItems(folder.store, { vault: folder.vault, trash: folder.trash });
   const engine = new SyncEngine({
     remote: () => vaultRemote(sessions),
     items: () => Promise.resolve(items),

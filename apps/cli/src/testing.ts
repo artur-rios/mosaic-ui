@@ -46,6 +46,7 @@ export function createFakeServices(overrides: Partial<Services> = {}): Services 
         dataDir: '/home/user/.local/share/mosaic-cli',
         store,
         vault: new MemoryVaultStore(),
+        trash: new MemoryVaultStore(),
         migration: { applied: 1, schemaVersion: 1 },
         close,
       };

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { writeFieldRecord } from './field-merge';
 import type { ItemPlaintext } from './item-envelope';
-import { BUILT_IN_ITEM_KINDS, itemKinds, mergeItems } from './item-merge';
+import { BUILT_IN_ITEM_KINDS, itemKinds, mergeItems, mergeTrashedAt, overruledDeletion } from './item-merge';
 
 const TEXT = new TextEncoder();
 const note = (name: string, text: string): ItemPlaintext => ({ kind: 'note', name, body: TEXT.encode(text) });
@@ -63,11 +63,13 @@ describe('mergeItems', () => {
     }
   });
 
-  it('given a file, or bodies the strategy cannot read, or a kind changed, when merged, then it asks for a conflict copy', () => {
+  it('given a file changed on both sides, or bodies the strategy cannot read, or a kind changed, when merged, then it asks for a conflict copy', () => {
     const file: ItemPlaintext = { kind: 'file', name: 'a.pdf', body: new Uint8Array([1]) };
     const broken: ItemPlaintext = { kind: 'record', name: 'r', body: TEXT.encode('not json') };
 
-    expect(mergeItems('conflict-copy', file, file, file)).toEqual({ outcome: 'conflict-copy' });
+    expect(mergeItems('conflict-copy', file, file, { ...file, body: new Uint8Array([2]) })).toEqual({
+      outcome: 'conflict-copy',
+    });
     expect(mergeItems('fields', broken, broken, broken)).toEqual({ outcome: 'conflict-copy' });
     expect(mergeItems('three-way', null, note('n', 'a'), { ...note('n', 'b'), kind: 'record' })).toEqual({
       outcome: 'conflict-copy',
@@ -100,5 +102,82 @@ describe('mergeItems', () => {
 
     expect(here).toEqual({ outcome: 'merged', item: folder('Archive/Projects'), conflicted: false });
     expect(there).toEqual(here);
+  });
+
+  it('given a file with the same bytes on both sides, only renamed or put in the Trash on one, when merged, then it is one file under the merged name (UC-50)', () => {
+    const file = (name: string): ItemPlaintext => ({ kind: 'attachment', name, body: new Uint8Array([1, 2]) });
+
+    const merged = mergeItems('conflict-copy', file('scan.png'), file('scan.png'), file('Archive/scan.png'));
+
+    expect(merged).toEqual({ outcome: 'merged', item: file('Archive/scan.png'), conflicted: false });
+  });
+});
+
+describe('mergeTrashedAt and overruledDeletion (UC-50)', () => {
+  const T1 = new Date('2026-12-05T11:00:00.000Z');
+  const T2 = new Date('2026-12-05T12:00:00.000Z');
+  const BODY = new Uint8Array([1, 2]);
+  /** The item as a side holds it: its Trash time, and its name and body, the base's unless changed. */
+  const side = (trashedAt: Date | null, change: { name?: string; body?: Uint8Array } = {}) => ({
+    trashedAt,
+    name: change.name ?? 'Plan.md',
+    body: change.body ?? BODY,
+  });
+  const edited = { body: new Uint8Array([1, 2, 3]) };
+
+  it('given only one side changed whether the item is in the Trash, and the other changed nothing else, when merged, then that side wins, as a name does', () => {
+    expect(mergeTrashedAt(side(null), side(T1), side(null))).toEqual(T1);
+    expect(mergeTrashedAt(side(null), side(null), side(T1))).toEqual(T1);
+    expect(mergeTrashedAt(side(T1), side(null), side(T1))).toBeNull();
+    expect(mergeTrashedAt(side(T1), side(T1), side(null))).toBeNull();
+    expect(overruledDeletion(side(null), side(T1), side(null))).toBeNull();
+  });
+
+  it('given one side put it in the Trash while the other edited it, when merged, then the edit wins and it is not in the Trash, whichever side is which', () => {
+    expect(mergeTrashedAt(side(null), side(T1), side(null, edited))).toBeNull();
+    expect(mergeTrashedAt(side(null), side(null, edited), side(T1))).toBeNull();
+    expect(overruledDeletion(side(null), side(T1), side(null, edited))).toBe('ours');
+    expect(overruledDeletion(side(null), side(null, edited), side(T1))).toBe('theirs');
+  });
+
+  it('given one side put it in the Trash while the other renamed or moved it, when merged, then that change wins too and it is not in the Trash', () => {
+    expect(mergeTrashedAt(side(null), side(T1), side(null, { name: 'Work/Plan.md' }))).toBeNull();
+    expect(mergeTrashedAt(side(null), side(null, { name: 'Roadmap.md' }), side(T1))).toBeNull();
+  });
+
+  it('given one side put it in the Trash while the other saved the same bytes again, when merged, then nothing was edited and it is in the Trash', () => {
+    expect(mergeTrashedAt(side(null), side(T1), side(null, { body: new Uint8Array([1, 2]) }))).toEqual(T1);
+  });
+
+  it('given a file, whose base keeps no bytes, put in the Trash on one side, when merged, then other bytes than the deleted ones are an edit and the same ones are not', () => {
+    const fileBase = { trashedAt: null, name: 'scan.png', body: null };
+    const file = (trashedAt: Date | null, body: number[]) => ({
+      trashedAt,
+      name: 'scan.png',
+      body: new Uint8Array(body),
+    });
+
+    expect(mergeTrashedAt(fileBase, file(T1, [1]), file(null, [2]))).toBeNull();
+    expect(overruledDeletion(fileBase, file(null, [2]), file(T1, [1]))).toBe('theirs');
+    expect(mergeTrashedAt(fileBase, file(T1, [1]), file(null, [1]))).toEqual(T1);
+  });
+
+  it('given it brought out of the Trash on one side while renamed in the Trash on the other, when merged, then it is out of the Trash', () => {
+    expect(mergeTrashedAt(side(T1), side(null), side(T1, { name: 'Shopping.md' }))).toBeNull();
+    expect(overruledDeletion(side(T1), side(null), side(T1, { name: 'Shopping.md' }))).toBeNull();
+  });
+
+  it('given both sides the same, when merged, then that is kept', () => {
+    expect(mergeTrashedAt(side(null), side(null), side(null))).toBeNull();
+    expect(mergeTrashedAt(side(null), side(T1), side(new Date(T1), { body: new Uint8Array([9]) }))).toEqual(T1);
+  });
+
+  it('given both sides put it in the Trash, or no merge base, when merged, then the Trash wins, at the later time', () => {
+    expect(mergeTrashedAt(side(T1), side(null), side(T2))).toEqual(T2);
+    expect(mergeTrashedAt(side(null), side(T1), side(T2))).toEqual(T2);
+    expect(mergeTrashedAt(side(null), side(T2), side(T1))).toEqual(T2);
+    expect(mergeTrashedAt(undefined, side(null), side(T1))).toEqual(T1);
+    expect(mergeTrashedAt(undefined, side(T1), side(null))).toEqual(T1);
+    expect(overruledDeletion(undefined, side(T1), side(null, edited))).toBeNull();
   });
 });

@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "What the app's page may use on every platform: the device's database, its vault folder, the servers it syncs with, notifications, folder pickers, the save dialog for the images it exports (which lets the page write the one file chosen), the links it opens and Google sign-in on Android.",
+  "description": "What the app's page may use on every platform: the device's database, its vault folder, its Trash area (trash in the app's data folder, outside the vault folder), the servers it syncs with, notifications, folder pickers, the save dialog for the images it exports (which lets the page write the one file chosen), the links it opens and Google sign-in on Android.",
   "windows": ["main"],
   "permissions": [
     "core:default",
@@ -18,7 +18,12 @@
     },
     {
       "identifier": "fs:scope",
-      "allow": [{ "path": "$APPDATA/vault" }, { "path": "$APPDATA/vault/**" }]
+      "allow": [
+        { "path": "$APPDATA/vault" },
+        { "path": "$APPDATA/vault/**" },
+        { "path": "$APPDATA/trash" },
+        { "path": "$APPDATA/trash/**" }
+      ]
     },
     "fs:allow-read-file",
     "fs:allow-write-file",

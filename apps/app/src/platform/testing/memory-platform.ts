@@ -16,6 +16,7 @@ export function memoryPlatform(
     kind,
     openSqlExecutor: () => Promise.resolve(openNodeSqlite(':memory:').executor),
     openVaultStore: () => Promise.resolve(new MemoryVaultStore()),
+    openTrashStore: () => Promise.resolve(new MemoryVaultStore()),
     openSecureStorage: () => Promise.resolve(new MemorySecureStorage()),
     notifier: new RecordingNotifier(),
     ...overrides,

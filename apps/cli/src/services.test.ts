@@ -112,6 +112,21 @@ describe('createNodeServices', () => {
     expect((await stat(join(dataDir, 'vault', 'Daily', '2027-01-14.md'))).isFile()).toBe(true);
   });
 
+  it("given an opened data folder, when a file is put in its Trash area, then it is in the folder's trash, outside its vault (UC-50)", async () => {
+    // Arrange
+    const { dataDir, services: node } = await services();
+    const folder = await node.openDataFolder();
+
+    // Act
+    await folder.trash.write('0b6f8c55-4a3e-4f0e-9a51-6f3c2b1d7e90', new TextEncoder().encode('# Thursday'));
+    const vault = await folder.vault.list();
+    folder.close();
+
+    // Assert
+    expect((await stat(join(dataDir, 'trash', '0b6f8c55-4a3e-4f0e-9a51-6f3c2b1d7e90'))).isFile()).toBe(true);
+    expect(vault).toEqual([]);
+  });
+
   it('given a data folder path that is a file, when opened, then fails naming the folder', async () => {
     // Arrange
     const { dataDir, services: node } = await services();

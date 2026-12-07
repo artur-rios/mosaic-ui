@@ -248,7 +248,7 @@ button:disabled {
   gap: 0.5rem;
 }
 
-/* Rename and Move beside each entry (UC-20): small, so the tree stays readable, and kept visible for touch. */
+/* Rename, Move, Pin and Delete beside each entry (UC-20, UC-24, UC-50): small, so the tree stays readable, and kept visible for touch. */
 .notes-entry-actions {
   display: inline-flex;
   gap: 0.25rem;

@@ -71,6 +71,11 @@ import {
   formatPinnedNotes,
   pinNote,
   pinnedNotes,
+  deleteAttachment,
+  deleteDrawing,
+  deleteFolder,
+  deleteNote,
+  formatDeleted,
 } from './note';
 
 const KEY_ID = 'c3333333-0000-4000-8000-000000000000';
@@ -130,13 +135,14 @@ async function deviceOf(remote: MemoryRemote, id: string, contentKey: Uint8Array
   const { store, close } = await createMemoryRecordStore();
   closers.push(close);
   const vault = new MemoryVaultStore();
+  const trash = new MemoryVaultStore();
   const engine = new SyncEngine({
     remote: () => remote,
-    items: () => Promise.resolve(new RecordStoreSyncItems(store, { vault })),
+    items: () => Promise.resolve(new RecordStoreSyncItems(store, { vault, trash })),
     keys: () => storedKeyRing(storage),
     device: () => storedSigningDevice(storage),
   });
-  return { storage, store, vault, engine };
+  return { storage, store, vault, trash, engine };
 }
 
 /** Where a test's edited text comes from: the bytes an editor, a file or standard input give. */
@@ -198,6 +204,7 @@ async function setup(
         dataDir: '/home/user/.local/share/mosaic-cli',
         store: cli.store,
         vault: cli.vault,
+        trash: cli.trash,
         migration: { applied: 0, schemaVersion: 3 },
         close: () => undefined,
       }),
@@ -2075,5 +2082,196 @@ describe('formatDrawingCreated and formatDrawings', () => {
     expect(formatDrawings({ drawings: [] })).toBe(
       'The vault has no drawing: make one with `mosaic drawing create <name>`.',
     );
+  });
+});
+
+describe('deleting to the Trash (UC-50, FR-CL-02)', () => {
+  /** A CLI whose vault holds files, every one synced, so the phone has them too. */
+  async function holding(files: Record<string, string>) {
+    const env = await setup();
+    for (const [path, content] of Object.entries(files)) {
+      const kind = path.endsWith('.md') ? 'note' : path.endsWith('.excalidraw') ? 'drawing' : 'attachment';
+      await env.cli.engine.save({ kind, name: path, body: encoder.encode(content) });
+    }
+    await env.cli.engine.sync();
+    await env.phone.engine.sync();
+    return env;
+  }
+
+  async function paths(vault: MemoryVaultStore) {
+    return (await vault.list()).map((entry) => entry.path).sort();
+  }
+
+  it('given a note pinned and synced, when deleted, then it goes to the Trash with its pin, is uploaded marked trashed, and the phone moves it to its own Trash area (main flow)', async () => {
+    // Arrange
+    const { cli, phone, services } = await holding({ 'Work/Plan.md': 'the plan', 'Index.md': '[[Plan]]' });
+    await pinNote(services, warn, { note: 'Work/Plan', pinned: true });
+    const itemId = await new RecordStoreSyncItems(cli.store, { vault: cli.vault }).itemAt('Work/Plan.md');
+
+    // Act
+    const report = await deleteNote(services, warn, { note: 'work/plan' });
+
+    // Assert
+    expect(report).toEqual({
+      kind: 'note',
+      path: 'Work/Plan.md',
+      trashedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/u) as string,
+      files: ['Work/Plan.md'],
+      folders: [],
+      unpinned: 1,
+      synced: true,
+    });
+    expect(await paths(cli.vault)).toEqual(['Index.md']);
+    expect(decoder.decode(await cli.trash.read(itemId ?? ''))).toBe('the plan');
+    await phone.engine.sync();
+    expect(await paths(phone.vault)).toEqual(['Index.md']);
+    expect(decoder.decode(await phone.trash.read(itemId ?? ''))).toBe('the plan');
+    const onPhone = await new RecordStoreSyncItems(phone.store, { vault: phone.vault }).all();
+    expect(onPhone.find((item) => item.itemId === itemId)?.trashedAt?.toISOString()).toBe(report.trashedAt);
+  });
+
+  it('given a folder with notes, a drawing and a file, when deleted, then all of it goes at one time and the phone keeps no folder (AF-01)', async () => {
+    // Arrange
+    const { cli, phone, services } = await holding({
+      'Projects/Plan.md': 'plan',
+      'Projects/Later/Map.excalidraw': '{}',
+      'Projects/scan.png': 'png',
+      'Index.md': '',
+    });
+
+    // Act
+    const report = await deleteFolder(services, warn, { folder: 'projects' });
+
+    // Assert
+    expect(report).toMatchObject({
+      kind: 'folder',
+      path: 'Projects',
+      files: ['Projects/Later/Map.excalidraw', 'Projects/Plan.md', 'Projects/scan.png'],
+      folders: ['Projects'],
+      synced: true,
+    });
+    expect(await paths(cli.vault)).toEqual(['Index.md']);
+    await phone.engine.sync();
+    expect(await paths(phone.vault)).toEqual(['Index.md']);
+    const trashed = (await new RecordStoreSyncItems(phone.store, { vault: phone.vault }).all()).filter(
+      (item) => item.trashedAt !== null,
+    );
+    expect(trashed.map((item) => item.name).sort()).toEqual([
+      'Projects',
+      'Projects/Later/Map.excalidraw',
+      'Projects/Plan.md',
+      'Projects/scan.png',
+    ]);
+    expect(new Set(trashed.map((item) => item.trashedAt?.toISOString()))).toEqual(new Set([report.trashedAt]));
+  });
+
+  it('given a drawing and an attachment, when each is deleted by its path in any case, then each goes to the Trash', async () => {
+    // Arrange
+    const { cli, services } = await holding({ 'Sketch.excalidraw': '{}', 'attachments/Scan.PNG': 'png', 'A.md': '' });
+
+    // Act
+    const drawing = await deleteDrawing(services, warn, { drawing: 'sketch' });
+    const attachment = await deleteAttachment(services, warn, { file: 'Attachments/scan.png' });
+
+    // Assert
+    expect(drawing).toMatchObject({ kind: 'file', path: 'Sketch.excalidraw', synced: true });
+    expect(attachment).toMatchObject({ kind: 'file', path: 'attachments/Scan.PNG', synced: true });
+    expect(await paths(cli.vault)).toEqual(['A.md']);
+  });
+
+  it.each([
+    ['a note', () => deleteNote, { note: 'Nothing' }, 'note-not-found'],
+    ['a note given a drawing', () => deleteNote, { note: 'Sketch.excalidraw' }, 'note-not-found'],
+    ['a drawing', () => deleteDrawing, { drawing: 'Nothing' }, 'drawing-not-found'],
+    ['a folder given a note', () => deleteFolder, { folder: 'A.md' }, 'entry-not-found'],
+    ['an attachment given a note', () => deleteAttachment, { file: 'A.md' }, 'entry-not-found'],
+    ['an attachment', () => deleteAttachment, { file: 'nothing.png' }, 'entry-not-found'],
+  ])(
+    'given %s that is not there, when deleted, then it fails as not found, exit 2, and nothing changes',
+    async (_case, command, options, code) => {
+      // Arrange
+      const { cli, services } = await holding({ 'A.md': '', 'Sketch.excalidraw': '{}' });
+
+      // Act
+      const act = (command() as (s: Services, w: typeof warn, o: typeof options) => Promise<unknown>)(
+        services,
+        warn,
+        options,
+      );
+
+      // Assert
+      await expect(act).rejects.toMatchObject({ code });
+      expect(exitCodeFor(code)).toBe(2);
+      expect(await paths(cli.vault)).toEqual(['A.md', 'Sketch.excalidraw']);
+    },
+  );
+
+  it.each([
+    ['deleteNote', (s: Services) => deleteNote(s, warn, { note: 'Idea' }), 'delete notes'],
+    ['deleteDrawing', (s: Services) => deleteDrawing(s, warn, { drawing: 'Idea' }), 'delete drawings'],
+    ['deleteFolder', (s: Services) => deleteFolder(s, warn, { folder: 'X' }), 'delete folders'],
+    ['deleteAttachment', (s: Services) => deleteAttachment(s, warn, { file: 'x.png' }), 'delete attachments'],
+  ])(
+    'given an agent device, when %s runs, then it is refused, exit 2, and nothing is deleted (AF-05)',
+    async (_name, run, action) => {
+      // Arrange
+      const { services } = await setup({ holds: 'agent' });
+
+      // Act
+      const act = run(services);
+
+      // Assert
+      await expect(act).rejects.toBeInstanceOf(AgentDeviceRefusedError);
+      await expect(act).rejects.toThrow(`An agent device cannot ${action}. Use a full device.`);
+    },
+  );
+
+  it('given the server unreachable, when a note is deleted, then it is in the Trash here, waits to upload, and the warning names nothing', async () => {
+    // Arrange
+    const env = await holding({ 'Secret plan.md': 'secret words' });
+    env.remote.failNext('listChanges', new RemoteUnavailableError());
+    const warned = vi.fn();
+
+    // Act
+    const report = await deleteNote(env.services, warned, { note: 'Secret plan' });
+
+    // Assert
+    expect(report.synced).toBe(false);
+    expect(await paths(env.cli.vault)).toEqual([]);
+    expect(warned).toHaveBeenCalledExactlyOnceWith('sync-pending', expect.stringContaining('next sync') as string);
+    expect(JSON.stringify(warned.mock.calls)).not.toMatch(/secret|Secret/u);
+  });
+});
+
+describe('formatDeleted', () => {
+  const base = { trashedAt: '2027-01-14T09:00:00.000Z', unpinned: 0, synced: true };
+
+  it.each([
+    [
+      { kind: 'note', path: 'Plan.md', files: ['Plan.md'], folders: [] },
+      'Moved Plan.md to the Trash and uploaded the change.',
+    ],
+    [
+      { kind: 'file', path: 'scan.png', files: ['scan.png'], folders: [], synced: false },
+      'Moved scan.png to the Trash.',
+    ],
+    [
+      { kind: 'note', path: 'Plan.md', files: ['Plan.md'], folders: [], unpinned: 1 },
+      'Moved Plan.md to the Trash and uploaded the change. Its pin was released.',
+    ],
+    [
+      { kind: 'folder', path: 'Work', files: ['Work/a.md', 'Work/b/c.md'], folders: ['Work', 'Work/b'], unpinned: 2 },
+      'Moved the folder Work to the Trash with 2 files and 1 folder in it, and uploaded the change. 2 pins were released.',
+    ],
+    [
+      { kind: 'folder', path: 'Work', files: ['Work/a.md'], folders: ['Work'], unpinned: 1, synced: false },
+      'Moved the folder Work to the Trash with 1 file in it. 1 pin was released.',
+    ],
+    [
+      { kind: 'folder', path: 'Empty', files: [], folders: ['Empty'], synced: false },
+      'Moved the folder Empty to the Trash.',
+    ],
+  ] as const)('given %j, when shown, then says %j', (report, message) => {
+    expect(formatDeleted({ ...base, ...report, files: [...report.files], folders: [...report.folders] })).toBe(message);
   });
 });

@@ -50,9 +50,10 @@ function startSqliteWorker(): SqlWorkerPort {
 
 /**
  * The web version's implementations (IR-12): SQLite in WebAssembly and the vault's files on the Origin Private
- * File System, secrets wrapped by a non-extractable key in IndexedDB, the browser's notifications, Google sign-in
- * through Google's page and a redirect back, with the web client, the device session renewed under a lock the
- * origin's tabs share, and the vault's other files downloaded to be opened, as are the images the app makes.
+ * File System, the Trash area beside the vault there, secrets wrapped by a non-extractable key in IndexedDB, the
+ * browser's notifications, Google sign-in through Google's page and a redirect back, with the web client, the device
+ * session renewed under a lock the origin's tabs share, and the vault's other files downloaded to be opened, as are the
+ * images the app makes.
  */
 export function createWebPlatform(options: WebPlatformOptions): PlatformAdapters {
   const { storage, locks } = options;
@@ -70,6 +71,14 @@ export function createWebPlatform(options: WebPlatformOptions): PlatformAdapters
       await storage.persist().catch(() => false);
       const root = await storage.getDirectory();
       return new OpfsVaultStore(await root.getDirectoryHandle('vault', { create: true }));
+    },
+    // The Trash area (UC-50): trash/ beside vault/ in the origin's private files, never inside the vault.
+    async openTrashStore() {
+      if (storage === undefined) {
+        throw new BrowserStorageUnavailableError();
+      }
+      const root = await storage.getDirectory();
+      return new OpfsVaultStore(await root.getDirectoryHandle('trash', { create: true }));
     },
     openSecureStorage: () => WebSecureStorage.open({ indexedDB: options.indexedDB, subtle: options.subtle }),
     notifier: new WebNotifier(browserNotificationApi()),

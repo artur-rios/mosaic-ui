@@ -455,6 +455,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   version downloads it. Save to the vault adds it to the attachments folder instead, as an attachment that syncs,
   under an unused name and within the item limit. An invalid diagram offers no export. The installed apps' capability
   adds the save dialog (`dialog:allow-save`), which lets the app write the one file the User chose.
+- Deleting to the Trash (UC-50): Delete beside each file and folder of the tree, on the open note and on the drawing's
+  canvas puts it in the Trash at once, with no confirmation, the Trash being the undo; typing or drawing waiting is
+  saved first. A folder goes with everything in it at one time (AF-01), as one entry the Trash will restore together
+  (UC-51). The file leaves the vault folder for the device's Trash area, a folder of the app's own outside the vault
+  (`trash` beside `vault` in the browser's private files, `trash` in the app's data folder on Windows, Linux and
+  Android, `trash` in the CLI's data folder), kept by item until the Trash is emptied. Each item uploads marked
+  trashed with its deletion time, in its signed revision, and the other devices move their copy to their own Trash
+  area; the notes' search, tags and backlinks drop it, links to it lead nowhere, and a pinned note's pin is released.
+  The folder a deletion empties stays, as in Obsidian. A change wins over a deletion: a note, drawing or file edited,
+  renamed or moved on one device while another deleted it comes back out of every Trash with the change (of a folder
+  deleted, only what was changed comes back, in its folder; the rest stays in the Trash), its pin still released, and
+  the deleting device says “Plan” came back from the Trash, naming the device that edited it. Typing still waiting in
+  a note another device deleted is saved, and brings it back the same way, as are strokes still waiting in a drawing,
+  whose canvas stays open and says what brought it back. Two deletions keep the later time, and a
+  note restored on one device while renamed in the Trash on another comes back. An open note or drawing another device
+  deleted, with nothing waiting to be saved, closes and says which device did. The installed apps' capability lets the app read
+  and write `$APPDATA/trash`. The device's database adds `sync_item.base_trashed_at` (migration 0005).
+- `mosaic note delete <note>`, `mosaic drawing delete <drawing>`, `mosaic attachment delete <file>` and
+  `mosaic folder delete <folder>` (UC-50) move what they name to the Trash and sync once (`--json`:
+  `{"kind","path","trashedAt","files","folders","unpinned","synced"}`). An agent device is refused (AF-05).
 
 ### Fixed
 

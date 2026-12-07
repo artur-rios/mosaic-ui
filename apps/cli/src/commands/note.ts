@@ -6,6 +6,7 @@ import {
   DeviceSessionStore,
   EntryNotFoundError,
   formatBytes,
+  isDrawingPath,
   NoteIndex,
   MosaicError,
   NoteDocument,
@@ -18,6 +19,7 @@ import {
   VaultKeyStore,
   VaultLockedError,
   type Backlink,
+  type DeletedToTrash,
   type MarkedText,
   type NoteSaveResult,
   type NoteSearchResult,
@@ -209,6 +211,26 @@ export interface OrganizedReport {
   synced: boolean;
 }
 
+/**
+ * `mosaic note|drawing|attachment|folder delete --json`'s shape (UC-50): kept within a major version (NFR-24). Paths
+ * only, never a note's text.
+ */
+export interface DeletedReport {
+  /** What was deleted: a note, another file (a drawing or an attachment), or a folder. */
+  kind: DeletedToTrash['kind'];
+  path: string;
+  /** When it went to the Trash, ISO 8601: every item it took has this time (UC-51 restores them as one). */
+  trashedAt: string;
+  /** Every file that went to the Trash, by its path; a folder's contents with it (AF-01). */
+  files: string[];
+  /** The folders that went with it: the folder deleted, and each folder made in it. */
+  folders: string[];
+  /** How many pinned notes it released (UC-24 AF-02). */
+  unpinned: number;
+  /** Whether the sync after it uploaded the deletion; else it waits on this device for the next one. */
+  synced: boolean;
+}
+
 /** `mosaic note links --json`'s shape: kept within a major version (NFR-24). */
 export interface NoteLinksReport {
   /** The note's path in the vault folder, with its `.md`. */
@@ -285,7 +307,7 @@ const GIVE_TEXT = 'give the text with --from <file> or --stdin';
 /** The vault's notes over this CLI's data folder; `sync` saves the notes it creates or changes (UC-18, UC-19). */
 function notesOver(
   folder: Awaited<ReturnType<Services['openDataFolder']>>,
-  sync: Pick<SyncEngine, 'save' | 'rename' | 'item'>,
+  sync: Pick<SyncEngine, 'save' | 'rename' | 'item' | 'setTrashed'>,
   items?: RecordStoreSyncItems,
   itemLimit?: () => Promise<number | null>,
 ): Notes {
@@ -588,10 +610,11 @@ export async function attachToNote(
 async function uploaded(
   engine: SyncEngine,
   warn: Warn,
-  done: 'created' | 'saved' | 'renamed' | 'moved',
-  subject: 'note' | 'folder' | 'pin' | 'drawing' = 'note',
+  done: 'created' | 'saved' | 'renamed' | 'moved' | 'deleted',
+  subject: 'note' | 'folder' | 'pin' | 'drawing' | 'file' = 'note',
 ): Promise<boolean> {
-  const pending = `the ${subject} waits on this device and uploads at the next sync (\`mosaic sync\`).`;
+  const waiting = done === 'deleted' ? 'the deletion' : `the ${subject}`;
+  const pending = `${waiting} waits on this device and uploads at the next sync (\`mosaic sync\`).`;
   try {
     const done = await engine.sync();
     if (done.state.status === 'offline') {
@@ -724,6 +747,77 @@ export function moveFolder(
   return organizedReport(services, warn, 'move folders', async (notes) =>
     notes.move(await findFolder(notes, options.folder), options.to),
   );
+}
+
+/**
+ * A deletion to the Trash (UC-50) of what `find` names, then one sync that uploads every item it took marked trashed.
+ * An agent device keeps no personal notes: it is refused before anything is read (AF-05).
+ */
+function deletedReport(
+  services: Services,
+  warn: Warn,
+  action: string,
+  find: (notes: Notes, vault: VaultStore) => Promise<string>,
+): Promise<DeletedReport> {
+  return organizing(
+    services,
+    warn,
+    action,
+    async (notes, vault) => notes.trash(await find(notes, vault)),
+    async (result, engine) => ({
+      kind: result.kind,
+      path: result.path,
+      trashedAt: result.trashedAt.toISOString(),
+      files: result.files,
+      folders: result.folders,
+      unpinned: result.unpinned,
+      synced: await uploaded(engine, warn, 'deleted', result.kind === 'note' ? 'note' : result.kind),
+    }),
+  );
+}
+
+/** The attachment `given` names: a file of the vault that is neither a note nor a drawing, its path in any case. */
+async function findAttachment(notes: Notes, given: string): Promise<string> {
+  const notFound = new EntryNotFoundError(`No attachment in the vault folder is at “${given}”.`);
+  const entry = await notes.entry(given).catch((error: unknown) => {
+    throw error instanceof EntryNotFoundError ? notFound : error;
+  });
+  if (entry.kind !== 'file' || isDrawingPath(entry.path)) {
+    throw new EntryNotFoundError(
+      `“${given}” is a ${entry.kind === 'file' ? 'drawing' : entry.kind}, not an attachment: use \`mosaic ${
+        entry.kind === 'file' ? 'drawing' : entry.kind
+      } delete\`.`,
+    );
+  }
+  return entry.path;
+}
+
+/**
+ * `mosaic note delete` (UC-50, FR-CL-02): a note to the Trash, its file out of the vault folder into the data folder's
+ * Trash area, its pin released; links to it stay as written and lead nowhere. No confirmation: the Trash is the undo.
+ */
+export function deleteNote(services: Services, warn: Warn, options: { note: string }): Promise<DeletedReport> {
+  return deletedReport(services, warn, 'delete notes', (_notes, vault) => findNote(vault, options.note));
+}
+
+/** `mosaic drawing delete` (UC-50): a drawing to the Trash, by its path, `.excalidraw` and the case optional. */
+export function deleteDrawing(services: Services, warn: Warn, options: { drawing: string }): Promise<DeletedReport> {
+  return deletedReport(services, warn, 'delete drawings', async (notes) =>
+    findDrawing(
+      (await notes.drawings()).map((drawing) => drawing.path),
+      options.drawing,
+    ),
+  );
+}
+
+/** `mosaic attachment delete` (UC-50): a file added to notes (an image, a PDF, any other file) to the Trash. */
+export function deleteAttachment(services: Services, warn: Warn, options: { file: string }): Promise<DeletedReport> {
+  return deletedReport(services, warn, 'delete attachments', (notes) => findAttachment(notes, options.file));
+}
+
+/** `mosaic folder delete` (UC-50 AF-01): a folder and everything in it to the Trash, as one entry there. */
+export function deleteFolder(services: Services, warn: Warn, options: { folder: string }): Promise<DeletedReport> {
+  return deletedReport(services, warn, 'delete folders', (notes) => findFolder(notes, options.folder));
 }
 
 /** `mosaic note templates` (FR-NO-03): the templates folder and its templates, read from the data folder only. */
@@ -913,9 +1007,10 @@ export async function pinnedNotes(services: Services, warn: Warn): Promise<Pinne
 }
 
 /** Listing templates and setting their folder save no item. */
-const NO_SAVE: Pick<SyncEngine, 'save' | 'rename' | 'item'> = {
+const NO_SAVE: Pick<SyncEngine, 'save' | 'rename' | 'item' | 'setTrashed'> = {
   save: () => Promise.reject(new Error('Nothing is saved here.')),
   rename: () => Promise.reject(new Error('Nothing is saved here.')),
+  setTrashed: () => Promise.reject(new Error('Nothing is saved here.')),
   item: () => Promise.resolve(null),
 };
 
@@ -990,6 +1085,28 @@ export function formatOrganized(report: OrganizedReport): string {
   return report.links === 0
     ? done
     : `${done} ${plural(report.links, 'link')} updated in ${plural(report.updated.length, 'note')}.`;
+}
+
+export function formatDeleted(report: DeletedReport): string {
+  const uploadedIt = report.synced ? ' and uploaded the change' : '';
+  let done = `Moved ${report.path} to the Trash${uploadedIt}.`;
+  if (report.kind === 'folder') {
+    const inside = [
+      ...(report.files.length > 0 ? [plural(report.files.length, 'file')] : []),
+      ...(report.folders.length > 1 ? [plural(report.folders.length - 1, 'folder')] : []),
+    ];
+    done =
+      inside.length === 0
+        ? `Moved the folder ${report.path} to the Trash${uploadedIt}.`
+        : `Moved the folder ${report.path} to the Trash with ${inside.join(' and ')} in it${report.synced ? ', and uploaded the change' : ''}.`;
+  }
+  if (report.unpinned === 0) {
+    return done;
+  }
+  if (report.unpinned === 1) {
+    return report.kind === 'folder' ? `${done} 1 pin was released.` : `${done} Its pin was released.`;
+  }
+  return `${done} ${String(report.unpinned)} pins were released.`;
 }
 
 /** Where a link leads, as `formatNoteLinks` says it. */

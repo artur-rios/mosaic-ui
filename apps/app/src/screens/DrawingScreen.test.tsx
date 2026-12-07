@@ -247,6 +247,69 @@ describe('DrawingScreen (UC-26)', () => {
   });
 });
 
+describe('DrawingScreen deleting the drawing (UC-50)', () => {
+  it('given something drawn, when Delete is pressed, then it is saved, goes to the Trash with no confirmation, and the screen closes', async () => {
+    // Arrange
+    const { user, onClose } = await shown();
+    await user.click(await screen.findByRole('button', { name: 'Draw a rectangle' }));
+
+    // Act
+    await user.click(screen.getByRole('button', { name: 'Delete the drawing' }));
+
+    // Assert
+    await vi.waitFor(() => {
+      expect(onClose).toHaveBeenCalledOnce();
+    });
+    expect(await vault.list()).toEqual([]);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('given the drawing put in the Trash on another device, when that arrives, then the canvas goes and the screen says who did', async () => {
+    // Arrange
+    const { drawingStore } = await shown();
+    await screen.findByTestId('canvas');
+
+    // Act
+    act(() => {
+      drawingStore.setState({ status: 'trashed', trashedBy: 'Phone', path: null });
+    });
+
+    // Assert
+    expect(screen.getByRole('alert').textContent).toBe('Phone moved this drawing to the Trash.');
+    expect(screen.queryByTestId('canvas')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Delete the drawing' })).toBeNull();
+  });
+
+  it('given strokes that brought the drawing back after another device put it in the Trash, when shown, then the canvas stays and the screen says so', async () => {
+    // Arrange
+    const { drawingStore } = await shown();
+    await screen.findByTestId('canvas');
+
+    // Act
+    act(() => {
+      drawingStore.setState({ notice: { kind: 'came-back', by: 'Phone' } });
+    });
+
+    // Assert
+    expect(screen.getByText('Phone moved this drawing to the Trash: what you drew brought it back.')).toBeTruthy();
+    expect(screen.getByTestId('canvas')).toBeTruthy();
+  });
+
+  it('given the vault locked, when Delete is pressed, then the drawing stays open and the screen says why', async () => {
+    // Arrange
+    const { user, drawingStore } = await shown();
+    await screen.findByTestId('canvas');
+    drawingStore.setState({ trash: () => Promise.resolve(false), trashProblem: 'locked' });
+
+    // Act
+    await user.click(screen.getByRole('button', { name: 'Delete the drawing' }));
+
+    // Assert
+    expect(screen.getByTestId('canvas')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toContain('Not moved to the Trash');
+  });
+});
+
 describe('DrawingScreen exporting the drawing (UC-27, FR-DG-08)', () => {
   async function exporting(theme: 'light' | 'dark' = 'light') {
     await engine.save({ kind: 'drawing', name: 'Sketches/Plan.excalidraw', body: emptyDrawing() });

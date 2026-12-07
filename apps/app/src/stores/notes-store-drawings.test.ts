@@ -214,6 +214,8 @@ describe('createNotesStore drawings (UC-26)', () => {
       kind,
       name: kind === 'drawing' ? 'Plan.excalidraw' : 'photo.png',
       by: 'Phone',
+      trashed: false,
+      cameBack: false,
     });
 
     // Act
@@ -221,7 +223,7 @@ describe('createNotesStore drawings (UC-26)', () => {
     const afterDrawing = notesStore.getState().embedsVersion;
     send(change('attachment'));
     const afterAttachment = notesStore.getState().embedsVersion;
-    send({ itemId: 'j', kind: 'pin', name: 'p', by: 'Phone' });
+    send({ itemId: 'j', kind: 'pin', name: 'p', by: 'Phone', trashed: false, cameBack: false });
 
     // Assert
     expect(afterDrawing).toBeGreaterThan(before);

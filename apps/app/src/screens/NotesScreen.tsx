@@ -32,6 +32,7 @@ import type {
   PinChangeShown,
   SaveFailure,
   SavingState,
+  TrashNotice,
 } from '../stores/notes-store';
 import type { ImageExportState } from '../stores/image-export-store';
 import type { SearchState } from '../stores/search-store';
@@ -97,10 +98,31 @@ export function describeOrganized(organized: Organized): string {
   if (organized.action === 'created') {
     return `Folder “${organized.path}” created.`;
   }
+  if (organized.action === 'trashed') {
+    if (organized.kind !== 'folder') {
+      return `Moved “${organized.path}” to the Trash.`;
+    }
+    const inside = [
+      ...(organized.files > 0 ? [plural(organized.files, 'file')] : []),
+      ...(organized.folders > 1 ? [plural(organized.folders - 1, 'folder')] : []),
+    ];
+    return inside.length === 0
+      ? `Moved the folder “${organized.path}” to the Trash.`
+      : `Moved the folder “${organized.path}” to the Trash with ${inside.join(' and ')} in it.`;
+  }
   const done = `${organized.action === 'renamed' ? 'Renamed' : 'Moved'} “${organized.from}” to “${organized.to}”.`;
   return organized.links === 0
     ? done
     : `${done} ${plural(organized.links, 'link')} updated in ${plural(organized.notes, 'note')}.`;
+}
+
+/**
+ * A note, drawing or file deleted here that came back because another device changed it meanwhile (UC-50): named by its
+ * title, with that device's name, never its text.
+ */
+export function describeCameBack(notice: TrashNotice): string {
+  const name = notice.path.slice(notice.path.lastIndexOf('/') + 1).replace(/\.md$/iu, '');
+  return `“${name}” came back from the Trash: ${notice.by} edited it after it was deleted.`;
 }
 
 /** What the last pin action did (UC-24), said beside the tree. */
@@ -131,6 +153,8 @@ interface TreeActions {
   onDropInto: (path: string, folder: string) => void;
   /** Pins the note at `path`, or unpins it when it is pinned (UC-24, AF-01). */
   onTogglePin: (path: string) => void;
+  /** Puts the file or folder at `path` in the Trash (UC-50), with no confirmation: the Trash is the undo. */
+  onTrash: (path: string) => void;
   openPath: string | null;
   /** The paths of the pinned notes. */
   pinnedPaths: ReadonlySet<string>;
@@ -195,7 +219,7 @@ function PinMark() {
   );
 }
 
-/** Rename and Move for a file or folder of the tree (UC-20), and Pin for a note (UC-24). */
+/** Rename, Move and Delete for a file or folder of the tree (UC-20, UC-50), and Pin for a note (UC-24). */
 function EntryActions({ path, actions, note = false }: { path: string; actions: TreeActions; note?: boolean }) {
   return (
     <span className="notes-entry-actions">
@@ -218,6 +242,15 @@ function EntryActions({ path, actions, note = false }: { path: string; actions: 
         Move
       </button>
       {note ? <PinAction path={path} actions={actions} /> : null}
+      <button
+        type="button"
+        aria-label={`Delete ${path}`}
+        onClick={() => {
+          actions.onTrash(path);
+        }}
+      >
+        Delete
+      </button>
     </span>
   );
 }
@@ -862,6 +895,7 @@ function OpenNoteView({
   const toggleReading = useStore(store, (state) => state.toggleReading);
   const pinned = useStore(store, (state) => state.pinned.some((each) => each.path === note.path));
   const togglePin = useStore(store, (state) => state.togglePin);
+  const trash = useStore(store, (state) => state.trash);
   const article = useRef<HTMLElement>(null);
   // Embeds of the vault's images, PDFs and drawings are read from the vault (UC-23 step 3), anew when one changed on
   // another device, so a drawing's preview follows it (UC-26 step 3).
@@ -918,6 +952,15 @@ function OpenNoteView({
           }}
         >
           {pinned ? 'Unpin' : 'Pin'}
+        </button>
+        <button
+          type="button"
+          title="Move this note to the Trash"
+          onClick={() => {
+            void trash(note.path);
+          }}
+        >
+          Delete
         </button>
       </div>
       <p className="notes-path">{note.path}</p>
@@ -1074,6 +1117,8 @@ export function NotesScreen({
   const pinChange = useStore(store, (state) => state.pinChange);
   const pinProblem = useStore(store, (state) => state.pinProblem);
   const togglePin = useStore(store, (state) => state.togglePin);
+  const trash = useStore(store, (state) => state.trash);
+  const trashNotice = useStore(store, (state) => state.trashNotice);
   const open = useStore(store, (state) => state.open);
   const load = useStore(store, (state) => state.load);
   const startCreating = useStore(store, (state) => state.startCreating);
@@ -1139,6 +1184,7 @@ export function NotesScreen({
     onMove: startMove,
     onDropInto: (path, folder) => void move(path, folder),
     onTogglePin: (path) => void togglePin(path),
+    onTrash: (path) => void trash(path),
     openPath: open?.path ?? null,
     pinnedPaths: new Set(pinned.map((note) => note.path)),
   };
@@ -1200,6 +1246,11 @@ export function NotesScreen({
                   {describeProblem(pinProblem)}
                 </p>
               )}
+              {trashNotice?.kind === 'came-back' ? (
+                <p role="status" className="notes-organized">
+                  {describeCameBack(trashNotice)}
+                </p>
+              ) : null}
               {pinChange === null ? null : (
                 <p role="status" className="notes-organized">
                   {describePinChange(pinChange)}
@@ -1215,6 +1266,11 @@ export function NotesScreen({
           {creating === null ? null : <NewNoteForm key={`${creating.folder}\n${creating.name ?? ''}`} store={store} />}
           {creatingDrawing === null ? null : <NewDrawingForm key={creatingDrawing.folder} store={store} />}
           {organizing === null ? null : <OrganizePane form={organizing} store={store} />}
+          {open === null && trashNotice?.kind === 'trashed' ? (
+            <p role="status" className="notes-notice">
+              {`${trashNotice.by} moved “${trashNotice.path}” to the Trash.`}
+            </p>
+          ) : null}
           {creating === null && creatingDrawing === null && organizing === null && open !== null ? (
             <OpenNoteView
               key={open.path}

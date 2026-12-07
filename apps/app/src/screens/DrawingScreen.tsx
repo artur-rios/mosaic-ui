@@ -33,15 +33,21 @@ function nameOf(path: string): string {
 
 /** What happened to another device's change to the open drawing. */
 function describeNotice(notice: DrawingNotice): string {
-  return notice.kind === 'updated'
-    ? `${notice.by} changed this drawing: it shows their change.`
-    : `${notice.by} changed this drawing too: yours is kept, and theirs is saved as “${nameOf(notice.copy)}”.`;
+  switch (notice.kind) {
+    case 'updated':
+      return `${notice.by} changed this drawing: it shows their change.`;
+    case 'conflict-copy':
+      return `${notice.by} changed this drawing too: yours is kept, and theirs is saved as “${nameOf(notice.copy)}”.`;
+    case 'came-back':
+      return `${notice.by} moved this drawing to the Trash: what you drew brought it back.`;
+  }
 }
 
 const PROBLEMS = {
   invalid: 'Mosaic cannot open this drawing: it is not a valid Excalidraw file. It is left as it is.',
   missing: 'This drawing is not in the vault.',
   failed: 'The drawing cannot be opened right now.',
+  trashed: 'This drawing was moved to the Trash.',
 } as const;
 
 /**
@@ -85,6 +91,9 @@ export function DrawingScreen({
   const close = useStore(store, (state) => state.close);
   const discard = useStore(store, (state) => state.discard);
   const current = useStore(store, (state) => state.current);
+  const trash = useStore(store, (state) => state.trash);
+  const trashedBy = useStore(store, (state) => state.trashedBy);
+  const trashProblem = useStore(store, (state) => state.trashProblem);
 
   useEffect(() => {
     if (path !== null) {
@@ -110,7 +119,13 @@ export function DrawingScreen({
   }, [flush]);
 
   const problem =
-    path === null ? PROBLEMS.missing : status in PROBLEMS ? PROBLEMS[status as keyof typeof PROBLEMS] : null;
+    status === 'trashed' && trashedBy !== null
+      ? `${trashedBy} moved this drawing to the Trash.`
+      : path === null
+        ? PROBLEMS.missing
+        : status in PROBLEMS
+          ? PROBLEMS[status as keyof typeof PROBLEMS]
+          : null;
   const shownName = name === '' && path !== null ? nameOf(path) : name;
 
   return (
@@ -149,6 +164,23 @@ export function DrawingScreen({
               Export
             </button>
           ) : null}
+          {problem === null && status === 'ready' ? (
+            <button
+              type="button"
+              aria-label="Delete the drawing"
+              title="Move this drawing to the Trash"
+              onClick={() => {
+                // No confirmation: the Trash is the undo (UC-50).
+                void trash().then((trashed) => {
+                  if (trashed) {
+                    onClose();
+                  }
+                });
+              }}
+            >
+              Delete
+            </button>
+          ) : null}
           {saving === 'failed' ? (
             <button
               type="button"
@@ -180,6 +212,11 @@ export function DrawingScreen({
         </div>
       </header>
       {exports === undefined ? null : <ImageExport store={exports} />}
+      {trashProblem === null || problem !== null ? null : (
+        <p role="alert" className="field-error">
+          {`Not moved to the Trash: ${describeSaveFailure(trashProblem)}. The drawing stays here.`}
+        </p>
+      )}
       {problem !== null ? (
         <p role="alert" className="drawing-problem">
           {problem}

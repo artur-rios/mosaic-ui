@@ -82,6 +82,9 @@ export function createTauriPlatform(kind: 'desktop' | 'android', tauri: TauriMod
       }
       return new TauriFsVaultStore(`${await tauri.appDataDir()}/vault`, tauri.fs);
     },
+    // The Trash area (UC-50): trash in the app's own data folder on every platform, outside the vault folder wherever
+    // that is, so other apps and the note index never see it. The capability's fs scope admits it.
+    openTrashStore: async () => new TauriFsVaultStore(`${await tauri.appDataDir()}/trash`, tauri.fs),
     openSecureStorage: () => Promise.resolve(new TauriSecureStorage(tauri.invoke)),
     notifier: new TauriNotifier(tauri.notification),
     // A file that is not a note opens in the system's app for it (UC-23 AF-03).

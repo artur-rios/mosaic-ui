@@ -52,6 +52,7 @@ import {
   type CreatedFolder,
   type Entry,
   type OrganizeResult,
+  type TrashResult,
 } from './organize';
 
 /** A file of the vault as the file tree shows it: a note by its name without `.md`, any other file by its name. */
@@ -72,6 +73,11 @@ export interface VaultTreeFolder {
   path: string;
   folders: VaultTreeFolder[];
   files: VaultTreeFile[];
+}
+
+/** What deleting to the Trash did (UC-50), and how many pinned notes it released (UC-24 AF-02). */
+export interface DeletedToTrash extends TrashResult {
+  unpinned: number;
 }
 
 /** A template: a note of the templates folder (FR-NO-03), named by its path in that folder without `.md`. */
@@ -178,6 +184,11 @@ export interface SaveDrawingInput {
   next: Uint8Array;
   /** Who wrote a change found on disk, for its conflict copy's name: the device that signed it, or another app. */
   by?: string;
+  /**
+   * The drawing's item, as it was opened: when another device put it in the Trash meanwhile, what was drawn brings that
+   * same drawing back out of it (UC-50: a change wins over a deletion) rather than making a new one.
+   */
+  itemId?: string | null;
 }
 
 /**
@@ -213,6 +224,11 @@ export interface SaveNoteInput {
   next: NoteDocument;
   /** Who wrote a change found on disk, for its conflict copy's name: the device that signed it, or another app. */
   by?: string;
+  /**
+   * The note's item, as it was opened: when another device put it in the Trash meanwhile, this change brings that same
+   * note back out of it (UC-50: a change wins over a deletion) rather than making a new one.
+   */
+  itemId?: string | null;
 }
 
 /**
@@ -359,7 +375,7 @@ export interface NotesOptions {
    * Saving a note's change or an item's new name, which queues its upload (UC-15), and the item limit the remote said
    * when it last refused an item as too large, which an attachment is checked against too (UC-23 AF-01).
    */
-  sync: Pick<SyncEngine, 'save' | 'rename' | 'item'> & Partial<Pick<SyncEngine, 'knownItemLimit'>>;
+  sync: Pick<SyncEngine, 'save' | 'rename' | 'item' | 'setTrashed'> & Partial<Pick<SyncEngine, 'knownItemLimit'>>;
   /**
    * The account's item limit, as its details last said it (UC-07, FR-AC-14: AccountView.itemLimit), which a file added
    * to a note is checked against before it is copied (UC-23 AF-01); null while not known (offline before any was read,
@@ -557,6 +573,18 @@ export class Notes {
   }
 
   /**
+   * Deletes the note, drawing, attachment or folder at `path`, in any case, to the Trash (UC-50, FR-TR-01): its files
+   * leave the vault folder for the device's Trash area, a folder's contents with it (AF-01), and every item waits to
+   * upload marked trashed with the one deletion time (step 3); the pins of the notes that went are released (UC-24
+   * AF-02). EntryNotFoundError when nothing is there.
+   */
+  async trash(path: string): Promise<DeletedToTrash> {
+    const result = await this.organizer.trash(path);
+    const unpinned = await this.pins.reconcile();
+    return { ...result, unpinned };
+  }
+
+  /**
    * The pinned notes (UC-24, FR-NO-18), by title without case, then by path: what the Today dashboard lists among its
    * notes (UC-38 step 4). A deleted note is never among them (AF-02).
    */
@@ -689,11 +717,20 @@ export class Notes {
    * conflict copy named after `by` and the date (FR-SY-07), since a drawing has no lines to merge. Only a valid drawing
    * is ever written (DrawingInvalidError otherwise). A write that fails throws DrawingWriteFailedError saying why.
    */
-  async saveDrawing({ path, base, next, by = 'another app' }: SaveDrawingInput): Promise<DrawingSaveResult> {
+  async saveDrawing({
+    path,
+    base,
+    next,
+    by = 'another app',
+    itemId = null,
+  }: SaveDrawingInput): Promise<DrawingSaveResult> {
     parseDrawing(next);
     try {
       for (let attempt = 1; ; attempt++) {
         try {
+          if (itemId !== null && (await this.drawnOutOfTrash(itemId, path, base, next))) {
+            return { outcome: 'saved', bytes: next };
+          }
           return await this.saveDrawingOnce(path, base, next, by);
         } catch (error) {
           if (!(error instanceof ItemChangedError) || attempt >= SAVE_ATTEMPTS) {
@@ -707,6 +744,27 @@ export class Notes {
       }
       throw new DrawingWriteFailedError(noteWriteProblemOf(error), { cause: error });
     }
+  }
+
+  /**
+   * What was drawn on a drawing another device put in the Trash since it was opened here (UC-50): the same drawing comes
+   * back out of the Trash at `path` with it, the canvas's as a drawing's change always is. False when the drawing is
+   * not in the Trash, or nothing was drawn.
+   */
+  private async drawnOutOfTrash(itemId: string, path: string, base: Uint8Array, next: Uint8Array): Promise<boolean> {
+    const item = await this.options.sync.item(itemId);
+    if (item?.trashedAt == null || item.kind !== DRAWING_KIND || sameBytes(next, base)) {
+      return false;
+    }
+    await this.options.sync.save({
+      itemId,
+      kind: DRAWING_KIND,
+      name: path,
+      body: next,
+      trashedAt: null,
+      expectedBody: item.body,
+    });
+    return true;
   }
 
   private async saveDrawingOnce(
@@ -834,10 +892,14 @@ export class Notes {
    * an item where it is. A write that fails throws NoteWriteFailedError saying why (AF-02); the vault's other errors
    * (locked, no key) pass as they are.
    */
-  async save({ path, base, next, by = 'another app' }: SaveNoteInput): Promise<NoteSaveResult> {
+  async save({ path, base, next, by = 'another app', itemId = null }: SaveNoteInput): Promise<NoteSaveResult> {
     try {
       for (let attempt = 1; ; attempt++) {
         try {
+          const back = itemId === null ? null : await this.saveOutOfTrash(itemId, path, base, next);
+          if (back !== null) {
+            return back;
+          }
           return await this.saveOnce(path, base, next, by);
         } catch (error) {
           if (!(error instanceof ItemChangedError) || attempt >= SAVE_ATTEMPTS) {
@@ -851,6 +913,36 @@ export class Notes {
       }
       throw new NoteWriteFailedError(noteWriteProblemOf(error), { cause: error });
     }
+  }
+
+  /**
+   * A change to a note another device put in the Trash since it was opened here (UC-50): the same note comes back out of
+   * the Trash at `path` with the change, merged with what it holds there when that differs from what was opened. Null
+   * when the note is not in the Trash, or nothing was changed.
+   */
+  private async saveOutOfTrash(
+    itemId: string,
+    path: string,
+    base: NoteDocument,
+    next: NoteDocument,
+  ): Promise<NoteSaveResult | null> {
+    const item = await this.options.sync.item(itemId);
+    if (item?.trashedAt == null || item.kind !== 'note' || sameBytes(next.bytes, base.bytes)) {
+      return null;
+    }
+    const trashed = NoteDocument.decode(item.body);
+    const document = sameBytes(item.body, base.bytes)
+      ? next
+      : trashed.withText(mergeText(base.text, next.text, trashed.text).text);
+    await this.options.sync.save({
+      itemId,
+      kind: 'note',
+      name: path,
+      body: document.bytes,
+      trashedAt: null,
+      expectedBody: item.body,
+    });
+    return { outcome: document === next ? 'saved' : 'merged', document };
   }
 
   private async saveOnce(path: string, base: NoteDocument, next: NoteDocument, by: string): Promise<NoteSaveResult> {

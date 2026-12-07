@@ -106,6 +106,7 @@ async function setup(options: { unlocked?: boolean; signedIn?: boolean; server?:
         dataDir: '/home/user/.local/share/mosaic-cli',
         store: cli.store,
         vault: cli.vault,
+        trash: new MemoryVaultStore(),
         migration: { applied: 0, schemaVersion: 2 },
         close: () => undefined,
       }),
