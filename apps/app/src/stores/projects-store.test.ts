@@ -65,6 +65,8 @@ describe('the projects store', () => {
     ['a key with capitals (AF-03)', { name: 'Office', key: 'Office' }, 'key', 'only lowercase letters'],
     ['a taken key (AF-03)', { name: 'Office', key: 'home' }, 'key', 'Another project already has this key.'],
     ['a key too long (AF-03)', { name: 'Office', key: 'o'.repeat(21) }, 'key', 'at most 20 characters'],
+    ["the Inbox's name (AF-02, UC-29)", { name: 'INBOX', key: 'mail' }, 'name', 'The name Inbox is left to the Inbox'],
+    ["the Inbox's key (AF-03, UC-29)", { name: 'Mail', key: 'inbox' }, 'key', 'The key inbox is left to the Inbox'],
   ])('given %s, when created, then it is refused saying why, by its field', async (_case, input, field, message) => {
     // Arrange
     const store = createProjectsStore({ projects: () => device.projects, sync });

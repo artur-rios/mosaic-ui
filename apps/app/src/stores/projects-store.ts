@@ -3,9 +3,11 @@ import {
   isMosaicError,
   ProjectKeyInvalidError,
   ProjectKeyRequiredError,
+  ProjectKeyReservedError,
   ProjectKeyTakenError,
   ProjectKeyTooLongError,
   ProjectNameRequiredError,
+  ProjectNameReservedError,
   ProjectNameTakenError,
   VaultLockedError,
   type CreateProject,
@@ -18,11 +20,17 @@ import { createStore, type StoreApi } from 'zustand/vanilla';
 /** Why the projects could not be read, in the terms the screen speaks. */
 export type ProjectsProblem = { kind: 'locked' } | { kind: 'unavailable' };
 
-/** Why a project was not created (AF-01 to AF-04): what to say, by the field it is about, if any. */
-export interface CreateProjectProblem {
+/**
+ * Why a project was not created (UC-28 AF-01 to AF-04) or renamed (UC-29 AF-01, AF-02): what to say, by the field it is
+ * about, if any.
+ */
+export interface ProjectFormProblem {
   field: 'name' | 'key' | null;
   message: string;
 }
+
+/** Why a project was not created (AF-01 to AF-04). */
+export type CreateProjectProblem = ProjectFormProblem;
 
 export interface ProjectsState {
   /** Whether there are projects here: not without a vault to sync, until UC-54 lets a vault be kept on the device. */
@@ -55,13 +63,28 @@ export interface ProjectsStoreOptions {
   sync: ProjectsSyncSource | null;
 }
 
-const NAME_ERRORS = [ProjectNameRequiredError, ProjectNameTakenError];
-const KEY_ERRORS = [ProjectKeyRequiredError, ProjectKeyTooLongError, ProjectKeyInvalidError, ProjectKeyTakenError];
+const NAME_ERRORS = [ProjectNameRequiredError, ProjectNameTakenError, ProjectNameReservedError];
+const KEY_ERRORS = [
+  ProjectKeyRequiredError,
+  ProjectKeyTooLongError,
+  ProjectKeyInvalidError,
+  ProjectKeyTakenError,
+  ProjectKeyReservedError,
+];
 
-const LOCKED = "The vault's keys are not on this device: unlock the vault to create a project.";
-const UNAVAILABLE = 'The project cannot be created right now. Try again.';
+/** What a form of projects says when the vault is locked, and when anything else unexpected went wrong. */
+export interface ProjectFormWords {
+  locked: string;
+  unavailable: string;
+}
 
-function createProblemOf(error: unknown): CreateProjectProblem {
+const CREATING: ProjectFormWords = {
+  locked: "The vault's keys are not on this device: unlock the vault to create a project.",
+  unavailable: 'The project cannot be created right now. Try again.',
+};
+
+/** What to say of `error`, a refusal of a project's name or key by its field, or of the device. */
+export function projectProblemOf(error: unknown, words: ProjectFormWords): ProjectFormProblem {
   if (NAME_ERRORS.some((type) => error instanceof type)) {
     return { field: 'name', message: (error as Error).message };
   }
@@ -72,9 +95,9 @@ function createProblemOf(error: unknown): CreateProjectProblem {
     return { field: null, message: error.message };
   }
   if (error instanceof VaultLockedError) {
-    return { field: null, message: LOCKED };
+    return { field: null, message: words.locked };
   }
-  return { field: null, message: isMosaicError(error) ? error.message : UNAVAILABLE };
+  return { field: null, message: isMosaicError(error) ? error.message : words.unavailable };
 }
 
 /**
@@ -126,7 +149,7 @@ export function createProjectsStore({ projects, sync }: ProjectsStoreOptions): S
       try {
         return await projects().create(input);
       } catch (error) {
-        set({ createProblem: createProblemOf(error) });
+        set({ createProblem: projectProblemOf(error, CREATING) });
         return null;
       } finally {
         set({ creating: false });
