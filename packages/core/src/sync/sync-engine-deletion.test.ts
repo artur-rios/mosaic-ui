@@ -214,6 +214,32 @@ describe('SyncEngine deleting permanently (UC-52)', () => {
     },
   );
 
+  it('given a note never uploaded, when deleted permanently after the push read it and before its upload left, then the remote ends without it and it does not come back', async () => {
+    // Arrange
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const { itemId } = await laptop.engine.save(note('Draft.md', 'x'));
+    await laptop.engine.setTrashed(itemId, T);
+    const pending = laptop.items.pending.bind(laptop.items);
+    let deleted: unknown = null;
+    vi.spyOn(laptop.items, 'pending').mockImplementationOnce(async () => {
+      const read = await pending();
+      deleted = await laptop.engine.deletePermanently(itemId);
+      return read;
+    });
+
+    // Act
+    await laptop.engine.sync();
+    const settled = await laptop.engine.sync();
+
+    // Assert
+    expect(deleted).toMatchObject({ itemId });
+    expect(settled).toMatchObject({ pending: 0, state: { status: 'synced' } });
+    expect(await shared.remote.getItem(itemId)).toBeNull();
+    expect(await laptop.items.get(itemId)).toBeNull();
+    expect(await laptop.items.trashed()).toEqual([]);
+  });
+
   it('given the device offline, when deleted permanently, then the deletion waits, outlives a restart, and runs once the connection returns (AF-01)', async () => {
     // Arrange
     const { shared, laptop, phone, itemId } = await trashedOnBoth();

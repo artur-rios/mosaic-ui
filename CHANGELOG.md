@@ -562,3 +562,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Deleting permanently, or emptying the Trash, right after an item was created no longer brings the item back: when
   its first upload was still on its way, the device removed it at once and the upload then put it back here and on the
   server, so it reappeared in the Trash once read again (UC-52). Its deletion now waits for that upload and is sent.
+- Emptying the Trash, or deleting permanently, just as a sync was about to upload an item that had never been
+  uploaded no longer brings the item back: the sync had read the item before the deletion removed it, then uploaded it
+  anyway and put it back on the device. An item is now marked as being uploaded only once the sync finds it still
+  there, so the deletion either comes first, and nothing is sent, or waits for the upload and is sent after it.

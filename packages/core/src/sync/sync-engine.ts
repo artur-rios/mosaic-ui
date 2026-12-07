@@ -1251,10 +1251,22 @@ export class SyncEngine {
         trashedAt: local.trashedAt,
         content,
       };
+      const signature = await signRevision(device.signingPrivateKey, signed);
+      // Marked as uploading under the item's lock: a permanent deletion asked for since the push read the item either
+      // removed it already, and nothing is sent, or finds it uploading and waits for it (UC-52).
+      const sending = local.itemId;
+      const still = await this.locked(sending, async () => {
+        const now = await (await this.options.items()).get(sending);
+        if (now !== null) {
+          this.uploading = sending;
+        }
+        return now !== null;
+      });
+      if (!still) {
+        return 'next';
+      }
       let revision: string;
       try {
-        const signature = await signRevision(device.signingPrivateKey, signed);
-        this.uploading = local.itemId;
         revision = await this.options.remote().putItem({ ...signed, deviceId: device.id, signature });
       } catch (error) {
         this.uploading = null;
