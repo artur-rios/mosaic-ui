@@ -75,4 +75,54 @@ describe('syncHandOff', () => {
 
     expect(sync).toHaveBeenCalledTimes(2);
   });
+
+  it.each([
+    ['created', 'vaultCreated'],
+    ['unlocked', 'vaultUnlocked'],
+  ] as const)(
+    'given an Inbox, when the vault is %s, then it syncs first and then makes the Inbox, and syncs it up (FR-PJ-03)',
+    async (_, step) => {
+      // Arrange
+      const order: string[] = [];
+      let ensured: () => void = () => undefined;
+      const done = new Promise<void>((resolve) => {
+        ensured = resolve;
+      });
+      const sync = vi.fn(() => {
+        order.push('sync');
+        return Promise.resolve();
+      });
+      const ensure = vi.fn(() => {
+        order.push('ensure');
+        ensured();
+        return Promise.resolve(true);
+      });
+      const handOff = syncHandOff({ sync } as unknown as SyncEngine, { ensure });
+
+      // Act
+      handOff[step]();
+      await done;
+      await vi.waitFor(() => {
+        expect(order).toEqual(['sync', 'ensure', 'sync']);
+      });
+
+      // Assert
+      expect(ensure).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('given the first sync fails, when the vault is unlocked, then the Inbox is still made, and a failure to make it is not thrown', async () => {
+    // Arrange
+    const sync = vi.fn(() => Promise.reject(new Error('offline')));
+    const ensure = vi.fn(() => Promise.reject(new Error('records closed')));
+    const handOff = syncHandOff({ sync } as unknown as SyncEngine, { ensure });
+
+    // Act
+    handOff.vaultUnlocked();
+
+    // Assert
+    await vi.waitFor(() => {
+      expect(ensure).toHaveBeenCalledTimes(1);
+    });
+  });
 });
