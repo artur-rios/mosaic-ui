@@ -132,20 +132,26 @@ export interface RemoteChange {
   trashed: boolean;
   /**
    * Whether the change brought the item back out of this device's Trash because it was edited, renamed or moved after it
-   * was deleted (UC-50: a change wins over a deletion); a restoring alone (UC-51) changes neither, and is not this.
+   * was deleted (UC-50, FR-SY-27: a change wins over a deletion). A restoring (UC-51) is never this, even one that gave
+   * the item a numbered name (AF-01): only a change that won over the deletion says so, in its upload, or in the merge
+   * of this device's own deletion with it.
    */
   cameBack: boolean;
 }
 
-/** Whether `after` is `before`, an item in the Trash here, brought back out of it with its body or name changed. */
-function cameBack(before: LocalItem | null, after: LocalItem | null): boolean {
-  return (
-    before !== null &&
-    after !== null &&
-    before.trashedAt !== null &&
-    after.trashedAt === null &&
-    (before.name !== after.name || !sameBytes(before.body, after.body))
-  );
+/**
+ * Whether `after` is `before`, an item in the Trash here, brought back out of it by a change that won over its deletion:
+ * `overruled` when the revision says it did (FR-SY-27), or when this device's waiting deletion lost to it in the merge.
+ */
+function cameBack(before: LocalItem | null, after: LocalItem | null, overruled: boolean): boolean {
+  return overruled && before !== null && after !== null && before.trashedAt !== null && after.trashedAt === null;
+}
+
+/** `item` without the mark of a change that overruled a deletion: once uploaded, or when its Trash time changes here. */
+function unmarked(item: LocalItem): LocalItem {
+  const copy = { ...item };
+  delete copy.overruledDeletion;
+  return copy;
 }
 
 /** The item changed since the change being saved was made from it (UC-19 AF-01): merge, then save again. */
@@ -231,7 +237,9 @@ function isOffline(error: unknown): boolean {
 }
 
 function plaintextOf(item: LocalItem): ItemPlaintext {
-  return { kind: item.kind, name: item.name, body: item.body };
+  return item.overruledDeletion === true
+    ? { kind: item.kind, name: item.name, body: item.body, overruledDeletion: true }
+    : { kind: item.kind, name: item.name, body: item.body };
 }
 
 function sameTime(a: Date | null, b: Date | null): boolean {
@@ -490,7 +498,14 @@ export class SyncEngine {
       if (existing === null) {
         return null;
       }
-      const item: LocalItem = { ...existing, trashedAt, pending: true, changedAt: this.clock.now(), failure: null };
+      // Put in the Trash or taken out of it here, by the User: no longer a change that won over another's deletion.
+      const item: LocalItem = {
+        ...unmarked(existing),
+        trashedAt,
+        pending: true,
+        changedAt: this.clock.now(),
+        failure: null,
+      };
       await items.put(item);
       return item;
     });
@@ -779,15 +794,16 @@ export class SyncEngine {
       return;
     }
     const items = await this.options.items();
-    const { before, held } = await this.locked(revision.itemId, async () => {
+    const { before, held, lost } = await this.locked(revision.itemId, async () => {
       // Read again: a change saved here while the revision was checked is merged, not overwritten.
       const now = await items.get(revision.itemId);
+      let overruled: 'ours' | 'theirs' | null = null;
       if (now?.pending === true) {
-        await this.merge(now, revision, theirs.plaintext, theirs.signer, work);
+        overruled = await this.merge(now, revision, theirs.plaintext, theirs.signer, work);
       } else {
         await this.apply(revision, theirs.plaintext);
       }
-      return { before: now, held: await items.get(revision.itemId) };
+      return { before: now, held: await items.get(revision.itemId), lost: overruled === 'ours' };
     });
     work.pulled += 1;
     this.heard({
@@ -796,7 +812,7 @@ export class SyncEngine {
       name: held?.name ?? theirs.plaintext.name,
       by: theirs.signer,
       trashed: (held === null ? revision.trashedAt : held.trashedAt) !== null,
-      cameBack: cameBack(before, held),
+      cameBack: cameBack(before, held, lost || theirs.plaintext.overruledDeletion === true),
     });
   }
 
@@ -901,7 +917,13 @@ export class SyncEngine {
    * Trash merges by `mergeTrashedAt` (UC-50): a change wins over a deletion; a conflict copy follows the item, in the
    * Trash or out of it.
    */
-  private async merge(local: LocalItem, revision: ItemRevision, theirs: ItemPlaintext, signer: string, work: Work) {
+  private async merge(
+    local: LocalItem,
+    revision: ItemRevision,
+    theirs: ItemPlaintext,
+    signer: string,
+    work: Work,
+  ): Promise<'ours' | 'theirs' | null> {
     const items = await this.options.items();
     const base = local.base === null ? null : { kind: local.kind, name: local.base.name, body: local.base.body };
     const strategy = this.kinds.strategyOf(local.kind);
@@ -929,26 +951,42 @@ export class SyncEngine {
       revision: revision.revision,
       base: { name: theirs.name, body: theirs.body, trashedAt: revision.trashedAt },
     };
+    // This device's change won over the other's deletion (FR-SY-27), now or in a merge before: its upload says so, for
+    // the devices holding the item in their Trash, until it is uploaded.
+    const marked = (pending: boolean): Partial<LocalItem> =>
+      pending && trashedAt === null && (overruled === 'theirs' || local.overruledDeletion === true)
+        ? { overruledDeletion: true }
+        : {};
     if (merged.outcome === 'merged') {
       work.merged += 1;
+      const pending = !(
+        merged.item.name === theirs.name &&
+        sameBytes(merged.item.body, theirs.body) &&
+        sameTime(trashedAt, revision.trashedAt)
+      );
       await items.put({
-        ...local,
+        ...unmarked(local),
         kind: merged.item.kind,
         name: merged.item.name,
         body: merged.item.body,
         trashedAt,
         ...onTheirs,
-        pending: !(
-          merged.item.name === theirs.name &&
-          sameBytes(merged.item.body, theirs.body) &&
-          sameTime(trashedAt, revision.trashedAt)
-        ),
+        pending,
+        ...marked(pending),
         rejection: null,
       });
-      return;
+      return overruled;
     }
     work.conflictCopies += 1;
-    await items.put({ ...local, name: merged.name, trashedAt, ...onTheirs, pending: true, rejection: null });
+    await items.put({
+      ...unmarked(local),
+      name: merged.name,
+      trashedAt,
+      ...onTheirs,
+      pending: true,
+      ...marked(true),
+      rejection: null,
+    });
     const ring = await this.options.keys();
     const copy = await this.conflictCopy(items, ring?.personalKeyId ?? null, {
       of: merged.name,
@@ -959,6 +997,7 @@ export class SyncEngine {
       trashedAt,
     });
     await this.locked(copy.itemId, () => items.put(copy));
+    return overruled;
   }
 
   // Pushing ---------------------------------------------------------------------------------------------------------
@@ -1046,10 +1085,10 @@ export class SyncEngine {
       work.rejected += 1;
       return null;
     }
-    const { before, merged } = await this.locked(local.itemId, async () => {
+    const { before, merged, lost } = await this.locked(local.itemId, async () => {
       const now = (await items.get(local.itemId)) ?? local;
-      await this.merge(now, current, theirs.plaintext, theirs.signer, work);
-      return { before: now, merged: await items.get(local.itemId) };
+      const overruled = await this.merge(now, current, theirs.plaintext, theirs.signer, work);
+      return { before: now, merged: await items.get(local.itemId), lost: overruled === 'ours' };
     });
     if (merged !== null) {
       this.heard({
@@ -1058,7 +1097,7 @@ export class SyncEngine {
         name: merged.name,
         by: theirs.signer,
         trashed: merged.trashedAt !== null,
-        cameBack: cameBack(before, merged),
+        cameBack: cameBack(before, merged, lost || theirs.plaintext.overruledDeletion === true),
       });
     }
     return merged;
@@ -1070,8 +1109,9 @@ export class SyncEngine {
     await this.locked(uploaded.itemId, async () => {
       const now = (await items.get(uploaded.itemId)) ?? uploaded;
       const changedMeanwhile = now.changedAt.getTime() !== uploaded.changedAt.getTime() || !sameContent(now, uploaded);
+      // Uploaded: what this device changes next is made from it, not from before a deletion.
       await items.put({
-        ...now,
+        ...unmarked(now),
         revision,
         base: { name: uploaded.name, body: uploaded.body, trashedAt: uploaded.trashedAt },
         pending: changedMeanwhile,

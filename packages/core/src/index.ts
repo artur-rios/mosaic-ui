@@ -70,6 +70,7 @@ export * from './sync/sync-engine';
 export * from './sync/sync-items';
 export * from './sync/sync-sources';
 export * from './sync/three-way-merge';
+export * from './trash/trash';
 export * from './vault/agent-keys';
 export * from './vault/change-passphrase';
 export * from './vault/content-keys';

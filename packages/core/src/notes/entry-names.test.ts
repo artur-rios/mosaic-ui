@@ -6,6 +6,7 @@ import {
   entryNameProblem,
   EntryNameInvalidError,
   FORBIDDEN_NAME_CHARACTERS,
+  freeEntryName,
   isNameTaken,
   MAX_NAME_BYTES,
   noteFileName,
@@ -256,5 +257,42 @@ describe('checkFolderPath', () => {
 
     // Assert
     expect(act).toThrow(expect.objectContaining({ problem, code: 'folder-name-invalid' }));
+  });
+});
+
+describe('freeEntryName (UC-51 AF-01)', () => {
+  it.each([
+    ['Plan.md', ['Other.md'], 'Plan.md'],
+    ['Plan.md', ['plan.MD'], 'Plan 1.md'],
+    ['Plan.md', ['Plan.md', 'Plan 1.md'], 'Plan 2.md'],
+    ['Sketch.excalidraw', ['Sketch.excalidraw'], 'Sketch 1.excalidraw'],
+    ['Archive', ['archive'], 'Archive 1'],
+    ['notes.tar.gz', ['notes.tar.gz'], 'notes.tar 1.gz'],
+    ['.hidden', ['.hidden'], '.hidden 1'],
+  ])('given %s and the names %j in its folder, when freed, then answers %s', (name, siblings, expected) => {
+    // Act
+    const free = freeEntryName(name, siblings);
+
+    // Assert
+    expect(free).toBe(expected);
+  });
+
+  it('given a name at the longest and taken, when freed, then its stem is shortened so the numbered name fits', () => {
+    // Arrange
+    const name = `${'a'.repeat(MAX_NAME_BYTES - 3)}.md`;
+
+    // Act
+    const free = freeEntryName(name, [name]);
+
+    // Assert
+    expect(free).toBe(`${'a'.repeat(MAX_NAME_BYTES - 5)} 1.md`);
+  });
+
+  it('given a name no number can make valid, when freed, then answers the first free one all the same', () => {
+    // Act
+    const free = freeEntryName('Plan?.md', ['Plan?.md']);
+
+    // Assert
+    expect(free).toBe('Plan? 1.md');
   });
 });

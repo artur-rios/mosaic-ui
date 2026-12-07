@@ -19,6 +19,7 @@ import { createSignInStore } from '../stores/sign-in-store';
 import { createSignOutStore } from '../stores/sign-out-store';
 import { createSyncStore } from '../stores/sync-store';
 import { createThemeStore, type PreferenceStorage } from '../stores/theme-store';
+import { createTrashStore } from '../stores/trash-store';
 import { createUpdateStore } from '../stores/update-store';
 import { createVaultSetupStore } from '../stores/vault-setup-store';
 import { createVaultUnlockStore } from '../stores/vault-unlock-store';
@@ -153,6 +154,12 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     web: services.platform === 'web',
     onSavedToVault: () => void notes.getState().refresh(),
   });
+  // The Trash (UC-51): read again whenever a sync brought other devices' deletions; what is restored shows in the tree.
+  const trash = createTrashStore({
+    notes: services.notes,
+    sync: services.sync,
+    onRestored: () => void notes.getState().refresh(),
+  });
   // The vault's search (UC-22): the web version's covers only the notes the browser has downloaded (AF-02).
   const search = createSearchStore({ notes: services.notes, web: services.platform === 'web' });
   // Once the device holds no session, the sign-in screens start over rather than lead on to the vault as they did.
@@ -170,6 +177,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     notes.getState().forget();
     search.getState().forget();
     drawing.getState().forget();
+    trash.getState().forget();
   }
   // A renewal that finds the session ended (UC-05 AF-01, AF-02), or the server saying live that another device removed
   // this one (UC-14 step 5) or closed the account (UC-08 step 5), asks to sign in again, saying why.
@@ -228,6 +236,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
       search,
       drawing,
       imageExport,
+      trash,
     },
   };
 }

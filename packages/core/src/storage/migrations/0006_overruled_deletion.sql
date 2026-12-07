@@ -1,0 +1,1 @@
+ALTER TABLE `sync_item` ADD `overruled_deletion` integer DEFAULT 0 NOT NULL;

@@ -104,6 +104,43 @@ export function isNameTaken(name: string, siblings: Iterable<string>): boolean {
   return false;
 }
 
+/** The longest extension, in bytes of UTF-8, kept apart from the name it numbers; a longer one is part of the name. */
+const MAX_EXTENSION_BYTES = 32;
+
+/** `stem` and `tail` within the longest name, the stem shortened by whole characters when needed. */
+function fitted(stem: string, tail: string): string {
+  let head = stem;
+  while (head !== '' && encoder.encode(head + tail).length > MAX_NAME_BYTES) {
+    head = Array.from(head).slice(0, -1).join('');
+  }
+  return head + tail;
+}
+
+/**
+ * `name`, or, while it is taken among `siblings` (compared without case) or Windows reserves it, the first of
+ * `<stem> 1<extension>`, `<stem> 2`… that is not, its stem shortened to fit 255 bytes: how the vault numbers a name in
+ * use, for a file added to a note (UC-23) and one restored from the Trash (UC-51 AF-01), as sync numbers a file another
+ * device put at a path in use. A name with another problem, which no number mends, is numbered only while taken.
+ */
+export function freeEntryName(name: string, siblings: Iterable<string>): string {
+  const taken = [...siblings];
+  const mendable = (problem: EntryNameProblem | null) =>
+    problem === null || problem === 'reserved' || problem === 'too-long';
+  const strict = mendable(entryNameProblem(name));
+  const dot = name.lastIndexOf('.');
+  // An "extension" too long to be one is part of the name, which can then be shortened.
+  const [stem, extension] =
+    dot > 0 && encoder.encode(name.slice(dot)).length <= MAX_EXTENSION_BYTES
+      ? [name.slice(0, dot), name.slice(dot)]
+      : [name, ''];
+  for (let n = 0; ; n++) {
+    const candidate = fitted(stem, `${n === 0 ? '' : ` ${String(n)}`}${extension}`);
+    if ((!strict || entryNameProblem(candidate) === null) && !isNameTaken(candidate, taken)) {
+      return candidate;
+    }
+  }
+}
+
 const NOTE_EXTENSION = '.md';
 
 /** A name as the User typed it, without the `.md` they may have added. */

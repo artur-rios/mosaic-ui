@@ -316,7 +316,7 @@ const SET_ONE = 'set one with `mosaic note templates-folder <folder>`';
 const GIVE_TEXT = 'give the text with --from <file> or --stdin';
 
 /** The vault's notes over this CLI's data folder; `sync` saves the notes it creates or changes (UC-18, UC-19). */
-function notesOver(
+export function notesOver(
   folder: Awaited<ReturnType<Services['openDataFolder']>>,
   sync: Pick<SyncEngine, 'save' | 'rename' | 'item' | 'setTrashed' | 'saveConflictCopy'>,
   items?: RecordStoreSyncItems,
@@ -362,7 +362,7 @@ async function accountItemLimit(
 }
 
 /** The vault's keys must be on this device to write notes: an agent device keeps no personal notes. */
-async function requireVault(storage: SecureStorage, action: string): Promise<void> {
+export async function requireVault(storage: SecureStorage, action: string): Promise<void> {
   if ((await new VaultKeyStore(storage).load()) === null) {
     if ((await new AgentKeyStore(storage).load()) !== null) {
       throw new AgentDeviceRefusedError(`An agent device cannot ${action}. Use a full device.`);
@@ -618,13 +618,13 @@ export async function attachToNote(
 }
 
 /** Syncs once after a note was created or saved: whether it went up, else a warning without its name or text. */
-async function uploaded(
+export async function uploaded(
   engine: SyncEngine,
   warn: Warn,
-  done: 'created' | 'saved' | 'renamed' | 'moved' | 'deleted',
+  done: 'created' | 'saved' | 'renamed' | 'moved' | 'deleted' | 'restored',
   subject: 'note' | 'folder' | 'pin' | 'drawing' | 'file' = 'note',
 ): Promise<boolean> {
-  const waiting = done === 'deleted' ? 'the deletion' : `the ${subject}`;
+  const waiting = done === 'deleted' ? 'the deletion' : done === 'restored' ? 'the restoring' : `the ${subject}`;
   const pending = `${waiting} waits on this device and uploads at the next sync (\`mosaic sync\`).`;
   try {
     const done = await engine.sync();

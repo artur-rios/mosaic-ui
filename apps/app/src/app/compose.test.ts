@@ -10,6 +10,7 @@ import {
   VaultUnlock,
   type DeviceSession,
   type FetchLike,
+  type Notes,
 } from '@mosaic/core';
 import { FakeLiveConnection, MemoryRemote, MemorySecureStorage } from '@mosaic/core/testing';
 import { describe, expect, it, vi } from 'vitest';
@@ -995,6 +996,50 @@ describe('createAppContext: managing devices (UC-14)', () => {
     expect(context.stores.devices.getState().status).toEqual({ state: 'loading' });
     await vi.waitFor(() => {
       expect(connection.state).toBe('disconnected');
+    });
+  });
+
+  it('given no vault, when composed, then there is no Trash to show (UC-51)', () => {
+    // Act
+    const context = createAppContext(services(), { storage, systemPrefersDark: false });
+
+    // Assert
+    expect(context.stores.trash.getState().available).toBe(false);
+  });
+
+  it('given a vault, when an entry is restored from the Trash, then the notes read the vault folder again, and signing out forgets the Trash (UC-51)', async () => {
+    // Arrange
+    const tree = vi.fn(() => Promise.resolve({ name: '', path: '', folders: [], files: [] }));
+    const notes = {
+      trashEntries: () => Promise.resolve([]),
+      restore: () =>
+        Promise.resolve({
+          id: 'n1',
+          kind: 'note',
+          from: 'Plan.md',
+          path: 'Plan.md',
+          trashedAt: new Date('2027-01-14T09:00:00.000Z'),
+          files: ['Plan.md'],
+          folders: [],
+          renamed: [],
+        }),
+      reconcilePins: () => Promise.resolve(0),
+      pinnedNotes: () => Promise.resolve([]),
+      tree,
+    } as unknown as Notes;
+    const context = createAppContext(services({ notes: () => notes }), { storage, systemPrefersDark: false });
+
+    // Act
+    await context.stores.trash.getState().restore('n1');
+
+    // Assert
+    await vi.waitFor(() => {
+      expect(tree).toHaveBeenCalled();
+    });
+    expect(context.stores.trash.getState().restored).toMatchObject({ path: 'Plan.md' });
+    await context.stores.signOut.getState().start();
+    await vi.waitFor(() => {
+      expect(context.stores.trash.getState().restored).toBeNull();
     });
   });
 

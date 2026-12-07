@@ -11,6 +11,7 @@ import { ItemChangedError, type SyncEngine } from '../sync/sync-engine';
 import { encryptedItemSize } from '../sync/item-envelope';
 import type { RecordStoreSyncItems } from '../sync/sync-items';
 import { mergeText } from '../sync/three-way-merge';
+import { findTrashEntry, trashEntries, type TrashEntry } from '../trash/trash';
 import {
   ATTACHMENT_KIND,
   ATTACHMENTS_FOLDER_KEY,
@@ -49,6 +50,7 @@ import {
   type CreatedFolder,
   type Entry,
   type OrganizeResult,
+  type RestoredFromTrash,
   type TrashResult,
 } from './organize';
 
@@ -376,7 +378,7 @@ export interface NotesOptions {
    * The vault index, which says which item a file is, the folders that are items (UC-20), and the records of the notes'
    * pins with where their notes stand (UC-24).
    */
-  items: () => Promise<Pick<RecordStoreSyncItems, 'itemAt' | 'folders' | 'files' | 'ofKind' | 'summary'>>;
+  items: () => Promise<Pick<RecordStoreSyncItems, 'itemAt' | 'folders' | 'files' | 'ofKind' | 'summary' | 'trashed'>>;
   /**
    * Saving a note's change or an item's new name, which queues its upload (UC-15), and the item limit the remote said
    * when it last refused an item as too large, which an attachment is checked against too (UC-23 AF-01).
@@ -611,6 +613,26 @@ export class Notes {
    */
   reconcilePins(): Promise<number> {
     return this.pins.reconcile();
+  }
+
+  /**
+   * The Trash (UC-51 step 1, FR-TR-02): each note, drawing, attachment and folder in it, a folder with what was deleted
+   * with it as one entry, with when it was deleted, the latest first. What a deletion took is listed once it is done.
+   */
+  async trashEntries(): Promise<TrashEntry[]> {
+    await this.organizer.recover().catch(() => undefined);
+    return trashEntries(await (await this.options.items()).trashed());
+  }
+
+  /**
+   * Restores what `given` names in the Trash, its identifier or where it was, in any case (UC-51 steps 2 and 3,
+   * FR-TR-03): back where it was, its folder made again when gone, a folder with everything deleted with it, a file whose
+   * name is taken since with a numbered one (AF-01); each item waits to upload out of the Trash. A note comes back
+   * unpinned (UC-24 AF-02). TrashEntryNotFoundError, TrashEntryAmbiguousError and TrashEntryInFolderError say why
+   * nothing was.
+   */
+  async restore(given: string): Promise<RestoredFromTrash> {
+    return this.organizer.restore(findTrashEntry(await this.trashEntries(), given));
   }
 
   /** Finishes an organizing operation a stop left part way (a crash, a closed tab), when there is one. */

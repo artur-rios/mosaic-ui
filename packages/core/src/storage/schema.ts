@@ -39,6 +39,11 @@ export const syncItem = sqliteTable('sync_item', {
    * never synced): a merge takes the Trash time from the side that changed it (UC-50).
    */
   baseTrashedAt: integer('base_trashed_at'),
+  /**
+   * 1 while the change waiting to upload brought the item back out of another device's Trash, its change winning over
+   * the deletion (FR-SY-27): its upload says so, and the devices holding it in their Trash say who changed it.
+   */
+  overruledDeletion: integer('overruled_deletion').notNull().default(0),
   /** 1 while a change waits to upload. */
   pending: integer('pending').notNull().default(0),
   /** When it last changed on this device, in milliseconds. */

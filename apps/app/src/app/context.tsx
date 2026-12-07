@@ -20,6 +20,7 @@ import type { SignInState } from '../stores/sign-in-store';
 import type { SignOutState } from '../stores/sign-out-store';
 import type { SyncStoreState } from '../stores/sync-store';
 import type { ThemeState } from '../stores/theme-store';
+import type { TrashState } from '../stores/trash-store';
 import type { UpdateState } from '../stores/update-store';
 import type { VaultSetupState } from '../stores/vault-setup-store';
 import type { VaultRecoveryState } from '../stores/vault-recovery-store';
@@ -53,6 +54,8 @@ export interface AppStores {
   drawing: StoreApi<DrawingState>;
   /** Exporting a diagram or a drawing as an image (UC-27). */
   imageExport: StoreApi<ImageExportState>;
+  /** The Trash (UC-51): listing what was deleted, and restoring it. */
+  trash: StoreApi<TrashState>;
 }
 
 export interface AppContextValue {

@@ -23,6 +23,7 @@ import { createSessionStore } from '../stores/session-store';
 import type { SignInState } from '../stores/sign-in-store';
 import { createSignOutStore, type SignOutState } from '../stores/sign-out-store';
 import { createThemeStore } from '../stores/theme-store';
+import { createTrashStore } from '../stores/trash-store';
 import { createUpdateStore } from '../stores/update-store';
 import { createVaultSetupStore } from '../stores/vault-setup-store';
 import { createVaultUnlockStore } from '../stores/vault-unlock-store';
@@ -124,6 +125,7 @@ function renderApp(
           search: createSearchStore({ notes: null, web: true }),
           drawing: createDrawingStore({ notes: null, sync: null }),
           imageExport: createImageExportStore({ saveFile: null, notes: null }),
+          trash: createTrashStore({ notes: null, sync: null }),
         },
       }}
     />,
@@ -544,6 +546,29 @@ describe('Making a drawing (UC-26)', () => {
     await vi.waitFor(() => {
       expect(router.state.location.pathname).toBe('/notes');
     });
+  });
+});
+
+describe('Restoring from the Trash (UC-51)', () => {
+  it('given a signed-in device, when a screen is shown, then the header links the Trash', async () => {
+    // Arrange
+    const { router } = renderSignedIn('/vault/new', withPending(0));
+
+    // Act
+    await userEvent.click(await screen.findByRole('link', { name: 'Trash' }));
+
+    // Assert
+    expect(router.state.location.pathname).toBe('/trash');
+    expect(await screen.findByRole('heading', { name: 'Trash', level: 1 })).toBeTruthy();
+  });
+
+  it('given a signed-out device, when a screen is shown, then the header does not link the Trash', async () => {
+    // Act
+    renderApp('/');
+
+    // Assert
+    expect(await screen.findByRole('link', { name: 'Sign in' })).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'Trash' })).toBeNull();
   });
 });
 

@@ -158,6 +158,9 @@ mosaic note delete Projects/Idea --json
 mosaic drawing delete Sketches/Plan
 mosaic attachment delete attachments/sketch.png
 mosaic folder delete Archive --json
+mosaic trash list
+mosaic trash restore Archive
+mosaic trash restore Projects/Idea.md --json
 mosaic note links Index
 mosaic note backlinks Projects/Idea --json
 mosaic note search weekly plan
@@ -359,6 +362,21 @@ that went). A change wins over a deletion: what another device edits, renames or
 deletion comes back out of the Trash on every device with that change. A path that is not there, or not of the
 command's kind, exits 2 (`note-not-found`, `drawing-not-found`, `entry-not-found`). An unreachable server leaves the
 deletion waiting with a `sync-pending` warning. An agent device cannot delete (exit 8, `agent-device-refused`).
+
+`mosaic trash list` lists the Trash after one sync (UC-51), the latest deletion first: each note, drawing, file and
+folder deleted, with its deletion date, the days left before it is purged, 30 days after its deletion by this
+computer's calendar ("purged today" on the last day, "purged soon" once the 30 days are over), and its id. A folder
+deleted with what was in it is one entry, with how many files and folders went with it (`--json`:
+`{"entries":[{"id","kind","path","trashedAt","purgeAt","daysLeft","expired","files","folders"}]}`, `files` and
+`folders` the paths that went). `mosaic trash restore <entry>` puts one back where it was, named by its id or by the
+path it was deleted from, in any case: the folders it was in are made again when they are gone, a folder comes back
+with everything that went with it, and a file whose name was taken since comes back numbered, `Plan 1.md`, which the
+command says (AF-01). Then it syncs once, and every device moves its copy back; a note's pin stays released
+(`--json`: `{"id","kind","from","path","files","folders","renamed","synced"}`, `renamed` the `{"from","to"}` of each
+file numbered). A path or id the Trash does not hold, two entries deleted from the same path, or a file that went with
+a folder (restore the folder) exit 2 (`trash-entry-not-found`, `trash-entry-ambiguous`, `trash-entry-in-folder`). An
+unreachable server lists the Trash as this device last synced it, with a `trash-out-of-date` warning, and leaves a
+restore waiting with a `sync-pending` warning. An agent device cannot use the Trash (exit 8, `agent-device-refused`).
 
 `mosaic note links <note>` lists a note's links and embeds in order, each with its line and the vault file it leads
 to, resolved as Obsidian resolves it, or that nothing is there (`--json`:

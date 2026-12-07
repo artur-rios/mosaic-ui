@@ -1447,6 +1447,7 @@ describe('SyncEngine putting items in the Trash (UC-50)', () => {
     expect(heardOnLaptop).toEqual([
       { itemId, kind: 'note', name: 'List.md', by: 'Phone', trashed: false, cameBack: true },
     ]);
+    expect((await phone.items.get(itemId))?.overruledDeletion).toBeUndefined();
   });
 
   it('given a note edited on one device while put in the Trash on the other, when the edit uploads first, then the edit wins the same way, and the deleting device hears it came back', async () => {
@@ -1475,6 +1476,105 @@ describe('SyncEngine putting items in the Trash (UC-50)', () => {
       expect((await each.items.get(itemId))?.pending).toBe(false);
     }
     expect(heard).toEqual([{ itemId, kind: 'note', name: 'List.md', by: 'Phone', trashed: false, cameBack: true }]);
+  });
+
+  it('given a note renamed on one device while put in the Trash on the other, when the trash uploads first, then the rename wins, and the deleting device hears it came back', async () => {
+    // Arrange
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const phone = await device(shared, 'Phone');
+    const { itemId } = await laptop.engine.save(note('List.md', 'a\n'));
+    await laptop.engine.sync();
+    await phone.engine.sync();
+    await laptop.engine.setTrashed(itemId, T);
+    await phone.engine.rename(itemId, 'Groceries.md');
+    await laptop.engine.sync();
+    const heard: RemoteChange[] = [];
+    laptop.engine.onRemoteChange((change) => heard.push(change));
+
+    // Act
+    await phone.engine.sync();
+    await laptop.engine.sync();
+
+    // Assert
+    await outOfTheTrash(laptop, itemId, 'Groceries.md', 'a\n');
+    expect(heard).toEqual([
+      { itemId, kind: 'note', name: 'Groceries.md', by: 'Phone', trashed: false, cameBack: true },
+    ]);
+  });
+
+  /** A note in the Trash of both devices, restored on the laptop (UC-51) as `restoredAs` when its name was taken. */
+  async function restoredOnLaptop(restoredAs?: string) {
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const phone = await device(shared, 'Phone');
+    const { itemId } = await laptop.engine.save(note('List.md', 'a\nb\n'));
+    await laptop.engine.sync();
+    await phone.engine.sync();
+    await laptop.engine.setTrashed(itemId, T);
+    await laptop.engine.sync();
+    await phone.engine.sync();
+    expect((await phone.items.get(itemId))?.trashedAt).toEqual(T);
+    if (restoredAs !== undefined) {
+      await laptop.engine.rename(itemId, restoredAs);
+    }
+    await laptop.engine.setTrashed(itemId, null);
+    await laptop.engine.sync();
+    return { laptop, phone, itemId };
+  }
+
+  it('given a note restored on one device with a numbered name (UC-51 AF-01), when the device holding it in its Trash syncs, then it lands at that name, and nobody is said to have edited it after it was deleted', async () => {
+    // Arrange
+    const { phone, itemId } = await restoredOnLaptop('List 1.md');
+    const heard: RemoteChange[] = [];
+    phone.engine.onRemoteChange((change) => heard.push(change));
+
+    // Act
+    await phone.engine.sync();
+
+    // Assert
+    await outOfTheTrash(phone, itemId, 'List 1.md', 'a\nb\n');
+    expect(heard).toEqual([{ itemId, kind: 'note', name: 'List 1.md', by: 'Laptop', trashed: false, cameBack: false }]);
+  });
+
+  it('given a note restored on one device (UC-51), when the device holding it in its Trash syncs, then it is back, and nobody is said to have edited it after it was deleted', async () => {
+    // Arrange
+    const { phone, itemId } = await restoredOnLaptop();
+    const heard: RemoteChange[] = [];
+    phone.engine.onRemoteChange((change) => heard.push(change));
+
+    // Act
+    await phone.engine.sync();
+
+    // Assert
+    await outOfTheTrash(phone, itemId, 'List.md', 'a\nb\n');
+    expect(heard).toEqual([{ itemId, kind: 'note', name: 'List.md', by: 'Laptop', trashed: false, cameBack: false }]);
+  });
+
+  it('given a note restored with a numbered name and edited on one device before it uploads, when the device holding it in its Trash syncs, then nobody is said to have edited it after it was deleted', async () => {
+    // Arrange
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const phone = await device(shared, 'Phone');
+    const { itemId } = await laptop.engine.save(note('List.md', 'a\n'));
+    await laptop.engine.sync();
+    await phone.engine.sync();
+    await laptop.engine.setTrashed(itemId, T);
+    await laptop.engine.sync();
+    await phone.engine.sync();
+    await laptop.engine.rename(itemId, 'List 1.md');
+    await laptop.engine.setTrashed(itemId, null);
+    await laptop.engine.save(note('List 1.md', 'a\nb\n', itemId));
+    await laptop.engine.sync();
+    const heard: RemoteChange[] = [];
+    phone.engine.onRemoteChange((change) => heard.push(change));
+
+    // Act
+    await phone.engine.sync();
+
+    // Assert
+    await outOfTheTrash(phone, itemId, 'List 1.md', 'a\nb\n');
+    expect(heard).toEqual([{ itemId, kind: 'note', name: 'List 1.md', by: 'Laptop', trashed: false, cameBack: false }]);
   });
 
   it('given a note put in the Trash on one device while saved with the same bytes on the other, when they sync, then nothing was edited and it stays in the Trash', async () => {

@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNotNull } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull } from 'drizzle-orm';
 
 import { loadSodium } from '../crypto/sodium';
 import { fromBase64, sameBytes, toBase64, toHex } from '../encoding';
@@ -40,6 +40,11 @@ export interface LocalItem {
   base: { name: string; body: Uint8Array; trashedAt?: Date | null } | null;
   /** Whether a change waits to upload. */
   pending: boolean;
+  /**
+   * Whether the change waiting to upload brought the item back out of another device's Trash, this device's change
+   * winning over its deletion (FR-SY-27): the upload says so, and a restoring (UC-51) is never this. Absent: it did not.
+   */
+  overruledDeletion?: boolean;
   changedAt: Date;
   rejection: DownloadRejection | null;
   failure: UploadFailure | null;
@@ -140,6 +145,7 @@ function fromRow(row: Row, body: Uint8Array): LocalItem {
     revision: row.revision,
     base: baseOf(row),
     pending: row.pending === 1,
+    ...(row.overruledDeletion === 1 ? { overruledDeletion: true } : {}),
     changedAt: new Date(row.changedAt),
     rejection: row.rejection as DownloadRejection | null,
     failure: row.failure as UploadFailure | null,
@@ -160,6 +166,7 @@ function toRow(item: LocalItem, filed: boolean): Row {
     baseBody: item.base === null ? null : NAME_ONLY_BASE_KINDS.has(item.kind) ? '' : toBase64(item.base.body),
     baseTrashedAt: item.base?.trashedAt?.getTime() ?? null,
     pending: item.pending ? 1 : 0,
+    overruledDeletion: item.overruledDeletion === true ? 1 : 0,
     changedAt: item.changedAt.getTime(),
     rejection: item.rejection,
     failure: item.failure,
@@ -328,6 +335,20 @@ export class RecordStoreSyncItems implements SyncItems {
         .limit(1)
     )[0];
     return row === undefined ? null : { ...row, trashedAt: row.trashedAt === null ? null : new Date(row.trashedAt) };
+  }
+
+  /**
+   * Every item in the Trash, its file left unread: what the Trash lists (UC-51 step 1, FR-TR-02), the latest deleted
+   * first, then by name.
+   */
+  async trashed(): Promise<ItemSummary[]> {
+    await this.settled();
+    const rows = await this.store.db
+      .select({ itemId: syncItem.itemId, kind: syncItem.kind, name: syncItem.name, trashedAt: syncItem.trashedAt })
+      .from(syncItem)
+      .where(isNotNull(syncItem.trashedAt))
+      .orderBy(desc(syncItem.trashedAt), asc(syncItem.name), asc(syncItem.itemId));
+    return rows.map((row) => ({ ...row, trashedAt: new Date(row.trashedAt ?? 0) }));
   }
 
   /** Every file of the vault folder that is an item, by its path: the index, read once (UC-20). */
