@@ -19,6 +19,7 @@ import {
   DEFAULT_ATTACHMENTS_FOLDER,
   embedText,
 } from './attachments';
+import { conflictCopiesIn, type ConflictCopy } from './conflict-copies';
 import {
   checkDrawingName,
   DRAWING_KIND,
@@ -59,6 +60,15 @@ export interface VaultTreeFile {
   note: boolean;
   /** Set when it is a drawing (UC-26): an `.excalidraw` file, which opens in the canvas. */
   drawing?: true;
+  /** Its conflict copies beside it (UC-16 step 2), when it has some. */
+  conflictCopies?: ConflictCopy[];
+}
+
+/** A file of the vault with conflict copies beside it (UC-16): a note, a drawing or another file, an attachment. */
+export interface ConflictedFile {
+  path: string;
+  kind: 'note' | 'drawing' | 'attachment';
+  copies: ConflictCopy[];
 }
 
 /** A folder of the vault and what it holds, folders first, each sorted by name without case. */
@@ -417,15 +427,19 @@ function childFolder(parent: VaultTreeFolder, segment: string, loose: boolean): 
  */
 export function vaultTree(paths: readonly string[], folders: readonly string[] = []): VaultTreeFolder {
   const root: VaultTreeFolder = { name: '', path: '', folders: [], files: [] };
-  for (const path of paths.filter(isShownPath)) {
+  const shown = paths.filter(isShownPath);
+  const copies = conflictCopiesIn(shown);
+  for (const path of shown) {
     const segments = path.split('/');
     const name = segments.pop() ?? '';
     const folder = segments.reduce((parent, segment) => childFolder(parent, segment, false), root);
+    const conflictCopies = copies.get(path);
     folder.files.push({
       name: isNotePath(name) ? noteTitle(name) : name,
       path,
       note: isNotePath(name),
       ...(isDrawingPath(name) ? { drawing: true as const } : {}),
+      ...(conflictCopies === undefined ? {} : { conflictCopies }),
     });
   }
   for (const path of folders.filter(isShownPath)) {
@@ -501,6 +515,30 @@ export class Notes {
       (await vault.list()).map((entry) => entry.path),
       folders,
     );
+  }
+
+  /**
+   * The vault's files that have conflict copies beside them (UC-16 step 2), by path without case, each with its kind and
+   * its copies: read from the copies' names, so the copies another device or an Obsidian user made count too.
+   */
+  async conflicts(): Promise<ConflictedFile[]> {
+    const paths = (await (await this.options.vault()).list()).map((entry) => entry.path).filter(isShownPath);
+    return [...conflictCopiesIn(paths)]
+      .map(([path, copies]) => ({
+        path,
+        kind: isNotePath(path)
+          ? ('note' as const)
+          : isDrawingPath(path)
+            ? ('drawing' as const)
+            : ('attachment' as const),
+        copies,
+      }))
+      .sort((a, b) => byName({ name: a.path }, { name: b.path }));
+  }
+
+  /** The conflict copies beside the file at `path`, in any case (UC-16 step 2); none when it has none. */
+  async conflictCopies(path: string): Promise<ConflictCopy[]> {
+    return (await this.conflicts()).find((file) => sameEntryName(file.path, path))?.copies ?? [];
   }
 
   /** The file or folder at `path`, in any case, and what it is; EntryNotFoundError when nothing is there. */

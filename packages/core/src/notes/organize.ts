@@ -12,6 +12,7 @@ import { ItemChangedError, type SyncEngine } from '../sync/sync-engine';
 import { FOLDER_KIND, type RecordStoreSyncItems } from '../sync/sync-items';
 import { randomUuid } from '../vault/content-keys';
 import { ATTACHMENT_KIND } from './attachments';
+import { conflictCopiesIn, renamedConflictCopy } from './conflict-copies';
 import { DRAWING_KIND, isDrawingPath } from './drawings';
 import {
   checkFolderPath,
@@ -233,6 +234,31 @@ export interface Entry {
  * Folders made, files and folders renamed and moved, links kept (UC-20). One operation runs at a time; a stopped one is
  * finished by `recover` before the next starts.
  */
+/**
+ * The moves of the conflict copies beside the file at `from` (UC-16), which follow it to `to`: each takes the name of a
+ * copy of the file's new name, beside it, free there among what stays and the copies moved before it, so the file keeps
+ * its mark wherever it goes.
+ */
+function copiesFollowing(
+  from: string,
+  to: string,
+  all: readonly string[],
+  index: ReadonlyMap<string, string>,
+): { from: string; to: string; itemId: string | null }[] {
+  const copies = conflictCopiesIn(all).get(from) ?? [];
+  const moving = new Set([from, ...copies.map((copy) => copy.path)]);
+  const taken = namesIn(
+    folderOf(to),
+    all.filter((path) => !moving.has(path)),
+  );
+  taken.push(nameOf(to));
+  return copies.map((copy) => {
+    const next = renamedConflictCopy(copy.path, to, taken) ?? copy.path;
+    taken.push(nameOf(next));
+    return { from: copy.path, to: next, itemId: index.get(copy.path) ?? null };
+  });
+}
+
 export class VaultOrganizer {
   private queue: Promise<unknown> = Promise.resolve();
   private readonly newId: () => string;
@@ -521,6 +547,9 @@ export class VaultOrganizer {
         itemId: index.get(path) ?? null,
       }),
     );
+    if (entry.kind !== 'folder') {
+      moves.push(...copiesFollowing(entry.path, target, all, index));
+    }
     const movedMap = new Map(moves.map((move) => [move.from, move.to]));
     const folders =
       entry.kind === 'folder'
