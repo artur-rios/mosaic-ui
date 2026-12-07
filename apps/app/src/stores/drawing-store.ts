@@ -1,4 +1,5 @@
 import {
+  ANOTHER_DEVICE,
   DRAWING_EXTENSION,
   DRAWING_KIND,
   DrawingInvalidError,
@@ -31,12 +32,19 @@ export type DrawingSaveFailure = NoteWriteProblem | 'locked';
  * What happened to a change another device made to the open drawing: it shows in the canvas (nothing was drawn here
  * meanwhile), this drawing was kept and theirs saved beside it as a conflict copy, or it put the drawing in the Trash
  * while something drawn here waited to be saved, which brought it back (`came-back`, UC-50: a change wins over a
- * deletion).
+ * deletion), or deleted it permanently while something drawn here was not synced yet, which was kept as a new drawing
+ * (`kept`, UC-52, FR-SY-27), with the name of the device that deleted it when it is known, null otherwise.
  */
 export type DrawingNotice =
   | { kind: 'updated'; by: string }
   | { kind: 'conflict-copy'; by: string; copy: string }
-  | { kind: 'came-back'; by: string };
+  | { kind: 'came-back'; by: string }
+  | { kind: 'kept'; by: string | null };
+
+/** The device a permanent deletion is said to come from: null when none can be named (UC-52). */
+function deletedBy(by: string | undefined): string | null {
+  return by === undefined || by === ANOTHER_DEVICE ? null : by;
+}
 
 export interface DrawingState {
   /** The open drawing's vault path; null when none is open. */
@@ -181,6 +189,13 @@ export function createDrawingStore({ notes, sync, saveDelayMs = 1000 }: DrawingS
     const settle = (result: DrawingSaveResult, by: string | undefined) => {
       base = result.bytes;
       const waiting = pending !== null;
+      if (result.kept !== undefined) {
+        // Deleted permanently on another device while what was drawn waited (UC-52, FR-SY-27): kept as a new drawing,
+        // which the canvas follows.
+        itemId = result.kept.itemId;
+        set({ path: result.kept.path, name: nameOf(result.kept.path), notice: { kind: 'kept', by: deletedBy(by) } });
+        void readCopies();
+      }
       switch (result.outcome) {
         case 'reloaded':
           // Another device's change, nothing drawn here: the canvas shows it.
@@ -354,7 +369,16 @@ export function createDrawingStore({ notes, sync, saveDelayMs = 1000 }: DrawingS
 
       receive(change) {
         const { path } = get();
-        if (path === null || get().status !== 'ready' || (change.itemId !== itemId && change.name !== path)) {
+        const kept = change.keptFrom !== undefined && change.keptFrom === itemId;
+        if (path === null || get().status !== 'ready' || (!kept && change.itemId !== itemId && change.name !== path)) {
+          return;
+        }
+        if (kept) {
+          // Deleted permanently on another device while what was drawn here was not synced: kept as a new drawing (UC-52,
+          // FR-SY-27), which the canvas follows, saving into it what is drawn still.
+          itemId = change.itemId;
+          set({ path: change.name, name: nameOf(change.name), notice: { kind: 'kept', by: deletedBy(change.by) } });
+          void save({ by: change.by });
           return;
         }
         if (change.trashed && pending !== null) {
@@ -362,7 +386,7 @@ export function createDrawingStore({ notes, sync, saveDelayMs = 1000 }: DrawingS
           // out of the Trash, and the canvas stays (UC-50: a change wins over a deletion).
           const turn = opening;
           void save({ force: true, by: change.by }).then(() => {
-            if (turn === opening && get().saving === 'saved') {
+            if (turn === opening && get().saving === 'saved' && change.deleted !== true) {
               set({ notice: { kind: 'came-back', by: change.by } });
             }
           });

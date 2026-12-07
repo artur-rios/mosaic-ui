@@ -272,3 +272,170 @@ describe('createDrawingStore trash (UC-50)', () => {
     expect(await trash.list()).toEqual([]);
   });
 });
+
+// FR-SY-27 extended (UC-52): what was changed here and not synced is kept as a new item when the item was deleted
+// permanently on another device, and the editor or the canvas follows it.
+describe('createNotesStore when a permanent deletion meets an edit (UC-52: the edit is kept)', () => {
+  /** What the engine does when the deletion finds no change of the note waiting: the note goes. */
+  async function deletedPermanently(sync: FakeSync, itemId: string, name: string, kind = 'note') {
+    await items.remove(itemId);
+    sync.heard({ itemId, kind, name, by: 'another device', trashed: true, cameBack: false, deleted: true });
+  }
+
+  it('given typing waiting in the open note, when it was deleted permanently on another device, then the typing is saved as a new note at its path, still open, and the notes say it came back', async () => {
+    // Arrange
+    const sync = new FakeSync();
+    const itemId = await note('Work/Plan.md', 'old\n');
+    const notesStore = await loaded(sync);
+    await notesStore.getState().openNote('Work/Plan.md');
+    notesStore.getState().edit('typed\n');
+
+    // Act
+    await deletedPermanently(sync, itemId, 'Work/Plan.md');
+    await notesStore.getState().flush();
+
+    // Assert
+    const open = notesStore.getState().open;
+    expect(open).toMatchObject({ path: 'Work/Plan.md', text: 'typed\n', saving: 'saved' });
+    expect(open?.itemId).not.toBe(itemId);
+    expect(await items.get(open?.itemId ?? '')).toMatchObject({ kind: 'note', trashedAt: null, pending: true });
+    expect(await items.get(itemId)).toBeNull();
+    expect(decoder.decode(await vault.read('Work/Plan.md'))).toBe('typed\n');
+    expect(notesStore.getState().trashNotice).toEqual({ kind: 'kept', path: 'Work/Plan.md', by: null });
+  });
+
+  it('given typing waiting in the open note and its path taken since, when it was deleted permanently, then the typing is kept under a numbered name, never merged into the other note', async () => {
+    // Arrange
+    const sync = new FakeSync();
+    const itemId = await note('Plan.md', 'old\n');
+    const notesStore = await loaded(sync);
+    await notesStore.getState().openNote('Plan.md');
+    notesStore.getState().edit('typed\n');
+    await items.remove(itemId);
+    await note('Plan.md', 'another plan\n');
+
+    // Act
+    sync.heard({ itemId, kind: 'note', name: 'Plan.md', by: 'Laptop', trashed: true, cameBack: false, deleted: true });
+    await notesStore.getState().flush();
+
+    // Assert
+    expect(notesStore.getState().open).toMatchObject({ path: 'Plan 1.md', text: 'typed\n', saving: 'saved' });
+    expect(decoder.decode(await vault.read('Plan.md'))).toBe('another plan\n');
+    expect(decoder.decode(await vault.read('Plan 1.md'))).toBe('typed\n');
+    expect(notesStore.getState().trashNotice).toEqual({ kind: 'kept', path: 'Plan 1.md', by: 'Laptop' });
+  });
+
+  it('given the open note kept as a new item by sync, with typing waiting, when sync says so, then the editor follows the new item and saves the typing into it', async () => {
+    // Arrange
+    const sync = new FakeSync();
+    const itemId = await note('Plan.md', 'old\n');
+    const notesStore = await loaded(sync);
+    await notesStore.getState().openNote('Plan.md');
+    notesStore.getState().edit('typed\n');
+    await items.remove(itemId);
+    const kept = await note('Plan 1.md', 'old\n');
+
+    // Act
+    sync.heard({
+      itemId: kept,
+      kind: 'note',
+      name: 'Plan 1.md',
+      by: 'another device',
+      trashed: false,
+      cameBack: true,
+      keptFrom: itemId,
+    });
+    await notesStore.getState().flush();
+
+    // Assert
+    expect(notesStore.getState().open).toMatchObject({
+      path: 'Plan 1.md',
+      itemId: kept,
+      text: 'typed\n',
+      saving: 'saved',
+    });
+    expect(decoder.decode(await vault.read('Plan 1.md'))).toBe('typed\n');
+    expect(notesStore.getState().trashNotice).toEqual({ kind: 'kept', path: 'Plan 1.md', by: null });
+  });
+
+  it('given the open note with nothing waiting, when it was deleted permanently on another device, then it closes and nothing is saved back', async () => {
+    // Arrange
+    const sync = new FakeSync();
+    const itemId = await note('Plan.md', 'old\n');
+    const notesStore = await loaded(sync);
+    await notesStore.getState().openNote('Plan.md');
+
+    // Act
+    await deletedPermanently(sync, itemId, 'Plan.md');
+    await notesStore.getState().flush();
+
+    // Assert
+    expect(notesStore.getState().open).toBeNull();
+    expect(await vault.list()).toEqual([]);
+    expect(await items.all()).toEqual([]);
+  });
+
+  it('given strokes waiting in the open drawing, when it was deleted permanently on another device, then they are saved as a new drawing at its path, and the canvas stays saying so', async () => {
+    // Arrange
+    const sync = new FakeSync();
+    const itemId = (await notes.createDrawing({ name: 'Sketch', folder: '' })).itemId;
+    const drawingStore = createDrawingStore({ notes: () => notes, sync, saveDelayMs: 60_000 });
+    await drawingStore.getState().open('Sketch.excalidraw');
+    const drawn =
+      '{"type":"excalidraw","version":2,"elements":[{"id":"r","type":"rectangle","x":0,"y":0,"width":10,"height":10,"version":1}],"appState":{},"files":{}}';
+    drawingStore.getState().change(() => drawn);
+
+    // Act
+    await deletedPermanently(sync, itemId, 'Sketch.excalidraw', 'drawing');
+    await drawingStore.getState().flush();
+
+    // Assert
+    expect(drawingStore.getState()).toMatchObject({
+      path: 'Sketch.excalidraw',
+      status: 'ready',
+      saving: 'saved',
+      notice: { kind: 'kept', by: null },
+    });
+    expect(await items.get(itemId)).toBeNull();
+    const kept = (await items.all()).find((item) => item.name === 'Sketch.excalidraw');
+    expect(kept).toMatchObject({ kind: 'drawing', trashedAt: null, pending: true });
+    expect(decoder.decode(await vault.read('Sketch.excalidraw'))).toBe(drawn);
+  });
+
+  it('given the open drawing kept as a new item by sync, when sync says so, then the canvas follows it and what is drawn next saves into it', async () => {
+    // Arrange
+    const sync = new FakeSync();
+    const itemId = (await notes.createDrawing({ name: 'Sketch', folder: '' })).itemId;
+    const drawingStore = createDrawingStore({ notes: () => notes, sync, saveDelayMs: 60_000 });
+    await drawingStore.getState().open('Sketch.excalidraw');
+    const body = await vault.read('Sketch.excalidraw');
+    await items.remove(itemId);
+    const kept = (await engine.save({ kind: 'drawing', name: 'Sketch 1.excalidraw', body })).itemId;
+    const drawn =
+      '{"type":"excalidraw","version":2,"elements":[{"id":"r","type":"rectangle","x":0,"y":0,"width":10,"height":10,"version":1}],"appState":{},"files":{}}';
+    drawingStore.getState().change(() => drawn);
+
+    // Act
+    sync.heard({
+      itemId: kept,
+      kind: 'drawing',
+      name: 'Sketch 1.excalidraw',
+      by: 'Laptop',
+      trashed: false,
+      cameBack: true,
+      keptFrom: itemId,
+    });
+    await drawingStore.getState().flush();
+
+    // Assert
+    expect(drawingStore.getState()).toMatchObject({
+      path: 'Sketch 1.excalidraw',
+      name: 'Sketch 1',
+      status: 'ready',
+      saving: 'saved',
+      notice: { kind: 'kept', by: 'Laptop' },
+    });
+    expect(await items.get(kept)).toMatchObject({ name: 'Sketch 1.excalidraw', pending: true });
+    expect(decoder.decode(await vault.read('Sketch 1.excalidraw'))).toBe(drawn);
+  });
+});

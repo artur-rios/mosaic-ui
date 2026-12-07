@@ -1,4 +1,5 @@
 import {
+  ANOTHER_DEVICE,
   ATTACHMENT_KIND,
   AttachmentTooLargeError,
   AttachmentWriteFailedError,
@@ -100,12 +101,16 @@ export type Organized =
 /**
  * What another device's change did about the Trash (UC-50), said by the notes: it put the open note there, which closed
  * (`trashed`); or it changed a note, drawing or file deleted here, which came back, a change winning over a deletion
- * (`came-back`). With its path then, and that device's name.
+ * (`came-back`). With its path then, and that device's name. Or another device deleted permanently a note, drawing or
+ * file changed here and not synced yet, and the change was kept as a new one at `path` (`kept`, UC-52, FR-SY-27), with
+ * the name of the device that deleted it when it is known, null otherwise.
  */
-export interface TrashNotice {
-  kind: 'trashed' | 'came-back';
-  path: string;
-  by: string;
+export type TrashNotice =
+  { kind: 'trashed' | 'came-back'; path: string; by: string } | { kind: 'kept'; path: string; by: string | null };
+
+/** The device a permanent deletion is said to come from: null when none can be named (UC-52). */
+function deletedBy(by: string | undefined): string | null {
+  return by === undefined || by === ANOTHER_DEVICE || by === ANOTHER_APP ? null : by;
 }
 
 /** What the last pin action did (UC-24): the note at `path` is pinned now, or unpinned (AF-01). */
@@ -580,9 +585,18 @@ export function createNotesStore({
 
     /** Applies what saving did to the open note, typing done meanwhile included. */
     const settle = async (service: Notes, path: string, sent: string, result: NoteSaveResult, by: string) => {
-      const now = get().open;
+      let now = get().open;
       if (now?.path !== path) {
         return;
+      }
+      if (result.kept !== undefined) {
+        // Deleted permanently on another device while the typing waited (UC-52, FR-SY-27): kept as a new note, which the
+        // editor follows.
+        const { kept } = result;
+        now = { ...now, path: kept.path, name: noteTitle(kept.path), itemId: kept.itemId };
+        set({ trashNotice: { kind: 'kept', path: kept.path, by: deletedBy(by) } });
+        await withTree(service);
+        void loadBacklinks();
       }
       let { text, external, notice } = now;
       // What was typed while saving goes onto what the file holds now; where it overlaps the change that landed, the
@@ -1221,7 +1235,8 @@ export function createNotesStore({
 
       receive(change) {
         const open = get().open;
-        if (open === null || (change.itemId !== open.itemId && change.name !== open.path)) {
+        const kept = change.keptFrom !== undefined && change.keptFrom === open?.itemId;
+        if (open === null || (!kept && change.itemId !== open.itemId && change.name !== open.path)) {
           return;
         }
         if (change.trashed && open.saving !== 'unsaved') {
@@ -1238,8 +1253,9 @@ export function createNotesStore({
           });
           return;
         }
-        if (change.name !== open.path) {
-          // Renamed or moved on another device: the same note, at its new path.
+        if (change.name !== open.path || kept) {
+          // Renamed or moved on another device: the same note, at its new path. Or deleted permanently there while a
+          // change of it waited here: kept as a new note (UC-52, FR-SY-27), which the editor follows.
           set({ open: { ...open, path: change.name, name: noteTitle(change.name), itemId: change.itemId } });
           void loadBacklinks();
         }
@@ -1249,7 +1265,10 @@ export function createNotesStore({
   });
   // A change of another device applied to the open note is taken into the editor (AF-01).
   sync?.onRemoteChange((change) => {
-    if (change.cameBack) {
+    if (change.keptFrom !== undefined) {
+      // Changed here and deleted permanently on another device: kept as a new one (UC-52, FR-SY-27), which the notes say.
+      store.setState({ trashNotice: { kind: 'kept', path: change.name, by: deletedBy(change.by) } });
+    } else if (change.cameBack) {
       // Deleted here, and changed on another device meanwhile: it came back (UC-50), which the notes say.
       store.setState({ trashNotice: { kind: 'came-back', path: change.name, by: change.by } });
     }
