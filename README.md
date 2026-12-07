@@ -110,6 +110,16 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   restored the item before the deletion reached the server, the restoring wins, and the Trash says the item is back.
   A device that changed the note, drawing or file and had not synced the change keeps it as a new one at the same
   path (or a numbered name if that path is taken now), still open in its editor, and says it came back.
+- Projects (UC-28): signed in, the header links Projects (`/projects`), which lists the vault's projects, the Inbox
+  first, then by name, each with its kind, key and open work items. New project picks a normal project (tasks) or an
+  issue project (issues and milestones), a name, unique in the vault ignoring case, and a key, which the app suggests
+  from the name until one is typed: 1 to 20 lowercase letters, digits and hyphens, unique in the vault. A refused name
+  or key says why under its field. The project gets its own content key, which the server stores wrapped by the vault
+  key before any of its records, the columns To do, Doing and Done (Closed for an issue project), a Board view and,
+  for an issue project, its issue counter, each an encrypted record that syncs; its board opens
+  (`/projects/<key>`). A project created offline waits on the device with its key. Two devices offline can give two
+  projects one name or key: once both sync, every device numbers the younger one's (`Work 2`, `work-2`). Projects in
+  the Trash do not count. An agent device cannot create a project.
 - The web version's image (`apps/app/web/Dockerfile`, built from the repository's root) serves the app, `/healthz`
   and the public pages: `/features`, `/prices`, `/terms`, `/refund-policy` and `/privacy`.
 
@@ -164,6 +174,9 @@ mosaic note delete Projects/Idea --json
 mosaic drawing delete Sketches/Plan
 mosaic attachment delete attachments/sketch.png
 mosaic folder delete Archive --json
+mosaic project create --kind normal "Home renovation"
+mosaic project create --kind issue "Mosaic app" --key app --json
+mosaic project list
 mosaic trash list
 mosaic trash restore Archive
 mosaic trash restore Projects/Idea.md --json
@@ -371,6 +384,20 @@ that went). A change wins over a deletion: what another device edits, renames or
 deletion comes back out of the Trash on every device with that change. A path that is not there, or not of the
 command's kind, exits 2 (`note-not-found`, `drawing-not-found`, `entry-not-found`). An unreachable server leaves the
 deletion waiting with a `sync-pending` warning. An agent device cannot delete (exit 8, `agent-device-refused`).
+
+`mosaic project create --kind normal|issue <name> [--key <key>]` creates a project as the app does (UC-28): it syncs
+once first, so the name, unique ignoring case, and the key, 1 to 20 lowercase letters, digits and hyphens and suggested
+from the name when `--key` is absent, are checked against every device's projects; then it makes the project's content
+key, its columns, its Board view and an issue project's counter, and syncs once more to upload them, the key first
+(`--json`: `{"project":{"id","kind","name","key","inbox","openWorkItems"},"board":{"view","columns"},"synced"}`,
+`kind` being `normal` or `issue`). A name or key refused exits 2 saying why (`project-name-required`,
+`project-name-taken`, `project-key-required`, `project-key-too-long`, `project-key-invalid`, `project-key-taken`). An
+unreachable server leaves the project waiting on this device with `projects-out-of-date` and `sync-pending` warnings.
+An agent device cannot create a project (exit 8, `agent-device-refused`). `mosaic project list` lists the projects
+after one sync, the Inbox first, then by name, each with its key, kind and open work items (`--json`:
+`{"projects":[{"id","kind","name","key","inbox","openWorkItems"}]}`); unreachable, as this device last synced them,
+with a `projects-out-of-date` warning. On a full device it also settles two projects that two devices gave one name or
+key offline, numbering the younger one's (`Work 2`, `work-2`), and uploads that; an agent device lists its projects.
 
 `mosaic trash list` lists the Trash after one sync (UC-51), the latest deletion first: each note, drawing, file and
 folder deleted, with its deletion date, the days left before it is purged, 30 days after its deletion by this

@@ -529,6 +529,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   day" (`last day` in `mosaic trash list`), not "Purged today": the purge runs once a day and may take it only the next
   day. In the core, a folder remote can purge its Trash once a day and record the day (UC-53 AF-03); no vault syncs
   through a folder yet, so nothing calls it until UC-56.
+- Creating a project (UC-28): Projects in the header lists the vault's projects with their kind, key and open work
+  items, and New project creates a normal or an issue project with a name, unique ignoring case, and a key suggested
+  from it (1 to 20 lowercase letters, digits and hyphens, unique), each refusal said under its field; the new
+  project's board opens with its columns, To do, Doing and Done, or To do, Doing and Closed.
+  `mosaic project create --kind normal|issue <name> [--key <key>]` and `mosaic project list` do the same from the CLI
+  (exit 2 for a refused name or key, 8 on an agent device). A project gets its own content key, stored on the server wrapped by the vault
+  key ahead of its records (`PUT /api/keys/{id}`), so a device given only that project can read it later; its columns,
+  Board view and issue counter are encrypted records that sync, of format 1. A project created offline waits with its
+  key. A device that receives a project made on another device reads its new key from the server first. Two devices
+  offline that give two projects one name or key are settled once both sync: the younger project's is numbered
+  (`Work 2`, `work-2`) on every device. A project created by an agent device is rejected by the other devices.
+- The migration `0009_content_key_upload` adds the `content_key_upload` table: the projects' content keys made on the
+  device and not yet stored on the server, wrapped by the vault key.
 
 ### Changed
 
