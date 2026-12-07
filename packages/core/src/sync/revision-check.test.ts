@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { loadSodium } from '../crypto/sodium';
 import type { AccountDevice, RemovedSigner } from '../devices/devices';
 import type { ItemRevision } from '../remotes/remote';
-import { checkRevision } from './revision-check';
+import { checkCreation, checkRevision } from './revision-check';
 import { signRevision } from './revision-signature';
 
 const PROJECT_KEY = 'a1111111-0000-4000-8000-000000000000';
@@ -169,5 +169,38 @@ describe('checkRevision (AF-08)', () => {
         await checkRevision(await revision(stranger, { revision: '2' }), [], false, [removedSigner(removed, 4)]),
       ).toBe('unknown-device');
     });
+  });
+});
+
+describe('checkCreation (UC-28 AF-04, the System Requirements Document §7)', () => {
+  it("given an agent device's first revision of a project, when checked, then it is rejected: an agent creates no project", async () => {
+    const agent = await device('Agent', [PROJECT_KEY]);
+    const created = await revision(agent, { contentKeyId: PROJECT_KEY, baseRevision: null });
+
+    expect(checkCreation(created, 'project', [agent.listed])).toBe('agent-project');
+  });
+
+  it("given a removed agent device's first revision of a project, when checked, then it is rejected too", async () => {
+    const agent = await device('Agent', [PROJECT_KEY]);
+    const created = await revision(agent, { contentKeyId: PROJECT_KEY, baseRevision: null });
+    const removed: RemovedSigner = {
+      id: agent.listed.id,
+      kind: 'Agent',
+      signingPublicKey: agent.listed.signingPublicKey,
+      removedAtRevision: 9,
+    };
+
+    expect(checkCreation(created, 'project', [], [removed])).toBe('agent-project');
+  });
+
+  it.each<[string, 'Full' | 'Agent', string | null, string]>([
+    ["a full device's new project", 'Full', null, 'project'],
+    ["an agent device's change to its project", 'Agent', '3', 'project'],
+    ["an agent device's new work item", 'Agent', null, 'work-item'],
+  ])('given %s, when checked, then it is accepted', async (_case, kind, baseRevision, itemKind) => {
+    const signer = await device(kind, kind === 'Agent' ? [PROJECT_KEY] : null);
+    const signed = await revision(signer, { contentKeyId: PROJECT_KEY, baseRevision });
+
+    expect(checkCreation(signed, itemKind, [signer.listed])).toBeNull();
   });
 });

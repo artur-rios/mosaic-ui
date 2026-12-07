@@ -83,7 +83,12 @@ async function shared(): Promise<Shared> {
   };
 }
 
-async function device({ remote, clock, vaultKeys }: Shared, keysOf?: (ring: ContentKeyRing) => ContentKeyRing) {
+interface DeviceOptions {
+  keysOf?: (ring: ContentKeyRing) => ContentKeyRing;
+  agentOf?: string[];
+}
+
+async function device({ remote, clock, vaultKeys }: Shared, { keysOf, agentOf }: DeviceOptions = {}) {
   const sodium = await loadSodium();
   const pair = sodium.crypto_sign_keypair();
   const id = crypto.randomUUID();
@@ -91,9 +96,9 @@ async function device({ remote, clock, vaultKeys }: Shared, keysOf?: (ring: Cont
     id,
     name: 'Device',
     platform: 'Linux',
-    client: 'App',
-    kind: 'Full',
-    projects: null,
+    client: agentOf === undefined ? 'App' : 'Cli',
+    kind: agentOf === undefined ? 'Full' : 'Agent',
+    projects: agentOf ?? null,
     signedInAt: clock.now(),
     lastActiveAt: clock.now(),
     current: false,
@@ -209,12 +214,14 @@ describe("SyncEngine and a project's content key (UC-28)", () => {
     // Arrange
     const vault = await shared();
     let stale = false;
-    const laptop = await device(vault, (ring) => {
-      if (!stale) {
-        return ring;
-      }
-      stale = false;
-      return { ...ring, keys: new Map([...ring.keys].filter(([keyId]) => keyId !== NEW_PROJECT)) };
+    const laptop = await device(vault, {
+      keysOf: (ring) => {
+        if (!stale) {
+          return ring;
+        }
+        stale = false;
+        return { ...ring, keys: new Map([...ring.keys].filter(([keyId]) => keyId !== NEW_PROJECT)) };
+      },
     });
     laptop.contentKeys.make(NEW_PROJECT);
     const saved = await laptop.engine.save({ ...project, contentKeyId: NEW_PROJECT });
@@ -240,5 +247,24 @@ describe("SyncEngine and a project's content key (UC-28)", () => {
 
     // Assert
     expect(laptop.contentKeys.waiting).toEqual([]);
+  });
+});
+
+describe('SyncEngine and a project an agent device created (UC-28 AF-04)', () => {
+  it("given a project's first revision an agent device signed, when a full device syncs, then it is rejected", async () => {
+    // Arrange
+    const vault = await shared();
+    const agent = await device(vault, { agentOf: [NEW_PROJECT] });
+    const laptop = await device(vault);
+    agent.contentKeys.make(NEW_PROJECT);
+    const forged = await agent.engine.save({ ...project, contentKeyId: NEW_PROJECT });
+    await agent.engine.sync();
+
+    // Act
+    const report = await laptop.engine.sync();
+
+    // Assert
+    expect(report).toMatchObject({ pulled: 0, rejected: 1 });
+    expect(await laptop.items.get(forged.itemId)).toBeNull();
   });
 });
