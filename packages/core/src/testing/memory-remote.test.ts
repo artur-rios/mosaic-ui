@@ -129,4 +129,43 @@ describe('MemoryRemote', () => {
     await expect(remote.putItem({ ...upload, baseRevision: '1' })).rejects.toBeInstanceOf(RemoteItemDeletedError);
     await expect(remote.putItem(upload)).rejects.toBeInstanceOf(RemoteItemDeletedError);
   });
+
+  it('given items in the Trash and out of it, when the server purges, then only those trashed before the bound go, each as a tombstone, and no call is recorded', async () => {
+    // Arrange
+    const remote = new MemoryRemote();
+    const bound = new Date('2027-01-14T09:00:00Z');
+    const upload = (itemId: string, trashedAt: Date | null) =>
+      remote.putItem({
+        itemId,
+        baseRevision: null,
+        contentKeyId: 'key-1',
+        deviceId: 'device-1',
+        trashedAt,
+        signature: new Uint8Array([9]),
+        content: new Uint8Array([1]),
+      });
+    await upload('expired', new Date(bound.getTime() - 1));
+    await upload('exactly', bound);
+    await upload('live', null);
+    const calls = remote.calls.length;
+
+    // Act
+    const purged = remote.purgeTrash(bound);
+
+    // Assert
+    expect(purged).toEqual(['expired']);
+    expect(await remote.getItem('expired')).toBeNull();
+    expect(await remote.getItem('exactly')).not.toBeNull();
+    expect(await remote.getItem('live')).not.toBeNull();
+    expect(await remote.listChanges('3')).toEqual({
+      changes: [{ itemId: 'expired', revision: '4', deleted: true }],
+      cursor: '4',
+    });
+    expect(remote.calls.slice(calls).map((call) => call.method)).toEqual([
+      'getItem',
+      'getItem',
+      'getItem',
+      'listChanges',
+    ]);
+  });
 });

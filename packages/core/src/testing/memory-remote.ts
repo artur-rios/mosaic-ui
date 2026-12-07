@@ -135,6 +135,23 @@ export class MemoryRemote implements Remote {
     });
   }
 
+  /**
+   * What the server's daily purge does (UC-53), asked by no device and so recorded as no call: every item put in the
+   * Trash before `trashedBefore` is deleted permanently, each a tombstone at a revision of its own, as `deleteItem`
+   * leaves. Answers the items purged.
+   */
+  purgeTrash(trashedBefore: Date): string[] {
+    const purged = [...this.items.values()]
+      .filter(({ item }) => item.trashedAt !== null && item.trashedAt.getTime() < trashedBefore.getTime())
+      .map(({ item }) => item.itemId);
+    for (const itemId of purged) {
+      this.items.delete(itemId);
+      this.sequence += 1;
+      this.deleted.set(itemId, this.sequence);
+    }
+    return purged;
+  }
+
   createVault(vault: NewVault): Promise<void> {
     return this.call('createVault', [vault], () => {
       if (this.envelopes !== null) {
