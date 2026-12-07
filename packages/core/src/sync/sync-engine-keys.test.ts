@@ -268,3 +268,33 @@ describe('SyncEngine and a project an agent device created (UC-28 AF-04)', () =>
     expect(await laptop.items.get(forged.itemId)).toBeNull();
   });
 });
+
+describe('SyncEngine and a project an agent device renamed (UC-29, the System Requirements Document §7)', () => {
+  it('given a project a full device created, when an agent device given it changes its record and a full device syncs, then the change is rejected and the full device keeps its own', async () => {
+    // Arrange
+    const vault = await shared();
+    const laptop = await device(vault);
+    const agent = await device(vault, { agentOf: [NEW_PROJECT] });
+    laptop.contentKeys.make(NEW_PROJECT);
+    agent.contentKeys.make(NEW_PROJECT);
+    const created = await laptop.engine.save({ ...project, contentKeyId: NEW_PROJECT });
+    await laptop.engine.sync();
+    await agent.engine.sync();
+    const held = await agent.items.get(created.itemId);
+    expect(held).not.toBeNull();
+    await agent.engine.save({
+      ...project,
+      itemId: created.itemId,
+      contentKeyId: NEW_PROJECT,
+      body: TEXT.encode('{"format":1,"fields":{"name":{"v":"Renamed","t":1}}}'),
+    });
+    await agent.engine.sync();
+
+    // Act
+    const report = await laptop.engine.sync();
+
+    // Assert
+    expect(report).toMatchObject({ pulled: 0, rejected: 1 });
+    expect((await laptop.items.get(created.itemId))?.body).toEqual(project.body);
+  });
+});

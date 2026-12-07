@@ -7,7 +7,7 @@ import { verifyRevision } from './revision-signature';
  * Why a downloaded revision is rejected (UC-15 AF-08, FR-SY-21): its signer is not a device of the vault, its
  * signature is missing or not its signer's, its signer left the vault (removed, signed out) before the revision was
  * numbered, or its signer is an agent device that changed an item outside its projects, deleted one (FR-SY-22, System
- * Requirements Document §7) or created a project (UC-28 AF-04).
+ * Requirements Document §7) or created or changed a project (UC-28 AF-04, UC-29).
  */
 export type RevisionRejection =
   'unknown-device' | 'bad-signature' | 'removed-device' | 'agent-outside-projects' | 'agent-deletion' | 'agent-project';
@@ -77,16 +77,18 @@ export async function checkRevision(
 
 /**
  * Checks a revision, once decrypted, for what its kind says (System Requirements Document §7): 'agent-project' when an
- * agent device signed the first revision of a project, which only a full device creates (UC-28 AF-04): a server cannot
- * tell a project's records from its work items, and a folder or drive remote has no server. Null otherwise.
+ * agent device signed any revision of a project's record. Only a full device creates a project (UC-28 AF-04), renames it
+ * or gives it another key (UC-29, whose only actor is the User), settles its name or key (FR-PJ-13) or gives it another
+ * content key (UC-60), so an agent device changes nothing of it: a server cannot tell a project's records from its work
+ * items, and a folder or drive remote has no server. Null otherwise.
  */
-export function checkCreation(
+export function checkProjectChange(
   revision: ItemRevision,
   kind: string,
   devices: readonly AccountDevice[],
   removed: readonly RemovedSigner[] = [],
 ): RevisionRejection | null {
-  if (kind !== PROJECT_KIND || revision.baseRevision !== null) {
+  if (kind !== PROJECT_KIND) {
     return null;
   }
   return signerOf(revision.deviceId, devices, removed)?.kind === 'Agent' ? 'agent-project' : null;

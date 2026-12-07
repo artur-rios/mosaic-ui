@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { loadSodium } from '../crypto/sodium';
 import type { AccountDevice, RemovedSigner } from '../devices/devices';
 import type { ItemRevision } from '../remotes/remote';
-import { checkCreation, checkRevision } from './revision-check';
+import { checkProjectChange, checkRevision } from './revision-check';
 import { signRevision } from './revision-signature';
 
 const PROJECT_KEY = 'a1111111-0000-4000-8000-000000000000';
@@ -172,12 +172,12 @@ describe('checkRevision (AF-08)', () => {
   });
 });
 
-describe('checkCreation (UC-28 AF-04, the System Requirements Document §7)', () => {
+describe('checkProjectChange (UC-28 AF-04, UC-29, the System Requirements Document §7)', () => {
   it("given an agent device's first revision of a project, when checked, then it is rejected: an agent creates no project", async () => {
     const agent = await device('Agent', [PROJECT_KEY]);
     const created = await revision(agent, { contentKeyId: PROJECT_KEY, baseRevision: null });
 
-    expect(checkCreation(created, 'project', [agent.listed])).toBe('agent-project');
+    expect(checkProjectChange(created, 'project', [agent.listed])).toBe('agent-project');
   });
 
   it("given a removed agent device's first revision of a project, when checked, then it is rejected too", async () => {
@@ -190,17 +190,25 @@ describe('checkCreation (UC-28 AF-04, the System Requirements Document §7)', ()
       removedAtRevision: 9,
     };
 
-    expect(checkCreation(created, 'project', [], [removed])).toBe('agent-project');
+    expect(checkProjectChange(created, 'project', [], [removed])).toBe('agent-project');
+  });
+
+  it("given an agent device's change to its project, such as a new name or key, when checked, then it is rejected: an agent renames no project (UC-29)", async () => {
+    const agent = await device('Agent', [PROJECT_KEY]);
+    const renamed = await revision(agent, { contentKeyId: PROJECT_KEY, baseRevision: '3' });
+
+    expect(checkProjectChange(renamed, 'project', [agent.listed])).toBe('agent-project');
   });
 
   it.each<[string, 'Full' | 'Agent', string | null, string]>([
     ["a full device's new project", 'Full', null, 'project'],
-    ["an agent device's change to its project", 'Agent', '3', 'project'],
+    ["a full device's change to a project, such as a new name or key", 'Full', '3', 'project'],
     ["an agent device's new work item", 'Agent', null, 'work-item'],
+    ["an agent device's change to a column of its project", 'Agent', '3', 'board-column'],
   ])('given %s, when checked, then it is accepted', async (_case, kind, baseRevision, itemKind) => {
     const signer = await device(kind, kind === 'Agent' ? [PROJECT_KEY] : null);
     const signed = await revision(signer, { contentKeyId: PROJECT_KEY, baseRevision });
 
-    expect(checkCreation(signed, itemKind, [signer.listed])).toBeNull();
+    expect(checkProjectChange(signed, itemKind, [signer.listed])).toBeNull();
   });
 });

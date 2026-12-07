@@ -23,7 +23,7 @@ import { conflictCopyDate, conflictCopyPath } from '../notes/conflict-copies';
 import { freeEntryName } from '../notes/entry-names';
 import { decryptItem, encryptItem, encryptedItemSize, ItemUnreadableError, type ItemPlaintext } from './item-envelope';
 import { BUILT_IN_ITEM_KINDS, mergeItems, mergeTrashedAt, overruledDeletion, type ItemKinds } from './item-merge';
-import { checkCreation, checkRevision } from './revision-check';
+import { checkProjectChange, checkRevision } from './revision-check';
 import { signRevision } from './revision-signature';
 import {
   contentHash,
@@ -1022,7 +1022,7 @@ export class SyncEngine {
       }
     }
     if (rejection === null && plaintext !== null) {
-      rejection = checkCreation(revision, plaintext.kind, devices.devices, devices.removedSigners);
+      rejection = checkProjectChange(revision, plaintext.kind, devices.devices, devices.removedSigners);
     }
     if (rejection !== null || plaintext === null) {
       await this.reject(revision.itemId, local, rejection ?? 'unreadable');
