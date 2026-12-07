@@ -299,6 +299,7 @@ describe('Notes.trash (UC-50)', () => {
         save: (change) => stopped.save(change),
         rename: (itemId, name) => stopped.rename(itemId, name),
         item: (itemId) => stopped.item(itemId),
+        saveConflictCopy: (input) => stopped.saveConflictCopy(input),
         setTrashed: async (itemId, at) => {
           calls += 1;
           if (calls > 1) {
@@ -456,6 +457,42 @@ describe('Notes.trash (UC-50)', () => {
     for (const on of [a, b]) {
       expect(await on.items.itemAt('Plan.md')).toBe(itemId);
       await back(on, 'Plan.md', 'typed\n', 'typed');
+    }
+  });
+
+  it('given the open note changed in the same lines and deleted on another device, when typing made before that arrived is saved, then the note comes back with the typing and the other version is a conflict copy beside it, with no conflict markers (FR-SY-05, FR-SY-27)', async () => {
+    // Arrange
+    const shared = await sharedVault();
+    const a = await device(shared, 'Laptop');
+    const b = await device(shared, 'Phone');
+    const itemId = await write(a, 'Plan.md', 'the plan\n');
+    await a.engine.sync();
+    await b.engine.sync();
+    const { document } = await b.notes.open('Plan.md');
+    await a.engine.save({ itemId, kind: 'note', name: 'Plan.md', body: encoder.encode('their plan\n') });
+    await a.notes.trash('Plan.md');
+    await a.engine.sync();
+    await b.engine.sync();
+
+    // Act
+    const saved = await b.notes.save({
+      path: 'Plan.md',
+      itemId,
+      base: document,
+      next: document.withText('my plan\n'),
+      by: 'Laptop',
+    });
+    await b.engine.sync();
+    await a.engine.sync();
+
+    // Assert
+    const copy = 'Plan (conflict copy from Laptop, 2027-01-14).md';
+    expect(saved).toMatchObject({ outcome: 'conflict-copy', conflictCopy: copy });
+    for (const on of [a, b]) {
+      expect(await files(on)).toEqual([copy, 'Plan.md']);
+      expect(decoder.decode(await on.raw.read('Plan.md'))).toBe('my plan\n');
+      expect(decoder.decode(await on.raw.read(copy))).toBe('their plan\n');
+      expect((await on.items.get(itemId))?.trashedAt).toBeNull();
     }
   });
 

@@ -10,7 +10,7 @@ describe('mergeText (three-way, FR-SY-04)', () => {
     const ours = lines('A', 'b', 'c', 'd', 'e');
     const theirs = lines('a', 'b', 'c', 'd', 'E');
 
-    expect(mergeText(base, ours, theirs)).toEqual({ text: lines('A', 'b', 'c', 'd', 'E'), conflicted: false });
+    expect(mergeText(base, ours, theirs)).toBe(lines('A', 'b', 'c', 'd', 'E'));
   });
 
   it('given lines added on one side and removed on the other elsewhere, when merged, then both are applied', () => {
@@ -18,48 +18,38 @@ describe('mergeText (three-way, FR-SY-04)', () => {
     const ours = lines('one', 'one and a half', 'two', 'three', 'four');
     const theirs = lines('one', 'two', 'three');
 
-    expect(mergeText(base, ours, theirs)).toEqual({
-      text: lines('one', 'one and a half', 'two', 'three'),
-      conflicted: false,
-    });
+    expect(mergeText(base, ours, theirs)).toBe(lines('one', 'one and a half', 'two', 'three'));
   });
 
   it('given the same change on both sides, when merged, then it is applied once', () => {
     const base = lines('a', 'b');
     const both = lines('a', 'B');
 
-    expect(mergeText(base, both, both)).toEqual({ text: both, conflicted: false });
+    expect(mergeText(base, both, both)).toBe(both);
   });
 
   it('given a change on one side only, when merged, then the result is that side', () => {
     const base = lines('a', 'b');
 
-    expect(mergeText(base, base, lines('a', 'b', 'c'))).toEqual({ text: lines('a', 'b', 'c'), conflicted: false });
-    expect(mergeText(base, lines('x'), base)).toEqual({ text: lines('x'), conflicted: false });
+    expect(mergeText(base, base, lines('a', 'b', 'c'))).toBe(lines('a', 'b', 'c'));
+    expect(mergeText(base, lines('x'), base)).toBe(lines('x'));
   });
 
-  it('given different changes to the same line, when merged, then both are kept in conflict markers', () => {
+  it('given different changes to the same line, when merged, then there is no merged text, so no conflict markers are ever written (FR-SY-05)', () => {
     const base = lines('a', 'b', 'c');
     const ours = lines('a', 'mine', 'c');
     const theirs = lines('a', 'yours', 'c');
 
-    expect(mergeText(base, ours, theirs, { ours: 'This device', theirs: 'Laptop' })).toEqual({
-      text: lines('a', '<<<<<<< This device', 'mine', '=======', 'yours', '>>>>>>> Laptop', 'c'),
-      conflicted: true,
-    });
+    expect(mergeText(base, ours, theirs)).toBeNull();
   });
 
   it('given text without a final line break or empty, when merged, then it is kept exactly', () => {
-    expect(mergeText('a\nb', 'a\nb', 'A\nb')).toEqual({ text: 'A\nb', conflicted: false });
-    expect(mergeText('', 'new', '')).toEqual({ text: 'new', conflicted: false });
-    expect(mergeText('', '', '')).toEqual({ text: '', conflicted: false });
+    expect(mergeText('a\nb', 'a\nb', 'A\nb')).toBe('A\nb');
+    expect(mergeText('', 'new', '')).toBe('new');
+    expect(mergeText('', '', '')).toBe('');
   });
 
-  it('given both sides adding at the end, when merged, then it is a conflict with both additions', () => {
-    const merged = mergeText(lines('a'), lines('a', 'b'), lines('a', 'c'));
-
-    expect(merged.conflicted).toBe(true);
-    expect(merged.text).toContain('b\n');
-    expect(merged.text).toContain('c\n');
+  it('given both sides adding different lines at the end, when merged, then the changes overlap and there is no merged text', () => {
+    expect(mergeText(lines('a'), lines('a', 'b'), lines('a', 'c'))).toBeNull();
   });
 });

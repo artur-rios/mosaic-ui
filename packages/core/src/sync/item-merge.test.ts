@@ -31,14 +31,24 @@ describe('mergeItems', () => {
     if (merged.outcome === 'merged') {
       expect(read(merged.item)).toBe('A\nb\nC\n');
       expect(merged.item.name).toBe('Groceries');
-      expect(merged.conflicted).toBe(false);
     }
   });
 
-  it('given a note with no merge base, when merged, then each side is merged from empty text', () => {
+  it('given a note whose same lines both sides changed, when merged, then it asks to keep this version under the merged name and the other as a conflict copy, with no conflict markers (FR-SY-05)', () => {
+    const merged = mergeItems(
+      'three-way',
+      note('List.md', 'a\nb\n'),
+      note('List.md', 'a\nmine\n'),
+      note('Todo/List.md', 'a\nyours\n'),
+    );
+
+    expect(merged).toEqual({ outcome: 'conflict-copy', name: 'Todo/List.md' });
+  });
+
+  it('given a note with no merge base, when merged, then each side is merged from empty text, so different texts overlap', () => {
     const merged = mergeItems('three-way', null, note('n', 'mine\n'), note('n', 'yours\n'));
 
-    expect(merged.outcome === 'merged' && merged.conflicted).toBe(true);
+    expect(merged).toEqual({ outcome: 'conflict-copy', name: 'n' });
   });
 
   it('given a record changed on both sides, when merged, then each field keeps its latest change', () => {
@@ -69,10 +79,12 @@ describe('mergeItems', () => {
 
     expect(mergeItems('conflict-copy', file, file, { ...file, body: new Uint8Array([2]) })).toEqual({
       outcome: 'conflict-copy',
+      name: 'a.pdf',
     });
-    expect(mergeItems('fields', broken, broken, broken)).toEqual({ outcome: 'conflict-copy' });
-    expect(mergeItems('three-way', null, note('n', 'a'), { ...note('n', 'b'), kind: 'record' })).toEqual({
+    expect(mergeItems('fields', broken, broken, broken)).toEqual({ outcome: 'conflict-copy', name: 'r' });
+    expect(mergeItems('three-way', null, note('n', 'a'), { ...note('m', 'b'), kind: 'record' })).toEqual({
       outcome: 'conflict-copy',
+      name: 'n',
     });
   });
 
@@ -100,7 +112,7 @@ describe('mergeItems', () => {
     const here = mergeItems('name', folder('Projects'), folder('Work'), folder('Archive/Projects'));
     const there = mergeItems('name', folder('Projects'), folder('Archive/Projects'), folder('Work'));
 
-    expect(here).toEqual({ outcome: 'merged', item: folder('Archive/Projects'), conflicted: false });
+    expect(here).toEqual({ outcome: 'merged', item: folder('Archive/Projects') });
     expect(there).toEqual(here);
   });
 
@@ -109,7 +121,7 @@ describe('mergeItems', () => {
 
     const merged = mergeItems('conflict-copy', file('scan.png'), file('scan.png'), file('Archive/scan.png'));
 
-    expect(merged).toEqual({ outcome: 'merged', item: file('Archive/scan.png'), conflicted: false });
+    expect(merged).toEqual({ outcome: 'merged', item: file('Archive/scan.png') });
   });
 });
 

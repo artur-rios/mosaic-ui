@@ -31,18 +31,20 @@ beforeEach(async () => {
   vault = new MemoryVaultStore();
   items = new RecordStoreSyncItems(store, { vault });
   const key = await randomKey();
+  const clock = new FakeClock(new Date('2026-12-05T10:00:00.000Z'));
   engine = new SyncEngine({
     remote: () => new MemoryRemote(),
     items: () => Promise.resolve(items),
     keys: () => Promise.resolve({ keys: new Map([[PERSONAL, key]]), personalKeyId: PERSONAL }),
     device: () => Promise.resolve(null),
+    clock,
   });
   notes = new Notes({
     vault: () => Promise.resolve(vault),
     items: () => Promise.resolve(items),
     sync: engine,
     settings: () => Promise.resolve(store),
-    clock: new FakeClock(new Date('2026-12-05T10:00:00.000Z')),
+    clock,
   });
 });
 
@@ -252,6 +254,22 @@ describe('Notes.saveDrawing', () => {
     expect(await vault.read('Sketches/Plan.excalidraw')).toEqual(drawing([RECTANGLE]));
     expect(await vault.read(copy)).toEqual(drawing([ELLIPSE]));
     expect(await items.get((await items.itemAt(copy)) ?? '')).toMatchObject({ kind: 'drawing', pending: true });
+  });
+
+  it('given the file changed meanwhile and something drawn, when saved, then the copy is made through the one conflict-copy path every merge uses (UC-16 AF-01)', async () => {
+    // Arrange
+    await notes.createDrawing({ name: 'Plan', folder: '' });
+    const { bytes } = await notes.openDrawing('Plan.excalidraw');
+    await vault.write('Plan.excalidraw', drawing([ELLIPSE]));
+    const saveConflictCopy = vi.spyOn(engine, 'saveConflictCopy');
+
+    // Act
+    await notes.saveDrawing({ path: 'Plan.excalidraw', base: bytes, next: drawing([RECTANGLE]), by: 'Phone' });
+
+    // Assert
+    expect(saveConflictCopy).toHaveBeenCalledWith(
+      expect.objectContaining({ of: 'Plan.excalidraw', kind: 'drawing', body: drawing([ELLIPSE]), by: 'Phone' }),
+    );
   });
 
   it('given a conflict copy of that name already, when another is made, then it is numbered before the extension', async () => {

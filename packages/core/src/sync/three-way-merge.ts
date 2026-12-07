@@ -1,21 +1,7 @@
 // The three-way merge of a note's text (FR-SY-04, UC-15 AF-01): the changes each side made since the merge base are
-// both applied, line by line, the way diff3 does. Where both sides changed the same lines differently, both versions
-// are kept between conflict markers, so nothing typed is lost and the User sees where to choose.
-
-export interface TextMerge {
-  text: string;
-  /** Whether both sides changed the same lines differently: the text then holds conflict markers. */
-  conflicted: boolean;
-}
-
-export interface MergeLabels {
-  /** Names this device's version in a conflict's markers. */
-  ours: string;
-  /** Names the other device's version. */
-  theirs: string;
-}
-
-const DEFAULT_LABELS: MergeLabels = { ours: 'this device', theirs: 'other device' };
+// both applied, line by line, the way diff3 does. Where both sides changed the same lines differently, there is no
+// merged text: the caller keeps its own version in the note and the other beside it as a conflict copy (FR-SY-05,
+// UC-16), so no conflict markers are ever written into a note.
 
 /** The text's lines, each with its line break; the last without one when the text does not end with one. */
 function splitLines(text: string): string[] {
@@ -80,20 +66,17 @@ function same(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((line, index) => line === b[index]);
 }
 
-function withBreak(lines: readonly string[]): string {
-  const text = lines.join('');
-  return text === '' || text.endsWith('\n') ? text : `${text}\n`;
-}
-
-/** Merges `ours` and `theirs`, both changed from `base`. */
-export function mergeText(base: string, ours: string, theirs: string, labels: MergeLabels = DEFAULT_LABELS): TextMerge {
+/**
+ * Merges `ours` and `theirs`, both changed from `base`: the merged text, or null when both sides changed the same lines
+ * differently (FR-SY-05).
+ */
+export function mergeText(base: string, ours: string, theirs: string): string | null {
   const o = splitLines(base);
   const a = splitLines(ours);
   const b = splitLines(theirs);
   const toA = pairLines(o, a);
   const toB = pairLines(o, b);
   const out: string[] = [];
-  let conflicted = false;
   let i = 0;
   let ia = 0;
   let ib = 0;
@@ -126,19 +109,12 @@ export function mergeText(base: string, ours: string, theirs: string, labels: Me
     } else if (same(chunkB, chunkO) || same(chunkA, chunkB)) {
       out.push(...chunkA);
     } else {
-      conflicted = true;
-      out.push(
-        `<<<<<<< ${labels.ours}\n`,
-        withBreak(chunkA),
-        '=======\n',
-        withBreak(chunkB),
-        `>>>>>>> ${labels.theirs}\n`,
-      );
+      return null;
     }
     i = next;
     ia = endA;
     ib = endB;
   }
 
-  return { text: out.join(''), conflicted };
+  return out.join('');
 }

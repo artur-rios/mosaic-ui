@@ -2,7 +2,7 @@ import { eq } from 'drizzle-orm';
 
 import { sameBytes } from '../encoding';
 import { isMosaicError, MosaicError } from '../errors';
-import { systemClock, type Clock } from '../platform/clock';
+import type { Clock } from '../platform/clock';
 import { VaultFileNotFoundError } from '../storage/errors';
 import type { RecordStore } from '../storage/record-store';
 import { appSetting } from '../storage/schema';
@@ -21,7 +21,6 @@ import {
 } from './attachments';
 import {
   checkDrawingName,
-  DRAWING_EXTENSION,
   DRAWING_KIND,
   emptyDrawing,
   isDrawingPath,
@@ -31,11 +30,8 @@ import {
 import {
   checkFolderPath,
   checkNoteName,
-  FORBIDDEN_NAME_CHARACTERS,
   FolderNameInvalidError,
-  isNameTaken,
   isNotePath,
-  MAX_NAME_BYTES,
   noteTitle,
   sameEntryName,
 } from './entry-names';
@@ -375,7 +371,8 @@ export interface NotesOptions {
    * Saving a note's change or an item's new name, which queues its upload (UC-15), and the item limit the remote said
    * when it last refused an item as too large, which an attachment is checked against too (UC-23 AF-01).
    */
-  sync: Pick<SyncEngine, 'save' | 'rename' | 'item' | 'setTrashed'> & Partial<Pick<SyncEngine, 'knownItemLimit'>>;
+  sync: Pick<SyncEngine, 'save' | 'rename' | 'item' | 'setTrashed' | 'saveConflictCopy'> &
+    Partial<Pick<SyncEngine, 'knownItemLimit'>>;
   /**
    * The account's item limit, as its details last said it (UC-07, FR-AC-14: AccountView.itemLimit), which a file added
    * to a note is checked against before it is copied (UC-23 AF-01); null while not known (offline before any was read,
@@ -384,14 +381,13 @@ export interface NotesOptions {
   itemLimit?: () => Promise<number | null>;
   /** The device's settings, where the templates folder is kept. */
   settings: () => Promise<RecordStore>;
-  /** The date a conflict copy is named after. */
+  /** When a deletion to the Trash happens (UC-50). */
   clock?: Clock;
   /** The note index (UC-21): backlinks, and the notes a rename reads; without it, a rename reads every note. */
   index?: () => Promise<NoteIndex>;
 }
 
 const decoder = new TextDecoder();
-const encoder = new TextEncoder();
 
 function byName(a: { name: string }, b: { name: string }): number {
   const left = a.name.toLowerCase();
@@ -436,45 +432,6 @@ export function vaultTree(paths: readonly string[], folders: readonly string[] =
     path.split('/').reduce((parent, segment) => childFolder(parent, segment, true), root);
   }
   return sortTree(root);
-}
-
-/** A device's name as a file name can hold it: the characters FR-NO-17 forbids become hyphens. */
-function safeDeviceName(name: string): string {
-  let safe = '';
-  for (const character of name) {
-    safe += FORBIDDEN_NAME_CHARACTERS.includes(character) || character.charCodeAt(0) < 0x20 ? '-' : character;
-  }
-  safe = safe.trim();
-  return safe === '' ? 'another device' : safe;
-}
-
-function utf8Bytes(text: string): number {
-  return encoder.encode(text).length;
-}
-
-/**
- * The conflict copy's file name among `siblings`: `<title> (conflict copy from <device>, <date>).md`, then ` 2`, ` 3`…
- * before `.md` while taken, the title shortened when the name would pass 255 bytes (FR-NO-17). A drawing's copy ends
- * with `.excalidraw` instead, so it stays a drawing (UC-16 AF-01).
- */
-export function conflictCopyName(
-  title: string,
-  device: string,
-  date: string,
-  siblings: readonly string[],
-  extension: '.md' | typeof DRAWING_EXTENSION = '.md',
-): string {
-  for (let n = 1; ; n++) {
-    const tail = ` (conflict copy from ${device}, ${date})${n === 1 ? '' : ` ${String(n)}`}${extension}`;
-    let head = title;
-    while (head !== '' && utf8Bytes(head + tail) > MAX_NAME_BYTES) {
-      head = Array.from(head).slice(0, -1).join('');
-    }
-    const name = head + tail;
-    if (!isNameTaken(name, siblings)) {
-      return extension === '.md' ? checkNoteName(name, siblings) : checkDrawingName(name, siblings);
-    }
-  }
 }
 
 /** Extensions of files a link may lead to that are not notes: a missing one is not offered as a note to create. */
@@ -896,7 +853,7 @@ export class Notes {
     try {
       for (let attempt = 1; ; attempt++) {
         try {
-          const back = itemId === null ? null : await this.saveOutOfTrash(itemId, path, base, next);
+          const back = itemId === null ? null : await this.saveOutOfTrash(itemId, path, base, next, by);
           if (back !== null) {
             return back;
           }
@@ -925,15 +882,18 @@ export class Notes {
     path: string,
     base: NoteDocument,
     next: NoteDocument,
+    by: string,
   ): Promise<NoteSaveResult | null> {
     const item = await this.options.sync.item(itemId);
     if (item?.trashedAt == null || item.kind !== 'note' || sameBytes(next.bytes, base.bytes)) {
       return null;
     }
     const trashed = NoteDocument.decode(item.body);
-    const document = sameBytes(item.body, base.bytes)
-      ? next
-      : trashed.withText(mergeText(base.text, next.text, trashed.text).text);
+    const unchanged = sameBytes(item.body, base.bytes);
+    const merged = unchanged ? next.text : mergeText(base.text, next.text, trashed.text);
+    // Where the same lines changed on both sides, the note comes back with what was typed, and the version deleted
+    // beside it as a conflict copy (FR-SY-05).
+    const document = unchanged || merged === null ? next : trashed.withText(merged);
     await this.options.sync.save({
       itemId,
       kind: 'note',
@@ -942,6 +902,10 @@ export class Notes {
       trashedAt: null,
       expectedBody: item.body,
     });
+    if (merged === null) {
+      const conflictCopy = await this.writeConflictCopy(await this.options.vault(), path, item.body, by);
+      return { outcome: 'conflict-copy', document, conflictCopy };
+    }
     return { outcome: document === next ? 'saved' : 'merged', document };
   }
 
@@ -960,8 +924,8 @@ export class Notes {
       return { outcome: 'reloaded', document: current };
     }
     const merged = mergeText(base.text, next.text, current.text);
-    if (!merged.conflicted) {
-      const document = current.withText(merged.text);
+    if (merged !== null) {
+      const document = current.withText(merged);
       if (document !== current) {
         await this.write(vault, path, document.bytes, current.bytes);
       }
@@ -1009,8 +973,9 @@ export class Notes {
   }
 
   /**
-   * Writes `body` as a conflict copy beside the note at `path` (FR-SY-05, UC-16): `<note> (conflict copy from <by>,
-   * <date>).md`, numbered when that is taken, a new note that syncs like any other. Answers its path.
+   * Keeps `body`, the version `by` wrote, as a conflict copy beside the note, drawing or attachment at `path` (UC-16,
+   * FR-SY-05, FR-SY-07), through the sync engine's one way of making them, which names it among the item's and the vault
+   * folder's files there; in the item's content key. Answers its path.
    */
   private async writeConflictCopy(
     vault: VaultStore,
@@ -1021,23 +986,20 @@ export class Notes {
   ): Promise<string> {
     const slash = path.lastIndexOf('/');
     const folder = slash === -1 ? '' : path.slice(0, slash);
-    const siblings = (await vault.list(folder === '' ? undefined : folder)).map(
-      (entry) => entry.path.slice(folder === '' ? 0 : folder.length + 1).split('/')[0] ?? '',
-    );
-    const date = (this.options.clock ?? systemClock).now().toISOString().slice(0, 10);
-    const name =
-      kind === DRAWING_KIND
-        ? conflictCopyName(
-            path.slice(slash + 1, -DRAWING_EXTENSION.length),
-            safeDeviceName(by),
-            date,
-            siblings,
-            DRAWING_EXTENSION,
-          )
-        : conflictCopyName(noteTitle(path), safeDeviceName(by), date, siblings);
-    const copy = folder === '' ? name : `${folder}/${name}`;
-    await this.options.sync.save({ kind, name: copy, body });
-    return copy;
+    const taken = (await vault.list(folder === '' ? undefined : folder))
+      .map((entry) => entry.path.slice(slash + 1))
+      .filter((name) => !name.includes('/'));
+    const itemId = await (await this.options.items()).itemAt(path);
+    const contentKeyId = itemId === null ? undefined : (await this.options.sync.item(itemId))?.contentKeyId;
+    const copy = await this.options.sync.saveConflictCopy({
+      of: path,
+      kind,
+      body,
+      by,
+      ...(contentKeyId === undefined ? {} : { contentKeyId }),
+      taken,
+    });
+    return copy.name;
   }
 
   /** This device's writing mode and toolbar (FR-NO-07); the defaults for what was never chosen. */

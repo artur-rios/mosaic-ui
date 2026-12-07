@@ -17,8 +17,7 @@ import {
 import type { LiveConnection, Unsubscribe } from '../remotes/live-connection';
 import type { ItemRevision, Remote } from '../remotes/remote';
 import { randomUuid } from '../vault/content-keys';
-import { ATTACHMENT_KIND } from '../notes/attachments';
-import { DRAWING_KIND } from '../notes/drawings';
+import { conflictCopyDate, conflictCopyPath } from '../notes/conflict-copies';
 import { decryptItem, encryptItem, encryptedItemSize, ItemUnreadableError, type ItemPlaintext } from './item-envelope';
 import { BUILT_IN_ITEM_KINDS, mergeItems, mergeTrashedAt, overruledDeletion, type ItemKinds } from './item-merge';
 import { checkRevision } from './revision-check';
@@ -102,6 +101,23 @@ export interface ItemChangeInput {
    * and the save is refused with ItemChangedError so the caller merges it first.
    */
   expectedBody?: Uint8Array;
+}
+
+/** Another version of an item, to keep beside it as a conflict copy (UC-16, FR-SY-05, FR-SY-07). */
+export interface ConflictCopyInput {
+  /** The item's name: the vault path of the note, drawing or attachment the copy goes beside. */
+  of: string;
+  kind: string;
+  /** The other version's bytes, as they are. */
+  body: Uint8Array;
+  /** The device whose version it is, which the copy is named after: the one that signed it, or another app. */
+  by: string;
+  /** The item's content key, so the copy stays where the item is; the personal key when absent. */
+  contentKeyId?: string;
+  /** Whether the copy is in the Trash: it follows the item. */
+  trashedAt?: Date | null;
+  /** The names in the item's folder that no item holds (other apps' files), which the copy's name must not take. */
+  taken?: readonly string[];
 }
 
 /** Another device's change was applied to an item, or merged into this device's (UC-15 step 4, AF-01). */
@@ -212,19 +228,6 @@ function isSignedOut(error: unknown): boolean {
 
 function isOffline(error: unknown): boolean {
   return error instanceof RemoteUnavailableError || error instanceof RemoteTimeoutError;
-}
-
-/**
- * The name of an item's conflict copy (UC-16): `<name> <tag>`, the tag before an attachment's or a drawing's extension,
- * so the copy stays a file of its type in the vault folder.
- */
-function conflictCopyItemName(item: LocalItem, tag: string): string {
-  const slash = item.name.lastIndexOf('/');
-  const dot = item.name.lastIndexOf('.');
-  if ((item.kind === ATTACHMENT_KIND || item.kind === DRAWING_KIND) && dot > slash + 1) {
-    return `${item.name.slice(0, dot)} ${tag}${item.name.slice(dot)}`;
-  }
-  return `${item.name} ${tag}`;
 }
 
 function plaintextOf(item: LocalItem): ItemPlaintext {
@@ -388,6 +391,60 @@ export class SyncEngine {
     };
     await items.put(item);
     return item;
+  }
+
+  /**
+   * Keeps another version of an item beside it as a conflict copy (UC-16 step 1, FR-SY-05, FR-SY-07), the one way every
+   * conflict copy is made, by this engine's merge and by the editor or the canvas taking in a change made on disk: a new
+   * item of the same kind, named after the item, the device `by` and today's date, in the item's folder, free among the
+   * items and the `taken` names there, which waits to upload and syncs like any file. Answers the copy as saved.
+   * VaultLockedError without the vault's keys.
+   */
+  async saveConflictCopy(input: ConflictCopyInput): Promise<LocalItem> {
+    const ring = await this.options.keys();
+    if (ring === null) {
+      throw new VaultLockedError();
+    }
+    const items = await this.options.items();
+    const copy = await this.conflictCopy(items, ring.personalKeyId, input);
+    if (!ring.keys.has(copy.contentKeyId)) {
+      throw new ContentKeyUnavailableError();
+    }
+    await this.locked(copy.itemId, () => items.put(copy));
+    await this.publish({ pending: await items.countPending() });
+    this.schedulePush();
+    return copy;
+  }
+
+  /** The new item a conflict copy is (`saveConflictCopy`): named, keyed and waiting to upload, not stored yet. */
+  private async conflictCopy(
+    items: SyncItems,
+    personalKeyId: string | null,
+    { of, kind, body, by, contentKeyId, trashedAt = null, taken = [] }: ConflictCopyInput,
+  ): Promise<LocalItem> {
+    const folder = of.slice(0, of.lastIndexOf('/') + 1);
+    const siblings = (await items.states())
+      .map((item) => item.name)
+      .filter((name) => name.startsWith(folder) && !name.slice(folder.length).includes('/'))
+      .map((name) => name.slice(folder.length));
+    const keyId = contentKeyId ?? personalKeyId;
+    if (keyId === null) {
+      throw new ContentKeyUnavailableError();
+    }
+    return {
+      itemId: this.newId(),
+      kind,
+      contentKeyId: keyId,
+      name: conflictCopyPath(of, by, conflictCopyDate(this.clock.now()), [...siblings, ...taken]),
+      body: body.slice(),
+      trashedAt,
+      revision: null,
+      base: null,
+      pending: true,
+      changedAt: this.clock.now(),
+      rejection: null,
+      failure: null,
+    };
   }
 
   /**
@@ -837,9 +894,12 @@ export class SyncEngine {
 
   /**
    * Merges this device's waiting change `local` with another device's `revision` (AF-01, FR-SY-04): a merged item stays
-   * queued on the new base; a conflict copy keeps the other device's version as the item and this device's as a new
-   * item, queued, for the User to resolve (UC-16). Whether it is in the Trash merges by `mergeTrashedAt` (UC-50): a
-   * change wins over a deletion; a conflict copy follows the item, in the Trash or out of it.
+   * queued on the new base. Where both changed the same lines of a note, or both changed a file (FR-SY-05, FR-SY-07),
+   * this device's version stays in the item, queued on the other's revision, and the other's is kept beside it as a
+   * conflict copy named after the device that signed it (UC-16), a new item queued too: this device uploads both, and
+   * the others take both as they are, so every device ends with the same item and the one copy. Whether it is in the
+   * Trash merges by `mergeTrashedAt` (UC-50): a change wins over a deletion; a conflict copy follows the item, in the
+   * Trash or out of it.
    */
   private async merge(local: LocalItem, revision: ItemRevision, theirs: ItemPlaintext, signer: string, work: Work) {
     const items = await this.options.items();
@@ -857,7 +917,7 @@ export class SyncEngine {
     const theirSide = { ...theirs, trashedAt: revision.trashedAt };
     const trashedAt = mergeTrashedAt(trashBase, local, theirSide);
     const overruled = overruledDeletion(trashBase, local, theirSide);
-    let merged = mergeItems(strategy, base, plaintextOf(local), theirs, { ours: 'this device', theirs: signer });
+    let merged = mergeItems(strategy, base, plaintextOf(local), theirs);
     if (merged.outcome === 'conflict-copy' && overruled !== null && local.kind === theirs.kind) {
       // A file one side deleted and the other changed (UC-50): the change wins, whole; there is nothing to keep twice.
       const named = mergeItems('name', base, plaintextOf(local), theirs);
@@ -865,6 +925,10 @@ export class SyncEngine {
         merged = { ...named, item: { ...named.item, body: overruled === 'ours' ? theirs.body : local.body } };
       }
     }
+    const onTheirs = {
+      revision: revision.revision,
+      base: { name: theirs.name, body: theirs.body, trashedAt: revision.trashedAt },
+    };
     if (merged.outcome === 'merged') {
       work.merged += 1;
       await items.put({
@@ -873,8 +937,7 @@ export class SyncEngine {
         name: merged.item.name,
         body: merged.item.body,
         trashedAt,
-        revision: revision.revision,
-        base: { name: theirs.name, body: theirs.body, trashedAt: revision.trashedAt },
+        ...onTheirs,
         pending: !(
           merged.item.name === theirs.name &&
           sameBytes(merged.item.body, theirs.body) &&
@@ -885,36 +948,35 @@ export class SyncEngine {
       return;
     }
     work.conflictCopies += 1;
-    await this.apply(revision, theirs, trashedAt);
-    const ownId = await this.ownId();
-    const own = (await this.devices(false)).devices.find((device) => device.id === ownId);
-    const date = this.clock.now().toISOString().slice(0, 10);
-    await items.put({
-      ...local,
-      itemId: this.newId(),
-      name: conflictCopyItemName(local, `(conflict copy from ${own?.name ?? 'this device'}, ${date})`),
+    await items.put({ ...local, name: merged.name, trashedAt, ...onTheirs, pending: true, rejection: null });
+    const ring = await this.options.keys();
+    const copy = await this.conflictCopy(items, ring?.personalKeyId ?? null, {
+      of: merged.name,
+      kind: theirs.kind,
+      body: theirs.body,
+      by: signer,
+      contentKeyId: revision.contentKeyId,
       trashedAt,
-      revision: null,
-      base: null,
-      pending: true,
-      changedAt: this.clock.now(),
-      rejection: null,
-      failure: null,
     });
-  }
-
-  private async ownId(): Promise<string | null> {
-    return (await this.options.device())?.id ?? null;
+    await this.locked(copy.itemId, () => items.put(copy));
   }
 
   // Pushing ---------------------------------------------------------------------------------------------------------
 
+  /** Uploads every queued change, those queued meanwhile too (a merge's conflict copy), each tried once. */
   private async pushWith(ring: ContentKeyRing, device: SigningDevice, work: Work): Promise<void> {
     const items = await this.options.items();
-    for (const queued of await items.pending()) {
-      const outcome = await this.upload(ring, device, queued, work);
-      if (outcome === 'stop') {
-        break;
+    const tried = new Set<string>();
+    for (;;) {
+      const queued = (await items.pending()).filter((item) => !tried.has(item.itemId));
+      if (queued.length === 0) {
+        return;
+      }
+      for (const item of queued) {
+        tried.add(item.itemId);
+        if ((await this.upload(ring, device, item, work)) === 'stop') {
+          return;
+        }
       }
     }
   }

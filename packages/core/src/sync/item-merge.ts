@@ -3,12 +3,12 @@ import { DRAWING_KIND } from '../notes/drawings';
 import { PIN_KIND } from '../notes/pins';
 import { mergeFields, readFieldRecord, writeFieldRecord } from './field-merge';
 import type { ItemPlaintext } from './item-envelope';
-import { mergeText, type MergeLabels } from './three-way-merge';
+import { mergeText } from './three-way-merge';
 
 /**
  * How an item merges when two devices changed it (FR-SY-04, UC-15 AF-01): a note's text three-way against the last
  * version both had, a record field by field, an item that is only its name (a folder, UC-20) by its name, and anything
- * else, a file above all, by keeping both, the local one as a conflict copy that the User resolves (UC-16).
+ * else, a file above all, by keeping both, the other device's as a conflict copy that the User resolves (UC-16).
  */
 export type MergeStrategy = 'three-way' | 'fields' | 'name' | 'conflict-copy';
 
@@ -36,9 +36,13 @@ export const BUILT_IN_ITEM_KINDS: ItemKinds = itemKinds({
 });
 
 export type ItemMerge =
-  | { outcome: 'merged'; item: ItemPlaintext; conflicted: boolean }
-  /** Both versions are kept: the other device's as the item, this device's as a conflict copy (UC-16). */
-  | { outcome: 'conflict-copy' };
+  | { outcome: 'merged'; item: ItemPlaintext }
+  /**
+   * Both versions are kept (FR-SY-05, FR-SY-07): this device's in the item, under `name`, and the other device's beside it
+   * as a conflict copy (UC-16). A note's same lines changed on both sides, a file changed on both, a body the strategy
+   * cannot read, or a kind changed.
+   */
+  | { outcome: 'conflict-copy'; name: string };
 
 const DECODER = new TextDecoder();
 const ENCODER = new TextEncoder();
@@ -64,10 +68,9 @@ export function mergeItems(
   base: ItemPlaintext | null,
   ours: ItemPlaintext,
   theirs: ItemPlaintext,
-  labels?: MergeLabels,
 ): ItemMerge {
   if (ours.kind !== theirs.kind) {
-    return { outcome: 'conflict-copy' };
+    return { outcome: 'conflict-copy', name: ours.name };
   }
   const name = mergedName(base, ours, theirs);
   switch (strategy) {
@@ -76,33 +79,29 @@ export function mergeItems(
         base === null ? '' : DECODER.decode(base.body),
         DECODER.decode(ours.body),
         DECODER.decode(theirs.body),
-        labels,
       );
-      return {
-        outcome: 'merged',
-        item: { kind: ours.kind, name, body: ENCODER.encode(merged.text) },
-        conflicted: merged.conflicted,
-      };
+      return merged === null
+        ? { outcome: 'conflict-copy', name }
+        : { outcome: 'merged', item: { kind: ours.kind, name, body: ENCODER.encode(merged) } };
     }
     case 'fields': {
       const mine = readFieldRecord(ours.body);
       const other = readFieldRecord(theirs.body);
       if (mine === null || other === null) {
-        return { outcome: 'conflict-copy' };
+        return { outcome: 'conflict-copy', name };
       }
       return {
         outcome: 'merged',
         item: { kind: ours.kind, name, body: writeFieldRecord(mergeFields(mine, other)) },
-        conflicted: false,
       };
     }
     case 'name':
-      return { outcome: 'merged', item: { kind: ours.kind, name, body: ours.body }, conflicted: false };
+      return { outcome: 'merged', item: { kind: ours.kind, name, body: ours.body } };
     case 'conflict-copy':
       // The same bytes on both sides (one side only renamed it, or put it in the Trash): one file, nothing to keep twice.
       return sameBytes(ours.body, theirs.body)
-        ? { outcome: 'merged', item: { kind: ours.kind, name, body: ours.body }, conflicted: false }
-        : { outcome: 'conflict-copy' };
+        ? { outcome: 'merged', item: { kind: ours.kind, name, body: ours.body } }
+        : { outcome: 'conflict-copy', name };
   }
 }
 

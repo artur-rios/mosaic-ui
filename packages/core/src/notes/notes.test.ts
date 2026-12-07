@@ -39,18 +39,20 @@ beforeEach(async () => {
   vault = new MemoryVaultStore();
   items = new RecordStoreSyncItems(store, { vault });
   const key = await randomKey();
+  const clock = new FakeClock(new Date('2026-12-05T10:00:00.000Z'));
   engine = new SyncEngine({
     remote: () => new MemoryRemote(),
     items: () => Promise.resolve(items),
     keys: () => Promise.resolve({ keys: new Map([[PERSONAL, key]]), personalKeyId: PERSONAL }),
     device: () => Promise.resolve(null),
+    clock,
   });
   notes = new Notes({
     vault: () => Promise.resolve(vault),
     items: () => Promise.resolve(items),
     sync: engine,
     settings: () => Promise.resolve(store),
-    clock: new FakeClock(new Date('2026-12-05T10:00:00.000Z')),
+    clock,
   });
 });
 
@@ -489,6 +491,29 @@ describe('Notes.open and Notes.save (UC-19)', () => {
     expect(await items.get(copy ?? '')).toMatchObject({ kind: 'note', pending: true });
   });
 
+  it('given the file changed on disk in the lines typed, when saved, then the copy is made through the one conflict-copy path every merge uses (UC-16)', async () => {
+    // Arrange
+    await notes.create({ name: 'List', folder: 'Shopping' });
+    await file('Shopping/List.md', 'milk\n');
+    await file('Shopping/notes from another app.txt', 'x');
+    const { document } = await notes.open('Shopping/List.md');
+    await file('Shopping/List.md', 'bread\n');
+    const saveConflictCopy = vi.spyOn(engine, 'saveConflictCopy');
+
+    // Act
+    await notes.save({ path: 'Shopping/List.md', base: document, next: document.withText('eggs\n'), by: 'Phone' });
+
+    // Assert
+    expect(saveConflictCopy).toHaveBeenCalledWith({
+      of: 'Shopping/List.md',
+      kind: 'note',
+      body: encoder.encode('bread\n'),
+      by: 'Phone',
+      contentKeyId: PERSONAL,
+      taken: ['List.md', 'notes from another app.txt'],
+    });
+  });
+
   it('given a conflict copy of that name already and a device name the vault cannot hold, when another is made, then it takes a free, valid name', async () => {
     // Arrange
     await notes.create({ name: 'List', folder: '' });
@@ -536,6 +561,7 @@ describe('Notes.open and Notes.save (UC-19)', () => {
         rename: engine.rename.bind(engine),
         item: engine.item.bind(engine),
         setTrashed: engine.setTrashed.bind(engine),
+        saveConflictCopy: engine.saveConflictCopy.bind(engine),
       },
       settings: () => Promise.resolve(store),
     });
@@ -677,6 +703,7 @@ describe('Notes attachments (UC-23)', () => {
         rename: engine.rename.bind(engine),
         item: engine.item.bind(engine),
         setTrashed: engine.setTrashed.bind(engine),
+        saveConflictCopy: engine.saveConflictCopy.bind(engine),
         knownItemLimit: () => 100,
       },
       settings: () => Promise.resolve(store),
@@ -702,6 +729,7 @@ describe('Notes attachments (UC-23)', () => {
         rename: engine.rename.bind(engine),
         item: engine.item.bind(engine),
         setTrashed: engine.setTrashed.bind(engine),
+        saveConflictCopy: engine.saveConflictCopy.bind(engine),
         knownItemLimit: () => 1000,
       },
       settings: () => Promise.resolve(store),
@@ -724,6 +752,7 @@ describe('Notes attachments (UC-23)', () => {
         rename: engine.rename.bind(engine),
         item: engine.item.bind(engine),
         setTrashed: engine.setTrashed.bind(engine),
+        saveConflictCopy: engine.saveConflictCopy.bind(engine),
         knownItemLimit: () => remote,
       },
       settings: () => Promise.resolve(store),
