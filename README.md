@@ -126,6 +126,17 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   nothing. Two devices offline that rename one project keep, for each of its name and key, the change made last; two
   projects given one name or key offline are settled as created ones are, the project created first keeping it. An
   agent device cannot rename a project, and the other devices reject any change it makes to one.
+- A board's columns (UC-30): New column on a project's board adds a column before its last one, which keeps what is
+  done, until the board has 8; each column is renamed in its own form, its name unique in the board ignoring case and
+  each refusal said under it, reordered by dragging its name onto another column or with its Move left and Move right
+  buttons, and removed, while the board has more than 2, after the board asks where its work items go when it holds
+  some, suggesting the column to its left (right for the first). Columns are records of the project and sync. Two
+  devices offline that reorder one board keep each one's move; a removed column's record names where its work items
+  went, so a work item another device moved into it offline goes there too, or to the first column when that one is
+  gone. A board merged to more than 8 columns keeps them, adding waiting until it has fewer than 8; one left with fewer
+  than 2 gets back, empty, the column removed last; two columns given one name offline leave it to the one made first,
+  the newer numbered (`Review 2`). An agent device cannot change a board's columns, and the other devices reject any
+  change it makes to one.
 - The Inbox (FR-PJ-03): every vault has one, a normal project named Inbox with the key `inbox`, the columns To do,
   Doing and Done and a Board view, listed first. It can be renamed and given another key, but no other project can
   take the name Inbox or the key `inbox`, even then, and the Inbox can take them back. The device that creates the
@@ -190,6 +201,11 @@ mosaic project create --kind normal "Home renovation"
 mosaic project create --kind issue "Mosaic app" --key app --json
 mosaic project rename app --name "Mosaic" --key mosaic --json
 mosaic project list
+mosaic project column add home Review
+mosaic project column rename home Doing "In progress" --json
+mosaic project column move home Review --to 1
+mosaic project column remove home Review --move-to "To do" --json
+mosaic project column list home
 mosaic trash list
 mosaic trash restore Archive
 mosaic trash restore Projects/Idea.md --json
@@ -424,6 +440,22 @@ project has). A name or key refused exits 2 saying why, as for `project create`;
 other project takes the name Inbox or the key `inbox`, even then (`project-name-reserved`, `project-key-reserved`). An
 unreachable server leaves the change waiting on this device with `projects-out-of-date` and `sync-pending` warnings. An
 agent device cannot rename a project (exit 8, `agent-device-refused`).
+
+`mosaic project column add <project> <name>`, `rename <project> <column> <new-name>`, `move <project> <column> --to
+<position>` and `remove <project> <column> [--move-to <column>]` change the board of the project with the key
+`<project>` as the app does (UC-30), a column named ignoring case: each syncs once first, so the board is the one every
+device left, then once more to upload the change. A column is added before the last one; `--to` is its new position, 1
+for the first; a removed column's work items go first to the column `--move-to` names, or to the one to its left (right
+for the first). The JSON of each holds the board after it, `{"project":{"id","key","name"},"columns":[{"id","name",
+"position","workItems"}]}`, with `"column"` and `"synced"` (and `"previous":{"name"}` for a rename,
+`"previous":{"position"}` for a move), or, for a removal, `"removed":{"id","name"}`, `"movedTo"`, `"movedWorkItems"`
+and `"synced"`. `mosaic project column list <project>` lists the board after one sync (`--json`: the board as above);
+an agent device lists its projects' boards. A board of 8 columns refuses another (`column-limit-reached`), one of 2
+refuses a removal (`column-minimum-reached`), and a name empty or another column's (`column-name-required`,
+`column-name-taken`), a column the board does not have (`column-not-found`), `--move-to` the column itself
+(`column-move-to-itself`) and a position the board does not have (`column-position-invalid`) are refused: each exits 2
+saying why. An unreachable server leaves the change waiting with `projects-out-of-date` and `sync-pending` warnings,
+which name no project or column. An agent device cannot change a board (exit 8, `agent-device-refused`).
 
 `mosaic trash list` lists the Trash after one sync (UC-51), the latest deletion first: each note, drawing, file and
 folder deleted, with its deletion date, the days left before it is purged, 30 days after its deletion by this
