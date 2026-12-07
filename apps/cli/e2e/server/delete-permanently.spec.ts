@@ -12,8 +12,9 @@ import { assertBuilt, mosaic, temporaryFolders } from '../mosaic';
 // deletes the note permanently with `mosaic trash delete --yes`, and empties the Trash with `mosaic trash empty --yes`,
 // each syncing once; after its sync the first CLI holds nothing of them, in its vault folder, its Trash area or its
 // Trash list. Without --yes and with --no-input, nothing is deleted. A note restored on one CLI before the other's
-// deletion reaches the server comes back there instead, and the command says so. A CLI holding an agent device's keys is
-// refused (AF-03). None prints a note's text.
+// deletion reaches the server comes back there instead, and the command says so. A note edited on one CLI offline and
+// deleted permanently on the other meanwhile is kept as a new note when the first syncs (FR-SY-27). A CLI holding an
+// agent device's keys is refused (AF-03). None prints a note's text.
 
 const PASSPHRASE = 'a long and quiet river at night';
 const PASSWORD = 'correct horse battery';
@@ -23,8 +24,8 @@ const folders = temporaryFolders();
 test.beforeAll(assertBuilt);
 test.afterEach(folders.removeAll);
 
-function environment(home: string) {
-  return { MOSAIC_CLI_DATA_DIR: join(home, 'data'), MOSAIC_CLI_KEY_FILE: '1', MOSAIC_CLI_SERVER_URL: WEB_ORIGIN };
+function environment(home: string, serverUrl = WEB_ORIGIN) {
+  return { MOSAIC_CLI_DATA_DIR: join(home, 'data'), MOSAIC_CLI_KEY_FILE: '1', MOSAIC_CLI_SERVER_URL: serverUrl };
 }
 
 /** A CLI of `email`'s account, signed in, holding the vault's keys unless `unlocked` is false. */
@@ -46,7 +47,13 @@ async function cliOf(email: string, unlocked = true) {
   const run = (args: string[]) => mosaic([...args, '--json', '--no-input'], home, { env });
   const edit = (note: string, text: string) =>
     mosaic(['note', 'edit', note, '--stdin', '--json', '--no-input'], home, { env, input: text });
-  return { home, run, edit, vault: join(home, 'data', 'vault'), trash: join(home, 'data', 'trash') };
+  // A loopback port nothing listens on: the server cannot be reached, so the edit waits to upload.
+  const editOffline = (note: string, text: string) =>
+    mosaic(['note', 'edit', note, '--stdin', '--json', '--no-input'], home, {
+      env: environment(home, 'http://127.0.0.1:9'),
+      input: text,
+    });
+  return { home, run, edit, editOffline, vault: join(home, 'data', 'vault'), trash: join(home, 'data', 'trash') };
 }
 
 async function filesIn(folder: string): Promise<string[]> {
@@ -140,6 +147,39 @@ test('given a note restored on one CLI after the other listed it, when the other
   expect(await readFile(join(two.vault, 'Plan.md'), 'utf8')).toBe('the roadmap\n');
   expect((await one.run(['sync'])).exitCode).toBe(0);
   expect(await readFile(join(one.vault, 'Plan.md'), 'utf8')).toBe('the roadmap\n');
+});
+
+test('given a note edited offline on one CLI, when the other deletes it permanently and the first syncs, then the edit is kept as a new note on both', async () => {
+  // Arrange
+  const email = `known.${randomUUID()}@example.com`;
+  await syncingDevice(email, PASSPHRASE, 'create');
+  const one = await cliOf(email);
+  const two = await cliOf(email);
+  expect((await one.run(['note', 'create', 'Plan'])).exitCode).toBe(0);
+  expect((await one.edit('Plan', 'the roadmap\n')).exitCode).toBe(0);
+  expect((await two.run(['sync'])).exitCode).toBe(0);
+  const offline = await one.editOffline('Plan', 'the roadmap, changed on the train\n');
+  expect(offline.exitCode).toBe(0);
+  expect(JSON.parse(offline.stdout)).toMatchObject({ changed: true, synced: false });
+  expect((await two.run(['note', 'delete', 'Plan'])).exitCode).toBe(0);
+  expect((await two.run(['trash', 'delete', 'Plan.md', '--yes'])).exitCode).toBe(0);
+  expect(await filesIn(two.vault)).toEqual([]);
+
+  // Act
+  const synced = await one.run(['sync']);
+  const pulled = await two.run(['sync']);
+
+  // Assert
+  for (const result of [synced, pulled]) {
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout + result.stderr).not.toMatch(/roadmap|train/u);
+  }
+  for (const cli of [one, two]) {
+    expect(await filesIn(cli.vault)).toEqual(['Plan.md']);
+    expect(await readFile(join(cli.vault, 'Plan.md'), 'utf8')).toBe('the roadmap, changed on the train\n');
+    expect(await filesIn(cli.trash)).toEqual([]);
+  }
+  expect(JSON.parse(synced.stdout)).toMatchObject({ pending: 0 });
 });
 
 test('given a CLI holding an agent device keys, when it deletes from or empties the Trash, then it is refused and exits 8 (AF-03)', async () => {

@@ -3,19 +3,24 @@ import { expect, test, type Page } from '@playwright/test';
 import {
   anyHolds,
   createNote,
+  expectNoteText,
   fileTree,
   oneDevice,
+  openNote,
   openNotes,
   syncStatus,
   twoDevices,
   uploadsOf,
+  write,
 } from './support/notes';
 
 // UC-52, deleting permanently, through the web app: a note deleted to the Trash (UC-50) is deleted permanently from the
 // Trash on one device, once the User confirms, and is gone from the Trash of both devices through sync; emptying the
 // Trash, confirmed too, deletes every entry. Offline, the entry leaves the Trash at once and the deletion waits among
 // the changes the sync status counts, then runs once the connection returns, and the other device's Trash follows
-// (AF-01). The server never sees a note's name or text.
+// (AF-01). A note edited on a device offline while the other deletes it permanently is kept as a new note once that
+// device reconnects (FR-SY-27): it stays open there, says it came back, and the other device has it again. The server
+// never sees a note's name or text.
 
 test.use({ serviceWorkers: 'block' });
 test.describe.configure({ timeout: 180_000 });
@@ -144,5 +149,42 @@ test('given a device offline, when it deletes a note permanently, then the entry
   // Assert
   await expect(syncStatus(a)).toContainText('Synced.', LIVE);
   await expect(b.getByText('The Trash is empty.', { exact: true })).toBeVisible(LIVE);
+  await bContext.close();
+});
+
+test('given a note edited on a device offline while the other deletes it permanently, when it reconnects, then the edit is kept as a new note, still open, on both devices', async ({
+  page,
+  browser,
+}) => {
+  // Arrange
+  const { a, b, bContext } = await twoDevices(page, browser);
+  const uploads = uploadsOf(b);
+  await createNote(a, 'Plan', 'the plan\n');
+  await openNote(b, 'Plan', LIVE.timeout);
+  await expectNoteText(b, 'Plan', 'the plan\n', LIVE.timeout);
+  await bContext.setOffline(true);
+  await write(b, 'Plan', 'the plan, edited offline\n');
+  await expect(syncStatus(b)).toContainText('Offline: 1 change waits to upload.', LIVE);
+  await deleteToTrash(a, 'Plan');
+  await openTrash(a);
+  await deletePermanently(a, 'Plan.md');
+  await expect(a.getByText('The Trash is empty.', { exact: true })).toBeVisible();
+  await expect(syncStatus(a)).toContainText('Synced.', LIVE);
+
+  // Act
+  await bContext.setOffline(false);
+
+  // Assert
+  await expect(
+    fileTree(b).getByText('“Plan” came back: you changed it after it was deleted.', { exact: true }),
+  ).toBeVisible(LIVE);
+  await expectNoteText(b, 'Plan', 'the plan, edited offline\n');
+  await expect(syncStatus(b)).toContainText('Synced.', LIVE);
+  await openNotes(a);
+  await openNote(a, 'Plan', LIVE.timeout);
+  await expectNoteText(a, 'Plan', 'the plan, edited offline\n', LIVE.timeout);
+  await openTrash(a);
+  await expect(a.getByText('The Trash is empty.', { exact: true })).toBeVisible();
+  expect(anyHolds(uploads, 'Plan', 'edited offline')).toBe(false);
   await bContext.close();
 });
