@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { AgentDeviceRefusedError } from '../accounts/errors';
 import { loadSodium } from '../crypto/sodium';
@@ -176,6 +176,43 @@ describe('SyncEngine deleting permanently (UC-52)', () => {
     expect(await laptop.trash.list()).toEqual([]);
     expect(shared.remote.calls.some((call) => call.method === 'putItem' || call.method === 'deleteItem')).toBe(false);
   });
+
+  it.each([
+    ['in the Trash', true],
+    ['before it went to the Trash', false],
+  ])(
+    'given a note never uploaded, when deleted permanently while its first upload (%s) is in flight, then the remote ends without it and it does not come back',
+    async (_, trashedFirst) => {
+      // Arrange
+      const shared = await vault();
+      const laptop = await device(shared, 'Laptop');
+      const { itemId } = await laptop.engine.save(note('Draft.md', 'x'));
+      if (trashedFirst) {
+        await laptop.engine.setTrashed(itemId, T);
+      }
+      const putItem = shared.remote.putItem.bind(shared.remote);
+      let deleted: unknown = null;
+      vi.spyOn(shared.remote, 'putItem').mockImplementationOnce(async (upload) => {
+        if (!trashedFirst) {
+          await laptop.engine.setTrashed(itemId, T);
+        }
+        deleted = await laptop.engine.deletePermanently(itemId);
+        return putItem(upload);
+      });
+
+      // Act
+      await laptop.engine.sync();
+      const settled = await laptop.engine.sync();
+
+      // Assert
+      expect(deleted).toMatchObject({ itemId, removed: false });
+      expect(settled).toMatchObject({ pending: 0, state: { status: 'synced' } });
+      expect(await shared.remote.getItem(itemId)).toBeNull();
+      expect(await laptop.items.get(itemId)).toBeNull();
+      expect(await laptop.items.trashed()).toEqual([]);
+      expect(await laptop.trash.list()).toEqual([]);
+    },
+  );
 
   it('given the device offline, when deleted permanently, then the deletion waits, outlives a restart, and runs once the connection returns (AF-01)', async () => {
     // Arrange

@@ -546,3 +546,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   folder cannot be used right now." while a note is being saved or synced: Chromium lists a file's swap file
   (`<name>.crswap`) while it is written and removes it when the write ends, and the vault now leaves swap files out
   and passes over a file or folder removed while it lists them.
+- Deleting permanently, or emptying the Trash, right after an item was created no longer brings the item back: when
+  its first upload was still on its way, the device removed it at once and the upload then put it back here and on the
+  server, so it reappeared in the Trash once read again (UC-52). Its deletion now waits for that upload and is sent.

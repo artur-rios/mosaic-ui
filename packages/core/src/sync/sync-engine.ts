@@ -347,6 +347,8 @@ export class SyncEngine {
   private readonly refusalListeners = new Set<(refusal: DeletionRefusal) => void>();
   /** Set when a deletion was refused as restored meanwhile: the restoring is pulled before the sync ends. */
   private restoredMeanwhile = false;
+  /** The item whose upload is on its way to the remote, if any: it may be there once the upload ends. */
+  private uploading: string | null = null;
   /** The last task holding each item: an item's record is read and written by one task at a time. */
   private readonly itemLocks = new Map<string, Promise<void>>();
   private readonly sessionRejections = new Set<string>();
@@ -594,7 +596,8 @@ export class SyncEngine {
    * Deletes an item in the Trash permanently (UC-52 step 2, FR-TR-04): it leaves the Trash's list at once, and the
    * deletion waits to be sent, as a change does, outliving a restart while the device is offline (AF-01); its Trash
    * change uploads first when it has not yet, since the remote deletes only an item in its Trash. Once the remote
-   * deleted it, the item and its file in the Trash area go. An item never uploaded is removed at once. Null when there
+   * deleted it, the item and its file in the Trash area go. An item never uploaded is removed at once, unless its first
+   * upload is on its way: the remote may hold it once that ends, so its deletion waits to be sent too. Null when there
    * is no such item; ItemNotInTrashError when it is not in the Trash; VaultLockedError without the vault's keys.
    */
   async deletePermanently(itemId: string): Promise<PermanentDeletion | null> {
@@ -611,7 +614,7 @@ export class SyncEngine {
         throw new ItemNotInTrashError();
       }
       const { kind, name } = existing;
-      if (existing.revision === null) {
+      if (existing.revision === null && this.uploading !== itemId) {
         await items.remove(itemId);
         return { itemId, kind, name, removed: true };
       }
@@ -1197,12 +1200,11 @@ export class SyncEngine {
       };
       let revision: string;
       try {
-        revision = await this.options.remote().putItem({
-          ...signed,
-          deviceId: device.id,
-          signature: await signRevision(device.signingPrivateKey, signed),
-        });
+        const signature = await signRevision(device.signingPrivateKey, signed);
+        this.uploading = local.itemId;
+        revision = await this.options.remote().putItem({ ...signed, deviceId: device.id, signature });
       } catch (error) {
+        this.uploading = null;
         if (error instanceof RemoteConflictError) {
           local = await this.refresh(ring, local, work);
           continue;
@@ -1215,6 +1217,7 @@ export class SyncEngine {
         return this.refused(local, error);
       }
       await this.uploaded(local, revision);
+      this.uploading = null;
       this.failureDetails.delete(local.itemId);
       work.pushed += 1;
       if (local.deleting === true) {
