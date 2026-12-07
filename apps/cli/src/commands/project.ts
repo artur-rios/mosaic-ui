@@ -103,8 +103,9 @@ async function settled(opened: OpenedSync, projects: Projects): Promise<void> {
 }
 
 /**
- * Makes the vault's Inbox (FR-PJ-03) on this CLI once it holds the vault's keys, unless the server holds it: its project
- * is found under the identifier every full device derives from the vault key. Made here, it goes up with the next sync,
+ * Makes the vault's Inbox (FR-PJ-03) on this CLI once it holds the vault's keys, unless the vault has it: its project is
+ * looked for on the server under the identifier every full device derives from the vault key, and, not found there, in
+ * the vault read once, as after the vault key was replaced. Made here, it goes up with the next sync,
  * the way the CLI's other changes do; when the server cannot be asked, it is made here all the same, and merges into
  * the one another device may have made. An agent device makes none.
  */
@@ -129,6 +130,9 @@ export async function makeInbox(services: Services, warn: Warn): Promise<void> {
     if ((await remote?.getItem(projectId).catch(() => null)) != null) {
       return;
     }
+    // Not under the identifier derived from today's vault key: read the vault, whose Inbox may have the identifiers of a
+    // vault key replaced since (FR-VK-20). Unreachable, it is made here all the same.
+    await opened.engine.pull().catch(() => undefined);
     await new VaultInbox({
       keys: opened.contentKeys,
       items: () => Promise.resolve(opened.items),

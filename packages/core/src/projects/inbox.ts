@@ -4,6 +4,7 @@ import type { InboxIdentity } from '../vault/inbox-keys';
 import {
   BOARD_COLUMN_KIND,
   PROJECT_KIND,
+  readProjectRecord,
   VIEW_KIND,
   writeBoardColumnRecord,
   writeProjectRecord,
@@ -19,10 +20,18 @@ export const INBOX_KEY = 'inbox';
 // so two devices making it at once upload the same records, and a change made since, on any device, wins its merge.
 const MADE_AT = 0;
 
+/**
+ * Whether the device holds a project marked as the Inbox, whatever its identifier: the vault key it was derived from is
+ * replaced when a full device is removed (FR-VK-20), and the Inbox keeps the items it has.
+ */
+async function holdsAnInbox(items: { ofKind(kind: string): Promise<LocalItem[]> }): Promise<boolean> {
+  return (await items.ofKind(PROJECT_KIND)).some((item) => readProjectRecord(item.body)?.inbox === true);
+}
+
 export interface VaultInboxOptions {
   /** The Inbox's identifiers, its key held and queued: ProjectContentKeys.inbox; null on an agent or locked device. */
   keys: { inbox(): Promise<InboxIdentity | null> };
-  items: () => Promise<{ get(itemId: string): Promise<LocalItem | null> }>;
+  items: () => Promise<{ get(itemId: string): Promise<LocalItem | null>; ofKind(kind: string): Promise<LocalItem[]> }>;
   sync: { save(change: ItemChangeInput): Promise<LocalItem> };
 }
 
@@ -34,7 +43,8 @@ export interface VaultInboxOptions {
  * Its items' identifiers and its key are derived from the vault key (inbox-keys.ts), so devices making it at once, online
  * or not, make the same items, which merge into one, and the same key: the vault never holds two Inboxes. A device that
  * holds the Inbox's project, made here or synced, makes nothing more: the Inbox's columns and view are then the User's to
- * change, and are not made again.
+ * change, and are not made again. Nor does one holding a project marked as the Inbox under other identifiers, as once
+ * the vault key is replaced (FR-VK-20): a device makes the Inbox after reading the vault, so it finds that one.
  */
 export class VaultInbox {
   private chain: Promise<unknown> = Promise.resolve();
@@ -57,7 +67,7 @@ export class VaultInbox {
       return false;
     }
     const items = await this.options.items();
-    if ((await items.get(identity.projectId)) !== null) {
+    if ((await items.get(identity.projectId)) !== null || (await holdsAnInbox(items))) {
       return false;
     }
     const { projectId, keyId: contentKeyId } = identity;

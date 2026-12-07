@@ -544,12 +544,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   device and not yet stored on the server, wrapped by the vault key.
 - The vault's Inbox (FR-PJ-03): every vault has one, a normal project named Inbox, key `inbox`, with the columns To
   do, Doing and Done and a Board view, listed first in the app and by `mosaic project list`; no project can take its
-  name or key. The device that creates the vault makes it; a full device that unlocks, recovers or pairs into a vault
-  without one makes it then, in the app after its first sync, in the CLI unless the server holds it (it uploads with
-  the next sync). An agent device never makes it. Its items' identifiers and its content key are derived from the
-  vault key, so two devices making it at once, offline or not, make the same items, which merge into one Inbox, and
-  the same key: a device whose wrapping of a key the server refuses as taken checks that the server's opens to the
-  same key, and goes on.
+  name or key. The device that creates the vault makes it, before its first sync; a full device that unlocks, recovers
+  or pairs into a vault without one makes it then, in the app after its first sync, in the CLI unless the server holds
+  it or the vault, read once, has one (it uploads with the next sync). An agent device never makes it. Its items'
+  identifiers and its content key are derived from the vault key, so two devices making it at once, offline or not,
+  make the same items, which merge into one Inbox, and the same key: a device whose wrapping of a key the server
+  refuses as taken checks that the server's opens to the same key, and goes on. A device that holds an Inbox under
+  other identifiers, as once the vault key is replaced (FR-VK-20), makes none.
 
 ### Changed
 

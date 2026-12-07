@@ -161,6 +161,32 @@ describe('VaultInbox.ensure (FR-PJ-03)', () => {
     expect(await laptop.items.all()).toEqual(before);
   });
 
+  it('given the vault holds its Inbox under other identifiers, as after its vault key was replaced (FR-VK-20), when it is ensured, then it makes none', async () => {
+    // Arrange
+    const { vault, clock } = await setUp();
+    const laptop = await device(vault, clock);
+    const earlier = new VaultInbox({
+      keys: {
+        inbox: async () => ({
+          ...(await inboxIdentity(await randomKey())),
+          keyId: PROJECT_A_KEY_ID,
+        }),
+      },
+      items: () => Promise.resolve(laptop.items),
+      sync: laptop.engine,
+    });
+    await earlier.ensure();
+    const before = await laptop.items.all();
+
+    // Act
+    const made = await laptop.inbox.ensure();
+
+    // Assert
+    expect(made).toBe(false);
+    expect(await laptop.items.all()).toEqual(before);
+    expect((await laptop.projects.list()).filter((project) => project.inbox)).toHaveLength(1);
+  });
+
   it('given ensured twice at once, when both finish, then one Inbox is made', async () => {
     // Arrange
     const { vault, clock } = await setUp();

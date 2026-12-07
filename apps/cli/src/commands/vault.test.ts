@@ -162,6 +162,21 @@ describe('unlockVault', () => {
     expect((await remote.listContentKeys()).map((key) => key.keyId)).toContain(identity.keyId);
   });
 
+  it('given no Inbox on the server under its derived id, when the CLI unlocks the vault, then it reads the vault first, to find one under other ids (FR-VK-20), and makes it here', async () => {
+    // Arrange
+    const { terminal } = terminalOf({ interactive: false, stdin: `${PASSPHRASE}\n` });
+    const { services, remote } = await setup({ terminal });
+
+    // Act
+    await unlockVault(services, { passphraseStdin: true, input: false }, warnNothing);
+
+    // Assert
+    const methods = remote.calls.map((call) => call.method);
+    expect(methods.indexOf('getItem')).toBeGreaterThanOrEqual(0);
+    expect(methods.indexOf('listChanges')).toBeGreaterThan(methods.indexOf('getItem'));
+    expect(methods).not.toContain('putItem');
+  });
+
   it('given a vault whose Inbox another device made, when the CLI unlocks it, then it makes none, and project list shows that one', async () => {
     // Arrange
     const { terminal } = terminalOf({ interactive: false, stdin: `${PASSPHRASE}\n` });
