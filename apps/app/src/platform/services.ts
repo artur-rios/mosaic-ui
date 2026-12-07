@@ -15,6 +15,9 @@ import {
   loadOrCreateDeviceKeys,
   Notes,
   noPendingUploads,
+  ProjectContentKeys,
+  Projects,
+  RecordStoreContentKeyUploads,
   RecordStoreSyncItems,
   RecordStoreAccountCache,
   removeDeviceData,
@@ -164,6 +167,11 @@ export interface AppServices {
    * note syncs as an item, so there are none without a server, until UC-54 lets a vault be kept on the device.
    */
   readonly notes: (() => Notes) | null;
+  /**
+   * The vault's projects (UC-28): the list, a project's board and creating a project with its own content key. A project
+   * syncs as items, so there are none without a server, until UC-54 lets a vault be kept on the device.
+   */
+  readonly projects: (() => Projects) | null;
   /** Opens the vault's file at `path` with the system (UC-23 AF-03); null where the platform cannot. */
   readonly openFile: ((path: string) => Promise<void>) | null;
   /**
@@ -284,7 +292,7 @@ export function createAppServices({
   platform,
   pendingUploads,
   argon2idLimits,
-  projects,
+  projects: deviceProjects,
   pairingWait,
   liveConnection = serverLiveConnection,
 }: AppServicesOptions): AppServices {
@@ -355,6 +363,12 @@ export function createAppServices({
         onClear: platform.kind === 'web' ? 'delete-files' : 'keep-files',
       }),
   );
+  // The projects' content keys made here (UC-28): kept in secure storage, and wrapped in the device's records until the
+  // server stores them, ahead of the projects' items.
+  const projectKeys = new ProjectContentKeys({
+    storage: secureStorage,
+    uploads: async () => new RecordStoreContentKeyUploads(await recordStore()),
+  });
   // The vault's sync (UC-15) on the configured server: its records in the device's SQLite, its keys in secure storage.
   const sync =
     serverUrl === null
@@ -364,6 +378,7 @@ export function createAppServices({
           remote: () => serverRemote(serverUrl),
           items: syncItems,
           keys: async () => storedKeyRing(await secureStorage()),
+          contentKeys: projectKeys,
           device: async () => storedSigningDevice(await secureStorage()),
         });
   const syncOrNone = sync === null ? undefined : syncHandOff(sync);
@@ -389,6 +404,8 @@ export function createAppServices({
           // A file larger than the account's item limit is refused before it is copied (UC-23 AF-01).
           ...(accountView === null ? {} : { itemLimit: () => accountView.itemLimit() }),
         });
+  // The vault's projects (UC-28), synced as records.
+  const vaultProjects = sync === null ? null : new Projects({ items: syncItems, sync, keys: projectKeys });
   // What signing out, closing the account or an ended session removes from the device's records: the account details
   // kept for the account screen, and the vault's sync records.
   const localData = [
@@ -498,6 +515,7 @@ export function createAppServices({
     live: serverUrl === null ? null : () => liveOf(serverUrl),
     sync,
     notes: notes === null ? null : () => notes,
+    projects: vaultProjects === null ? null : () => vaultProjects,
     openFile:
       platform.openVaultFile === undefined
         ? null
@@ -581,7 +599,7 @@ export function createAppServices({
               // Authenticated, on the same client: the access token is renewed first when it has expired.
               host: () => new ServerPairing(serverClient(serverUrl)),
               keys: async () => new VaultKeyStore(await secureStorage()),
-              projects,
+              projects: deviceProjects,
             }),
     joinByPairing:
       serverUrl === null

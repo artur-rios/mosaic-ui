@@ -1,8 +1,9 @@
-import { useLocation, useNavigate, useSearchParams, type RouteObject } from 'react-router';
+import { useLocation, useNavigate, useParams, useSearchParams, type RouteObject } from 'react-router';
 import { useStore } from 'zustand';
 
 import { AccountScreen } from '../screens/AccountScreen';
 import { AddDeviceScreen } from '../screens/AddDeviceScreen';
+import { BoardScreen } from '../screens/BoardScreen';
 import { CLOSE_ACCOUNT_PATH, CloseAccountScreen } from '../screens/CloseAccountScreen';
 import { DevicesScreen } from '../screens/DevicesScreen';
 import { DrawingScreen } from '../screens/DrawingScreen';
@@ -12,6 +13,7 @@ import { InvitationScreen, VAULT_SETUP_PATH } from '../screens/InvitationScreen'
 import { NotFoundScreen } from '../screens/NotFoundScreen';
 import { NotesScreen } from '../screens/NotesScreen';
 import { PairDeviceScreen } from '../screens/PairDeviceScreen';
+import { ProjectsScreen } from '../screens/ProjectsScreen';
 import {
   ACCOUNT_PATH,
   ADD_DEVICE_PATH,
@@ -22,6 +24,8 @@ import {
   NOTES_PATH,
   PAIR_DEVICE_PATH,
   PRIVACY_PATH,
+  projectPathOf,
+  PROJECTS_PATH,
   RECOVER_VAULT_PATH,
   SETTINGS_PATH,
   TRASH_PATH,
@@ -150,6 +154,20 @@ function DrawingRoute() {
   );
 }
 
+/** The projects (UC-28): a project created, or chosen, opens its board. */
+function ProjectsRoute() {
+  const { stores } = useAppContext();
+  const navigate = useNavigate();
+  return <ProjectsScreen store={stores.projects} onOpen={(key) => void navigate(projectPathOf(key))} />;
+}
+
+/** A project's board (UC-28 step 4), by the key in its path. */
+function BoardRoute() {
+  const { stores } = useAppContext();
+  const { key = '' } = useParams();
+  return <BoardScreen store={stores.board} projectKey={key} />;
+}
+
 function TrashRoute() {
   const { stores } = useAppContext();
   return <TrashScreen store={stores.trash} />;
@@ -185,6 +203,8 @@ export const appRoutes: RouteObject[] = [
       { path: PAIR_DEVICE_PATH, element: <PairDeviceRoute /> },
       { path: NOTES_PATH, element: <NotesRoute /> },
       { path: DRAWING_PATH, element: <DrawingRoute /> },
+      { path: PROJECTS_PATH, element: <ProjectsRoute /> },
+      { path: `${PROJECTS_PATH}/:key`, element: <BoardRoute /> },
       { path: TRASH_PATH, element: <TrashRoute /> },
       { path: SETTINGS_PATH, element: <SettingsRoute /> },
       { path: ACCOUNT_PATH, element: <AccountRoute /> },

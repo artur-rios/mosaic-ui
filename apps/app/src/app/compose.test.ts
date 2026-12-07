@@ -11,6 +11,7 @@ import {
   type DeviceSession,
   type FetchLike,
   type Notes,
+  type Projects,
 } from '@mosaic/core';
 import { FakeLiveConnection, MemoryRemote, MemorySecureStorage } from '@mosaic/core/testing';
 import { describe, expect, it, vi } from 'vitest';
@@ -1040,6 +1041,48 @@ describe('createAppContext: managing devices (UC-14)', () => {
     await context.stores.signOut.getState().start();
     await vi.waitFor(() => {
       expect(context.stores.trash.getState().restored).toBeNull();
+    });
+  });
+
+  it('given no vault, when composed, then there are no projects to show (UC-28)', () => {
+    // Act
+    const context = createAppContext(services(), { storage, systemPrefersDark: false });
+
+    // Assert
+    expect(context.stores.projects.getState().available).toBe(false);
+    expect(context.stores.board.getState().available).toBe(false);
+  });
+
+  it('given a vault, when projects are listed and the device signs out, then the projects are forgotten (UC-28)', async () => {
+    // Arrange
+    const listed = [
+      {
+        id: 'p1',
+        kind: 'Normal',
+        name: 'Home',
+        key: 'home',
+        inbox: false,
+        contentKeyId: 'k',
+        createdAt: 1,
+        openWorkItems: 0,
+      },
+    ];
+    const projects = {
+      list: () => Promise.resolve(listed),
+      board: () => Promise.resolve({ project: listed[0], view: null, columns: [] }),
+    } as unknown as Projects;
+    const context = createAppContext(services({ projects: () => projects }), { storage, systemPrefersDark: false });
+    await context.stores.projects.getState().load();
+    await context.stores.board.getState().open('home');
+
+    // Act
+    await context.stores.signOut.getState().start();
+
+    // Assert
+    expect(context.stores.projects.getState().available).toBe(true);
+    await vi.waitFor(() => {
+      expect(context.stores.projects.getState().projects).toBeNull();
+      expect(context.stores.board.getState().board).toBeNull();
     });
   });
 

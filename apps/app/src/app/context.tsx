@@ -4,6 +4,7 @@ import type { StoreApi } from 'zustand/vanilla';
 
 import type { AccountState } from '../stores/account-store';
 import type { AddDeviceState } from '../stores/add-device-store';
+import type { BoardState } from '../stores/board-store';
 import type { ChangePassphraseState } from '../stores/change-passphrase-store';
 import type { CloseAccountState } from '../stores/close-account-store';
 import type { DevicesState } from '../stores/devices-store';
@@ -13,6 +14,7 @@ import type { ImageExportState } from '../stores/image-export-store';
 import type { NotesState } from '../stores/notes-store';
 import type { PairDeviceState } from '../stores/pair-device-store';
 import type { PasswordResetState } from '../stores/password-reset-store';
+import type { ProjectsState } from '../stores/projects-store';
 import type { SearchState } from '../stores/search-store';
 import type { RegistrationState } from '../stores/registration-store';
 import type { SessionState } from '../stores/session-store';
@@ -56,6 +58,10 @@ export interface AppStores {
   imageExport: StoreApi<ImageExportState>;
   /** The Trash (UC-51): listing what was deleted, and restoring it. */
   trash: StoreApi<TrashState>;
+  /** The projects (UC-28): the list, and creating a project. */
+  projects: StoreApi<ProjectsState>;
+  /** The project's board open (UC-28 step 4). */
+  board: StoreApi<BoardState>;
 }
 
 export interface AppContextValue {

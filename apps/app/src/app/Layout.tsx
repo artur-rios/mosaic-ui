@@ -3,7 +3,7 @@ import { Link, Navigate, Outlet, useLocation } from 'react-router';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
-import { ACCOUNT_PATH, NOTES_PATH, SETTINGS_PATH, TRASH_PATH } from '../screens/paths';
+import { ACCOUNT_PATH, NOTES_PATH, PROJECTS_PATH, SETTINGS_PATH, TRASH_PATH } from '../screens/paths';
 import { SIGN_IN_PATH } from '../screens/SignInScreen';
 import type { CloseAccountState } from '../stores/close-account-store';
 import type { SessionState } from '../stores/session-store';
@@ -79,6 +79,9 @@ export function Layout() {
           <>
             <Link to={NOTES_PATH} className="shell-notes">
               Notes
+            </Link>
+            <Link to={PROJECTS_PATH} className="shell-projects">
+              Projects
             </Link>
             <Link to={TRASH_PATH} className="shell-trash">
               Trash
