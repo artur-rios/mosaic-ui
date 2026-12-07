@@ -314,7 +314,8 @@ function timeLeft(entry: TrashReportEntry): string {
   if (entry.expired) {
     return 'purged soon';
   }
-  return entry.daysLeft === 0 ? 'purged today' : `${plural(entry.daysLeft, 'day')} left`;
+  // The purge runs once a day (UC-53), so an entry whose 30 days end today may go only tomorrow: its last day.
+  return entry.daysLeft === 0 ? 'last day' : `${plural(entry.daysLeft, 'day')} left`;
 }
 
 export function formatTrash(report: TrashReport, timeZone?: string): string {

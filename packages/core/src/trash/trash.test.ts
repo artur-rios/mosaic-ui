@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { FOLDER_KIND, type ItemSummary } from '../sync/sync-items';
 import {
   findTrashEntry,
+  purgeDue,
   TRASH_DAYS,
   TRASH_LISTED_KINDS,
   TrashEntryAmbiguousError,
@@ -90,6 +91,26 @@ describe('trashTimeLeft (FR-TR-02)', () => {
     // Assert
     expect(left.purgeAt).toEqual(at('2027-02-13T09:00:00.000Z'));
     expect(left.daysLeft).toBe(30);
+  });
+});
+
+describe('purgeDue (FR-TR-06, FR-TR-07)', () => {
+  it.each([
+    ['30 days to the millisecond', '2027-02-13T09:00:00.000Z', false],
+    ['30 days and a millisecond', '2027-02-13T09:00:00.001Z', true],
+    ['29 days', '2027-02-12T09:00:00.000Z', false],
+    ['45 days', '2027-02-28T09:00:00.000Z', true],
+  ])('given an item in the Trash for %s (at %s), when checked, then whether it is due is %s', (_case, now, due) => {
+    // Act & Assert
+    expect(purgeDue(T, at(now))).toBe(due);
+  });
+
+  it('given a trash time written in another time zone, when checked, then only the instant counts', () => {
+    // Arrange: the same instant as T, a millisecond earlier, written at UTC-05:00.
+    const trashedAt = at('2027-01-14T03:59:59.999-05:00');
+
+    // Act & Assert
+    expect(purgeDue(trashedAt, at('2027-02-13T09:00:00.000Z'))).toBe(true);
   });
 });
 

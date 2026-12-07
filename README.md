@@ -374,8 +374,9 @@ deletion waiting with a `sync-pending` warning. An agent device cannot delete (e
 
 `mosaic trash list` lists the Trash after one sync (UC-51), the latest deletion first: each note, drawing, file and
 folder deleted, with its deletion date, the days left before it is purged, 30 days after its deletion by this
-computer's calendar ("purged today" on the last day, "purged soon" once the 30 days are over), and its id. A folder
-deleted with what was in it is one entry, with how many files and folders went with it (`--json`:
+computer's calendar ("last day" on the last day, "purged soon" once the 30 days are over and until the daily purge
+runs), and its id. A folder deleted with what was in it is one entry, with how many files and folders went with it
+(`--json`:
 `{"entries":[{"id","kind","path","trashedAt","purgeAt","daysLeft","expired","files","folders"}]}`, `files` and
 `folders` the paths that went). `mosaic trash restore <entry>` puts one back where it was, named by its id or by the
 path it was deleted from, in any case: the folders it was in are made again when they are gone, a folder comes back

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { AgentDeviceRefusedError } from '../accounts/errors';
 import { loadSodium } from '../crypto/sodium';
@@ -176,6 +176,43 @@ describe('SyncEngine deleting permanently (UC-52)', () => {
     expect(await laptop.trash.list()).toEqual([]);
     expect(shared.remote.calls.some((call) => call.method === 'putItem' || call.method === 'deleteItem')).toBe(false);
   });
+
+  it.each([
+    ['in the Trash', true],
+    ['before it went to the Trash', false],
+  ])(
+    'given a note never uploaded, when deleted permanently while its first upload (%s) is in flight, then the remote ends without it and it does not come back',
+    async (_, trashedFirst) => {
+      // Arrange
+      const shared = await vault();
+      const laptop = await device(shared, 'Laptop');
+      const { itemId } = await laptop.engine.save(note('Draft.md', 'x'));
+      if (trashedFirst) {
+        await laptop.engine.setTrashed(itemId, T);
+      }
+      const putItem = shared.remote.putItem.bind(shared.remote);
+      let deleted: unknown = null;
+      vi.spyOn(shared.remote, 'putItem').mockImplementationOnce(async (upload) => {
+        if (!trashedFirst) {
+          await laptop.engine.setTrashed(itemId, T);
+        }
+        deleted = await laptop.engine.deletePermanently(itemId);
+        return putItem(upload);
+      });
+
+      // Act
+      await laptop.engine.sync();
+      const settled = await laptop.engine.sync();
+
+      // Assert
+      expect(deleted).toMatchObject({ itemId, removed: false });
+      expect(settled).toMatchObject({ pending: 0, state: { status: 'synced' } });
+      expect(await shared.remote.getItem(itemId)).toBeNull();
+      expect(await laptop.items.get(itemId)).toBeNull();
+      expect(await laptop.items.trashed()).toEqual([]);
+      expect(await laptop.trash.list()).toEqual([]);
+    },
+  );
 
   it('given the device offline, when deleted permanently, then the deletion waits, outlives a restart, and runs once the connection returns (AF-01)', async () => {
     // Arrange
@@ -625,5 +662,128 @@ describe('SyncEngine keeping a change a permanent deletion met (UC-52, FR-SY-27)
 
     // Assert
     expect(await phone.items.all()).toEqual([]);
+  });
+});
+
+describe('SyncEngine after the daily purge (UC-53)', () => {
+  const DAY = 86_400_000;
+  const read = (body: Uint8Array | undefined) => new TextDecoder().decode(body);
+
+  /** What the server's job does once a day: deletes what has been in the Trash more than 30 days, asked by no device. */
+  const purge = ({ remote, clock }: Vault) => remote.purgeTrash(new Date(clock.now().getTime() - 30 * DAY));
+
+  it('given a note in the Trash on both devices for more than 30 days, when the purge deletes it and both sync, then neither holds anything of it and each hears another device deleted it', async () => {
+    // Arrange
+    const { shared, laptop, phone, itemId } = await trashedOnBoth();
+    shared.clock.advance(31 * DAY);
+    const heard: [string, RemoteChange][] = [];
+    laptop.engine.onRemoteChange((change) => heard.push(['laptop', change]));
+    phone.engine.onRemoteChange((change) => heard.push(['phone', change]));
+
+    // Act
+    const purged = purge(shared);
+    await laptop.engine.sync();
+    await phone.engine.sync();
+
+    // Assert
+    expect(purged).toEqual([itemId]);
+    for (const each of [laptop, phone]) {
+      expect(await each.items.get(itemId)).toBeNull();
+      expect(await each.trash.list()).toEqual([]);
+      expect(await each.vault.list()).toEqual([]);
+    }
+    const deleted = {
+      itemId,
+      kind: 'note',
+      name: 'Projects/Idea.md',
+      by: 'another device',
+      trashed: true,
+      cameBack: false,
+      deleted: true,
+    };
+    expect(heard).toEqual([
+      ['laptop', deleted],
+      ['phone', deleted],
+    ]);
+    expect(shared.remote.calls.filter((call) => call.method === 'deleteItem')).toEqual([]);
+  });
+
+  it('given a note in the Trash for less than 30 days, when the purge runs and both sync, then it stays in both Trash areas', async () => {
+    // Arrange
+    const { shared, laptop, phone, itemId } = await trashedOnBoth();
+    shared.clock.advance(29 * DAY);
+
+    // Act
+    const purged = purge(shared);
+    await laptop.engine.sync();
+    await phone.engine.sync();
+
+    // Assert
+    expect(purged).toEqual([]);
+    for (const each of [laptop, phone]) {
+      expect(await each.items.get(itemId)).toMatchObject({ trashedAt: T });
+      expect(await each.trash.list()).toHaveLength(1);
+    }
+  });
+
+  /** A note both devices hold; the laptop puts it in the Trash and syncs while the phone, offline, keeps it. */
+  async function trashedWhileThePhoneWasAway() {
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const phone = await device(shared, 'Phone');
+    const { itemId } = await laptop.engine.save(note('Projects/Idea.md', '# Idea\n'));
+    await laptop.engine.sync();
+    await phone.engine.sync();
+    await laptop.engine.setTrashed(itemId, T);
+    await laptop.engine.sync();
+    return { shared, laptop, phone, itemId };
+  }
+
+  it('given a note edited on a device away for more than 30 days, when the feed says the purge deleted it, then the edit is kept as a new item at its path (FR-SY-28)', async () => {
+    // Arrange
+    const { shared, laptop, phone, itemId } = await trashedWhileThePhoneWasAway();
+    await phone.engine.save({ ...note('Projects/Idea.md', '# Idea, edited away\n'), itemId });
+    shared.clock.advance(31 * DAY);
+    purge(shared);
+    const heard: RemoteChange[] = [];
+    phone.engine.onRemoteChange((change) => heard.push(change));
+
+    // Act
+    const report = await phone.engine.sync();
+    await laptop.engine.sync();
+
+    // Assert
+    expect(report.state).toMatchObject({ status: 'synced', pending: 0 });
+    expect(await phone.items.get(itemId)).toBeNull();
+    const kept = (await phone.items.all()).find((item) => item.name === 'Projects/Idea.md');
+    expect(kept).toMatchObject({ kind: 'note', trashedAt: null, pending: false });
+    expect(kept?.itemId).not.toBe(itemId);
+    expect(await shared.remote.getItem(itemId)).toBeNull();
+    expect(read(await laptop.vault.read('Projects/Idea.md'))).toBe('# Idea, edited away\n');
+    expect(await laptop.trash.list()).toEqual([]);
+    expect(heard.map((change) => [change.keptFrom, change.cameBack, change.by, change.name])).toEqual([
+      [itemId, true, 'another device', 'Projects/Idea.md'],
+    ]);
+  });
+
+  it('given a note edited on a device away for more than 30 days, when its upload meets the purge (410), then the edit is kept as a new item the same way (FR-SY-28)', async () => {
+    // Arrange
+    const { shared, phone, itemId } = await trashedWhileThePhoneWasAway();
+    await phone.engine.save({ ...note('Projects/Idea.md', '# Idea, edited away\n'), itemId });
+    shared.clock.advance(31 * DAY);
+    purge(shared);
+    const heard: RemoteChange[] = [];
+    phone.engine.onRemoteChange((change) => heard.push(change));
+
+    // Act
+    const report = await phone.engine.push();
+
+    // Assert
+    expect(report.state).toMatchObject({ pending: 0 });
+    expect(await phone.items.get(itemId)).toBeNull();
+    const kept = (await phone.items.all()).find((item) => item.name === 'Projects/Idea.md');
+    expect(kept).toMatchObject({ pending: false, trashedAt: null });
+    expect(await shared.remote.getItem(kept?.itemId ?? '')).not.toBeNull();
+    expect(heard.map((change) => [change.keptFrom, change.cameBack])).toEqual([[itemId, true]]);
   });
 });

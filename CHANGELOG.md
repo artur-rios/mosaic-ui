@@ -486,7 +486,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `mosaic note delete` (`drawing delete`, `attachment delete`).
 - Restoring from the Trash (UC-51): Trash, in the header beside Notes, lists every note, drawing, file and folder
   deleted, the latest first, each with its deletion date and the days left before it is purged, 30 days after its
-  deletion by the device's calendar ("1 day left", "Purged today", and "Purged soon" once the 30 days are over and
+  deletion by the device's calendar ("1 day left", "Last day", and "Purged soon" once the 30 days are over and
   until the purge runs), or says the Trash is empty. A folder deleted with what was in it is one entry, such as
   "Folder with 2 files and 1 folder", restored whole. Restore puts an entry back where it was, with no confirmation,
   making again the folders it was in when they are gone; it uploads untrashed, and every device moves its copy back,
@@ -523,6 +523,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   or without a terminal, they need `--yes` (exit 2 otherwise), and an answer other than yes deletes nothing
   (`trash-deletion-cancelled`). An unreachable server leaves the deletion waiting with a `sync-pending` warning. An
   agent device is refused (AF-03).
+- Purging expired Trash items (UC-53): what the server's daily purge deletes, 30 days after it was put in the Trash,
+  leaves every device at its next sync the way a permanent deletion does: from its Trash, or kept as a new item when
+  this device changed it out of the Trash without syncing (FR-SY-28). On its last day an entry of the Trash says "Last
+  day" (`last day` in `mosaic trash list`), not "Purged today": the purge runs once a day and may take it only the next
+  day. In the core, a folder remote can purge its Trash once a day and record the day (UC-53 AF-03); no vault syncs
+  through a folder yet, so nothing calls it until UC-56.
 
 ### Changed
 
@@ -540,3 +546,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   folder cannot be used right now." while a note is being saved or synced: Chromium lists a file's swap file
   (`<name>.crswap`) while it is written and removes it when the write ends, and the vault now leaves swap files out
   and passes over a file or folder removed while it lists them.
+- Deleting permanently, or emptying the Trash, right after an item was created no longer brings the item back: when
+  its first upload was still on its way, the device removed it at once and the upload then put it back here and on the
+  server, so it reappeared in the Trash once read again (UC-52). Its deletion now waits for that upload and is sent.

@@ -395,7 +395,7 @@ describe('formatTrash', () => {
       [
         'Plan.md (note), deleted 2027-01-14, 30 days left. Id n1',
         'Work (folder, with 2 files and 1 folder), deleted 2027-01-14, 1 day left. Id f1',
-        'Sketch.excalidraw (drawing), deleted 2027-01-14, purged today. Id d1',
+        'Sketch.excalidraw (drawing), deleted 2027-01-14, last day. Id d1',
         'scan.png (attachment), deleted 2027-01-14, purged soon. Id a1',
         '',
         'Restore one with `mosaic trash restore <path or id>`.',

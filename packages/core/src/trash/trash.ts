@@ -87,6 +87,14 @@ export function trashTimeLeft(trashedAt: Date, now: Date, timeZone?: string): Tr
   return { purgeAt, daysLeft, expired };
 }
 
+/**
+ * Whether an item put in the Trash at `trashedAt` is due to be purged `now` (FR-TR-06, FR-TR-07): it has been there
+ * more than 30 days, to the millisecond, as the server's purge counts (UC-53). Only instants are compared.
+ */
+export function purgeDue(trashedAt: Date, now: Date): boolean {
+  return now.getTime() - trashedAt.getTime() > TRASH_DAYS * DAY_MS;
+}
+
 /** Whether `path` is `folder` or under it, compared without case (FR-NO-17). */
 function within(path: string, folder: string): boolean {
   const segments = folder.split('/');
