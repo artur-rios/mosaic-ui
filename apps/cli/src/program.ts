@@ -70,6 +70,14 @@ import {
   deleteNote,
   formatDeleted,
 } from './commands/note';
+import {
+  createProject,
+  formatProjectCreated,
+  formatProjects,
+  listProjects,
+  PROJECT_KIND_OPTIONS,
+  type ProjectKindOption,
+} from './commands/project';
 import { formatSync, formatSyncStatus, syncNow, syncStatus } from './commands/sync';
 import {
   deleteFromTrash,
@@ -1011,6 +1019,71 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     )
     .action(async (given: string) => {
       output.result(await deleteFolder(services, warnOf, { folder: given }), formatDeleted);
+    });
+
+  const project = program
+    .command('project')
+    .description("the vault's projects: normal projects of tasks and issue projects of issues (UC-28)");
+
+  project
+    .command('create')
+    .description(
+      'create a project with its key, its own content key, its board and its columns, then sync once (UC-28)',
+    )
+    .addOption(
+      new Option('--kind <kind>', 'a normal project of tasks, or an issue project of issues and milestones')
+        .choices(PROJECT_KIND_OPTIONS)
+        .makeOptionMandatory(),
+    )
+    .argument('<name>', 'its name, unique in the vault ignoring case')
+    .option(
+      '--key <key>',
+      'its key: 1 to 20 lowercase letters, digits and hyphens, unique in the vault; suggested from the name when absent',
+    )
+    .addHelpText(
+      'after',
+      [
+        '',
+        'It syncs once first, so the name and key are checked against the projects every device made. The project gets its',
+        'own content key, which only the devices given the project hold, the columns To do, Doing and Done (Closed for an',
+        'issue project), a Board view and, for an issue project, its issue counter; then it syncs once more to upload them,',
+        'its key first. Unreachable, the project is created here and uploads at the next `mosaic sync`, a warning saying so.',
+        'A name or key two devices gave two projects offline is settled once both sync: the younger project is numbered',
+        '("Work 2", "work-2"). An agent device is refused: only a full device creates a project.',
+        '',
+        'Examples:',
+        '  mosaic project create --kind normal "Home renovation"',
+        '  mosaic project create --kind issue "Mosaic app" --key app --json',
+      ].join('\n'),
+    )
+    .action(async (name: string, options: { kind: ProjectKindOption; key?: string }) => {
+      output.result(
+        await createProject(services, warnOf, {
+          kind: options.kind,
+          name,
+          ...(options.key === undefined ? {} : { key: options.key }),
+        }),
+        formatProjectCreated,
+      );
+    });
+
+  project
+    .command('list')
+    .description('list the projects with their kind, key and open work items, after one sync (UC-28)')
+    .addHelpText(
+      'after',
+      [
+        '',
+        'It syncs once first, so it lists the projects every device made; unreachable, as this device last synced them, a',
+        'warning saying so. The Inbox comes first, then the others by name. An agent device lists its own projects.',
+        '',
+        'Examples:',
+        '  mosaic project list',
+        '  mosaic project list --json',
+      ].join('\n'),
+    )
+    .action(async () => {
+      output.result(await listProjects(services, warnOf), formatProjects);
     });
 
   const trash = program

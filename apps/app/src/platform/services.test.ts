@@ -819,6 +819,32 @@ describe('createAppServices vaultCreation (UC-09)', () => {
     expect(await new VaultKeyStore(await services.secureStorage()).load()).not.toBeNull();
   });
 
+  it('given a signed-in device, when it creates the vault, then the vault has its Inbox with its board (FR-PJ-03)', async () => {
+    // Arrange
+    const fetch = vi.fn<FetchLike>(() =>
+      Promise.resolve(new Response(JSON.stringify({ data: { created: true, contentKeys: 1 } }), { status: 201 })),
+    );
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: BUILD,
+      platform: memoryPlatform('web', { fetch }),
+      argon2idLimits: LIGHT,
+    });
+    await (await services.deviceSessions()).save(stored);
+    const prepared = await services.vaultCreation?.().prepare('a quiet river', 'a quiet river');
+
+    // Act
+    await prepared?.store();
+
+    // Assert
+    await vi.waitFor(async () => {
+      const board = await services.projects?.().board('inbox');
+      expect(board?.project).toMatchObject({ name: 'Inbox', key: 'inbox', kind: 'Normal', inbox: true });
+      expect(board?.columns.map((column) => column.name)).toEqual(['To do', 'Doing', 'Done']);
+      expect(board?.view?.name).toBe('Board');
+    });
+  });
+
   it("given the vault's keys on the device, when it signs out, then they are removed with its session (UC-06)", async () => {
     // Arrange
     const fetch = vi.fn<FetchLike>(() => Promise.resolve(new Response('{}')));
@@ -919,6 +945,27 @@ describe('createAppServices vaultUnlock (UC-10)', () => {
     const held = await new VaultKeyStore(await services.secureStorage()).load();
     expect(held?.personalKeyId).toBe(KEY_ID);
     expect(await services.vaultUnlock?.().holdsKeys()).toBe(true);
+  });
+
+  it('given a signed-in device, when it unlocks a vault without an Inbox, then the vault gets its Inbox (FR-PJ-03)', async () => {
+    // Arrange
+    const { fetch } = await serverWithVault('a quiet river');
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: BUILD,
+      platform: memoryPlatform('web', { fetch }),
+    });
+    await (await services.deviceSessions()).save(stored);
+
+    // Act
+    await services.vaultUnlock?.().unlock('a quiet river');
+
+    // Assert
+    await vi.waitFor(async () => {
+      expect((await services.projects?.().list())?.map(({ name, key, inbox }) => ({ name, key, inbox }))).toEqual([
+        { name: 'Inbox', key: 'inbox', inbox: true },
+      ]);
+    });
   });
 
   it('given no configured server, when composed, then there is no vault to unlock', () => {

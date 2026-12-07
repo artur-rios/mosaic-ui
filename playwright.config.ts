@@ -12,8 +12,10 @@ export default defineConfig({
   testDir: 'apps/app/e2e',
   outputDir: 'apps/app/e2e/.build/test-results',
   globalSetup: './apps/app/e2e/global-setup.ts',
-  // Building mosaic-api's image takes minutes; the journeys themselves, seconds.
-  globalTimeout: 20 * 60_000,
+  // A cap against a hung run, not a budget: it counts the setup, which builds mosaic-api's image in minutes,
+  // and every journey one after another, about 20 minutes on Jenkins at 155 journeys. Each journey has its own
+  // timeout below.
+  globalTimeout: 60 * 60_000,
   timeout: 60_000,
   fullyParallel: false,
   workers: 1,

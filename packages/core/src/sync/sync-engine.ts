@@ -23,7 +23,7 @@ import { conflictCopyDate, conflictCopyPath } from '../notes/conflict-copies';
 import { freeEntryName } from '../notes/entry-names';
 import { decryptItem, encryptItem, encryptedItemSize, ItemUnreadableError, type ItemPlaintext } from './item-envelope';
 import { BUILT_IN_ITEM_KINDS, mergeItems, mergeTrashedAt, overruledDeletion, type ItemKinds } from './item-merge';
-import { checkRevision } from './revision-check';
+import { checkCreation, checkRevision } from './revision-check';
 import { signRevision } from './revision-signature';
 import {
   contentHash,
@@ -40,6 +40,20 @@ export interface ContentKeyRing {
   keys: ReadonlyMap<string, Uint8Array>;
   /** The key of items outside a project, which a new item uses unless it names one; null on an agent device. */
   personalKeyId: string | null;
+}
+
+/**
+ * The projects' content keys as sync needs them (UC-28, FR-VK-15): the keys made here are stored on the remote before
+ * any item, so no item names a key the remote and the other devices do not have; and the keys made on other devices
+ * are read when an item names one this device lacks.
+ */
+export interface ContentKeySync {
+  /** Stores on `remote` the keys made here that wait. */
+  push(remote: Remote): Promise<void>;
+  /** Reads the keys on `remote` this device lacks; answers its keys now, null when it reads none (an agent device). */
+  pull(remote: Remote): Promise<ContentKeyRing | null>;
+  /** Forgets the keys waiting. */
+  clear(): Promise<void>;
 }
 
 /** This device as sync signs with it: its identifier on the remote and its Ed25519 secret key (FR-SY-20). */
@@ -250,6 +264,8 @@ export interface SyncEngineOptions {
   items: () => Promise<SyncItems>;
   /** The vault's content keys on this device; null while it holds none (locked, or signed out). */
   keys: () => Promise<ContentKeyRing | null>;
+  /** The projects' content keys made here, stored before the items, and those made elsewhere, read when needed. */
+  contentKeys?: ContentKeySync;
   /** This device's identifier and signing key; null when it has none (signed out). */
   device: () => Promise<SigningDevice | null>;
   kinds?: ItemKinds;
@@ -352,6 +368,10 @@ export class SyncEngine {
   /** The last task holding each item: an item's record is read and written by one task at a time. */
   private readonly itemLocks = new Map<string, Promise<void>>();
   private readonly sessionRejections = new Set<string>();
+  /** The keys this run learned after it began: made here since, or read from the remote (UC-28). */
+  private readonly laterKeys = new Map<string, Uint8Array>();
+  /** Whether this run read the remote's keys already: once per run. */
+  private keysPulled = false;
   private current: SyncState = { status: 'idle', pending: 0, rejected: 0, failure: null, lastSyncedAt: null };
   private running: Promise<SyncReport> | null = null;
   private queued: Promise<SyncReport> | null = null;
@@ -729,6 +749,7 @@ export class SyncEngine {
   async clear(): Promise<void> {
     this.halt();
     await (await this.options.items()).clear();
+    await this.options.contentKeys?.clear();
     this.sessionRejections.clear();
     this.failureDetails.clear();
     this.deviceList = null;
@@ -833,6 +854,8 @@ export class SyncEngine {
       return { ...nothing(), pending: state.pending, state };
     }
     await this.publish({ status: 'syncing' });
+    this.laterKeys.clear();
+    this.keysPulled = false;
     let status: SyncStatus = 'synced';
     let failed: SyncFailure | null = null;
     let done = nothing();
@@ -984,7 +1007,7 @@ export class SyncEngine {
     }
     let plaintext: ItemPlaintext | null = null;
     if (rejection === null) {
-      const key = ring.keys.get(revision.contentKeyId);
+      const key = await this.keyOf(ring, revision.contentKeyId, 'read');
       if (key === undefined) {
         rejection = 'key-unknown';
       } else {
@@ -998,6 +1021,9 @@ export class SyncEngine {
         }
       }
     }
+    if (rejection === null && plaintext !== null) {
+      rejection = checkCreation(revision, plaintext.kind, devices.devices, devices.removedSigners);
+    }
     if (rejection !== null || plaintext === null) {
       await this.reject(revision.itemId, local, rejection ?? 'unreadable');
       return null;
@@ -1005,6 +1031,31 @@ export class SyncEngine {
     this.sessionRejections.delete(revision.itemId);
     const signer = devices.devices.find((device) => device.id.toLowerCase() === revision.deviceId.toLowerCase());
     return { plaintext, signer: signer?.name ?? ANOTHER_DEVICE };
+  }
+
+  /**
+   * The content key `keyId`: from the run's ring, else from the device's keys now, for a project created since the run
+   * began, else, when it reads an item, from the remote's keys, read once a run, for a project created on another
+   * device (UC-28). Undefined when none has it.
+   */
+  private async keyOf(ring: ContentKeyRing, keyId: string, use: 'read' | 'write'): Promise<Uint8Array | undefined> {
+    const known = ring.keys.get(keyId) ?? this.laterKeys.get(keyId);
+    if (known !== undefined) {
+      return known;
+    }
+    const now = await this.options.keys();
+    let key = now?.keys.get(keyId);
+    if (key === undefined && use === 'read' && this.options.contentKeys !== undefined && !this.keysPulled) {
+      this.keysPulled = true;
+      key = (await this.options.contentKeys.pull(this.options.remote()))?.keys.get(keyId);
+    } else if (key !== undefined && use === 'write') {
+      // Made since the keys were stored at the start of the push: stored now, before the item that names it.
+      await this.options.contentKeys?.push(this.options.remote());
+    }
+    if (key !== undefined) {
+      this.laterKeys.set(keyId, key);
+    }
+    return key;
   }
 
   private async reject(itemId: string, local: LocalItem | null, rejection: DownloadRejection): Promise<void> {
@@ -1152,6 +1203,8 @@ export class SyncEngine {
 
   /** Uploads every queued change, those queued meanwhile too (a merge's conflict copy), each tried once. */
   private async pushWith(ring: ContentKeyRing, device: SigningDevice, work: Work): Promise<void> {
+    // The projects' keys made here first (UC-28): the remote refuses an item under a key it does not hold.
+    await this.options.contentKeys?.push(this.options.remote());
     const items = await this.options.items();
     const tried = new Set<string>();
     for (;;) {
@@ -1176,7 +1229,7 @@ export class SyncEngine {
       return this.sendDeletion(local, work);
     }
     for (let attempt = 0; local !== null && local.pending && attempt <= this.conflictRetries; attempt++) {
-      const key = ring.keys.get(local.contentKeyId);
+      const key = await this.keyOf(ring, local.contentKeyId, 'write');
       if (key === undefined) {
         await this.fail(local, 'key-unknown');
         return 'next';
@@ -1198,10 +1251,22 @@ export class SyncEngine {
         trashedAt: local.trashedAt,
         content,
       };
+      const signature = await signRevision(device.signingPrivateKey, signed);
+      // Marked as uploading under the item's lock: a permanent deletion asked for since the push read the item either
+      // removed it already, and nothing is sent, or finds it uploading and waits for it (UC-52).
+      const sending = local.itemId;
+      const still = await this.locked(sending, async () => {
+        const now = await (await this.options.items()).get(sending);
+        if (now !== null) {
+          this.uploading = sending;
+        }
+        return now !== null;
+      });
+      if (!still) {
+        return 'next';
+      }
       let revision: string;
       try {
-        const signature = await signRevision(device.signingPrivateKey, signed);
-        this.uploading = local.itemId;
         revision = await this.options.remote().putItem({ ...signed, deviceId: device.id, signature });
       } catch (error) {
         this.uploading = null;
