@@ -62,6 +62,8 @@ import {
   formatPinnedNotes,
   pinNote,
   pinnedNotes,
+  noteConflicts,
+  formatNoteConflicts,
   deleteAttachment,
   deleteDrawing,
   deleteFolder,
@@ -755,6 +757,31 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     )
     .action(async () => {
       output.result(await pinnedNotes(services, warnOf), formatPinnedNotes);
+    });
+
+  note
+    .command('conflicts')
+    .description('list the notes, drawings and files with conflict copies beside them, after one sync (UC-16)')
+    .addHelpText(
+      'after',
+      [
+        '',
+        'When two devices changed the same lines of a note, or the same drawing or file, the device that merged kept its',
+        'own version and wrote the other beside it as "<name> (conflict copy from <device>, <date>)". It syncs once first,',
+        "so the copies are the vault's as every device left them, and those its own merge makes are listed; unreachable,",
+        'they are as this device last synced them, a warning saying so. A copy is an ordinary file: compare it with its',
+        'file, edit the file with `mosaic note edit`, then delete the copy to the Trash with `mosaic note delete <copy>`',
+        '(`mosaic drawing delete`, `mosaic attachment delete`); the file is no longer listed once no copy is left. An',
+        'agent device keeps no personal notes: it is refused.',
+        '',
+        'Examples:',
+        '  mosaic note conflicts',
+        '  mosaic note conflicts --json',
+        '  mosaic note delete "Plan (conflict copy from Phone, 2026-12-05)"',
+      ].join('\n'),
+    )
+    .action(async () => {
+      output.result(await noteConflicts(services, warnOf), formatNoteConflicts);
     });
 
   const drawing = program

@@ -11,7 +11,7 @@ import type { DrawingNotice, DrawingState } from '../stores/drawing-store';
 import type { ImageExportState } from '../stores/image-export-store';
 import type { Theme } from '../theme/theme';
 import { ImageExport } from './ImageExport';
-import { describeSaveFailure } from './NotesScreen';
+import { describeConflictCopy, describeSaveFailure } from './NotesScreen';
 
 // Excalidraw loads with the first drawing opened, never with the app: its code, its styles and its fonts are a chunk of
 // their own.
@@ -61,6 +61,7 @@ export function DrawingScreen({
   path,
   theme,
   onClose,
+  onOpenDrawing,
   canvas: Canvas = ExcalidrawCanvas,
   exports,
   exportImage = exportDrawing,
@@ -71,6 +72,8 @@ export function DrawingScreen({
   theme: Theme;
   /** Goes back to where the drawing was opened from. */
   onClose: () => void;
+  /** Opens another drawing in the canvas: a conflict copy of this one (UC-16 AF-01); without it, none is offered. */
+  onOpenDrawing?: (path: string) => void;
   /** The canvas: Excalidraw's, loaded lazily. */
   canvas?: ComponentType<DrawingCanvasProps>;
   /** Exporting the drawing as an image (UC-27); without it, no export is offered. */
@@ -94,6 +97,8 @@ export function DrawingScreen({
   const trash = useStore(store, (state) => state.trash);
   const trashedBy = useStore(store, (state) => state.trashedBy);
   const trashProblem = useStore(store, (state) => state.trashProblem);
+  const copies = useStore(store, (state) => state.copies);
+  const deleteCopy = useStore(store, (state) => state.deleteCopy);
 
   useEffect(() => {
     if (path !== null) {
@@ -211,6 +216,40 @@ export function DrawingScreen({
           </button>
         </div>
       </header>
+      {problem !== null || status !== 'ready' || copies.length === 0 ? null : (
+        // The drawing's conflict copies (UC-16 AF-01): each opens in the canvas as the ordinary drawing it is, to compare
+        // and redraw, and goes to the Trash once resolved.
+        <section aria-label="Conflict copies" className="drawing-conflicts notes-conflicts">
+          <ul>
+            {copies.map((copy) => (
+              <li key={copy.path}>
+                <span>{describeConflictCopy(copy)}</span>
+                {onOpenDrawing === undefined ? null : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void flush().then(() => {
+                        onOpenDrawing(copy.path);
+                      });
+                    }}
+                  >
+                    Open the copy
+                  </button>
+                )}
+                <button
+                  type="button"
+                  title="Move this copy to the Trash"
+                  onClick={() => {
+                    void deleteCopy(copy.path);
+                  }}
+                >
+                  Delete the copy
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {exports === undefined ? null : <ImageExport store={exports} />}
       {trashProblem === null || problem !== null ? null : (
         <p role="alert" className="field-error">

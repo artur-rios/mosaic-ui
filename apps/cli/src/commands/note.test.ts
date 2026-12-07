@@ -1,5 +1,6 @@
 import {
   Notes,
+  conflictCopyDate,
   emptyDrawing,
   AgentDeviceRefusedError,
   AgentKeyStore,
@@ -76,6 +77,8 @@ import {
   deleteFolder,
   deleteNote,
   formatDeleted,
+  formatNoteConflicts,
+  noteConflicts,
 } from './note';
 
 const KEY_ID = 'c3333333-0000-4000-8000-000000000000';
@@ -2273,5 +2276,139 @@ describe('formatDeleted', () => {
     ],
   ] as const)('given %j, when shown, then says %j', (report, message) => {
     expect(formatDeleted({ ...base, ...report, files: [...report.files], folders: [...report.folders] })).toBe(message);
+  });
+});
+
+describe('noteConflicts (UC-16, FR-CL-02)', () => {
+  it("given the same line changed here and on the phone, when the conflicts are listed, then the sync keeps this version in the note and the phone's as one copy beside it, listed here and on the phone; deleting the copy clears it on both (main flow, step 4)", async () => {
+    // Arrange
+    const { cli, phone, services } = await setup();
+    const { itemId } = await phone.engine.save({ kind: 'note', name: 'Plan.md', body: encoder.encode('milk\n') });
+    await phone.engine.sync();
+    await cli.engine.sync();
+    await cli.engine.save({ itemId, kind: 'note', name: 'Plan.md', body: encoder.encode('rye bread\n') });
+    await phone.engine.save({ itemId, kind: 'note', name: 'Plan.md', body: encoder.encode('white bread\n') });
+    await phone.engine.sync();
+    const copy = `Plan (conflict copy from ${PHONE_ID}, ${conflictCopyDate(new Date())}).md`;
+
+    // Act
+    const report = await noteConflicts(services, warn);
+
+    // Assert
+    expect(report).toEqual({
+      files: [{ path: 'Plan.md', kind: 'note', copies: [{ path: copy, device: PHONE_ID, date: copy.slice(-14, -4) }] }],
+    });
+    expect(await text(cli.vault, 'Plan.md')).toBe('rye bread\n');
+    expect(await text(cli.vault, copy)).toBe('white bread\n');
+    await phone.engine.sync();
+    expect(await text(phone.vault, 'Plan.md')).toBe('rye bread\n');
+    expect(await text(phone.vault, copy)).toBe('white bread\n');
+    await deleteNote(services, warn, { note: copy });
+    expect(await noteConflicts(services, warn)).toEqual({ files: [] });
+    await phone.engine.sync();
+    expect((await phone.vault.list()).map((entry) => entry.path)).toEqual(['Plan.md']);
+  });
+
+  it('given changes to different lines here and on the phone, when the conflicts are listed, then they merged and there is none (AF-03)', async () => {
+    // Arrange
+    const { cli, phone, services } = await setup();
+    const { itemId } = await phone.engine.save({ kind: 'note', name: 'Plan.md', body: encoder.encode('a\nb\nc\n') });
+    await phone.engine.sync();
+    await cli.engine.sync();
+    await cli.engine.save({ itemId, kind: 'note', name: 'Plan.md', body: encoder.encode('A\nb\nc\n') });
+    await phone.engine.save({ itemId, kind: 'note', name: 'Plan.md', body: encoder.encode('a\nb\nC\n') });
+    await phone.engine.sync();
+
+    // Act
+    const report = await noteConflicts(services, warn);
+
+    // Assert
+    expect(report).toEqual({ files: [] });
+    expect(await text(cli.vault, 'Plan.md')).toBe('A\nb\nC\n');
+  });
+
+  it('given a drawing and an attachment with copies, when listed, then each is there with its kind (AF-01)', async () => {
+    // Arrange
+    const { cli, services } = await setup();
+    for (const [kind, name] of [
+      ['drawing', 'Plan.excalidraw'],
+      ['drawing', 'Plan (conflict copy from Laptop, 2026-12-05).excalidraw'],
+      ['attachment', 'scan.png'],
+      ['attachment', 'scan (conflict copy from Laptop, 2026-12-05).png'],
+    ] as const) {
+      await cli.engine.save({ kind, name, body: encoder.encode('x') });
+    }
+
+    // Act
+    const report = await noteConflicts(services, warn);
+
+    // Assert
+    expect(report.files.map((file) => [file.path, file.kind, file.copies.length])).toEqual([
+      ['Plan.excalidraw', 'drawing', 1],
+      ['scan.png', 'attachment', 1],
+    ]);
+  });
+
+  it('given the server unreachable, when listed, then it lists what this device holds and warns notes-out-of-date', async () => {
+    // Arrange
+    const { cli, remote, services } = await setup();
+    await cli.engine.save({ kind: 'note', name: 'Plan.md', body: encoder.encode('x') });
+    await cli.engine.save({
+      kind: 'note',
+      name: 'Plan (conflict copy from Laptop, 2026-12-05).md',
+      body: encoder.encode('y'),
+    });
+    remote.failNext('listChanges', new RemoteUnavailableError());
+    const warned = vi.fn();
+
+    // Act
+    const report = await noteConflicts(services, warned);
+
+    // Assert
+    expect(report.files.map((file) => file.path)).toEqual(['Plan.md']);
+    expect(warned).toHaveBeenCalledWith('notes-out-of-date', expect.any(String));
+  });
+
+  it('given an agent device, when the conflicts are listed, then it is refused', async () => {
+    // Arrange
+    const { services } = await setup({ holds: 'agent' });
+
+    // Act
+    const act = noteConflicts(services, warn);
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(AgentDeviceRefusedError);
+  });
+});
+
+describe('formatNoteConflicts', () => {
+  it('given no conflict copy, when shown, then says so', () => {
+    expect(formatNoteConflicts({ files: [] })).toBe('No note, drawing or file has a conflict copy.');
+  });
+
+  it('given files with copies, when shown, then each file is listed with its copies under it', () => {
+    expect(
+      formatNoteConflicts({
+        files: [
+          {
+            path: 'Work/Plan.md',
+            kind: 'note',
+            copies: [
+              { path: 'Work/Plan (conflict copy from Phone, 2026-12-05).md', device: 'Phone', date: '2026-12-05' },
+              { path: 'Work/Plan (conflict copy from Phone, 2026-12-05) 2.md', device: 'Phone', date: '2026-12-05' },
+            ],
+          },
+        ],
+      }),
+    ).toBe(
+      [
+        'Files with conflict copies:',
+        '  Work/Plan.md',
+        '    Work/Plan (conflict copy from Phone, 2026-12-05).md',
+        '    Work/Plan (conflict copy from Phone, 2026-12-05) 2.md',
+        "Once resolved, delete a copy with `mosaic note delete <copy>` (a drawing's or a file's with `mosaic drawing",
+        'delete` or `mosaic attachment delete`).',
+      ].join('\n'),
+    );
   });
 });

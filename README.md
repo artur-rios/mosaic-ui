@@ -95,6 +95,15 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   in the theme it shows in: where the system's save dialog says in the installed apps, as a download on the web, or
   into the vault's attachments folder with Save to the vault, where it syncs as any attachment. A diagram's PNG is its
   SVG drawn at twice its size in the web view; a drawing's come from Excalidraw, with the app's own fonts.
+- Conflict copies (UC-16): when two devices change the same lines of a note, or the same drawing or file, the device
+  that merges keeps its own version and writes the other beside it in the same folder,
+  `<name> (conflict copy from <device>, <YYYY-MM-DD>)`, which syncs as any file; no conflict markers are written into
+  a note. A file with a copy is marked Conflict copy in the file tree, and the open note says "Conflict copy from
+  <device>, <date>" for each. Open side by side shows the copy, read-only, beside the note, which stays editable: two
+  panes on a wide screen, and a Note / Copy toggle on a narrow one. Open the copy edits it as the ordinary note it is,
+  and Delete the copy moves it to the Trash; the mark goes with the last copy, on every device. A drawing's canvas
+  lists its copies the same way. Renaming or moving a file takes its copies along; a copy renamed by hand is an
+  ordinary file.
 - The web version's image (`apps/app/web/Dockerfile`, built from the repository's root) serves the app, `/healthz`
   and the public pages: `/features`, `/prices`, `/terms`, `/refund-policy` and `/privacy`.
 
@@ -135,6 +144,7 @@ mosaic note attachments-folder Media
 mosaic note pin Projects/Plan --json
 mosaic note unpin Projects/Plan
 mosaic note pinned
+mosaic note conflicts --json
 mosaic drawing create Plan --folder Sketches --json
 mosaic drawing list
 mosaic drawing export Sketches/Plan --format png
@@ -326,6 +336,18 @@ changed). A name that cannot be used or is taken there exits 2 (`name-invalid`, 
 moved into itself or a folder inside it (`folder-into-itself`) and a path that is not there (`note-not-found`,
 `entry-not-found`). An unreachable server leaves the change waiting with a `sync-pending` warning. An agent device
 cannot organize notes.
+
+`mosaic note conflicts` lists, after one sync, the notes, drawings and files that have conflict copies beside them
+(UC-16): when two devices changed the same lines of a note, or the same drawing or file, the device that merged kept
+its own version and wrote the other beside it, in the same folder, as `<name> (conflict copy from <device>,
+<YYYY-MM-DD>)`, numbered ` 2`, ` 3`… when that name is taken the same day; no conflict markers are written into a note
+(`--json`: `{"files":[{"path","kind","copies":[{"path","device","date"}]}]}`, `kind` being `note`, `drawing` or
+`attachment`). A copy is an ordinary file that syncs like any other: compare it with its file, edit the file, then
+delete the copy with `mosaic note delete` (`mosaic drawing delete`, `mosaic attachment delete`), after which the file
+is no longer listed on any device. Which file a copy belongs to is read from its name, so the copies another device
+or an Obsidian user made count, and a copy renamed by hand becomes an ordinary file; renaming or moving a file takes
+its copies along. An unreachable server leaves the list as this device last synced it, with a `notes-out-of-date`
+warning. An agent device cannot list them.
 
 `mosaic note delete <note>`, `mosaic drawing delete <drawing>`, `mosaic attachment delete <file>` and
 `mosaic folder delete <folder>` move what they name to the Trash (UC-50), a folder with everything in it at one time

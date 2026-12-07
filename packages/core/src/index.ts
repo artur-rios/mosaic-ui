@@ -17,6 +17,7 @@ export * from './encoding';
 export * from './sizes';
 export * from './errors';
 export * from './notes/attachments';
+export * from './notes/conflict-copies';
 export * from './notes/drawings';
 export * from './notes/entry-names';
 export * from './notes/headings';

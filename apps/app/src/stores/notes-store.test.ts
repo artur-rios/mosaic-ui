@@ -60,18 +60,20 @@ beforeEach(async () => {
   vault = new MemoryVaultStore();
   items = new RecordStoreSyncItems(store, { vault });
   const key = new Uint8Array(32).fill(7);
+  const clock = { now: () => new Date('2026-12-05T10:00:00.000Z') };
   engine = new SyncEngine({
     remote: () => new MemoryRemote(),
     items: () => Promise.resolve(items),
     keys: () => Promise.resolve({ keys: new Map([[PERSONAL, key]]), personalKeyId: PERSONAL }),
     device: () => Promise.resolve(null),
+    clock,
   });
   notes = new Notes({
     vault: () => Promise.resolve(vault),
     items: () => Promise.resolve(items),
     sync: engine,
     settings: () => Promise.resolve(store),
-    clock: { now: () => new Date('2026-12-05T10:00:00.000Z') },
+    clock,
   });
   sync = new FakeSync();
 });

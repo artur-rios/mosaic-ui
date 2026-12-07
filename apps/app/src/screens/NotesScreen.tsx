@@ -4,10 +4,11 @@ import {
   noteTitle,
   tagKey,
   type Backlink,
+  type ConflictCopy,
   type PinnedNote,
   type VaultTreeFolder,
 } from '@mosaic/core';
-import { useEffect, useId, useMemo, useRef, useState, type SyntheticEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from 'react';
 import { useStore } from 'zustand';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
@@ -20,8 +21,10 @@ import {
   EmbedFilesContext,
   renderMarkdown,
 } from '../editor/render-markdown';
+import { conflictCopiesOf } from '../stores/notes-store';
 import type {
   AttachProblem,
+  BesideCopy,
   LinkNotice,
   NoteNotice,
   NotesProblem,
@@ -219,6 +222,18 @@ function PinMark() {
   );
 }
 
+/**
+ * A file's mark in the tree when a conflict copy is beside it (UC-16 step 2): the copies themselves are listed as the
+ * ordinary files they are, just below it.
+ */
+function ConflictMark() {
+  return (
+    <span className="notes-conflict-mark" title="Has a conflict copy beside it">
+      Conflict copy
+    </span>
+  );
+}
+
 /** Rename, Move and Delete for a file or folder of the tree (UC-20, UC-50), and Pin for a note (UC-24). */
 function EntryActions({ path, actions, note = false }: { path: string; actions: TreeActions; note?: boolean }) {
   return (
@@ -344,6 +359,7 @@ function FolderContents({ folder, actions }: { folder: VaultTreeFolder; actions:
             </span>
           )}
           {file.note && actions.pinnedPaths.has(file.path) ? <PinMark /> : null}
+          {file.conflictCopies === undefined ? null : <ConflictMark />}
           <EntryActions path={file.path} actions={actions} note={file.note} />
         </li>
       ))}
@@ -859,6 +875,143 @@ function isReadingShortcut(event: KeyboardEvent): boolean {
   return (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'e';
 }
 
+/** What a conflict copy's name says of it (UC-16 step 2). */
+export function describeConflictCopy(copy: ConflictCopy): string {
+  return `Conflict copy from ${copy.device}, ${copy.date}`;
+}
+
+/**
+ * The open note's conflict copies (UC-16 step 2): each says whose version it holds and when, and opens beside the note
+ * to compare (step 3).
+ */
+function ConflictCopies({ copies, store }: { copies: readonly ConflictCopy[]; store: StoreApi<NotesState> }) {
+  const openBeside = useStore(store, (state) => state.openBeside);
+  const beside = useStore(store, (state) => state.beside);
+  if (copies.length === 0) {
+    return null;
+  }
+  return (
+    <section aria-label="Conflict copies" className="notes-conflicts">
+      <ul>
+        {copies.map((copy) => (
+          <li key={copy.path}>
+            <span>{describeConflictCopy(copy)}</span>{' '}
+            {beside?.path === copy.path ? null : (
+              <button
+                type="button"
+                onClick={() => {
+                  void openBeside(copy.path);
+                }}
+              >
+                Open side by side
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/**
+ * A conflict copy beside its note (UC-16 step 3, FR-SY-19): its text to read and copy from, while the note beside it is
+ * edited. It can be opened as the ordinary note it is to edit it too (AF-02), and deleted to the Trash once resolved
+ * (step 4).
+ */
+function CopyPane({ copy, store }: { copy: BesideCopy; store: StoreApi<NotesState> }) {
+  const openNote = useStore(store, (state) => state.openNote);
+  const deleteCopy = useStore(store, (state) => state.deleteCopy);
+  const closeBeside = useStore(store, (state) => state.closeBeside);
+  const id = useId();
+  const title = noteTitle(copy.path);
+  return (
+    <section aria-labelledby={id} className="notes-copy">
+      <div className="note-header">
+        <h2 id={id}>{title}</h2>
+        <button
+          type="button"
+          onClick={() => {
+            void openNote(copy.path);
+          }}
+        >
+          Open the copy
+        </button>
+        <button
+          type="button"
+          title="Move this copy to the Trash"
+          onClick={() => {
+            void deleteCopy(copy.path);
+          }}
+        >
+          Delete the copy
+        </button>
+        <button type="button" onClick={closeBeside}>
+          Close the copy
+        </button>
+      </div>
+      <p className="notes-path">{describeConflictCopy(copy)}</p>
+      <textarea readOnly aria-label={`Text of ${title}`} className="notes-copy-text" value={copy.text} />
+    </section>
+  );
+}
+
+/**
+ * The open note, and a conflict copy side by side with it once one is opened beside it (FR-SY-19): two panes on a wide
+ * screen; on a narrow one, the Android app's above all, one at a time with a toggle between them, the copy first since
+ * it was just asked for. The note's pane stays in place either way, so its editor keeps its cursor and its history.
+ */
+function NotePanes({
+  beside,
+  store,
+  children,
+}: {
+  beside: BesideCopy | null;
+  store: StoreApi<NotesState>;
+  children: ReactNode;
+}) {
+  // Which pane shows on a narrow screen, for the copy it was chosen with: another copy shows itself first again.
+  const [choice, setChoice] = useState<{ path: string | null; shown: 'note' | 'copy' }>({ path: null, shown: 'copy' });
+  const shown = choice.path === (beside?.path ?? null) ? choice.shown : 'copy';
+  const setShown = (next: 'note' | 'copy') => {
+    setChoice({ path: beside?.path ?? null, shown: next });
+  };
+  return (
+    <div
+      className={beside === null ? 'notes-panes' : 'notes-panes notes-side-by-side'}
+      data-shown={beside === null ? undefined : shown}
+    >
+      {beside === null ? null : (
+        <div role="group" aria-label="Show" className="notes-side-by-side-toggle">
+          <button
+            type="button"
+            aria-pressed={shown === 'note'}
+            onClick={() => {
+              setShown('note');
+            }}
+          >
+            Note
+          </button>
+          <button
+            type="button"
+            aria-pressed={shown === 'copy'}
+            onClick={() => {
+              setShown('copy');
+            }}
+          >
+            Copy
+          </button>
+        </div>
+      )}
+      <div className="notes-pane-note">{children}</div>
+      {beside === null ? null : (
+        <div className="notes-pane-copy">
+          <CopyPane copy={beside} store={store} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 /**
  * The note open for writing (UC-18 step 4, UC-19): in the device's writing mode, live preview or edit mode, with the
  * formatting toolbar when it is on, and one action to read it rendered and back (FR-NO-04 to FR-NO-07). The text is
@@ -896,6 +1049,9 @@ function OpenNoteView({
   const pinned = useStore(store, (state) => state.pinned.some((each) => each.path === note.path));
   const togglePin = useStore(store, (state) => state.togglePin);
   const trash = useStore(store, (state) => state.trash);
+  const tree = useStore(store, (state) => state.tree);
+  const besideProblem = useStore(store, (state) => state.besideProblem);
+  const copies = useMemo(() => conflictCopiesOf(tree, note.path), [tree, note.path]);
   const article = useRef<HTMLElement>(null);
   // Embeds of the vault's images, PDFs and drawings are read from the vault (UC-23 step 3), anew when one changed on
   // another device, so a drawing's preview follows it (UC-26 step 3).
@@ -972,6 +1128,14 @@ function OpenNoteView({
       {linkNotice === null ? null : (
         <p role="status" className="notes-notice">
           {describeLinkNotice(linkNotice)}
+        </p>
+      )}
+      <ConflictCopies copies={copies} store={store} />
+      {besideProblem === null ? null : (
+        <p role="alert" className="field-error">
+          {besideProblem.kind === 'not-found'
+            ? 'The conflict copy is no longer beside this note.'
+            : describeProblem(besideProblem)}
         </p>
       )}
       {attachProblem === null ? null : (
@@ -1120,6 +1284,7 @@ export function NotesScreen({
   const trash = useStore(store, (state) => state.trash);
   const trashNotice = useStore(store, (state) => state.trashNotice);
   const open = useStore(store, (state) => state.open);
+  const beside = useStore(store, (state) => state.beside);
   const load = useStore(store, (state) => state.load);
   const startCreating = useStore(store, (state) => state.startCreating);
   const creatingDrawing = useStore(store, (state) => state.creatingDrawing);
@@ -1272,33 +1437,35 @@ export function NotesScreen({
             </p>
           ) : null}
           {creating === null && creatingDrawing === null && organizing === null && open !== null ? (
-            <OpenNoteView
-              key={open.path}
-              note={open}
-              store={store}
-              theme={theme}
-              {...(exports === undefined
-                ? {}
-                : {
-                    // A diagram exports as the note shows it, in the theme, named after the note (UC-27 step 1).
-                    onExportDiagram: (source: string) => {
-                      exports.getState().start({
-                        subject: 'diagram',
-                        name: `${open.name} diagram`,
-                        from: open.path,
-                        render: (format) => exportDiagram(source, theme, format),
-                      });
-                    },
-                  })}
-              onTag={
-                search === undefined
-                  ? undefined
-                  : (tag) => {
-                      search.getState().clear();
-                      search.getState().pickTag(tagKey(tag));
-                    }
-              }
-            />
+            <NotePanes beside={beside} store={store}>
+              <OpenNoteView
+                key={open.path}
+                note={open}
+                store={store}
+                theme={theme}
+                {...(exports === undefined
+                  ? {}
+                  : {
+                      // A diagram exports as the note shows it, in the theme, named after the note (UC-27 step 1).
+                      onExportDiagram: (source: string) => {
+                        exports.getState().start({
+                          subject: 'diagram',
+                          name: `${open.name} diagram`,
+                          from: open.path,
+                          render: (format) => exportDiagram(source, theme, format),
+                        });
+                      },
+                    })}
+                onTag={
+                  search === undefined
+                    ? undefined
+                    : (tag) => {
+                        search.getState().clear();
+                        search.getState().pickTag(tagKey(tag));
+                      }
+                }
+              />
+            </NotePanes>
           ) : null}
         </div>
       </div>

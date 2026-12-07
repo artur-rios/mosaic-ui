@@ -727,3 +727,79 @@ button:disabled {
 .notes-pin-mark svg {
   fill: currentcolor;
 }
+
+/* Conflict copies (UC-16): a file with one beside it is marked in the tree and on the open note. */
+.notes-conflict-mark {
+  display: inline-flex;
+  margin-left: 0.25rem;
+  padding: 0 0.375rem;
+  border: 1px solid var(--mosaic-accent);
+  border-radius: 0.5rem;
+  color: var(--mosaic-accent);
+  font-size: 0.75rem;
+  vertical-align: middle;
+}
+
+.notes-conflicts ul {
+  margin: 0.25rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+.notes-conflicts li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+/* A conflict copy beside its note (FR-SY-19): two panes on a wide screen, one at a time with a toggle on a narrow one. */
+.notes-side-by-side {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+.notes-side-by-side-toggle {
+  display: none;
+  grid-column: 1 / -1;
+  gap: 0.5rem;
+}
+
+.notes-side-by-side-toggle button[aria-pressed='true'] {
+  border-color: var(--mosaic-accent);
+  color: var(--mosaic-accent);
+  font-weight: 600;
+}
+
+.notes-copy-text {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 20rem;
+  padding: 0.5rem;
+  border: 1px solid var(--mosaic-border);
+  background: var(--mosaic-surface);
+  color: var(--mosaic-text);
+  font-family: ui-monospace, monospace;
+  resize: vertical;
+}
+
+.notes-copy-text:focus-visible {
+  outline: 2px solid var(--mosaic-accent);
+}
+
+@media (width < 60rem) {
+  .notes-side-by-side {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .notes-side-by-side-toggle {
+    display: flex;
+  }
+
+  .notes-side-by-side[data-shown='note'] .notes-pane-copy,
+  .notes-side-by-side[data-shown='copy'] .notes-pane-note {
+    display: none;
+  }
+}

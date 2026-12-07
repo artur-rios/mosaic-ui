@@ -19,9 +19,11 @@ import {
   noteHeadings,
   rebaseText,
   NoteWriteFailedError,
+  VaultFileNotFoundError,
   noteTitle,
   pastedImageName,
   type Backlink,
+  type ConflictCopy,
   type CreateDrawingInput,
   type CreateNoteInput,
   type DeletedToTrash,
@@ -73,6 +75,14 @@ export type SaveFailure = NoteWriteProblem | 'locked';
  * there was some, or, where both changed the same lines, kept as a conflict copy beside the note.
  */
 export type NoteNotice = { kind: 'updated'; by: string } | { kind: 'conflict-copy'; by: string; copy: string };
+
+/**
+ * A conflict copy open beside its note (UC-16 step 3, FR-SY-19): its path, the device and the date its name gives, and
+ * its text, read as it is now.
+ */
+export interface BesideCopy extends ConflictCopy {
+  text: string;
+}
 
 /** The organizing form open in the notes pane (UC-20): a new folder in `parent`, or renaming or moving `path`. */
 export type OrganizeForm =
@@ -210,6 +220,19 @@ export interface NotesState {
   pinProblem: NotesProblem | null;
   /** The open note another device put in the Trash (UC-50), said where it was. */
   trashNotice: TrashNotice | null;
+  /** The conflict copy open beside the open note (UC-16 step 3); null when none is. */
+  beside: BesideCopy | null;
+  /** Why the copy asked for could not be opened beside the note, or deleted. */
+  besideProblem: NotesProblem | null;
+  /** Opens the conflict copy at `path` beside the open note (FR-SY-19), which stays open for writing. */
+  openBeside: (path: string) => Promise<void>;
+  /** Closes the copy beside the note. */
+  closeBeside: () => void;
+  /**
+   * Deletes the conflict copy at `path` to the Trash (UC-16 step 4, UC-50), closing it beside the note; the note's mark
+   * goes with its last copy. Answers whether it went.
+   */
+  deleteCopy: (path: string) => Promise<boolean>;
   /** The new-drawing form's folder while it is open (UC-26 step 1). */
   creatingDrawing: { folder: string } | null;
   /** Why the drawing was not created (AF-01). */
@@ -392,6 +415,24 @@ function targetsOf(tree: VaultTreeFolder): LinkTargets {
   return new LinkTargets(filesOf(tree).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
 }
 
+/** The conflict copies beside the file at `path` (UC-16 step 2), as the tree shows them; none without a tree. */
+export function conflictCopiesOf(tree: VaultTreeFolder | null, path: string): ConflictCopy[] {
+  if (tree === null) {
+    return [];
+  }
+  const file = tree.files.find((each) => each.path === path);
+  if (file !== undefined) {
+    return file.conflictCopies ?? [];
+  }
+  for (const folder of tree.folders) {
+    const copies = conflictCopiesOf(folder, path);
+    if (copies.length > 0) {
+      return copies;
+    }
+  }
+  return [];
+}
+
 function foldersOf(folder: VaultTreeFolder): string[] {
   return folder.folders.flatMap((child) => [child.path, ...foldersOf(child)]);
 }
@@ -439,6 +480,29 @@ export function createNotesStore({
       const tree = await service.tree();
       const pinned = await service.pinnedNotes();
       set({ tree, folders: foldersOf(tree), loadProblem: null, targets: targetsOf(tree), pinned });
+      await followBeside(service);
+    };
+
+    /** The copy beside the open note, read again: closed once it is no longer beside it (deleted, renamed by hand). */
+    const followBeside = async (service: Notes) => {
+      const { beside, open, tree } = get();
+      if (beside === null) {
+        return;
+      }
+      const copy =
+        open === null ? undefined : conflictCopiesOf(tree, open.path).find((each) => each.path === beside.path);
+      if (copy === undefined) {
+        set({ beside: null });
+        return;
+      }
+      try {
+        const text = await service.read(copy.path);
+        if (get().beside?.path === copy.path && text !== get().beside?.text) {
+          set({ beside: { ...copy, text } });
+        }
+      } catch {
+        set({ beside: null });
+      }
     };
 
     /**
@@ -590,6 +654,12 @@ export function createNotesStore({
         set({ open: { ...open, path, name: noteTitle(path) } });
         void loadBacklinks();
       }
+      const beside = get().beside;
+      const besideTo = beside === null ? undefined : result.moved.find((each) => each.from === beside.path)?.to;
+      if (beside !== null && besideTo !== undefined) {
+        // The note's copies follow it (UC-20 with UC-16): the one beside it is the same file at its new path.
+        set({ beside: { ...beside, path: besideTo } });
+      }
       if (result.updated.includes(path)) {
         await saveNow({ force: true, quiet: true });
       }
@@ -683,10 +753,47 @@ export function createNotesStore({
       pinChange: null,
       pinProblem: null,
       trashNotice: null,
+      beside: null,
+      besideProblem: null,
       creatingDrawing: null,
       drawingProblem: null,
       drawingToOpen: null,
       embedsVersion: 0,
+
+      async openBeside(path) {
+        if (notes === null) {
+          return;
+        }
+        set({ besideProblem: null });
+        try {
+          const service = notes();
+          const text = await service.read(path);
+          const open = get().open;
+          const copy = (open === null ? [] : await service.conflictCopies(open.path)).find(
+            (each) => each.path === path,
+          );
+          if (copy === undefined) {
+            set({ besideProblem: { kind: 'not-found' } });
+            return;
+          }
+          set({ beside: { ...copy, text } });
+        } catch (error) {
+          set({ besideProblem: error instanceof VaultFileNotFoundError ? { kind: 'not-found' } : problemOf(error) });
+        }
+      },
+
+      closeBeside() {
+        set({ beside: null, besideProblem: null });
+      },
+
+      async deleteCopy(path) {
+        set({ besideProblem: null });
+        const deleted = await get().trash(path);
+        if (deleted && get().beside?.path === path) {
+          set({ beside: null });
+        }
+        return deleted;
+      },
 
       startCreatingDrawing(folder) {
         set({ creatingDrawing: { folder }, drawingProblem: null, creating: null, organizing: null });
@@ -815,7 +922,7 @@ export function createNotesStore({
               clearTimeout(saveTimer);
               saveTimer = undefined;
               base = null;
-              set({ open: null, backlinks: null });
+              set({ open: null, backlinks: null, beside: null });
             }
           });
           await withTree(service);
@@ -897,6 +1004,9 @@ export function createNotesStore({
         }
         await get().flush();
         set({ linkNotice: null, trashNotice: null, reading: at === undefined ? false : get().reading });
+        if (get().open?.path !== path) {
+          set({ beside: null, besideProblem: null });
+        }
         try {
           await show(notes(), path, at);
           set({ loadProblem: null });
@@ -1101,6 +1211,8 @@ export function createNotesStore({
           pinChange: null,
           pinProblem: null,
           trashNotice: null,
+          beside: null,
+          besideProblem: null,
           creatingDrawing: null,
           drawingProblem: null,
           drawingToOpen: null,
@@ -1118,7 +1230,12 @@ export function createNotesStore({
           clearTimeout(saveTimer);
           saveTimer = undefined;
           base = null;
-          set({ open: null, backlinks: null, trashNotice: { kind: 'trashed', path: open.path, by: change.by } });
+          set({
+            open: null,
+            backlinks: null,
+            beside: null,
+            trashNotice: { kind: 'trashed', path: open.path, by: change.by },
+          });
           return;
         }
         if (change.name !== open.path) {

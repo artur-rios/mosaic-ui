@@ -321,7 +321,7 @@ describe('SyncEngine', () => {
     });
   });
 
-  it('given a file both devices changed, when they sync, then the other device’s version is kept and this one becomes a conflict copy', async () => {
+  it('given a file both devices changed, when they sync, then the merging device keeps its version and the other one becomes a conflict copy named after that device (FR-SY-07)', async () => {
     const shared = await vault();
     const laptop = await device(shared, 'Laptop');
     const phone = await device(shared, 'Phone');
@@ -344,10 +344,10 @@ describe('SyncEngine', () => {
     expect(report.conflictCopies).toBe(1);
     const items = await laptop.items.all();
     expect(items).toHaveLength(2);
-    expect(items.find((item) => item.itemId === itemId)?.body).toEqual(new Uint8Array([2]));
+    expect(items.find((item) => item.itemId === itemId)?.body).toEqual(new Uint8Array([3]));
     const copy = items.find((item) => item.itemId !== itemId);
-    expect(copy?.body).toEqual(new Uint8Array([3]));
-    expect(copy?.name).toMatch(/^scan\.pdf \(conflict copy from Phone, 2026-12-05\)$/u);
+    expect(copy?.body).toEqual(new Uint8Array([2]));
+    expect(copy?.name).toBe('scan (conflict copy from Laptop, 2026-12-05).pdf');
   });
 
   it('given a revision signed by a device not in the vault, when downloaded, then it is rejected and the own version kept (AF-08)', async () => {
@@ -657,9 +657,9 @@ describe('SyncEngine', () => {
     await phone.engine.sync();
 
     // Assert
-    expect(await phone.vault.read('attachments/scan.pdf')).toEqual(new Uint8Array([2]));
-    expect(await phone.vault.read('attachments/scan (conflict copy from Phone, 2026-12-05).pdf')).toEqual(
-      new Uint8Array([3]),
+    expect(await phone.vault.read('attachments/scan.pdf')).toEqual(new Uint8Array([3]));
+    expect(await phone.vault.read('attachments/scan (conflict copy from Laptop, 2026-12-05).pdf')).toEqual(
+      new Uint8Array([2]),
     );
   });
 
@@ -703,9 +703,9 @@ describe('SyncEngine', () => {
     await phone.engine.sync();
 
     // Assert
-    expect(await phone.vault.read('Plan.excalidraw')).toEqual(new Uint8Array([2]));
-    expect(await phone.vault.read('Plan (conflict copy from Phone, 2026-12-05).excalidraw')).toEqual(
-      new Uint8Array([3]),
+    expect(await phone.vault.read('Plan.excalidraw')).toEqual(new Uint8Array([3]));
+    expect(await phone.vault.read('Plan (conflict copy from Laptop, 2026-12-05).excalidraw')).toEqual(
+      new Uint8Array([2]),
     );
   });
 
@@ -872,6 +872,215 @@ describe('SyncEngine', () => {
 
     expect(report).toMatchObject({ pulled: 1, rejected: 1 });
     expect((await agent.items.all()).map((item) => item.name)).toEqual(['project']);
+  });
+});
+
+describe('SyncEngine making conflict copies (UC-16)', () => {
+  /** Every file of `each`'s vault folder, by path, as text. */
+  async function files(each: Device): Promise<Record<string, string>> {
+    const entries = await each.vault.list();
+    const pairs = await Promise.all(
+      entries.map(async (entry): Promise<[string, string]> => [entry.path, read(await each.vault.read(entry.path))]),
+    );
+    return Object.fromEntries(pairs);
+  }
+
+  /** A note on three devices, then changed in the same line on the laptop and the phone, the laptop's uploaded. */
+  async function sameLineChanged() {
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const phone = await device(shared, 'Phone');
+    const tablet = await device(shared, 'Tablet');
+    const { itemId } = await laptop.engine.save(note('Work/List.md', 'milk\nbread\n'));
+    await laptop.engine.sync();
+    await phone.engine.sync();
+    await tablet.engine.sync();
+    await laptop.engine.save(note('Work/List.md', 'milk\nrye bread\n', itemId));
+    await phone.engine.save(note('Work/List.md', 'milk\nwhite bread\n', itemId));
+    await laptop.engine.sync();
+    return { shared, laptop, phone, tablet, itemId };
+  }
+
+  const MERGED = {
+    'Work/List.md': 'milk\nwhite bread\n',
+    'Work/List (conflict copy from Laptop, 2026-12-05).md': 'milk\nrye bread\n',
+  };
+
+  it('given the same line changed on two devices, when the second uploads on a stale base, then it keeps its own version in the note, writes the other beside it as a conflict copy without conflict markers, and every device ends with the same note and the one copy (FR-SY-05)', async () => {
+    // Arrange
+    const { laptop, phone, tablet, itemId } = await sameLineChanged();
+
+    // Act: the phone uploads before it pulls, so the server refuses its stale base (409) and the phone merges.
+    const pushed = await phone.engine.push();
+    await laptop.engine.sync();
+    await tablet.engine.sync();
+
+    // Assert
+    expect(pushed).toMatchObject({ conflictCopies: 1, merged: 0, pushed: 2 });
+    for (const each of [laptop, phone, tablet]) {
+      expect(await files(each)).toEqual(MERGED);
+      expect(await each.items.countPending()).toBe(0);
+    }
+    expect(read((await phone.items.get(itemId))?.body)).not.toMatch(/<<<<<<<|=======|>>>>>>>/u);
+  });
+
+  it("given the same line changed on two devices, when the second pulls the first one's change before it uploads, then it merges the same way and every device converges", async () => {
+    // Arrange
+    const { laptop, phone, tablet } = await sameLineChanged();
+
+    // Act
+    const report = await phone.engine.sync();
+    await laptop.engine.sync();
+    await tablet.engine.sync();
+
+    // Assert
+    expect(report).toMatchObject({ conflictCopies: 1, pushed: 2, state: { status: 'synced', pending: 0 } });
+    for (const each of [laptop, phone, tablet]) {
+      expect(await files(each)).toEqual(MERGED);
+    }
+  });
+
+  it('given the note renamed on the other device and the same line changed, when merged, then the note takes the new name and the copy goes beside it there', async () => {
+    // Arrange
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const phone = await device(shared, 'Phone');
+    const { itemId } = await laptop.engine.save(note('List.md', 'a\n'));
+    await laptop.engine.sync();
+    await phone.engine.sync();
+    await laptop.engine.save(note('Archive/List.md', 'laptop\n', itemId));
+    await phone.engine.save(note('List.md', 'phone\n', itemId));
+    await laptop.engine.sync();
+
+    // Act
+    await phone.engine.sync();
+    await laptop.engine.sync();
+
+    // Assert
+    for (const each of [laptop, phone]) {
+      expect(await files(each)).toEqual({
+        'Archive/List.md': 'phone\n',
+        'Archive/List (conflict copy from Laptop, 2026-12-05).md': 'laptop\n',
+      });
+    }
+  });
+
+  it('given changes to different lines on both devices, when merged, then both are in the note and no copy is written (AF-03, FR-SY-04)', async () => {
+    // Arrange
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const phone = await device(shared, 'Phone');
+    const { itemId } = await laptop.engine.save(note('List.md', 'a\nb\nc\n'));
+    await laptop.engine.sync();
+    await phone.engine.sync();
+    await laptop.engine.save(note('List.md', 'A\nb\nc\n', itemId));
+    await phone.engine.save(note('List.md', 'a\nb\nC\n', itemId));
+    await laptop.engine.sync();
+
+    // Act
+    const report = await phone.engine.sync();
+    await laptop.engine.sync();
+
+    // Assert
+    expect(report).toMatchObject({ merged: 1, conflictCopies: 0 });
+    for (const each of [laptop, phone]) {
+      expect(await files(each)).toEqual({ 'List.md': 'A\nb\nC\n' });
+    }
+  });
+
+  it('given a conflict copy of that name already made today, when another conflict comes, then the new copy is numbered and the first one kept', async () => {
+    // Arrange
+    const { laptop, phone } = await sameLineChanged();
+    await phone.engine.sync();
+    await laptop.engine.sync();
+    const itemId = (await laptop.items.all()).find((item) => item.name === 'Work/List.md')?.itemId;
+    await laptop.engine.save(note('Work/List.md', 'milk\nbrown bread\n', itemId));
+    await phone.engine.save(note('Work/List.md', 'milk\nno bread\n', itemId));
+    await laptop.engine.sync();
+
+    // Act
+    await phone.engine.sync();
+    await laptop.engine.sync();
+
+    // Assert
+    for (const each of [laptop, phone]) {
+      expect(await files(each)).toEqual({
+        'Work/List.md': 'milk\nno bread\n',
+        'Work/List (conflict copy from Laptop, 2026-12-05).md': 'milk\nrye bread\n',
+        'Work/List (conflict copy from Laptop, 2026-12-05) 2.md': 'milk\nbrown bread\n',
+      });
+    }
+  });
+
+  it('given a conflict copy put in the Trash on one device while edited on the other, when they sync, then the edit wins and the copy is back on both (FR-SY-27)', async () => {
+    // Arrange
+    const { laptop, phone } = await sameLineChanged();
+    await phone.engine.sync();
+    await laptop.engine.sync();
+    const copyPath = 'Work/List (conflict copy from Laptop, 2026-12-05).md';
+    const copyId = (await laptop.items.all()).find((item) => item.name === copyPath)?.itemId;
+    await laptop.engine.setTrashed(copyId ?? '', new Date('2026-12-05T11:00:00.000Z'));
+    await phone.engine.save(note(copyPath, 'milk\nrye bread\nbutter\n', copyId));
+    await laptop.engine.sync();
+
+    // Act
+    await phone.engine.sync();
+    await laptop.engine.sync();
+
+    // Assert
+    for (const each of [laptop, phone]) {
+      expect((await files(each))[copyPath]).toBe('milk\nrye bread\nbutter\n');
+      expect((await each.items.get(copyId ?? ''))?.trashedAt).toBeNull();
+    }
+  });
+
+  it('given another version to keep, when saved as a conflict copy, then it is a new item beside the file, free among the items and the names given, in the same project, waiting to upload', async () => {
+    // Arrange
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    await laptop.engine.save({
+      ...note('Work/List (conflict copy from Phone, 2026-12-05).md', 'old'),
+      contentKeyId: PROJECT,
+    });
+
+    // Act
+    const copy = await laptop.engine.saveConflictCopy({
+      of: 'Work/List.md',
+      kind: 'note',
+      body: TEXT.encode('theirs'),
+      by: 'Phone',
+      contentKeyId: PROJECT,
+      taken: ['List (conflict copy from Phone, 2026-12-05) 2.md'],
+    });
+
+    // Assert
+    expect(copy).toMatchObject({
+      name: 'Work/List (conflict copy from Phone, 2026-12-05) 3.md',
+      kind: 'note',
+      contentKeyId: PROJECT,
+      pending: true,
+      revision: null,
+    });
+    expect(read(await laptop.vault.read(copy.name))).toBe('theirs');
+    expect(laptop.engine.state.pending).toBe(2);
+  });
+
+  it('given a locked vault, when a conflict copy is saved, then nothing is', async () => {
+    // Arrange
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const locked = new SyncEngine({
+      remote: () => shared.remote,
+      items: () => Promise.resolve(laptop.items),
+      keys: () => Promise.resolve(null),
+      device: () => Promise.resolve(null),
+    });
+
+    // Act and Assert
+    await expect(
+      locked.saveConflictCopy({ of: 'List.md', kind: 'note', body: TEXT.encode('x'), by: 'Phone' }),
+    ).rejects.toBeInstanceOf(VaultLockedError);
+    expect(await laptop.items.all()).toEqual([]);
   });
 });
 
