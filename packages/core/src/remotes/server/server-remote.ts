@@ -11,6 +11,8 @@ import {
   QuotaExceededError,
   RemoteBadResponseError,
   RemoteConflictError,
+  RemoteItemDeletedError,
+  RemoteItemNotTrashedError,
   RemoteEnvelopeChangedError,
   RemoteRefusedError,
   RemoteVaultExistsError,
@@ -61,11 +63,14 @@ function parseChanges(json: unknown): ChangeFeed {
   }
   return {
     changes: data.changes.map((change: unknown) => {
-      const { id, revision } = (change ?? {}) as { id?: unknown; revision?: unknown };
+      const { id, revision, deletedAt } = (change ?? {}) as { id?: unknown; revision?: unknown; deletedAt?: unknown };
       if (typeof id !== 'string' || typeof revision !== 'number') {
         throw new TypeError('A change names no item or revision.');
       }
-      return { itemId: id, revision: String(revision) };
+      // A tombstone (UC-52): the item was deleted permanently at this revision.
+      return typeof deletedAt === 'string'
+        ? { itemId: id, revision: String(revision), deleted: true as const }
+        : { itemId: id, revision: String(revision) };
     }),
     cursor: String(data.cursor),
     more: data.more === true,
@@ -99,6 +104,8 @@ function uploadRefusal(answer: Exchange): Error {
         : new ItemTooLargeError(numberOrNull(data.size), numberOrNull(data.itemBytes), payments);
     case 402:
       return new SubscriptionRequiredError(payments);
+    case 410:
+      return new RemoteItemDeletedError();
     case 403:
       return new AgentDeviceRefusedError();
     default:
@@ -263,7 +270,8 @@ export class ServerRemote implements Remote {
   /**
    * `PUT /api/items/{id}` (UC-15 steps 2–3): the ciphertext as the body, the base, the content key, the signature and
    * the trash time in headers. 409 is RemoteConflictError with the current revision (AF-01), 413 QuotaExceededError
-   * (AF-04) or ItemTooLargeError (AF-05), 402 SubscriptionRequiredError (AF-10), 403 AgentDeviceRefusedError (AF-09).
+   * (AF-04) or ItemTooLargeError (AF-05), 402 SubscriptionRequiredError (AF-10), 403 AgentDeviceRefusedError (AF-09),
+   * 410 RemoteItemDeletedError (an item deleted permanently, UC-52).
    */
   async putItem(upload: ItemUpload): Promise<string> {
     const headers: Record<string, string> = {
@@ -291,8 +299,27 @@ export class ServerRemote implements Remote {
     return String(revision);
   }
 
-  deleteItem(): Promise<boolean> {
-    return notYet('Deleting an item permanently from a Mosaic server', 'UC-52');
+  /**
+   * `DELETE /api/items/{id}` (UC-52 step 2): deletes an item in the Trash permanently, its content, revision and size
+   * included. 404, an item the vault does not have or no longer (AF-02), is false: there is nothing left to delete. 409
+   * is RemoteItemNotTrashedError (restored on another device first), 403 AgentDeviceRefusedError (AF-03).
+   */
+  async deleteItem(itemId: string): Promise<boolean> {
+    const answer = await this.client.exchange('DELETE', `api/items/${encodeURIComponent(itemId)}`);
+    switch (answer.status) {
+      case 200:
+        return true;
+      case 404:
+        return false;
+      case 409: {
+        const current = answerData(answer).currentRevision;
+        throw new RemoteItemNotTrashedError(typeof current === 'number' ? String(current) : null);
+      }
+      case 403:
+        throw new AgentDeviceRefusedError();
+      default:
+        throw ServerClient.refusal(answer);
+    }
   }
 
   /**

@@ -45,6 +45,11 @@ export interface LocalItem {
    * winning over its deletion (FR-SY-27): the upload says so, and a restoring (UC-51) is never this. Absent: it did not.
    */
   overruledDeletion?: boolean;
+  /**
+   * Whether the item waits to be deleted permanently (UC-52): out of the Trash's list, the deletion sent once the
+   * remote holds it in the Trash, and the item removed here once it is deleted there. Absent: it does not.
+   */
+  deleting?: boolean;
   changedAt: Date;
   rejection: DownloadRejection | null;
   failure: UploadFailure | null;
@@ -71,6 +76,11 @@ export interface SyncItems {
   pending(): Promise<LocalItem[]>;
   countPending(): Promise<number>;
   put(item: LocalItem): Promise<void>;
+  /**
+   * Forgets the item for good, deleted permanently (UC-52): its record, and its file, in the vault folder or in the
+   * Trash area. Nothing happens when there is no such item.
+   */
+  remove(itemId: string): Promise<void>;
   /** The last change feed cursor applied; null before the first sync. */
   cursor(): Promise<string | null>;
   saveCursor(cursor: string): Promise<void>;
@@ -146,6 +156,7 @@ function fromRow(row: Row, body: Uint8Array): LocalItem {
     base: baseOf(row),
     pending: row.pending === 1,
     ...(row.overruledDeletion === 1 ? { overruledDeletion: true } : {}),
+    ...(row.deleting === 1 ? { deleting: true } : {}),
     changedAt: new Date(row.changedAt),
     rejection: row.rejection as DownloadRejection | null,
     failure: row.failure as UploadFailure | null,
@@ -167,6 +178,7 @@ function toRow(item: LocalItem, filed: boolean): Row {
     baseTrashedAt: item.base?.trashedAt?.getTime() ?? null,
     pending: item.pending ? 1 : 0,
     overruledDeletion: item.overruledDeletion === true ? 1 : 0,
+    deleting: item.deleting === true ? 1 : 0,
     changedAt: item.changedAt.getTime(),
     rejection: item.rejection,
     failure: item.failure,
@@ -306,6 +318,28 @@ export class RecordStoreSyncItems implements SyncItems {
     await this.store1(item);
   }
 
+  /**
+   * Removes the item deleted permanently (UC-52): its file leaves the vault folder and the index, the folders it emptied
+   * going too, or the Trash area; then its record goes. A stop part way leaves the record, and the next removal ends it.
+   */
+  async remove(itemId: string): Promise<void> {
+    await this.settled();
+    const row = await this.row(itemId);
+    if (row === undefined) {
+      return;
+    }
+    const index = await this.indexed(itemId);
+    if (index !== undefined) {
+      await this.unplace(itemId);
+      await this.pruneAfter(index.path);
+    }
+    await this.trash?.delete(itemId);
+    await this.store.db.delete(syncItem).where(eq(syncItem.itemId, itemId));
+    if (row.kind === FOLDER_KIND && row.trashedAt === null && isVaultPath(row.name)) {
+      await this.prune(row.name);
+    }
+  }
+
   /** The item whose file is at `path`, compared without case; null when no item's is. */
   async itemAt(path: string): Promise<string | null> {
     await this.settled();
@@ -339,14 +373,14 @@ export class RecordStoreSyncItems implements SyncItems {
 
   /**
    * Every item in the Trash, its file left unread: what the Trash lists (UC-51 step 1, FR-TR-02), the latest deleted
-   * first, then by name.
+   * first, then by name. An item waiting to be deleted permanently (UC-52) is no longer listed.
    */
   async trashed(): Promise<ItemSummary[]> {
     await this.settled();
     const rows = await this.store.db
       .select({ itemId: syncItem.itemId, kind: syncItem.kind, name: syncItem.name, trashedAt: syncItem.trashedAt })
       .from(syncItem)
-      .where(isNotNull(syncItem.trashedAt))
+      .where(and(isNotNull(syncItem.trashedAt), eq(syncItem.deleting, 0)))
       .orderBy(desc(syncItem.trashedAt), asc(syncItem.name), asc(syncItem.itemId));
     return rows.map((row) => ({ ...row, trashedAt: new Date(row.trashedAt ?? 0) }));
   }

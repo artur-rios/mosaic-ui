@@ -44,6 +44,11 @@ export const syncItem = sqliteTable('sync_item', {
    * the deletion (FR-SY-27): its upload says so, and the devices holding it in their Trash say who changed it.
    */
   overruledDeletion: integer('overruled_deletion').notNull().default(0),
+  /**
+   * 1 while the item waits to be deleted permanently (UC-52 AF-01): it is out of the Trash's list, and the deletion is
+   * sent once its Trash change is uploaded; the record, and its file in the Trash area, go once the remote has deleted it.
+   */
+  deleting: integer('deleting').notNull().default(0),
   /** 1 while a change waits to upload. */
   pending: integer('pending').notNull().default(0),
   /** When it last changed on this device, in milliseconds. */

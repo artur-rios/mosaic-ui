@@ -487,7 +487,6 @@ describe('ServerRemote', () => {
   );
 
   it.each<[string, (remote: Remote) => Promise<unknown>, string]>([
-    ['deleteItem', (remote) => remote.deleteItem('item'), 'UC-52'],
     ['putEnvelopes', (remote) => remote.putEnvelopes(sampleEnvelopes()), 'UC-59'],
     [
       'putContentKey',

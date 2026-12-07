@@ -43,6 +43,11 @@ export interface ItemUpload {
 export interface ItemChange {
   itemId: string;
   revision: string;
+  /**
+   * True when the item was deleted permanently at this revision (UC-52, UC-53): the remote holds nothing of it any
+   * more, and each device removes its copy. Absent otherwise.
+   */
+  deleted?: true;
 }
 
 export interface ChangeFeed {
@@ -113,10 +118,15 @@ export interface Remote {
   getItem(itemId: string): Promise<ItemRevision | null>;
   /**
    * Stores a new revision and answers its name. RemoteConflictError, naming the current revision, when
-   * `baseRevision` is not the item's current revision (or not null for an item the remote does not have).
+   * `baseRevision` is not the item's current revision (or not null for an item the remote does not have);
+   * RemoteItemDeletedError for an item deleted permanently, whatever the base.
    */
   putItem(upload: ItemUpload): Promise<string>;
-  /** Deletes an item permanently; answers whether there was one. */
+  /**
+   * Deletes an item in the Trash permanently (UC-52): its revisions and content go, and the feed names the deletion
+   * for the devices that hold it. Answers whether there was one: false for an item the remote does not have, or no
+   * longer. RemoteItemNotTrashedError when the item is not in the Trash (restored meanwhile): nothing is deleted.
+   */
   deleteItem(itemId: string): Promise<boolean>;
 
   /**

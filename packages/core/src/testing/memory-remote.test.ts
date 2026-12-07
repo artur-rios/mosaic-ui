@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { RemoteUnavailableError } from '../remotes/errors';
+import { RemoteItemDeletedError, RemoteUnavailableError } from '../remotes/errors';
 import { MemoryRemote } from './memory-remote';
 import { describeRemoteContract } from './remote-contract';
 
@@ -102,5 +102,31 @@ describe('MemoryRemote', () => {
     const list = await remote.listDevices();
     expect(list.devices.map((device) => device.id)).toEqual(['laptop']);
     expect(list.removedSigners).toEqual([{ id: 'phone', kind: 'Full', signingPublicKey: key, removedAtRevision: 2 }]);
+  });
+
+  it('given an item deleted permanently, when the feed is read, then it names the deletion at a revision of its own, as the server does', async () => {
+    // Arrange
+    const remote = new MemoryRemote();
+    const upload = {
+      itemId: 'item-1',
+      baseRevision: null,
+      contentKeyId: 'key-1',
+      deviceId: 'device-1',
+      trashedAt: new Date('2027-01-14T09:00:00Z'),
+      signature: new Uint8Array([9]),
+      content: new Uint8Array([1]),
+    };
+    await remote.putItem(upload);
+
+    // Act
+    await remote.deleteItem('item-1');
+
+    // Assert
+    expect(await remote.listChanges('1')).toEqual({
+      changes: [{ itemId: 'item-1', revision: '2', deleted: true }],
+      cursor: '2',
+    });
+    await expect(remote.putItem({ ...upload, baseRevision: '1' })).rejects.toBeInstanceOf(RemoteItemDeletedError);
+    await expect(remote.putItem(upload)).rejects.toBeInstanceOf(RemoteItemDeletedError);
   });
 });
