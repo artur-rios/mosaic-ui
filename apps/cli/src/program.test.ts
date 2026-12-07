@@ -16,7 +16,13 @@ import {
   type CloseAccountResult,
   type DeviceSession,
 } from '@mosaic/core';
-import { createMemoryRecordStore, MemoryRemote, MemorySecureStorage, MemoryVaultStore } from '@mosaic/core/testing';
+import {
+  createMemoryRecordStore,
+  MemoryRemote,
+  MemorySecureStorage,
+  MemoryVaultStore,
+  unlockedVault,
+} from '@mosaic/core/testing';
 import { describe, expect, it } from 'vitest';
 
 import { DataFolderUnusableError } from './platform/errors';
@@ -1901,5 +1907,119 @@ describe('mosaic note (UC-18)', () => {
     // Assert
     expect(result.exitCode).toBe(EXIT_CODES.usage);
     expect(JSON.parse(result.stderr)).toMatchObject({ error: { code: 'folder-into-itself' } });
+  });
+});
+
+describe('mosaic project (UC-28)', () => {
+  /** A signed-in full device holding the vault's keys, over a remote that holds them wrapped. */
+  async function projectServices() {
+    const vault = await unlockedVault();
+    const storage = new MemorySecureStorage();
+    await new DeviceSessionStore(storage).save({
+      accountId: 'account',
+      deviceId: 'c0ffee00-0000-4000-8000-000000000001',
+      accessToken: 'access-1',
+      accessTokenExpiresAt: '2999-01-01T00:00:00Z',
+      renewalToken: 'renewal-1',
+      renewalTokenExpiresAt: '2999-01-01T00:00:00Z',
+    });
+    await new VaultKeyStore(storage).save(vault.keys);
+    const { store } = await createMemoryRecordStore();
+    const services = createFakeServices({
+      sessions: () => ({ renewSession: () => Promise.reject(new SessionEndedError()) }),
+      vaultRemote: () => vault.remote,
+      chooseSecureStorage: () => Promise.resolve({ keychain: 'available', backend: 'keychain', storage }),
+      openDataFolder: () =>
+        Promise.resolve({
+          dataDir: '/home/user/.local/share/mosaic-cli',
+          store,
+          vault: new MemoryVaultStore(),
+          trash: new MemoryVaultStore(),
+          migration: { applied: 0, schemaVersion: 3 },
+          close: () => undefined,
+        }),
+    });
+    return { services, remote: vault.remote };
+  }
+
+  it('given project --help and project create --help, when run, then they list create and list, the kinds and examples', async () => {
+    // Act
+    const group = await mosaic(['project', '--help']);
+    const help = await mosaic(['project', 'create', '--help']);
+
+    // Assert
+    expect([group.exitCode, help.exitCode]).toEqual([0, 0]);
+    expect(group.stdout).toContain('create');
+    expect(group.stdout).toContain('list');
+    expect(help.stdout).toContain('--kind <kind>');
+    expect(help.stdout).toContain('"normal", "issue"');
+    expect(help.stdout).toContain('--key <key>');
+    expect(help.stdout).toContain('mosaic project create --kind issue "Mosaic app" --key app --json');
+    expect(help.stdout).toContain('An agent device is refused');
+  });
+
+  it('given a normal and an issue project created, when listed with and without --json, then each prints and exits 0', async () => {
+    // Arrange
+    const { services } = await projectServices();
+
+    // Act
+    const normal = await mosaic(['project', 'create', '--kind', 'normal', 'Home renovation'], services);
+    const issue = await mosaic(
+      ['project', 'create', '--kind', 'issue', 'Mosaic app', '--key', 'app', '--json'],
+      services,
+    );
+    const listed = await mosaic(['project', 'list', '--json'], services);
+    const text = await mosaic(['project', 'list'], services);
+
+    // Assert
+    expect([normal.exitCode, issue.exitCode, listed.exitCode, text.exitCode]).toEqual([0, 0, 0, 0]);
+    expect(normal.stdout).toBe(
+      'Created the normal project Home renovation (key home-renovation), with the columns To do, Doing and Done, and uploaded it.\n',
+    );
+    expect(JSON.parse(issue.stdout)).toMatchObject({
+      project: { kind: 'issue', name: 'Mosaic app', key: 'app', inbox: false, openWorkItems: 0 },
+      board: { view: 'Board', columns: ['To do', 'Doing', 'Closed'] },
+      synced: true,
+    });
+    expect(
+      (JSON.parse(listed.stdout) as { projects: { key: string }[] }).projects.map((project) => project.key),
+    ).toEqual(['home-renovation', 'app']);
+    expect(text.stdout).toBe(
+      [
+        'home-renovation  normal  0 open work items  Home renovation',
+        'app              issue   0 open work items  Mosaic app',
+        '',
+      ].join('\n'),
+    );
+  });
+
+  it('given a taken name, when created with --json, then it fails as a usage error saying why (AF-02)', async () => {
+    // Arrange
+    const { services } = await projectServices();
+    await mosaic(['project', 'create', '--kind', 'normal', 'Home'], services);
+
+    // Act
+    const result = await mosaic(['project', 'create', '--kind', 'issue', 'HOME', '--key', 'other', '--json'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(EXIT_CODES.usage);
+    expect(JSON.parse(result.stderr)).toEqual({
+      error: {
+        code: 'project-name-taken',
+        message: 'Another project already has this name (names are compared ignoring case).',
+      },
+    });
+  });
+
+  it.each([
+    ['no --kind', ['project', 'create', 'Home']],
+    ['a kind there is not', ['project', 'create', '--kind', 'shared', 'Home']],
+    ['no name', ['project', 'create', '--kind', 'normal']],
+  ])('given %s, when created, then it is a usage error', async (_case, argv) => {
+    // Act
+    const result = await mosaic(argv);
+
+    // Assert
+    expect(result.exitCode).toBe(EXIT_CODES.usage);
   });
 });

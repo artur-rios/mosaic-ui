@@ -172,6 +172,13 @@ describe('exitCodeFor', () => {
     ['folder-name-invalid', 2],
     ['templates-folder-not-set', 2],
     ['template-not-found', 2],
+    ['project-name-required', 2],
+    ['project-name-taken', 2],
+    ['project-key-required', 2],
+    ['project-key-too-long', 2],
+    ['project-key-invalid', 2],
+    ['project-key-taken', 2],
+    ['remote-content-key-taken', 8],
     ['internal', 1],
     ['something-new', 1],
   ])('given the code %s, when mapped, then answers exit status %i', (code, expected) => {

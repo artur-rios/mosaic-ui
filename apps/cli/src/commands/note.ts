@@ -622,7 +622,7 @@ export async function uploaded(
   engine: SyncEngine,
   warn: Warn,
   done: 'created' | 'saved' | 'renamed' | 'moved' | 'deleted' | 'restored',
-  subject: 'note' | 'folder' | 'pin' | 'drawing' | 'file' = 'note',
+  subject: 'note' | 'folder' | 'pin' | 'drawing' | 'file' | 'project' = 'note',
 ): Promise<boolean> {
   const waiting = done === 'deleted' ? 'the deletion' : done === 'restored' ? 'the restoring' : `the ${subject}`;
   const pending = `${waiting} waits on this device and uploads at the next sync (\`mosaic sync\`).`;

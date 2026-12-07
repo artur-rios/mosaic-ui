@@ -3,6 +3,8 @@ import {
   DeviceSessionStore,
   MosaicError,
   NotSignedInError,
+  ProjectContentKeys,
+  RecordStoreContentKeyUploads,
   RecordStoreSyncItems,
   RemoteBadResponseError,
   SessionEndedError,
@@ -107,6 +109,8 @@ function failureError(failure: SyncFailure, pending: number): MosaicError {
 export interface OpenedSync {
   engine: SyncEngine;
   items: RecordStoreSyncItems;
+  /** The projects' content keys made here, stored ahead of their items (UC-28). */
+  contentKeys: ProjectContentKeys;
   /** The secure storage holding the session and the keys. */
   storage: SecureStorage;
   /** The data folder the items and the vault folder are in. */
@@ -133,15 +137,22 @@ export async function openSync(services: Services, warn: Warn, purpose = 'sync')
   const sessions = deviceSessionsIn(services, storage, (renewalToken) => anonymous().renewSession(renewalToken));
   const folder = await services.openDataFolder();
   const items = new RecordStoreSyncItems(folder.store, { vault: folder.vault, trash: folder.trash });
+  // The projects' content keys made here (UC-28) wait in the data folder's records until the server stores them.
+  const contentKeys = new ProjectContentKeys({
+    storage: () => Promise.resolve(storage),
+    uploads: () => Promise.resolve(new RecordStoreContentKeyUploads(folder.store)),
+  });
   const engine = new SyncEngine({
     remote: () => vaultRemote(sessions),
     items: () => Promise.resolve(items),
     keys: () => storedKeyRing(storage),
+    contentKeys,
     device: () => storedSigningDevice(storage),
   });
   return {
     engine,
     items,
+    contentKeys,
     storage,
     folder,
     sessions,

@@ -122,6 +122,13 @@ const CODE_EXIT: Readonly<Record<string, number>> = {
   'trash-entry-not-found': EXIT_CODES.usage,
   'trash-entry-ambiguous': EXIT_CODES.usage,
   'trash-entry-in-folder': EXIT_CODES.usage,
+  'project-name-required': EXIT_CODES.usage,
+  'project-name-taken': EXIT_CODES.usage,
+  'project-key-required': EXIT_CODES.usage,
+  'project-key-too-long': EXIT_CODES.usage,
+  'project-key-invalid': EXIT_CODES.usage,
+  'project-key-taken': EXIT_CODES.usage,
+  'remote-content-key-taken': EXIT_CODES.remoteRefused,
 };
 
 export function exitCodeFor(code: string): number {
