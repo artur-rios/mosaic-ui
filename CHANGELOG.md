@@ -492,7 +492,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   making again the folders it was in when they are gone; it uploads untrashed, and every device moves its copy back,
   into the tree, search, tags and backlinks, a note's pin staying released. A file whose name was taken since comes
   back numbered, `Plan 1.md`, and the Trash says so (AF-01). The list follows every sync, so what another device
-  deletes or restores shows at once.
+  deletes or restores shows at once. A restore never reads as an edit made after the deletion on the devices holding
+  the item in their Trash: only a change that won over a deletion says so, as `"overruledDeletion": true` in its
+  item's encrypted header, which older readers ignore. The device's database adds `sync_item.overruled_deletion`
+  (migration 0006).
 - `mosaic trash list` and `mosaic trash restore <path or id>` (UC-51) list the Trash after one sync and restore one of
   its entries, then sync once (`--json`:
   `{"entries":[{"id","kind","path","trashedAt","purgeAt","daysLeft","expired","files","folders"}]}` and
