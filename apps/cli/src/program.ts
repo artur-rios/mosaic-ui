@@ -71,6 +71,7 @@ import {
   formatDeleted,
 } from './commands/note';
 import { formatSync, formatSyncStatus, syncNow, syncStatus } from './commands/sync';
+import { formatTrash, formatTrashRestored, listTrash, restoreFromTrash } from './commands/trash';
 import { formatUnlockVault, unlockVault, type UnlockVaultOptions } from './commands/vault';
 import { changePassphrase, formatChangePassphrase, type ChangePassphraseOptions } from './commands/change-passphrase';
 import { formatRecoverVault, recoverVault, type RecoverVaultOptions } from './commands/recover';
@@ -1001,6 +1002,54 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     )
     .action(async (given: string) => {
       output.result(await deleteFolder(services, warnOf, { folder: given }), formatDeleted);
+    });
+
+  const trash = program
+    .command('trash')
+    .description('the Trash: what was deleted, kept 30 days, listed and restored (UC-51)');
+
+  trash
+    .command('list')
+    .description('list the Trash, the latest deleted first, with when each went and the days left (UC-51)')
+    .addHelpText(
+      'after',
+      [
+        '',
+        'It syncs once first, so it lists what every device deleted and restored. A folder deleted with what was in it is',
+        'one entry, restored whole. Each entry is purged 30 days after it was deleted; the days left count by this',
+        "computer's calendar, and one past its 30 days is purged soon. Unreachable, it lists the Trash as this device last",
+        'synced it, a warning saying so. An agent device is refused: the Trash is not one of its projects.',
+        '',
+        'Examples:',
+        '  mosaic trash list',
+        '  mosaic trash list --json',
+      ].join('\n'),
+    )
+    .action(async () => {
+      output.result(await listTrash(services, warnOf), formatTrash);
+    });
+
+  trash
+    .command('restore')
+    .description('put an entry of the Trash back where it was, then sync once so every device does (UC-51)')
+    .argument('<entry>', 'its id from `mosaic trash list`, or the path it was deleted from, "/"-separated, in any case')
+    .addHelpText(
+      'after',
+      [
+        '',
+        'The file comes back to its folder, made again when it is gone; a folder comes back with everything deleted with',
+        'it. A file whose name is taken in its folder since comes back numbered, as `Plan 1.md`, and the command says so.',
+        "A note's pin stays released. A path deleted from more than once needs the entry's id; a file deleted with its",
+        'folder comes back with the folder. Unreachable, the restoring waits on this device and uploads at the next',
+        '`mosaic sync`. An agent device is refused.',
+        '',
+        'Examples:',
+        '  mosaic trash restore Ideas/Plan.md',
+        '  mosaic trash restore Projects --json',
+      ].join('\n'),
+    )
+    .action(async (given: string) => {
+      output.result(await restoreFromTrash(services, warnOf, { entry: given }), formatTrashRestored);
     });
 
   const vault = program.command('vault').description('the vault of the account this CLI is signed in to');

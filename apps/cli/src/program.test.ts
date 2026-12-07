@@ -1756,6 +1756,65 @@ describe('mosaic note (UC-18)', () => {
     expect((await trash.list()).length).toBe(3);
   });
 
+  it('given trash --help and trash restore --help, when run, then they list list and restore, and restore says it takes a path or an id (UC-51)', async () => {
+    // Act
+    const group = await mosaic(['trash', '--help']);
+    const help = await mosaic(['trash', 'restore', '--help']);
+
+    // Assert
+    expect([group.exitCode, help.exitCode]).toEqual([0, 0]);
+    expect(group.stdout).toContain('list');
+    expect(group.stdout).toContain('restore');
+    expect(help.stdout).toContain('mosaic trash restore Projects --json');
+    expect(help.stdout).toContain('numbered');
+  });
+
+  it('given a note and a folder in the Trash, when trash list and trash restore run with and without --json, then each prints the Trash and what came back, and exits 0 (UC-51)', async () => {
+    // Arrange
+    const { services, vault, trash } = await noteServices();
+    await mosaic(['note', 'create', 'Idea'], services);
+    await mosaic(['note', 'create', 'Plan', '--folder', 'Work'], services);
+    await mosaic(['note', 'delete', 'idea'], services);
+    await mosaic(['folder', 'delete', 'work'], services);
+
+    // Act
+    const listed = await mosaic(['trash', 'list', '--json'], services);
+    const text = await mosaic(['trash', 'list'], services);
+    const note = await mosaic(['trash', 'restore', 'Idea.md'], services);
+    const folder = await mosaic(['trash', 'restore', 'work', '--json'], services);
+    const empty = await mosaic(['trash', 'list'], services);
+
+    // Assert
+    expect([listed.exitCode, text.exitCode, note.exitCode, folder.exitCode, empty.exitCode]).toEqual([0, 0, 0, 0, 0]);
+    expect((JSON.parse(listed.stdout) as { entries: unknown[] }).entries).toEqual([
+      expect.objectContaining({ kind: 'folder', path: 'Work', files: ['Work/Plan.md'], expired: false }),
+      expect.objectContaining({ kind: 'note', path: 'Idea.md', files: ['Idea.md'], expired: false }),
+    ]);
+    expect(text.stdout).toMatch(/^Work \(folder, with 1 file\), deleted \d{4}-\d{2}-\d{2}, (?:30|29) days left\. Id /u);
+    expect(note.stdout).toBe('Restored Idea.md and uploaded the change.\n');
+    expect(JSON.parse(folder.stdout)).toMatchObject({
+      kind: 'folder',
+      path: 'Work',
+      files: ['Work/Plan.md'],
+      synced: true,
+    });
+    expect(empty.stdout).toBe('The Trash is empty.\n');
+    expect((await vault.list()).map((entry) => entry.path).sort()).toEqual(['Idea.md', 'Work/Plan.md']);
+    expect(await trash.list()).toEqual([]);
+  });
+
+  it('given nothing in the Trash at a path, when trash restore runs with --json, then it fails with trash-entry-not-found and exits 2 (UC-51)', async () => {
+    // Arrange
+    const { services } = await noteServices();
+
+    // Act
+    const result = await mosaic(['trash', 'restore', 'Nothing.md', '--json'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(EXIT_CODES.usage);
+    expect(JSON.parse(result.stderr)).toMatchObject({ error: { code: 'trash-entry-not-found' } });
+  });
+
   it('given a drawing that is not there, when drawing delete runs with --json, then it fails with drawing-not-found and exits 2 (UC-50)', async () => {
     // Arrange
     const { services } = await noteServices();

@@ -119,6 +119,9 @@ const CODE_EXIT: Readonly<Record<string, number>> = {
   'output-exists': EXIT_CODES.usage,
   'output-unwritable': EXIT_CODES.usage,
   'drawing-invalid': EXIT_CODES.localData,
+  'trash-entry-not-found': EXIT_CODES.usage,
+  'trash-entry-ambiguous': EXIT_CODES.usage,
+  'trash-entry-in-folder': EXIT_CODES.usage,
 };
 
 export function exitCodeFor(code: string): number {
