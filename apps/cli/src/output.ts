@@ -128,6 +128,9 @@ const CODE_EXIT: Readonly<Record<string, number>> = {
   'project-key-too-long': EXIT_CODES.usage,
   'project-key-invalid': EXIT_CODES.usage,
   'project-key-taken': EXIT_CODES.usage,
+  'project-name-reserved': EXIT_CODES.usage,
+  'project-key-reserved': EXIT_CODES.usage,
+  'project-not-found': EXIT_CODES.usage,
   'remote-content-key-taken': EXIT_CODES.remoteRefused,
 };
 

@@ -1910,7 +1910,7 @@ describe('mosaic note (UC-18)', () => {
   });
 });
 
-describe('mosaic project (UC-28)', () => {
+describe('mosaic project (UC-28, UC-29)', () => {
   /** A signed-in full device holding the vault's keys, over a remote that holds them wrapped. */
   async function projectServices() {
     const vault = await unlockedVault();
@@ -2009,6 +2009,73 @@ describe('mosaic project (UC-28)', () => {
         message: 'Another project already has this name (names are compared ignoring case).',
       },
     });
+  });
+
+  it('given project rename --help, when run, then it lists --name, --key and examples, and says the old key no longer addresses it', async () => {
+    // Act
+    const group = await mosaic(['project', '--help']);
+    const help = await mosaic(['project', 'rename', '--help']);
+
+    // Assert
+    expect([group.exitCode, help.exitCode]).toEqual([0, 0]);
+    expect(group.stdout).toContain('rename');
+    expect(help.stdout).toContain('<project>');
+    expect(help.stdout).toContain('--name <name>');
+    expect(help.stdout).toContain('--key <key>');
+    expect(help.stdout).toContain('mosaic project rename app --key mosaic --json');
+    expect(help.stdout).toContain('the old key no longer does');
+    expect(help.stdout).toContain('An agent device is refused');
+  });
+
+  it('given a project, when renamed with and without --json, then each prints and exits 0, and the list shows it', async () => {
+    // Arrange
+    const { services } = await projectServices();
+    await mosaic(['project', 'create', '--kind', 'issue', 'Mosaic app', '--key', 'app'], services);
+
+    // Act
+    const text = await mosaic(['project', 'rename', 'app', '--name', 'Mosaic'], services);
+    const json = await mosaic(['project', 'rename', 'app', '--key', 'mosaic', '--json'], services);
+    const listed = await mosaic(['project', 'list', '--json'], services);
+
+    // Assert
+    expect([text.exitCode, json.exitCode, listed.exitCode]).toEqual([0, 0, 0]);
+    expect(text.stdout).toBe('Renamed the project Mosaic app (key app) to Mosaic (key app), and uploaded it.\n');
+    expect(JSON.parse(json.stdout)).toMatchObject({
+      project: { kind: 'issue', name: 'Mosaic', key: 'mosaic', inbox: false, openWorkItems: 0 },
+      previous: { name: 'Mosaic', key: 'app' },
+      synced: true,
+    });
+    expect(
+      (JSON.parse(listed.stdout) as { projects: { key: string }[] }).projects.map((project) => project.key),
+    ).toEqual(['mosaic']);
+  });
+
+  it.each([
+    ['neither --name nor --key', ['project', 'rename', 'home'], 'usage'],
+    ['a key no project has', ['project', 'rename', 'nothing', '--name', 'Other'], 'project-not-found'],
+    ['a name another project has', ['project', 'rename', 'home', '--name', 'OFFICE'], 'project-name-taken'],
+    ['an invalid key', ['project', 'rename', 'home', '--key', 'My Home'], 'project-key-invalid'],
+    ["the Inbox's key", ['project', 'rename', 'home', '--key', 'inbox'], 'project-key-reserved'],
+  ])('given %s, when renamed with --json, then it fails as a usage error saying why', async (_case, argv, code) => {
+    // Arrange
+    const { services } = await projectServices();
+    await mosaic(['project', 'create', '--kind', 'normal', 'Home'], services);
+    await mosaic(['project', 'create', '--kind', 'normal', 'Office'], services);
+
+    // Act
+    const result = await mosaic([...argv, '--json'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(EXIT_CODES.usage);
+    expect(JSON.parse(result.stderr)).toMatchObject({ error: { code } });
+  });
+
+  it('given no project argument, when renamed, then it is a usage error', async () => {
+    // Act
+    const result = await mosaic(['project', 'rename', '--name', 'Home']);
+
+    // Assert
+    expect(result.exitCode).toBe(EXIT_CODES.usage);
   });
 
   it.each([
