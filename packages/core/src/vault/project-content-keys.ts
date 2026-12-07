@@ -1,15 +1,17 @@
 import { asc, eq } from 'drizzle-orm';
 
 import { AgentDeviceRefusedError } from '../accounts/errors';
-import { fromBase64, toBase64 } from '../encoding';
+import { fromBase64, sameBytes, toBase64 } from '../encoding';
 import { VaultLockedError } from '../pairing/errors';
 import type { SecureStorage } from '../platform/secure-storage';
+import { RemoteContentKeyTakenError } from '../remotes/errors';
 import type { Remote, WrappedContentKey } from '../remotes/remote';
 import type { RecordStore } from '../storage/record-store';
 import { contentKeyUpload } from '../storage/schema';
 import type { ContentKeyRing, ContentKeySync } from '../sync/sync-engine';
 import { AgentKeyStore } from './agent-keys';
 import { createContentKey } from './content-keys';
+import { inboxContentKey, inboxIdentity, type InboxIdentity } from './inbox-keys';
 import { openContentKey } from './unlock-vault';
 import { VaultKeyStore, type VaultKeys } from './vault-keys';
 
@@ -94,13 +96,64 @@ export class ProjectContentKeys implements ContentKeySync {
     });
   }
 
-  /** Stores the keys waiting on `remote`, oldest first; each stops waiting once stored. Fails as the remote does. */
+  /**
+   * The Inbox's identifiers (FR-PJ-03), its key held on this device and, the first time, queued for the remote: the key
+   * every full device derives from the vault key (inbox-keys.ts). Null on a device without the vault's keys, an agent
+   * device's included: only a full device makes the Inbox.
+   */
+  inbox(): Promise<InboxIdentity | null> {
+    return this.serialized(async () => {
+      const storage = await this.options.storage();
+      const store = new VaultKeyStore(storage);
+      const vault = await store.load();
+      if (vault === null) {
+        return null;
+      }
+      const identity = await inboxIdentity(vault.vaultKey);
+      if (!vault.contentKeys.has(identity.keyId)) {
+        const made = await inboxContentKey(vault.vaultKey);
+        await store.save({
+          ...vault,
+          contentKeys: new Map([...vault.contentKeys, [made.keyId, made.key]]),
+          projectKeys: new Map([...vault.projectKeys, [identity.projectId, made.keyId]]),
+        });
+        await (await this.options.uploads()).add(made.wrapped, this.now());
+      }
+      return identity;
+    });
+  }
+
+  /**
+   * Stores the keys waiting on `remote`, oldest first; each stops waiting once stored. A key the remote holds already
+   * under another wrapping, as the Inbox's is when two devices made it, stops waiting once the remote's opens to the same
+   * key. Fails as the remote does, RemoteContentKeyTakenError when another key holds the identifier.
+   */
   async push(remote: Remote): Promise<void> {
     const uploads = await this.options.uploads();
     for (const key of await uploads.list()) {
-      await remote.putContentKey(key);
+      try {
+        await remote.putContentKey(key);
+      } catch (error) {
+        if (!(error instanceof RemoteContentKeyTakenError) || !(await this.heldAlready(remote, key))) {
+          throw error;
+        }
+      }
       await uploads.remove(key.keyId);
     }
+  }
+
+  /** Whether the key `remote` holds under `waiting`'s identifier is the one this device holds under it. */
+  private async heldAlready(remote: Remote, waiting: WrappedContentKey): Promise<boolean> {
+    const vault = await new VaultKeyStore(await this.options.storage()).load();
+    const mine = vault?.contentKeys.get(waiting.keyId);
+    const theirs = (await remote.listContentKeys()).find(
+      (key) => key.keyId === waiting.keyId && key.kind === waiting.kind,
+    );
+    if (vault === null || mine === undefined || theirs === undefined) {
+      return false;
+    }
+    const opened = await openContentKey(vault.vaultKey, theirs).catch(() => null);
+    return opened !== null && sameBytes(opened, mine);
   }
 
   /**

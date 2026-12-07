@@ -79,6 +79,7 @@ export * from './vault/change-passphrase';
 export * from './vault/content-keys';
 export * from './vault/create-vault';
 export * from './vault/errors';
+export * from './vault/inbox-keys';
 export * from './vault/project-content-keys';
 export * from './vault/recover-vault';
 export * from './vault/recovery-key';

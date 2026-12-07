@@ -2,12 +2,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { AgentDeviceRefusedError } from '../accounts/errors';
 import { VaultLockedError } from '../pairing/errors';
-import { RemoteUnavailableError } from '../remotes/errors';
+import { RemoteContentKeyTakenError, RemoteUnavailableError } from '../remotes/errors';
 import type { RecordStore } from '../storage/record-store';
 import { createMemoryRecordStore } from '../testing/memory-record-store';
 import { MemorySecureStorage } from '../testing/memory-secure-storage';
 import { PERSONAL_KEY_ID, PROJECT_A_KEY_ID, unlockedVault, type UnlockedVault } from '../testing/unlocked-vault';
 import { AgentKeyStore } from './agent-keys';
+import { inboxContentKey, inboxIdentity } from './inbox-keys';
 import { ProjectContentKeys, RecordStoreContentKeyUploads } from './project-content-keys';
 import { randomKey } from './vault-crypto';
 import { VaultKeyStore } from './vault-keys';
@@ -170,5 +171,103 @@ describe("a project's content key (UC-28 step 3, FR-VK-15)", () => {
 
     // Assert
     expect(await new RecordStoreContentKeyUploads(records.store).list()).toEqual([]);
+  });
+
+  describe("the Inbox's key (FR-PJ-03)", () => {
+    it('given an unlocked full device, when the Inbox is given its key, then the device holds the derived key for it and it waits once to go up', async () => {
+      // Act
+      const identity = await keys.inbox();
+      const again = await keys.inbox();
+
+      // Assert
+      const expected = await inboxIdentity(vault.keys.vaultKey);
+      expect(identity).toEqual(expected);
+      expect(again).toEqual(expected);
+      const held = await new VaultKeyStore(storage).load();
+      expect(held?.contentKeys.get(expected.keyId)).toEqual((await inboxContentKey(vault.keys.vaultKey)).key);
+      expect(held?.projectKeys.get(expected.projectId)).toBe(expected.keyId);
+      expect((await new RecordStoreContentKeyUploads(records.store).list()).map((key) => key.keyId)).toEqual([
+        expected.keyId,
+      ]);
+    });
+
+    it('given a device already holding the Inbox key, when the Inbox is given its key, then nothing waits to go up', async () => {
+      // Arrange
+      const made = await inboxContentKey(vault.keys.vaultKey);
+      await new VaultKeyStore(storage).save({
+        ...vault.keys,
+        contentKeys: new Map([...vault.keys.contentKeys, [made.keyId, made.key]]),
+      });
+
+      // Act
+      const identity = await keys.inbox();
+
+      // Assert
+      expect(identity?.keyId).toBe(made.keyId);
+      expect(await new RecordStoreContentKeyUploads(records.store).list()).toEqual([]);
+    });
+
+    it('given an agent device, when the Inbox is given its key, then there is none and nothing waits', async () => {
+      // Arrange
+      const agentStorage = new MemorySecureStorage();
+      await new AgentKeyStore(agentStorage).save({ contentKeys: new Map([[PROJECT_A_KEY_ID, await randomKey()]]) });
+      const agent = new ProjectContentKeys({
+        storage: () => Promise.resolve(agentStorage),
+        uploads: () => Promise.resolve(new RecordStoreContentKeyUploads(records.store)),
+      });
+
+      // Act
+      const identity = await agent.inbox();
+
+      // Assert
+      expect(identity).toBeNull();
+      expect(await new AgentKeyStore(agentStorage).load()).toMatchObject({
+        contentKeys: new Map([[PROJECT_A_KEY_ID, expect.anything()]]),
+      });
+      expect(await new RecordStoreContentKeyUploads(records.store).list()).toEqual([]);
+    });
+
+    it('given a locked device, when the Inbox is given its key, then there is none', async () => {
+      // Arrange
+      await new VaultKeyStore(storage).clear();
+
+      // Act
+      const identity = await keys.inbox();
+
+      // Assert
+      expect(identity).toBeNull();
+      expect(await new RecordStoreContentKeyUploads(records.store).list()).toEqual([]);
+    });
+
+    it('given another device stored the Inbox key first, when this device pushes its own wrapping and the remote says it is taken, then it opens the remote one, finds the same key, and nothing waits', async () => {
+      // Arrange
+      const { keyId } = (await keys.inbox()) ?? { keyId: '' };
+      const theirs = await inboxContentKey(vault.keys.vaultKey);
+      await vault.remote.putContentKey(theirs.wrapped);
+      vault.remote.failNext('putContentKey', new RemoteContentKeyTakenError());
+
+      // Act
+      await keys.push(vault.remote);
+
+      // Assert
+      expect(await new RecordStoreContentKeyUploads(records.store).list()).toEqual([]);
+      const stored = (await vault.remote.listContentKeys()).find((key) => key.keyId === keyId);
+      expect(stored?.wrappedKey).toEqual(theirs.wrapped.wrappedKey);
+    });
+
+    it('given another key stored under a waiting key id, when pushed and taken, then the push fails and the key keeps waiting', async () => {
+      // Arrange
+      const keyId = await keys.create('project-c');
+      await vault.remote.putContentKey((await inboxContentKey(await randomKey())).wrapped);
+      await vault.remote.putContentKey({ keyId, kind: 'Project', wrappedKey: await randomKey() });
+      vault.remote.failNext('putContentKey', new RemoteContentKeyTakenError());
+
+      // Act
+      const act = keys.push(vault.remote);
+
+      // Assert
+      await expect(act).rejects.toThrow(RemoteContentKeyTakenError);
+      expect((await new RecordStoreContentKeyUploads(records.store).list()).map((key) => key.keyId)).toEqual([keyId]);
+    });
   });
 });
