@@ -804,7 +804,10 @@ button:disabled {
   }
 }
 
-/* The Trash (UC-51): each entry on its line, what it is and how long it stays under its name, Restore at its end. */
+/*
+ * The Trash (UC-51, UC-52): each entry on its line, what it is and how long it stays under its name, Restore and Delete
+ * permanently at its end.
+ */
 .trash-list {
   list-style: none;
   padding: 0;
@@ -830,7 +833,11 @@ button:disabled {
   color: var(--mosaic-muted);
 }
 
-.trash-item button {
+.trash-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5rem;
   grid-column: 2;
   grid-row: 1 / span 3;
 }

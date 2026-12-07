@@ -1,9 +1,9 @@
 import { trashTimeLeft, type TrashEntry } from '@mosaic/core';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
-import type { TrashProblem, TrashRestored, TrashState } from '../stores/trash-store';
+import type { TrashDeleted, TrashEmptied, TrashProblem, TrashRestored, TrashState } from '../stores/trash-store';
 
 function plural(count: number, word: string): string {
   return `${String(count)} ${word}${count === 1 ? '' : 's'}`;
@@ -54,11 +54,94 @@ export function describeRestored(restored: TrashRestored): string {
   ].join(' ');
 }
 
+/** What the last permanent deletion took (UC-52 step 2). */
+export function describeDeleted(deleted: TrashDeleted): string {
+  if (deleted.kind !== 'folder') {
+    return `Deleted “${deleted.path}” permanently.`;
+  }
+  const holds = inside(deleted.files, deleted.folders);
+  return holds === ''
+    ? `Deleted the folder “${deleted.path}” permanently.`
+    : `Deleted the folder “${deleted.path}” with ${holds} in it permanently.`;
+}
+
+/** What the last emptying took (UC-52). */
+export function describeEmptied(emptied: TrashEmptied): string {
+  return `Emptied the Trash: ${plural(emptied.entries, 'item')} deleted permanently.`;
+}
+
+/** The items another device restored before their deletion here reached the server (UC-52): they are back. */
+export function describeRestoredElsewhere(names: readonly string[]): string {
+  return names.length === 1
+    ? `“${names[0] ?? ''}” was restored on another device before it was deleted: it is back.`
+    : `${String(names.length)} items were restored on another device before they were deleted: they are back.`;
+}
+
 const PROBLEMS: Readonly<Record<TrashProblem['kind'], string>> = {
   'not-found': 'That item is no longer in the Trash: it was restored or deleted for good meanwhile.',
   locked: "The vault's keys are not on this device: unlock the vault to restore.",
   unavailable: 'The Trash cannot be used right now.',
 };
+
+const DELETE_PROBLEMS: Readonly<Record<TrashProblem['kind'], string>> = {
+  ...PROBLEMS,
+  locked: "The vault's keys are not on this device: unlock the vault to delete.",
+};
+
+/** What is about to be deleted permanently, once the User confirms: an entry, or the whole Trash. */
+type Confirming = { entry: TrashEntry } | { all: number };
+
+/**
+ * The question asked before deleting permanently (UC-52 step 1): nothing comes back from it, on any device, so it is
+ * never done without it.
+ */
+function DeleteDialog({
+  confirming,
+  onConfirm,
+  onCancel,
+}: {
+  confirming: Confirming;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  let title: string;
+  let description: string;
+  let confirm = 'Delete permanently';
+  if ('all' in confirming) {
+    title = 'Empty the Trash?';
+    description = `The ${plural(confirming.all, 'item')} in it ${confirming.all === 1 ? 'is' : 'are'} deleted from every device, and cannot be restored.`;
+    confirm = 'Empty the Trash';
+  } else if (confirming.entry.kind === 'folder') {
+    const { entry } = confirming;
+    const holds = inside(entry.files.length, entry.folders.length);
+    const count = entry.files.length + Math.max(0, entry.folders.length - 1);
+    title = `Delete the folder “${entry.path}” permanently?`;
+    description = `${holds === '' ? '' : `The ${holds} in it ${count === 1 ? 'goes' : 'go'} with it. `}It is deleted from every device, and cannot be restored.`;
+  } else {
+    title = `Delete “${confirming.entry.path}” permanently?`;
+    description = 'It is deleted from every device, and cannot be restored.';
+  }
+  return (
+    <div
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby="trash-delete-title"
+      aria-describedby="trash-delete-description"
+      className="shell-dialog"
+    >
+      <h2 id="trash-delete-title">{title}</h2>
+      <p id="trash-delete-description">{description}</p>
+      <div className="shell-dialog-actions">
+        <button type="button" onClick={onCancel}>
+          Cancel
+        </button>
+        <button type="button" onClick={onConfirm}>
+          {confirm}
+        </button>
+      </div>
+    </div>
+  );
+}
 
 function TrashItem({
   entry,
@@ -66,12 +149,14 @@ function TrashItem({
   timeZone,
   disabled,
   onRestore,
+  onDelete,
 }: {
   entry: TrashEntry;
   now: Date;
   timeZone: string | undefined;
   disabled: boolean;
   onRestore: () => void;
+  onDelete: () => void;
 }) {
   const date = new Intl.DateTimeFormat('en', { dateStyle: 'long', timeZone });
   return (
@@ -81,9 +166,14 @@ function TrashItem({
       <span className="trash-when">
         Deleted {date.format(entry.trashedAt)} · {describeTimeLeft(entry, now, timeZone)}
       </span>
-      <button type="button" aria-label={`Restore ${entry.path}`} disabled={disabled} onClick={onRestore}>
-        Restore
-      </button>
+      <span className="trash-actions">
+        <button type="button" aria-label={`Restore ${entry.path}`} disabled={disabled} onClick={onRestore}>
+          Restore
+        </button>
+        <button type="button" aria-label={`Delete ${entry.path} permanently`} disabled={disabled} onClick={onDelete}>
+          Delete permanently
+        </button>
+      </span>
     </li>
   );
 }
@@ -92,7 +182,9 @@ function TrashItem({
  * The Trash (UC-51): every note, drawing, file and folder deleted, a folder with what went with it as one entry, the
  * latest first, each with when it was deleted and the days left before it is purged, by the User's calendar (step 1,
  * FR-TR-02); restoring one puts it back where it was, with no confirmation (steps 2 and 3, FR-TR-03), and says what came
- * back, a file numbered when its name was taken since (AF-01).
+ * back, a file numbered when its name was taken since (AF-01). Deleting one permanently, a folder with its whole group,
+ * or emptying the Trash, asks first (UC-52, FR-TR-04); offline, the entry leaves the list at once and the deletion waits
+ * among the changes the sync status counts (AF-01). A deletion another device's restoring won over says the item is back.
  */
 export function TrashScreen({
   store,
@@ -111,8 +203,16 @@ export function TrashScreen({
   const restoring = useStore(store, (state) => state.restoring);
   const restored = useStore(store, (state) => state.restored);
   const restoreProblem = useStore(store, (state) => state.restoreProblem);
+  const deleting = useStore(store, (state) => state.deleting);
+  const deleted = useStore(store, (state) => state.deleted);
+  const emptied = useStore(store, (state) => state.emptied);
+  const deleteProblem = useStore(store, (state) => state.deleteProblem);
+  const restoredElsewhere = useStore(store, (state) => state.restoredElsewhere);
   const load = useStore(store, (state) => state.load);
   const restore = useStore(store, (state) => state.restore);
+  const deletePermanently = useStore(store, (state) => state.deletePermanently);
+  const emptyTrash = useStore(store, (state) => state.emptyTrash);
+  const [confirming, setConfirming] = useState<Confirming | null>(null);
 
   useEffect(() => {
     void load();
@@ -128,12 +228,18 @@ export function TrashScreen({
   }
 
   const today = now();
+  const busy = restoring !== null || deleting !== null;
   return (
     <section aria-labelledby="trash-heading" className="trash">
       <h1 id="trash-heading">Trash</h1>
       <p>Deleted notes, drawings, files and folders stay here for 30 days, then are deleted for good.</p>
       {restored === null ? null : <p role="status">{describeRestored(restored)}</p>}
       {restoreProblem === null ? null : <p role="alert">{PROBLEMS[restoreProblem.kind]}</p>}
+      {deleting === null ? null : <p role="status">Deleting…</p>}
+      {deleted === null ? null : <p role="status">{describeDeleted(deleted)}</p>}
+      {emptied === null ? null : <p role="status">{describeEmptied(emptied)}</p>}
+      {restoredElsewhere.length === 0 ? null : <p role="status">{describeRestoredElsewhere(restoredElsewhere)}</p>}
+      {deleteProblem === null ? null : <p role="alert">{DELETE_PROBLEMS[deleteProblem.kind]}</p>}
       {loadProblem === null ? null : (
         <>
           <p role="alert">{PROBLEMS[loadProblem.kind]}</p>
@@ -150,6 +256,17 @@ export function TrashScreen({
       {entries === null && loadProblem === null ? <p role="status">Reading the Trash…</p> : null}
       {entries?.length === 0 ? <p>The Trash is empty.</p> : null}
       {entries === null || entries.length === 0 ? null : (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            setConfirming({ all: entries.length });
+          }}
+        >
+          Empty the Trash
+        </button>
+      )}
+      {entries === null || entries.length === 0 ? null : (
         <ul aria-label="Trash" className="trash-list">
           {entries.map((entry) => (
             <TrashItem
@@ -157,11 +274,26 @@ export function TrashScreen({
               entry={entry}
               now={today}
               timeZone={timeZone}
-              disabled={restoring !== null}
+              disabled={busy}
               onRestore={() => void restore(entry.id)}
+              onDelete={() => {
+                setConfirming({ entry });
+              }}
             />
           ))}
         </ul>
+      )}
+      {confirming === null ? null : (
+        <DeleteDialog
+          confirming={confirming}
+          onCancel={() => {
+            setConfirming(null);
+          }}
+          onConfirm={() => {
+            setConfirming(null);
+            void ('all' in confirming ? emptyTrash() : deletePermanently(confirming.entry.id));
+          }}
+        />
       )}
     </section>
   );
