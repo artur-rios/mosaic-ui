@@ -1,15 +1,22 @@
+import { AgentDeviceRefusedError } from '../accounts/errors';
 import { systemClock, type Clock } from '../platform/clock';
 import { ItemChangedError, type ItemChangeInput } from '../sync/sync-engine';
 import type { LocalItem } from '../sync/sync-items';
 import { randomUuid } from '../vault/content-keys';
+import { AGENT_CANNOT_RENAME_PROJECTS } from '../vault/project-content-keys';
 import {
   checkProjectKey,
   checkProjectName,
+  INBOX_KEY,
+  INBOX_NAME,
   numberedProjectKey,
   numberedProjectName,
   ProjectKeyRequiredError,
+  ProjectKeyReservedError,
   ProjectKeyTakenError,
+  ProjectNameReservedError,
   ProjectNameTakenError,
+  ProjectNotFoundError,
   sameProjectName,
   suggestProjectKey,
 } from './project-names';
@@ -66,6 +73,12 @@ export interface CreateProject {
   key?: string;
 }
 
+/** A project's new name, its new key, or both (UC-29): what is absent stays as it is. */
+export interface RenameProject {
+  name?: string;
+  key?: string;
+}
+
 /** The columns a new project starts with (FR-PJ-04): the last holds what is done. */
 export const NEW_PROJECT_COLUMNS: Readonly<Record<ProjectKind, readonly string[]>> = {
   Normal: ['To do', 'Doing', 'Done'],
@@ -78,8 +91,11 @@ export const NEW_PROJECT_VIEW = 'Board';
 export interface ProjectsOptions {
   items: () => Promise<{ ofKind(kind: string): Promise<LocalItem[]> }>;
   sync: { save(change: ItemChangeInput): Promise<LocalItem> };
-  /** Makes a new project's content key (FR-VK-15): ProjectContentKeys. */
-  keys: { create(projectId: string): Promise<string> };
+  /**
+   * Makes a new project's content key (FR-VK-15), and refuses a device that may not change a project's record, an agent
+   * device's included (§7): ProjectContentKeys.
+   */
+  keys: { create(projectId: string): Promise<string>; requireFullDevice(refusal: string): Promise<void> };
   clock?: Clock;
   newId?: () => string;
 }
@@ -87,6 +103,32 @@ export interface ProjectsOptions {
 interface Held {
   item: LocalItem;
   record: ProjectRecord;
+}
+
+/** How many times a rename is made again over a project a sync changed meanwhile, before it gives up. */
+const RENAME_TRIES = 3;
+
+/**
+ * Refuses a name or key another project has (UC-28 AF-02 and AF-03, UC-29 AF-01 and AF-02), or the Inbox's, which no
+ * other project takes even once the Inbox is renamed (§4.10). `project` is the project being renamed, whose own name and
+ * key are free to it; null for a new one.
+ */
+function checkFree(projects: readonly Project[], project: Project | null, name: string, key: string): void {
+  const others = projects.filter((each) => each.id !== project?.id);
+  // The Inbox takes its name and key back; a project that had one of them before they were left to it may keep it.
+  const inbox = project?.inbox === true;
+  if (others.some((other) => sameProjectName(other.name, name))) {
+    throw new ProjectNameTakenError();
+  }
+  if (!inbox && sameProjectName(name, INBOX_NAME) && !(project !== null && sameProjectName(name, project.name))) {
+    throw new ProjectNameReservedError();
+  }
+  if (others.some((other) => other.key === key)) {
+    throw new ProjectKeyTakenError();
+  }
+  if (!inbox && key === INBOX_KEY && key !== project?.key) {
+    throw new ProjectKeyReservedError();
+  }
 }
 
 /** Inbox first (FR-PJ-03), then by name ignoring case, then by key. */
@@ -157,15 +199,15 @@ function settled(held: readonly Held[]): Map<string, { name: string; key: string
 }
 
 /**
- * The vault's projects (UC-28): listing them, reading a project's board, and creating one with its own content key, its
+ * The vault's projects (UC-28, UC-29): listing them, reading a project's board, creating one with its own content key, its
  * columns, its board view and, for an issue project, its issue counter, every one a record synced as an item of its own
- * (project-records.ts). A project in the Trash is outside the vault: its name and key are free (UC-31 restores it under
+ * (project-records.ts), and renaming one or giving it another key. A project in the Trash is outside the vault: its name and key are free (UC-31 restores it under
  * a numbered one when they are taken by then).
  */
 export class Projects {
   private readonly clock: Clock;
   private readonly newId: () => string;
-  private creating: Promise<unknown> = Promise.resolve();
+  private changing: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly options: ProjectsOptions) {
     this.clock = options.clock ?? systemClock;
@@ -253,12 +295,70 @@ export class Projects {
    * a name.
    */
   create(input: CreateProject): Promise<Project> {
-    const next = this.creating.then(
-      () => this.createNow(input),
-      () => this.createNow(input),
-    );
-    this.creating = next.catch(() => undefined);
+    return this.oneAtATime(() => this.createNow(input));
+  }
+
+  /**
+   * Renames the project with the key or identifier `keyOrId`, gives it another key, or both (UC-29, FR-PJ-02,
+   * FR-PJ-11): AgentDeviceRefusedError on an agent device, which renames no project (§7), ProjectNotFoundError without
+   * one, and each name or key refused saying why (AF-01, AF-02), its own being free to it. Only the fields that change
+   * are saved, at this device's time, so another device's change to another field survives the merge (FR-SY-06), and so
+   * does the Inbox's renaming over the records every device made at the time 0. Its columns, views and work items name it
+   * by identifier: once its key changes, the new key alone addresses it and its issues. One change of projects at a time,
+   * as creating is.
+   */
+  rename(keyOrId: string, changes: RenameProject): Promise<Project> {
+    return this.oneAtATime(() => this.renameNow(keyOrId, changes));
+  }
+
+  private oneAtATime<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.changing.then(work, work);
+    this.changing = next.catch(() => undefined);
     return next;
+  }
+
+  private async renameNow(keyOrId: string, changes: RenameProject): Promise<Project> {
+    await this.options.keys.requireFullDevice(AGENT_CANNOT_RENAME_PROJECTS);
+    for (let tries = 1; ; tries++) {
+      const projects = await this.list();
+      const project = projects.find((each) => each.key === keyOrId || each.id === keyOrId);
+      const held =
+        project === undefined ? undefined : (await this.held()).find(({ item }) => item.itemId === project.id);
+      if (project === undefined || held === undefined) {
+        throw new ProjectNotFoundError();
+      }
+      const name = changes.name === undefined ? project.name : checkProjectName(changes.name);
+      const key = changes.key ?? project.key;
+      checkProjectKey(key);
+      checkFree(projects, project, name, key);
+      const changed: Record<string, unknown> = {};
+      if (name !== held.record.name) {
+        changed.name = name;
+      }
+      if (key !== held.record.key) {
+        changed.key = key;
+      }
+      if (Object.keys(changed).length === 0) {
+        return project;
+      }
+      try {
+        await this.options.sync.save({
+          itemId: held.item.itemId,
+          kind: PROJECT_KIND,
+          name: PROJECT_KIND,
+          contentKeyId: held.item.contentKeyId,
+          body: changeRecord(held.item.body, changed, this.clock.now().getTime()),
+          expectedBody: held.item.body,
+        });
+      } catch (error) {
+        // Changed by a sync since it was read: checked and made again over the project as it is now.
+        if (error instanceof ItemChangedError && tries < RENAME_TRIES) {
+          continue;
+        }
+        throw error;
+      }
+      return (await this.get(project.id)) ?? { ...project, name, key };
+    }
   }
 
   private async createNow({ kind, name: given, key: chosen }: CreateProject): Promise<Project> {
@@ -274,12 +374,7 @@ export class Projects {
       throw new ProjectKeyRequiredError();
     }
     checkProjectKey(key);
-    if (projects.some((project) => sameProjectName(project.name, name))) {
-      throw new ProjectNameTakenError();
-    }
-    if (projects.some((project) => project.key === key)) {
-      throw new ProjectKeyTakenError();
-    }
+    checkFree(projects, null, name, key);
     const id = this.newId();
     const contentKeyId = await this.options.keys.create(id);
     const at = this.clock.now().getTime();
@@ -316,15 +411,30 @@ export class Projects {
   /**
    * Saves the numbered names and keys the projects settle on (see `settled`), so every device and every command that
    * addresses a project by its key finds one project; answers how many it changed. A full device runs it after its
-   * projects change on another device.
+   * projects change on another device; an agent device changes no project (§7), and lists them settled meanwhile.
    */
   async settle(): Promise<number> {
     const held = await this.held();
     const names = settled(held);
-    let changed = 0;
-    for (const { item, record } of held) {
+    const unsettled = held.filter(({ item, record }) => {
       const now = names.get(item.itemId);
-      if (now === undefined || (now.name === record.name && now.key === record.key)) {
+      return now !== undefined && (now.name !== record.name || now.key !== record.key);
+    });
+    if (unsettled.length === 0) {
+      return 0;
+    }
+    try {
+      await this.options.keys.requireFullDevice(AGENT_CANNOT_RENAME_PROJECTS);
+    } catch (error) {
+      if (error instanceof AgentDeviceRefusedError) {
+        return 0;
+      }
+      throw error;
+    }
+    let changed = 0;
+    for (const { item, record } of unsettled) {
+      const now = names.get(item.itemId);
+      if (now === undefined) {
         continue;
       }
       const changes: Record<string, unknown> = {};

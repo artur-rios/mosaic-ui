@@ -16,9 +16,9 @@ import { inboxIdentity } from '../vault/inbox-keys';
 import { ProjectContentKeys, RecordStoreContentKeyUploads } from '../vault/project-content-keys';
 import { randomKey } from '../vault/vault-crypto';
 import { VaultKeyStore } from '../vault/vault-keys';
-import { INBOX_KEY, INBOX_NAME, VaultInbox } from './inbox';
-import { ProjectKeyTakenError, ProjectNameTakenError } from './project-names';
-import { BOARD_COLUMN_KIND, PROJECT_KIND, VIEW_KIND } from './project-records';
+import { VaultInbox } from './inbox';
+import { INBOX_KEY, INBOX_NAME, ProjectKeyTakenError, ProjectNameTakenError } from './project-names';
+import { BOARD_COLUMN_KIND, PROJECT_KIND, VIEW_KIND, writeProjectRecord } from './project-records';
 import { Projects } from './projects';
 
 const closers: (() => void)[] = [];
@@ -294,7 +294,16 @@ describe('VaultInbox.ensure (FR-PJ-03)', () => {
     // Arrange
     const { vault, clock } = await setUp();
     const laptop = await device(vault, clock);
-    await laptop.projects.create({ kind: 'Normal', name: 'Inbox', key: 'inbox' });
+    // Made before the name and key were left to the Inbox, which no project can take now (UC-29).
+    await laptop.engine.save({
+      kind: PROJECT_KIND,
+      name: PROJECT_KIND,
+      contentKeyId: PROJECT_A_KEY_ID,
+      body: writeProjectRecord(
+        { kind: 'Normal', name: 'Inbox', key: 'inbox', contentKeyId: PROJECT_A_KEY_ID, inbox: false, createdAt: 1 },
+        1,
+      ),
+    });
 
     // Act
     await laptop.inbox.ensure();

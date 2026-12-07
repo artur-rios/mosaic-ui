@@ -1,8 +1,15 @@
 import { MosaicError } from '../errors';
 
-// A project's name and key (UC-28 steps 2-3, UC-29, FR-PJ-01, FR-PJ-11): the name is unique in the vault ignoring case,
+// A project's name and key (UC-28 steps 2-3, UC-29, FR-PJ-01, FR-PJ-02, FR-PJ-11): the name is unique in the vault ignoring case,
 // and the key, which addresses the project and its issues (`app#12`, FR-CL-05), is 1 to 20 lowercase letters, digits
 // and hyphens, unique in the vault. The app suggests the key from the name; the User may change it.
+
+/**
+ * The Inbox's name and key (FR-PJ-03, System Requirements Document §4.10): they are left to it, so no other project takes
+ * either, even once the Inbox is renamed or given another key (UC-29), and the Inbox may take them back.
+ */
+export const INBOX_NAME = 'Inbox';
+export const INBOX_KEY = 'inbox';
 
 /** The longest key (FR-PJ-11). */
 export const MAX_PROJECT_KEY_LENGTH = 20;
@@ -51,6 +58,27 @@ export class ProjectKeyInvalidError extends MosaicError {
 export class ProjectKeyTakenError extends MosaicError {
   constructor() {
     super('project-key-taken', 'Another project already has this key.');
+  }
+}
+
+/** The name Inbox, ignoring case, given to another project than the Inbox: it is left to the Inbox. */
+export class ProjectNameReservedError extends MosaicError {
+  constructor() {
+    super('project-name-reserved', `The name ${INBOX_NAME} is left to the Inbox: no other project can take it.`);
+  }
+}
+
+/** The key inbox given to another project than the Inbox: it is left to the Inbox. */
+export class ProjectKeyReservedError extends MosaicError {
+  constructor() {
+    super('project-key-reserved', `The key ${INBOX_KEY} is left to the Inbox: no other project can take it.`);
+  }
+}
+
+/** No project out of the Trash has the key (or identifier) given, as after its key changed (UC-29). */
+export class ProjectNotFoundError extends MosaicError {
+  constructor() {
+    super('project-not-found', 'There is no project with this key.');
   }
 }
 
