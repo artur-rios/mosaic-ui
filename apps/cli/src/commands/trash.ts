@@ -1,5 +1,13 @@
-import { trashTimeLeft, type SyncEngine } from '@mosaic/core';
+import {
+  findTrashEntry,
+  MosaicError,
+  TRASH_LISTED_KINDS,
+  trashTimeLeft,
+  type SyncEngine,
+  type TrashEntry,
+} from '@mosaic/core';
 
+import { UsageError } from '../output';
 import type { Services } from '../services';
 import { notesOver, requireVault, uploaded } from './note';
 import { openSync } from './sync';
@@ -53,6 +61,79 @@ export interface TrashRestoredReport {
   renamed: { from: string; to: string }[];
   /** Whether the sync after it uploaded the restoring; else it waits on this device for the next one. */
   synced: boolean;
+}
+
+/** `mosaic trash delete --json`'s shape (UC-52, FR-TR-04): kept within a major version (NFR-24). */
+export interface TrashDeletedReport {
+  id: string;
+  kind: string;
+  /** Where it was deleted from. */
+  path: string;
+  /** Every file and folder deleted permanently with it, by its path, sorted. */
+  files: string[];
+  folders: string[];
+  /**
+   * Whether the sync after it sent the deletion, so every device deletes it at its next sync; else it waits on this
+   * device for the next one (AF-01), out of the Trash here meanwhile.
+   */
+  synced: boolean;
+  /** The paths of the items another device restored before the deletion reached the server: back, not deleted. */
+  restoredElsewhere: string[];
+}
+
+/** `mosaic trash empty --json`'s shape (UC-52): kept within a major version (NFR-24). */
+export interface TrashEmptiedReport {
+  /** The entries deleted permanently, as `mosaic trash list` listed them. */
+  entries: { id: string; kind: string; path: string }[];
+  synced: boolean;
+  restoredElsewhere: string[];
+}
+
+export interface DeleteFromTrashOptions {
+  entry: string;
+  /** Delete without asking (FR-CL-10). */
+  yes?: boolean;
+  /** False with --no-input: nobody is asked, so --yes is needed. */
+  input: boolean;
+}
+
+/** The person asked answered no: nothing was deleted. */
+export class TrashDeletionCancelledError extends MosaicError {
+  constructor() {
+    super('trash-deletion-cancelled', 'Nothing was deleted.');
+  }
+}
+
+/**
+ * Asks `question` at a terminal (FR-CL-10): deleting permanently cannot be undone on any device. Without a terminal, or
+ * with --no-input, fails naming --yes; an answer other than yes cancels.
+ */
+async function confirm(services: Services, input: boolean, question: string, what: string): Promise<void> {
+  if (!input || !services.terminal.interactive) {
+    throw new UsageError(`${what} asks you to confirm. Pass --yes to delete without asking.`);
+  }
+  const answer = await services.terminal.ask(`${question} [y/N] `);
+  if (!/^y(es)?$/iu.test(answer.trim())) {
+    throw new TrashDeletionCancelledError();
+  }
+}
+
+/** Syncs once to send the deletions, collecting the items another device's restoring won over (UC-52). */
+async function sentDeletions(
+  engine: SyncEngine,
+  warn: Warn,
+): Promise<{ synced: boolean; restoredElsewhere: string[] }> {
+  const restoredElsewhere: string[] = [];
+  const stop = engine.onDeletionRefused((refusal) => {
+    if (TRASH_LISTED_KINDS.has(refusal.kind) && !restoredElsewhere.includes(refusal.name)) {
+      restoredElsewhere.push(refusal.name);
+    }
+  });
+  try {
+    return { synced: await uploaded(engine, warn, 'deleted', 'file'), restoredElsewhere };
+  } finally {
+    stop();
+  }
 }
 
 export interface ListTrashOptions {
@@ -136,6 +217,82 @@ export async function restoreFromTrash(
   }
 }
 
+/**
+ * `mosaic trash delete` (UC-52, FR-TR-04, FR-CL-02): the entry `entry` names, by its identifier or where it was, deleted
+ * permanently once a person at a terminal confirmed it, or with --yes: a folder with everything deleted with it. It
+ * leaves the Trash here at once; one sync sends the deletion, and every device deletes it at its next sync. Offline it
+ * waits on this device (AF-01). An item another device restored first comes back instead, and the report says so. An
+ * agent device is refused (AF-03).
+ */
+export async function deleteFromTrash(
+  services: Services,
+  warn: Warn,
+  options: DeleteFromTrashOptions,
+): Promise<TrashDeletedReport> {
+  const { engine, items, storage, folder, close } = await openSync(services, warn, 'sync the Trash');
+  try {
+    await requireVault(storage, ACTION);
+    const notes = notesOver(folder, engine, items);
+    const entry = findTrashEntry(await notes.trashEntries(), options.entry, 'delete');
+    if (options.yes !== true) {
+      const what = entry.kind === 'folder' ? `the folder ${entry.path}` : entry.path;
+      await confirm(
+        services,
+        options.input,
+        `Delete ${what} permanently? ${entry.kind === 'folder' ? 'Everything deleted with it goes too. ' : ''}It is deleted from every device, and cannot be restored.`,
+        `Deleting ${what} permanently`,
+      );
+    }
+    await notes.deletePermanently(entry.id);
+    return {
+      id: entry.id,
+      kind: entry.kind,
+      path: entry.path,
+      files: entry.files,
+      folders: entry.folders,
+      ...(await sentDeletions(engine, warn)),
+    };
+  } finally {
+    close();
+  }
+}
+
+/**
+ * `mosaic trash empty` (UC-52, FR-CL-02): every entry of the Trash deleted permanently, once a person at a terminal
+ * confirmed it, or with --yes; then one sync sends the deletions. An empty Trash asks nothing. An agent device is
+ * refused (AF-03).
+ */
+export async function emptyTrash(
+  services: Services,
+  warn: Warn,
+  options: Omit<DeleteFromTrashOptions, 'entry'>,
+): Promise<TrashEmptiedReport> {
+  const { engine, items, storage, folder, close } = await openSync(services, warn, 'sync the Trash');
+  try {
+    await requireVault(storage, ACTION);
+    const notes = notesOver(folder, engine, items);
+    const entries: TrashEntry[] = await notes.trashEntries();
+    if (entries.length === 0) {
+      return { entries: [], synced: true, restoredElsewhere: [] };
+    }
+    if (options.yes !== true) {
+      await confirm(
+        services,
+        options.input,
+        `Empty the Trash? The ${plural(entries.length, 'item')} in it ${entries.length === 1 ? 'is' : 'are'} deleted from every device, and cannot be restored.`,
+        'Emptying the Trash',
+      );
+    }
+    const emptied = await notes.emptyTrash();
+    return {
+      entries: emptied.map(({ entry }) => ({ id: entry.id, kind: entry.kind, path: entry.path })),
+      ...(await sentDeletions(engine, warn)),
+    };
+  } finally {
+    close();
+  }
+}
+
 function plural(count: number, word: string): string {
   return `${String(count)} ${word}${count === 1 ? '' : 's'}`;
 }
@@ -188,4 +345,44 @@ export function formatTrashRestored(report: TrashRestoredReport): string {
     done,
     ...report.renamed.map((each) => `${each.from} came back as ${each.to}: a file of that name is there now.`),
   ].join(' ');
+}
+
+/** The items another device restored before the deletion reached the server, in words; empty when none. */
+function restoredElsewhereOf(paths: readonly string[]): string {
+  if (paths.length === 0) {
+    return '';
+  }
+  const which = paths.length === 1 ? (paths[0] ?? '') : `${plural(paths.length, 'item')} (${paths.join(', ')})`;
+  return `${which} ${paths.length === 1 ? 'was' : 'were'} restored on another device before the deletion reached the server: ${paths.length === 1 ? 'it is' : 'they are'} back, and ${paths.length === 1 ? 'was' : 'were'} not deleted.`;
+}
+
+export function formatTrashDeleted(report: TrashDeletedReport): string {
+  if (report.restoredElsewhere.length > 0 && report.kind !== 'folder') {
+    return restoredElsewhereOf(report.restoredElsewhere);
+  }
+  const holds = report.kind === 'folder' ? inside(report.files, report.folders) : '';
+  const what =
+    report.kind !== 'folder'
+      ? report.path
+      : holds === ''
+        ? `the folder ${report.path}`
+        : `the folder ${report.path} with ${holds} in it`;
+  const where = report.synced ? ', on every device.' : '; the other devices delete it once this one syncs.';
+  return [
+    `Deleted ${what} permanently${report.synced ? '' : ' here'}${where}`,
+    restoredElsewhereOf(report.restoredElsewhere),
+  ]
+    .filter((line) => line !== '')
+    .join(' ');
+}
+
+export function formatTrashEmptied(report: TrashEmptiedReport): string {
+  if (report.entries.length === 0) {
+    return 'The Trash is already empty.';
+  }
+  const count = plural(report.entries.length, 'item');
+  const done = report.synced
+    ? `Emptied the Trash: ${count} deleted permanently, on every device.`
+    : `Emptied the Trash: ${count} deleted permanently here; the other devices delete ${report.entries.length === 1 ? 'it' : 'them'} once this one syncs.`;
+  return [done, restoredElsewhereOf(report.restoredElsewhere)].filter((line) => line !== '').join(' ');
 }

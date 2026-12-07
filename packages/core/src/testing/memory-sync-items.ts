@@ -64,6 +64,11 @@ export class MemorySyncItems implements SyncItems {
     return Promise.resolve();
   }
 
+  remove(itemId: string): Promise<void> {
+    this.items.delete(itemId);
+    return Promise.resolve();
+  }
+
   cursor(): Promise<string | null> {
     return Promise.resolve(this.kept);
   }

@@ -104,6 +104,12 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   and Delete the copy moves it to the Trash; the mark goes with the last copy, on every device. A drawing's canvas
   lists its copies the same way. Renaming or moving a file takes its copies along; a copy renamed by hand is an
   ordinary file.
+- Deleting permanently (UC-52): Delete permanently on an entry of the Trash, or Empty the Trash, asks first, then
+  deletes it from every device for good, a folder with what went with it. Offline, the entry leaves the Trash at once
+  and the deletion waits among the changes the sync status counts until the connection returns. If another device
+  restored the item before the deletion reached the server, the restoring wins, and the Trash says the item is back.
+  A device that changed the note, drawing or file and had not synced the change keeps it as a new one at the same
+  path (or a numbered name if that path is taken now), still open in its editor, and says it came back.
 - The web version's image (`apps/app/web/Dockerfile`, built from the repository's root) serves the app, `/healthz`
   and the public pages: `/features`, `/prices`, `/terms`, `/refund-policy` and `/privacy`.
 
@@ -161,6 +167,9 @@ mosaic folder delete Archive --json
 mosaic trash list
 mosaic trash restore Archive
 mosaic trash restore Projects/Idea.md --json
+mosaic trash delete Archive
+mosaic trash delete Projects/Idea.md --yes --json --no-input
+mosaic trash empty --yes
 mosaic note links Index
 mosaic note backlinks Projects/Idea --json
 mosaic note search weekly plan
@@ -377,6 +386,17 @@ file numbered). A path or id the Trash does not hold, two entries deleted from t
 a folder (restore the folder) exit 2 (`trash-entry-not-found`, `trash-entry-ambiguous`, `trash-entry-in-folder`). An
 unreachable server lists the Trash as this device last synced it, with a `trash-out-of-date` warning, and leaves a
 restore waiting with a `sync-pending` warning. An agent device cannot use the Trash (exit 8, `agent-device-refused`).
+
+`mosaic trash delete <entry>` deletes one entry of the Trash permanently (UC-52), named as `mosaic trash restore` names
+it: a folder goes with everything that went with it. `mosaic trash empty` deletes every entry. Nothing comes back from
+either, on any device, so at a terminal each asks first (`[y/N]`; any answer but yes deletes nothing and fails with
+`trash-deletion-cancelled`), and with `--no-input`, or without a terminal, each needs `--yes` (exit 2 otherwise). The
+entry leaves this device's Trash at once; then the command syncs once to send the deletion, and every other device
+deletes it at its next sync (`--json`: `{"id","kind","path","files","folders","synced","restoredElsewhere"}` and
+`{"entries":[{"id","kind","path"}],"synced","restoredElsewhere"}`). An item another device restored before the deletion
+reached the server comes back instead, its path in `restoredElsewhere`. An unreachable server leaves the deletion
+waiting, out of the Trash here, with a `sync-pending` warning; the next `mosaic sync` sends it. An agent device is
+refused (exit 8, `agent-device-refused`).
 
 `mosaic note links <note>` lists a note's links and embeds in order, each with its line and the vault file it leads
 to, resolved as Obsidian resolves it, or that nothing is there (`--json`:

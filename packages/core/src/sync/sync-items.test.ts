@@ -91,6 +91,41 @@ describe.each<[string, (store: RecordStore) => SyncItems]>([
     expect((await items.get(ITEM.itemId))?.overruledDeletion ?? false).toBe(false);
   });
 
+  it('given an item whose permanent deletion waits, when put and read back, then it still says so (UC-52 AF-01)', async () => {
+    // Arrange
+    const items = make(store);
+    const waiting: LocalItem = {
+      ...ITEM,
+      trashedAt: new Date('2026-12-05T11:00:00.000Z'),
+      revision: '4',
+      pending: true,
+      deleting: true,
+    };
+
+    // Act
+    await items.put(waiting);
+
+    // Assert
+    expect(await items.get(ITEM.itemId)).toEqual(waiting);
+    expect((await items.states())[0]?.pending).toBe(true);
+  });
+
+  it('given items, when one is removed, then it is gone and the others stay (UC-52)', async () => {
+    // Arrange
+    const items = make(store);
+    const other = { ...ITEM, itemId: 'b2222222-0000-4000-8000-000000000000', name: 'Bread' };
+    await items.put(ITEM);
+    await items.put(other);
+
+    // Act
+    await items.remove(ITEM.itemId);
+    await items.remove('c3333333-0000-4000-8000-000000000000');
+
+    // Assert
+    expect(await items.get(ITEM.itemId)).toBeNull();
+    expect((await items.all()).map((item) => item.itemId)).toEqual([other.itemId]);
+  });
+
   it('given items, when one is put again, then it replaces the first and the list holds each once by change', async () => {
     const items = make(store);
     const later = {
@@ -388,7 +423,7 @@ describe('RecordStoreSyncItems with the vault folder (UC-18)', () => {
       expect((await items.get(ATTACHMENT.itemId))?.body).toEqual(BYTES);
     });
 
-    it('given an attachment synced, when its merge base is kept, then only its name is: files merge by keeping both, not by their bytes', async () => {
+    it("given an attachment synced, when its merge base is kept, then only its name and its bytes' hash are: files merge by keeping both, not by their bytes", async () => {
       // Arrange
       const items = new RecordStoreSyncItems(store, { vault, clock });
 
@@ -396,8 +431,42 @@ describe('RecordStoreSyncItems with the vault folder (UC-18)', () => {
       await items.put({ ...ATTACHMENT, revision: '4', pending: false, base: { name: ATTACHMENT.name, body: BYTES } });
 
       // Assert
+      const hash = (await indexOf(ATTACHMENT.itemId))?.hash;
+      expect(hash).toMatch(/^[0-9a-f]{64}$/u);
       expect((await rowOf(ATTACHMENT.itemId))?.baseBody).toBe('');
-      expect((await items.get(ATTACHMENT.itemId))?.base).toEqual({ name: ATTACHMENT.name, body: new Uint8Array() });
+      expect((await rowOf(ATTACHMENT.itemId))?.baseHash).toBe(hash);
+      expect((await items.get(ATTACHMENT.itemId))?.base).toEqual({
+        name: ATTACHMENT.name,
+        body: new Uint8Array(),
+        bodyHash: hash,
+      });
+    });
+
+    it("given an attachment read back and put again, when its merge base is kept, then its hash stays the synced bytes' and is not taken from the empty base read", async () => {
+      // Arrange
+      const items = new RecordStoreSyncItems(store, { vault, clock });
+      await items.put({ ...ATTACHMENT, revision: '4', pending: false, base: { name: ATTACHMENT.name, body: BYTES } });
+      const read = await items.get(ATTACHMENT.itemId);
+
+      // Act
+      await items.put({ ...(read ?? ATTACHMENT), body: new Uint8Array([9, 9]), pending: true });
+
+      // Assert
+      expect((await rowOf(ATTACHMENT.itemId))?.baseHash).toBe(read?.base?.bodyHash);
+      expect((await items.get(ATTACHMENT.itemId))?.base?.bodyHash).toBe(read?.base?.bodyHash);
+    });
+
+    it('given an attachment whose merge base was kept before its hash was, when read, then the hash is unknown', async () => {
+      // Arrange
+      const items = new RecordStoreSyncItems(store, { vault, clock });
+      await items.put({ ...ATTACHMENT, revision: '4', pending: false, base: { name: ATTACHMENT.name, body: BYTES } });
+      await store.db.update(syncItem).set({ baseHash: null }).where(eq(syncItem.itemId, ATTACHMENT.itemId));
+
+      // Act
+      const read = await items.get(ATTACHMENT.itemId);
+
+      // Assert
+      expect(read?.base?.bodyHash).toBeNull();
     });
 
     it('given an attachment waiting to upload whose file was removed outside Mosaic, when the waiting changes are read, then it is not among them, so no empty file uploads', async () => {
@@ -808,6 +877,50 @@ describe('RecordStoreSyncItems with a Trash area (UC-50)', () => {
   async function paths(store: MemoryVaultStore): Promise<string[]> {
     return (await store.list()).map((entry) => entry.path);
   }
+
+  it('given a note in the Trash, when removed, then its record and its file in the Trash area are gone (UC-52 step 2)', async () => {
+    // Arrange
+    const items = new RecordStoreSyncItems(store, { vault, trash, clock });
+    await items.put({ ...NOTE, trashedAt: TRASHED_AT });
+
+    // Act
+    await items.remove(NOTE.itemId);
+
+    // Assert
+    expect(await rowOf(NOTE.itemId)).toBeUndefined();
+    expect(await paths(trash)).toEqual([]);
+    expect(await paths(vault)).toEqual([]);
+  });
+
+  it('given a note out of the Trash, when removed, then its file leaves the vault folder and the index, and the folder it emptied goes (UC-52: deleted on another device)', async () => {
+    // Arrange
+    const items = new RecordStoreSyncItems(store, { vault, trash, clock });
+    await items.put(NOTE);
+
+    // Act
+    await items.remove(NOTE.itemId);
+
+    // Assert
+    expect(await rowOf(NOTE.itemId)).toBeUndefined();
+    expect(await store.db.select().from(vaultFile)).toEqual([]);
+    expect(await paths(vault)).toEqual([]);
+  });
+
+  it('given a note whose permanent deletion waits, when the Trash is listed, then it is no longer there, its file kept until the deletion is done (UC-52)', async () => {
+    // Arrange
+    const items = new RecordStoreSyncItems(store, { vault, trash, clock });
+    await items.put({ ...NOTE, trashedAt: TRASHED_AT });
+    const other = { ...NOTE, itemId: 'b2222222-0000-4000-8000-000000000000', name: 'Other.md', trashedAt: TRASHED_AT };
+    await items.put(other);
+
+    // Act
+    await items.put({ ...NOTE, trashedAt: TRASHED_AT, deleting: true });
+
+    // Assert
+    expect((await items.trashed()).map((item) => item.itemId)).toEqual([other.itemId]);
+    expect(decoder.decode(await trash.read(NOTE.itemId))).toBe('milk\n');
+    expect((await items.get(NOTE.itemId))?.deleting).toBe(true);
+  });
 
   it('given a note, when put in the Trash, then its file leaves the vault folder and the index for the Trash area, by its item', async () => {
     // Arrange

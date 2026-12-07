@@ -6,6 +6,7 @@ import { VaultNotFoundError } from '../../vault/errors';
 import {
   RemoteConflictError,
   RemoteEnvelopeChangedError,
+  RemoteItemNotTrashedError,
   RemoteUnavailableError,
   RemoteVaultExistsError,
 } from '../errors';
@@ -122,7 +123,15 @@ export class FolderRemote implements Remote {
   deleteItem(itemId: string): Promise<boolean> {
     return guard(async () => {
       const current = (await this.currentRevisions()).get(itemId);
-      return current === undefined ? false : this.files.delete(`${ITEMS}/${current.revision.revision}`);
+      if (current === undefined) {
+        return false;
+      }
+      if (current.revision.trashedAt === null) {
+        throw new RemoteItemNotTrashedError(current.revision.revision);
+      }
+      // A folder keeps no tombstone: a device that held the item learns of its deletion when it is no longer listed
+      // (UC-56).
+      return this.files.delete(`${ITEMS}/${current.revision.revision}`);
     });
   }
 

@@ -1,4 +1,12 @@
-import { Notes, RecordStoreSyncItems, SyncEngine, type RecordStore, type SyncState } from '@mosaic/core';
+import {
+  Notes,
+  RecordStoreSyncItems,
+  SyncEngine,
+  type DeletionRefusal,
+  type RecordStore,
+  type SyncState,
+  type TrashEntry,
+} from '@mosaic/core';
 import { createMemoryRecordStore, MemoryRemote, MemoryVaultStore } from '@mosaic/core/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -10,9 +18,21 @@ import { createTrashStore, type TrashSyncSource } from './trash-store';
 const PERSONAL = 'c3333333-0000-4000-8000-000000000000';
 const encoder = new TextEncoder();
 
-/** A sync whose finished syncs the test announces. */
+/** A sync whose finished syncs, and refused deletions, the test announces. */
 class FakeSync implements TrashSyncSource {
   private readonly listeners = new Set<(state: SyncState) => void>();
+  private readonly refusals = new Set<(refusal: DeletionRefusal) => void>();
+
+  onDeletionRefused(listener: (refusal: DeletionRefusal) => void) {
+    this.refusals.add(listener);
+    return () => this.refusals.delete(listener);
+  }
+
+  refused(refusal: DeletionRefusal) {
+    for (const listener of this.refusals) {
+      listener(refusal);
+    }
+  }
 
   subscribe(listener: (state: SyncState) => void) {
     this.listeners.add(listener);
@@ -29,6 +49,7 @@ class FakeSync implements TrashSyncSource {
 let store: RecordStore;
 let close: () => void;
 let vault: MemoryVaultStore;
+let trash: MemoryVaultStore;
 let items: RecordStoreSyncItems;
 let engine: SyncEngine;
 let notes: Notes;
@@ -36,7 +57,8 @@ let notes: Notes;
 beforeEach(async () => {
   ({ store, close } = await createMemoryRecordStore());
   vault = new MemoryVaultStore();
-  items = new RecordStoreSyncItems(store, { vault, trash: new MemoryVaultStore() });
+  trash = new MemoryVaultStore();
+  items = new RecordStoreSyncItems(store, { vault, trash });
   engine = new SyncEngine({
     remote: () => new MemoryRemote(),
     items: () => Promise.resolve(items),
@@ -229,6 +251,183 @@ describe('createTrashStore (UC-51)', () => {
       restored: null,
       restoreProblem: null,
       loadProblem: null,
+    });
+  });
+
+  it('given an earlier reading of the Trash finishing after a later one, when both were loaded, then the later reading stays', async () => {
+    // Arrange
+    await note('Plan.md');
+    await notes.trash('Plan.md');
+    const before = await notes.trashEntries();
+    const readings: ((entries: TrashEntry[]) => void)[] = [];
+    const slow = {
+      trashEntries: () => new Promise<TrashEntry[]>((resolve) => readings.push(resolve)),
+    } as unknown as Notes;
+    const trashStore = createTrashStore({ notes: () => slow, sync: null });
+
+    // Act
+    const earlier = trashStore.getState().load();
+    const later = trashStore.getState().load();
+    const [first, second] = readings;
+    second?.([]);
+    await later;
+    first?.(before);
+    await earlier;
+
+    // Assert
+    expect(readings).toHaveLength(2);
+    expect(trashStore.getState().entries).toEqual([]);
+  });
+
+  it('given a reading of the Trash under way, when forgotten before it finishes, then nothing of it is shown', async () => {
+    // Arrange
+    await note('Plan.md');
+    await notes.trash('Plan.md');
+    const before = await notes.trashEntries();
+    const readings: ((entries: TrashEntry[]) => void)[] = [];
+    const slow = {
+      trashEntries: () => new Promise<TrashEntry[]>((resolve) => readings.push(resolve)),
+    } as unknown as Notes;
+    const trashStore = createTrashStore({ notes: () => slow, sync: null });
+    const reading = trashStore.getState().load();
+
+    // Act
+    trashStore.getState().forget();
+    readings[0]?.(before);
+    await reading;
+
+    // Assert
+    expect(readings).toHaveLength(1);
+    expect(trashStore.getState().entries).toBeNull();
+  });
+});
+
+describe('createTrashStore deleting permanently (UC-52)', () => {
+  it('given a note in the Trash, when deleted permanently, then it is gone from the list and the Trash area, and it says so (step 2)', async () => {
+    // Arrange
+    const itemId = await note('Plan.md');
+    await notes.trash('Plan.md');
+    const trashStore = createTrashStore({ notes: () => notes, sync: null });
+    await trashStore.getState().load();
+
+    // Act
+    const deleted = await trashStore.getState().deletePermanently(itemId);
+
+    // Assert
+    expect(deleted).toBe(true);
+    expect(trashStore.getState()).toMatchObject({
+      entries: [],
+      deleting: null,
+      deleteProblem: null,
+      deleted: { kind: 'note', path: 'Plan.md', files: 1, folders: 0 },
+    });
+    expect(await trash.list()).toEqual([]);
+  });
+
+  it('given a folder deleted with its contents, when its entry is deleted permanently, then its whole group goes and it says what was in it', async () => {
+    // Arrange
+    await note('Work/Idea.md');
+    await note('Work/Sub/Deep.md');
+    await notes.trash('Work');
+    const trashStore = createTrashStore({ notes: () => notes, sync: null });
+    await trashStore.getState().load();
+    const id = trashStore.getState().entries?.[0]?.id ?? '';
+
+    // Act
+    await trashStore.getState().deletePermanently(id);
+
+    // Assert
+    expect(trashStore.getState()).toMatchObject({ entries: [], deleted: { kind: 'folder', path: 'Work', files: 2 } });
+    expect(await trash.list()).toEqual([]);
+  });
+
+  it('given several entries, when the Trash is emptied, then it is empty and it says how many went', async () => {
+    // Arrange
+    await note('Plan.md');
+    await note('Work/Idea.md');
+    await notes.trash('Plan.md');
+    await notes.trash('Work');
+    const trashStore = createTrashStore({ notes: () => notes, sync: null });
+    await trashStore.getState().load();
+
+    // Act
+    const emptied = await trashStore.getState().emptyTrash();
+
+    // Assert
+    expect(emptied).toBe(true);
+    expect(trashStore.getState()).toMatchObject({ entries: [], deleting: null, emptied: { entries: 2 } });
+    expect(await trash.list()).toEqual([]);
+  });
+
+  it('given an entry restored meanwhile, when deleted permanently here, then it says it is no longer in the Trash', async () => {
+    // Arrange
+    const itemId = await note('Plan.md');
+    await notes.trash('Plan.md');
+    const trashStore = createTrashStore({ notes: () => notes, sync: null });
+    await trashStore.getState().load();
+    await notes.restore(itemId);
+
+    // Act
+    const deleted = await trashStore.getState().deletePermanently(itemId);
+
+    // Assert
+    expect(deleted).toBe(false);
+    expect(trashStore.getState()).toMatchObject({ deleteProblem: { kind: 'not-found' }, deleted: null });
+    expect(await paths()).toEqual(['Plan.md']);
+  });
+
+  it('given the notes failing, when deleting or emptying, then each says the Trash cannot be used right now', async () => {
+    // Arrange
+    const broken = {
+      trashEntries: () => Promise.reject(new Error('disk')),
+      deletePermanently: () => Promise.reject(new Error('disk')),
+      emptyTrash: () => Promise.reject(new Error('disk')),
+    };
+    const trashStore = createTrashStore({ notes: () => broken as unknown as Notes, sync: null });
+
+    // Act
+    const deleted = await trashStore.getState().deletePermanently('x');
+    const emptied = await trashStore.getState().emptyTrash();
+
+    // Assert
+    expect([deleted, emptied]).toEqual([false, false]);
+    expect(trashStore.getState().deleteProblem).toEqual({ kind: 'unavailable' });
+  });
+
+  it("given a deletion another device's restoring won over, when sync says so, then the Trash says it is back and the notes are told", () => {
+    // Arrange
+    const sync = new FakeSync();
+    const onRestored = vi.fn();
+    const trashStore = createTrashStore({ notes: () => notes, sync, onRestored });
+
+    // Act
+    sync.refused({ itemId: 'n1', kind: 'note', name: 'Plan.md' });
+    sync.refused({ itemId: 'p1', kind: 'pin', name: 'pin' });
+
+    // Assert
+    expect(trashStore.getState().restoredElsewhere).toEqual(['Plan.md']);
+    expect(onRestored).toHaveBeenCalledOnce();
+  });
+
+  it('given what deleting said, when forgotten, then nothing of it stays', async () => {
+    // Arrange
+    const itemId = await note('Plan.md');
+    await notes.trash('Plan.md');
+    const sync = new FakeSync();
+    const trashStore = createTrashStore({ notes: () => notes, sync });
+    await trashStore.getState().deletePermanently(itemId);
+    sync.refused({ itemId: 'n1', kind: 'note', name: 'Other.md' });
+
+    // Act
+    trashStore.getState().forget();
+
+    // Assert
+    expect(trashStore.getState()).toMatchObject({
+      deleted: null,
+      emptied: null,
+      deleteProblem: null,
+      deleting: null,
+      restoredElsewhere: [],
     });
   });
 });

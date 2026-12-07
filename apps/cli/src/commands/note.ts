@@ -318,7 +318,7 @@ const GIVE_TEXT = 'give the text with --from <file> or --stdin';
 /** The vault's notes over this CLI's data folder; `sync` saves the notes it creates or changes (UC-18, UC-19). */
 export function notesOver(
   folder: Awaited<ReturnType<Services['openDataFolder']>>,
-  sync: Pick<SyncEngine, 'save' | 'rename' | 'item' | 'setTrashed' | 'saveConflictCopy'>,
+  sync: Pick<SyncEngine, 'save' | 'rename' | 'item' | 'setTrashed' | 'saveConflictCopy' | 'deletePermanently'>,
   items?: RecordStoreSyncItems,
   itemLimit?: () => Promise<number | null>,
 ): Notes {
@@ -1028,13 +1028,15 @@ export function noteConflicts(services: Services, warn: Warn): Promise<NoteConfl
 }
 
 /** Listing templates and setting their folder save no item. */
-const NO_SAVE: Pick<SyncEngine, 'save' | 'rename' | 'item' | 'setTrashed' | 'saveConflictCopy'> = {
-  save: () => Promise.reject(new Error('Nothing is saved here.')),
-  saveConflictCopy: () => Promise.reject(new Error('Nothing is saved here.')),
-  rename: () => Promise.reject(new Error('Nothing is saved here.')),
-  setTrashed: () => Promise.reject(new Error('Nothing is saved here.')),
-  item: () => Promise.resolve(null),
-};
+const NO_SAVE: Pick<SyncEngine, 'save' | 'rename' | 'item' | 'setTrashed' | 'saveConflictCopy' | 'deletePermanently'> =
+  {
+    save: () => Promise.reject(new Error('Nothing is saved here.')),
+    deletePermanently: () => Promise.reject(new Error('Nothing is saved here.')),
+    saveConflictCopy: () => Promise.reject(new Error('Nothing is saved here.')),
+    rename: () => Promise.reject(new Error('Nothing is saved here.')),
+    setTrashed: () => Promise.reject(new Error('Nothing is saved here.')),
+    item: () => Promise.resolve(null),
+  };
 
 export function formatNotePinned(report: NotePinnedReport): string {
   if (!report.changed) {

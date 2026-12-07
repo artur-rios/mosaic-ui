@@ -40,10 +40,21 @@ export const syncItem = sqliteTable('sync_item', {
    */
   baseTrashedAt: integer('base_trashed_at'),
   /**
+   * For a drawing or a file, whose merge base keeps only its name: the hex BLAKE2b-256 of the body both sides last had,
+   * so a change of its body here is told from the body it was synced with, in the Trash or out of it (UC-52, FR-SY-27).
+   * Null for other kinds, an item never synced, or a base kept before the hash was (migration 0008).
+   */
+  baseHash: text('base_hash'),
+  /**
    * 1 while the change waiting to upload brought the item back out of another device's Trash, its change winning over
    * the deletion (FR-SY-27): its upload says so, and the devices holding it in their Trash say who changed it.
    */
   overruledDeletion: integer('overruled_deletion').notNull().default(0),
+  /**
+   * 1 while the item waits to be deleted permanently (UC-52 AF-01): it is out of the Trash's list, and the deletion is
+   * sent once its Trash change is uploaded; the record, and its file in the Trash area, go once the remote has deleted it.
+   */
+  deleting: integer('deleting').notNull().default(0),
   /** 1 while a change waits to upload. */
   pending: integer('pending').notNull().default(0),
   /** When it last changed on this device, in milliseconds. */

@@ -11,9 +11,10 @@ import { FakeClock } from '../testing/fake-clock';
 import { createMemoryRecordStore } from '../testing/memory-record-store';
 import { MemoryRemote } from '../testing/memory-remote';
 import { MemoryVaultStore } from '../testing/memory-vault-store';
-import { TRASH_LISTED_KINDS, TrashEntryNotFoundError, trashEntries } from '../trash/trash';
+import { TRASH_LISTED_KINDS, TrashEntryInFolderError, TrashEntryNotFoundError, trashEntries } from '../trash/trash';
 import { randomKey } from '../vault/vault-crypto';
 import { DRAWING_KIND } from './drawings';
+import { PIN_KIND } from './pins';
 import { NoteIndex, watchedVault } from './note-index';
 import { Notes } from './notes';
 import { RESTORE_JOURNAL_KEY, VaultOrganizer } from './organize';
@@ -43,6 +44,7 @@ interface Vault {
 }
 
 interface Device {
+  remote: MemoryRemote;
   notes: Notes;
   engine: SyncEngine;
   items: RecordStoreSyncItems;
@@ -107,7 +109,7 @@ async function device(shared: Vault, name: string): Promise<Device> {
     index: () => Promise.resolve(index),
     clock,
   });
-  return { notes, engine, items, store, raw, vault, trash, index, clock };
+  return { remote: shared.remote, notes, engine, items, store, raw, vault, trash, index, clock };
 }
 
 async function laptop(): Promise<Device> {
@@ -379,6 +381,7 @@ describe('Notes.restore (UC-51 steps 2 and 3, FR-TR-03)', () => {
         rename: (itemId, name) => stopped.rename(itemId, name),
         item: (itemId) => stopped.item(itemId),
         saveConflictCopy: (input) => stopped.saveConflictCopy(input),
+        deletePermanently: (itemId) => stopped.deletePermanently(itemId),
         setTrashed: async (itemId, at) => {
           calls += 1;
           if (calls > 1) {
@@ -539,3 +542,134 @@ describe('restoring across devices (UC-51 step 3)', () => {
 function never(): never {
   throw new Error('No entry.');
 }
+
+describe('Notes.deletePermanently and emptyTrash (UC-52, FR-TR-04)', () => {
+  it('given a note in the Trash on two devices, when deleted permanently by its path and both sync, then nothing of it is left on the remote or on either device', async () => {
+    // Arrange
+    const shared = await sharedVault();
+    const a = await device(shared, 'Laptop');
+    const b = await device(shared, 'Phone');
+    const plan = await write(a, 'Plan.md', 'the plan\n');
+    await a.notes.trash('Plan.md');
+    await a.engine.sync();
+    await b.engine.sync();
+
+    // Act
+    const deleted = await a.notes.deletePermanently('plan.md');
+    const listed = await a.notes.trashEntries();
+    await a.engine.sync();
+    await b.engine.sync();
+
+    // Assert
+    expect(deleted).toMatchObject({ entry: { id: plan, path: 'Plan.md' }, waiting: 1 });
+    expect(listed).toEqual([]);
+    expect(await shared.remote.getItem(plan)).toBeNull();
+    for (const on of [a, b]) {
+      expect(await on.items.get(plan)).toBeNull();
+      expect(await on.trash.list()).toEqual([]);
+      expect(await on.notes.trashEntries()).toEqual([]);
+      expect(await files(on)).toEqual([]);
+    }
+  });
+
+  it('given a folder deleted with its contents, when its entry is deleted permanently, then the whole group goes: the folder, its folders and its files', async () => {
+    // Arrange
+    const on = await laptop();
+    await write(on, 'Work/Idea.md', 'an idea\n');
+    await write(on, 'Work/Sub/Deep.md', 'deep\n');
+    await on.notes.createFolder('Work/Empty');
+    await on.notes.trash('Work');
+    await on.engine.sync();
+    const group = (await on.notes.trashEntries())[0]?.items.map((item) => item.itemId) ?? [];
+
+    // Act
+    const deleted = await on.notes.deletePermanently('Work');
+    await on.engine.sync();
+
+    // Assert
+    expect(group.length).toBeGreaterThanOrEqual(4);
+    expect(deleted.waiting).toBe(group.length);
+    for (const itemId of group) {
+      expect(await on.items.get(itemId)).toBeNull();
+      expect(await on.remote.getItem(itemId)).toBeNull();
+    }
+    expect(await on.trash.list()).toEqual([]);
+    expect(await on.notes.trashEntries()).toEqual([]);
+  });
+
+  it('given a pinned note in the Trash, when deleted permanently, then its released pin goes with it', async () => {
+    // Arrange
+    const on = await laptop();
+    await write(on, 'Plan.md', 'the plan\n');
+    await on.notes.togglePin('Plan.md');
+    await on.notes.trash('Plan.md');
+    await on.engine.sync();
+
+    // Act
+    await on.notes.deletePermanently('Plan.md');
+    await on.engine.sync();
+
+    // Assert
+    expect(await on.items.ofKind(PIN_KIND)).toEqual([]);
+  });
+
+  it('given a note deleted and never synced, when deleted permanently, then it is gone at once, nothing waiting', async () => {
+    // Arrange
+    const on = await laptop();
+    await write(on, 'Draft.md', 'x\n');
+    await on.notes.trash('Draft.md');
+
+    // Act
+    const deleted = await on.notes.deletePermanently('Draft.md');
+
+    // Assert
+    expect(deleted.waiting).toBe(0);
+    expect(await on.trash.list()).toEqual([]);
+    expect(on.engine.state.pending).toBe(0);
+  });
+
+  it('given a file deleted with its folder, or nothing at a path, when deleted permanently, then it is refused and nothing changes', async () => {
+    // Arrange
+    const on = await laptop();
+    await write(on, 'Work/Idea.md', 'an idea\n');
+    await on.notes.trash('Work');
+
+    // Act
+    const inFolder = on.notes.deletePermanently('Work/Idea.md');
+    const nothing = on.notes.deletePermanently('Nothing.md');
+
+    // Assert
+    await expect(inFolder).rejects.toThrow(TrashEntryInFolderError);
+    await expect(inFolder).rejects.toThrow('delete the folder');
+    await expect(nothing).rejects.toThrow(TrashEntryNotFoundError);
+    expect((await on.notes.trashEntries()).map((entry) => entry.path)).toEqual(['Work']);
+  });
+
+  it('given several entries in the Trash, when the Trash is emptied, then every one is deleted permanently and the Trash is empty on every device', async () => {
+    // Arrange
+    const shared = await sharedVault();
+    const a = await device(shared, 'Laptop');
+    const b = await device(shared, 'Phone');
+    await write(a, 'Plan.md', 'the plan\n');
+    await write(a, 'Work/Idea.md', 'an idea\n');
+    await write(a, 'Kept.md', 'kept\n');
+    await a.notes.trash('Plan.md');
+    await a.notes.trash('Work');
+    await a.engine.sync();
+    await b.engine.sync();
+
+    // Act
+    const emptied = await a.notes.emptyTrash();
+    await a.engine.sync();
+    await b.engine.sync();
+
+    // Assert
+    expect(emptied.map((each) => each.entry.path).sort()).toEqual(['Plan.md', 'Work']);
+    for (const on of [a, b]) {
+      expect(await on.notes.trashEntries()).toEqual([]);
+      expect(await on.trash.list()).toEqual([]);
+      expect(await files(on)).toEqual(['Kept.md']);
+    }
+    expect((await shared.remote.listChanges(null)).changes.filter((change) => change.deleted !== true)).toHaveLength(1);
+  });
+});

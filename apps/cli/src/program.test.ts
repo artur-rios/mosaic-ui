@@ -1803,6 +1803,69 @@ describe('mosaic note (UC-18)', () => {
     expect(await trash.list()).toEqual([]);
   });
 
+  it('given trash --help, trash delete --help and trash empty --help, when run, then they list delete and empty, each saying how --yes answers (UC-52)', async () => {
+    // Act
+    const group = await mosaic(['trash', '--help']);
+    const deleting = await mosaic(['trash', 'delete', '--help']);
+    const emptying = await mosaic(['trash', 'empty', '--help']);
+
+    // Assert
+    expect([group.exitCode, deleting.exitCode, emptying.exitCode]).toEqual([0, 0, 0]);
+    expect(group.stdout).toContain('delete');
+    expect(group.stdout).toContain('empty');
+    for (const help of [deleting, emptying]) {
+      expect(help.stdout).toContain('--yes');
+      expect(help.stdout).toContain('cannot be restored');
+    }
+    expect(deleting.stdout).toContain('mosaic trash delete Ideas/Plan.md --yes --json --no-input');
+    expect(emptying.stdout).toContain('mosaic trash empty --yes');
+  });
+
+  it('given notes in the Trash, when trash delete and trash empty run with --yes, then each deletes permanently, prints what went and exits 0 (UC-52)', async () => {
+    // Arrange
+    const { services, trash } = await noteServices();
+    await mosaic(['note', 'create', 'Idea'], services);
+    await mosaic(['note', 'create', 'Plan'], services);
+    await mosaic(['note', 'create', 'Kept'], services);
+    await mosaic(['note', 'delete', 'idea'], services);
+    await mosaic(['note', 'delete', 'plan'], services);
+
+    // Act
+    const deleted = await mosaic(['trash', 'delete', 'Idea.md', '--yes', '--json'], services);
+    const emptied = await mosaic(['trash', 'empty', '--yes'], services);
+    const empty = await mosaic(['trash', 'list'], services);
+
+    // Assert
+    expect([deleted.exitCode, emptied.exitCode, empty.exitCode]).toEqual([0, 0, 0]);
+    expect(JSON.parse(deleted.stdout)).toMatchObject({
+      kind: 'note',
+      path: 'Idea.md',
+      synced: true,
+      restoredElsewhere: [],
+    });
+    expect(emptied.stdout).toBe('Emptied the Trash: 1 item deleted permanently, on every device.\n');
+    expect(empty.stdout).toBe('The Trash is empty.\n');
+    expect(await trash.list()).toEqual([]);
+  });
+
+  it.each([[['trash', 'delete', 'Idea.md']], [['trash', 'empty']]])(
+    'given %j --json --no-input without --yes, when run, then it fails naming --yes, exits 2, and nothing is deleted (FR-CL-10)',
+    async (command) => {
+      // Arrange
+      const { services, trash } = await noteServices();
+      await mosaic(['note', 'create', 'Idea'], services);
+      await mosaic(['note', 'delete', 'idea'], services);
+
+      // Act
+      const result = await mosaic([...command, '--json', '--no-input'], services);
+
+      // Assert
+      expect(result.exitCode).toBe(EXIT_CODES.usage);
+      expect((JSON.parse(result.stderr) as { error: { message: string } }).error.message).toContain('--yes');
+      expect((await trash.list()).length).toBe(1);
+    },
+  );
+
   it('given nothing in the Trash at a path, when trash restore runs with --json, then it fails with trash-entry-not-found and exits 2 (UC-51)', async () => {
     // Arrange
     const { services } = await noteServices();

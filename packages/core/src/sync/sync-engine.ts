@@ -9,6 +9,8 @@ import {
   ItemTooLargeError,
   QuotaExceededError,
   RemoteConflictError,
+  RemoteItemDeletedError,
+  RemoteItemNotTrashedError,
   RemoteTimeoutError,
   RemoteUnauthorizedError,
   RemoteUnavailableError,
@@ -18,11 +20,20 @@ import type { LiveConnection, Unsubscribe } from '../remotes/live-connection';
 import type { ItemRevision, Remote } from '../remotes/remote';
 import { randomUuid } from '../vault/content-keys';
 import { conflictCopyDate, conflictCopyPath } from '../notes/conflict-copies';
+import { freeEntryName } from '../notes/entry-names';
 import { decryptItem, encryptItem, encryptedItemSize, ItemUnreadableError, type ItemPlaintext } from './item-envelope';
 import { BUILT_IN_ITEM_KINDS, mergeItems, mergeTrashedAt, overruledDeletion, type ItemKinds } from './item-merge';
 import { checkRevision } from './revision-check';
 import { signRevision } from './revision-signature';
-import type { DownloadRejection, LocalItem, LocalItemState, SyncItems, UploadFailure } from './sync-items';
+import {
+  contentHash,
+  VAULT_FILE_KINDS,
+  type DownloadRejection,
+  type LocalItem,
+  type LocalItemState,
+  type SyncItems,
+  type UploadFailure,
+} from './sync-items';
 
 /** The content keys this device holds: every one on a full device, its projects' on an agent device. */
 export interface ContentKeyRing {
@@ -121,6 +132,12 @@ export interface ConflictCopyInput {
 }
 
 /** Another device's change was applied to an item, or merged into this device's (UC-15 step 4, AF-01). */
+/**
+ * Who changed or deleted an item, when no device of the account can be named: a change signed by a device no longer
+ * listed, or a permanent deletion, which no device signs (UC-52).
+ */
+export const ANOTHER_DEVICE = 'another device';
+
 export interface RemoteChange {
   itemId: string;
   kind: string;
@@ -137,6 +154,41 @@ export interface RemoteChange {
    * of this device's own deletion with it.
    */
   cameBack: boolean;
+  /**
+   * True when the item was deleted permanently on another device (UC-52): this device no longer holds it, in the Trash or
+   * out of it. Absent otherwise.
+   */
+  deleted?: true;
+  /**
+   * Set when the item was deleted permanently on another device while this device held it out of the Trash with a
+   * change to its body or name not uploaded yet (UC-52, FR-SY-27): the id of the item deleted, which this one, a new
+   * item holding that change, replaces; `cameBack` is true. `by` names the device that deleted it when known, and is
+   * ANOTHER_DEVICE otherwise. Absent otherwise.
+   */
+  keptFrom?: string;
+}
+
+/**
+ * A permanent deletion asked for here that did not happen (UC-52): another device restored the item first, and the
+ * restoring won. The item is back where it was restored, or on its way.
+ */
+export interface DeletionRefusal {
+  itemId: string;
+  kind: string;
+  /** The item's name when the deletion was asked for. */
+  name: string;
+}
+
+/** What asking to delete an item permanently did (UC-52 step 2). */
+export interface PermanentDeletion {
+  itemId: string;
+  kind: string;
+  name: string;
+  /**
+   * True when the item is gone already: never uploaded, there was nothing to delete on the remote. False when the
+   * deletion waits for the next sync, the item out of the Trash's list meanwhile (AF-01).
+   */
+  removed: boolean;
 }
 
 /**
@@ -158,6 +210,13 @@ function unmarked(item: LocalItem): LocalItem {
 export class ItemChangedError extends MosaicError {
   constructor() {
     super('item-changed', 'The item changed since this change was made: merge the change in and save again.');
+  }
+}
+
+/** Only an item in the Trash is deleted permanently (UC-52, FR-TR-04): this one is not. */
+export class ItemNotInTrashError extends MosaicError {
+  constructor() {
+    super('item-not-in-trash', 'Only an item in the Trash can be deleted permanently.');
   }
 }
 
@@ -281,8 +340,13 @@ export class SyncEngine {
   private readonly pushDelayMs: number;
   private readonly conflictRetries: number;
   private readonly newId: () => string;
+  /** The content keys of the items removed here as deleted permanently since this engine started (FR-SY-27). */
+  private readonly deletedKeys = new Map<string, string>();
   private readonly listeners = new Set<(state: SyncState) => void>();
   private readonly remoteListeners = new Set<(change: RemoteChange) => void>();
+  private readonly refusalListeners = new Set<(refusal: DeletionRefusal) => void>();
+  /** Set when a deletion was refused as restored meanwhile: the restoring is pulled before the sync ends. */
+  private restoredMeanwhile = false;
   /** The last task holding each item: an item's record is read and written by one task at a time. */
   private readonly itemLocks = new Map<string, Promise<void>>();
   private readonly sessionRejections = new Set<string>();
@@ -329,6 +393,15 @@ export class SyncEngine {
   onRemoteChange(listener: (change: RemoteChange) => void): Unsubscribe {
     this.remoteListeners.add(listener);
     return () => this.remoteListeners.delete(listener);
+  }
+
+  /**
+   * Registers `listener`, told of every permanent deletion asked for here that another device's restoring won over
+   * (UC-52); answers what unregisters it.
+   */
+  onDeletionRefused(listener: (refusal: DeletionRefusal) => void): Unsubscribe {
+    this.refusalListeners.add(listener);
+    return () => this.refusalListeners.delete(listener);
   }
 
   /**
@@ -506,6 +579,7 @@ export class SyncEngine {
         changedAt: this.clock.now(),
         failure: null,
       };
+      delete item.deleting;
       await items.put(item);
       return item;
     });
@@ -514,6 +588,41 @@ export class SyncEngine {
       this.schedulePush();
     }
     return changed;
+  }
+
+  /**
+   * Deletes an item in the Trash permanently (UC-52 step 2, FR-TR-04): it leaves the Trash's list at once, and the
+   * deletion waits to be sent, as a change does, outliving a restart while the device is offline (AF-01); its Trash
+   * change uploads first when it has not yet, since the remote deletes only an item in its Trash. Once the remote
+   * deleted it, the item and its file in the Trash area go. An item never uploaded is removed at once. Null when there
+   * is no such item; ItemNotInTrashError when it is not in the Trash; VaultLockedError without the vault's keys.
+   */
+  async deletePermanently(itemId: string): Promise<PermanentDeletion | null> {
+    if ((await this.options.keys()) === null) {
+      throw new VaultLockedError();
+    }
+    const items = await this.options.items();
+    const asked = await this.locked(itemId, async () => {
+      const existing = await items.get(itemId);
+      if (existing === null) {
+        return null;
+      }
+      if (existing.trashedAt === null) {
+        throw new ItemNotInTrashError();
+      }
+      const { kind, name } = existing;
+      if (existing.revision === null) {
+        await items.remove(itemId);
+        return { itemId, kind, name, removed: true };
+      }
+      await items.put({ ...existing, deleting: true, pending: true, changedAt: this.clock.now(), failure: null });
+      return { itemId, kind, name, removed: false };
+    });
+    if (asked !== null) {
+      await this.publish({ pending: await items.countPending() });
+      this.schedulePush();
+    }
+    return asked;
   }
 
   /** Runs `work` once every task before it holding `itemId` is done, and holds it until `work` ends. */
@@ -542,6 +651,12 @@ export class SyncEngine {
     }
   }
 
+  private refusedDeletion(refusal: DeletionRefusal): void {
+    for (const listener of [...this.refusalListeners]) {
+      listener(refusal);
+    }
+  }
+
   /** Downloads and applies every change since the last revision seen, then uploads every queued change. */
   sync(): Promise<SyncReport> {
     return this.serialized(this.fullSync);
@@ -561,6 +676,7 @@ export class SyncEngine {
     return this.serialized(async (ring, device) => {
       const work = nothing();
       await this.pushWith(ring, device, work);
+      await this.pullRestored(ring, work);
       return work;
     });
   }
@@ -694,8 +810,17 @@ export class SyncEngine {
     const work = nothing();
     await this.pullWith(ring, work);
     await this.pushWith(ring, device, work);
+    await this.pullRestored(ring, work);
     return work;
   };
+
+  /** Pulls the restorings that won over deletions this push sent (UC-52), so the items are back before the sync ends. */
+  private async pullRestored(ring: ContentKeyRing, work: Work): Promise<void> {
+    if (this.restoredMeanwhile) {
+      this.restoredMeanwhile = false;
+      await this.pullWith(ring, work);
+    }
+  }
 
   private async run(work: (ring: ContentKeyRing, device: SigningDevice) => Promise<Work>): Promise<SyncReport> {
     const [ring, device] = await Promise.all([this.options.keys(), this.options.device()]);
@@ -769,6 +894,10 @@ export class SyncEngine {
       const feed = await remote.listChanges(cursor);
       for (const change of feed.changes) {
         const local = await items.get(change.itemId);
+        if (change.deleted === true) {
+          await this.removeDeleted(change.itemId);
+          continue;
+        }
         if (local !== null && local.revision === change.revision) {
           continue;
         }
@@ -794,17 +923,33 @@ export class SyncEngine {
       return;
     }
     const items = await this.options.items();
-    const { before, held, lost } = await this.locked(revision.itemId, async () => {
+    const { before, held, lost, restored } = await this.locked(revision.itemId, async () => {
       // Read again: a change saved here while the revision was checked is merged, not overwritten.
       const now = await items.get(revision.itemId);
       let overruled: 'ours' | 'theirs' | null = null;
-      if (now?.pending === true) {
+      let restored = false;
+      if (now?.deleting === true) {
+        // A permanent deletion waits here (UC-52): another device's change to an item still in the Trash keeps it
+        // waiting, on the new revision; a restoring wins over it, and the item comes back.
+        await this.apply(revision, theirs.plaintext);
+        if (revision.trashedAt === null) {
+          restored = true;
+        } else {
+          const applied = await items.get(revision.itemId);
+          if (applied !== null) {
+            await items.put({ ...applied, deleting: true, pending: true });
+          }
+        }
+      } else if (now?.pending === true) {
         overruled = await this.merge(now, revision, theirs.plaintext, theirs.signer, work);
       } else {
         await this.apply(revision, theirs.plaintext);
       }
-      return { before: now, held: await items.get(revision.itemId), lost: overruled === 'ours' };
+      return { before: now, held: await items.get(revision.itemId), lost: overruled === 'ours', restored };
     });
+    if (restored && before !== null) {
+      this.refusedDeletion({ itemId: before.itemId, kind: before.kind, name: before.name });
+    }
     work.pulled += 1;
     this.heard({
       itemId: revision.itemId,
@@ -856,7 +1001,7 @@ export class SyncEngine {
     }
     this.sessionRejections.delete(revision.itemId);
     const signer = devices.devices.find((device) => device.id.toLowerCase() === revision.deviceId.toLowerCase());
-    return { plaintext, signer: signer?.name ?? 'another device' };
+    return { plaintext, signer: signer?.name ?? ANOTHER_DEVICE };
   }
 
   private async reject(itemId: string, local: LocalItem | null, rejection: DownloadRejection): Promise<void> {
@@ -1023,6 +1168,10 @@ export class SyncEngine {
   /** Uploads one queued item; 'stop' when no other upload can succeed now (the account's quota or subscription). */
   private async upload(ring: ContentKeyRing, device: SigningDevice, queued: LocalItem, work: Work) {
     let local: LocalItem | null = queued;
+    if (local.deleting === true && local.base?.trashedAt != null) {
+      // The remote holds the item in the Trash, as this device last had it: the deletion is sent (UC-52 step 2).
+      return this.sendDeletion(local, work);
+    }
     for (let attempt = 0; local !== null && local.pending && attempt <= this.conflictRetries; attempt++) {
       const key = ring.keys.get(local.contentKeyId);
       if (key === undefined) {
@@ -1058,14 +1207,143 @@ export class SyncEngine {
           local = await this.refresh(ring, local, work);
           continue;
         }
+        if (error instanceof RemoteItemDeletedError) {
+          // Deleted permanently on another device or by the purge (UC-52, UC-53): the deletion wins over this change.
+          await this.removeDeleted(local.itemId);
+          return 'next';
+        }
         return this.refused(local, error);
       }
       await this.uploaded(local, revision);
       this.failureDetails.delete(local.itemId);
       work.pushed += 1;
+      if (local.deleting === true) {
+        // Its Trash change is on the remote now: the deletion follows.
+        const now = await (await this.options.items()).get(local.itemId);
+        return now?.deleting === true ? this.sendDeletion(now, work) : 'next';
+      }
       return 'next';
     }
     return 'next';
+  }
+
+  /**
+   * Sends the permanent deletion of `local` (UC-52 step 2): once done, or when the remote no longer has the item (AF-02),
+   * the item goes here too. When another device restored it first, the remote refuses, nothing is deleted, the deletion
+   * is dropped and the restoring pulled, and the listeners hear it.
+   */
+  private async sendDeletion(local: LocalItem, work: Work): Promise<'next' | 'stop'> {
+    const items = await this.options.items();
+    try {
+      await this.options.remote().deleteItem(local.itemId);
+    } catch (error) {
+      if (error instanceof RemoteItemNotTrashedError) {
+        await this.locked(local.itemId, async () => {
+          const now = (await items.get(local.itemId)) ?? local;
+          const kept: LocalItem = { ...now, pending: false, failure: null };
+          delete kept.deleting;
+          await items.put(kept);
+        });
+        this.restoredMeanwhile = true;
+        this.refusedDeletion({ itemId: local.itemId, kind: local.kind, name: local.name });
+        return 'next';
+      }
+      return this.refused(local, error);
+    }
+    await this.locked(local.itemId, () => items.remove(local.itemId));
+    this.failureDetails.delete(local.itemId);
+    work.pushed += 1;
+    return 'next';
+  }
+
+  /**
+   * The content key of an item this device removed as deleted permanently on another device since the engine started
+   * (UC-52): what a change still waiting in an editor, kept as a new item (FR-SY-27), is encrypted with, as the item
+   * was. Null when no such item was removed.
+   */
+  contentKeyOfDeleted(itemId: string): string | null {
+    return this.deletedKeys.get(itemId) ?? null;
+  }
+
+  /**
+   * Removes an item another device deleted permanently, or the purge did (UC-52, UC-53): from the Trash here, or from
+   * the vault folder when it is out of the Trash here. A note, drawing or file held here out of the Trash with a change
+   * to its body or name not uploaded yet is kept instead, as a new item (FR-SY-27): a new id, the same kind, content key
+   * and path, numbered when another item has taken that path since, waiting to upload like any new file; the deleted
+   * item stays deleted. Without such a change, the item goes, and any other change of it waiting is dropped. The
+   * listeners hear either, so an editor holding it closes, or follows the kept item.
+   */
+  private async removeDeleted(itemId: string): Promise<void> {
+    const items = await this.options.items();
+    const { removed, kept } = await this.locked(itemId, async () => {
+      const local = await items.get(itemId);
+      if (local === null) {
+        return { removed: null, kept: null };
+      }
+      const keep = (await changedHere(local)) ? await this.keptItem(items, local) : null;
+      await items.remove(itemId);
+      if (keep !== null) {
+        await items.put(keep);
+      }
+      return { removed: local, kept: keep };
+    });
+    this.failureDetails.delete(itemId);
+    if (removed !== null) {
+      this.deletedKeys.set(itemId, removed.contentKeyId);
+    }
+    if (kept !== null) {
+      await this.publish({ pending: await items.countPending() });
+      this.schedulePush();
+      this.heard({
+        itemId: kept.itemId,
+        kind: kept.kind,
+        name: kept.name,
+        by: ANOTHER_DEVICE,
+        trashed: false,
+        cameBack: true,
+        keptFrom: itemId,
+      });
+      return;
+    }
+    if (removed !== null && removed.deleting !== true) {
+      this.heard({
+        itemId,
+        kind: removed.kind,
+        name: removed.name,
+        by: ANOTHER_DEVICE,
+        trashed: true,
+        cameBack: false,
+        deleted: true,
+      });
+    }
+  }
+
+  /**
+   * The new item a change deleted permanently elsewhere is kept as (FR-SY-27, `removeDeleted`): its path, or the first
+   * numbered name free there when another item holds that path now.
+   */
+  private async keptItem(items: SyncItems, local: LocalItem): Promise<LocalItem> {
+    const folder = local.name.slice(0, local.name.lastIndexOf('/') + 1);
+    // Only the items out of the Trash hold a path: one in the Trash under the same name does not take it.
+    const siblings = (await items.all())
+      .filter((item) => item.itemId !== local.itemId && item.trashedAt === null)
+      .map((item) => item.name)
+      .filter((name) => name.startsWith(folder) && !name.slice(folder.length).includes('/'))
+      .map((name) => name.slice(folder.length));
+    return {
+      itemId: this.newId(),
+      kind: local.kind,
+      contentKeyId: local.contentKeyId,
+      name: folder + freeEntryName(local.name.slice(folder.length), siblings),
+      body: local.body.slice(),
+      trashedAt: null,
+      revision: null,
+      base: null,
+      pending: true,
+      changedAt: this.clock.now(),
+      rejection: null,
+      failure: null,
+    };
   }
 
   /** After a stale upload: the current revision, merged into the waiting change; null when it cannot be. */
@@ -1114,7 +1392,7 @@ export class SyncEngine {
         ...unmarked(now),
         revision,
         base: { name: uploaded.name, body: uploaded.body, trashedAt: uploaded.trashedAt },
-        pending: changedMeanwhile,
+        pending: changedMeanwhile || now.deleting === true,
         failure: null,
         rejection: null,
       });
@@ -1163,4 +1441,24 @@ export class SyncEngine {
       await items.put({ ...((await items.get(local.itemId)) ?? local), failure });
     });
   }
+}
+
+/**
+ * Whether `local`, a note, drawing or file, is held here out of the Trash with a change to its body or name not uploaded
+ * yet: what a permanent deletion made elsewhere does not take away (FR-SY-27). A restoring alone, or a change waiting
+ * for the Trash, is not. A drawing's or a file's merge base keeps only its name and the hash of its body, which its body
+ * now is compared with; one kept before that hash was is taken, restored here, for the restoring alone.
+ */
+async function changedHere(local: LocalItem): Promise<boolean> {
+  if (!VAULT_FILE_KINDS.has(local.kind) || !local.pending || local.deleting === true || local.trashedAt !== null) {
+    return false;
+  }
+  const { base } = local;
+  if (base?.name !== local.name) {
+    return true;
+  }
+  if (base.bodyHash === undefined) {
+    return !sameBytes(base.body, local.body);
+  }
+  return base.bodyHash === null ? base.trashedAt == null : (await contentHash(local.body)) !== base.bodyHash;
 }

@@ -31,6 +31,8 @@ function show(state: Partial<TrashState> = {}, daysLater = 0) {
   const actions = {
     load: vi.fn<() => Promise<void>>(() => Promise.resolve()),
     restore: vi.fn<(id: string) => Promise<boolean>>(() => Promise.resolve(true)),
+    deletePermanently: vi.fn<(id: string) => Promise<boolean>>(() => Promise.resolve(true)),
+    emptyTrash: vi.fn<() => Promise<boolean>>(() => Promise.resolve(true)),
     forget: vi.fn<() => void>(),
   };
   const store = createStore<TrashState>()(() => ({
@@ -40,6 +42,11 @@ function show(state: Partial<TrashState> = {}, daysLater = 0) {
     restoring: null,
     restored: null,
     restoreProblem: null,
+    deleting: null,
+    deleted: null,
+    emptied: null,
+    deleteProblem: null,
+    restoredElsewhere: [],
     ...actions,
     ...state,
   }));
@@ -224,5 +231,120 @@ describe('TrashScreen (UC-51)', () => {
 
     // Assert
     expect(screen.getByText('The Trash needs a vault: sign in to a server and create or unlock it.')).toBeTruthy();
+  });
+});
+
+describe('TrashScreen deleting permanently (UC-52)', () => {
+  it('given an entry, when Delete permanently is chosen, then it asks first, and Cancel deletes nothing', async () => {
+    // Arrange
+    const actions = show({ entries: [entry('n1', 'Plan.md')] });
+
+    // Act
+    await userEvent.click(screen.getByRole('button', { name: 'Delete Plan.md permanently' }));
+    const dialog = screen.getByRole('alertdialog', { name: 'Delete “Plan.md” permanently?' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+
+    // Assert
+    expect(dialog.textContent).toContain('It is deleted from every device, and cannot be restored.');
+    expect(actions.deletePermanently).not.toHaveBeenCalled();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('given an entry, when its deletion is confirmed, then it is deleted permanently (step 2)', async () => {
+    // Arrange
+    const actions = show({ entries: [entry('n1', 'Plan.md'), entry('n2', 'Idea.md')] });
+
+    // Act
+    await userEvent.click(screen.getByRole('button', { name: 'Delete Plan.md permanently' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Delete permanently' }));
+
+    // Assert
+    expect(actions.deletePermanently).toHaveBeenCalledExactlyOnceWith('n1');
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('given a folder entry, when Delete permanently is chosen, then the question says everything in it goes too', async () => {
+    // Arrange
+    show({
+      entries: [entry('f1', 'Work', { kind: 'folder', files: ['Work/a.md', 'Work/b.md'], folders: ['Work'] })],
+    });
+
+    // Act
+    await userEvent.click(screen.getByRole('button', { name: 'Delete Work permanently' }));
+
+    // Assert
+    expect(screen.getByRole('alertdialog', { name: 'Delete the folder “Work” permanently?' }).textContent).toContain(
+      'The 2 files in it go with it. It is deleted from every device, and cannot be restored.',
+    );
+  });
+
+  it('given entries, when Empty the Trash is chosen and confirmed, then every entry is deleted permanently', async () => {
+    // Arrange
+    const actions = show({ entries: [entry('n1', 'Plan.md'), entry('n2', 'Idea.md')] });
+
+    // Act
+    await userEvent.click(screen.getByRole('button', { name: 'Empty the Trash' }));
+    const dialog = screen.getByRole('alertdialog', { name: 'Empty the Trash?' });
+    const text = dialog.textContent;
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Empty the Trash' }));
+
+    // Assert
+    expect(text).toContain('The 2 items in it are deleted from every device, and cannot be restored.');
+    expect(actions.emptyTrash).toHaveBeenCalledOnce();
+  });
+
+  it('given an empty Trash, when shown, then it cannot be emptied', () => {
+    // Act
+    show({ entries: [] });
+
+    // Assert
+    expect(screen.queryByRole('button', { name: 'Empty the Trash' })).toBeNull();
+  });
+
+  it('given a deletion running, when shown, then nothing else can be restored or deleted meanwhile', () => {
+    // Act
+    show({ entries: [entry('n1', 'Plan.md')], deleting: 'all' });
+
+    // Assert
+    expect(screen.getByRole('button', { name: 'Restore Plan.md' })).toHaveProperty('disabled', true);
+    expect(screen.getByRole('button', { name: 'Delete Plan.md permanently' })).toHaveProperty('disabled', true);
+    expect(screen.getByRole('button', { name: 'Empty the Trash' })).toHaveProperty('disabled', true);
+    expect(screen.getByRole('status').textContent).toContain('Deleting…');
+  });
+
+  it.each([
+    [{ deleted: { kind: 'note', path: 'Plan.md', files: 1, folders: 0 } }, 'Deleted “Plan.md” permanently.'],
+    [
+      { deleted: { kind: 'folder', path: 'Work', files: 2, folders: 2 } },
+      'Deleted the folder “Work” with 2 files and 1 folder in it permanently.',
+    ],
+    [{ emptied: { entries: 3 } }, 'Emptied the Trash: 3 items deleted permanently.'],
+    [{ emptied: { entries: 1 } }, 'Emptied the Trash: 1 item deleted permanently.'],
+    [{ restoredElsewhere: ['Plan.md'] }, '“Plan.md” was restored on another device before it was deleted: it is back.'],
+    [
+      { restoredElsewhere: ['Plan.md', 'Idea.md'] },
+      '2 items were restored on another device before they were deleted: they are back.',
+    ],
+  ])('given %j, when shown, then says %j', (state, said) => {
+    // Act
+    show({ entries: [], ...state });
+
+    // Assert
+    expect(screen.getByRole('status').textContent).toContain(said);
+  });
+
+  it.each([
+    [
+      { kind: 'not-found' } as const,
+      'That item is no longer in the Trash: it was restored or deleted for good meanwhile.',
+    ],
+    [{ kind: 'locked' } as const, "The vault's keys are not on this device: unlock the vault to delete."],
+    [{ kind: 'unavailable' } as const, 'The Trash cannot be used right now.'],
+  ])('given the deletion refused as %j, when shown, then says why', (problem, said) => {
+    // Act
+    show({ entries: [], deleteProblem: problem });
+
+    // Assert
+    expect(screen.getByRole('alert').textContent).toContain(said);
   });
 });

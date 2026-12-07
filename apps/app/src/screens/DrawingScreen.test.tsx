@@ -280,6 +280,27 @@ describe('DrawingScreen deleting the drawing (UC-50)', () => {
     expect(screen.queryByRole('button', { name: 'Delete the drawing' })).toBeNull();
   });
 
+  it.each([
+    ['Laptop', 'This drawing came back: you changed it after it was deleted on Laptop.'],
+    [null, 'This drawing came back: you changed it after it was deleted.'],
+  ])(
+    'given strokes kept as a new drawing after it was deleted permanently on another device (%s), when shown, then the canvas stays and the screen says it came back',
+    async (by, text) => {
+      // Arrange
+      const { drawingStore } = await shown();
+      await screen.findByTestId('canvas');
+
+      // Act
+      act(() => {
+        drawingStore.setState({ notice: { kind: 'kept', by } });
+      });
+
+      // Assert
+      expect(screen.getByText(text)).toBeTruthy();
+      expect(screen.getByTestId('canvas')).toBeTruthy();
+    },
+  );
+
   it('given strokes that brought the drawing back after another device put it in the Trash, when shown, then the canvas stays and the screen says so', async () => {
     // Arrange
     const { drawingStore } = await shown();
