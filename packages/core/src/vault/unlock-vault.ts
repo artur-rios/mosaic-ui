@@ -119,7 +119,7 @@ function personalKeyOf(keys: readonly WrappedContentKey[]): string {
  * A content key the vault key does not open, once the passphrase opened the vault key, was changed on the remote: its
  * bytes, its identifier or its kind, which the wrapping binds, so a key relabelled Personal is never used as one.
  */
-async function openContentKey(vaultKey: Uint8Array, wrapped: WrappedContentKey): Promise<Uint8Array> {
+export async function openContentKey(vaultKey: Uint8Array, wrapped: WrappedContentKey): Promise<Uint8Array> {
   try {
     return await unwrapContentKey(vaultKey, wrapped.keyId, wrapped.kind, wrapped.wrappedKey);
   } catch (error) {

@@ -144,3 +144,18 @@ export const noteText = sqliteTable('note_text', {
   folder: text('folder').notNull(),
   body: text('body').notNull(),
 });
+
+/**
+ * The projects' content keys made on this device and not yet stored on the remote (UC-28): each wrapped by the vault key,
+ * as `PUT /api/keys/{id}` takes it, so a project created offline (NFR-14) syncs once the device is back, its key first.
+ * A wrapped key is no secret; the key itself stays in secure storage. Sync removes a row once the remote holds its key.
+ */
+export const contentKeyUpload = sqliteTable('content_key_upload', {
+  keyId: text('key_id').primaryKey(),
+  /** `Project`: only a project's key is made on its own. */
+  kind: text('kind').notNull(),
+  /** The wrapped key, in base64, as the items' bodies are kept. */
+  wrappedKey: text('wrapped_key').notNull(),
+  /** When it was made, in milliseconds: the keys are stored in that order. */
+  createdAt: integer('created_at').notNull(),
+});

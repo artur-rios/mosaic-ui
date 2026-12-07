@@ -149,7 +149,10 @@ export interface Remote {
 
   /** Every content key, sorted by identifier. */
   listContentKeys(): Promise<WrappedContentKey[]>;
-  /** Stores a content key, replacing one with the same identifier. */
+  /**
+   * Stores a content key, replacing one with the same identifier; a Mosaic server stores only a project's (UC-28) and
+   * refuses another key under an identifier it holds, with RemoteContentKeyTakenError.
+   */
   putContentKey(key: WrappedContentKey): Promise<void>;
   /** Removes a content key; answers whether there was one. */
   deleteContentKey(keyId: string): Promise<boolean>;
