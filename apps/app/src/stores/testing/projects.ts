@@ -9,6 +9,7 @@ import {
   storedKeyRing,
   SyncEngine,
   VaultKeyStore,
+  type BoardWorkItems,
   type SyncState,
 } from '@mosaic/core';
 import {
@@ -43,8 +44,14 @@ export interface ProjectsDevice {
   close: () => void;
 }
 
-/** A device holding the vault's keys, or, with `agent`, an agent device's keys only. */
-export async function projectsDevice({ agent = false } = {}): Promise<ProjectsDevice> {
+/**
+ * A device holding the vault's keys, or, with `agent`, an agent device's keys only; its boards' work items are
+ * `workItems`, none when absent, until tasks (UC-32) and issues (UC-61) exist.
+ */
+export async function projectsDevice({
+  agent = false,
+  workItems,
+}: { agent?: boolean; workItems?: BoardWorkItems } = {}): Promise<ProjectsDevice> {
   const vault = await unlockedVault();
   const storage = new MemorySecureStorage();
   if (agent) {
@@ -66,7 +73,12 @@ export async function projectsDevice({ agent = false } = {}): Promise<ProjectsDe
     device: () => Promise.resolve(null),
   });
   return {
-    projects: new Projects({ items: () => Promise.resolve(items), sync: engine, keys }),
+    projects: new Projects({
+      items: () => Promise.resolve(items),
+      sync: engine,
+      keys,
+      ...(workItems === undefined ? {} : { workItems }),
+    }),
     engine,
     storage,
     close,

@@ -561,9 +561,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   key are settled as on creation: the project created first keeps it. The old key addresses nothing: every record of a
   project, and later its issues, names it by its identifier. The Inbox can be renamed too, and the name Inbox and the
   key `inbox` stay left to it: no other project takes them (`project-name-reserved`, `project-key-reserved`).
+- Managing a board's columns (UC-30): New column on a project's board adds one before its last column, which keeps
+  holding what is done, until the board has 8 (AF-01); a column is renamed in its own form, its name unique in the
+  board ignoring case (AF-03), reordered by dragging it onto another column or with its Move left and Move right
+  buttons, and removed while the board has more than 2 (AF-02), the board asking where its work items go when it holds
+  some, the column to its left suggested. `mosaic project column add|rename|move|remove|list` does the same from the
+  CLI (exit 2 for a refused name, bound or position, 8 on an agent device). Positions are real numbers, so two devices
+  reordering offline keep each one's move; a removed column keeps its record, naming where its work items went, so a
+  work item moved into it offline goes there too, or to the first column. A board merged past 8 columns keeps them,
+  one left below 2 gets back the column removed last, and two columns given one name keep it for the older, the newer
+  numbered. Work items plug into the board through a seam that holds none until tasks and issues exist.
 
 ### Changed
 
+- The other devices now reject every change an agent device makes to a board's columns, as they do for a project's
+  record: only a full device adds, renames, moves or removes a column (UC-30).
 - A note both devices changed on the same lines no longer gets conflict markers (`<<<<<<<`, `=======`, `>>>>>>>`):
   the device whose upload was stale keeps its own version in the note and writes the other device's beside it as a
   conflict copy, and every device ends with the same note and the same copy, whichever order the changes arrive in

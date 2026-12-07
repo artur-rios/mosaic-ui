@@ -41,6 +41,7 @@ export * from './pairing/server-pairing';
 export * from './platform/clock';
 export type * from './platform/notifier';
 export type * from './platform/secure-storage';
+export * from './projects/board-columns';
 export * from './projects/inbox';
 export * from './projects/project-names';
 export * from './projects/project-records';

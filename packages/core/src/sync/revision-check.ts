@@ -1,5 +1,5 @@
 import type { AccountDevice, DeviceKind, RemovedSigner } from '../devices/devices';
-import { PROJECT_KIND } from '../projects/project-records';
+import { BOARD_COLUMN_KIND, PROJECT_KIND } from '../projects/project-records';
 import type { ItemRevision } from '../remotes/remote';
 import { verifyRevision } from './revision-signature';
 
@@ -7,7 +7,7 @@ import { verifyRevision } from './revision-signature';
  * Why a downloaded revision is rejected (UC-15 AF-08, FR-SY-21): its signer is not a device of the vault, its
  * signature is missing or not its signer's, its signer left the vault (removed, signed out) before the revision was
  * numbered, or its signer is an agent device that changed an item outside its projects, deleted one (FR-SY-22, System
- * Requirements Document §7) or created or changed a project (UC-28 AF-04, UC-29).
+ * Requirements Document §7) or created or changed a project or a column of its board (UC-28 AF-04, UC-29, UC-30).
  */
 export type RevisionRejection =
   'unknown-device' | 'bad-signature' | 'removed-device' | 'agent-outside-projects' | 'agent-deletion' | 'agent-project';
@@ -77,10 +77,11 @@ export async function checkRevision(
 
 /**
  * Checks a revision, once decrypted, for what its kind says (System Requirements Document §7): 'agent-project' when an
- * agent device signed any revision of a project's record. Only a full device creates a project (UC-28 AF-04), renames it
- * or gives it another key (UC-29, whose only actor is the User), settles its name or key (FR-PJ-13) or gives it another
- * content key (UC-60), so an agent device changes nothing of it: a server cannot tell a project's records from its work
- * items, and a folder or drive remote has no server. Null otherwise.
+ * agent device signed any revision of a project's record or of a column of its board. Only a full device creates a
+ * project (UC-28 AF-04), renames it or gives it another key (UC-29, whose only actor is the User), settles its name or
+ * key (FR-PJ-13), gives it another content key (UC-60), or adds, renames, reorders, removes or settles a board's columns
+ * (UC-30, whose only actor is the User), so an agent device changes nothing of them: a server cannot tell a project's
+ * records from its work items, and a folder or drive remote has no server. Null otherwise.
  */
 export function checkProjectChange(
   revision: ItemRevision,
@@ -88,7 +89,7 @@ export function checkProjectChange(
   devices: readonly AccountDevice[],
   removed: readonly RemovedSigner[] = [],
 ): RevisionRejection | null {
-  if (kind !== PROJECT_KIND) {
+  if (kind !== PROJECT_KIND && kind !== BOARD_COLUMN_KIND) {
     return null;
   }
   return signerOf(revision.deviceId, devices, removed)?.kind === 'Agent' ? 'agent-project' : null;

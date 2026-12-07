@@ -3,7 +3,28 @@ import { systemClock, type Clock } from '../platform/clock';
 import { ItemChangedError, type ItemChangeInput } from '../sync/sync-engine';
 import type { LocalItem } from '../sync/sync-items';
 import { randomUuid } from '../vault/content-keys';
-import { AGENT_CANNOT_RENAME_PROJECTS } from '../vault/project-content-keys';
+import { AGENT_CANNOT_MANAGE_COLUMNS, AGENT_CANNOT_RENAME_PROJECTS } from '../vault/project-content-keys';
+import {
+  checkColumnName,
+  ColumnLimitReachedError,
+  ColumnMinimumReachedError,
+  ColumnMoveToItselfError,
+  ColumnNameTakenError,
+  ColumnNotFoundError,
+  ColumnPositionInvalidError,
+  lastColumnChange,
+  MAX_BOARD_COLUMNS,
+  MIN_BOARD_COLUMNS,
+  NO_WORK_ITEMS,
+  placeColumn,
+  sameColumnName,
+  settleBoard,
+  suggestedMoveTarget,
+  type BoardWorkItems,
+  type HeldColumn,
+  type SettledBoard,
+  type SettledColumn,
+} from './board-columns';
 import {
   checkProjectKey,
   checkProjectName,
@@ -26,6 +47,7 @@ import {
   ISSUE_COUNTER_KIND,
   PROJECT_KIND,
   readBoardColumnRecord,
+  readBoardColumnTimes,
   readProjectRecord,
   readViewRecord,
   VIEW_KIND,
@@ -52,11 +74,25 @@ export interface Project {
   openWorkItems: number;
 }
 
-/** A column of a project's board, first to last. */
+/** A column of a project's board, first to last, under the name it settles on (UC-30). */
 export interface BoardColumn {
   id: string;
   name: string;
   position: number;
+  /** The work items it shows: those naming it, and those naming a column removed into it (none until UC-32, UC-61). */
+  workItems: number;
+}
+
+/** Where a removed column's work items go (UC-30 step 3): the column to its left, or right for the first, when absent. */
+export interface RemoveColumn {
+  moveTo?: string;
+}
+
+/** A column removed (UC-30 step 3): it, as it was, the column its work items went to, and how many went. */
+export interface RemovedColumn {
+  column: BoardColumn;
+  movedTo: BoardColumn;
+  workItems: number;
 }
 
 /** A project's board: its columns and the board view it is shown through (FR-VW-02). */
@@ -98,6 +134,8 @@ export interface ProjectsOptions {
   keys: { create(projectId: string): Promise<string>; requireFullDevice(refusal: string): Promise<void> };
   clock?: Clock;
   newId?: () => string;
+  /** The boards' work items (UC-32, UC-61): none until they exist. */
+  workItems?: BoardWorkItems;
 }
 
 interface Held {
@@ -107,6 +145,36 @@ interface Held {
 
 /** How many times a rename is made again over a project a sync changed meanwhile, before it gives up. */
 const RENAME_TRIES = 3;
+
+/** A project's columns as this device holds them: each record, by id, and what the board settles on. */
+interface HeldColumns {
+  records: Map<string, LocalItem>;
+  held: HeldColumn[];
+  settled: SettledBoard;
+}
+
+/** A project's board as a change of its columns starts from (UC-30). */
+interface HeldBoard extends HeldColumns {
+  project: Project;
+}
+
+/** A board with something to settle: its project, and its work items naming a column not on it, by where they show. */
+interface UnsettledBoard extends HeldColumns {
+  projectId: string;
+  strays: Map<string, string[]>;
+}
+
+/** How many of `items` show in each column of `settled`, by column id. */
+function countsOf(settled: SettledBoard, items: readonly { columnId: string }[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const item of items) {
+    const column = settled.columnOf(item.columnId);
+    if (column !== null) {
+      counts.set(column, (counts.get(column) ?? 0) + 1);
+    }
+  }
+  return counts;
+}
 
 /**
  * Refuses a name or key another project has (UC-28 AF-02 and AF-03, UC-29 AF-01 and AF-02), or the Inbox's, which no
@@ -199,19 +267,22 @@ function settled(held: readonly Held[]): Map<string, { name: string; key: string
 }
 
 /**
- * The vault's projects (UC-28, UC-29): listing them, reading a project's board, creating one with its own content key, its
- * columns, its board view and, for an issue project, its issue counter, every one a record synced as an item of its own
- * (project-records.ts), and renaming one or giving it another key. A project in the Trash is outside the vault: its name and key are free (UC-31 restores it under
- * a numbered one when they are taken by then).
+ * The vault's projects (UC-28, UC-29, UC-30): listing them, reading a project's board, creating one with its own content
+ * key, its columns, its board view and, for an issue project, its issue counter, every one a record synced as an item of
+ * its own (project-records.ts), renaming one or giving it another key, and adding, renaming, reordering and removing its
+ * board's columns (board-columns.ts). A project in the Trash is outside the vault: its name and key are free (UC-31
+ * restores it under a numbered one when they are taken by then).
  */
 export class Projects {
   private readonly clock: Clock;
   private readonly newId: () => string;
+  private readonly workItems: BoardWorkItems;
   private changing: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly options: ProjectsOptions) {
     this.clock = options.clock ?? systemClock;
     this.newId = options.newId ?? randomUuid;
+    this.workItems = options.workItems ?? NO_WORK_ITEMS;
   }
 
   /** The project records out of the Trash this version reads. */
@@ -253,21 +324,53 @@ export class Projects {
     return (await this.list()).find((project) => project.key === keyOrId || project.id === keyOrId) ?? null;
   }
 
-  /** The board of the project with the key or identifier `keyOrId`: its columns first to last; null without one. */
+  /** Every project's column records out of the Trash this version reads, by project id. */
+  private async columnsByProject(): Promise<Map<string, { records: Map<string, LocalItem>; held: HeldColumn[] }>> {
+    const items = await this.options.items();
+    const boards = new Map<string, { records: Map<string, LocalItem>; held: HeldColumn[] }>();
+    for (const item of await items.ofKind(BOARD_COLUMN_KIND)) {
+      const record = item.trashedAt === null ? readBoardColumnRecord(item.body) : null;
+      const times = readBoardColumnTimes(item.body);
+      if (record === null || times === null) {
+        continue;
+      }
+      const board = boards.get(record.project) ?? { records: new Map<string, LocalItem>(), held: [] };
+      board.records.set(item.itemId, item);
+      board.held.push({
+        id: item.itemId,
+        name: record.name,
+        position: record.position,
+        removedInto: record.removedInto ?? null,
+        ...times,
+      });
+      boards.set(record.project, board);
+    }
+    return boards;
+  }
+
+  /** The columns of the project `projectId` as held, and what its board settles on. */
+  private async columnsOf(projectId: string): Promise<HeldColumns> {
+    const { records, held } = (await this.columnsByProject()).get(projectId) ?? { records: new Map(), held: [] };
+    return { records, held, settled: settleBoard(held) };
+  }
+
+  /** The columns of `settled`, each with the work items it shows. */
+  private async counted(projectId: string, settled: SettledBoard): Promise<BoardColumn[]> {
+    const counts = countsOf(settled, await this.workItems.of(projectId));
+    return settled.columns.map((column) => ({ ...column, workItems: counts.get(column.id) ?? 0 }));
+  }
+
+  /**
+   * The board of the project with the key or identifier `keyOrId`: its columns first to last, under the names they
+   * settle on, each with the work items it shows (UC-30); null without one.
+   */
   async board(keyOrId: string): Promise<ProjectBoard | null> {
     const project = await this.get(keyOrId);
     if (project === null) {
       return null;
     }
+    const columns = await this.counted(project.id, (await this.columnsOf(project.id)).settled);
     const items = await this.options.items();
-    const columns: BoardColumn[] = [];
-    for (const item of await items.ofKind(BOARD_COLUMN_KIND)) {
-      const record = item.trashedAt === null ? readBoardColumnRecord(item.body) : null;
-      if (record?.project === project.id) {
-        columns.push({ id: item.itemId, name: record.name, position: record.position });
-      }
-    }
-    columns.sort((a, b) => a.position - b.position || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     let view: ProjectBoard['view'] = null;
     let viewPosition = Infinity;
     for (const item of await items.ofKind(VIEW_KIND)) {
@@ -409,9 +512,12 @@ export class Projects {
   }
 
   /**
-   * Saves the numbered names and keys the projects settle on (see `settled`), so every device and every command that
-   * addresses a project by its key finds one project; answers how many it changed. A full device runs it after its
-   * projects change on another device; an agent device changes no project (§7), and lists them settled meanwhile.
+   * Saves what the vault's projects and boards settle on, so every device and every command finds one project by each
+   * key and one column by each name; answers how many records it changed and work items it moved. The projects' numbered
+   * names and keys (see `settled`, FR-PJ-13); for each board (UC-30, board-columns.ts), the removed columns that come back
+   * to keep 2, the numbered names of columns sharing one, and the work items that name a removed column, moved where
+   * they show. A full device runs it after a sync brings other devices' changes; an agent device changes nothing of a
+   * project or a board (§7), and shows them settled meanwhile.
    */
   async settle(): Promise<number> {
     const held = await this.held();
@@ -420,7 +526,8 @@ export class Projects {
       const now = names.get(item.itemId);
       return now !== undefined && (now.name !== record.name || now.key !== record.key);
     });
-    if (unsettled.length === 0) {
+    const boards = await this.unsettledBoards(held);
+    if (unsettled.length === 0 && boards.length === 0) {
       return 0;
     }
     try {
@@ -444,23 +551,266 @@ export class Projects {
       if (now.key !== record.key) {
         changes.key = now.key;
       }
-      try {
-        await this.options.sync.save({
-          itemId: item.itemId,
-          kind: PROJECT_KIND,
-          name: PROJECT_KIND,
-          contentKeyId: item.contentKeyId,
-          body: changeRecord(item.body, changes, this.clock.now().getTime()),
-          expectedBody: item.body,
-        });
-        changed += 1;
-      } catch (error) {
-        // Changed meanwhile, on this device or by a sync: the next settling reads it as it is now.
-        if (!(error instanceof ItemChangedError)) {
-          throw error;
+      changed += await this.saveSettled(item, PROJECT_KIND, changes);
+    }
+    for (const board of boards) {
+      changed += await this.settleBoardNow(board);
+    }
+    return changed;
+  }
+
+  /** Saves `changes` to the record `item` of `kind`: 1, or 0 when it changed meanwhile and the next settling reads it. */
+  private async saveSettled(item: LocalItem, kind: string, changes: Record<string, unknown>): Promise<number> {
+    try {
+      await this.options.sync.save({
+        itemId: item.itemId,
+        kind,
+        name: kind,
+        contentKeyId: item.contentKeyId,
+        body: changeRecord(item.body, changes, this.clock.now().getTime()),
+        expectedBody: item.body,
+      });
+      return 1;
+    } catch (error) {
+      // Changed meanwhile, on this device or by a sync: the next settling reads it as it is now.
+      if (!(error instanceof ItemChangedError)) {
+        throw error;
+      }
+      return 0;
+    }
+  }
+
+  /** The boards of the projects `held` with a column to restore or number, or work items naming a removed column. */
+  private async unsettledBoards(held: readonly Held[]): Promise<UnsettledBoard[]> {
+    const byProject = await this.columnsByProject();
+    const boards: UnsettledBoard[] = [];
+    for (const { item } of held) {
+      const columns = byProject.get(item.itemId);
+      if (columns === undefined) {
+        continue;
+      }
+      const settled = settleBoard(columns.held);
+      // The work items naming a column that is not on the board, by the column they show in.
+      const strays = new Map<string, string[]>();
+      for (const workItem of await this.workItems.of(item.itemId)) {
+        const shown = settled.columnOf(workItem.columnId);
+        if (shown !== null && shown !== workItem.columnId) {
+          strays.set(shown, [...(strays.get(shown) ?? []), workItem.id]);
         }
+      }
+      if (settled.restored.length > 0 || settled.renamed.size > 0 || strays.size > 0) {
+        boards.push({ ...columns, settled, projectId: item.itemId, strays });
+      }
+    }
+    return boards;
+  }
+
+  /** Saves what one board settles on and moves its work items where they show: how many records and items changed. */
+  private async settleBoardNow(board: UnsettledBoard): Promise<number> {
+    let changed = 0;
+    for (const [id, item] of board.records) {
+      const changes: Record<string, unknown> = {};
+      if (board.settled.restored.includes(id)) {
+        changes.removedInto = null;
+      }
+      const name = board.settled.renamed.get(id);
+      if (name !== undefined) {
+        changes.name = name;
+      }
+      if (Object.keys(changes).length > 0) {
+        changed += await this.saveSettled(item, BOARD_COLUMN_KIND, changes);
+      }
+    }
+    const last = board.settled.columns.at(-1)?.id;
+    for (const [columnId, ids] of board.strays) {
+      if (last !== undefined) {
+        await this.workItems.move(board.projectId, ids, columnId, { lastColumnId: last });
+        changed += ids.length;
       }
     }
     return changed;
+  }
+
+  /**
+   * Adds a column named `name` to the board of the project with the key or identifier `keyOrId` (UC-30 step 1,
+   * FR-PJ-05), before its last column, which keeps holding what is done: adding never changes which work items are
+   * done or closed. Refused saying why: an empty name or one another column of the board has, ignoring case (AF-03),
+   * and a board of 8 columns or more (AF-01).
+   */
+  addColumn(keyOrId: string, name: string): Promise<BoardColumn> {
+    return this.changeBoard(keyOrId, async (board) => {
+      const kept = checkColumnName(name);
+      const { columns } = board.settled;
+      if (columns.length >= MAX_BOARD_COLUMNS) {
+        throw new ColumnLimitReachedError();
+      }
+      if (columns.some((column) => sameColumnName(column.name, kept))) {
+        throw new ColumnNameTakenError();
+      }
+      const { position, others } = placeColumn(columns, Math.max(columns.length - 1, 0));
+      const at = this.clock.now().getTime();
+      await this.renumber(board, others, at);
+      const item = await this.options.sync.save({
+        kind: BOARD_COLUMN_KIND,
+        name: BOARD_COLUMN_KIND,
+        contentKeyId: board.project.contentKeyId,
+        body: writeBoardColumnRecord({ project: board.project.id, name: kept, position }, at),
+      });
+      return { id: item.itemId, name: kept, position, workItems: 0 };
+    });
+  }
+
+  /**
+   * Renames the column `columnId` of the board of the project with the key or identifier `keyOrId` (UC-30 step 1,
+   * FR-PJ-06): the name trimmed, required and unique in the board ignoring case, its own name free to it (AF-03).
+   */
+  renameColumn(keyOrId: string, columnId: string, name: string): Promise<BoardColumn> {
+    return this.changeBoard(keyOrId, async (board) => {
+      const column = this.columnOn(board, columnId);
+      const kept = checkColumnName(name);
+      if (board.settled.columns.some((other) => other.id !== columnId && sameColumnName(other.name, kept))) {
+        throw new ColumnNameTakenError();
+      }
+      if (kept !== board.held.find((each) => each.id === columnId)?.name) {
+        await this.saveColumn(board, columnId, { name: kept }, this.clock.now().getTime());
+      }
+      return { ...(await this.withCount(board, column)), name: kept };
+    });
+  }
+
+  /**
+   * Moves the column `columnId` of the board of the project with the key or identifier `keyOrId` to `index` among its
+   * columns, 0 for the first (UC-30 step 1, FR-PJ-07): only its position changes, between its new neighbours'. A move that
+   * changes which column is last tells the work items (AF-04).
+   */
+  moveColumn(keyOrId: string, columnId: string, index: number): Promise<BoardColumn> {
+    return this.changeBoard(keyOrId, async (board) => {
+      const column = this.columnOn(board, columnId);
+      const { columns } = board.settled;
+      if (!Number.isInteger(index) || index < 0 || index >= columns.length) {
+        throw new ColumnPositionInvalidError(columns.length);
+      }
+      if (columns[index]?.id === columnId) {
+        return this.withCount(board, column);
+      }
+      const others = columns.filter((each) => each.id !== columnId);
+      const place = placeColumn(others, index);
+      const at = this.clock.now().getTime();
+      await this.renumber(board, place.others, at);
+      await this.saveColumn(board, columnId, { position: place.position }, at);
+      const moved = { ...column, position: place.position };
+      const change = lastColumnChange(columns, [...others.slice(0, index), moved, ...others.slice(index)]);
+      if (change !== null) {
+        await this.workItems.lastColumnChanged(board.project.id, change);
+      }
+      return this.withCount(board, moved);
+    });
+  }
+
+  /**
+   * Removes the column `columnId` of the board of the project with the key or identifier `keyOrId` (UC-30 step 3,
+   * FR-PJ-08): its work items move first to `moveTo`, by default the column to its left (or right, for the first), then
+   * its record says it was removed into that column, so a work item another device moved into it offline goes there too.
+   * Refused on a board of 2 columns (AF-02). Removing the last column tells the work items which column is last now
+   * (AF-04).
+   */
+  removeColumn(keyOrId: string, columnId: string, { moveTo }: RemoveColumn = {}): Promise<RemovedColumn> {
+    return this.changeBoard(keyOrId, async (board) => {
+      const column = this.columnOn(board, columnId);
+      const { columns } = board.settled;
+      if (columns.length <= MIN_BOARD_COLUMNS) {
+        throw new ColumnMinimumReachedError();
+      }
+      const target = moveTo ?? suggestedMoveTarget(columns, columnId);
+      if (target === columnId) {
+        throw new ColumnMoveToItselfError();
+      }
+      const into = columns.find((each) => each.id === target);
+      if (into === undefined) {
+        throw new ColumnNotFoundError();
+      }
+      const after = columns.filter((each) => each.id !== columnId);
+      const last = after.at(-1)?.id ?? into.id;
+      const workItems = await this.workItems.of(board.project.id);
+      const counts = countsOf(board.settled, workItems);
+      const moving = workItems.filter((item) => board.settled.columnOf(item.columnId) === columnId).map(({ id }) => id);
+      if (moving.length > 0) {
+        await this.workItems.move(board.project.id, moving, into.id, { lastColumnId: last });
+      }
+      await this.saveColumn(board, columnId, { removedInto: into.id }, this.clock.now().getTime());
+      const change = lastColumnChange(columns, after);
+      if (change !== null) {
+        await this.workItems.lastColumnChanged(board.project.id, change);
+      }
+      return {
+        column: { ...column, workItems: moving.length },
+        movedTo: { ...into, workItems: (counts.get(into.id) ?? 0) + moving.length },
+        workItems: moving.length,
+      };
+    });
+  }
+
+  /**
+   * Runs `change` over the board of the project with the key or identifier `keyOrId` as it is now, one change of projects
+   * at a time: AgentDeviceRefusedError on an agent device, which changes no board (§7, UC-30 has the User only),
+   * ProjectNotFoundError without the project, and made again over the board when a sync changed it meanwhile.
+   */
+  private changeBoard<T>(keyOrId: string, change: (board: HeldBoard) => Promise<T>): Promise<T> {
+    return this.oneAtATime(async () => {
+      await this.options.keys.requireFullDevice(AGENT_CANNOT_MANAGE_COLUMNS);
+      for (let tries = 1; ; tries++) {
+        const project = await this.get(keyOrId);
+        if (project === null) {
+          throw new ProjectNotFoundError();
+        }
+        try {
+          return await change({ project, ...(await this.columnsOf(project.id)) });
+        } catch (error) {
+          // Changed by a sync since it was read: checked and made again over the board as it is now.
+          if (error instanceof ItemChangedError && tries < RENAME_TRIES) {
+            continue;
+          }
+          throw error;
+        }
+      }
+    });
+  }
+
+  /** The column `columnId` on `board`; ColumnNotFoundError when it is not on it. */
+  private columnOn(board: HeldBoard, columnId: string): SettledColumn {
+    const column = board.settled.columns.find((each) => each.id === columnId);
+    if (column === undefined) {
+      throw new ColumnNotFoundError();
+    }
+    return column;
+  }
+
+  /** `column` with the work items it shows. */
+  private async withCount(board: HeldBoard, column: SettledColumn): Promise<BoardColumn> {
+    const counts = countsOf(board.settled, await this.workItems.of(board.project.id));
+    return { ...column, workItems: counts.get(column.id) ?? 0 };
+  }
+
+  /** Saves `changes` to the column `columnId` of `board`, as it was read: ItemChangedError when a sync changed it since. */
+  private async saveColumn(board: HeldBoard, columnId: string, changes: Record<string, unknown>, at: number) {
+    const item = board.records.get(columnId);
+    if (item === undefined) {
+      throw new ColumnNotFoundError();
+    }
+    await this.options.sync.save({
+      itemId: columnId,
+      kind: BOARD_COLUMN_KIND,
+      name: BOARD_COLUMN_KIND,
+      contentKeyId: item.contentKeyId,
+      body: changeRecord(item.body, changes, at),
+      expectedBody: item.body,
+    });
+  }
+
+  /** Saves the columns of `board` numbered again (placeColumn's `others`). */
+  private async renumber(board: HeldBoard, positions: ReadonlyMap<string, number>, at: number): Promise<void> {
+    for (const [id, position] of positions) {
+      await this.saveColumn(board, id, { position }, at);
+    }
   }
 }

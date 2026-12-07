@@ -1,5 +1,11 @@
-import type { Project } from '@mosaic/core';
-import { useEffect, useState } from 'react';
+import {
+  MAX_BOARD_COLUMNS,
+  MIN_BOARD_COLUMNS,
+  suggestedMoveTarget,
+  type BoardColumn,
+  type Project,
+} from '@mosaic/core';
+import { useEffect, useId, useState } from 'react';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
@@ -7,6 +13,13 @@ import type { BoardProblem, BoardState } from '../stores/board-store';
 import { ProjectFormField } from './ProjectFormField';
 
 const KIND_NAMES = { Normal: 'Normal project', Issue: 'Issue project' } as const;
+
+/** The kind of data a column carries while dragged: its identifier. */
+const DRAGGED_COLUMN = 'application/x-mosaic-column';
+
+function workItemsText(count: number): string {
+  return count === 0 ? 'No work items.' : `${String(count)} work item${count === 1 ? '' : 's'}.`;
+}
 
 function problemText(problem: BoardProblem, projectKey: string): string {
   switch (problem.kind) {
@@ -76,11 +89,259 @@ function RenameProjectForm({
   );
 }
 
+/** A column's name in a form, adding one (UC-30 step 1) or renaming one: its refusal said by the field, or as an alert. */
+function ColumnNameForm({
+  store,
+  label,
+  submit,
+  initial,
+  action,
+  columnId,
+  onSave,
+  onDone,
+}: {
+  store: StoreApi<BoardState>;
+  label: string;
+  submit: string;
+  initial: string;
+  action: 'add' | 'rename';
+  columnId: string | null;
+  onSave: (name: string) => Promise<boolean>;
+  onDone: () => void;
+}) {
+  const changing = useStore(store, (state) => state.changingColumns);
+  const columnProblem = useStore(store, (state) => state.columnProblem);
+  const problem = columnProblem?.action === action && columnProblem.columnId === columnId ? columnProblem : null;
+  const [name, setName] = useState(initial);
+
+  async function save() {
+    if (await onSave(name)) {
+      onDone();
+    }
+  }
+
+  return (
+    <form
+      aria-label={label}
+      className="project-form board-column-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void save();
+      }}
+    >
+      {problem?.field === null ? <p role="alert">{problem.message}</p> : null}
+      <ProjectFormField
+        label="Name"
+        value={name}
+        error={problem?.field === 'name' ? problem.message : undefined}
+        onChange={setName}
+      />
+      <div className="project-form-actions">
+        <button type="button" onClick={onDone}>
+          Cancel
+        </button>
+        <button type="submit" disabled={changing}>
+          {submit}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/**
+ * Where a removed column's work items go (UC-30 step 3, FR-PJ-08): the board's other columns, the one to its left
+ * suggested (the one to its right for the first).
+ */
+function RemoveColumnForm({
+  store,
+  column,
+  columns,
+  onDone,
+}: {
+  store: StoreApi<BoardState>;
+  column: BoardColumn;
+  columns: readonly BoardColumn[];
+  onDone: () => void;
+}) {
+  const changing = useStore(store, (state) => state.changingColumns);
+  const removeColumn = useStore(store, (state) => state.removeColumn);
+  const id = useId();
+  const [target, setTarget] = useState(suggestedMoveTarget(columns, column.id) ?? '');
+
+  async function remove() {
+    if (await removeColumn(column.id, target)) {
+      onDone();
+    }
+  }
+
+  return (
+    <form
+      aria-label="Remove column"
+      className="project-form board-column-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void remove();
+      }}
+    >
+      <div className="field">
+        <label htmlFor={id}>
+          Move its {String(column.workItems)} work item{column.workItems === 1 ? '' : 's'} to
+        </label>
+        <select
+          id={id}
+          value={target}
+          onChange={(event) => {
+            setTarget(event.target.value);
+          }}
+        >
+          {columns
+            .filter((other) => other.id !== column.id)
+            .map((other) => (
+              <option key={other.id} value={other.id}>
+                {other.name}
+              </option>
+            ))}
+        </select>
+      </div>
+      <div className="project-form-actions">
+        <button type="button" onClick={onDone}>
+          Cancel
+        </button>
+        <button type="submit" disabled={changing}>
+          Move and remove
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/**
+ * A column of the board (UC-30): its name, which can be dragged onto another column to take its place, and its actions:
+ * Rename, Move left and Move right (the keyboard's way to reorder), and Remove, offered while the board has more than 2
+ * columns (AF-02), which asks where its work items go when it holds some.
+ */
+function BoardColumnItem({
+  store,
+  column,
+  columns,
+  index,
+}: {
+  store: StoreApi<BoardState>;
+  column: BoardColumn;
+  columns: readonly BoardColumn[];
+  index: number;
+}) {
+  const changing = useStore(store, (state) => state.changingColumns);
+  const renameColumn = useStore(store, (state) => state.renameColumn);
+  const moveColumn = useStore(store, (state) => state.moveColumn);
+  const removeColumn = useStore(store, (state) => state.removeColumn);
+  const clearColumnProblem = useStore(store, (state) => state.clearColumnProblem);
+  const [form, setForm] = useState<'rename' | 'remove' | null>(null);
+  const close = () => {
+    clearColumnProblem();
+    setForm(null);
+  };
+
+  return (
+    <li
+      aria-label={column.name}
+      className="board-column"
+      onDragOver={(event) => {
+        if (event.dataTransfer.types.includes(DRAGGED_COLUMN)) {
+          event.preventDefault();
+          event.dataTransfer.dropEffect = 'move';
+        }
+      }}
+      onDrop={(event) => {
+        const dragged = event.dataTransfer.getData(DRAGGED_COLUMN);
+        if (dragged !== '') {
+          event.preventDefault();
+          if (dragged !== column.id) {
+            void moveColumn(dragged, index);
+          }
+        }
+      }}
+    >
+      {form === 'rename' ? (
+        <ColumnNameForm
+          store={store}
+          label="Rename column"
+          submit="Save"
+          initial={column.name}
+          action="rename"
+          columnId={column.id}
+          onSave={(name) => renameColumn(column.id, name)}
+          onDone={close}
+        />
+      ) : (
+        <h2
+          className="board-column-name"
+          draggable
+          onDragStart={(event) => {
+            event.dataTransfer.setData(DRAGGED_COLUMN, column.id);
+            event.dataTransfer.effectAllowed = 'move';
+          }}
+        >
+          {column.name}
+        </h2>
+      )}
+      <div className="board-column-actions">
+        <button
+          type="button"
+          aria-label={`Rename column ${column.name}`}
+          onClick={() => {
+            clearColumnProblem();
+            setForm('rename');
+          }}
+        >
+          Rename
+        </button>
+        <button
+          type="button"
+          aria-label={`Move ${column.name} left`}
+          disabled={changing || index === 0}
+          onClick={() => void moveColumn(column.id, index - 1)}
+        >
+          ←
+        </button>
+        <button
+          type="button"
+          aria-label={`Move ${column.name} right`}
+          disabled={changing || index === columns.length - 1}
+          onClick={() => void moveColumn(column.id, index + 1)}
+        >
+          →
+        </button>
+        {columns.length > MIN_BOARD_COLUMNS ? (
+          <button
+            type="button"
+            aria-label={`Remove column ${column.name}`}
+            disabled={changing}
+            onClick={() => {
+              clearColumnProblem();
+              if (column.workItems > 0) {
+                setForm('remove');
+              } else {
+                void removeColumn(column.id);
+              }
+            }}
+          >
+            Remove
+          </button>
+        ) : null}
+      </div>
+      {form === 'remove' ? <RemoveColumnForm store={store} column={column} columns={columns} onDone={close} /> : null}
+      <p className="board-empty">{workItemsText(column.workItems)}</p>
+    </li>
+  );
+}
+
 /**
  * A project's board (UC-28 step 4): its name, kind and key, and its columns, first to last, through its Board view
  * (FR-VW-02). The cards come with the work items (UC-32 to UC-34). Rename in its header renames the project or gives it
  * another key (UC-29); once its key changes, here or on another device, `onKeyChanged` takes the board to its new
- * address, the old key addressing nothing.
+ * address, the old key addressing nothing. New column adds a column before the last one, until the board has 8 (UC-30,
+ * AF-01), and each column is renamed, moved or removed from its own actions.
  */
 export function BoardScreen({
   store,
@@ -97,7 +358,11 @@ export function BoardScreen({
   const problem = useStore(store, (state) => state.problem);
   const open = useStore(store, (state) => state.open);
   const clearRenameProblem = useStore(store, (state) => state.clearRenameProblem);
+  const columnProblem = useStore(store, (state) => state.columnProblem);
+  const addColumn = useStore(store, (state) => state.addColumn);
+  const clearColumnProblem = useStore(store, (state) => state.clearColumnProblem);
   const [renaming, setRenaming] = useState(false);
+  const [adding, setAdding] = useState(false);
 
   useEffect(() => {
     void open(projectKey);
@@ -157,12 +422,39 @@ export function BoardScreen({
           Rename
         </button>
       )}
+      {columns.length < MAX_BOARD_COLUMNS ? (
+        adding ? (
+          <ColumnNameForm
+            store={store}
+            label="New column"
+            submit="Add column"
+            initial=""
+            action="add"
+            columnId={null}
+            onSave={addColumn}
+            onDone={() => {
+              clearColumnProblem();
+              setAdding(false);
+            }}
+          />
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              clearColumnProblem();
+              setAdding(true);
+            }}
+          >
+            New column
+          </button>
+        )
+      ) : null}
+      {columnProblem !== null && (columnProblem.action === 'move' || columnProblem.action === 'remove') ? (
+        <p role="alert">{columnProblem.message}</p>
+      ) : null}
       <ol aria-label={view?.name ?? 'Board'} className="board-columns">
-        {columns.map((column) => (
-          <li key={column.id} aria-label={column.name} className="board-column">
-            <h2>{column.name}</h2>
-            <p className="board-empty">No work items.</p>
-          </li>
+        {columns.map((column, index) => (
+          <BoardColumnItem key={column.id} store={store} column={column} columns={columns} index={index} />
         ))}
       </ol>
     </section>

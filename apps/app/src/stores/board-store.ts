@@ -1,10 +1,34 @@
-import { VaultLockedError, type Project, type ProjectBoard, type Projects, type RenameProject } from '@mosaic/core';
+import {
+  AgentDeviceRefusedError,
+  ColumnNameRequiredError,
+  ColumnNameTakenError,
+  isMosaicError,
+  VaultLockedError,
+  type Project,
+  type ProjectBoard,
+  type Projects,
+  type RenameProject,
+} from '@mosaic/core';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
 import { projectProblemOf, type ProjectFormProblem, type ProjectsSyncSource } from './projects-store';
 
 /** Why a board is not shown, in the terms the screen speaks. */
 export type BoardProblem = { kind: 'not-found' } | { kind: 'locked' } | { kind: 'unavailable' };
+
+/** A change of a board's columns (UC-30). */
+export type ColumnAction = 'add' | 'rename' | 'move' | 'remove';
+
+/**
+ * Why a change of the board's columns was refused (UC-30 AF-01 to AF-03): the change, the column it was of (null for
+ * adding one), and what to say, by the field it is about (the name), or of the board.
+ */
+export interface ColumnProblem {
+  action: ColumnAction;
+  columnId: string | null;
+  field: 'name' | null;
+  message: string;
+}
 
 export interface BoardState {
   /** Whether there are projects here: not without a vault to sync, until UC-54. */
@@ -30,6 +54,23 @@ export interface BoardState {
   rename: (changes: RenameProject) => Promise<Project | null>;
   /** The rename was given up: its refusal is no longer said. */
   clearRenameProblem: () => void;
+  /** Whether a change of the board's columns is being saved. */
+  changingColumns: boolean;
+  /** Why the last change of the board's columns was refused. */
+  columnProblem: ColumnProblem | null;
+  /** Adds a column named `name` before the last one (UC-30 step 1, FR-PJ-05); answers whether it was added. */
+  addColumn: (name: string) => Promise<boolean>;
+  /** Renames the column `columnId` (step 1, FR-PJ-06); answers whether it was renamed. */
+  renameColumn: (columnId: string, name: string) => Promise<boolean>;
+  /** Moves the column `columnId` to `index`, 0 for the first (step 1, FR-PJ-07); answers whether it moved. */
+  moveColumn: (columnId: string, index: number) => Promise<boolean>;
+  /**
+   * Removes the column `columnId`, its work items moved first to `moveTo`, or the column to its left (right for the
+   * first) when absent (step 3, FR-PJ-08); answers whether it was removed.
+   */
+  removeColumn: (columnId: string, moveTo?: string) => Promise<boolean>;
+  /** The change was given up: its refusal is no longer said. */
+  clearColumnProblem: () => void;
   /** The device signed out or its session ended: nothing of the vault stays on screen. */
   forget: () => void;
 }
@@ -44,11 +85,31 @@ const RENAMING = {
   unavailable: 'The project cannot be renamed right now. Try again.',
 };
 
+const CHANGING_COLUMNS = {
+  locked: "The vault's keys are not on this device: unlock the vault to change the board's columns.",
+  unavailable: "The board's columns cannot be changed right now. Try again.",
+};
+
+/** What to say of `error`, a refusal of a change of `action` to the column `columnId` (null when adding one). */
+function columnProblemOf(error: unknown, action: ColumnAction, columnId: string | null): ColumnProblem {
+  const at = { action, columnId };
+  if (error instanceof ColumnNameRequiredError || error instanceof ColumnNameTakenError) {
+    return { ...at, field: 'name', message: error.message };
+  }
+  if (error instanceof AgentDeviceRefusedError) {
+    return { ...at, field: null, message: error.message };
+  }
+  if (error instanceof VaultLockedError) {
+    return { ...at, field: null, message: CHANGING_COLUMNS.locked };
+  }
+  return { ...at, field: null, message: isMosaicError(error) ? error.message : CHANGING_COLUMNS.unavailable };
+}
+
 /**
- * A project's board on screen (UC-28 step 4): its columns, first to last, through its Board view, and renaming its
- * project (UC-29). The cards come with the work items (UC-32 to UC-34). Read again whenever a sync finished, by the
- * project's identifier, so a board stays open when its project is given another key on another device or settled under
- * a numbered one.
+ * A project's board on screen (UC-28 step 4): its columns, first to last, through its Board view, renaming its project
+ * (UC-29), and adding, renaming, moving and removing its columns (UC-30). The cards come with the work items (UC-32 to
+ * UC-34). Read again whenever a sync finished, by the project's identifier, so a board stays open when its project is
+ * given another key on another device or settled under a numbered one, and shows the columns other devices changed.
  */
 export function createBoardStore({ projects, sync }: BoardStoreOptions): StoreApi<BoardState> {
   let readings = 0;
@@ -76,6 +137,29 @@ export function createBoardStore({ projects, sync }: BoardStoreOptions): StoreAp
     }
   }
 
+  /** Makes the change `work` of `action` to the board open, one at a time, then reads the board again. */
+  async function changeColumns(
+    action: ColumnAction,
+    columnId: string | null,
+    work: (service: Projects, id: string) => Promise<unknown>,
+  ): Promise<boolean> {
+    const id = projectId;
+    if (projects === null || id === null || store.getState().changingColumns) {
+      return false;
+    }
+    store.setState({ changingColumns: true, columnProblem: null });
+    try {
+      await work(projects(), id);
+      return true;
+    } catch (error) {
+      store.setState({ columnProblem: columnProblemOf(error, action, columnId) });
+      return false;
+    } finally {
+      store.setState({ changingColumns: false });
+      await read(id);
+    }
+  }
+
   const store = createStore<BoardState>()((set, get) => ({
     available: projects !== null,
     opened: null,
@@ -92,7 +176,7 @@ export function createBoardStore({ projects, sync }: BoardStoreOptions): StoreAp
         return;
       }
       projectId = null;
-      set({ opened: key, board: null, problem: null, renameProblem: null });
+      set({ opened: key, board: null, problem: null, renameProblem: null, columnProblem: null });
       await read(key);
     },
 
@@ -117,10 +201,43 @@ export function createBoardStore({ projects, sync }: BoardStoreOptions): StoreAp
       set({ renameProblem: null });
     },
 
+    changingColumns: false,
+    columnProblem: null,
+
+    addColumn(name) {
+      return changeColumns('add', null, (service, id) => service.addColumn(id, name));
+    },
+
+    renameColumn(columnId, name) {
+      return changeColumns('rename', columnId, (service, id) => service.renameColumn(id, columnId, name));
+    },
+
+    moveColumn(columnId, index) {
+      return changeColumns('move', columnId, (service, id) => service.moveColumn(id, columnId, index));
+    },
+
+    removeColumn(columnId, moveTo) {
+      return changeColumns('remove', columnId, (service, id) =>
+        service.removeColumn(id, columnId, moveTo === undefined ? {} : { moveTo }),
+      );
+    },
+
+    clearColumnProblem() {
+      set({ columnProblem: null });
+    },
+
     forget() {
       readings += 1;
       projectId = null;
-      set({ opened: null, board: null, problem: null, renaming: false, renameProblem: null });
+      set({
+        opened: null,
+        board: null,
+        problem: null,
+        renaming: false,
+        renameProblem: null,
+        changingColumns: false,
+        columnProblem: null,
+      });
     },
   }));
   let lastSynced: number | null = null;

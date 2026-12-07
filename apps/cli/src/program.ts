@@ -80,6 +80,18 @@ import {
   renameProject,
   type ProjectKindOption,
 } from './commands/project';
+import {
+  addColumn,
+  formatColumnAdded,
+  formatColumnMoved,
+  formatColumnRemoved,
+  formatColumnRenamed,
+  formatColumns,
+  listColumns,
+  moveColumn,
+  removeColumn,
+  renameColumn,
+} from './commands/project-column';
 import { formatSync, formatSyncStatus, syncNow, syncStatus } from './commands/sync';
 import {
   deleteFromTrash,
@@ -1025,7 +1037,9 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
 
   const project = program
     .command('project')
-    .description("the vault's projects: normal projects of tasks and issue projects of issues (UC-28, UC-29)");
+    .description(
+      "the vault's projects: normal projects of tasks and issue projects of issues, and their boards' columns (UC-28 to UC-30)",
+    );
 
   project
     .command('create')
@@ -1118,6 +1132,123 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     )
     .action(async () => {
       output.result(await listProjects(services, warnOf), formatProjects);
+    });
+
+  const column = project
+    .command('column')
+    .description("a project's board columns: added, renamed, moved, removed and listed (UC-30)");
+  const columnHelp = (lines: string[]) =>
+    [
+      '',
+      ...lines,
+      'The project is given by its key and a column by its name, compared ignoring case. It syncs once first, so the',
+      'board is the one every device left, then once more to upload the change; unreachable, the change is made here',
+      'and uploads at the next `mosaic sync`, a warning saying so. A board keeps 2 to 8 columns, each name unique in it.',
+      "An agent device is refused: only a full device changes a board's columns.",
+    ].join('\n');
+
+  column
+    .command('add')
+    .description('add a column before the last one, which keeps what is done, then sync once (UC-30)')
+    .argument('<project>', "the project's key")
+    .argument('<name>', 'its name, unique in the board ignoring case')
+    .addHelpText(
+      'after',
+      columnHelp([
+        'Refused when the board has 8 columns. Examples:',
+        '  mosaic project column add home Review',
+        '  mosaic project column add app Testing --json',
+        '',
+      ]),
+    )
+    .action(async (given: string, name: string) => {
+      output.result(await addColumn(services, warnOf, { project: given, name }), formatColumnAdded);
+    });
+
+  column
+    .command('rename')
+    .description('rename a column, then sync once (UC-30)')
+    .argument('<project>', "the project's key")
+    .argument('<column>', "the column's name now")
+    .argument('<new-name>', 'its new name, unique in the board ignoring case')
+    .addHelpText('after', columnHelp(['Examples:', '  mosaic project column rename home Doing "In progress"', '']))
+    .action(async (given: string, columnName: string, name: string) => {
+      output.result(
+        await renameColumn(services, warnOf, { project: given, column: columnName, name }),
+        formatColumnRenamed,
+      );
+    });
+
+  column
+    .command('move')
+    .description('move a column to another position on the board, then sync once (UC-30)')
+    .argument('<project>', "the project's key")
+    .argument('<column>', "the column's name")
+    .requiredOption('--to <position>', 'its new position: 1 for the first')
+    .addHelpText(
+      'after',
+      columnHelp([
+        'A move that changes which column is last completes the tasks and closes the issues in the new last column,',
+        'and reopens those of the old one. Examples:',
+        '  mosaic project column move home Done --to 1',
+        '  mosaic project column move app Review --to 3 --json',
+        '',
+      ]),
+    )
+    .action(async (given: string, columnName: string, options: { to: string }) => {
+      output.result(
+        await moveColumn(services, warnOf, { project: given, column: columnName, to: options.to }),
+        formatColumnMoved,
+      );
+    });
+
+  column
+    .command('remove')
+    .description('remove a column, its work items moved first to another column, then sync once (UC-30)')
+    .argument('<project>', "the project's key")
+    .argument('<column>', "the column's name")
+    .option(
+      '--move-to <column>',
+      'the column its work items go to; the one to its left (right for the first) when absent',
+    )
+    .addHelpText(
+      'after',
+      columnHelp([
+        'Refused when the board has 2 columns. Examples:',
+        '  mosaic project column remove home Review',
+        '  mosaic project column remove home "To do" --move-to Doing --json',
+        '',
+      ]),
+    )
+    .action(async (given: string, columnName: string, options: { moveTo?: string }) => {
+      output.result(
+        await removeColumn(services, warnOf, {
+          project: given,
+          column: columnName,
+          ...(options.moveTo === undefined ? {} : { moveTo: options.moveTo }),
+        }),
+        formatColumnRemoved,
+      );
+    });
+
+  column
+    .command('list')
+    .description("list a project's board columns, first to last, with their work items, after one sync (UC-30)")
+    .argument('<project>', "the project's key")
+    .addHelpText(
+      'after',
+      [
+        '',
+        'It syncs once first; unreachable, it lists the board as this device last synced it, a warning saying so. An',
+        "agent device lists its projects' boards.",
+        '',
+        'Examples:',
+        '  mosaic project column list home',
+        '  mosaic project column list app --json',
+      ].join('\n'),
+    )
+    .action(async (given: string) => {
+      output.result(await listColumns(services, warnOf, { project: given }), formatColumns);
     });
 
   const trash = program

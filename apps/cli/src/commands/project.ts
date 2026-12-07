@@ -91,7 +91,8 @@ function reportOf(project: Project): ProjectReport {
   };
 }
 
-function projectsOver({ engine, items, contentKeys }: OpenedSync): Projects {
+/** The vault's projects over the CLI's records and sync. */
+export function projectsOver({ engine, items, contentKeys }: OpenedSync): Projects {
   return new Projects({ items: () => Promise.resolve(items), sync: engine, keys: contentKeys });
 }
 
@@ -99,7 +100,7 @@ function projectsOver({ engine, items, contentKeys }: OpenedSync): Projects {
  * Syncs once before the projects are read, so they are the vault's as every device left them. Unreachable, they are read
  * as this device last synced them, a warning saying so without naming any project.
  */
-async function pulled(engine: SyncEngine, warn: Warn): Promise<void> {
+export async function pulled(engine: SyncEngine, warn: Warn): Promise<void> {
   const stale = 'the projects are as this device last synced them.';
   const done = await engine.sync();
   if (done.state.status === 'offline') {
@@ -113,7 +114,7 @@ async function pulled(engine: SyncEngine, warn: Warn): Promise<void> {
  * Settles, on a full device, the names and keys two devices gave two projects offline (Projects.settle), and uploads
  * the change, so every device addresses one project by each key. An agent device leaves them to the full devices.
  */
-async function settled(opened: OpenedSync, projects: Projects): Promise<void> {
+export async function settled(opened: OpenedSync, projects: Projects): Promise<void> {
   if ((await new VaultKeyStore(opened.storage).load()) === null) {
     return;
   }

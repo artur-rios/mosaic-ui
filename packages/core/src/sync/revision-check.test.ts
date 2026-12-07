@@ -172,7 +172,7 @@ describe('checkRevision (AF-08)', () => {
   });
 });
 
-describe('checkProjectChange (UC-28 AF-04, UC-29, the System Requirements Document §7)', () => {
+describe('checkProjectChange (UC-28 AF-04, UC-29, UC-30, the System Requirements Document §7)', () => {
   it("given an agent device's first revision of a project, when checked, then it is rejected: an agent creates no project", async () => {
     const agent = await device('Agent', [PROJECT_KEY]);
     const created = await revision(agent, { contentKeyId: PROJECT_KEY, baseRevision: null });
@@ -200,11 +200,21 @@ describe('checkProjectChange (UC-28 AF-04, UC-29, the System Requirements Docume
     expect(checkProjectChange(renamed, 'project', [agent.listed])).toBe('agent-project');
   });
 
+  it.each([
+    ["an agent device's new column of its project's board", null],
+    ["an agent device's change to a column of its project's board, such as a new name, place or removal", '3'],
+  ])('given %s, when checked, then it is rejected: an agent changes no board (UC-30)', async (_case, baseRevision) => {
+    const agent = await device('Agent', [PROJECT_KEY]);
+    const changed = await revision(agent, { contentKeyId: PROJECT_KEY, baseRevision });
+
+    expect(checkProjectChange(changed, 'board-column', [agent.listed])).toBe('agent-project');
+  });
+
   it.each<[string, 'Full' | 'Agent', string | null, string]>([
+    ["a full device's change to a column of a board", 'Full', '3', 'board-column'],
     ["a full device's new project", 'Full', null, 'project'],
     ["a full device's change to a project, such as a new name or key", 'Full', '3', 'project'],
     ["an agent device's new work item", 'Agent', null, 'work-item'],
-    ["an agent device's change to a column of its project", 'Agent', '3', 'board-column'],
   ])('given %s, when checked, then it is accepted', async (_case, kind, baseRevision, itemKind) => {
     const signer = await device(kind, kind === 'Agent' ? [PROJECT_KEY] : null);
     const signed = await revision(signer, { contentKeyId: PROJECT_KEY, baseRevision });

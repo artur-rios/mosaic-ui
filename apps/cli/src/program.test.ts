@@ -1910,7 +1910,7 @@ describe('mosaic note (UC-18)', () => {
   });
 });
 
-describe('mosaic project (UC-28, UC-29)', () => {
+describe('mosaic project (UC-28, UC-29, UC-30)', () => {
   /** A signed-in full device holding the vault's keys, over a remote that holds them wrapped. */
   async function projectServices() {
     const vault = await unlockedVault();
@@ -2069,6 +2069,90 @@ describe('mosaic project (UC-28, UC-29)', () => {
     expect(result.exitCode).toBe(EXIT_CODES.usage);
     expect(JSON.parse(result.stderr)).toMatchObject({ error: { code } });
   });
+
+  it('given project column --help, when run, then it lists add, rename, move, remove and list, with their arguments and examples', async () => {
+    // Act
+    const group = await mosaic(['project', 'column', '--help']);
+    const move = await mosaic(['project', 'column', 'move', '--help']);
+    const remove = await mosaic(['project', 'column', 'remove', '--help']);
+
+    // Assert
+    expect([group.exitCode, move.exitCode, remove.exitCode]).toEqual([0, 0, 0]);
+    for (const command of ['add', 'rename', 'move', 'remove', 'list']) {
+      expect(group.stdout).toContain(command);
+    }
+    expect(move.stdout).toContain('--to <position>');
+    expect(move.stdout).toContain('mosaic project column move home Done --to 1');
+    expect(remove.stdout).toContain('--move-to <column>');
+    expect(remove.stdout).toContain('An agent device is refused');
+  });
+
+  it('given a project, when its columns are added, renamed, moved, removed and listed, with and without --json, then each prints and exits 0', async () => {
+    // Arrange
+    const { services } = await projectServices();
+    await mosaic(['project', 'create', '--kind', 'normal', 'Home'], services);
+
+    // Act
+    const added = await mosaic(['project', 'column', 'add', 'home', 'Review'], services);
+    const renamed = await mosaic(['project', 'column', 'rename', 'home', 'review', 'Check', '--json'], services);
+    const moved = await mosaic(['project', 'column', 'move', 'home', 'Check', '--to', '1'], services);
+    const removed = await mosaic(['project', 'column', 'remove', 'home', 'Doing', '--move-to', 'Done'], services);
+    const listed = await mosaic(['project', 'column', 'list', 'home', '--json'], services);
+    const text = await mosaic(['project', 'column', 'list', 'home'], services);
+
+    // Assert
+    expect([added, renamed, moved, removed, listed, text].map((result) => result.exitCode)).toEqual([0, 0, 0, 0, 0, 0]);
+    expect(added.stdout).toBe(
+      'Added the column Review to the project Home (key home): To do, Doing, Review and Done, and uploaded it.\n',
+    );
+    expect(JSON.parse(renamed.stdout)).toMatchObject({
+      column: { name: 'Check', position: 3 },
+      previous: { name: 'Review' },
+      synced: true,
+    });
+    expect(moved.stdout).toBe(
+      'Moved the column Check of the project Home (key home) from position 3 to 1: Check, To do, Doing and Done, and uploaded it.\n',
+    );
+    expect(removed.stdout).toBe(
+      'Removed the column Doing of the project Home (key home): Check, To do and Done, and uploaded it.\n',
+    );
+    expect(JSON.parse(listed.stdout)).toMatchObject({
+      project: { key: 'home', name: 'Home' },
+      columns: [
+        { name: 'Check', position: 1, workItems: 0 },
+        { name: 'To do', position: 2, workItems: 0 },
+        { name: 'Done', position: 3, workItems: 0 },
+      ],
+    });
+    expect(text.stdout).toBe(
+      ['1  0 work items  Check', '2  0 work items  To do', '3  0 work items  Done', ''].join('\n'),
+    );
+  });
+
+  it.each([
+    ['an empty name', ['project', 'column', 'add', 'home', ' '], 'column-name-required'],
+    ['a column the board does not have', ['project', 'column', 'rename', 'home', 'Later', 'Soon'], 'column-not-found'],
+    [
+      'a position the board does not have',
+      ['project', 'column', 'move', 'home', 'Done', '--to', '9'],
+      'column-position-invalid',
+    ],
+    ['no --to', ['project', 'column', 'move', 'home', 'Done'], 'usage'],
+  ])(
+    'given %s, when a column command runs with --json, then it fails as a usage error saying why',
+    async (_case, argv, code) => {
+      // Arrange
+      const { services } = await projectServices();
+      await mosaic(['project', 'create', '--kind', 'normal', 'Home'], services);
+
+      // Act
+      const result = await mosaic([...argv, '--json'], services);
+
+      // Assert
+      expect(result.exitCode).toBe(EXIT_CODES.usage);
+      expect(JSON.parse(result.stderr)).toMatchObject({ error: { code } });
+    },
+  );
 
   it('given no project argument, when renamed, then it is a usage error', async () => {
     // Act
