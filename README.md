@@ -95,6 +95,15 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   in the theme it shows in: where the system's save dialog says in the installed apps, as a download on the web, or
   into the vault's attachments folder with Save to the vault, where it syncs as any attachment. A diagram's PNG is its
   SVG drawn at twice its size in the web view; a drawing's come from Excalidraw, with the app's own fonts.
+- Conflict copies (UC-16): when two devices change the same lines of a note, or the same drawing or file, the device
+  that merges keeps its own version and writes the other beside it in the same folder,
+  `<name> (conflict copy from <device>, <YYYY-MM-DD>)`, which syncs as any file; no conflict markers are written into
+  a note. A file with a copy is marked Conflict copy in the file tree, and the open note says "Conflict copy from
+  <device>, <date>" for each. Open side by side shows the copy, read-only, beside the note, which stays editable: two
+  panes on a wide screen, and a Note / Copy toggle on a narrow one. Open the copy edits it as the ordinary note it is,
+  and Delete the copy moves it to the Trash; the mark goes with the last copy, on every device. A drawing's canvas
+  lists its copies the same way. Renaming or moving a file takes its copies along; a copy renamed by hand is an
+  ordinary file.
 - The web version's image (`apps/app/web/Dockerfile`, built from the repository's root) serves the app, `/healthz`
   and the public pages: `/features`, `/prices`, `/terms`, `/refund-policy` and `/privacy`.
 

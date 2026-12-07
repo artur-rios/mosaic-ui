@@ -475,6 +475,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `mosaic note delete <note>`, `mosaic drawing delete <drawing>`, `mosaic attachment delete <file>` and
   `mosaic folder delete <folder>` (UC-50) move what they name to the Trash and sync once (`--json`:
   `{"kind","path","trashedAt","files","folders","unpinned","synced"}`). An agent device is refused (AF-05).
+- Resolving a conflict copy (UC-16): a note, drawing or file with a conflict copy beside it is marked in the file tree,
+  and the open note says "Conflict copy from <device>, <date>" for each of its copies. Open side by side shows the copy,
+  read-only, beside the note, which stays editable (two panes on a wide screen, a Note / Copy toggle on a narrow one);
+  Open the copy edits it as an ordinary note, and Delete the copy moves it to the Trash, after which the mark goes on
+  every device. A drawing's canvas lists its copies with the same actions. Which file a copy belongs to is read from
+  its name, so copies made by another device or another app count; renaming or moving a file takes its copies along.
+- `mosaic note conflicts` (UC-16) lists, after one sync, the notes, drawings and files with conflict copies and their
+  copies (`--json`: `{"files":[{"path","kind","copies":[{"path","device","date"}]}]}`); a copy is deleted with
+  `mosaic note delete` (`drawing delete`, `attachment delete`).
+
+### Changed
+
+- A note both devices changed on the same lines no longer gets conflict markers (`<<<<<<<`, `=======`, `>>>>>>>`):
+  the device whose upload was stale keeps its own version in the note and writes the other device's beside it as a
+  conflict copy, and every device ends with the same note and the same copy, whichever order the changes arrive in
+  (FR-SY-05). Changes on different lines still merge. A drawing's or file's conflict copy likewise now holds the other
+  device's version and is named after it, as the editor's and the canvas's copies already were. Every conflict copy,
+  from sync, the editor, the canvas or a note brought back from the Trash, is named and numbered the same way, in the
+  same folder as its file. Notes that already hold conflict markers are left as they are.
 
 ### Fixed
 
