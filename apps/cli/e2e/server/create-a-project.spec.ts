@@ -85,7 +85,16 @@ test('given two CLIs of a vault, when one creates a normal and an issue project,
     { kind: 'normal', name: 'Home renovation', key: 'home-renovation', openWorkItems: 0 },
     { kind: 'issue', name: 'Mosaic app', key: 'app', openWorkItems: 0 },
   ]);
-  expect(listed.stderr).toBe('');
+  // The only warning is that this machine has no keychain, and no warning names a project.
+  const warnings = [normal, issue, listed].flatMap((result) =>
+    result.stderr
+      .split('\n')
+      .filter((line) => line !== '')
+      .map((line) => (JSON.parse(line) as { warning?: { code: string; message: string } }).warning),
+  );
+  expect(new Set(warnings.map((warning) => warning?.code))).toEqual(new Set(['key-file']));
+  expect(warnings.some((warning) => /Home renovation|Mosaic app/u.test(warning?.message ?? ''))).toBe(false);
+  expect(text.stderr).not.toMatch(/Home renovation|Mosaic app/u);
   expect(text.stdout).toContain('app              issue   0 open work items  Mosaic app');
 });
 
