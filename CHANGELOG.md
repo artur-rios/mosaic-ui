@@ -484,6 +484,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `mosaic note conflicts` (UC-16) lists, after one sync, the notes, drawings and files with conflict copies and their
   copies (`--json`: `{"files":[{"path","kind","copies":[{"path","device","date"}]}]}`); a copy is deleted with
   `mosaic note delete` (`drawing delete`, `attachment delete`).
+- Restoring from the Trash (UC-51): Trash, in the header beside Notes, lists every note, drawing, file and folder
+  deleted, the latest first, each with its deletion date and the days left before it is purged, 30 days after its
+  deletion by the device's calendar ("1 day left", "Purged today", and "Purged soon" once the 30 days are over and
+  until the purge runs), or says the Trash is empty. A folder deleted with what was in it is one entry, such as
+  "Folder with 2 files and 1 folder", restored whole. Restore puts an entry back where it was, with no confirmation,
+  making again the folders it was in when they are gone; it uploads untrashed, and every device moves its copy back,
+  into the tree, search, tags and backlinks, a note's pin staying released. A file whose name was taken since comes
+  back numbered, `Plan 1.md`, and the Trash says so (AF-01). The list follows every sync, so what another device
+  deletes or restores shows at once.
+- `mosaic trash list` and `mosaic trash restore <path or id>` (UC-51) list the Trash after one sync and restore one of
+  its entries, then sync once (`--json`:
+  `{"entries":[{"id","kind","path","trashedAt","purgeAt","daysLeft","expired","files","folders"}]}` and
+  `{"id","kind","from","path","files","folders","renamed","synced"}`). An agent device is refused.
 
 ### Changed
 
