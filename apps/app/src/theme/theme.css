@@ -803,3 +803,34 @@ button:disabled {
     display: none;
   }
 }
+
+/* The Trash (UC-51): each entry on its line, what it is and how long it stays under its name, Restore at its end. */
+.trash-list {
+  list-style: none;
+  padding: 0;
+}
+
+.trash-item {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.125rem 1rem;
+  align-items: center;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--mosaic-border);
+}
+
+.trash-name {
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.trash-kind,
+.trash-when {
+  grid-column: 1;
+  color: var(--mosaic-muted);
+}
+
+.trash-item button {
+  grid-column: 2;
+  grid-row: 1 / span 3;
+}

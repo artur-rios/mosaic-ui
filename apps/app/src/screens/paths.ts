@@ -54,5 +54,8 @@ export function drawingPathOf(path: string): string {
 /** The account's devices (UC-14), from the account screen: the list, and removing another device. */
 export const DEVICES_PATH = '/devices';
 
+/** The Trash (UC-51): what was deleted, with the days left before the purge, and restoring it. */
+export const TRASH_PATH = '/trash';
+
 /** This device's settings (UC-19 step 4): how notes open for writing and the formatting toolbar. */
 export const SETTINGS_PATH = '/settings';
