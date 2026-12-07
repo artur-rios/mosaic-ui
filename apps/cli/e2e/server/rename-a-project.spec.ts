@@ -155,11 +155,12 @@ test('given two projects, when one is renamed with no name, a taken name, or a k
     'usage',
     'project-name-required',
     'project-name-taken',
-    'project-name-reserved',
+    // The Inbox has its name and key here: they are taken; once it is renamed, they are left to it (the test above).
+    'project-name-taken',
     'project-key-invalid',
     'project-key-too-long',
     'project-key-taken',
-    'project-key-reserved',
+    'project-key-taken',
   ]);
   const listed = projectsOf((await cli.run(['project', 'list', '--json'])).stdout);
   expect(listed.map(({ name, key }) => `${name}/${key}`)).toEqual(['Inbox/inbox', 'Home/home', 'Office/office']);
