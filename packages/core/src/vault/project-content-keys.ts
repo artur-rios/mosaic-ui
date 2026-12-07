@@ -21,6 +21,9 @@ export const AGENT_CANNOT_CREATE_PROJECTS = 'An agent device cannot create proje
 /** What refuses an agent device a project's new name or key (UC-29, whose only actor is the User; §7). */
 export const AGENT_CANNOT_RENAME_PROJECTS = 'An agent device cannot rename projects. Use a full device.';
 
+/** What refuses an agent device a change to a board's columns (UC-30, whose only actor is the User; §7). */
+export const AGENT_CANNOT_MANAGE_COLUMNS = "An agent device cannot change a board's columns. Use a full device.";
+
 /** The projects' content keys made here and not yet stored on the remote, oldest first. */
 export interface ContentKeyUploads {
   add(key: WrappedContentKey, createdAt: number): Promise<void>;
