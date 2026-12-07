@@ -71,7 +71,16 @@ import {
   formatDeleted,
 } from './commands/note';
 import { formatSync, formatSyncStatus, syncNow, syncStatus } from './commands/sync';
-import { formatTrash, formatTrashRestored, listTrash, restoreFromTrash } from './commands/trash';
+import {
+  deleteFromTrash,
+  emptyTrash,
+  formatTrash,
+  formatTrashDeleted,
+  formatTrashEmptied,
+  formatTrashRestored,
+  listTrash,
+  restoreFromTrash,
+} from './commands/trash';
 import { formatUnlockVault, unlockVault, type UnlockVaultOptions } from './commands/vault';
 import { changePassphrase, formatChangePassphrase, type ChangePassphraseOptions } from './commands/change-passphrase';
 import { formatRecoverVault, recoverVault, type RecoverVaultOptions } from './commands/recover';
@@ -1006,7 +1015,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
 
   const trash = program
     .command('trash')
-    .description('the Trash: what was deleted, kept 30 days, listed and restored (UC-51)');
+    .description('the Trash: what was deleted, kept 30 days, listed, restored or deleted permanently (UC-51, UC-52)');
 
   trash
     .command('list')
@@ -1050,6 +1059,56 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     )
     .action(async (given: string) => {
       output.result(await restoreFromTrash(services, warnOf, { entry: given }), formatTrashRestored);
+    });
+
+  trash
+    .command('delete')
+    .description('delete an entry of the Trash permanently, on every device, then sync once (UC-52)')
+    .argument('<entry>', 'its id from `mosaic trash list`, or the path it was deleted from, "/"-separated, in any case')
+    .option('--yes', 'delete it without asking; needed with --no-input or without a terminal')
+    .addHelpText(
+      'after',
+      [
+        '',
+        'It asks first, at a terminal: a deleted item cannot be restored, on any device. A folder deleted with what was in',
+        'it goes whole, as it would be restored. The entry leaves the Trash here at once; one sync then sends the',
+        'deletion, and every other device deletes it at its next sync. Unreachable, the deletion waits on this device and',
+        'is sent at the next `mosaic sync`. An item another device restored before the deletion reached the server comes',
+        'back instead, and the command says so. An agent device is refused.',
+        '',
+        'Examples:',
+        '  mosaic trash delete Ideas/Plan.md',
+        '  mosaic trash delete Ideas/Plan.md --yes --json --no-input',
+      ].join('\n'),
+    )
+    .action(async (given: string, options: { yes?: boolean }) => {
+      const { input } = program.opts<{ input: boolean }>();
+      output.result(
+        await deleteFromTrash(services, warnOf, { entry: given, yes: options.yes, input }),
+        formatTrashDeleted,
+      );
+    });
+
+  trash
+    .command('empty')
+    .description('delete everything in the Trash permanently, on every device, then sync once (UC-52)')
+    .option('--yes', 'empty it without asking; needed with --no-input or without a terminal')
+    .addHelpText(
+      'after',
+      [
+        '',
+        'It asks first, at a terminal, saying how many entries go: a deleted item cannot be restored, on any device. An',
+        'empty Trash asks nothing. Unreachable, the deletions wait on this device and are sent at the next `mosaic sync`.',
+        'An agent device is refused.',
+        '',
+        'Examples:',
+        '  mosaic trash empty',
+        '  mosaic trash empty --yes --json --no-input',
+      ].join('\n'),
+    )
+    .action(async (options: { yes?: boolean }) => {
+      const { input } = program.opts<{ input: boolean }>();
+      output.result(await emptyTrash(services, warnOf, { yes: options.yes, input }), formatTrashEmptied);
     });
 
   const vault = program.command('vault').description('the vault of the account this CLI is signed in to');
