@@ -1,5 +1,5 @@
-import { changeRecord } from '@mosaic/core';
-import { render, screen, within } from '@testing-library/react';
+import { changeRecord, type BoardWorkItems, type ColumnWorkItem } from '@mosaic/core';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createStore } from 'zustand/vanilla';
@@ -10,7 +10,9 @@ import { BoardScreen } from './BoardScreen';
 
 // UC-28 step 4 on screen: the new project's board, its name, kind and key, and its columns first to last. UC-29: Rename
 // in the board's header opens a form with the project's name and key, each refusal said by its field (AF-01, AF-02);
-// when the project's key changes, here or on another device, the board follows it to its new address.
+// when the project's key changes, here or on another device, the board follows it to its new address. UC-30: columns
+// are added (not at 8, AF-01), renamed (each refusal said by the name, AF-03), moved by dragging or by keyboard, and
+// removed (not at 2, AF-02), the board asking where a column's work items go when it holds some.
 
 let device: ProjectsDevice;
 
@@ -257,6 +259,13 @@ describe('BoardScreen renaming its project (UC-29)', () => {
       open: () => Promise.resolve(),
       rename: () => Promise.resolve(null),
       clearRenameProblem: () => undefined,
+      changingColumns: false,
+      columnProblem: null,
+      addColumn: () => Promise.resolve(false),
+      renameColumn: () => Promise.resolve(false),
+      moveColumn: () => Promise.resolve(false),
+      removeColumn: () => Promise.resolve(false),
+      clearColumnProblem: () => undefined,
       forget: () => undefined,
     }));
     render(<BoardScreen store={store} projectKey="home" />);
@@ -267,6 +276,300 @@ describe('BoardScreen renaming its project (UC-29)', () => {
     // Assert
     expect(within(form).getByRole('alert').textContent).toBe(
       'An agent device cannot rename projects. Use a full device.',
+    );
+  });
+});
+
+/** The names of the board's columns, first to last, as assistive technology reads them. */
+async function shownColumns(): Promise<(string | null)[]> {
+  const columns = await screen.findByRole('list', { name: 'Board' });
+  return within(columns)
+    .getAllByRole('listitem')
+    .map((column) => column.getAttribute('aria-label'));
+}
+
+function showColumns(projectKey = 'home') {
+  const store = createBoardStore({ projects: () => device.projects, sync: null });
+  render(<BoardScreen store={store} projectKey={projectKey} />);
+  return store;
+}
+
+async function addColumn(name: string) {
+  await userEvent.click(await screen.findByRole('button', { name: 'New column' }));
+  const form = screen.getByRole('form', { name: 'New column' });
+  await userEvent.type(within(form).getByLabelText('Name'), name);
+  await userEvent.click(within(form).getByRole('button', { name: 'Add column' }));
+  return form;
+}
+
+describe('BoardScreen managing its columns (UC-30)', () => {
+  it('given a board, when a column is added by its name, then it shows before the last column and the form closes', async () => {
+    // Arrange
+    await device.projects.create({ kind: 'Normal', name: 'Home' });
+    showColumns();
+
+    // Act
+    await addColumn('Review');
+
+    // Assert
+    await expect.poll(shownColumns).toEqual(['To do', 'Doing', 'Review', 'Done']);
+    expect(screen.queryByRole('form', { name: 'New column' })).toBeNull();
+  });
+
+  it('given a name the board has, when a column is added, then the name field says why and the form stays (AF-03)', async () => {
+    // Arrange
+    await device.projects.create({ kind: 'Normal', name: 'Home' });
+    showColumns();
+
+    // Act
+    const form = await addColumn('doing');
+
+    // Assert
+    const name = within(form).getByLabelText('Name');
+    await expect.poll(() => name.getAttribute('aria-invalid')).toBe('true');
+    expect(said(name)).toBe('Another column of this board already has this name (names are compared ignoring case).');
+    expect(await shownColumns()).toEqual(['To do', 'Doing', 'Done']);
+  });
+
+  it('given a board of 8 columns, when shown, then adding is not offered (AF-01)', async () => {
+    // Arrange
+    await device.projects.create({ kind: 'Normal', name: 'Home' });
+    for (const name of ['One', 'Two', 'Three', 'Four', 'Five']) {
+      await device.projects.addColumn('home', name);
+    }
+
+    // Act
+    showColumns();
+
+    // Assert
+    await expect.poll(async () => (await shownColumns()).length).toBe(8);
+    expect(screen.queryByRole('button', { name: 'New column' })).toBeNull();
+  });
+
+  it('given a column, when it is renamed in its form, then the board shows the new name; an empty one is refused by its field', async () => {
+    // Arrange
+    await device.projects.create({ kind: 'Normal', name: 'Home' });
+    showColumns();
+    await userEvent.click(await screen.findByRole('button', { name: 'Rename column Doing' }));
+    const form = screen.getByRole('form', { name: 'Rename column' });
+    const name = within(form).getByLabelText<HTMLInputElement>('Name');
+    expect(name.value).toBe('Doing');
+    await userEvent.clear(name);
+    await userEvent.click(within(form).getByRole('button', { name: 'Save' }));
+    await expect.poll(() => name.getAttribute('aria-invalid')).toBe('true');
+    expect(said(name)).toBe('A column needs a name.');
+
+    // Act
+    await userEvent.type(name, 'In progress');
+    await userEvent.click(within(form).getByRole('button', { name: 'Save' }));
+
+    // Assert
+    await expect.poll(shownColumns).toEqual(['To do', 'In progress', 'Done']);
+    expect(screen.queryByRole('form', { name: 'Rename column' })).toBeNull();
+  });
+
+  it('given a column renamed, when its form is cancelled, then nothing changes', async () => {
+    // Arrange
+    await device.projects.create({ kind: 'Normal', name: 'Home' });
+    showColumns();
+    await userEvent.click(await screen.findByRole('button', { name: 'Rename column Doing' }));
+    const form = screen.getByRole('form', { name: 'Rename column' });
+    await userEvent.type(within(form).getByLabelText('Name'), ' later');
+
+    // Act
+    await userEvent.click(within(form).getByRole('button', { name: 'Cancel' }));
+
+    // Assert
+    expect(screen.queryByRole('form', { name: 'Rename column' })).toBeNull();
+    expect(await shownColumns()).toEqual(['To do', 'Doing', 'Done']);
+  });
+
+  it('given a board, when a column is moved by keyboard, then it moves one place; the first cannot go left nor the last right', async () => {
+    // Arrange
+    await device.projects.create({ kind: 'Normal', name: 'Home' });
+    showColumns();
+    const left = await screen.findByRole('button', { name: 'Move Done left' });
+
+    // Act
+    left.focus();
+    await userEvent.keyboard('{Enter}');
+
+    // Assert
+    await expect.poll(shownColumns).toEqual(['To do', 'Done', 'Doing']);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Move To do left' }).disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Move Doing right' }).disabled).toBe(true);
+    await userEvent.click(screen.getByRole('button', { name: 'Move To do right' }));
+    await expect.poll(shownColumns).toEqual(['Done', 'To do', 'Doing']);
+  });
+
+  it("given a board, when a column is dragged onto another, then it takes that column's place", async () => {
+    // Arrange
+    await device.projects.create({ kind: 'Normal', name: 'Home' });
+    showColumns();
+    await screen.findByRole('heading', { name: 'Done', level: 2 });
+    const data = new Map<string, string>();
+    const dataTransfer = {
+      get types() {
+        return [...data.keys()];
+      },
+      setData: (type: string, value: string) => data.set(type, value),
+      getData: (type: string) => data.get(type) ?? '',
+      effectAllowed: 'all',
+      dropEffect: 'none',
+    };
+
+    // Act
+    fireEvent.dragStart(screen.getByRole('heading', { name: 'Done', level: 2 }), { dataTransfer });
+    const target = screen.getByRole('listitem', { name: 'To do' });
+    fireEvent.dragOver(target, { dataTransfer });
+    fireEvent.drop(target, { dataTransfer });
+
+    // Assert
+    await expect.poll(shownColumns).toEqual(['Done', 'To do', 'Doing']);
+  });
+
+  it('given something else dragged onto a column, when dropped, then nothing moves', async () => {
+    // Arrange
+    await device.projects.create({ kind: 'Normal', name: 'Home' });
+    const store = showColumns();
+    await screen.findByRole('heading', { name: 'Done', level: 2 });
+    const dataTransfer = { types: ['text/plain'], getData: () => '', dropEffect: 'none' };
+
+    // Act
+    const target = screen.getByRole('listitem', { name: 'To do' });
+    fireEvent.dragOver(target, { dataTransfer });
+    fireEvent.drop(target, { dataTransfer });
+
+    // Assert
+    expect(store.getState().changingColumns).toBe(false);
+    expect(await shownColumns()).toEqual(['To do', 'Doing', 'Done']);
+  });
+
+  it('given an empty column, when it is removed, then it leaves the board without asking; at 2 columns removing is not offered (AF-02)', async () => {
+    // Arrange
+    await device.projects.create({ kind: 'Normal', name: 'Home' });
+    showColumns();
+
+    // Act
+    await userEvent.click(await screen.findByRole('button', { name: 'Remove column Doing' }));
+
+    // Assert
+    await expect.poll(shownColumns).toEqual(['To do', 'Done']);
+    expect(screen.queryByRole('form', { name: 'Remove column' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Remove column/u })).toBeNull();
+  });
+
+  it('given a column holding work items, when it is removed, then the board asks where they go, suggesting the column to its left, and moves them there', async () => {
+    // Arrange
+    const items: ColumnWorkItem[] = [];
+    const moves: string[] = [];
+    const workItems: BoardWorkItems = {
+      of: () => Promise.resolve(items),
+      move: (_project, ids, columnId) => {
+        moves.push(`${ids.join(',')}>${columnId}`);
+        return Promise.resolve();
+      },
+      lastColumnChanged: () => Promise.resolve(),
+    };
+    device.close();
+    device = await projectsDevice({ workItems });
+    await device.projects.create({ kind: 'Normal', name: 'Home' });
+    const board = await device.projects.board('home');
+    const [todo, doing, done] = board?.columns ?? [];
+    items.push({ id: 'task-1', columnId: doing?.id ?? '' }, { id: 'task-2', columnId: doing?.id ?? '' });
+    showColumns();
+    expect(await screen.findByText('2 work items.')).toBeTruthy();
+
+    // Act
+    await userEvent.click(screen.getByRole('button', { name: 'Remove column Doing' }));
+    const form = screen.getByRole('form', { name: 'Remove column' });
+    const target = within(form).getByLabelText<HTMLSelectElement>('Move its 2 work items to');
+    const suggested = target.value;
+    await userEvent.selectOptions(target, 'Done');
+    await userEvent.click(within(form).getByRole('button', { name: 'Move and remove' }));
+
+    // Assert
+    expect(suggested).toBe(todo?.id);
+    await expect.poll(() => moves).toEqual([`task-1,task-2>${done?.id ?? ''}`]);
+    await expect.poll(shownColumns).toEqual(['To do', 'Done']);
+  });
+
+  it('given the remove form open, when it is cancelled, then the column stays', async () => {
+    // Arrange
+    const items: ColumnWorkItem[] = [];
+    const workItems: BoardWorkItems = {
+      of: () => Promise.resolve(items),
+      move: () => Promise.resolve(),
+      lastColumnChanged: () => Promise.resolve(),
+    };
+    device.close();
+    device = await projectsDevice({ workItems });
+    await device.projects.create({ kind: 'Normal', name: 'Home' });
+    items.push({ id: 'task-1', columnId: (await device.projects.board('home'))?.columns[0]?.id ?? '' });
+    showColumns();
+    await userEvent.click(await screen.findByRole('button', { name: 'Remove column To do' }));
+    const form = screen.getByRole('form', { name: 'Remove column' });
+    expect(
+      within(form).getByLabelText<HTMLSelectElement>('Move its 1 work item to').selectedOptions[0]?.textContent,
+    ).toBe('Doing');
+
+    // Act
+    await userEvent.click(within(form).getByRole('button', { name: 'Cancel' }));
+
+    // Assert
+    expect(screen.queryByRole('form', { name: 'Remove column' })).toBeNull();
+    expect(await shownColumns()).toEqual(['To do', 'Doing', 'Done']);
+  });
+
+  it('given a refused move or removal, when shown, then the board says why as an alert', () => {
+    // Arrange
+    const store = createStore<BoardState>()(() => ({
+      available: true,
+      opened: 'home',
+      board: {
+        project: {
+          id: 'p',
+          kind: 'Normal',
+          name: 'Home',
+          key: 'home',
+          inbox: false,
+          contentKeyId: 'k',
+          createdAt: 1,
+          openWorkItems: 0,
+        },
+        view: { id: 'v', name: 'Board', type: 'Board' },
+        columns: [
+          { id: 'a', name: 'To do', position: 0, workItems: 0 },
+          { id: 'b', name: 'Done', position: 1, workItems: 0 },
+        ],
+      },
+      problem: null,
+      renaming: false,
+      renameProblem: null,
+      open: () => Promise.resolve(),
+      rename: () => Promise.resolve(null),
+      clearRenameProblem: () => undefined,
+      changingColumns: false,
+      columnProblem: {
+        action: 'remove',
+        columnId: 'a',
+        field: null,
+        message: 'A board keeps at least 2 columns: add one before removing another.',
+      },
+      addColumn: () => Promise.resolve(false),
+      renameColumn: () => Promise.resolve(false),
+      moveColumn: () => Promise.resolve(false),
+      removeColumn: () => Promise.resolve(false),
+      clearColumnProblem: () => undefined,
+      forget: () => undefined,
+    }));
+
+    // Act
+    render(<BoardScreen store={store} projectKey="home" />);
+
+    // Assert
+    expect(screen.getByRole('alert').textContent).toBe(
+      'A board keeps at least 2 columns: add one before removing another.',
     );
   });
 });

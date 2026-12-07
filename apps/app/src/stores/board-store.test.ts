@@ -1,4 +1,12 @@
-import { changeRecord, PROJECT_KIND, writeProjectRecord } from '@mosaic/core';
+import {
+  BOARD_COLUMN_KIND,
+  changeRecord,
+  PROJECT_KIND,
+  writeBoardColumnRecord,
+  writeProjectRecord,
+  type BoardWorkItems,
+  type ColumnWorkItem,
+} from '@mosaic/core';
 import { PROJECT_A_KEY_ID } from '@mosaic/core/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -6,7 +14,8 @@ import { createBoardStore } from './board-store';
 import { FakeProjectsSync, projectsDevice, type ProjectsDevice } from './testing/projects';
 
 // UC-28 step 4: the new project's board opens, its columns first to last; it follows what a sync brought. UC-29: the
-// open project is renamed or given another key, each refusal said by its field.
+// open project is renamed or given another key, each refusal said by its field. UC-30: its columns are added, renamed,
+// moved and removed, each refusal said by its field or of the board.
 
 let device: ProjectsDevice;
 let sync: FakeProjectsSync;
@@ -231,5 +240,248 @@ describe('the board store renaming its project (UC-29)', () => {
     expect(meanwhile.board?.project.key).toBe('house');
     expect(meanwhile.opened).toBe('house');
     expect(store.getState()).toMatchObject({ opened: 'house', problem: null, board: { project: { key: 'house' } } });
+  });
+});
+
+/** The names of the open board's columns, first to last. */
+function columnNames(store: ReturnType<typeof createBoardStore>): string[] | undefined {
+  return store.getState().board?.columns.map((column) => column.name);
+}
+
+/** The identifier of the open board's column named `name`. */
+function columnOf(store: ReturnType<typeof createBoardStore>, name: string): string {
+  return store.getState().board?.columns.find((column) => column.name === name)?.id ?? 'none';
+}
+
+async function openHome() {
+  await device.projects.create({ kind: 'Normal', name: 'Home' });
+  const store = createBoardStore({ projects: () => device.projects, sync });
+  await store.getState().open('home');
+  return store;
+}
+
+describe('the board store managing its columns (UC-30)', () => {
+  it('given a board open, when a column is added, then it shows before the last column', async () => {
+    // Arrange
+    const store = await openHome();
+
+    // Act
+    const added = await store.getState().addColumn(' Review ');
+
+    // Assert
+    expect(added).toBe(true);
+    expect(columnNames(store)).toEqual(['To do', 'Doing', 'Review', 'Done']);
+    expect(store.getState()).toMatchObject({ changingColumns: false, columnProblem: null });
+  });
+
+  it.each([
+    ['an empty name', '  ', 'A column needs a name.'],
+    ['a name the board has, in other letter case', 'doing', 'Another column of this board already has this name'],
+  ])('given %s, when a column is added, then it is refused by its field (AF-03)', async (_case, name, message) => {
+    // Arrange
+    const store = await openHome();
+
+    // Act
+    const added = await store.getState().addColumn(name);
+
+    // Assert
+    expect(added).toBe(false);
+    expect(store.getState().columnProblem).toMatchObject({
+      action: 'add',
+      columnId: null,
+      field: 'name',
+      message: expect.stringContaining(message) as string,
+    });
+    expect(columnNames(store)).toEqual(['To do', 'Doing', 'Done']);
+  });
+
+  it('given a board of 8 columns, when another is added, then it is refused, said of the board (AF-01)', async () => {
+    // Arrange
+    const store = await openHome();
+    for (const name of ['One', 'Two', 'Three', 'Four', 'Five']) {
+      await store.getState().addColumn(name);
+    }
+
+    // Act
+    const added = await store.getState().addColumn('Six');
+
+    // Assert
+    expect(added).toBe(false);
+    expect(store.getState().columnProblem).toEqual({
+      action: 'add',
+      columnId: null,
+      field: null,
+      message: 'A board has at most 8 columns: remove one before adding another.',
+    });
+  });
+
+  it('given a column, when it is renamed, then the board shows its new name; a name taken is refused by its field', async () => {
+    // Arrange
+    const store = await openHome();
+    const doing = columnOf(store, 'Doing');
+
+    // Act
+    const taken = await store.getState().renameColumn(doing, 'DONE');
+    const problem = store.getState().columnProblem;
+    const renamed = await store.getState().renameColumn(doing, 'In progress');
+
+    // Assert
+    expect([taken, renamed]).toEqual([false, true]);
+    expect(problem).toMatchObject({ action: 'rename', columnId: doing, field: 'name' });
+    expect(columnNames(store)).toEqual(['To do', 'In progress', 'Done']);
+    expect(store.getState().columnProblem).toBeNull();
+  });
+
+  it('given a column, when it is moved to another place, then the board shows the new order', async () => {
+    // Arrange
+    const store = await openHome();
+
+    // Act
+    const moved = await store.getState().moveColumn(columnOf(store, 'Done'), 0);
+
+    // Assert
+    expect(moved).toBe(true);
+    expect(columnNames(store)).toEqual(['Done', 'To do', 'Doing']);
+  });
+
+  it('given a column moved past the board, when moved, then it is refused, said of the board', async () => {
+    // Arrange
+    const store = await openHome();
+
+    // Act
+    const moved = await store.getState().moveColumn(columnOf(store, 'Done'), 3);
+
+    // Assert
+    expect(moved).toBe(false);
+    expect(store.getState().columnProblem).toMatchObject({
+      action: 'move',
+      field: null,
+      message: "A column's position on this board is from 1 to 3.",
+    });
+  });
+
+  it('given a column, when it is removed, then it leaves the board; at 2 columns removing is refused (AF-02)', async () => {
+    // Arrange
+    const store = await openHome();
+
+    // Act
+    const removed = await store.getState().removeColumn(columnOf(store, 'Doing'));
+    const refused = await store.getState().removeColumn(columnOf(store, 'To do'));
+
+    // Assert
+    expect([removed, refused]).toEqual([true, false]);
+    expect(columnNames(store)).toEqual(['To do', 'Done']);
+    expect(store.getState().columnProblem).toMatchObject({
+      action: 'remove',
+      field: null,
+      message: 'A board keeps at least 2 columns: add one before removing another.',
+    });
+  });
+
+  it('given a column holding work items, when it is removed into the column chosen, then they move there first', async () => {
+    // Arrange
+    const moves: { ids: string[]; columnId: string }[] = [];
+    const items: ColumnWorkItem[] = [];
+    const workItems: BoardWorkItems = {
+      of: () => Promise.resolve(items),
+      move: (_project, ids, columnId) => {
+        moves.push({ ids: [...ids], columnId });
+        return Promise.resolve();
+      },
+      lastColumnChanged: () => Promise.resolve(),
+    };
+    device.close();
+    device = await projectsDevice({ workItems });
+    const store = await openHome();
+    items.push({ id: 'task-1', columnId: columnOf(store, 'Doing') });
+    await store.getState().open('home');
+
+    // Act
+    await store.getState().removeColumn(columnOf(store, 'Doing'), columnOf(store, 'Done'));
+
+    // Assert
+    expect(moves).toEqual([{ ids: ['task-1'], columnId: columnOf(store, 'Done') }]);
+    expect(columnNames(store)).toEqual(['To do', 'Done']);
+  });
+
+  it('given an agent device, when it adds a column, then it is refused, said of the board', async () => {
+    // Arrange
+    const agent = await projectsDevice({ agent: true });
+    const project = await agent.engine.save({
+      kind: PROJECT_KIND,
+      name: PROJECT_KIND,
+      contentKeyId: PROJECT_A_KEY_ID,
+      body: writeProjectRecord(
+        { kind: 'Normal', name: 'Home', key: 'home', contentKeyId: PROJECT_A_KEY_ID, inbox: false, createdAt: 1 },
+        1,
+      ),
+    });
+    for (const [position, name] of ['To do', 'Done'].entries()) {
+      await agent.engine.save({
+        kind: BOARD_COLUMN_KIND,
+        name: BOARD_COLUMN_KIND,
+        contentKeyId: PROJECT_A_KEY_ID,
+        body: writeBoardColumnRecord({ project: project.itemId, name, position }, 1),
+      });
+    }
+    const store = createBoardStore({ projects: () => agent.projects, sync });
+    await store.getState().open('home');
+
+    // Act
+    const added = await store.getState().addColumn('Review');
+
+    // Assert
+    expect(added).toBe(false);
+    expect(store.getState().columnProblem).toEqual({
+      action: 'add',
+      columnId: null,
+      field: null,
+      message: "An agent device cannot change a board's columns. Use a full device.",
+    });
+    agent.close();
+  });
+
+  it('given a locked vault, when a column is added, then it asks to unlock first', async () => {
+    // Arrange
+    const store = await openHome();
+    await device.storage.delete('mosaic.vault-keys');
+
+    // Act
+    await store.getState().addColumn('Review');
+
+    // Assert
+    expect(store.getState().columnProblem).toMatchObject({
+      field: null,
+      message: "The vault's keys are not on this device: unlock the vault to change the board's columns.",
+    });
+  });
+
+  it('given no board open, when a column is added, renamed, moved or removed, then nothing happens', async () => {
+    // Arrange
+    const store = createBoardStore({ projects: () => device.projects, sync });
+
+    // Act
+    const results = [
+      await store.getState().addColumn('Review'),
+      await store.getState().renameColumn('c', 'Review'),
+      await store.getState().moveColumn('c', 0),
+      await store.getState().removeColumn('c'),
+    ];
+
+    // Assert
+    expect(results).toEqual([false, false, false, false]);
+    expect(store.getState().columnProblem).toBeNull();
+  });
+
+  it('given a refusal said, when cleared, then it is gone', async () => {
+    // Arrange
+    const store = await openHome();
+    await store.getState().addColumn(' ');
+
+    // Act
+    store.getState().clearColumnProblem();
+
+    // Assert
+    expect(store.getState().columnProblem).toBeNull();
   });
 });

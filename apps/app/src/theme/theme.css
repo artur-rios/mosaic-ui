@@ -916,6 +916,22 @@ button:disabled {
   font-size: 1rem;
 }
 
+/* A column's name is what is dragged to reorder the board (UC-30); its actions are the keyboard's way. */
+.board-column-name {
+  cursor: grab;
+}
+
+.board-column-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-bottom: 0.5rem;
+}
+
+.board-column-form {
+  margin-bottom: 0.5rem;
+}
+
 .board-empty {
   margin: 0;
   color: var(--mosaic-muted);
