@@ -66,47 +66,43 @@ describe('storedSigningDevice', () => {
 });
 
 describe('syncHandOff', () => {
-  it('given an engine, when the vault is created or unlocked, then it syncs without being awaited', () => {
+  it('given an engine, when the vault is created or unlocked, then it syncs without being awaited', async () => {
     const sync = vi.fn(() => Promise.reject(new Error('offline')));
     const handOff = syncHandOff({ sync } as unknown as SyncEngine);
 
     handOff.vaultCreated();
     handOff.vaultUnlocked();
 
-    expect(sync).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => {
+      expect(sync).toHaveBeenCalledTimes(2);
+    });
   });
 
   it.each([
-    ['created', 'vaultCreated'],
-    ['unlocked', 'vaultUnlocked'],
+    ['created', 'vaultCreated', ['ensure', 'sync']],
+    ['unlocked', 'vaultUnlocked', ['sync', 'ensure', 'sync']],
   ] as const)(
-    'given an Inbox, when the vault is %s, then it syncs first and then makes the Inbox, and syncs it up (FR-PJ-03)',
-    async (_, step) => {
+    'given an Inbox, when the vault is %s, then it makes the Inbox, after a first sync of a vault that exists, and syncs it up (FR-PJ-03)',
+    async (_, step, expected) => {
       // Arrange
       const order: string[] = [];
-      let ensured: () => void = () => undefined;
-      const done = new Promise<void>((resolve) => {
-        ensured = resolve;
-      });
       const sync = vi.fn(() => {
         order.push('sync');
         return Promise.resolve();
       });
       const ensure = vi.fn(() => {
         order.push('ensure');
-        ensured();
         return Promise.resolve(true);
       });
       const handOff = syncHandOff({ sync } as unknown as SyncEngine, { ensure });
 
       // Act
       handOff[step]();
-      await done;
-      await vi.waitFor(() => {
-        expect(order).toEqual(['sync', 'ensure', 'sync']);
-      });
 
       // Assert
+      await vi.waitFor(() => {
+        expect(order).toEqual(expected);
+      });
       expect(ensure).toHaveBeenCalledTimes(1);
     },
   );

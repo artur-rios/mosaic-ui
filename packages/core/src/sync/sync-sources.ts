@@ -31,18 +31,28 @@ export async function storedSigningDevice(storage: SecureStorage): Promise<Signi
 
 /**
  * Starts a sync once the device holds the vault's keys (UC-09 step 6, UC-10 step 6); its state reports how it went.
- * With `inbox`, the vault's Inbox is made then (FR-PJ-03), on a full device that does not hold it: after that first
- * sync, so a device unlocking a vault whose Inbox exists finds it, then synced up at once when made.
+ * With `inbox`, the vault's Inbox is made then (FR-PJ-03), on a full device that does not hold it: in a new vault before
+ * that sync, which uploads it with the rest; in a vault that exists after a first sync, so the device finds the Inbox
+ * when the vault has one, then synced up at once when made. One that cannot be made now is made at the next unlocking.
  */
 export function syncHandOff(engine: SyncEngine, inbox?: { ensure(): Promise<boolean> }): VaultSyncHandOff {
-  const syncNow = () => {
-    void (async () => {
-      // How a sync went shows in the engine's state; an Inbox that cannot be made now is made at the next unlocking.
-      await engine.sync().catch(() => undefined);
-      if (inbox !== undefined && (await inbox.ensure().catch(() => false))) {
-        await engine.sync().catch(() => undefined);
-      }
-    })();
+  // How a sync went shows in the engine's state.
+  const synced = () => engine.sync().catch(() => undefined);
+  const made = async () => inbox !== undefined && (await inbox.ensure().catch(() => false));
+  return {
+    vaultCreated: () => {
+      void (async () => {
+        await made();
+        await synced();
+      })();
+    },
+    vaultUnlocked: () => {
+      void (async () => {
+        await synced();
+        if (await made()) {
+          await synced();
+        }
+      })();
+    },
   };
-  return { vaultCreated: syncNow, vaultUnlocked: syncNow };
 }
