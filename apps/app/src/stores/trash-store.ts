@@ -115,6 +115,9 @@ function problemOf(error: unknown): TrashProblem {
  * again whenever a sync finished, so what another device deleted or restored shows.
  */
 export function createTrashStore({ notes, sync, onRestored }: TrashStoreOptions): StoreApi<TrashState> {
+  // Readings overlap (a sync finishing while an entry is deleted): only the latest one started may show, so an older
+  // one finishing last cannot bring back what was deleted since. Forgetting outdates every reading under way.
+  let readings = 0;
   const store = createStore<TrashState>()((set, get) => ({
     available: notes !== null,
     entries: null,
@@ -132,10 +135,16 @@ export function createTrashStore({ notes, sync, onRestored }: TrashStoreOptions)
       if (notes === null) {
         return;
       }
+      const reading = ++readings;
       try {
-        set({ entries: await notes().trashEntries(), loadProblem: null });
+        const entries = await notes().trashEntries();
+        if (reading === readings) {
+          set({ entries, loadProblem: null });
+        }
       } catch (error) {
-        set({ loadProblem: problemOf(error) });
+        if (reading === readings) {
+          set({ loadProblem: problemOf(error) });
+        }
       }
     },
 
@@ -206,6 +215,7 @@ export function createTrashStore({ notes, sync, onRestored }: TrashStoreOptions)
     },
 
     forget() {
+      readings += 1;
       set({
         entries: null,
         loadProblem: null,

@@ -5,6 +5,7 @@ import {
   type DeletionRefusal,
   type RecordStore,
   type SyncState,
+  type TrashEntry,
 } from '@mosaic/core';
 import { createMemoryRecordStore, MemoryRemote, MemoryVaultStore } from '@mosaic/core/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -251,6 +252,50 @@ describe('createTrashStore (UC-51)', () => {
       restoreProblem: null,
       loadProblem: null,
     });
+  });
+
+  it('given an earlier reading of the Trash finishing after a later one, when both were loaded, then the later reading stays', async () => {
+    // Arrange
+    await note('Plan.md');
+    await notes.trash('Plan.md');
+    const before = await notes.trashEntries();
+    const readings: ((entries: TrashEntry[]) => void)[] = [];
+    const slow = {
+      trashEntries: () => new Promise<TrashEntry[]>((resolve) => readings.push(resolve)),
+    } as unknown as Notes;
+    const trashStore = createTrashStore({ notes: () => slow, sync: null });
+
+    // Act
+    const earlier = trashStore.getState().load();
+    const later = trashStore.getState().load();
+    readings[1]([]);
+    await later;
+    readings[0](before);
+    await earlier;
+
+    // Assert
+    expect(trashStore.getState().entries).toEqual([]);
+  });
+
+  it('given a reading of the Trash under way, when forgotten before it finishes, then nothing of it is shown', async () => {
+    // Arrange
+    await note('Plan.md');
+    await notes.trash('Plan.md');
+    const before = await notes.trashEntries();
+    const readings: ((entries: TrashEntry[]) => void)[] = [];
+    const slow = {
+      trashEntries: () => new Promise<TrashEntry[]>((resolve) => readings.push(resolve)),
+    } as unknown as Notes;
+    const trashStore = createTrashStore({ notes: () => slow, sync: null });
+    const reading = trashStore.getState().load();
+
+    // Act
+    trashStore.getState().forget();
+    readings[0](before);
+    await reading;
+
+    // Assert
+    expect(trashStore.getState().entries).toBeNull();
   });
 });
 
