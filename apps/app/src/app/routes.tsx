@@ -1,3 +1,4 @@
+import { useCallback } from 'react';
 import { useLocation, useNavigate, useParams, useSearchParams, type RouteObject } from 'react-router';
 import { useStore } from 'zustand';
 
@@ -161,11 +162,19 @@ function ProjectsRoute() {
   return <ProjectsScreen store={stores.projects} onOpen={(key) => void navigate(projectPathOf(key))} />;
 }
 
-/** A project's board (UC-28 step 4), by the key in its path. */
+/**
+ * A project's board (UC-28 step 4), by the key in its path; given another key (UC-29), here or on another device, it
+ * moves to its new path, in place of the old one, which addresses nothing now.
+ */
 function BoardRoute() {
   const { stores } = useAppContext();
   const { key = '' } = useParams();
-  return <BoardScreen store={stores.board} projectKey={key} />;
+  const navigate = useNavigate();
+  const onKeyChanged = useCallback(
+    (moved: string) => void navigate(projectPathOf(moved), { replace: true }),
+    [navigate],
+  );
+  return <BoardScreen store={stores.board} projectKey={key} onKeyChanged={onKeyChanged} />;
 }
 
 function TrashRoute() {

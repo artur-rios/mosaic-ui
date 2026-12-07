@@ -9,7 +9,7 @@ import { MemorySecureStorage } from '../testing/memory-secure-storage';
 import { PERSONAL_KEY_ID, PROJECT_A_KEY_ID, unlockedVault, type UnlockedVault } from '../testing/unlocked-vault';
 import { AgentKeyStore } from './agent-keys';
 import { inboxContentKey, inboxIdentity } from './inbox-keys';
-import { ProjectContentKeys, RecordStoreContentKeyUploads } from './project-content-keys';
+import { AGENT_CANNOT_RENAME_PROJECTS, ProjectContentKeys, RecordStoreContentKeyUploads } from './project-content-keys';
 import { randomKey } from './vault-crypto';
 import { VaultKeyStore } from './vault-keys';
 
@@ -146,6 +146,42 @@ describe("a project's content key (UC-28 step 3, FR-VK-15)", () => {
 
     // Act
     const act = keys.create('project-c');
+
+    // Assert
+    await expect(act).rejects.toThrow(VaultLockedError);
+  });
+
+  it('given an unlocked full device, when it is asked to be one before a project is renamed, then it is (UC-29)', async () => {
+    // Act
+    const act = keys.requireFullDevice(AGENT_CANNOT_RENAME_PROJECTS);
+
+    // Assert
+    await expect(act).resolves.toBeUndefined();
+  });
+
+  it('given an agent device, when it is asked to be a full device before a project is renamed, then it is refused saying so (UC-29)', async () => {
+    // Arrange
+    const agentStorage = new MemorySecureStorage();
+    await new AgentKeyStore(agentStorage).save({ contentKeys: new Map([[PROJECT_A_KEY_ID, await randomKey()]]) });
+    const agent = new ProjectContentKeys({
+      storage: () => Promise.resolve(agentStorage),
+      uploads: () => Promise.resolve(new RecordStoreContentKeyUploads(records.store)),
+    });
+
+    // Act
+    const act = agent.requireFullDevice(AGENT_CANNOT_RENAME_PROJECTS);
+
+    // Assert
+    await expect(act).rejects.toThrow(AgentDeviceRefusedError);
+    await expect(act).rejects.toThrow('An agent device cannot rename projects. Use a full device.');
+  });
+
+  it('given a locked device, when it is asked to be a full device, then it asks to unlock first', async () => {
+    // Arrange
+    await new VaultKeyStore(storage).clear();
+
+    // Act
+    const act = keys.requireFullDevice(AGENT_CANNOT_RENAME_PROJECTS);
 
     // Assert
     await expect(act).rejects.toThrow(VaultLockedError);

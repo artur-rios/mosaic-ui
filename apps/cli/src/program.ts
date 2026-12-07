@@ -73,9 +73,11 @@ import {
 import {
   createProject,
   formatProjectCreated,
+  formatProjectRenamed,
   formatProjects,
   listProjects,
   PROJECT_KIND_OPTIONS,
+  renameProject,
   type ProjectKindOption,
 } from './commands/project';
 import { formatSync, formatSyncStatus, syncNow, syncStatus } from './commands/sync';
@@ -1023,7 +1025,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
 
   const project = program
     .command('project')
-    .description("the vault's projects: normal projects of tasks and issue projects of issues (UC-28)");
+    .description("the vault's projects: normal projects of tasks and issue projects of issues (UC-28, UC-29)");
 
   project
     .command('create')
@@ -1064,6 +1066,38 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
           ...(options.key === undefined ? {} : { key: options.key }),
         }),
         formatProjectCreated,
+      );
+    });
+
+  project
+    .command('rename')
+    .description('rename a project, give it another key, or both, then sync once (UC-29)')
+    .argument('<project>', "the project's key")
+    .option('--name <name>', 'its new name, unique in the vault ignoring case')
+    .option('--key <key>', 'its new key: 1 to 20 lowercase letters, digits and hyphens, unique in the vault')
+    .addHelpText(
+      'after',
+      [
+        '',
+        'Give --name, --key or both. It syncs once first, so the name and key are checked against the projects every',
+        'device made, then once more to upload the change. The new key addresses the project and its issues, and',
+        'the old key no longer does. The name Inbox and the key inbox are left to the Inbox, which can be renamed too.',
+        'Unreachable, the project is renamed here and uploads at the next `mosaic sync`, a warning saying so.',
+        'An agent device is refused: only a full device renames a project.',
+        '',
+        'Examples:',
+        '  mosaic project rename home --name "Home renovation"',
+        '  mosaic project rename app --key mosaic --json',
+      ].join('\n'),
+    )
+    .action(async (given: string, options: { name?: string; key?: string }) => {
+      output.result(
+        await renameProject(services, warnOf, {
+          project: given,
+          ...(options.name === undefined ? {} : { name: options.name }),
+          ...(options.key === undefined ? {} : { key: options.key }),
+        }),
+        formatProjectRenamed,
       );
     });
 

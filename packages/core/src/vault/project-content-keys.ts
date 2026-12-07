@@ -18,6 +18,9 @@ import { VaultKeyStore, type VaultKeys } from './vault-keys';
 /** What refuses an agent device a project (UC-28 AF-04, the System Requirements Document §7). */
 export const AGENT_CANNOT_CREATE_PROJECTS = 'An agent device cannot create projects. Use a full device.';
 
+/** What refuses an agent device a project's new name or key (UC-29, whose only actor is the User; §7). */
+export const AGENT_CANNOT_RENAME_PROJECTS = 'An agent device cannot rename projects. Use a full device.';
+
 /** The projects' content keys made here and not yet stored on the remote, oldest first. */
 export interface ContentKeyUploads {
   add(key: WrappedContentKey, createdAt: number): Promise<void>;
@@ -94,6 +97,14 @@ export class ProjectContentKeys implements ContentKeySync {
       await (await this.options.uploads()).add(made.wrapped, this.now());
       return made.keyId;
     });
+  }
+
+  /**
+   * Refuses a device that is not an unlocked full device, which alone changes a project's record (§7):
+   * AgentDeviceRefusedError saying `refusal` on an agent device, VaultLockedError on a device without the vault's keys.
+   */
+  async requireFullDevice(refusal: string): Promise<void> {
+    await this.vaultKeys(await this.options.storage(), refusal);
   }
 
   /**
@@ -191,13 +202,13 @@ export class ProjectContentKeys implements ContentKeySync {
     await (await this.options.uploads()).clear();
   }
 
-  private async vaultKeys(storage: SecureStorage): Promise<VaultKeys> {
+  private async vaultKeys(storage: SecureStorage, refusal = AGENT_CANNOT_CREATE_PROJECTS): Promise<VaultKeys> {
     const vault = await new VaultKeyStore(storage).load();
     if (vault !== null) {
       return vault;
     }
     if ((await new AgentKeyStore(storage).load()) !== null) {
-      throw new AgentDeviceRefusedError(AGENT_CANNOT_CREATE_PROJECTS);
+      throw new AgentDeviceRefusedError(refusal);
     }
     throw new VaultLockedError();
   }

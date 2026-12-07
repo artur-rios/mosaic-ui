@@ -1,6 +1,7 @@
 import {
   AgentKeyStore,
   inboxIdentity,
+  ProjectNotFoundError,
   Projects,
   VaultInbox,
   VaultKeyStore,
@@ -10,6 +11,7 @@ import {
   type SyncEngine,
 } from '@mosaic/core';
 
+import { UsageError } from '../output';
 import type { Services } from '../services';
 import { requireVault, uploaded } from './note';
 import { openSync, type OpenedSync } from './sync';
@@ -50,6 +52,25 @@ export interface ProjectCreatedReport {
 export interface ProjectsReport {
   /** The projects, the Inbox first, then by name ignoring case. */
   projects: ProjectReport[];
+}
+
+/** `mosaic project rename --json`'s shape: kept within a major version (NFR-24). */
+export interface ProjectRenamedReport {
+  /** The project under its name and key now. */
+  project: ProjectReport;
+  /** Its name and key before; the old key no longer addresses it. */
+  previous: { name: string; key: string };
+  /** Whether the change was uploaded; false when it waits on this device for the next sync. */
+  synced: boolean;
+}
+
+export interface RenameProjectOptions {
+  /** The project's key now. */
+  project: string;
+  /** Its new name, given with --name. */
+  name?: string;
+  /** Its new key, given with --key. */
+  key?: string;
 }
 
 export interface CreateProjectOptions {
@@ -195,6 +216,46 @@ export async function createProject(
 }
 
 /**
+ * `mosaic project rename` (UC-29, FR-CL-02): the project with the key given gets the name given with --name, the key
+ * given with --key, or both (a usage error without either); a name or key refused says why (AF-01, AF-02), a usage error,
+ * and so does a key no project has, as the old key is once it changed. It syncs once before, so the name and key are
+ * checked against every device's projects, and once after to upload the change; unreachable, the change waits here
+ * (NFR-14), warnings saying so without naming the project. An agent device is refused: only a full device renames a
+ * project.
+ */
+export async function renameProject(
+  services: Services,
+  warn: Warn,
+  options: RenameProjectOptions,
+): Promise<ProjectRenamedReport> {
+  if (options.name === undefined && options.key === undefined) {
+    throw new UsageError('Pass --name, --key or both.');
+  }
+  const opened = await openSync(services, warn, 'sync projects');
+  try {
+    await requireVault(opened.storage, 'rename projects');
+    await pulled(opened.engine, warn);
+    const projects = projectsOver(opened);
+    await projects.settle();
+    const previous = await projects.get(options.project);
+    if (previous === null) {
+      throw new ProjectNotFoundError();
+    }
+    const renamed = await projects.rename(previous.id, {
+      ...(options.name === undefined ? {} : { name: options.name }),
+      ...(options.key === undefined ? {} : { key: options.key }),
+    });
+    return {
+      project: reportOf(renamed),
+      previous: { name: previous.name, key: previous.key },
+      synced: await uploaded(opened.engine, warn, 'renamed', 'project'),
+    };
+  } finally {
+    opened.close();
+  }
+}
+
+/**
  * `mosaic project list` (UC-28 step 1, FR-PJ-09): the projects with their kind, key and open work items, after one
  * sync; unreachable, as this device last synced them, a warning saying so. An agent device lists its projects.
  */
@@ -224,6 +285,12 @@ function inWords(names: readonly string[]): string {
 export function formatProjectCreated(report: ProjectCreatedReport): string {
   const { project, board } = report;
   const done = `Created the ${project.kind} project ${project.name} (key ${project.key}), with the columns ${inWords(board.columns)}`;
+  return report.synced ? `${done}, and uploaded it.` : `${done}.`;
+}
+
+export function formatProjectRenamed(report: ProjectRenamedReport): string {
+  const { project, previous } = report;
+  const done = `Renamed the project ${previous.name} (key ${previous.key}) to ${project.name} (key ${project.key})`;
   return report.synced ? `${done}, and uploaded it.` : `${done}.`;
 }
 

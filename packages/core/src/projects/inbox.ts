@@ -1,6 +1,7 @@
 import type { ItemChangeInput } from '../sync/sync-engine';
 import type { LocalItem } from '../sync/sync-items';
 import type { InboxIdentity } from '../vault/inbox-keys';
+import { INBOX_KEY, INBOX_NAME } from './project-names';
 import {
   BOARD_COLUMN_KIND,
   PROJECT_KIND,
@@ -11,10 +12,6 @@ import {
   writeViewRecord,
 } from './project-records';
 import { NEW_PROJECT_COLUMNS, NEW_PROJECT_VIEW } from './projects';
-
-/** The Inbox's name and key (FR-PJ-03, FR-PJ-11): a new project can take neither while it is there. */
-export const INBOX_NAME = 'Inbox';
-export const INBOX_KEY = 'inbox';
 
 // Every device writes the Inbox's records alike, to the field and its time: the time 0, before any change a User makes,
 // so two devices making it at once upload the same records, and a change made since, on any device, wins its merge.

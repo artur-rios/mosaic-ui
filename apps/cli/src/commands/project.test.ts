@@ -3,6 +3,8 @@ import {
   AgentKeyStore,
   DeviceSessionStore,
   loadOrCreateDeviceKeys,
+  ProjectNameTakenError,
+  ProjectNotFoundError,
   RemoteUnavailableError,
   SessionEndedError,
   VaultKeyStore,
@@ -19,20 +21,24 @@ import {
 } from '@mosaic/core/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { exitCodeFor } from '../output';
+import { exitCodeFor, UsageError } from '../output';
 import { createFakeServices } from '../testing';
 import {
   createProject,
   formatProjectCreated,
+  formatProjectRenamed,
   formatProjects,
   listProjects,
+  renameProject,
   type ProjectCreatedReport,
+  type ProjectRenamedReport,
   type ProjectsReport,
 } from './project';
 
 // UC-28 in the CLI (FR-CL-02): `mosaic project create` creates a normal or an issue project with its key, content key,
 // columns, Board view and issue counter, then syncs once; `mosaic project list` lists the projects after one sync. An
-// agent device cannot create a project (AF-04).
+// agent device cannot create a project (AF-04). UC-29: `mosaic project rename <key> [--name] [--key]` renames a project
+// or gives it another key, then syncs once; an agent device cannot.
 
 const closers: (() => void)[] = [];
 
@@ -268,6 +274,131 @@ describe('mosaic project list (UC-28 step 1, FR-PJ-09)', () => {
   });
 });
 
+describe('mosaic project rename (UC-29)', () => {
+  it('given a project, when it is given a new name and key, then the report says both, before and after, and another device lists them', async () => {
+    // Arrange
+    const vault = await unlockedVault();
+    const cli = await deviceOf(vault);
+    const phone = await deviceOf(vault);
+    const created = await createProject(cli.services, () => undefined, { kind: 'normal', name: 'Home' });
+    const { warn, warnings } = collect();
+
+    // Act
+    const report = await renameProject(cli.services, warn, { project: 'home', name: ' House ', key: 'house' });
+
+    // Assert
+    expect(report).toEqual({
+      project: expect.objectContaining({
+        id: created.project.id,
+        name: 'House',
+        key: 'house',
+        kind: 'normal',
+      }) as unknown,
+      previous: { name: 'Home', key: 'home' },
+      synced: true,
+    });
+    expect(warnings).toEqual([]);
+    const listed = await listProjects(phone.services, () => undefined);
+    expect(listed.projects.map(({ id, name, key }) => ({ id, name, key }))).toEqual([
+      { id: created.project.id, name: 'House', key: 'house' },
+    ]);
+  });
+
+  it('given a project given another key, when it is addressed by the old key, then it is not found: only the new key addresses it', async () => {
+    // Arrange
+    const vault = await unlockedVault();
+    const cli = await deviceOf(vault);
+    await createProject(cli.services, () => undefined, { kind: 'issue', name: 'Mosaic app', key: 'app' });
+    await renameProject(cli.services, () => undefined, { project: 'app', key: 'mosaic' });
+
+    // Act
+    const byOldKey = renameProject(cli.services, () => undefined, { project: 'app', name: 'Mosaic' });
+    const byNewKey = await renameProject(cli.services, () => undefined, { project: 'mosaic', name: 'Mosaic' });
+
+    // Assert
+    await expect(byOldKey).rejects.toThrow(ProjectNotFoundError);
+    expect(byNewKey.project).toMatchObject({ name: 'Mosaic', key: 'mosaic' });
+    expect(exitCodeFor('project-not-found')).toBe(2);
+  });
+
+  it('given neither a name nor a key, when renamed, then it is a usage error naming the options', async () => {
+    // Arrange
+    const vault = await unlockedVault();
+    const cli = await deviceOf(vault);
+
+    // Act
+    const act = renameProject(cli.services, () => undefined, { project: 'home' });
+
+    // Assert
+    await expect(act).rejects.toThrow(UsageError);
+    await expect(act).rejects.toThrow('Pass --name, --key or both.');
+  });
+
+  it('given a name another project has, when renamed, then it is refused saying why and nothing is uploaded (AF-01)', async () => {
+    // Arrange
+    const vault = await unlockedVault();
+    const cli = await deviceOf(vault);
+    await createProject(cli.services, () => undefined, { kind: 'normal', name: 'Home' });
+    await createProject(cli.services, () => undefined, { kind: 'normal', name: 'Office' });
+    const before = (await vault.remote.listChanges(null)).changes.length;
+
+    // Act
+    const act = renameProject(cli.services, () => undefined, { project: 'home', name: 'OFFICE' });
+
+    // Assert
+    await expect(act).rejects.toThrow(ProjectNameTakenError);
+    expect((await vault.remote.listChanges(null)).changes).toHaveLength(before);
+  });
+
+  it('given an agent device, when it renames a project, then it is refused, naming the rule, and nothing is uploaded', async () => {
+    // Arrange
+    const vault = await unlockedVault();
+    const agent = await deviceOf(vault, { agent: true });
+
+    // Act
+    const act = renameProject(agent.services, () => undefined, { project: 'home', name: 'House' });
+
+    // Assert
+    await expect(act).rejects.toThrow(AgentDeviceRefusedError);
+    await expect(act).rejects.toThrow('An agent device cannot rename projects. Use a full device.');
+    expect((await vault.remote.listChanges(null)).changes).toEqual([]);
+  });
+
+  it('given a locked vault, when a project is renamed, then it asks to unlock first', async () => {
+    // Arrange
+    const vault = await unlockedVault();
+    const cli = await deviceOf(vault);
+    await new VaultKeyStore(cli.storage).clear();
+
+    // Act
+    const act = renameProject(cli.services, () => undefined, { project: 'home', name: 'House' });
+
+    // Assert
+    await expect(act).rejects.toThrow(VaultLockedError);
+  });
+
+  it('given the server unreachable, when a project is renamed, then it is renamed here and waits, warnings naming no project (NFR-14)', async () => {
+    // Arrange
+    const vault = await unlockedVault();
+    const cli = await deviceOf(vault);
+    await createProject(cli.services, () => undefined, { kind: 'normal', name: 'Home' });
+    const { warn, warnings } = collect();
+    vault.remote.failNext('listChanges', new RemoteUnavailableError());
+    vault.remote.failNext('putItem', new RemoteUnavailableError());
+
+    // Act
+    const report = await renameProject(cli.services, warn, { project: 'home', name: 'House' });
+
+    // Assert
+    expect(report.synced).toBe(false);
+    expect(report.project.name).toBe('House');
+    expect(warnings.map((warning) => warning.code)).toEqual(['projects-out-of-date', 'sync-pending']);
+    expect(warnings.map((warning) => warning.message).join(' ')).not.toMatch(/Home|House/u);
+    const later = await listProjects(cli.services, () => undefined);
+    expect(later.projects.map((project) => project.name)).toEqual(['House']);
+  });
+});
+
 describe('the project commands as text', () => {
   const project = {
     id: 'p1',
@@ -290,6 +421,17 @@ describe('the project commands as text', () => {
     );
     expect(formatProjectCreated({ ...report, synced: false })).toBe(
       'Created the issue project Mosaic app (key app), with the columns To do, Doing and Closed.',
+    );
+  });
+
+  it('given a renamed project, when formatted, then it says its name and key before and after', () => {
+    const report: ProjectRenamedReport = { project, previous: { name: 'App', key: 'mosaic-app' }, synced: true };
+
+    expect(formatProjectRenamed(report)).toBe(
+      'Renamed the project App (key mosaic-app) to Mosaic app (key app), and uploaded it.',
+    );
+    expect(formatProjectRenamed({ ...report, synced: false })).toBe(
+      'Renamed the project App (key mosaic-app) to Mosaic app (key app).',
     );
   });
 

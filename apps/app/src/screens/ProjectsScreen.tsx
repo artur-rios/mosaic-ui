@@ -1,9 +1,10 @@
 import type { Project, ProjectKind } from '@mosaic/core';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
 import type { ProjectsProblem, ProjectsState } from '../stores/projects-store';
+import { ProjectFormField } from './ProjectFormField';
 
 const KIND_NAMES: Readonly<Record<ProjectKind, string>> = { Normal: 'Normal project', Issue: 'Issue project' };
 
@@ -33,51 +34,6 @@ function ProjectRow({ project, onOpen }: { project: Project; onOpen: (key: strin
       <code className="project-key">{project.key}</code>
       <span className="project-open">{openWorkItems(project.openWorkItems)}</span>
     </li>
-  );
-}
-
-/** An input of the form, labelled, saying its own refusal, which assistive technology reads with it. */
-function FormField({
-  label,
-  hint,
-  value,
-  error,
-  onChange,
-}: {
-  label: string;
-  hint?: string;
-  value: string;
-  error: string | undefined;
-  onChange: (value: string) => void;
-}) {
-  const id = useId();
-  const described = [...(error === undefined ? [] : [`${id}-error`]), ...(hint === undefined ? [] : [`${id}-hint`])];
-  return (
-    <div className="field">
-      <label htmlFor={id}>{label}</label>
-      <input
-        id={id}
-        type="text"
-        autoComplete="off"
-        spellCheck={false}
-        value={value}
-        aria-invalid={error === undefined ? undefined : true}
-        aria-describedby={described.length === 0 ? undefined : described.join(' ')}
-        onChange={(event) => {
-          onChange(event.target.value);
-        }}
-      />
-      {error === undefined ? null : (
-        <p id={`${id}-error`} className="field-error">
-          {error}
-        </p>
-      )}
-      {hint === undefined ? null : (
-        <p id={`${id}-hint`} className="field-hint">
-          {hint}
-        </p>
-      )}
-    </div>
   );
 }
 
@@ -149,13 +105,13 @@ function NewProjectForm({
           </label>
         ))}
       </fieldset>
-      <FormField
+      <ProjectFormField
         label="Name"
         value={name}
         error={problem?.field === 'name' ? problem.message : undefined}
         onChange={changeName}
       />
-      <FormField
+      <ProjectFormField
         label="Key"
         hint="Up to 20 lowercase letters, digits and hyphens: it addresses the project and its issues."
         value={key}
