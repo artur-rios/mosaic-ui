@@ -84,7 +84,8 @@ test('given two CLIs of a vault, when one creates notes, then they are files of 
   expect(fromTemplate.exitCode).toBe(0);
   expect(JSON.parse(fromTemplate.stdout)).toMatchObject({ path: 'Standup.md', synced: true });
   expect(synced.exitCode).toBe(0);
-  expect(JSON.parse(synced.stdout)).toMatchObject({ status: 'synced', pulled: 2, rejected: 0, items: 2 });
+  // The two notes, and the Inbox the vault was created with: its project, three columns and board view (FR-PJ-03).
+  expect(JSON.parse(synced.stdout)).toMatchObject({ status: 'synced', pulled: 2 + 5, rejected: 0, items: 2 + 5 });
   expect(await readFile(join(second.vault, 'Projects', 'Idea.md'), 'utf8')).toBe('');
   expect(await readFile(join(second.vault, 'Standup.md'), 'utf8')).toBe(TEMPLATE);
   const printed = [blank, refused, noTemplates, set, fromTemplate, synced]

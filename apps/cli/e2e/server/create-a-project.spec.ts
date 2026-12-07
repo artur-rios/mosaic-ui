@@ -11,8 +11,10 @@ import { assertBuilt, mosaic, temporaryFolders } from '../mosaic';
 // UC-28 through the built executable: one CLI of the account creates a normal and an issue project with
 // `mosaic project create`, each with its own content key stored on the server ahead of its records, and a second CLI of
 // the account lists both after its sync, with their kind, key and open work items, having read the new keys from the
-// server. A name or key refused says why and exits 2 (AF-01 to AF-03); a CLI holding an agent device's keys is refused
-// and exits 8 (AF-04). Neither prints a project's name in a warning.
+// server. Every vault has its Inbox (FR-PJ-03), listed first, whose name and key no project takes; two CLIs unlocking a
+// vault made before the Inbox existed each make it, and end with the one Inbox. A name or key refused says why and
+// exits 2 (AF-01 to AF-03); a CLI holding an agent device's keys is refused and exits 8 (AF-04). Neither prints a
+// project's name in a warning.
 
 const PASSPHRASE = 'a long and quiet river at night';
 const PASSWORD = 'correct horse battery';
@@ -47,6 +49,7 @@ async function cliOf(email: string, unlocked = true) {
 }
 
 interface ListedProject {
+  inbox: boolean;
   kind: string;
   name: string;
   key: string;
@@ -82,6 +85,7 @@ test('given two CLIs of a vault, when one creates a normal and an issue project,
   });
   const projects = (JSON.parse(listed.stdout) as { projects: ListedProject[] }).projects;
   expect(projects.map(({ kind, name, key, openWorkItems }) => ({ kind, name, key, openWorkItems }))).toEqual([
+    { kind: 'normal', name: 'Inbox', key: 'inbox', openWorkItems: 0 },
     { kind: 'normal', name: 'Home renovation', key: 'home-renovation', openWorkItems: 0 },
     { kind: 'issue', name: 'Mosaic app', key: 'app', openWorkItems: 0 },
   ]);
@@ -113,12 +117,14 @@ test('given a project, when another is created with no name, a taken name, or a 
     ['project', 'create', '--kind', 'normal', 'Office', '--key', 'My Office'],
     ['project', 'create', '--kind', 'normal', 'Office', '--key', 'an-office-key-too-long'],
     ['project', 'create', '--kind', 'normal', 'Office', '--key', 'home'],
+    ['project', 'create', '--kind', 'normal', 'inbox', '--key', 'mail'],
+    ['project', 'create', '--kind', 'normal', 'Office', '--key', 'inbox'],
   ]) {
     results.push(await cli.run([...args, '--json']));
   }
 
   // Assert
-  expect(results.map((result) => result.exitCode)).toEqual([2, 2, 2, 2, 2]);
+  expect(results.map((result) => result.exitCode)).toEqual([2, 2, 2, 2, 2, 2, 2]);
   expect(
     results.map(
       (result) =>
@@ -130,9 +136,39 @@ test('given a project, when another is created with no name, a taken name, or a 
     'project-key-invalid',
     'project-key-too-long',
     'project-key-taken',
+    'project-name-taken',
+    'project-key-taken',
   ]);
   const listed = JSON.parse((await cli.run(['project', 'list', '--json'])).stdout) as { projects: ListedProject[] };
-  expect(listed.projects.map((project) => project.key)).toEqual(['home']);
+  expect(listed.projects.map((project) => project.key)).toEqual(['inbox', 'home']);
+});
+
+test('given a vault made before the Inbox existed, when two CLIs unlock it, each making the Inbox before either syncs, then both end with the one Inbox and nothing waiting (FR-PJ-03)', async () => {
+  // Arrange
+  const email = `known.${randomUUID()}@example.com`;
+  await syncingDevice(email, PASSPHRASE, 'create', { inbox: false });
+
+  // Act: each makes the Inbox, the server holding none yet; the second's key is another wrapping of the same key.
+  const one = await cliOf(email);
+  const two = await cliOf(email);
+  const first = await one.run(['project', 'list', '--json']);
+  const second = await two.run(['project', 'list', '--json']);
+  const synced = await one.run(['sync', '--json']);
+  const again = await two.run(['sync', '--json']);
+
+  // Assert
+  for (const result of [first, second, synced, again]) {
+    expect(result.exitCode).toBe(0);
+  }
+  for (const result of [first, second]) {
+    const listed = (JSON.parse(result.stdout) as { projects: ListedProject[] }).projects;
+    expect(listed.map(({ inbox, kind, name, key }) => ({ inbox, kind, name, key }))).toEqual([
+      { inbox: true, kind: 'normal', name: 'Inbox', key: 'inbox' },
+    ]);
+  }
+  for (const result of [synced, again]) {
+    expect(JSON.parse(result.stdout)).toMatchObject({ status: 'synced', pending: 0, conflictCopies: 0, items: 5 });
+  }
 });
 
 test('given a CLI holding an agent device keys, when it creates a project, then it is refused, exits 8, and nothing is created (AF-04)', async () => {
