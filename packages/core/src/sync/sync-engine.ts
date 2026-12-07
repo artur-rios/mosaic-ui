@@ -26,7 +26,7 @@ import { BUILT_IN_ITEM_KINDS, mergeItems, mergeTrashedAt, overruledDeletion, typ
 import { checkRevision } from './revision-check';
 import { signRevision } from './revision-signature';
 import {
-  NAME_ONLY_BASE_KINDS,
+  contentHash,
   VAULT_FILE_KINDS,
   type DownloadRejection,
   type LocalItem,
@@ -1280,7 +1280,7 @@ export class SyncEngine {
       if (local === null) {
         return { removed: null, kept: null };
       }
-      const keep = changedHere(local) ? await this.keptItem(items, local) : null;
+      const keep = (await changedHere(local)) ? await this.keptItem(items, local) : null;
       await items.remove(itemId);
       if (keep !== null) {
         await items.put(keep);
@@ -1446,10 +1446,10 @@ export class SyncEngine {
 /**
  * Whether `local`, a note, drawing or file, is held here out of the Trash with a change to its body or name not uploaded
  * yet: what a permanent deletion made elsewhere does not take away (FR-SY-27). A restoring alone, or a change waiting
- * for the Trash, is not. A drawing's or a file's merge base keeps only its name, so a change of one restored here is
- * taken for the restoring alone.
+ * for the Trash, is not. A drawing's or a file's merge base keeps only its name and the hash of its body, which its body
+ * now is compared with; one kept before that hash was is taken, restored here, for the restoring alone.
  */
-function changedHere(local: LocalItem): boolean {
+async function changedHere(local: LocalItem): Promise<boolean> {
   if (!VAULT_FILE_KINDS.has(local.kind) || !local.pending || local.deleting === true || local.trashedAt !== null) {
     return false;
   }
@@ -1457,5 +1457,8 @@ function changedHere(local: LocalItem): boolean {
   if (base?.name !== local.name) {
     return true;
   }
-  return NAME_ONLY_BASE_KINDS.has(local.kind) ? base.trashedAt == null : !sameBytes(base.body, local.body);
+  if (base.bodyHash === undefined) {
+    return !sameBytes(base.body, local.body);
+  }
+  return base.bodyHash === null ? base.trashedAt == null : (await contentHash(local.body)) !== base.bodyHash;
 }

@@ -57,6 +57,13 @@
       "when": 1796613353809,
       "tag": "0007_deleting",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1796617576303,
+      "tag": "0008_base_hash",
+      "breakpoints": true
     }
   ]
 }

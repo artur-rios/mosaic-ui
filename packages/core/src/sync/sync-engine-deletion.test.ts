@@ -515,28 +515,29 @@ describe('SyncEngine keeping a change a permanent deletion met (UC-52, FR-SY-27)
   });
 
   it.each([
-    ['drawn on here', true],
-    ['only restored here', false],
+    ['a drawing drawn on here', 'drawing', 'Sketch.excalidraw', { restored: false, changed: true }],
+    ['a drawing restored and drawn on here', 'drawing', 'Sketch.excalidraw', { restored: true, changed: true }],
+    ['a file restored and replaced here', 'attachment', 'scan.png', { restored: true, changed: true }],
+    ['a drawing only restored here', 'drawing', 'Sketch.excalidraw', { restored: true, changed: false }],
+    ['a file only restored here', 'attachment', 'scan.png', { restored: true, changed: false }],
   ])(
-    'given a drawing %s and not uploaded, when it was deleted permanently, then it is kept as a new drawing only when drawn on',
-    async (_case, drawn) => {
+    'given %s and not uploaded, when it was deleted permanently, then it is kept as a new item only when its body changed',
+    async (_case, kind, name, { restored, changed }) => {
       // Arrange
       const shared = await vault();
       const laptop = await device(shared, 'Laptop');
       const phone = await device(shared, 'Phone');
-      const body = TEXT.encode('{"type":"excalidraw","elements":[]}');
-      const { itemId } = await laptop.engine.save({ kind: 'drawing', name: 'Sketch.excalidraw', body });
+      const { itemId } = await laptop.engine.save({ kind, name, body: TEXT.encode('as it was') });
       await laptop.engine.sync();
       await phone.engine.sync();
-      if (drawn) {
-        const lines = TEXT.encode('{"type":"excalidraw","elements":[{"id":"r"}]}');
-        await phone.engine.save({ itemId, kind: 'drawing', name: 'Sketch.excalidraw', body: lines });
-      }
       await laptop.engine.setTrashed(itemId, T);
       await laptop.engine.sync();
-      if (!drawn) {
+      if (restored) {
         await phone.engine.sync();
         await phone.engine.setTrashed(itemId, null);
+      }
+      if (changed) {
+        await phone.engine.save({ itemId, kind, name, body: TEXT.encode('changed here') });
       }
       await laptop.engine.deletePermanently(itemId);
       await laptop.engine.sync();
@@ -546,9 +547,11 @@ describe('SyncEngine keeping a change a permanent deletion met (UC-52, FR-SY-27)
 
       // Assert
       expect(await phone.items.get(itemId)).toBeNull();
-      expect((await phone.items.all()).map((item) => [item.kind, item.name])).toEqual(
-        drawn ? [['drawing', 'Sketch.excalidraw']] : [],
-      );
+      expect((await phone.items.all()).map((item) => [item.kind, item.name])).toEqual(changed ? [[kind, name]] : []);
+      expect(await phone.vault.list()).toHaveLength(changed ? 1 : 0);
+      if (changed) {
+        expect(read(await phone.vault.read(name))).toBe('changed here');
+      }
     },
   );
 

@@ -423,7 +423,7 @@ describe('RecordStoreSyncItems with the vault folder (UC-18)', () => {
       expect((await items.get(ATTACHMENT.itemId))?.body).toEqual(BYTES);
     });
 
-    it('given an attachment synced, when its merge base is kept, then only its name is: files merge by keeping both, not by their bytes', async () => {
+    it("given an attachment synced, when its merge base is kept, then only its name and its bytes' hash are: files merge by keeping both, not by their bytes", async () => {
       // Arrange
       const items = new RecordStoreSyncItems(store, { vault, clock });
 
@@ -431,8 +431,42 @@ describe('RecordStoreSyncItems with the vault folder (UC-18)', () => {
       await items.put({ ...ATTACHMENT, revision: '4', pending: false, base: { name: ATTACHMENT.name, body: BYTES } });
 
       // Assert
+      const hash = (await indexOf(ATTACHMENT.itemId))?.hash;
+      expect(hash).toMatch(/^[0-9a-f]{64}$/u);
       expect((await rowOf(ATTACHMENT.itemId))?.baseBody).toBe('');
-      expect((await items.get(ATTACHMENT.itemId))?.base).toEqual({ name: ATTACHMENT.name, body: new Uint8Array() });
+      expect((await rowOf(ATTACHMENT.itemId))?.baseHash).toBe(hash);
+      expect((await items.get(ATTACHMENT.itemId))?.base).toEqual({
+        name: ATTACHMENT.name,
+        body: new Uint8Array(),
+        bodyHash: hash,
+      });
+    });
+
+    it("given an attachment read back and put again, when its merge base is kept, then its hash stays the synced bytes' and is not taken from the empty base read", async () => {
+      // Arrange
+      const items = new RecordStoreSyncItems(store, { vault, clock });
+      await items.put({ ...ATTACHMENT, revision: '4', pending: false, base: { name: ATTACHMENT.name, body: BYTES } });
+      const read = await items.get(ATTACHMENT.itemId);
+
+      // Act
+      await items.put({ ...(read ?? ATTACHMENT), body: new Uint8Array([9, 9]), pending: true });
+
+      // Assert
+      expect((await rowOf(ATTACHMENT.itemId))?.baseHash).toBe(read?.base?.bodyHash);
+      expect((await items.get(ATTACHMENT.itemId))?.base?.bodyHash).toBe(read?.base?.bodyHash);
+    });
+
+    it('given an attachment whose merge base was kept before its hash was, when read, then the hash is unknown', async () => {
+      // Arrange
+      const items = new RecordStoreSyncItems(store, { vault, clock });
+      await items.put({ ...ATTACHMENT, revision: '4', pending: false, base: { name: ATTACHMENT.name, body: BYTES } });
+      await store.db.update(syncItem).set({ baseHash: null }).where(eq(syncItem.itemId, ATTACHMENT.itemId));
+
+      // Act
+      const read = await items.get(ATTACHMENT.itemId);
+
+      // Assert
+      expect(read?.base?.bodyHash).toBeNull();
     });
 
     it('given an attachment waiting to upload whose file was removed outside Mosaic, when the waiting changes are read, then it is not among them, so no empty file uploads', async () => {

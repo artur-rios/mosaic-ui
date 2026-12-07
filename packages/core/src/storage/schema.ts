@@ -40,6 +40,12 @@ export const syncItem = sqliteTable('sync_item', {
    */
   baseTrashedAt: integer('base_trashed_at'),
   /**
+   * For a drawing or a file, whose merge base keeps only its name: the hex BLAKE2b-256 of the body both sides last had,
+   * so a change of its body here is told from the body it was synced with, in the Trash or out of it (UC-52, FR-SY-27).
+   * Null for other kinds, an item never synced, or a base kept before the hash was (migration 0008).
+   */
+  baseHash: text('base_hash'),
+  /**
    * 1 while the change waiting to upload brought the item back out of another device's Trash, its change winning over
    * the deletion (FR-SY-27): its upload says so, and the devices holding it in their Trash say who changed it.
    */

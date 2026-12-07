@@ -35,9 +35,11 @@ export interface LocalItem {
   revision: string | null;
   /**
    * The version both sides last had, the three-way merge's base; null for an item never synced. `trashedAt` is when it
-   * was in the Trash (UC-50), absent or null when it was not.
+   * was in the Trash (UC-50), absent or null when it was not. A drawing's or a file's base keeps only its name, read back
+   * with an empty body, and `bodyHash`, the hex BLAKE2b-256 of the body it had (`contentHash`), null when it was kept
+   * before the hash was; a base given with its body has none, its hash taken when it is kept.
    */
-  base: { name: string; body: Uint8Array; trashedAt?: Date | null } | null;
+  base: { name: string; body: Uint8Array; trashedAt?: Date | null; bodyHash?: string | null } | null;
   /** Whether a change waits to upload. */
   pending: boolean;
   /**
@@ -140,7 +142,11 @@ function baseOf(row: Row): LocalItem['base'] {
   if (row.baseName === null || row.baseBody === null) {
     return null;
   }
-  const base = { name: row.baseName, body: fromBase64(row.baseBody) };
+  const base = {
+    name: row.baseName,
+    body: fromBase64(row.baseBody),
+    ...(NAME_ONLY_BASE_KINDS.has(row.kind) ? { bodyHash: row.baseHash } : {}),
+  };
   return row.baseTrashedAt === null ? base : { ...base, trashedAt: new Date(row.baseTrashedAt) };
 }
 
@@ -163,8 +169,11 @@ function fromRow(row: Row, body: Uint8Array): LocalItem {
   };
 }
 
-/** The item's row; `filed` when its body is a file, of the vault folder or of the Trash area, rather than in the row. */
-function toRow(item: LocalItem, filed: boolean): Row {
+/**
+ * The item's row; `filed` when its body is a file, of the vault folder or of the Trash area, rather than in the row.
+ * `baseHash` is the hash of a drawing's or a file's merge base body.
+ */
+function toRow(item: LocalItem, filed: boolean, baseHash: string | null): Row {
   return {
     itemId: item.itemId,
     kind: item.kind,
@@ -176,6 +185,7 @@ function toRow(item: LocalItem, filed: boolean): Row {
     baseName: item.base?.name ?? null,
     baseBody: item.base === null ? null : NAME_ONLY_BASE_KINDS.has(item.kind) ? '' : toBase64(item.base.body),
     baseTrashedAt: item.base?.trashedAt?.getTime() ?? null,
+    baseHash,
     pending: item.pending ? 1 : 0,
     overruledDeletion: item.overruledDeletion === true ? 1 : 0,
     deleting: item.deleting === true ? 1 : 0,
@@ -185,11 +195,25 @@ function toRow(item: LocalItem, filed: boolean): Row {
   };
 }
 
-/** The hex BLAKE2b-256 of a file's bytes, which the index keeps to find changes other apps make (UC-17). */
-async function fileHash(content: Uint8Array): Promise<string> {
+/**
+ * The hex BLAKE2b-256 of a file's bytes, which the index keeps to find changes other apps make (UC-17), and a drawing's
+ * or a file's merge base keeps to tell a change of its body (UC-52).
+ */
+export async function contentHash(content: Uint8Array): Promise<string> {
   const sodium = await loadSodium();
   // Copied into this realm's Uint8Array: libsodium refuses another realm's, which a web view's or a test DOM's may be.
   return toHex(sodium.crypto_generichash(32, Uint8Array.from(content), null));
+}
+
+/**
+ * The hash a drawing's or a file's merge base keeps of its body: the one it was read with, else its body's; null for
+ * other kinds and items never synced.
+ */
+async function baseHashOf(item: LocalItem): Promise<string | null> {
+  if (item.base === null || !NAME_ONLY_BASE_KINDS.has(item.kind)) {
+    return null;
+  }
+  return item.base.bodyHash === undefined ? contentHash(item.base.body) : item.base.bodyHash;
 }
 
 /** The bytes of the file at `path` in `store`; null when there is none. */
@@ -634,7 +658,7 @@ export class RecordStoreSyncItems implements SyncItems {
   }
 
   private async saveRow(item: LocalItem, inVault: boolean): Promise<void> {
-    const row = toRow(item, inVault);
+    const row = toRow(item, inVault, await baseHashOf(item));
     await this.store.db.insert(syncItem).values(row).onConflictDoUpdate({ target: syncItem.itemId, set: row });
   }
 
@@ -654,7 +678,7 @@ export class RecordStoreSyncItems implements SyncItems {
    */
   private async place(item: LocalItem): Promise<LocalItem> {
     let index = await this.indexed(item.itemId);
-    const hash = await fileHash(item.body);
+    const hash = await contentHash(item.body);
     if (index?.path === item.name && index.hash === hash && (await this.vault.stat(index.path)) !== null) {
       return item;
     }
@@ -688,7 +712,7 @@ export class RecordStoreSyncItems implements SyncItems {
 
   /** Points the item's index entry at `path`, hashing the file there. */
   private async reindex(itemId: string, path: string) {
-    await this.index(itemId, path, await fileHash(await this.vault.read(path)));
+    await this.index(itemId, path, await contentHash(await this.vault.read(path)));
     return this.indexed(itemId);
   }
 
@@ -721,7 +745,7 @@ export class RecordStoreSyncItems implements SyncItems {
       await this.vault.move(from, item.name);
     }
     const index = await this.indexed(item.itemId);
-    await this.index(item.itemId, item.name, index?.hash ?? (await fileHash(await this.vault.read(item.name))));
+    await this.index(item.itemId, item.name, index?.hash ?? (await contentHash(await this.vault.read(item.name))));
     await this.pruneAfter(from);
   }
 
@@ -775,7 +799,7 @@ export class RecordStoreSyncItems implements SyncItems {
   private async yieldPath(itemId: string, from: string, to: string): Promise<void> {
     await this.vault.move(from, to);
     const index = await this.indexed(itemId);
-    await this.index(itemId, to, index?.hash ?? (await fileHash(await this.vault.read(to))));
+    await this.index(itemId, to, index?.hash ?? (await contentHash(await this.vault.read(to))));
     await this.store.db
       .update(syncItem)
       .set({ name: to, pending: 1, changedAt: this.clock.now().getTime() })
