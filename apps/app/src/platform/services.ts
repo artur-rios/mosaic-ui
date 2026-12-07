@@ -29,6 +29,7 @@ import {
   storedSigningDevice,
   SyncEngine,
   syncHandOff,
+  VaultInbox,
   VaultCreation,
   VaultKeyStore,
   VaultUnlock,
@@ -381,7 +382,9 @@ export function createAppServices({
           contentKeys: projectKeys,
           device: async () => storedSigningDevice(await secureStorage()),
         });
-  const syncOrNone = sync === null ? undefined : syncHandOff(sync);
+  // The vault's Inbox (FR-PJ-03): made by a full device once it holds the vault's keys, after the first sync.
+  const syncOrNone =
+    sync === null ? undefined : syncHandOff(sync, new VaultInbox({ keys: projectKeys, items: syncItems, sync }));
   // The account's details (UC-07): one view, so the notes find the item limit of the details it last loaded.
   const accountView =
     serverUrl === null
