@@ -268,12 +268,14 @@ describe('createTrashStore (UC-51)', () => {
     // Act
     const earlier = trashStore.getState().load();
     const later = trashStore.getState().load();
-    readings[1]([]);
+    const [first, second] = readings;
+    second?.([]);
     await later;
-    readings[0](before);
+    first?.(before);
     await earlier;
 
     // Assert
+    expect(readings).toHaveLength(2);
     expect(trashStore.getState().entries).toEqual([]);
   });
 
@@ -291,10 +293,11 @@ describe('createTrashStore (UC-51)', () => {
 
     // Act
     trashStore.getState().forget();
-    readings[0](before);
+    readings[0]?.(before);
     await reading;
 
     // Assert
+    expect(readings).toHaveLength(1);
     expect(trashStore.getState().entries).toBeNull();
   });
 });
