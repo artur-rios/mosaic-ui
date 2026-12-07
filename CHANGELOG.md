@@ -514,7 +514,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   editor or canvas stays open on it, and the notes say “Plan” came back: you changed it after it was deleted. Of a
   folder deleted with its notes, only the changed ones come back, their folder with them. A restoring that reached the
   server first wins instead: the server refuses the deletion, the item comes back, and the Trash says it was restored
-  on another device. The device's database adds `sync_item.deleting` (migration 0007).
+  on another device. The device's database adds `sync_item.deleting` (migration 0007), and `sync_item.base_hash`
+  (migration 0008), the hash of the body a drawing or file was last synced with, which tells a change of one restored
+  here from the restoring alone.
 - `mosaic trash delete <path or id>` and `mosaic trash empty` (UC-52) delete permanently, then sync once (`--json`:
   `{"id","kind","path","files","folders","synced","restoredElsewhere"}` and
   `{"entries":[{"id","kind","path"}],"synced","restoredElsewhere"}`). At a terminal they ask first; with `--no-input`,
