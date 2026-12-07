@@ -49,16 +49,10 @@ class MemoryContentKeyUploads implements ContentKeyUploads {
   }
 }
 
-/**
- * Signs a device of `email`'s account in, creates its vault with `passphrase` or unlocks it, and answers its sync. With
- * `inbox: false`, a vault it creates has no Inbox, as one made before the Inbox existed.
- */
-export async function syncingDevice(
+/** A device of `email`'s account signed in with key pairs of its own, kept with its session in `storage`. */
+export async function signedInDevice(
   email: string,
-  passphrase: string,
-  vault: 'create' | 'unlock',
-  options: { inbox?: boolean } = {},
-): Promise<SyncEngine> {
+): Promise<{ storage: MemorySecureStorage; remote: ServerRemote; client: ServerClient }> {
   const storage = new MemorySecureStorage();
   const keys = await loadOrCreateDeviceKeys(storage);
   const result = await new AccountsClient(new ServerClient({ baseUrl: WEB_ORIGIN })).signIn({
@@ -77,16 +71,12 @@ export async function syncingDevice(
   }
   const { session } = result;
   await new DeviceSessionStore(storage).save(session);
-  const remote = new ServerRemote(
-    new ServerClient({ baseUrl: WEB_ORIGIN, accessToken: () => Promise.resolve(session.accessToken) }),
-  );
-  const vaultKeys = () => Promise.resolve(new VaultKeyStore(storage));
-  if (vault === 'create') {
-    const prepared = await new VaultCreation({ remote: () => remote, keys: vaultKeys }).prepare(passphrase, passphrase);
-    await prepared.store();
-  } else {
-    await new VaultUnlock({ remote: () => remote, keys: vaultKeys }).unlock(passphrase);
-  }
+  const client = new ServerClient({ baseUrl: WEB_ORIGIN, accessToken: () => Promise.resolve(session.accessToken) });
+  return { storage, remote: new ServerRemote(client), client };
+}
+
+/** The sync of the device whose keys and session `storage` holds, its records in memory; it reads others' keys. */
+function engineOf(storage: MemorySecureStorage, remote: ServerRemote): { engine: SyncEngine; inbox: VaultInbox } {
   const items = new MemorySyncItems();
   const uploads = new MemoryContentKeyUploads();
   const contentKeys = new ProjectContentKeys({
@@ -100,12 +90,52 @@ export async function syncingDevice(
     contentKeys,
     device: () => storedSigningDevice(storage),
   });
+  const held = {
+    get: (itemId: string) => items.get(itemId),
+    ofKind: async (kind: string) => (await items.all()).filter((item) => item.kind === kind),
+  };
+  return { engine, inbox: new VaultInbox({ keys: contentKeys, items: () => Promise.resolve(held), sync: engine }) };
+}
+
+/** Makes the vault's Inbox and syncs it up, as the app does once it created the vault (FR-PJ-03). */
+async function synced(engine: SyncEngine, inbox: VaultInbox): Promise<void> {
+  await inbox.ensure();
+  const done = await engine.sync();
+  if (done.state.status !== 'synced') {
+    throw new Error(`The vault's Inbox did not sync: ${done.state.status}`);
+  }
+}
+
+/**
+ * Makes the vault's Inbox on the device whose keys and session `storage` holds, and syncs it up, as the app does once it
+ * created the vault (FR-PJ-03).
+ */
+export async function syncInbox(storage: MemorySecureStorage, remote: ServerRemote): Promise<void> {
+  const { engine, inbox } = engineOf(storage, remote);
+  await synced(engine, inbox);
+}
+
+/**
+ * Signs a device of `email`'s account in, creates its vault with `passphrase` or unlocks it, and answers its sync. With
+ * `inbox: false`, a vault it creates has no Inbox, as one made before the Inbox existed.
+ */
+export async function syncingDevice(
+  email: string,
+  passphrase: string,
+  vault: 'create' | 'unlock',
+  options: { inbox?: boolean } = {},
+): Promise<SyncEngine> {
+  const { storage, remote } = await signedInDevice(email);
+  const vaultKeys = () => Promise.resolve(new VaultKeyStore(storage));
+  if (vault === 'create') {
+    const prepared = await new VaultCreation({ remote: () => remote, keys: vaultKeys }).prepare(passphrase, passphrase);
+    await prepared.store();
+  } else {
+    await new VaultUnlock({ remote: () => remote, keys: vaultKeys }).unlock(passphrase);
+  }
+  const { engine, inbox } = engineOf(storage, remote);
   if (vault === 'create' && options.inbox !== false) {
-    await new VaultInbox({ keys: contentKeys, items: () => Promise.resolve(items), sync: engine }).ensure();
-    const synced = await engine.sync();
-    if (synced.state.status !== 'synced') {
-      throw new Error(`The vault's Inbox did not sync: ${synced.state.status}`);
-    }
+    await synced(engine, inbox);
   }
   return engine;
 }
