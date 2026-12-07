@@ -598,6 +598,34 @@ describe('RecordStoreSyncItems with the vault folder (UC-18)', () => {
     expect(unknown).toBeNull();
   });
 
+  it('given items in the Trash and out of it, when the Trash is asked for, then answers each one in it, by kind, name and Trash time, without reading a file (UC-51)', async () => {
+    // Arrange
+    const trash = new MemoryVaultStore(clock);
+    const items = new RecordStoreSyncItems(store, { vault, trash, clock });
+    const trashedAt = new Date('2026-12-05T11:00:00.000Z');
+    const later = new Date('2026-12-06T08:00:00.000Z');
+    await items.put(NOTE);
+    await items.put({ ...NOTE, itemId: HIGH_ID, name: 'Old.md', trashedAt });
+    await items.put({
+      ...ITEM,
+      itemId: LOW_ID,
+      kind: 'folder',
+      name: 'Archive',
+      body: new Uint8Array(),
+      trashedAt: later,
+    });
+    await trash.delete(HIGH_ID);
+
+    // Act
+    const trashed = await items.trashed();
+
+    // Assert
+    expect(trashed).toEqual([
+      { itemId: LOW_ID, kind: 'folder', name: 'Archive', trashedAt: later },
+      { itemId: HIGH_ID, kind: 'note', name: 'Old.md', trashedAt },
+    ]);
+  });
+
   describe('organizing the vault (UC-20)', () => {
     const FOLDER: LocalItem = {
       ...ITEM,

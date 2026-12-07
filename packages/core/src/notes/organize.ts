@@ -9,7 +9,8 @@ import { appSetting } from '../storage/schema';
 import { parentFolders } from '../storage/vault-path';
 import type { VaultStore } from '../storage/vault-store';
 import { ItemChangedError, type SyncEngine } from '../sync/sync-engine';
-import { FOLDER_KIND, type RecordStoreSyncItems } from '../sync/sync-items';
+import { FOLDER_KIND, VAULT_FILE_KINDS, type RecordStoreSyncItems } from '../sync/sync-items';
+import type { TrashEntry } from '../trash/trash';
 import { randomUuid } from '../vault/content-keys';
 import { ATTACHMENT_KIND } from './attachments';
 import { conflictCopiesIn, renamedConflictCopy } from './conflict-copies';
@@ -20,6 +21,7 @@ import {
   entryNameProblem,
   EntryNameInvalidError,
   FolderNameInvalidError,
+  freeEntryName,
   isNameTaken,
   isNotePath,
   sameEntryName,
@@ -41,6 +43,9 @@ export const ORGANIZE_JOURNAL_KEY = 'notes.organize-journal';
 
 /** The device setting that holds a deletion to the Trash while it runs (UC-50), so a stopped one is finished. */
 export const TRASH_JOURNAL_KEY = 'notes.trash-journal';
+
+/** The device setting that holds a restoring from the Trash while it runs (UC-51), so a stopped one is finished. */
+export const RESTORE_JOURNAL_KEY = 'notes.restore-journal';
 
 /** Nothing in the vault folder is at the path given. */
 export class EntryNotFoundError extends MosaicError {
@@ -89,6 +94,32 @@ export interface TrashResult {
   trashedAt: Date;
   files: string[];
   folders: string[];
+}
+
+/**
+ * What restoring from the Trash did (UC-51 step 3): the entry restored, where it was and where it is now, every file and
+ * folder that came back with it by its path now, sorted, and the files that came back with a numbered name because
+ * theirs was taken (AF-01).
+ */
+export interface RestoredFromTrash {
+  id: string;
+  kind: string;
+  from: string;
+  path: string;
+  /** When it had been deleted. */
+  trashedAt: Date;
+  files: string[];
+  folders: string[];
+  renamed: { from: string; to: string }[];
+}
+
+/**
+ * A restoring, planned whole (UC-51): each item of the entry by the name it takes, its folders first, the shallowest
+ * first, so a stop part way is finished with the same names.
+ */
+interface RestoreJournal {
+  version: 1;
+  items: { itemId: string; kind: string; to: string }[];
 }
 
 interface PlannedRewrite {
@@ -407,6 +438,95 @@ export class VaultOrganizer {
     });
   }
 
+  /**
+   * Restores a Trash entry (UC-51 steps 2 and 3, FR-TR-03): each of its items leaves the Trash, a file back at its path
+   * and a folder made again, the folders a file was in made with it, as the vault spells them now (FR-NO-17), and each
+   * change waits to upload, the item's next revision without a trashed time. A file whose name is taken in its folder
+   * since comes back with a numbered name (AF-01), as a file added to a note is numbered. A record leaves the Trash as it
+   * is; finding a record's place again (AF-02 to AF-05) is its feature's, before it calls this. Links to a restored note
+   * lead to it again; a note's pin stays released (UC-24 AF-02).
+   */
+  restore(entry: TrashEntry): Promise<RestoredFromTrash> {
+    return this.serial(async () => {
+      const { files, folders } = await this.entries();
+      const takenFiles = [...files];
+      const takenFolders = [...folders];
+      const spelled = (folder: string) => {
+        try {
+          return spellFolder(folder, takenFiles, takenFolders);
+        } catch (error) {
+          // A file stands where the folder goes: the folder keeps its name, and sync keeps what cannot be placed.
+          if (error instanceof FolderNameInvalidError) {
+            return folder;
+          }
+          throw error;
+        }
+      };
+      const items: RestoreJournal['items'] = [];
+      const byDepth = (a: { path: string }, b: { path: string }) =>
+        a.path.split('/').length - b.path.split('/').length || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+      for (const folder of entry.items.filter((item) => item.kind === FOLDER_KIND).sort(byDepth)) {
+        const to = spelled(folder.path);
+        items.push({ itemId: folder.itemId, kind: folder.kind, to });
+        takenFolders.push(to);
+      }
+      for (const file of entry.items.filter((item) => VAULT_FILE_KINDS.has(item.kind)).sort(byDepth)) {
+        const folder = spelled(folderOf(file.path));
+        const to = joinPath(
+          folder,
+          freeEntryName(nameOf(file.path), namesIn(folder, [...takenFiles, ...takenFolders])),
+        );
+        items.push({ itemId: file.itemId, kind: file.kind, to });
+        takenFiles.push(to);
+      }
+      for (const record of entry.items.filter(
+        (item) => item.kind !== FOLDER_KIND && !VAULT_FILE_KINDS.has(item.kind),
+      )) {
+        items.push({ itemId: record.itemId, kind: record.kind, to: record.path });
+      }
+      const journal: RestoreJournal = { version: 1, items };
+      await this.keepPlan(RESTORE_JOURNAL_KEY, journal);
+      await this.runRestore(journal);
+      const from = new Map(entry.items.map((item) => [item.itemId, item.path]));
+      const restored = (kinds: (kind: string) => boolean) =>
+        sortedPaths(items.filter((item) => kinds(item.kind)).map((item) => item.to));
+      return {
+        id: entry.id,
+        kind: entry.kind,
+        from: entry.path,
+        path: items.find((item) => item.itemId === entry.id)?.to ?? entry.path,
+        trashedAt: entry.trashedAt,
+        files: restored((kind) => VAULT_FILE_KINDS.has(kind)),
+        folders: restored((kind) => kind === FOLDER_KIND),
+        renamed: items
+          .filter(
+            (item) => VAULT_FILE_KINDS.has(item.kind) && nameOf(item.to) !== nameOf(from.get(item.itemId) ?? item.to),
+          )
+          .map((item) => ({ from: from.get(item.itemId) ?? item.to, to: item.to })),
+      };
+    });
+  }
+
+  /**
+   * Runs a planned restoring, each step only when it is not done yet, then forgets the plan: each item still in the Trash
+   * takes its planned name there, then leaves it. An item gone meanwhile (purged, UC-52, UC-53) or brought back by
+   * another device is left as it is.
+   */
+  private async runRestore(journal: RestoreJournal): Promise<void> {
+    const { sync } = this.options;
+    for (const planned of journal.items) {
+      const item = await sync.item(planned.itemId);
+      if (item?.trashedAt == null) {
+        continue;
+      }
+      if (item.name !== planned.to) {
+        await sync.rename(planned.itemId, planned.to);
+      }
+      await sync.setTrashed(planned.itemId, null);
+    }
+    await this.forgetPlan(RESTORE_JOURNAL_KEY);
+  }
+
   /** Finishes an operation a stop left part way (a crash, a closed tab), when there is one. */
   recover(): Promise<void> {
     return this.serial(() => Promise.resolve());
@@ -421,6 +541,10 @@ export class VaultOrganizer {
       const trash = await this.trashJournal();
       if (trash !== null) {
         await this.runTrash(trash);
+      }
+      const restore = await this.plan<RestoreJournal>(RESTORE_JOURNAL_KEY);
+      if (restore !== null) {
+        await this.runRestore(restore);
       }
       return work();
     });
@@ -758,63 +882,58 @@ export class VaultOrganizer {
     }
   }
 
-  private async journal(): Promise<Journal | null> {
+  private journal(): Promise<Journal | null> {
+    return this.plan<Journal>(ORGANIZE_JOURNAL_KEY);
+  }
+
+  private trashJournal(): Promise<TrashJournal | null> {
+    return this.plan<TrashJournal>(TRASH_JOURNAL_KEY);
+  }
+
+  private keepTrashJournal(journal: TrashJournal): Promise<void> {
+    return this.keepPlan(TRASH_JOURNAL_KEY, journal);
+  }
+
+  private forgetTrashJournal(): Promise<void> {
+    return this.forgetPlan(TRASH_JOURNAL_KEY);
+  }
+
+  private keepJournal(journal: Journal): Promise<void> {
+    return this.keepPlan(ORGANIZE_JOURNAL_KEY, journal);
+  }
+
+  private forgetJournal(): Promise<void> {
+    return this.forgetPlan(ORGANIZE_JOURNAL_KEY);
+  }
+
+  /** The plan kept under `key` while it runs; null when none is, or one this version cannot read. */
+  private async plan<T extends { version: 1 }>(key: string): Promise<T | null> {
     const store = await this.options.settings();
     const rows = await store.db
       .select({ value: appSetting.value })
       .from(appSetting)
-      .where(eq(appSetting.key, ORGANIZE_JOURNAL_KEY))
+      .where(eq(appSetting.key, key))
       .limit(1);
     const value = rows[0]?.value;
     if (value === undefined) {
       return null;
     }
     // A plan this version cannot read (from a newer one) is left alone rather than replayed wrongly.
-    const journal = JSON.parse(value) as Omit<Journal, 'version'> & { version: unknown };
-    return journal.version === 1 ? { ...journal, version: 1 } : null;
+    const plan = JSON.parse(value) as Omit<T, 'version'> & { version: unknown };
+    return plan.version === 1 ? ({ ...plan, version: 1 } as T) : null;
   }
 
-  private async trashJournal(): Promise<TrashJournal | null> {
+  private async keepPlan(key: string, plan: { version: 1 }): Promise<void> {
     const store = await this.options.settings();
-    const rows = await store.db
-      .select({ value: appSetting.value })
-      .from(appSetting)
-      .where(eq(appSetting.key, TRASH_JOURNAL_KEY))
-      .limit(1);
-    const value = rows[0]?.value;
-    if (value === undefined) {
-      return null;
-    }
-    // A plan this version cannot read (from a newer one) is left alone rather than replayed wrongly.
-    const journal = JSON.parse(value) as Omit<TrashJournal, 'version'> & { version: unknown };
-    return journal.version === 1 ? { ...journal, version: 1 } : null;
-  }
-
-  private async keepTrashJournal(journal: TrashJournal): Promise<void> {
-    const store = await this.options.settings();
-    const value = JSON.stringify(journal);
+    const value = JSON.stringify(plan);
     await store.db
       .insert(appSetting)
-      .values({ key: TRASH_JOURNAL_KEY, value })
+      .values({ key, value })
       .onConflictDoUpdate({ target: appSetting.key, set: { value } });
   }
 
-  private async forgetTrashJournal(): Promise<void> {
+  private async forgetPlan(key: string): Promise<void> {
     const store = await this.options.settings();
-    await store.db.delete(appSetting).where(eq(appSetting.key, TRASH_JOURNAL_KEY));
-  }
-
-  private async keepJournal(journal: Journal): Promise<void> {
-    const store = await this.options.settings();
-    const value = JSON.stringify(journal);
-    await store.db
-      .insert(appSetting)
-      .values({ key: ORGANIZE_JOURNAL_KEY, value })
-      .onConflictDoUpdate({ target: appSetting.key, set: { value } });
-  }
-
-  private async forgetJournal(): Promise<void> {
-    const store = await this.options.settings();
-    await store.db.delete(appSetting).where(eq(appSetting.key, ORGANIZE_JOURNAL_KEY));
+    await store.db.delete(appSetting).where(eq(appSetting.key, key));
   }
 }

@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNotNull } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull } from 'drizzle-orm';
 
 import { loadSodium } from '../crypto/sodium';
 import { fromBase64, sameBytes, toBase64, toHex } from '../encoding';
@@ -328,6 +328,20 @@ export class RecordStoreSyncItems implements SyncItems {
         .limit(1)
     )[0];
     return row === undefined ? null : { ...row, trashedAt: row.trashedAt === null ? null : new Date(row.trashedAt) };
+  }
+
+  /**
+   * Every item in the Trash, its file left unread: what the Trash lists (UC-51 step 1, FR-TR-02), the latest deleted
+   * first, then by name.
+   */
+  async trashed(): Promise<ItemSummary[]> {
+    await this.settled();
+    const rows = await this.store.db
+      .select({ itemId: syncItem.itemId, kind: syncItem.kind, name: syncItem.name, trashedAt: syncItem.trashedAt })
+      .from(syncItem)
+      .where(isNotNull(syncItem.trashedAt))
+      .orderBy(desc(syncItem.trashedAt), asc(syncItem.name), asc(syncItem.itemId));
+    return rows.map((row) => ({ ...row, trashedAt: new Date(row.trashedAt ?? 0) }));
   }
 
   /** Every file of the vault folder that is an item, by its path: the index, read once (UC-20). */

@@ -1,0 +1,221 @@
+import { MosaicError } from '../errors';
+import { sameEntryName } from '../notes/entry-names';
+import { FOLDER_KIND, VAULT_FILE_KINDS, type ItemSummary } from '../sync/sync-items';
+
+// The Trash (UC-51, FR-TR-02, FR-TR-03): what a deletion put there (UC-50), listed with when it went and how long it
+// stays, and found again to be restored. An item is in the Trash while its revision has a trashed time; the remote
+// purges it 30 days later (FR-TR-06, FR-TR-07, UC-53), and restoring it is the revision that clears that time.
+//
+// A folder deleted with its contents is one entry (UC-50 AF-01): every item that deletion took has the folder's one
+// trashed time, so the folder item and the items under its path with that time are restored together, as they went.
+// Its files are not restored one by one: the folder's structure comes back whole, and nothing of it is left behind to
+// be purged on its own.
+
+/** How many days an item stays in the Trash before it is purged (FR-TR-06, FR-TR-07). */
+export const TRASH_DAYS = 30;
+
+const DAY_MS = 86_400_000;
+
+/**
+ * The kinds the Trash lists today: the vault's files and folders. Records join as their features come (work items,
+ * milestones, projects and events, UC-31 to UC-44), each with how its restore finds its place (AF-02 to AF-05); a
+ * note's pin (UC-24) never does, released with its note and purged with it.
+ */
+export const TRASH_LISTED_KINDS: ReadonlySet<string> = new Set([...VAULT_FILE_KINDS, FOLDER_KIND]);
+
+/** An entry of the Trash: an item, or a folder with what was deleted with it. */
+export interface TrashEntry {
+  /** The entry's item: the folder's, for a folder deleted with its contents. */
+  id: string;
+  kind: string;
+  /** Where it was: its name, a vault path for a file or a folder. */
+  path: string;
+  /** When it was deleted: every item of the entry has this time. */
+  trashedAt: Date;
+  /** The paths of the files restored with it, itself included, sorted. */
+  files: string[];
+  /** The paths of the folders restored with it, a folder entry's own first among them, sorted. */
+  folders: string[];
+  /** Every item restored with it, itself included, by path. */
+  items: TrashedItem[];
+}
+
+/** An item of a Trash entry. */
+export interface TrashedItem {
+  itemId: string;
+  kind: string;
+  /** Where it was: its name. */
+  path: string;
+}
+
+function itemOf(summary: ItemSummary): TrashedItem {
+  return { itemId: summary.itemId, kind: summary.kind, path: summary.name };
+}
+
+/** How long an item stays in the Trash. */
+export interface TrashTimeLeft {
+  /** When it is due to be purged: 30 days after it was deleted. */
+  purgeAt: Date;
+  /** The days left until that day in the time zone, by the calendar: 0 on the day itself, and once it is due. */
+  daysLeft: number;
+  /** Whether it is due: past its 30 days, and purged by the next purge (UC-53). */
+  expired: boolean;
+}
+
+/** The day `at` falls on in `timeZone`, counted in days since 1970-01-01. */
+function calendarDay(at: Date, timeZone: string): number {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+  }).formatToParts(at);
+  const part = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find((each) => each.type === type)?.value);
+  return Date.UTC(part('year'), part('month') - 1, part('day')) / DAY_MS;
+}
+
+/**
+ * How long an item deleted at `trashedAt` stays in the Trash, `now`, counted by the calendar of `timeZone` (the device's
+ * when not given): the User's days, so an item deleted late in the evening has the same days left the next morning as
+ * one deleted that morning (FR-TR-02).
+ */
+export function trashTimeLeft(trashedAt: Date, now: Date, timeZone?: string): TrashTimeLeft {
+  const zone = timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const purgeAt = new Date(trashedAt.getTime() + TRASH_DAYS * DAY_MS);
+  const expired = now.getTime() >= purgeAt.getTime();
+  const daysLeft = expired ? 0 : Math.max(0, calendarDay(purgeAt, zone) - calendarDay(now, zone));
+  return { purgeAt, daysLeft, expired };
+}
+
+/** Whether `path` is `folder` or under it, compared without case (FR-NO-17). */
+function within(path: string, folder: string): boolean {
+  const segments = folder.split('/');
+  const parts = path.split('/');
+  return (
+    parts.length >= segments.length && segments.every((segment, index) => sameEntryName(segment, parts[index] ?? ''))
+  );
+}
+
+function byPath(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/**
+ * The Trash's entries from its items (`RecordStoreSyncItems.trashed`), those of the `listed` kinds: a folder item with
+ * the items deleted with it (the same trashed time, under its path) as one entry, every other item as one of its own;
+ * the latest deleted first, then by path.
+ */
+export function trashEntries(
+  trashed: readonly ItemSummary[],
+  listed: ReadonlySet<string> = TRASH_LISTED_KINDS,
+): TrashEntry[] {
+  const byTime = new Map<number, ItemSummary[]>();
+  for (const item of trashed) {
+    if (item.trashedAt !== null && listed.has(item.kind)) {
+      const time = item.trashedAt.getTime();
+      byTime.set(time, [...(byTime.get(time) ?? []), item]);
+    }
+  }
+  const entries: TrashEntry[] = [];
+  for (const [time, items] of byTime) {
+    const folders = items.filter((item) => item.kind === FOLDER_KIND);
+    const tops = folders.filter(
+      (folder) =>
+        !folders.some(
+          (other) => other !== folder && within(folder.name, other.name) && !within(other.name, folder.name),
+        ),
+    );
+    const grouped = new Set<ItemSummary>();
+    for (const top of tops) {
+      if (grouped.has(top)) {
+        continue;
+      }
+      const members = items.filter((item) => !grouped.has(item) && within(item.name, top.name));
+      for (const member of members) {
+        grouped.add(member);
+      }
+      entries.push({
+        id: top.itemId,
+        kind: FOLDER_KIND,
+        path: top.name,
+        trashedAt: new Date(time),
+        files: members
+          .filter((member) => VAULT_FILE_KINDS.has(member.kind))
+          .map((member) => member.name)
+          .sort(byPath),
+        folders: members
+          .filter((member) => member.kind === FOLDER_KIND)
+          .map((member) => member.name)
+          .sort(byPath),
+        items: members.map(itemOf).sort((a, b) => byPath(a.path, b.path)),
+      });
+    }
+    for (const item of items.filter((each) => !grouped.has(each))) {
+      entries.push({
+        id: item.itemId,
+        kind: item.kind,
+        path: item.name,
+        trashedAt: new Date(time),
+        files: VAULT_FILE_KINDS.has(item.kind) ? [item.name] : [],
+        folders: [],
+        items: [itemOf(item)],
+      });
+    }
+  }
+  return entries.sort((a, b) => b.trashedAt.getTime() - a.trashedAt.getTime() || byPath(a.path, b.path));
+}
+
+/** Nothing in the Trash has the identifier or the path given. */
+export class TrashEntryNotFoundError extends MosaicError {
+  constructor(given: string) {
+    super('trash-entry-not-found', `Nothing in the Trash matches “${given}”.`);
+  }
+}
+
+/** The path given is that of more than one entry of the Trash: deleted there more than once. */
+export class TrashEntryAmbiguousError extends MosaicError {
+  constructor(given: string, count: number) {
+    super(
+      'trash-entry-ambiguous',
+      `${String(count)} items in the Trash were at “${given}”: give the identifier of the one to restore.`,
+    );
+  }
+}
+
+/** What was given went to the Trash with its folder (UC-50 AF-01), which is restored whole. */
+export class TrashEntryInFolderError extends MosaicError {
+  constructor(
+    readonly path: string,
+    readonly folder: string,
+  ) {
+    super('trash-entry-in-folder', `“${path}” went to the Trash with the folder “${folder}”: restore the folder.`);
+  }
+}
+
+/**
+ * The entry `given` names among `entries`: by its identifier, in any case, or by where it was, in any case and with
+ * either slash. An item deleted with its folder is restored with it: naming it says which folder.
+ */
+export function findTrashEntry(entries: readonly TrashEntry[], given: string): TrashEntry {
+  const id = given.trim().toLowerCase();
+  const byId = entries.find((entry) => entry.id.toLowerCase() === id);
+  if (byId !== undefined) {
+    return byId;
+  }
+  const wanted = given.replace(/\\/gu, '/').replace(/^\/+|\/+$/gu, '');
+  const byName = entries.filter((entry) => sameEntryName(entry.path, wanted));
+  if (byName.length > 1) {
+    throw new TrashEntryAmbiguousError(wanted, byName.length);
+  }
+  const [found] = byName;
+  if (found !== undefined) {
+    return found;
+  }
+  for (const entry of entries) {
+    const inner = entry.items.find((item) => item.itemId.toLowerCase() === id || sameEntryName(item.path, wanted));
+    if (inner !== undefined) {
+      throw new TrashEntryInFolderError(inner.path, entry.path);
+    }
+  }
+  throw new TrashEntryNotFoundError(wanted);
+}
