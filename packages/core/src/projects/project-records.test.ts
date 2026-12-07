@@ -9,6 +9,7 @@ import {
   PROJECT_KIND,
   PROJECT_RECORD_FORMAT,
   readBoardColumnRecord,
+  readBoardColumnTimes,
   readIssueCounterRecord,
   readProjectRecord,
   readViewRecord,
@@ -71,7 +72,7 @@ describe('project records (UC-28, the System Requirements Document §4.10)', () 
     const counter = writeIssueCounterRecord({ project: PROJECT, nextNumber: 1 }, 5);
 
     // Assert
-    expect(readBoardColumnRecord(column)).toEqual({ project: PROJECT, name: 'Doing', position: 1 });
+    expect(readBoardColumnRecord(column)).toEqual({ project: PROJECT, name: 'Doing', position: 1, removedInto: null });
     expect(readViewRecord(view)).toEqual({
       project: PROJECT,
       name: 'Board',
@@ -161,6 +162,10 @@ describe('project records (UC-28, the System Requirements Document §4.10)', () 
       'a view of a type there is not',
       () => readViewRecord(fields({ project: PROJECT, name: 'Board', type: 'Kanban', position: 0 })),
     ],
+    [
+      'a column removed into no column',
+      () => readBoardColumnRecord(fields({ project: PROJECT, name: 'To do', position: 0, removedInto: 7 })),
+    ],
     ['a view without a name', () => readViewRecord(fields({ project: PROJECT, name: '', type: 'Board', position: 0 }))],
     ['a counter below 1', () => readIssueCounterRecord(fields({ project: PROJECT, nextNumber: 0 }))],
     ['a counter that is no whole number', () => readIssueCounterRecord(fields({ project: PROJECT, nextNumber: 1.5 }))],
@@ -179,5 +184,40 @@ describe('project records (UC-28, the System Requirements Document §4.10)', () 
       grouping: null,
       columns: null,
     });
+  });
+
+  it('given a column removed into another, when read, then it names that column (UC-30 step 3)', () => {
+    // Arrange
+    const made = writeBoardColumnRecord({ project: PROJECT, name: 'Review', position: 1.5 }, 5);
+
+    // Act
+    const removed = changeRecord(made, { removedInto: 'c-done' }, 9);
+
+    // Assert
+    expect(readBoardColumnRecord(removed)).toEqual({
+      project: PROJECT,
+      name: 'Review',
+      position: 1.5,
+      removedInto: 'c-done',
+    });
+  });
+
+  it('given a column made, renamed, then removed, when its times are read, then it was made when its project was written and removed when it was removed', () => {
+    // Arrange
+    const made = writeBoardColumnRecord({ project: PROJECT, name: 'Review', position: 1 }, 5);
+    const renamed = changeRecord(made, { name: 'Checking' }, 7);
+
+    // Act
+    const removed = changeRecord(renamed, { removedInto: 'c-done' }, 9);
+
+    // Assert
+    expect(readBoardColumnTimes(made)).toEqual({ madeAt: 5, removedAt: null });
+    expect(readBoardColumnTimes(renamed)).toEqual({ madeAt: 5, removedAt: null });
+    expect(readBoardColumnTimes(removed)).toEqual({ madeAt: 5, removedAt: 9 });
+    expect(readBoardColumnTimes(changeRecord(removed, { removedInto: null }, 11))).toEqual({
+      madeAt: 5,
+      removedAt: null,
+    });
+    expect(readBoardColumnTimes(new TextEncoder().encode('not a record'))).toBeNull();
   });
 });

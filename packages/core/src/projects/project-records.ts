@@ -12,7 +12,11 @@ import { readFieldRecord, writeFieldRecord, type FieldRecord } from '../sync/fie
 // nothing of it.
 //
 //   project        kind ('Normal' | 'Issue', never changed: FR-PJ-12), name, key, contentKeyId, inbox, createdAt (ms)
-//   board-column   project (its project's item id), name, position (0 for the first; the last holds what is done)
+//   board-column   project (its project's item id, written once: its time is when the column was made), name,
+//                  position (a real number, the first lowest; the last holds what is done; ties by item id), and
+//                  removedInto (UC-30: the column its work items went to when it was removed; absent or null while it is
+//                  on the board, its time when it was removed). A removed column is not trashed (§8): its record stays,
+//                  so a work item another device moved into it offline still finds where to go.
 //   view           project, name, type ('List' | 'Table' | 'Board' | 'Roadmap'), position, filters, sorting, grouping,
 //                  columns (null until a view has them, UC-66)
 //   issue-counter  project, nextNumber (from 1; changed only by conditional upload, FR-SY-23, UC-61)
@@ -66,8 +70,19 @@ export interface BoardColumnRecord {
   /** The project's item id. */
   project: string;
   name: string;
-  /** Its place among the board's columns, the first lowest: new work items go to the first, done ones to the last. */
+  /**
+   * Its place among the board's columns, the first lowest: new work items go to the first, done ones to the last. A real
+   * number, so a column moves between two others by changing its own position alone (UC-30); ties go by item id.
+   */
   position: number;
+  /** The column its work items went to when it was removed (UC-30 step 3); null, or absent when written, while on the board. */
+  removedInto?: string | null;
+}
+
+/** When a board column was made and, while it is removed, when it was: the times of its fields. */
+export interface BoardColumnTimes {
+  madeAt: number;
+  removedAt: number | null;
 }
 
 /** What a view's record says (§4.10 View): its filters, sorting, grouping and table columns are UC-66's. */
@@ -160,7 +175,26 @@ export function readBoardColumnRecord(body: Uint8Array): BoardColumnRecord | nul
     return null;
   }
   const { project, name, position } = values;
-  return isText(project) && isText(name) && isNumber(position) ? { project, name, position } : null;
+  const removedInto = values.removedInto ?? null;
+  if (!isText(project) || !isText(name) || !isNumber(position) || (removedInto !== null && !isText(removedInto))) {
+    return null;
+  }
+  return { project, name, position, removedInto };
+}
+
+/**
+ * When a board column's record was made, the time of its `project` field, which no change rewrites, and when it was
+ * removed, the time of its `removedInto` field while it names a column: what settles two columns of one name and two
+ * removals that would leave too few columns (UC-30). Null when the body is no record.
+ */
+export function readBoardColumnTimes(body: Uint8Array): BoardColumnTimes | null {
+  const record = readFieldRecord(body);
+  const made = record?.fields.project;
+  if (record === null || made === undefined) {
+    return null;
+  }
+  const removed = record.fields.removedInto;
+  return { madeAt: made.t, removedAt: removed === undefined || removed.v === null ? null : removed.t };
 }
 
 export function writeViewRecord(record: ViewRecord, at: number): Uint8Array {
