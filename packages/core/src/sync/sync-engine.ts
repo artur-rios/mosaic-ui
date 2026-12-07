@@ -20,11 +20,20 @@ import type { LiveConnection, Unsubscribe } from '../remotes/live-connection';
 import type { ItemRevision, Remote } from '../remotes/remote';
 import { randomUuid } from '../vault/content-keys';
 import { conflictCopyDate, conflictCopyPath } from '../notes/conflict-copies';
+import { freeEntryName } from '../notes/entry-names';
 import { decryptItem, encryptItem, encryptedItemSize, ItemUnreadableError, type ItemPlaintext } from './item-envelope';
 import { BUILT_IN_ITEM_KINDS, mergeItems, mergeTrashedAt, overruledDeletion, type ItemKinds } from './item-merge';
 import { checkRevision } from './revision-check';
 import { signRevision } from './revision-signature';
-import type { DownloadRejection, LocalItem, LocalItemState, SyncItems, UploadFailure } from './sync-items';
+import {
+  NAME_ONLY_BASE_KINDS,
+  VAULT_FILE_KINDS,
+  type DownloadRejection,
+  type LocalItem,
+  type LocalItemState,
+  type SyncItems,
+  type UploadFailure,
+} from './sync-items';
 
 /** The content keys this device holds: every one on a full device, its projects' on an agent device. */
 export interface ContentKeyRing {
@@ -123,6 +132,12 @@ export interface ConflictCopyInput {
 }
 
 /** Another device's change was applied to an item, or merged into this device's (UC-15 step 4, AF-01). */
+/**
+ * Who changed or deleted an item, when no device of the account can be named: a change signed by a device no longer
+ * listed, or a permanent deletion, which no device signs (UC-52).
+ */
+export const ANOTHER_DEVICE = 'another device';
+
 export interface RemoteChange {
   itemId: string;
   kind: string;
@@ -144,6 +159,13 @@ export interface RemoteChange {
    * out of it. Absent otherwise.
    */
   deleted?: true;
+  /**
+   * Set when the item was deleted permanently on another device while this device held it out of the Trash with a
+   * change to its body or name not uploaded yet (UC-52, FR-SY-27): the id of the item deleted, which this one, a new
+   * item holding that change, replaces; `cameBack` is true. `by` names the device that deleted it when known, and is
+   * ANOTHER_DEVICE otherwise. Absent otherwise.
+   */
+  keptFrom?: string;
 }
 
 /**
@@ -318,6 +340,8 @@ export class SyncEngine {
   private readonly pushDelayMs: number;
   private readonly conflictRetries: number;
   private readonly newId: () => string;
+  /** The content keys of the items removed here as deleted permanently since this engine started (FR-SY-27). */
+  private readonly deletedKeys = new Map<string, string>();
   private readonly listeners = new Set<(state: SyncState) => void>();
   private readonly remoteListeners = new Set<(change: RemoteChange) => void>();
   private readonly refusalListeners = new Set<(refusal: DeletionRefusal) => void>();
@@ -977,7 +1001,7 @@ export class SyncEngine {
     }
     this.sessionRejections.delete(revision.itemId);
     const signer = devices.devices.find((device) => device.id.toLowerCase() === revision.deviceId.toLowerCase());
-    return { plaintext, signer: signer?.name ?? 'another device' };
+    return { plaintext, signer: signer?.name ?? ANOTHER_DEVICE };
   }
 
   private async reject(itemId: string, local: LocalItem | null, rejection: DownloadRejection): Promise<void> {
@@ -1233,31 +1257,93 @@ export class SyncEngine {
   }
 
   /**
+   * The content key of an item this device removed as deleted permanently on another device since the engine started
+   * (UC-52): what a change still waiting in an editor, kept as a new item (FR-SY-27), is encrypted with, as the item
+   * was. Null when no such item was removed.
+   */
+  contentKeyOfDeleted(itemId: string): string | null {
+    return this.deletedKeys.get(itemId) ?? null;
+  }
+
+  /**
    * Removes an item another device deleted permanently, or the purge did (UC-52, UC-53): from the Trash here, or from
-   * the vault folder when it is out of the Trash here (restored here meanwhile: the deletion wins). A change of it still
-   * waiting is dropped. The listeners hear it, so an editor holding it closes.
+   * the vault folder when it is out of the Trash here. A note, drawing or file held here out of the Trash with a change
+   * to its body or name not uploaded yet is kept instead, as a new item (FR-SY-27): a new id, the same kind, content key
+   * and path, numbered when another item has taken that path since, waiting to upload like any new file; the deleted
+   * item stays deleted. Without such a change, the item goes, and any other change of it waiting is dropped. The
+   * listeners hear either, so an editor holding it closes, or follows the kept item.
    */
   private async removeDeleted(itemId: string): Promise<void> {
     const items = await this.options.items();
-    const removed = await this.locked(itemId, async () => {
+    const { removed, kept } = await this.locked(itemId, async () => {
       const local = await items.get(itemId);
-      if (local !== null) {
-        await items.remove(itemId);
+      if (local === null) {
+        return { removed: null, kept: null };
       }
-      return local;
+      const keep = changedHere(local) ? await this.keptItem(items, local) : null;
+      await items.remove(itemId);
+      if (keep !== null) {
+        await items.put(keep);
+      }
+      return { removed: local, kept: keep };
     });
     this.failureDetails.delete(itemId);
+    if (removed !== null) {
+      this.deletedKeys.set(itemId, removed.contentKeyId);
+    }
+    if (kept !== null) {
+      await this.publish({ pending: await items.countPending() });
+      this.schedulePush();
+      this.heard({
+        itemId: kept.itemId,
+        kind: kept.kind,
+        name: kept.name,
+        by: ANOTHER_DEVICE,
+        trashed: false,
+        cameBack: true,
+        keptFrom: itemId,
+      });
+      return;
+    }
     if (removed !== null && removed.deleting !== true) {
       this.heard({
         itemId,
         kind: removed.kind,
         name: removed.name,
-        by: 'another device',
+        by: ANOTHER_DEVICE,
         trashed: true,
         cameBack: false,
         deleted: true,
       });
     }
+  }
+
+  /**
+   * The new item a change deleted permanently elsewhere is kept as (FR-SY-27, `removeDeleted`): its path, or the first
+   * numbered name free there when another item holds that path now.
+   */
+  private async keptItem(items: SyncItems, local: LocalItem): Promise<LocalItem> {
+    const folder = local.name.slice(0, local.name.lastIndexOf('/') + 1);
+    // Only the items out of the Trash hold a path: one in the Trash under the same name does not take it.
+    const siblings = (await items.all())
+      .filter((item) => item.itemId !== local.itemId && item.trashedAt === null)
+      .map((item) => item.name)
+      .filter((name) => name.startsWith(folder) && !name.slice(folder.length).includes('/'))
+      .map((name) => name.slice(folder.length));
+    return {
+      itemId: this.newId(),
+      kind: local.kind,
+      contentKeyId: local.contentKeyId,
+      name: folder + freeEntryName(local.name.slice(folder.length), siblings),
+      body: local.body.slice(),
+      trashedAt: null,
+      revision: null,
+      base: null,
+      pending: true,
+      changedAt: this.clock.now(),
+      rejection: null,
+      failure: null,
+    };
   }
 
   /** After a stale upload: the current revision, merged into the waiting change; null when it cannot be. */
@@ -1355,4 +1441,21 @@ export class SyncEngine {
       await items.put({ ...((await items.get(local.itemId)) ?? local), failure });
     });
   }
+}
+
+/**
+ * Whether `local`, a note, drawing or file, is held here out of the Trash with a change to its body or name not uploaded
+ * yet: what a permanent deletion made elsewhere does not take away (FR-SY-27). A restoring alone, or a change waiting
+ * for the Trash, is not. A drawing's or a file's merge base keeps only its name, so a change of one restored here is
+ * taken for the restoring alone.
+ */
+function changedHere(local: LocalItem): boolean {
+  if (!VAULT_FILE_KINDS.has(local.kind) || !local.pending || local.deleting === true || local.trashedAt !== null) {
+    return false;
+  }
+  const { base } = local;
+  if (base?.name !== local.name) {
+    return true;
+  }
+  return NAME_ONLY_BASE_KINDS.has(local.kind) ? base.trashedAt == null : !sameBytes(base.body, local.body);
 }

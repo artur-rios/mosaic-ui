@@ -33,6 +33,7 @@ import {
   checkFolderPath,
   checkNoteName,
   FolderNameInvalidError,
+  freeEntryName,
   isNotePath,
   noteTitle,
   sameEntryName,
@@ -216,11 +217,22 @@ export interface SaveDrawingInput {
  * nothing was drawn, so the change is taken as it is (`reloaded`); or both changed, so the file keeps what was drawn and
  * the other version is a conflict copy beside it (`conflict-copy`, FR-SY-07). `bytes` is the file as it is now.
  */
+/** The new item a change met by a permanent deletion was kept as (UC-52, FR-SY-27). */
+export interface KeptAfterDeletion {
+  itemId: string;
+  path: string;
+}
+
 export interface DrawingSaveResult {
   outcome: 'unchanged' | 'saved' | 'reloaded' | 'conflict-copy';
   bytes: Uint8Array;
   /** The conflict copy's path, when one was made. */
   conflictCopy?: string;
+  /**
+   * Set when the item was deleted permanently on another device since it was opened (UC-52, FR-SY-27): the change was
+   * kept as a new item, at the path it had or at a numbered name free there; the editor follows it.
+   */
+  kept?: KeptAfterDeletion;
 }
 
 /** A drawing of the vault (FR-CL-02: drawings are listed): its path, and its item (null for a file another app wrote). */
@@ -262,6 +274,11 @@ export interface NoteSaveResult {
   document: NoteDocument;
   /** The conflict copy's path, when one was made. */
   conflictCopy?: string;
+  /**
+   * Set when the item was deleted permanently on another device since it was opened (UC-52, FR-SY-27): the change was
+   * kept as a new item, at the path it had or at a numbered name free there; the editor follows it.
+   */
+  kept?: KeptAfterDeletion;
 }
 
 /** Why a note's file could not be written (UC-19 AF-02). */
@@ -396,7 +413,7 @@ export interface NotesOptions {
    * when it last refused an item as too large, which an attachment is checked against too (UC-23 AF-01).
    */
   sync: Pick<SyncEngine, 'save' | 'rename' | 'item' | 'setTrashed' | 'saveConflictCopy' | 'deletePermanently'> &
-    Partial<Pick<SyncEngine, 'knownItemLimit'>>;
+    Partial<Pick<SyncEngine, 'knownItemLimit' | 'contentKeyOfDeleted'>>;
   /**
    * The account's item limit, as its details last said it (UC-07, FR-AC-14: AccountView.itemLimit), which a file added
    * to a note is checked against before it is copied (UC-23 AF-01); null while not known (offline before any was read,
@@ -793,6 +810,10 @@ export class Notes {
     try {
       for (let attempt = 1; ; attempt++) {
         try {
+          const kept = itemId === null ? null : await this.keptAfterDeletion(DRAWING_KIND, itemId, path, base, next);
+          if (kept !== null) {
+            return { outcome: 'saved', bytes: next, kept };
+          }
           if (itemId !== null && (await this.drawnOutOfTrash(itemId, path, base, next))) {
             return { outcome: 'saved', bytes: next };
           }
@@ -809,6 +830,38 @@ export class Notes {
       }
       throw new DrawingWriteFailedError(noteWriteProblemOf(error), { cause: error });
     }
+  }
+
+  /**
+   * A change to a note or drawing deleted permanently on another device since it was opened here (UC-52, FR-SY-27): it
+   * is kept as a new item of `kind`, in the content key the deleted item used, at `path`, or at the first numbered name
+   * free there when a file or folder holds that path now, waiting to upload like any new file. Null when the item is
+   * still held here, or nothing was changed.
+   */
+  private async keptAfterDeletion(
+    kind: string,
+    itemId: string,
+    path: string,
+    base: Uint8Array,
+    next: Uint8Array,
+  ): Promise<KeptAfterDeletion | null> {
+    if (sameBytes(next, base) || (await this.options.sync.item(itemId)) !== null) {
+      return null;
+    }
+    const vault = await this.options.vault();
+    const paths = (await vault.list()).map((entry) => entry.path);
+    const folders = (await (await this.options.items()).folders()).map((each) => each.path);
+    const slash = path.lastIndexOf('/');
+    const folder = slash === -1 ? '' : path.slice(0, slash);
+    const name = freeEntryName(path.slice(slash + 1), namesIn(folder, [...paths, ...folders]));
+    const contentKeyId = this.options.sync.contentKeyOfDeleted?.(itemId) ?? null;
+    const item = await this.options.sync.save({
+      kind,
+      name: folder === '' ? name : `${folder}/${name}`,
+      body: next,
+      ...(contentKeyId === null ? {} : { contentKeyId }),
+    });
+    return { itemId: item.itemId, path: item.name };
   }
 
   /**
@@ -961,6 +1014,11 @@ export class Notes {
     try {
       for (let attempt = 1; ; attempt++) {
         try {
+          const kept =
+            itemId === null ? null : await this.keptAfterDeletion('note', itemId, path, base.bytes, next.bytes);
+          if (kept !== null) {
+            return { outcome: 'saved', document: next, kept };
+          }
           const back = itemId === null ? null : await this.saveOutOfTrash(itemId, path, base, next, by);
           if (back !== null) {
             return back;

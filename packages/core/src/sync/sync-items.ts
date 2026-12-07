@@ -98,7 +98,7 @@ export const VAULT_FILE_KINDS: ReadonlySet<string> = new Set(['note', ATTACHMENT
  * notes): a file merges by keeping both versions (UC-16 AF-01), never by its bytes, so a second copy of them, perhaps
  * of many megabytes, would only weigh on the database.
  */
-const NAME_ONLY_BASE_KINDS: ReadonlySet<string> = new Set([ATTACHMENT_KIND, DRAWING_KIND]);
+export const NAME_ONLY_BASE_KINDS: ReadonlySet<string> = new Set([ATTACHMENT_KIND, DRAWING_KIND]);
 
 /**
  * The kind of a folder the User made (UC-20): an item named by the folder's path, with no body, so that an empty folder
