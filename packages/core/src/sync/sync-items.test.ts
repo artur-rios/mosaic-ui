@@ -76,6 +76,21 @@ describe.each<[string, (store: RecordStore) => SyncItems]>([
     expect((await items.get(ITEM.itemId))?.base).toEqual(synced.base);
   });
 
+  it('given a waiting change that overruled a deletion, when put and read back, then it still says so until it is put without (FR-SY-27)', async () => {
+    // Arrange
+    const items = make(store);
+    const waiting: LocalItem = { ...ITEM, revision: '4', pending: true, overruledDeletion: true };
+
+    // Act
+    await items.put(waiting);
+    const kept = await items.get(ITEM.itemId);
+    await items.put({ ...waiting, overruledDeletion: false, pending: false });
+
+    // Assert
+    expect(kept?.overruledDeletion).toBe(true);
+    expect((await items.get(ITEM.itemId))?.overruledDeletion ?? false).toBe(false);
+  });
+
   it('given items, when one is put again, then it replaces the first and the list holds each once by change', async () => {
     const items = make(store);
     const later = {

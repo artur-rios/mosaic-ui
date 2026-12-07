@@ -8,6 +8,10 @@ import { NONCE_BYTES } from '../vault/vault-crypto';
 //
 //   0x01 ‖ nonce (24 bytes) ‖ XChaCha20-Poly1305-IETF(plaintext, additional data, nonce, content key)
 //   plaintext       = header length (4 bytes, big-endian) ‖ header (UTF-8 JSON {"kind","name"}) ‖ body
+//
+// The header adds "overruledDeletion": true to a change that brought the item back out of another device's Trash
+// (FR-SY-27), so the devices holding it there tell a change that won over the deletion from a restoring (UC-51);
+// a reader that knows nothing of it ignores it, and the format stays 1.
 //   additional data = UTF-8 of "mosaic:item:<item id>:<content key id>:1", the identifiers in lowercase
 //
 // The additional data binds the ciphertext to its item and its content key: a remote that moved one item's content
@@ -24,6 +28,19 @@ export interface ItemPlaintext {
   /** Its name, as the User sees it: encrypted with the content (FR-SY-03). */
   name: string;
   body: Uint8Array;
+  /** Whether this change brought the item back out of another device's Trash (FR-SY-27). Absent: it did not. */
+  overruledDeletion?: boolean;
+}
+
+/** The header's bytes: the kind and the name, and whether the change overruled a deletion only when it did. */
+function headerOf(item: ItemPlaintext): Uint8Array {
+  return utf8(
+    JSON.stringify(
+      item.overruledDeletion === true
+        ? { kind: item.kind, name: item.name, overruledDeletion: true }
+        : { kind: item.kind, name: item.name },
+    ),
+  );
 }
 
 /** An item's content that its content key does not open: tampered with, moved under another item, or not Mosaic's. */
@@ -43,7 +60,7 @@ export function itemAdditionalData(itemId: string, contentKeyId: string): Uint8A
  * quota (FR-SY-13, FR-SY-14).
  */
 export function encryptedItemSize(item: ItemPlaintext): number {
-  const header = utf8(JSON.stringify({ kind: item.kind, name: item.name }));
+  const header = headerOf(item);
   return 1 + NONCE_BYTES + TAG_BYTES + HEADER_LENGTH_BYTES + header.length + item.body.length;
 }
 
@@ -55,7 +72,7 @@ export async function encryptItem(
   item: ItemPlaintext,
 ): Promise<Uint8Array> {
   const sodium = await loadSodium();
-  const header = utf8(JSON.stringify({ kind: item.kind, name: item.name }));
+  const header = headerOf(item);
   const plaintext = new Uint8Array(HEADER_LENGTH_BYTES + header.length + item.body.length);
   new DataView(plaintext.buffer).setUint32(0, header.length, false);
   plaintext.set(header, HEADER_LENGTH_BYTES);
@@ -105,7 +122,7 @@ export async function decryptItem(
       new TextDecoder('utf-8', { fatal: true }).decode(
         plaintext.subarray(HEADER_LENGTH_BYTES, HEADER_LENGTH_BYTES + length),
       ),
-    ) as { kind?: unknown; name?: unknown };
+    ) as { kind?: unknown; name?: unknown; overruledDeletion?: unknown };
     if (
       typeof header.kind !== 'string' ||
       typeof header.name !== 'string' ||
@@ -113,7 +130,10 @@ export async function decryptItem(
     ) {
       throw new TypeError("The item's header is not Mosaic's.");
     }
-    return { kind: header.kind, name: header.name, body: plaintext.slice(HEADER_LENGTH_BYTES + length) };
+    const body = plaintext.slice(HEADER_LENGTH_BYTES + length);
+    return header.overruledDeletion === true
+      ? { kind: header.kind, name: header.name, body, overruledDeletion: true }
+      : { kind: header.kind, name: header.name, body };
   } catch (error) {
     throw new ItemUnreadableError({ cause: error });
   }

@@ -30,6 +30,36 @@ describe('item envelope', () => {
     expect(item).toEqual({ kind: 'note', name: 'Groceries.md', body });
   });
 
+  it('given a change that overruled a deletion (FR-SY-27), when encrypted and decrypted, then it still says so, and its size is known before', async () => {
+    // Arrange
+    const key = await randomKey();
+    const item = { kind: 'note', name: 'Groceries.md', body: TEXT.encode('- milk\n'), overruledDeletion: true };
+
+    // Act
+    const content = await encryptItem(key, ITEM, KEY_ID, item);
+
+    // Assert
+    expect(await decryptItem(key, ITEM, KEY_ID, content)).toStrictEqual(item);
+    expect(encryptedItemSize(item)).toBe(content.length);
+  });
+
+  it('given an item that overruled no deletion, when encrypted and decrypted, then nothing says it did, and its header is the kind and the name only', async () => {
+    // Arrange
+    const key = await randomKey();
+    const item = { kind: 'note', name: 'Groceries.md', body: TEXT.encode('- milk\n'), overruledDeletion: false };
+
+    // Act
+    const content = await encryptItem(key, ITEM, KEY_ID, item);
+
+    // Assert
+    expect(await decryptItem(key, ITEM, KEY_ID, content)).toStrictEqual({
+      kind: 'note',
+      name: 'Groceries.md',
+      body: item.body,
+    });
+    expect(content.length).toBe(encryptedItemSize({ kind: 'note', name: 'Groceries.md', body: item.body }));
+  });
+
   it('given an encrypted item, when read, then neither its name nor its body appears in it', async () => {
     const key = await randomKey();
 

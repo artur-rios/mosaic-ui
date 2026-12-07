@@ -40,6 +40,11 @@ export interface LocalItem {
   base: { name: string; body: Uint8Array; trashedAt?: Date | null } | null;
   /** Whether a change waits to upload. */
   pending: boolean;
+  /**
+   * Whether the change waiting to upload brought the item back out of another device's Trash, this device's change
+   * winning over its deletion (FR-SY-27): the upload says so, and a restoring (UC-51) is never this. Absent: it did not.
+   */
+  overruledDeletion?: boolean;
   changedAt: Date;
   rejection: DownloadRejection | null;
   failure: UploadFailure | null;
@@ -140,6 +145,7 @@ function fromRow(row: Row, body: Uint8Array): LocalItem {
     revision: row.revision,
     base: baseOf(row),
     pending: row.pending === 1,
+    ...(row.overruledDeletion === 1 ? { overruledDeletion: true } : {}),
     changedAt: new Date(row.changedAt),
     rejection: row.rejection as DownloadRejection | null,
     failure: row.failure as UploadFailure | null,
@@ -160,6 +166,7 @@ function toRow(item: LocalItem, filed: boolean): Row {
     baseBody: item.base === null ? null : NAME_ONLY_BASE_KINDS.has(item.kind) ? '' : toBase64(item.base.body),
     baseTrashedAt: item.base?.trashedAt?.getTime() ?? null,
     pending: item.pending ? 1 : 0,
+    overruledDeletion: item.overruledDeletion === true ? 1 : 0,
     changedAt: item.changedAt.getTime(),
     rejection: item.rejection,
     failure: item.failure,

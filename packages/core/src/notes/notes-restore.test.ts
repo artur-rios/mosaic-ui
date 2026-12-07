@@ -5,7 +5,7 @@ import type { AccountDevice } from '../devices/devices';
 import type { RecordStore } from '../storage/record-store';
 import { appSetting } from '../storage/schema';
 import type { VaultStore } from '../storage/vault-store';
-import { SyncEngine, type ContentKeyRing } from '../sync/sync-engine';
+import { SyncEngine, type ContentKeyRing, type RemoteChange } from '../sync/sync-engine';
 import { FOLDER_KIND, RecordStoreSyncItems } from '../sync/sync-items';
 import { FakeClock } from '../testing/fake-clock';
 import { createMemoryRecordStore } from '../testing/memory-record-store';
@@ -466,6 +466,35 @@ describe('restoring across devices (UC-51 step 3)', () => {
     );
     expect(stored.some((revision) => decoder.decode(revision?.content).includes('roadmap'))).toBe(false);
     expect(stored.every((revision) => revision?.trashedAt === null)).toBe(true);
+  });
+
+  it('given a note restored with a numbered name on one device (AF-01), when the device holding it in its Trash syncs, then it is back at that name, and nothing says it was edited after its deletion', async () => {
+    // Arrange
+    const shared = await sharedVault();
+    const a = await device(shared, 'Laptop');
+    const b = await device(shared, 'Phone');
+    await write(a, 'Plan.md', 'the plan\n');
+    await a.notes.trash('Plan.md');
+    await write(a, 'Plan.md', 'a new plan\n');
+    await a.engine.sync();
+    await b.engine.sync();
+    expect((await b.notes.trashEntries()).length).toBe(1);
+    const heard: RemoteChange[] = [];
+    b.engine.onRemoteChange((change) => heard.push(change));
+
+    // Act
+    const restored = await a.notes.restore('Plan.md');
+    await a.engine.sync();
+    await b.engine.sync();
+
+    // Assert
+    expect(restored.path).toBe('Plan 1.md');
+    expect(await files(b)).toEqual(['Plan 1.md', 'Plan.md']);
+    await expectBack(b, 'Plan 1.md', 'the plan\n');
+    expect(heard.filter((change) => change.name === 'Plan 1.md')).toEqual([
+      expect.objectContaining({ trashed: false, cameBack: false, by: 'Laptop' }),
+    ]);
+    expect(heard.some((change) => change.cameBack)).toBe(false);
   });
 
   it.each([
