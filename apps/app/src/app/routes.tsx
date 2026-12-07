@@ -139,6 +139,7 @@ function DrawingRoute() {
       path={params.get('path')}
       theme={theme}
       exports={stores.imageExport}
+      onOpenDrawing={(copy) => void navigate(drawingPathOf(copy))}
       onClose={() => {
         // The first page this app opened has no page before it to go back to.
         void (location.key === 'default' ? navigate(NOTES_PATH, { replace: true }) : navigate(-1));

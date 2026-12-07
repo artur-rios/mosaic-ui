@@ -6,6 +6,7 @@ import {
   isMosaicError,
   parseDrawing,
   VaultFileNotFoundError,
+  type ConflictCopy,
   type DrawingSaveResult,
   type DrawingScene,
   type Notes,
@@ -54,6 +55,13 @@ export interface DrawingState {
   trashedBy: string | null;
   /** Why putting the drawing in the Trash failed; null when it did not. */
   trashProblem: DrawingSaveFailure | null;
+  /** The drawing's conflict copies beside it (UC-16 AF-01), the earliest first. */
+  copies: ConflictCopy[];
+  /**
+   * Deletes the conflict copy at `path` to the Trash (UC-16 step 4, UC-50); the drawing's mark goes with its last copy.
+   * Answers whether it went.
+   */
+  deleteCopy: (path: string) => Promise<boolean>;
   /** Opens the drawing at `path`, the one open before saved first. */
   open: (path: string) => Promise<void>;
   /**
@@ -79,6 +87,8 @@ export interface DrawingState {
    * saves nothing.
    */
   current: () => DrawingScene | null;
+  /** Reads the open drawing's conflict copies again: another device's change may have made or deleted one. */
+  refreshCopies: () => Promise<void>;
   forget: () => void;
 }
 
@@ -125,6 +135,7 @@ const CLOSED = {
   notice: null,
   trashedBy: null,
   trashProblem: null,
+  copies: [],
 } as const satisfies Partial<DrawingState>;
 
 /**
@@ -152,6 +163,21 @@ export function createDrawingStore({ notes, sync, saveDelayMs = 1000 }: DrawingS
       return chain;
     };
 
+    /** Reads the open drawing's conflict copies again (UC-16 step 2): none shown when they cannot be read. */
+    const readCopies = async () => {
+      const { path } = get();
+      const turn = opening;
+      if (notes === null || path === null) {
+        return;
+      }
+      const copies = await notes()
+        .conflictCopies(path)
+        .catch(() => []);
+      if (turn === opening && get().path === path) {
+        set({ copies });
+      }
+    };
+
     const settle = (result: DrawingSaveResult, by: string | undefined) => {
       base = result.bytes;
       const waiting = pending !== null;
@@ -166,6 +192,7 @@ export function createDrawingStore({ notes, sync, saveDelayMs = 1000 }: DrawingS
           break;
         case 'conflict-copy':
           set({ notice: { kind: 'conflict-copy', by: by ?? 'another app', copy: result.conflictCopy ?? '' } });
+          void readCopies();
           break;
         default:
           break;
@@ -244,6 +271,7 @@ export function createDrawingStore({ notes, sync, saveDelayMs = 1000 }: DrawingS
           base = opened.bytes;
           itemId = opened.itemId;
           set((state) => ({ status: 'ready', scene: opened.scene, sceneSeq: state.sceneSeq + 1 }));
+          await readCopies();
         } catch (error) {
           if (turn !== opening) {
             return;
@@ -309,6 +337,21 @@ export function createDrawingStore({ notes, sync, saveDelayMs = 1000 }: DrawingS
         return true;
       },
 
+      async deleteCopy(copy) {
+        if (notes === null) {
+          return false;
+        }
+        set({ trashProblem: null });
+        try {
+          await notes().trash(copy);
+        } catch (error) {
+          set({ trashProblem: failureOf(error) });
+          return false;
+        }
+        await readCopies();
+        return true;
+      },
+
       receive(change) {
         const { path } = get();
         if (path === null || get().status !== 'ready' || (change.itemId !== itemId && change.name !== path)) {
@@ -351,6 +394,8 @@ export function createDrawingStore({ notes, sync, saveDelayMs = 1000 }: DrawingS
         }
       },
 
+      refreshCopies: readCopies,
+
       forget() {
         reset();
       },
@@ -359,6 +404,8 @@ export function createDrawingStore({ notes, sync, saveDelayMs = 1000 }: DrawingS
   sync?.onRemoteChange((change) => {
     if (change.kind === DRAWING_KIND) {
       store.getState().receive(change);
+      // Another device's copy of it may have come, or gone (UC-16).
+      void store.getState().refreshCopies();
     }
   });
   return store;

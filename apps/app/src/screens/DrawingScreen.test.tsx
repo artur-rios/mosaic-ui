@@ -389,3 +389,38 @@ describe('DrawingScreen exporting the drawing (UC-27, FR-DG-08)', () => {
     expect(screen.queryByRole('button', { name: 'Export the drawing' })).toBeNull();
   });
 });
+
+describe('DrawingScreen with a conflict copy (UC-16 AF-01)', () => {
+  const COPY = 'Sketches/Plan (conflict copy from Phone, 2026-12-05).excalidraw';
+
+  it('given a drawing with a conflict copy, when it opens, then the copy is said, and Open the copy and Delete the copy act on it', async () => {
+    // Arrange
+    await engine.save({ kind: 'drawing', name: COPY, body: emptyDrawing() });
+    const { drawingStore, user, view } = await shown();
+    const onOpenDrawing = vi.fn();
+    view.rerender(
+      <DrawingScreen
+        store={drawingStore}
+        path="Sketches/Plan.excalidraw"
+        theme="light"
+        onClose={vi.fn()}
+        onOpenDrawing={onOpenDrawing}
+        canvas={FakeCanvas}
+      />,
+    );
+    const copies = await screen.findByRole('region', { name: 'Conflict copies' });
+
+    // Act
+    await user.click(screen.getByRole('button', { name: 'Open the copy' }));
+    await user.click(screen.getByRole('button', { name: 'Delete the copy' }));
+
+    // Assert
+    expect(copies.textContent).toContain('Conflict copy from Phone, 2026-12-05');
+    expect(onOpenDrawing).toHaveBeenCalledWith(COPY);
+    await act(async () => {
+      await drawingStore.getState().flush();
+    });
+    expect(screen.queryByRole('region', { name: 'Conflict copies' })).toBeNull();
+    expect((await vault.list()).map((entry) => entry.path)).toEqual(['Sketches/Plan.excalidraw']);
+  });
+});
