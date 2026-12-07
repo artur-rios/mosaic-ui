@@ -27,13 +27,14 @@ function describeKind(entry: TrashEntry): string {
   return holds === '' ? 'Empty folder' : `Folder with ${holds}`;
 }
 
-/** How long the entry stays (FR-TR-02): the days left by the User's calendar, the purge day itself, or past it. */
+/** How long the entry stays (FR-TR-02): the days left by the User's calendar, its last day, or past it. */
 function describeTimeLeft(entry: TrashEntry, now: Date, timeZone: string | undefined): string {
   const left = trashTimeLeft(entry.trashedAt, now, timeZone);
   if (left.expired) {
     return 'Purged soon';
   }
-  return left.daysLeft === 0 ? 'Purged today' : `${plural(left.daysLeft, 'day')} left`;
+  // The purge runs once a day (UC-53), so an entry whose 30 days end today may go only tomorrow: its last day.
+  return left.daysLeft === 0 ? 'Last day' : `${plural(left.daysLeft, 'day')} left`;
 }
 
 /** What the last restoring brought back (step 3), and the files numbered because their names were taken (AF-01). */

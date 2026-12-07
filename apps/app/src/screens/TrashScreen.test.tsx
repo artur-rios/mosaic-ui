@@ -95,7 +95,7 @@ describe('TrashScreen (UC-51)', () => {
 
   it.each([
     [29, '1 day left'],
-    [29.9, 'Purged today'],
+    [29.9, 'Last day'],
     [30, 'Purged soon'],
     [45, 'Purged soon'],
   ])('given an entry %s days after its deletion, when shown, then says %s', (days, said) => {
