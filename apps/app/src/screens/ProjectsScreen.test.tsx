@@ -237,3 +237,22 @@ describe('ProjectsScreen and projects that came back (UC-31, FR-SY-27)', () => {
     expect(clearCameBack).toHaveBeenCalledOnce();
   });
 });
+
+describe('ProjectsScreen counting tasks (UC-32)', () => {
+  it('given open tasks in a project, when shown, then it says how many, in the singular for one', async () => {
+    // Arrange
+    await device.projects.create({ kind: 'Normal', name: 'Home' });
+    await device.projects.create({ kind: 'Normal', name: 'Work' });
+    await device.workItems.createTask({ project: 'home', title: 'Paint' });
+    await device.workItems.createTask({ project: 'work', title: 'Plan' });
+    await device.workItems.createTask({ project: 'work', title: 'Review' });
+
+    // Act
+    show();
+
+    // Assert
+    const list = await screen.findByRole('list', { name: 'Projects' });
+    expect(within(list).getByRole('listitem', { name: 'Home' }).textContent).toContain('1 open work item');
+    expect(within(list).getByRole('listitem', { name: 'Work' }).textContent).toContain('2 open work items');
+  });
+});

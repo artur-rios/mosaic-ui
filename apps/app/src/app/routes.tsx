@@ -179,7 +179,15 @@ function BoardRoute() {
     (inbox: string | null) => void navigate(inbox === null ? PROJECTS_PATH : projectPathOf(inbox), { replace: true }),
     [navigate],
   );
-  return <BoardScreen store={stores.board} projectKey={key} onKeyChanged={onKeyChanged} onDeleted={onDeleted} />;
+  return (
+    <BoardScreen
+      store={stores.board}
+      taskStore={stores.tasks}
+      projectKey={key}
+      onKeyChanged={onKeyChanged}
+      onDeleted={onDeleted}
+    />
+  );
 }
 
 function TrashRoute() {

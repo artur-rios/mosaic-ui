@@ -13,7 +13,9 @@ import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
 import type { BoardProblem, BoardState } from '../stores/board-store';
+import type { TaskState } from '../stores/task-store';
 import { ProjectFormField } from './ProjectFormField';
+import { TaskCard, TaskForm } from './TaskForm';
 
 const KIND_NAMES = { Normal: 'Normal project', Issue: 'Issue project' } as const;
 
@@ -357,6 +359,7 @@ function BoardColumnItem({
   const moveColumn = useStore(store, (state) => state.moveColumn);
   const removeColumn = useStore(store, (state) => state.removeColumn);
   const clearColumnProblem = useStore(store, (state) => state.clearColumnProblem);
+  const tasks = useStore(store, (state) => state.tasks.get(column.id));
   const [form, setForm] = useState<'rename' | 'remove' | null>(null);
   const close = () => {
     clearColumnProblem();
@@ -452,14 +455,25 @@ function BoardColumnItem({
         ) : null}
       </div>
       {form === 'remove' ? <RemoveColumnForm store={store} column={column} columns={columns} onDone={close} /> : null}
-      <p className="board-empty">{workItemsText(column.workItems)}</p>
+      {tasks === undefined || tasks.length === 0 ? (
+        <p className="board-empty">{workItemsText(column.workItems)}</p>
+      ) : (
+        <ul aria-label={`Tasks in ${column.name}`} className="board-cards">
+          {tasks.map((task) => (
+            <li key={task.id}>
+              <TaskCard task={task} />
+            </li>
+          ))}
+        </ul>
+      )}
     </li>
   );
 }
 
 /**
  * A project's board (UC-28 step 4): its name, kind and key, and its columns, first to last, through its Board view
- * (FR-VW-02). The cards come with the work items (UC-32 to UC-34). Rename in its header renames the project or gives it
+ * (FR-VW-02), each with its tasks' cards in their places (UC-32). New task, on a normal project's board, opens the task
+ * form, which creates the task at the end of the first column (UC-32); an issue project's board holds issues. Rename in its header renames the project or gives it
  * another key (UC-29); once its key changes, here or on another device, `onKeyChanged` takes the board to its new
  * address, the old key addressing nothing. New column adds a column before the last one, until the board has 8 (UC-30,
  * AF-01), and each column is renamed, moved or removed from its own actions. Delete puts the project in the Trash with
@@ -468,11 +482,14 @@ function BoardColumnItem({
  */
 export function BoardScreen({
   store,
+  taskStore,
   projectKey,
   onKeyChanged,
   onDeleted,
 }: {
   store: StoreApi<BoardState>;
+  /** Creating tasks (UC-32): without it, the board offers no New task. */
+  taskStore?: StoreApi<TaskState>;
   projectKey: string;
   onKeyChanged?: (key: string) => void;
   onDeleted?: (inboxKey: string | null) => void;
@@ -491,6 +508,7 @@ export function BoardScreen({
   const askDelete = useStore(store, (state) => state.askDelete);
   const [renaming, setRenaming] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [creatingTask, setCreatingTask] = useState(false);
 
   useEffect(() => {
     void open(projectKey);
@@ -566,6 +584,25 @@ export function BoardScreen({
         )
       ) : (
         <DeleteProjectDialog key={deletion.project.id} store={store} deletion={deletion} onDeleted={onDeleted} />
+      )}
+      {taskStore === undefined || project.kind !== 'Normal' ? null : creatingTask ? (
+        <TaskForm
+          store={taskStore}
+          project={project.id}
+          onDone={() => {
+            setCreatingTask(false);
+          }}
+        />
+      ) : (
+        <button
+          type="button"
+          onClick={() => {
+            taskStore.getState().clear();
+            setCreatingTask(true);
+          }}
+        >
+          New task
+        </button>
       )}
       {columns.length < MAX_BOARD_COLUMNS ? (
         adding ? (

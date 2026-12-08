@@ -17,6 +17,7 @@ import {
   noPendingUploads,
   ProjectContentKeys,
   Projects,
+  WorkItems,
   RecordStoreContentKeyUploads,
   RecordStoreSyncItems,
   RecordStoreAccountCache,
@@ -173,6 +174,11 @@ export interface AppServices {
    * syncs as items, so there are none without a server, until UC-54 lets a vault be kept on the device.
    */
   readonly projects: (() => Projects) | null;
+  /**
+   * The projects' work items (UC-32): creating a task in a normal project or the Inbox, and the tasks of a board. Plugged
+   * into the projects, whose boards and deletions hold them; none without a server, as projects.
+   */
+  readonly workItems: (() => WorkItems) | null;
   /** Opens the vault's file at `path` with the system (UC-23 AF-03); null where the platform cannot. */
   readonly openFile: ((path: string) => Promise<void>) | null;
   /**
@@ -407,8 +413,33 @@ export function createAppServices({
           // A file larger than the account's item limit is refused before it is copied (UC-23 AF-01).
           ...(accountView === null ? {} : { itemLimit: () => accountView.itemLimit() }),
         });
-  // The vault's projects (UC-28), synced as records.
-  const vaultProjects = sync === null ? null : new Projects({ items: syncItems, sync, keys: projectKeys });
+  // The vault's projects (UC-28), synced as records, and their tasks (UC-32), which the projects' boards and deletions
+  // hold, and which link the vault folder's notes.
+  const vaultWorkItems: WorkItems | null =
+    sync === null
+      ? null
+      : new WorkItems({
+          items: syncItems,
+          sync,
+          keys: projectKeys,
+          projects: (): Projects => {
+            if (vaultProjects === null) {
+              throw new Error('The projects are not available here.');
+            }
+            return vaultProjects;
+          },
+          vault: vaultStore,
+        });
+  const vaultProjects: Projects | null =
+    sync === null || vaultWorkItems === null
+      ? null
+      : new Projects({
+          items: syncItems,
+          sync,
+          keys: projectKeys,
+          workItems: vaultWorkItems.board,
+          projectWorkItems: vaultWorkItems.project,
+        });
   // What signing out, closing the account or an ended session removes from the device's records: the account details
   // kept for the account screen, and the vault's sync records.
   const localData = [
@@ -519,6 +550,7 @@ export function createAppServices({
     sync,
     notes: notes === null ? null : () => notes,
     projects: vaultProjects === null ? null : () => vaultProjects,
+    workItems: vaultWorkItems === null ? null : () => vaultWorkItems,
     openFile:
       platform.openVaultFile === undefined
         ? null

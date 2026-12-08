@@ -11,6 +11,7 @@ import {
   Notes,
   VaultInbox,
   VaultKeyStore,
+  WorkItems,
   type BoardWorkItems,
   type ProjectWorkItems,
   type RemoteChange,
@@ -55,6 +56,8 @@ export class FakeProjectsSync {
 
 export interface ProjectsDevice {
   projects: Projects;
+  /** The projects' tasks (UC-32), plugged into the projects unless the test gave its own work items. */
+  workItems: WorkItems;
   /** The device's notes, over the same items and sync: its Trash holds both (UC-31). */
   notes: Notes;
   engine: SyncEngine;
@@ -66,8 +69,7 @@ export interface ProjectsDevice {
 
 /**
  * A device holding the vault's keys, or, with `agent`, an agent device's keys only; its boards' work items are
- * `workItems`, and its projects' `projectWorkItems` (UC-31), none when absent, until tasks (UC-32) and issues (UC-61)
- * exist.
+ * `workItems`, and its projects' `projectWorkItems` (UC-31), when given: otherwise its tasks (UC-32).
  */
 export async function projectsDevice({
   agent = false,
@@ -95,14 +97,24 @@ export async function projectsDevice({
     contentKeys: keys,
     device: () => Promise.resolve(null),
   });
+  const tasks: WorkItems = new WorkItems({
+    items: () => Promise.resolve(items),
+    sync: engine,
+    keys,
+    projects: () => projects,
+    vault: () => Promise.resolve(folder),
+  });
+  const fakes = workItems !== undefined || projectWorkItems !== undefined;
+  const projects: Projects = new Projects({
+    items: () => Promise.resolve(items),
+    sync: engine,
+    keys,
+    workItems: workItems ?? (fakes ? undefined : tasks.board),
+    projectWorkItems: projectWorkItems ?? (fakes ? undefined : tasks.project),
+  });
   return {
-    projects: new Projects({
-      items: () => Promise.resolve(items),
-      sync: engine,
-      keys,
-      ...(workItems === undefined ? {} : { workItems }),
-      ...(projectWorkItems === undefined ? {} : { projectWorkItems }),
-    }),
+    projects,
+    workItems: tasks,
     notes: new Notes({
       vault: () => Promise.resolve(folder),
       items: () => Promise.resolve(items),

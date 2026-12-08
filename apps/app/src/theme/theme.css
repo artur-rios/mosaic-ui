@@ -936,3 +936,52 @@ button:disabled {
   margin: 0;
   color: var(--mosaic-muted);
 }
+
+/* A task's card in its column (UC-32): its title, then what it has of its details. */
+.board-cards {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.task-card {
+  padding: 0.5rem;
+  border: 1px solid var(--mosaic-border);
+  border-radius: 0.375rem;
+}
+
+.task-card-title {
+  margin: 0;
+  font-size: 0.95rem;
+  overflow-wrap: anywhere;
+}
+
+.task-card-detail {
+  margin: 0.25rem 0 0;
+  font-size: 0.85rem;
+  color: var(--mosaic-muted);
+}
+
+.task-card-tags,
+.task-card-links {
+  list-style: none;
+  padding: 0;
+  margin: 0.25rem 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  font-size: 0.85rem;
+}
+
+.task-card-tags li {
+  padding: 0 0.375rem;
+  border-radius: 0.25rem;
+  background: var(--mosaic-border);
+}
+
+.task-form textarea {
+  width: 100%;
+  font: inherit;
+}

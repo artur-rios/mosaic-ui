@@ -1,0 +1,125 @@
+import {
+  isMosaicError,
+  LinkedNoteNotFoundError,
+  linkedNotePath,
+  TaskFieldError,
+  VaultLockedError,
+  type CreateTask,
+  type Notes,
+  type Task,
+  type TaskField,
+  type WorkItems,
+} from '@mosaic/core';
+import { createStore, type StoreApi } from 'zustand/vanilla';
+
+/** Why a task was not created: what to say, under the field it is about, or of the form (null). */
+export interface TaskFormProblem {
+  field: TaskField | null;
+  message: string;
+}
+
+export interface TaskState {
+  /** Whether tasks can be created here: not without a vault to sync, until UC-54. */
+  available: boolean;
+  /** Whether a task is being created. */
+  creating: boolean;
+  /** Why the last task was not created (AF-01 to AF-05). */
+  problem: TaskFormProblem | null;
+  /** The path of a linked note that does not exist, offered for creation (AF-04); null when none is. */
+  missingNote: string | null;
+  /**
+   * Creates the task `input` (UC-32 steps 2 and 3): in the project `input.project` names, by key or identifier, or the
+   * Inbox when it names none; answers the task, or null when refused, saying why.
+   */
+  create: (input: CreateTask) => Promise<Task | null>;
+  /** Creates the note offered (AF-04) at its path, then the task `input` again, linking it; null when refused. */
+  createMissingNote: (input: CreateTask) => Promise<Task | null>;
+  /** The form was closed or changed: its refusal is no longer said. */
+  clear: () => void;
+}
+
+export interface TaskStoreOptions {
+  workItems: (() => WorkItems) | null;
+  notes: (() => Notes) | null;
+  /** A task was created: what shows tasks reads them again. */
+  onCreated?: (task: Task) => void;
+  /** A note was created for a link (AF-04): the notes' tree shows it. */
+  onNoteCreated?: () => void;
+}
+
+const CREATING = {
+  locked: "The vault's keys are not on this device: unlock the vault to create a task.",
+  unavailable: 'The task cannot be created right now. Try again.',
+};
+
+function problemOf(error: unknown): TaskFormProblem {
+  if (error instanceof TaskFieldError) {
+    return { field: error.field, message: error.message };
+  }
+  if (error instanceof VaultLockedError) {
+    return { field: null, message: CREATING.locked };
+  }
+  return { field: null, message: isMosaicError(error) ? error.message : CREATING.unavailable };
+}
+
+/**
+ * Creating a task (UC-32): the form on a project's board creates it in that project; one for no project, as the
+ * dashboard's will be (UC-41), in the Inbox. One at a time; each refusal said under its field, and a linked note that
+ * does not exist offered for creation (AF-04).
+ */
+export function createTaskStore({ workItems, notes, onCreated, onNoteCreated }: TaskStoreOptions): StoreApi<TaskState> {
+  const store = createStore<TaskState>()((set, get) => {
+    async function creating(work: () => Promise<Task>): Promise<Task | null> {
+      if (get().creating) {
+        return null;
+      }
+      set({ creating: true, problem: null, missingNote: null });
+      try {
+        const task = await work();
+        onCreated?.(task);
+        return task;
+      } catch (error) {
+        set({
+          problem: problemOf(error),
+          missingNote: error instanceof LinkedNoteNotFoundError ? error.path : null,
+        });
+        return null;
+      } finally {
+        set({ creating: false });
+      }
+    }
+
+    return {
+      available: workItems !== null,
+      creating: false,
+      problem: null,
+      missingNote: null,
+
+      create(input) {
+        if (workItems === null) {
+          return Promise.resolve(null);
+        }
+        return creating(() => workItems().createTask(input));
+      },
+
+      createMissingNote(input) {
+        const missing = get().missingNote;
+        if (workItems === null || notes === null || missing === null) {
+          return Promise.resolve(null);
+        }
+        return creating(async () => {
+          const path = linkedNotePath(missing);
+          const at = path.lastIndexOf('/');
+          await notes().create({ name: path.slice(at + 1), folder: at === -1 ? '' : path.slice(0, at) });
+          onNoteCreated?.();
+          return workItems().createTask(input);
+        });
+      },
+
+      clear() {
+        set({ problem: null, missingNote: null });
+      },
+    };
+  });
+  return store;
+}

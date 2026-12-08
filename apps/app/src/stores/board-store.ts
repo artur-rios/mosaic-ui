@@ -10,6 +10,9 @@ import {
   type ProjectDeletion,
   type Projects,
   type RenameProject,
+  type Task,
+  type TaskBoard,
+  type WorkItems,
 } from '@mosaic/core';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
@@ -39,6 +42,8 @@ export interface BoardState {
   opened: string | null;
   /** The board open, once read; null before, or when it is not shown. */
   board: ProjectBoard | null;
+  /** The board's tasks by the column they show in, each column's in their places (UC-32); none before it is read. */
+  tasks: ReadonlyMap<string, readonly Task[]>;
   problem: BoardProblem | null;
   /** Whether the open project is being renamed. */
   renaming: boolean;
@@ -49,6 +54,8 @@ export interface BoardState {
    * again when its project has that key now, as once it was given it.
    */
   open: (key: string) => Promise<void>;
+  /** Reads the board open again, as after a task was created on it (UC-32). */
+  refresh: () => Promise<void>;
   /**
    * Renames the open project, gives it another key, or both (UC-29), then reads its board again; answers the project, or
    * null when refused, saying why.
@@ -94,6 +101,8 @@ export interface BoardState {
 
 export interface BoardStoreOptions {
   projects: (() => Projects) | null;
+  /** The projects' tasks (UC-32): a board shows none without them. */
+  workItems?: (() => WorkItems) | null;
   sync: ProjectsSyncSource | null;
 }
 
@@ -135,13 +144,20 @@ function columnProblemOf(error: unknown, action: ColumnAction, columnId: string 
   return { ...at, field: null, message: isMosaicError(error) ? error.message : CHANGING_COLUMNS.unavailable };
 }
 
+const NO_TASKS: ReadonlyMap<string, readonly Task[]> = new Map();
+
+/** The tasks of `board` by the column they show in. */
+function tasksByColumn(board: TaskBoard | null): ReadonlyMap<string, readonly Task[]> {
+  return board === null ? NO_TASKS : new Map(board.columns.map((column) => [column.id, column.tasks]));
+}
+
 /**
  * A project's board on screen (UC-28 step 4): its columns, first to last, through its Board view, renaming its project
- * (UC-29), adding, renaming, moving and removing its columns (UC-30), and deleting it to the Trash (UC-31). The cards come with the work items (UC-32 to
- * UC-34). Read again whenever a sync finished, by the project's identifier, so a board stays open when its project is
+ * (UC-29), adding, renaming, moving and removing its columns (UC-30), deleting it to the Trash (UC-31), and its tasks'
+ * cards in their columns (UC-32). Read again whenever a sync finished, by the project's identifier, so a board stays open when its project is
  * given another key on another device or settled under a numbered one, and shows the columns other devices changed.
  */
-export function createBoardStore({ projects, sync }: BoardStoreOptions): StoreApi<BoardState> {
+export function createBoardStore({ projects, workItems = null, sync }: BoardStoreOptions): StoreApi<BoardState> {
   let readings = 0;
   let projectId: string | null = null;
 
@@ -152,15 +168,21 @@ export function createBoardStore({ projects, sync }: BoardStoreOptions): StoreAp
     const reading = ++readings;
     try {
       const board = await projects().board(keyOrId);
+      const tasks = board === null || workItems === null ? null : await workItems().taskBoard(board.project.id);
       if (reading !== readings) {
         return;
       }
       projectId = board?.project.id ?? null;
-      store.setState(board === null ? { board: null, problem: { kind: 'not-found' } } : { board, problem: null });
+      store.setState(
+        board === null
+          ? { board: null, tasks: NO_TASKS, problem: { kind: 'not-found' } }
+          : { board, tasks: tasksByColumn(tasks), problem: null },
+      );
     } catch (error) {
       if (reading === readings) {
         store.setState({
           board: null,
+          tasks: NO_TASKS,
           problem: error instanceof VaultLockedError ? { kind: 'locked' } : { kind: 'unavailable' },
         });
       }
@@ -194,6 +216,7 @@ export function createBoardStore({ projects, sync }: BoardStoreOptions): StoreAp
     available: projects !== null,
     opened: null,
     board: null,
+    tasks: NO_TASKS,
     problem: null,
     renaming: false,
     renameProblem: null,
@@ -209,6 +232,7 @@ export function createBoardStore({ projects, sync }: BoardStoreOptions): StoreAp
       set({
         opened: key,
         board: null,
+        tasks: NO_TASKS,
         problem: null,
         renameProblem: null,
         columnProblem: null,
@@ -216,6 +240,12 @@ export function createBoardStore({ projects, sync }: BoardStoreOptions): StoreAp
         deleteProblem: null,
       });
       await read(key);
+    },
+
+    async refresh() {
+      if (projectId !== null) {
+        await read(projectId);
+      }
     },
 
     async rename(changes) {
@@ -313,6 +343,7 @@ export function createBoardStore({ projects, sync }: BoardStoreOptions): StoreAp
       set({
         opened: null,
         board: null,
+        tasks: NO_TASKS,
         problem: null,
         renaming: false,
         renameProblem: null,

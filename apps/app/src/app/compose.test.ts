@@ -18,6 +18,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { createAppServices, type AppServices } from '../platform/services';
 import { memoryPlatform } from '../platform/testing/memory-platform';
+import { projectsDevice } from '../stores/testing/projects';
 import { createAppContext } from './compose';
 
 function services(overrides: Partial<AppServices> = {}): AppServices {
@@ -1112,5 +1113,30 @@ describe('createAppContext: managing devices (UC-14)', () => {
 
     // Assert
     expect(context.stores.devices.getState().status).toMatchObject({ state: 'listed', list: { devices: [] } });
+  });
+
+  it('given a board open, when a task is created on it, then its card shows and the projects list counts it (UC-32)', async () => {
+    // Arrange
+    const device = await projectsDevice();
+    try {
+      await device.projects.create({ kind: 'Normal', name: 'Home' });
+      const context = createAppContext(
+        services({ projects: () => device.projects, workItems: () => device.workItems, notes: () => device.notes }),
+        { storage, systemPrefersDark: false },
+      );
+      await context.stores.projects.getState().load();
+      await context.stores.board.getState().open('home');
+
+      // Act
+      await context.stores.tasks.getState().create({ project: 'home', title: 'Paint' });
+
+      // Assert
+      await vi.waitFor(() => {
+        expect([...context.stores.board.getState().tasks.values()].flat().map((task) => task.title)).toEqual(['Paint']);
+        expect(context.stores.projects.getState().projects?.map((project) => project.openWorkItems)).toEqual([1]);
+      });
+    } finally {
+      device.close();
+    }
   });
 });

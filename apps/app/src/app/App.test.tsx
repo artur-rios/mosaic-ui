@@ -26,6 +26,7 @@ import { createThemeStore } from '../stores/theme-store';
 import { createTrashStore } from '../stores/trash-store';
 import { createProjectsStore } from '../stores/projects-store';
 import { createBoardStore } from '../stores/board-store';
+import { createTaskStore } from '../stores/task-store';
 import { createUpdateStore } from '../stores/update-store';
 import { createVaultSetupStore } from '../stores/vault-setup-store';
 import { createVaultUnlockStore } from '../stores/vault-unlock-store';
@@ -130,6 +131,7 @@ function renderApp(
           trash: createTrashStore({ notes: null, sync: null }),
           projects: createProjectsStore({ projects: null, sync: null }),
           board: createBoardStore({ projects: null, sync: null }),
+          tasks: createTaskStore({ workItems: null, notes: null }),
         },
       }}
     />,
