@@ -164,6 +164,19 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   or above 999, is refused under the setting. A repeating task's card shows a ↻ sign whose name says the rule. The
   rule is one field of the task's encrypted record, so of two rules set offline on two devices the later one is kept
   whole. Issues never repeat.
+- Completing tasks (UC-36): a repeating task made done, by its Done box, a drag or a keyboard move into the last column,
+  or its column made last, gets its next occurrence at the end of the first column, the board saying when it is next
+  due. It carries the task's title, description, tags, estimate, links, subtasks (unticked), due time and rule; its due
+  date is the next the schedule allows after the due date, or after the completion date when it has none, stepped on to
+  today or later when the task was overdue, or the completion date on the device's calendar plus the days after
+  completion; its start date moves as many days. Every N months keeps the day of the month the rule started on, set
+  when the rule is saved and when the due date is changed, so the 31st falls on a shorter month's last day and comes
+  back after it. The next occurrence's identifier is derived from the completed one's under the project's content key,
+  which the server never holds: two devices completing one occurrence offline make the same occurrence, which merges as
+  one, and its fields are written as if before any change, so an edit made to it meanwhile wins. A task keeps one open
+  occurrence at a time: a done occurrence reopened and done again makes none, nor does one whose next occurrence is in
+  the Trash. Reopening a completed occurrence leaves its next one as it is. Settling a done state after a sync makes
+  none. An agent device makes it in its project, without links.
 - The Inbox (FR-PJ-03): every vault has one, a normal project named Inbox with the key `inbox`, the columns To do,
   Doing and Done and a Board view, listed first. It can be renamed and given another key, but no other project can
   take the name Inbox or the key `inbox`, even then, and the Inbox can take them back. The device that creates the
@@ -568,7 +581,9 @@ board's last column the task is done; moved out of it, it is open again. `mosaic
 of the last column, done, and `mosaic task reopen <task>` a done task to the end of the first column, open; a task done,
 or open, already stays where it is. Each syncs once first and once after (`--json`: `{"task","action":"moved"|"done"|
 "reopened","changed","from":{"column":{"id","name"},"place","done"},"place","of","synced"}`). An agent device moves its
-projects' tasks.
+projects' tasks. A repeating task made done by `mosaic task done` or `mosaic task move` gets its next occurrence as in
+the app (UC-36), and the command says when it is due (`--json`: `"next":{"task","dueDate"}`, or null when no repeating
+task was made done; a done occurrence reopened and done again names the next occurrence it has already).
 
 `mosaic task repeat <task>` makes a task repeat as the app does (UC-35), with exactly one of `--weekdays <days>` (`mon`
 to `sun`, or the days' names, separated by commas), `--day-of-month <1-31>`, `--every <n> --unit days|weeks|months` and
@@ -578,7 +593,8 @@ day of the week it does not know, exit 2 (`usage`), and so does a rule refused (
 gets the first day the rule allows from today, by this computer's calendar. It syncs once first and once after
 (`--json`: `{"task","action":"repeating"|"stopped","changed","dueDateSet","synced"}`, the task's `recurrence` being
 `{"kind":"Schedule","weekdays"}`, `{"kind":"Schedule","dayOfMonth"}`, `{"kind":"Schedule","interval","intervalUnit"}`,
-`{"kind":"AfterCompletion","daysAfterCompletion"}` or null, in every task's JSON). `mosaic task show` says the rule. An
+every N months with `"anchorDay"`, the day of the month it keeps (UC-36), `{"kind":"AfterCompletion",
+"daysAfterCompletion"}` or null, in every task's JSON). `mosaic task show` says the rule. An
 agent device makes its projects' tasks repeat.
 
 `mosaic trash list` lists the Trash after one sync (UC-51), the latest deletion first: each note, drawing, file and

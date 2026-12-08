@@ -12,6 +12,7 @@ import type { ContentKeyRing, ContentKeySync } from '../sync/sync-engine';
 import { AgentKeyStore } from './agent-keys';
 import { createContentKey } from './content-keys';
 import { inboxContentKey, inboxIdentity, type InboxIdentity } from './inbox-keys';
+import { nextOccurrenceId } from './occurrence-ids';
 import { openContentKey } from './unlock-vault';
 import { VaultKeyStore, type VaultKeys } from './vault-keys';
 
@@ -123,6 +124,22 @@ export class ProjectContentKeys implements ContentKeySync {
    */
   async requireFullDevice(refusal: string): Promise<void> {
     await this.vaultKeys(await this.options.storage(), refusal);
+  }
+
+  /**
+   * The item identifier of the occurrence that follows the repeating task `completedId` (UC-36 AF-01), derived under the
+   * content key `contentKeyId` it is encrypted with (occurrence-ids.ts): the same on every device holding that key, a
+   * full device's or an agent device's of the project. Null when this device does not hold the key; VaultLockedError
+   * on a device holding no keys.
+   */
+  async nextOccurrenceId(contentKeyId: string, completedId: string): Promise<string | null> {
+    const storage = await this.options.storage();
+    const keys = (await new VaultKeyStore(storage).load()) ?? (await new AgentKeyStore(storage).load());
+    if (keys === null) {
+      throw new VaultLockedError();
+    }
+    const key = keys.contentKeys.get(contentKeyId);
+    return key === undefined ? null : nextOccurrenceId(key, completedId);
   }
 
   /**

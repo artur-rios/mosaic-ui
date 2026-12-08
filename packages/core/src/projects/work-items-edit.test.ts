@@ -370,7 +370,7 @@ describe('WorkItems.findTask (UC-33: a task by its id or the start of it)', () =
     const made = new WorkItems({
       items: () => Promise.resolve(laptop.items),
       sync: laptop.engine,
-      keys: { requireFullDevice: () => Promise.resolve() },
+      keys: { requireFullDevice: () => Promise.resolve(), nextOccurrenceId: () => Promise.resolve(null) },
       projects: () => laptop.projects,
       clock,
       newId: () => ids.shift() ?? crypto.randomUUID(),

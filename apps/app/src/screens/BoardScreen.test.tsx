@@ -1190,6 +1190,42 @@ describe('BoardScreen moving tasks (UC-34)', () => {
     expect(status()).toBe('Moved “Paint” to To do, 2 of 2. It is open again.');
   });
 
+  it('given a repeating card, when its Done box is ticked, then its next occurrence shows in the first column, said with its due date (UC-36)', async () => {
+    // Arrange
+    await homeWith('Paint', 'Water');
+    const water = (await device.workItems.tasks('home')).find((task) => task.title === 'Water');
+    await device.workItems.editTask(water?.id ?? '', { dueDate: '2098-01-05' });
+    await device.workItems.setRecurrence(water?.id ?? '', { kind: 'Schedule', interval: 1, intervalUnit: 'weeks' });
+
+    // Act
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Done: Water' }));
+
+    // Assert
+    await expect.poll(() => cardsIn('Done')).toEqual(['Water']);
+    await expect.poll(() => cardsIn('To do')).toEqual(['Paint', 'Water']);
+    expect(status()).toBe('Moved “Water” to Done, 1 of 1. It is done. Next on 2098-01-12.');
+  });
+
+  it('given a repeating card, when dragged onto the last column, then its next occurrence is made and said; unticked, nothing more is said of it', async () => {
+    // Arrange
+    await homeWith('Water');
+    const [water] = await device.workItems.tasks('home');
+    await device.workItems.editTask(water?.id ?? '', { dueDate: '2098-01-05' });
+    await device.workItems.setRecurrence(water?.id ?? '', { kind: 'Schedule', interval: 1, intervalUnit: 'weeks' });
+
+    // Act
+    drag('Water', screen.getByRole('listitem', { name: 'Done' }));
+    await expect.poll(() => cardsIn('Done')).toEqual(['Water']);
+    await expect.poll(() => cardsIn('To do')).toEqual(['Water']);
+    const said = status();
+    await userEvent.click(within(screen.getByRole('listitem', { name: 'Done' })).getByRole('checkbox'));
+
+    // Assert
+    expect(said).toBe('Moved “Water” to Done, 1 of 1. It is done. Next on 2098-01-12.');
+    await expect.poll(() => cardsIn('To do')).toEqual(['Water', 'Water']);
+    expect(status()).toBe('Moved “Water” to To do, 2 of 2. It is open again.');
+  });
+
   it('given a refused move, when shown, then the board says why as an alert', () => {
     // Arrange
     const store = createStore<BoardState>()(() => ({

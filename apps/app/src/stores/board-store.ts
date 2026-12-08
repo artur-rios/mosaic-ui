@@ -32,7 +32,8 @@ export interface TaskCameBack {
 
 /**
  * A task moved on the board (UC-34), as the screen says it: the column it is in now, its place there, 1 for the first, of
- * how many, and whether it became done ('done'), was reopened ('reopened') or kept its state (null).
+ * how many, whether it became done ('done'), was reopened ('reopened') or kept its state (null), and, a repeating task
+ * made done, its next occurrence in the first column and its due date (UC-36); null otherwise.
  */
 export interface TaskMoved {
   taskId: string;
@@ -41,6 +42,7 @@ export interface TaskMoved {
   place: number;
   of: number;
   state: 'done' | 'reopened' | null;
+  next: { taskId: string; dueDate: string } | null;
 }
 
 /** Why a board is not shown, in the terms the screen speaks. */
@@ -304,7 +306,7 @@ export function createBoardStore({ projects, workItems = null, sync }: BoardStor
 
   /**
    * Makes the move `work` of the task `taskId` on the board open, one at a time, then reads the board again and says
-   * where the task went (UC-34).
+   * where the task went (UC-34), and the next occurrence a repeating task made done has (UC-36).
    */
   async function moveTaskBy(taskId: string, work: (service: WorkItems) => Promise<Task>): Promise<boolean> {
     const id = projectId;
@@ -315,6 +317,7 @@ export function createBoardStore({ projects, workItems = null, sync }: BoardStor
     try {
       const before = await workItems().task(taskId);
       const task = await work(workItems());
+      const next = task.done && before?.done === false ? await workItems().nextOccurrenceOf(taskId) : null;
       await read(id);
       const { board, tasks } = store.getState();
       const column = tasks.get(task.columnId) ?? [];
@@ -326,6 +329,7 @@ export function createBoardStore({ projects, workItems = null, sync }: BoardStor
           place: column.findIndex((each) => each.id === taskId) + 1,
           of: column.length,
           state: before === null || before.done === task.done ? null : task.done ? 'done' : 'reopened',
+          next: next === null ? null : { taskId: next.id, dueDate: next.dueDate ?? '' },
         },
       });
       return true;

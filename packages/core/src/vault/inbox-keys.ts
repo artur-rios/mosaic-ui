@@ -28,7 +28,7 @@ export interface InboxIdentity {
 }
 
 /** 16 derived bytes as a UUID of version 8, RFC 9562's for UUIDs made in a way of one's own. */
-function uuidOf(bytes: Uint8Array): string {
+export function uuidOf(bytes: Uint8Array): string {
   const copy = bytes.slice(0, 16);
   copy[6] = ((copy[6] ?? 0) & 0x0f) | 0x80;
   copy[8] = ((copy[8] ?? 0) & 0x3f) | 0x80;

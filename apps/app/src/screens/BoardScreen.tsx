@@ -32,11 +32,15 @@ const DRAGGED_COLUMN = 'application/x-mosaic-column';
 /** The kind of data a task's card carries while dragged: the task's identifier (UC-34). */
 const DRAGGED_TASK = 'application/x-mosaic-task';
 
-/** What the board says of a task moved (UC-34): where it is, and whether that made it done or open again. */
+/**
+ * What the board says of a task moved (UC-34): where it is, whether that made it done or open again, and when a
+ * repeating task made done is next due, its next occurrence in the first column (UC-36).
+ */
 function movedText(moved: TaskMoved): string {
   const where = `Moved “${moved.title}” to ${moved.columnName}, ${String(moved.place)} of ${String(moved.of)}.`;
+  const next = moved.next === null ? '' : ` Next on ${moved.next.dueDate}.`;
   return moved.state === 'done'
-    ? `${where} It is done.`
+    ? `${where} It is done.${next}`
     : moved.state === 'reopened'
       ? `${where} It is open again.`
       : where;

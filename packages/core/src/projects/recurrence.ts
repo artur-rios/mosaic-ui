@@ -7,7 +7,12 @@ import { TaskFieldError } from './task-fields';
 //   { kind: 'Schedule', weekdays }                 every week on those days of the week, Monday first
 //   { kind: 'Schedule', dayOfMonth }               every month on that day, 1 to 31; a month without it, on its last day
 //   { kind: 'Schedule', interval, intervalUnit }   every N days, weeks or months, counted from the task's due date; a
-//                                                  month on keeps the due date's day, on the last day of a month without it
+//                                                  month on keeps the day of the month the rule started on, `anchorDay`
+//                                                  (UC-36), on the last day of a month without it: the 31st falls on the
+//                                                  30th or February's last day and comes back after, never drifting.
+//                                                  `anchorDay` is set from the due date when the rule is saved and when
+//                                                  the due date is changed; a rule saved before it existed (UC-35) keeps
+//                                                  the due date's day, and its next occurrence holds that day from then on
 //   { kind: 'AfterCompletion', daysAfterCompletion }  N days after the task was completed
 //
 // Dates are days of the calendar written YYYY-MM-DD, in no time zone, as a task's due date is: the arithmetic is the
@@ -41,6 +46,11 @@ export interface IntervalRecurrence {
   kind: 'Schedule';
   interval: number;
   intervalUnit: IntervalUnit;
+  /**
+   * Every N months only: the day of the month it keeps, 1 to 31, on the last day of a month without it (UC-36); absent
+   * in a rule saved before it existed, which keeps the due date's day.
+   */
+  anchorDay?: number;
 }
 
 /** `daysAfterCompletion` days after the task was completed (FR-TK-14). */
@@ -146,7 +156,16 @@ export function checkRecurrence(given: Recurrence): Recurrence {
     if (!isCount(rule.interval, MAX_RECURRENCE_COUNT) || !INTERVAL_UNITS.includes(rule.intervalUnit as IntervalUnit)) {
       throw new RecurrenceIntervalInvalidError();
     }
-    return { kind: 'Schedule', interval: rule.interval, intervalUnit: rule.intervalUnit as IntervalUnit };
+    const kept: IntervalRecurrence = {
+      kind: 'Schedule',
+      interval: rule.interval,
+      intervalUnit: rule.intervalUnit as IntervalUnit,
+    };
+    // The day of the month kept is no rule's own choice: one it cannot be is left out, the due date's day used instead.
+    if (kept.intervalUnit === 'months' && isCount(rule.anchorDay, 31)) {
+      kept.anchorDay = rule.anchorDay;
+    }
+    return kept;
   }
   throw new RecurrenceInvalidError();
 }
@@ -256,11 +275,73 @@ export function nextOccurrence(rule: Recurrence, from: string): string {
     if (rule.intervalUnit === 'months') {
       const date = parse(from);
       const on = monthsOn(date.year, date.month, rule.interval);
-      return format(dayOf(on.year, on.month, date.day));
+      return format(dayOf(on.year, on.month, rule.anchorDay ?? date.day));
     }
     return fromDayNumber(day + rule.interval * (rule.intervalUnit === 'weeks' ? 7 : 1));
   }
   return onOrAfter(rule, day + 1);
+}
+
+/**
+ * `rule` keeping the day of the month of `date` (UC-36): for every N months, the day its occurrences fall on from then
+ * on, set when the rule is saved and when the due date changes; any other rule, or no date, as it is.
+ */
+export function anchoredOn(rule: Recurrence, date: string | null): Recurrence {
+  if (date === null || !('interval' in rule) || rule.intervalUnit !== 'months') {
+    return rule;
+  }
+  return { ...rule, anchorDay: parse(date).day };
+}
+
+/** The date `days` days after `date` (before it when negative). */
+export function shiftDate(date: string, days: number): string {
+  return fromDayNumber(dayNumber(parse(date)) + days);
+}
+
+/** How many days `to` is after `from` (negative when before). */
+export function daysBetween(from: string, to: string): number {
+  return dayNumber(parse(to)) - dayNumber(parse(from));
+}
+
+/** The occurrence completed, as its next one is counted from: its due date, the day it was done, and today. */
+export interface CompletedOccurrence {
+  /** Its due date; null when it has none. */
+  dueDate: string | null;
+  /** The day it was completed on the device's calendar. */
+  completedOn: string;
+  /** Today on the device's calendar. */
+  today: string;
+}
+
+/**
+ * The due date of the occurrence that follows `done` by `rule` (UC-36 step 3, FR-TK-15). After completion, the day it
+ * was completed plus the days (FR-TK-14). On a schedule, the first day the rule allows after its due date, or after the
+ * day it was completed when it has none; and when that is before today, an overdue occurrence's, the rule steps on to
+ * today or the first day it allows after, so the next occurrence is not born overdue.
+ */
+export function followingDueDate(rule: Recurrence, done: CompletedOccurrence): string {
+  if ('daysAfterCompletion' in rule) {
+    return nextOccurrence(rule, done.completedOn);
+  }
+  const next = nextOccurrence(rule, done.dueDate ?? done.completedOn);
+  if (next >= done.today) {
+    return next;
+  }
+  if (!('interval' in rule)) {
+    // Days of the week and a day of the month fall on the same days whatever they step from.
+    return firstOccurrence(rule, done.today);
+  }
+  if (rule.intervalUnit !== 'months') {
+    const step = rule.interval * (rule.intervalUnit === 'weeks' ? 7 : 1);
+    return shiftDate(next, Math.ceil(daysBetween(next, done.today) / step) * step);
+  }
+  // Month by month, each from the last, so the day kept holds; at most twelve steps a year overdue.
+  const kept = 'anchorDay' in rule ? rule : anchoredOn(rule, done.dueDate ?? done.completedOn);
+  let on = next;
+  while (on < done.today) {
+    on = nextOccurrence(kept, on);
+  }
+  return on;
 }
 
 const WEEKDAY_NAMES: Readonly<Record<Weekday, string>> = {

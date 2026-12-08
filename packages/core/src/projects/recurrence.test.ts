@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  anchoredOn,
   checkRecurrence,
+  daysBetween,
   describeRecurrence,
   firstOccurrence,
+  followingDueDate,
   localDate,
   MAX_RECURRENCE_COUNT,
   nextOccurrence,
+  shiftDate,
   readRecurrence,
   RecurrenceDayOfMonthInvalidError,
   RecurrenceDaysInvalidError,
@@ -40,6 +44,12 @@ const every = (interval: number, intervalUnit: 'days' | 'weeks' | 'months'): Rec
   intervalUnit,
 });
 const after = (daysAfterCompletion: number): Recurrence => ({ kind: 'AfterCompletion', daysAfterCompletion });
+const anchored = (interval: number, anchorDay: number): Recurrence => ({
+  kind: 'Schedule',
+  interval,
+  intervalUnit: 'months',
+  anchorDay,
+});
 
 describe('checkRecurrence (UC-35 step 3, AF-01)', () => {
   it('given each kind of rule, when checked, then it is kept as the task stores it', () => {
@@ -153,12 +163,33 @@ describe('checkRecurrence (UC-35 step 3, AF-01)', () => {
     // Assert
     expect(refused.field).toBe('recurrence');
   });
+
+  it('given every N months with the day it keeps, when checked, then the day is kept after the unit', () => {
+    // Arrange
+    const given = { anchorDay: 31, intervalUnit: 'months', interval: 2, kind: 'Schedule' } as unknown as Recurrence;
+
+    // Act
+    const rule = checkRecurrence(given);
+
+    // Assert
+    expect(JSON.stringify(rule)).toBe('{"kind":"Schedule","interval":2,"intervalUnit":"months","anchorDay":31}');
+  });
+
+  it('given a day to keep on days or weeks, or no day of a month, when checked, then the day is left out', () => {
+    // Act & Assert
+    expect(checkRecurrence({ ...every(2, 'weeks'), anchorDay: 3 } as Recurrence)).toEqual(every(2, 'weeks'));
+    for (const anchorDay of [0, 32, 1.5, '31']) {
+      expect(checkRecurrence({ ...every(1, 'months'), anchorDay } as unknown as Recurrence)).toEqual(
+        every(1, 'months'),
+      );
+    }
+  });
 });
 
 describe('readRecurrence (a work item record, §4.11)', () => {
   it('given each kind of rule as stored, when read, then it is the rule', () => {
     // Act & Assert
-    for (const rule of [weekly('tue'), monthly(5), every(3, 'days'), after(10)]) {
+    for (const rule of [weekly('tue'), monthly(5), every(3, 'days'), anchored(1, 31), after(10)]) {
       expect(readRecurrence(JSON.parse(JSON.stringify(rule)))).toEqual(rule);
     }
   });
@@ -296,6 +327,19 @@ describe('nextOccurrence (UC-35 for UC-36): the next day the rule allows after t
     expect(nextOccurrence(every(12, 'months'), '2028-02-29')).toBe('2029-02-28');
   });
 
+  it('given every N months keeping the 31st, when counted month by month, then it is each month’s 31st or last day, never drifting', () => {
+    expect(nextOccurrence(anchored(1, 31), '2027-01-31')).toBe('2027-02-28');
+    expect(nextOccurrence(anchored(1, 31), '2027-02-28')).toBe('2027-03-31');
+    expect(nextOccurrence(anchored(1, 31), '2027-03-31')).toBe('2027-04-30');
+    expect(nextOccurrence(anchored(1, 31), '2027-04-30')).toBe('2027-05-31');
+    expect(nextOccurrence(anchored(2, 30), '2027-12-30')).toBe('2028-02-29');
+    expect(nextOccurrence(anchored(2, 30), '2028-02-29')).toBe('2028-04-30');
+  });
+
+  it('given every N months without the day it keeps (a rule of UC-35), when counted, then it keeps the day counted from', () => {
+    expect(nextOccurrence(every(1, 'months'), '2027-02-28')).toBe('2027-03-28');
+  });
+
   it('given after completion, when from the day it was completed, then it is that many days on', () => {
     expect(nextOccurrence(after(1), '2026-12-31')).toBe('2027-01-01');
     expect(nextOccurrence(after(3), '2028-02-27')).toBe('2028-03-01');
@@ -304,6 +348,86 @@ describe('nextOccurrence (UC-35 for UC-36): the next day the rule allows after t
   it('given the most a count can be, when counted, then the date is still a day of the calendar', () => {
     expect(nextOccurrence(every(MAX_RECURRENCE_COUNT, 'months'), '2026-12-08')).toBe('2110-03-08');
     expect(nextOccurrence(every(MAX_RECURRENCE_COUNT, 'weeks'), '2026-12-08')).toBe('2046-01-30');
+  });
+});
+
+describe('anchoredOn (the day every N months keeps, set from the due date)', () => {
+  it('given every N months, when anchored on a date, then it keeps that date’s day', () => {
+    expect(anchoredOn(every(1, 'months'), '2027-01-31')).toEqual(anchored(1, 31));
+    expect(anchoredOn(anchored(3, 31), '2027-02-15')).toEqual(anchored(3, 15));
+  });
+
+  it('given any other rule, or no date, when anchored, then it is the rule as it is', () => {
+    for (const rule of [weekly('mon'), monthly(31), every(2, 'weeks'), after(3)]) {
+      expect(anchoredOn(rule, '2027-01-31')).toBe(rule);
+    }
+    expect(anchoredOn(anchored(1, 31), null)).toEqual(anchored(1, 31));
+  });
+});
+
+describe('followingDueDate (UC-36 step 3, FR-TK-15): the due date of the next occurrence', () => {
+  it('given a schedule, when the occurrence is completed early or on time, then it is the next day the rule allows after its due date', () => {
+    // 2026-12-07 is a Monday.
+    const today = '2026-12-08';
+    expect(followingDueDate(weekly('mon', 'wed'), { dueDate: '2026-12-09', completedOn: today, today })).toBe(
+      '2026-12-14',
+    );
+    expect(followingDueDate(monthly(31), { dueDate: '2026-12-31', completedOn: today, today })).toBe('2027-01-31');
+    expect(followingDueDate(every(3, 'days'), { dueDate: '2026-12-08', completedOn: today, today })).toBe('2026-12-11');
+    expect(followingDueDate(every(2, 'weeks'), { dueDate: '2026-12-10', completedOn: today, today })).toBe(
+      '2026-12-24',
+    );
+  });
+
+  it('given a schedule, when the occurrence is overdue, then it steps on until today or later, never born overdue', () => {
+    // 2026-12-08 is a Tuesday.
+    const today = '2026-12-08';
+    const on = (rule: Recurrence, dueDate: string) => followingDueDate(rule, { dueDate, completedOn: today, today });
+    expect(on(weekly('mon', 'wed'), '2026-11-02')).toBe('2026-12-09');
+    expect(on(weekly('tue'), '2026-11-03')).toBe('2026-12-08');
+    expect(on(monthly(5), '2026-09-05')).toBe('2027-01-05');
+    expect(on(monthly(8), '2026-10-08')).toBe('2026-12-08');
+    expect(on(every(3, 'days'), '2026-12-01')).toBe('2026-12-10');
+    expect(on(every(1, 'days'), '2016-12-01')).toBe('2026-12-08');
+    expect(on(every(2, 'weeks'), '2026-11-03')).toBe('2026-12-15');
+    expect(on(every(1, 'weeks'), '2026-12-01')).toBe('2026-12-08');
+    expect(on(anchored(1, 31), '2026-08-31')).toBe('2026-12-31');
+    expect(on(every(2, 'months'), '2026-06-08')).toBe('2026-12-08');
+  });
+
+  it('given every N months keeping the 31st, when overdue across short months, then it lands on the 31st or the last day', () => {
+    const today = '2027-04-02';
+    expect(followingDueDate(anchored(1, 31), { dueDate: '2027-01-31', completedOn: today, today })).toBe('2027-04-30');
+  });
+
+  it('given after completion, when completed, then it is the completion date plus the days, whatever the due date', () => {
+    expect(followingDueDate(after(3), { dueDate: '2026-11-01', completedOn: '2026-12-08', today: '2026-12-08' })).toBe(
+      '2026-12-11',
+    );
+    expect(followingDueDate(after(1), { dueDate: null, completedOn: '2026-12-31', today: '2026-12-31' })).toBe(
+      '2027-01-01',
+    );
+  });
+
+  it('given a schedule and no due date, when completed, then it counts from the completion date', () => {
+    expect(followingDueDate(weekly('mon'), { dueDate: null, completedOn: '2026-12-08', today: '2026-12-08' })).toBe(
+      '2026-12-14',
+    );
+    expect(followingDueDate(every(2, 'days'), { dueDate: null, completedOn: '2026-12-08', today: '2026-12-08' })).toBe(
+      '2026-12-10',
+    );
+  });
+});
+
+describe('shiftDate and daysBetween (the start date moves with the due date)', () => {
+  it('given a date, when shifted by days, then it is that many days on or back, across months and years', () => {
+    expect(shiftDate('2026-12-30', 3)).toBe('2027-01-02');
+    expect(shiftDate('2028-03-01', -1)).toBe('2028-02-29');
+  });
+
+  it('given two dates, when counted between, then it is the days from the first to the second', () => {
+    expect(daysBetween('2026-12-08', '2026-12-15')).toBe(7);
+    expect(daysBetween('2027-01-02', '2026-12-30')).toBe(-3);
   });
 });
 

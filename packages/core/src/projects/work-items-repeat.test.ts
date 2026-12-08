@@ -32,8 +32,8 @@ import { TaskFieldError, TaskNotFoundError } from './task-fields';
 import { WorkItems, type Task } from './work-items';
 
 // UC-35, making a task repeat (FR-TK-13, FR-TK-14, FR-TK-16), over real records, keys and sync: a rule set and its first
-// due date (step 3), the refusals (AF-01), stopping it (AF-02), two devices' rules merged as one field, agent devices
-// (§7), and the seam UC-36 completes.
+// due date (step 3), the refusals (AF-01), stopping it (AF-02), two devices' rules merged as one field, and agent devices
+// (§7). Completing a repeating task is UC-36's (work-items-complete.test.ts).
 
 const closers: (() => void)[] = [];
 
@@ -517,21 +517,5 @@ describe('a repeat set on an agent device (UC-33 AF-03, the System Requirements 
       dueDate: '2026-12-11',
     });
     expect(laptop.engine.state.rejected).toBe(0);
-  });
-});
-
-describe('a repeating task completed (UC-34 AF-03: its next occurrence comes with UC-36)', () => {
-  it('given a repeating task, when ticked, then it is done and keeps its rule; no occurrence is made yet', async () => {
-    // Arrange
-    const { laptop } = await setUp();
-    const task = await laptop.workItems.createTask({ project: 'home', title: 'Water the plants' });
-    await laptop.workItems.setRecurrence(task.id, WEEKLY);
-
-    // Act
-    const done = await laptop.workItems.completeTask(task.id);
-
-    // Assert
-    expect(done).toMatchObject({ done: true, recurrence: WEEKLY });
-    expect(await laptop.workItems.tasks('home')).toHaveLength(1);
   });
 });
