@@ -562,7 +562,7 @@ describe('deleting a project holding tasks (UC-31 with UC-32)', () => {
     expect((await laptop.projects.deletion('home')).held).toEqual({ workItems: 2, milestones: 0 });
   });
 
-  it('given its tasks moved to the Inbox, when deleted, then they are after the Inbox tasks in its first column, under its key', async () => {
+  it("given its tasks moved to the Inbox, when deleted, then the open ones are after the Inbox's in its first column and the done ones in its last, still done, under its key", async () => {
     // Arrange
     const { vault, clock, laptop } = await setUp();
     const phone = await device(vault, clock, { name: 'Phone' });
@@ -572,6 +572,7 @@ describe('deleting a project holding tasks (UC-31 with UC-32)', () => {
     await laptop.workItems.board.move(first.projectId, [first.id], await columnId(laptop, 'home', 'Done'), {
       lastColumnId: await columnId(laptop, 'home', 'Done'),
     });
+    const completedAt = (await laptop.workItems.task(first.id))?.completedAt;
 
     // Act
     await laptop.projects.delete('home', { workItems: 'move' });
@@ -581,13 +582,15 @@ describe('deleting a project holding tasks (UC-31 with UC-32)', () => {
     // Assert
     const inbox = (await laptop.projects.list()).find((project) => project.inbox);
     for (const on of [laptop, phone]) {
-      expect(await boardOf(on, 'inbox')).toEqual({ 'To do': ['Inbox task', 'Paint', 'Call'], Doing: [], Done: [] });
+      expect(await boardOf(on, 'inbox')).toEqual({ 'To do': ['Inbox task', 'Paint'], Doing: [], Done: ['Call'] });
       for (const id of [first.id, second.id]) {
         expect((await on.items.get(id))?.contentKeyId).toBe(inbox?.contentKeyId);
       }
     }
-    expect((await laptop.workItems.tasks('inbox')).every((task) => !task.done)).toBe(true);
-    expect((await laptop.projects.list()).find((project) => project.inbox)?.openWorkItems).toBe(3);
+    expect(completedAt).toEqual(expect.any(Number));
+    expect((await laptop.workItems.task(first.id))?.completedAt).toBe(completedAt);
+    expect((await laptop.workItems.task(second.id))?.done).toBe(false);
+    expect((await laptop.projects.list()).find((project) => project.inbox)?.openWorkItems).toBe(2);
   });
 
   it('given its tasks deleted with it, when restored from the Trash, then they come back with it', async () => {

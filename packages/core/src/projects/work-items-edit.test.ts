@@ -977,12 +977,13 @@ describe('restoring a task from the Trash (UC-51 for a task, FR-TR-03)', () => {
     expect(await boardOf(laptop, 'home')).toEqual({ 'To do': ['First', 'Call'], Done: [] });
   });
 
-  it("given its project in the Trash, when restored, then it is at the end of the Inbox's first column, under its key, the project left there (AF-02)", async () => {
+  it("given a done task whose project is in the Trash, when restored, then it is at the end of the Inbox's last column, still done, under its key, the project left there (AF-02)", async () => {
     // Arrange
     const { laptop, phone, clock } = await twoDevices();
     await laptop.workItems.createTask({ title: 'Inbox task' });
     const task = await laptop.workItems.createTask({ project: 'home', title: 'Call' });
     await moveTo(laptop, task, 'home', 'Done');
+    const completedAt = (await taskOn(laptop, task.id)).completedAt;
     await laptop.workItems.deleteTask(task.id);
     clock.advance(1_000);
     await laptop.projects.delete('home');
@@ -997,13 +998,14 @@ describe('restoring a task from the Trash (UC-51 for a task, FR-TR-03)', () => {
     // Assert
     const inbox = (await laptop.projects.list()).find((project) => project.inbox);
     expect(listed?.task).toMatchObject({ project: { name: 'Home', key: 'home' }, inbox: true });
-    expect(restored.task).toMatchObject({ project: { name: 'Inbox', key: 'inbox' }, column: 'To do', inbox: true });
+    expect(restored.task).toMatchObject({ project: { name: 'Inbox', key: 'inbox' }, column: 'Done', inbox: true });
     for (const on of [laptop, phone]) {
-      expect(await boardOf(on, 'inbox')).toEqual({ 'To do': ['Inbox task', 'Call'], Doing: [], Done: [] });
+      expect(await boardOf(on, 'inbox')).toEqual({ 'To do': ['Inbox task'], Doing: [], Done: ['Call'] });
       expect((await on.items.get(task.id))?.contentKeyId).toBe(inbox?.contentKeyId);
       expect(await on.projects.get('home')).toBeNull();
     }
-    expect((await taskOn(laptop, task.id)).done).toBe(false);
+    expect(completedAt).toEqual(expect.any(Number));
+    expect((await taskOn(laptop, task.id)).completedAt).toBe(completedAt);
   });
 
   it('given its project deleted for good, when restored, then it is in the Inbox (AF-02)', async () => {
