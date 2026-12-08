@@ -343,6 +343,8 @@ describe('Projects.renameColumn (UC-30 step 1, FR-PJ-06, AF-03)', () => {
           }
           return laptop.engine.save(change);
         },
+        setTrashed: (itemId, trashedAt) => laptop.engine.setTrashed(itemId, trashedAt),
+        deletePermanently: (itemId) => laptop.engine.deletePermanently(itemId),
       },
       keys: { create: () => Promise.reject(new Error('Not used.')), requireFullDevice: () => Promise.resolve() },
       clock,

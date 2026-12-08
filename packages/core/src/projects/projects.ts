@@ -1,9 +1,16 @@
 import { AgentDeviceRefusedError } from '../accounts/errors';
+import type { DeletedPermanently } from '../notes/notes';
 import { systemClock, type Clock } from '../platform/clock';
-import { ItemChangedError, type ItemChangeInput } from '../sync/sync-engine';
+import { ItemChangedError, type ItemChangeInput, type PermanentDeletion } from '../sync/sync-engine';
 import type { LocalItem } from '../sync/sync-items';
+import { TrashEntryNotFoundError, type TrashEntry } from '../trash/trash';
 import { randomUuid } from '../vault/content-keys';
-import { AGENT_CANNOT_MANAGE_COLUMNS, AGENT_CANNOT_RENAME_PROJECTS } from '../vault/project-content-keys';
+import {
+  AGENT_CANNOT_DELETE_PROJECTS,
+  AGENT_CANNOT_MANAGE_COLUMNS,
+  AGENT_CANNOT_RENAME_PROJECTS,
+  AGENT_CANNOT_USE_TRASH,
+} from '../vault/project-content-keys';
 import {
   checkColumnName,
   ColumnLimitReachedError,
@@ -26,6 +33,17 @@ import {
   type SettledColumn,
 } from './board-columns';
 import {
+  InboxNotDeletableError,
+  NO_PROJECT_WORK_ITEMS,
+  NoOtherIssueProjectError,
+  ProjectMoveTargetInvalidError,
+  ProjectWorkItemsChoiceRequiredError,
+  settleTrashGroup,
+  type GroupSettling,
+  type HeldWorkItems,
+  type ProjectWorkItems,
+} from './project-deletion';
+import {
   checkProjectKey,
   checkProjectName,
   INBOX_KEY,
@@ -44,11 +62,14 @@ import {
 import {
   BOARD_COLUMN_KIND,
   changeRecord,
+  DELETION_MARK,
   ISSUE_COUNTER_KIND,
   PROJECT_KIND,
   readBoardColumnRecord,
   readBoardColumnTimes,
+  readDeletionMark,
   readProjectRecord,
+  readRecordProject,
   readViewRecord,
   VIEW_KIND,
   writeBoardColumnRecord,
@@ -115,6 +136,39 @@ export interface RenameProject {
   key?: string;
 }
 
+/**
+ * What happens to a deleted project's work items and milestones (UC-31 step 2), needed only when it holds some (AF-02):
+ * they move, a normal project's tasks to the Inbox and an issue project's issues and milestones to the issue project
+ * `moveTo` names, by key or identifier; or they go to the Trash with it.
+ */
+export interface DeleteProject {
+  workItems?: 'move' | 'trash';
+  moveTo?: string;
+}
+
+/** What deleting a project asks about (UC-31 step 2): what it holds, and where that can move (none: AF-04). */
+export interface ProjectDeletion {
+  project: Project;
+  held: HeldWorkItems;
+  /** The Inbox for a normal project; the other issue projects out of the Trash for an issue project. */
+  moveTargets: Project[];
+}
+
+/** A project deleted (UC-31 step 3): it as it was, when, what it held, and where that moved; null when it went with it. */
+export interface DeletedProject {
+  project: Project;
+  trashedAt: Date;
+  held: HeldWorkItems;
+  movedTo: Project | null;
+}
+
+/** A project restored from the Trash (UC-51 for a project): it as listed now, and its name and key when deleted. */
+export interface RestoredProject {
+  project: Project;
+  from: { name: string; key: string };
+  trashedAt: Date;
+}
+
 /** The columns a new project starts with (FR-PJ-04): the last holds what is done. */
 export const NEW_PROJECT_COLUMNS: Readonly<Record<ProjectKind, readonly string[]>> = {
   Normal: ['To do', 'Doing', 'Done'],
@@ -125,8 +179,13 @@ export const NEW_PROJECT_COLUMNS: Readonly<Record<ProjectKind, readonly string[]
 export const NEW_PROJECT_VIEW = 'Board';
 
 export interface ProjectsOptions {
-  items: () => Promise<{ ofKind(kind: string): Promise<LocalItem[]> }>;
-  sync: { save(change: ItemChangeInput): Promise<LocalItem> };
+  items: () => Promise<{ ofKind(kind: string): Promise<LocalItem[]>; get(itemId: string): Promise<LocalItem | null> }>;
+  /** What saves, trashes, restores and deletes permanently the projects' records: the SyncEngine. */
+  sync: {
+    save(change: ItemChangeInput): Promise<LocalItem>;
+    setTrashed(itemId: string, trashedAt: Date | null): Promise<LocalItem | null>;
+    deletePermanently(itemId: string): Promise<PermanentDeletion | null>;
+  };
   /**
    * Makes a new project's content key (FR-VK-15), and refuses a device that may not change a project's record, an agent
    * device's included (§7): ProjectContentKeys.
@@ -136,11 +195,37 @@ export interface ProjectsOptions {
   newId?: () => string;
   /** The boards' work items (UC-32, UC-61): none until they exist. */
   workItems?: BoardWorkItems;
+  /** The projects' work items and milestones as deleting a project needs them (UC-31): none until they exist. */
+  projectWorkItems?: ProjectWorkItems;
 }
 
 interface Held {
   item: LocalItem;
   record: ProjectRecord;
+}
+
+/** A project's records this device holds, in the Trash or not: its own, and its columns', views' and counter's. */
+interface HeldGroup extends Held {
+  members: LocalItem[];
+}
+
+/** The kinds of the records that name their project (§4.10): a board's columns, a project's views and its counter. */
+const MEMBER_KINDS = [BOARD_COLUMN_KIND, VIEW_KIND, ISSUE_COUNTER_KIND] as const;
+
+/** The item kind a work item deleted with its project is listed under in its entry of the Trash. */
+const WORK_ITEM_KIND = 'work-item';
+
+/** The first numbered form of `wanted` that `taken` does not hold, `wanted` itself when free (FR-PJ-13). */
+function freeOf(wanted: string, taken: (candidate: string) => boolean, numbered: (n: number) => string): string {
+  if (!taken(wanted)) {
+    return wanted;
+  }
+  for (let n = 2; ; n++) {
+    const candidate = numbered(n);
+    if (!taken(candidate)) {
+      return candidate;
+    }
+  }
 }
 
 /** How many times a rename is made again over a project a sync changed meanwhile, before it gives up. */
@@ -270,32 +355,63 @@ function settled(held: readonly Held[]): Map<string, { name: string; key: string
  * The vault's projects (UC-28, UC-29, UC-30): listing them, reading a project's board, creating one with its own content
  * key, its columns, its board view and, for an issue project, its issue counter, every one a record synced as an item of
  * its own (project-records.ts), renaming one or giving it another key, and adding, renaming, reordering and removing its
- * board's columns (board-columns.ts). A project in the Trash is outside the vault: its name and key are free (UC-31
- * restores it under a numbered one when they are taken by then).
+ * board's columns (board-columns.ts), and deleting one (UC-31): its records go to the Trash together, one entry of it,
+ * restored and deleted permanently whole. A project in the Trash is outside the vault: its name and key are free, and it
+ * is restored under numbered ones when they are taken by then.
  */
 export class Projects {
   private readonly clock: Clock;
   private readonly newId: () => string;
   private readonly workItems: BoardWorkItems;
+  private readonly projectWorkItems: ProjectWorkItems;
   private changing: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly options: ProjectsOptions) {
     this.clock = options.clock ?? systemClock;
     this.newId = options.newId ?? randomUuid;
     this.workItems = options.workItems ?? NO_WORK_ITEMS;
+    this.projectWorkItems = options.projectWorkItems ?? NO_PROJECT_WORK_ITEMS;
   }
 
-  /** The project records out of the Trash this version reads. */
+  /**
+   * The project records out of the Trash this version reads, and the Inbox's even in it: the Inbox is never deleted
+   * (FR-PJ-03), and a full device takes it out of the Trash should another device put it there (`settle`).
+   */
   private async held(): Promise<Held[]> {
     const items = await this.options.items();
     const held: Held[] = [];
     for (const item of await items.ofKind(PROJECT_KIND)) {
-      const record = item.trashedAt === null ? readProjectRecord(item.body) : null;
-      if (record !== null) {
+      const record = readProjectRecord(item.body);
+      if (record !== null && (item.trashedAt === null || record.inbox)) {
         held.push({ item, record });
       }
     }
     return held;
+  }
+
+  /**
+   * Every project's records this version reads, in the Trash or out of it, by the project's id: what deleting,
+   * restoring and settling a project in and out of the Trash go over whole (UC-31). A record waiting to be deleted
+   * permanently is left out.
+   */
+  private async groups(): Promise<Map<string, HeldGroup>> {
+    const items = await this.options.items();
+    const groups = new Map<string, HeldGroup>();
+    for (const item of await items.ofKind(PROJECT_KIND)) {
+      const record = item.deleting === true ? null : readProjectRecord(item.body);
+      if (record !== null) {
+        groups.set(item.itemId, { item, record, members: [] });
+      }
+    }
+    for (const kind of MEMBER_KINDS) {
+      for (const item of await items.ofKind(kind)) {
+        const project = item.deleting === true ? null : readRecordProject(item.body);
+        if (project !== null) {
+          groups.get(project)?.members.push(item);
+        }
+      }
+    }
+    return groups;
   }
 
   /** The projects, each under the name and key it settles on: the Inbox first, then by name ignoring case. */
@@ -516,10 +632,27 @@ export class Projects {
    * key and one column by each name; answers how many records it changed and work items it moved. The projects' numbered
    * names and keys (see `settled`, FR-PJ-13); for each board (UC-30, board-columns.ts), the removed columns that come back
    * to keep 2, the numbered names of columns sharing one, and the work items that name a removed column, moved where
-   * they show. A full device runs it after a sync brings other devices' changes; an agent device changes nothing of a
-   * project or a board (§7), and shows them settled meanwhile.
+   * they show. First, each project's records in and out of the Trash (settleTrashGroup, UC-31): a project another
+   * device changed before its deletion reached it comes back whole (FR-SY-27), a record added to it meanwhile joins it in
+   * the Trash, and the Inbox never stays there (FR-PJ-03). A full device runs it after a sync brings other devices'
+   * changes; an agent device changes nothing of a project or a board (§7), and shows them settled meanwhile. One change of
+   * projects at a time.
    */
-  async settle(): Promise<number> {
+  settle(): Promise<number> {
+    return this.oneAtATime(() => this.settleNow());
+  }
+
+  private async settleNow(): Promise<number> {
+    let changed = 0;
+    const trash = await this.unsettledTrash();
+    if (trash.length > 0) {
+      if (!(await this.onFullDevice())) {
+        return 0;
+      }
+      for (const { group, settling } of trash) {
+        changed += await this.settleTrashNow(group, settling);
+      }
+    }
     const held = await this.held();
     const names = settled(held);
     const unsettled = held.filter(({ item, record }) => {
@@ -528,17 +661,11 @@ export class Projects {
     });
     const boards = await this.unsettledBoards(held);
     if (unsettled.length === 0 && boards.length === 0) {
-      return 0;
+      return changed;
     }
-    try {
-      await this.options.keys.requireFullDevice(AGENT_CANNOT_RENAME_PROJECTS);
-    } catch (error) {
-      if (error instanceof AgentDeviceRefusedError) {
-        return 0;
-      }
-      throw error;
+    if (!(await this.onFullDevice())) {
+      return changed;
     }
-    let changed = 0;
     for (const { item, record } of unsettled) {
       const now = names.get(item.itemId);
       if (now === undefined) {
@@ -557,6 +684,69 @@ export class Projects {
       changed += await this.settleBoardNow(board);
     }
     return changed;
+  }
+
+  /** Whether this is a full device, which alone settles projects and boards (§7); an agent device is not. */
+  private async onFullDevice(): Promise<boolean> {
+    try {
+      await this.options.keys.requireFullDevice(AGENT_CANNOT_RENAME_PROJECTS);
+      return true;
+    } catch (error) {
+      if (error instanceof AgentDeviceRefusedError) {
+        return false;
+      }
+      throw error;
+    }
+  }
+
+  /** The projects whose records are not all in the Trash or all out of it, and what settles each (settleTrashGroup). */
+  private async unsettledTrash(): Promise<{ group: HeldGroup; settling: GroupSettling }[]> {
+    const unsettled: { group: HeldGroup; settling: GroupSettling }[] = [];
+    for (const group of (await this.groups()).values()) {
+      const record = (item: LocalItem) => ({
+        itemId: item.itemId,
+        trashedAt: item.trashedAt?.getTime() ?? null,
+        deletedAt: readDeletionMark(item.body),
+      });
+      const settling = settleTrashGroup({
+        project: { ...record(group.item), inbox: group.record.inbox },
+        members: group.members.map(record),
+      });
+      if (settling !== null) {
+        unsettled.push({ group, settling });
+      }
+    }
+    return unsettled;
+  }
+
+  /** Settles one project's records in or out of the Trash: how many changed; 0 when one changed meanwhile. */
+  private async settleTrashNow(group: HeldGroup, settling: GroupSettling): Promise<number> {
+    try {
+      if (settling.action === 'trash') {
+        const at = new Date(settling.at);
+        let changed = 0;
+        for (const member of group.members.filter((each) => settling.ids.includes(each.itemId))) {
+          await this.saveTrashed(member, at);
+          changed += 1;
+        }
+        return changed;
+      }
+      if (settling.project && !group.record.inbox) {
+        const members = settling.ids.filter((id) => id !== group.item.itemId);
+        return (await this.restoreGroupNow(group, settling.at, members)).changed;
+      }
+      for (const id of settling.ids) {
+        await this.options.sync.setTrashed(id, null);
+      }
+      const work = settling.at === null ? 0 : await this.restoreWorkItems(group.item.itemId, settling.at);
+      return settling.ids.length + work;
+    } catch (error) {
+      // Changed meanwhile, on this device or by a sync: the next settling reads it as it is now.
+      if (error instanceof ItemChangedError) {
+        return 0;
+      }
+      throw error;
+    }
   }
 
   /** Saves `changes` to the record `item` of `kind`: 1, or 0 when it changed meanwhile and the next settling reads it. */
@@ -629,6 +819,285 @@ export class Projects {
       }
     }
     return changed;
+  }
+
+  /**
+   * The project that the record `itemId` is, or belongs to as a column, a view or an issue counter, as listed now; null
+   * when it is in the Trash, or there is none.
+   */
+  async projectOf(itemId: string): Promise<Project | null> {
+    const item = await (await this.options.items()).get(itemId);
+    if (item === null) {
+      return null;
+    }
+    const projectId = item.kind === PROJECT_KIND ? item.itemId : readRecordProject(item.body);
+    return projectId === null ? null : this.get(projectId);
+  }
+
+  /**
+   * What deleting the project with the key or identifier `keyOrId` asks about (UC-31 step 2, FR-PJ-10): the work items
+   * and milestones it holds, and where they can move: the Inbox for a normal project, the other issue projects for an
+   * issue project, none when there is no other (AF-04). ProjectNotFoundError without it; InboxNotDeletableError for the
+   * Inbox, which is never deleted (AF-01).
+   */
+  async deletion(keyOrId: string): Promise<ProjectDeletion> {
+    const projects = await this.list();
+    const project = projects.find((each) => each.key === keyOrId || each.id === keyOrId);
+    if (project === undefined) {
+      throw new ProjectNotFoundError();
+    }
+    if (project.inbox) {
+      throw new InboxNotDeletableError();
+    }
+    const moveTargets = projects.filter((other) =>
+      project.kind === 'Normal' ? other.inbox : other.kind === 'Issue' && other.id !== project.id,
+    );
+    return { project, held: await this.projectWorkItems.held(project.id), moveTargets };
+  }
+
+  /**
+   * Deletes the project with the key or identifier `keyOrId` (UC-31, FR-TR-01): AgentDeviceRefusedError on an agent
+   * device (AF-05), refusals as `deletion` (AF-01). When it holds work items or milestones, `choice` says where they go
+   * (step 2): ProjectWorkItemsChoiceRequiredError when it does not, NoOtherIssueProjectError for an issue project's when
+   * no other issue project exists (AF-04), and ProjectMoveTargetInvalidError when `moveTo` names no other issue project.
+   * They move first, or go to the Trash at its time (step 3); a project without any goes without asking (AF-02). Then
+   * its columns, views, issue counter and itself go to the Trash at one time, each marked with it (project-records.ts):
+   * one entry of the Trash, out of the projects, its name and key free. One change of projects at a time.
+   */
+  delete(keyOrId: string, choice: DeleteProject = {}): Promise<DeletedProject> {
+    return this.oneAtATime(() => this.deleteNow(keyOrId, choice));
+  }
+
+  private async deleteNow(keyOrId: string, choice: DeleteProject): Promise<DeletedProject> {
+    await this.options.keys.requireFullDevice(AGENT_CANNOT_DELETE_PROJECTS);
+    for (let tries = 1; ; tries++) {
+      const { project, held, moveTargets } = await this.deletion(keyOrId);
+      const trashedAt = this.clock.now();
+      let movedTo: Project | null = null;
+      if (held.workItems + held.milestones > 0) {
+        if (choice.workItems === undefined) {
+          throw new ProjectWorkItemsChoiceRequiredError(project.kind, held, moveTargets.length > 0);
+        }
+        if (choice.workItems === 'move') {
+          movedTo = this.moveTargetOf(project, moveTargets, choice.moveTo);
+          const { columns } = (await this.columnsOf(movedTo.id)).settled;
+          const first = columns[0];
+          const last = columns.at(-1);
+          if (first === undefined || last === undefined) {
+            throw new ProjectMoveTargetInvalidError();
+          }
+          await this.projectWorkItems.move(project.id, {
+            projectId: movedTo.id,
+            contentKeyId: movedTo.contentKeyId,
+            firstColumnId: first.id,
+            lastColumnId: last.id,
+          });
+        } else {
+          await this.projectWorkItems.trash(project.id, trashedAt);
+        }
+      }
+      try {
+        await this.trashGroup(project.id, trashedAt);
+      } catch (error) {
+        // Changed by a sync since it was read: deleted again as it is now.
+        if (error instanceof ItemChangedError && tries < RENAME_TRIES) {
+          continue;
+        }
+        throw error;
+      }
+      return { project, trashedAt, held, movedTo };
+    }
+  }
+
+  /** The project `project`'s work items move to (step 3): the Inbox, or the issue project `moveTo` names (AF-04). */
+  private moveTargetOf(project: Project, targets: readonly Project[], moveTo: string | undefined): Project {
+    if (project.kind === 'Issue' && targets.length === 0) {
+      throw new NoOtherIssueProjectError();
+    }
+    const target =
+      project.kind === 'Normal'
+        ? targets[0]
+        : targets.find((each) => moveTo !== undefined && (each.key === moveTo || each.id === moveTo));
+    if (target === undefined) {
+      throw new ProjectMoveTargetInvalidError();
+    }
+    return target;
+  }
+
+  /** Puts the project `projectId`'s records in the Trash at `trashedAt`, its columns, views and counter before it. */
+  private async trashGroup(projectId: string, trashedAt: Date): Promise<void> {
+    const group = (await this.groups()).get(projectId);
+    if (group === undefined) {
+      throw new ProjectNotFoundError();
+    }
+    for (const member of group.members.filter((each) => each.trashedAt === null)) {
+      await this.saveTrashed(member, trashedAt);
+    }
+    await this.saveTrashed(group.item, trashedAt);
+  }
+
+  /** Saves the record `item`, as it was read, in the Trash at `trashedAt`, marked with that time (UC-31). */
+  private async saveTrashed(item: LocalItem, trashedAt: Date): Promise<void> {
+    const at = trashedAt.getTime();
+    await this.options.sync.save({
+      itemId: item.itemId,
+      kind: item.kind,
+      name: item.name,
+      contentKeyId: item.contentKeyId,
+      body: changeRecord(item.body, { [DELETION_MARK]: at }, at),
+      trashedAt,
+      expectedBody: item.body,
+    });
+  }
+
+  /**
+   * The projects in the Trash (UC-51 step 1 for a project, FR-TR-02), the Inbox never among them: each one entry, under
+   * its name, of its records in the Trash since its deletion and the work items deleted with it, itself last; the latest
+   * deleted first.
+   */
+  async trashEntries(): Promise<TrashEntry[]> {
+    const entries: TrashEntry[] = [];
+    for (const group of (await this.groups()).values()) {
+      const { item, record } = group;
+      if (item.trashedAt === null || record.inbox) {
+        continue;
+      }
+      const trashedAt = item.trashedAt;
+      const at = trashedAt.getTime();
+      const members = group.members.filter((member) => member.trashedAt?.getTime() === at);
+      const work = await this.projectWorkItems.trashedWith(item.itemId, trashedAt);
+      const listed = (itemId: string, kind: string) => ({ itemId, kind, path: record.name });
+      entries.push({
+        id: item.itemId,
+        kind: PROJECT_KIND,
+        path: record.name,
+        trashedAt,
+        files: [],
+        folders: [],
+        items: [
+          ...members.map((member) => listed(member.itemId, member.kind)),
+          ...work.map((id) => listed(id, WORK_ITEM_KIND)),
+          listed(item.itemId, PROJECT_KIND),
+        ],
+        project: { kind: record.kind, key: record.key, workItems: work.length },
+      });
+    }
+    return entries.sort(
+      (a, b) => b.trashedAt.getTime() - a.trashedAt.getTime() || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0),
+    );
+  }
+
+  /**
+   * Restores the project `projectId` from the Trash (UC-51 for a project, FR-TR-03): it, its columns, views and counter,
+   * and the work items deleted with it come out of the Trash, under a numbered name or key when another project took its
+   * own since (FR-PJ-13), as a file restored where its name is taken. TrashEntryNotFoundError when it is not in the
+   * Trash; AgentDeviceRefusedError on an agent device, which has no Trash (§7).
+   */
+  restoreFromTrash(projectId: string): Promise<RestoredProject> {
+    return this.oneAtATime(async () => {
+      await this.options.keys.requireFullDevice(AGENT_CANNOT_USE_TRASH);
+      const group = this.inTrash(await this.groups(), projectId);
+      const trashedAt = group.item.trashedAt ?? new Date(0);
+      const at = trashedAt.getTime();
+      const members = group.members.filter((member) => member.trashedAt?.getTime() === at).map((each) => each.itemId);
+      const { project } = await this.restoreGroupNow(group, at, members);
+      return { project, from: { name: group.record.name, key: group.record.key }, trashedAt };
+    });
+  }
+
+  /**
+   * Deletes the project `projectId` in the Trash permanently (UC-52 step 2 for a project, FR-TR-04): every record and
+   * work item of its entry leaves the Trash at once and waits to be deleted from the remote at the next sync, itself
+   * last. Its content key stays: a work item deleted on its own before may still be restored into another project
+   * (UC-51 AF-05), which needs it to be read. TrashEntryNotFoundError when it is not in the Trash;
+   * AgentDeviceRefusedError on an agent device.
+   */
+  deleteFromTrash(projectId: string): Promise<DeletedPermanently> {
+    return this.oneAtATime(async () => {
+      await this.options.keys.requireFullDevice(AGENT_CANNOT_USE_TRASH);
+      const entry = (await this.trashEntries()).find((each) => each.id === projectId);
+      if (entry === undefined) {
+        throw new TrashEntryNotFoundError(projectId);
+      }
+      let waiting = 0;
+      for (const { itemId } of entry.items) {
+        const deleted = await this.options.sync.deletePermanently(itemId);
+        waiting += deleted !== null && !deleted.removed ? 1 : 0;
+      }
+      return { entry, waiting };
+    });
+  }
+
+  /** The project `projectId` in the Trash, the Inbox never; TrashEntryNotFoundError when there is none. */
+  private inTrash(groups: ReadonlyMap<string, HeldGroup>, projectId: string): HeldGroup {
+    const group = groups.get(projectId);
+    if (group === undefined || group.item.trashedAt === null || group.record.inbox) {
+      throw new TrashEntryNotFoundError(projectId);
+    }
+    return group;
+  }
+
+  /**
+   * Takes the project of `group` out of the Trash, under its name and key, or the next numbered ones another project
+   * does not have (FR-PJ-13), then its records `members` and the work items deleted with it at `at`. ItemChangedError
+   * when its record changed since it was read.
+   */
+  private async restoreGroupNow(
+    group: HeldGroup,
+    at: number | null,
+    members: readonly string[],
+  ): Promise<{ project: Project; changed: number }> {
+    const { item, record } = group;
+    const projects = await this.list();
+    const name = freeOf(
+      record.name,
+      (candidate) =>
+        sameProjectName(candidate, INBOX_NAME) || projects.some((other) => sameProjectName(other.name, candidate)),
+      (n) => numberedProjectName(record.name, n),
+    );
+    const key = freeOf(
+      record.key,
+      (candidate) => candidate === INBOX_KEY || projects.some((other) => other.key === candidate),
+      (n) => numberedProjectKey(record.key, n),
+    );
+    const changes: Record<string, unknown> = {};
+    if (name !== record.name) {
+      changes.name = name;
+    }
+    if (key !== record.key) {
+      changes.key = key;
+    }
+    await this.options.sync.save({
+      itemId: item.itemId,
+      kind: item.kind,
+      name: item.name,
+      contentKeyId: item.contentKeyId,
+      body:
+        Object.keys(changes).length === 0 ? item.body : changeRecord(item.body, changes, this.clock.now().getTime()),
+      trashedAt: null,
+      expectedBody: item.body,
+    });
+    for (const id of members) {
+      await this.options.sync.setTrashed(id, null);
+    }
+    const work = at === null ? 0 : await this.restoreWorkItems(item.itemId, at);
+    const project = (await this.get(item.itemId)) ?? {
+      id: item.itemId,
+      ...record,
+      name,
+      key,
+      openWorkItems: 0,
+    };
+    return { project, changed: 1 + members.length + work };
+  }
+
+  /** Takes the work items deleted with the project `projectId` at `at` out of the Trash: how many. */
+  private async restoreWorkItems(projectId: string, at: number): Promise<number> {
+    const ids = await this.projectWorkItems.trashedWith(projectId, new Date(at));
+    for (const id of ids) {
+      await this.options.sync.setTrashed(id, null);
+    }
+    return ids.length;
   }
 
   /**

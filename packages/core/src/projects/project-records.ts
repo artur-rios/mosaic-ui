@@ -20,6 +20,11 @@ import { readFieldRecord, writeFieldRecord, type FieldRecord } from '../sync/fie
 //   view           project, name, type ('List' | 'Table' | 'Board' | 'Roadmap'), position, filters, sorting, grouping,
 //                  columns (null until a view has them, UC-66)
 //   issue-counter  project, nextNumber (from 1; changed only by conditional upload, FR-SY-23, UC-61)
+//
+// Deleting a project (UC-31) puts every one of its records in the Trash at one time, and writes that time in each, as
+// the field `deletedAt` (ms): the deletion mark. A record's trashed time and its mark travel in one revision, so a
+// device that sees a record out of the Trash with its project's mark knows another device's change brought it back
+// (FR-SY-27), and one without it, that the deletion has not reached it yet (projects.ts, settling the Trash).
 
 /** The format of the project records' fields this version reads and writes. */
 export const PROJECT_RECORD_FORMAT = 1;
@@ -114,6 +119,9 @@ function write(values: Values, at: number): Uint8Array {
   }
   return writeFieldRecord({ format: PROJECT_RECORD_FORMAT, fields });
 }
+
+/** The field of a project's record that says when the project's deletion put it in the Trash (UC-31). */
+export const DELETION_MARK = 'deletedAt';
 
 /** The values of a record of format 1; null when the body is none. */
 function read(body: Uint8Array): Values | null {
@@ -237,4 +245,22 @@ export function readIssueCounterRecord(body: Uint8Array): IssueCounterRecord | n
   return isText(project) && Number.isSafeInteger(nextNumber) && (nextNumber as number) >= 1
     ? { project, nextNumber: nextNumber as number }
     : null;
+}
+
+/**
+ * When a project's deletion last put the record `body` in the Trash, in milliseconds (its deletion mark, UC-31); null
+ * when none did, or when the body is no record of a format this version reads.
+ */
+export function readDeletionMark(body: Uint8Array): number | null {
+  const at = read(body)?.[DELETION_MARK];
+  return isNumber(at) ? at : null;
+}
+
+/**
+ * The project a column's, a view's or an issue counter's record `body` names (its `project` field); null when it names
+ * none, or is no record of a format this version reads.
+ */
+export function readRecordProject(body: Uint8Array): string | null {
+  const project = read(body)?.project;
+  return isText(project) ? project : null;
 }
