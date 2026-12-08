@@ -444,6 +444,8 @@ describe('Projects across devices (UC-28 postcondition: the project syncs)', () 
           }
           return phone.engine.save(change);
         },
+        setTrashed: (itemId, trashedAt) => phone.engine.setTrashed(itemId, trashedAt),
+        deletePermanently: (itemId) => phone.engine.deletePermanently(itemId),
       },
       keys: { create: () => Promise.reject(new Error('Not used.')), requireFullDevice: () => Promise.resolve() },
       clock,
@@ -655,6 +657,8 @@ describe('Projects.rename (UC-29)', () => {
           }
           return laptop.engine.save(change);
         },
+        setTrashed: (itemId, trashedAt) => laptop.engine.setTrashed(itemId, trashedAt),
+        deletePermanently: (itemId) => laptop.engine.deletePermanently(itemId),
       },
       keys: { create: () => Promise.reject(new Error('Not used.')), requireFullDevice: () => Promise.resolve() },
       clock,

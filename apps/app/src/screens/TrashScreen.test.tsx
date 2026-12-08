@@ -5,10 +5,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { createStore } from 'zustand/vanilla';
 
 import type { TrashState } from '../stores/trash-store';
-import { TrashScreen } from './TrashScreen';
+import { describeDeleted, describeRestored, TrashScreen } from './TrashScreen';
 
 // UC-51 on screen: the Trash, each entry with its deletion date and days left (FR-TR-02), restoring one (FR-TR-03), and
-// what came back, a name taken since numbered (AF-01).
+// what came back, a name taken since numbered (AF-01). UC-31: a project deleted with its board is one entry, restored
+// under a numbered name or key when they were taken, and deleted permanently whole.
 
 const DELETED = new Date('2027-01-14T09:00:00.000Z');
 const DAY = 86_400_000;
@@ -346,5 +347,72 @@ describe('TrashScreen deleting permanently (UC-52)', () => {
 
     // Assert
     expect(screen.getByRole('alert').textContent).toContain(said);
+  });
+});
+
+describe('TrashScreen and projects (UC-31)', () => {
+  const project = entry('p1', 'Mosaic app', {
+    kind: 'project',
+    files: [],
+    project: { kind: 'Issue', key: 'app', workItems: 0 },
+    items: [{ itemId: 'p1', kind: 'project', path: 'Mosaic app' }],
+  });
+
+  it('given a project in the Trash, when shown, then it says it is a project, with its key and what went with it', () => {
+    // Act
+    show({
+      entries: [
+        project,
+        entry('p2', 'Home', {
+          ...project,
+          id: 'p2',
+          path: 'Home',
+          project: { kind: 'Normal', key: 'home', workItems: 3 },
+        }),
+      ],
+    });
+
+    // Assert
+    expect(within(rowOf('Mosaic app')).getByText('Issue project app, with its board')).toBeTruthy();
+    expect(within(rowOf('Mosaic app')).getByText('Deleted January 14, 2027 · 30 days left')).toBeTruthy();
+    expect(within(rowOf('Home')).getByText('Project home, with its board and 3 work items')).toBeTruthy();
+    expect(
+      screen.getByText(/Deleted notes, drawings, files, folders and projects stay here for 30 days/u),
+    ).toBeTruthy();
+  });
+
+  it('given a project, when Delete permanently is chosen, then the question says its board goes too', async () => {
+    // Arrange
+    const actions = show({ entries: [project] });
+
+    // Act
+    await userEvent.click(screen.getByRole('button', { name: 'Delete Mosaic app permanently' }));
+    const dialog = screen.getByRole('alertdialog', { name: 'Delete the project “Mosaic app” permanently?' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete permanently' }));
+
+    // Assert
+    expect(dialog.textContent).toContain(
+      'Its board goes with it. It is deleted from every device, and cannot be restored.',
+    );
+    expect(actions.deletePermanently).toHaveBeenCalledWith('p1');
+  });
+
+  it('given a project restored, or deleted permanently, when shown, then it says so, and the numbered name and key it took', () => {
+    // Arrange
+    const restored = { kind: 'project', from: 'Work', path: 'Work', files: 0, folders: 0, renamed: [] };
+
+    // Act
+    const texts = [
+      describeRestored({ ...restored, project: { kind: 'Normal', key: 'work', fromKey: 'work' } }),
+      describeRestored({ ...restored, path: 'Work 2', project: { kind: 'Normal', key: 'work-2', fromKey: 'work' } }),
+      describeDeleted({ kind: 'project', path: 'Work', files: 0, folders: 0 }),
+    ];
+
+    // Assert
+    expect(texts).toEqual([
+      'Restored the project “Work” with its board.',
+      'Restored the project “Work” with its board as “Work 2” (key work-2): another project has its name or key now.',
+      'Deleted the project “Work” permanently.',
+    ]);
   });
 });

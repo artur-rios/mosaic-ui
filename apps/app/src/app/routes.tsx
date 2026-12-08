@@ -174,7 +174,12 @@ function BoardRoute() {
     (moved: string) => void navigate(projectPathOf(moved), { replace: true }),
     [navigate],
   );
-  return <BoardScreen store={stores.board} projectKey={key} onKeyChanged={onKeyChanged} />;
+  // The project deleted (UC-31), the Inbox's board opens in its place; without an Inbox here yet, the projects.
+  const onDeleted = useCallback(
+    (inbox: string | null) => void navigate(inbox === null ? PROJECTS_PATH : projectPathOf(inbox), { replace: true }),
+    [navigate],
+  );
+  return <BoardScreen store={stores.board} projectKey={key} onKeyChanged={onKeyChanged} onDeleted={onDeleted} />;
 }
 
 function TrashRoute() {

@@ -6,6 +6,7 @@ import {
   writeProjectRecord,
   type BoardWorkItems,
   type ColumnWorkItem,
+  type ProjectWorkItems,
 } from '@mosaic/core';
 import { PROJECT_A_KEY_ID } from '@mosaic/core/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -15,7 +16,8 @@ import { FakeProjectsSync, projectsDevice, type ProjectsDevice } from './testing
 
 // UC-28 step 4: the new project's board opens, its columns first to last; it follows what a sync brought. UC-29: the
 // open project is renamed or given another key, each refusal said by its field. UC-30: its columns are added, renamed,
-// moved and removed, each refusal said by its field or of the board.
+// moved and removed, each refusal said by its field or of the board. UC-31: the open project is deleted to the Trash,
+// asked first where its work items go when it holds some; the Inbox's board opens then.
 
 let device: ProjectsDevice;
 let sync: FakeProjectsSync;
@@ -483,5 +485,173 @@ describe('the board store managing its columns (UC-30)', () => {
 
     // Assert
     expect(store.getState().columnProblem).toBeNull();
+  });
+});
+
+/** A project's work items as UC-32 and UC-61 will hold them: `held` of each project, what moved and what went. */
+function fakeWorkItems(held: Record<string, number>) {
+  const moves: { from: string; to: string }[] = [];
+  const trashed: string[] = [];
+  const workItems: ProjectWorkItems = {
+    held: (projectId) => Promise.resolve({ workItems: held[projectId] ?? 0, milestones: 0 }),
+    move: (from, target) => {
+      moves.push({ from, to: target.projectId });
+      return Promise.resolve();
+    },
+    trash: (projectId) => {
+      trashed.push(projectId);
+      return Promise.resolve();
+    },
+    trashedWith: () => Promise.resolve([]),
+  };
+  return { workItems, moves, trashed };
+}
+
+describe('the board store deleting its project (UC-31)', () => {
+  it('given a board open, when asked to delete, then it reads what the project holds; confirmed, it is in the Trash and the Inbox opens', async () => {
+    // Arrange
+    await device.makeInbox();
+    const store = await openHome();
+
+    // Act
+    await store.getState().askDelete();
+    const asked = store.getState().deletion;
+    const inbox = await store.getState().deleteProject({});
+
+    // Assert
+    expect(asked).toMatchObject({ project: { key: 'home' }, held: { workItems: 0, milestones: 0 } });
+    expect(inbox).toEqual({ inbox: 'inbox' });
+    expect(store.getState().deletion).toBeNull();
+    expect((await device.projects.list()).map((project) => project.key)).toEqual(['inbox']);
+    expect((await device.projects.trashEntries()).map((entry) => entry.path)).toEqual(['Home']);
+  });
+
+  it('given a project holding tasks, when deleted with them moved, then they go to the Inbox first (step 2)', async () => {
+    // Arrange
+    const fake = fakeWorkItems({});
+    device.close();
+    device = await projectsDevice({ projectWorkItems: fake.workItems });
+    await device.makeInbox();
+    const home = await device.projects.create({ kind: 'Normal', name: 'Home' });
+    const inboxId = (await device.projects.get('inbox'))?.id ?? 'none';
+    Object.assign(fake.workItems, {
+      held: (projectId: string) => Promise.resolve({ workItems: projectId === home.id ? 3 : 0, milestones: 0 }),
+    });
+    const store = createBoardStore({ projects: () => device.projects, sync });
+    await store.getState().open('home');
+    await store.getState().askDelete();
+
+    // Act
+    const opened = await store.getState().deleteProject({ workItems: 'move' });
+
+    // Assert
+    expect(opened).toEqual({ inbox: 'inbox' });
+    expect(fake.moves).toEqual([{ from: home.id, to: inboxId }]);
+  });
+
+  it('given a project holding tasks, when deleted without saying where they go, then it is refused, said, and nothing is deleted', async () => {
+    // Arrange
+    const fake = fakeWorkItems({});
+    device.close();
+    device = await projectsDevice({ projectWorkItems: fake.workItems });
+    await device.makeInbox();
+    const home = await device.projects.create({ kind: 'Normal', name: 'Home' });
+    Object.assign(fake.workItems, {
+      held: (projectId: string) => Promise.resolve({ workItems: projectId === home.id ? 2 : 0, milestones: 0 }),
+    });
+    const store = createBoardStore({ projects: () => device.projects, sync });
+    await store.getState().open('home');
+    await store.getState().askDelete();
+
+    // Act
+    const opened = await store.getState().deleteProject({});
+
+    // Assert
+    expect(opened).toBeNull();
+    expect(store.getState().deleteProblem).toBe(
+      'The project holds 2 tasks: move them to the Inbox, or delete them with it.',
+    );
+    expect((await device.projects.list()).map((project) => project.key)).toEqual(['inbox', 'home']);
+  });
+
+  it('given the delete asked, when cancelled, then nothing changes and the question is gone (AF-03)', async () => {
+    // Arrange
+    await device.makeInbox();
+    const store = await openHome();
+    await store.getState().askDelete();
+
+    // Act
+    store.getState().cancelDelete();
+
+    // Assert
+    expect(store.getState().deletion).toBeNull();
+    expect(store.getState().deleteProblem).toBeNull();
+    expect((await device.projects.list()).map((project) => project.key)).toEqual(['inbox', 'home']);
+    expect(store.getState().board?.project.key).toBe('home');
+  });
+
+  it("given the Inbox's board open, when asked to delete, then it is refused, said (AF-01)", async () => {
+    // Arrange
+    await device.makeInbox();
+    const store = createBoardStore({ projects: () => device.projects, sync });
+    await store.getState().open('inbox');
+
+    // Act
+    await store.getState().askDelete();
+
+    // Assert
+    expect(store.getState().deletion).toBeNull();
+    expect(store.getState().deleteProblem).toBe('The Inbox cannot be deleted.');
+  });
+
+  it('given an agent device, when it deletes the project, then it is refused, naming the rule (AF-05)', async () => {
+    // Arrange
+    const agent = await projectsDevice({ agent: true });
+    await agent.engine.save({
+      kind: PROJECT_KIND,
+      name: PROJECT_KIND,
+      contentKeyId: PROJECT_A_KEY_ID,
+      body: writeProjectRecord(
+        { kind: 'Normal', name: 'Home', key: 'home', contentKeyId: PROJECT_A_KEY_ID, inbox: false, createdAt: 1 },
+        1,
+      ),
+    });
+    const store = createBoardStore({ projects: () => agent.projects, sync });
+    await store.getState().open('home');
+
+    // Act
+    await store.getState().askDelete();
+
+    // Assert
+    expect(store.getState().deleteProblem).toBe('An agent device cannot delete projects. Use a full device.');
+    agent.close();
+  });
+
+  it('given a locked vault, when the delete is asked, then it asks to unlock first', async () => {
+    // Arrange
+    const store = await openHome();
+    await device.storage.delete('mosaic.vault-keys');
+
+    // Act
+    await store.getState().askDelete();
+
+    // Assert
+    expect(store.getState().deleteProblem).toBe(
+      "The vault's keys are not on this device: unlock the vault to delete a project.",
+    );
+  });
+
+  it('given no board open, when the delete is asked or confirmed, then nothing happens', async () => {
+    // Arrange
+    const store = createBoardStore({ projects: () => device.projects, sync });
+
+    // Act
+    await store.getState().askDelete();
+    const opened = await store.getState().deleteProject({});
+
+    // Assert
+    expect(opened).toBeNull();
+    expect(store.getState().deletion).toBeNull();
+    expect(store.getState().deleteProblem).toBeNull();
   });
 });

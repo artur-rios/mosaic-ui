@@ -1,12 +1,13 @@
 import { PROJECT_A_KEY_ID } from '@mosaic/core/testing';
-import { PROJECT_KIND, writeProjectRecord } from '@mosaic/core';
+import { BOARD_COLUMN_KIND, PROJECT_KIND, writeProjectRecord } from '@mosaic/core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { createProjectsStore } from './projects-store';
 import { FakeProjectsSync, projectsDevice, type ProjectsDevice } from './testing/projects';
 
 // UC-28: the projects list (step 1, FR-PJ-09), the key suggested from the name (step 2) and creating a project
-// (step 3), each refusal saying why (AF-01 to AF-04); the list follows what a sync brought.
+// (step 3), each refusal saying why (AF-01 to AF-04); the list follows what a sync brought. UC-31: a project deleted
+// here that another device changed meanwhile comes back whole, and the list says so, naming that device (FR-SY-27).
 
 let device: ProjectsDevice;
 let sync: FakeProjectsSync;
@@ -170,5 +171,84 @@ describe('the projects store', () => {
 
     // Assert
     expect(store.getState()).toMatchObject({ projects: null, createProblem: null, loadProblem: null });
+  });
+});
+
+describe('the projects store and a project that came back (UC-31, FR-SY-27)', () => {
+  it('given a project deleted here, when another device changed its column meanwhile and a sync brings it back, then the list says so, naming that device', async () => {
+    // Arrange
+    const home = await device.projects.create({ kind: 'Normal', name: 'Home' });
+    const column = (await device.projects.board('home'))?.columns[0]?.id ?? 'none';
+    await device.projects.delete('home');
+    const store = createProjectsStore({ projects: () => device.projects, sync });
+    await store.getState().load();
+
+    // Act: the sync's merge brought the column back, and settling brings the whole project back with it.
+    sync.heard({
+      itemId: column,
+      kind: BOARD_COLUMN_KIND,
+      name: BOARD_COLUMN_KIND,
+      by: 'Phone',
+      trashed: false,
+      cameBack: true,
+    });
+    sync.heard({
+      itemId: home.id,
+      kind: PROJECT_KIND,
+      name: PROJECT_KIND,
+      by: 'Phone',
+      trashed: false,
+      cameBack: true,
+    });
+    await device.projects.restoreFromTrash(home.id);
+    sync.synced(new Date('2026-12-07T10:00:00Z'));
+
+    // Assert
+    await expect.poll(() => store.getState().cameBack).toEqual([{ name: 'Home', by: 'Phone' }]);
+    expect(store.getState().projects?.map((project) => project.key)).toEqual(['home']);
+  });
+
+  it('given a notice said, when dismissed or forgotten, then it is gone', async () => {
+    // Arrange
+    const home = await device.projects.create({ kind: 'Normal', name: 'Home' });
+    const store = createProjectsStore({ projects: () => device.projects, sync });
+    sync.heard({
+      itemId: home.id,
+      kind: PROJECT_KIND,
+      name: PROJECT_KIND,
+      by: 'Phone',
+      trashed: false,
+      cameBack: true,
+    });
+    sync.synced(new Date('2026-12-07T10:00:00Z'));
+    await expect.poll(() => store.getState().cameBack).toHaveLength(1);
+
+    // Act
+    store.getState().clearCameBack();
+
+    // Assert
+    expect(store.getState().cameBack).toEqual([]);
+  });
+
+  it("given a note's change heard, or a project record kept elsewhere, when a sync finishes, then the list says nothing", async () => {
+    // Arrange
+    const home = await device.projects.create({ kind: 'Normal', name: 'Home' });
+    const store = createProjectsStore({ projects: () => device.projects, sync });
+
+    // Act
+    sync.heard({ itemId: home.id, kind: 'note', name: 'Home.md', by: 'Phone', trashed: false, cameBack: true });
+    sync.heard({
+      itemId: home.id,
+      kind: PROJECT_KIND,
+      name: PROJECT_KIND,
+      by: 'Phone',
+      trashed: false,
+      cameBack: false,
+    });
+    sync.synced(new Date('2026-12-07T10:00:00Z'));
+    await expect.poll(() => store.getState().projects).not.toBeNull();
+
+    // Assert
+    expect(store.getState().cameBack).toEqual([]);
   });
 });

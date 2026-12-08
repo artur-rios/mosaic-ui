@@ -4,8 +4,10 @@ import {
   ColumnNameTakenError,
   isMosaicError,
   VaultLockedError,
+  type DeleteProject,
   type Project,
   type ProjectBoard,
+  type ProjectDeletion,
   type Projects,
   type RenameProject,
 } from '@mosaic/core';
@@ -71,6 +73,21 @@ export interface BoardState {
   removeColumn: (columnId: string, moveTo?: string) => Promise<boolean>;
   /** The change was given up: its refusal is no longer said. */
   clearColumnProblem: () => void;
+  /** What deleting the open project asks (UC-31 step 2): what it holds and where that can go; null when not asked. */
+  deletion: ProjectDeletion | null;
+  /** Whether the open project is being deleted. */
+  deleting: boolean;
+  /** Why the open project cannot be deleted, or was not (AF-01, AF-05). */
+  deleteProblem: string | null;
+  /** Asks to delete the open project (step 1): reads what it holds, or says why it cannot be deleted. */
+  askDelete: () => Promise<void>;
+  /**
+   * Deletes the open project to the Trash, its work items going as `choice` says (steps 2 and 3); answers the Inbox's
+   * key, whose board opens next (null without an Inbox here yet), or null when refused, saying why.
+   */
+  deleteProject: (choice: DeleteProject) => Promise<{ inbox: string | null } | null>;
+  /** The deletion was given up (AF-03): nothing changed, and nothing of it is said. */
+  cancelDelete: () => void;
   /** The device signed out or its session ended: nothing of the vault stays on screen. */
   forget: () => void;
 }
@@ -84,6 +101,19 @@ const RENAMING = {
   locked: "The vault's keys are not on this device: unlock the vault to rename a project.",
   unavailable: 'The project cannot be renamed right now. Try again.',
 };
+
+const DELETING = {
+  locked: "The vault's keys are not on this device: unlock the vault to delete a project.",
+  unavailable: 'The project cannot be deleted right now. Try again.',
+};
+
+/** What to say of `error`, a refusal of deleting a project. */
+function deleteProblemOf(error: unknown): string {
+  if (error instanceof VaultLockedError) {
+    return DELETING.locked;
+  }
+  return isMosaicError(error) ? error.message : DELETING.unavailable;
+}
 
 const CHANGING_COLUMNS = {
   locked: "The vault's keys are not on this device: unlock the vault to change the board's columns.",
@@ -107,7 +137,7 @@ function columnProblemOf(error: unknown, action: ColumnAction, columnId: string 
 
 /**
  * A project's board on screen (UC-28 step 4): its columns, first to last, through its Board view, renaming its project
- * (UC-29), and adding, renaming, moving and removing its columns (UC-30). The cards come with the work items (UC-32 to
+ * (UC-29), adding, renaming, moving and removing its columns (UC-30), and deleting it to the Trash (UC-31). The cards come with the work items (UC-32 to
  * UC-34). Read again whenever a sync finished, by the project's identifier, so a board stays open when its project is
  * given another key on another device or settled under a numbered one, and shows the columns other devices changed.
  */
@@ -176,7 +206,15 @@ export function createBoardStore({ projects, sync }: BoardStoreOptions): StoreAp
         return;
       }
       projectId = null;
-      set({ opened: key, board: null, problem: null, renameProblem: null, columnProblem: null });
+      set({
+        opened: key,
+        board: null,
+        problem: null,
+        renameProblem: null,
+        columnProblem: null,
+        deletion: null,
+        deleteProblem: null,
+      });
       await read(key);
     },
 
@@ -226,6 +264,49 @@ export function createBoardStore({ projects, sync }: BoardStoreOptions): StoreAp
       set({ columnProblem: null });
     },
 
+    deletion: null,
+    deleting: false,
+    deleteProblem: null,
+
+    async askDelete() {
+      const id = projectId;
+      if (projects === null || id === null) {
+        return;
+      }
+      set({ deletion: null, deleteProblem: null });
+      try {
+        const deletion = await projects().deletion(id);
+        if (projectId === id) {
+          set({ deletion });
+        }
+      } catch (error) {
+        set({ deleteProblem: deleteProblemOf(error) });
+      }
+    },
+
+    async deleteProject(choice) {
+      const id = projectId;
+      if (projects === null || id === null || get().deleting) {
+        return null;
+      }
+      set({ deleting: true, deleteProblem: null });
+      try {
+        await projects().delete(id, choice);
+        const inbox = (await projects().list()).find((project) => project.inbox);
+        set({ deletion: null });
+        return { inbox: inbox?.key ?? null };
+      } catch (error) {
+        set({ deleteProblem: deleteProblemOf(error) });
+        return null;
+      } finally {
+        set({ deleting: false });
+      }
+    },
+
+    cancelDelete() {
+      set({ deletion: null, deleteProblem: null });
+    },
+
     forget() {
       readings += 1;
       projectId = null;
@@ -237,6 +318,9 @@ export function createBoardStore({ projects, sync }: BoardStoreOptions): StoreAp
         renameProblem: null,
         changingColumns: false,
         columnProblem: null,
+        deletion: null,
+        deleting: false,
+        deleteProblem: null,
       });
     },
   }));

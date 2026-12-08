@@ -1910,7 +1910,7 @@ describe('mosaic note (UC-18)', () => {
   });
 });
 
-describe('mosaic project (UC-28, UC-29, UC-30)', () => {
+describe('mosaic project (UC-28 to UC-31)', () => {
   /** A signed-in full device holding the vault's keys, over a remote that holds them wrapped. */
   async function projectServices() {
     const vault = await unlockedVault();
@@ -2061,6 +2061,68 @@ describe('mosaic project (UC-28, UC-29, UC-30)', () => {
     const { services } = await projectServices();
     await mosaic(['project', 'create', '--kind', 'normal', 'Home'], services);
     await mosaic(['project', 'create', '--kind', 'normal', 'Office'], services);
+
+    // Act
+    const result = await mosaic([...argv, '--json'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(EXIT_CODES.usage);
+    expect(JSON.parse(result.stderr)).toMatchObject({ error: { code } });
+  });
+
+  it('given project delete --help, when run, then it lists --tasks, --issues and --yes, with examples, and says where it goes', async () => {
+    // Act
+    const group = await mosaic(['project', '--help']);
+    const help = await mosaic(['project', 'delete', '--help']);
+
+    // Assert
+    expect([group.exitCode, help.exitCode]).toEqual([0, 0]);
+    expect(group.stdout).toContain('delete');
+    expect(help.stdout).toContain('<project>');
+    expect(help.stdout).toContain('--tasks <where>');
+    expect(help.stdout).toContain('--issues <where>');
+    expect(help.stdout).toContain('--yes');
+    expect(help.stdout).toContain('mosaic project delete app --issues api --yes --json');
+    expect(help.stdout).toContain('The Inbox cannot be deleted');
+    expect(help.stdout).toContain('An agent device is refused');
+  });
+
+  it('given a project, when deleted with --yes, then it prints and exits 0, the Trash lists it, and restored it is listed again', async () => {
+    // Arrange
+    const { services } = await projectServices();
+    await mosaic(['project', 'create', '--kind', 'issue', 'Mosaic app', '--key', 'app'], services);
+
+    // Act
+    const deleted = await mosaic(['project', 'delete', 'app', '--yes', '--no-input'], services);
+    const trash = await mosaic(['trash', 'list', '--json'], services);
+    const restored = await mosaic(['trash', 'restore', 'Mosaic app', '--json'], services);
+    const listed = await mosaic(['project', 'list', '--json'], services);
+
+    // Assert
+    expect([deleted.exitCode, trash.exitCode, restored.exitCode, listed.exitCode]).toEqual([0, 0, 0, 0]);
+    expect(deleted.stdout).toBe('Deleted the project Mosaic app (key app) to the Trash, and uploaded the change.\n');
+    expect(JSON.parse(trash.stdout)).toMatchObject({
+      entries: [{ kind: 'project', path: 'Mosaic app', daysLeft: 30, project: { kind: 'issue', key: 'app' } }],
+    });
+    expect(JSON.parse(restored.stdout)).toMatchObject({
+      kind: 'project',
+      path: 'Mosaic app',
+      project: { kind: 'issue', key: 'app', fromKey: 'app' },
+    });
+    expect(
+      (JSON.parse(listed.stdout) as { projects: { key: string }[] }).projects.map((project) => project.key),
+    ).toEqual(['app']);
+  });
+
+  it.each([
+    ['no --yes with --no-input', ['project', 'delete', 'home', '--no-input'], 'usage'],
+    ['a key no project has', ['project', 'delete', 'nothing', '--yes'], 'project-not-found'],
+    ['--issues for a normal project', ['project', 'delete', 'home', '--issues', 'trash', '--yes'], 'usage'],
+    ['--tasks of neither inbox nor trash', ['project', 'delete', 'home', '--tasks', 'elsewhere', '--yes'], 'usage'],
+  ])('given %s, when deleted with --json, then it fails as a usage error saying why', async (_case, argv, code) => {
+    // Arrange
+    const { services } = await projectServices();
+    await mosaic(['project', 'create', '--kind', 'normal', 'Home'], services);
 
     // Act
     const result = await mosaic([...argv, '--json'], services);

@@ -8,6 +8,7 @@ import {
   TRASH_LISTED_KINDS,
   TrashEntryAmbiguousError,
   TrashEntryInFolderError,
+  TrashEntryInProjectError,
   TrashEntryNotFoundError,
   trashEntries,
   trashTimeLeft,
@@ -277,6 +278,32 @@ describe('findTrashEntry (UC-51 step 2)', () => {
     // Assert
     expect(inFolder).toThrow('“Work/Idea.md” went to the Trash with the folder “Work”: delete the folder.');
     expect(ambiguous).toThrow('2 items in the Trash were at “OLD.md”: give the identifier of the one to delete.');
+  });
+
+  it('given a project in the Trash (UC-31), when found by its name in any case, then answers it; by one of its records, then refuses, naming the project', () => {
+    // Arrange
+    const project = {
+      id: 'p1',
+      kind: 'project',
+      path: 'Home',
+      trashedAt: T,
+      files: [],
+      folders: [],
+      items: [
+        { itemId: 'c1', kind: 'board-column', path: 'Home' },
+        { itemId: 'p1', kind: 'project', path: 'Home' },
+      ],
+      project: { kind: 'Normal' as const, key: 'home', workItems: 0 },
+    };
+
+    // Act
+    const found = findTrashEntry([...entries, project], 'HOME');
+    const byRecord = () => findTrashEntry([...entries, project], 'c1', 'delete');
+
+    // Assert
+    expect(found.id).toBe('p1');
+    expect(byRecord).toThrow(TrashEntryInProjectError);
+    expect(byRecord).toThrow('That went to the Trash with the project “Home”: delete the project.');
   });
 
   it('given a path nothing in the Trash was at, when found, then refuses', () => {

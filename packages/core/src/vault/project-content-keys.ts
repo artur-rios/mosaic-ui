@@ -24,6 +24,12 @@ export const AGENT_CANNOT_RENAME_PROJECTS = 'An agent device cannot rename proje
 /** What refuses an agent device a change to a board's columns (UC-30, whose only actor is the User; §7). */
 export const AGENT_CANNOT_MANAGE_COLUMNS = "An agent device cannot change a board's columns. Use a full device.";
 
+/** What refuses an agent device the deletion of a project (UC-31 AF-05, §7). */
+export const AGENT_CANNOT_DELETE_PROJECTS = 'An agent device cannot delete projects. Use a full device.';
+
+/** What refuses an agent device the Trash, a project's restoring and permanent deletion included (UC-51, UC-52, §7). */
+export const AGENT_CANNOT_USE_TRASH = 'An agent device cannot use the Trash. Use a full device.';
+
 /** The projects' content keys made here and not yet stored on the remote, oldest first. */
 export interface ContentKeyUploads {
   add(key: WrappedContentKey, createdAt: number): Promise<void>;

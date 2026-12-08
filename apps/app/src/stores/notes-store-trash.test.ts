@@ -203,6 +203,20 @@ describe('createNotesStore when a deletion meets an edit (UC-50: the edit wins)'
     // Assert
     expect(notesStore.getState().trashNotice).toEqual({ kind: 'came-back', path: 'Work/Plan.md', by: 'Phone' });
   });
+
+  it("given a project's records coming back, when heard, then the notes say nothing: the projects do (UC-31)", async () => {
+    // Arrange
+    const sync = new FakeSync();
+    const notesStore = await loaded(sync);
+
+    // Act
+    for (const kind of ['project', 'board-column', 'view', 'issue-counter']) {
+      sync.heard({ itemId: crypto.randomUUID(), kind, name: kind, by: 'Phone', trashed: false, cameBack: true });
+    }
+
+    // Assert
+    expect(notesStore.getState().trashNotice).toBeNull();
+  });
 });
 
 describe('createDrawingStore trash (UC-50)', () => {

@@ -4,6 +4,7 @@ import { loadSodium } from '../crypto/sodium';
 import { toHex } from '../encoding';
 import { MosaicError } from '../errors';
 import { systemClock, type Clock } from '../platform/clock';
+import type { ProjectKind } from '../projects/project-records';
 import type { RecordStore } from '../storage/record-store';
 import { appSetting } from '../storage/schema';
 import { parentFolders } from '../storage/vault-path';
@@ -111,6 +112,11 @@ export interface RestoredFromTrash {
   files: string[];
   folders: string[];
   renamed: { from: string; to: string }[];
+  /**
+   * Set for a project restored (UC-31, UC-51): its kind, its key now, and its key when deleted; `from` and `path` are its
+   * name when deleted and now, numbered when another project took them since.
+   */
+  project?: { kind: ProjectKind; key: string; fromKey: string };
 }
 
 /**

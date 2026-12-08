@@ -72,7 +72,9 @@ import {
 } from './commands/note';
 import {
   createProject,
+  deleteProject,
   formatProjectCreated,
+  formatProjectDeleted,
   formatProjectRenamed,
   formatProjects,
   listProjects,
@@ -1038,7 +1040,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
   const project = program
     .command('project')
     .description(
-      "the vault's projects: normal projects of tasks and issue projects of issues, and their boards' columns (UC-28 to UC-30)",
+      "the vault's projects: normal projects of tasks and issue projects of issues, and their boards' columns (UC-28 to UC-31)",
     );
 
   project
@@ -1112,6 +1114,53 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
           ...(options.key === undefined ? {} : { key: options.key }),
         }),
         formatProjectRenamed,
+      );
+    });
+
+  project
+    .command('delete')
+    .description('put a project in the Trash with its board for 30 days, then sync once (UC-31)')
+    .argument('<project>', "the project's key")
+    .addOption(
+      new Option('--tasks <where>', "a normal project's tasks: moved to the Inbox, or deleted with it").choices([
+        'inbox',
+        'trash',
+      ]),
+    )
+    .option(
+      '--issues <where>',
+      "an issue project's issues and milestones: moved to another issue project, given by its key, or `trash`",
+    )
+    .option('--yes', 'delete it without asking; needed with --no-input or without a terminal')
+    .addHelpText(
+      'after',
+      [
+        '',
+        'It asks first, at a terminal. The project goes to the Trash with its columns, its views and its issue counter, as',
+        'one entry, restored with `mosaic trash restore` within 30 days; its name and key are free meanwhile, and it comes',
+        'back numbered when another project took them. A project holding tasks needs --tasks, an issue project holding',
+        'issues or milestones --issues, asked at a terminal when absent; only the option of its kind is accepted. It syncs',
+        'once first, then once more to upload the deletion; unreachable, it waits here for the next `mosaic sync`. A',
+        'project another device changed before the deletion reached it comes back whole. The Inbox cannot be deleted.',
+        'An agent device is refused: only a full device deletes a project.',
+        '',
+        'Examples:',
+        '  mosaic project delete home',
+        '  mosaic project delete home --tasks inbox',
+        '  mosaic project delete app --issues api --yes --json',
+      ].join('\n'),
+    )
+    .action(async (given: string, options: { tasks?: 'inbox' | 'trash'; issues?: string; yes?: boolean }) => {
+      const { input } = program.opts<{ input: boolean }>();
+      output.result(
+        await deleteProject(services, warnOf, {
+          project: given,
+          ...(options.tasks === undefined ? {} : { tasks: options.tasks }),
+          ...(options.issues === undefined ? {} : { issues: options.issues }),
+          ...(options.yes === undefined ? {} : { yes: options.yes }),
+          input,
+        }),
+        formatProjectDeleted,
       );
     });
 
@@ -1263,7 +1312,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
       [
         '',
         'It syncs once first, so it lists what every device deleted and restored. A folder deleted with what was in it is',
-        'one entry, restored whole. Each entry is purged 30 days after it was deleted; the days left count by this',
+        'one entry, restored whole, and so is a project deleted with its board. Each entry is purged 30 days after it was deleted; the days left count by this',
         "computer's calendar, and one past its 30 days is purged soon. Unreachable, it lists the Trash as this device last",
         'synced it, a warning saying so. An agent device is refused: the Trash is not one of its projects.',
         '',
@@ -1287,12 +1336,14 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         'The file comes back to its folder, made again when it is gone; a folder comes back with everything deleted with',
         'it. A file whose name is taken in its folder since comes back numbered, as `Plan 1.md`, and the command says so.',
         "A note's pin stays released. A path deleted from more than once needs the entry's id; a file deleted with its",
-        'folder comes back with the folder. Unreachable, the restoring waits on this device and uploads at the next',
+        'folder comes back with the folder. A project, given by its name, comes back with its board, numbered ("Work 2",',
+        '"work-2") when another project took its name or key. Unreachable, the restoring waits on this device and uploads at the next',
         '`mosaic sync`. An agent device is refused.',
         '',
         'Examples:',
         '  mosaic trash restore Ideas/Plan.md',
         '  mosaic trash restore Projects --json',
+        '  mosaic trash restore "Mosaic app"',
       ].join('\n'),
     )
     .action(async (given: string) => {
@@ -1309,7 +1360,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
       [
         '',
         'It asks first, at a terminal: a deleted item cannot be restored, on any device. A folder deleted with what was in',
-        'it goes whole, as it would be restored. The entry leaves the Trash here at once; one sync then sends the',
+        'it goes whole, as it would be restored, and a project with its board. The entry leaves the Trash here at once; one sync then sends the',
         'deletion, and every other device deletes it at its next sync. Unreachable, the deletion waits on this device and',
         'is sent at the next `mosaic sync`. An item another device restored before the deletion reached the server comes',
         'back instead, and the command says so. An agent device is refused.',

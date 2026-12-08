@@ -23,6 +23,7 @@ import {
   VaultFileNotFoundError,
   noteTitle,
   pastedImageName,
+  PROJECT_RECORD_KINDS,
   type Backlink,
   type ConflictCopy,
   type CreateDrawingInput,
@@ -1265,6 +1266,10 @@ export function createNotesStore({
   });
   // A change of another device applied to the open note is taken into the editor (AF-01).
   sync?.onRemoteChange((change) => {
+    if (PROJECT_RECORD_KINDS.has(change.kind)) {
+      // A project's records, which come back with it (UC-31): the projects say so.
+      return;
+    }
     if (change.keptFrom !== undefined) {
       // Changed here and deleted permanently on another device: kept as a new one (UC-52, FR-SY-27), which the notes say.
       store.setState({ trashNotice: { kind: 'kept', path: change.name, by: deletedBy(change.by) } });
