@@ -1115,7 +1115,7 @@ describe('createAppContext: managing devices (UC-14)', () => {
     expect(context.stores.devices.getState().status).toMatchObject({ state: 'listed', list: { devices: [] } });
   });
 
-  it('given a board open, when a task is created on it, then its card shows and the projects list counts it (UC-32)', async () => {
+  it('given a board open, when a task is created on it, then the form offers the projects, its card shows and the projects list counts it (UC-32)', async () => {
     // Arrange
     const device = await projectsDevice();
     try {
@@ -1128,6 +1128,7 @@ describe('createAppContext: managing devices (UC-14)', () => {
       await context.stores.board.getState().open('home');
 
       // Act
+      await context.stores.tasks.getState().loadChoices();
       await context.stores.tasks.getState().create({ project: 'home', title: 'Paint' });
 
       // Assert
@@ -1135,6 +1136,7 @@ describe('createAppContext: managing devices (UC-14)', () => {
         expect([...context.stores.board.getState().tasks.values()].flat().map((task) => task.title)).toEqual(['Paint']);
         expect(context.stores.projects.getState().projects?.map((project) => project.openWorkItems)).toEqual([1]);
       });
+      expect(context.stores.tasks.getState().choices?.map((project) => project.key)).toEqual(['home']);
     } finally {
       device.close();
     }

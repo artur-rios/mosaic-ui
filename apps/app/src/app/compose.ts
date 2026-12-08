@@ -160,11 +160,12 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
   // The projects and the board open (UC-28): read again whenever a sync brought other devices' projects.
   const projects = createProjectsStore({ projects: services.projects, sync: services.sync });
   const board = createBoardStore({ projects: services.projects, workItems: services.workItems, sync: services.sync });
-  // Creating a task (UC-32): the board open shows its card, the projects list counts it, and a note created for a link
-  // (AF-04) shows in the tree.
+  // Creating a task (UC-32) in the project picked among the normal ones: the board open shows its card, the projects
+  // list counts it, and a note created for a link (AF-04) shows in the tree.
   const tasks = createTaskStore({
     workItems: services.workItems,
     notes: services.notes,
+    projects: services.projects,
     onCreated: () => {
       void board.getState().refresh();
       void projects.getState().load();
