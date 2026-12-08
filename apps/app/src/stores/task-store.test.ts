@@ -1,3 +1,4 @@
+import { VaultLockedError, type Projects, type WorkItems } from '@mosaic/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createTaskStore } from './task-store';
@@ -202,6 +203,85 @@ describe('the task store picking a project (UC-32 step 2, FR-TK-01)', () => {
   it('given no projects to read, when the choices are read, then there are none and nothing fails', async () => {
     // Arrange
     const store = createTaskStore({ workItems: null, notes: null, projects: null });
+
+    // Act
+    await store.getState().loadChoices();
+
+    // Assert
+    expect(store.getState().choices).toBeNull();
+  });
+});
+
+describe('the task store when something fails', () => {
+  it.each([
+    [
+      'a locked vault',
+      new VaultLockedError(),
+      "The vault's keys are not on this device: unlock the vault to create a task.",
+    ],
+    ['an unexpected failure', new Error('disk'), 'The task cannot be created right now. Try again.'],
+  ])('given %s, when a task is created, then it says why of the form', async (_case, error, message) => {
+    // Arrange
+    const workItems = { createTask: () => Promise.reject(error) } as unknown as WorkItems;
+    const store = createTaskStore({ workItems: () => workItems, notes: null });
+
+    // Act
+    const task = await store.getState().create({ title: 'Call' });
+
+    // Assert
+    expect(task).toBeNull();
+    expect(store.getState().problem).toEqual({ field: null, message });
+  });
+
+  it('given a task being created, when another is asked, then only the first is created', async () => {
+    // Arrange
+    const store = storeOf();
+
+    // Act
+    const [first, second] = await Promise.all([
+      store.getState().create({ title: 'Call' }),
+      store.getState().create({ title: 'Write' }),
+    ]);
+
+    // Assert
+    expect(first?.title).toBe('Call');
+    expect(second).toBeNull();
+    expect((await device.workItems.tasks()).map((task) => task.title)).toEqual(['Call']);
+  });
+
+  it('given no note offered, when the missing note is created, then nothing happens', async () => {
+    // Arrange
+    const store = storeOf();
+
+    // Act
+    const task = await store.getState().createMissingNote({ title: 'Call', links: ['Plumbers'] });
+
+    // Assert
+    expect(task).toBeNull();
+    expect(await device.workItems.tasks()).toEqual([]);
+  });
+
+  it("given a task's board that cannot be read, when it is created, then it is answered without saying where it went", async () => {
+    // Arrange
+    const created = await device.workItems.createTask({ title: 'Call' });
+    const workItems = {
+      createTask: () => Promise.resolve(created),
+      taskBoard: () => Promise.reject(new Error('locked')),
+    } as unknown as WorkItems;
+    const store = createTaskStore({ workItems: () => workItems, notes: null });
+
+    // Act
+    const task = await store.getState().create({ title: 'Call' });
+
+    // Assert
+    expect(task).toBe(created);
+    expect(store.getState().placed).toBeNull();
+  });
+
+  it('given the projects cannot be read, when the choices are read, then there are none', async () => {
+    // Arrange
+    const projects = { list: () => Promise.reject(new VaultLockedError()) } as unknown as Projects;
+    const store = createTaskStore({ workItems: null, notes: null, projects: () => projects });
 
     // Act
     await store.getState().loadChoices();
