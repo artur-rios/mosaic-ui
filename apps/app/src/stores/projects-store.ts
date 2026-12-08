@@ -226,7 +226,7 @@ export function createProjectsStore({ projects, sync }: ProjectsStoreOptions): S
       .then(() => store.getState().load());
   });
   sync?.onRemoteChange?.((change) => {
-    if (change.cameBack && PROJECT_RECORD_KINDS.has(change.kind)) {
+    if (change.cameBack && change.withProject !== false && PROJECT_RECORD_KINDS.has(change.kind)) {
       heard.set(change.itemId, change.by);
     }
   });

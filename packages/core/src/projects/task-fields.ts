@@ -121,6 +121,38 @@ export class TaskInboxNotFoundError extends TaskFieldError {
   }
 }
 
+/** UC-33: the task asked for is not one this device holds out of the Trash. */
+export class TaskNotFoundError extends MosaicError {
+  constructor() {
+    super('task-not-found', 'There is no such task: it was deleted, or its id is not that of a task.');
+  }
+}
+
+/** UC-33: the start of an id given is the start of more than one task's. */
+export class TaskAmbiguousError extends MosaicError {
+  constructor(given: string, count: number) {
+    super('task-ambiguous', `${String(count)} tasks have an id starting with “${given}”: give more of it.`);
+  }
+}
+
+/** UC-33: a link to remove is not one the task has. */
+export class TaskLinkNotFoundError extends TaskFieldError {
+  constructor() {
+    super('task-link-not-found', 'The task does not link to that note.', 'links');
+  }
+}
+
+/** UC-33: a line of the checklist asked for is not one the task has. */
+export class SubtaskNotFoundError extends TaskFieldError {
+  constructor() {
+    super(
+      'subtask-not-found',
+      'The task has no such subtask: it was removed, or it is not one of its own.',
+      'subtasks',
+    );
+  }
+}
+
 /** A task's details as the User gives them (step 2). */
 export interface TaskFieldsInput {
   title: string;

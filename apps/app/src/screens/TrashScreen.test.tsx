@@ -377,7 +377,7 @@ describe('TrashScreen and projects (UC-31)', () => {
     expect(within(rowOf('Mosaic app')).getByText('Deleted January 14, 2027 · 30 days left')).toBeTruthy();
     expect(within(rowOf('Home')).getByText('Project home, with its board and 3 work items')).toBeTruthy();
     expect(
-      screen.getByText(/Deleted notes, drawings, files, folders and projects stay here for 30 days/u),
+      screen.getByText(/Deleted notes, drawings, files, folders, projects and tasks stay here for 30 days/u),
     ).toBeTruthy();
   });
 
@@ -413,6 +413,72 @@ describe('TrashScreen and projects (UC-31)', () => {
       'Restored the project “Work” with its board.',
       'Restored the project “Work” with its board as “Work 2” (key work-2): another project has its name or key now.',
       'Deleted the project “Work” permanently.',
+    ]);
+  });
+});
+
+describe('TrashScreen and tasks (UC-33)', () => {
+  const task = entry('t1', 'Paint the hall', {
+    kind: 'work-item',
+    files: [],
+    task: { project: { id: 'p1', key: 'home', name: 'Home' }, inbox: false },
+    items: [{ itemId: 't1', kind: 'work-item', path: 'Paint the hall' }],
+  });
+
+  it('given tasks in the Trash, when shown, then each says it is a task, in which project, and where it goes back', () => {
+    // Act
+    show({
+      entries: [
+        task,
+        { ...task, id: 't2', path: 'Call', task: { project: { id: 'p2', key: 'work', name: 'Work' }, inbox: true } },
+        { ...task, id: 't3', path: 'Sand', task: { project: null, inbox: true } },
+      ],
+    });
+
+    // Assert
+    expect(within(rowOf('Paint the hall')).getByText('Task in Home (home)')).toBeTruthy();
+    expect(within(rowOf('Call')).getByText('Task in Work (work), restored to the Inbox')).toBeTruthy();
+    expect(within(rowOf('Sand')).getByText('Task, restored to the Inbox')).toBeTruthy();
+    expect(
+      screen.getByText(/Deleted notes, drawings, files, folders, projects and tasks stay here for 30 days/u),
+    ).toBeTruthy();
+  });
+
+  it('given a task, when Delete permanently is chosen, then the question names it a task', async () => {
+    // Arrange
+    const actions = show({ entries: [task] });
+
+    // Act
+    await userEvent.click(
+      within(rowOf('Paint the hall')).getByRole('button', { name: 'Delete Paint the hall permanently' }),
+    );
+    const dialog = screen.getByRole('alertdialog', { name: 'Delete the task “Paint the hall” permanently?' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete permanently' }));
+
+    // Assert
+    expect(actions.deletePermanently).toHaveBeenCalledExactlyOnceWith('t1');
+  });
+
+  it('given a task restored, or deleted permanently, when shown, then it says where it went, or that it was a task', () => {
+    // Arrange
+    const restored = { kind: 'work-item', from: 'Paint', path: 'Paint', files: 0, folders: 0, renamed: [] };
+    const home = { id: 'p1', key: 'home', name: 'Home' };
+
+    // Act
+    const said = [
+      describeRestored({ ...restored, task: { project: home, column: 'Doing', inbox: false } }),
+      describeRestored({
+        ...restored,
+        task: { project: { id: 'i', key: 'inbox', name: 'Inbox' }, column: 'To do', inbox: true },
+      }),
+      describeDeleted({ kind: 'work-item', path: 'Paint', files: 0, folders: 0 }),
+    ];
+
+    // Assert
+    expect(said).toEqual([
+      'Restored the task “Paint” to Home, column Doing.',
+      'Restored the task “Paint” to the Inbox, column To do: its project is gone.',
+      'Deleted the task “Paint” permanently.',
     ]);
   });
 });

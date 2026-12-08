@@ -1,12 +1,17 @@
 import {
+  AGENT_CANNOT_DELETE_WORK_ITEMS,
+  AGENT_CANNOT_LINK_NOTES,
+  AgentDeviceRefusedError,
   AgentKeyStore,
   LinkedNoteNotFoundError,
   linkedNotePath,
   MosaicError,
   ProjectNotFoundError,
+  SubtaskNotFoundError,
   VaultKeyStore,
   VaultLockedError,
   WorkItems,
+  type EditTask,
   type Project,
   type Projects,
   type Task,
@@ -46,8 +51,8 @@ export interface TaskReport {
   done: boolean;
   /** The notes it links to, by item, and where each is in the vault now: null while it is not there. */
   links: { noteId: string; path: string | null }[];
-  /** Its checklist, in order. */
-  subtasks: { text: string; done: boolean }[];
+  /** Its checklist, in order: `mosaic task subtask` takes a line's number in it, 1 for the first, or its id. */
+  subtasks: { id: string; text: string; done: boolean }[];
 }
 
 /** `mosaic task create --json`'s shape: kept within a major version (NFR-24). */
@@ -61,6 +66,51 @@ export interface TaskCreatedReport {
 export interface TasksReport {
   /** The tasks project by project (the Inbox first), column by column, each in its place. */
   tasks: TaskReport[];
+}
+
+/** `mosaic task show --json`'s shape (UC-33 step 1): kept within a major version (NFR-24). */
+export interface TaskShownReport {
+  task: TaskReport;
+}
+
+/** A project as a task's report names it. */
+export interface TaskProjectReport {
+  id: string;
+  key: string;
+  name: string;
+}
+
+/** `mosaic task edit --json`'s shape (UC-33): kept within a major version (NFR-24). */
+export interface TaskChangedReport {
+  task: TaskReport;
+  /** The project it left when --project moved it (step 3); null when it stayed. */
+  movedFrom: TaskProjectReport | null;
+  /** Whether it was uploaded; false when the change waits on this device for the next sync. */
+  synced: boolean;
+}
+
+/** What `mosaic task subtask` did. */
+export type SubtaskAction = 'added' | 'checked' | 'unchecked' | 'renamed' | 'moved' | 'removed';
+
+/** `mosaic task subtask … --json`'s shape (UC-33 step 1, FR-TK-07): kept within a major version (NFR-24). */
+export interface SubtaskChangedReport {
+  task: TaskReport;
+  action: SubtaskAction;
+  /**
+   * The line changed: its id and its number in the checklist now, 1 for the first; a removed one's when it was there; and
+   * for one moved, the number it had before.
+   */
+  subtask: { id: string; number: number; from?: number };
+  synced: boolean;
+}
+
+/** `mosaic task delete --json`'s shape (UC-33 with UC-50): kept within a major version (NFR-24). */
+export interface TaskDeletedReport {
+  /** The task as it was. */
+  task: TaskReport;
+  /** When it went to the Trash, ISO 8601. */
+  trashedAt: string;
+  synced: boolean;
 }
 
 export interface CreateTaskOptions {
@@ -94,6 +144,43 @@ export interface ListTasksOptions {
   project?: string;
 }
 
+/** `mosaic task edit`'s options: the task, by its id or the start of it, and its changes. */
+export interface EditTaskOptions {
+  task: string;
+  /** --title. */
+  title?: string;
+  /** --description: Markdown, blank for none. */
+  description?: string;
+  /** --description-file: a file holding the description. */
+  descriptionFile?: string;
+  /** --start, YYYY-MM-DD; null with --no-start. */
+  start?: string | null;
+  /** --due, YYYY-MM-DD; null with --no-due. */
+  due?: string | null;
+  /** --due-time, HH:MM; null with --no-due-time. */
+  dueTime?: string | null;
+  /** --estimate, as given on the command line; null with --no-estimate. */
+  estimate?: string | null;
+  /** --add-tag, repeated. */
+  addTags?: string[];
+  /** --remove-tag, repeated. */
+  removeTags?: string[];
+  /** --link, a note's path, repeated. */
+  links?: string[];
+  /** --unlink, a linked note's path or id, repeated. */
+  unlinks?: string[];
+  /** --project: the key of the normal project it moves to. */
+  project?: string;
+  /** False with --no-input: nobody is asked to create a missing note. */
+  input: boolean;
+}
+
+/** `mosaic task subtask`'s task, by its id or the start of it, and the line, by its number or its id. */
+export interface SubtaskOptions {
+  task: string;
+  subtask: string;
+}
+
 /** The person asked to create a missing note answered no (AF-04): nothing was created. */
 export class TaskCreationCancelledError extends MosaicError {
   constructor() {
@@ -125,12 +212,15 @@ function reportOf(task: Task, project: Project, board: TaskBoard | null): TaskRe
     estimate: task.estimate,
     done: task.done,
     links: task.links,
-    subtasks: task.subtasks.map(({ text, done }) => ({ text, done })),
+    subtasks: task.subtasks.map(({ id, text, done }) => ({ id, text, done })),
   };
 }
 
 /** The description given with --description or read from --description-file (a usage error with both). */
-async function descriptionOf(services: Services, options: CreateTaskOptions): Promise<string | undefined> {
+async function descriptionOf(
+  services: Services,
+  options: { description?: string; descriptionFile?: string },
+): Promise<string | undefined> {
   if (options.description !== undefined && options.descriptionFile !== undefined) {
     throw new UsageError('Give the description with either --description or --description-file, not both.');
   }
@@ -144,7 +234,7 @@ async function descriptionOf(services: Services, options: CreateTaskOptions): Pr
 async function offerNote(
   services: Services,
   opened: OpenedSync,
-  options: CreateTaskOptions,
+  options: { input: boolean },
   missing: LinkedNoteNotFoundError,
 ): Promise<void> {
   if (!(options.input && services.terminal.interactive)) {
@@ -217,6 +307,253 @@ export async function createTask(
   }
 }
 
+/**
+ * Opens the CLI's sync for a task command, after one sync and the projects settled, so the boards are the ones every
+ * device left; `work` runs over the vault's work items, and the sync is closed after it.
+ */
+async function overTasks<T>(
+  services: Services,
+  warn: Warn,
+  work: (tasks: { opened: OpenedSync; projects: Projects; workItems: WorkItems }) => Promise<T>,
+  before?: (opened: OpenedSync) => Promise<void>,
+): Promise<T> {
+  const opened = await openSync(services, warn, 'sync tasks');
+  try {
+    await requireKeys(opened);
+    await before?.(opened);
+    await pulled(opened.engine, warn);
+    const { projects, workItems } = vaultProjectsOver(opened);
+    await settled(opened, projects);
+    return await work({ opened, projects, workItems });
+  } finally {
+    opened.close();
+  }
+}
+
+/** Refuses an agent device `refusal` before anything is read: it holds no vault key (§7). */
+async function refuseAgent(opened: OpenedSync, refusal: string): Promise<void> {
+  if ((await new VaultKeyStore(opened.storage).load()) === null) {
+    throw new AgentDeviceRefusedError(refusal);
+  }
+}
+
+/**
+ * `mosaic task show` (UC-33 step 1): the task `<task>` names, by its id or the start of it, with every detail, after one
+ * sync; unreachable, as this device last synced it, a warning saying so. TaskNotFoundError and TaskAmbiguousError are
+ * usage errors.
+ */
+export async function showTask(services: Services, warn: Warn, options: { task: string }): Promise<TaskShownReport> {
+  return overTasks(services, warn, async ({ projects, workItems }) => ({
+    task: await reported(projects, workItems, await workItems.findTask(options.task)),
+  }));
+}
+
+/** The changes `options` asks for, as WorkItems.editTask takes them; a usage error when it asks for none. */
+async function changesOf(services: Services, options: EditTaskOptions): Promise<EditTask> {
+  const description = await descriptionOf(services, options);
+  const changes: EditTask = {
+    ...(options.title === undefined ? {} : { title: options.title }),
+    ...(description === undefined ? {} : { description }),
+    ...(options.start === undefined ? {} : { startDate: options.start }),
+    ...(options.due === undefined ? {} : { dueDate: options.due }),
+    ...(options.dueTime === undefined ? {} : { dueTime: options.dueTime }),
+    ...(options.estimate === undefined
+      ? {}
+      : { estimate: options.estimate === null ? null : estimateOf(options.estimate) }),
+    ...((options.addTags ?? []).length === 0 ? {} : { addTags: options.addTags }),
+    ...((options.removeTags ?? []).length === 0 ? {} : { removeTags: options.removeTags }),
+    ...((options.links ?? []).length === 0 ? {} : { addLinks: options.links }),
+    ...((options.unlinks ?? []).length === 0 ? {} : { removeLinks: options.unlinks }),
+    ...(options.project === undefined ? {} : { project: options.project }),
+  };
+  if (Object.keys(changes).length === 0) {
+    throw new UsageError('Nothing to change: give what changes, such as --title, --due or --project.');
+  }
+  return changes;
+}
+
+/**
+ * `mosaic task edit` (UC-33, FR-CL-02): the task `<task>` names, by its id or the start of it, changed as the options
+ * say, after one sync, then one sync to upload it: only what changes is written, so another device's change to another
+ * field is kept (AF-02). --project moves it to the end of that normal project's first column (step 3). Each refusal is a
+ * usage error saying why (AF-01); a link to a note that does not exist offers, at a terminal, to create it (UC-32 AF-04).
+ * Unreachable, it is changed here and waits for the next sync (NFR-14). An agent device edits its projects' tasks, moves
+ * them between its projects only, and links and unlinks no note.
+ */
+export async function editTask(services: Services, warn: Warn, options: EditTaskOptions): Promise<TaskChangedReport> {
+  const changes = await changesOf(services, options);
+  const linking = (changes.addLinks?.length ?? 0) + (changes.removeLinks?.length ?? 0) > 0;
+  return overTasks(
+    services,
+    warn,
+    async ({ opened, projects, workItems }) => {
+      const before = await workItems.findTask(options.task);
+      let task: Task | null = null;
+      while (task === null) {
+        try {
+          task = await workItems.editTask(before.id, changes);
+        } catch (error) {
+          if (!(error instanceof LinkedNoteNotFoundError)) {
+            throw error;
+          }
+          await offerNote(services, opened, options, error);
+        }
+      }
+      const from = task.projectId === before.projectId ? null : await projects.get(before.projectId);
+      return {
+        task: await reported(projects, workItems, task),
+        movedFrom: from === null ? null : { id: from.id, key: from.key, name: from.name },
+        synced: await uploaded(opened.engine, warn, from === null ? 'saved' : 'moved', 'task'),
+      };
+    },
+    linking ? (opened) => refuseAgent(opened, AGENT_CANNOT_LINK_NOTES) : undefined,
+  );
+}
+
+/** The line of `task`'s checklist `given` names: its number, 1 for the first, or its id or the start of it. */
+function subtaskOf(task: Task, given: string): Task['subtasks'][number] {
+  const wanted = given.trim().toLowerCase();
+  if (/^\d+$/u.test(wanted)) {
+    const line = task.subtasks[Number(wanted) - 1];
+    if (line === undefined) {
+      throw new SubtaskNotFoundError();
+    }
+    return line;
+  }
+  const found = task.subtasks.filter((line) => line.id.toLowerCase().startsWith(wanted));
+  const [only] = found;
+  if (wanted === '' || only === undefined || found.length > 1) {
+    throw new SubtaskNotFoundError();
+  }
+  return only;
+}
+
+/** A place in the checklist given with --at or --to: 1 to `last`, a usage error otherwise. */
+function placeOf(given: string, last: number, option: string): number {
+  const place = /^\s*\d+\s*$/u.test(given) ? Number(given) : Number.NaN;
+  if (!(place >= 1 && place <= last)) {
+    throw new UsageError(`${option} is a place in the checklist: 1 for the first, up to ${String(last)}.`);
+  }
+  return place;
+}
+
+/** Changes the checklist of the task `options.task` names with `change`, then reports the line `action` changed. */
+async function changeSubtask(
+  services: Services,
+  warn: Warn,
+  taskGiven: string,
+  action: SubtaskAction,
+  change: (workItems: WorkItems, task: Task) => Promise<{ changed: Task; id: string; number?: number }>,
+): Promise<SubtaskChangedReport> {
+  return overTasks(services, warn, async ({ opened, projects, workItems }) => {
+    const task = await workItems.findTask(taskGiven);
+    const { changed, id, number } = await change(workItems, task);
+    const place = (of: Task) => of.subtasks.findIndex((line) => line.id === id) + 1;
+    return {
+      task: await reported(projects, workItems, changed),
+      action,
+      subtask: { id, number: number ?? place(changed), ...(action === 'moved' ? { from: place(task) } : {}) },
+      synced: await uploaded(opened.engine, warn, 'saved', 'task'),
+    };
+  });
+}
+
+/**
+ * `mosaic task subtask add` (UC-33 step 1, FR-TK-07): a line with `text`, unticked, at --at, 1 for the first, or last;
+ * then one sync.
+ */
+export function addSubtask(
+  services: Services,
+  warn: Warn,
+  options: { task: string; text: string; at?: string },
+): Promise<SubtaskChangedReport> {
+  return changeSubtask(services, warn, options.task, 'added', async (workItems, task) => {
+    const at = options.at === undefined ? undefined : placeOf(options.at, task.subtasks.length + 1, '--at') - 1;
+    const changed = await workItems.addSubtask(task.id, options.text, at);
+    const line = changed.subtasks.find((each) => !task.subtasks.some((old) => old.id === each.id));
+    return { changed, id: line?.id ?? '' };
+  });
+}
+
+/** `mosaic task subtask check` and `uncheck` (UC-33 step 1): the line ticked, or unticked; then one sync. */
+export function setSubtaskDone(
+  services: Services,
+  warn: Warn,
+  options: SubtaskOptions & { done: boolean },
+): Promise<SubtaskChangedReport> {
+  return changeSubtask(
+    services,
+    warn,
+    options.task,
+    options.done ? 'checked' : 'unchecked',
+    async (workItems, task) => {
+      const line = subtaskOf(task, options.subtask);
+      return { changed: await workItems.setSubtaskDone(task.id, line.id, options.done), id: line.id };
+    },
+  );
+}
+
+/** `mosaic task subtask rename` (UC-33 step 1): the line given the text `text`; then one sync. */
+export function renameSubtask(
+  services: Services,
+  warn: Warn,
+  options: SubtaskOptions & { text: string },
+): Promise<SubtaskChangedReport> {
+  return changeSubtask(services, warn, options.task, 'renamed', async (workItems, task) => {
+    const line = subtaskOf(task, options.subtask);
+    return { changed: await workItems.renameSubtask(task.id, line.id, options.text), id: line.id };
+  });
+}
+
+/** `mosaic task subtask move` (UC-33 step 1): the line moved to --to, 1 for the first; then one sync. */
+export function moveSubtask(
+  services: Services,
+  warn: Warn,
+  options: SubtaskOptions & { to: string },
+): Promise<SubtaskChangedReport> {
+  return changeSubtask(services, warn, options.task, 'moved', async (workItems, task) => {
+    const line = subtaskOf(task, options.subtask);
+    const to = placeOf(options.to, task.subtasks.length, '--to');
+    return { changed: await workItems.moveSubtask(task.id, line.id, to - 1), id: line.id };
+  });
+}
+
+/** `mosaic task subtask remove` (UC-33 step 1): the line removed from the checklist; then one sync. */
+export function removeSubtask(services: Services, warn: Warn, options: SubtaskOptions): Promise<SubtaskChangedReport> {
+  return changeSubtask(services, warn, options.task, 'removed', async (workItems, task) => {
+    const line = subtaskOf(task, options.subtask);
+    const number = task.subtasks.findIndex((each) => each.id === line.id) + 1;
+    return { changed: await workItems.removeSubtask(task.id, line.id), id: line.id, number };
+  });
+}
+
+/**
+ * `mosaic task delete` (UC-33 with UC-50, FR-TR-01): the task `<task>` names, by its id or the start of it, moved to the
+ * Trash on its own, after one sync, then one sync to upload it; `mosaic trash restore` brings it back. Unreachable, it
+ * waits here for the next sync. An agent device deletes nothing: refused.
+ */
+export async function deleteTask(
+  services: Services,
+  warn: Warn,
+  options: { task: string },
+): Promise<TaskDeletedReport> {
+  return overTasks(
+    services,
+    warn,
+    async ({ opened, projects, workItems }) => {
+      const found = await workItems.findTask(options.task);
+      const report = await reported(projects, workItems, found);
+      const { trashedAt } = await workItems.deleteTask(found.id);
+      return {
+        task: report,
+        trashedAt: trashedAt.toISOString(),
+        synced: await uploaded(opened.engine, warn, 'deleted', 'task'),
+      };
+    },
+    (opened) => refuseAgent(opened, AGENT_CANNOT_DELETE_WORK_ITEMS),
+  );
+}
+
 /** The estimate as given: a whole number, or NaN, which the task refuses saying why (AF-03). */
 function estimateOf(given: string): number {
   return /^\s*-?\d+\s*$/u.test(given) ? Number(given) : Number.NaN;
@@ -272,15 +609,88 @@ export function formatTasks(report: TasksReport): string {
     return 'No tasks: create one with `mosaic task create <title>`.';
   }
   const rows = report.tasks.map((task) => [
+    task.id.slice(0, SHORT_ID),
     task.project.key,
     task.column.name,
-    task.dueDate === null ? '-' : [task.dueDate, task.dueTime].filter((part) => part !== null).join(' '),
+    dueOf(task) ?? '-',
   ]);
-  const widths = [0, 1, 2].map((column) => Math.max(...rows.map((row) => (row[column] ?? '').length)));
+  const widths = [0, 1, 2, 3].map((column) => Math.max(...rows.map((row) => (row[column] ?? '').length)));
   return report.tasks
     .map((task, index) => {
       const cells = (rows[index] ?? []).map((cell, column) => cell.padEnd(widths[column] ?? 0));
       return `${cells.join('  ')}  ${task.title}${task.done ? ' (done)' : ''}`;
     })
     .join('\n');
+}
+
+/** How much of a task's id `mosaic task list` shows: what `<task>` takes, as long as no other task's starts the same. */
+const SHORT_ID = 8;
+
+/** A task's due date and time, as the lists show them; null without one. */
+function dueOf(task: TaskReport): string | null {
+  return task.dueDate === null ? null : [task.dueDate, task.dueTime].filter((part) => part !== null).join(' ');
+}
+
+function sessions(count: number): string {
+  return `${String(count)} session${count === 1 ? '' : 's'}`;
+}
+
+export function formatTaskShown({ task }: TaskShownReport): string {
+  const due = dueOf(task);
+  const lines = [
+    `${task.title}${task.done ? ' (done)' : ''}`,
+    `Id ${task.id}`,
+    `Project ${task.project.name} (key ${task.project.key}), column ${task.column.name}`,
+    ...(task.startDate === null ? [] : [`Starts ${task.startDate}`]),
+    ...(due === null ? [] : [`Due ${due}`]),
+    ...(task.tags.length === 0 ? [] : [`Tags ${task.tags.join(', ')}`]),
+    ...(task.estimate === null ? [] : [`Estimate ${sessions(task.estimate)}`]),
+    ...(task.links.length === 0
+      ? []
+      : [
+          `Linked notes ${task.links
+            .map((link) =>
+              link.path === null ? `a note not in the vault (${link.noteId})` : link.path.replace(/\.md$/u, ''),
+            )
+            .join(', ')}`,
+        ]),
+    ...(task.subtasks.length === 0
+      ? []
+      : [
+          'Subtasks',
+          ...task.subtasks.map((line, index) => `  ${String(index + 1)}. [${line.done ? 'x' : ' '}] ${line.text}`),
+        ]),
+  ];
+  return task.description === null ? lines.join('\n') : [...lines, '', task.description].join('\n');
+}
+
+export function formatTaskChanged(report: TaskChangedReport): string {
+  const { project, column } = report.task;
+  const upload = report.synced ? ', and uploaded it.' : '.';
+  if (report.movedFrom !== null) {
+    const from = report.movedFrom;
+    return `Moved the task from ${from.name} (key ${from.key}) to ${project.name} (key ${project.key}), column ${column.name}${upload}`;
+  }
+  return `Changed the task in ${project.name} (key ${project.key}), column ${column.name}${upload}`;
+}
+
+const SUBTASK_DONE: Readonly<Record<SubtaskAction, string>> = {
+  added: 'Added subtask {n} to the task',
+  checked: 'Ticked subtask {n} of the task',
+  unchecked: 'Unticked subtask {n} of the task',
+  renamed: 'Renamed subtask {n} of the task',
+  moved: 'Moved subtask {from} of the task to {n}',
+  removed: 'Removed subtask {n} from the task',
+};
+
+export function formatSubtaskChanged(report: SubtaskChangedReport): string {
+  const done = SUBTASK_DONE[report.action]
+    .replace('{n}', String(report.subtask.number))
+    .replace('{from}', String(report.subtask.from ?? report.subtask.number));
+  return `${done}${report.synced ? ', and uploaded it.' : '.'}`;
+}
+
+export function formatTaskDeleted(report: TaskDeletedReport): string {
+  const done = `Deleted the task to the Trash${report.synced ? ', and uploaded it' : ''}.`;
+  return `${done} Restore it with \`mosaic trash restore ${report.task.id}\`.`;
 }

@@ -117,6 +117,11 @@ export interface RestoredFromTrash {
    * name when deleted and now, numbered when another project took them since.
    */
   project?: { kind: ProjectKind; key: string; fromKey: string };
+  /**
+   * Set for a task restored (UC-33 with UC-51): the project and the column it is in now, and whether that is the Inbox
+   * because its own project is gone (AF-02); `from` and `path` are its title.
+   */
+  task?: { project: { id: string; name: string; key: string }; column: string; inbox: boolean };
 }
 
 /**

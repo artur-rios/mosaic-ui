@@ -602,6 +602,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   deleting a project moves them to the Inbox's first column under the Inbox's key or puts them in the Trash with it,
   restored with it. An agent device creates tasks only in its projects, and links no notes: the other devices reject
   its task naming a project it was not given.
+- Editing a task (UC-33): a task's card opens its detail, where its fields are changed and saved with the same
+  refusals as creating one, only the fields changed written, so what another device changed meanwhile in other fields
+  stays; its subtasks are ticked, added, renamed, moved and removed, and its linked notes opened, added (a missing one
+  offered for creation) and removed. Picking another normal project moves the task to the end of that board's first
+  column, open again if it was done, under that project's key; when two devices move one task offline, the later move
+  wins and the key follows it. Delete puts the task in the Trash on its own, listed under its title and project:
+  restored, it goes back to its column, to the first column when that is gone, or to the Inbox when its project is in
+  the Trash or gone; a change another device made after it was deleted brings it back, which the board says. The CLI
+  gains `mosaic task show <task>`, `mosaic task edit <task>` (`--title`, `--description` or `--description-file`,
+  `--start`/`--no-start`, `--due`/`--no-due`, `--due-time`/`--no-due-time`, `--add-tag`, `--remove-tag`,
+  `--estimate`/`--no-estimate`, `--link`, `--unlink`, `--project`), `mosaic task subtask` (`add`, `check`,
+  `uncheck`, `rename`, `move`, `remove`) and `mosaic task delete <task>`, a task given by its id or the start of it,
+  which `mosaic task list` now shows first on each line; `mosaic trash` lists, restores and deletes tasks. An agent device edits its projects'
+  tasks and moves them between its projects only; it deletes no task and links no note, and the other devices reject
+  its change that would.
 
 ### Changed
 
@@ -621,6 +636,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Exporting a drawing while what was just drawn is being saved now exports it as drawn, not as it was last saved.
 - On the web, adding an attachment, or anything else that lists the vault's files, no longer fails with "The vault
   folder cannot be used right now." while a note is being saved or synced: Chromium lists a file's swap file
   (`<name>.crswap`) while it is written and removes it when the write ends, and the vault now leaves swap files out

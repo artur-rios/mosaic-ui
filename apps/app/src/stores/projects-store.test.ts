@@ -1,5 +1,5 @@
 import { PROJECT_A_KEY_ID } from '@mosaic/core/testing';
-import { BOARD_COLUMN_KIND, PROJECT_KIND, writeProjectRecord } from '@mosaic/core';
+import { BOARD_COLUMN_KIND, PROJECT_KIND, WORK_ITEM_KIND, writeProjectRecord } from '@mosaic/core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { createProjectsStore } from './projects-store';
@@ -246,6 +246,32 @@ describe('the projects store and a project that came back (UC-31, FR-SY-27)', ()
       cameBack: false,
     });
     sync.synced(new Date('2026-12-07T10:00:00Z'));
+    await expect.poll(() => store.getState().projects).not.toBeNull();
+
+    // Assert
+    expect(store.getState().cameBack).toEqual([]);
+  });
+});
+
+describe('the projects store and a task that came back alone (UC-33)', () => {
+  it('given a task deleted alone that another device changed, when it comes back, then the list says no project came back', async () => {
+    // Arrange
+    await device.makeInbox();
+    await device.projects.create({ kind: 'Normal', name: 'Home' });
+    const task = await device.workItems.createTask({ project: 'home', title: 'Paint' });
+    const store = createProjectsStore({ projects: () => device.projects, sync });
+
+    // Act
+    sync.heard({
+      itemId: task.id,
+      kind: WORK_ITEM_KIND,
+      name: WORK_ITEM_KIND,
+      by: 'Phone',
+      trashed: false,
+      cameBack: true,
+      withProject: false,
+    });
+    sync.synced(new Date('2026-12-08T10:00:00Z'));
     await expect.poll(() => store.getState().projects).not.toBeNull();
 
     // Assert

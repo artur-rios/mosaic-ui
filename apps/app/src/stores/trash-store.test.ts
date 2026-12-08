@@ -10,7 +10,7 @@ import {
 import { createMemoryRecordStore, MemoryRemote, MemoryVaultStore } from '@mosaic/core/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { createTrashStore, type TrashSyncSource } from './trash-store';
+import { createTrashStore, type TrashStoreOptions, type TrashSyncSource } from './trash-store';
 import { projectsDevice } from './testing/projects';
 
 // UC-51: the Trash on screen, listed (step 1), and an entry restored (steps 2 and 3), a name taken since numbered
@@ -528,6 +528,105 @@ describe('createTrashStore and projects (UC-31)', () => {
     // Assert
     expect(trashStore.getState().restoredElsewhere).toEqual(['Home']);
     expect(onProjectsChanged).toHaveBeenCalledOnce();
+    device.close();
+  });
+});
+
+describe('createTrashStore and tasks (UC-33)', () => {
+  async function withTask() {
+    const device = await projectsDevice();
+    await device.makeInbox();
+    await device.projects.create({ kind: 'Normal', name: 'Home' });
+    const task = await device.workItems.createTask({ project: 'home', title: 'Paint the hall' });
+    await device.workItems.deleteTask(task.id);
+    return { device, task };
+  }
+
+  function trashOf(device: Awaited<ReturnType<typeof projectsDevice>>, options: Partial<TrashStoreOptions> = {}) {
+    return createTrashStore({
+      notes: () => device.notes,
+      projects: () => device.projects,
+      workItems: () => device.workItems,
+      sync: null,
+      ...options,
+    });
+  }
+
+  it('given a task deleted, when loaded, then it is an entry of its own, under its title, with its project', async () => {
+    // Arrange
+    const { device, task } = await withTask();
+    const trashStore = trashOf(device);
+
+    // Act
+    await trashStore.getState().load();
+
+    // Assert
+    expect(trashStore.getState().entries).toMatchObject([
+      { id: task.id, kind: 'work-item', path: 'Paint the hall', task: { project: { key: 'home' }, inbox: false } },
+    ]);
+    device.close();
+  });
+
+  it('given a task deleted, when restored, then it says where it went, and the tasks are told', async () => {
+    // Arrange
+    const { device, task } = await withTask();
+    const onTasksChanged = vi.fn();
+    const onRestored = vi.fn();
+    const trashStore = trashOf(device, { onTasksChanged, onRestored });
+
+    // Act
+    const restored = await trashStore.getState().restore(task.id);
+
+    // Assert
+    expect(restored).toBe(true);
+    expect(trashStore.getState().restored).toEqual({
+      kind: 'work-item',
+      from: 'Paint the hall',
+      path: 'Paint the hall',
+      files: 0,
+      folders: 0,
+      renamed: [],
+      task: {
+        project: expect.objectContaining({ key: 'home', name: 'Home' }) as unknown,
+        column: 'To do',
+        inbox: false,
+      },
+    });
+    expect(onTasksChanged).toHaveBeenCalledOnce();
+    expect(onRestored).not.toHaveBeenCalled();
+    expect((await device.workItems.tasks()).map((each) => each.id)).toEqual([task.id]);
+    device.close();
+  });
+
+  it('given a task deleted, when deleted permanently, then it is gone, and it says it was a task', async () => {
+    // Arrange
+    const { device, task } = await withTask();
+    const trashStore = trashOf(device);
+
+    // Act
+    const deleted = await trashStore.getState().deletePermanently(task.id);
+
+    // Assert
+    expect(deleted).toBe(true);
+    expect(trashStore.getState().deleted).toEqual({ kind: 'work-item', path: 'Paint the hall', files: 0, folders: 0 });
+    expect(await device.workItems.trashEntries()).toEqual([]);
+    device.close();
+  });
+
+  it("given a task's permanent deletion another device's restoring won over, when sync says so, then the Trash says it is back by its title", async () => {
+    // Arrange
+    const { device, task } = await withTask();
+    const sync = new FakeSync();
+    const onTasksChanged = vi.fn();
+    const trashStore = trashOf(device, { sync, onTasksChanged });
+    await trashStore.getState().deletePermanently(task.id);
+
+    // Act
+    sync.refused({ itemId: task.id, kind: 'work-item', name: 'work-item' });
+
+    // Assert
+    expect(trashStore.getState().restoredElsewhere).toEqual(['Paint the hall']);
+    expect(onTasksChanged).toHaveBeenCalledOnce();
     device.close();
   });
 });

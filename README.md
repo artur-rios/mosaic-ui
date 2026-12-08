@@ -223,6 +223,12 @@ mosaic task create "Call the bank"
 mosaic task create "Paint the hall" --project home --due 2026-12-12 --due-time 18:00 --tag diy --json
 mosaic task create "Plan the trip" --link Travel/Lisbon --subtask "Book flights" --subtask "Book a hotel"
 mosaic task list --project home
+mosaic task show 3f2a91c4
+mosaic task edit 3f2a --title "Paint the hall twice" --due 2026-12-13 --add-tag paint --json
+mosaic task edit 3f2a --project garden
+mosaic task subtask check 3f2a 1
+mosaic task subtask add 3f2a "Sand the walls" --at 1
+mosaic task delete 3f2a
 mosaic trash list
 mosaic trash restore Archive
 mosaic trash restore Projects/Idea.md --json
@@ -511,6 +517,28 @@ the tasks of a project, or of every project, the Inbox first, column by column, 
 `projects-out-of-date` and `sync-pending` warnings, which name no task. An agent device creates and lists tasks in its
 projects only, and links no notes (exit 8, `agent-device-refused`).
 
+`mosaic task show <task>`, `mosaic task edit <task>`, `mosaic task subtask ...` and `mosaic task delete <task>` change a
+task as the app does (UC-33). `<task>` is its id, or the start of it that no other task shares, in any case: `mosaic
+task list` shows the first 8 characters of each first on its line, and `--json` the whole id. A start no task has
+exits 2 (`task-not-found`), and so does one several share (`task-ambiguous`). Each syncs once first, so the task is
+the one every device left, then once more to upload the change. `mosaic task show <task>` prints the task with every
+detail, its subtasks numbered (`--json`: `{"task":{...}}`, as `task create` reports it, each subtask with its `id`).
+`mosaic task edit <task> [--title <title>] [--description <markdown>|--description-file <path>] [--start <date>|
+--no-start] [--due <date>|--no-due] [--due-time <HH:MM>|--no-due-time] [--add-tag <tag>]... [--remove-tag <tag>]...
+[--estimate <sessions>|--no-estimate] [--link <note>]... [--unlink <note>]... [--project <key>]` changes only the fields
+given, so what another device changed meanwhile in the others stays (AF-02); nothing given exits 2. Each refusal is the
+one `task create` gives (AF-01), and clearing the due date of a task with a due time needs `--no-due-time` too.
+`--unlink` takes a linked note's path or id (`task-link-not-found` when the task does not link it); a missing note to
+link is offered for creation as `task create` does. `--project` moves the task to the end of that normal project's
+first column, open again if it was done (`--json`: `{"task","movedFrom":{"id","key","name"}|null,"synced"}`). `mosaic
+task subtask add <task> <text> [--at <n>]`, `check <task> <subtask>`, `uncheck <task> <subtask>`, `rename <task>
+<subtask> <text>`, `move <task> <subtask> --to <n>` and `remove <task> <subtask>` change its checklist, a subtask given
+by its number, 1 for the first, or its id (`subtask-not-found`; `--json`: `{"task","action","subtask":{"id","number"},
+"synced"}`). `mosaic task delete <task>` moves the task to the Trash on its own (`--json`: `{"task","trashedAt",
+"synced"}`). An unreachable server leaves the change waiting on this device with `projects-out-of-date` and
+`sync-pending` warnings, which name no task. An agent device edits and moves tasks between its projects only, and
+neither links or unlinks notes nor deletes tasks (exit 8, `agent-device-refused`).
+
 `mosaic trash list` lists the Trash after one sync (UC-51), the latest deletion first: each note, drawing, file and
 folder deleted, with its deletion date, the days left before it is purged, 30 days after its deletion by this computer's
 calendar ("last day" on the last day, "purged soon" once the 30 days are over and until the daily purge runs), and its
@@ -526,14 +554,18 @@ its copy back; a note's pin stays released (`--json`:
 numbered). A project, named by its id or its name, comes back with its board, under a numbered name and key when another
 project took them, which the command says (`--json` adds `"project":{"kind","key","fromKey"}`; `from` and `path` are its
 names before and after); a work item deleted with it comes back with it, and is not restored alone
-(`trash-entry-in-project`). A path or id the Trash does not hold, two entries deleted from the same path, or a file that
+(`trash-entry-in-project`). A task deleted on its own (`mosaic task delete`) is an entry of its own, kind `work-item`, its path
+its title (`--json` adds `"task":{"project":{"id","key","name"}|null,"inbox"}`): restored, it goes back to its column,
+to the first column of its board when that column is gone, or to the Inbox's first column when its project is in the
+Trash or gone, which the command says (`--json` adds `"task":{"project","column","inbox"}`). A path or id the Trash does not hold, two entries deleted from the same path, or a file that
 went with a folder (restore the folder) exit 2 (`trash-entry-not-found`, `trash-entry-ambiguous`,
 `trash-entry-in-folder`). An unreachable server lists the Trash as this device last synced it, with a
 `trash-out-of-date` warning, and leaves a restore waiting with a `sync-pending` warning. An agent device cannot use the
 Trash (exit 8, `agent-device-refused`).
 
 `mosaic trash delete <entry>` deletes one entry of the Trash permanently (UC-52), named as `mosaic trash restore` names
-it: a folder goes with everything that went with it, a project with its board. `mosaic trash empty` deletes every entry.
+it: a folder goes with everything that went with it, a project with its board, a task alone. `mosaic trash empty` deletes
+every entry.
 Nothing comes back from either, on any device, so at a terminal each asks first (`[y/N]`; any answer but yes deletes
 nothing and fails with `trash-deletion-cancelled`), and with `--no-input`, or without a terminal, each needs `--yes`
 (exit 2 otherwise). The entry leaves this device's Trash at once; then the command syncs once to send the deletion, and

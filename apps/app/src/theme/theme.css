@@ -995,3 +995,51 @@ button:disabled {
   width: 100%;
   font: inherit;
 }
+
+/* A task's title on its card opens it (UC-33): a button that reads as the title. */
+.task-card-open {
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+/* A task open (UC-33): its details, checklist and links, scrolled within the screen. */
+.task-detail {
+  inset: 1rem;
+  max-width: 36rem;
+  overflow-y: auto;
+  z-index: 20;
+}
+
+.task-detail-section {
+  margin-top: 1rem;
+}
+
+.task-detail-section h3 {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+}
+
+.task-subtasks {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 0.5rem;
+  display: grid;
+  gap: 0.25rem;
+}
+
+.task-subtasks li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.task-subtask-text {
+  flex: 1;
+  overflow-wrap: anywhere;
+}

@@ -1,24 +1,47 @@
 import { AgentDeviceRefusedError } from '../accounts/errors';
 import { isNotePath } from '../notes/entry-names';
+import type { DeletedPermanently } from '../notes/notes';
 import { systemClock, type Clock } from '../platform/clock';
 import type { VaultStore } from '../storage/vault-store';
-import type { ItemChangeInput } from '../sync/sync-engine';
+import { ItemChangedError, type ItemChangeInput, type PermanentDeletion } from '../sync/sync-engine';
 import type { LocalItem } from '../sync/sync-items';
+import { TrashEntryInProjectError, TrashEntryNotFoundError, type TrashEntry } from '../trash/trash';
 import { randomUuid } from '../vault/content-keys';
-import { AGENT_CANNOT_LINK_NOTES, AGENT_TASKS_IN_ITS_PROJECTS } from '../vault/project-content-keys';
+import {
+  AGENT_CANNOT_DELETE_WORK_ITEMS,
+  AGENT_CANNOT_LINK_NOTES,
+  AGENT_CANNOT_USE_TRASH,
+  AGENT_TASKS_IN_ITS_PROJECTS,
+} from '../vault/project-content-keys';
 import type { BoardWorkItems, ColumnWorkItem, SettledBoard } from './board-columns';
 import type { HeldWorkItems, ProjectWorkItems, WorkItemsTarget } from './project-deletion';
 import { ProjectNotFoundError } from './project-names';
-import { changeRecord, DELETION_MARK, WORK_ITEM_KIND } from './project-records';
+import { changeRecord, deletedWithProject, DELETION_MARK, readProjectRecord, WORK_ITEM_KIND } from './project-records';
 import type { BoardColumn, Project, ProjectBoard } from './projects';
 import {
   checkTaskFields,
   LinkedNoteNotFoundError,
+  SubtaskNotFoundError,
+  SubtaskTextRequiredError,
+  TaskAmbiguousError,
   TaskInboxNotFoundError,
+  TaskLinkNotFoundError,
+  TaskNotFoundError,
   TaskProjectNotNormalError,
   type TaskFieldsInput,
 } from './task-fields';
-import { readWorkItemRecord, writeWorkItemRecord, type Subtask, type WorkItemRecord } from './work-item-records';
+import {
+  foldTag,
+  linkField,
+  readWorkItemRecord,
+  removeSubtask,
+  subtaskChanges,
+  subtaskFields,
+  tagField,
+  writeWorkItemRecord,
+  type Subtask,
+  type WorkItemRecord,
+} from './work-item-records';
 
 /** A task to create (UC-32 step 2): its details, the notes it links to and its project. */
 export interface CreateTask extends TaskFieldsInput {
@@ -26,6 +49,51 @@ export interface CreateTask extends TaskFieldsInput {
   project?: string;
   /** The notes it links to (FR-TK-06), each by its path in the vault, `.md` or not. */
   links?: readonly string[];
+}
+
+/**
+ * Changes to a task (UC-33 steps 1 and 2): each field given is set, null clearing it, and each absent one stays as it is,
+ * so only what the User changed is written and another device's change to another field survives the merge (AF-02).
+ */
+export interface EditTask {
+  title?: string;
+  /** Markdown (FR-TK-02); null or blank for none. */
+  description?: string | null;
+  /** YYYY-MM-DD, not after the due date. */
+  startDate?: string | null;
+  dueDate?: string | null;
+  /** HH:MM, only with a due date. */
+  dueTime?: string | null;
+  /** Pomodoro sessions, at least 1. */
+  estimate?: number | null;
+  /** Tags to add, as written; one the task has in another case takes this spelling (FR-TK-04). */
+  addTags?: readonly string[];
+  /** Tags to remove, compared ignoring case; one the task does not have is nothing to remove. */
+  removeTags?: readonly string[];
+  /** Notes to link to (FR-TK-06), each by its path in the vault, `.md` or not. */
+  addLinks?: readonly string[];
+  /** Links to remove, each by the note's item id, or by its path while the note is in the vault. */
+  removeLinks?: readonly string[];
+  /** The key or identifier of the normal project it moves to, at the end of its board's first column (FR-TK-08). */
+  project?: string;
+}
+
+/** A task deleted to the Trash (UC-50 for a task): it as it was, and when. */
+export interface DeletedTask {
+  task: Task;
+  trashedAt: Date;
+}
+
+/** A task restored from the Trash (UC-51 for a task): it as it is now, where it went, and when it had been deleted. */
+export interface RestoredTask {
+  task: Task;
+  /** The project it is in now: its own, or the Inbox when its own is gone (AF-02). */
+  project: Project;
+  /** The name of the column it is in. */
+  column: string;
+  /** Whether it went to the Inbox because its project is in the Trash or gone for good (AF-02). */
+  inbox: boolean;
+  trashedAt: Date;
 }
 
 /** A link from a task to a note (FR-TK-06): the note's item, and where it is in the vault now; null while it is not. */
@@ -80,11 +148,16 @@ export interface WorkItemProjects {
 export interface WorkItemsOptions {
   items: () => Promise<{
     ofKind(kind: string): Promise<LocalItem[]>;
+    get(itemId: string): Promise<LocalItem | null>;
     itemAt(path: string): Promise<string | null>;
     files(): Promise<{ path: string; itemId: string }[]>;
   }>;
-  /** What saves the work items: the SyncEngine. */
-  sync: { save(change: ItemChangeInput): Promise<LocalItem> };
+  /** What saves, trashes and deletes permanently the work items: the SyncEngine. */
+  sync: {
+    save(change: ItemChangeInput): Promise<LocalItem>;
+    setTrashed(itemId: string, trashedAt: Date | null): Promise<LocalItem | null>;
+    deletePermanently(itemId: string): Promise<PermanentDeletion | null>;
+  };
   /** The vault's projects, which hold the work items: they ask the work items back through `board` and `project`. */
   projects: () => WorkItemProjects;
   /** Refuses an agent device what it may not do (§7): ProjectContentKeys. */
@@ -108,6 +181,35 @@ function byPosition(a: Held, b: Held): number {
   return a.record.position - b.record.position || byText(a.item.itemId, b.item.itemId);
 }
 
+/** How many times a change of a task is made again when a sync changed the task meanwhile. */
+const CHANGE_TRIES = 3;
+
+/** A subtask's text as kept: trimmed; SubtaskTextRequiredError when none is left (§4.11 Subtask.Text). */
+function subtaskText(text: string): string {
+  const kept = text.trim();
+  if (kept === '') {
+    throw new SubtaskTextRequiredError();
+  }
+  return kept;
+}
+
+/**
+ * The position that puts a line at `index` among `lines`, first to last (0 first, `lines.length` last): halfway between
+ * its neighbours', one below the first or one above the last, so only its own position changes (FR-SY-06).
+ */
+function placeAt(lines: readonly Subtask[], index: number): number {
+  const at = Math.max(0, Math.min(index, lines.length));
+  const before = lines[at - 1];
+  const after = lines[at];
+  if (before !== undefined && after !== undefined) {
+    return (before.position + after.position) / 2;
+  }
+  if (before !== undefined) {
+    return before.position + 1;
+  }
+  return after === undefined ? 0 : after.position - 1;
+}
+
 /** The path of the note a link names: without a leading slash, with `.md` when it has none. */
 export function linkedNotePath(given: string): string {
   const path = given.trim().replace(/^\/+/u, '');
@@ -123,7 +225,7 @@ export function linkedNotePath(given: string): string {
 export class WorkItems {
   private readonly clock: Clock;
   private readonly newId: () => string;
-  private creating: Promise<unknown> = Promise.resolve();
+  private changing: Promise<unknown> = Promise.resolve();
 
   /** The boards' work items as their columns need them (UC-30): what Projects takes as `workItems`. */
   readonly board: BoardWorkItems;
@@ -160,11 +262,13 @@ export class WorkItems {
    * (AgentDeviceRefusedError). One at a time, so two never take one place.
    */
   createTask(input: CreateTask): Promise<Task> {
-    const next = this.creating.then(
-      () => this.createNow(input),
-      () => this.createNow(input),
-    );
-    this.creating = next.catch(() => undefined);
+    return this.oneAtATime(() => this.createNow(input));
+  }
+
+  /** Runs `work` once every change of work items before it ended, so two never take one place. */
+  private oneAtATime<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.changing.then(work, work);
+    this.changing = next.catch(() => undefined);
     return next;
   }
 
@@ -255,6 +359,400 @@ export class WorkItems {
     };
   }
 
+  /** The task with the identifier `id` out of the Trash, as its board shows it; null when there is none. */
+  async task(id: string): Promise<Task | null> {
+    const held = (await this.held()).find(({ item }) => item.itemId === id);
+    return held === undefined ? null : this.shown(held);
+  }
+
+  /**
+   * The task `given` names (UC-33, the CLI's `<task>`): its identifier, or the start of it, in any case, among the tasks
+   * out of the Trash. TaskNotFoundError when none has it; TaskAmbiguousError when more than one id starts with it.
+   */
+  async findTask(given: string): Promise<Task> {
+    const wanted = given.trim().toLowerCase();
+    const held = await this.held();
+    const exact = held.find(({ item }) => item.itemId.toLowerCase() === wanted);
+    const found =
+      exact === undefined ? held.filter(({ item }) => item.itemId.toLowerCase().startsWith(wanted)) : [exact];
+    const [only] = found;
+    if (wanted === '' || only === undefined) {
+      throw new TaskNotFoundError();
+    }
+    if (found.length > 1) {
+      throw new TaskAmbiguousError(given.trim(), found.length);
+    }
+    return this.shown(only);
+  }
+
+  /**
+   * Changes the task `id` (UC-33 steps 1 to 3): the fields `changes` gives, checked as a new task's are, each refusal the
+   * TaskFieldError of its field (AF-01, as UC-32 AF-01 to AF-03 and AF-05); its tags and links added and removed one by
+   * one; and, given a project, moved to the end of that normal project's first column, open there (FR-TK-08, FR-TK-12),
+   * under its content key (FR-VK-15). Only the fields whose value changes are written, at this device's time, so sync
+   * merges them with another device's changes field by field, the later change to each winning (AF-02); nothing changed
+   * saves nothing. TaskNotFoundError without the task; LinkedNoteNotFoundError for a note to link that is not in the
+   * vault (UC-32 AF-04); TaskLinkNotFoundError for a link to remove it does not have. An agent device edits its projects'
+   * tasks, which are all it holds, moves them only between its projects, and links and unlinks no note.
+   */
+  editTask(id: string, changes: EditTask): Promise<Task> {
+    return this.oneAtATime(async () => {
+      const linking = (changes.addLinks?.length ?? 0) + (changes.removeLinks?.length ?? 0) > 0;
+      if (linking && !(await this.onFullDevice())) {
+        throw new AgentDeviceRefusedError(AGENT_CANNOT_LINK_NOTES);
+      }
+      return this.changeTask(id, async (held) => {
+        const { record } = held;
+        const kept = <T>(given: T | undefined, now: T): T => (given === undefined ? now : given);
+        const fields = checkTaskFields({
+          title: kept(changes.title, record.title),
+          description: kept(changes.description, record.description),
+          startDate: kept(changes.startDate, record.startDate),
+          dueDate: kept(changes.dueDate, record.dueDate),
+          dueTime: kept(changes.dueTime, record.dueTime),
+          estimate: kept(changes.estimate, record.estimate),
+        });
+        const written: Record<string, unknown> = {};
+        for (const name of ['title', 'description', 'startDate', 'dueDate', 'dueTime', 'estimate'] as const) {
+          if (fields[name] !== record[name]) {
+            written[name] = fields[name];
+          }
+        }
+        Object.assign(written, this.tagChanges(record, changes), await this.linkChanges(record, changes));
+        const move = changes.project === undefined ? null : await this.moveFor(held, changes.project);
+        return move === null
+          ? { changes: written }
+          : { changes: { ...written, ...move.changes }, contentKeyId: move.to };
+      });
+    });
+  }
+
+  /** The changes of `changes`'s tags to `record`'s: each removed one null, each added one as written. */
+  private tagChanges(record: WorkItemRecord, changes: EditTask): Record<string, unknown> {
+    const now = new Map(record.tags.map((tag) => [foldTag(tag), tag]));
+    const written: Record<string, unknown> = {};
+    for (const tag of changes.removeTags ?? []) {
+      if (now.has(foldTag(tag.trim()))) {
+        written[tagField(tag.trim())] = null;
+        now.delete(foldTag(tag.trim()));
+      }
+    }
+    for (const tag of checkTaskFields({ title: record.title, tags: changes.addTags ?? [] }).tags) {
+      if (now.get(foldTag(tag)) !== tag) {
+        written[tagField(tag)] = tag;
+      }
+    }
+    return written;
+  }
+
+  /** The changes of `changes`'s links to `record`'s: each removed one null, each note newly linked true. */
+  private async linkChanges(record: WorkItemRecord, changes: EditTask): Promise<Record<string, unknown>> {
+    const written: Record<string, unknown> = {};
+    const removing = changes.removeLinks ?? [];
+    if (removing.length > 0) {
+      const paths = await this.notePaths();
+      for (const given of removing) {
+        const wanted = given.trim().toLowerCase();
+        const path = linkedNotePath(given).toLowerCase();
+        const noteId = record.links.find((id) => id.toLowerCase() === wanted || paths.get(id)?.toLowerCase() === path);
+        if (noteId === undefined) {
+          throw new TaskLinkNotFoundError();
+        }
+        written[linkField(noteId)] = null;
+      }
+    }
+    for (const noteId of await this.notesFor(changes.addLinks ?? [])) {
+      if (!record.links.includes(noteId)) {
+        written[linkField(noteId)] = true;
+      }
+    }
+    return written;
+  }
+
+  /**
+   * What moving `held` to the project `given` names writes (FR-TK-08): its project, the end of that board's first column,
+   * and open, as out of the last column (FR-TK-12; a board keeps 2 columns at least); and the content key it goes under.
+   * Null when it is that project already. ProjectNotFoundError without it; TaskProjectNotNormalError for an issue project.
+   */
+  private async moveFor(held: Held, given: string): Promise<{ changes: Record<string, unknown>; to: string } | null> {
+    const project = await this.normalProject(given);
+    if (project.id === held.record.project) {
+      return null;
+    }
+    const settled = await this.options.projects().settledColumns(project.id);
+    const first = settled.columns[0];
+    if (first === undefined) {
+      throw new ProjectNotFoundError();
+    }
+    const changes: Record<string, unknown> = {
+      project: project.id,
+      column: first.id,
+      position: this.endOf(await this.heldIn(project.id), settled, first.id),
+    };
+    if (held.record.completedAt !== null) {
+      changes.completedAt = null;
+    }
+    return { changes, to: project.contentKeyId };
+  }
+
+  /** The normal project with the key or identifier `given`: ProjectNotFoundError without it, TaskProjectNotNormalError for an issue project. */
+  private async normalProject(given: string): Promise<Project> {
+    const project = await this.options.projects().get(given);
+    if (project === null) {
+      throw new ProjectNotFoundError();
+    }
+    if (project.kind !== 'Normal') {
+      throw new TaskProjectNotNormalError();
+    }
+    return project;
+  }
+
+  /**
+   * Adds a line with `text` to the task `id`'s checklist (FR-TK-07), unticked: at `index`, 0 for the first, or last.
+   * SubtaskTextRequiredError for no text.
+   */
+  addSubtask(id: string, text: string, index?: number): Promise<Task> {
+    return this.oneAtATime(() =>
+      this.changeTask(id, ({ record }) => {
+        const line = subtaskText(text);
+        const position = placeAt(record.subtasks, index ?? record.subtasks.length);
+        return Promise.resolve({ changes: subtaskChanges({ id: this.newId(), text: line, done: false, position }) });
+      }),
+    );
+  }
+
+  /** Ticks the line `subtaskId` of the task `id`'s checklist, or unticks it. SubtaskNotFoundError without it. */
+  setSubtaskDone(id: string, subtaskId: string, done: boolean): Promise<Task> {
+    return this.changeSubtask(id, subtaskId, (line) =>
+      line.done === done ? {} : { [subtaskFields(line.id).done]: done },
+    );
+  }
+
+  /** Gives the line `subtaskId` of the task `id`'s checklist the text `text`. SubtaskTextRequiredError for none. */
+  renameSubtask(id: string, subtaskId: string, text: string): Promise<Task> {
+    return this.changeSubtask(id, subtaskId, (line) => {
+      const kept = subtaskText(text);
+      return kept === line.text ? {} : { [subtaskFields(line.id).text]: kept };
+    });
+  }
+
+  /** Removes the line `subtaskId` from the task `id`'s checklist. */
+  removeSubtask(id: string, subtaskId: string): Promise<Task> {
+    return this.changeSubtask(id, subtaskId, (line) => removeSubtask(line.id));
+  }
+
+  /** Moves the line `subtaskId` of the task `id`'s checklist to `index`, 0 for the first: only its position changes. */
+  moveSubtask(id: string, subtaskId: string, index: number): Promise<Task> {
+    return this.changeSubtask(id, subtaskId, (line, record) => {
+      const others = record.subtasks.filter((each) => each.id !== line.id);
+      const at = Math.max(0, Math.min(index, others.length));
+      if (record.subtasks[at]?.id === line.id) {
+        return {};
+      }
+      return { [subtaskFields(line.id).position]: placeAt(others, at) };
+    });
+  }
+
+  /** Changes the line `subtaskId` of the task `id` as `change` says. SubtaskNotFoundError without it. */
+  private changeSubtask(
+    id: string,
+    subtaskId: string,
+    change: (line: Subtask, record: WorkItemRecord) => Record<string, unknown>,
+  ): Promise<Task> {
+    return this.oneAtATime(() =>
+      this.changeTask(id, ({ record }) => {
+        const line = record.subtasks.find((each) => each.id === subtaskId);
+        if (line === undefined) {
+          throw new SubtaskNotFoundError();
+        }
+        return Promise.resolve({ changes: change(line, record) });
+      }),
+    );
+  }
+
+  /**
+   * Saves the changes `make` makes of the task `id` as it is now, under the content key it names (its own when absent):
+   * nothing when it makes none. Made again from the task as it is when a sync changed it meanwhile. TaskNotFoundError
+   * without it. The one place a task's change is written: its history (FR-HI-01, UC-69) is recorded here.
+   */
+  private async changeTask(
+    id: string,
+    make: (held: Held) => Promise<{ changes: Record<string, unknown>; contentKeyId?: string }>,
+  ): Promise<Task> {
+    for (let tries = 1; ; tries++) {
+      const held = (await this.held()).find(({ item }) => item.itemId === id);
+      if (held === undefined) {
+        throw new TaskNotFoundError();
+      }
+      const { changes, contentKeyId } = await make(held);
+      if (Object.keys(changes).length === 0) {
+        return this.shown(held);
+      }
+      try {
+        await this.change(held, changes, contentKeyId === undefined ? {} : { contentKeyId });
+      } catch (error) {
+        if (error instanceof ItemChangedError && tries < CHANGE_TRIES) {
+          continue;
+        }
+        throw error;
+      }
+      const task = await this.task(id);
+      if (task === null) {
+        throw new TaskNotFoundError();
+      }
+      return task;
+    }
+  }
+
+  /**
+   * Deletes the task `id` to the Trash (UC-50 for a task, FR-TR-01): on its own, an entry of its own, not marked as its
+   * project's deletion marks what it takes (UC-31), so it is restored and deleted permanently on its own. Only its trashed
+   * time changes; a change another device made to it before the deletion reached it brings it back (FR-SY-27).
+   * TaskNotFoundError without it; AgentDeviceRefusedError on an agent device, which deletes nothing (§7).
+   */
+  deleteTask(id: string): Promise<DeletedTask> {
+    return this.oneAtATime(async () => {
+      await this.options.keys.requireFullDevice(AGENT_CANNOT_DELETE_WORK_ITEMS);
+      const held = (await this.held()).find(({ item }) => item.itemId === id);
+      if (held === undefined) {
+        throw new TaskNotFoundError();
+      }
+      const task = await this.shown(held);
+      const trashedAt = this.clock.now();
+      await this.options.sync.setTrashed(id, trashedAt);
+      return { task, trashedAt };
+    });
+  }
+
+  /**
+   * The tasks in the Trash on their own (UC-51 step 1 for a task, FR-TR-02), each one entry under its title, saying the
+   * project it was in, while this device holds its record, and whether restoring it puts it in the Inbox (AF-02). Those
+   * deleted with their project are its entry's (Projects.trashEntries). AgentDeviceRefusedError on an agent device.
+   */
+  async trashEntries(): Promise<TrashEntry[]> {
+    await this.options.keys.requireFullDevice(AGENT_CANNOT_USE_TRASH);
+    const items = await this.options.items();
+    const projects = this.options.projects();
+    const entries: TrashEntry[] = [];
+    for (const item of await items.ofKind(WORK_ITEM_KIND)) {
+      const record = item.trashedAt === null || item.deleting === true ? null : readWorkItemRecord(item.body);
+      if (record === null || item.trashedAt === null || deletedWithProject(item.kind, item.body, item.trashedAt)) {
+        continue;
+      }
+      const projectItem = await items.get(record.project);
+      const project = projectItem === null ? null : readProjectRecord(projectItem.body);
+      const listed = await projects.get(record.project);
+      entries.push({
+        id: item.itemId,
+        kind: WORK_ITEM_KIND,
+        path: record.title,
+        trashedAt: item.trashedAt,
+        files: [],
+        folders: [],
+        items: [{ itemId: item.itemId, kind: WORK_ITEM_KIND, path: record.title }],
+        task: {
+          project: project === null ? null : { id: record.project, name: project.name, key: project.key },
+          inbox: listed?.kind !== 'Normal',
+        },
+      });
+    }
+    return entries;
+  }
+
+  /**
+   * Restores the task `id` from the Trash (UC-51 for a task, FR-TR-03): back in its column and place while its column is
+   * on its board, done when that is the last one now and open otherwise (FR-TK-11, FR-TK-12); at the end of the first
+   * column when its column is gone (AF-03); and, its project gone, in the Trash or for good, at the end of the Inbox's
+   * first column, under its key (AF-02): a project in the Trash would take it back there with it. TrashEntryNotFoundError
+   * when it is not in the Trash on its own; TrashEntryInProjectError when it went with its project, which is restored
+   * whole; TaskInboxNotFoundError when it needs the Inbox and this device has none yet; AgentDeviceRefusedError on an
+   * agent device.
+   */
+  restoreFromTrash(id: string): Promise<RestoredTask> {
+    return this.oneAtATime(async () => {
+      await this.options.keys.requireFullDevice(AGENT_CANNOT_USE_TRASH);
+      const item = await (await this.options.items()).get(id);
+      const record = item === null ? null : readWorkItemRecord(item.body);
+      if (item?.trashedAt == null || item.deleting === true || item.kind !== WORK_ITEM_KIND || record === null) {
+        throw new TrashEntryNotFoundError(id);
+      }
+      const { trashedAt } = item;
+      if (deletedWithProject(item.kind, item.body, trashedAt)) {
+        const project = await (await this.options.items()).get(record.project);
+        throw new TrashEntryInProjectError(project === null ? '' : (readProjectRecord(project.body)?.name ?? ''));
+      }
+      const projects = this.options.projects();
+      const own = await projects.get(record.project);
+      const project = own?.kind === 'Normal' ? own : (await projects.list()).find((each) => each.inbox);
+      if (project === undefined) {
+        throw new TaskInboxNotFoundError();
+      }
+      const settled = await projects.settledColumns(project.id);
+      const first = settled.columns[0];
+      const last = settled.columns.at(-1);
+      if (first === undefined || last === undefined) {
+        throw new ProjectNotFoundError();
+      }
+      const changes: Record<string, unknown> = {};
+      let column = record.column;
+      if (project.id !== record.project || !settled.columns.some((each) => each.id === record.column)) {
+        column = first.id;
+        Object.assign(changes, {
+          ...(project.id === record.project ? {} : { project: project.id }),
+          column,
+          position: this.endOf(await this.heldIn(project.id), settled, column),
+        });
+      }
+      const completedAt = column === last.id ? (record.completedAt ?? this.clock.now().getTime()) : null;
+      if (completedAt !== record.completedAt) {
+        changes.completedAt = completedAt;
+      }
+      await this.options.sync.save({
+        itemId: item.itemId,
+        kind: item.kind,
+        name: item.name,
+        contentKeyId: project.contentKeyId,
+        body:
+          Object.keys(changes).length === 0 ? item.body : changeRecord(item.body, changes, this.clock.now().getTime()),
+        trashedAt: null,
+        expectedBody: item.body,
+      });
+      const task = await this.task(id);
+      if (task === null) {
+        throw new TaskNotFoundError();
+      }
+      return {
+        task,
+        project,
+        column: settled.columns.find((each) => each.id === task.columnId)?.name ?? '',
+        inbox: project.id !== record.project,
+        trashedAt,
+      };
+    });
+  }
+
+  /**
+   * Deletes the task `id`, in the Trash on its own, permanently (UC-52 for a task, FR-TR-04): it leaves the Trash at once
+   * and waits to be deleted from the remote at the next sync (SyncEngine.deletePermanently). TrashEntryNotFoundError when
+   * it is not in the Trash on its own; AgentDeviceRefusedError on an agent device (AF-03).
+   */
+  deleteFromTrash(id: string): Promise<DeletedPermanently> {
+    return this.oneAtATime(async () => {
+      const entry = (await this.trashEntries()).find((each) => each.id === id);
+      if (entry === undefined) {
+        throw new TrashEntryNotFoundError(id);
+      }
+      const deleted = await this.options.sync.deletePermanently(id);
+      return { entry, waiting: deleted !== null && !deleted.removed ? 1 : 0 };
+    });
+  }
+
+  /** `held` as its board shows it. */
+  private async shown(held: Held): Promise<Task> {
+    const settled = await this.options.projects().settledColumns(held.record.project);
+    return this.taskOf(held, settled, await this.notePaths());
+  }
+
   /** Whether this is a full device; an agent device is not (§7). */
   private async onFullDevice(): Promise<boolean> {
     try {
@@ -272,14 +770,7 @@ export class WorkItems {
   private async projectFor(given: string | undefined, full: boolean): Promise<Project> {
     const projects = this.options.projects();
     if (given !== undefined) {
-      const project = await projects.get(given);
-      if (project === null) {
-        throw new ProjectNotFoundError();
-      }
-      if (project.kind !== 'Normal') {
-        throw new TaskProjectNotNormalError();
-      }
-      return project;
+      return this.normalProject(given);
     }
     const inbox = (await projects.list()).find((project) => project.inbox);
     if (inbox === undefined) {
@@ -471,6 +962,7 @@ export class WorkItems {
     const at = trashedAt.getTime();
     return (await (await this.options.items()).ofKind(WORK_ITEM_KIND))
       .filter((item) => item.deleting !== true && item.trashedAt?.getTime() === at)
+      .filter((item) => deletedWithProject(item.kind, item.body, item.trashedAt))
       .filter((item) => readWorkItemRecord(item.body)?.project === projectId)
       .map((item) => item.itemId);
   }

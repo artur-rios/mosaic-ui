@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { loadSodium } from '../crypto/sodium';
 import type { AccountDevice, RemovedSigner } from '../devices/devices';
 import type { ItemRevision } from '../remotes/remote';
-import { checkProjectChange, checkRevision, checkWorkItemProject } from './revision-check';
+import { checkProjectChange, checkRevision, checkWorkItemLinks, checkWorkItemProject } from './revision-check';
 import { signRevision } from './revision-signature';
 
 const PROJECT_KEY = 'a1111111-0000-4000-8000-000000000000';
@@ -249,5 +249,68 @@ describe('checkWorkItemProject (UC-32, the System Requirements Document §7)', (
     const signed = await revision(signer, { contentKeyId: PROJECT_KEY });
 
     expect(checkWorkItemProject(signed, itemKind, PERSONAL_KEY, [signer.listed])).toBeNull();
+  });
+});
+
+describe('checkWorkItemLinks (UC-32 AF-06, UC-33, the System Requirements Document §7)', () => {
+  const NOTE = 'd0000000-0000-4000-8000-000000000000';
+  const OTHER = 'e0000000-0000-4000-8000-000000000000';
+  const body = (fields: Record<string, unknown>) =>
+    new TextEncoder().encode(
+      JSON.stringify({
+        format: 1,
+        fields: Object.fromEntries(Object.entries(fields).map(([name, v]) => [name, { v, t: 1 }])),
+      }),
+    );
+
+  it("given an agent device's change keeping the links of its base, when checked, then it is accepted", async () => {
+    const agent = await device('Agent', [PROJECT_KEY]);
+    const changed = await revision(agent, { contentKeyId: PROJECT_KEY });
+    const base = body({ title: 'Triage', [`link:${NOTE}`]: true, [`link:${OTHER}`]: null });
+
+    expect(
+      checkWorkItemLinks(changed, 'work-item', body({ title: 'Triage the backlog', [`link:${NOTE}`]: true }), base, [
+        agent.listed,
+      ]),
+    ).toBeNull();
+  });
+
+  it.each([
+    ['a link added', { [`link:${NOTE}`]: true, [`link:${OTHER}`]: true }],
+    ['a link removed', { [`link:${NOTE}`]: null }],
+  ])(
+    "given an agent device's change with %s, when checked against its base, then it is rejected",
+    async (_case, links) => {
+      const agent = await device('Agent', [PROJECT_KEY]);
+      const changed = await revision(agent, { contentKeyId: PROJECT_KEY });
+
+      expect(
+        checkWorkItemLinks(changed, 'work-item', body({ title: 'T', ...links }), body({ [`link:${NOTE}`]: true }), [
+          agent.listed,
+        ]),
+      ).toBe('agent-link');
+    },
+  );
+
+  it("given an agent device's new work item linking a note, when checked, then it is rejected", async () => {
+    const agent = await device('Agent', [PROJECT_KEY]);
+    const created = await revision(agent, { contentKeyId: PROJECT_KEY, baseRevision: null });
+
+    expect(checkWorkItemLinks(created, 'work-item', body({ [`link:${NOTE}`]: true }), null, [agent.listed])).toBe(
+      'agent-link',
+    );
+    expect(checkWorkItemLinks(created, 'work-item', body({ title: 'T' }), null, [agent.listed])).toBeNull();
+  });
+
+  it.each<[string, 'Full' | 'Agent', string]>([
+    ["a full device's change adding a link", 'Full', 'work-item'],
+    ["an agent device's change whose base this device does not hold", 'Agent', 'work-item'],
+    ["an agent device's other record", 'Agent', 'view'],
+  ])("given %s, when checked, then it is not this check's to refuse", async (_case, kind, itemKind) => {
+    const signer = await device(kind, kind === 'Agent' ? [PROJECT_KEY] : null);
+    const changed = await revision(signer, { contentKeyId: PROJECT_KEY });
+    const base = kind === 'Agent' && itemKind === 'work-item' ? undefined : body({});
+
+    expect(checkWorkItemLinks(changed, itemKind, body({ [`link:${NOTE}`]: true }), base, [signer.listed])).toBeNull();
   });
 });

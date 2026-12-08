@@ -30,6 +30,9 @@ export const AGENT_CANNOT_DELETE_PROJECTS = 'An agent device cannot delete proje
 /** What refuses an agent device the Trash, a project's restoring and permanent deletion included (UC-51, UC-52, §7). */
 export const AGENT_CANNOT_USE_TRASH = 'An agent device cannot use the Trash. Use a full device.';
 
+/** What refuses an agent device the deletion of a work item (UC-33 with UC-50, §7). */
+export const AGENT_CANNOT_DELETE_WORK_ITEMS = 'An agent device cannot delete work items. Use a full device.';
+
 /** What refuses an agent device a task outside its projects (UC-32, §7): the Inbox too, unless it was given it. */
 export const AGENT_TASKS_IN_ITS_PROJECTS = 'An agent device creates tasks in its own projects only: pick one of them.';
 

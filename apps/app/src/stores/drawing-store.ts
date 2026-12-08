@@ -161,6 +161,8 @@ export function createDrawingStore({ notes, sync, saveDelayMs = 1000 }: DrawingS
     let itemId: string | null = null;
     /** What the canvas drew since the last save. */
     let pending: (() => string) | null = null;
+    /** What a save under way writes: the drawing as drawn, until that save ends (UC-27 step 1). */
+    let writing: Uint8Array | null = null;
     /** Saves run one at a time, in order. */
     let chain: Promise<void> = Promise.resolve();
     /** Counts the drawings opened: a save or a reading of one closed since is let go. */
@@ -235,6 +237,7 @@ export function createDrawingStore({ notes, sync, saveDelayMs = 1000 }: DrawingS
           return;
         }
         set({ saving: 'saving' });
+        writing = next;
         try {
           const result = await notes().saveDrawing({
             path,
@@ -252,6 +255,10 @@ export function createDrawingStore({ notes, sync, saveDelayMs = 1000 }: DrawingS
             pending ??= () => new TextDecoder().decode(next);
             set({ saving: 'failed', failure: failureOf(error) });
           }
+        } finally {
+          if (turn === opening) {
+            writing = null;
+          }
         }
       });
 
@@ -261,6 +268,7 @@ export function createDrawingStore({ notes, sync, saveDelayMs = 1000 }: DrawingS
       base = null;
       itemId = null;
       pending = null;
+      writing = null;
       opening++;
       set({ ...CLOSED });
     };
@@ -412,7 +420,7 @@ export function createDrawingStore({ notes, sync, saveDelayMs = 1000 }: DrawingS
           return null;
         }
         try {
-          return parseDrawing(pending === null ? base : encoder.encode(pending()));
+          return parseDrawing(pending === null ? (writing ?? base) : encoder.encode(pending()));
         } catch {
           return get().scene;
         }

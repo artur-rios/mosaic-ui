@@ -1,5 +1,6 @@
 import type { AccountDevice, DeviceKind, RemovedSigner } from '../devices/devices';
 import { BOARD_COLUMN_KIND, PROJECT_KIND, WORK_ITEM_KIND } from '../projects/project-records';
+import { readFieldRecord } from './field-merge';
 import type { ItemRevision } from '../remotes/remote';
 import { verifyRevision } from './revision-signature';
 
@@ -7,10 +8,17 @@ import { verifyRevision } from './revision-signature';
  * Why a downloaded revision is rejected (UC-15 AF-08, FR-SY-21): its signer is not a device of the vault, its
  * signature is missing or not its signer's, its signer left the vault (removed, signed out) before the revision was
  * numbered, or its signer is an agent device that changed an item outside its projects, deleted one (FR-SY-22, System
- * Requirements Document §7) or created or changed a project or a column of its board (UC-28 AF-04, UC-29, UC-30).
+ * Requirements Document §7), created or changed a project or a column of its board (UC-28 AF-04, UC-29, UC-30), or
+ * linked a work item to a note or unlinked one (UC-32 AF-06, UC-33).
  */
 export type RevisionRejection =
-  'unknown-device' | 'bad-signature' | 'removed-device' | 'agent-outside-projects' | 'agent-deletion' | 'agent-project';
+  | 'unknown-device'
+  | 'bad-signature'
+  | 'removed-device'
+  | 'agent-outside-projects'
+  | 'agent-deletion'
+  | 'agent-project'
+  | 'agent-link';
 
 interface Signer {
   kind: DeviceKind;
@@ -114,4 +122,38 @@ export function checkWorkItemProject(
     return null;
   }
   return projectKeyId?.toLowerCase() === revision.contentKeyId.toLowerCase() ? null : 'agent-outside-projects';
+}
+
+/** The notes a work item's record `body` links to: its `link:` fields set (work-item-records.ts). */
+function linksOf(body: Uint8Array): Set<string> {
+  const fields = readFieldRecord(body)?.fields ?? {};
+  return new Set(Object.keys(fields).filter((name) => name.startsWith('link:') && fields[name]?.v === true));
+}
+
+/**
+ * Checks a work item, once decrypted (`body`), for its links (UC-32 AF-06, UC-33, §7): an agent device holds no notes, so
+ * it links a work item to none and unlinks none. Its new work item links to no note; its change keeps the links of the
+ * revision it was based on, `base`, the body of that revision as this device holds it: null for a new item, undefined
+ * when this device does not hold that revision, which it then cannot tell, and leaves to the server, which holds the
+ * device to its projects. 'agent-link' when it does not; null otherwise, and for any other kind or signer.
+ */
+export function checkWorkItemLinks(
+  revision: ItemRevision,
+  kind: string,
+  body: Uint8Array,
+  base: Uint8Array | null | undefined,
+  devices: readonly AccountDevice[],
+  removed: readonly RemovedSigner[] = [],
+): RevisionRejection | null {
+  if (
+    kind !== WORK_ITEM_KIND ||
+    base === undefined ||
+    signerOf(revision.deviceId, devices, removed)?.kind !== 'Agent'
+  ) {
+    return null;
+  }
+  const links = linksOf(body);
+  const before = base === null ? new Set<string>() : linksOf(base);
+  const same = links.size === before.size && [...links].every((link) => before.has(link));
+  return same ? null : 'agent-link';
 }

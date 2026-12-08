@@ -2,6 +2,7 @@ import {
   BOARD_COLUMN_KIND,
   changeRecord,
   PROJECT_KIND,
+  WORK_ITEM_KIND,
   writeBoardColumnRecord,
   writeProjectRecord,
   type BoardWorkItems,
@@ -708,5 +709,58 @@ describe('the board store showing its tasks (UC-32)', () => {
 
     // Assert
     expect(store.getState().tasks.size).toBe(0);
+  });
+});
+
+describe('the board store and tasks that came back (UC-33, FR-SY-27, FR-SY-28)', () => {
+  it.each([
+    ['restored by a change on another device', { cameBack: true, withProject: false }],
+    ['kept as a new task after a permanent deletion', { cameBack: true, keptFrom: 'deleted-task' }],
+  ])(
+    'given a task %s, when the sync finishes, then the board says it came back, naming its project and the device',
+    async (_case, change) => {
+      // Arrange
+      await device.makeInbox();
+      await device.projects.create({ kind: 'Normal', name: 'Home' });
+      const task = await device.workItems.createTask({ project: 'home', title: 'Paint' });
+      const store = createBoardStore({ projects: () => device.projects, workItems: () => device.workItems, sync });
+      await store.getState().open('inbox');
+
+      // Act
+      sync.heard({
+        itemId: task.id,
+        kind: WORK_ITEM_KIND,
+        name: WORK_ITEM_KIND,
+        by: 'Phone',
+        trashed: false,
+        ...change,
+      });
+      sync.synced(new Date('2026-12-08T10:00:00.000Z'));
+
+      // Assert
+      await expect
+        .poll(() => store.getState().tasksCameBack)
+        .toEqual([{ title: 'Paint', projectName: 'Home', by: 'Phone' }]);
+      store.getState().clearTasksCameBack();
+      expect(store.getState().tasksCameBack).toEqual([]);
+    },
+  );
+
+  it('given a task that came back with its project, or a change that brought nothing back, when the sync finishes, then the board says nothing', async () => {
+    // Arrange
+    await device.projects.create({ kind: 'Normal', name: 'Home' });
+    const task = await device.workItems.createTask({ project: 'home', title: 'Paint' });
+    const store = createBoardStore({ projects: () => device.projects, workItems: () => device.workItems, sync });
+    await store.getState().open('home');
+    const heard = { itemId: task.id, kind: WORK_ITEM_KIND, name: WORK_ITEM_KIND, by: 'Phone', trashed: false };
+
+    // Act
+    sync.heard({ ...heard, cameBack: true, withProject: true });
+    sync.heard({ ...heard, cameBack: false });
+    sync.synced(new Date('2026-12-08T10:00:00.000Z'));
+    await expect.poll(() => [...store.getState().tasks.values()].flat()).toHaveLength(1);
+
+    // Assert
+    expect(store.getState().tasksCameBack).toEqual([]);
   });
 });
