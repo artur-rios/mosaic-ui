@@ -633,7 +633,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   repeating task's card shows a sign naming its rule. The rule is one field of the task's record, so two devices
   setting rules offline keep the later one whole. The CLI gains `mosaic task repeat <task>` with `--weekdays`,
   `--day-of-month`, `--every` and `--unit`, `--after-completion` or `--stop`, and `mosaic task show` says the rule. An
-  agent device makes its projects' tasks repeat. The next occurrence of a completed repeating task comes with UC-36.
+  agent device makes its projects' tasks repeat.
+- Completing a repeating task (UC-36): a repeating task made done, ticked, moved into the last column, or in a column
+  made last, gets its next occurrence at the end of the board's first column, with its title, description, tags,
+  estimate, links, subtasks unticked, due time and rule. Its due date is the next one the schedule allows after the
+  due date, stepped on to today or later when the task was overdue, or the completion date plus the days after
+  completion; its start date moves as far. Every N months keeps the day of the month the rule started on, so the 31st
+  falls on a shorter month's last day and comes back after it. One open occurrence at a time: a done occurrence
+  reopened and done again makes no second one, and neither do two devices completing it offline, which make the same
+  occurrence; one deleted is not made again. Reopening a completed occurrence leaves its next one as it is. The board
+  says when the next one is due, and `mosaic task done` and `mosaic task move` say it too (`--json`: `next`). An
+  agent device makes it in its project, without links, which it cannot read.
 
 ### Changed
 
