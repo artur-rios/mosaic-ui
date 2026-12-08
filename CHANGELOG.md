@@ -626,6 +626,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   left done out of the last column or open in it, at a completion time every device reads the same. The CLI gains
   `mosaic task move <task> [--column <name>] [--to <n>]`, `mosaic task done <task>` and `mosaic task reopen <task>`.
   An agent device moves its projects' tasks.
+- Repeating tasks (UC-35): the task dialog's Repeat setting makes a task repeat every week on chosen days, every month
+  on a day (the last day of a month without it), every N days, weeks or months, or N days after it is completed, and
+  Stop repeating ends it, the task and its due date staying. A task without a due date gets the first day the rule
+  allows from today, today included; a rule with no day of the week, or a number below 1, is refused saying why. A
+  repeating task's card shows a sign naming its rule. The rule is one field of the task's record, so two devices
+  setting rules offline keep the later one whole. The CLI gains `mosaic task repeat <task>` with `--weekdays`,
+  `--day-of-month`, `--every` and `--unit`, `--after-completion` or `--stop`, and `mosaic task show` says the rule. An
+  agent device makes its projects' tasks repeat. The next occurrence of a completed repeating task comes with UC-36.
 
 ### Changed
 

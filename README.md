@@ -156,6 +156,14 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   moving cards offline keep both moves. A column moved or removed so that another is last makes that column's tasks
   done and reopens the old last column's; when two devices' changes leave a task done out of the last column, or open
   in it, a full device puts its done state back in line with its column after the next sync.
+- Repeating tasks (UC-35): the task dialog's Repeat setting makes a task repeat on a schedule, every week on chosen
+  days, every month on a day (a month without that day takes its last day), or every N days, weeks or months counted
+  from its due date, or N days after it is completed; Stop repeating ends it, the task and its due date staying. A task
+  without a due date gets the first day the rule allows from today on the device's calendar, today included, or from
+  its start date when that is later; one with a due date keeps it. A rule with no day of the week, or a number below 1
+  or above 999, is refused under the setting. A repeating task's card shows a ↻ sign whose name says the rule. The
+  rule is one field of the task's encrypted record, so of two rules set offline on two devices the later one is kept
+  whole. Issues never repeat.
 - The Inbox (FR-PJ-03): every vault has one, a normal project named Inbox with the key `inbox`, the columns To do,
   Doing and Done and a Board view, listed first. It can be renamed and given another key, but no other project can
   take the name Inbox or the key `inbox`, even then, and the Inbox can take them back. The device that creates the
@@ -239,6 +247,8 @@ mosaic task subtask add 3f2a "Sand the walls" --at 1
 mosaic task move 3f2a --column Doing --to 1
 mosaic task done 3f2a
 mosaic task reopen 3f2a --json
+mosaic task repeat 3f2a --weekdays mon,wed
+mosaic task repeat 3f2a --stop
 mosaic task delete 3f2a
 mosaic trash list
 mosaic trash restore Archive
@@ -558,6 +568,17 @@ of the last column, done, and `mosaic task reopen <task>` a done task to the end
 or open, already stays where it is. Each syncs once first and once after (`--json`: `{"task","action":"moved"|"done"|
 "reopened","changed","from":{"column":{"id","name"},"place","done"},"place","of","synced"}`). An agent device moves its
 projects' tasks.
+
+`mosaic task repeat <task>` makes a task repeat as the app does (UC-35), with exactly one of `--weekdays <days>` (`mon`
+to `sun`, or the days' names, separated by commas), `--day-of-month <1-31>`, `--every <n> --unit days|weeks|months` and
+`--after-completion <days>`, or stops it with `--stop`, the task and its due date staying; other combinations, and a
+day of the week it does not know, exit 2 (`usage`), and so does a rule refused (`recurrence-weekday-required`,
+`recurrence-day-of-month-invalid`, `recurrence-interval-invalid`, `recurrence-days-invalid`). A task without a due date
+gets the first day the rule allows from today, by this computer's calendar. It syncs once first and once after
+(`--json`: `{"task","action":"repeating"|"stopped","changed","dueDateSet","synced"}`, the task's `recurrence` being
+`{"kind":"Schedule","weekdays"}`, `{"kind":"Schedule","dayOfMonth"}`, `{"kind":"Schedule","interval","intervalUnit"}`,
+`{"kind":"AfterCompletion","daysAfterCompletion"}` or null, in every task's JSON). `mosaic task show` says the rule. An
+agent device makes its projects' tasks repeat.
 
 `mosaic trash list` lists the Trash after one sync (UC-51), the latest deletion first: each note, drawing, file and
 folder deleted, with its deletion date, the days left before it is purged, 30 days after its deletion by this computer's
