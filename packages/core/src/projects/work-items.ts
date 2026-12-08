@@ -24,7 +24,17 @@ import {
 } from './board-columns';
 import type { HeldWorkItems, ProjectWorkItems, WorkItemsTarget } from './project-deletion';
 import { ProjectNotFoundError } from './project-names';
-import { checkRecurrence, firstOccurrence, IssueCannotRepeatError, localDate, type Recurrence } from './recurrence';
+import {
+  anchoredOn,
+  checkRecurrence,
+  daysBetween,
+  firstOccurrence,
+  followingDueDate,
+  IssueCannotRepeatError,
+  localDate,
+  shiftDate,
+  type Recurrence,
+} from './recurrence';
 import { changeRecord, deletedWithProject, DELETION_MARK, readProjectRecord, WORK_ITEM_KIND } from './project-records';
 import type { BoardColumn, Project, ProjectBoard } from './projects';
 import {
@@ -182,12 +192,21 @@ export interface WorkItemsOptions {
   };
   /** The vault's projects, which hold the work items: they ask the work items back through `board` and `project`. */
   projects: () => WorkItemProjects;
-  /** Refuses an agent device what it may not do (§7): ProjectContentKeys. */
-  keys: { requireFullDevice(refusal: string): Promise<void> };
+  /**
+   * Refuses an agent device what it may not do (§7), and names a repeating task's next occurrence (UC-36 AF-01):
+   * ProjectContentKeys.
+   */
+  keys: {
+    requireFullDevice(refusal: string): Promise<void>;
+    nextOccurrenceId(contentKeyId: string, completedId: string): Promise<string | null>;
+  };
   /** The vault folder, where linked notes are: a note another app wrote becomes an item so a task can name it. */
   vault?: () => Promise<VaultStore>;
   clock?: Clock;
-  /** The time zone of the device's calendar, whose today a repeating task's first due date counts from: its own when absent. */
+  /**
+   * The time zone of the device's calendar, whose today a repeating task's first due date counts from, and whose day a
+   * task was completed on: its own when absent.
+   */
   timeZone?: string;
   newId?: () => string;
 }
@@ -204,6 +223,12 @@ const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 function byPosition(a: Held, b: Held): number {
   return a.record.position - b.record.position || byText(a.item.itemId, b.item.itemId);
 }
+
+/**
+ * When a repeating task's next occurrence's fields are written (UC-36): before any change a User makes, as the Inbox's
+ * are, so two devices making it write it alike and any change made to it since wins its merge.
+ */
+const NEXT_OCCURRENCE_WRITTEN_AT = 0;
 
 /** How many times a change of a task is made again when a sync changed the task meanwhile. */
 const CHANGE_TRIES = 3;
@@ -442,6 +467,11 @@ export class WorkItems {
             written[name] = fields[name];
           }
         }
+        // Every N months keeps the day of the due date the User gives it (UC-36).
+        const rule = record.recurrence === null ? null : anchoredOn(record.recurrence, fields.dueDate);
+        if ('dueDate' in written && JSON.stringify(rule) !== JSON.stringify(record.recurrence)) {
+          written.recurrence = rule;
+        }
         Object.assign(written, this.tagChanges(record, changes), await this.linkChanges(record, changes));
         const move = changes.project === undefined ? null : await this.moveFor(held, changes.project);
         return move === null
@@ -459,8 +489,8 @@ export class WorkItems {
    * on the device's calendar, today included, or from its start date when that is later, so the start stays on or before
    * the due date (FR-TK-03); one with a due date keeps it, and its due time. The rule the task has already saves nothing.
    * TaskNotFoundError without it; IssueCannotRepeatError for an issue (FR-IS-02). An agent device makes its projects'
-   * tasks repeat, as it edits them (UC-33 AF-03, §7). Making the next occurrence when the task is completed is UC-36's
-   * (`completed`).
+   * tasks repeat, as it edits them (UC-33 AF-03, §7). Every N months keeps the day of the due date (UC-36), which a change
+   * of the due date moves too (editTask). Making the next occurrence when the task is completed is UC-36's (`completed`).
    */
   setRecurrence(id: string, rule: Recurrence | null): Promise<Task> {
     return this.oneAtATime(() => {
@@ -469,16 +499,20 @@ export class WorkItems {
         if (record.kind !== 'Task') {
           throw new IssueCannotRepeatError();
         }
-        if (JSON.stringify(record.recurrence) === JSON.stringify(recurrence)) {
-          return Promise.resolve({ changes: {} });
-        }
-        const changes: Record<string, unknown> = { recurrence };
-        if (recurrence !== null && record.dueDate === null) {
+        const changes: Record<string, unknown> = {};
+        let dueDate = record.dueDate;
+        if (recurrence !== null && dueDate === null) {
           const today = localDate(this.clock.now(), this.options.timeZone);
           const from = record.startDate !== null && record.startDate > today ? record.startDate : today;
-          changes.dueDate = firstOccurrence(recurrence, from);
+          dueDate = firstOccurrence(recurrence, from);
+          changes.dueDate = dueDate;
         }
-        return Promise.resolve({ changes });
+        // Every N months keeps the day of its due date, the first one set included (UC-36).
+        const rule = recurrence === null ? null : anchoredOn(recurrence, dueDate);
+        if (JSON.stringify(record.recurrence) === JSON.stringify(rule)) {
+          return Promise.resolve({ changes: {} });
+        }
+        return Promise.resolve({ changes: { recurrence: rule, ...changes } });
       });
     });
   }
@@ -687,8 +721,9 @@ export class WorkItems {
   }
 
   /**
-   * Ticks the task `id` (UC-34 AF-01, UC-36 step 2, FR-TK-11), from a list, a table or a card: to the end of its board's
-   * last column, done from now. Done already, in the last column, nothing changes.
+   * Ticks the task `id` (UC-34 AF-01, UC-36 steps 1 and 2, FR-TK-11), from a list, a table, a card or the dashboard: to
+   * the end of its board's last column, done from now; a repeating task gets its next occurrence (`completed`, step 3),
+   * which nextOccurrenceOf answers. Done already, in the last column, nothing changes.
    */
   completeTask(id: string): Promise<Task> {
     return this.oneAtATime(() =>
@@ -772,12 +807,98 @@ export class WorkItems {
   }
 
   /**
-   * The tasks `ids` became done here, moved or ticked into the last column, or the column they are in made last (UC-34
-   * AF-03, FR-TK-15): where UC-35 and UC-36 make a repeating task's next occurrence in the first column, keeping one open
-   * occurrence at a time (UC-36 AF-01). Settling a done state another device's change left apart (settleDone) does not
-   * come here: several devices settle at once. Until a task can repeat (UC-35), none does, and nothing more is made.
+   * The tasks `ids` became done here, ticked, moved or edited into the last column, or the column they are in made last
+   * (UC-34 AF-03, UC-36 step 3, FR-TK-15): each repeating task gets its next occurrence, unless it has one already, open
+   * or not, in the Trash or not (AF-01), so a task keeps one open occurrence at a time, and one deleted is not made
+   * again. Settling a done state another device's change left apart (settleDone) does not come here: several devices
+   * settle at once, and nobody completed the task then. Always in a change of work items, one at a time.
+   *
+   * The next occurrence's identifier is derived from the completed one's under its content key (occurrence-ids.ts), so
+   * two devices completing one occurrence before they sync make one item, which merges as one record (AF-01); its fields
+   * are written at the time 0, as the Inbox's are, so any change made to it since, on any device, wins its merge, and
+   * a device making it later offline takes nothing back. It goes at the end of the board's first column, carrying the
+   * task's details: its title, description, tags, estimate, due time, links, subtasks unticked (under their own
+   * identifiers, so both devices write the same fields) and rule, every N months keeping its day of the month; its due
+   * date the rule's next (followingDueDate), its start date moved by as many days. Not its done state. An agent device,
+   * which links no note (§7), makes it without links; a full device making it too adds them in the merge.
    */
-  private readonly completed: (ids: readonly string[]) => Promise<void> = () => Promise.resolve();
+  private async completed(ids: readonly string[]): Promise<void> {
+    if (ids.length === 0) {
+      return;
+    }
+    const items = await this.options.items();
+    const full = await this.onFullDevice();
+    for (const id of ids) {
+      const done = (await this.held()).find(({ item }) => item.itemId === id);
+      const { recurrence, completedAt, kind } = done?.record ?? {};
+      if (done === undefined || kind !== 'Task' || recurrence == null || completedAt == null) {
+        continue;
+      }
+      const nextId = await this.options.keys.nextOccurrenceId(done.item.contentKeyId, id);
+      if (nextId === null || (await items.get(nextId)) !== null) {
+        continue;
+      }
+      await this.makeNext(done, nextId, recurrence, completedAt, full);
+    }
+  }
+
+  /** Saves the occurrence `nextId` that follows `done`, completed at `completedAt` by its rule `recurrence`: see `completed`. */
+  private async makeNext(
+    done: Held,
+    nextId: string,
+    recurrence: Recurrence,
+    completedAt: number,
+    full: boolean,
+  ): Promise<void> {
+    const { record } = done;
+    const settled = await this.options.projects().settledColumns(record.project);
+    const first = settled.columns[0];
+    if (first === undefined) {
+      return;
+    }
+    const completedOn = localDate(new Date(completedAt), this.options.timeZone);
+    const from = record.dueDate ?? completedOn;
+    const rule = 'anchorDay' in recurrence ? recurrence : anchoredOn(recurrence, from);
+    const dueDate = followingDueDate(rule, {
+      dueDate: record.dueDate,
+      completedOn,
+      today: localDate(this.clock.now(), this.options.timeZone),
+    });
+    const moved = record.startDate === null ? null : shiftDate(record.startDate, daysBetween(from, dueDate));
+    const next: WorkItemRecord = {
+      ...record,
+      column: first.id,
+      position: this.endOf(await this.heldIn(record.project), settled, first.id),
+      startDate: moved !== null && moved > dueDate ? dueDate : moved,
+      dueDate,
+      completedAt: null,
+      createdAt: this.clock.now().getTime(),
+      links: full ? record.links : [],
+      subtasks: record.subtasks.map((line) => ({ ...line, done: false })),
+      recurrence: rule,
+    };
+    await this.options.sync.save({
+      itemId: nextId,
+      kind: WORK_ITEM_KIND,
+      name: WORK_ITEM_KIND,
+      contentKeyId: done.item.contentKeyId,
+      body: writeWorkItemRecord(next, NEXT_OCCURRENCE_WRITTEN_AT),
+    });
+  }
+
+  /**
+   * The open occurrence that follows the task `id` (UC-36 step 3), as completing it made it, or another device did; null
+   * when it has none, the task never having been completed or not repeating, or none open: done, or in the Trash.
+   */
+  async nextOccurrenceOf(id: string): Promise<Task | null> {
+    const held = (await this.held()).find(({ item }) => item.itemId === id);
+    if (held === undefined) {
+      return null;
+    }
+    const nextId = await this.options.keys.nextOccurrenceId(held.item.contentKeyId, id);
+    const next = nextId === null ? null : await this.task(nextId);
+    return next === null || next.done ? null : next;
+  }
 
   /**
    * Deletes the task `id` to the Trash (UC-50 for a task, FR-TR-01): on its own, an entry of its own, not marked as its

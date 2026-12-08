@@ -178,7 +178,13 @@ describe('mosaic task repeat (UC-35 main flow, FR-TK-13, FR-TK-14)', () => {
       const report = await repeatTask(cli.services, quiet, { task: cli.id, every: '2', unit });
 
       // Assert
-      expect(report.task.recurrence).toEqual({ kind: 'Schedule', interval: 2, intervalUnit: unit });
+      // Every 2 months keeps the due date's day (UC-36).
+      expect(report.task.recurrence).toEqual({
+        kind: 'Schedule',
+        interval: 2,
+        intervalUnit: unit,
+        ...(unit === 'months' ? { anchorDay: 18 } : {}),
+      });
       expect(formatTaskRepeated(report)).toBe(`Made the task repeat every 2 ${unit}, and uploaded it.`);
     },
   );

@@ -9,6 +9,7 @@ import { MemorySecureStorage } from '../testing/memory-secure-storage';
 import { PERSONAL_KEY_ID, PROJECT_A_KEY_ID, unlockedVault, type UnlockedVault } from '../testing/unlocked-vault';
 import { AgentKeyStore } from './agent-keys';
 import { inboxContentKey, inboxIdentity } from './inbox-keys';
+import { nextOccurrenceId } from './occurrence-ids';
 import { AGENT_CANNOT_RENAME_PROJECTS, ProjectContentKeys, RecordStoreContentKeyUploads } from './project-content-keys';
 import { randomKey } from './vault-crypto';
 import { VaultKeyStore } from './vault-keys';
@@ -207,6 +208,51 @@ describe("a project's content key (UC-28 step 3, FR-VK-15)", () => {
 
     // Assert
     expect(await new RecordStoreContentKeyUploads(records.store).list()).toEqual([]);
+  });
+
+  describe("a repeating task's next occurrence (UC-36 AF-01)", () => {
+    const COMPLETED = '0192a7c4-5b3e-7d10-9a2b-3c4d5e6f7a8b';
+
+    it('given a full device and an agent device of the project, when each names the next occurrence, then they name the same item', async () => {
+      // Arrange
+      const key = vault.keys.contentKeys.get(PROJECT_A_KEY_ID) ?? new Uint8Array();
+      const agentStorage = new MemorySecureStorage();
+      await new AgentKeyStore(agentStorage).save({ contentKeys: new Map([[PROJECT_A_KEY_ID, key]]) });
+      const agent = new ProjectContentKeys({
+        storage: () => Promise.resolve(agentStorage),
+        uploads: () => Promise.resolve(new RecordStoreContentKeyUploads(records.store)),
+      });
+
+      // Act
+      const onFull = await keys.nextOccurrenceId(PROJECT_A_KEY_ID, COMPLETED);
+      const onAgent = await agent.nextOccurrenceId(PROJECT_A_KEY_ID, COMPLETED);
+
+      // Assert
+      expect(onFull).toBe(await nextOccurrenceId(key, COMPLETED));
+      expect(onAgent).toBe(onFull);
+    });
+
+    it('given a key the device does not hold, when it names the next occurrence, then there is none', async () => {
+      // Act
+      const named = await keys.nextOccurrenceId('no-such-key', COMPLETED);
+
+      // Assert
+      expect(named).toBeNull();
+    });
+
+    it('given a locked device, when it names the next occurrence, then it asks to unlock first', async () => {
+      // Arrange
+      const locked = new ProjectContentKeys({
+        storage: () => Promise.resolve(new MemorySecureStorage()),
+        uploads: () => Promise.resolve(new RecordStoreContentKeyUploads(records.store)),
+      });
+
+      // Act
+      const act = locked.nextOccurrenceId(PROJECT_A_KEY_ID, COMPLETED);
+
+      // Assert
+      await expect(act).rejects.toThrow(VaultLockedError);
+    });
   });
 
   describe("the Inbox's key (FR-PJ-03)", () => {
