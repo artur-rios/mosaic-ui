@@ -1,3 +1,4 @@
+import { firstOccurrence, localDate } from '@mosaic/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createTaskEditStore } from './task-edit-store';
@@ -6,7 +7,8 @@ import { FakeProjectsSync, projectsDevice, type ProjectsDevice } from './testing
 // UC-33: a task opened from its card (step 1), its fields changed and saved, only what changed written (step 2), each
 // refusal said under its field as UC-32's (AF-01); moved to another normal project, into its board's first column (step
 // 3); its subtasks ticked, added, renamed, moved and removed; its links added, a missing note offered for creation, and
-// removed; deleted to the Trash. What another device changed shows once a sync brought it (AF-02).
+// removed; deleted to the Trash. What another device changed shows once a sync brought it (AF-02). UC-35: the task made
+// to repeat, its first due date set when it had none (step 3), a rule refused under the repeat (AF-01), and stopped (AF-02).
 
 let device: ProjectsDevice;
 
@@ -188,6 +190,68 @@ describe('the task edit store', () => {
     // Assert
     expect(added).toBe(false);
     expect(store.getState().problem?.field).toBe('subtasks');
+  });
+
+  it('given a task without a due date, when made to repeat, then it holds the rule and its first due date (UC-35)', async () => {
+    // Arrange
+    const task = await device.workItems.createTask({ project: 'home', title: 'Water the plants' });
+    const onChanged = vi.fn();
+    const store = storeOf({ onChanged });
+    await store.getState().open(task.id);
+    const rule = { kind: 'Schedule', weekdays: ['mon', 'wed'] } as const;
+
+    // Act
+    const repeated = await store.getState().repeat({ ...rule, weekdays: [...rule.weekdays] });
+
+    // Assert
+    expect(repeated).toBe(true);
+    expect(store.getState().task).toMatchObject({
+      recurrence: rule,
+      dueDate: firstOccurrence({ ...rule, weekdays: [...rule.weekdays] }, localDate(new Date())),
+    });
+    expect(onChanged).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['no day of the week', { kind: 'Schedule', weekdays: [] }, 'Pick at least one day of the week'],
+    ['an interval of 0', { kind: 'Schedule', interval: 0, intervalUnit: 'weeks' }, 'from 1 to 999'],
+    ['0 days after completion', { kind: 'AfterCompletion', daysAfterCompletion: 0 }, 'from 1 to 999'],
+  ] as const)(
+    'given %s, when made to repeat, then it is refused under the repeat, and nothing changes (UC-35 AF-01)',
+    async (_case, rule, message) => {
+      // Arrange
+      const task = await paint();
+      const onChanged = vi.fn();
+      const store = storeOf({ onChanged });
+      await store.getState().open(task.id);
+
+      // Act
+      const repeated = await store.getState().repeat(JSON.parse(JSON.stringify(rule)) as never);
+
+      // Assert
+      expect(repeated).toBe(false);
+      expect(store.getState().problem).toEqual({
+        field: 'recurrence',
+        message: expect.stringContaining(message) as string,
+      });
+      expect(onChanged).not.toHaveBeenCalled();
+      expect(await device.workItems.task(task.id)).toEqual(task);
+    },
+  );
+
+  it('given a repeating task, when stopped, then it does not repeat and keeps its due date (UC-35 AF-02)', async () => {
+    // Arrange
+    const task = await paint();
+    await device.workItems.setRecurrence(task.id, { kind: 'Schedule', dayOfMonth: 12 });
+    const store = storeOf();
+    await store.getState().open(task.id);
+
+    // Act
+    const stopped = await store.getState().repeat(null);
+
+    // Assert
+    expect(stopped).toBe(true);
+    expect(store.getState().task).toMatchObject({ recurrence: null, dueDate: '2026-12-12', dueTime: '18:30' });
   });
 
   it('given the task, when deleted, then it is in the Trash, the board is told, and the store holds none', async () => {

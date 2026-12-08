@@ -1,10 +1,19 @@
-import type { EditTask, Task, TaskField } from '@mosaic/core';
+import {
+  INTERVAL_UNITS,
+  WEEKDAYS,
+  type EditTask,
+  type IntervalUnit,
+  type Recurrence,
+  type Task,
+  type TaskField,
+  type Weekday,
+} from '@mosaic/core';
 import { useId, useState } from 'react';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
 import type { TaskEditState } from '../stores/task-edit-store';
-import { estimateOf, linkText, ProjectPicker, TaskInput } from './TaskForm';
+import { estimateOf, linkText, ProjectPicker, repeatText, TaskInput } from './TaskForm';
 
 /** The task's fields as the form holds them: text, as typed. */
 interface Fields {
@@ -314,6 +323,267 @@ function Subtasks({ store, task }: { store: StoreApi<TaskEditState>; task: Task 
   );
 }
 
+/** How the Repeat setting is filled: never, on one of the schedules, or after completion, each kept as typed. */
+interface RepeatFields {
+  mode: 'never' | 'schedule' | 'after';
+  schedule: 'weekdays' | 'dayOfMonth' | 'interval';
+  weekdays: Weekday[];
+  dayOfMonth: string;
+  interval: string;
+  unit: IntervalUnit;
+  days: string;
+}
+
+const WEEKDAY_LABELS: Readonly<Record<Weekday, string>> = {
+  mon: 'Monday',
+  tue: 'Tuesday',
+  wed: 'Wednesday',
+  thu: 'Thursday',
+  fri: 'Friday',
+  sat: 'Saturday',
+  sun: 'Sunday',
+};
+
+const SCHEDULES: readonly { value: RepeatFields['schedule']; label: string }[] = [
+  { value: 'weekdays', label: 'On days of the week' },
+  { value: 'dayOfMonth', label: 'On a day of the month' },
+  { value: 'interval', label: 'Every few days, weeks or months' },
+];
+
+function repeatFieldsOf(rule: Recurrence | null): RepeatFields {
+  const fields: RepeatFields = {
+    mode: 'never',
+    schedule: 'weekdays',
+    weekdays: [],
+    dayOfMonth: '',
+    interval: '1',
+    unit: 'weeks',
+    days: '1',
+  };
+  if (rule === null) {
+    return fields;
+  }
+  if ('daysAfterCompletion' in rule) {
+    return { ...fields, mode: 'after', days: String(rule.daysAfterCompletion) };
+  }
+  if ('weekdays' in rule) {
+    return { ...fields, mode: 'schedule', weekdays: rule.weekdays };
+  }
+  if ('dayOfMonth' in rule) {
+    return { ...fields, mode: 'schedule', schedule: 'dayOfMonth', dayOfMonth: String(rule.dayOfMonth) };
+  }
+  return {
+    ...fields,
+    mode: 'schedule',
+    schedule: 'interval',
+    interval: String(rule.interval),
+    unit: rule.intervalUnit,
+  };
+}
+
+/** A whole number as typed, or NaN, which the rule refuses saying why (AF-01). */
+function wholeOf(text: string): number {
+  return /^\s*-?\d+\s*$/u.test(text) ? Number(text) : Number.NaN;
+}
+
+/** The rule the setting holds; null for never. */
+function ruleOf(fields: RepeatFields): Recurrence | null {
+  if (fields.mode === 'never') {
+    return null;
+  }
+  if (fields.mode === 'after') {
+    return { kind: 'AfterCompletion', daysAfterCompletion: wholeOf(fields.days) };
+  }
+  if (fields.schedule === 'weekdays') {
+    return { kind: 'Schedule', weekdays: fields.weekdays };
+  }
+  if (fields.schedule === 'dayOfMonth') {
+    return { kind: 'Schedule', dayOfMonth: wholeOf(fields.dayOfMonth) };
+  }
+  return { kind: 'Schedule', interval: wholeOf(fields.interval), intervalUnit: fields.unit };
+}
+
+/**
+ * The task's Repeat setting (UC-35 steps 1 and 2): how it repeats now, and the setting: never, on a schedule (days of
+ * the week, a day of the month, or every N days, weeks or months) or N days after completion, saved with its first due
+ * date when the task has none (step 3), a refused rule said under it (AF-01); and Stop repeating (AF-02). The setting is
+ * filled from the task's rule, again whenever the rule changes, here or on another device.
+ */
+function Repeat({ store, task }: { store: StoreApi<TaskEditState>; task: Task }) {
+  return (
+    <section aria-label="Repeat" className="task-detail-section">
+      <h3>Repeat</h3>
+      <p className="task-repeat-now">
+        {task.recurrence === null ? 'Does not repeat.' : `Repeats ${repeatText(task.recurrence)}.`}
+      </p>
+      <RepeatSetting key={JSON.stringify(task.recurrence)} store={store} rule={task.recurrence} />
+    </section>
+  );
+}
+
+/** The Repeat setting's form, filled from `rule`. */
+function RepeatSetting({ store, rule }: { store: StoreApi<TaskEditState>; rule: Recurrence | null }) {
+  const saving = useStore(store, (state) => state.saving);
+  const repeat = useStore(store, (state) => state.repeat);
+  const clearProblem = useStore(store, (state) => state.clearProblem);
+  const error = useErrors(store)('recurrence');
+  const [form, setForm] = useState(() => repeatFieldsOf(rule));
+  const id = useId();
+  const errorId = `${id}-error`;
+  const invalid = {
+    'aria-invalid': error === undefined ? undefined : true,
+    'aria-describedby': error === undefined ? undefined : errorId,
+  } as const;
+  const change = (fields: Partial<RepeatFields>) => {
+    setForm((current) => ({ ...current, ...fields }));
+  };
+  const number = (name: string, label: string, value: string, onChange: (value: string) => void) => (
+    <div className="field">
+      <label htmlFor={`${id}-${name}`}>{label}</label>
+      <input
+        id={`${id}-${name}`}
+        value={value}
+        inputMode="numeric"
+        autoComplete="off"
+        {...invalid}
+        onChange={(event) => {
+          onChange(event.target.value);
+        }}
+      />
+    </div>
+  );
+
+  return (
+    <form
+      aria-label="Repeat setting"
+      className="task-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        clearProblem();
+        void repeat(ruleOf(form));
+      }}
+    >
+      <fieldset className="task-repeat-choices">
+        <legend>Repeats</legend>
+        {(
+          [
+            ['never', 'Never'],
+            ['schedule', 'On a schedule'],
+            ['after', 'After completion'],
+          ] as const
+        ).map(([mode, label]) => (
+          <label key={mode}>
+            <input
+              type="radio"
+              name={`${id}-mode`}
+              checked={form.mode === mode}
+              onChange={() => {
+                change({ mode });
+              }}
+            />
+            {label}
+          </label>
+        ))}
+      </fieldset>
+      {form.mode !== 'schedule' ? null : (
+        <>
+          <div className="field">
+            <label htmlFor={`${id}-schedule`}>Schedule</label>
+            <select
+              id={`${id}-schedule`}
+              value={form.schedule}
+              onChange={(event) => {
+                change({ schedule: event.target.value as RepeatFields['schedule'] });
+              }}
+            >
+              {SCHEDULES.map((schedule) => (
+                <option key={schedule.value} value={schedule.value}>
+                  {schedule.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          {form.schedule !== 'weekdays' ? null : (
+            <fieldset className="task-repeat-choices">
+              <legend>Days of the week</legend>
+              {WEEKDAYS.map((day) => (
+                <label key={day}>
+                  <input
+                    type="checkbox"
+                    checked={form.weekdays.includes(day)}
+                    {...invalid}
+                    onChange={(event) => {
+                      const on = event.target.checked;
+                      change({
+                        weekdays: WEEKDAYS.filter((each) => (each === day ? on : form.weekdays.includes(each))),
+                      });
+                    }}
+                  />
+                  {WEEKDAY_LABELS[day]}
+                </label>
+              ))}
+            </fieldset>
+          )}
+          {form.schedule !== 'dayOfMonth' ? null : (
+            <>
+              {number('day', 'Day of the month', form.dayOfMonth, (dayOfMonth) => {
+                change({ dayOfMonth });
+              })}
+              <p className="field-hint">1 to 31: a month without that day takes its last day.</p>
+            </>
+          )}
+          {form.schedule !== 'interval' ? null : (
+            <div className="task-repeat-interval">
+              {number('interval', 'Every', form.interval, (interval) => {
+                change({ interval });
+              })}
+              <div className="field">
+                <label htmlFor={`${id}-unit`}>Unit</label>
+                <select
+                  id={`${id}-unit`}
+                  value={form.unit}
+                  onChange={(event) => {
+                    change({ unit: event.target.value as IntervalUnit });
+                  }}
+                >
+                  {INTERVAL_UNITS.map((unit) => (
+                    <option key={unit} value={unit}>
+                      {unit}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+      {form.mode !== 'after' ? null : (
+        <>
+          {number('days', 'Days after completion', form.days, (days) => {
+            change({ days });
+          })}
+          <p className="field-hint">Counted from the day it is completed.</p>
+        </>
+      )}
+      {error === undefined ? null : (
+        <p id={errorId} className="field-error">
+          {error}
+        </p>
+      )}
+      <div className="project-form-actions">
+        <button type="submit" disabled={saving}>
+          Save repeat
+        </button>
+        {rule === null ? null : (
+          <button type="button" disabled={saving} onClick={() => void repeat(null)}>
+            Stop repeating
+          </button>
+        )}
+      </div>
+    </form>
+  );
+}
+
 /** The task's linked notes (FR-TK-06): each opened or unlinked; and a note linked, a missing one offered for creation. */
 function Links({
   store,
@@ -425,8 +695,8 @@ function Links({
 
 /**
  * A task open from its card (UC-33 step 1): where it is, its details, saved together (step 2), its project picked to
- * move it to the end of that board's first column (step 3), its checklist and its linked notes, each change saved at
- * once, and Delete, which puts it in the Trash on its own. Each refusal is said under its field (AF-01); what another
+ * move it to the end of that board's first column (step 3), its Repeat setting (UC-35), its checklist and its linked
+ * notes, each change saved at once, and Delete, which puts it in the Trash on its own. Each refusal is said under its field (AF-01); what another
  * device changed shows once a sync brought it (AF-02), and so does the task's being deleted there.
  */
 export function TaskDetail({
@@ -461,6 +731,7 @@ export function TaskDetail({
           )}
           {problem?.field === null ? <p role="alert">{problem.message}</p> : null}
           <DetailsForm key={task.id} store={store} task={task} />
+          <Repeat store={store} task={task} />
           <Subtasks store={store} task={task} />
           <Links store={store} task={task} {...(onOpenNote === undefined ? {} : { onOpenNote })} />
         </>

@@ -1,3 +1,4 @@
+import { firstOccurrence, localDate } from '@mosaic/core';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -328,5 +329,181 @@ describe('the task detail (UC-33)', () => {
     );
     await userEvent.click(within(notice.parentElement ?? document.body).getByRole('button', { name: 'Dismiss' }));
     expect(screen.queryByText(/came back/u)).toBeNull();
+  });
+});
+
+// UC-35 on screen: the task's Repeat setting (step 1), a schedule or a number of days after completion picked (step 2),
+// saved with its first due date when the task had none (step 3); a rule refused under the setting (AF-01); stopped
+// (AF-02). The card shows a repeating task with a small sign whose name says the rule.
+
+/** The Repeat setting of the dialog. */
+function repeatOf(dialog: HTMLElement): HTMLElement {
+  return within(dialog).getByRole('region', { name: 'Repeat' });
+}
+
+/** The sign on the card of the task `title` that it repeats: its accessible name; null without one. */
+function repeatSignOf(title: string): string | null {
+  const card = screen.getByRole('article', { name: title });
+  return within(card).queryByRole('img')?.getAttribute('aria-label') ?? null;
+}
+
+describe('the task detail: a task made to repeat (UC-35)', () => {
+  it('given a task without a due date, when it repeats every week on Monday and Wednesday, then it is due the first of them and its card says the rule', async () => {
+    // Arrange
+    await device.workItems.createTask({ project: 'home', title: 'Water the plants' });
+    showBoard('home');
+    const dialog = await openTask('Water the plants');
+    const repeat = repeatOf(dialog);
+    const due = firstOccurrence({ kind: 'Schedule', weekdays: ['mon', 'wed'] }, localDate(new Date()));
+
+    // Act
+    await userEvent.click(within(repeat).getByRole('radio', { name: 'On a schedule' }));
+    await userEvent.click(within(repeat).getByRole('checkbox', { name: 'Monday' }));
+    await userEvent.click(within(repeat).getByRole('checkbox', { name: 'Wednesday' }));
+    await userEvent.click(within(repeat).getByRole('button', { name: 'Save repeat' }));
+
+    // Assert
+    expect(await within(repeat).findByText('Repeats every week on Monday and Wednesday.')).toBeTruthy();
+    await expect.poll(() => repeatSignOf('Water the plants')).toBe('Repeats every week on Monday and Wednesday');
+    await expect.poll(() => within(dialog).getByLabelText<HTMLInputElement>('Due date').value).toBe(due);
+  });
+
+  it.each<[string, (repeat: HTMLElement) => Promise<void>, string]>([
+    [
+      'a day of the month',
+      async (repeat) => {
+        await userEvent.click(within(repeat).getByRole('radio', { name: 'On a schedule' }));
+        await userEvent.selectOptions(within(repeat).getByLabelText('Schedule'), 'On a day of the month');
+        await userEvent.type(within(repeat).getByLabelText('Day of the month'), '31');
+      },
+      'Repeats monthly on day 31 (last day in shorter months)',
+    ],
+    [
+      'every 2 weeks',
+      async (repeat) => {
+        await userEvent.click(within(repeat).getByRole('radio', { name: 'On a schedule' }));
+        await userEvent.selectOptions(within(repeat).getByLabelText('Schedule'), 'Every few days, weeks or months');
+        await userEvent.clear(within(repeat).getByLabelText('Every'));
+        await userEvent.type(within(repeat).getByLabelText('Every'), '2');
+        await userEvent.selectOptions(within(repeat).getByLabelText('Unit'), 'weeks');
+      },
+      'Repeats every 2 weeks',
+    ],
+    [
+      '3 days after completion',
+      async (repeat) => {
+        await userEvent.click(within(repeat).getByRole('radio', { name: 'After completion' }));
+        await userEvent.clear(within(repeat).getByLabelText('Days after completion'));
+        await userEvent.type(within(repeat).getByLabelText('Days after completion'), '3');
+      },
+      'Repeats 3 days after completion',
+    ],
+  ])('given %s, when saved, then the card says the rule and the task keeps its due date', async (_case, pick, said) => {
+    // Arrange
+    await paint();
+    showBoard('home');
+    const dialog = await openTask('Paint the hall');
+    const repeat = repeatOf(dialog);
+
+    // Act
+    await pick(repeat);
+    await userEvent.click(within(repeat).getByRole('button', { name: 'Save repeat' }));
+
+    // Assert
+    await expect.poll(() => repeatSignOf('Paint the hall')).toBe(said);
+    expect(within(repeat).getByText(`${said}.`)).toBeTruthy();
+    expect(within(dialog).getByLabelText<HTMLInputElement>('Due date').value).toBe('2026-12-12');
+  });
+
+  it.each<[string, (repeat: HTMLElement) => Promise<void>, string, string]>([
+    [
+      'no day of the week',
+      async (repeat) => {
+        await userEvent.click(within(repeat).getByRole('radio', { name: 'On a schedule' }));
+      },
+      'Monday',
+      'Pick at least one day of the week for the task to repeat on.',
+    ],
+    [
+      'an interval of 0',
+      async (repeat) => {
+        await userEvent.click(within(repeat).getByRole('radio', { name: 'On a schedule' }));
+        await userEvent.selectOptions(within(repeat).getByLabelText('Schedule'), 'Every few days, weeks or months');
+        await userEvent.clear(within(repeat).getByLabelText('Every'));
+        await userEvent.type(within(repeat).getByLabelText('Every'), '0');
+      },
+      'Every',
+      'The interval is a whole number of days, weeks or months, from 1 to 999.',
+    ],
+    [
+      'no days after completion',
+      async (repeat) => {
+        await userEvent.click(within(repeat).getByRole('radio', { name: 'After completion' }));
+        await userEvent.clear(within(repeat).getByLabelText('Days after completion'));
+      },
+      'Days after completion',
+      'The days after completion are a whole number from 1 to 999.',
+    ],
+  ])(
+    'given %s, when saved, then it says why under the setting, and the task does not repeat (AF-01)',
+    async (_case, pick, field, message) => {
+      // Arrange
+      const task = await paint();
+      showBoard('home');
+      const dialog = await openTask('Paint the hall');
+      const repeat = repeatOf(dialog);
+
+      // Act
+      await pick(repeat);
+      await userEvent.click(within(repeat).getByRole('button', { name: 'Save repeat' }));
+
+      // Assert
+      expect(await within(repeat).findByText(message)).toBeTruthy();
+      expect(within(repeat).getByLabelText(field).getAttribute('aria-invalid')).toBe('true');
+      expect(repeatSignOf('Paint the hall')).toBeNull();
+      expect((await device.workItems.task(task.id))?.recurrence).toBeNull();
+    },
+  );
+
+  it('given a repeating task, when opened, then the setting shows its rule; stopped, the task stays, not repeating (AF-02)', async () => {
+    // Arrange
+    const task = await paint();
+    await device.workItems.setRecurrence(task.id, { kind: 'Schedule', weekdays: ['fri'] });
+    showBoard('home');
+    const dialog = await openTask('Paint the hall');
+    const repeat = repeatOf(dialog);
+    const shown = {
+      schedule: within(repeat).getByRole<HTMLInputElement>('radio', { name: 'On a schedule' }).checked,
+      friday: within(repeat).getByRole<HTMLInputElement>('checkbox', { name: 'Friday' }).checked,
+      sign: repeatSignOf('Paint the hall'),
+    };
+
+    // Act
+    await userEvent.click(within(repeat).getByRole('button', { name: 'Stop repeating' }));
+
+    // Assert
+    expect(shown).toEqual({ schedule: true, friday: true, sign: 'Repeats every week on Friday' });
+    expect(await within(repeat).findByText('Does not repeat.')).toBeTruthy();
+    await expect.poll(() => repeatSignOf('Paint the hall')).toBeNull();
+    expect(within(repeat).queryByRole('button', { name: 'Stop repeating' })).toBeNull();
+    expect(within(repeat).getByRole<HTMLInputElement>('radio', { name: 'Never' }).checked).toBe(true);
+    expect(within(dialog).getByLabelText<HTMLInputElement>('Due date').value).toBe('2026-12-12');
+  });
+
+  it('given a repeating task, when Never is picked and saved, then it stops repeating', async () => {
+    // Arrange
+    const task = await paint();
+    await device.workItems.setRecurrence(task.id, { kind: 'AfterCompletion', daysAfterCompletion: 2 });
+    showBoard('home');
+    const dialog = await openTask('Paint the hall');
+    const repeat = repeatOf(dialog);
+
+    // Act
+    await userEvent.click(within(repeat).getByRole('radio', { name: 'Never' }));
+    await userEvent.click(within(repeat).getByRole('button', { name: 'Save repeat' }));
+
+    // Assert
+    expect(await within(repeat).findByText('Does not repeat.')).toBeTruthy();
+    expect((await device.workItems.task(task.id))?.recurrence).toBeNull();
   });
 });

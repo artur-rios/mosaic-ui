@@ -9,6 +9,7 @@ import {
   type Notes,
   type Project,
   type Projects,
+  type Recurrence,
   type Task,
   type WorkItems,
 } from '@mosaic/core';
@@ -56,6 +57,12 @@ export interface TaskEditState {
   moveSubtask: (subtaskId: string, index: number) => Promise<boolean>;
   /** Removes the subtask `subtaskId` from the checklist. */
   removeSubtask: (subtaskId: string) => Promise<boolean>;
+  /**
+   * Makes the task open repeat by `rule` (UC-35), its first due date set from it when it has none (step 3), or, given
+   * null, stops it repeating, the task staying (AF-02); a refused rule is said under the field `recurrence` (AF-01).
+   * Answers whether it was saved.
+   */
+  repeat: (rule: Recurrence | null) => Promise<boolean>;
   /** Deletes the task open to the Trash (with UC-50), where it is an entry of its own; answers whether it was. */
   remove: () => Promise<boolean>;
   /** A field changed or the refusal was read: it is no longer said. */
@@ -99,7 +106,7 @@ function problemOf(error: unknown): TaskFormProblem {
 
 /**
  * Editing a task (UC-33): the task open from its card, its fields saved, only what changed written; moved to another
- * normal project; its subtasks and links changed; deleted to the Trash. One change at a time, each refusal said under
+ * normal project; its subtasks and links changed; made to repeat or stopped (UC-35); deleted to the Trash. One change at a time, each refusal said under
  * its field (AF-01); read again after every sync, so what another device changed shows (AF-02), and so does its being
  * deleted there.
  */
@@ -237,6 +244,10 @@ export function createTaskEditStore({
 
       async removeSubtask(subtaskId) {
         return (await changing((service, id) => service.removeSubtask(id, subtaskId))) !== null;
+      },
+
+      async repeat(rule) {
+        return (await changing((service, id) => service.setRecurrence(id, rule))) !== null;
       },
 
       async remove() {
