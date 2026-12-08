@@ -30,6 +30,12 @@ export const AGENT_CANNOT_DELETE_PROJECTS = 'An agent device cannot delete proje
 /** What refuses an agent device the Trash, a project's restoring and permanent deletion included (UC-51, UC-52, §7). */
 export const AGENT_CANNOT_USE_TRASH = 'An agent device cannot use the Trash. Use a full device.';
 
+/** What refuses an agent device a task outside its projects (UC-32, §7): the Inbox too, unless it was given it. */
+export const AGENT_TASKS_IN_ITS_PROJECTS = 'An agent device creates tasks in its own projects only: pick one of them.';
+
+/** What refuses an agent device a link to a note (UC-32, §7): it holds no notes, so it cannot read or name one. */
+export const AGENT_CANNOT_LINK_NOTES = 'An agent device cannot link notes: it cannot read them. Use a full device.';
+
 /** The projects' content keys made here and not yet stored on the remote, oldest first. */
 export interface ContentKeyUploads {
   add(key: WrappedContentKey, createdAt: number): Promise<void>;

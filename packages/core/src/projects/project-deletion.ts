@@ -108,14 +108,17 @@ export interface ProjectWorkItems {
   trash(projectId: string, trashedAt: Date): Promise<void>;
   /** The item ids of the project's work items and milestones in the Trash since `trashedAt`: those deleted with it. */
   trashedWith(projectId: string, trashedAt: Date): Promise<string[]>;
+  /** How many work items of each project out of the Trash are not done or closed, by project id (FR-PJ-09). */
+  open(): Promise<ReadonlyMap<string, number>>;
 }
 
-/** A vault without work items: every project until tasks (UC-32), issues (UC-61) and milestones (UC-65) exist. */
+/** A vault without work items: what Projects holds when none are plugged in (WorkItems plugs in tasks, UC-32). */
 export const NO_PROJECT_WORK_ITEMS: ProjectWorkItems = {
   held: () => Promise.resolve({ workItems: 0, milestones: 0 }),
   move: () => Promise.resolve(),
   trash: () => Promise.resolve(),
   trashedWith: () => Promise.resolve([]),
+  open: () => Promise.resolve(new Map()),
 };
 
 /** A record of a project's group as settling the Trash reads it: when it is in the Trash, and its deletion mark. */

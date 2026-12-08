@@ -503,6 +503,7 @@ function fakeWorkItems(held: Record<string, number>) {
       return Promise.resolve();
     },
     trashedWith: () => Promise.resolve([]),
+    open: () => Promise.resolve(new Map()),
   };
   return { workItems, moves, trashed };
 }

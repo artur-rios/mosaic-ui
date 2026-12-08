@@ -40,7 +40,7 @@ export interface ProjectReport {
   key: string;
   /** Whether it is the vault's Inbox. */
   inbox: boolean;
-  /** Its work items not done: none until work items exist (UC-32). */
+  /** Its work items out of the Trash not done or closed (FR-PJ-09). */
   openWorkItems: number;
 }
 

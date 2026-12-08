@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { loadSodium } from '../crypto/sodium';
 import type { AccountDevice, RemovedSigner } from '../devices/devices';
 import type { ItemRevision } from '../remotes/remote';
-import { checkProjectChange, checkRevision } from './revision-check';
+import { checkProjectChange, checkRevision, checkWorkItemProject } from './revision-check';
 import { signRevision } from './revision-signature';
 
 const PROJECT_KEY = 'a1111111-0000-4000-8000-000000000000';
@@ -220,5 +220,34 @@ describe('checkProjectChange (UC-28 AF-04, UC-29, UC-30, the System Requirements
     const signed = await revision(signer, { contentKeyId: PROJECT_KEY, baseRevision });
 
     expect(checkProjectChange(signed, itemKind, [signer.listed])).toBeNull();
+  });
+});
+
+describe('checkWorkItemProject (UC-32, the System Requirements Document §7)', () => {
+  it("given an agent device's work item naming a project under the revision's content key, when checked, then it is accepted", async () => {
+    const agent = await device('Agent', [PROJECT_KEY]);
+    const created = await revision(agent, { contentKeyId: PROJECT_KEY, baseRevision: null });
+
+    expect(checkWorkItemProject(created, 'work-item', PROJECT_KEY.toUpperCase(), [agent.listed])).toBeNull();
+  });
+
+  it.each([
+    ['a project under another content key, such as the Inbox it was not given', PERSONAL_KEY],
+    ['a project this device does not hold', null],
+  ])("given an agent device's work item naming %s, when checked, then it is rejected", async (_case, projectKey) => {
+    const agent = await device('Agent', [PROJECT_KEY]);
+    const created = await revision(agent, { contentKeyId: PROJECT_KEY, baseRevision: null });
+
+    expect(checkWorkItemProject(created, 'work-item', projectKey, [agent.listed])).toBe('agent-outside-projects');
+  });
+
+  it.each<[string, 'Full' | 'Agent', string]>([
+    ["a full device's work item naming a project under another key", 'Full', 'work-item'],
+    ["an agent device's other record", 'Agent', 'view'],
+  ])("given %s, when checked, then it is not this check's to refuse", async (_case, kind, itemKind) => {
+    const signer = await device(kind, kind === 'Agent' ? [PROJECT_KEY] : null);
+    const signed = await revision(signer, { contentKeyId: PROJECT_KEY });
+
+    expect(checkWorkItemProject(signed, itemKind, PERSONAL_KEY, [signer.listed])).toBeNull();
   });
 });

@@ -20,11 +20,11 @@ import type { LiveConnection, Unsubscribe } from '../remotes/live-connection';
 import type { ItemRevision, Remote } from '../remotes/remote';
 import { randomUuid } from '../vault/content-keys';
 import { conflictCopyDate, conflictCopyPath } from '../notes/conflict-copies';
-import { holdingProject } from '../projects/project-records';
+import { deletedWithProject, holdingProject, readRecordProject, WORK_ITEM_KIND } from '../projects/project-records';
 import { freeEntryName } from '../notes/entry-names';
 import { decryptItem, encryptItem, encryptedItemSize, ItemUnreadableError, type ItemPlaintext } from './item-envelope';
 import { BUILT_IN_ITEM_KINDS, mergeItems, mergeTrashedAt, overruledDeletion, type ItemKinds } from './item-merge';
-import { checkProjectChange, checkRevision } from './revision-check';
+import { checkProjectChange, checkRevision, checkWorkItemProject } from './revision-check';
 import { signRevision } from './revision-signature';
 import {
   contentHash,
@@ -1023,7 +1023,15 @@ export class SyncEngine {
       }
     }
     if (rejection === null && plaintext !== null) {
-      rejection = checkProjectChange(revision, plaintext.kind, devices.devices, devices.removedSigners);
+      rejection =
+        checkProjectChange(revision, plaintext.kind, devices.devices, devices.removedSigners) ??
+        checkWorkItemProject(
+          revision,
+          plaintext.kind,
+          await this.projectKeyOf(plaintext),
+          devices.devices,
+          devices.removedSigners,
+        );
     }
     if (rejection !== null || plaintext === null) {
       await this.reject(revision.itemId, local, rejection ?? 'unreadable');
@@ -1032,6 +1040,18 @@ export class SyncEngine {
     this.sessionRejections.delete(revision.itemId);
     const signer = devices.devices.find((device) => device.id.toLowerCase() === revision.deviceId.toLowerCase());
     return { plaintext, signer: signer?.name ?? ANOTHER_DEVICE };
+  }
+
+  /**
+   * The content key of the project whose record holds `plaintext`, as this device holds that project (a work item's,
+   * UC-32); null when it holds none, or the item is no project's record.
+   */
+  private async projectKeyOf(plaintext: ItemPlaintext): Promise<string | null> {
+    const projectId = plaintext.kind === WORK_ITEM_KIND ? holdingProject(plaintext.kind, plaintext.body) : null;
+    if (projectId === null) {
+      return null;
+    }
+    return (await (await this.options.items()).get(projectId))?.contentKeyId ?? null;
   }
 
   /**
@@ -1167,6 +1187,7 @@ export class SyncEngine {
       await items.put({
         ...unmarked(local),
         kind: merged.item.kind,
+        contentKeyId: keyOfMerged(local, revision.contentKeyId, theirs, merged.item),
         name: merged.item.name,
         body: merged.item.body,
         trashedAt,
@@ -1213,8 +1234,10 @@ export class SyncEngine {
       if (queued.length === 0) {
         return;
       }
-      // A project's records after the projects: their deletions wait for the project's (UC-31).
-      queued.sort((a, b) => Number(heldBy(a) !== null) - Number(heldBy(b) !== null));
+      // A project's records after the projects: their deletions wait for the project's, and a restoring that lost to the
+      // project's deletion is not sent for them (UC-31). A work item moved to another project goes first, so a deleted
+      // project's tasks reach the Inbox before it leaves (UC-32).
+      queued.sort((a, b) => uploadRank(a) - uploadRank(b));
       for (const item of queued) {
         tried.add(item.itemId);
         if ((await this.upload(ring, device, item, work)) === 'stop') {
@@ -1229,9 +1252,13 @@ export class SyncEngine {
     let local: LocalItem | null = queued;
     const holder = heldBy(queued);
     if (holder !== null) {
-      // A project's column, view or counter goes with its project, never without it (UC-31, UC-52 AF-04).
+      // A project's column, view, counter or work item goes with its project, never without it (UC-31, UC-52 AF-04).
       const project = await (await this.options.items()).get(holder);
-      if (queued.deleting === true && project !== null) {
+      if (
+        queued.deleting === true &&
+        project !== null &&
+        deletedWithProject(queued.kind, queued.body, queued.trashedAt)
+      ) {
         // Its permanent deletion is sent once the project's went through: while that waits, so does this one; when it
         // was refused, as another device restored the project first, this one is dropped and the record kept.
         if (project.deleting !== true) {
@@ -1555,6 +1582,31 @@ export class SyncEngine {
  * for the Trash, is not. A drawing's or a file's merge base keeps only its name and the hash of its body, which its body
  * now is compared with; one kept before that hash was is taken, restored here, for the restoring alone.
  */
+/**
+ * The content key a merged record is saved under: this device's, unless the other side moved it to another project
+ * (FR-TK-08, UC-31) and that move won the merge, when the record follows its project's key, as the other side saved it
+ * (FR-VK-15).
+ */
+function keyOfMerged(local: LocalItem, theirKey: string, theirs: ItemPlaintext, merged: ItemPlaintext): string {
+  const project = readRecordProject(merged.body);
+  return project !== null && project === readRecordProject(theirs.body) && project !== readRecordProject(local.body)
+    ? theirKey
+    : local.contentKeyId;
+}
+
+/**
+ * Where a queued change goes in a push: a project's record moved to another project first (0), then the projects and the
+ * items of no project (1), then the other records of a project (2).
+ */
+function uploadRank(item: LocalItem): number {
+  const holder = heldBy(item);
+  if (holder === null) {
+    return 1;
+  }
+  const before = item.base === null ? null : holdingProject(item.kind, item.base.body);
+  return before !== null && before !== holder ? 0 : 2;
+}
+
 /** The project holding `item`, whose deletion and changes go with that project's (holdingProject); null for others. */
 function heldBy(item: LocalItem): string | null {
   return holdingProject(item.kind, item.body);

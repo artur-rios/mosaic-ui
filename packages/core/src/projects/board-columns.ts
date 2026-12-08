@@ -295,7 +295,7 @@ export interface BoardWorkItems {
   lastColumnChanged(projectId: string, change: LastColumnChange): Promise<void>;
 }
 
-/** A board without work items: every board until tasks (UC-32) and issues (UC-61) exist. */
+/** A board without work items: what Projects holds when none are plugged in (WorkItems plugs in tasks, UC-32). */
 export const NO_WORK_ITEMS: BoardWorkItems = {
   of: () => Promise.resolve([]),
   move: () => Promise.resolve(),

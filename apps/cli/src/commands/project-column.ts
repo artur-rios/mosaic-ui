@@ -23,7 +23,7 @@ export interface ColumnReport {
   name: string;
   /** Its place on the board, 1 for the first; the last holds what is done. */
   position: number;
-  /** The work items it shows: none until work items exist (UC-32, UC-61). */
+  /** The work items it shows: its tasks (UC-32), and issues with UC-61. */
   workItems: number;
 }
 

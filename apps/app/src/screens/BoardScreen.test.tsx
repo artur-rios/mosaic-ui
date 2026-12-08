@@ -603,6 +603,7 @@ function holdingWorkItems(count: number) {
       return Promise.resolve();
     },
     trashedWith: () => Promise.resolve([]),
+    open: () => Promise.resolve(new Map()),
   };
   return {
     workItems,
