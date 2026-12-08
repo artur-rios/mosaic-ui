@@ -24,7 +24,7 @@ import { deletedWithProject, holdingProject, readRecordProject, WORK_ITEM_KIND }
 import { freeEntryName } from '../notes/entry-names';
 import { decryptItem, encryptItem, encryptedItemSize, ItemUnreadableError, type ItemPlaintext } from './item-envelope';
 import { BUILT_IN_ITEM_KINDS, mergeItems, mergeTrashedAt, overruledDeletion, type ItemKinds } from './item-merge';
-import { checkProjectChange, checkRevision, checkWorkItemProject } from './revision-check';
+import { checkProjectChange, checkRevision, checkWorkItemLinks, checkWorkItemProject } from './revision-check';
 import { signRevision } from './revision-signature';
 import {
   contentHash,
@@ -181,6 +181,12 @@ export interface RemoteChange {
    * ANOTHER_DEVICE otherwise. Absent otherwise.
    */
   keptFrom?: string;
+  /**
+   * Set when a project's record came back (`cameBack`): whether its project comes back with it, as it went to the Trash
+   * with its project (UC-31) and still names it. False for a work item deleted on its own (UC-33), or moved out of the
+   * project deleted with it, which comes back alone. Absent for any other item.
+   */
+  withProject?: boolean;
 }
 
 /**
@@ -212,6 +218,36 @@ export interface PermanentDeletion {
  */
 function cameBack(before: LocalItem | null, after: LocalItem | null, overruled: boolean): boolean {
   return overruled && before !== null && after !== null && before.trashedAt !== null && after.trashedAt === null;
+}
+
+/**
+ * For a project's record that came back out of this device's Trash, `before` there and `after` out of it: whether its
+ * project comes back with it (RemoteChange.withProject). Absent for any other item.
+ */
+function comesWithProject(before: LocalItem | null, after: LocalItem | null): { withProject?: boolean } {
+  const holder = before === null ? null : holdingProject(before.kind, before.body);
+  if (before === null || after === null || holder === null) {
+    return {};
+  }
+  return {
+    withProject:
+      deletedWithProject(before.kind, before.body, before.trashedAt) &&
+      holdingProject(after.kind, after.body) === holder,
+  };
+}
+
+/**
+ * The body of the revision `revision` was based on, as this device holds it, for checkWorkItemLinks: null for a new
+ * item; undefined when this device does not hold that revision.
+ */
+function baseBodyOf(revision: ItemRevision, local: LocalItem | null): Uint8Array | null | undefined {
+  if (revision.baseRevision === null) {
+    return null;
+  }
+  if (local?.revision !== revision.baseRevision) {
+    return undefined;
+  }
+  return local.base?.body ?? (local.pending ? undefined : local.body);
 }
 
 /** `item` without the mark of a change that overruled a deletion: once uploaded, or when its Trash time changes here. */
@@ -1009,13 +1045,15 @@ export class SyncEngine {
       this.refusedDeletion({ itemId: before.itemId, kind: before.kind, name: before.name });
     }
     work.pulled += 1;
+    const back = cameBack(before, held, lost || theirs.plaintext.overruledDeletion === true);
     this.heard({
       itemId: revision.itemId,
       kind: theirs.plaintext.kind,
       name: held?.name ?? theirs.plaintext.name,
       by: theirs.signer,
       trashed: (held === null ? revision.trashedAt : held.trashedAt) !== null,
-      cameBack: cameBack(before, held, lost || theirs.plaintext.overruledDeletion === true),
+      cameBack: back,
+      ...(back ? comesWithProject(before, held) : {}),
     });
     return undefined;
   }
@@ -1061,7 +1099,15 @@ export class SyncEngine {
       const projectKeyId = await this.projectKeyOf(plaintext);
       rejection =
         checkProjectChange(revision, plaintext.kind, devices.devices, devices.removedSigners) ??
-        checkWorkItemProject(revision, plaintext.kind, projectKeyId, devices.devices, devices.removedSigners);
+        checkWorkItemProject(revision, plaintext.kind, projectKeyId, devices.devices, devices.removedSigners) ??
+        checkWorkItemLinks(
+          revision,
+          plaintext.kind,
+          plaintext.body,
+          baseBodyOf(revision, local),
+          devices.devices,
+          devices.removedSigners,
+        );
       if (rejection === 'agent-outside-projects' && projectKeyId === null && defer) {
         return 'deferred';
       }
@@ -1446,7 +1492,8 @@ export class SyncEngine {
       if (local === null) {
         return { removed: null, kept: null };
       }
-      const keep = (await changedHere(local)) ? await this.keptItem(items, local) : null;
+      const keep =
+        (await changedHere(local)) && (await projectHeld(items, local)) ? await this.keptItem(items, local) : null;
       await items.remove(itemId);
       if (keep !== null) {
         await items.put(keep);
@@ -1489,18 +1536,23 @@ export class SyncEngine {
    * numbered name free there when another item holds that path now.
    */
   private async keptItem(items: SyncItems, local: LocalItem): Promise<LocalItem> {
-    const folder = local.name.slice(0, local.name.lastIndexOf('/') + 1);
-    // Only the items out of the Trash hold a path: one in the Trash under the same name does not take it.
-    const siblings = (await items.all())
-      .filter((item) => item.itemId !== local.itemId && item.trashedAt === null)
-      .map((item) => item.name)
-      .filter((name) => name.startsWith(folder) && !name.slice(folder.length).includes('/'))
-      .map((name) => name.slice(folder.length));
+    let name = local.name;
+    // A record (a work item, UC-33) is named by its kind, never by a path: its new item keeps the name.
+    if (VAULT_FILE_KINDS.has(local.kind)) {
+      const folder = local.name.slice(0, local.name.lastIndexOf('/') + 1);
+      // Only the items out of the Trash hold a path: one in the Trash under the same name does not take it.
+      const siblings = (await items.all())
+        .filter((item) => item.itemId !== local.itemId && item.trashedAt === null)
+        .map((item) => item.name)
+        .filter((each) => each.startsWith(folder) && !each.slice(folder.length).includes('/'))
+        .map((each) => each.slice(folder.length));
+      name = folder + freeEntryName(local.name.slice(folder.length), siblings);
+    }
     return {
       itemId: this.newId(),
       kind: local.kind,
       contentKeyId: local.contentKeyId,
-      name: folder + freeEntryName(local.name.slice(folder.length), siblings),
+      name,
       body: local.body.slice(),
       trashedAt: null,
       revision: null,
@@ -1536,13 +1588,15 @@ export class SyncEngine {
       return { before: now, merged: await items.get(local.itemId), lost: overruled === 'ours' };
     });
     if (merged !== null) {
+      const back = cameBack(before, merged, lost || theirs.plaintext.overruledDeletion === true);
       this.heard({
         itemId: merged.itemId,
         kind: merged.kind,
         name: merged.name,
         by: theirs.signer,
         trashed: merged.trashedAt !== null,
-        cameBack: cameBack(before, merged, lost || theirs.plaintext.overruledDeletion === true),
+        cameBack: back,
+        ...(back ? comesWithProject(before, merged) : {}),
       });
     }
     return merged;
@@ -1611,12 +1665,6 @@ export class SyncEngine {
 }
 
 /**
- * Whether `local`, a note, drawing or file, is held here out of the Trash with a change to its body or name not uploaded
- * yet: what a permanent deletion made elsewhere does not take away (FR-SY-27). A restoring alone, or a change waiting
- * for the Trash, is not. A drawing's or a file's merge base keeps only its name and the hash of its body, which its body
- * now is compared with; one kept before that hash was is taken, restored here, for the restoring alone.
- */
-/**
  * The content key a merged record is saved under: this device's, unless the other side moved it to another project
  * (FR-TK-08, UC-31) and that move won the merge, when the record follows its project's key, as the other side saved it
  * (FR-VK-15).
@@ -1646,11 +1694,38 @@ function heldBy(item: LocalItem): string | null {
   return holdingProject(item.kind, item.body);
 }
 
+/**
+ * Whether the project holding `item` is here, out of a permanent deletion, for an item that is a project's record; true
+ * for any other: what a change kept from a permanent deletion needs to be sent (FR-SY-28).
+ */
+async function projectHeld(items: SyncItems, item: LocalItem): Promise<boolean> {
+  const holder = heldBy(item);
+  if (holder === null) {
+    return true;
+  }
+  const project = await items.get(holder);
+  return project !== null && project.deleting !== true;
+}
+
+/**
+ * Whether `local`, a note, drawing, file or work item, is held here out of the Trash with a change to its body or name
+ * not uploaded yet: what a permanent deletion made elsewhere does not take away (FR-SY-27, FR-SY-28). A restoring alone,
+ * or a change waiting for the Trash, is not. A drawing's or a file's merge base keeps only its name and the hash of its
+ * body, which its body now is compared with; one kept before that hash was is taken, restored here, for the restoring
+ * alone.
+ */
 async function changedHere(local: LocalItem): Promise<boolean> {
-  if (!VAULT_FILE_KINDS.has(local.kind) || !local.pending || local.deleting === true || local.trashedAt !== null) {
+  if (!local.pending || local.deleting === true || local.trashedAt !== null) {
     return false;
   }
   const { base } = local;
+  if (local.kind === WORK_ITEM_KIND) {
+    // A task changed here (UC-33): its body differs from the one it was last synced with.
+    return base !== null && !sameBytes(base.body, local.body);
+  }
+  if (!VAULT_FILE_KINDS.has(local.kind)) {
+    return false;
+  }
   if (base?.name !== local.name) {
     return true;
   }

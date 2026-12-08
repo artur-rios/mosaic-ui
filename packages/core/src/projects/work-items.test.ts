@@ -653,6 +653,9 @@ describe('deleting a project holding tasks (UC-31 with UC-32)', () => {
     for (const on of [laptop, phone]) {
       expect(await boardOf(on, 'home')).toEqual({ 'To do': ['Call the plumber'], Doing: [], Done: [] });
     }
+    expect(laptop.heard).toContainEqual(
+      expect.objectContaining({ itemId: task.id, cameBack: true, withProject: true }),
+    );
   });
 
   it('given a task created offline in a project another device deleted, when both sync, then it goes to the Trash with it', async () => {
