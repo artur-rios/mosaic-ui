@@ -297,7 +297,17 @@ function decoded(raw: string): string {
   }
 }
 
-function markdownLinks(text: string, taken: readonly Range[]): NoteLink[] {
+/** A Markdown link to an address with a scheme (a web page, `mosaic://task/…`): where it is, and the address. */
+export interface AddressLink {
+  /** Where the link is in the text: `[start, end)`. */
+  start: number;
+  end: number;
+  /** Its destination as written, without the `<…>` around it. */
+  address: string;
+}
+
+/** The Markdown links of `text` outside `taken`, to the vault's files; those to addresses go to `addresses` when given. */
+function markdownLinks(text: string, taken: readonly Range[], addresses?: AddressLink[]): NoteLink[] {
   const links: NoteLink[] = [];
   let index = text.indexOf('[');
   while (index !== -1) {
@@ -325,6 +335,8 @@ function markdownLinks(text: string, taken: readonly Range[]): NoteLink[] {
         angle: target.angle,
         encoded: ESCAPE.test(rawPath),
       });
+    } else {
+      addresses?.push({ start: index, end: target.end, address: raw });
     }
     index = text.indexOf('[', target.end);
   }
@@ -337,6 +349,18 @@ export function parseLinks(text: string): NoteLink[] {
   const wiki = wikilinks(text, code);
   const taken: Range[] = [...code, ...wiki.map((link): Range => [link.start, link.end])];
   return [...wiki, ...markdownLinks(text, taken)].sort((a, b) => a.start - b.start);
+}
+
+/**
+ * The Markdown links of a note's text to addresses with a scheme (UC-37: `mosaic://task/<id>`, the task a checklist line
+ * became), in order, leaving out code and comments, as parseLinks reads the others.
+ */
+export function parseAddressLinks(text: string): AddressLink[] {
+  const code = codeRegions(text);
+  const taken: Range[] = [...code, ...wikilinks(text, code).map((link): Range => [link.start, link.end])];
+  const addresses: AddressLink[] = [];
+  markdownLinks(text, taken, addresses);
+  return addresses;
 }
 
 // Resolution ------------------------------------------------------------------------------------------------------
