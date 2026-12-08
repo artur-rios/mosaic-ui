@@ -2517,6 +2517,68 @@ describe('mosaic task (UC-32)', () => {
     expect(JSON.parse(nothing.stderr)).toMatchObject({ error: { code: 'usage' } });
   });
 
+  it('given task repeat --help, when run, then it lists its options and examples (UC-35)', async () => {
+    // Act
+    const group = await mosaic(['task', '--help']);
+    const repeat = await mosaic(['task', 'repeat', '--help']);
+
+    // Assert
+    expect([group, repeat].map((result) => result.exitCode)).toEqual([0, 0]);
+    expect(group.stdout).toContain('repeat');
+    for (const option of [
+      '--weekdays <days>',
+      '--day-of-month <day>',
+      '--every <n>',
+      '--unit <unit>',
+      '--after-completion <days>',
+      '--stop',
+    ]) {
+      expect(repeat.stdout).toContain(option);
+    }
+    expect(repeat.stdout).toContain('mosaic task repeat 3f2a --weekdays mon,wed');
+    expect(repeat.stdout).toContain('mosaic task repeat 3f2a --stop');
+  });
+
+  it('given a task, when made to repeat, shown and stopped, then each says what it did and exits 0 (UC-35)', async () => {
+    // Arrange
+    const { services } = await projectServices();
+    await makeInbox(services, () => undefined);
+    await mosaic(['project', 'create', '--kind', 'normal', 'Home'], services);
+    const created = await mosaic(
+      ['task', 'create', 'Water the plants', '--project', 'home', '--due', '2026-12-18', '--json'],
+      services,
+    );
+    const short = (JSON.parse(created.stdout) as { task: TaskReport }).task.id.slice(0, 8);
+
+    // Act
+    const repeated = await mosaic(['task', 'repeat', short, '--every', '2', '--unit', 'weeks'], services);
+    const shown = await mosaic(['task', 'show', short], services);
+    const stopped = await mosaic(['task', 'repeat', short, '--stop', '--json'], services);
+    const nothing = await mosaic(['task', 'repeat', short, '--json'], services);
+    const both = await mosaic(['task', 'repeat', short, '--stop', '--day-of-month', '3', '--json'], services);
+    const zero = await mosaic(['task', 'repeat', short, '--after-completion', '0', '--json'], services);
+
+    // Assert
+    expect([repeated, shown, stopped].map((result) => result.exitCode)).toEqual([0, 0, 0]);
+    expect(repeated.stdout).toBe('Made the task repeat every 2 weeks, and uploaded it.\n');
+    expect(shown.stdout).toContain('Repeats every 2 weeks');
+    expect(JSON.parse(stopped.stdout)).toMatchObject({
+      action: 'stopped',
+      changed: true,
+      dueDateSet: null,
+      task: { dueDate: '2026-12-18', recurrence: null },
+      synced: true,
+    });
+    expect([nothing, both, zero].map((result) => result.exitCode)).toEqual([
+      EXIT_CODES.usage,
+      EXIT_CODES.usage,
+      EXIT_CODES.usage,
+    ]);
+    expect(JSON.parse(nothing.stderr)).toMatchObject({ error: { code: 'usage' } });
+    expect(JSON.parse(both.stderr)).toMatchObject({ error: { code: 'usage' } });
+    expect(JSON.parse(zero.stderr)).toMatchObject({ error: { code: 'recurrence-days-invalid' } });
+  });
+
   it('given an estimate of 0, when created with --json, then it fails as a usage error saying why (AF-03)', async () => {
     // Arrange
     const { services } = await projectServices();

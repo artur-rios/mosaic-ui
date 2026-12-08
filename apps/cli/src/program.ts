@@ -106,6 +106,7 @@ import {
   formatTaskCreated,
   formatTaskDeleted,
   formatTaskMoved,
+  formatTaskRepeated,
   formatTasks,
   formatTaskShown,
   listTasks,
@@ -114,6 +115,7 @@ import {
   removeSubtask,
   renameSubtask,
   reopenTask,
+  repeatTask,
   setSubtaskDone,
   showTask,
 } from './commands/task';
@@ -1325,7 +1327,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
   const task = program
     .command('task')
     .description(
-      "the vault's tasks: created in a project or the Inbox, listed, shown, edited and deleted (UC-32, UC-33)",
+      "the vault's tasks: created, listed, shown, edited, moved, made to repeat and deleted (UC-32 to UC-35)",
     );
   const repeated = (value: string, previous: string[]) => [...previous, value];
 
@@ -1692,6 +1694,60 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     .action(async (given: string) => {
       output.result(await reopenTask(services, warnOf, { task: given }), formatTaskMoved);
     });
+
+  task
+    .command('repeat')
+    .description('make a task repeat on a schedule or some days after completion, or stop it, then sync once (UC-35)')
+    .argument(...taskArgument)
+    .option('--weekdays <days>', 'every week on these days: mon, tue, wed, thu, fri, sat, sun, separated by commas')
+    .option('--day-of-month <day>', 'every month on this day, 1 to 31: the last day of a month without it')
+    .option('--every <n>', 'every n days, weeks or months, with --unit, counted from its due date')
+    .option('--unit <unit>', 'what --every counts: days, weeks or months')
+    .option('--after-completion <days>', 'this many days after it is completed')
+    .option('--stop', 'stop it repeating: the task and its due date stay')
+    .addHelpText(
+      'after',
+      taskHelp([
+        'Give exactly one of --weekdays, --day-of-month, --every with --unit, --after-completion and --stop. A task',
+        "without a due date gets the first day the rule allows from today, by this computer's calendar, today",
+        'included; one with a due date keeps it. Numbers are whole, from 1 to 999. The next occurrence is made when the',
+        "task is completed. Only tasks repeat, never issues. An agent device makes its projects' tasks repeat.",
+        '',
+        'Examples:',
+        '  mosaic task repeat 3f2a --weekdays mon,wed',
+        '  mosaic task repeat 3f2a --day-of-month 31',
+        '  mosaic task repeat 3f2a --every 2 --unit weeks --json',
+        '  mosaic task repeat 3f2a --after-completion 3',
+        '  mosaic task repeat 3f2a --stop',
+        '',
+      ]),
+    )
+    .action(
+      async (
+        given: string,
+        options: {
+          weekdays?: string;
+          dayOfMonth?: string;
+          every?: string;
+          unit?: string;
+          afterCompletion?: string;
+          stop?: boolean;
+        },
+      ) => {
+        output.result(
+          await repeatTask(services, warnOf, {
+            task: given,
+            ...(options.weekdays === undefined ? {} : { weekdays: options.weekdays }),
+            ...(options.dayOfMonth === undefined ? {} : { dayOfMonth: options.dayOfMonth }),
+            ...(options.every === undefined ? {} : { every: options.every }),
+            ...(options.unit === undefined ? {} : { unit: options.unit }),
+            ...(options.afterCompletion === undefined ? {} : { afterCompletion: options.afterCompletion }),
+            ...(options.stop === true ? { stop: true } : {}),
+          }),
+          formatTaskRepeated,
+        );
+      },
+    );
 
   task
     .command('delete')
