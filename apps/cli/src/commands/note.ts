@@ -483,7 +483,7 @@ function findDrawing(drawings: string[], given: string): string {
 }
 
 /** The note `given` names: its exact path, else the one path that matches it in any case, `.md` optional. */
-async function findNote(vault: VaultStore, given: string): Promise<string> {
+export async function findNote(vault: VaultStore, given: string): Promise<string> {
   const wanted = given.replace(/\\/gu, '/').replace(/^\/+/u, '');
   const withExtension = /\.md$/iu.test(wanted) ? wanted : `${wanted}.md`;
   const notes = (await vault.list()).map((entry) => entry.path).filter((path) => /\.md$/iu.test(path));
