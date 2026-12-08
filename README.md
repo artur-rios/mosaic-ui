@@ -138,10 +138,12 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   the newer numbered (`Review 2`). An agent device cannot change a board's columns, and the other devices reject any
   change it makes to one.
 - Tasks (UC-32): New task on a normal project's board, or the Inbox's, opens the task form: a title (1 to 200
-  characters) and, optionally, a Markdown description, start and due dates, a due time on the due date, tags, an
+  characters), the project it goes to, the board's at first, picked among the normal projects (the Inbox first) and,
+  optionally, a Markdown description, start and due dates, a due time on the due date, tags, an
   estimate in Pomodoro sessions, notes to link, by their path in the vault, and subtasks, one on each line. The task
   shows as a card at the end of the board's first column, with its due date, tags, estimate, subtasks done and linked
-  notes; the projects list counts each project's open tasks. Each refusal is said under its field, and a linked note
+  notes; one created in another project goes to that board's first column, and the board says where, offering to open
+  it. The projects list counts each project's open tasks. Each refusal is said under its field, and a linked note
   that does not exist is offered for creation, then linked. An issue project's board offers no New task. A task is an
   encrypted record of its project: each tag, link and subtask is a field of its own, so what two devices change
   offline is all kept, and a link names the note's item, following it when it is renamed or moved. The task form

@@ -13,11 +13,14 @@ import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
 import type { BoardProblem, BoardState } from '../stores/board-store';
-import type { TaskState } from '../stores/task-store';
+import { createTaskStore, type TaskState } from '../stores/task-store';
 import { ProjectFormField } from './ProjectFormField';
 import { TaskCard, TaskForm } from './TaskForm';
 
 const KIND_NAMES = { Normal: 'Normal project', Issue: 'Issue project' } as const;
+
+/** What a board without a task form reads where it went: nothing. */
+const NO_TASK_STORE = createTaskStore({ workItems: null, notes: null });
 
 /** The kind of data a column carries while dragged: its identifier. */
 const DRAGGED_COLUMN = 'application/x-mosaic-column';
@@ -489,12 +492,15 @@ export function BoardScreen({
   onKeyChanged,
   onDeleted,
   onOpenNote,
+  onOpenProject,
 }: {
   store: StoreApi<BoardState>;
   /** Creating tasks (UC-32): without it, the board offers no New task. */
   taskStore?: StoreApi<TaskState>;
   /** Opens the note at a vault path, linked from a task's card (FR-TK-06). */
   onOpenNote?: (path: string) => void;
+  /** Opens the board of the project with a key: the one a task was created in, when it is not this one (UC-32). */
+  onOpenProject?: (key: string) => void;
   projectKey: string;
   onKeyChanged?: (key: string) => void;
   onDeleted?: (inboxKey: string | null) => void;
@@ -514,6 +520,12 @@ export function BoardScreen({
   const [renaming, setRenaming] = useState(false);
   const [adding, setAdding] = useState(false);
   const [creatingTask, setCreatingTask] = useState(false);
+  const placed = useStore(taskStore ?? NO_TASK_STORE, (state) => state.placed);
+
+  // Where a task went is said on the board it was created from only.
+  useEffect(() => {
+    taskStore?.getState().clear();
+  }, [taskStore, projectKey]);
 
   useEffect(() => {
     void open(projectKey);
@@ -608,6 +620,22 @@ export function BoardScreen({
         >
           New task
         </button>
+      )}
+      {placed === null || placed.projectId === project.id ? null : (
+        <p role="status" className="board-placed">
+          The task is in {placed.projectName}, column {placed.columnName}.{' '}
+          {onOpenProject === undefined ? null : (
+            <button
+              type="button"
+              onClick={() => {
+                taskStore?.getState().clear();
+                onOpenProject(placed.projectKey);
+              }}
+            >
+              Open {placed.projectName}
+            </button>
+          )}
+        </p>
       )}
       {columns.length < MAX_BOARD_COLUMNS ? (
         adding ? (

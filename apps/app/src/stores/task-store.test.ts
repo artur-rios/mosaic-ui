@@ -5,7 +5,9 @@ import { projectsDevice, type ProjectsDevice } from './testing/projects';
 
 // UC-32: a task created from the form (step 2) in the project the form is for, or the Inbox when it is for none (the
 // dashboard's form, UC-41); each refusal said under the field it is about (AF-01 to AF-03, AF-05); a link to a note
-// that does not exist offered for creation, the note made and the task created with it (AF-04).
+// that does not exist offered for creation, the note made and the task created with it (AF-04). The form's projects to
+// pick from (step 2, FR-TK-01): the normal projects out of the Trash, the Inbox first; a task created in another project
+// than the form's says where it went.
 
 let device: ProjectsDevice;
 
@@ -22,6 +24,7 @@ function storeOf(options: { onCreated?: () => void; onNoteCreated?: () => void }
   return createTaskStore({
     workItems: () => device.workItems,
     notes: () => device.notes,
+    projects: () => device.projects,
     ...options,
   });
 }
@@ -155,5 +158,55 @@ describe('the task store', () => {
 
     // Assert
     expect(store.getState()).toMatchObject({ problem: null, missingNote: null });
+  });
+});
+
+describe('the task store picking a project (UC-32 step 2, FR-TK-01)', () => {
+  it('given normal, issue and deleted projects, when the choices are read, then they are the normal ones out of the Trash, the Inbox first', async () => {
+    // Arrange
+    await device.projects.create({ kind: 'Normal', name: 'Work' });
+    await device.projects.create({ kind: 'Normal', name: 'Home' });
+    await device.projects.create({ kind: 'Issue', name: 'Mosaic app', key: 'app' });
+    await device.projects.create({ kind: 'Normal', name: 'Old' });
+    await device.projects.delete('old');
+    const store = storeOf();
+
+    // Act
+    await store.getState().loadChoices();
+
+    // Assert
+    expect(store.getState().choices?.map((project) => project.key)).toEqual(['inbox', 'home', 'work']);
+  });
+
+  it('given a task created in a project, when it is saved, then the store says where it went: the project and its column', async () => {
+    // Arrange
+    await device.projects.create({ kind: 'Normal', name: 'Home' });
+    const work = await device.projects.create({ kind: 'Normal', name: 'Work' });
+    const store = storeOf();
+
+    // Act
+    const task = await store.getState().create({ project: work.id, title: 'Plan' });
+
+    // Assert
+    expect(task?.projectId).toBe(work.id);
+    expect(store.getState().placed).toEqual({
+      projectId: work.id,
+      projectName: 'Work',
+      projectKey: 'work',
+      columnName: 'To do',
+    });
+    store.getState().clear();
+    expect(store.getState().placed).toBeNull();
+  });
+
+  it('given no projects to read, when the choices are read, then there are none and nothing fails', async () => {
+    // Arrange
+    const store = createTaskStore({ workItems: null, notes: null, projects: null });
+
+    // Act
+    await store.getState().loadChoices();
+
+    // Assert
+    expect(store.getState().choices).toBeNull();
   });
 });

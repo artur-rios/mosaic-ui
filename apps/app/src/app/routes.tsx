@@ -195,6 +195,7 @@ function BoardRoute() {
       onKeyChanged={onKeyChanged}
       onDeleted={onDeleted}
       onOpenNote={onOpenNote}
+      onOpenProject={(moved) => void navigate(projectPathOf(moved))}
     />
   );
 }

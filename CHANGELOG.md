@@ -585,10 +585,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   (FR-SY-27); a column added to it offline goes to the Trash with it. Only a full device deletes or restores a project,
   and the other devices reject an agent device's change that would put a project's records in the Trash. Work items
   plug into the deletion through a seam that tasks now fill (UC-32), and issues and milestones will.
-- Creating a task (UC-32): New task on a normal project's board opens the task form, with a title and, optionally, a
+- Creating a task (UC-32): New task on a normal project's board opens the task form, with a title, the project it
+  goes to (the board's at first, or another normal project, the Inbox among them) and, optionally, a
   Markdown description, start and due dates, a due time, tags, an estimate in Pomodoro sessions, linked notes and
   subtasks; the task shows as a card at the end of the board's first column, with its due date, tags, estimate,
-  subtasks done and linked notes, and the projects list counts the open ones. Each refusal is said under its field: a
+  subtasks done and linked notes (each opening its note), or, in another project, the board says where it went and
+  offers to open it; the projects list counts the open ones. Each refusal is said under its field: a
   title empty or over 200 characters, a due time without a due date, an estimate that is not a whole number of 1 or
   more, and a start date after the due date; a linked note that does not exist is offered for creation, then linked.
   An issue project holds issues, not tasks. `mosaic task create <title>` does the same from the CLI, in the project

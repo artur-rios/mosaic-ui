@@ -6,6 +6,8 @@ import {
   VaultLockedError,
   type CreateTask,
   type Notes,
+  type Project,
+  type Projects,
   type Task,
   type TaskField,
   type WorkItems,
@@ -18,6 +20,14 @@ export interface TaskFormProblem {
   message: string;
 }
 
+/** Where a task was created (UC-32 step 3): its project and the column it is in. */
+export interface PlacedTask {
+  projectId: string;
+  projectName: string;
+  projectKey: string;
+  columnName: string;
+}
+
 export interface TaskState {
   /** Whether tasks can be created here: not without a vault to sync, until UC-54. */
   available: boolean;
@@ -27,6 +37,12 @@ export interface TaskState {
   problem: TaskFormProblem | null;
   /** The path of a linked note that does not exist, offered for creation (AF-04); null when none is. */
   missingNote: string | null;
+  /** The projects a task can go to (step 2, FR-TK-01): the normal ones out of the Trash, the Inbox first; null unread. */
+  choices: Project[] | null;
+  /** Where the last task created went; null before, and once the form is opened again or closed. */
+  placed: PlacedTask | null;
+  /** Reads the projects a task can go to. */
+  loadChoices: () => Promise<void>;
   /**
    * Creates the task `input` (UC-32 steps 2 and 3): in the project `input.project` names, by key or identifier, or the
    * Inbox when it names none; answers the task, or null when refused, saying why.
@@ -34,13 +50,15 @@ export interface TaskState {
   create: (input: CreateTask) => Promise<Task | null>;
   /** Creates the note offered (AF-04) at its path, then the task `input` again, linking it; null when refused. */
   createMissingNote: (input: CreateTask) => Promise<Task | null>;
-  /** The form was closed or changed: its refusal is no longer said. */
+  /** The form was opened, closed or changed: its refusal, and where the last task went, are no longer said. */
   clear: () => void;
 }
 
 export interface TaskStoreOptions {
   workItems: (() => WorkItems) | null;
   notes: (() => Notes) | null;
+  /** The projects, to pick the task's from (FR-TK-01); none to pick from without them. */
+  projects?: (() => Projects) | null;
   /** A task was created: what shows tasks reads them again. */
   onCreated?: (task: Task) => void;
   /** A note was created for a link (AF-04): the notes' tree shows it. */
@@ -67,15 +85,22 @@ function problemOf(error: unknown): TaskFormProblem {
  * dashboard's will be (UC-41), in the Inbox. One at a time; each refusal said under its field, and a linked note that
  * does not exist offered for creation (AF-04).
  */
-export function createTaskStore({ workItems, notes, onCreated, onNoteCreated }: TaskStoreOptions): StoreApi<TaskState> {
+export function createTaskStore({
+  workItems,
+  notes,
+  projects = null,
+  onCreated,
+  onNoteCreated,
+}: TaskStoreOptions): StoreApi<TaskState> {
   const store = createStore<TaskState>()((set, get) => {
     async function creating(work: () => Promise<Task>): Promise<Task | null> {
       if (get().creating) {
         return null;
       }
-      set({ creating: true, problem: null, missingNote: null });
+      set({ creating: true, problem: null, missingNote: null, placed: null });
       try {
         const task = await work();
+        set({ placed: await placedOf(task) });
         onCreated?.(task);
         return task;
       } catch (error) {
@@ -89,11 +114,43 @@ export function createTaskStore({ workItems, notes, onCreated, onNoteCreated }: 
       }
     }
 
+    /** Where `task` went, as its board names it; null when its board cannot be read now. */
+    async function placedOf(task: Task): Promise<PlacedTask | null> {
+      const board = await workItems?.()
+        .taskBoard(task.projectId)
+        .catch(() => null);
+      if (board === null || board === undefined) {
+        return null;
+      }
+      const column = board.columns.find((each) => each.id === task.columnId);
+      return {
+        projectId: board.project.id,
+        projectName: board.project.name,
+        projectKey: board.project.key,
+        columnName: column?.name ?? '',
+      };
+    }
+
     return {
       available: workItems !== null,
       creating: false,
       problem: null,
       missingNote: null,
+      choices: null,
+      placed: null,
+
+      async loadChoices() {
+        if (projects === null) {
+          return;
+        }
+        try {
+          // The list holds no project in the Trash, and puts the Inbox first, then the others by name.
+          const listed = await projects().list();
+          set({ choices: listed.filter((project) => project.kind === 'Normal') });
+        } catch {
+          set({ choices: null });
+        }
+      },
 
       create(input) {
         if (workItems === null) {
@@ -117,7 +174,7 @@ export function createTaskStore({ workItems, notes, onCreated, onNoteCreated }: 
       },
 
       clear() {
-        set({ problem: null, missingNote: null });
+        set({ problem: null, missingNote: null, placed: null });
       },
     };
   });

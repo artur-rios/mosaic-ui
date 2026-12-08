@@ -1,5 +1,5 @@
-import type { CreateTask, Task, TaskField } from '@mosaic/core';
-import { useId, useState } from 'react';
+import type { CreateTask, Project, Task, TaskField } from '@mosaic/core';
+import { useEffect, useId, useState } from 'react';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
@@ -65,6 +65,54 @@ function TaskInput({
   );
 }
 
+/**
+ * The project the task goes to (step 2, FR-TK-01): the normal projects out of the Trash, the Inbox first, as `choices`
+ * lists them; until they are read, the one picked alone.
+ */
+function ProjectPicker({
+  choices,
+  value,
+  error,
+  onChange,
+}: {
+  choices: readonly Project[] | null;
+  value: string;
+  error: string | undefined;
+  onChange: (value: string) => void;
+}) {
+  const id = useId();
+  return (
+    <div className="field">
+      <label htmlFor={id}>Project</label>
+      <select
+        id={id}
+        value={value}
+        disabled={choices === null}
+        aria-invalid={error === undefined ? undefined : true}
+        aria-describedby={error === undefined ? undefined : `${id}-error`}
+        onChange={(event) => {
+          onChange(event.target.value);
+        }}
+      >
+        {choices === null ? (
+          <option value={value}>Reading the projects…</option>
+        ) : (
+          choices.map((project) => (
+            <option key={project.id} value={project.id}>
+              {project.name} ({project.key})
+            </option>
+          ))
+        )}
+      </select>
+      {error === undefined ? null : (
+        <p id={`${id}-error`} className="field-error">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** The lines of a text area, each trimmed, the empty ones left out. */
 function linesOf(text: string): string[] {
   return text
@@ -83,8 +131,9 @@ function estimateOf(text: string): number | null {
 }
 
 /**
- * The task form (UC-32 step 2): a title and any details, created in the project `project` names, by key or identifier,
- * or in the Inbox when it names none, as the dashboard's will be (UC-41). Each refusal is said under its field (AF-01 to
+ * The task form (UC-32 step 2): a title and any details, and the project it goes to, picked among the normal projects
+ * out of the Trash: `project`, an identifier, at first, or the Inbox when it names none, as the dashboard's will be
+ * (UC-41). Each refusal is said under its field (AF-01 to
  * AF-03, AF-05); a linked note that does not exist is offered for creation (AF-04). `onDone` closes it: with the task
  * once created, with null when cancelled.
  */
@@ -103,6 +152,9 @@ export function TaskForm({
   const create = useStore(store, (state) => state.create);
   const createMissingNote = useStore(store, (state) => state.createMissingNote);
   const clear = useStore(store, (state) => state.clear);
+  const choices = useStore(store, (state) => state.choices);
+  const loadChoices = useStore(store, (state) => state.loadChoices);
+  const [picked, setPicked] = useState(project ?? '');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [startDate, setStartDate] = useState('');
@@ -113,8 +165,15 @@ export function TaskForm({
   const [links, setLinks] = useState('');
   const [subtasks, setSubtasks] = useState('');
 
+  useEffect(() => {
+    void loadChoices();
+  }, [loadChoices]);
+  // For no project, the Inbox, once the projects are read; one picked that is no longer a choice gives way to it too.
+  const inbox = choices?.find((choice) => choice.inbox)?.id ?? '';
+  const shown = choices === null || choices.some((choice) => choice.id === picked) ? picked : inbox;
+
   const input = (): CreateTask => ({
-    ...(project === undefined ? {} : { project }),
+    ...(shown === '' ? {} : { project: shown }),
     title,
     description,
     startDate: startDate === '' ? null : startDate,
@@ -143,10 +202,9 @@ export function TaskForm({
         void finish(create(input()));
       }}
     >
-      {problem !== null && (problem.field === null || problem.field === 'project') ? (
-        <p role="alert">{problem.message}</p>
-      ) : null}
+      {problem?.field === null ? <p role="alert">{problem.message}</p> : null}
       <TaskInput label="Title" value={title} error={errorOf('title')} onChange={setTitle} />
+      <ProjectPicker choices={choices} value={shown} error={errorOf('project')} onChange={setPicked} />
       <TaskInput
         label="Description"
         type="textarea"
