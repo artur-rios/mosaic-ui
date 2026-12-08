@@ -570,7 +570,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   reordering offline keep each one's move; a removed column keeps its record, naming where its work items went, so a
   work item moved into it offline goes there too, or to the first column. A board merged past 8 columns keeps them,
   one left below 2 gets back the column removed last, and two columns given one name keep it for the older, the newer
-  numbered. Work items plug into the board through a seam that holds none until tasks and issues exist.
+  numbered. Work items plug into the board through a seam that tasks now fill (UC-32), and issues will.
 - Deleting a project (UC-31): Delete in a project's board asks to confirm, and, when the project holds work items,
   where they go: a normal project's tasks to the Inbox or the Trash with it, an issue project's issues and milestones
   to another issue project or the Trash, which is the only way when there is no other issue project. The project goes
@@ -584,7 +584,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   it changed, before the deletion reached it comes back whole, and the projects list says so, naming that device
   (FR-SY-27); a column added to it offline goes to the Trash with it. Only a full device deletes or restores a project,
   and the other devices reject an agent device's change that would put a project's records in the Trash. Work items
-  plug into the deletion through a seam that holds none until tasks and issues exist.
+  plug into the deletion through a seam that tasks now fill (UC-32), and issues and milestones will.
+- Creating a task (UC-32): New task on a normal project's board opens the task form, with a title, the project it
+  goes to (the board's at first, or another normal project, the Inbox among them) and, optionally, a
+  Markdown description, start and due dates, a due time, tags, an estimate in Pomodoro sessions, linked notes and
+  subtasks; the task shows as a card at the end of the board's first column, with its due date, tags, estimate,
+  subtasks done and linked notes (each opening its note), or, in another project, the board says where it went and
+  offers to open it; the projects list counts the open ones. Each refusal is said under its field: a
+  title empty or over 200 characters, a due time without a due date, an estimate that is not a whole number of 1 or
+  more, and a start date after the due date; a linked note that does not exist is offered for creation, then linked.
+  An issue project holds issues, not tasks. `mosaic task create <title>` does the same from the CLI, in the project
+  `--project` names or the Inbox, with `--description` or `--description-file`, `--start`, `--due`, `--due-time`,
+  `--tag`, `--estimate`, `--link` and `--subtask` (exit 2 for a refused detail, a missing note offered at a terminal),
+  and `mosaic task list [--project <key>]` lists the tasks. A task is an encrypted record of its project, merged field
+  by field, each tag, link and subtask a field of its own, so changes two devices make offline are all kept; a link
+  names the note's item, so it follows the note when it is renamed or moved. A removed column moves its tasks, and
+  deleting a project moves them to the Inbox's first column under the Inbox's key or puts them in the Trash with it,
+  restored with it. An agent device creates tasks only in its projects, and links no notes: the other devices reject
+  its task naming a project it was not given.
 
 ### Changed
 

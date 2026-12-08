@@ -252,3 +252,24 @@ describe('the projects store and a project that came back (UC-31, FR-SY-27)', ()
     expect(store.getState().cameBack).toEqual([]);
   });
 });
+
+describe('the projects store counting tasks (UC-32)', () => {
+  it('given tasks in the Inbox and a project, when listed, then each shows its open work items', async () => {
+    // Arrange
+    await device.makeInbox();
+    await device.projects.create({ kind: 'Normal', name: 'Home' });
+    await device.workItems.createTask({ title: 'Call the bank' });
+    await device.workItems.createTask({ project: 'home', title: 'Paint' });
+    await device.workItems.createTask({ project: 'home', title: 'Call the plumber' });
+    const store = createProjectsStore({ projects: () => device.projects, sync });
+
+    // Act
+    await store.getState().load();
+
+    // Assert
+    expect(store.getState().projects?.map((project) => [project.key, project.openWorkItems])).toEqual([
+      ['inbox', 1],
+      ['home', 2],
+    ]);
+  });
+});

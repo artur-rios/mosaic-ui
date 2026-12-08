@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createStore } from 'zustand/vanilla';
 
 import { createBoardStore, type BoardState } from '../stores/board-store';
+import { createTaskStore } from '../stores/task-store';
 import { FakeProjectsSync, projectsDevice, type ProjectsDevice } from '../stores/testing/projects';
 import { BoardScreen } from './BoardScreen';
 
@@ -255,10 +256,12 @@ describe('BoardScreen renaming its project (UC-29)', () => {
         view: { id: 'v', name: 'Board', type: 'Board' },
         columns: [],
       },
+      tasks: new Map(),
       problem: null,
       renaming: false,
       renameProblem: { field: null, message: 'An agent device cannot rename projects. Use a full device.' },
       open: () => Promise.resolve(),
+      refresh: () => Promise.resolve(),
       rename: () => Promise.resolve(null),
       clearRenameProblem: () => undefined,
       changingColumns: false,
@@ -551,10 +554,12 @@ describe('BoardScreen managing its columns (UC-30)', () => {
           { id: 'b', name: 'Done', position: 1, workItems: 0 },
         ],
       },
+      tasks: new Map(),
       problem: null,
       renaming: false,
       renameProblem: null,
       open: () => Promise.resolve(),
+      refresh: () => Promise.resolve(),
       rename: () => Promise.resolve(null),
       clearRenameProblem: () => undefined,
       changingColumns: false,
@@ -603,6 +608,7 @@ function holdingWorkItems(count: number) {
       return Promise.resolve();
     },
     trashedWith: () => Promise.resolve([]),
+    open: () => Promise.resolve(new Map()),
   };
   return {
     workItems,
@@ -756,5 +762,233 @@ describe('BoardScreen deleting its project (UC-31)', () => {
       "The vault's keys are not on this device: unlock the vault to delete a project.",
     );
     expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+});
+
+/** A board with its tasks and the task form, as the app shows it (UC-32): a task created reads the board again. */
+function showWithTasks(projectKey: string) {
+  const store = createBoardStore({ projects: () => device.projects, workItems: () => device.workItems, sync: null });
+  const tasks = createTaskStore({
+    workItems: () => device.workItems,
+    notes: () => device.notes,
+    projects: () => device.projects,
+    onCreated: () => void store.getState().refresh(),
+  });
+  const onOpenProject = vi.fn<(key: string) => void>();
+  render(<BoardScreen store={store} taskStore={tasks} projectKey={projectKey} onOpenProject={onOpenProject} />);
+  return { store, tasks, onOpenProject };
+}
+
+async function openTaskForm() {
+  await userEvent.click(await screen.findByRole('button', { name: 'New task' }));
+  return screen.getByRole('form', { name: 'New task' });
+}
+
+function cardsIn(columnName: string): string[] {
+  const column = screen.getByRole('listitem', { name: columnName });
+  const cards = within(column).queryByRole('list', { name: `Tasks in ${columnName}` });
+  return cards === null
+    ? []
+    : within(cards)
+        .getAllByRole('article')
+        .map((card) => card.getAttribute('aria-label') ?? '');
+}
+
+describe('BoardScreen creating tasks (UC-32)', () => {
+  it('given a normal project, when a task is created with its details, then its card shows at the end of the first column', async () => {
+    // Arrange
+    await device.projects.create({ kind: 'Normal', name: 'Home' });
+    await device.workItems.createTask({ project: 'home', title: 'Call the plumber' });
+    showWithTasks('home');
+    const form = await openTaskForm();
+
+    // Act
+    await userEvent.type(within(form).getByLabelText('Title'), 'Paint the hall');
+    await userEvent.type(within(form).getByLabelText('Description'), 'Two coats');
+    fireEvent.change(within(form).getByLabelText('Due date'), { target: { value: '2026-12-12' } });
+    fireEvent.change(within(form).getByLabelText('Due time'), { target: { value: '18:30' } });
+    await userEvent.type(within(form).getByLabelText('Tags'), 'diy, paint');
+    await userEvent.type(within(form).getByLabelText('Estimate'), '3');
+    await userEvent.type(within(form).getByLabelText('Subtasks'), 'Buy paint{Enter}Tape the edges');
+    await userEvent.click(within(form).getByRole('button', { name: 'Create task' }));
+
+    // Assert
+    await expect.poll(() => cardsIn('To do')).toEqual(['Call the plumber', 'Paint the hall']);
+    expect(screen.queryByRole('form', { name: 'New task' })).toBeNull();
+    const card = screen.getByRole('article', { name: 'Paint the hall' });
+    expect(within(card).getByText('Due 2026-12-12 18:30')).toBeTruthy();
+    expect(within(card).getByText('diy')).toBeTruthy();
+    expect(within(card).getByText('paint')).toBeTruthy();
+    expect(within(card).getByText('3 sessions')).toBeTruthy();
+    expect(within(card).getByText('0/2 subtasks')).toBeTruthy();
+  });
+
+  it('given an issue project, when its board is shown, then it offers no New task: it holds issues', async () => {
+    // Arrange
+    await device.projects.create({ kind: 'Issue', name: 'Mosaic app', key: 'app' });
+
+    // Act
+    showWithTasks('app');
+
+    // Assert
+    await screen.findByRole('heading', { name: 'Mosaic app', level: 1 });
+    expect(screen.queryByRole('button', { name: 'New task' })).toBeNull();
+  });
+
+  it.each([
+    ['an empty title (AF-01)', {}, 'Title', 'A task needs a title.'],
+    [
+      'a due time without a date (AF-02)',
+      { 'Due time': '09:00' },
+      'Due date',
+      'A due time needs a due date: set the date it is due.',
+    ],
+    [
+      'an estimate of 0 (AF-03)',
+      { Estimate: '0' },
+      'Estimate',
+      'The estimate is a whole number of Pomodoro sessions, at least 1.',
+    ],
+  ])(
+    'given %s, when created, then the form says why under the field, and no card is added',
+    async (_case, values, field, message) => {
+      // Arrange
+      await device.projects.create({ kind: 'Normal', name: 'Home' });
+      showWithTasks('home');
+      const form = await openTaskForm();
+      if (field !== 'Title') {
+        await userEvent.type(within(form).getByLabelText('Title'), 'Call');
+      }
+      for (const [label, value] of Object.entries(values)) {
+        fireEvent.change(within(form).getByLabelText(label), { target: { value } });
+      }
+
+      // Act
+      await userEvent.click(within(form).getByRole('button', { name: 'Create task' }));
+
+      // Assert
+      await expect.poll(() => said(within(form).getByLabelText(field))).toBe(message);
+      expect(cardsIn('To do')).toEqual([]);
+    },
+  );
+
+  it('given a start date after the due date, when created, then the form says why under the start date (AF-05)', async () => {
+    // Arrange
+    await device.projects.create({ kind: 'Normal', name: 'Home' });
+    showWithTasks('home');
+    const form = await openTaskForm();
+    await userEvent.type(within(form).getByLabelText('Title'), 'Call');
+    fireEvent.change(within(form).getByLabelText('Start date'), { target: { value: '2026-12-13' } });
+    fireEvent.change(within(form).getByLabelText('Due date'), { target: { value: '2026-12-12' } });
+
+    // Act
+    await userEvent.click(within(form).getByRole('button', { name: 'Create task' }));
+
+    // Assert
+    await expect.poll(() => said(within(form).getByLabelText('Start date'))).toContain('start date');
+  });
+
+  it('given a link to a note that does not exist, when created, then it offers to create the note; created, the task links it (AF-04)', async () => {
+    // Arrange
+    await device.projects.create({ kind: 'Normal', name: 'Home' });
+    showWithTasks('home');
+    const form = await openTaskForm();
+    await userEvent.type(within(form).getByLabelText('Title'), 'Call the plumber');
+    await userEvent.type(within(form).getByLabelText('Linked notes'), 'House/Plumbers');
+    await userEvent.click(within(form).getByRole('button', { name: 'Create task' }));
+
+    // Act
+    await userEvent.click(await within(form).findByRole('button', { name: 'Create the note House/Plumbers' }));
+
+    // Assert
+    await expect.poll(() => cardsIn('To do')).toEqual(['Call the plumber']);
+    const card = screen.getByRole('article', { name: 'Call the plumber' });
+    expect(within(card).getByText('House/Plumbers')).toBeTruthy();
+  });
+
+  it('given the task form open, when cancelled, then it closes and nothing is created', async () => {
+    // Arrange
+    await device.projects.create({ kind: 'Normal', name: 'Home' });
+    showWithTasks('home');
+    const form = await openTaskForm();
+    await userEvent.type(within(form).getByLabelText('Title'), 'Call');
+
+    // Act
+    await userEvent.click(within(form).getByRole('button', { name: 'Cancel' }));
+
+    // Assert
+    expect(screen.queryByRole('form', { name: 'New task' })).toBeNull();
+    expect(await device.workItems.tasks()).toEqual([]);
+  });
+
+  it('given a task linking a note, when the link on its card is chosen, then the note opens (FR-TK-06)', async () => {
+    // Arrange
+    await device.projects.create({ kind: 'Normal', name: 'Home' });
+    await device.notes.create({ name: 'Paint', folder: 'House' });
+    await device.workItems.createTask({ project: 'home', title: 'Paint the hall', links: ['House/Paint'] });
+    const onOpenNote = vi.fn<(path: string) => void>();
+    render(
+      <BoardScreen
+        store={createBoardStore({ projects: () => device.projects, workItems: () => device.workItems, sync: null })}
+        projectKey="home"
+        onOpenNote={onOpenNote}
+      />,
+    );
+    const card = await screen.findByRole('article', { name: 'Paint the hall' });
+
+    // Act
+    await userEvent.click(within(card).getByRole('button', { name: 'House/Paint' }));
+
+    // Assert
+    expect(onOpenNote).toHaveBeenCalledExactlyOnceWith('House/Paint.md');
+  });
+});
+
+describe("BoardScreen picking a task's project (UC-32 step 2, FR-TK-01)", () => {
+  it("given the task form on a board, when it opens, then its Project lists the normal projects, the Inbox first, the board's picked", async () => {
+    // Arrange
+    await device.makeInbox();
+    await device.projects.create({ kind: 'Normal', name: 'Home' });
+    await device.projects.create({ kind: 'Normal', name: 'Work' });
+    await device.projects.create({ kind: 'Issue', name: 'Mosaic app', key: 'app' });
+    showWithTasks('work');
+
+    // Act
+    const form = await openTaskForm();
+
+    // Assert
+    const project = within(form).getByLabelText<HTMLSelectElement>('Project');
+    await expect
+      .poll(() =>
+        within(project)
+          .getAllByRole('option')
+          .map((option) => option.textContent),
+      )
+      .toEqual(['Inbox (inbox)', 'Home (home)', 'Work (work)']);
+    expect(project.selectedOptions[0]?.textContent).toBe('Work (work)');
+  });
+
+  it('given another project picked, when the task is created, then it goes to that board, and the board says where, offering to open it', async () => {
+    // Arrange
+    await device.makeInbox();
+    await device.projects.create({ kind: 'Normal', name: 'Home' });
+    const work = await device.projects.create({ kind: 'Normal', name: 'Work' });
+    const { onOpenProject } = showWithTasks('home');
+    const form = await openTaskForm();
+    const project = within(form).getByLabelText('Project');
+    await within(project).findByRole('option', { name: 'Work (work)' });
+    await userEvent.selectOptions(project, 'Work (work)');
+    await userEvent.type(within(form).getByLabelText('Title'), 'Plan the week');
+
+    // Act
+    await userEvent.click(within(form).getByRole('button', { name: 'Create task' }));
+
+    // Assert
+    const status = await screen.findByRole('status');
+    expect(status.textContent).toContain('The task is in Work, column To do.');
+    expect(cardsIn('To do')).toEqual([]);
+    expect((await device.workItems.tasks(work.id)).map((task) => task.title)).toEqual(['Plan the week']);
+    await userEvent.click(within(status).getByRole('button', { name: 'Open Work' }));
+    expect(onOpenProject).toHaveBeenCalledExactlyOnceWith('work');
   });
 });

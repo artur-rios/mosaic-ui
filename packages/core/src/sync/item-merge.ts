@@ -1,7 +1,13 @@
 import { sameBytes } from '../encoding';
 import { DRAWING_KIND } from '../notes/drawings';
 import { PIN_KIND } from '../notes/pins';
-import { BOARD_COLUMN_KIND, ISSUE_COUNTER_KIND, PROJECT_KIND, VIEW_KIND } from '../projects/project-records';
+import {
+  BOARD_COLUMN_KIND,
+  ISSUE_COUNTER_KIND,
+  PROJECT_KIND,
+  VIEW_KIND,
+  WORK_ITEM_KIND,
+} from '../projects/project-records';
 import { mergeFields, readFieldRecord, writeFieldRecord } from './field-merge';
 import type { ItemPlaintext } from './item-envelope';
 import { mergeText } from './three-way-merge';
@@ -35,6 +41,8 @@ export const BUILT_IN_ITEM_KINDS: ItemKinds = itemKinds({
   [BOARD_COLUMN_KIND]: 'fields',
   [VIEW_KIND]: 'fields',
   [ISSUE_COUNTER_KIND]: 'fields',
+  // A work item (UC-32): a record, its lists' entries each a field of their own.
+  [WORK_ITEM_KIND]: 'fields',
   folder: 'name',
   attachment: 'conflict-copy',
   // A drawing changed on both sides is kept twice (FR-SY-07): Excalidraw's JSON has no lines to merge.

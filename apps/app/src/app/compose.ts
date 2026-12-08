@@ -11,6 +11,7 @@ import { createImageExportStore } from '../stores/image-export-store';
 import { createNotesStore } from '../stores/notes-store';
 import { createProjectsStore } from '../stores/projects-store';
 import { createBoardStore } from '../stores/board-store';
+import { createTaskStore } from '../stores/task-store';
 import { createPasswordResetStore } from '../stores/password-reset-store';
 import { createRegistrationStore } from '../stores/registration-store';
 import { createSearchStore } from '../stores/search-store';
@@ -158,7 +159,19 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
   });
   // The projects and the board open (UC-28): read again whenever a sync brought other devices' projects.
   const projects = createProjectsStore({ projects: services.projects, sync: services.sync });
-  const board = createBoardStore({ projects: services.projects, sync: services.sync });
+  const board = createBoardStore({ projects: services.projects, workItems: services.workItems, sync: services.sync });
+  // Creating a task (UC-32) in the project picked among the normal ones: the board open shows its card, the projects
+  // list counts it, and a note created for a link (AF-04) shows in the tree.
+  const tasks = createTaskStore({
+    workItems: services.workItems,
+    notes: services.notes,
+    projects: services.projects,
+    onCreated: () => {
+      void board.getState().refresh();
+      void projects.getState().load();
+    },
+    onNoteCreated: () => void notes.getState().refresh(),
+  });
   // The Trash (UC-51): read again whenever a sync brought other devices' deletions; what is restored shows in the tree,
   // and a project restored (UC-31) in the projects.
   const trash = createTrashStore({
@@ -188,6 +201,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     trash.getState().forget();
     projects.getState().forget();
     board.getState().forget();
+    tasks.getState().clear();
   }
   // A renewal that finds the session ended (UC-05 AF-01, AF-02), or the server saying live that another device removed
   // this one (UC-14 step 5) or closed the account (UC-08 step 5), asks to sign in again, saying why.
@@ -249,6 +263,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
       trash,
       projects,
       board,
+      tasks,
     },
   };
 }

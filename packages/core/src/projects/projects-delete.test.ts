@@ -82,6 +82,10 @@ class FakeWorkItems implements ProjectWorkItems {
     const trashed = this.trashedIds.get(projectId);
     return Promise.resolve(trashed?.trashedAt.getTime() === trashedAt.getTime() ? trashed.ids : []);
   }
+
+  open(): Promise<ReadonlyMap<string, number>> {
+    return Promise.resolve(new Map([...this.holding].map(([projectId, held]) => [projectId, held.workItems])));
+  }
 }
 
 interface Device {

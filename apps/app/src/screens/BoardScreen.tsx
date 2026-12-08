@@ -13,9 +13,14 @@ import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
 import type { BoardProblem, BoardState } from '../stores/board-store';
+import { createTaskStore, type TaskState } from '../stores/task-store';
 import { ProjectFormField } from './ProjectFormField';
+import { TaskCard, TaskForm } from './TaskForm';
 
 const KIND_NAMES = { Normal: 'Normal project', Issue: 'Issue project' } as const;
+
+/** What a board without a task form reads where it went: nothing. */
+const NO_TASK_STORE = createTaskStore({ workItems: null, notes: null });
 
 /** The kind of data a column carries while dragged: its identifier. */
 const DRAGGED_COLUMN = 'application/x-mosaic-column';
@@ -346,17 +351,20 @@ function BoardColumnItem({
   column,
   columns,
   index,
+  onOpenNote,
 }: {
   store: StoreApi<BoardState>;
   column: BoardColumn;
   columns: readonly BoardColumn[];
   index: number;
+  onOpenNote?: (path: string) => void;
 }) {
   const changing = useStore(store, (state) => state.changingColumns);
   const renameColumn = useStore(store, (state) => state.renameColumn);
   const moveColumn = useStore(store, (state) => state.moveColumn);
   const removeColumn = useStore(store, (state) => state.removeColumn);
   const clearColumnProblem = useStore(store, (state) => state.clearColumnProblem);
+  const tasks = useStore(store, (state) => state.tasks.get(column.id));
   const [form, setForm] = useState<'rename' | 'remove' | null>(null);
   const close = () => {
     clearColumnProblem();
@@ -452,14 +460,25 @@ function BoardColumnItem({
         ) : null}
       </div>
       {form === 'remove' ? <RemoveColumnForm store={store} column={column} columns={columns} onDone={close} /> : null}
-      <p className="board-empty">{workItemsText(column.workItems)}</p>
+      {tasks === undefined || tasks.length === 0 ? (
+        <p className="board-empty">{workItemsText(column.workItems)}</p>
+      ) : (
+        <ul aria-label={`Tasks in ${column.name}`} className="board-cards">
+          {tasks.map((task) => (
+            <li key={task.id}>
+              <TaskCard task={task} {...(onOpenNote === undefined ? {} : { onOpenNote })} />
+            </li>
+          ))}
+        </ul>
+      )}
     </li>
   );
 }
 
 /**
  * A project's board (UC-28 step 4): its name, kind and key, and its columns, first to last, through its Board view
- * (FR-VW-02). The cards come with the work items (UC-32 to UC-34). Rename in its header renames the project or gives it
+ * (FR-VW-02), each with its tasks' cards in their places (UC-32). New task, on a normal project's board, opens the task
+ * form, which creates the task at the end of the first column (UC-32); an issue project's board holds issues. Rename in its header renames the project or gives it
  * another key (UC-29); once its key changes, here or on another device, `onKeyChanged` takes the board to its new
  * address, the old key addressing nothing. New column adds a column before the last one, until the board has 8 (UC-30,
  * AF-01), and each column is renamed, moved or removed from its own actions. Delete puts the project in the Trash with
@@ -468,11 +487,20 @@ function BoardColumnItem({
  */
 export function BoardScreen({
   store,
+  taskStore,
   projectKey,
   onKeyChanged,
   onDeleted,
+  onOpenNote,
+  onOpenProject,
 }: {
   store: StoreApi<BoardState>;
+  /** Creating tasks (UC-32): without it, the board offers no New task. */
+  taskStore?: StoreApi<TaskState>;
+  /** Opens the note at a vault path, linked from a task's card (FR-TK-06). */
+  onOpenNote?: (path: string) => void;
+  /** Opens the board of the project with a key: the one a task was created in, when it is not this one (UC-32). */
+  onOpenProject?: (key: string) => void;
   projectKey: string;
   onKeyChanged?: (key: string) => void;
   onDeleted?: (inboxKey: string | null) => void;
@@ -491,6 +519,13 @@ export function BoardScreen({
   const askDelete = useStore(store, (state) => state.askDelete);
   const [renaming, setRenaming] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [creatingTask, setCreatingTask] = useState(false);
+  const placed = useStore(taskStore ?? NO_TASK_STORE, (state) => state.placed);
+
+  // Where a task went is said on the board it was created from only.
+  useEffect(() => {
+    taskStore?.getState().clear();
+  }, [taskStore, projectKey]);
 
   useEffect(() => {
     void open(projectKey);
@@ -567,6 +602,41 @@ export function BoardScreen({
       ) : (
         <DeleteProjectDialog key={deletion.project.id} store={store} deletion={deletion} onDeleted={onDeleted} />
       )}
+      {taskStore === undefined || project.kind !== 'Normal' ? null : creatingTask ? (
+        <TaskForm
+          store={taskStore}
+          project={project.id}
+          onDone={() => {
+            setCreatingTask(false);
+          }}
+        />
+      ) : (
+        <button
+          type="button"
+          onClick={() => {
+            taskStore.getState().clear();
+            setCreatingTask(true);
+          }}
+        >
+          New task
+        </button>
+      )}
+      {placed === null || placed.projectId === project.id ? null : (
+        <p role="status" className="board-placed">
+          The task is in {placed.projectName}, column {placed.columnName}.{' '}
+          {onOpenProject === undefined ? null : (
+            <button
+              type="button"
+              onClick={() => {
+                taskStore?.getState().clear();
+                onOpenProject(placed.projectKey);
+              }}
+            >
+              Open {placed.projectName}
+            </button>
+          )}
+        </p>
+      )}
       {columns.length < MAX_BOARD_COLUMNS ? (
         adding ? (
           <ColumnNameForm
@@ -599,7 +669,14 @@ export function BoardScreen({
       ) : null}
       <ol aria-label={view?.name ?? 'Board'} className="board-columns">
         {columns.map((column, index) => (
-          <BoardColumnItem key={column.id} store={store} column={column} columns={columns} index={index} />
+          <BoardColumnItem
+            key={column.id}
+            store={store}
+            column={column}
+            columns={columns}
+            index={index}
+            {...(onOpenNote === undefined ? {} : { onOpenNote })}
+          />
         ))}
       </ol>
     </section>

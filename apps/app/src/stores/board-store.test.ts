@@ -503,6 +503,7 @@ function fakeWorkItems(held: Record<string, number>) {
       return Promise.resolve();
     },
     trashedWith: () => Promise.resolve([]),
+    open: () => Promise.resolve(new Map()),
   };
   return { workItems, moves, trashed };
 }
@@ -653,5 +654,59 @@ describe('the board store deleting its project (UC-31)', () => {
     expect(opened).toBeNull();
     expect(store.getState().deletion).toBeNull();
     expect(store.getState().deleteProblem).toBeNull();
+  });
+});
+
+describe('the board store showing its tasks (UC-32)', () => {
+  it('given tasks in a project, when its board is opened, then each column holds its tasks in their places', async () => {
+    // Arrange
+    const home = await device.projects.create({ kind: 'Normal', name: 'Home' });
+    await device.workItems.createTask({ project: 'home', title: 'Paint' });
+    await device.workItems.createTask({ project: 'home', title: 'Call the plumber' });
+    const store = createBoardStore({ projects: () => device.projects, workItems: () => device.workItems, sync });
+
+    // Act
+    await store.getState().open('home');
+
+    // Assert
+    const [toDo, doing] = (await device.projects.board(home.id))?.columns ?? [];
+    expect(
+      store
+        .getState()
+        .tasks.get(toDo?.id ?? '')
+        ?.map((task) => task.title),
+    ).toEqual(['Paint', 'Call the plumber']);
+    expect(store.getState().tasks.get(doing?.id ?? '')).toEqual([]);
+  });
+
+  it('given a board open, when a task is created elsewhere and a sync finishes, then it shows; read again, it shows too', async () => {
+    // Arrange
+    await device.projects.create({ kind: 'Normal', name: 'Home' });
+    const store = createBoardStore({ projects: () => device.projects, workItems: () => device.workItems, sync });
+    await store.getState().open('home');
+    await device.workItems.createTask({ project: 'home', title: 'Paint' });
+
+    // Act
+    sync.synced(new Date('2026-12-08T10:00:00.000Z'));
+
+    // Assert
+    await expect.poll(() => [...store.getState().tasks.values()].flat().map((task) => task.title)).toEqual(['Paint']);
+    await device.workItems.createTask({ project: 'home', title: 'Call' });
+    await store.getState().refresh();
+    expect([...store.getState().tasks.values()].flat().map((task) => task.title)).toEqual(['Paint', 'Call']);
+  });
+
+  it('given a board open with tasks, when forgotten (signed out), then none of them stays', async () => {
+    // Arrange
+    await device.projects.create({ kind: 'Normal', name: 'Home' });
+    await device.workItems.createTask({ project: 'home', title: 'Paint' });
+    const store = createBoardStore({ projects: () => device.projects, workItems: () => device.workItems, sync });
+    await store.getState().open('home');
+
+    // Act
+    store.getState().forget();
+
+    // Assert
+    expect(store.getState().tasks.size).toBe(0);
   });
 });

@@ -137,6 +137,17 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   than 2 gets back, empty, the column removed last; two columns given one name offline leave it to the one made first,
   the newer numbered (`Review 2`). An agent device cannot change a board's columns, and the other devices reject any
   change it makes to one.
+- Tasks (UC-32): New task on a normal project's board, or the Inbox's, opens the task form: a title (1 to 200
+  characters), the project it goes to, the board's at first, picked among the normal projects (the Inbox first) and,
+  optionally, a Markdown description, start and due dates, a due time on the due date, tags, an
+  estimate in Pomodoro sessions, notes to link, by their path in the vault, and subtasks, one on each line. The task
+  shows as a card at the end of the board's first column, with its due date, tags, estimate, subtasks done and linked
+  notes; one created in another project goes to that board's first column, and the board says where, offering to open
+  it. The projects list counts each project's open tasks. Each refusal is said under its field, and a linked note
+  that does not exist is offered for creation, then linked. An issue project's board offers no New task. A task is an
+  encrypted record of its project: each tag, link and subtask is a field of its own, so what two devices change
+  offline is all kept, and a link names the note's item, following it when it is renamed or moved. The task form
+  creates a task in the Inbox when it is for no project, as the Today dashboard's will (UC-41).
 - The Inbox (FR-PJ-03): every vault has one, a normal project named Inbox with the key `inbox`, the columns To do,
   Doing and Done and a Board view, listed first. It can be renamed and given another key, but no other project can
   take the name Inbox or the key `inbox`, even then, and the Inbox can take them back. The device that creates the
@@ -208,6 +219,10 @@ mosaic project column rename home Doing "In progress" --json
 mosaic project column move home Review --to 1
 mosaic project column remove home Review --move-to "To do" --json
 mosaic project column list home
+mosaic task create "Call the bank"
+mosaic task create "Paint the hall" --project home --due 2026-12-12 --due-time 18:00 --tag diy --json
+mosaic task create "Plan the trip" --link Travel/Lisbon --subtask "Book flights" --subtask "Book a hotel"
+mosaic task list --project home
 mosaic trash list
 mosaic trash restore Archive
 mosaic trash restore Projects/Idea.md --json
@@ -476,6 +491,25 @@ refuses a removal (`column-minimum-reached`), and a name empty or another column
 (`column-move-to-itself`) and a position the board does not have (`column-position-invalid`) are refused: each exits 2
 saying why. An unreachable server leaves the change waiting with `projects-out-of-date` and `sync-pending` warnings,
 which name no project or column. An agent device cannot change a board (exit 8, `agent-device-refused`).
+
+`mosaic task create <title> [--project <key>] [--description <markdown>|--description-file <path>] [--start <date>]
+[--due <date>] [--due-time <HH:MM>] [--tag <tag>]... [--estimate <sessions>] [--link <note>]... [--subtask <text>]...`
+creates a task as the app does (UC-32), in the normal project with the key `--project`, or the Inbox when absent: it
+syncs once first, so the board is the one every device left, puts the task at the end of the board's first column, and
+syncs once more to upload it (`--json`: `{"task":{"id","project":{"id","key","name"},"column":{"id","name"},"position",
+"title","description","startDate","dueDate","dueTime","tags","estimate","done","links":[{"noteId","path"}],"subtasks":
+[{"text","done"}]},"synced"}`). Dates are `YYYY-MM-DD`, days of the calendar in no time zone, and `--due-time` needs
+`--due`; `--tag`, `--link` and `--subtask` repeat, a link naming a note by its path in the vault, with or without `.md`.
+A title empty or over 200 characters (`task-title-required`, `task-title-too-long`), a date or time not written so
+(`task-date-invalid`, `task-time-invalid`), a time without a date (`task-due-date-required`), a start date after the due
+date (`task-start-after-due`), an estimate that is not a whole number of 1 or more (`task-estimate-invalid`), an issue
+project (`task-project-not-normal`) and both description options are refused: each exits 2 saying why. A linked note
+that does not exist is offered for creation at a terminal (`[y/N]`; no creates nothing, `task-creation-cancelled`), and
+exits 2 with `--no-input` or without a terminal (`linked-note-not-found`). `mosaic task list [--project <key>]` lists
+the tasks of a project, or of every project, the Inbox first, column by column, each in its place, after one sync
+(`--json`: `{"tasks":[...]}`, each as above). An unreachable server leaves the task waiting on this device with
+`projects-out-of-date` and `sync-pending` warnings, which name no task. An agent device creates and lists tasks in its
+projects only, and links no notes (exit 8, `agent-device-refused`).
 
 `mosaic trash list` lists the Trash after one sync (UC-51), the latest deletion first: each note, drawing, file and
 folder deleted, with its deletion date, the days left before it is purged, 30 days after its deletion by this computer's

@@ -72,6 +72,7 @@ import {
   readRecordProject,
   readViewRecord,
   VIEW_KIND,
+  WORK_ITEM_KIND,
   writeBoardColumnRecord,
   writeIssueCounterRecord,
   writeProjectRecord,
@@ -91,7 +92,7 @@ export interface Project {
   inbox: boolean;
   contentKeyId: string;
   createdAt: number;
-  /** Its work items not done: none until work items exist (UC-32). */
+  /** Its work items out of the Trash not done or closed (FR-PJ-09). */
   openWorkItems: number;
 }
 
@@ -100,7 +101,7 @@ export interface BoardColumn {
   id: string;
   name: string;
   position: number;
-  /** The work items it shows: those naming it, and those naming a column removed into it (none until UC-32, UC-61). */
+  /** The work items it shows: those naming it, and those naming a column removed into it (UC-30, UC-32). */
   workItems: number;
 }
 
@@ -193,9 +194,9 @@ export interface ProjectsOptions {
   keys: { create(projectId: string): Promise<string>; requireFullDevice(refusal: string): Promise<void> };
   clock?: Clock;
   newId?: () => string;
-  /** The boards' work items (UC-32, UC-61): none until they exist. */
+  /** The boards' work items (UC-32, UC-61): WorkItems.board; none when absent. */
   workItems?: BoardWorkItems;
-  /** The projects' work items and milestones as deleting a project needs them (UC-31): none until they exist. */
+  /** The projects' work items and milestones, as deleting one needs them (UC-31): WorkItems.project; none when absent. */
   projectWorkItems?: ProjectWorkItems;
 }
 
@@ -204,16 +205,18 @@ interface Held {
   record: ProjectRecord;
 }
 
-/** A project's records this device holds, in the Trash or not: its own, and its columns', views' and counter's. */
+/**
+ * A project's records this device holds, in the Trash or not: its own, its columns', views' and counter's, and its work
+ * items', which settle in and out of the Trash with them (UC-31, UC-32) and are listed, restored and deleted with it
+ * through ProjectWorkItems.
+ */
 interface HeldGroup extends Held {
   members: LocalItem[];
+  workItems: LocalItem[];
 }
 
 /** The kinds of the records that name their project (§4.10): a board's columns, a project's views and its counter. */
 const MEMBER_KINDS = [BOARD_COLUMN_KIND, VIEW_KIND, ISSUE_COUNTER_KIND] as const;
-
-/** The item kind a work item deleted with its project is listed under in its entry of the Trash. */
-const WORK_ITEM_KIND = 'work-item';
 
 /** The first numbered form of `wanted` that `taken` does not hold, `wanted` itself when free (FR-PJ-13). */
 function freeOf(wanted: string, taken: (candidate: string) => boolean, numbered: (n: number) => string): string {
@@ -400,15 +403,14 @@ export class Projects {
     for (const item of await items.ofKind(PROJECT_KIND)) {
       const record = item.deleting === true ? null : readProjectRecord(item.body);
       if (record !== null) {
-        groups.set(item.itemId, { item, record, members: [] });
+        groups.set(item.itemId, { item, record, members: [], workItems: [] });
       }
     }
-    for (const kind of MEMBER_KINDS) {
+    for (const kind of [...MEMBER_KINDS, WORK_ITEM_KIND]) {
       for (const item of await items.ofKind(kind)) {
         const project = item.deleting === true ? null : readRecordProject(item.body);
-        if (project !== null) {
-          groups.get(project)?.members.push(item);
-        }
+        const group = project === null ? undefined : groups.get(project);
+        (kind === WORK_ITEM_KIND ? group?.workItems : group?.members)?.push(item);
       }
     }
     return groups;
@@ -418,6 +420,7 @@ export class Projects {
   async list(): Promise<Project[]> {
     const held = await this.held();
     const names = settled(held);
+    const open = await this.projectWorkItems.open();
     return held
       .map(({ item, record }) => {
         const { name, key } = names.get(item.itemId) ?? record;
@@ -429,7 +432,7 @@ export class Projects {
           inbox: record.inbox,
           contentKeyId: record.contentKeyId,
           createdAt: record.createdAt,
-          openWorkItems: 0,
+          openWorkItems: open.get(item.itemId) ?? 0,
         };
       })
       .sort(byPlace);
@@ -462,6 +465,14 @@ export class Projects {
       boards.set(record.project, board);
     }
     return boards;
+  }
+
+  /**
+   * What the board of the project `projectId` settles on (UC-30): its columns first to last, and the column a work item
+   * naming a column shows in (SettledBoard.columnOf). What work items need to find their place (UC-32).
+   */
+  async settledColumns(projectId: string): Promise<SettledBoard> {
+    return (await this.columnsOf(projectId)).settled;
   }
 
   /** The columns of the project `projectId` as held, and what its board settles on. */
@@ -710,7 +721,7 @@ export class Projects {
       });
       const settling = settleTrashGroup({
         project: { ...record(group.item), inbox: group.record.inbox },
-        members: group.members.map(record),
+        members: [...group.members, ...group.workItems].map(record),
       });
       if (settling !== null) {
         unsettled.push({ group, settling });
@@ -725,7 +736,9 @@ export class Projects {
       if (settling.action === 'trash') {
         const at = new Date(settling.at);
         let changed = 0;
-        for (const member of group.members.filter((each) => settling.ids.includes(each.itemId))) {
+        for (const member of [...group.members, ...group.workItems].filter((each) =>
+          settling.ids.includes(each.itemId),
+        )) {
           await this.saveTrashed(member, at);
           changed += 1;
         }
@@ -738,7 +751,7 @@ export class Projects {
       for (const id of settling.ids) {
         await this.options.sync.setTrashed(id, null);
       }
-      const work = settling.at === null ? 0 : await this.restoreWorkItems(group.item.itemId, settling.at);
+      const work = settling.at === null ? 0 : await this.restoreWorkItems(group.item.itemId, settling.at, settling.ids);
       return settling.ids.length + work;
     } catch (error) {
       // Changed meanwhile, on this device or by a sync: the next settling reads it as it is now.
@@ -1084,7 +1097,7 @@ export class Projects {
     for (const id of members) {
       await this.options.sync.setTrashed(id, null);
     }
-    const work = at === null ? 0 : await this.restoreWorkItems(item.itemId, at);
+    const work = at === null ? 0 : await this.restoreWorkItems(item.itemId, at, members);
     const project = (await this.get(item.itemId)) ?? {
       id: item.itemId,
       ...record,
@@ -1095,9 +1108,14 @@ export class Projects {
     return { project, changed: 1 + members.length + work };
   }
 
-  /** Takes the work items deleted with the project `projectId` at `at` out of the Trash: how many. */
-  private async restoreWorkItems(projectId: string, at: number): Promise<number> {
-    const ids = await this.projectWorkItems.trashedWith(projectId, new Date(at));
+  /**
+   * Takes the work items deleted with the project `projectId` at `at` out of the Trash, but those of `restored`, taken
+   * out already: how many.
+   */
+  private async restoreWorkItems(projectId: string, at: number, restored: readonly string[]): Promise<number> {
+    const ids = (await this.projectWorkItems.trashedWith(projectId, new Date(at))).filter(
+      (id) => !restored.includes(id),
+    );
     for (const id of ids) {
       await this.options.sync.setTrashed(id, null);
     }

@@ -1,5 +1,5 @@
 import type { AccountDevice, DeviceKind, RemovedSigner } from '../devices/devices';
-import { BOARD_COLUMN_KIND, PROJECT_KIND } from '../projects/project-records';
+import { BOARD_COLUMN_KIND, PROJECT_KIND, WORK_ITEM_KIND } from '../projects/project-records';
 import type { ItemRevision } from '../remotes/remote';
 import { verifyRevision } from './revision-signature';
 
@@ -93,4 +93,25 @@ export function checkProjectChange(
     return null;
   }
   return signerOf(revision.deviceId, devices, removed)?.kind === 'Agent' ? 'agent-project' : null;
+}
+
+/**
+ * Checks a work item, once decrypted, against the project it names (UC-32, the System Requirements Document §7): an agent
+ * device creates and changes work items in its projects only, so its work item must name a project whose record this
+ * device holds under the revision's content key, `projectKeyId` (null when it holds no such project). The server and
+ * checkRevision hold the content key to the agent device's projects; this holds the project the work item names to that
+ * key, so an agent device given one project cannot put a work item on another's board, the Inbox's included.
+ * 'agent-outside-projects' when it does not; null otherwise, and for any other kind or signer.
+ */
+export function checkWorkItemProject(
+  revision: ItemRevision,
+  kind: string,
+  projectKeyId: string | null,
+  devices: readonly AccountDevice[],
+  removed: readonly RemovedSigner[] = [],
+): RevisionRejection | null {
+  if (kind !== WORK_ITEM_KIND || signerOf(revision.deviceId, devices, removed)?.kind !== 'Agent') {
+    return null;
+  }
+  return projectKeyId?.toLowerCase() === revision.contentKeyId.toLowerCase() ? null : 'agent-outside-projects';
 }

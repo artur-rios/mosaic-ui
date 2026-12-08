@@ -179,7 +179,25 @@ function BoardRoute() {
     (inbox: string | null) => void navigate(inbox === null ? PROJECTS_PATH : projectPathOf(inbox), { replace: true }),
     [navigate],
   );
-  return <BoardScreen store={stores.board} projectKey={key} onKeyChanged={onKeyChanged} onDeleted={onDeleted} />;
+  // A note a task links to opens in the notes area (FR-TK-06).
+  const onOpenNote = useCallback(
+    (path: string) => {
+      void stores.notes.getState().openNote(path);
+      void navigate(NOTES_PATH);
+    },
+    [navigate, stores.notes],
+  );
+  return (
+    <BoardScreen
+      store={stores.board}
+      taskStore={stores.tasks}
+      projectKey={key}
+      onKeyChanged={onKeyChanged}
+      onDeleted={onDeleted}
+      onOpenNote={onOpenNote}
+      onOpenProject={(moved) => void navigate(projectPathOf(moved))}
+    />
+  );
 }
 
 function TrashRoute() {

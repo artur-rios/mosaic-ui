@@ -8,6 +8,7 @@ import {
   VaultInbox,
   VaultKeyStore,
   VaultLockedError,
+  WorkItems,
   type DeleteProject,
   type Project,
   type ProjectDeletion,
@@ -40,7 +41,7 @@ export interface ProjectReport {
   key: string;
   /** Whether it is the vault's Inbox. */
   inbox: boolean;
-  /** Its work items not done: none until work items exist (UC-32). */
+  /** Its work items out of the Trash not done or closed (FR-PJ-09). */
   openWorkItems: number;
 }
 
@@ -132,9 +133,34 @@ function reportOf(project: Project): ProjectReport {
   };
 }
 
-/** The vault's projects over the CLI's records and sync. */
-export function projectsOver({ engine, items, contentKeys }: OpenedSync): Projects {
-  return new Projects({ items: () => Promise.resolve(items), sync: engine, keys: contentKeys });
+/**
+ * The vault's projects and their work items over the CLI's records and sync: the work items plug into the projects'
+ * boards and deletions (UC-32), and find linked notes in the vault folder.
+ */
+export function vaultProjectsOver({ engine, items, contentKeys, folder }: OpenedSync): {
+  projects: Projects;
+  workItems: WorkItems;
+} {
+  const workItems: WorkItems = new WorkItems({
+    items: () => Promise.resolve(items),
+    sync: engine,
+    keys: contentKeys,
+    projects: () => projects,
+    vault: () => Promise.resolve(folder.vault),
+  });
+  const projects = new Projects({
+    items: () => Promise.resolve(items),
+    sync: engine,
+    keys: contentKeys,
+    workItems: workItems.board,
+    projectWorkItems: workItems.project,
+  });
+  return { projects, workItems };
+}
+
+/** The vault's projects over the CLI's records and sync, with their work items. */
+export function projectsOver(opened: OpenedSync): Projects {
+  return vaultProjectsOver(opened).projects;
 }
 
 /**
