@@ -6,7 +6,7 @@ import type { StoreApi } from 'zustand/vanilla';
 import type { TaskState } from '../stores/task-store';
 
 /** An input of the task form, labelled, saying its own refusal, which assistive technology reads with it. */
-function TaskInput({
+export function TaskInput({
   label,
   type = 'text',
   hint,
@@ -69,7 +69,7 @@ function TaskInput({
  * The project the task goes to (step 2, FR-TK-01): the normal projects out of the Trash, the Inbox first, as `choices`
  * lists them; until they are read, the one picked alone.
  */
-function ProjectPicker({
+export function ProjectPicker({
   choices,
   value,
   error,
@@ -114,7 +114,7 @@ function ProjectPicker({
 }
 
 /** The lines of a text area, each trimmed, the empty ones left out. */
-function linesOf(text: string): string[] {
+export function linesOf(text: string): string[] {
   return text
     .split('\n')
     .map((line) => line.trim())
@@ -122,7 +122,7 @@ function linesOf(text: string): string[] {
 }
 
 /** The estimate as typed: none when empty, a whole number, or NaN, which the task refuses saying why (AF-03). */
-function estimateOf(text: string): number | null {
+export function estimateOf(text: string): number | null {
   const trimmed = text.trim();
   if (trimmed === '') {
     return null;
@@ -273,20 +273,43 @@ export function TaskForm({
 }
 
 /** A task's link as its card shows it: the note's path without `.md`, or that it is not in the vault now. */
-function linkText(path: string | null): string {
+export function linkText(path: string | null): string {
   return path === null ? 'A note not in the vault' : path.replace(/\.md$/u, '');
 }
 
 /**
  * A task's card on its board (UC-32): its title, and what it has of its due date and time, tags, estimate, subtasks
- * done, and linked notes, each opened by `onOpenNote` when given (FR-TK-06).
+ * done, and linked notes, each opened by `onOpenNote` when given (FR-TK-06). Its title opens the task with `onOpen`,
+ * when given (UC-33 step 1).
  */
-export function TaskCard({ task, onOpenNote }: { task: Task; onOpenNote?: (path: string) => void }) {
+export function TaskCard({
+  task,
+  onOpenNote,
+  onOpen,
+}: {
+  task: Task;
+  onOpenNote?: (path: string) => void;
+  onOpen?: (task: Task) => void;
+}) {
   const due = task.dueDate === null ? null : [task.dueDate, task.dueTime].filter((part) => part !== null).join(' ');
   const done = task.subtasks.filter((subtask) => subtask.done).length;
   return (
     <article aria-label={task.title} className="task-card">
-      <h3 className="task-card-title">{task.title}</h3>
+      <h3 className="task-card-title">
+        {onOpen === undefined ? (
+          task.title
+        ) : (
+          <button
+            type="button"
+            className="task-card-open"
+            onClick={() => {
+              onOpen(task);
+            }}
+          >
+            {task.title}
+          </button>
+        )}
+      </h3>
       {due === null ? null : <p className="task-card-detail">Due {due}</p>}
       {task.tags.length === 0 ? null : (
         <ul aria-label="Tags" className="task-card-tags">

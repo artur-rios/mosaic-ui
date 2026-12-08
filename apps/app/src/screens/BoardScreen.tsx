@@ -7,20 +7,24 @@ import {
   type DeleteProject,
   type Project,
   type ProjectDeletion,
+  type Task,
 } from '@mosaic/core';
 import { useEffect, useId, useState } from 'react';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
 import type { BoardProblem, BoardState } from '../stores/board-store';
+import { createTaskEditStore, type TaskEditState } from '../stores/task-edit-store';
 import { createTaskStore, type TaskState } from '../stores/task-store';
 import { ProjectFormField } from './ProjectFormField';
+import { TaskDetail } from './TaskDetail';
 import { TaskCard, TaskForm } from './TaskForm';
 
 const KIND_NAMES = { Normal: 'Normal project', Issue: 'Issue project' } as const;
 
 /** What a board without a task form reads where it went: nothing. */
 const NO_TASK_STORE = createTaskStore({ workItems: null, notes: null });
+const NO_TASK_EDIT_STORE = createTaskEditStore({ workItems: null, notes: null, sync: null });
 
 /** The kind of data a column carries while dragged: its identifier. */
 const DRAGGED_COLUMN = 'application/x-mosaic-column';
@@ -352,12 +356,14 @@ function BoardColumnItem({
   columns,
   index,
   onOpenNote,
+  onOpenTask,
 }: {
   store: StoreApi<BoardState>;
   column: BoardColumn;
   columns: readonly BoardColumn[];
   index: number;
   onOpenNote?: (path: string) => void;
+  onOpenTask?: (task: Task) => void;
 }) {
   const changing = useStore(store, (state) => state.changingColumns);
   const renameColumn = useStore(store, (state) => state.renameColumn);
@@ -466,7 +472,11 @@ function BoardColumnItem({
         <ul aria-label={`Tasks in ${column.name}`} className="board-cards">
           {tasks.map((task) => (
             <li key={task.id}>
-              <TaskCard task={task} {...(onOpenNote === undefined ? {} : { onOpenNote })} />
+              <TaskCard
+                task={task}
+                {...(onOpenNote === undefined ? {} : { onOpenNote })}
+                {...(onOpenTask === undefined ? {} : { onOpen: onOpenTask })}
+              />
             </li>
           ))}
         </ul>
@@ -483,11 +493,13 @@ function BoardColumnItem({
  * address, the old key addressing nothing. New column adds a column before the last one, until the board has 8 (UC-30,
  * AF-01), and each column is renamed, moved or removed from its own actions. Delete puts the project in the Trash with
  * its board (UC-31), once confirmed; `onDeleted` then takes the screen to the Inbox's board. The Inbox has no Delete
- * (AF-01).
+ * (AF-01). A task's card opens the task (UC-33), to edit, move or delete it; a task that came back on its own, another
+ * device's change winning over its deletion here, is said.
  */
 export function BoardScreen({
   store,
   taskStore,
+  taskEditStore,
   projectKey,
   onKeyChanged,
   onDeleted,
@@ -497,6 +509,8 @@ export function BoardScreen({
   store: StoreApi<BoardState>;
   /** Creating tasks (UC-32): without it, the board offers no New task. */
   taskStore?: StoreApi<TaskState>;
+  /** Editing tasks (UC-33): without it, a task's card opens nothing. */
+  taskEditStore?: StoreApi<TaskEditState>;
   /** Opens the note at a vault path, linked from a task's card (FR-TK-06). */
   onOpenNote?: (path: string) => void;
   /** Opens the board of the project with a key: the one a task was created in, when it is not this one (UC-32). */
@@ -521,11 +535,20 @@ export function BoardScreen({
   const [adding, setAdding] = useState(false);
   const [creatingTask, setCreatingTask] = useState(false);
   const placed = useStore(taskStore ?? NO_TASK_STORE, (state) => state.placed);
+  const tasksCameBack = useStore(store, (state) => state.tasksCameBack);
+  const clearTasksCameBack = useStore(store, (state) => state.clearTasksCameBack);
+  const editing = useStore(taskEditStore ?? NO_TASK_EDIT_STORE, (state) => state.task !== null || state.gone);
+  const deletedTask = useStore(taskEditStore ?? NO_TASK_EDIT_STORE, (state) => state.deleted);
 
   // Where a task went is said on the board it was created from only.
   useEffect(() => {
     taskStore?.getState().clear();
   }, [taskStore, projectKey]);
+
+  // A task open, or deleted, is said on the board it was opened from only.
+  useEffect(() => {
+    taskEditStore?.getState().close();
+  }, [taskEditStore, projectKey]);
 
   useEffect(() => {
     void open(projectKey);
@@ -637,6 +660,23 @@ export function BoardScreen({
           )}
         </p>
       )}
+      {deletedTask === null ? null : (
+        <p role="status" className="board-placed">
+          {`Deleted “${deletedTask.title}”: it is in the Trash for 30 days.`}
+        </p>
+      )}
+      {tasksCameBack.length === 0 ? null : (
+        <div role="status" className="board-placed">
+          {tasksCameBack.map((came) => (
+            <p key={`${came.projectName}/${came.title}`}>
+              {`“${came.title}” in ${came.projectName} came back: ${came.by} changed it after it was deleted here.`}
+            </p>
+          ))}
+          <button type="button" onClick={clearTasksCameBack}>
+            Dismiss
+          </button>
+        </div>
+      )}
       {columns.length < MAX_BOARD_COLUMNS ? (
         adding ? (
           <ColumnNameForm
@@ -676,9 +716,15 @@ export function BoardScreen({
             columns={columns}
             index={index}
             {...(onOpenNote === undefined ? {} : { onOpenNote })}
+            {...(taskEditStore === undefined
+              ? {}
+              : { onOpenTask: (task: Task) => void taskEditStore.getState().open(task.id) })}
           />
         ))}
       </ol>
+      {taskEditStore === undefined || !editing ? null : (
+        <TaskDetail store={taskEditStore} {...(onOpenNote === undefined ? {} : { onOpenNote })} />
+      )}
     </section>
   );
 }

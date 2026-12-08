@@ -11,6 +11,7 @@ import { createImageExportStore } from '../stores/image-export-store';
 import { createNotesStore } from '../stores/notes-store';
 import { createProjectsStore } from '../stores/projects-store';
 import { createBoardStore } from '../stores/board-store';
+import { createTaskEditStore } from '../stores/task-edit-store';
 import { createTaskStore } from '../stores/task-store';
 import { createPasswordResetStore } from '../stores/password-reset-store';
 import { createRegistrationStore } from '../stores/registration-store';
@@ -173,13 +174,36 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     onNoteCreated: () => void notes.getState().refresh(),
   });
   // The Trash (UC-51): read again whenever a sync brought other devices' deletions; what is restored shows in the tree,
-  // and a project restored (UC-31) in the projects.
+  // a project restored (UC-31) in the projects, and a task restored (UC-33) on the board open and in the counts.
   const trash = createTrashStore({
     notes: services.notes,
     projects: services.projects,
+    workItems: services.workItems,
     sync: services.sync,
     onRestored: () => void notes.getState().refresh(),
     onProjectsChanged: () => void projects.getState().load(),
+    onTasksChanged: () => {
+      void board.getState().refresh();
+      void projects.getState().load();
+    },
+  });
+  // Editing a task open from its card (UC-33): a change shows on the board open and in the counts, a task deleted in
+  // the Trash, and a note created for a link in the tree.
+  const taskEdit = createTaskEditStore({
+    workItems: services.workItems,
+    notes: services.notes,
+    projects: services.projects,
+    sync: services.sync,
+    onChanged: () => {
+      void board.getState().refresh();
+      void projects.getState().load();
+    },
+    onDeleted: () => {
+      void board.getState().refresh();
+      void projects.getState().load();
+      void trash.getState().load();
+    },
+    onNoteCreated: () => void notes.getState().refresh(),
   });
   // The vault's search (UC-22): the web version's covers only the notes the browser has downloaded (AF-02).
   const search = createSearchStore({ notes: services.notes, web: services.platform === 'web' });
@@ -202,6 +226,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     projects.getState().forget();
     board.getState().forget();
     tasks.getState().clear();
+    taskEdit.getState().close();
   }
   // A renewal that finds the session ended (UC-05 AF-01, AF-02), or the server saying live that another device removed
   // this one (UC-14 step 5) or closed the account (UC-08 step 5), asks to sign in again, saying why.
@@ -264,6 +289,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
       projects,
       board,
       tasks,
+      taskEdit,
     },
   };
 }

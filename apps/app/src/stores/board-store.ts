@@ -13,10 +13,22 @@ import {
   type Task,
   type TaskBoard,
   type WorkItems,
+  WORK_ITEM_KIND,
 } from '@mosaic/core';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
 import { projectProblemOf, type ProjectFormProblem, type ProjectsSyncSource } from './projects-store';
+
+/**
+ * A task that came back on its own (UC-33): deleted here while another device changed it, the change winning (FR-SY-27),
+ * or deleted permanently there while this device's change waited, kept as a new task (FR-SY-28).
+ */
+export interface TaskCameBack {
+  title: string;
+  projectName: string;
+  /** The device whose change brought it back. */
+  by: string;
+}
 
 /** Why a board is not shown, in the terms the screen speaks. */
 export type BoardProblem = { kind: 'not-found' } | { kind: 'locked' } | { kind: 'unavailable' };
@@ -95,6 +107,10 @@ export interface BoardState {
   deleteProject: (choice: DeleteProject) => Promise<{ inbox: string | null } | null>;
   /** The deletion was given up (AF-03): nothing changed, and nothing of it is said. */
   cancelDelete: () => void;
+  /** The tasks that came back on their own since the notice was last dismissed, each once (UC-33). */
+  tasksCameBack: TaskCameBack[];
+  /** The notice of the tasks that came back was dismissed. */
+  clearTasksCameBack: () => void;
   /** The device signed out or its session ended: nothing of the vault stays on screen. */
   forget: () => void;
 }
@@ -160,6 +176,40 @@ function tasksByColumn(board: TaskBoard | null): ReadonlyMap<string, readonly Ta
 export function createBoardStore({ projects, workItems = null, sync }: BoardStoreOptions): StoreApi<BoardState> {
   let readings = 0;
   let projectId: string | null = null;
+  // The tasks heard coming back on their own, by the device that changed them, until the sync that brought them finished.
+  const heard = new Map<string, string>();
+
+  /** Says which tasks the changes heard brought back: those out of the Trash now, each once, with their project. */
+  async function sayTasksCameBack(): Promise<void> {
+    if (workItems === null || projects === null || heard.size === 0) {
+      return;
+    }
+    const records = [...heard];
+    heard.clear();
+    const came: TaskCameBack[] = [];
+    for (const [itemId, by] of records) {
+      const task = await workItems()
+        .task(itemId)
+        .catch(() => null);
+      const project =
+        task === null
+          ? null
+          : await projects()
+              .get(task.projectId)
+              .catch(() => null);
+      if (task !== null && project !== null) {
+        came.push({ title: task.title, projectName: project.name, by });
+      }
+    }
+    if (came.length > 0) {
+      store.setState((state) => ({
+        tasksCameBack: [
+          ...state.tasksCameBack.filter((each) => !came.some((one) => one.title === each.title)),
+          ...came,
+        ],
+      }));
+    }
+  }
 
   async function read(keyOrId: string): Promise<void> {
     if (projects === null) {
@@ -352,7 +402,15 @@ export function createBoardStore({ projects, workItems = null, sync }: BoardStor
         deletion: null,
         deleting: false,
         deleteProblem: null,
+        tasksCameBack: [],
       });
+      heard.clear();
+    },
+
+    tasksCameBack: [],
+
+    clearTasksCameBack() {
+      set({ tasksCameBack: [] });
     },
   }));
   let lastSynced: number | null = null;
@@ -364,6 +422,13 @@ export function createBoardStore({ projects, workItems = null, sync }: BoardStor
     lastSynced = at;
     if (projectId !== null) {
       void read(projectId);
+    }
+    void sayTasksCameBack();
+  });
+  // A task heard coming back on its own; one that came back with its project the projects list says (UC-31).
+  sync?.onRemoteChange?.((change) => {
+    if (change.kind === WORK_ITEM_KIND && change.cameBack && change.withProject !== true) {
+      heard.set(change.itemId, change.by);
     }
   });
   return store;

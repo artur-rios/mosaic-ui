@@ -5,6 +5,7 @@ import type { StoreApi } from 'zustand/vanilla';
 import type { AccountState } from '../stores/account-store';
 import type { AddDeviceState } from '../stores/add-device-store';
 import type { BoardState } from '../stores/board-store';
+import type { TaskEditState } from '../stores/task-edit-store';
 import type { TaskState } from '../stores/task-store';
 import type { ChangePassphraseState } from '../stores/change-passphrase-store';
 import type { CloseAccountState } from '../stores/close-account-store';
@@ -65,6 +66,8 @@ export interface AppStores {
   board: StoreApi<BoardState>;
   /** Creating a task (UC-32): from a normal project's board, or, for no project, in the Inbox (the dashboard, UC-41). */
   tasks: StoreApi<TaskState>;
+  /** Editing a task open from its card (UC-33): its fields, subtasks, links and project, and deleting it. */
+  taskEdit: StoreApi<TaskEditState>;
 }
 
 export interface AppContextValue {

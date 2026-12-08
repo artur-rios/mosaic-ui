@@ -182,15 +182,17 @@ function BoardRoute() {
   // A note a task links to opens in the notes area (FR-TK-06).
   const onOpenNote = useCallback(
     (path: string) => {
+      stores.taskEdit.getState().close();
       void stores.notes.getState().openNote(path);
       void navigate(NOTES_PATH);
     },
-    [navigate, stores.notes],
+    [navigate, stores.notes, stores.taskEdit],
   );
   return (
     <BoardScreen
       store={stores.board}
       taskStore={stores.tasks}
+      taskEditStore={stores.taskEdit}
       projectKey={key}
       onKeyChanged={onKeyChanged}
       onDeleted={onDeleted}

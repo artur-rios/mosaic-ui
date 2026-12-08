@@ -277,6 +277,8 @@ describe('BoardScreen renaming its project (UC-29)', () => {
       askDelete: () => Promise.resolve(),
       deleteProject: () => Promise.resolve(null),
       cancelDelete: () => undefined,
+      tasksCameBack: [],
+      clearTasksCameBack: () => undefined,
       forget: () => undefined,
     }));
     render(<BoardScreen store={store} projectKey="home" />);
@@ -580,6 +582,8 @@ describe('BoardScreen managing its columns (UC-30)', () => {
       askDelete: () => Promise.resolve(),
       deleteProject: () => Promise.resolve(null),
       cancelDelete: () => undefined,
+      tasksCameBack: [],
+      clearTasksCameBack: () => undefined,
       forget: () => undefined,
     }));
 
