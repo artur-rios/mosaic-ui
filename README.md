@@ -502,8 +502,9 @@ agent device cannot rename a project (exit 8, `agent-device-refused`).
 `mosaic project delete <project> [--tasks inbox|trash] [--issues <key>|trash] [--yes]` deletes the project with the
 key `<project>` as the app does (UC-31): it goes to the Trash with its columns, its views and its issue counter, one
 entry there, restored whole within 30 days (`mosaic trash restore <name>`); its name and key are free meanwhile, and it
-comes back numbered (`Work 2`, `work-2`) when another project took them. A normal project's tasks go to the Inbox or
-the Trash with it (`--tasks`), an issue project's issues and milestones to another issue project, given by its key, or
+comes back numbered (`Work 2`, `work-2`) when another project took them. A normal project's tasks go to the Inbox (an
+open task to its first column, a done one to its last, still done) or the Trash with it (`--tasks`), an issue project's
+issues and milestones to another issue project, given by its key, or
 the Trash (`--issues`); the option of the other kind exits 2. When the project holds some and the option is absent, it
 asks at a terminal, and exits 2 naming the option with `--no-input` or without a terminal. It asks to confirm at a
 terminal (`[y/N]`; any other answer deletes nothing, `project-deletion-cancelled`), and needs `--yes` otherwise (exit
@@ -613,8 +614,9 @@ project took them, which the command says (`--json` adds `"project":{"kind","key
 names before and after); a work item deleted with it comes back with it, and is not restored alone
 (`trash-entry-in-project`). A task deleted on its own (`mosaic task delete`) is an entry of its own, kind `work-item`, its path
 its title (`--json` adds `"task":{"project":{"id","key","name"}|null,"inbox"}`): restored, it goes back to its column,
-to the first column of its board when that column is gone, or to the Inbox's first column when its project is in the
-Trash or gone, which the command says (`--json` adds `"task":{"project","column","inbox"}`). A path or id the Trash does not hold, two entries deleted from the same path, or a file that
+to the first column of its board when that column is gone, or to the Inbox when its project is in the Trash or gone
+(its first column, or its last when the task is done, still done), which the command says (`--json` adds
+`"task":{"project","column","inbox"}`). A path or id the Trash does not hold, two entries deleted from the same path, or a file that
 went with a folder (restore the folder) exit 2 (`trash-entry-not-found`, `trash-entry-ambiguous`,
 `trash-entry-in-folder`). An unreachable server lists the Trash as this device last synced it, with a
 `trash-out-of-date` warning, and leaves a restore waiting with a `sync-pending` warning. An agent device cannot use the

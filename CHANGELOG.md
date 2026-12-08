@@ -647,6 +647,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- A done task stays done when it lands in the Inbox because its project was deleted, or was in the Trash or gone
+  when the task was restored: it goes to the end of the Inbox's last column instead of reopening in its first.
 - The other devices now reject every change an agent device makes to a board's columns, as they do for a project's
   record: only a full device adds, renames, moves or removes a column (UC-30).
 - A note both devices changed on the same lines no longer gets conflict markers (`<<<<<<<`, `=======`, `>>>>>>>`):

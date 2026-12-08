@@ -992,7 +992,8 @@ export class WorkItems {
       const changes: Record<string, unknown> = {};
       let column = record.column;
       if (project.id !== record.project || !settled.columns.some((each) => each.id === record.column)) {
-        column = first.id;
+        // Into the Inbox, its project gone: a done task stays done, in the last column (FR-TR-03).
+        column = project.id !== record.project && record.completedAt !== null ? last.id : first.id;
         Object.assign(changes, {
           ...(project.id === record.project ? {} : { project: project.id }),
           column,
@@ -1307,23 +1308,31 @@ export class WorkItems {
   }
 
   /**
-   * Moves the project's work items to `to` (UC-31 step 3): the tasks to the end of the Inbox's first column, in the
-   * order the deleted board showed them, each saved under the Inbox's content key (FR-VK-15) and open there, as it is out
-   * of the last column (FR-TK-12).
+   * Moves the project's work items to `to` (UC-31 step 3), each saved under the Inbox's content key (FR-VK-15), in the
+   * order the deleted board showed them: an open task to the end of the Inbox's first column, and a done one to the end
+   * of its last, still done (FR-TK-11).
    */
   private async moveToProject(projectId: string, to: WorkItemsTarget): Promise<void> {
     const projects = this.options.projects();
     const from = await projects.settledColumns(projectId);
     const target = await projects.settledColumns(to.projectId);
-    let position = this.endOf(await this.heldIn(to.projectId), target, to.firstColumnId);
+    const held = await this.heldIn(to.projectId);
+    const ends = new Map<string, number>();
     for (const each of this.inBoardOrder(await this.heldIn(projectId), from)) {
-      const completedAt = to.firstColumnId === to.lastColumnId ? each.record.completedAt : null;
+      const done = each.record.completedAt !== null;
+      const column = done ? to.lastColumnId : to.firstColumnId;
+      const position = ends.get(column) ?? this.endOf(held, target, column);
+      ends.set(column, position + 1);
       await this.change(
         each,
-        { project: to.projectId, column: to.firstColumnId, position, completedAt },
+        {
+          project: to.projectId,
+          column,
+          position,
+          completedAt: column === to.lastColumnId ? each.record.completedAt : null,
+        },
         { contentKeyId: to.contentKeyId },
       );
-      position += 1;
     }
   }
 

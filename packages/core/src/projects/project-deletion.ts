@@ -95,8 +95,8 @@ export interface ProjectWorkItems {
   /** What the project holds out of the Trash (step 2). */
   held(projectId: string): Promise<HeldWorkItems>;
   /**
-   * Moves every work item and milestone of the project out of the Trash into `to` (step 3): a normal project's tasks
-   * into the Inbox's first column; an issue project's issues and milestones into another issue project, the issues in
+   * Moves every work item and milestone of the project out of the Trash into `to` (step 3): a normal project's open
+   * tasks into the Inbox's first column and its done ones into its last, still done; an issue project's issues and milestones into another issue project, the issues in
    * its first column, numbered there at their next sync (FR-IS-06), each saved under that project's content key.
    * Called before the project goes to the Trash.
    */
