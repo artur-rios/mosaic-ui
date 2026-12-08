@@ -30,6 +30,19 @@ export interface TaskCameBack {
   by: string;
 }
 
+/**
+ * A task moved on the board (UC-34), as the screen says it: the column it is in now, its place there, 1 for the first, of
+ * how many, and whether it became done ('done'), was reopened ('reopened') or kept its state (null).
+ */
+export interface TaskMoved {
+  taskId: string;
+  title: string;
+  columnName: string;
+  place: number;
+  of: number;
+  state: 'done' | 'reopened' | null;
+}
+
 /** Why a board is not shown, in the terms the screen speaks. */
 export type BoardProblem = { kind: 'not-found' } | { kind: 'locked' } | { kind: 'unavailable' };
 
@@ -107,6 +120,20 @@ export interface BoardState {
   deleteProject: (choice: DeleteProject) => Promise<{ inbox: string | null } | null>;
   /** The deletion was given up (AF-03): nothing changed, and nothing of it is said. */
   cancelDelete: () => void;
+  /** Whether a task is being moved (UC-34). */
+  movingTask: boolean;
+  /** The task moved last, where it went (UC-34); null before, and once another board opens. */
+  taskMoved: TaskMoved | null;
+  /** Why the last move of a task was not made. */
+  moveProblem: string | null;
+  /**
+   * Moves the task `taskId` to the column `columnId` of the board open, at `index` among its other tasks, 0 for the
+   * first, or the end when absent (UC-34 steps 2 and 3, FR-TK-10): done in the last column, open in any other. Answers
+   * whether it moved; refused, it says why.
+   */
+  moveTask: (taskId: string, columnId: string, index?: number) => Promise<boolean>;
+  /** Ticks the task `taskId`, to the end of the last column, or unticks it, to the end of the first (AF-01, AF-02). */
+  setTaskDone: (taskId: string, done: boolean) => Promise<boolean>;
   /** The tasks that came back on their own since the notice was last dismissed, each once (UC-33). */
   tasksCameBack: TaskCameBack[];
   /** The notice of the tasks that came back was dismissed. */
@@ -158,6 +185,19 @@ function columnProblemOf(error: unknown, action: ColumnAction, columnId: string 
     return { ...at, field: null, message: CHANGING_COLUMNS.locked };
   }
   return { ...at, field: null, message: isMosaicError(error) ? error.message : CHANGING_COLUMNS.unavailable };
+}
+
+const MOVING = {
+  locked: "The vault's keys are not on this device: unlock the vault to move a task.",
+  unavailable: 'The task cannot be moved right now. Try again.',
+};
+
+/** What to say of `error`, a refusal of moving a task. */
+function moveProblemOf(error: unknown): string {
+  if (error instanceof VaultLockedError) {
+    return MOVING.locked;
+  }
+  return isMosaicError(error) ? error.message : MOVING.unavailable;
 }
 
 const NO_TASKS: ReadonlyMap<string, readonly Task[]> = new Map();
@@ -262,6 +302,42 @@ export function createBoardStore({ projects, workItems = null, sync }: BoardStor
     }
   }
 
+  /**
+   * Makes the move `work` of the task `taskId` on the board open, one at a time, then reads the board again and says
+   * where the task went (UC-34).
+   */
+  async function moveTaskBy(taskId: string, work: (service: WorkItems) => Promise<Task>): Promise<boolean> {
+    const id = projectId;
+    if (workItems === null || id === null || store.getState().movingTask) {
+      return false;
+    }
+    store.setState({ movingTask: true, moveProblem: null });
+    try {
+      const before = await workItems().task(taskId);
+      const task = await work(workItems());
+      await read(id);
+      const { board, tasks } = store.getState();
+      const column = tasks.get(task.columnId) ?? [];
+      store.setState({
+        taskMoved: {
+          taskId,
+          title: task.title,
+          columnName: board?.columns.find((each) => each.id === task.columnId)?.name ?? '',
+          place: column.findIndex((each) => each.id === taskId) + 1,
+          of: column.length,
+          state: before === null || before.done === task.done ? null : task.done ? 'done' : 'reopened',
+        },
+      });
+      return true;
+    } catch (error) {
+      store.setState({ moveProblem: moveProblemOf(error), taskMoved: null });
+      await read(id);
+      return false;
+    } finally {
+      store.setState({ movingTask: false });
+    }
+  }
+
   const store = createStore<BoardState>()((set, get) => ({
     available: projects !== null,
     opened: null,
@@ -288,6 +364,8 @@ export function createBoardStore({ projects, workItems = null, sync }: BoardStor
         columnProblem: null,
         deletion: null,
         deleteProblem: null,
+        taskMoved: null,
+        moveProblem: null,
       });
       await read(key);
     },
@@ -402,9 +480,26 @@ export function createBoardStore({ projects, workItems = null, sync }: BoardStor
         deletion: null,
         deleting: false,
         deleteProblem: null,
+        movingTask: false,
+        taskMoved: null,
+        moveProblem: null,
         tasksCameBack: [],
       });
       heard.clear();
+    },
+
+    movingTask: false,
+    taskMoved: null,
+    moveProblem: null,
+
+    moveTask(taskId, columnId, index) {
+      return moveTaskBy(taskId, (service) =>
+        service.moveTask(taskId, { column: columnId, ...(index === undefined ? {} : { index }) }),
+      );
+    },
+
+    setTaskDone(taskId, done) {
+      return moveTaskBy(taskId, (service) => (done ? service.completeTask(taskId) : service.reopenTask(taskId)));
     },
 
     tasksCameBack: [],

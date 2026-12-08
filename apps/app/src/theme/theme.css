@@ -1007,6 +1007,21 @@ button:disabled {
   cursor: pointer;
 }
 
+/* A task's card is dragged to move it (UC-34); ticked, or in the last column, it reads as done. */
+.task-card[draggable='true'] {
+  cursor: grab;
+}
+
+.task-card-done-box {
+  margin: 0 0.375rem 0 0;
+  vertical-align: middle;
+}
+
+.task-card-done .task-card-title {
+  color: var(--mosaic-muted);
+  text-decoration: line-through;
+}
+
 /* A task open (UC-33): its details, checklist and links, scrolled within the screen. */
 .task-detail {
   inset: 1rem;

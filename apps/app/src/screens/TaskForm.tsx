@@ -1,5 +1,5 @@
 import type { CreateTask, Project, Task, TaskField } from '@mosaic/core';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
@@ -277,31 +277,106 @@ export function linkText(path: string | null): string {
   return path === null ? 'A note not in the vault' : path.replace(/\.md$/u, '');
 }
 
+/** A way a card moves by keyboard (UC-34, FR-TK-10): up or down its column, or to the column on either side. */
+export type CardMove = 'up' | 'down' | 'left' | 'right';
+
+const CARD_MOVES: Readonly<Record<string, CardMove>> = {
+  ArrowUp: 'up',
+  ArrowDown: 'down',
+  ArrowLeft: 'left',
+  ArrowRight: 'right',
+};
+
+/** The keys that move a focused card, as `aria-keyshortcuts` names them. */
+const CARD_MOVE_KEYS = 'Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight';
+
 /**
  * A task's card on its board (UC-32): its title, and what it has of its due date and time, tags, estimate, subtasks
  * done, and linked notes, each opened by `onOpenNote` when given (FR-TK-06). Its title opens the task with `onOpen`,
- * when given (UC-33 step 1).
+ * when given (UC-33 step 1). A done task's card shows it, ticked, and a tick moves it with `onSetDone` (UC-34 AF-01,
+ * AF-02). Given `dragType`, it is dragged carrying its id as that type; given `onMove`, Alt and an arrow key move it
+ * from the focused card (FR-TK-10), which `moveHint`, the id of the board's one hint, says. Each new `focusKey` puts the
+ * focus back on it, after a move took it elsewhere.
  */
 export function TaskCard({
   task,
   onOpenNote,
   onOpen,
+  onSetDone,
+  onMove,
+  dragType,
+  focusKey,
+  moveHint,
+  busy = false,
 }: {
   task: Task;
   onOpenNote?: (path: string) => void;
   onOpen?: (task: Task) => void;
+  onSetDone?: (done: boolean) => void;
+  onMove?: (move: CardMove) => void;
+  dragType?: string;
+  focusKey?: number;
+  moveHint?: string;
+  busy?: boolean;
 }) {
   const due = task.dueDate === null ? null : [task.dueDate, task.dueTime].filter((part) => part !== null).join(' ');
   const done = task.subtasks.filter((subtask) => subtask.done).length;
+  const title = useRef<HTMLButtonElement>(null);
+  const tick = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (focusKey !== undefined) {
+      (title.current ?? tick.current)?.focus();
+    }
+  }, [focusKey]);
+
+  function keyDown(event: KeyboardEvent) {
+    const move = CARD_MOVES[event.key];
+    if (onMove === undefined || move === undefined || !event.altKey || event.ctrlKey || event.metaKey) {
+      return;
+    }
+    event.preventDefault();
+    onMove(move);
+  }
+
   return (
-    <article aria-label={task.title} className="task-card">
+    <article
+      aria-label={task.title}
+      className={task.done ? 'task-card task-card-done' : 'task-card'}
+      draggable={dragType === undefined ? undefined : true}
+      onDragStart={
+        dragType === undefined
+          ? undefined
+          : (event) => {
+              event.dataTransfer.setData(dragType, task.id);
+              event.dataTransfer.effectAllowed = 'move';
+            }
+      }
+      onKeyDown={keyDown}
+    >
       <h3 className="task-card-title">
+        {onSetDone === undefined ? null : (
+          <input
+            ref={tick}
+            type="checkbox"
+            className="task-card-done-box"
+            aria-label={`Done: ${task.title}`}
+            checked={task.done}
+            disabled={busy}
+            onChange={(event) => {
+              onSetDone(event.target.checked);
+            }}
+          />
+        )}
         {onOpen === undefined ? (
           task.title
         ) : (
           <button
+            ref={title}
             type="button"
             className="task-card-open"
+            aria-keyshortcuts={onMove === undefined ? undefined : CARD_MOVE_KEYS}
+            aria-describedby={onMove === undefined ? undefined : moveHint}
             onClick={() => {
               onOpen(task);
             }}
