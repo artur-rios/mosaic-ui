@@ -917,6 +917,9 @@ export class SyncEngine {
     const items = await this.options.items();
     const remote = this.options.remote();
     let cursor = await items.cursor();
+    // Agent devices' work items naming a project not here yet, which may come later in the feed (UC-32): checked again
+    // once the whole feed is read. The cursor is kept before them until then, so a run stopped meanwhile reads them again.
+    const deferred: string[] = [];
     for (;;) {
       const feed = await remote.listChanges(cursor);
       for (const change of feed.changes) {
@@ -932,22 +935,50 @@ export class SyncEngine {
         if (revision === null || (local !== null && local.revision === revision.revision)) {
           continue;
         }
-        await this.receive(ring, revision, local, work);
+        if ((await this.receive(ring, revision, local, work, true)) === 'deferred') {
+          deferred.push(change.itemId);
+        }
       }
       cursor = feed.cursor;
-      await items.saveCursor(cursor);
+      if (deferred.length === 0) {
+        await items.saveCursor(cursor);
+      }
       if (feed.more !== true || feed.changes.length === 0) {
         break;
       }
     }
+    if (deferred.length === 0) {
+      return;
+    }
+    for (const itemId of deferred) {
+      const local = await items.get(itemId);
+      const revision = await remote.getItem(itemId);
+      if (revision === null || (local !== null && local.revision === revision.revision)) {
+        continue;
+      }
+      await this.receive(ring, revision, local, work, false);
+    }
+    await items.saveCursor(cursor);
   }
 
-  /** Checks, decrypts and applies a downloaded revision, merging it with a change waiting here. */
-  private async receive(ring: ContentKeyRing, revision: ItemRevision, local: LocalItem | null, work: Work) {
-    const theirs = await this.open(ring, revision, local);
+  /**
+   * Checks, decrypts and applies a downloaded revision, merging it with a change waiting here; with `defer`, an agent
+   * device's work item naming a project not here yet is left 'deferred', to be received again once the feed is read.
+   */
+  private async receive(
+    ring: ContentKeyRing,
+    revision: ItemRevision,
+    local: LocalItem | null,
+    work: Work,
+    defer: boolean,
+  ): Promise<'deferred' | undefined> {
+    const theirs = await this.open(ring, revision, local, defer);
+    if (theirs === 'deferred') {
+      return 'deferred';
+    }
     if (theirs === null) {
       work.rejected += 1;
-      return;
+      return undefined;
     }
     const items = await this.options.items();
     const { before, held, lost, restored } = await this.locked(revision.itemId, async () => {
@@ -986,17 +1017,21 @@ export class SyncEngine {
       trashed: (held === null ? revision.trashedAt : held.trashedAt) !== null,
       cameBack: cameBack(before, held, lost || theirs.plaintext.overruledDeletion === true),
     });
+    return undefined;
   }
 
   /**
    * The plaintext of a downloaded revision and its signer's name, once its signature holds for a device allowed to make
-   * it (AF-08) and its key opens it; null when it is rejected, which is recorded on the device's own copy.
+   * it (AF-08) and its key opens it; null when it is rejected, which is recorded on the device's own copy. With `defer`,
+   * an agent device's work item naming a project this device does not hold yet is 'deferred' rather than rejected: the
+   * project's record may come later in the same feed (UC-32).
    */
   private async open(
     ring: ContentKeyRing,
     revision: ItemRevision,
     local: LocalItem | null,
-  ): Promise<{ plaintext: ItemPlaintext; signer: string } | null> {
+    defer: boolean,
+  ): Promise<{ plaintext: ItemPlaintext; signer: string } | 'deferred' | null> {
     let devices = await this.devices(false);
     const previouslyTrashed = local === null ? null : local.trashedAt !== null;
     const check = (list: Signers) => checkRevision(revision, list.devices, previouslyTrashed, list.removedSigners);
@@ -1023,15 +1058,13 @@ export class SyncEngine {
       }
     }
     if (rejection === null && plaintext !== null) {
+      const projectKeyId = await this.projectKeyOf(plaintext);
       rejection =
         checkProjectChange(revision, plaintext.kind, devices.devices, devices.removedSigners) ??
-        checkWorkItemProject(
-          revision,
-          plaintext.kind,
-          await this.projectKeyOf(plaintext),
-          devices.devices,
-          devices.removedSigners,
-        );
+        checkWorkItemProject(revision, plaintext.kind, projectKeyId, devices.devices, devices.removedSigners);
+      if (rejection === 'agent-outside-projects' && projectKeyId === null && defer) {
+        return 'deferred';
+      }
     }
     if (rejection !== null || plaintext === null) {
       await this.reject(revision.itemId, local, rejection ?? 'unreadable');
@@ -1491,8 +1524,9 @@ export class SyncEngine {
         return again;
       });
     }
-    const theirs = await this.open(ring, current, local);
-    if (theirs === null) {
+    // Not deferred: merging a change made here, its project, if any, is here.
+    const theirs = await this.open(ring, current, local, false);
+    if (theirs === null || theirs === 'deferred') {
       work.rejected += 1;
       return null;
     }

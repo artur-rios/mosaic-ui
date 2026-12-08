@@ -1,4 +1,6 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { RemoteUnavailableError } from '../remotes/errors';
 
 import { AgentDeviceRefusedError } from '../accounts/errors';
 import { loadOrCreateDeviceKeys } from '../crypto/device-keys';
@@ -770,6 +772,83 @@ describe('tasks on an agent device (UC-32 actors, the System Requirements Docume
     expect(await vault.remote.getItem(task.id)).not.toBeNull();
     expect(await laptop.workItems.tasks()).toEqual([]);
     expect(laptop.engine.state.rejected).toBe(1);
+  });
+
+  it("given an agent device's task and its project renamed since, when a new full device pulls the task before the project, then it is checked once the project is there, and shown", async () => {
+    // Arrange: the project's record changes after the task, so a new device's feed lists the task first.
+    const { vault, clock, laptop, agent } = await withAgent();
+    await agent.workItems.createTask({ project: 'work', title: 'Triage the backlog' });
+    await agent.engine.sync();
+    await laptop.engine.sync();
+    clock.advance(1_000);
+    await laptop.projects.rename('work', { name: 'Office', key: 'office' });
+    await laptop.engine.sync();
+    const phone = await device(vault, clock, { name: 'Phone' });
+
+    // Act
+    await phone.engine.sync();
+
+    // Assert
+    expect(await boardOf(phone, 'office')).toEqual({ 'To do': ['Triage the backlog'], Done: [] });
+    expect(phone.engine.state.rejected).toBe(0);
+  });
+
+  it("given an agent device's task waiting for its project, when the pull stops before it is checked again, then the next pull reads it again and shows it", async () => {
+    // Arrange
+    const { vault, clock, laptop, agent } = await withAgent();
+    const task = await agent.workItems.createTask({ project: 'work', title: 'Triage the backlog' });
+    await agent.engine.sync();
+    clock.advance(1_000);
+    await laptop.projects.rename('work', { name: 'Office', key: 'office' });
+    await laptop.engine.sync();
+    const phone = await device(vault, clock, { name: 'Phone' });
+    const getItem = vault.remote.getItem.bind(vault.remote);
+    let reads = 0;
+    const failing = vi
+      .spyOn(vault.remote, 'getItem')
+      .mockImplementation((itemId) =>
+        itemId === task.id && ++reads === 2 ? Promise.reject(new RemoteUnavailableError()) : getItem(itemId),
+      );
+    await phone.engine.sync();
+    failing.mockRestore();
+
+    // Act
+    await phone.engine.sync();
+
+    // Assert
+    expect(reads).toBe(2);
+    expect(await boardOf(phone, 'office')).toEqual({ 'To do': ['Triage the backlog'], Done: [] });
+    expect(phone.engine.state.rejected).toBe(0);
+  });
+
+  it("given an agent device's task naming a project no device has, when a full device pulls it, then it is rejected once the whole feed is read", async () => {
+    // Arrange
+    const { vault, laptop, agent, clock, workId } = await withAgent();
+    const task = await agent.workItems.createTask({ project: 'work', title: 'Sneak' });
+    const item = await agent.items.get(task.id);
+    const work = await agent.items.get(workId);
+    if (item === null || work === null) {
+      throw new Error('no task');
+    }
+    // A project only this agent device has, kept on it alone, as one made outside the app could be.
+    const nowhere = crypto.randomUUID();
+    await agent.items.put({ ...work, itemId: nowhere, pending: false });
+    await agent.engine.save({
+      ...item,
+      body: changeRecord(item.body, { project: nowhere }, clock.now().getTime()),
+    });
+    await agent.engine.sync();
+    const phone = await device(vault, clock, { name: 'Phone' });
+
+    // Act
+    await phone.engine.sync();
+    await laptop.engine.sync();
+
+    // Assert
+    expect(await vault.remote.getItem(task.id)).not.toBeNull();
+    expect(await phone.workItems.tasks()).toEqual([]);
+    expect(phone.engine.state.rejected).toBe(1);
+    expect(await laptop.workItems.tasks()).toEqual([]);
   });
 });
 
