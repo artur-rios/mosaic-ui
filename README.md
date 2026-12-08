@@ -148,6 +148,14 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   encrypted record of its project: each tag, link and subtask is a field of its own, so what two devices change
   offline is all kept, and a link names the note's item, following it when it is renamed or moved. The task form
   creates a task in the Inbox when it is for no project, as the Today dashboard's will (UC-41).
+- Moving tasks (UC-34): a task's card is dragged onto another column, to its end, or onto another card, before or after
+  it; from its focused title, Alt and the arrow keys move it up or down its column or to the same place in the column on
+  either side, the focus staying on it; each move is said on the board. A task in the board's last column is done, its
+  card ticked and struck through, and one moved out of it is open again; ticking a card moves it to the end of the last
+  column, and unticking it to the end of the first. A card takes a position between its new neighbours, so two devices
+  moving cards offline keep both moves. A column moved or removed so that another is last makes that column's tasks
+  done and reopens the old last column's; when two devices' changes leave a task done out of the last column, or open
+  in it, a full device puts its done state back in line with its column after the next sync.
 - The Inbox (FR-PJ-03): every vault has one, a normal project named Inbox with the key `inbox`, the columns To do,
   Doing and Done and a Board view, listed first. It can be renamed and given another key, but no other project can
   take the name Inbox or the key `inbox`, even then, and the Inbox can take them back. The device that creates the
@@ -228,6 +236,9 @@ mosaic task edit 3f2a --title "Paint the hall twice" --due 2026-12-13 --add-tag 
 mosaic task edit 3f2a --project garden
 mosaic task subtask check 3f2a 1
 mosaic task subtask add 3f2a "Sand the walls" --at 1
+mosaic task move 3f2a --column Doing --to 1
+mosaic task done 3f2a
+mosaic task reopen 3f2a --json
 mosaic task delete 3f2a
 mosaic trash list
 mosaic trash restore Archive
@@ -538,6 +549,15 @@ by its number, 1 for the first, or its id (`subtask-not-found`; `--json`: `{"tas
 "synced"}`). An unreachable server leaves the change waiting on this device with `projects-out-of-date` and
 `sync-pending` warnings, which name no task. An agent device edits and moves tasks between its projects only, and
 neither links or unlinks notes nor deletes tasks (exit 8, `agent-device-refused`).
+
+`mosaic task move <task> [--column <name>] [--to <n>]` moves a task on its board as the app does (UC-34): to the column
+`--column` names, ignoring case, its own when absent (`column-not-found` when its board has none), at the place `--to`
+gives in it, 1 for the first, the end when absent; a place the column does not have, or neither option, exits 2. In the
+board's last column the task is done; moved out of it, it is open again. `mosaic task done <task>` moves it to the end
+of the last column, done, and `mosaic task reopen <task>` a done task to the end of the first column, open; a task done,
+or open, already stays where it is. Each syncs once first and once after (`--json`: `{"task","action":"moved"|"done"|
+"reopened","changed","from":{"column":{"id","name"},"place","done"},"place","of","synced"}`). An agent device moves its
+projects' tasks.
 
 `mosaic trash list` lists the Trash after one sync (UC-51), the latest deletion first: each note, drawing, file and
 folder deleted, with its deletion date, the days left before it is purged, 30 days after its deletion by this computer's

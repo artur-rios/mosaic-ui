@@ -617,6 +617,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   which `mosaic task list` now shows first on each line; `mosaic trash` lists, restores and deletes tasks. An agent device edits its projects'
   tasks and moves them between its projects only; it deletes no task and links no note, and the other devices reject
   its change that would.
+- Moving a task across columns (UC-34): a task's card is dragged onto another column or card, or moved with Alt and
+  the arrow keys from its focused title, each move said on the board; it takes a position between its new neighbours,
+  the column numbered again only when there is no room. A task entering the board's last column is done, its card
+  ticked and struck through, and one leaving it is open again; ticking a card moves it to the end of the last column,
+  unticking it to the end of the first. A column moved or removed so that another is last now makes that column's tasks
+  done and reopens the old last column's, and a full device settles after each sync any task two devices' changes
+  left done out of the last column or open in it, at a completion time every device reads the same. The CLI gains
+  `mosaic task move <task> [--column <name>] [--to <n>]`, `mosaic task done <task>` and `mosaic task reopen <task>`.
+  An agent device moves its projects' tasks.
 
 ### Changed
 
