@@ -1,5 +1,6 @@
 import { readFieldRecord, writeFieldRecord, type FieldRecord } from '../sync/field-merge';
 import { PROJECT_RECORD_FORMAT } from './project-records';
+import { readRecurrence, type Recurrence } from './recurrence';
 
 // A work item's record (UC-32, the System Requirements Document §4.11): an item of kind `work-item`, encrypted with its
 // project's content key (FR-VK-15) like the project's other records, named by its kind and never by its title. Its body
@@ -17,6 +18,9 @@ import { PROJECT_RECORD_FORMAT } from './project-records';
 //   estimate      a whole number of Pomodoro sessions, at least 1, or null
 //   completedAt   when it was done (a task) or closed (an issue), in milliseconds, set while it is in the last column
 //   createdAt     when it was created, in milliseconds
+//   recurrence    how a task repeats (UC-35, recurrence.ts), the whole rule in one field, so a merge keeps one device's
+//                 rule and never mixes two; null, or absent in a record written before tasks repeated, for none. An
+//                 issue never repeats (FR-IS-02): one an issue holds is read as none
 //
 // What a device adds or takes away of a list, on two devices at once, must survive the merge, so each entry of its lists
 // is a field of its own rather than one field holding the list:
@@ -34,7 +38,7 @@ import { PROJECT_RECORD_FORMAT } from './project-records';
 // one device and changed later on another comes back, as a change wins over a deletion (FR-SY-27).
 //
 // The fields of later use cases go in the same record: an issue's number, its close reason and its milestone (UC-61,
-// UC-63, UC-65), a task's recurrence (UC-35) and the day it is planned for (UC-39). A project's deletion writes its
+// UC-63, UC-65), and the day a task is planned for (UC-39). A project's deletion writes its
 // mark, `deletedAt` (project-records.ts).
 
 export type WorkItemKind = 'Task' | 'Issue';
@@ -69,6 +73,8 @@ export interface WorkItemRecord {
   links: string[];
   /** Its checklist, by position, then by id. */
   subtasks: Subtask[];
+  /** How the task repeats; null when it does not (§4.11 Recurrence). */
+  recurrence: Recurrence | null;
 }
 
 const TAG = 'tag:';
@@ -120,6 +126,7 @@ export function workItemValues(record: WorkItemRecord): Record<string, unknown> 
     estimate: record.estimate,
     completedAt: record.completedAt,
     createdAt: record.createdAt,
+    recurrence: record.recurrence,
   };
   for (const tag of record.tags) {
     values[tagField(tag)] = tag;
@@ -218,5 +225,6 @@ export function readWorkItemRecord(body: Uint8Array): WorkItemRecord | null {
     createdAt,
     links: links.sort(byText),
     subtasks,
+    recurrence: kind === 'Task' ? readRecurrence(values.recurrence) : null,
   };
 }

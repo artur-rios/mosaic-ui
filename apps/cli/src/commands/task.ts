@@ -4,6 +4,8 @@ import {
   AgentDeviceRefusedError,
   AgentKeyStore,
   ColumnNotFoundError,
+  describeRecurrence,
+  INTERVAL_UNITS,
   LinkedNoteNotFoundError,
   linkedNotePath,
   MosaicError,
@@ -12,12 +14,16 @@ import {
   SubtaskNotFoundError,
   VaultKeyStore,
   VaultLockedError,
+  WEEKDAYS,
   WorkItems,
   type EditTask,
+  type IntervalUnit,
   type Project,
   type Projects,
+  type Recurrence,
   type Task,
   type TaskBoard,
+  type Weekday,
 } from '@mosaic/core';
 
 import { UsageError } from '../output';
@@ -55,6 +61,12 @@ export interface TaskReport {
   links: { noteId: string; path: string | null }[];
   /** Its checklist, in order: `mosaic task subtask` takes a line's number in it, 1 for the first, or its id. */
   subtasks: { id: string; text: string; done: boolean }[];
+  /**
+   * How it repeats (UC-35), as the task keeps it: `{kind: "Schedule", weekdays: ["mon", …]}`, `{kind: "Schedule",
+   * dayOfMonth}`, `{kind: "Schedule", interval, intervalUnit: "days" | "weeks" | "months"}` or `{kind: "AfterCompletion",
+   * daysAfterCompletion}`; null when it does not repeat.
+   */
+  recurrence: Recurrence | null;
 }
 
 /** `mosaic task create --json`'s shape: kept within a major version (NFR-24). */
@@ -121,6 +133,19 @@ export interface TaskMovedReport {
   /** Its place in its column now, 1 for the first, of how many the column holds. */
   place: number;
   of: number;
+  synced: boolean;
+}
+
+/** `mosaic task repeat --json`'s shape (UC-35): kept within a major version (NFR-24). */
+export interface TaskRepeatedReport {
+  /** The task as it is now, with its rule. */
+  task: TaskReport;
+  /** Whether it was made to repeat, or stopped repeating (--stop). */
+  action: 'repeating' | 'stopped';
+  /** Whether its rule changed; false when it had that rule, or none, already. */
+  changed: boolean;
+  /** The first due date the rule set, the task having none (step 3); null when it kept its own, or none was set. */
+  dueDateSet: string | null;
   synced: boolean;
 }
 
@@ -204,6 +229,23 @@ export interface MoveTaskOptions {
   to?: string;
 }
 
+/** `mosaic task repeat`'s task, by its id or the start of it, and its rule: exactly one of the ways, or --stop. */
+export interface RepeatTaskOptions {
+  task: string;
+  /** --weekdays: days of the week, separated by commas, as mon or Monday, in any case. */
+  weekdays?: string;
+  /** --day-of-month: 1 to 31, as given. */
+  dayOfMonth?: string;
+  /** --every: how many --unit, as given. */
+  every?: string;
+  /** --unit: days, weeks or months, with --every. */
+  unit?: string;
+  /** --after-completion: how many days after it is completed, as given. */
+  afterCompletion?: string;
+  /** --stop: it stops repeating. */
+  stop?: boolean;
+}
+
 /** `mosaic task subtask`'s task, by its id or the start of it, and the line, by its number or its id. */
 export interface SubtaskOptions {
   task: string;
@@ -242,6 +284,7 @@ function reportOf(task: Task, project: Project, board: TaskBoard | null): TaskRe
     done: task.done,
     links: task.links,
     subtasks: task.subtasks.map(({ id, text, done }) => ({ id, text, done })),
+    recurrence: task.recurrence,
   };
 }
 
@@ -668,6 +711,110 @@ export function reopenTask(services: Services, warn: Warn, options: { task: stri
   return movingTask(services, warn, options.task, 'reopened', (workItems, task) => workItems.reopenTask(task.id));
 }
 
+const WEEKDAY_NAMES: Readonly<Record<string, Weekday>> = {
+  monday: 'mon',
+  tuesday: 'tue',
+  wednesday: 'wed',
+  thursday: 'thu',
+  friday: 'fri',
+  saturday: 'sat',
+  sunday: 'sun',
+};
+
+/** The days of the week --weekdays gives, separated by commas, as mon or Monday in any case; empty ones left out. */
+function weekdaysOf(given: string): Weekday[] {
+  const days: Weekday[] = [];
+  for (const each of given.split(',')) {
+    const word = each.trim().toLowerCase();
+    if (word === '') {
+      continue;
+    }
+    const day = WEEKDAYS.includes(word as Weekday) ? (word as Weekday) : WEEKDAY_NAMES[word];
+    if (day === undefined) {
+      throw new UsageError('Days of the week are mon, tue, wed, thu, fri, sat and sun, separated by commas.');
+    }
+    days.push(day);
+  }
+  return days;
+}
+
+/**
+ * The rule `options` gives, or null for --stop: a usage error unless exactly one way is given, --unit only and always
+ * with --every. Numbers that are not whole are NaN, which the rule refuses saying why (AF-01).
+ */
+function ruleOf(options: RepeatTaskOptions): Recurrence | null {
+  const given = [
+    options.weekdays !== undefined,
+    options.dayOfMonth !== undefined,
+    options.every !== undefined,
+    options.afterCompletion !== undefined,
+    options.stop === true,
+  ].filter(Boolean).length;
+  if (options.unit !== undefined && options.every === undefined) {
+    throw new UsageError('--unit goes with --every.');
+  }
+  if (given === 0) {
+    throw new UsageError(
+      'Say how the task repeats: give --weekdays, --day-of-month, --every with --unit, --after-completion, or --stop.',
+    );
+  }
+  if (given > 1) {
+    throw new UsageError('Give one of --weekdays, --day-of-month, --every, --after-completion and --stop, not more.');
+  }
+  if (options.weekdays !== undefined) {
+    return { kind: 'Schedule', weekdays: weekdaysOf(options.weekdays) };
+  }
+  if (options.dayOfMonth !== undefined) {
+    return { kind: 'Schedule', dayOfMonth: wholeOf(options.dayOfMonth) };
+  }
+  if (options.every !== undefined) {
+    if (options.unit === undefined) {
+      throw new UsageError('--every needs --unit: days, weeks or months.');
+    }
+    const unit = options.unit.trim().toLowerCase();
+    if (!INTERVAL_UNITS.includes(unit as IntervalUnit)) {
+      throw new UsageError('--unit is days, weeks or months.');
+    }
+    return { kind: 'Schedule', interval: wholeOf(options.every), intervalUnit: unit as IntervalUnit };
+  }
+  if (options.afterCompletion !== undefined) {
+    return { kind: 'AfterCompletion', daysAfterCompletion: wholeOf(options.afterCompletion) };
+  }
+  return null;
+}
+
+/** A whole number as given, or NaN, which the rule refuses saying why. */
+function wholeOf(given: string): number {
+  return /^\s*-?\d+\s*$/u.test(given) ? Number(given) : Number.NaN;
+}
+
+/**
+ * `mosaic task repeat` (UC-35, FR-TK-13, FR-TK-14, FR-TK-16): the task `<task>` names made to repeat by the rule the
+ * options give, or stopped with --stop, after one sync, then one sync to upload it. A task without a due date gets the
+ * first day the rule allows from today, by this computer's calendar (step 3); one with a due date keeps it. Stopped, the
+ * task and its due date stay (AF-02). A usage error unless exactly one way is given; each refusal of the rule says why
+ * (AF-01). An agent device makes its projects' tasks repeat, as it edits them (§7).
+ */
+export async function repeatTask(
+  services: Services,
+  warn: Warn,
+  options: RepeatTaskOptions,
+): Promise<TaskRepeatedReport> {
+  const rule = ruleOf(options);
+  return overTasks(services, warn, async ({ opened, projects, workItems }) => {
+    const before = await workItems.findTask(options.task);
+    const task = await workItems.setRecurrence(before.id, rule);
+    const changed = JSON.stringify(task.recurrence) !== JSON.stringify(before.recurrence);
+    return {
+      task: await reported(projects, workItems, task),
+      action: rule === null ? 'stopped' : 'repeating',
+      changed,
+      dueDateSet: before.dueDate === null && task.dueDate !== null ? task.dueDate : null,
+      synced: await uploaded(opened.engine, warn, 'saved', 'task'),
+    };
+  });
+}
+
 /** The estimate as given: a whole number, or NaN, which the task refuses saying why (AF-03). */
 function estimateOf(given: string): number {
   return /^\s*-?\d+\s*$/u.test(given) ? Number(given) : Number.NaN;
@@ -757,6 +904,7 @@ export function formatTaskShown({ task }: TaskShownReport): string {
     `Project ${task.project.name} (key ${task.project.key}), column ${task.column.name}`,
     ...(task.startDate === null ? [] : [`Starts ${task.startDate}`]),
     ...(due === null ? [] : [`Due ${due}`]),
+    ...(task.recurrence === null ? [] : [`Repeats ${ruleText(task.recurrence)}`]),
     ...(task.tags.length === 0 ? [] : [`Tags ${task.tags.join(', ')}`]),
     ...(task.estimate === null ? [] : [`Estimate ${sessions(task.estimate)}`]),
     ...(task.links.length === 0
@@ -819,6 +967,25 @@ export function formatTaskMoved(report: TaskMovedReport): string {
   }
   const state = report.task.done === report.from.done ? '' : report.task.done ? ': it is done' : ': it is open again';
   return `Moved the task to ${place}${state}${upload}`;
+}
+
+/** A rule in words within a sentence: "every week on Monday", "3 days after completion". */
+function ruleText(rule: Recurrence): string {
+  const said = describeRecurrence(rule);
+  return `${said.charAt(0).toLowerCase()}${said.slice(1)}`;
+}
+
+export function formatTaskRepeated(report: TaskRepeatedReport): string {
+  const upload = report.synced ? ', and uploaded it.' : '.';
+  const rule = report.task.recurrence;
+  if (report.action === 'stopped' || rule === null) {
+    return report.changed ? `Stopped the task repeating${upload} The task itself stays.` : 'The task does not repeat.';
+  }
+  if (!report.changed) {
+    return `The task repeats ${ruleText(rule)} already.`;
+  }
+  const due = report.dueDateSet === null ? '' : ` It is due ${report.dueDateSet}.`;
+  return `Made the task repeat ${ruleText(rule)}${upload}${due}`;
 }
 
 export function formatTaskDeleted(report: TaskDeletedReport): string {

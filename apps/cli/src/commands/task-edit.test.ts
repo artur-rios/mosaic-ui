@@ -196,6 +196,7 @@ describe('mosaic task show (UC-33 step 1)', () => {
         { noteId: 'n2', path: null },
       ],
       subtasks: [{ id: 's', text: 'Sand', done: true }],
+      recurrence: { kind: 'Schedule', dayOfMonth: 31 },
     };
 
     // Act & Assert
@@ -206,6 +207,7 @@ describe('mosaic task show (UC-33 step 1)', () => {
         'Project Home (key home), column Done',
         'Starts 2026-12-10',
         'Due 2026-12-12',
+        'Repeats monthly on day 31 (last day in shorter months)',
         'Tags diy, paint',
         'Estimate 1 session',
         'Linked notes House/Plan, a note not in the vault (n2)',

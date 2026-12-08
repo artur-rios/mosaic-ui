@@ -158,6 +158,12 @@ const CODE_EXIT: Readonly<Record<string, number>> = {
   'task-ambiguous': EXIT_CODES.usage,
   'task-link-not-found': EXIT_CODES.usage,
   'subtask-not-found': EXIT_CODES.usage,
+  'recurrence-weekday-required': EXIT_CODES.usage,
+  'recurrence-day-of-month-invalid': EXIT_CODES.usage,
+  'recurrence-interval-invalid': EXIT_CODES.usage,
+  'recurrence-days-invalid': EXIT_CODES.usage,
+  'recurrence-invalid': EXIT_CODES.usage,
+  'issue-cannot-repeat': EXIT_CODES.usage,
   'remote-content-key-taken': EXIT_CODES.remoteRefused,
 };
 

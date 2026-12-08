@@ -1058,3 +1058,31 @@ button:disabled {
   flex: 1;
   overflow-wrap: anywhere;
 }
+
+/* A task's Repeat setting (UC-35): its choices side by side; and the sign on a repeating task's card. */
+.task-repeat-choices {
+  border: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+}
+
+.task-repeat-choices legend {
+  padding: 0;
+  margin-bottom: 0.25rem;
+}
+
+.task-repeat-interval {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.task-repeat-now {
+  margin: 0 0 0.5rem;
+}
+
+.task-card-repeat {
+  font-size: 1rem;
+}

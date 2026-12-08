@@ -1,4 +1,11 @@
-import type { CreateTask, Project, Task, TaskField } from '@mosaic/core';
+import {
+  describeRecurrence,
+  type CreateTask,
+  type Project,
+  type Recurrence,
+  type Task,
+  type TaskField,
+} from '@mosaic/core';
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
@@ -277,6 +284,12 @@ export function linkText(path: string | null): string {
   return path === null ? 'A note not in the vault' : path.replace(/\.md$/u, '');
 }
 
+/** A task's rule in words within a sentence: "every week on Monday", "3 days after completion" (UC-35). */
+export function repeatText(rule: Recurrence): string {
+  const said = describeRecurrence(rule);
+  return `${said.charAt(0).toLowerCase()}${said.slice(1)}`;
+}
+
 /** A way a card moves by keyboard (UC-34, FR-TK-10): up or down its column, or to the column on either side. */
 export type CardMove = 'up' | 'down' | 'left' | 'right';
 
@@ -291,8 +304,8 @@ const CARD_MOVES: Readonly<Record<string, CardMove>> = {
 const CARD_MOVE_KEYS = 'Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight';
 
 /**
- * A task's card on its board (UC-32): its title, and what it has of its due date and time, tags, estimate, subtasks
- * done, and linked notes, each opened by `onOpenNote` when given (FR-TK-06). Its title opens the task with `onOpen`,
+ * A task's card on its board (UC-32): its title, and what it has of its due date and time, a sign that it repeats named
+ * by its rule (UC-35), tags, estimate, subtasks done, and linked notes, each opened by `onOpenNote` when given (FR-TK-06). Its title opens the task with `onOpen`,
  * when given (UC-33 step 1). A done task's card shows it, ticked, and a tick moves it with `onSetDone` (UC-34 AF-01,
  * AF-02). Given `dragType`, it is dragged carrying its id as that type; given `onMove`, Alt and an arrow key move it
  * from the focused card (FR-TK-10), which `moveHint`, the id of the board's one hint, says. Each new `focusKey` puts the
@@ -386,6 +399,18 @@ export function TaskCard({
         )}
       </h3>
       {due === null ? null : <p className="task-card-detail">Due {due}</p>}
+      {task.recurrence === null ? null : (
+        <p className="task-card-detail">
+          <span
+            role="img"
+            className="task-card-repeat"
+            aria-label={`Repeats ${repeatText(task.recurrence)}`}
+            title={`Repeats ${repeatText(task.recurrence)}`}
+          >
+            ↻
+          </span>
+        </p>
+      )}
       {task.tags.length === 0 ? null : (
         <ul aria-label="Tags" className="task-card-tags">
           {task.tags.map((tag) => (
