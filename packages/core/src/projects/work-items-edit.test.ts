@@ -832,24 +832,30 @@ describe('deleting a task to the Trash (UC-50 for a task, FR-TR-01)', () => {
     await expect(laptop.workItems.restoreFromTrash(task.id)).rejects.toThrow('with the project “Home”');
   });
 
-  it('given a task deleted on its own and then its project deleted and restored, when listed, then the task stays in the Trash', async () => {
-    // Arrange
-    const { laptop, clock, home } = await setUp();
-    const task = await laptop.workItems.createTask({ project: 'home', title: 'Call' });
-    await laptop.workItems.deleteTask(task.id);
-    clock.advance(1_000);
+  it.each([
+    ['later', 1_000],
+    ['at the same time', 0],
+  ])(
+    'given a task deleted on its own and then, %s, its project deleted and restored, when listed, then the task stays in the Trash',
+    async (_case, later) => {
+      // Arrange
+      const { laptop, clock, home } = await setUp();
+      const task = await laptop.workItems.createTask({ project: 'home', title: 'Call' });
+      await laptop.workItems.deleteTask(task.id);
+      clock.advance(later);
 
-    // Act
-    await laptop.projects.delete('home');
-    const entries = await laptop.trash.trashEntries();
-    await laptop.projects.restoreFromTrash(home.id);
+      // Act
+      await laptop.projects.delete('home');
+      const entries = await laptop.trash.trashEntries();
+      await laptop.projects.restoreFromTrash(home.id);
 
-    // Assert
-    expect(entries.map((entry) => entry.kind).sort()).toEqual([PROJECT_KIND, WORK_ITEM_KIND]);
-    expect(entries.find((entry) => entry.kind === PROJECT_KIND)?.project?.workItems).toBe(0);
-    expect(await boardOf(laptop, 'home')).toEqual({ 'To do': [], Doing: [], Done: [] });
-    expect((await laptop.trash.trashEntries()).map((entry) => entry.id)).toEqual([task.id]);
-  });
+      // Assert
+      expect(entries.map((entry) => entry.kind).sort()).toEqual([PROJECT_KIND, WORK_ITEM_KIND]);
+      expect(entries.find((entry) => entry.kind === PROJECT_KIND)?.project?.workItems).toBe(0);
+      expect(await boardOf(laptop, 'home')).toEqual({ 'To do': [], Doing: [], Done: [] });
+      expect((await laptop.trash.trashEntries()).map((entry) => entry.id)).toEqual([task.id]);
+    },
+  );
 
   it('given a task deleted on one device and edited on another meanwhile, when both sync, then the change wins and it comes back, said (FR-SY-27)', async () => {
     // Arrange

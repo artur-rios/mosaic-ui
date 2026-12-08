@@ -962,6 +962,7 @@ export class WorkItems {
     const at = trashedAt.getTime();
     return (await (await this.options.items()).ofKind(WORK_ITEM_KIND))
       .filter((item) => item.deleting !== true && item.trashedAt?.getTime() === at)
+      .filter((item) => deletedWithProject(item.kind, item.body, item.trashedAt))
       .filter((item) => readWorkItemRecord(item.body)?.project === projectId)
       .map((item) => item.itemId);
   }
