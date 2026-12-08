@@ -636,6 +636,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Exporting a drawing while what was just drawn is being saved now exports it as drawn, not as it was last saved.
 - On the web, adding an attachment, or anything else that lists the vault's files, no longer fails with "The vault
   folder cannot be used right now." while a note is being saved or synced: Chromium lists a file's swap file
   (`<name>.crswap`) while it is written and removes it when the write ends, and the vault now leaves swap files out

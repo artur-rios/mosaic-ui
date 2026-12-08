@@ -399,6 +399,34 @@ describe('createDrawingStore: the drawing as drawn now (UC-27)', () => {
     expect(JSON.parse(await text('Plan.excalidraw'))).toMatchObject({ elements: [] });
   });
 
+  it('given a change being saved, when the drawing is asked for before the save ends, then it is the scene drawn, not the one saved before', async () => {
+    // Arrange: the save of what was drawn has started and not ended.
+    const drawingStore = await opened({ saveDelayMs: 60_000 });
+    const saveDrawing = notes.saveDrawing.bind(notes);
+    const { promise: held, resolve: release } = Promise.withResolvers<undefined>();
+    const save = vi.spyOn(notes, 'saveDrawing').mockImplementationOnce(async (request) => {
+      await held;
+      return saveDrawing(request);
+    });
+    drawingStore.getState().change(() => scene([RECTANGLE]));
+    const flushed = drawingStore.getState().flush();
+    await vi.waitFor(() => {
+      expect(save).toHaveBeenCalledOnce();
+    });
+
+    // Act
+    const drawn = drawingStore.getState().current();
+
+    // Assert
+    expect(drawingStore.getState().saving).toBe('saving');
+    expect(drawn?.elements).toEqual([RECTANGLE]);
+
+    // And once saved, the same.
+    release(undefined);
+    await flushed;
+    expect(drawingStore.getState().current()?.elements).toEqual([RECTANGLE]);
+  });
+
   it('given nothing drawn since it opened, when the drawing is asked for, then it is the scene the file holds', async () => {
     // Arrange
     const drawingStore = await opened();
