@@ -24,6 +24,7 @@ import {
 } from './board-columns';
 import type { HeldWorkItems, ProjectWorkItems, WorkItemsTarget } from './project-deletion';
 import { ProjectNotFoundError } from './project-names';
+import { checkRecurrence, firstOccurrence, IssueCannotRepeatError, localDate, type Recurrence } from './recurrence';
 import { changeRecord, deletedWithProject, DELETION_MARK, readProjectRecord, WORK_ITEM_KIND } from './project-records';
 import type { BoardColumn, Project, ProjectBoard } from './projects';
 import {
@@ -144,6 +145,8 @@ export interface Task {
   /** By the note's path, the missing ones last. */
   links: TaskLink[];
   subtasks: Subtask[];
+  /** How it repeats (UC-35); null when it does not. */
+  recurrence: Recurrence | null;
 }
 
 /** A column of a board with its tasks, first to last. */
@@ -184,6 +187,8 @@ export interface WorkItemsOptions {
   /** The vault folder, where linked notes are: a note another app wrote becomes an item so a task can name it. */
   vault?: () => Promise<VaultStore>;
   clock?: Clock;
+  /** The time zone of the device's calendar, whose today a repeating task's first due date counts from: its own when absent. */
+  timeZone?: string;
   newId?: () => string;
 }
 
@@ -315,6 +320,7 @@ export class WorkItems {
       createdAt: at,
       links: [...new Set(notes)],
       subtasks: fields.subtasks.map((text, position) => ({ id: this.newId(), text, done: false, position })),
+      recurrence: null,
     };
     const item = await this.options.sync.save({
       itemId: this.newId(),
@@ -441,6 +447,38 @@ export class WorkItems {
         return move === null
           ? { changes: written }
           : { changes: { ...written, ...move.changes }, contentKeyId: move.to };
+      });
+    });
+  }
+
+  /**
+   * Makes the task `id` repeat by `rule` (UC-35 steps 2 and 3, FR-TK-13, FR-TK-14), or, given null, stops it repeating,
+   * the task, its due date and the rest staying as they are (AF-02, FR-TK-16). The rule is checked first, each refusal the
+   * TaskFieldError of the field `recurrence` (AF-01), and written whole as one field, so a merge takes one device's rule,
+   * the later, and never a mix of two (FR-SY-06). A task without a due date gets the first day the rule allows from today
+   * on the device's calendar, today included, or from its start date when that is later, so the start stays on or before
+   * the due date (FR-TK-03); one with a due date keeps it, and its due time. The rule the task has already saves nothing.
+   * TaskNotFoundError without it; IssueCannotRepeatError for an issue (FR-IS-02). An agent device makes its projects'
+   * tasks repeat, as it edits them (UC-33 AF-03, §7). Making the next occurrence when the task is completed is UC-36's
+   * (`completed`).
+   */
+  setRecurrence(id: string, rule: Recurrence | null): Promise<Task> {
+    return this.oneAtATime(() => {
+      const recurrence = rule === null ? null : checkRecurrence(rule);
+      return this.changeTask(id, ({ record }) => {
+        if (record.kind !== 'Task') {
+          throw new IssueCannotRepeatError();
+        }
+        if (JSON.stringify(record.recurrence) === JSON.stringify(recurrence)) {
+          return Promise.resolve({ changes: {} });
+        }
+        const changes: Record<string, unknown> = { recurrence };
+        if (recurrence !== null && record.dueDate === null) {
+          const today = localDate(this.clock.now(), this.options.timeZone);
+          const from = record.startDate !== null && record.startDate > today ? record.startDate : today;
+          changes.dueDate = firstOccurrence(recurrence, from);
+        }
+        return Promise.resolve({ changes });
       });
     });
   }
@@ -1001,6 +1039,7 @@ export class WorkItems {
       createdAt: record.createdAt,
       links,
       subtasks: record.subtasks,
+      recurrence: record.recurrence,
     };
   }
 

@@ -47,6 +47,7 @@ export * from './projects/inbox';
 export * from './projects/project-names';
 export * from './projects/project-records';
 export * from './projects/projects';
+export * from './projects/recurrence';
 export * from './projects/task-fields';
 export * from './projects/work-item-records';
 export * from './projects/work-items';
