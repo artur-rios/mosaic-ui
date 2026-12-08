@@ -63,8 +63,9 @@ export interface TaskReport {
   subtasks: { id: string; text: string; done: boolean }[];
   /**
    * How it repeats (UC-35), as the task keeps it: `{kind: "Schedule", weekdays: ["mon", …]}`, `{kind: "Schedule",
-   * dayOfMonth}`, `{kind: "Schedule", interval, intervalUnit: "days" | "weeks" | "months"}` or `{kind: "AfterCompletion",
-   * daysAfterCompletion}`; null when it does not repeat.
+   * dayOfMonth}`, `{kind: "Schedule", interval, intervalUnit: "days" | "weeks" | "months"}`, every N months with
+   * `anchorDay`, the day of the month it keeps (UC-36), or `{kind: "AfterCompletion", daysAfterCompletion}`; null when it
+   * does not repeat.
    */
   recurrence: Recurrence | null;
 }
@@ -133,6 +134,11 @@ export interface TaskMovedReport {
   /** Its place in its column now, 1 for the first, of how many the column holds. */
   place: number;
   of: number;
+  /**
+   * A repeating task made done here (UC-36 step 3): its next occurrence, open in its board's first column, and its due
+   * date; the one it has already when it was made before (AF-01). Null otherwise.
+   */
+  next: { task: TaskReport; dueDate: string } | null;
   synced: boolean;
 }
 
@@ -640,8 +646,9 @@ function placeOn(
 }
 
 /**
- * Moves the task `taskGiven` names with `move`, after one sync, then one sync to upload it, and reports where it went.
- * An agent device moves its projects' tasks: nothing is refused before the task is looked for (§7).
+ * Moves the task `taskGiven` names with `move`, after one sync, then one sync to upload it, and reports where it went,
+ * and, when that made a repeating task done, its next occurrence (UC-36). An agent device moves its projects' tasks:
+ * nothing is refused before the task is looked for (§7).
  */
 async function movingTask(
   services: Services,
@@ -656,6 +663,7 @@ async function movingTask(
     const from = placeOn(board, before);
     const task = await move(workItems, before, board);
     const now = placeOn(await workItems.taskBoard(task.projectId), task);
+    const next = task.done && !before.done ? await workItems.nextOccurrenceOf(task.id) : null;
     return {
       task: await reported(projects, workItems, task),
       action,
@@ -663,6 +671,7 @@ async function movingTask(
       from: { column: from.column, place: from.place, done: before.done },
       place: now.place,
       of: now.of,
+      next: next === null ? null : { task: await reported(projects, workItems, next), dueDate: next.dueDate ?? '' },
       synced: await uploaded(opened.engine, warn, 'moved', 'task'),
     };
   });
@@ -701,7 +710,10 @@ function placeIn(given: string, last: number): number {
   return place;
 }
 
-/** `mosaic task done` (UC-34 AF-01, UC-36 step 2, FR-TK-11): the task ticked, to the end of its board's last column. */
+/**
+ * `mosaic task done` (UC-34 AF-01, UC-36, FR-TK-11, FR-TK-15): the task ticked, to the end of its board's last column; a
+ * repeating one gets its next occurrence in the first column, which the report names, one at a time (AF-01).
+ */
 export function completeTask(services: Services, warn: Warn, options: { task: string }): Promise<TaskMovedReport> {
   return movingTask(services, warn, options.task, 'done', (workItems, task) => workItems.completeTask(task.id));
 }
@@ -953,6 +965,11 @@ export function formatSubtaskChanged(report: SubtaskChangedReport): string {
 }
 
 export function formatTaskMoved(report: TaskMovedReport): string {
+  const said = movedText(report);
+  return report.next === null ? said : `${said} Next on ${report.next.dueDate}.`;
+}
+
+function movedText(report: TaskMovedReport): string {
   const column = report.task.column.name;
   const upload = report.synced ? ', and uploaded it.' : '.';
   if (report.action === 'done') {

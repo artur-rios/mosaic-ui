@@ -30,13 +30,15 @@ import {
   listTasks,
   moveTask,
   reopenTask,
+  repeatTask,
   type TaskMovedReport,
 } from './task';
 
 // UC-34 in the CLI (FR-CL-02): `mosaic task move <task>` moves a task to a column of its board by name (--column) and a
 // place in it (--to, 1 for the first; the end when absent), `mosaic task done` ticks it to the last column (AF-01) and
 // `mosaic task reopen` unticks it to the first (AF-02), each after one sync and then uploaded; the last column makes it
-// done and any other open (FR-TK-11, FR-TK-12). An agent device moves its projects' tasks: it is not refused.
+// done and any other open (FR-TK-11, FR-TK-12). A repeating task made done reports its next occurrence (UC-36). An agent
+// device moves its projects' tasks: it is not refused.
 
 const closers: (() => void)[] = [];
 
@@ -284,6 +286,84 @@ describe('mosaic task done and reopen (UC-34 AF-01, AF-02)', () => {
     expect(formatTaskMoved(report)).toBe('Reopened the task, in To do, and uploaded it.');
     expect(formatTaskMoved(open)).toBe('The task is open already, in To do.');
     expect(await columnsOf(cli)).toEqual({ 'To do': ['Sand', 'Paint'] });
+  });
+});
+
+describe('a repeating task made done (UC-36 step 3, AF-01, AF-02)', () => {
+  /** Home with the task Water, due 2098-01-05, repeating every week. */
+  async function withRepeating(vault: UnlockedVault) {
+    const cli = await withTasks(vault);
+    const { task } = await createTask(cli.services, quiet, {
+      title: 'Water',
+      project: 'home',
+      due: '2098-01-05',
+      input: true,
+    });
+    await repeatTask(cli.services, quiet, { task: task.id, every: '1', unit: 'weeks' });
+    return { ...cli, id: task.id };
+  }
+
+  it('given a repeating task, when done, then the report names its next occurrence, open in the first column, and says when', async () => {
+    // Arrange
+    const vault = await unlockedVault();
+    const cli = await withRepeating(vault);
+
+    // Act
+    const report = await completeTask(cli.services, quiet, { task: cli.id });
+
+    // Assert
+    expect(report.next).toMatchObject({
+      dueDate: '2098-01-12',
+      task: { title: 'Water', column: { name: 'To do' }, done: false, dueDate: '2098-01-12' },
+    });
+    expect(report.next?.task.id).not.toBe(cli.id);
+    expect(formatTaskMoved(report)).toBe('Marked the task done, in Done, and uploaded it. Next on 2098-01-12.');
+    expect(await columnsOf(cli)).toEqual({ 'To do': ['Water'], Done: ['Water ✓'] });
+  });
+
+  it('given a repeating task, when moved into the last column, then the report names its next occurrence', async () => {
+    // Arrange
+    const vault = await unlockedVault();
+    const cli = await withRepeating(vault);
+
+    // Act
+    const report = await moveTask(cli.services, quiet, { task: cli.id, column: 'Done' });
+
+    // Assert
+    expect(report.next?.dueDate).toBe('2098-01-12');
+    expect(formatTaskMoved(report)).toBe(
+      'Moved the task to Done, place 1 of 1: it is done, and uploaded it. Next on 2098-01-12.',
+    );
+  });
+
+  it('given a done occurrence reopened, when done again, then no second occurrence is made and the report names the one there', async () => {
+    // Arrange
+    const vault = await unlockedVault();
+    const cli = await withRepeating(vault);
+    const first = await completeTask(cli.services, quiet, { task: cli.id });
+
+    // Act
+    const reopened = await reopenTask(cli.services, quiet, { task: cli.id });
+    const again = await completeTask(cli.services, quiet, { task: cli.id });
+
+    // Assert
+    expect(reopened.next).toBeNull();
+    expect(await columnsOf(cli)).toEqual({ 'To do': ['Water'], Done: ['Water ✓'] });
+    expect(again.next?.task.id).toBe(first.next?.task.id);
+  });
+
+  it('given a task that does not repeat, or one done already, when done, then the report names no next occurrence', async () => {
+    // Arrange
+    const vault = await unlockedVault();
+    const cli = await withTasks(vault, 'Paint');
+
+    // Act
+    const report = await completeTask(cli.services, quiet, { task: cli.ids[0] ?? '' });
+    const again = await completeTask(cli.services, quiet, { task: cli.ids[0] ?? '' });
+
+    // Assert
+    expect(report.next).toBeNull();
+    expect(again.next).toBeNull();
   });
 });
 

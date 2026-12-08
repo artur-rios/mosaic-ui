@@ -1640,7 +1640,8 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
       'after',
       taskHelp([
         "A task in the board's last column is done, and one moved out of it is open again. Only its column, place and",
-        "done state are written. An agent device moves its projects' tasks.",
+        'done state are written. A repeating task moved into the last column gets its next occurrence in the first',
+        "column, which --json gives as `next`. An agent device moves its projects' tasks.",
         '',
         'Examples:',
         '  mosaic task move 3f2a --column Doing --to 1',
@@ -1661,12 +1662,14 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
 
   task
     .command('done')
-    .description("mark a task done: to the end of its board's last column, then sync once (UC-34)")
+    .description("mark a task done: to the end of its board's last column, then sync once (UC-34, UC-36)")
     .argument(...taskArgument)
     .addHelpText(
       'after',
       taskHelp([
-        "A task done already, in the last column, stays where it is. An agent device marks its projects' tasks done.",
+        'A repeating task gets its next occurrence in the first column, due on the next date its rule gives, once: a',
+        'done occurrence reopened and done again makes no second one. --json gives it as `next`. A task done already, in',
+        "the last column, stays where it is. An agent device marks its projects' tasks done.",
         '',
         'Examples:',
         '  mosaic task done 3f2a',
