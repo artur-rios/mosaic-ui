@@ -5,6 +5,7 @@ import {
   TRASH_LISTED_KINDS,
   trashTimeLeft,
   VaultTrash,
+  WORK_ITEM_KIND,
   type SyncEngine,
   type TrashEntry,
 } from '@mosaic/core';
@@ -12,7 +13,7 @@ import {
 import { UsageError } from '../output';
 import type { Services } from '../services';
 import { notesOver, requireVault, uploaded } from './note';
-import { projectsOver, settled, type ProjectKindOption } from './project';
+import { settled, vaultProjectsOver, type ProjectKindOption } from './project';
 import { openSync, type OpenedSync } from './sync';
 
 type Warn = (code: string, message: string) => void;
@@ -36,12 +37,21 @@ export interface TrashReportProject {
   workItems: number;
 }
 
+/**
+ * What an entry of a task deleted on its own (UC-33) says of it: the project it was in, while this device holds it, and
+ * whether restoring it puts it in the Inbox, its project being gone (UC-51 AF-02).
+ */
+export interface TrashReportTask {
+  project: { id: string; key: string; name: string } | null;
+  inbox: boolean;
+}
+
 export interface TrashReportEntry {
   /** What `mosaic trash restore` takes: the item's, a folder's for a folder deleted with its contents, a project's. */
   id: string;
-  /** `note`, `drawing`, `attachment`, `folder` or `project`. */
+  /** `note`, `drawing`, `attachment`, `folder`, `project` or `work-item`. */
   kind: string;
-  /** Where it was in the vault folder, `/`-separated; a project's name. */
+  /** Where it was in the vault folder, `/`-separated; a project's name; a task's title. */
   path: string;
   /** When it was deleted, ISO 8601. */
   trashedAt: string;
@@ -57,6 +67,8 @@ export interface TrashReportEntry {
   folders: string[];
   /** Set for a project deleted with its board (kind `project`). */
   project?: TrashReportProject;
+  /** Set for a task deleted on its own (kind `work-item`). */
+  task?: TrashReportTask;
 }
 
 /** `mosaic trash restore --json`'s shape (UC-51 steps 2 and 3): kept within a major version (NFR-24). */
@@ -76,6 +88,11 @@ export interface TrashRestoredReport {
    * when another project took them since.
    */
   project?: { kind: ProjectKindOption; key: string; fromKey: string };
+  /**
+   * Set for a task (UC-33): the project and column it is in now, and whether that is the Inbox because its own project
+   * is gone (AF-02); `from` and `path` are its title.
+   */
+  task?: { project: { id: string; key: string; name: string }; column: string; inbox: boolean };
   /** Whether the sync after it uploaded the restoring; else it waits on this device for the next one. */
   synced: boolean;
 }
@@ -149,9 +166,11 @@ async function sentDeletions(
     const name =
       refusal.kind === PROJECT_KIND
         ? entries.find((entry) => entry.project !== undefined && entry.id === refusal.itemId)?.path
-        : TRASH_LISTED_KINDS.has(refusal.kind)
-          ? refusal.name
-          : undefined;
+        : refusal.kind === WORK_ITEM_KIND
+          ? entries.find((entry) => entry.task !== undefined && entry.id === refusal.itemId)?.path
+          : TRASH_LISTED_KINDS.has(refusal.kind)
+            ? refusal.name
+            : undefined;
     if (name !== undefined && !restoredElsewhere.includes(name)) {
       restoredElsewhere.push(name);
     }
@@ -170,12 +189,10 @@ export interface ListTrashOptions {
   timeZone?: string;
 }
 
-/** The vault's Trash on this CLI: the notes' entries and the projects' (VaultTrash). */
+/** The vault's Trash on this CLI: the notes' entries, the projects' and the tasks' (VaultTrash). */
 function trashOver(opened: OpenedSync): VaultTrash {
-  return new VaultTrash({
-    notes: notesOver(opened.folder, opened.engine, opened.items),
-    projects: projectsOver(opened),
-  });
+  const { projects, workItems } = vaultProjectsOver(opened);
+  return new VaultTrash({ notes: notesOver(opened.folder, opened.engine, opened.items), projects, workItems });
 }
 
 function projectKindOf(kind: 'Normal' | 'Issue'): ProjectKindOption {
@@ -204,7 +221,7 @@ export async function listTrash(services: Services, warn: Warn, options: ListTra
     await requireVault(opened.storage, ACTION);
     await pulled(opened.engine, warn);
     // A project another device changed before its deletion reached it comes back whole first (UC-31, FR-SY-27).
-    await settled(opened, projectsOver(opened));
+    await settled(opened, vaultProjectsOver(opened).projects);
     const now = (options.now ?? (() => new Date()))();
     const entries = await trashOver(opened).trashEntries();
     return {
@@ -229,6 +246,7 @@ export async function listTrash(services: Services, warn: Warn, options: ListTra
                   workItems: entry.project.workItems,
                 },
               }),
+          ...(entry.task === undefined ? {} : { task: entry.task }),
         };
       }),
     };
@@ -252,7 +270,14 @@ export async function restoreFromTrash(
   try {
     await requireVault(opened.storage, ACTION);
     const restored = await trashOver(opened).restore(options.entry);
-    const subject = restored.project !== undefined ? 'project' : restored.kind === 'folder' ? 'folder' : 'note';
+    const subject =
+      restored.project !== undefined
+        ? 'project'
+        : restored.task !== undefined
+          ? 'task'
+          : restored.kind === 'folder'
+            ? 'folder'
+            : 'note';
     return {
       id: restored.id,
       kind: restored.kind,
@@ -270,6 +295,7 @@ export async function restoreFromTrash(
               fromKey: restored.project.fromKey,
             },
           }),
+      ...(restored.task === undefined ? {} : { task: restored.task }),
       synced: await uploaded(opened.engine, warn, 'restored', subject),
     };
   } finally {
@@ -299,9 +325,11 @@ export async function deleteFromTrash(
       const what =
         entry.project !== undefined
           ? `the project ${entry.path}`
-          : entry.kind === 'folder'
-            ? `the folder ${entry.path}`
-            : entry.path;
+          : entry.task !== undefined
+            ? `the task ${entry.path}`
+            : entry.kind === 'folder'
+              ? `the folder ${entry.path}`
+              : entry.path;
       const goes =
         entry.project !== undefined
           ? 'Its board goes with it. '
@@ -403,15 +431,31 @@ export function formatTrash(report: TrashReport, timeZone?: string): string {
         : entry.kind === 'folder'
           ? inside(entry.files, entry.folders)
           : '';
-    const kind = entry.project === undefined ? entry.kind : `${entry.project.kind} project ${entry.project.key}`;
+    const kind =
+      entry.project !== undefined
+        ? `${entry.project.kind} project ${entry.project.key}`
+        : entry.task !== undefined
+          ? taskKindOf(entry.task)
+          : entry.kind;
     const what = holds === '' ? kind : `${kind}, with ${holds}`;
     return `${entry.path} (${what}), deleted ${dayOf(new Date(entry.trashedAt), timeZone)}, ${timeLeft(entry)}. Id ${entry.id}`;
   });
   return [...lines, '', 'Restore one with `mosaic trash restore <path or id>`.'].join('\n');
 }
 
+/** A task's entry in words: the project it was in, and where restoring puts it when that is gone (AF-02). */
+function taskKindOf(task: TrashReportTask): string {
+  const project = task.project === null ? 'task' : `task in ${task.project.name}, key ${task.project.key}`;
+  return task.inbox ? `${project}, restored to the Inbox` : project;
+}
+
 export function formatTrashRestored(report: TrashRestoredReport): string {
   const uploadedIt = report.synced ? ' and uploaded the change' : '';
+  if (report.task !== undefined) {
+    const { project, column, inbox } = report.task;
+    const done = `Restored the task ${report.path} to ${inbox ? 'the ' : ''}${project.name} (key ${project.key}), column ${column}`;
+    return `${done}${report.synced ? ', and uploaded the change' : ''}${inbox ? ': its project is gone.' : '.'}`;
+  }
   if (report.project !== undefined) {
     const before = `the project ${report.from} (key ${report.project.fromKey})`;
     return report.path === report.from && report.project.key === report.project.fromKey
@@ -451,11 +495,13 @@ export function formatTrashDeleted(report: TrashDeletedReport): string {
   const what =
     report.kind === PROJECT_KIND
       ? `the project ${report.path}`
-      : report.kind !== 'folder'
-        ? report.path
-        : holds === ''
-          ? `the folder ${report.path}`
-          : `the folder ${report.path} with ${holds} in it`;
+      : report.kind === WORK_ITEM_KIND
+        ? `the task ${report.path}`
+        : report.kind !== 'folder'
+          ? report.path
+          : holds === ''
+            ? `the folder ${report.path}`
+            : `the folder ${report.path} with ${holds} in it`;
   const where = report.synced ? ', on every device.' : '; the other devices delete it once this one syncs.';
   return [
     `Deleted ${what} permanently${report.synced ? '' : ' here'}${where}`,

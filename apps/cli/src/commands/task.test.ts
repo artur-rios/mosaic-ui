@@ -340,9 +340,9 @@ describe('mosaic task list (UC-32)', () => {
     expect(all.tasks.map((task) => task.title)).toEqual(['Call the bank', 'Paint', 'Call the plumber']);
     expect(formatTasks(all)).toBe(
       [
-        'inbox  To do  -           Call the bank',
-        'home   To do  2026-12-12  Paint',
-        'home   To do  -           Call the plumber',
+        `${all.tasks[0]?.id.slice(0, 8) ?? ''}  inbox  To do  -           Call the bank`,
+        `${all.tasks[1]?.id.slice(0, 8) ?? ''}  home   To do  2026-12-12  Paint`,
+        `${all.tasks[2]?.id.slice(0, 8) ?? ''}  home   To do  -           Call the plumber`,
       ].join('\n'),
     );
   });
@@ -388,6 +388,6 @@ describe('mosaic task list (UC-32)', () => {
     };
 
     // Act & Assert
-    expect(formatTasks({ tasks: [task] })).toBe('home  Done  2026-12-12 18:30  Paint (done)');
+    expect(formatTasks({ tasks: [task] })).toBe('t  home  Done  2026-12-12 18:30  Paint (done)');
   });
 });

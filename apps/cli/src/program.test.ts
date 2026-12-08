@@ -26,6 +26,7 @@ import {
 import { describe, expect, it } from 'vitest';
 
 import { makeInbox } from './commands/project';
+import type { TaskReport, TasksReport } from './commands/task';
 import { DataFolderUnusableError } from './platform/errors';
 import { EXIT_CODES } from './output';
 import { run } from './program';
@@ -2323,11 +2324,147 @@ describe('mosaic task (UC-32)', () => {
     expect((JSON.parse(listed.stdout) as { tasks: { title: string }[] }).tasks.map((task) => task.title)).toEqual([
       'Paint the hall',
     ]);
-    expect(text.stdout).toBe(
-      ['inbox  To do  -                 Call the bank', 'home   To do  2026-12-12 18:30  Paint the hall', ''].join(
-        '\n',
-      ),
+    const ids = (JSON.parse((await mosaic(['task', 'list', '--json'], services)).stdout) as TasksReport).tasks.map(
+      (task) => task.id.slice(0, 8),
     );
+    expect(text.stdout).toBe(
+      [
+        `${ids[0] ?? ''}  inbox  To do  -                 Call the bank`,
+        `${ids[1] ?? ''}  home   To do  2026-12-12 18:30  Paint the hall`,
+        '',
+      ].join('\n'),
+    );
+  });
+
+  it('given task edit, subtask and delete --help, when run, then they list their options and examples', async () => {
+    // Act
+    const group = await mosaic(['task', '--help']);
+    const edit = await mosaic(['task', 'edit', '--help']);
+    const subtask = await mosaic(['task', 'subtask', '--help']);
+    const show = await mosaic(['task', 'show', '--help']);
+    const remove = await mosaic(['task', 'delete', '--help']);
+
+    // Assert
+    expect([group, edit, subtask, show, remove].map((result) => result.exitCode)).toEqual([0, 0, 0, 0, 0]);
+    for (const command of ['show', 'edit', 'subtask', 'delete']) {
+      expect(group.stdout).toContain(command);
+    }
+    for (const option of [
+      '--title <title>',
+      '--description <markdown>',
+      '--description-file <path>',
+      '--start <date>',
+      '--no-start',
+      '--due <date>',
+      '--no-due',
+      '--due-time <time>',
+      '--no-due-time',
+      '--add-tag <tag>',
+      '--remove-tag <tag>',
+      '--estimate <sessions>',
+      '--no-estimate',
+      '--link <note>',
+      '--unlink <note>',
+      '--project <key>',
+    ]) {
+      expect(edit.stdout).toContain(option);
+    }
+    for (const command of ['add', 'check', 'uncheck', 'rename', 'remove', 'move']) {
+      expect(subtask.stdout).toContain(command);
+    }
+    expect(edit.stdout).toContain('mosaic task edit 3f2a91c4 --due 2026-12-12 --add-tag diy');
+    expect(remove.stdout).toContain('mosaic trash restore');
+  });
+
+  it('given a task, when shown, edited, its subtasks changed and deleted with --json, then each says what it did and exits 0', async () => {
+    // Arrange
+    const { services } = await projectServices();
+    await makeInbox(services, () => undefined);
+    await mosaic(['project', 'create', '--kind', 'normal', 'Home'], services);
+    const created = await mosaic(
+      ['task', 'create', 'Paint', '--project', 'home', '--subtask', 'Buy paint', '--json'],
+      services,
+    );
+    const id = (JSON.parse(created.stdout) as { task: TaskReport }).task.id;
+    const short = id.slice(0, 8);
+
+    // Act
+    const shown = await mosaic(['task', 'show', short], services);
+    const edited = await mosaic(
+      [
+        'task',
+        'edit',
+        short,
+        '--title',
+        'Paint the hall',
+        '--due',
+        '2026-12-12',
+        '--add-tag',
+        'diy',
+        '--add-tag',
+        'home',
+        '--estimate',
+        '2',
+        '--json',
+      ],
+      services,
+    );
+    const cleared = await mosaic(
+      ['task', 'edit', short, '--no-due', '--no-estimate', '--remove-tag', 'home', '--json'],
+      services,
+    );
+    const moved = await mosaic(['task', 'edit', short, '--project', 'inbox'], services);
+    const added = await mosaic(['task', 'subtask', 'add', short, 'Sand', '--at', '1'], services);
+    const checked = await mosaic(['task', 'subtask', 'check', short, '2', '--json'], services);
+    const unchecked = await mosaic(['task', 'subtask', 'uncheck', short, '2'], services);
+    const renamed = await mosaic(['task', 'subtask', 'rename', short, '1', 'Sand the walls'], services);
+    const reordered = await mosaic(['task', 'subtask', 'move', short, '1', '--to', '2'], services);
+    const removed = await mosaic(['task', 'subtask', 'remove', short, '2', '--json'], services);
+    const deleted = await mosaic(['task', 'delete', short, '--json'], services);
+
+    // Assert
+    const results = [shown, edited, cleared, moved, added, checked, unchecked, renamed, reordered, removed, deleted];
+    expect(results.map((result) => result.exitCode)).toEqual(results.map(() => 0));
+    expect(shown.stdout).toContain(`Paint\nId ${id}\nProject Home (key home), column To do`);
+    expect(JSON.parse(edited.stdout)).toMatchObject({
+      task: { title: 'Paint the hall', dueDate: '2026-12-12', tags: ['diy', 'home'], estimate: 2 },
+      movedFrom: null,
+      synced: true,
+    });
+    expect(JSON.parse(cleared.stdout)).toMatchObject({ task: { dueDate: null, estimate: null, tags: ['diy'] } });
+    expect(moved.stdout).toBe(
+      'Moved the task from Home (key home) to Inbox (key inbox), column To do, and uploaded it.\n',
+    );
+    expect(added.stdout).toBe('Added subtask 1 to the task, and uploaded it.\n');
+    expect(JSON.parse(checked.stdout)).toMatchObject({ action: 'checked', subtask: { number: 2 } });
+    expect(unchecked.stdout).toBe('Unticked subtask 2 of the task, and uploaded it.\n');
+    expect(renamed.stdout).toBe('Renamed subtask 1 of the task, and uploaded it.\n');
+    expect(reordered.stdout).toBe('Moved subtask 1 of the task to 2, and uploaded it.\n');
+    expect(JSON.parse(removed.stdout)).toMatchObject({
+      action: 'removed',
+      task: { subtasks: [{ text: 'Buy paint', done: false }] },
+    });
+    expect(JSON.parse(deleted.stdout)).toMatchObject({ task: { id }, synced: true });
+  });
+
+  it.each<[string, string[], string]>([
+    ['no change', ['task', 'edit', 'TASK'], 'usage'],
+    ['an id no task has', ['task', 'edit', 'nope', '--title', 'Paint'], 'task-not-found'],
+    ['a subtask number past the last', ['task', 'subtask', 'check', 'TASK', '9'], 'subtask-not-found'],
+    ['no --to', ['task', 'subtask', 'move', 'TASK', '1'], 'usage'],
+  ])('given %s, when run with --json, then it fails as a usage error saying why', async (_case, argv, code) => {
+    // Arrange
+    const { services } = await projectServices();
+    await makeInbox(services, () => undefined);
+    const created = await mosaic(['task', 'create', 'Paint', '--subtask', 'Sand', '--json'], services);
+    const id = (JSON.parse(created.stdout) as { task: TaskReport }).task.id;
+
+    // Act
+    const result = await mosaic([...argv.map((arg) => (arg === 'TASK' ? id : arg)), '--json'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(EXIT_CODES.usage);
+    expect(JSON.parse(result.stderr)).toMatchObject({ error: { code } });
   });
 
   it('given an estimate of 0, when created with --json, then it fails as a usage error saying why (AF-03)', async () => {

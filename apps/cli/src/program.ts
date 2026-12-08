@@ -95,7 +95,24 @@ import {
   renameColumn,
 } from './commands/project-column';
 import { formatSync, formatSyncStatus, syncNow, syncStatus } from './commands/sync';
-import { createTask, formatTaskCreated, formatTasks, listTasks } from './commands/task';
+import {
+  addSubtask,
+  createTask,
+  deleteTask,
+  editTask,
+  formatSubtaskChanged,
+  formatTaskChanged,
+  formatTaskCreated,
+  formatTaskDeleted,
+  formatTasks,
+  formatTaskShown,
+  listTasks,
+  moveSubtask,
+  removeSubtask,
+  renameSubtask,
+  setSubtaskDone,
+  showTask,
+} from './commands/task';
 import {
   deleteFromTrash,
   emptyTrash,
@@ -1303,7 +1320,9 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
 
   const task = program
     .command('task')
-    .description("the vault's tasks: created in a project or the Inbox, and listed (UC-32)");
+    .description(
+      "the vault's tasks: created in a project or the Inbox, listed, shown, edited and deleted (UC-32, UC-33)",
+    );
   const repeated = (value: string, previous: string[]) => [...previous, value];
 
   task
@@ -1401,6 +1420,230 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
       );
     });
 
+  const taskArgument = ['<task>', 'the task: its id, or the start of it, as `mosaic task list` shows it'] as const;
+  const taskHelp = (lines: string[]) =>
+    [
+      '',
+      ...lines,
+      'The task is given by its id, or by the start of it that no other task shares, in any case: `mosaic task list`',
+      'shows the start of each, `mosaic task list --json` the whole. It syncs once first, so the task is the one every',
+      'device left, then once more to upload the change; unreachable, the change is made here and uploads at the next',
+      '`mosaic sync`, a warning saying so.',
+    ].join('\n');
+
+  task
+    .command('show')
+    .description('show a task with every detail, after one sync (UC-33)')
+    .argument(...taskArgument)
+    .addHelpText(
+      'after',
+      [
+        '',
+        'It syncs once first; unreachable, it shows the task as this device last synced it, a warning saying so. Its',
+        'subtasks are numbered, as `mosaic task subtask` takes them.',
+        '',
+        'Examples:',
+        '  mosaic task show 3f2a91c4',
+        '  mosaic task show 3f2a --json',
+      ].join('\n'),
+    )
+    .action(async (given: string) => {
+      output.result(await showTask(services, warnOf, { task: given }), formatTaskShown);
+    });
+
+  task
+    .command('edit')
+    .description('change a task, or move it to another project, then sync once (UC-33)')
+    .argument(...taskArgument)
+    .option('--title <title>', 'its title: 1 to 200 characters')
+    .option('--description <markdown>', 'its description, in Markdown; "" for none')
+    .option('--description-file <path>', 'a file holding its description, in Markdown')
+    .option('--start <date>', 'its start date, YYYY-MM-DD')
+    .option('--no-start', 'no start date')
+    .option('--due <date>', 'its due date, YYYY-MM-DD')
+    .option('--no-due', 'no due date: give --no-due-time too when it has a due time')
+    .option('--due-time <time>', 'its due time on the due date, HH:MM')
+    .option('--no-due-time', 'no due time')
+    .option('--add-tag <tag>', 'a tag to add, repeated for each', repeated, [] as string[])
+    .option('--remove-tag <tag>', 'a tag to remove, ignoring case, repeated for each', repeated, [] as string[])
+    .option('--estimate <sessions>', 'its estimate in Pomodoro sessions: a whole number of 1 or more')
+    .option('--no-estimate', 'no estimate')
+    .option(
+      '--link <note>',
+      'a note to link: its path in the vault, with or without .md, repeated',
+      repeated,
+      [] as string[],
+    )
+    .option('--unlink <note>', 'a linked note to unlink: its path or its id, repeated', repeated, [] as string[])
+    .option('--project <key>', 'the key of the normal project it moves to, at the end of its first column')
+    .addHelpText(
+      'after',
+      taskHelp([
+        'Only what is given changes, so what another device changed meanwhile in other fields stays. Dates are days of',
+        'the calendar, in no time zone; the start date cannot be after the due date, nor a due time be without a due',
+        'date. A task moved to another project goes to the end of its first column, and is open there. A linked note',
+        'that does not exist is offered for creation at a terminal; otherwise, or with --no-input, it is refused. An',
+        "agent device edits its projects' tasks, moves them between its projects only, and links and unlinks no notes.",
+        '',
+        'Examples:',
+        '  mosaic task edit 3f2a91c4 --due 2026-12-12 --add-tag diy',
+        '  mosaic task edit 3f2a --title "Paint the hall twice" --no-due --no-due-time --json',
+        '  mosaic task edit 3f2a --project garden --link Garden/Bulbs',
+        '',
+      ]),
+    )
+    .action(
+      async (
+        given: string,
+        options: {
+          title?: string;
+          description?: string;
+          descriptionFile?: string;
+          start?: string | false;
+          due?: string | false;
+          dueTime?: string | false;
+          addTag: string[];
+          removeTag: string[];
+          estimate?: string | false;
+          link: string[];
+          unlink: string[];
+          project?: string;
+        },
+      ) => {
+        const { input } = program.opts<{ input: boolean }>();
+        const cleared = (value: string | false | undefined) => (value === false ? null : value);
+        const start = cleared(options.start);
+        const due = cleared(options.due);
+        const dueTime = cleared(options.dueTime);
+        const estimate = cleared(options.estimate);
+        output.result(
+          await editTask(services, warnOf, {
+            task: given,
+            ...(options.title === undefined ? {} : { title: options.title }),
+            ...(options.description === undefined ? {} : { description: options.description }),
+            ...(options.descriptionFile === undefined ? {} : { descriptionFile: options.descriptionFile }),
+            ...(start === undefined ? {} : { start }),
+            ...(due === undefined ? {} : { due }),
+            ...(dueTime === undefined ? {} : { dueTime }),
+            ...(estimate === undefined ? {} : { estimate }),
+            addTags: options.addTag,
+            removeTags: options.removeTag,
+            links: options.link,
+            unlinks: options.unlink,
+            ...(options.project === undefined ? {} : { project: options.project }),
+            input,
+          }),
+          formatTaskChanged,
+        );
+      },
+    );
+
+  const subtask = task
+    .command('subtask')
+    .description("a task's checklist: lines added, ticked, unticked, renamed, moved and removed (UC-33)");
+  const subtaskArgument = ['<subtask>', 'the line: its number in the checklist, 1 for the first, or its id'] as const;
+  const subtaskHelp = (lines: string[]) =>
+    taskHelp([...lines, 'A line is given by its number, as `mosaic task show` numbers them, or by its id.']);
+
+  subtask
+    .command('add')
+    .description("add a line to a task's checklist, unticked, then sync once (UC-33)")
+    .argument(...taskArgument)
+    .argument('<text>', 'its text')
+    .option('--at <position>', 'its place: 1 for the first; last when absent')
+    .addHelpText(
+      'after',
+      subtaskHelp([
+        'Examples:',
+        '  mosaic task subtask add 3f2a "Buy paint"',
+        '  mosaic task subtask add 3f2a Sand --at 1',
+        '',
+      ]),
+    )
+    .action(async (given: string, text: string, options: { at?: string }) => {
+      output.result(
+        await addSubtask(services, warnOf, {
+          task: given,
+          text,
+          ...(options.at === undefined ? {} : { at: options.at }),
+        }),
+        formatSubtaskChanged,
+      );
+    });
+
+  for (const [name, done] of [
+    ['check', true],
+    ['uncheck', false],
+  ] as const) {
+    subtask
+      .command(name)
+      .description(`${done ? 'tick' : 'untick'} a line of a task's checklist, then sync once (UC-33)`)
+      .argument(...taskArgument)
+      .argument(...subtaskArgument)
+      .addHelpText('after', subtaskHelp(['Examples:', `  mosaic task subtask ${name} 3f2a 2`, '']))
+      .action(async (given: string, line: string) => {
+        output.result(
+          await setSubtaskDone(services, warnOf, { task: given, subtask: line, done }),
+          formatSubtaskChanged,
+        );
+      });
+  }
+
+  subtask
+    .command('rename')
+    .description("give a line of a task's checklist another text, then sync once (UC-33)")
+    .argument(...taskArgument)
+    .argument(...subtaskArgument)
+    .argument('<text>', 'its new text')
+    .addHelpText('after', subtaskHelp(['Examples:', '  mosaic task subtask rename 3f2a 1 "Buy white paint"', '']))
+    .action(async (given: string, line: string, text: string) => {
+      output.result(await renameSubtask(services, warnOf, { task: given, subtask: line, text }), formatSubtaskChanged);
+    });
+
+  subtask
+    .command('move')
+    .description("move a line to another place in a task's checklist, then sync once (UC-33)")
+    .argument(...taskArgument)
+    .argument(...subtaskArgument)
+    .requiredOption('--to <position>', 'its new place: 1 for the first')
+    .addHelpText('after', subtaskHelp(['Examples:', '  mosaic task subtask move 3f2a 3 --to 1', '']))
+    .action(async (given: string, line: string, options: { to: string }) => {
+      output.result(
+        await moveSubtask(services, warnOf, { task: given, subtask: line, to: options.to }),
+        formatSubtaskChanged,
+      );
+    });
+
+  subtask
+    .command('remove')
+    .description("remove a line from a task's checklist, then sync once (UC-33)")
+    .argument(...taskArgument)
+    .argument(...subtaskArgument)
+    .addHelpText('after', subtaskHelp(['Examples:', '  mosaic task subtask remove 3f2a 2 --json', '']))
+    .action(async (given: string, line: string) => {
+      output.result(await removeSubtask(services, warnOf, { task: given, subtask: line }), formatSubtaskChanged);
+    });
+
+  task
+    .command('delete')
+    .description('move a task to the Trash, then sync once (UC-33, UC-50)')
+    .argument(...taskArgument)
+    .addHelpText(
+      'after',
+      taskHelp([
+        'It goes to the Trash on its own for 30 days: `mosaic trash restore <id>` brings it back to its column, or to',
+        'the Inbox when its project is gone. An agent device is refused: it deletes nothing.',
+        '',
+        'Examples:',
+        '  mosaic task delete 3f2a91c4',
+        '  mosaic task delete 3f2a --json',
+        '',
+      ]),
+    )
+    .action(async (given: string) => {
+      output.result(await deleteTask(services, warnOf, { task: given }), formatTaskDeleted);
+    });
+
   const trash = program
     .command('trash')
     .description('the Trash: what was deleted, kept 30 days, listed, restored or deleted permanently (UC-51, UC-52)');
@@ -1413,7 +1656,8 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
       [
         '',
         'It syncs once first, so it lists what every device deleted and restored. A folder deleted with what was in it is',
-        'one entry, restored whole, and so is a project deleted with its board. Each entry is purged 30 days after it was deleted; the days left count by this',
+        'one entry, restored whole, and so is a project deleted with its board; a task deleted on its own is an entry under',
+        'its title. Each entry is purged 30 days after it was deleted; the days left count by this',
         "computer's calendar, and one past its 30 days is purged soon. Unreachable, it lists the Trash as this device last",
         'synced it, a warning saying so. An agent device is refused: the Trash is not one of its projects.',
         '',
@@ -1438,7 +1682,9 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         'it. A file whose name is taken in its folder since comes back numbered, as `Plan 1.md`, and the command says so.',
         "A note's pin stays released. A path deleted from more than once needs the entry's id; a file deleted with its",
         'folder comes back with the folder. A project, given by its name, comes back with its board, numbered ("Work 2",',
-        '"work-2") when another project took its name or key. Unreachable, the restoring waits on this device and uploads at the next',
+        '"work-2") when another project took its name or key. A task, given by its title or id, goes back to its column,',
+        'to its first column when that is gone, or to the Inbox when its project is in the Trash or gone.',
+        'Unreachable, the restoring waits on this device and uploads at the next',
         '`mosaic sync`. An agent device is refused.',
         '',
         'Examples:',
