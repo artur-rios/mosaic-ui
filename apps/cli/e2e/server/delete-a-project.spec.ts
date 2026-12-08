@@ -71,12 +71,14 @@ test('given two CLIs of a vault, when one deletes a project, then the other find
   const restored = await two.run(['trash', 'restore', 'mosaic app', '--json']);
   const back = await one.run(['project', 'list', '--json']);
   const again = await one.run(['project', 'delete', 'app', '--yes', '--json']);
+  // The entry is found in the Trash as the device last synced it, as `mosaic trash list` shows it.
+  const relisted = await two.run(['trash', 'list', '--json']);
   const gone = await two.run(['trash', 'delete', 'Mosaic app', '--yes', '--json']);
   const emptied = await one.run(['trash', 'list', '--json']);
 
   // Assert
-  const results = [deleted, listed, trash, restored, back, again, gone, emptied];
-  expect(results.map((result) => result.exitCode)).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
+  const results = [deleted, listed, trash, restored, back, again, relisted, gone, emptied];
+  expect(results.map((result) => result.exitCode)).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0]);
   expect(JSON.parse(deleted.stdout)).toMatchObject({
     project: { kind: 'issue', name: 'Mosaic app', key: 'app' },
     held: { workItems: 0, milestones: 0 },
@@ -94,6 +96,7 @@ test('given two CLIs of a vault, when one deletes a project, then the other find
     synced: true,
   });
   expect(keysOf(back.stdout)).toContain('app');
+  expect(JSON.parse(relisted.stdout)).toMatchObject({ entries: [{ kind: 'project', path: 'Mosaic app' }] });
   expect(JSON.parse(gone.stdout)).toMatchObject({ kind: 'project', path: 'Mosaic app', synced: true });
   expect((JSON.parse(emptied.stdout) as { entries: unknown[] }).entries).toEqual([]);
   // The only warning is that this machine has no keychain, and no warning names the project.
