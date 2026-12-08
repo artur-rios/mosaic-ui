@@ -918,4 +918,26 @@ describe('BoardScreen creating tasks (UC-32)', () => {
     expect(screen.queryByRole('form', { name: 'New task' })).toBeNull();
     expect(await device.workItems.tasks()).toEqual([]);
   });
+
+  it('given a task linking a note, when the link on its card is chosen, then the note opens (FR-TK-06)', async () => {
+    // Arrange
+    await device.projects.create({ kind: 'Normal', name: 'Home' });
+    await device.notes.create({ name: 'Paint', folder: 'House' });
+    await device.workItems.createTask({ project: 'home', title: 'Paint the hall', links: ['House/Paint'] });
+    const onOpenNote = vi.fn<(path: string) => void>();
+    render(
+      <BoardScreen
+        store={createBoardStore({ projects: () => device.projects, workItems: () => device.workItems, sync: null })}
+        projectKey="home"
+        onOpenNote={onOpenNote}
+      />,
+    );
+    const card = await screen.findByRole('article', { name: 'Paint the hall' });
+
+    // Act
+    await userEvent.click(within(card).getByRole('button', { name: 'House/Paint' }));
+
+    // Assert
+    expect(onOpenNote).toHaveBeenCalledExactlyOnceWith('House/Paint.md');
+  });
 });

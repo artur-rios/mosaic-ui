@@ -221,9 +221,9 @@ function linkText(path: string | null): string {
 
 /**
  * A task's card on its board (UC-32): its title, and what it has of its due date and time, tags, estimate, subtasks
- * done, and linked notes.
+ * done, and linked notes, each opened by `onOpenNote` when given (FR-TK-06).
  */
-export function TaskCard({ task }: { task: Task }) {
+export function TaskCard({ task, onOpenNote }: { task: Task; onOpenNote?: (path: string) => void }) {
   const due = task.dueDate === null ? null : [task.dueDate, task.dueTime].filter((part) => part !== null).join(' ');
   const done = task.subtasks.filter((subtask) => subtask.done).length;
   return (
@@ -246,7 +246,23 @@ export function TaskCard({ task }: { task: Task }) {
       {task.links.length === 0 ? null : (
         <ul aria-label="Linked notes" className="task-card-links">
           {task.links.map((link) => (
-            <li key={link.noteId}>{linkText(link.path)}</li>
+            <li key={link.noteId}>
+              {link.path === null || onOpenNote === undefined ? (
+                linkText(link.path)
+              ) : (
+                <button
+                  type="button"
+                  className="task-card-link"
+                  onClick={() => {
+                    if (link.path !== null) {
+                      onOpenNote(link.path);
+                    }
+                  }}
+                >
+                  {linkText(link.path)}
+                </button>
+              )}
+            </li>
           ))}
         </ul>
       )}

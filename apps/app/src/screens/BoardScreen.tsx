@@ -348,11 +348,13 @@ function BoardColumnItem({
   column,
   columns,
   index,
+  onOpenNote,
 }: {
   store: StoreApi<BoardState>;
   column: BoardColumn;
   columns: readonly BoardColumn[];
   index: number;
+  onOpenNote?: (path: string) => void;
 }) {
   const changing = useStore(store, (state) => state.changingColumns);
   const renameColumn = useStore(store, (state) => state.renameColumn);
@@ -461,7 +463,7 @@ function BoardColumnItem({
         <ul aria-label={`Tasks in ${column.name}`} className="board-cards">
           {tasks.map((task) => (
             <li key={task.id}>
-              <TaskCard task={task} />
+              <TaskCard task={task} {...(onOpenNote === undefined ? {} : { onOpenNote })} />
             </li>
           ))}
         </ul>
@@ -486,10 +488,13 @@ export function BoardScreen({
   projectKey,
   onKeyChanged,
   onDeleted,
+  onOpenNote,
 }: {
   store: StoreApi<BoardState>;
   /** Creating tasks (UC-32): without it, the board offers no New task. */
   taskStore?: StoreApi<TaskState>;
+  /** Opens the note at a vault path, linked from a task's card (FR-TK-06). */
+  onOpenNote?: (path: string) => void;
   projectKey: string;
   onKeyChanged?: (key: string) => void;
   onDeleted?: (inboxKey: string | null) => void;
@@ -636,7 +641,14 @@ export function BoardScreen({
       ) : null}
       <ol aria-label={view?.name ?? 'Board'} className="board-columns">
         {columns.map((column, index) => (
-          <BoardColumnItem key={column.id} store={store} column={column} columns={columns} index={index} />
+          <BoardColumnItem
+            key={column.id}
+            store={store}
+            column={column}
+            columns={columns}
+            index={index}
+            {...(onOpenNote === undefined ? {} : { onOpenNote })}
+          />
         ))}
       </ol>
     </section>
