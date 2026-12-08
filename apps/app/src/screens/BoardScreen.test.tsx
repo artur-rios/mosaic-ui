@@ -483,13 +483,17 @@ describe('BoardScreen managing its columns (UC-30)', () => {
         return Promise.resolve();
       },
       lastColumnChanged: () => Promise.resolve(),
+      settleDone: () => Promise.resolve(0),
     };
     device.close();
     device = await projectsDevice({ workItems });
     await device.projects.create({ kind: 'Normal', name: 'Home' });
     const board = await device.projects.board('home');
     const [todo, doing, done] = board?.columns ?? [];
-    items.push({ id: 'task-1', columnId: doing?.id ?? '' }, { id: 'task-2', columnId: doing?.id ?? '' });
+    items.push(
+      { id: 'task-1', columnId: doing?.id ?? '', done: false },
+      { id: 'task-2', columnId: doing?.id ?? '', done: false },
+    );
     showColumns();
     expect(await screen.findByText('2 work items.')).toBeTruthy();
 
@@ -514,11 +518,12 @@ describe('BoardScreen managing its columns (UC-30)', () => {
       of: () => Promise.resolve(items),
       move: () => Promise.resolve(),
       lastColumnChanged: () => Promise.resolve(),
+      settleDone: () => Promise.resolve(0),
     };
     device.close();
     device = await projectsDevice({ workItems });
     await device.projects.create({ kind: 'Normal', name: 'Home' });
-    items.push({ id: 'task-1', columnId: (await device.projects.board('home'))?.columns[0]?.id ?? '' });
+    items.push({ id: 'task-1', columnId: (await device.projects.board('home'))?.columns[0]?.id ?? '', done: false });
     showColumns();
     await userEvent.click(await screen.findByRole('button', { name: 'Remove column To do' }));
     const form = screen.getByRole('form', { name: 'Remove column' });

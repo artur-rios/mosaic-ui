@@ -392,11 +392,12 @@ describe('the board store managing its columns (UC-30)', () => {
         return Promise.resolve();
       },
       lastColumnChanged: () => Promise.resolve(),
+      settleDone: () => Promise.resolve(0),
     };
     device.close();
     device = await projectsDevice({ workItems });
     const store = await openHome();
-    items.push({ id: 'task-1', columnId: columnOf(store, 'Doing') });
+    items.push({ id: 'task-1', columnId: columnOf(store, 'Doing'), done: false });
     await store.getState().open('home');
 
     // Act

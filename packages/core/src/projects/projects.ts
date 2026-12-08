@@ -1,6 +1,7 @@
 import { AgentDeviceRefusedError } from '../accounts/errors';
 import type { DeletedPermanently } from '../notes/notes';
 import { systemClock, type Clock } from '../platform/clock';
+import { readFieldRecord } from '../sync/field-merge';
 import { ItemChangedError, type ItemChangeInput, type PermanentDeletion } from '../sync/sync-engine';
 import type { LocalItem } from '../sync/sync-items';
 import { TrashEntryNotFoundError, type TrashEntry } from '../trash/trash';
@@ -246,10 +247,27 @@ interface HeldBoard extends HeldColumns {
   project: Project;
 }
 
-/** A board with something to settle: its project, and its work items naming a column not on it, by where they show. */
+/**
+ * A board with something to settle: its project, its work items naming a column not on it, by where they show, and
+ * those whose done state does not match their column (UC-34).
+ */
 interface UnsettledBoard extends HeldColumns {
   projectId: string;
   strays: Map<string, string[]>;
+  undone: string[];
+}
+
+/**
+ * When the board of `records`, a project's column records, was last reordered or had a column removed: the latest change
+ * of any column's position or removal, which every device reads the same from the same records (UC-34, settleDone).
+ */
+function orderedAt(records: Iterable<LocalItem>): number {
+  let latest = 0;
+  for (const item of records) {
+    const fields = readFieldRecord(item.body)?.fields;
+    latest = Math.max(latest, fields?.position?.t ?? 0, fields?.removedInto?.t ?? 0);
+  }
+  return latest;
 }
 
 /** How many of `items` show in each column of `settled`, by column id. */
@@ -642,8 +660,8 @@ export class Projects {
    * Saves what the vault's projects and boards settle on, so every device and every command finds one project by each
    * key and one column by each name; answers how many records it changed and work items it moved. The projects' numbered
    * names and keys (see `settled`, FR-PJ-13); for each board (UC-30, board-columns.ts), the removed columns that come back
-   * to keep 2, the numbered names of columns sharing one, and the work items that name a removed column, moved where
-   * they show. First, each project's records in and out of the Trash (settleTrashGroup, UC-31): a project another
+   * to keep 2, the numbered names of columns sharing one, the work items that name a removed column, moved where they
+   * show, and the done state of those whose column and done state two devices' changes left apart (UC-34). First, each project's records in and out of the Trash (settleTrashGroup, UC-31): a project another
    * device changed before its deletion reached it comes back whole (FR-SY-27), a record added to it meanwhile joins it in
    * the Trash, and the Inbox never stays there (FR-PJ-03). A full device runs it after a sync brings other devices'
    * changes; an agent device changes nothing of a project or a board (§7), and shows them settled meanwhile. One change of
@@ -783,7 +801,10 @@ export class Projects {
     }
   }
 
-  /** The boards of the projects `held` with a column to restore or number, or work items naming a removed column. */
+  /**
+   * The boards of the projects `held` with a column to restore or number, work items naming a removed column, or work
+   * items whose done state does not match their column.
+   */
   private async unsettledBoards(held: readonly Held[]): Promise<UnsettledBoard[]> {
     const byProject = await this.columnsByProject();
     const boards: UnsettledBoard[] = [];
@@ -793,16 +814,21 @@ export class Projects {
         continue;
       }
       const settled = settleBoard(columns.held);
-      // The work items naming a column that is not on the board, by the column they show in.
+      // The work items naming a column that is not on the board, by the column they show in; moving them settles their
+      // done state too. Of the others, those done out of the last column or open in it (UC-34).
       const strays = new Map<string, string[]>();
+      const undone: string[] = [];
+      const last = settled.columns.at(-1)?.id;
       for (const workItem of await this.workItems.of(item.itemId)) {
         const shown = settled.columnOf(workItem.columnId);
         if (shown !== null && shown !== workItem.columnId) {
           strays.set(shown, [...(strays.get(shown) ?? []), workItem.id]);
+        } else if (shown !== null && (shown === last) !== workItem.done) {
+          undone.push(workItem.id);
         }
       }
-      if (settled.restored.length > 0 || settled.renamed.size > 0 || strays.size > 0) {
-        boards.push({ ...columns, settled, projectId: item.itemId, strays });
+      if (settled.restored.length > 0 || settled.renamed.size > 0 || strays.size > 0 || undone.length > 0) {
+        boards.push({ ...columns, settled, projectId: item.itemId, strays, undone });
       }
     }
     return boards;
@@ -825,11 +851,18 @@ export class Projects {
       }
     }
     const last = board.settled.columns.at(-1)?.id;
+    if (last === undefined) {
+      return changed;
+    }
     for (const [columnId, ids] of board.strays) {
-      if (last !== undefined) {
-        await this.workItems.move(board.projectId, ids, columnId, { lastColumnId: last });
-        changed += ids.length;
-      }
+      await this.workItems.move(board.projectId, ids, columnId, { lastColumnId: last });
+      changed += ids.length;
+    }
+    if (board.undone.length > 0) {
+      changed += await this.workItems.settleDone(board.projectId, board.undone, {
+        lastColumnId: last,
+        orderedAt: orderedAt(board.records.values()),
+      });
     }
     return changed;
   }

@@ -3,6 +3,7 @@ import { isNotePath } from '../notes/entry-names';
 import type { DeletedPermanently } from '../notes/notes';
 import { systemClock, type Clock } from '../platform/clock';
 import type { VaultStore } from '../storage/vault-store';
+import { readFieldRecord } from '../sync/field-merge';
 import { ItemChangedError, type ItemChangeInput, type PermanentDeletion } from '../sync/sync-engine';
 import type { LocalItem } from '../sync/sync-items';
 import { TrashEntryInProjectError, TrashEntryNotFoundError, type TrashEntry } from '../trash/trash';
@@ -13,7 +14,14 @@ import {
   AGENT_CANNOT_USE_TRASH,
   AGENT_TASKS_IN_ITS_PROJECTS,
 } from '../vault/project-content-keys';
-import type { BoardWorkItems, ColumnWorkItem, SettledBoard } from './board-columns';
+import {
+  ColumnNotFoundError,
+  placeColumn,
+  type BoardWorkItems,
+  type ColumnWorkItem,
+  type LastColumnChange,
+  type SettledBoard,
+} from './board-columns';
 import type { HeldWorkItems, ProjectWorkItems, WorkItemsTarget } from './project-deletion';
 import { ProjectNotFoundError } from './project-names';
 import { changeRecord, deletedWithProject, DELETION_MARK, readProjectRecord, WORK_ITEM_KIND } from './project-records';
@@ -76,6 +84,17 @@ export interface EditTask {
   removeLinks?: readonly string[];
   /** The key or identifier of the normal project it moves to, at the end of its board's first column (FR-TK-08). */
   project?: string;
+}
+
+/**
+ * Where a task moves on its board (UC-34 step 2, FR-TK-10), in any view: a column and a place in it. What is absent
+ * stays: its own column, and the end of the column.
+ */
+export interface MoveTask {
+  /** The identifier of a column of the task's board. */
+  column?: string;
+  /** Its place among the column's other tasks, 0 for the first; past the last, the last. */
+  index?: number;
 }
 
 /** A task deleted to the Trash (UC-50 for a task): it as it was, and when. */
@@ -239,9 +258,8 @@ export class WorkItems {
     this.board = {
       of: (projectId) => this.columnItems(projectId),
       move: (projectId, ids, columnId, board) => this.moveInBoard(projectId, ids, columnId, board.lastColumnId),
-      // AF-04 of UC-30, which column is last changing: the tasks done and reopened by it, and the issues closed and
-      // reopened, come with UC-34, UC-36 and UC-63. Until then nothing changes, and a task keeps its state where it is.
-      lastColumnChanged: () => Promise.resolve(),
+      lastColumnChanged: (projectId, change) => this.oneAtATime(() => this.lastColumnChangedNow(projectId, change)),
+      settleDone: (projectId, ids, board) => this.oneAtATime(() => this.settleDoneNow(projectId, ids, board)),
     };
     this.project = {
       held: (projectId) => this.heldBy(projectId),
@@ -596,6 +614,9 @@ export class WorkItems {
         }
         throw error;
       }
+      if (held.record.completedAt === null && typeof changes.completedAt === 'number') {
+        await this.completed([id]);
+      }
       const task = await this.task(id);
       if (task === null) {
         throw new TaskNotFoundError();
@@ -603,6 +624,122 @@ export class WorkItems {
       return task;
     }
   }
+
+  /**
+   * Moves the task `id` on its board (UC-34 steps 2 and 3, FR-TK-10), whichever view moved it (FR-TK-09): to the column
+   * `to.column` names, its own when absent, at the place `to.index` among the column's other tasks, the end when absent.
+   * It takes a position between its new neighbours', so only it changes; when they leave no room, the column is numbered
+   * again (as UC-30 places columns). Moved within its column, only its position is written; into another, its column,
+   * position and done state, written together so its done state stays with its column through a merge: done from now in
+   * the last column (FR-TK-11), open in any other (FR-TK-12). Moved to its own place, nothing is saved.
+   * ColumnNotFoundError for a column not on its board; TaskNotFoundError without it. An agent device moves its
+   * projects' tasks, which are all it holds (§7).
+   */
+  moveTask(id: string, to: MoveTask = {}): Promise<Task> {
+    return this.oneAtATime(() =>
+      this.changeTask(id, async (held) => {
+        const settled = await this.options.projects().settledColumns(held.record.project);
+        const columnId = to.column ?? settled.columnOf(held.record.column);
+        if (columnId === null || !settled.columns.some((column) => column.id === columnId)) {
+          throw new ColumnNotFoundError();
+        }
+        return { changes: await this.placeChanges(held, settled, columnId, to.index) };
+      }),
+    );
+  }
+
+  /**
+   * Ticks the task `id` (UC-34 AF-01, UC-36 step 2, FR-TK-11), from a list, a table or a card: to the end of its board's
+   * last column, done from now. Done already, in the last column, nothing changes.
+   */
+  completeTask(id: string): Promise<Task> {
+    return this.oneAtATime(() =>
+      this.changeTask(id, async (held) => {
+        const settled = await this.options.projects().settledColumns(held.record.project);
+        const last = settled.columns.at(-1);
+        if (last === undefined) {
+          throw new ColumnNotFoundError();
+        }
+        if (settled.columnOf(held.record.column) !== last.id) {
+          return { changes: await this.placeChanges(held, settled, last.id) };
+        }
+        return { changes: held.record.completedAt === null ? this.doneChanges(held, true) : {} };
+      }),
+    );
+  }
+
+  /**
+   * Unticks the task `id` (UC-34 AF-02, FR-TK-12): out of its board's last column, to the end of the first, open. Open
+   * already, out of the last column, nothing changes.
+   */
+  reopenTask(id: string): Promise<Task> {
+    return this.oneAtATime(() =>
+      this.changeTask(id, async (held) => {
+        const settled = await this.options.projects().settledColumns(held.record.project);
+        const first = settled.columns[0];
+        if (first === undefined) {
+          throw new ColumnNotFoundError();
+        }
+        if (settled.columnOf(held.record.column) === settled.columns.at(-1)?.id) {
+          return { changes: await this.placeChanges(held, settled, first.id) };
+        }
+        return { changes: held.record.completedAt === null ? {} : this.doneChanges(held, false) };
+      }),
+    );
+  }
+
+  /**
+   * What moving `held` to `index` among the other tasks of the column `columnId` of `settled` writes (the end when
+   * absent): its position, and, in another column, the column and its done state; none at its own place. The other
+   * tasks of the column are numbered again first when its neighbours leave no room.
+   */
+  private async placeChanges(
+    held: Held,
+    settled: SettledBoard,
+    columnId: string,
+    index?: number,
+  ): Promise<Record<string, unknown>> {
+    const shown = this.shownIn(await this.heldIn(held.record.project), settled, columnId);
+    const others = shown.filter(({ item }) => item.itemId !== held.item.itemId);
+    const at = Math.max(0, Math.min(index ?? others.length, others.length));
+    const same = settled.columnOf(held.record.column) === columnId;
+    if (same && shown[at]?.item.itemId === held.item.itemId) {
+      return {};
+    }
+    const place = placeColumn(
+      others.map(({ item, record }) => ({ id: item.itemId, position: record.position })),
+      at,
+    );
+    for (const other of others) {
+      const position = place.others.get(other.item.itemId);
+      if (position !== undefined) {
+        await this.change(other, { position });
+      }
+    }
+    if (same) {
+      return { position: place.position };
+    }
+    const last = settled.columns.at(-1)?.id;
+    return { column: columnId, position: place.position, ...this.doneChanges(held, columnId === last) };
+  }
+
+  /**
+   * What makes `held` done, in the last column, or open out of it (FR-TK-11, FR-TK-12, §4.11 CompletedAt): when it was
+   * done kept while it stays done, now when it becomes done. The one place a work item's done or closed state is decided
+   * on a move: an issue's close reason, *completed* on entering and cleared on leaving, comes here with UC-63 (FR-IS-04,
+   * FR-IS-05).
+   */
+  private doneChanges({ record }: Held, inLast: boolean): Record<string, unknown> {
+    return { completedAt: inLast ? (record.completedAt ?? this.clock.now().getTime()) : null };
+  }
+
+  /**
+   * The tasks `ids` became done here, moved or ticked into the last column, or the column they are in made last (UC-34
+   * AF-03, FR-TK-15): where UC-35 and UC-36 make a repeating task's next occurrence in the first column, keeping one open
+   * occurrence at a time (UC-36 AF-01). Settling a done state another device's change left apart (settleDone) does not
+   * come here: several devices settle at once. Until a task can repeat (UC-35), none does, and nothing more is made.
+   */
+  private readonly completed: (ids: readonly string[]) => Promise<void> = () => Promise.resolve();
 
   /**
    * Deletes the task `id` to the Trash (UC-50 for a task, FR-TR-01): on its own, an entry of its own, not marked as its
@@ -884,7 +1021,11 @@ export class WorkItems {
   // UC-30's seam ------------------------------------------------------------------------------------------------------
 
   private async columnItems(projectId: string): Promise<ColumnWorkItem[]> {
-    return (await this.heldIn(projectId)).map(({ item, record }) => ({ id: item.itemId, columnId: record.column }));
+    return (await this.heldIn(projectId)).map(({ item, record }) => ({
+      id: item.itemId,
+      columnId: record.column,
+      done: record.completedAt !== null,
+    }));
   }
 
   /** `held` in the order their board shows them: by the column they show in, first to last, then by position. */
@@ -905,14 +1046,98 @@ export class WorkItems {
     const staying = held.filter(({ item }) => !ids.includes(item.itemId));
     let position = this.endOf(staying, settled, columnId);
     const now = this.clock.now().getTime();
+    const completed: string[] = [];
     for (const each of this.inBoardOrder(
       held.filter(({ item }) => ids.includes(item.itemId)),
       settled,
     )) {
       const completedAt = columnId === lastColumnId ? (each.record.completedAt ?? now) : null;
       await this.change(each, { column: columnId, position, completedAt });
+      if (each.record.completedAt === null && completedAt !== null) {
+        completed.push(each.item.itemId);
+      }
       position += 1;
     }
+    await this.completed(completed);
+  }
+
+  /**
+   * Which column is last changed here (UC-30 AF-04), the board's change saved: the tasks showing in the new last column
+   * `change.to` are done from now, and those in the old one `change.from` open again, each kept as it is when it is so
+   * already (FR-TK-11, FR-TK-12). Only their done state is written; each is made again when a sync changed it meanwhile.
+   */
+  private async lastColumnChangedNow(projectId: string, change: LastColumnChange): Promise<void> {
+    const settled = await this.options.projects().settledColumns(projectId);
+    const completed = await this.changeEach(projectId, (held) => {
+      const shown = settled.columnOf(held.record.column);
+      if (shown === change.to && held.record.completedAt === null) {
+        return this.doneChanges(held, true);
+      }
+      return shown === change.from && held.record.completedAt !== null ? this.doneChanges(held, false) : null;
+    });
+    await this.completed(completed);
+  }
+
+  /** BoardWorkItems.settleDone (UC-34's postcondition): see there. */
+  private async settleDoneNow(
+    projectId: string,
+    ids: readonly string[],
+    { lastColumnId, orderedAt }: { lastColumnId: string; orderedAt: number },
+  ): Promise<number> {
+    const settled = await this.options.projects().settledColumns(projectId);
+    let saved = 0;
+    for (const held of (await this.heldIn(projectId)).filter(({ item }) => ids.includes(item.itemId))) {
+      const inLast = settled.columnOf(held.record.column) === lastColumnId;
+      if (inLast === (held.record.completedAt !== null)) {
+        continue;
+      }
+      // Done from when it entered its column, or from when its column became last, whichever came later: what every
+      // device reads from the same records, so two settling at once write one time.
+      const entered = readFieldRecord(held.item.body)?.fields.column?.t ?? held.record.createdAt;
+      try {
+        await this.change(held, { completedAt: inLast ? Math.max(entered, orderedAt) : null });
+        saved += 1;
+      } catch (error) {
+        // Changed meanwhile, on this device or by a sync: the next settling reads it as it is now.
+        if (!(error instanceof ItemChangedError)) {
+          throw error;
+        }
+      }
+    }
+    return saved;
+  }
+
+  /**
+   * Saves, for each work item of the project, the changes `decide` makes of it (none when null), made again over it as it
+   * is when a sync changed it meanwhile: the ids of those it made done.
+   */
+  private async changeEach(
+    projectId: string,
+    decide: (held: Held) => Record<string, unknown> | null,
+  ): Promise<string[]> {
+    const done: string[] = [];
+    for (const first of await this.heldIn(projectId)) {
+      let held: Held | undefined = first;
+      for (let tries = 1; held !== undefined; tries++) {
+        const changes = decide(held);
+        if (changes === null) {
+          break;
+        }
+        try {
+          await this.change(held, changes);
+          if (held.record.completedAt === null && typeof changes.completedAt === 'number') {
+            done.push(held.item.itemId);
+          }
+          break;
+        } catch (error) {
+          if (!(error instanceof ItemChangedError) || tries >= CHANGE_TRIES) {
+            throw error;
+          }
+          held = (await this.heldIn(projectId)).find(({ item }) => item.itemId === first.item.itemId);
+        }
+      }
+    }
+    return done;
   }
 
   // UC-31's seam ------------------------------------------------------------------------------------------------------
