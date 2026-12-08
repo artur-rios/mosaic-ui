@@ -1,4 +1,4 @@
-import { changeRecord, type BoardWorkItems, type ColumnWorkItem } from '@mosaic/core';
+import { changeRecord, type BoardWorkItems, type ColumnWorkItem, type ProjectWorkItems } from '@mosaic/core';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -12,7 +12,9 @@ import { BoardScreen } from './BoardScreen';
 // in the board's header opens a form with the project's name and key, each refusal said by its field (AF-01, AF-02);
 // when the project's key changes, here or on another device, the board follows it to its new address. UC-30: columns
 // are added (not at 8, AF-01), renamed (each refusal said by the name, AF-03), moved by dragging or by keyboard, and
-// removed (not at 2, AF-02), the board asking where a column's work items go when it holds some.
+// removed (not at 2, AF-02), the board asking where a column's work items go when it holds some. UC-31: Delete in the
+// header asks to confirm, and where the project's work items go when it holds some, then the Inbox's board opens; the
+// Inbox offers no Delete (AF-01), and Cancel changes nothing (AF-03).
 
 let device: ProjectsDevice;
 
@@ -266,6 +268,12 @@ describe('BoardScreen renaming its project (UC-29)', () => {
       moveColumn: () => Promise.resolve(false),
       removeColumn: () => Promise.resolve(false),
       clearColumnProblem: () => undefined,
+      deletion: null,
+      deleting: false,
+      deleteProblem: null,
+      askDelete: () => Promise.resolve(),
+      deleteProject: () => Promise.resolve(null),
+      cancelDelete: () => undefined,
       forget: () => undefined,
     }));
     render(<BoardScreen store={store} projectKey="home" />);
@@ -561,6 +569,12 @@ describe('BoardScreen managing its columns (UC-30)', () => {
       moveColumn: () => Promise.resolve(false),
       removeColumn: () => Promise.resolve(false),
       clearColumnProblem: () => undefined,
+      deletion: null,
+      deleting: false,
+      deleteProblem: null,
+      askDelete: () => Promise.resolve(),
+      deleteProject: () => Promise.resolve(null),
+      cancelDelete: () => undefined,
       forget: () => undefined,
     }));
 
@@ -571,5 +585,176 @@ describe('BoardScreen managing its columns (UC-30)', () => {
     expect(screen.getByRole('alert').textContent).toBe(
       'A board keeps at least 2 columns: add one before removing another.',
     );
+  });
+});
+
+/** The work items deleting a project finds (UC-31): `count` in the project `holder`, recording where they went. */
+function holdingWorkItems(count: number) {
+  const went: string[] = [];
+  let holder = '';
+  const workItems: ProjectWorkItems = {
+    held: (projectId) => Promise.resolve({ workItems: projectId === holder ? count : 0, milestones: 0 }),
+    move: (from, target) => {
+      went.push(`${from}>${target.projectId}`);
+      return Promise.resolve();
+    },
+    trash: (projectId) => {
+      went.push(`${projectId}>trash`);
+      return Promise.resolve();
+    },
+    trashedWith: () => Promise.resolve([]),
+  };
+  return {
+    workItems,
+    went,
+    hold: (projectId: string) => {
+      holder = projectId;
+    },
+  };
+}
+
+function showDeleting(projectKey: string) {
+  const store = createBoardStore({ projects: () => device.projects, sync: null });
+  const onDeleted = vi.fn<(inboxKey: string | null) => void>();
+  render(<BoardScreen store={store} projectKey={projectKey} onDeleted={onDeleted} />);
+  return { store, onDeleted };
+}
+
+async function askDelete() {
+  await userEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+  return screen.findByRole('alertdialog');
+}
+
+describe('BoardScreen deleting its project (UC-31)', () => {
+  it('given a project without work items, when Delete is confirmed, then it goes to the Trash and the Inbox opens (AF-02)', async () => {
+    // Arrange
+    await device.makeInbox();
+    await device.projects.create({ kind: 'Normal', name: 'Home' });
+    const { onDeleted } = showDeleting('home');
+    const dialog = await askDelete();
+
+    // Act
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+
+    // Assert
+    expect(within(dialog).getByRole('heading').textContent).toBe('Delete the project “Home”?');
+    expect(dialog.textContent).toContain('It goes to the Trash with its board for 30 days');
+    expect(within(dialog).queryByRole('radio')).toBeNull();
+    await expect.poll(() => onDeleted.mock.calls).toEqual([['inbox']]);
+    expect((await device.projects.trashEntries()).map((entry) => entry.path)).toEqual(['Home']);
+  });
+
+  it('given the Delete question, when cancelled, then nothing changes and the board stays (AF-03)', async () => {
+    // Arrange
+    await device.makeInbox();
+    await device.projects.create({ kind: 'Normal', name: 'Home' });
+    const { onDeleted } = showDeleting('home');
+    const dialog = await askDelete();
+
+    // Act
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+
+    // Assert
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Home', level: 1 })).toBeTruthy();
+    expect(onDeleted).not.toHaveBeenCalled();
+    expect((await device.projects.list()).map((project) => project.key)).toEqual(['inbox', 'home']);
+  });
+
+  it("given the Inbox's board, when shown, then it offers no Delete (AF-01)", async () => {
+    // Arrange
+    await device.makeInbox();
+
+    // Act
+    showDeleting('inbox');
+
+    // Assert
+    expect(await screen.findByRole('heading', { name: 'Inbox', level: 1 })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Rename' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+  });
+
+  it('given a normal project holding tasks, when Delete is asked, then it asks where they go, the Inbox first; deleting them with it, they go to the Trash', async () => {
+    // Arrange
+    const fake = holdingWorkItems(3);
+    device.close();
+    device = await projectsDevice({ projectWorkItems: fake.workItems });
+    await device.makeInbox();
+    const home = await device.projects.create({ kind: 'Normal', name: 'Home' });
+    fake.hold(home.id);
+    const { onDeleted } = showDeleting('home');
+    const dialog = await askDelete();
+    const group = within(dialog).getByRole('radiogroup', { name: 'The project holds 3 tasks' });
+    const suggested = within(group).getByRole<HTMLInputElement>('radio', { name: 'Move them to the Inbox' }).checked;
+
+    // Act
+    await userEvent.click(within(group).getByRole('radio', { name: 'Delete them with it' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+
+    // Assert
+    expect(suggested).toBe(true);
+    await expect.poll(() => onDeleted.mock.calls).toEqual([['inbox']]);
+    expect(fake.went).toEqual([`${home.id}>trash`]);
+  });
+
+  it('given an issue project holding issues and another issue project, when they are moved to it, then they go there first', async () => {
+    // Arrange
+    const fake = holdingWorkItems(2);
+    device.close();
+    device = await projectsDevice({ projectWorkItems: fake.workItems });
+    await device.makeInbox();
+    const app = await device.projects.create({ kind: 'Issue', name: 'Mosaic app', key: 'app' });
+    const api = await device.projects.create({ kind: 'Issue', name: 'Mosaic api', key: 'api' });
+    await device.projects.create({ kind: 'Issue', name: 'Docs', key: 'docs' });
+    fake.hold(app.id);
+    showDeleting('app');
+    const dialog = await askDelete();
+
+    // Act
+    await userEvent.click(within(dialog).getByRole('radio', { name: 'Move them to another issue project' }));
+    await userEvent.selectOptions(within(dialog).getByLabelText('Issue project'), 'Mosaic api (api)');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+
+    // Assert
+    await expect.poll(() => fake.went).toEqual([`${app.id}>${api.id}`]);
+  });
+
+  it('given an issue project holding issues and no other issue project, when Delete is asked, then it says they go with it (AF-04)', async () => {
+    // Arrange
+    const fake = holdingWorkItems(2);
+    device.close();
+    device = await projectsDevice({ projectWorkItems: fake.workItems });
+    await device.makeInbox();
+    const app = await device.projects.create({ kind: 'Issue', name: 'Mosaic app', key: 'app' });
+    fake.hold(app.id);
+    showDeleting('app');
+
+    // Act
+    const dialog = await askDelete();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+
+    // Assert
+    expect(dialog.textContent).toContain(
+      'The project holds 2 issues: there is no other issue project to move them to, so they are deleted with it.',
+    );
+    expect(within(dialog).queryByRole('radio')).toBeNull();
+    await expect.poll(() => fake.went).toEqual([`${app.id}>trash`]);
+  });
+
+  it('given a refusal, when deleting, then the board says why as an alert', async () => {
+    // Arrange
+    await device.projects.create({ kind: 'Normal', name: 'Home' });
+    showDeleting('home');
+    await screen.findByRole('heading', { name: 'Home', level: 1 });
+    await device.storage.delete('mosaic.vault-keys');
+
+    // Act
+    await userEvent.click(screen.getByRole('button', { name: 'Delete' }));
+
+    // Assert
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      "The vault's keys are not on this device: unlock the vault to delete a project.",
+    );
+    expect(screen.queryByRole('alertdialog')).toBeNull();
   });
 });

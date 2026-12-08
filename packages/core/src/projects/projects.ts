@@ -837,10 +837,11 @@ export class Projects {
   /**
    * What deleting the project with the key or identifier `keyOrId` asks about (UC-31 step 2, FR-PJ-10): the work items
    * and milestones it holds, and where they can move: the Inbox for a normal project, the other issue projects for an
-   * issue project, none when there is no other (AF-04). ProjectNotFoundError without it; InboxNotDeletableError for the
-   * Inbox, which is never deleted (AF-01).
+   * issue project, none when there is no other (AF-04). AgentDeviceRefusedError on an agent device (AF-05);
+   * ProjectNotFoundError without it; InboxNotDeletableError for the Inbox, which is never deleted (AF-01).
    */
   async deletion(keyOrId: string): Promise<ProjectDeletion> {
+    await this.options.keys.requireFullDevice(AGENT_CANNOT_DELETE_PROJECTS);
     const projects = await this.list();
     const project = projects.find((each) => each.key === keyOrId || each.id === keyOrId);
     if (project === undefined) {

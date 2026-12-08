@@ -9,7 +9,8 @@ import { ProjectsScreen } from './ProjectsScreen';
 
 // UC-28 on screen: the projects list with each project's kind, key and open work items (step 1, FR-PJ-09), the New
 // project form with the kind, the name and the key suggested from it (step 2), its refusals saying why (AF-01 to AF-03),
-// and the new project's board opened (step 4).
+// and the new project's board opened (step 4). UC-31: a project deleted here that another device changed meanwhile came
+// back, which the list says, naming that device (FR-SY-27).
 
 let device: ProjectsDevice;
 
@@ -173,6 +174,8 @@ describe('ProjectsScreen', () => {
       load: () => Promise.resolve(),
       suggestKey: () => Promise.resolve(''),
       create: () => Promise.resolve(null),
+      cameBack: [],
+      clearCameBack: () => undefined,
       forget: () => undefined,
     }));
 
@@ -191,5 +194,46 @@ describe('ProjectsScreen', () => {
 
     // Assert
     expect(screen.getByText('Projects need a vault: sign in to a server and create or unlock it.')).toBeTruthy();
+  });
+});
+
+describe('ProjectsScreen and projects that came back (UC-31, FR-SY-27)', () => {
+  it.each([
+    [
+      [{ name: 'Home', by: 'Phone' }],
+      '“Home” came back from the Trash: Phone changed it before the deletion reached it.',
+    ],
+    [
+      [
+        { name: 'Home', by: 'Phone' },
+        { name: 'Work', by: 'Laptop' },
+      ],
+      '2 projects came back from the Trash: another device changed them before the deletion reached it.',
+    ],
+  ])('given %j came back, when shown, then it says so; dismissed, it is gone', async (cameBack, text) => {
+    // Arrange
+    const clearCameBack = vi.fn();
+    const store = createStore<ProjectsState>()(() => ({
+      available: true,
+      projects: [],
+      loadProblem: null,
+      creating: false,
+      createProblem: null,
+      load: () => Promise.resolve(),
+      suggestKey: () => Promise.resolve(''),
+      create: () => Promise.resolve(null),
+      cameBack,
+      clearCameBack,
+      forget: () => undefined,
+    }));
+    render(<ProjectsScreen store={store} onOpen={() => undefined} />);
+
+    // Act
+    const notice = screen.getByRole('status', { name: 'Came back' });
+    await userEvent.click(within(notice).getByRole('button', { name: 'Dismiss' }));
+
+    // Assert
+    expect(notice.textContent).toContain(text);
+    expect(clearCameBack).toHaveBeenCalledOnce();
   });
 });

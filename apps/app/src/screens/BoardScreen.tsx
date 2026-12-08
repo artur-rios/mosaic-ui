@@ -1,9 +1,12 @@
 import {
+  heldInWords,
   MAX_BOARD_COLUMNS,
   MIN_BOARD_COLUMNS,
   suggestedMoveTarget,
   type BoardColumn,
+  type DeleteProject,
   type Project,
+  type ProjectDeletion,
 } from '@mosaic/core';
 import { useEffect, useId, useState } from 'react';
 import { useStore } from 'zustand';
@@ -86,6 +89,124 @@ function RenameProjectForm({
         </button>
       </div>
     </form>
+  );
+}
+
+/**
+ * Deleting the project (UC-31): the question to confirm, and, when it holds work items or milestones, where they go
+ * (step 2): a normal project's tasks to the Inbox, suggested, or the Trash with it; an issue project's issues and
+ * milestones to another issue project, or the Trash, which is the only way when there is no other (AF-04).
+ */
+function DeleteProjectDialog({
+  store,
+  deletion,
+  onDeleted,
+}: {
+  store: StoreApi<BoardState>;
+  deletion: ProjectDeletion;
+  onDeleted?: (inboxKey: string | null) => void;
+}) {
+  const deleting = useStore(store, (state) => state.deleting);
+  const problem = useStore(store, (state) => state.deleteProblem);
+  const deleteProject = useStore(store, (state) => state.deleteProject);
+  const cancelDelete = useStore(store, (state) => state.cancelDelete);
+  const { project, held, moveTargets } = deletion;
+  const holds = held.workItems + held.milestones > 0 ? heldInWords(project.kind, held) : null;
+  const canMove = project.kind === 'Normal' || moveTargets.length > 0;
+  const [where, setWhere] = useState<'move' | 'trash'>(canMove ? 'move' : 'trash');
+  const [moveTo, setMoveTo] = useState(moveTargets[0]?.id ?? '');
+  const targetId = useId();
+
+  async function confirm() {
+    const choice: DeleteProject =
+      holds === null
+        ? {}
+        : where === 'trash'
+          ? { workItems: 'trash' }
+          : project.kind === 'Normal'
+            ? { workItems: 'move' }
+            : { workItems: 'move', moveTo };
+    const deleted = await deleteProject(choice);
+    if (deleted !== null) {
+      onDeleted?.(deleted.inbox);
+    }
+  }
+
+  return (
+    <div
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby="project-delete-title"
+      aria-describedby="project-delete-description"
+      className="shell-dialog"
+    >
+      <h2 id="project-delete-title">Delete the project “{project.name}”?</h2>
+      <p id="project-delete-description">
+        It goes to the Trash with its board for 30 days, and can be restored from there.
+      </p>
+      {holds === null ? null : canMove ? (
+        <fieldset role="radiogroup" aria-label={`The project holds ${holds}`}>
+          <legend>The project holds {holds}</legend>
+          <label>
+            <input
+              type="radio"
+              name="project-delete-where"
+              checked={where === 'move'}
+              onChange={() => {
+                setWhere('move');
+              }}
+            />
+            {project.kind === 'Normal' ? 'Move them to the Inbox' : 'Move them to another issue project'}
+          </label>
+          {project.kind === 'Issue' && where === 'move' ? (
+            <div className="field">
+              <label htmlFor={targetId}>Issue project</label>
+              <select
+                id={targetId}
+                value={moveTo}
+                onChange={(event) => {
+                  setMoveTo(event.target.value);
+                }}
+              >
+                {moveTargets.map((target) => (
+                  <option key={target.id} value={target.id}>
+                    {target.name} ({target.key})
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : null}
+          <label>
+            <input
+              type="radio"
+              name="project-delete-where"
+              checked={where === 'trash'}
+              onChange={() => {
+                setWhere('trash');
+              }}
+            />
+            Delete them with it
+          </label>
+        </fieldset>
+      ) : (
+        <p>The project holds {holds}: there is no other issue project to move them to, so they are deleted with it.</p>
+      )}
+      {problem === null ? null : <p role="alert">{problem}</p>}
+      <div className="shell-dialog-actions">
+        <button type="button" onClick={cancelDelete}>
+          Cancel
+        </button>
+        <button
+          type="button"
+          disabled={deleting}
+          onClick={() => {
+            void confirm();
+          }}
+        >
+          Delete
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -341,16 +462,20 @@ function BoardColumnItem({
  * (FR-VW-02). The cards come with the work items (UC-32 to UC-34). Rename in its header renames the project or gives it
  * another key (UC-29); once its key changes, here or on another device, `onKeyChanged` takes the board to its new
  * address, the old key addressing nothing. New column adds a column before the last one, until the board has 8 (UC-30,
- * AF-01), and each column is renamed, moved or removed from its own actions.
+ * AF-01), and each column is renamed, moved or removed from its own actions. Delete puts the project in the Trash with
+ * its board (UC-31), once confirmed; `onDeleted` then takes the screen to the Inbox's board. The Inbox has no Delete
+ * (AF-01).
  */
 export function BoardScreen({
   store,
   projectKey,
   onKeyChanged,
+  onDeleted,
 }: {
   store: StoreApi<BoardState>;
   projectKey: string;
   onKeyChanged?: (key: string) => void;
+  onDeleted?: (inboxKey: string | null) => void;
 }) {
   const available = useStore(store, (state) => state.available);
   const opened = useStore(store, (state) => state.opened);
@@ -361,6 +486,9 @@ export function BoardScreen({
   const columnProblem = useStore(store, (state) => state.columnProblem);
   const addColumn = useStore(store, (state) => state.addColumn);
   const clearColumnProblem = useStore(store, (state) => state.clearColumnProblem);
+  const deletion = useStore(store, (state) => state.deletion);
+  const deleteProblem = useStore(store, (state) => state.deleteProblem);
+  const askDelete = useStore(store, (state) => state.askDelete);
   const [renaming, setRenaming] = useState(false);
   const [adding, setAdding] = useState(false);
 
@@ -421,6 +549,23 @@ export function BoardScreen({
         >
           Rename
         </button>
+      )}
+      {project.inbox ? null : (
+        <button
+          type="button"
+          onClick={() => {
+            void askDelete();
+          }}
+        >
+          Delete
+        </button>
+      )}
+      {deletion === null ? (
+        deleteProblem === null ? null : (
+          <p role="alert">{deleteProblem}</p>
+        )
+      ) : (
+        <DeleteProjectDialog key={deletion.project.id} store={store} deletion={deletion} onDeleted={onDeleted} />
       )}
       {columns.length < MAX_BOARD_COLUMNS ? (
         adding ? (

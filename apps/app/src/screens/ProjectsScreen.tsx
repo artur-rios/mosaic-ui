@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
-import type { ProjectsProblem, ProjectsState } from '../stores/projects-store';
+import type { ProjectCameBack, ProjectsProblem, ProjectsState } from '../stores/projects-store';
 import { ProjectFormField } from './ProjectFormField';
 
 const KIND_NAMES: Readonly<Record<ProjectKind, string>> = { Normal: 'Normal project', Issue: 'Issue project' };
@@ -133,10 +133,19 @@ function NewProjectForm({
   );
 }
 
+/** The projects deleted here that came back because another device changed them meanwhile (UC-31, FR-SY-27). */
+function describeCameBack(cameBack: readonly ProjectCameBack[]): string {
+  const [only] = cameBack;
+  return cameBack.length === 1 && only !== undefined
+    ? `“${only.name}” came back from the Trash: ${only.by} changed it before the deletion reached it.`
+    : `${String(cameBack.length)} projects came back from the Trash: another device changed them before the deletion reached it.`;
+}
+
 /**
  * The projects (UC-28): each with its kind, key and open work items, the Inbox first, then by name (step 1, FR-PJ-09),
  * and creating one, normal or issue, with a name and a key suggested from it (step 2); a refusal says why, by its field
- * (AF-01 to AF-03), or of the device (AF-04), and a project created opens its board (step 4).
+ * (AF-01 to AF-03), or of the device (AF-04), and a project created opens its board (step 4). A project deleted here
+ * that another device changed meanwhile came back whole, which it says, naming that device (UC-31, FR-SY-27).
  */
 export function ProjectsScreen({ store, onOpen }: { store: StoreApi<ProjectsState>; onOpen: (key: string) => void }) {
   const available = useStore(store, (state) => state.available);
@@ -144,6 +153,8 @@ export function ProjectsScreen({ store, onOpen }: { store: StoreApi<ProjectsStat
   const loadProblem = useStore(store, (state) => state.loadProblem);
   const createProblem = useStore(store, (state) => state.createProblem);
   const load = useStore(store, (state) => state.load);
+  const cameBack = useStore(store, (state) => state.cameBack);
+  const clearCameBack = useStore(store, (state) => state.clearCameBack);
   const [adding, setAdding] = useState(false);
 
   useEffect(() => {
@@ -164,6 +175,14 @@ export function ProjectsScreen({ store, onOpen }: { store: StoreApi<ProjectsStat
       <h1 id="projects-heading">Projects</h1>
       {createProblem?.field === null ? <p role="alert">{createProblem.message}</p> : null}
       {loadProblem === null ? null : <p role="alert">{PROBLEMS[loadProblem.kind]}</p>}
+      {cameBack.length === 0 ? null : (
+        <div role="status" aria-label="Came back" className="projects-came-back">
+          <p>{describeCameBack(cameBack)}</p>
+          <button type="button" onClick={clearCameBack}>
+            Dismiss
+          </button>
+        </div>
+      )}
       {adding ? (
         <NewProjectForm
           store={store}

@@ -1011,8 +1011,21 @@ describe('createAppContext: managing devices (UC-14)', () => {
   it('given a vault, when an entry is restored from the Trash, then the notes read the vault folder again, and signing out forgets the Trash (UC-51)', async () => {
     // Arrange
     const tree = vi.fn(() => Promise.resolve({ name: '', path: '', folders: [], files: [] }));
+    const deleted = new Date('2027-01-14T09:00:00.000Z');
     const notes = {
-      trashEntries: () => Promise.resolve([]),
+      // The Trash finds the entry first: the notes' and the projects' entries are one list (UC-31).
+      trashEntries: () =>
+        Promise.resolve([
+          {
+            id: 'n1',
+            kind: 'note',
+            path: 'Plan.md',
+            trashedAt: deleted,
+            files: ['Plan.md'],
+            folders: [],
+            items: [{ itemId: 'n1', kind: 'note', path: 'Plan.md' }],
+          },
+        ]),
       restore: () =>
         Promise.resolve({
           id: 'n1',

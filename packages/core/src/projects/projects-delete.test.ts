@@ -359,7 +359,7 @@ describe('Projects.delete and the Inbox (UC-31 AF-01, UC-50 AF-03, FR-PJ-03)', (
 });
 
 describe('Projects.delete on an agent device (UC-31 AF-05, System Requirements Document §7)', () => {
-  it('given an agent device, when it deletes a project, then it is refused and nothing goes to the Trash', async () => {
+  it('given an agent device, when it asks to delete a project or deletes it, then it is refused and nothing goes to the Trash', async () => {
     // Arrange
     const { vault, clock } = await setUp();
     const laptop = await device(vault, clock);
@@ -372,12 +372,13 @@ describe('Projects.delete on an agent device (UC-31 AF-05, System Requirements D
     await agent.engine.sync();
 
     // Act
+    const asking = agent.projects.deletion('home');
     const deleting = agent.projects.delete('home');
 
     // Assert
-    await expect(deleting).rejects.toEqual(
-      new AgentDeviceRefusedError('An agent device cannot delete projects. Use a full device.'),
-    );
+    const refusal = new AgentDeviceRefusedError('An agent device cannot delete projects. Use a full device.');
+    await expect(asking).rejects.toEqual(refusal);
+    await expect(deleting).rejects.toEqual(refusal);
     expect((await trashTimesOf(agent, home.id)).every(([, at]) => at === null)).toBe(true);
   });
 

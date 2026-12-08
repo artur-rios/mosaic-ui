@@ -8,8 +8,12 @@ import {
   RecordStoreSyncItems,
   storedKeyRing,
   SyncEngine,
+  Notes,
+  VaultInbox,
   VaultKeyStore,
   type BoardWorkItems,
+  type ProjectWorkItems,
+  type RemoteChange,
   type SyncState,
 } from '@mosaic/core';
 import {
@@ -21,9 +25,21 @@ import {
   unlockedVault,
 } from '@mosaic/core/testing';
 
-/** A sync whose finished syncs the test announces. */
+/** A sync whose finished syncs, and other devices' changes heard, the test announces. */
 export class FakeProjectsSync {
   private readonly listeners = new Set<(state: SyncState) => void>();
+  private readonly changes = new Set<(change: RemoteChange) => void>();
+
+  onRemoteChange(listener: (change: RemoteChange) => void) {
+    this.changes.add(listener);
+    return () => this.changes.delete(listener);
+  }
+
+  heard(change: RemoteChange) {
+    for (const listener of this.changes) {
+      listener(change);
+    }
+  }
 
   subscribe(listener: (state: SyncState) => void) {
     this.listeners.add(listener);
@@ -39,19 +55,25 @@ export class FakeProjectsSync {
 
 export interface ProjectsDevice {
   projects: Projects;
+  /** The device's notes, over the same items and sync: its Trash holds both (UC-31). */
+  notes: Notes;
   engine: SyncEngine;
   storage: MemorySecureStorage;
+  /** Makes the vault's Inbox (FR-PJ-03), as unlocking does. */
+  makeInbox: () => Promise<void>;
   close: () => void;
 }
 
 /**
  * A device holding the vault's keys, or, with `agent`, an agent device's keys only; its boards' work items are
- * `workItems`, none when absent, until tasks (UC-32) and issues (UC-61) exist.
+ * `workItems`, and its projects' `projectWorkItems` (UC-31), none when absent, until tasks (UC-32) and issues (UC-61)
+ * exist.
  */
 export async function projectsDevice({
   agent = false,
   workItems,
-}: { agent?: boolean; workItems?: BoardWorkItems } = {}): Promise<ProjectsDevice> {
+  projectWorkItems,
+}: { agent?: boolean; workItems?: BoardWorkItems; projectWorkItems?: ProjectWorkItems } = {}): Promise<ProjectsDevice> {
   const vault = await unlockedVault();
   const storage = new MemorySecureStorage();
   if (agent) {
@@ -60,7 +82,8 @@ export async function projectsDevice({
     await new VaultKeyStore(storage).save(vault.keys);
   }
   const { store, close } = await createMemoryRecordStore();
-  const items = new RecordStoreSyncItems(store, { vault: new MemoryVaultStore(), trash: new MemoryVaultStore() });
+  const folder = new MemoryVaultStore();
+  const items = new RecordStoreSyncItems(store, { vault: folder, trash: new MemoryVaultStore() });
   const keys = new ProjectContentKeys({
     storage: () => Promise.resolve(storage),
     uploads: () => Promise.resolve(new RecordStoreContentKeyUploads(store)),
@@ -78,9 +101,18 @@ export async function projectsDevice({
       sync: engine,
       keys,
       ...(workItems === undefined ? {} : { workItems }),
+      ...(projectWorkItems === undefined ? {} : { projectWorkItems }),
+    }),
+    notes: new Notes({
+      vault: () => Promise.resolve(folder),
+      items: () => Promise.resolve(items),
+      sync: engine,
+      settings: () => Promise.resolve(store),
     }),
     engine,
     storage,
+    makeInbox: () =>
+      new VaultInbox({ keys, items: () => Promise.resolve(items), sync: engine }).ensure().then(() => undefined),
     close,
   };
 }

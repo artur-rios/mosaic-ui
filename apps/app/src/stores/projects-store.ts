@@ -9,10 +9,12 @@ import {
   ProjectNameRequiredError,
   ProjectNameReservedError,
   ProjectNameTakenError,
+  PROJECT_RECORD_KINDS,
   VaultLockedError,
   type CreateProject,
   type Project,
   type Projects,
+  type RemoteChange,
   type SyncState,
 } from '@mosaic/core';
 import { createStore, type StoreApi } from 'zustand/vanilla';
@@ -32,6 +34,15 @@ export interface ProjectFormProblem {
 /** Why a project was not created (AF-01 to AF-04). */
 export type CreateProjectProblem = ProjectFormProblem;
 
+/**
+ * A project deleted here that came back whole because another device changed it, or one of its records, before the
+ * deletion reached it (UC-31, FR-SY-27): its name now, and the device that changed it.
+ */
+export interface ProjectCameBack {
+  name: string;
+  by: string;
+}
+
 export interface ProjectsState {
   /** Whether there are projects here: not without a vault to sync, until UC-54 lets a vault be kept on the device. */
   available: boolean;
@@ -42,6 +53,10 @@ export interface ProjectsState {
   creating: boolean;
   /** Why the last project was not created. */
   createProblem: CreateProjectProblem | null;
+  /** The projects that came back since the notice was last dismissed, each once. */
+  cameBack: ProjectCameBack[];
+  /** The notice of the projects that came back was dismissed. */
+  clearCameBack: () => void;
   /** Reads the projects (step 1). */
   load: () => Promise<void>;
   /** The key suggested for `name` (step 2); empty when none can be made from it. */
@@ -55,6 +70,8 @@ export interface ProjectsState {
 /** The part of sync the list follows: a finished sync may have brought other devices' projects. */
 export interface ProjectsSyncSource {
   subscribe(listener: (state: SyncState) => void): () => void;
+  /** Told of every change of another device applied here: a project's records may have come back (UC-31). */
+  onRemoteChange?(listener: (change: RemoteChange) => void): () => void;
 }
 
 export interface ProjectsStoreOptions {
@@ -103,17 +120,46 @@ export function projectProblemOf(error: unknown, words: ProjectFormWords): Proje
 /**
  * The projects list and creating a project on screen (UC-28). Read again whenever a sync finished: what another device
  * created shows, and two projects two devices created offline with one name or key are settled, the younger numbered
- * (Projects.settle), so every device and the CLI address one project by each key.
+ * (Projects.settle), so every device and the CLI address one project by each key. A project deleted here that another
+ * device changed meanwhile comes back whole once settled, and the list says so, naming that device (UC-31, FR-SY-27).
  */
 export function createProjectsStore({ projects, sync }: ProjectsStoreOptions): StoreApi<ProjectsState> {
   // Only the latest reading started may show; forgetting outdates every reading under way.
   let readings = 0;
+  // The records heard coming back, by the device that changed them, until the sync that brought them settled.
+  const heard = new Map<string, string>();
+
+  /** Says which projects the records heard brought back: those out of the Trash now, each once. */
+  async function sayCameBack(service: Projects): Promise<void> {
+    const records = [...heard];
+    heard.clear();
+    const came: ProjectCameBack[] = [];
+    const seen = new Set<string>();
+    for (const [itemId, by] of records) {
+      const project = await service.projectOf(itemId).catch(() => null);
+      if (project !== null && !seen.has(project.id)) {
+        seen.add(project.id);
+        came.push({ name: project.name, by });
+      }
+    }
+    if (came.length > 0) {
+      store.setState((state) => ({
+        cameBack: [...state.cameBack.filter((each) => !came.some((one) => one.name === each.name)), ...came],
+      }));
+    }
+  }
+
   const store = createStore<ProjectsState>()((set, get) => ({
     available: projects !== null,
     projects: null,
     loadProblem: null,
     creating: false,
     createProblem: null,
+    cameBack: [],
+
+    clearCameBack() {
+      set({ cameBack: [] });
+    },
 
     async load() {
       if (projects === null) {
@@ -159,7 +205,8 @@ export function createProjectsStore({ projects, sync }: ProjectsStoreOptions): S
 
     forget() {
       readings += 1;
-      set({ projects: null, loadProblem: null, creating: false, createProblem: null });
+      heard.clear();
+      set({ projects: null, loadProblem: null, creating: false, createProblem: null, cameBack: [] });
     },
   }));
   // A finished sync may have brought other devices' projects: those created with a name or key taken here are settled.
@@ -170,11 +217,18 @@ export function createProjectsStore({ projects, sync }: ProjectsStoreOptions): S
       return;
     }
     lastSynced = at;
-    void projects()
+    const service = projects();
+    void service
       .settle()
       // Locked meanwhile, or the records unreadable: the next sync settles them.
       .catch(() => 0)
+      .then(() => sayCameBack(service))
       .then(() => store.getState().load());
+  });
+  sync?.onRemoteChange?.((change) => {
+    if (change.cameBack && PROJECT_RECORD_KINDS.has(change.kind)) {
+      heard.set(change.itemId, change.by);
+    }
   });
   return store;
 }

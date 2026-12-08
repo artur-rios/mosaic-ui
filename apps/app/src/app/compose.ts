@@ -156,15 +156,18 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     web: services.platform === 'web',
     onSavedToVault: () => void notes.getState().refresh(),
   });
-  // The Trash (UC-51): read again whenever a sync brought other devices' deletions; what is restored shows in the tree.
-  const trash = createTrashStore({
-    notes: services.notes,
-    sync: services.sync,
-    onRestored: () => void notes.getState().refresh(),
-  });
   // The projects and the board open (UC-28): read again whenever a sync brought other devices' projects.
   const projects = createProjectsStore({ projects: services.projects, sync: services.sync });
   const board = createBoardStore({ projects: services.projects, sync: services.sync });
+  // The Trash (UC-51): read again whenever a sync brought other devices' deletions; what is restored shows in the tree,
+  // and a project restored (UC-31) in the projects.
+  const trash = createTrashStore({
+    notes: services.notes,
+    projects: services.projects,
+    sync: services.sync,
+    onRestored: () => void notes.getState().refresh(),
+    onProjectsChanged: () => void projects.getState().load(),
+  });
   // The vault's search (UC-22): the web version's covers only the notes the browser has downloaded (AF-02).
   const search = createSearchStore({ notes: services.notes, web: services.platform === 'web' });
   // Once the device holds no session, the sign-in screens start over rather than lead on to the vault as they did.
