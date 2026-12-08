@@ -201,7 +201,8 @@ export class WorkItems {
       contentKeyId: project.contentKeyId,
       body: writeWorkItemRecord(record, at),
     });
-    return this.taskOf({ item, record }, settled, await this.notePaths());
+    // As read back, so it is what every device reads of it.
+    return this.taskOf({ item, record: readWorkItemRecord(item.body) ?? record }, settled, await this.notePaths());
   }
 
   /**

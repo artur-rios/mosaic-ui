@@ -95,6 +95,7 @@ import {
   renameColumn,
 } from './commands/project-column';
 import { formatSync, formatSyncStatus, syncNow, syncStatus } from './commands/sync';
+import { createTask, formatTaskCreated, formatTasks, listTasks } from './commands/task';
 import {
   deleteFromTrash,
   emptyTrash,
@@ -1298,6 +1299,106 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     )
     .action(async (given: string) => {
       output.result(await listColumns(services, warnOf, { project: given }), formatColumns);
+    });
+
+  const task = program
+    .command('task')
+    .description("the vault's tasks: created in a project or the Inbox, and listed (UC-32)");
+  const repeated = (value: string, previous: string[]) => [...previous, value];
+
+  task
+    .command('create')
+    .description("create a task at the end of its board's first column, then sync once (UC-32)")
+    .argument('<title>', 'its title: 1 to 200 characters')
+    .option('--project <key>', 'the key of the normal project it goes in; the Inbox when absent')
+    .option('--description <markdown>', 'its description, in Markdown')
+    .option('--description-file <path>', 'a file holding its description, in Markdown')
+    .option('--start <date>', 'its start date, YYYY-MM-DD')
+    .option('--due <date>', 'its due date, YYYY-MM-DD')
+    .option('--due-time <time>', 'its due time on the due date, HH:MM; needs --due')
+    .option('--tag <tag>', 'a tag, repeated for each', repeated, [] as string[])
+    .option('--estimate <sessions>', 'its estimate in Pomodoro sessions: a whole number of 1 or more')
+    .option(
+      '--link <note>',
+      "a note's path in the vault, with or without .md, repeated for each",
+      repeated,
+      [] as string[],
+    )
+    .option('--subtask <text>', 'a line of its checklist, repeated for each, in order', repeated, [] as string[])
+    .addHelpText(
+      'after',
+      [
+        '',
+        'It syncs once first, so the board is the one every device left, then once more to upload the task; unreachable,',
+        'the task is created here and uploads at the next `mosaic sync`, a warning saying so. Dates are days of the',
+        'calendar, in no time zone; the start date cannot be after the due date. An issue project holds issues, not tasks.',
+        'A linked note that does not exist is offered for creation at a terminal; otherwise, or with --no-input, it is',
+        'refused. An agent device creates tasks in its projects only, and links no notes.',
+        '',
+        'Examples:',
+        '  mosaic task create "Call the bank"',
+        '  mosaic task create "Paint the hall" --project home --due 2026-12-12 --due-time 18:00 --tag diy',
+        '  mosaic task create "Plan the trip" --link Travel/Lisbon --subtask "Book flights" --subtask "Book a hotel" --json',
+      ].join('\n'),
+    )
+    .action(
+      async (
+        title: string,
+        options: {
+          project?: string;
+          description?: string;
+          descriptionFile?: string;
+          start?: string;
+          due?: string;
+          dueTime?: string;
+          tag: string[];
+          estimate?: string;
+          link: string[];
+          subtask: string[];
+        },
+      ) => {
+        const { input } = program.opts<{ input: boolean }>();
+        output.result(
+          await createTask(services, warnOf, {
+            title,
+            ...(options.project === undefined ? {} : { project: options.project }),
+            ...(options.description === undefined ? {} : { description: options.description }),
+            ...(options.descriptionFile === undefined ? {} : { descriptionFile: options.descriptionFile }),
+            ...(options.start === undefined ? {} : { start: options.start }),
+            ...(options.due === undefined ? {} : { due: options.due }),
+            ...(options.dueTime === undefined ? {} : { dueTime: options.dueTime }),
+            ...(options.estimate === undefined ? {} : { estimate: options.estimate }),
+            tags: options.tag,
+            links: options.link,
+            subtasks: options.subtask,
+            input,
+          }),
+          formatTaskCreated,
+        );
+      },
+    );
+
+  task
+    .command('list')
+    .description('list the tasks, project by project and column by column, after one sync (UC-32)')
+    .option('--project <key>', "only this project's tasks")
+    .addHelpText(
+      'after',
+      [
+        '',
+        'It syncs once first; unreachable, it lists the tasks as this device last synced them, a warning saying so. An',
+        "agent device lists its projects' tasks.",
+        '',
+        'Examples:',
+        '  mosaic task list',
+        '  mosaic task list --project home --json',
+      ].join('\n'),
+    )
+    .action(async (options: { project?: string }) => {
+      output.result(
+        await listTasks(services, warnOf, options.project === undefined ? {} : { project: options.project }),
+        formatTasks,
+      );
     });
 
   const trash = program

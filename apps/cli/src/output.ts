@@ -143,6 +143,17 @@ const CODE_EXIT: Readonly<Record<string, number>> = {
   'column-not-found': EXIT_CODES.usage,
   'column-move-to-itself': EXIT_CODES.usage,
   'column-position-invalid': EXIT_CODES.usage,
+  'task-title-required': EXIT_CODES.usage,
+  'task-title-too-long': EXIT_CODES.usage,
+  'task-date-invalid': EXIT_CODES.usage,
+  'task-time-invalid': EXIT_CODES.usage,
+  'task-due-date-required': EXIT_CODES.usage,
+  'task-start-after-due': EXIT_CODES.usage,
+  'task-estimate-invalid': EXIT_CODES.usage,
+  'subtask-text-required': EXIT_CODES.usage,
+  'linked-note-not-found': EXIT_CODES.usage,
+  'task-project-not-normal': EXIT_CODES.usage,
+  'task-inbox-not-found': EXIT_CODES.usage,
   'remote-content-key-taken': EXIT_CODES.remoteRefused,
 };
 

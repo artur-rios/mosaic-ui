@@ -25,6 +25,7 @@ import {
 } from '@mosaic/core/testing';
 import { describe, expect, it } from 'vitest';
 
+import { makeInbox } from './commands/project';
 import { DataFolderUnusableError } from './platform/errors';
 import { EXIT_CODES } from './output';
 import { run } from './program';
@@ -1910,38 +1911,38 @@ describe('mosaic note (UC-18)', () => {
   });
 });
 
-describe('mosaic project (UC-28 to UC-31)', () => {
-  /** A signed-in full device holding the vault's keys, over a remote that holds them wrapped. */
-  async function projectServices() {
-    const vault = await unlockedVault();
-    const storage = new MemorySecureStorage();
-    await new DeviceSessionStore(storage).save({
-      accountId: 'account',
-      deviceId: 'c0ffee00-0000-4000-8000-000000000001',
-      accessToken: 'access-1',
-      accessTokenExpiresAt: '2999-01-01T00:00:00Z',
-      renewalToken: 'renewal-1',
-      renewalTokenExpiresAt: '2999-01-01T00:00:00Z',
-    });
-    await new VaultKeyStore(storage).save(vault.keys);
-    const { store } = await createMemoryRecordStore();
-    const services = createFakeServices({
-      sessions: () => ({ renewSession: () => Promise.reject(new SessionEndedError()) }),
-      vaultRemote: () => vault.remote,
-      chooseSecureStorage: () => Promise.resolve({ keychain: 'available', backend: 'keychain', storage }),
-      openDataFolder: () =>
-        Promise.resolve({
-          dataDir: '/home/user/.local/share/mosaic-cli',
-          store,
-          vault: new MemoryVaultStore(),
-          trash: new MemoryVaultStore(),
-          migration: { applied: 0, schemaVersion: 3 },
-          close: () => undefined,
-        }),
-    });
-    return { services, remote: vault.remote };
-  }
+/** A signed-in full device holding the vault's keys, over a remote that holds them wrapped. */
+async function projectServices() {
+  const vault = await unlockedVault();
+  const storage = new MemorySecureStorage();
+  await new DeviceSessionStore(storage).save({
+    accountId: 'account',
+    deviceId: 'c0ffee00-0000-4000-8000-000000000001',
+    accessToken: 'access-1',
+    accessTokenExpiresAt: '2999-01-01T00:00:00Z',
+    renewalToken: 'renewal-1',
+    renewalTokenExpiresAt: '2999-01-01T00:00:00Z',
+  });
+  await new VaultKeyStore(storage).save(vault.keys);
+  const { store } = await createMemoryRecordStore();
+  const services = createFakeServices({
+    sessions: () => ({ renewSession: () => Promise.reject(new SessionEndedError()) }),
+    vaultRemote: () => vault.remote,
+    chooseSecureStorage: () => Promise.resolve({ keychain: 'available', backend: 'keychain', storage }),
+    openDataFolder: () =>
+      Promise.resolve({
+        dataDir: '/home/user/.local/share/mosaic-cli',
+        store,
+        vault: new MemoryVaultStore(),
+        trash: new MemoryVaultStore(),
+        migration: { applied: 0, schemaVersion: 3 },
+        close: () => undefined,
+      }),
+  });
+  return { services, remote: vault.remote };
+}
 
+describe('mosaic project (UC-28 to UC-31)', () => {
   it('given project --help and project create --help, when run, then they list create and list, the kinds and examples', async () => {
     // Act
     const group = await mosaic(['project', '--help']);
@@ -2234,5 +2235,110 @@ describe('mosaic project (UC-28 to UC-31)', () => {
 
     // Assert
     expect(result.exitCode).toBe(EXIT_CODES.usage);
+  });
+});
+
+describe('mosaic task (UC-32)', () => {
+  it('given task --help and task create --help, when run, then they list create and list, the options and examples', async () => {
+    // Act
+    const group = await mosaic(['task', '--help']);
+    const help = await mosaic(['task', 'create', '--help']);
+
+    // Assert
+    expect([group.exitCode, help.exitCode]).toEqual([0, 0]);
+    expect(group.stdout).toContain('create');
+    expect(group.stdout).toContain('list');
+    for (const option of [
+      '--project <key>',
+      '--description <markdown>',
+      '--description-file <path>',
+      '--start <date>',
+      '--due <date>',
+      '--due-time <time>',
+      '--tag <tag>',
+      '--estimate <sessions>',
+      '--link <note>',
+      '--subtask <text>',
+    ]) {
+      expect(help.stdout).toContain(option);
+    }
+    expect(help.stdout).toContain('mosaic task create "Paint the hall" --project home --due 2026-12-12');
+  });
+
+  it('given repeated options, when a task is created and listed with --json, then it has them all and exits 0', async () => {
+    // Arrange
+    const { services } = await projectServices();
+    await makeInbox(services, () => undefined);
+    await mosaic(['project', 'create', '--kind', 'normal', 'Home'], services);
+
+    // Act
+    const created = await mosaic(
+      [
+        'task',
+        'create',
+        'Paint the hall',
+        '--project',
+        'home',
+        '--due',
+        '2026-12-12',
+        '--due-time',
+        '18:30',
+        '--tag',
+        'paint',
+        '--tag',
+        'diy',
+        '--estimate',
+        '3',
+        '--subtask',
+        'Buy paint',
+        '--subtask',
+        'Tape',
+        '--json',
+      ],
+      services,
+    );
+    const inbox = await mosaic(['task', 'create', 'Call the bank'], services);
+    const listed = await mosaic(['task', 'list', '--project', 'home', '--json'], services);
+    const text = await mosaic(['task', 'list'], services);
+
+    // Assert
+    expect([created.exitCode, inbox.exitCode, listed.exitCode, text.exitCode]).toEqual([0, 0, 0, 0]);
+    expect(JSON.parse(created.stdout)).toMatchObject({
+      task: {
+        project: { key: 'home' },
+        column: { name: 'To do' },
+        title: 'Paint the hall',
+        dueDate: '2026-12-12',
+        dueTime: '18:30',
+        tags: ['diy', 'paint'],
+        estimate: 3,
+        subtasks: [
+          { text: 'Buy paint', done: false },
+          { text: 'Tape', done: false },
+        ],
+      },
+      synced: true,
+    });
+    expect(inbox.stdout).toBe('Created the task in Inbox (key inbox), column To do, and uploaded it.\n');
+    expect((JSON.parse(listed.stdout) as { tasks: { title: string }[] }).tasks.map((task) => task.title)).toEqual([
+      'Paint the hall',
+    ]);
+    expect(text.stdout).toBe(
+      ['inbox  To do  -                 Call the bank', 'home   To do  2026-12-12 18:30  Paint the hall', ''].join(
+        '\n',
+      ),
+    );
+  });
+
+  it('given an estimate of 0, when created with --json, then it fails as a usage error saying why (AF-03)', async () => {
+    // Arrange
+    const { services } = await projectServices();
+
+    // Act
+    const result = await mosaic(['task', 'create', 'Call', '--estimate', '0', '--json'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(EXIT_CODES.usage);
+    expect(JSON.parse(result.stderr)).toMatchObject({ error: { code: 'task-estimate-invalid' } });
   });
 });
