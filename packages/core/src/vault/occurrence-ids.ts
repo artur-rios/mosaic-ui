@@ -19,7 +19,9 @@ export async function nextOccurrenceId(contentKey: Uint8Array, completedId: stri
   const sodium = await loadSodium();
   const subkey = sodium.crypto_kdf_derive_from_key(32, NEXT_OCCURRENCE, CONTEXT, contentKey);
   try {
-    return uuidOf(sodium.crypto_generichash(16, new TextEncoder().encode(completedId.toLowerCase()), subkey));
+    // Copied into this realm's Uint8Array, which libsodium checks the message against.
+    const message = Uint8Array.from(new TextEncoder().encode(completedId.toLowerCase()));
+    return uuidOf(sodium.crypto_generichash(16, message, subkey));
   } finally {
     sodium.memzero(subkey);
   }

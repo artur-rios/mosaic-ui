@@ -755,6 +755,7 @@ describe('the board store moving its tasks (UC-34)', () => {
       place: 1,
       of: 2,
       state: null,
+      next: null,
     });
     expect(store.getState().movingTask).toBe(false);
   });
@@ -788,6 +789,46 @@ describe('the board store moving its tasks (UC-34)', () => {
     expect(ticked).toEqual({ 'To do': ['Sand'], Doing: [], Done: ['Paint ✓'] });
     expect(shown(store)).toEqual({ 'To do': ['Sand', 'Paint'], Doing: [], Done: [] });
     expect(store.getState().taskMoved).toMatchObject({ title: 'Paint', place: 2, of: 2, state: 'reopened' });
+  });
+
+  it('given a repeating task, when it is ticked, then the board shows its next occurrence in the first column and says when it is due (UC-36)', async () => {
+    // Arrange
+    const { store, ids } = await homeWith('Paint', 'Water');
+    await device.workItems.editTask(ids[1] ?? '', { dueDate: '2098-01-05' });
+    await device.workItems.setRecurrence(ids[1] ?? '', { kind: 'Schedule', interval: 1, intervalUnit: 'weeks' });
+
+    // Act
+    await store.getState().setTaskDone(ids[1] ?? '', true);
+
+    // Assert
+    expect(shown(store)).toEqual({ 'To do': ['Paint', 'Water'], Doing: [], Done: ['Water ✓'] });
+    const next = store.getState().tasks.get(columnOf(store, 'To do'))?.[1];
+    expect(next?.id).not.toBe(ids[1]);
+    expect(store.getState().taskMoved).toMatchObject({
+      taskId: ids[1],
+      state: 'done',
+      next: { taskId: next?.id, dueDate: '2098-01-12' },
+    });
+  });
+
+  it('given a repeating task, when it is moved into the last column, then its next occurrence is said; reopened and ticked again, no second one is made (AF-01, AF-02)', async () => {
+    // Arrange
+    const { store, ids } = await homeWith('Water');
+    await device.workItems.editTask(ids[0] ?? '', { dueDate: '2098-01-05' });
+    await device.workItems.setRecurrence(ids[0] ?? '', { kind: 'Schedule', interval: 1, intervalUnit: 'weeks' });
+
+    // Act
+    await store.getState().moveTask(ids[0] ?? '', columnOf(store, 'Done'));
+    const moved = store.getState().taskMoved;
+    await store.getState().setTaskDone(ids[0] ?? '', false);
+    const reopened = { board: shown(store), moved: store.getState().taskMoved };
+    await store.getState().setTaskDone(ids[0] ?? '', true);
+
+    // Assert
+    expect(moved).toMatchObject({ state: 'done', next: { dueDate: '2098-01-12' } });
+    expect(reopened.board).toEqual({ 'To do': ['Water', 'Water'], Doing: [], Done: [] });
+    expect(reopened.moved).toMatchObject({ state: 'reopened', next: null });
+    expect(shown(store)).toEqual({ 'To do': ['Water'], Doing: [], Done: ['Water ✓'] });
   });
 
   it('given a locked vault, when a task is moved, then it asks to unlock first, and the board stays', async () => {
