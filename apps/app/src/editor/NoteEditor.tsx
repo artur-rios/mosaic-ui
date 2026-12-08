@@ -5,10 +5,11 @@ import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { Annotation, Compartment, EditorState } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
-import { textChanges, type LinkTargets, type NoteHeading, type WritingMode } from '@mosaic/core';
+import { textChanges, type ChecklistLine, type LinkTargets, type NoteHeading, type WritingMode } from '@mosaic/core';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 
 import type { Theme } from '../theme/theme';
+import { checklistTaskButtons, checklistTasks, makeTaskKeymap } from './checklist-tasks';
 import { diagramExport, diagramPreview, diagramTheme } from './diagram-preview';
 import type { EmbedFiles } from './embeds';
 import { FORMATTING_ACTIONS, type FormattingAction } from './formatting';
@@ -50,6 +51,8 @@ export interface NoteEditorLinks {
   follow: (link: { path: string; subpath: string | null }) => void;
   /** The vault's files, which live preview shows embedded images and PDFs from (UC-23). */
   files?: EmbedFiles;
+  /** Opens the task a link names (UC-37: a checklist line turned into a task); without it, such a link opens nothing. */
+  openTask?: (id: string) => void;
 }
 
 /** How files came to the note (UC-23 step 1): picked, dropped onto the text, or pasted. */
@@ -91,10 +94,18 @@ export interface NoteEditorProps {
   theme?: Theme;
   /** Exports a diagram, given its text (UC-27 step 1); without it, live preview's diagrams offer no export. */
   onExportDiagram?: (source: string) => void;
+  /**
+   * Makes a task of an unticked checklist line (UC-37 step 1): offered beside each in live preview, and by Ctrl+Shift+Enter
+   * on the line at the cursor. Without it, no line offers one.
+   */
+  onMakeTask?: (line: ChecklistLine) => void;
 }
 
-/** What live preview adds to the editor: the formatting (FR-NO-04) and the diagrams (UC-25). */
-const LIVE_PREVIEW = [livePreview, diagramPreview];
+/**
+ * What live preview adds to the editor: the formatting (FR-NO-04), the diagrams (UC-25), and Make a task beside each
+ * checklist line (UC-37).
+ */
+const LIVE_PREVIEW = [livePreview, diagramPreview, checklistTaskButtons];
 
 /** The links' settings for the editor's state: the callbacks read through `callbacks`, so they are always the latest. */
 function linkSettings(
@@ -114,8 +125,28 @@ function linkSettings(
     },
     livePreview: mode === 'live-preview',
     ...(links.files === undefined ? {} : { files: links.files }),
+    ...(links.openTask === undefined
+      ? {}
+      : {
+          openTask: (id: string) => {
+            callbacks.current.links?.openTask?.(id);
+          },
+        }),
   };
   return noteLinks.of(config);
+}
+
+/** Making tasks of checklist lines (UC-37), read through `callbacks`, so it is always the latest; none without one. */
+function taskSettings(offered: boolean, callbacks: { current: { onMakeTask?: (line: ChecklistLine) => void } }) {
+  return checklistTasks.of(
+    offered
+      ? {
+          make: (line) => {
+            callbacks.current.onMakeTask?.(line);
+          },
+        }
+      : null,
+  );
 }
 
 /** The formatting toolbar (FR-NO-06): one tab stop, its buttons reached with the arrow keys, Home and End. */
@@ -194,15 +225,17 @@ export function NoteEditor({
   attach,
   theme = 'light',
   onExportDiagram,
+  onMakeTask,
 }: NoteEditorProps) {
   const parent = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const modes = useRef(new Compartment());
   const linking = useRef(new Compartment());
   const theming = useRef(new Compartment());
-  const callbacks = useRef({ onChange, onBlur, onToggleReading, links, attach, onExportDiagram });
+  const tasking = useRef(new Compartment());
+  const callbacks = useRef({ onChange, onBlur, onToggleReading, links, attach, onExportDiagram, onMakeTask });
   useEffect(() => {
-    callbacks.current = { onChange, onBlur, onToggleReading, links, attach, onExportDiagram };
+    callbacks.current = { onChange, onBlur, onToggleReading, links, attach, onExportDiagram, onMakeTask };
   });
 
   /** Adds `files` and inserts their embeds where the cursor is once they are in the vault (steps 2 and 3). */
@@ -249,9 +282,9 @@ export function NoteEditor({
               },
             },
             ...shortcuts,
-            ...historyKeymap,
-            ...defaultKeymap,
           ]),
+          makeTaskKeymap,
+          keymap.of([...historyKeymap, ...defaultKeymap]),
           markdown({ base: markdownLanguage, extensions: [wikiLinkSyntax] }),
           syntaxHighlighting(markdownStyle),
           linking.current.of(linkSettings(links, mode, callbacks)),
@@ -262,6 +295,7 @@ export function NoteEditor({
           EditorView.contentAttributes.of({ 'aria-label': label, id, spellcheck: 'true' }),
           modes.current.of(mode === 'live-preview' ? LIVE_PREVIEW : []),
           theming.current.of(diagramTheme.of(theme)),
+          tasking.current.of(taskSettings(onMakeTask !== undefined, callbacks)),
           diagramExport.of(
             onExportDiagram === undefined
               ? null
@@ -345,6 +379,11 @@ export function NoteEditor({
     // The callbacks are read through their ref: only what the links resolve against, and the files embeds show (given
     // anew when one changed), reconfigure them.
   }, [mode, links?.source, links?.targets, links?.files]);
+
+  const offersTasks = onMakeTask !== undefined;
+  useEffect(() => {
+    view.current?.dispatch({ effects: tasking.current.reconfigure(taskSettings(offersTasks, callbacks)) });
+  }, [offersTasks]);
 
   useEffect(() => {
     // A theme switch draws the diagrams again in its colors (UC-25 AF-02).

@@ -438,3 +438,64 @@ describe('NoteEditor exporting diagrams (UC-27 step 1)', () => {
     expect(screen.queryByRole('button', { name: 'Export the diagram' })).toBeNull();
   });
 });
+
+describe('NoteEditor checklist lines and tasks (UC-37)', () => {
+  const ID = '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
+
+  it('given a way to make tasks, when Make a task is pressed beside a checklist line in live preview, then its line is given', async () => {
+    // Arrange
+    const onMakeTask = vi.fn();
+    const { content } = show({ text: '# Plans\n- [ ] Buy paint\n', onMakeTask });
+
+    // Act
+    await userEvent.click(screen.getByRole('button', { name: 'Make a task of “Buy paint”' }));
+
+    // Assert
+    expect(onMakeTask).toHaveBeenCalledWith(expect.objectContaining({ line: 1, text: 'Buy paint' }));
+    expect(content.querySelectorAll('.cm-make-task')).toHaveLength(1);
+  });
+
+  it('given edit mode, when shown, then no line offers a task, and Ctrl+Shift+Enter still makes one of the line at the cursor', () => {
+    // Arrange
+    const onMakeTask = vi.fn();
+    const { view } = show({ text: '- [ ] Buy paint', mode: 'edit', onMakeTask });
+    view.dispatch({ selection: EditorSelection.cursor(8) });
+
+    // Act
+    view.contentDOM.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, shiftKey: true, bubbles: true }),
+    );
+
+    // Assert
+    expect(screen.queryByRole('button', { name: /Make a task/u })).toBeNull();
+    expect(onMakeTask).toHaveBeenCalledWith(expect.objectContaining({ line: 0, text: 'Buy paint' }));
+  });
+
+  it('given no way to make tasks, when shown, then no line offers one', () => {
+    // Act
+    show({ text: '- [ ] Buy paint\n' });
+
+    // Assert
+    expect(screen.queryByRole('button', { name: /Make a task/u })).toBeNull();
+  });
+
+  it('given a way to open tasks, when Alt+Enter is pressed on a link to a task, then the task is opened', () => {
+    // Arrange
+    const openTask = vi.fn();
+    const links: NoteEditorLinks = {
+      source: 'Plans.md',
+      targets: new LinkTargets(['Plans.md']),
+      headings: vi.fn(() => Promise.resolve([])),
+      follow: vi.fn(),
+      openTask,
+    };
+    const { view } = show({ text: `- [Buy paint](mosaic://task/${ID})`, links });
+    view.dispatch({ selection: EditorSelection.cursor(5) });
+
+    // Act
+    view.contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', altKey: true, bubbles: true }));
+
+    // Assert
+    expect(openTask).toHaveBeenCalledWith(ID);
+  });
+});

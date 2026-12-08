@@ -27,6 +27,7 @@ import { createTrashStore } from '../stores/trash-store';
 import { createProjectsStore } from '../stores/projects-store';
 import { createBoardStore } from '../stores/board-store';
 import { createTaskEditStore } from '../stores/task-edit-store';
+import { createTaskLinkStore, type TaskLinkState } from '../stores/task-link-store';
 import { createTaskStore } from '../stores/task-store';
 import { createUpdateStore } from '../stores/update-store';
 import { createVaultSetupStore } from '../stores/vault-setup-store';
@@ -54,6 +55,7 @@ function renderApp(
     identity: null,
     onClosed: () => undefined,
   }),
+  taskLink: StoreApi<TaskLinkState> = createTaskLinkStore({ workItems: null, sync: null }),
 ) {
   const values = new Map<string, string>();
   const theme = createThemeStore({
@@ -134,6 +136,7 @@ function renderApp(
           board: createBoardStore({ projects: null, sync: null }),
           tasks: createTaskStore({ workItems: null, notes: null }),
           taskEdit: createTaskEditStore({ workItems: null, notes: null, sync: null }),
+          taskLink,
         },
       }}
     />,
@@ -554,6 +557,47 @@ describe('Making a drawing (UC-26)', () => {
     await vi.waitFor(() => {
       expect(router.state.location.pathname).toBe('/notes');
     });
+  });
+});
+
+describe('Following a link to a task (UC-37)', () => {
+  const ID = '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
+
+  it('given a task found, when its link opens, then its board opens with it, in place of the link', async () => {
+    // Arrange
+    const taskLink = createTaskLinkStore({
+      workItems: () => ({
+        locateTask: () =>
+          Promise.resolve({ state: 'open', task: { id: ID }, project: { key: 'home' } } as unknown as Awaited<
+            ReturnType<import('@mosaic/core').WorkItems['locateTask']>
+          >),
+      }),
+      sync: null,
+    });
+
+    // Act
+    const { router } = renderApp(
+      `/tasks/${ID}`,
+      createUpdateStore(null),
+      createSessionStore(),
+      idleSignOut,
+      undefined,
+      taskLink,
+    );
+
+    // Assert
+    await vi.waitFor(() => {
+      expect(`${router.state.location.pathname}${router.state.location.search}`).toBe(`/projects/home?task=${ID}`);
+    });
+    expect(router.state.historyAction).toBe('REPLACE');
+  });
+
+  it('given no vault, when a link to a task opens, then it says tasks need one', async () => {
+    // Act
+    renderApp(`/tasks/${ID}`);
+
+    // Assert
+    expect(await screen.findByText('Tasks need a vault: sign in to a server and create or unlock it.')).toBeTruthy();
   });
 });
 

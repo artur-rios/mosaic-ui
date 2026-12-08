@@ -1255,3 +1255,21 @@ describe('BoardScreen moving tasks (UC-34)', () => {
     expect(screen.getByRole('alert').textContent).toBe('The task cannot be moved right now. Try again.');
   });
 });
+
+describe('BoardScreen opening a task a link named (UC-37)', () => {
+  it('given a task to open, when the board shows, then the task opens in its dialog', async () => {
+    // Arrange
+    await device.makeInbox();
+    await device.projects.create({ kind: 'Normal', name: 'Home' });
+    const task = await device.workItems.createTask({ project: 'home', title: 'Buy paint' });
+    const store = createBoardStore({ projects: () => device.projects, workItems: () => device.workItems, sync: null });
+    const edits = createTaskEditStore({ workItems: () => device.workItems, notes: () => device.notes, sync: null });
+
+    // Act
+    render(<BoardScreen store={store} taskEditStore={edits} projectKey="home" openTask={task.id} />);
+
+    // Assert
+    const dialog = await screen.findByRole('dialog', { name: 'Task Buy paint' });
+    expect(within(dialog).getByRole('heading', { level: 2 }).textContent).toBe('Edit task');
+  });
+});

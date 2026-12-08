@@ -6,6 +6,7 @@ import type { AccountState } from '../stores/account-store';
 import type { AddDeviceState } from '../stores/add-device-store';
 import type { BoardState } from '../stores/board-store';
 import type { TaskEditState } from '../stores/task-edit-store';
+import type { TaskLinkState } from '../stores/task-link-store';
 import type { TaskState } from '../stores/task-store';
 import type { ChangePassphraseState } from '../stores/change-passphrase-store';
 import type { CloseAccountState } from '../stores/close-account-store';
@@ -68,6 +69,8 @@ export interface AppStores {
   tasks: StoreApi<TaskState>;
   /** Editing a task open from its card (UC-33): its fields, subtasks, links and project, and deleting it. */
   taskEdit: StoreApi<TaskEditState>;
+  /** Following a link to a task (UC-37): looking it up by its id, to open its board with it. */
+  taskLink: StoreApi<TaskLinkState>;
 }
 
 export interface AppContextValue {
