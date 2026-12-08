@@ -478,35 +478,37 @@ saying why. An unreachable server leaves the change waiting with `projects-out-o
 which name no project or column. An agent device cannot change a board (exit 8, `agent-device-refused`).
 
 `mosaic trash list` lists the Trash after one sync (UC-51), the latest deletion first: each note, drawing, file and
-folder deleted, with its deletion date, the days left before it is purged, 30 days after its deletion by this
-computer's calendar ("last day" on the last day, "purged soon" once the 30 days are over and until the daily purge
-runs), and its id. A folder deleted with what was in it is one entry, with how many files and folders went with it,
-and so is a project deleted with its board, its kind `project` and its path its name (`--json`:
-`{"entries":[{"id","kind","path","trashedAt","purgeAt","daysLeft","expired","files","folders","project"}]}`, `files`
-and `folders` the paths that went, `project` only for a project: `{"kind","key","workItems"}`). `mosaic trash restore <entry>` puts one back where it was, named by its id or by the
-path it was deleted from, in any case: the folders it was in are made again when they are gone, a folder comes back
-with everything that went with it, and a file whose name was taken since comes back numbered, `Plan 1.md`, which the
-command says (AF-01). Then it syncs once, and every device moves its copy back; a note's pin stays released
-(`--json`: `{"id","kind","from","path","files","folders","renamed","synced"}`, `renamed` the `{"from","to"}` of each
-file numbered). A project, named by its id or its name, comes back with its board, under a numbered name and key when
-another project took them, which the command says (`--json` adds `"project":{"kind","key","fromKey"}`; `from` and
-`path` are its names before and after); a work item deleted with it comes back with it, and is not restored alone
-(`trash-entry-in-project`). A path or id the Trash does not hold, two entries deleted from the same path, or a file that went with
-a folder (restore the folder) exit 2 (`trash-entry-not-found`, `trash-entry-ambiguous`, `trash-entry-in-folder`). An
-unreachable server lists the Trash as this device last synced it, with a `trash-out-of-date` warning, and leaves a
-restore waiting with a `sync-pending` warning. An agent device cannot use the Trash (exit 8, `agent-device-refused`).
+folder deleted, with its deletion date, the days left before it is purged, 30 days after its deletion by this computer's
+calendar ("last day" on the last day, "purged soon" once the 30 days are over and until the daily purge runs), and its
+id. A folder deleted with what was in it is one entry, with how many files and folders went with it, and so is a project
+deleted with its board, its kind `project` and its path its name (`--json`:
+`{"entries":[{"id","kind","path","trashedAt","purgeAt","daysLeft","expired","files","folders","project"}]}`, `files` and
+`folders` the paths that went, `project` only for a project: `{"kind","key","workItems"}`). `mosaic trash restore
+<entry>` puts one back where it was, named by its id or by the path it was deleted from, in any case: the folders it was
+in are made again when they are gone, a folder comes back with everything that went with it, and a file whose name was
+taken since comes back numbered, `Plan 1.md`, which the command says (AF-01). Then it syncs once, and every device moves
+its copy back; a note's pin stays released (`--json`:
+`{"id","kind","from","path","files","folders","renamed","synced"}`, `renamed` the `{"from","to"}` of each file
+numbered). A project, named by its id or its name, comes back with its board, under a numbered name and key when another
+project took them, which the command says (`--json` adds `"project":{"kind","key","fromKey"}`; `from` and `path` are its
+names before and after); a work item deleted with it comes back with it, and is not restored alone
+(`trash-entry-in-project`). A path or id the Trash does not hold, two entries deleted from the same path, or a file that
+went with a folder (restore the folder) exit 2 (`trash-entry-not-found`, `trash-entry-ambiguous`,
+`trash-entry-in-folder`). An unreachable server lists the Trash as this device last synced it, with a
+`trash-out-of-date` warning, and leaves a restore waiting with a `sync-pending` warning. An agent device cannot use the
+Trash (exit 8, `agent-device-refused`).
 
 `mosaic trash delete <entry>` deletes one entry of the Trash permanently (UC-52), named as `mosaic trash restore` names
-it: a folder goes with everything that went with it, a project with its board. `mosaic trash empty` deletes every
-entry. Nothing comes back from
-either, on any device, so at a terminal each asks first (`[y/N]`; any answer but yes deletes nothing and fails with
-`trash-deletion-cancelled`), and with `--no-input`, or without a terminal, each needs `--yes` (exit 2 otherwise). The
-entry leaves this device's Trash at once; then the command syncs once to send the deletion, and every other device
-deletes it at its next sync (`--json`: `{"id","kind","path","files","folders","synced","restoredElsewhere"}` and
+it: a folder goes with everything that went with it, a project with its board. `mosaic trash empty` deletes every entry.
+Nothing comes back from either, on any device, so at a terminal each asks first (`[y/N]`; any answer but yes deletes
+nothing and fails with `trash-deletion-cancelled`), and with `--no-input`, or without a terminal, each needs `--yes`
+(exit 2 otherwise). The entry leaves this device's Trash at once; then the command syncs once to send the deletion, and
+every other device deletes it at its next sync (`--json`:
+`{"id","kind","path","files","folders","synced","restoredElsewhere"}` and
 `{"entries":[{"id","kind","path"}],"synced","restoredElsewhere"}`). An item another device restored before the deletion
-reached the server comes back instead, its path (a project's name) in `restoredElsewhere`. An unreachable server leaves the deletion
-waiting, out of the Trash here, with a `sync-pending` warning; the next `mosaic sync` sends it. An agent device is
-refused (exit 8, `agent-device-refused`).
+reached the server comes back instead, its path (a project's name) in `restoredElsewhere`. An unreachable server leaves
+the deletion waiting, out of the Trash here, with a `sync-pending` warning; the next `mosaic sync` sends it. An agent
+device is refused (exit 8, `agent-device-refused`).
 
 `mosaic note links <note>` lists a note's links and embeds in order, each with its line and the vault file it leads
 to, resolved as Obsidian resolves it, or that nothing is there (`--json`:

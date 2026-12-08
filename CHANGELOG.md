@@ -571,6 +571,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   work item moved into it offline goes there too, or to the first column. A board merged past 8 columns keeps them,
   one left below 2 gets back the column removed last, and two columns given one name keep it for the older, the newer
   numbered. Work items plug into the board through a seam that holds none until tasks and issues exist.
+- Deleting a project (UC-31): Delete in a project's board asks to confirm, and, when the project holds work items,
+  where they go: a normal project's tasks to the Inbox or the Trash with it, an issue project's issues and milestones
+  to another issue project or the Trash, which is the only way when there is no other issue project. The project goes
+  to the Trash with its columns, its views and its issue counter, one entry there, and the Inbox's board opens; its
+  name and key are free meanwhile, and restoring it from the Trash brings it back whole, under a numbered name and key
+  (`Work 2`, `work-2`) when another project took them. Deleting it permanently, emptying the Trash and the purge take
+  the whole entry. The Inbox cannot be deleted. `mosaic project delete <project>`, with `--tasks inbox|trash` or
+  `--issues <key>|trash` and `--yes`, does the same from the CLI, asking at a terminal and needing `--yes` and the
+  option of the project's kind otherwise (exit 2), and `mosaic trash list|restore|delete|empty` show and handle the
+  project's entry (exit 8 for either on an agent device). A project another device changed, or whose column or view
+  it changed, before the deletion reached it comes back whole, and the projects list says so, naming that device
+  (FR-SY-27); a column added to it offline goes to the Trash with it. Only a full device deletes or restores a project,
+  and the other devices reject an agent device's change that would put a project's records in the Trash. Work items
+  plug into the deletion through a seam that holds none until tasks and issues exist.
 
 ### Changed
 
