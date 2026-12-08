@@ -264,3 +264,16 @@ export function readRecordProject(body: Uint8Array): string | null {
   const project = read(body)?.project;
   return isText(project) ? project : null;
 }
+
+/** The kinds of record a project holds: they go to the Trash, come back from it and are deleted with it (UC-31). */
+const HELD_KINDS: ReadonlySet<string> = new Set([BOARD_COLUMN_KIND, VIEW_KIND, ISSUE_COUNTER_KIND]);
+
+/**
+ * The project whose record holds the item of `kind` and `body`: a column's, a view's or an issue counter's; null for
+ * any other item. A sync sends the permanent deletion of such an item only once its project's went through, and drops
+ * it when its project's was refused; it sends no other change of it once its project was deleted (UC-31, UC-52).
+ * Work items and milestones join with their use cases (UC-32, UC-61).
+ */
+export function holdingProject(kind: string, body: Uint8Array): string | null {
+  return HELD_KINDS.has(kind) ? readRecordProject(body) : null;
+}

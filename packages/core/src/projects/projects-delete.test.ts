@@ -211,6 +211,38 @@ async function names(on: Device): Promise<string[]> {
   return (await on.projects.list()).map((project) => `${project.name}/${project.key}`);
 }
 
+/**
+ * A remote whose uploads and permanent deletions of the items in `held` are refused for now, as when a push stops part
+ * way; emptying `held` lets them through.
+ */
+function gated(remote: Remote) {
+  const held = new Set<string>();
+  const gate = new Proxy(remote, {
+    get(target, property, receiver) {
+      if (property === 'putItem') {
+        return (upload: Parameters<Remote['putItem']>[0]) =>
+          held.has(upload.itemId) ? Promise.reject(new ItemTooLargeError(null, null, false)) : target.putItem(upload);
+      }
+      if (property === 'deleteItem') {
+        return (itemId: string) =>
+          held.has(itemId) ? Promise.reject(new ItemTooLargeError(null, null, false)) : target.deleteItem(itemId);
+      }
+      const value: unknown = Reflect.get(target, property, receiver);
+      return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+    },
+  });
+  return { gate, held };
+}
+
+/** What the remote holds of the project `projectId`, deleted permanently or not: each record's kind and Trash time. */
+async function remoteRecordsOf(vault: UnlockedVault, ids: readonly string[]) {
+  const { changes } = await vault.remote.listChanges(null);
+  return changes
+    .filter((change) => ids.includes(change.itemId) && change.deleted !== true)
+    .map((change) => change.itemId)
+    .sort();
+}
+
 /** A remote whose uploads of the items `waits` names are refused for now, as when a push stops part way. */
 function holding(remote: Remote, waits: (itemId: string) => boolean): Remote {
   return new Proxy(remote, {
@@ -1026,6 +1058,149 @@ describe('Projects deleted across devices (UC-31, UC-50 AF-06, UC-52 AF-04, FR-S
     expect(refused).toContain(home.id);
     expect(await names(laptop)).toEqual(['Home/home']);
     expect((await laptop.projects.board('home'))?.columns).toHaveLength(3);
+  });
+});
+
+describe('Projects restored on one device while deleted permanently on another (UC-31, UC-52 AF-01, AF-04)', () => {
+  /** A project in the Trash of both devices, then restored on the phone and deleted permanently on the laptop. */
+  async function racing() {
+    const { vault, clock } = await setUp();
+    const phoneGate = gated(vault.remote);
+    const laptopGate = gated(vault.remote);
+    const laptop = await device(vault, clock, { name: 'Laptop', remote: laptopGate.gate });
+    const phone = await device(vault, clock, { name: 'Phone', remote: phoneGate.gate });
+    const home = await laptop.projects.create({ kind: 'Normal', name: 'Home' });
+    const ids = (await recordsOf(laptop, home.id)).map((record) => record.itemId);
+    const members = ids.filter((id) => id !== home.id);
+    await laptop.projects.delete('home');
+    await laptop.engine.sync();
+    await phone.engine.sync();
+    await phone.projects.restoreFromTrash(home.id);
+    await laptop.projects.deleteFromTrash(home.id);
+    return { vault, laptop, phone, home, ids, members, phoneGate, laptopGate };
+  }
+
+  /** Both devices sync, then settle, then sync again, as many times as it takes to be still. */
+  async function settleBoth(...devices: Device[]) {
+    for (let round = 0; round < 3; round++) {
+      for (const each of devices) {
+        await each.engine.sync();
+        await each.projects.settle();
+        await each.engine.sync();
+      }
+    }
+  }
+
+  it("given the phone's restoring of the record reaching the server first and of its columns after the laptop's deletion, when both sync, then the whole project is back on both", async () => {
+    // Arrange
+    const { vault, laptop, phone, ids, members, phoneGate } = await racing();
+    for (const member of members) {
+      phoneGate.held.add(member);
+    }
+    await phone.engine.push();
+
+    // Act: the laptop sends its deletion without hearing of the restoring first; the phone's columns follow.
+    await laptop.engine.push();
+    phoneGate.held.clear();
+    await settleBoth(phone, laptop);
+
+    // Assert
+    for (const each of [laptop, phone]) {
+      expect(await names(each)).toEqual(['Home/home']);
+      expect((await each.projects.board('home'))?.columns.map((column) => column.name)).toEqual([
+        'To do',
+        'Doing',
+        'Done',
+      ]);
+      expect(await each.projects.trashEntries()).toEqual([]);
+    }
+    expect(await remoteRecordsOf(vault, ids)).toEqual([...ids].sort());
+  });
+
+  it('given the laptop hearing of the restoring before it sends its deletion, when both sync, then the whole project is back on both', async () => {
+    // Arrange
+    const { laptop, phone, members, phoneGate } = await racing();
+    for (const member of members) {
+      phoneGate.held.add(member);
+    }
+    await phone.engine.push();
+
+    // Act
+    await laptop.engine.sync();
+    phoneGate.held.clear();
+    await settleBoth(phone, laptop);
+
+    // Assert
+    for (const each of [laptop, phone]) {
+      expect((await each.projects.board('home'))?.columns).toHaveLength(3);
+    }
+  });
+
+  it("given the laptop's deletion of the record reaching the server first and of its columns after the phone's restoring, when both sync, then nothing of the project is left anywhere", async () => {
+    // Arrange
+    const { vault, laptop, phone, ids, members, laptopGate } = await racing();
+    for (const member of members) {
+      laptopGate.held.add(member);
+    }
+    await laptop.engine.push();
+
+    // Act: the phone sends its restoring without hearing of the deletion first; the laptop's columns follow.
+    await phone.engine.push();
+    laptopGate.held.clear();
+    await settleBoth(laptop, phone);
+
+    // Assert
+    expect(await remoteRecordsOf(vault, ids)).toEqual([]);
+    for (const each of [laptop, phone]) {
+      expect(await names(each)).toEqual([]);
+      expect(await each.projects.trashEntries()).toEqual([]);
+      expect(await recordsOf(each, ids[0] ?? '')).toEqual([]);
+      expect(await each.items.countPending()).toBe(0);
+    }
+  });
+
+  it('given the laptop offline when it deleted the project permanently, when the phone restored the record first and the queued deletion is sent, then its columns are kept and the project is whole on both', async () => {
+    // Arrange: the laptop deletes while the server cannot be reached, which queues every deletion (UC-52 AF-01); the
+    // phone's restoring of the record reaches the server, and of its columns not yet.
+    const { vault, laptop, phone, ids, members, phoneGate, laptopGate } = await racing();
+    for (const id of ids) {
+      laptopGate.held.add(id);
+    }
+    await laptop.engine.push();
+    for (const member of members) {
+      phoneGate.held.add(member);
+    }
+    await phone.engine.push();
+
+    // Act: the laptop is back, and sends what it queued before hearing of the restoring.
+    laptopGate.held.clear();
+    await laptop.engine.push();
+    phoneGate.held.clear();
+    await settleBoth(laptop, phone);
+
+    // Assert
+    for (const each of [laptop, phone]) {
+      expect((await each.projects.board('home'))?.columns).toHaveLength(3);
+    }
+    expect(await remoteRecordsOf(vault, ids)).toEqual([...ids].sort());
+  });
+
+  it("given only the project's record deleted before the device stopped, when its records are read, then the Trash lists nothing broken and they wait for the purge", async () => {
+    // Arrange
+    const { vault, clock } = await setUp();
+    const laptop = await device(vault, clock);
+    const home = await laptop.projects.create({ kind: 'Normal', name: 'Home' });
+    await laptop.projects.delete('home');
+    await laptop.engine.sync();
+
+    // Act: as if it stopped between the record and its members.
+    await laptop.engine.deletePermanently(home.id);
+    await laptop.engine.sync();
+
+    // Assert
+    expect(await laptop.projects.trashEntries()).toEqual([]);
+    expect(await laptop.projects.list()).toEqual([]);
+    expect((await laptop.items.ofKind(BOARD_COLUMN_KIND)).every((column) => column.trashedAt !== null)).toBe(true);
   });
 });
 

@@ -1009,7 +1009,7 @@ export class Projects {
   /**
    * Deletes the project `projectId` in the Trash permanently (UC-52 step 2 for a project, FR-TR-04): every record and
    * work item of its entry leaves the Trash at once and waits to be deleted from the remote at the next sync, itself
-   * last. Its content key stays: a work item deleted on its own before may still be restored into another project
+   * first, the others once its deletion went through (SyncEngine). Its content key stays: a work item deleted on its own before may still be restored into another project
    * (UC-51 AF-05), which needs it to be read. TrashEntryNotFoundError when it is not in the Trash;
    * AgentDeviceRefusedError on an agent device.
    */
@@ -1020,8 +1020,11 @@ export class Projects {
       if (entry === undefined) {
         throw new TrashEntryNotFoundError(projectId);
       }
+      // The project's record first: its columns, views and counter are deleted from the remote only once its deletion
+      // went through, and kept when another device's restoring of it came first (UC-52 AF-04): never half of it.
+      const records = [...entry.items].sort((a, b) => Number(b.itemId === projectId) - Number(a.itemId === projectId));
       let waiting = 0;
-      for (const { itemId } of entry.items) {
+      for (const { itemId } of records) {
         const deleted = await this.options.sync.deletePermanently(itemId);
         waiting += deleted !== null && !deleted.removed ? 1 : 0;
       }

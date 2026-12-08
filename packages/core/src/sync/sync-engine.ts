@@ -20,6 +20,7 @@ import type { LiveConnection, Unsubscribe } from '../remotes/live-connection';
 import type { ItemRevision, Remote } from '../remotes/remote';
 import { randomUuid } from '../vault/content-keys';
 import { conflictCopyDate, conflictCopyPath } from '../notes/conflict-copies';
+import { holdingProject } from '../projects/project-records';
 import { freeEntryName } from '../notes/entry-names';
 import { decryptItem, encryptItem, encryptedItemSize, ItemUnreadableError, type ItemPlaintext } from './item-envelope';
 import { BUILT_IN_ITEM_KINDS, mergeItems, mergeTrashedAt, overruledDeletion, type ItemKinds } from './item-merge';
@@ -1212,6 +1213,8 @@ export class SyncEngine {
       if (queued.length === 0) {
         return;
       }
+      // A project's records after the projects: their deletions wait for the project's (UC-31).
+      queued.sort((a, b) => Number(heldBy(a) !== null) - Number(heldBy(b) !== null));
       for (const item of queued) {
         tried.add(item.itemId);
         if ((await this.upload(ring, device, item, work)) === 'stop') {
@@ -1224,6 +1227,24 @@ export class SyncEngine {
   /** Uploads one queued item; 'stop' when no other upload can succeed now (the account's quota or subscription). */
   private async upload(ring: ContentKeyRing, device: SigningDevice, queued: LocalItem, work: Work) {
     let local: LocalItem | null = queued;
+    const holder = heldBy(queued);
+    if (holder !== null) {
+      // A project's column, view or counter goes with its project, never without it (UC-31, UC-52 AF-04).
+      const project = await (await this.options.items()).get(holder);
+      if (queued.deleting === true && project !== null) {
+        // Its permanent deletion is sent once the project's went through: while that waits, so does this one; when it
+        // was refused, as another device restored the project first, this one is dropped and the record kept.
+        if (project.deleting !== true) {
+          await this.dropDeletion(queued);
+        }
+        return 'next';
+      }
+      if (queued.deleting !== true && project === null) {
+        // The project was deleted permanently: no change of its records is sent, and they go when the deletion of
+        // each comes, or the purge's.
+        return 'next';
+      }
+    }
     if (local.deleting === true && local.base?.trashedAt != null) {
       // The remote holds the item in the Trash, as this device last had it: the deletion is sent (UC-52 step 2).
       return this.sendDeletion(local, work);
@@ -1293,6 +1314,23 @@ export class SyncEngine {
       return 'next';
     }
     return 'next';
+  }
+
+  /**
+   * Drops the permanent deletion waiting for `local`, whose project's deletion was refused (UC-31, UC-52 AF-04): it stays
+   * as it is, in the Trash, out of it once the restoring of it comes; a move to the Trash not sent yet still is.
+   */
+  private async dropDeletion(local: LocalItem): Promise<void> {
+    const items = await this.options.items();
+    await this.locked(local.itemId, async () => {
+      const now = await items.get(local.itemId);
+      if (now?.deleting !== true) {
+        return;
+      }
+      const kept: LocalItem = { ...now, pending: now.base?.trashedAt == null, failure: null };
+      delete kept.deleting;
+      await items.put(kept);
+    });
   }
 
   /**
@@ -1517,6 +1555,11 @@ export class SyncEngine {
  * for the Trash, is not. A drawing's or a file's merge base keeps only its name and the hash of its body, which its body
  * now is compared with; one kept before that hash was is taken, restored here, for the restoring alone.
  */
+/** The project holding `item`, whose deletion and changes go with that project's (holdingProject); null for others. */
+function heldBy(item: LocalItem): string | null {
+  return holdingProject(item.kind, item.body);
+}
+
 async function changedHere(local: LocalItem): Promise<boolean> {
   if (!VAULT_FILE_KINDS.has(local.kind) || !local.pending || local.deleting === true || local.trashedAt !== null) {
     return false;
