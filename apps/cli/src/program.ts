@@ -97,6 +97,7 @@ import {
 import { formatSync, formatSyncStatus, syncNow, syncStatus } from './commands/sync';
 import {
   addSubtask,
+  completeTask,
   createTask,
   deleteTask,
   editTask,
@@ -104,12 +105,15 @@ import {
   formatTaskChanged,
   formatTaskCreated,
   formatTaskDeleted,
+  formatTaskMoved,
   formatTasks,
   formatTaskShown,
   listTasks,
   moveSubtask,
+  moveTask,
   removeSubtask,
   renameSubtask,
+  reopenTask,
   setSubtaskDone,
   showTask,
 } from './commands/task';
@@ -1622,6 +1626,71 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     .addHelpText('after', subtaskHelp(['Examples:', '  mosaic task subtask remove 3f2a 2 --json', '']))
     .action(async (given: string, line: string) => {
       output.result(await removeSubtask(services, warnOf, { task: given, subtask: line }), formatSubtaskChanged);
+    });
+
+  task
+    .command('move')
+    .description('move a task to another column of its board or another place in its column, then sync once (UC-34)')
+    .argument(...taskArgument)
+    .option('--column <name>', 'the column it moves to, by its name, ignoring case; its own when absent')
+    .option('--to <position>', 'its place in the column: 1 for the first; the end when absent')
+    .addHelpText(
+      'after',
+      taskHelp([
+        "A task in the board's last column is done, and one moved out of it is open again. Only its column, place and",
+        "done state are written. An agent device moves its projects' tasks.",
+        '',
+        'Examples:',
+        '  mosaic task move 3f2a --column Doing --to 1',
+        '  mosaic task move 3f2a --to 3 --json',
+        '',
+      ]),
+    )
+    .action(async (given: string, options: { column?: string; to?: string }) => {
+      output.result(
+        await moveTask(services, warnOf, {
+          task: given,
+          ...(options.column === undefined ? {} : { column: options.column }),
+          ...(options.to === undefined ? {} : { to: options.to }),
+        }),
+        formatTaskMoved,
+      );
+    });
+
+  task
+    .command('done')
+    .description("mark a task done: to the end of its board's last column, then sync once (UC-34)")
+    .argument(...taskArgument)
+    .addHelpText(
+      'after',
+      taskHelp([
+        "A task done already, in the last column, stays where it is. An agent device marks its projects' tasks done.",
+        '',
+        'Examples:',
+        '  mosaic task done 3f2a',
+        '',
+      ]),
+    )
+    .action(async (given: string) => {
+      output.result(await completeTask(services, warnOf, { task: given }), formatTaskMoved);
+    });
+
+  task
+    .command('reopen')
+    .description("reopen a done task: out of its board's last column to the end of the first, then sync once (UC-34)")
+    .argument(...taskArgument)
+    .addHelpText(
+      'after',
+      taskHelp([
+        "A task open already, out of the last column, stays where it is. An agent device reopens its projects' tasks.",
+        '',
+        'Examples:',
+        '  mosaic task reopen 3f2a --json',
+        '',
+      ]),
+    )
+    .action(async (given: string) => {
+      output.result(await reopenTask(services, warnOf, { task: given }), formatTaskMoved);
     });
 
   task

@@ -3,10 +3,12 @@ import {
   AGENT_CANNOT_LINK_NOTES,
   AgentDeviceRefusedError,
   AgentKeyStore,
+  ColumnNotFoundError,
   LinkedNoteNotFoundError,
   linkedNotePath,
   MosaicError,
   ProjectNotFoundError,
+  sameColumnName,
   SubtaskNotFoundError,
   VaultKeyStore,
   VaultLockedError,
@@ -104,6 +106,24 @@ export interface SubtaskChangedReport {
   synced: boolean;
 }
 
+/** What `mosaic task move`, `done` and `reopen` did. */
+export type TaskMoveAction = 'moved' | 'done' | 'reopened';
+
+/** `mosaic task move`, `done` and `reopen --json`'s shape (UC-34): kept within a major version (NFR-24). */
+export interface TaskMovedReport {
+  /** The task as it is now: its column, and whether it is done, in the last column. */
+  task: TaskReport;
+  action: TaskMoveAction;
+  /** Whether it moved or its done state changed; false when it was there, or so, already. */
+  changed: boolean;
+  /** Where it was: its column, its place in it, 1 for the first, and whether it was done. */
+  from: { column: { id: string; name: string }; place: number; done: boolean };
+  /** Its place in its column now, 1 for the first, of how many the column holds. */
+  place: number;
+  of: number;
+  synced: boolean;
+}
+
 /** `mosaic task delete --json`'s shape (UC-33 with UC-50): kept within a major version (NFR-24). */
 export interface TaskDeletedReport {
   /** The task as it was. */
@@ -173,6 +193,15 @@ export interface EditTaskOptions {
   project?: string;
   /** False with --no-input: nobody is asked to create a missing note. */
   input: boolean;
+}
+
+/** `mosaic task move`'s task, by its id or the start of it, and where it goes. */
+export interface MoveTaskOptions {
+  task: string;
+  /** --column: the name of a column of its board, ignoring case; its own when absent. */
+  column?: string;
+  /** --to: its place in the column, 1 for the first, as given; the end when absent. */
+  to?: string;
 }
 
 /** `mosaic task subtask`'s task, by its id or the start of it, and the line, by its number or its id. */
@@ -554,6 +583,91 @@ export async function deleteTask(
   );
 }
 
+/** Where `task` is on `board`: its column and its place in it, 1 for the first, of how many the column holds. */
+function placeOn(
+  board: TaskBoard | null,
+  task: Task,
+): { column: { id: string; name: string }; place: number; of: number } {
+  const column = board?.columns.find((each) => each.id === task.columnId);
+  return {
+    column: { id: task.columnId, name: column?.name ?? '' },
+    place: (column?.tasks.findIndex((each) => each.id === task.id) ?? -1) + 1,
+    of: column?.tasks.length ?? 0,
+  };
+}
+
+/**
+ * Moves the task `taskGiven` names with `move`, after one sync, then one sync to upload it, and reports where it went.
+ * An agent device moves its projects' tasks: nothing is refused before the task is looked for (§7).
+ */
+async function movingTask(
+  services: Services,
+  warn: Warn,
+  taskGiven: string,
+  action: TaskMoveAction,
+  move: (workItems: WorkItems, task: Task, board: TaskBoard | null) => Promise<Task>,
+): Promise<TaskMovedReport> {
+  return overTasks(services, warn, async ({ opened, projects, workItems }) => {
+    const before = await workItems.findTask(taskGiven);
+    const board = await workItems.taskBoard(before.projectId);
+    const from = placeOn(board, before);
+    const task = await move(workItems, before, board);
+    const now = placeOn(await workItems.taskBoard(task.projectId), task);
+    return {
+      task: await reported(projects, workItems, task),
+      action,
+      changed: task.columnId !== before.columnId || task.position !== before.position || task.done !== before.done,
+      from: { column: from.column, place: from.place, done: before.done },
+      place: now.place,
+      of: now.of,
+      synced: await uploaded(opened.engine, warn, 'moved', 'task'),
+    };
+  });
+}
+
+/**
+ * `mosaic task move` (UC-34 steps 2 and 3, FR-TK-10): the task `<task>` names moved to the column --column names in its
+ * board, ignoring case, its own when absent, at the place --to gives, 1 for the first, the end when absent. In the last
+ * column it is done, in any other open (FR-TK-11, FR-TK-12). A usage error with neither option, for a place the column
+ * does not have, and for a column its board does not have.
+ */
+export function moveTask(services: Services, warn: Warn, options: MoveTaskOptions): Promise<TaskMovedReport> {
+  if (options.column === undefined && options.to === undefined) {
+    return Promise.reject(new UsageError('Nothing to move: give --column, --to, or both.'));
+  }
+  return movingTask(services, warn, options.task, 'moved', (workItems, task, board) => {
+    const column =
+      options.column === undefined
+        ? board?.columns.find((each) => each.id === task.columnId)
+        : board?.columns.find((each) => sameColumnName(each.name, (options.column ?? '').trim()));
+    if (column === undefined) {
+      throw new ColumnNotFoundError();
+    }
+    const others = column.tasks.filter((each) => each.id !== task.id).length;
+    const index = options.to === undefined ? undefined : placeIn(options.to, others + 1) - 1;
+    return workItems.moveTask(task.id, { column: column.id, ...(index === undefined ? {} : { index }) });
+  });
+}
+
+/** A place in a column given with --to: 1 to `last`, a usage error otherwise. */
+function placeIn(given: string, last: number): number {
+  const place = /^\s*\d+\s*$/u.test(given) ? Number(given) : Number.NaN;
+  if (!(place >= 1 && place <= last)) {
+    throw new UsageError(`--to is a place in the column: 1 for the first, up to ${String(last)}.`);
+  }
+  return place;
+}
+
+/** `mosaic task done` (UC-34 AF-01, UC-36 step 2, FR-TK-11): the task ticked, to the end of its board's last column. */
+export function completeTask(services: Services, warn: Warn, options: { task: string }): Promise<TaskMovedReport> {
+  return movingTask(services, warn, options.task, 'done', (workItems, task) => workItems.completeTask(task.id));
+}
+
+/** `mosaic task reopen` (UC-34 AF-02, FR-TK-12): the task unticked, out of the last column to the end of the first. */
+export function reopenTask(services: Services, warn: Warn, options: { task: string }): Promise<TaskMovedReport> {
+  return movingTask(services, warn, options.task, 'reopened', (workItems, task) => workItems.reopenTask(task.id));
+}
+
 /** The estimate as given: a whole number, or NaN, which the task refuses saying why (AF-03). */
 function estimateOf(given: string): number {
   return /^\s*-?\d+\s*$/u.test(given) ? Number(given) : Number.NaN;
@@ -688,6 +802,23 @@ export function formatSubtaskChanged(report: SubtaskChangedReport): string {
     .replace('{n}', String(report.subtask.number))
     .replace('{from}', String(report.subtask.from ?? report.subtask.number));
   return `${done}${report.synced ? ', and uploaded it.' : '.'}`;
+}
+
+export function formatTaskMoved(report: TaskMovedReport): string {
+  const column = report.task.column.name;
+  const upload = report.synced ? ', and uploaded it.' : '.';
+  if (report.action === 'done') {
+    return report.changed ? `Marked the task done, in ${column}${upload}` : `The task is done already, in ${column}.`;
+  }
+  if (report.action === 'reopened') {
+    return report.changed ? `Reopened the task, in ${column}${upload}` : `The task is open already, in ${column}.`;
+  }
+  const place = `${column}, place ${String(report.place)} of ${String(report.of)}`;
+  if (!report.changed) {
+    return `The task is in ${place}, already.`;
+  }
+  const state = report.task.done === report.from.done ? '' : report.task.done ? ': it is done' : ': it is open again';
+  return `Moved the task to ${place}${state}${upload}`;
 }
 
 export function formatTaskDeleted(report: TaskDeletedReport): string {

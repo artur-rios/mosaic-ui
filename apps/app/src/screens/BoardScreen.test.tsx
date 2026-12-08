@@ -1,10 +1,11 @@
 import { changeRecord, type BoardWorkItems, type ColumnWorkItem, type ProjectWorkItems } from '@mosaic/core';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { createEvent, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createStore } from 'zustand/vanilla';
 
 import { createBoardStore, type BoardState } from '../stores/board-store';
+import { createTaskEditStore } from '../stores/task-edit-store';
 import { createTaskStore } from '../stores/task-store';
 import { FakeProjectsSync, projectsDevice, type ProjectsDevice } from '../stores/testing/projects';
 import { BoardScreen } from './BoardScreen';
@@ -279,6 +280,11 @@ describe('BoardScreen renaming its project (UC-29)', () => {
       cancelDelete: () => undefined,
       tasksCameBack: [],
       clearTasksCameBack: () => undefined,
+      movingTask: false,
+      taskMoved: null,
+      moveProblem: null,
+      moveTask: () => Promise.resolve(false),
+      setTaskDone: () => Promise.resolve(false),
       forget: () => undefined,
     }));
     render(<BoardScreen store={store} projectKey="home" />);
@@ -483,13 +489,17 @@ describe('BoardScreen managing its columns (UC-30)', () => {
         return Promise.resolve();
       },
       lastColumnChanged: () => Promise.resolve(),
+      settleDone: () => Promise.resolve(0),
     };
     device.close();
     device = await projectsDevice({ workItems });
     await device.projects.create({ kind: 'Normal', name: 'Home' });
     const board = await device.projects.board('home');
     const [todo, doing, done] = board?.columns ?? [];
-    items.push({ id: 'task-1', columnId: doing?.id ?? '' }, { id: 'task-2', columnId: doing?.id ?? '' });
+    items.push(
+      { id: 'task-1', columnId: doing?.id ?? '', done: false },
+      { id: 'task-2', columnId: doing?.id ?? '', done: false },
+    );
     showColumns();
     expect(await screen.findByText('2 work items.')).toBeTruthy();
 
@@ -514,11 +524,12 @@ describe('BoardScreen managing its columns (UC-30)', () => {
       of: () => Promise.resolve(items),
       move: () => Promise.resolve(),
       lastColumnChanged: () => Promise.resolve(),
+      settleDone: () => Promise.resolve(0),
     };
     device.close();
     device = await projectsDevice({ workItems });
     await device.projects.create({ kind: 'Normal', name: 'Home' });
-    items.push({ id: 'task-1', columnId: (await device.projects.board('home'))?.columns[0]?.id ?? '' });
+    items.push({ id: 'task-1', columnId: (await device.projects.board('home'))?.columns[0]?.id ?? '', done: false });
     showColumns();
     await userEvent.click(await screen.findByRole('button', { name: 'Remove column To do' }));
     const form = screen.getByRole('form', { name: 'Remove column' });
@@ -584,6 +595,11 @@ describe('BoardScreen managing its columns (UC-30)', () => {
       cancelDelete: () => undefined,
       tasksCameBack: [],
       clearTasksCameBack: () => undefined,
+      movingTask: false,
+      taskMoved: null,
+      moveProblem: null,
+      moveTask: () => Promise.resolve(false),
+      setTaskDone: () => Promise.resolve(false),
       forget: () => undefined,
     }));
 
@@ -994,5 +1010,212 @@ describe("BoardScreen picking a task's project (UC-32 step 2, FR-TK-01)", () => 
     expect((await device.workItems.tasks(work.id)).map((task) => task.title)).toEqual(['Plan the week']);
     await userEvent.click(within(status).getByRole('button', { name: 'Open Work' }));
     expect(onOpenProject).toHaveBeenCalledExactlyOnceWith('work');
+  });
+});
+
+describe('BoardScreen moving tasks (UC-34)', () => {
+  /** Home's board on screen with its tasks `titles` in To do, in order, once their cards show. */
+  async function homeWith(...titles: string[]) {
+    await device.projects.create({ kind: 'Normal', name: 'Home' });
+    for (const title of titles) {
+      await device.workItems.createTask({ project: 'home', title });
+    }
+    const store = createBoardStore({ projects: () => device.projects, workItems: () => device.workItems, sync: null });
+    const edits = createTaskEditStore({ workItems: () => device.workItems, notes: () => device.notes, sync: null });
+    render(<BoardScreen store={store} taskEditStore={edits} projectKey="home" />);
+    await screen.findByRole('article', { name: titles[0] });
+    return { store };
+  }
+
+  /** A drag's data, as the browser carries it from dragstart to drop. */
+  function dragData() {
+    const data = new Map<string, string>();
+    return {
+      get types() {
+        return [...data.keys()];
+      },
+      setData: (type: string, value: string) => data.set(type, value),
+      getData: (type: string) => data.get(type) ?? '',
+      effectAllowed: 'all',
+      dropEffect: 'none',
+    };
+  }
+
+  /** Drags the card `title` onto `target`, at `clientY` over it (jsdom has no DragEvent to carry it: it is added). */
+  function drag(title: string, target: HTMLElement, clientY = 0) {
+    const dataTransfer = dragData();
+    fireEvent.dragStart(screen.getByRole('article', { name: title }), { dataTransfer });
+    for (const make of [createEvent.dragOver, createEvent.drop]) {
+      const event = make(target, { dataTransfer });
+      Object.defineProperty(event, 'clientY', { value: clientY });
+      fireEvent(target, event);
+    }
+  }
+
+  /** The card `title`'s place in its column's list: what a drop onto it aims at. */
+  function cardPlace(title: string): HTMLElement {
+    const place = screen.getByRole('article', { name: title }).closest('li');
+    if (place === null) {
+      throw new Error('no card');
+    }
+    return place;
+  }
+
+  function status(): string {
+    return screen.queryByRole('status')?.textContent ?? '';
+  }
+
+  it('given a card, when it is dragged onto another column, then it goes to the end of it, said', async () => {
+    // Arrange
+    await homeWith('Paint', 'Sand');
+
+    // Act
+    drag('Paint', screen.getByRole('listitem', { name: 'Doing' }));
+
+    // Assert
+    await expect.poll(() => cardsIn('Doing')).toEqual(['Paint']);
+    expect(cardsIn('To do')).toEqual(['Sand']);
+    expect(status()).toBe('Moved “Paint” to Doing, 1 of 1.');
+  });
+
+  it('given a card, when it is dragged onto the top or the bottom half of another card, then it goes before or after it', async () => {
+    // Arrange
+    await homeWith('Paint', 'Sand', 'Tape');
+    const sand = cardPlace('Sand');
+    vi.spyOn(sand, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 200, 40));
+
+    // Act
+    drag('Tape', sand, 110);
+    await expect.poll(() => cardsIn('To do')).toEqual(['Paint', 'Tape', 'Sand']);
+    drag('Paint', cardPlace('Sand'), 0);
+    await expect.poll(() => cardsIn('To do')).toEqual(['Tape', 'Paint', 'Sand']);
+    const target = cardPlace('Tape');
+    vi.spyOn(target, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 200, 40));
+    drag('Sand', target, 130);
+
+    // Assert
+    await expect.poll(() => cardsIn('To do')).toEqual(['Tape', 'Sand', 'Paint']);
+  });
+
+  it('given a card dragged onto itself, when dropped, then nothing moves; a column dragged onto a card moves as onto its column', async () => {
+    // Arrange
+    const { store } = await homeWith('Paint', 'Sand');
+    const columnData = dragData();
+
+    // Act
+    drag('Paint', cardPlace('Paint'));
+    const moving = store.getState().movingTask;
+    fireEvent.dragStart(screen.getByRole('heading', { name: 'Done', level: 2 }), { dataTransfer: columnData });
+    fireEvent.dragOver(cardPlace('Sand'), { dataTransfer: columnData });
+    fireEvent.drop(cardPlace('Sand'), { dataTransfer: columnData });
+
+    // Assert
+    expect(moving).toBe(false);
+    await expect
+      .poll(() => store.getState().board?.columns.map((column) => column.name))
+      .toEqual(['Done', 'To do', 'Doing']);
+    expect(cardsIn('To do')).toEqual(['Paint', 'Sand']);
+    expect(status()).toBe('');
+  });
+
+  it('given a focused card, when Alt and the arrow keys are pressed, then it moves within and across columns, keeping the focus, each move said', async () => {
+    // Arrange
+    await homeWith('Paint', 'Sand');
+    const described = (name: string) =>
+      document.getElementById(screen.getByRole('button', { name }).getAttribute('aria-describedby') ?? '')?.textContent;
+    expect(described('Paint')).toBe(
+      'Alt and the arrow keys move a focused card: up and down its column, left and right to the columns beside.',
+    );
+    expect(described('Sand')).toBe(described('Paint'));
+    expect(screen.getByRole('article', { name: 'Paint' }).textContent).not.toContain('Alt');
+    screen.getByRole('button', { name: 'Paint' }).focus();
+
+    // Act & Assert: down within To do.
+    await userEvent.keyboard('{Alt>}{ArrowDown}{/Alt}');
+    await expect.poll(() => cardsIn('To do')).toEqual(['Sand', 'Paint']);
+    await expect.poll(() => document.activeElement?.textContent).toBe('Paint');
+    expect(status()).toBe('Moved “Paint” to To do, 2 of 2.');
+
+    // Right to Doing, then right to Done, which makes it done.
+    await userEvent.keyboard('{Alt>}{ArrowRight}{/Alt}');
+    await expect.poll(() => cardsIn('Doing')).toEqual(['Paint']);
+    await expect.poll(() => document.activeElement?.textContent).toBe('Paint');
+    await userEvent.keyboard('{Alt>}{ArrowRight}{/Alt}');
+    await expect.poll(() => cardsIn('Done')).toEqual(['Paint']);
+    expect(status()).toBe('Moved “Paint” to Done, 1 of 1. It is done.');
+    await expect.poll(() => document.activeElement?.textContent).toBe('Paint');
+
+    // Right of the last column and up from the first place, nothing moves.
+    await userEvent.keyboard('{Alt>}{ArrowRight}{/Alt}');
+    await userEvent.keyboard('{Alt>}{ArrowUp}{/Alt}');
+    expect(cardsIn('Done')).toEqual(['Paint']);
+
+    // Left to Doing: open again.
+    await userEvent.keyboard('{Alt>}{ArrowLeft}{/Alt}');
+    await expect.poll(() => cardsIn('Doing')).toEqual(['Paint']);
+    expect(status()).toBe('Moved “Paint” to Doing, 1 of 1. It is open again.');
+  });
+
+  it('given a focused card, when an arrow is pressed without Alt, then nothing moves', async () => {
+    // Arrange
+    const { store } = await homeWith('Paint', 'Sand');
+    screen.getByRole('button', { name: 'Paint' }).focus();
+
+    // Act
+    await userEvent.keyboard('{ArrowDown}');
+
+    // Assert
+    expect(store.getState().movingTask).toBe(false);
+    expect(cardsIn('To do')).toEqual(['Paint', 'Sand']);
+  });
+
+  it('given a card, when it is ticked, then it goes to the last column, done and styled so; unticked, back to the first (AF-01, AF-02)', async () => {
+    // Arrange
+    await homeWith('Paint', 'Sand');
+
+    // Act
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Done: Paint' }));
+
+    // Assert
+    await expect.poll(() => cardsIn('Done')).toEqual(['Paint']);
+    const card = screen.getByRole('article', { name: 'Paint' });
+    expect(card.className).toContain('task-card-done');
+    expect(within(card).getByRole<HTMLInputElement>('checkbox').checked).toBe(true);
+    expect(within(card).getByRole('button', { name: 'Paint' }).getAttribute('aria-keyshortcuts')).toBe(
+      'Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight',
+    );
+    await userEvent.click(within(card).getByRole('checkbox'));
+    await expect.poll(() => cardsIn('To do')).toEqual(['Sand', 'Paint']);
+    expect(screen.getByRole('article', { name: 'Paint' }).className).not.toContain('task-card-done');
+    expect(status()).toBe('Moved “Paint” to To do, 2 of 2. It is open again.');
+  });
+
+  it('given a refused move, when shown, then the board says why as an alert', () => {
+    // Arrange
+    const store = createStore<BoardState>()(() => ({
+      ...createBoardStore({ projects: null, sync: null }).getState(),
+      available: true,
+      board: {
+        project: {
+          id: 'p',
+          kind: 'Normal',
+          name: 'Home',
+          key: 'home',
+          inbox: false,
+          contentKeyId: 'k',
+          createdAt: 0,
+          openWorkItems: 0,
+        },
+        view: null,
+        columns: [],
+      },
+      moveProblem: 'The task cannot be moved right now. Try again.',
+    }));
+
+    // Act
+    render(<BoardScreen store={store} projectKey="home" />);
+
+    // Assert
+    expect(screen.getByRole('alert').textContent).toBe('The task cannot be moved right now. Try again.');
   });
 });

@@ -2467,6 +2467,56 @@ describe('mosaic task (UC-32)', () => {
     expect(JSON.parse(result.stderr)).toMatchObject({ error: { code } });
   });
 
+  it('given task move, done and reopen --help, when run, then they list their options and examples (UC-34)', async () => {
+    // Act
+    const group = await mosaic(['task', '--help']);
+    const move = await mosaic(['task', 'move', '--help']);
+    const done = await mosaic(['task', 'done', '--help']);
+    const reopen = await mosaic(['task', 'reopen', '--help']);
+
+    // Assert
+    expect([group, move, done, reopen].map((result) => result.exitCode)).toEqual([0, 0, 0, 0]);
+    for (const command of ['move', 'done', 'reopen']) {
+      expect(group.stdout).toContain(command);
+    }
+    expect(move.stdout).toContain('--column <name>');
+    expect(move.stdout).toContain('--to <position>');
+    expect(move.stdout).toContain('mosaic task move 3f2a --column Doing --to 1');
+    expect(done.stdout).toContain('mosaic task done 3f2a');
+    expect(reopen.stdout).toContain('mosaic task reopen 3f2a --json');
+  });
+
+  it('given a task, when moved, done and reopened, then each says what it did and exits 0 (UC-34)', async () => {
+    // Arrange
+    const { services } = await projectServices();
+    await makeInbox(services, () => undefined);
+    await mosaic(['project', 'create', '--kind', 'normal', 'Home'], services);
+    const created = await mosaic(['task', 'create', 'Paint', '--project', 'home', '--json'], services);
+    const short = (JSON.parse(created.stdout) as { task: TaskReport }).task.id.slice(0, 8);
+
+    // Act
+    const moved = await mosaic(['task', 'move', short, '--column', 'doing'], services);
+    const done = await mosaic(['task', 'done', short, '--json'], services);
+    const reopened = await mosaic(['task', 'reopen', short], services);
+    const nothing = await mosaic(['task', 'move', short, '--json'], services);
+
+    // Assert
+    expect([moved, done, reopened].map((result) => result.exitCode)).toEqual([0, 0, 0]);
+    expect(moved.stdout).toBe('Moved the task to Doing, place 1 of 1, and uploaded it.\n');
+    expect(JSON.parse(done.stdout)).toMatchObject({
+      action: 'done',
+      changed: true,
+      task: { column: { name: 'Done' }, done: true },
+      from: { column: { name: 'Doing' }, place: 1, done: false },
+      place: 1,
+      of: 1,
+      synced: true,
+    });
+    expect(reopened.stdout).toBe('Reopened the task, in To do, and uploaded it.\n');
+    expect(nothing.exitCode).toBe(EXIT_CODES.usage);
+    expect(JSON.parse(nothing.stderr)).toMatchObject({ error: { code: 'usage' } });
+  });
+
   it('given an estimate of 0, when created with --json, then it fails as a usage error saying why (AF-03)', async () => {
     // Arrange
     const { services } = await projectServices();

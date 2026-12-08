@@ -55,14 +55,15 @@ class FakeWorkItems implements BoardWorkItems {
   readonly items: (ColumnWorkItem & { project: string })[] = [];
   readonly moves: { project: string; ids: string[]; columnId: string; lastColumnId: string }[] = [];
   readonly lastChanges: { project: string; change: LastColumnChange }[] = [];
+  readonly settled: { project: string; ids: string[]; lastColumnId: string; orderedAt: number }[] = [];
 
-  put(project: string, id: string, columnId: string): void {
-    this.items.push({ project, id, columnId });
+  put(project: string, id: string, columnId: string, done = false): void {
+    this.items.push({ project, id, columnId, done });
   }
 
   of(projectId: string): Promise<ColumnWorkItem[]> {
     return Promise.resolve(
-      this.items.filter((item) => item.project === projectId).map(({ id, columnId }) => ({ id, columnId })),
+      this.items.filter((item) => item.project === projectId).map(({ id, columnId, done }) => ({ id, columnId, done })),
     );
   }
 
@@ -71,9 +72,24 @@ class FakeWorkItems implements BoardWorkItems {
     for (const item of this.items) {
       if (item.project === projectId && ids.includes(item.id)) {
         item.columnId = columnId;
+        item.done = columnId === lastColumnId;
       }
     }
     return Promise.resolve();
+  }
+
+  settleDone(
+    projectId: string,
+    ids: readonly string[],
+    { lastColumnId, orderedAt }: { lastColumnId: string; orderedAt: number },
+  ): Promise<number> {
+    this.settled.push({ project: projectId, ids: [...ids], lastColumnId, orderedAt });
+    for (const item of this.items) {
+      if (item.project === projectId && ids.includes(item.id)) {
+        item.done = item.columnId === lastColumnId;
+      }
+    }
+    return Promise.resolve(ids.length);
   }
 
   lastColumnChanged(projectId: string, change: LastColumnChange): Promise<void> {
@@ -670,6 +686,66 @@ describe('a board managed on one device and seen on another (UC-30 main flow)', 
     expect(phone.workItems.moves.map(({ ids, columnId: to }) => ({ ids, to }))).toEqual([
       { ids: ['task-1'], to: todo },
     ]);
+  });
+});
+
+describe("a work item's done state settled back to its column (UC-34's postcondition)", () => {
+  it('given work items done out of the last column or open in it, when settled, then the work items are told, with when the board was last reordered', async () => {
+    // Arrange
+    const { clock, laptop } = await setUp();
+    const project = await laptop.projects.create({ kind: 'Normal', name: 'Home' });
+    const todo = await columnId(laptop, 'home', 'To do');
+    const doing = await columnId(laptop, 'home', 'Doing');
+    clock.advance(60_000);
+    await laptop.projects.moveColumn('home', doing, 2);
+    const reordered = clock.now().getTime();
+    const done = await columnId(laptop, 'home', 'Done');
+    laptop.workItems.put(project.id, 'open-in-last', doing);
+    laptop.workItems.put(project.id, 'done-elsewhere', done, true);
+    laptop.workItems.put(project.id, 'done-in-last', doing, true);
+    laptop.workItems.put(project.id, 'open-elsewhere', todo);
+    clock.advance(60_000);
+
+    // Act
+    const changed = await laptop.projects.settle();
+
+    // Assert
+    expect(changed).toBe(2);
+    expect(laptop.workItems.settled).toEqual([
+      { project: project.id, ids: ['open-in-last', 'done-elsewhere'], lastColumnId: doing, orderedAt: reordered },
+    ]);
+    expect(await laptop.projects.settle()).toBe(0);
+  });
+
+  it('given a done work item out of the last column on an agent device, when settled, then nothing is told: full devices settle it', async () => {
+    // Arrange
+    const { vault, clock } = await setUp();
+    const agent = await deviceOf(vault, clock, true);
+    const project = await agent.engine.save({
+      kind: PROJECT_KIND,
+      name: PROJECT_KIND,
+      contentKeyId: PROJECT_A_KEY_ID,
+      body: writeProjectRecord(
+        { kind: 'Normal', name: 'Home', key: 'home', contentKeyId: PROJECT_A_KEY_ID, inbox: false, createdAt: 1 },
+        1,
+      ),
+    });
+    for (const [position, name] of ['To do', 'Done'].entries()) {
+      await agent.engine.save({
+        kind: BOARD_COLUMN_KIND,
+        name: BOARD_COLUMN_KIND,
+        contentKeyId: PROJECT_A_KEY_ID,
+        body: writeBoardColumnRecord({ project: project.itemId, name, position }, 1),
+      });
+    }
+    agent.workItems.put(project.itemId, 'done-elsewhere', await columnId(agent, 'home', 'To do'), true);
+
+    // Act
+    const changed = await agent.projects.settle();
+
+    // Assert
+    expect(changed).toBe(0);
+    expect(agent.workItems.settled).toEqual([]);
   });
 });
 

@@ -200,19 +200,23 @@ export function settleBoard(held: readonly HeldColumn[]): SettledBoard {
   };
 }
 
-/** Where a column goes among `columns` (first to last, without it), at `index`; `others` holds any of them renumbered. */
+/**
+ * Where a column goes among `columns` (first to last, without it), or a work item among its column's (UC-34), at
+ * `index`; `others` holds any of them renumbered.
+ */
 export interface ColumnPlace {
   position: number;
-  /** The new positions of the other columns, by id, when there was no room left: empty otherwise. */
+  /** The new positions of the others, by id, when there was no room left: empty otherwise. */
   others: Map<string, number>;
 }
 
 /**
  * The position a column takes at `index` among `columns`, the board first to last without it (0 puts it first,
  * `columns.length` last): between its neighbours', one below the first or one above the last. When its neighbours leave
- * no room, the board is numbered again, 0 up, and `others` says which columns that moves.
+ * no room, the board is numbered again, 0 up, and `others` says which columns that moves. A work item takes its place
+ * among its column's the same way (UC-34, FR-TK-10), so two devices moving two cards offline keep both moves.
  */
-export function placeColumn(columns: readonly SettledColumn[], index: number): ColumnPlace {
+export function placeColumn(columns: readonly { id: string; position: number }[], index: number): ColumnPlace {
   const before = columns[index - 1];
   const after = columns[index];
   if (before === undefined) {
@@ -267,11 +271,15 @@ export function lastColumnChange(
   return from === undefined || to === undefined || from === to ? null : { from, to };
 }
 
-/** A work item as a board's columns see it: its identifier and the column its record names (§4.11 WorkItem.ColumnId). */
+/**
+ * A work item as a board's columns see it: its identifier, the column its record names (§4.11 WorkItem.ColumnId), and
+ * whether it is done or closed (CompletedAt set), which matches being in the last column once settled (UC-34).
+ */
 export interface ColumnWorkItem {
   id: string;
   /** The column it names: one of the board's, or one removed since, as when another device moved it there offline. */
   columnId: string;
+  done: boolean;
 }
 
 /**
@@ -293,6 +301,18 @@ export interface BoardWorkItems {
    * issues close as completed; those in `change.from` reopen (UC-34, UC-63). Called after the change is saved.
    */
   lastColumnChanged(projectId: string, change: LastColumnChange): Promise<void>;
+  /**
+   * Settles the done state of the work items `ids` of the project back to their column (UC-34's postcondition), once two
+   * devices' changes merged into a done item out of the last column `lastColumnId` or an open one in it: one in it is
+   * done, from a time every device reaches from the same records (the later of its move into its column and
+   * `orderedAt`, the board's latest reorder or removal); one out of it reopens. Run by Projects.settle, on a full device
+   * only: how many it saved.
+   */
+  settleDone(
+    projectId: string,
+    ids: readonly string[],
+    board: { lastColumnId: string; orderedAt: number },
+  ): Promise<number>;
 }
 
 /** A board without work items: what Projects holds when none are plugged in (WorkItems plugs in tasks, UC-32). */
@@ -300,4 +320,5 @@ export const NO_WORK_ITEMS: BoardWorkItems = {
   of: () => Promise.resolve([]),
   move: () => Promise.resolve(),
   lastColumnChanged: () => Promise.resolve(),
+  settleDone: () => Promise.resolve(0),
 };

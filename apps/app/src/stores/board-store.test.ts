@@ -392,11 +392,12 @@ describe('the board store managing its columns (UC-30)', () => {
         return Promise.resolve();
       },
       lastColumnChanged: () => Promise.resolve(),
+      settleDone: () => Promise.resolve(0),
     };
     device.close();
     device = await projectsDevice({ workItems });
     const store = await openHome();
-    items.push({ id: 'task-1', columnId: columnOf(store, 'Doing') });
+    items.push({ id: 'task-1', columnId: columnOf(store, 'Doing'), done: false });
     await store.getState().open('home');
 
     // Act
@@ -709,6 +710,150 @@ describe('the board store showing its tasks (UC-32)', () => {
 
     // Assert
     expect(store.getState().tasks.size).toBe(0);
+  });
+});
+
+describe('the board store moving its tasks (UC-34)', () => {
+  /** Home's board open on a store with its tasks `titles`, in To do, in order. */
+  async function homeWith(...titles: string[]) {
+    await device.projects.create({ kind: 'Normal', name: 'Home' });
+    const ids: string[] = [];
+    for (const title of titles) {
+      ids.push((await device.workItems.createTask({ project: 'home', title })).id);
+    }
+    const store = createBoardStore({ projects: () => device.projects, workItems: () => device.workItems, sync });
+    await store.getState().open('home');
+    return { store, ids };
+  }
+
+  /** The titles in each column of the board on screen, by its name; a done one marked ✓. */
+  function shown(store: ReturnType<typeof createBoardStore>): Record<string, string[]> {
+    const { board, tasks } = store.getState();
+    return Object.fromEntries(
+      (board?.columns ?? []).map((column) => [
+        column.name,
+        (tasks.get(column.id) ?? []).map((task) => `${task.title}${task.done ? ' ✓' : ''}`),
+      ]),
+    );
+  }
+
+  it('given a task, when it is moved to a place in another column, then the board shows it there, and says where', async () => {
+    // Arrange
+    const { store, ids } = await homeWith('Paint', 'Sand', 'Tape');
+    await store.getState().moveTask(ids[1] ?? '', columnOf(store, 'Doing'));
+
+    // Act
+    const moved = await store.getState().moveTask(ids[2] ?? '', columnOf(store, 'Doing'), 0);
+
+    // Assert
+    expect(moved).toBe(true);
+    expect(shown(store)).toEqual({ 'To do': ['Paint'], Doing: ['Tape', 'Sand'], Done: [] });
+    expect(store.getState().taskMoved).toEqual({
+      taskId: ids[2],
+      title: 'Tape',
+      columnName: 'Doing',
+      place: 1,
+      of: 2,
+      state: null,
+    });
+    expect(store.getState().movingTask).toBe(false);
+  });
+
+  it('given a task, when it is moved into the last column and out again, then it is said done, then reopened (FR-TK-11, FR-TK-12)', async () => {
+    // Arrange
+    const { store, ids } = await homeWith('Paint');
+
+    // Act
+    await store.getState().moveTask(ids[0] ?? '', columnOf(store, 'Done'));
+    const finished = { board: shown(store), moved: store.getState().taskMoved };
+    await store.getState().moveTask(ids[0] ?? '', columnOf(store, 'To do'));
+
+    // Assert
+    expect(finished.board).toEqual({ 'To do': [], Doing: [], Done: ['Paint ✓'] });
+    expect(finished.moved).toMatchObject({ columnName: 'Done', state: 'done' });
+    expect(shown(store)).toEqual({ 'To do': ['Paint'], Doing: [], Done: [] });
+    expect(store.getState().taskMoved).toMatchObject({ columnName: 'To do', state: 'reopened' });
+  });
+
+  it('given a task, when it is ticked and unticked, then it goes to the last column, done, and back to the first (AF-01, AF-02)', async () => {
+    // Arrange
+    const { store, ids } = await homeWith('Paint', 'Sand');
+
+    // Act
+    await store.getState().setTaskDone(ids[0] ?? '', true);
+    const ticked = shown(store);
+    await store.getState().setTaskDone(ids[0] ?? '', false);
+
+    // Assert
+    expect(ticked).toEqual({ 'To do': ['Sand'], Doing: [], Done: ['Paint ✓'] });
+    expect(shown(store)).toEqual({ 'To do': ['Sand', 'Paint'], Doing: [], Done: [] });
+    expect(store.getState().taskMoved).toMatchObject({ title: 'Paint', place: 2, of: 2, state: 'reopened' });
+  });
+
+  it('given a locked vault, when a task is moved, then it asks to unlock first, and the board stays', async () => {
+    // Arrange
+    const { store, ids } = await homeWith('Paint');
+    await device.storage.delete('mosaic.vault-keys');
+
+    // Act
+    const moved = await store.getState().moveTask(ids[0] ?? '', columnOf(store, 'Doing'));
+
+    // Assert
+    expect(moved).toBe(false);
+    expect(store.getState().moveProblem).toBe(
+      "The vault's keys are not on this device: unlock the vault to move a task.",
+    );
+    expect(store.getState().taskMoved).toBeNull();
+  });
+
+  it('given a task deleted meanwhile, when it is moved, then it says why, and a later move clears it', async () => {
+    // Arrange
+    const { store, ids } = await homeWith('Paint', 'Sand');
+    await device.workItems.deleteTask(ids[0] ?? '');
+
+    // Act
+    await store.getState().moveTask(ids[0] ?? '', columnOf(store, 'Doing'));
+    const problem = store.getState().moveProblem;
+    await store.getState().moveTask(ids[1] ?? '', columnOf(store, 'Doing'));
+
+    // Assert
+    expect(problem).toBe('There is no such task: it was deleted, or its id is not that of a task.');
+    expect(store.getState().moveProblem).toBeNull();
+    expect(shown(store)).toEqual({ 'To do': [], Doing: ['Sand'], Done: [] });
+  });
+
+  it('given no board open or no tasks, when a task is moved or ticked, then nothing happens', async () => {
+    // Arrange
+    await device.projects.create({ kind: 'Normal', name: 'Home' });
+    const closed = createBoardStore({ projects: () => device.projects, workItems: () => device.workItems, sync });
+    const taskless = createBoardStore({ projects: () => device.projects, sync });
+    await taskless.getState().open('home');
+
+    // Act
+    const results = [
+      await closed.getState().moveTask('t', 'c'),
+      await closed.getState().setTaskDone('t', true),
+      await taskless.getState().moveTask('t', 'c'),
+    ];
+
+    // Assert
+    expect(results).toEqual([false, false, false]);
+  });
+
+  it('given a move said, when the board is forgotten or another opened, then it is said no more', async () => {
+    // Arrange
+    const { store, ids } = await homeWith('Paint');
+    await device.projects.create({ kind: 'Normal', name: 'Garden' });
+    await store.getState().moveTask(ids[0] ?? '', columnOf(store, 'Doing'));
+
+    // Act
+    await store.getState().open('garden');
+    const opened = store.getState().taskMoved;
+    store.getState().forget();
+
+    // Assert
+    expect(opened).toBeNull();
+    expect(store.getState()).toMatchObject({ taskMoved: null, moveProblem: null });
   });
 });
 

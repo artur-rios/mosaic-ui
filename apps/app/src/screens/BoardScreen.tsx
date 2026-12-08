@@ -13,12 +13,12 @@ import { useEffect, useId, useState } from 'react';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
-import type { BoardProblem, BoardState } from '../stores/board-store';
+import type { BoardProblem, BoardState, TaskMoved } from '../stores/board-store';
 import { createTaskEditStore, type TaskEditState } from '../stores/task-edit-store';
 import { createTaskStore, type TaskState } from '../stores/task-store';
 import { ProjectFormField } from './ProjectFormField';
 import { TaskDetail } from './TaskDetail';
-import { TaskCard, TaskForm } from './TaskForm';
+import { TaskCard, TaskForm, type CardMove } from './TaskForm';
 
 const KIND_NAMES = { Normal: 'Normal project', Issue: 'Issue project' } as const;
 
@@ -28,6 +28,53 @@ const NO_TASK_EDIT_STORE = createTaskEditStore({ workItems: null, notes: null, s
 
 /** The kind of data a column carries while dragged: its identifier. */
 const DRAGGED_COLUMN = 'application/x-mosaic-column';
+
+/** The kind of data a task's card carries while dragged: the task's identifier (UC-34). */
+const DRAGGED_TASK = 'application/x-mosaic-task';
+
+/** What the board says of a task moved (UC-34): where it is, and whether that made it done or open again. */
+function movedText(moved: TaskMoved): string {
+  const where = `Moved “${moved.title}” to ${moved.columnName}, ${String(moved.place)} of ${String(moved.of)}.`;
+  return moved.state === 'done'
+    ? `${where} It is done.`
+    : moved.state === 'reopened'
+      ? `${where} It is open again.`
+      : where;
+}
+
+/** The place of a task moved by keyboard (UC-34, FR-TK-10): its column and its index among that column's other tasks. */
+export interface CardPlace {
+  columnId: string;
+  index: number;
+}
+
+/**
+ * Where `move` takes the task `taskId`, from the board's `columns` and the tasks of each: up or down its column, or to
+ * the same place in the column on either side, the last there when it holds fewer; null at an edge.
+ */
+export function placeOfMove(
+  columns: readonly { id: string }[],
+  tasks: ReadonlyMap<string, readonly Task[]>,
+  taskId: string,
+  move: CardMove,
+): CardPlace | null {
+  const columnIndex = columns.findIndex((column) => (tasks.get(column.id) ?? []).some((task) => task.id === taskId));
+  const column = columns[columnIndex];
+  if (column === undefined) {
+    return null;
+  }
+  const inColumn = tasks.get(column.id) ?? [];
+  const at = inColumn.findIndex((task) => task.id === taskId);
+  if (move === 'up' || move === 'down') {
+    const index = move === 'up' ? at - 1 : at + 1;
+    return index < 0 || index >= inColumn.length ? null : { columnId: column.id, index };
+  }
+  const beside = columns[move === 'left' ? columnIndex - 1 : columnIndex + 1];
+  if (beside === undefined) {
+    return null;
+  }
+  return { columnId: beside.id, index: Math.min(at, (tasks.get(beside.id) ?? []).length) };
+}
 
 function workItemsText(count: number): string {
   return count === 0 ? 'No work items.' : `${String(count)} work item${count === 1 ? '' : 's'}.`;
@@ -357,6 +404,9 @@ function BoardColumnItem({
   index,
   onOpenNote,
   onOpenTask,
+  onMoveTask,
+  moveHint,
+  focus,
 }: {
   store: StoreApi<BoardState>;
   column: BoardColumn;
@@ -364,6 +414,12 @@ function BoardColumnItem({
   index: number;
   onOpenNote?: (path: string) => void;
   onOpenTask?: (task: Task) => void;
+  /** Moves a task by keyboard (UC-34); without it, its cards move by dragging and ticking only. */
+  onMoveTask?: (task: Task, move: CardMove) => void;
+  /** The id of the board's hint saying how cards move by keyboard. */
+  moveHint?: string;
+  /** The task whose card takes the focus back, and how many times it was asked to. */
+  focus: { taskId: string; count: number } | null;
 }) {
   const changing = useStore(store, (state) => state.changingColumns);
   const renameColumn = useStore(store, (state) => state.renameColumn);
@@ -371,6 +427,9 @@ function BoardColumnItem({
   const removeColumn = useStore(store, (state) => state.removeColumn);
   const clearColumnProblem = useStore(store, (state) => state.clearColumnProblem);
   const tasks = useStore(store, (state) => state.tasks.get(column.id));
+  const moveTask = useStore(store, (state) => state.moveTask);
+  const setTaskDone = useStore(store, (state) => state.setTaskDone);
+  const movingTask = useStore(store, (state) => state.movingTask);
   const [form, setForm] = useState<'rename' | 'remove' | null>(null);
   const close = () => {
     clearColumnProblem();
@@ -382,18 +441,24 @@ function BoardColumnItem({
       aria-label={column.name}
       className="board-column"
       onDragOver={(event) => {
-        if (event.dataTransfer.types.includes(DRAGGED_COLUMN)) {
+        const types = event.dataTransfer.types;
+        if (types.includes(DRAGGED_COLUMN) || types.includes(DRAGGED_TASK)) {
           event.preventDefault();
           event.dataTransfer.dropEffect = 'move';
         }
       }}
       onDrop={(event) => {
         const dragged = event.dataTransfer.getData(DRAGGED_COLUMN);
+        const task = event.dataTransfer.getData(DRAGGED_TASK);
         if (dragged !== '') {
           event.preventDefault();
           if (dragged !== column.id) {
             void moveColumn(dragged, index);
           }
+        } else if (task !== '') {
+          // Dropped on the column, not on a card: at its end.
+          event.preventDefault();
+          void moveTask(task, column.id);
         }
       }}
     >
@@ -471,9 +536,46 @@ function BoardColumnItem({
       ) : (
         <ul aria-label={`Tasks in ${column.name}`} className="board-cards">
           {tasks.map((task) => (
-            <li key={task.id}>
+            <li
+              key={task.id}
+              onDragOver={(event) => {
+                if (event.dataTransfer.types.includes(DRAGGED_TASK)) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  event.dataTransfer.dropEffect = 'move';
+                }
+              }}
+              onDrop={(event) => {
+                const dragged = event.dataTransfer.getData(DRAGGED_TASK);
+                if (dragged === '') {
+                  return;
+                }
+                event.preventDefault();
+                event.stopPropagation();
+                if (dragged === task.id) {
+                  return;
+                }
+                // Before the card dropped on, or after it when dropped on its lower half.
+                const box = event.currentTarget.getBoundingClientRect();
+                const after = event.clientY > box.top + box.height / 2;
+                const others = tasks.filter((each) => each.id !== dragged);
+                void moveTask(dragged, column.id, others.findIndex((each) => each.id === task.id) + (after ? 1 : 0));
+              }}
+            >
               <TaskCard
                 task={task}
+                dragType={DRAGGED_TASK}
+                busy={movingTask}
+                onSetDone={(done) => void setTaskDone(task.id, done)}
+                {...(focus?.taskId === task.id ? { focusKey: focus.count } : {})}
+                {...(moveHint === undefined ? {} : { moveHint })}
+                {...(onMoveTask === undefined
+                  ? {}
+                  : {
+                      onMove: (move: CardMove) => {
+                        onMoveTask(task, move);
+                      },
+                    })}
                 {...(onOpenNote === undefined ? {} : { onOpenNote })}
                 {...(onOpenTask === undefined ? {} : { onOpen: onOpenTask })}
               />
@@ -538,6 +640,19 @@ export function BoardScreen({
   const tasksCameBack = useStore(store, (state) => state.tasksCameBack);
   const clearTasksCameBack = useStore(store, (state) => state.clearTasksCameBack);
   const editing = useStore(taskEditStore ?? NO_TASK_EDIT_STORE, (state) => state.task !== null || state.gone);
+  const taskMoved = useStore(store, (state) => state.taskMoved);
+  const moveProblem = useStore(store, (state) => state.moveProblem);
+  const [focus, setFocus] = useState<{ taskId: string; count: number } | null>(null);
+  const moveHint = useId();
+
+  /** Moves `task` by keyboard (UC-34, FR-TK-10), then gives its card the focus back, wherever it went. */
+  async function moveByKey(task: Task, move: CardMove) {
+    const { board: shown, tasks, moveTask } = store.getState();
+    const place = placeOfMove(shown?.columns ?? [], tasks, task.id, move);
+    if (place !== null && (await moveTask(task.id, place.columnId, place.index))) {
+      setFocus((before) => ({ taskId: task.id, count: (before?.count ?? 0) + 1 }));
+    }
+  }
   const deletedTask = useStore(taskEditStore ?? NO_TASK_EDIT_STORE, (state) => state.deleted);
 
   // Where a task went is said on the board it was created from only.
@@ -707,6 +822,15 @@ export function BoardScreen({
       {columnProblem !== null && (columnProblem.action === 'move' || columnProblem.action === 'remove') ? (
         <p role="alert">{columnProblem.message}</p>
       ) : null}
+      {moveProblem === null ? null : <p role="alert">{moveProblem}</p>}
+      {taskMoved === null ? null : (
+        <p role="status" className="board-placed">
+          {movedText(taskMoved)}
+        </p>
+      )}
+      <p id={moveHint} className="visually-hidden">
+        Alt and the arrow keys move a focused card: up and down its column, left and right to the columns beside.
+      </p>
       <ol aria-label={view?.name ?? 'Board'} className="board-columns">
         {columns.map((column, index) => (
           <BoardColumnItem
@@ -715,6 +839,9 @@ export function BoardScreen({
             column={column}
             columns={columns}
             index={index}
+            focus={focus}
+            moveHint={moveHint}
+            onMoveTask={(task, move) => void moveByKey(task, move)}
             {...(onOpenNote === undefined ? {} : { onOpenNote })}
             {...(taskEditStore === undefined
               ? {}
