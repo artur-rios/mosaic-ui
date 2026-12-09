@@ -234,8 +234,16 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
   });
   // The vault's drawings, which the dashboard links to (FR-TD-08).
   const drawings = createDrawingsStore({ notes: services.notes, sync: services.sync });
-  // The calendar (UC-40), which the dashboard links to: read again whenever a sync brought other devices' changes.
-  const calendar = createCalendarStore({ calendar: services.calendar, sync: services.sync });
+  // The calendar (UC-40), which the dashboard links to: read again whenever a sync brought other devices' changes. A work
+  // item moved to another day there (UC-42) shows on the board open, in the counts and on the dashboard.
+  const calendar = createCalendarStore({
+    calendar: services.calendar,
+    sync: services.sync,
+    onRescheduled: () => {
+      void board.getState().refresh();
+      void today.getState().refresh();
+    },
+  });
   // The events' reminders (UC-41): decided again whenever the events change here, or a sync brought other devices'.
   const reminders = services.reminders;
   function eventsChanged() {

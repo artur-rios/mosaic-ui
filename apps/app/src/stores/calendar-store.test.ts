@@ -1,4 +1,12 @@
-import { VaultLockedError, type Calendar, type CalendarEntry, type Task } from '@mosaic/core';
+import {
+  CalendarEntryNotMovableError,
+  TaskNotDueError,
+  VaultLockedError,
+  type Calendar,
+  type CalendarEntry,
+  type CalendarWorkItem,
+  type Task,
+} from '@mosaic/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createCalendarStore } from './calendar-store';
@@ -32,13 +40,22 @@ function entryOn(date: string, title = 'Pay rent'): CalendarEntry {
   };
 }
 
-/** A calendar that answers one entry on the range's first day, counting what it was asked. */
-function fakeCalendar(entries?: (from: string, to: string) => Promise<CalendarEntry[]>) {
+/**
+ * A calendar that answers one entry on the range's first day, counting what it was asked; moving an entry answers it on
+ * its new day, or `moving` says.
+ */
+function fakeCalendar(
+  entries?: (from: string, to: string) => Promise<CalendarEntry[]>,
+  moving?: (entry: CalendarEntry, date: string) => Promise<CalendarWorkItem>,
+) {
   const read = vi.fn<(from: string, to: string) => Promise<CalendarEntry[]>>(
     entries ?? ((from) => Promise.resolve([entryOn(from)])),
   );
-  const service: Pick<Calendar, 'entries'> = { entries: read };
-  return { service, read };
+  const reschedule = vi.fn<(entry: CalendarEntry, date: string) => Promise<CalendarWorkItem>>(
+    moving ?? ((entry, date) => Promise.resolve({ ...(entry as CalendarWorkItem), date })),
+  );
+  const service: Pick<Calendar, 'entries' | 'reschedule'> = { entries: read, reschedule };
+  return { service, read, reschedule };
 }
 
 describe('calendar store (UC-40)', () => {
@@ -232,5 +249,130 @@ describe('calendar store (UC-40)', () => {
 
     // Assert
     expect(store.getState()).toMatchObject({ range: null, entries: null, loadProblem: null });
+  });
+});
+
+describe('calendar store moving a work item to another day (UC-42)', () => {
+  const event: CalendarEntry = {
+    kind: 'event',
+    id: 'e1',
+    title: 'Standup',
+    date: '2026-12-08',
+    time: '09:00',
+    until: '09:30',
+    allDay: false,
+    place: null,
+    occurrence: null,
+    event: {} as never,
+  };
+
+  it('given a work item shown, when moved to another day, then it is moved, the days are read again, the move is said and others are told', async () => {
+    // Arrange
+    const { service, read, reschedule } = fakeCalendar();
+    const changed = vi.fn();
+    const store = createCalendarStore({ calendar: () => service, sync: null, timeZone: 'UTC', onRescheduled: changed });
+    await store.getState().show('2026-12-07', '2026-12-13');
+    const rent = entryOn('2026-12-07');
+
+    // Act
+    const moved = await store.getState().reschedule(rent, '2026-12-10');
+
+    // Assert
+    expect(moved).toBe(true);
+    expect(reschedule).toHaveBeenCalledWith(rent, '2026-12-10');
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(changed).toHaveBeenCalledOnce();
+    expect(store.getState()).toMatchObject({
+      moved: { id: 'id-Pay rent', title: 'Pay rent', date: '2026-12-10' },
+      moveProblem: null,
+      moving: false,
+    });
+  });
+
+  it('given an entry that is not a work item, when moved, then nothing is asked of the calendar and nothing moves (AF-01)', async () => {
+    // Arrange
+    const { service, reschedule } = fakeCalendar();
+    const store = createCalendarStore({ calendar: () => service, sync: null, timeZone: 'UTC' });
+    const subscribed = { ...event, kind: 'subscribed-event' } as unknown as CalendarEntry;
+
+    // Act
+    const moves = [
+      await store.getState().reschedule(event, '2026-12-10'),
+      await store.getState().reschedule(subscribed, '2026-12-10'),
+    ];
+
+    // Assert
+    expect(moves).toEqual([false, false]);
+    expect(reschedule).not.toHaveBeenCalled();
+    expect(store.getState().moved).toBeNull();
+  });
+
+  it.each([
+    [new TaskNotDueError(), new TaskNotDueError().message],
+    [new CalendarEntryNotMovableError(), new CalendarEntryNotMovableError().message],
+    [new VaultLockedError(), "The vault's keys are not on this device: unlock the vault to move a task."],
+    [new Error('disk'), 'The task cannot be moved right now. Try again.'],
+  ])('given a move refused with %s, when moved, then it says why and nothing is said moved', async (error, said) => {
+    // Arrange
+    const { service, read } = fakeCalendar(undefined, () => Promise.reject(error));
+    const store = createCalendarStore({ calendar: () => service, sync: null, timeZone: 'UTC' });
+    await store.getState().show('2026-12-07', '2026-12-13');
+
+    // Act
+    const moved = await store.getState().reschedule(entryOn('2026-12-07'), '2026-12-10');
+
+    // Assert
+    expect(moved).toBe(false);
+    expect(store.getState()).toMatchObject({ moved: null, moveProblem: said, moving: false });
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it('given a move going on, when another is asked, then it waits for none and is refused, one at a time', async () => {
+    // Arrange
+    let finish: () => void = () => undefined;
+    const { service, reschedule } = fakeCalendar(
+      undefined,
+      (entry, date) =>
+        new Promise<CalendarWorkItem>((resolve) => {
+          finish = () => {
+            resolve({ ...(entry as CalendarWorkItem), date });
+          };
+        }),
+    );
+    const store = createCalendarStore({ calendar: () => service, sync: null, timeZone: 'UTC' });
+    const first = store.getState().reschedule(entryOn('2026-12-07'), '2026-12-10');
+
+    // Act
+    const second = await store.getState().reschedule(entryOn('2026-12-07', 'Fix the tap'), '2026-12-11');
+    finish();
+
+    // Assert
+    expect(second).toBe(false);
+    expect(await first).toBe(true);
+    expect(reschedule).toHaveBeenCalledOnce();
+  });
+
+  it('given a move said, when the device signs out, then it is forgotten', async () => {
+    // Arrange
+    const { service } = fakeCalendar();
+    const store = createCalendarStore({ calendar: () => service, sync: null, timeZone: 'UTC' });
+    await store.getState().reschedule(entryOn('2026-12-07'), '2026-12-10');
+
+    // Act
+    store.getState().forget();
+
+    // Assert
+    expect(store.getState()).toMatchObject({ moved: null, moveProblem: null });
+  });
+
+  it('given no vault here, when moved, then nothing moves', async () => {
+    // Arrange
+    const store = createCalendarStore({ calendar: null, sync: null });
+
+    // Act
+    const moved = await store.getState().reschedule(entryOn('2026-12-07'), '2026-12-10');
+
+    // Assert
+    expect(moved).toBe(false);
   });
 });

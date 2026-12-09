@@ -781,7 +781,10 @@ describe('The Today dashboard (UC-38)', () => {
     const session = createSessionStore();
     session.getState().found(true);
     const today = createTodayStore({ today: () => ({ read: () => Promise.resolve(view) }), sync: null });
-    const calendar = createCalendarStore({ calendar: () => ({ entries: () => Promise.resolve([]) }), sync: null });
+    const calendar = createCalendarStore({
+      calendar: () => ({ entries: () => Promise.resolve([]), reschedule: () => Promise.reject(new Error('no')) }),
+      sync: null,
+    });
     return renderApp(path, createUpdateStore(null), session, idleSignOut, undefined, undefined, today, calendar);
   }
 
@@ -869,7 +872,10 @@ describe('The Today dashboard (UC-38)', () => {
         project: { key: 'inbox', name: 'Inbox' },
       },
     ] as unknown as import('@mosaic/core').CalendarEntry[];
-    const calendar = createCalendarStore({ calendar: () => ({ entries: () => Promise.resolve(entries) }), sync: null });
+    const calendar = createCalendarStore({
+      calendar: () => ({ entries: () => Promise.resolve(entries), reschedule: () => Promise.reject(new Error('no')) }),
+      sync: null,
+    });
     const { router } = renderApp(
       '/calendar?view=week&date=2026-12-09',
       createUpdateStore(null),
