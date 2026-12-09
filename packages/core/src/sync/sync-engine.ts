@@ -142,6 +142,8 @@ export interface ConflictCopyInput {
   contentKeyId?: string;
   /** Whether the copy is in the Trash: it follows the item. */
   trashedAt?: Date | null;
+  /** When the version it keeps last changed (UC-38): the other side's change time; now when absent. */
+  revisedAt?: Date;
   /** The names in the item's folder that no item holds (other apps' files), which the copy's name must not take. */
   taken?: readonly string[];
 }
@@ -349,9 +351,33 @@ function isOffline(error: unknown): boolean {
 }
 
 function plaintextOf(item: LocalItem): ItemPlaintext {
-  return item.overruledDeletion === true
-    ? { kind: item.kind, name: item.name, body: item.body, overruledDeletion: true }
-    : { kind: item.kind, name: item.name, body: item.body };
+  return {
+    kind: item.kind,
+    name: item.name,
+    body: item.body,
+    ...(item.overruledDeletion === true ? { overruledDeletion: true } : {}),
+    ...(item.revisedAt === undefined ? {} : { changedAt: item.revisedAt.getTime() }),
+  };
+}
+
+/** `item` with the change time `revisedAt` (UC-38), or with none when it is unknown. */
+function revised(item: LocalItem, revisedAt: Date | undefined): LocalItem {
+  const copy = { ...item };
+  delete copy.revisedAt;
+  return revisedAt === undefined ? copy : { ...copy, revisedAt };
+}
+
+/** The change time a revision's plaintext carries (UC-38); undefined when it carries none. */
+function revisedAtOf(plaintext: ItemPlaintext): Date | undefined {
+  return plaintext.changedAt === undefined ? undefined : new Date(plaintext.changedAt);
+}
+
+/** The later of two change times, either unknown (UC-38): what a merge of two changes keeps. */
+function laterOf(a: Date | undefined, b: Date | undefined): Date | undefined {
+  if (a === undefined || b === undefined) {
+    return a ?? b;
+  }
+  return a.getTime() >= b.getTime() ? a : b;
 }
 
 function sameTime(a: Date | null, b: Date | null): boolean {
@@ -515,20 +541,26 @@ export class SyncEngine {
     if (contentKeyId === null || !ring.keys.has(contentKeyId)) {
       throw new ContentKeyUnavailableError();
     }
-    const item: LocalItem = {
-      itemId,
-      kind: change.kind,
-      contentKeyId,
-      name: change.name,
-      body: change.body.slice(),
-      trashedAt: change.trashedAt === undefined ? (existing?.trashedAt ?? null) : change.trashedAt,
-      revision: existing?.revision ?? null,
-      base: existing?.base ?? null,
-      pending: true,
-      changedAt: this.clock.now(),
-      rejection: existing?.rejection ?? null,
-      failure: null,
-    };
+    // Its content or name changed here (UC-38): now; saved again as it is, in or out of the Trash or under another key,
+    // it keeps the time it had.
+    const kept = existing !== null && existing.name === change.name && sameBytes(existing.body, change.body);
+    const item = revised(
+      {
+        itemId,
+        kind: change.kind,
+        contentKeyId,
+        name: change.name,
+        body: change.body.slice(),
+        trashedAt: change.trashedAt === undefined ? (existing?.trashedAt ?? null) : change.trashedAt,
+        revision: existing?.revision ?? null,
+        base: existing?.base ?? null,
+        pending: true,
+        changedAt: this.clock.now(),
+        rejection: existing?.rejection ?? null,
+        failure: null,
+      },
+      kept ? existing.revisedAt : this.clock.now(),
+    );
     await items.put(item);
     return item;
   }
@@ -560,7 +592,7 @@ export class SyncEngine {
   private async conflictCopy(
     items: SyncItems,
     personalKeyId: string | null,
-    { of, kind, body, by, contentKeyId, trashedAt = null, taken = [] }: ConflictCopyInput,
+    { of, kind, body, by, contentKeyId, trashedAt = null, taken = [], revisedAt }: ConflictCopyInput,
   ): Promise<LocalItem> {
     const folder = of.slice(0, of.lastIndexOf('/') + 1);
     const siblings = (await items.states())
@@ -582,6 +614,7 @@ export class SyncEngine {
       base: null,
       pending: true,
       changedAt: this.clock.now(),
+      revisedAt: revisedAt ?? this.clock.now(),
       rejection: null,
       failure: null,
     };
@@ -602,7 +635,8 @@ export class SyncEngine {
       if (existing === null) {
         return null;
       }
-      const item: LocalItem = { ...existing, name, pending: true, changedAt: this.clock.now(), failure: null };
+      const now = this.clock.now();
+      const item: LocalItem = { ...existing, name, pending: true, changedAt: now, revisedAt: now, failure: null };
       await items.put(item);
       return item;
     });
@@ -1191,20 +1225,26 @@ export class SyncEngine {
   ): Promise<void> {
     await (
       await this.options.items()
-    ).put({
-      itemId: revision.itemId,
-      kind: plaintext.kind,
-      contentKeyId: revision.contentKeyId,
-      name: plaintext.name,
-      body: plaintext.body,
-      trashedAt,
-      revision: revision.revision,
-      base: { name: plaintext.name, body: plaintext.body, trashedAt: revision.trashedAt },
-      pending: !sameTime(trashedAt, revision.trashedAt),
-      changedAt: this.clock.now(),
-      rejection: null,
-      failure: null,
-    });
+    ).put(
+      revised(
+        {
+          itemId: revision.itemId,
+          kind: plaintext.kind,
+          contentKeyId: revision.contentKeyId,
+          name: plaintext.name,
+          body: plaintext.body,
+          trashedAt,
+          revision: revision.revision,
+          base: { name: plaintext.name, body: plaintext.body, trashedAt: revision.trashedAt },
+          pending: !sameTime(trashedAt, revision.trashedAt),
+          changedAt: this.clock.now(),
+          rejection: null,
+          failure: null,
+        },
+        // As its revision says, never this device's clock (UC-38).
+        revisedAtOf(plaintext),
+      ),
+    );
   }
 
   /**
@@ -1263,18 +1303,25 @@ export class SyncEngine {
         sameBytes(merged.item.body, theirs.body) &&
         sameTime(trashedAt, revision.trashedAt)
       );
-      await items.put({
-        ...unmarked(local),
-        kind: merged.item.kind,
-        contentKeyId: keyOfMerged(local, revision.contentKeyId, theirs, merged.item),
-        name: merged.item.name,
-        body: merged.item.body,
-        trashedAt,
-        ...onTheirs,
-        pending,
-        ...marked(pending),
-        rejection: null,
-      });
+      // The later of both changes (UC-38); nothing left to upload, the revision's own, as every other device has it.
+      const theirTime = revisedAtOf(theirs);
+      await items.put(
+        revised(
+          {
+            ...unmarked(local),
+            kind: merged.item.kind,
+            contentKeyId: keyOfMerged(local, revision.contentKeyId, theirs, merged.item),
+            name: merged.item.name,
+            body: merged.item.body,
+            trashedAt,
+            ...onTheirs,
+            pending,
+            ...marked(pending),
+            rejection: null,
+          },
+          pending ? laterOf(local.revisedAt, theirTime) : theirTime,
+        ),
+      );
       return overruled;
     }
     work.conflictCopies += 1;
@@ -1296,7 +1343,9 @@ export class SyncEngine {
       contentKeyId: revision.contentKeyId,
       trashedAt,
     });
-    await this.locked(copy.itemId, () => items.put(copy));
+    // The copy keeps the other side's change time (UC-38), unknown when its revision carried none.
+    const kept = revised(copy, revisedAtOf(theirs));
+    await this.locked(kept.itemId, () => items.put(kept));
     return overruled;
   }
 
@@ -1559,6 +1608,7 @@ export class SyncEngine {
       base: null,
       pending: true,
       changedAt: this.clock.now(),
+      ...(local.revisedAt === undefined ? {} : { revisedAt: local.revisedAt }),
       rejection: null,
       failure: null,
     };

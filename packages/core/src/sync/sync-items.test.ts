@@ -59,6 +59,23 @@ describe.each<[string, (store: RecordStore) => SyncItems]>([
     expect(await items.get('another')).toBeNull();
   });
 
+  it('given an item with a change time from its revision (UC-38), when put and read back, then it keeps it, and one without has none', async () => {
+    // Arrange
+    const items = make(store);
+    const revisedAt = new Date('2026-12-04T08:30:00.000Z');
+
+    // Act
+    await items.put({ ...ITEM, revisedAt });
+    const kept = await items.get(ITEM.itemId);
+    await items.put(ITEM);
+    const none = await items.get(ITEM.itemId);
+
+    // Assert
+    expect(kept?.revisedAt).toEqual(revisedAt);
+    expect(none).toEqual(ITEM);
+    expect(none !== null && 'revisedAt' in none).toBe(false);
+  });
+
   it('given an item whose merge base was in the Trash, when put and read back, then the base keeps its Trash time (UC-50)', async () => {
     // Arrange
     const items = make(store);
