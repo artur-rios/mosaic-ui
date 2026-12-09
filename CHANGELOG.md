@@ -691,7 +691,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   stays across daylight saving changes, and a rule from another app is kept and shown as "Custom repeat". Each
   occurrence of a repeating event shows on its day in the event color, and opens the event's dialog, where saving or
   deleting asks "this occurrence or the whole series": one occurrence is changed on its own or skipped, the whole series
-  changed or put in the Trash, as its own entry, restored or deleted permanently there. Reminders are scheduled with
+  changed, its changed and skipped occurrences moving with it when it moves, or put in the Trash, as its own entry,
+  restored or deleted permanently there. Reminders are scheduled with
   the system on Android, and notified on the desktop and web while Mosaic is open, those missed in the last 15 minutes
   at start; each device notifies each once, and the browser asks its permission when a first reminder is set. The CLI
   gains `mosaic event add|edit|delete|show`, with the form's options as flags and `--occurrence` with `--this` or

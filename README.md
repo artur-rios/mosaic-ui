@@ -247,8 +247,8 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   dialog; saving or deleting an occurrence asks "this occurrence or the whole series": this occurrence alone keeps its
   own title, times, place, notes and reminders from then on, or is skipped; the whole series changes every occurrence,
   moved as the one open was, or goes to the Trash. Two devices changing different occurrences keep both changes; the
-  same occurrence keeps the later one; a change of the series' times or repeat forgets the changes of the occurrences it
-  no longer has. A deleted event is its own entry of the Trash, restored or deleted permanently as a task is. Reminders
+  same occurrence keeps the later one. Moving the whole series moves its changed and skipped occurrences with it;
+  making it all day or timed, or changing its repeat, forgets those of the occurrences it no longer has. A deleted event is its own entry of the Trash, restored or deleted permanently as a task is. Reminders
   appear on Android, scheduled with the system so they show while the app is closed (inexactly, up to a few minutes
   late, without the exact-alarm permission; the next 30 days, at most 200), and on the desktop and web while Mosaic is
   open, those missed in the last 15 minutes when it starts; each device notifies each reminder once, keeps what it did
