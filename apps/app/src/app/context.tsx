@@ -27,6 +27,7 @@ import type { SignInState } from '../stores/sign-in-store';
 import type { SignOutState } from '../stores/sign-out-store';
 import type { SyncStoreState } from '../stores/sync-store';
 import type { ThemeState } from '../stores/theme-store';
+import type { EventFormState } from '../stores/event-form-store';
 import type { TodayState } from '../stores/today-store';
 import type { TrashState } from '../stores/trash-store';
 import type { UpdateState } from '../stores/update-store';
@@ -80,6 +81,8 @@ export interface AppStores {
   drawings: StoreApi<DrawingsState>;
   /** The calendar (UC-40): what is on the days shown, read again after each sync. */
   calendar: StoreApi<CalendarState>;
+  /** The event's dialog (UC-41): a new event, or an event or occurrence opened from the calendar. */
+  eventForm: StoreApi<EventFormState>;
 }
 
 export interface AppContextValue {

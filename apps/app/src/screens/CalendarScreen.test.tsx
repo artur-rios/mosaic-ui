@@ -1,5 +1,5 @@
 import type { CalendarEntry, Project, Task } from '@mosaic/core';
-import { act, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider, useSearchParams } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -7,6 +7,7 @@ import { createStore, type StoreApi } from 'zustand/vanilla';
 
 import { parseCalendarDate, parseCalendarView, type CalendarView } from '../calendar/periods';
 import type { CalendarProblem, CalendarState } from '../stores/calendar-store';
+import type { EventFormOpen, EventFormState } from '../stores/event-form-store';
 import { CalendarScreen, entryLabel } from './CalendarScreen';
 import { PROJECTS_PATH, projectTaskPathOf } from './paths';
 
@@ -82,11 +83,12 @@ function calendarStore({
 }
 
 /** The calendar's route as the app has it: the view and the day in the address, a move pushed onto the history. */
-function Route({ store }: { store: StoreApi<CalendarState> }) {
+function Route({ store, eventForm }: { store: StoreApi<CalendarState>; eventForm?: StoreApi<EventFormState> }) {
   const [params, setParams] = useSearchParams();
   return (
     <CalendarScreen
       store={store}
+      {...(eventForm === undefined ? {} : { eventForm })}
       view={parseCalendarView(params.get('view'))}
       date={parseCalendarDate(params.get('date'))}
       onNavigate={(view: CalendarView, date: string | null) => {
@@ -96,11 +98,18 @@ function Route({ store }: { store: StoreApi<CalendarState> }) {
   );
 }
 
-function show(path = '/calendar', options: Parameters<typeof calendarStore>[0] = {}) {
+function show(
+  path = '/calendar',
+  options: Parameters<typeof calendarStore>[0] = {},
+  eventForm?: StoreApi<EventFormState>,
+) {
   const fake = calendarStore(options);
   const router = createMemoryRouter(
     [
-      { path: '/calendar', element: <Route store={fake.store} /> },
+      {
+        path: '/calendar',
+        element: <Route store={fake.store} {...(eventForm === undefined ? {} : { eventForm })} />,
+      },
       { path: `${PROJECTS_PATH}/:key`, element: <h1>Board</h1> },
     ],
     { initialEntries: [path] },
@@ -590,5 +599,177 @@ describe('CalendarScreen, what it says', () => {
 
     // Assert
     expect(names).toEqual(['Task: Pay rent, Inbox, at 18:00, open', 'Task: Fix the tap, Home, all day, done']);
+  });
+});
+
+/** An occurrence of an event on the calendar, at `time` until `until` on `date`, or all day without a time. */
+function eventEntry(
+  id: string,
+  title: string,
+  date: string,
+  {
+    time = '09:00',
+    until = '09:15',
+    occurrence = null,
+    place = null,
+  }: { time?: string | null; until?: string | null; occurrence?: string | null; place?: string | null } = {},
+): CalendarEntry {
+  const start = Date.parse(`${date}T${time ?? '00:00'}:00.000Z`);
+  return {
+    kind: 'event',
+    id,
+    title,
+    date,
+    time,
+    until: time === null ? null : until,
+    allDay: time === null,
+    place,
+    occurrence,
+    event: {
+      eventId: id,
+      occurrence,
+      title,
+      when: time === null ? { allDay: true, date } : { allDay: false, start, end: start + 15 * 60_000 },
+      place,
+      notes: null,
+      reminders: [],
+      changed: false,
+      repeating: occurrence !== null,
+    },
+  };
+}
+
+/** The event dialog's store, fixed at `open`, its actions recorded. */
+function eventFormStore(open: EventFormOpen | null = null) {
+  const actions = {
+    startNew: vi.fn<EventFormState['startNew']>(),
+    openEvent: vi.fn<EventFormState['openEvent']>(() => Promise.resolve()),
+    save: vi.fn<EventFormState['save']>(() => Promise.resolve(true)),
+    remove: vi.fn<EventFormState['remove']>(() => Promise.resolve(true)),
+    close: vi.fn(),
+    forget: vi.fn(),
+  };
+  const store = createStore<EventFormState>()(() => ({
+    available: true,
+    open,
+    gone: false,
+    saving: false,
+    problem: null,
+    ...actions,
+  }));
+  return { store, ...actions };
+}
+
+const STANDUPS: CalendarEntry[] = [
+  eventEntry('e1', 'Standup', '2026-12-07', { occurrence: '2026-12-07T09:00:00.000Z', place: 'Room 2' }),
+  eventEntry('e1', 'Standup', '2026-12-14', { occurrence: '2026-12-14T09:00:00.000Z', place: 'Room 2' }),
+  eventEntry('e2', 'Holiday', '2026-12-09', { time: null }),
+];
+
+describe('CalendarScreen and events (UC-41, FR-CA-02, FR-CA-05)', () => {
+  it('given a repeating event and an all-day one, when shown in the month, then each occurrence is on its day, in the event color, its kind, title, place and times in its name', () => {
+    // Act
+    show('/calendar', { entries: STANDUPS }, eventFormStore().store);
+
+    // Assert
+    const first = within(day('2026-12-07')).getByRole('button', { name: /^Event: Standup/u });
+    expect(first.getAttribute('aria-label')).toBe('Event: Standup, Room 2, from 09:00 to 09:15, repeats');
+    expect(first.classList.contains('calendar-entry-event')).toBe(true);
+    expect(within(day('2026-12-14')).getByRole('button', { name: /^Event: Standup/u })).toBeTruthy();
+    expect(within(day('2026-12-09')).getByRole('button', { name: 'Event: Holiday, all day' })).toBeTruthy();
+  });
+
+  it('given an event in the week, when shown, then it sits at its time and takes as long as it lasts', () => {
+    // Act
+    show('/calendar?view=week&date=2026-12-07', { entries: STANDUPS }, eventFormStore().store);
+
+    // Assert
+    const timed = within(within(day('2026-12-07')).getByRole('list', { name: 'By time' })).getByRole('button');
+    expect(timed.textContent).toBe('09:00–09:15StandupRoom 2');
+    expect(timed.closest('li')?.style.top).toBe('37.5%');
+    expect(Number.parseFloat(timed.closest('li')?.style.height ?? '')).toBeCloseTo((15 / 1440) * 100, 5);
+    expect(within(within(day('2026-12-09')).getByRole('list', { name: 'All day' })).getByRole('button')).toBeTruthy();
+  });
+
+  it('given an occurrence, when chosen, then its event opens on that occurrence', async () => {
+    // Arrange
+    const form = eventFormStore();
+    show('/calendar', { entries: STANDUPS }, form.store);
+
+    // Act
+    await userEvent.click(within(day('2026-12-14')).getByRole('button', { name: /^Event: Standup/u }));
+
+    // Assert
+    expect(form.openEvent).toHaveBeenCalledExactlyOnceWith('e1', '2026-12-14T09:00:00.000Z');
+  });
+
+  it('given the calendar, when New event is chosen, then a new event starts on the day shown at 09:00; on an empty day of the month, all day', async () => {
+    // Arrange
+    const form = eventFormStore();
+    show('/calendar?date=2026-12-16', { entries: STANDUPS }, form.store);
+
+    // Act
+    await userEvent.click(screen.getByRole('button', { name: 'New event' }));
+    await userEvent.click(day('2026-12-18'));
+
+    // Assert
+    expect(form.startNew.mock.calls).toEqual([
+      [{ date: '2026-12-16', time: '09:00' }],
+      [{ date: '2026-12-18', time: null }],
+    ]);
+  });
+
+  it('given the week, when a time slot or the all-day row of a day is chosen, then a new event starts there, at the half hour chosen', () => {
+    // Arrange
+    const form = eventFormStore();
+    show('/calendar?view=week&date=2026-12-07', { entries: [] }, form.store);
+    const hours = within(day('2026-12-08')).getByRole('list', { name: 'By time' });
+    vi.spyOn(hours, 'getBoundingClientRect').mockReturnValue({ top: 0, height: 1440 } as DOMRect);
+
+    // Act
+    fireEvent.click(hours, { clientY: 10 * 60 + 40 });
+    fireEvent.click(within(day('2026-12-08')).getByRole('list', { name: 'All day' }));
+
+    // Assert
+    expect(form.startNew.mock.calls).toEqual([
+      [{ date: '2026-12-08', time: '10:30' }],
+      [{ date: '2026-12-08', time: null }],
+    ]);
+  });
+
+  it('given a new event started, when shown, then its dialog shows over the calendar', () => {
+    // Act
+    show(
+      '/calendar',
+      { entries: [] },
+      eventFormStore({
+        eventId: null,
+        occurrence: null,
+        repeating: false,
+        repeatText: null,
+        values: {
+          title: '',
+          allDay: false,
+          date: '2026-12-09',
+          start: '2026-12-09T09:00',
+          end: '2026-12-09T10:00',
+          place: '',
+          notes: '',
+          reminders: [],
+          repeat: null,
+        },
+      }).store,
+    );
+
+    // Assert
+    expect(screen.getByRole('dialog', { name: 'New event' })).toBeTruthy();
+  });
+
+  it('given no events here, when shown, then there is no New event', () => {
+    // Act
+    show('/calendar');
+
+    // Assert
+    expect(screen.queryByRole('button', { name: 'New event' })).toBeNull();
   });
 });

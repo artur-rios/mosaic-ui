@@ -282,6 +282,7 @@ function CalendarRoute() {
   return (
     <CalendarScreen
       store={stores.calendar}
+      eventForm={stores.eventForm}
       view={parseCalendarView(params.get('view'))}
       date={parseCalendarDate(params.get('date'))}
       onNavigate={onNavigate}

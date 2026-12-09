@@ -1076,6 +1076,41 @@ button:disabled {
   z-index: 20;
 }
 
+/* The event's dialog (UC-41), from the calendar: above it, scrolling when its form is long; its question over it. */
+.event-dialog {
+  inset: 1rem;
+  max-width: 32rem;
+  overflow-y: auto;
+  z-index: 20;
+}
+
+.event-question {
+  z-index: 25;
+}
+
+.event-reminders,
+.event-repeat {
+  margin: 0.5rem 0;
+  border: 1px solid var(--mosaic-border);
+  border-radius: 0.5rem;
+}
+
+.event-reminders ul {
+  margin: 0 0 0.5rem;
+  padding-left: 1.25rem;
+}
+
+.event-all-day {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.field-unit {
+  margin-left: 0.35rem;
+  color: var(--mosaic-muted);
+}
+
 .task-detail-section {
   margin-top: 1rem;
 }
@@ -1301,6 +1336,22 @@ button:disabled {
 
 .calendar-entry-work-item {
   --calendar-entry-color: var(--calendar-work-item);
+}
+
+/* An event (UC-41) is a button that opens its dialog: an entry like the others, in the event color. */
+button.calendar-entry {
+  width: 100%;
+  border-top: 0;
+  border-right: 0;
+  border-bottom: 0;
+  font: inherit;
+  font-size: 0.85rem;
+  text-align: start;
+  cursor: pointer;
+}
+
+.calendar-entry-event {
+  --calendar-entry-color: var(--calendar-event);
 }
 
 .calendar-entry-done {

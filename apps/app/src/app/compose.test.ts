@@ -1,6 +1,7 @@
 import {
   DeviceManagement,
   type Calendar,
+  type Events,
   InvalidServerAddressError,
   ServerClient,
   ServerRemote,
@@ -19,6 +20,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { createAppServices, type AppServices } from '../platform/services';
 import { memoryPlatform } from '../platform/testing/memory-platform';
+import type { EventFormOpen, EventFormValues } from '../stores/event-form-store';
 import { projectsDevice } from '../stores/testing/projects';
 import { createAppContext } from './compose';
 
@@ -39,6 +41,14 @@ function services(overrides: Partial<AppServices> = {}): AppServices {
 }
 
 const storage = { getItem: () => null, setItem: () => undefined };
+
+/** The values of the event form open. */
+function valuesOf(open: EventFormOpen | null): EventFormValues {
+  if (open === null) {
+    throw new Error('Nothing is open.');
+  }
+  return open.values;
+}
 
 const SESSION: DeviceSession = {
   accountId: 'account',
@@ -1124,6 +1134,57 @@ describe('createAppContext: managing devices (UC-14)', () => {
     await vi.waitFor(() => {
       expect(context.stores.calendar.getState()).toMatchObject({ range: null, entries: null });
     });
+  });
+
+  it('given reminders, when the device is found signed in and then signs out, then they start and stop (UC-41)', async () => {
+    // Arrange
+    const reminders = { start: vi.fn(() => Promise.resolve()), changed: vi.fn(() => Promise.resolve()), stop: vi.fn() };
+    const context = createAppContext(services({ reminders }), { storage, systemPrefersDark: false });
+
+    // Act
+    context.stores.session.getState().found(true);
+    const started = reminders.start.mock.calls.length;
+    await context.stores.signOut.getState().start();
+
+    // Assert
+    expect(started).toBe(1);
+    await vi.waitFor(() => {
+      expect(reminders.stop).toHaveBeenCalledOnce();
+    });
+  });
+
+  it('given events, when one is saved from the calendar, then the calendar is read again and the reminders decided again (UC-41)', async () => {
+    // Arrange
+    const reminders = { start: vi.fn(() => Promise.resolve()), changed: vi.fn(() => Promise.resolve()), stop: vi.fn() };
+    const create = vi.fn(() => Promise.resolve({}));
+    const events = { create } as unknown as Events;
+    const entries = vi.fn(() => Promise.resolve([]));
+    const calendar = { entries } as unknown as Calendar;
+    const context = createAppContext(services({ reminders, events: () => events, calendar: () => calendar }), {
+      storage,
+      systemPrefersDark: false,
+    });
+    await context.stores.calendar.getState().show('2026-12-07', '2026-12-13');
+    context.stores.eventForm.getState().startNew({ date: '2026-12-08', time: '09:00' });
+    const { open } = context.stores.eventForm.getState();
+
+    // Act
+    await context.stores.eventForm.getState().save({ ...valuesOf(open), title: 'Dentist' }, 'series');
+
+    // Assert
+    expect(create).toHaveBeenCalledOnce();
+    await vi.waitFor(() => {
+      expect(entries).toHaveBeenCalledTimes(2);
+      expect(reminders.changed).toHaveBeenCalledOnce();
+    });
+  });
+
+  it('given no vault, when composed, then there are no events to make (UC-41)', () => {
+    // Act
+    const context = createAppContext(services(), { storage, systemPrefersDark: false });
+
+    // Assert
+    expect(context.stores.eventForm.getState().available).toBe(false);
   });
 
   it('given a server, when composed, then the devices store manages the devices through it', async () => {
