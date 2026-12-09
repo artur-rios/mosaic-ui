@@ -1,9 +1,9 @@
 import { Calendar, checkCalendarRange, localDate, shiftDate, type CalendarEntry } from '@mosaic/core';
 
 import type { Services } from '../services';
+import { requireVault } from './note';
 import { pulled, settled, vaultProjectsOver } from './project';
 import { openSync } from './sync';
-import { requireKeys } from './task';
 
 type Warn = (code: string, message: string) => void;
 
@@ -66,8 +66,8 @@ function entryReport(entry: CalendarEntry): CalendarEntryReport {
  * `mosaic calendar` (UC-40): what is on the calendar from --from to --to, both included, after one sync; unreachable, as
  * this device last synced it, a warning saying so. The range is today through the next 7 days by default, today being
  * this computer's day; a day that is not one, or a range that ends before it starts, is refused before anything is
- * read. It lists the work items with a due date, from every project, the Inbox included, done ones too (FR-CA-06). An
- * agent device lists its projects' work items, which are all it holds (§7).
+ * read. It lists the work items with a due date, from every project, the Inbox included, done ones too (FR-CA-06). The
+ * calendar is a full device's: an agent device is refused before anything is synced (§7).
  */
 export async function calendar(services: Services, warn: Warn, options: CalendarOptions): Promise<CalendarReport> {
   const from = options.from ?? localDate(new Date());
@@ -75,7 +75,7 @@ export async function calendar(services: Services, warn: Warn, options: Calendar
   const to = options.to ?? shiftDate(from, DAYS_AFTER);
   const opened = await openSync(services, warn, 'sync');
   try {
-    await requireKeys(opened);
+    await requireVault(opened.storage, 'browse the calendar');
     await pulled(opened.engine, warn);
     const { projects, workItems } = vaultProjectsOver(opened);
     await settled(opened, projects);

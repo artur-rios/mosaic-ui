@@ -12,7 +12,7 @@ import { assertBuilt, mosaic, temporaryFolders } from '../mosaic';
 // one in the Inbox done, one beyond the next 7 days and one without a date; a second CLI prints the calendar with
 // `mosaic calendar` after its sync, from today through the next 7 days, each task under its day, the done one marked,
 // and answers the same with --json, a kind per entry; --from and --to take another range. A CLI holding an agent
-// device's keys answers an empty calendar and exits 0. No warning prints a title.
+// device's keys is refused, exit 8: the calendar is a full device's (§7). No warning prints a title.
 
 const PASSPHRASE = 'a long and quiet river at night';
 const PASSWORD = 'correct horse battery';
@@ -122,7 +122,7 @@ test('given two CLIs of a vault, when one gives tasks due dates, then the other 
   expect((JSON.parse(later.stdout) as CalendarJson).entries.map((entry) => entry.title)).toEqual(['Far away']);
 });
 
-test('given a CLI holding an agent device keys, when it prints the calendar, then it is empty and it exits 0 (§7)', async () => {
+test('given a CLI holding an agent device keys, when it prints the calendar, then it is refused, saying to use a full device, exit 8 (§7)', async () => {
   // Arrange: an agent device holds only its projects' keys (UC-11), put in its key file as pairing would.
   const email = `known.${randomUUID()}@example.com`;
   await syncingDevice(email, PASSPHRASE, 'create');
@@ -140,10 +140,14 @@ test('given a CLI holding an agent device keys, when it prints the calendar, the
   const json = await agent.run(['calendar', '--json']);
 
   // Assert
-  expect(text.exitCode).toBe(0);
-  expect(text.stdout).toContain('Nothing is on the calendar then.');
-  expect(json.exitCode).toBe(0);
-  expect(JSON.parse(json.stdout)).toEqual({ from: dayFromToday(0), to: dayFromToday(7), entries: [] });
+  expect(text.exitCode).toBe(8);
+  expect(text.stdout).toBe('');
+  expect(text.stderr).toContain('An agent device cannot browse the calendar. Use a full device.');
+  expect(json.exitCode).toBe(8);
+  expect(json.stdout).toBe('');
+  expect(JSON.parse(json.stderr.trim().split('\n').at(-1) ?? '{}')).toMatchObject({
+    error: { code: 'agent-device-refused', message: 'An agent device cannot browse the calendar. Use a full device.' },
+  });
 });
 
 test('given a range ending before it starts, when the calendar is printed, then it is refused, saying why, exit 2', async () => {

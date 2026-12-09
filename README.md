@@ -704,7 +704,8 @@ A day that is not one written YYYY-MM-DD (`calendar-date-invalid`) and a range t
 (`calendar-range-invalid`) exit 2 (`--json`: `{"from","to","entries":[{"kind":"work-item","id","title","project":{"id",
 "key","name"},"date","time","done"}]}`, `time` HH:MM or null; every entry has a `kind`, so Mosaic's events (UC-41) and the
 subscribed calendars' (UC-43) are added as entries of their own kinds). An unreachable server lists them as this device
-last synced them, with a `projects-out-of-date` warning. An agent device lists its projects' tasks. It exits 0.
+last synced them, with a `projects-out-of-date` warning. It exits 0. An agent device is refused
+(`agent-device-refused`, exit 8): the calendar is a full device's.
 
 `mosaic trash list` lists the Trash after one sync (UC-51), the latest deletion first: each note, drawing, file and
 folder deleted, with its deletion date, the days left before it is purged, 30 days after its deletion by this computer's

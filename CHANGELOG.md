@@ -683,7 +683,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   Page Down move between days, Enter opening one. Following a task opens it in its dialog on its board. The calendar
   follows the other devices' changes as they sync and moves to the new day at midnight. The CLI gains
   `mosaic calendar [--from <date>] [--to <date>] [--json]`, today through the next 7 days by default, each entry with
-  its `kind`.
+  its `kind`; an agent device is refused, the calendar being a full device's.
 
 ### Changed
 

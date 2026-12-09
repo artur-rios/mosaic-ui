@@ -1,4 +1,5 @@
 import {
+  AgentDeviceRefusedError,
   AgentKeyStore,
   CalendarDateInvalidError,
   CalendarRangeInvalidError,
@@ -32,7 +33,7 @@ import { completeTask, createTask, deleteTask } from './task';
 // UC-40 in the CLI: `mosaic calendar` prints the calendar's entries day by day after one sync, from today through the
 // next 7 days unless --from and --to say otherwise: the work items with a due date, from every project, the Inbox
 // included, done ones marked (FR-CA-06). Its JSON gives each entry its kind, so Mosaic's events (UC-41) and the subscribed
-// calendars' (UC-43) are added beside the work items. An agent device lists its projects' work items (§7).
+// calendars' (UC-43) are added beside the work items. An agent device is refused: the calendar is a full device's (§7).
 
 const closers: (() => void)[] = [];
 
@@ -265,16 +266,23 @@ describe('mosaic calendar (UC-40)', () => {
     expect(warnings).toEqual(['projects-out-of-date']);
   });
 
-  it('given an agent device, when run, then it lists its projects’ work items only, and exits 0 (§7)', async () => {
+  it('given an agent device, when run, then it is refused before it syncs, saying to use a full device, exit 8 (§7)', async () => {
     // Arrange
     const vault = await unlockedVault();
     const agent = await deviceOf(vault, { agent: true });
+    const warnings: string[] = [];
+    vault.remote.failNext('listChanges', new RemoteUnavailableError());
 
     // Act
-    const report = await calendar(agent.services, quiet, {});
+    const error: unknown = await calendar(agent.services, (code) => warnings.push(code), {}).catch(
+      (caught: unknown) => caught,
+    );
 
     // Assert
-    expect(report).toEqual({ from: TODAY, to: shiftDate(TODAY, 7), entries: [] });
+    expect(error).toBeInstanceOf(AgentDeviceRefusedError);
+    expect((error as Error).message).toBe('An agent device cannot browse the calendar. Use a full device.');
+    expect(exitCodeFor((error as { code: string }).code)).toBe(8);
+    expect(warnings).toEqual([]);
   });
 
   it('given a device without the vault’s keys, when run, then it is refused as locked', async () => {

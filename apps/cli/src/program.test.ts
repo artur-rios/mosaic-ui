@@ -1366,6 +1366,7 @@ describe('mosaic calendar (UC-40)', () => {
     expect(result.stdout).toContain('--to <date>');
     expect(result.stdout).toContain('work-item');
     expect(result.stdout).toContain('mosaic calendar --from 2026-12-01 --to 2026-12-31 --json');
+    expect(result.stdout).toContain('An agent device is refused');
   });
 
   it('given a task due in the range, when calendar runs with --json and without, then it answers the range and the task, and prints it under its day, exit 0', async () => {
