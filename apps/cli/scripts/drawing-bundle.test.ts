@@ -17,6 +17,12 @@ const XHR_CODE = 'const syncWorkerFile = require.resolve("./xhr-sync-worker.js")
 const XHR_ID = '/x/node_modules/jsdom/lib/jsdom/living/xhr/XMLHttpRequest-impl.js';
 const EXCALIDRAW_ID = '/x/node_modules/@excalidraw/excalidraw/dist/prod/chunk.js';
 
+/**
+ * How long listing the real assets may take: it decodes every font Excalidraw ships from WOFF2 to TrueType through a
+ * WebAssembly decoder, as the build does. Under a second alone, it passed 5 s on CI running every check at once.
+ */
+const ASSET_LISTING_MS = 30_000;
+
 type Hook = (...args: unknown[]) => unknown;
 
 function hook(plugin: ReturnType<typeof drawingBundle>, name: 'transform' | 'generateBundle'): Hook {
@@ -171,17 +177,21 @@ describe('drawingBundle', () => {
     ]);
   });
 
-  it('given the pinned packages, when the assets are listed, then they hold resvg and each font but the CJK one, as WOFF2 and TrueType', async () => {
-    // Act
-    const assets = await seaAssets();
+  it(
+    'given the pinned packages, when the assets are listed, then they hold resvg and each font but the CJK one, as WOFF2 and TrueType',
+    async () => {
+      // Act
+      const assets = await seaAssets();
 
-    // Assert
-    const keys = [...assets.keys()];
-    expect(keys).toContain('resvg.wasm');
-    expect(keys.filter((key) => key.includes('Xiaolai'))).toEqual([]);
-    const excalifont = keys.filter((key) => key.startsWith('excalidraw/fonts/Excalifont/'));
-    expect(excalifont.filter((key) => key.endsWith('.woff2'))).toHaveLength(excalifont.length / 2);
-    const trueType = assets.get(excalifont.find((key) => key.endsWith('.ttf')) ?? '') ?? new Uint8Array();
-    expect([...trueType.subarray(0, 4)]).toEqual([0, 1, 0, 0]);
-  });
+      // Assert
+      const keys = [...assets.keys()];
+      expect(keys).toContain('resvg.wasm');
+      expect(keys.filter((key) => key.includes('Xiaolai'))).toEqual([]);
+      const excalifont = keys.filter((key) => key.startsWith('excalidraw/fonts/Excalifont/'));
+      expect(excalifont.filter((key) => key.endsWith('.woff2'))).toHaveLength(excalifont.length / 2);
+      const trueType = assets.get(excalifont.find((key) => key.endsWith('.ttf')) ?? '') ?? new Uint8Array();
+      expect([...trueType.subarray(0, 4)]).toEqual([0, 1, 0, 0]);
+    },
+    ASSET_LISTING_MS,
+  );
 });
