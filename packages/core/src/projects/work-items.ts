@@ -200,6 +200,15 @@ export interface SuggestedTask {
   date: string;
 }
 
+/**
+ * A work item on the calendar (UC-40 step 2, FR-CA-06, BR-24): one with a due date, open or done, with its project. It
+ * shows on its due date, at its due time when it has one, in the all-day row when it has none.
+ */
+export interface DatedTask {
+  task: Task;
+  project: Project;
+}
+
 /** How many tasks the dashboard suggests at most. */
 export const SUGGESTED_TASKS = 8;
 
@@ -246,6 +255,20 @@ function byDue(a: DueTask, b: DueTask): number {
   return (
     byText(left.dueDate ?? '', right.dueDate ?? '') ||
     byText(left.dueTime ?? '99:99', right.dueTime ?? '99:99') ||
+    byTitle(left, right)
+  );
+}
+
+/**
+ * The order of the calendar's work items (UC-40): by due date; within a day, those without a due time first, as the
+ * all-day row is above the hours, then by due time; then by title.
+ */
+function byDueDate(a: DatedTask, b: DatedTask): number {
+  const left = a.task;
+  const right = b.task;
+  return (
+    byText(left.dueDate ?? '', right.dueDate ?? '') ||
+    byText(left.dueTime ?? '', right.dueTime ?? '') ||
     byTitle(left, right)
   );
 }
@@ -540,17 +563,38 @@ export class WorkItems {
   }
 
   /**
+   * The work items due from `from` to `to` (YYYY-MM-DD, days of the calendar, both included), open or done, from every
+   * project this device lists, the Inbox included, each with its project (UC-40 step 2, FR-CA-06, BR-24): the calendar
+   * shows each on its due date, which is a day in no time zone, the same on every device. Done ones stay, so the calendar
+   * shows what happened; those in the Trash, alone or with their project, and those without a due date are left out. A
+   * repeating task's occurrences each show on their own due date. By due date, then those without a due time first, then
+   * by due time, then by title. An agent device lists its projects' only, which are all it holds.
+   */
+  async dueBetween(from: string, to: string): Promise<DatedTask[]> {
+    const dated = await this.listedWhere(({ dueDate }) => dueDate !== null && from <= dueDate && dueDate <= to);
+    return dated.map(({ task, project }) => ({ task, project })).sort(byDueDate);
+  }
+
+  /**
    * The open work items out of the Trash of every project this device lists whose record `wanted` takes, each as its
    * board shows it, with its project.
    */
-  private async openListed(
+  private openListed(
+    wanted: (record: WorkItemRecord) => boolean,
+  ): Promise<{ task: Task; project: Project; record: WorkItemRecord }[]> {
+    return this.listedWhere((record) => record.completedAt === null && wanted(record));
+  }
+
+  /**
+   * The work items out of the Trash, open or done, of every project this device lists whose record `wanted` takes, each
+   * as its board shows it, with its project.
+   */
+  private async listedWhere(
     wanted: (record: WorkItemRecord) => boolean,
   ): Promise<{ task: Task; project: Project; record: WorkItemRecord }[]> {
     const projects = this.options.projects();
     const listed = new Map((await projects.list()).map((project) => [project.id, project]));
-    const found = (await this.held()).filter(
-      ({ record }) => record.completedAt === null && listed.has(record.project) && wanted(record),
-    );
+    const found = (await this.held()).filter(({ record }) => listed.has(record.project) && wanted(record));
     if (found.length === 0) {
       return [];
     }
