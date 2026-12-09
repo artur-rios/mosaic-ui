@@ -6,10 +6,12 @@ import type { AccountState } from '../stores/account-store';
 import type { AddDeviceState } from '../stores/add-device-store';
 import type { BoardState } from '../stores/board-store';
 import type { TaskEditState } from '../stores/task-edit-store';
+import type { TaskLinkState } from '../stores/task-link-store';
 import type { TaskState } from '../stores/task-store';
 import type { ChangePassphraseState } from '../stores/change-passphrase-store';
 import type { CloseAccountState } from '../stores/close-account-store';
 import type { DevicesState } from '../stores/devices-store';
+import type { DrawingsState } from '../stores/drawings-store';
 import type { GoogleSignInState } from '../stores/google-sign-in-store';
 import type { HomeState } from '../stores/home-store';
 import type { ImageExportState } from '../stores/image-export-store';
@@ -24,6 +26,7 @@ import type { SignInState } from '../stores/sign-in-store';
 import type { SignOutState } from '../stores/sign-out-store';
 import type { SyncStoreState } from '../stores/sync-store';
 import type { ThemeState } from '../stores/theme-store';
+import type { TodayState } from '../stores/today-store';
 import type { TrashState } from '../stores/trash-store';
 import type { UpdateState } from '../stores/update-store';
 import type { VaultSetupState } from '../stores/vault-setup-store';
@@ -68,6 +71,12 @@ export interface AppStores {
   tasks: StoreApi<TaskState>;
   /** Editing a task open from its card (UC-33): its fields, subtasks, links and project, and deleting it. */
   taskEdit: StoreApi<TaskEditState>;
+  /** Following a link to a task (UC-37): looking it up by its id, to open its board with it. */
+  taskLink: StoreApi<TaskLinkState>;
+  /** The Today dashboard (UC-38): what is due, the recent and pinned notes, read again as the day changes. */
+  today: StoreApi<TodayState>;
+  /** The vault's drawings, which the dashboard links to (UC-38, FR-TD-08). */
+  drawings: StoreApi<DrawingsState>;
 }
 
 export interface AppContextValue {

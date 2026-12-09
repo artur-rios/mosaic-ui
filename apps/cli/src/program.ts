@@ -24,6 +24,7 @@ import { IMAGE_FORMATS, type ImageFormat } from './drawings/drawing-assets';
 import { formatRenewSession, renewSession } from './commands/session';
 import { formatSignIn, signIn, type SignInOptions } from './commands/sign-in';
 import { formatSignOut, signOut, type SignOutOptions } from './commands/sign-out';
+import { formatToday, today } from './commands/today';
 import {
   createDrawing,
   exportDrawing,
@@ -105,6 +106,7 @@ import {
   formatTaskChanged,
   formatTaskCreated,
   formatTaskDeleted,
+  formatTaskFromLine,
   formatTaskMoved,
   formatTaskRepeated,
   formatTasks,
@@ -118,6 +120,7 @@ import {
   repeatTask,
   setSubtaskDone,
   showTask,
+  taskFromLine,
 } from './commands/task';
 import {
   deleteFromTrash,
@@ -435,6 +438,31 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         output.warning(code, message);
       });
       output.result(report, formatSyncStatus);
+    });
+
+  program
+    .command('today')
+    .description("today's dashboard, as the app opens on it, after one sync (UC-38)")
+    .addHelpText(
+      'after',
+      [
+        '',
+        'It prints the open tasks due today or overdue, from every project, the Inbox included, overdue first and marked',
+        '"overdue"; the pinned notes; and the 8 notes changed most recently on any device, the pinned ones left out. Today',
+        "is this computer's day. It syncs once first; unreachable, it lists them as this device last synced them, a",
+        'warning saying so.',
+        '',
+        'With --json it answers {date, due, recentNotes, pinnedNotes}: each due task with its id, title, project {id, key,',
+        'name}, dueDate, dueTime and overdue; each note with its itemId, path and title, a recent one with changedAt too.',
+        "An agent device lists its projects' tasks, and no notes: recentNotes and pinnedNotes are null.",
+        '',
+        'Examples:',
+        '  mosaic today',
+        '  mosaic today --json',
+      ].join('\n'),
+    )
+    .action(async () => {
+      output.result(await today(services, warnOf), formatToday);
     });
 
   const note = program.command('note').description("the vault's notes: Markdown files in this CLI's vault folder");
@@ -1327,7 +1355,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
   const task = program
     .command('task')
     .description(
-      "the vault's tasks: created, listed, shown, edited, moved, made to repeat and deleted (UC-32 to UC-35)",
+      "the vault's tasks: created, made of a note's checklist line, listed, shown, edited, moved, made to repeat and deleted (UC-32 to UC-37)",
     );
   const repeated = (value: string, previous: string[]) => [...previous, value];
 
@@ -1402,6 +1430,39 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         );
       },
     );
+
+  task
+    .command('from-line')
+    .description("turn a note's unticked checklist line into a task, link the line to it, then sync once (UC-37)")
+    .argument('<note>', "the note's path in the vault, with or without .md")
+    .argument('<line>', "the line's number in the note, 1 for the first: an unticked checklist line, - [ ] text")
+    .option('--project <key>', 'the key of the normal project it goes in; the Inbox when absent')
+    .addHelpText(
+      'after',
+      [
+        '',
+        "The task is titled with the line's text, at the end of its board's first column, and links back to the note;",
+        'a text longer than 200 characters gives its first 200 to the title and the rest to the description. The line',
+        'becomes a link to the task, - [text](mosaic://task/<id>), its checkbox dropped. The line is read as this device',
+        'holds the note; when the sync that follows brings a change to it, the line is found again by its text, and when',
+        'it is gone or on more than one line, the note is left as it is and the task made all the same. A ticked line, or',
+        'any other, is refused. It syncs once more to upload both. An agent device keeps no notes: it is refused.',
+        '',
+        'Examples:',
+        '  mosaic task from-line House/Plans 4',
+        '  mosaic task from-line "House/Plans.md" 12 --project home --json',
+      ].join('\n'),
+    )
+    .action(async (note: string, line: string, options: { project?: string }) => {
+      output.result(
+        await taskFromLine(services, warnOf, {
+          note,
+          line,
+          ...(options.project === undefined ? {} : { project: options.project }),
+        }),
+        formatTaskFromLine,
+      );
+    });
 
   task
     .command('list')

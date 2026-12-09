@@ -9,6 +9,9 @@ describe('routeForDeepLink', () => {
     ['mosaic://invitation?code=X1Y2', '/invitation?code=X1Y2'],
     ['https://mosaic.example.com/reset-password?token=abc', '/reset-password?token=abc'],
     ['https://mosaic.example.com/invitation?code=X1Y2', '/invitation?code=X1Y2'],
+    // A checklist line's link to its task (UC-37), from a note in Obsidian or any other app.
+    ['mosaic://task/0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d', '/tasks/0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d'],
+    ['MOSAIC://task/0A1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C4D', '/tasks/0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d'],
   ])('given %s, when routed, then opens %s', (url, route) => {
     // Act
     const answer = routeForDeepLink(url);
@@ -19,6 +22,11 @@ describe('routeForDeepLink', () => {
 
   it.each([
     'mosaic://settings',
+    'mosaic://task/',
+    'mosaic://task/not-a-task',
+    'mosaic://task/0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d/more',
+    'mosaic://task/0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d?open=1',
+    'https://mosaic.example.com/tasks/0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d',
     'mosaic://reset-password/extra?token=abc',
     'https://mosaic.example.com/admin',
     'http://mosaic.example.com/invitation?code=1',

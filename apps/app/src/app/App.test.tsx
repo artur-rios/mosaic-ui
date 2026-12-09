@@ -27,7 +27,10 @@ import { createTrashStore } from '../stores/trash-store';
 import { createProjectsStore } from '../stores/projects-store';
 import { createBoardStore } from '../stores/board-store';
 import { createTaskEditStore } from '../stores/task-edit-store';
+import { createTaskLinkStore, type TaskLinkState } from '../stores/task-link-store';
 import { createTaskStore } from '../stores/task-store';
+import { createDrawingsStore } from '../stores/drawings-store';
+import { createTodayStore, type TodayState } from '../stores/today-store';
 import { createUpdateStore } from '../stores/update-store';
 import { createVaultSetupStore } from '../stores/vault-setup-store';
 import { createVaultUnlockStore } from '../stores/vault-unlock-store';
@@ -54,6 +57,8 @@ function renderApp(
     identity: null,
     onClosed: () => undefined,
   }),
+  taskLink: StoreApi<TaskLinkState> = createTaskLinkStore({ workItems: null, sync: null }),
+  today: StoreApi<TodayState> = createTodayStore({ today: null, sync: null }),
 ) {
   const values = new Map<string, string>();
   const theme = createThemeStore({
@@ -134,6 +139,9 @@ function renderApp(
           board: createBoardStore({ projects: null, sync: null }),
           tasks: createTaskStore({ workItems: null, notes: null }),
           taskEdit: createTaskEditStore({ workItems: null, notes: null, sync: null }),
+          taskLink,
+          today,
+          drawings: createDrawingsStore({ notes: null, sync: null }),
         },
       }}
     />,
@@ -557,6 +565,47 @@ describe('Making a drawing (UC-26)', () => {
   });
 });
 
+describe('Following a link to a task (UC-37)', () => {
+  const ID = '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
+
+  it('given a task found, when its link opens, then its board opens with it, in place of the link', async () => {
+    // Arrange
+    const taskLink = createTaskLinkStore({
+      workItems: () => ({
+        locateTask: () =>
+          Promise.resolve({ state: 'open', task: { id: ID }, project: { key: 'home' } } as unknown as Awaited<
+            ReturnType<import('@mosaic/core').WorkItems['locateTask']>
+          >),
+      }),
+      sync: null,
+    });
+
+    // Act
+    const { router } = renderApp(
+      `/tasks/${ID}`,
+      createUpdateStore(null),
+      createSessionStore(),
+      idleSignOut,
+      undefined,
+      taskLink,
+    );
+
+    // Assert
+    await vi.waitFor(() => {
+      expect(`${router.state.location.pathname}${router.state.location.search}`).toBe(`/projects/home?task=${ID}`);
+    });
+    expect(router.state.historyAction).toBe('REPLACE');
+  });
+
+  it('given no vault, when a link to a task opens, then it says tasks need one', async () => {
+    // Act
+    renderApp(`/tasks/${ID}`);
+
+    // Assert
+    expect(await screen.findByText('Tasks need a vault: sign in to a server and create or unlock it.')).toBeTruthy();
+  });
+});
+
 describe('Restoring from the Trash (UC-51)', () => {
   it('given a signed-in device, when a screen is shown, then the header links the Trash', async () => {
     // Arrange
@@ -704,5 +753,94 @@ describe('Closing the account (UC-08)', () => {
     expect(close).not.toHaveBeenCalled();
     expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(router.state.location.pathname).toBe('/account/close');
+  });
+});
+
+describe('The Today dashboard (UC-38)', () => {
+  const VIEW = {
+    date: '2026-12-08',
+    due: [
+      {
+        task: { id: 't1', title: 'Pay rent', dueDate: '2026-12-08', dueTime: null },
+        project: { key: 'inbox', name: 'Inbox' },
+        overdue: false,
+      },
+    ],
+    recentNotes: [{ itemId: 'n1', path: 'Idea.md', title: 'Idea', changedAt: new Date(0) }],
+    pinnedNotes: [],
+  } as unknown as import('@mosaic/core').TodayView;
+
+  function signedIn(path: string, view = VIEW) {
+    const session = createSessionStore();
+    session.getState().found(true);
+    const today = createTodayStore({ today: () => ({ read: () => Promise.resolve(view) }), sync: null });
+    return renderApp(path, createUpdateStore(null), session, idleSignOut, undefined, undefined, today);
+  }
+
+  it('given a signed-in device with its vault, when the app opens, then it opens on the dashboard, its status with it (FR-TD-01)', async () => {
+    // Act
+    signedIn('/');
+
+    // Assert
+    expect(await screen.findByRole('heading', { name: 'Today', level: 1 })).toBeTruthy();
+    expect(await screen.findByRole('link', { name: 'Pay rent, Inbox, due 2026-12-08' })).toBeTruthy();
+    expect(within(screen.getByRole('region', { name: 'This device' })).getByText('Version 0.1.0')).toBeTruthy();
+  });
+
+  it('given a signed-out device, when the app opens, then the home screen shows as before', async () => {
+    // Act
+    renderApp('/');
+
+    // Assert
+    expect(await screen.findByRole('heading', { name: 'Mosaic', level: 1 })).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Today' })).toBeNull();
+  });
+
+  it('given the dashboard, when a due task is followed, then its board opens with it', async () => {
+    // Arrange
+    const { router } = signedIn('/');
+
+    // Act
+    await userEvent.click(await screen.findByRole('link', { name: 'Pay rent, Inbox, due 2026-12-08' }));
+
+    // Assert
+    expect(`${router.state.location.pathname}${router.state.location.search}`).toBe('/projects/inbox?task=t1');
+  });
+
+  it('given the dashboard, when New note is chosen, then the notes open on a new note at the top of the vault', async () => {
+    // Arrange
+    const { router, notes } = signedIn('/');
+
+    // Act
+    await userEvent.click(await screen.findByRole('button', { name: 'New note' }));
+
+    // Assert
+    expect(router.state.location.pathname).toBe('/notes');
+    expect(notes.getState().creating).toEqual({ folder: '' });
+  });
+
+  it('given the dashboard, when a recent note is chosen, then the notes open', async () => {
+    // Arrange
+    const { router, notes } = signedIn('/');
+    const openNote = vi.spyOn(notes.getState(), 'openNote');
+
+    // Act
+    await userEvent.click(await screen.findByRole('button', { name: 'Idea' }));
+
+    // Assert
+    expect(router.state.location.pathname).toBe('/notes');
+    expect(openNote).toHaveBeenCalledWith('Idea.md');
+  });
+
+  it('given the drawings link, when followed, then the drawings show', async () => {
+    // Arrange
+    const { router } = signedIn('/');
+
+    // Act
+    await userEvent.click(await screen.findByRole('link', { name: 'Drawings' }));
+
+    // Assert
+    expect(router.state.location.pathname).toBe('/drawings');
+    expect(await screen.findByRole('heading', { name: 'Drawings', level: 1 })).toBeTruthy();
   });
 });

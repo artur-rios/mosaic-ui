@@ -611,8 +611,11 @@ export function BoardScreen({
   onDeleted,
   onOpenNote,
   onOpenProject,
+  openTask = null,
 }: {
   store: StoreApi<BoardState>;
+  /** The id of a task to open as the board shows (UC-37: a link to it was followed); none when null. */
+  openTask?: string | null;
   /** Creating tasks (UC-32): without it, the board offers no New task. */
   taskStore?: StoreApi<TaskState>;
   /** Editing tasks (UC-33): without it, a task's card opens nothing. */
@@ -668,6 +671,13 @@ export function BoardScreen({
   useEffect(() => {
     taskEditStore?.getState().close();
   }, [taskEditStore, projectKey]);
+
+  // A task a link named opens once the board shows (UC-37), after the one before was closed.
+  useEffect(() => {
+    if (openTask !== null) {
+      void taskEditStore?.getState().open(openTask);
+    }
+  }, [taskEditStore, projectKey, openTask]);
 
   useEffect(() => {
     void open(projectKey);

@@ -12,6 +12,7 @@ import { createNotesStore } from '../stores/notes-store';
 import { createProjectsStore } from '../stores/projects-store';
 import { createBoardStore } from '../stores/board-store';
 import { createTaskEditStore } from '../stores/task-edit-store';
+import { createTaskLinkStore } from '../stores/task-link-store';
 import { createTaskStore } from '../stores/task-store';
 import { createPasswordResetStore } from '../stores/password-reset-store';
 import { createRegistrationStore } from '../stores/registration-store';
@@ -29,6 +30,8 @@ import { createVaultSetupStore } from '../stores/vault-setup-store';
 import { createVaultUnlockStore } from '../stores/vault-unlock-store';
 import { createChangePassphraseStore } from '../stores/change-passphrase-store';
 import { createDevicesStore } from '../stores/devices-store';
+import { createDrawingsStore } from '../stores/drawings-store';
+import { createTodayStore } from '../stores/today-store';
 import { createVaultRecoveryStore } from '../stores/vault-recovery-store';
 import type { AppContextValue } from './context';
 
@@ -205,6 +208,12 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     },
     onNoteCreated: () => void notes.getState().refresh(),
   });
+  // Following a link to a task (UC-37): a task not here yet is looked for again after each sync.
+  const taskLink = createTaskLinkStore({ workItems: services.workItems, sync: services.sync });
+  // The Today dashboard (UC-38): read again whenever a sync brought other devices' changes, and as the day changes.
+  const today = createTodayStore({ today: services.today, sync: services.sync });
+  // The vault's drawings, which the dashboard links to (FR-TD-08).
+  const drawings = createDrawingsStore({ notes: services.notes, sync: services.sync });
   // The vault's search (UC-22): the web version's covers only the notes the browser has downloaded (AF-02).
   const search = createSearchStore({ notes: services.notes, web: services.platform === 'web' });
   // Once the device holds no session, the sign-in screens start over rather than lead on to the vault as they did.
@@ -227,6 +236,8 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     board.getState().forget();
     tasks.getState().clear();
     taskEdit.getState().close();
+    today.getState().forget();
+    drawings.getState().forget();
   }
   // A renewal that finds the session ended (UC-05 AF-01, AF-02), or the server saying live that another device removed
   // this one (UC-14 step 5) or closed the account (UC-08 step 5), asks to sign in again, saying why.
@@ -290,6 +301,9 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
       board,
       tasks,
       taskEdit,
+      taskLink,
+      today,
+      drawings,
     },
   };
 }

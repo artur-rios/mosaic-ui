@@ -1,4 +1,5 @@
 import {
+  checklistLineAt,
   describeNameProblem,
   formatBytes,
   noteTitle,
@@ -25,6 +26,8 @@ import { conflictCopiesOf } from '../stores/notes-store';
 import type {
   AttachProblem,
   BesideCopy,
+  ChecklistNotice,
+  ChecklistTaskForm,
   LinkNotice,
   NoteNotice,
   NotesProblem,
@@ -39,9 +42,14 @@ import type {
 } from '../stores/notes-store';
 import type { ImageExportState } from '../stores/image-export-store';
 import type { SearchState } from '../stores/search-store';
+import { createTaskStore, type TaskState } from '../stores/task-store';
 import type { Theme } from '../theme/theme';
 import { ImageExport } from './ImageExport';
 import { NoteSearch } from './NoteSearch';
+import { TaskForm } from './TaskForm';
+
+/** No tasks here: no checklist line offers one (UC-37). */
+const NO_TASK_STORE = createTaskStore({ workItems: null, notes: null });
 
 export function describeProblem(problem: NotesProblem): string {
   switch (problem.kind) {
@@ -874,6 +882,65 @@ function noteTagOf(event: SyntheticEvent): string | null {
   return element?.getAttribute('data-note-tag') ?? null;
 }
 
+/** The task a link pressed in read mode leads to, if any (UC-37). */
+function taskLinkOf(event: SyntheticEvent): string | null {
+  const element = event.target instanceof Element ? event.target.closest('[data-task-link]') : null;
+  return element?.getAttribute('data-task-link') ?? null;
+}
+
+/** The checklist line whose Make a task was pressed in read mode, by its line from 0, if any (UC-37 step 1). */
+function checklistLineOf(event: SyntheticEvent): number | null {
+  const element = event.target instanceof Element ? event.target.closest('[data-checklist-line]') : null;
+  const line = element?.getAttribute('data-checklist-line');
+  return line === undefined || line === null ? null : Number(line);
+}
+
+/** What making a task of a checklist line did (UC-37 step 4). */
+export function describeChecklistNotice(notice: ChecklistNotice): string {
+  return notice.rewritten
+    ? `The task is in ${notice.project}, and its line now links to it.`
+    : `The task is in ${notice.project}, but its line changed meanwhile, so the note was left as it is.`;
+}
+
+/**
+ * The task form for a checklist line (UC-37 step 2): its text as the title, a longer one's rest as the description,
+ * which it says (AF-01); the note linked; the Inbox picked. Once the task is made, its line is rewritten (step 4).
+ */
+function ChecklistTaskFormView({
+  form,
+  store,
+  tasks,
+}: {
+  form: ChecklistTaskForm;
+  store: StoreApi<NotesState>;
+  tasks: StoreApi<TaskState>;
+}) {
+  const made = useStore(store, (state) => state.checklistTaskMade);
+  const cancel = useStore(store, (state) => state.cancelChecklistTask);
+  return (
+    <TaskForm
+      store={tasks}
+      initial={{
+        title: form.title,
+        description: form.description ?? '',
+        links: [form.path.replace(/\.md$/u, '')],
+      }}
+      notice={
+        form.split
+          ? 'The line is longer than a title holds: its first 200 characters are the title, and the rest the description.'
+          : null
+      }
+      onDone={(task) => {
+        if (task === null) {
+          cancel();
+          return;
+        }
+        void made(task, tasks.getState().placed?.projectName ?? 'its project');
+      }}
+    />
+  );
+}
+
 /** Ctrl+E, or Cmd+E on a Mac: the one action between read mode and writing (FR-NO-05). */
 function isReadingShortcut(event: KeyboardEvent): boolean {
   return (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'e';
@@ -1028,10 +1095,16 @@ function OpenNoteView({
   theme,
   onTag,
   onExportDiagram,
+  tasks,
+  onOpenTask,
 }: {
   note: OpenNote;
   store: StoreApi<NotesState>;
   theme: Theme;
+  /** Where checklist lines are made tasks (UC-37); without it, or while tasks cannot be made, no line offers one. */
+  tasks?: StoreApi<TaskState>;
+  /** Opens the task a link names (UC-37); without it, such a link opens nothing. */
+  onOpenTask?: (id: string) => void;
   /** Searches the notes with a tag pressed in read mode, where the vault is searched. */
   onTag?: (tag: string) => void;
   /** Exports a diagram of the note, given its text (UC-27); without it, diagrams offer no export. */
@@ -1056,6 +1129,11 @@ function OpenNoteView({
   const tree = useStore(store, (state) => state.tree);
   const besideProblem = useStore(store, (state) => state.besideProblem);
   const copies = useMemo(() => conflictCopiesOf(tree, note.path), [tree, note.path]);
+  const tasksAvailable = useStore(tasks ?? NO_TASK_STORE, (state) => state.available);
+  const makeTasks = tasks !== undefined && tasksAvailable;
+  const checklistTask = useStore(store, (state) => state.checklistTask);
+  const checklistNotice = useStore(store, (state) => state.checklistNotice);
+  const startChecklistTask = useStore(store, (state) => state.startChecklistTask);
   const article = useRef<HTMLElement>(null);
   // Embeds of the vault's images, PDFs and drawings are read from the vault (UC-23 step 3), anew when one changed on
   // another device, so a drawing's preview follows it (UC-26 step 3).
@@ -1071,13 +1149,21 @@ function OpenNoteView({
       headings,
       follow: (link) => void follow(link),
       files,
+      ...(onOpenTask === undefined ? {} : { openTask: onOpenTask }),
     }),
-    [note.path, targets, headings, follow, files],
+    [note.path, targets, headings, follow, files, onOpenTask],
   );
   const rendered = useMemo(
-    () => (reading ? renderMarkdown(note.text, { source: note.path, targets }) : null),
-    [reading, note.text, note.path, targets],
+    () => (reading ? renderMarkdown(note.text, { source: note.path, targets, makeTasks }) : null),
+    [reading, note.text, note.path, targets, makeTasks],
   );
+  /** Read mode's Make a task on a line, read from the text as it is now (UC-37 step 1). */
+  const makeTaskOfLine = (line: number) => {
+    const found = checklistLineAt(note.text, line);
+    if (found !== null) {
+      startChecklistTask(found);
+    }
+  };
   const jumpSeq = note.jump?.seq;
   const jumpHeading = note.jump?.heading ?? null;
 
@@ -1134,6 +1220,14 @@ function OpenNoteView({
           {describeLinkNotice(linkNotice)}
         </p>
       )}
+      {checklistNotice === null ? null : (
+        <p role="status" className="notes-notice">
+          {describeChecklistNotice(checklistNotice)}
+        </p>
+      )}
+      {checklistTask === null || tasks === undefined ? null : (
+        <ChecklistTaskFormView key={checklistTask.seq} form={checklistTask} store={store} tasks={tasks} />
+      )}
       <ConflictCopies copies={copies} store={store} />
       {besideProblem === null ? null : (
         <p role="alert" className="field-error">
@@ -1156,7 +1250,15 @@ function OpenNoteView({
           onClick={(event) => {
             const tag = noteTagOf(event);
             const link = noteLinkOf(event);
-            if (tag !== null && onTag !== undefined) {
+            const task = taskLinkOf(event);
+            const line = makeTasks ? checklistLineOf(event) : null;
+            if (task !== null) {
+              event.preventDefault();
+              onOpenTask?.(task);
+            } else if (line !== null) {
+              event.preventDefault();
+              makeTaskOfLine(line);
+            } else if (tag !== null && onTag !== undefined) {
               event.preventDefault();
               onTag(tag);
             } else if (link !== null) {
@@ -1167,7 +1269,11 @@ function OpenNoteView({
           onKeyDown={(event) => {
             const tag = event.key === 'Enter' ? noteTagOf(event) : null;
             const link = event.key === 'Enter' ? noteLinkOf(event) : null;
-            if (tag !== null && onTag !== undefined) {
+            const task = event.key === 'Enter' ? taskLinkOf(event) : null;
+            if (task !== null) {
+              event.preventDefault();
+              onOpenTask?.(task);
+            } else if (tag !== null && onTag !== undefined) {
               event.preventDefault();
               onTag(tag);
             } else if (link !== null) {
@@ -1200,6 +1306,7 @@ function OpenNoteView({
           attach={attach}
           theme={theme}
           {...(onExportDiagram === undefined ? {} : { onExportDiagram })}
+          {...(makeTasks ? { onMakeTask: startChecklistTask } : {})}
         />
       )}
       <p role="status" className={note.saving === 'failed' ? 'field-error' : 'notes-saving'}>
@@ -1264,9 +1371,15 @@ export function NotesScreen({
   theme = 'light',
   onOpenDrawing,
   exports,
+  tasks,
+  onOpenTask,
 }: {
   store: StoreApi<NotesState>;
   search?: StoreApi<SearchState>;
+  /** Where checklist lines are made tasks (UC-37); without it, no line offers one. */
+  tasks?: StoreApi<TaskState>;
+  /** Opens a task a link names (UC-37): the app's route to it; without it, such a link opens nothing. */
+  onOpenTask?: (id: string) => void;
   /** Exporting a note's diagrams as images (UC-27); without it, diagrams offer no export. */
   exports?: StoreApi<ImageExportState>;
   /** The app's theme, whose colors the notes' diagrams and drawings' previews are drawn in (UC-25, UC-26). */
@@ -1447,6 +1560,8 @@ export function NotesScreen({
                 note={open}
                 store={store}
                 theme={theme}
+                {...(tasks === undefined ? {} : { tasks })}
+                {...(onOpenTask === undefined ? {} : { onOpenTask })}
                 {...(exports === undefined
                   ? {}
                   : {

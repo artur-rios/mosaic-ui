@@ -644,6 +644,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   occurrence; one deleted is not made again. Reopening a completed occurrence leaves its next one as it is. The board
   says when the next one is due, and `mosaic task done` and `mosaic task move` say it too (`--json`: `next`). An
   agent device makes it in its project, without links, which it cannot read.
+- Turning a checklist line into a task (UC-37): in a note, an unticked checklist line (`- [ ] Buy paint`, with `-`, `*`,
+  `+` or a number) offers Make a task beside it, in live preview and in read mode, and Ctrl+Shift+Enter makes one of the
+  line at the cursor. The task form opens with the line's text as the title, the note linked and the Inbox picked, or
+  another normal project; a text over 200 characters puts its first 200 in the title and the rest in the description,
+  and says so. Once the task is made, at the end of the project's first column, the line becomes a link to it,
+  `- [Buy paint](mosaic://task/<id>)`, keeping its indentation and list marker, and the note is saved. When the note
+  changed meanwhile, the line is found again by its text; when it is gone or no longer one line, the note is left as
+  it is, which is said. Lines in code, ticked lines and empty ones offer nothing, and checklist lines never show in a
+  project's views. Following a link to a task, in a note or as a `mosaic://task/<id>` link to the installed apps, opens
+  its board with the task; one in the Trash or gone says so. The CLI gains `mosaic task from-line <note> <line>
+[--project <key>]`, which an agent device cannot use.
+- The Today dashboard (UC-38): once the vault is unlocked, the app opens on it. It lists the open tasks due today or
+  overdue from every project, the Inbox included, overdue first and marked "Overdue", the oldest first, then today's
+  by due time, each opening its board with the task; when nothing is due it says the day is clear. Below them come the
+  pinned notes, the 8 notes changed most recently on any device, a New note action, links to the boards and to the
+  drawings, and the version, server and data status the home screen showed. The lists follow the other devices' changes
+  as they sync, and move to the new day at midnight, or when the app shows again after it. The CLI gains
+  `mosaic today [--json]`, which prints the same lists after one sync; on an agent device its notes lists are null. Each
+  revision now carries the time its content or name last changed, encrypted with it, so every device orders the
+  recent notes the same way; revisions made before keep the time this device received them.
 
 ### Changed
 

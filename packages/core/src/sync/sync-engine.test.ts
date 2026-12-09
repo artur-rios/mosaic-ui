@@ -515,14 +515,15 @@ describe('SyncEngine', () => {
     await laptop.engine.save(note('Huge video', 'x'));
     shared.clock.advance(1000);
     await laptop.engine.save(note('Small note', 'y'));
-    shared.remote.failNext('putItem', new ItemTooLargeError(300, 100, false));
+    // A limit the small note's encrypted size, its header's change time included, stays under.
+    shared.remote.failNext('putItem', new ItemTooLargeError(300, 200, false));
 
     const report = await laptop.engine.sync();
 
     expect(report).toMatchObject({
       pushed: 1,
       pending: 1,
-      state: { status: 'failing', failure: { reason: 'item-too-large', itemName: 'Huge video', itemBytes: 100 } },
+      state: { status: 'failing', failure: { reason: 'item-too-large', itemName: 'Huge video', itemBytes: 200 } },
     });
   });
 

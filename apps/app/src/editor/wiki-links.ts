@@ -11,7 +11,9 @@ import {
   noteForLink,
   noteHeadings,
   noteTitle,
+  parseAddressLinks,
   parseLinks,
+  taskIdOfLink,
   type LinkTargets,
   type NoteHeading,
   type NoteLink,
@@ -36,6 +38,8 @@ export interface NoteLinksConfig {
   livePreview: boolean;
   /** The vault's files, which live preview shows embedded images and PDFs from (UC-23); none shows none. */
   files?: EmbedFiles;
+  /** Opens the task a link names, `mosaic://task/<id>` (UC-37: a checklist line turned into a task); none opens none. */
+  openTask?: (id: string) => void;
 }
 
 /** The kinds of file an embed shows in place: images and PDFs (UC-23), and drawings' previews (UC-26). */
@@ -231,6 +235,26 @@ function linksOf(state: EditorState): NoteLink[] {
   return links;
 }
 
+/** The links to tasks of the editor's text (UC-37), read once per version of it: where each is, and its task. */
+const taskLinksRead = new WeakMap<EditorState['doc'], { start: number; end: number; taskId: string }[]>();
+
+function taskLinksOf(state: EditorState): { start: number; end: number; taskId: string }[] {
+  let links = taskLinksRead.get(state.doc);
+  if (links === undefined) {
+    links = parseAddressLinks(state.doc.toString()).flatMap(({ start, end, address }) => {
+      const taskId = taskIdOfLink(address);
+      return taskId === null ? [] : [{ start, end, taskId }];
+    });
+    taskLinksRead.set(state.doc, links);
+  }
+  return links;
+}
+
+/** The task the link at `pos` leads to, if it is a link to a task. */
+function taskAt(state: EditorState, pos: number): string | null {
+  return taskLinksOf(state).find((link) => pos >= link.start && pos <= link.end)?.taskId ?? null;
+}
+
 /** The link spanning `from` to `to` in the text, as the core reads it, if any. */
 export function linkSpanning(state: EditorState, from: number, to: number): NoteLink | null {
   return linksOf(state).find((link) => link.start <= from && link.end >= to) ?? null;
@@ -256,6 +280,12 @@ function titleOf(config: NoteLinksConfig, path: string, target: string | null): 
     ? `“${path}” is not in the vault`
     : `No note “${path}” yet: ${FOLLOW_KEYS} to create it`;
 }
+
+/** A link to a task (UC-37), marked as one, saying how to open it. */
+const TASK_LINK_MARK = Decoration.mark({
+  class: 'cm-task-link',
+  attributes: { title: `A task: ${FOLLOW_KEYS} to open it` },
+});
 
 function linkMark(config: NoteLinksConfig, path: string): Decoration {
   const target = targetOf(config, path);
@@ -285,10 +315,14 @@ function decorations(view: EditorView): DecorationSet {
         const open = marks[0];
         const close = marks[1];
         const link = links.find((each) => each.start <= node.from && each.end >= node.to);
-        if (open === undefined || close === undefined || link === undefined || close.from <= open.to) {
+        if (open === undefined || close === undefined || close.from <= open.to) {
           return;
         }
-        ranges.push(linkMark(config, link.path).range(open.to, close.from));
+        if (link !== undefined) {
+          ranges.push(linkMark(config, link.path).range(open.to, close.from));
+        } else if (config.openTask !== undefined && node.name === 'Link' && taskAt(state, node.from) !== null) {
+          ranges.push(TASK_LINK_MARK.range(open.to, close.from));
+        }
       },
     });
   }
@@ -332,11 +366,17 @@ function lineIsEdited(state: EditorState, pos: number): boolean {
 export function followLinkAt(view: EditorView, pos: number, modifier: boolean): boolean {
   const config = view.state.facet(noteLinks);
   const link = config === null ? null : linkAt(view.state, pos);
-  if (config === null || link === null) {
+  const task = config?.openTask === undefined || link !== null ? null : taskAt(view.state, pos);
+  if (config === null || (link === null && task === null)) {
     return false;
   }
   if (!modifier && !(config.livePreview && !lineIsEdited(view.state, pos))) {
     return false;
+  }
+  if (link === null) {
+    // A link to a task (UC-37) opens the task.
+    config.openTask?.(task ?? '');
+    return true;
   }
   const shown = modifier ? null : shownEmbedTarget(config, link);
   if (shown !== null && embedKindOf(shown) !== 'drawing') {

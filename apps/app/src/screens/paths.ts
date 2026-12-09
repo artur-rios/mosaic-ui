@@ -10,7 +10,7 @@ export const VAULT_SETUP_PATH = '/vault/new';
 /** Where a signed-in device whose account has a vault goes next: unlocking it (UC-10). */
 export const UNLOCK_VAULT_PATH = '/vault/unlock';
 
-/** Where a device that holds the vault's keys goes: the vault's home, the home screen until Today replaces it (UC-38). */
+/** Where a device that holds the vault's keys goes: the vault's home, the Today dashboard (UC-38, FR-TD-01). */
 export const VAULT_HOME_PATH = '/';
 
 /** Where a forgotten password is reset from: asking for the email with the link (UC-04). */
@@ -46,6 +46,9 @@ export const NOTES_PATH = '/notes';
 /** A drawing open in the canvas (UC-26, FR-DG-05): its vault path in `?path=`. */
 export const DRAWING_PATH = '/drawing';
 
+/** The vault's drawings (UC-38, FR-TD-08: the dashboard links to them), each opening in the canvas. */
+export const DRAWINGS_PATH = '/drawings';
+
 /** The canvas route of the drawing at a vault path. */
 export function drawingPathOf(path: string): string {
   return `${DRAWING_PATH}?${new URLSearchParams({ path }).toString()}`;
@@ -57,6 +60,19 @@ export const PROJECTS_PATH = '/projects';
 /** A project's board (UC-28 step 4), by the project's key. */
 export function projectPathOf(key: string): string {
   return `${PROJECTS_PATH}/${encodeURIComponent(key)}`;
+}
+
+/** A task, by its id (UC-37: a checklist line's link to it): its board, with the task open, once it is found. */
+export const TASKS_PATH = '/tasks';
+
+/** The route of the task with the id `id`. */
+export function taskPathOf(id: string): string {
+  return `${TASKS_PATH}/${encodeURIComponent(id)}`;
+}
+
+/** The board of the project with the key `key`, with the task `taskId` open (UC-37). */
+export function projectTaskPathOf(key: string, taskId: string): string {
+  return `${projectPathOf(key)}?${new URLSearchParams({ task: taskId }).toString()}`;
 }
 
 /** The account's devices (UC-14), from the account screen: the list, and removing another device. */

@@ -1,4 +1,7 @@
+import { taskIdOfLink } from '@mosaic/core';
+
 import { INVITATION_PATH, RESET_PASSWORD_PATH } from '../app/routes';
+import { taskPathOf } from '../screens/paths';
 
 /** The deep-link plugin's functions (@tauri-apps/plugin-deep-link) the app uses. */
 export interface DeepLinkSource {
@@ -11,9 +14,14 @@ const LINKED_PATHS = new Set([RESET_PASSWORD_PATH, INVITATION_PATH]);
 /**
  * The app's route for a link it opens (IR-18): Heimdall's password-reset and invitation links, which point at the
  * web version's pages (https://<web host>/reset-password?token=…), and the same pages under the installed apps'
- * scheme (mosaic://reset-password?token=…). Any other link opens nothing.
+ * scheme (mosaic://reset-password?token=…); and a checklist line's link to its task (UC-37), mosaic://task/<id>, from a
+ * note open in another app, which opens the task. Any other link opens nothing.
  */
 export function routeForDeepLink(link: string): string | null {
+  const task = taskIdOfLink(link);
+  if (task !== null) {
+    return taskPathOf(task);
+  }
   let url: URL;
   try {
     url = new URL(link);

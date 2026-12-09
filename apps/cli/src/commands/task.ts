@@ -3,15 +3,19 @@ import {
   AGENT_CANNOT_LINK_NOTES,
   AgentDeviceRefusedError,
   AgentKeyStore,
+  checklistLineAt,
+  ChecklistLineNotFoundError,
   ColumnNotFoundError,
   describeRecurrence,
   INTERVAL_UNITS,
+  linkChecklistLineInNote,
   LinkedNoteNotFoundError,
   linkedNotePath,
   MosaicError,
   ProjectNotFoundError,
   sameColumnName,
   SubtaskNotFoundError,
+  taskOfChecklistLine,
   VaultKeyStore,
   VaultLockedError,
   WEEKDAYS,
@@ -28,7 +32,7 @@ import {
 
 import { UsageError } from '../output';
 import type { Services } from '../services';
-import { notesOver, uploaded } from './note';
+import { findNote, notesOver, requireVault, uploaded } from './note';
 import { pulled, settled, vaultProjectsOver } from './project';
 import { openSync, type OpenedSync } from './sync';
 
@@ -74,6 +78,20 @@ export interface TaskReport {
 export interface TaskCreatedReport {
   task: TaskReport;
   /** Whether it was uploaded; false when it waits on this device for the next sync. */
+  synced: boolean;
+}
+
+/** `mosaic task from-line --json`'s shape (UC-37): kept within a major version (NFR-24). */
+export interface TaskFromLineReport {
+  /** The task made of the line, linking back to its note. */
+  task: TaskReport;
+  /** The note and the line, 1 for the first, as given. */
+  note: { path: string; line: number };
+  /** Whether the line now links to the task; false when the note changed meanwhile and the line is gone or ambiguous. */
+  rewritten: boolean;
+  /** Whether the line was longer than a title holds: its first 200 characters are the title, the rest the description. */
+  split: boolean;
+  /** Whether the task and the note were uploaded; false when they wait on this device for the next sync. */
   synced: boolean;
 }
 
@@ -190,6 +208,16 @@ export interface CreateTaskOptions {
   input: boolean;
 }
 
+/** `mosaic task from-line`'s note, by its path, the line, as given, and the project. */
+export interface TaskFromLineOptions {
+  /** The note: its path in the vault folder, `.md` optional, in any case. */
+  note: string;
+  /** The line's number in the note, 1 for the first, as given on the command line. */
+  line: string;
+  /** --project: the key of the normal project the task goes in; the Inbox when absent. */
+  project?: string;
+}
+
 export interface ListTasksOptions {
   /** --project: the project's key; every project's tasks when absent. */
   project?: string;
@@ -266,7 +294,7 @@ export class TaskCreationCancelledError extends MosaicError {
 }
 
 /** Refuses a CLI holding no keys of the vault: neither the vault's nor an agent device's. */
-async function requireKeys(opened: OpenedSync): Promise<void> {
+export async function requireKeys(opened: OpenedSync): Promise<void> {
   const { storage } = opened;
   if ((await new VaultKeyStore(storage).load()) === null && (await new AgentKeyStore(storage).load()) === null) {
     throw new VaultLockedError();
@@ -378,6 +406,64 @@ export async function createTask(
     }
     return {
       task: await reported(projects, workItems, task),
+      synced: await uploaded(opened.engine, warn, 'created', 'task'),
+    };
+  } finally {
+    opened.close();
+  }
+}
+
+/** A line's number as given: a whole number from 1; a usage error otherwise. */
+function lineNumberOf(given: string): number {
+  if (!/^\d+$/u.test(given.trim()) || Number(given) < 1) {
+    throw new UsageError('<line> is the line’s number in the note: 1 for the first.');
+  }
+  return Number(given);
+}
+
+/**
+ * `mosaic task from-line` (UC-37, FR-TK-17): the unticked checklist line `<line>` of the note `<note>` becomes a task, in
+ * the normal project --project names or the Inbox, at the end of its board's first column, titled with the line's text
+ * (past 200 characters, its first 200, the rest the description, AF-01) and linking back to the note; then the line is
+ * rewritten as a link to it and the note saved (step 4), and one sync uploads both. The line is read as this device holds
+ * the note, before the sync that settles the boards: when that sync brought another device's change to the note, the
+ * line is found again by its text, and when it is gone or ambiguous the note is left as it is, the task made all the
+ * same. Any other line is a usage error (exit 2), and so is a note not there. An agent device keeps no notes: it is
+ * refused before anything is read (§7, exit 8).
+ */
+export async function taskFromLine(
+  services: Services,
+  warn: Warn,
+  options: TaskFromLineOptions,
+): Promise<TaskFromLineReport> {
+  const number = lineNumberOf(options.line);
+  const opened = await openSync(services, warn, 'sync tasks');
+  try {
+    await requireVault(opened.storage, 'turn checklist lines into tasks');
+    const path = await findNote(opened.folder.vault, options.note);
+    const notes = notesOver(opened.folder, opened.engine, opened.items);
+    const line = checklistLineAt((await notes.open(path)).document.text, number - 1);
+    if (line === null) {
+      throw new ChecklistLineNotFoundError(
+        `Line ${String(number)} of ${path} is not an unticked checklist line with text, such as “- [ ] Buy paint”.`,
+      );
+    }
+    await pulled(opened.engine, warn);
+    const { projects, workItems } = vaultProjectsOver(opened);
+    await settled(opened, projects);
+    const proposed = taskOfChecklistLine(line.text);
+    const task = await workItems.createTask({
+      title: proposed.title,
+      description: proposed.description,
+      ...(options.project === undefined ? {} : { project: options.project }),
+      links: [path],
+    });
+    const rewritten = await linkChecklistLineInNote(notes, path, line, task.id);
+    return {
+      task: await reported(projects, workItems, task),
+      note: { path, line: number },
+      rewritten,
+      split: proposed.split,
       synced: await uploaded(opened.engine, warn, 'created', 'task'),
     };
   } finally {
@@ -875,6 +961,21 @@ export function formatTaskCreated(report: TaskCreatedReport): string {
   const { project, column } = report.task;
   const done = `Created the task in ${project.name} (key ${project.key}), column ${column.name}`;
   return report.synced ? `${done}, and uploaded it.` : `${done}.`;
+}
+
+export function formatTaskFromLine(report: TaskFromLineReport): string {
+  const { project, column } = report.task;
+  const done = `Created the task in ${project.name} (key ${project.key}), column ${column.name}`;
+  const line = `Line ${String(report.note.line)} of ${report.note.path}`;
+  return [
+    report.synced ? `${done}, and uploaded it.` : `${done}.`,
+    ...(report.split
+      ? ['The line is longer than 200 characters: its first 200 are the title, and the rest the description.']
+      : []),
+    report.rewritten
+      ? `${line} now links to it.`
+      : `${line} changed meanwhile, so it was not rewritten: the note is as it was.`,
+  ].join('\n');
 }
 
 export function formatTasks(report: TasksReport): string {

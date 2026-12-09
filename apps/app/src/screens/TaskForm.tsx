@@ -142,15 +142,20 @@ export function estimateOf(text: string): number | null {
  * out of the Trash: `project`, an identifier, at first, or the Inbox when it names none, as the dashboard's will be
  * (UC-41). Each refusal is said under its field (AF-01 to
  * AF-03, AF-05); a linked note that does not exist is offered for creation (AF-04). `onDone` closes it: with the task
- * once created, with null when cancelled.
+ * once created, with null when cancelled. `initial` fills it in, as a checklist line turned into a task does (UC-37),
+ * and `notice` says something of it above the fields.
  */
 export function TaskForm({
   store,
   project,
+  initial,
+  notice,
   onDone,
 }: {
   store: StoreApi<TaskState>;
   project?: string;
+  initial?: { title?: string; description?: string; links?: readonly string[] };
+  notice?: string | null;
   onDone: (task: Task | null) => void;
 }) {
   const creating = useStore(store, (state) => state.creating);
@@ -162,14 +167,14 @@ export function TaskForm({
   const choices = useStore(store, (state) => state.choices);
   const loadChoices = useStore(store, (state) => state.loadChoices);
   const [picked, setPicked] = useState(project ?? '');
-  const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
+  const [title, setTitle] = useState(initial?.title ?? '');
+  const [description, setDescription] = useState(initial?.description ?? '');
   const [startDate, setStartDate] = useState('');
   const [dueDate, setDueDate] = useState('');
   const [dueTime, setDueTime] = useState('');
   const [tags, setTags] = useState('');
   const [estimate, setEstimate] = useState('');
-  const [links, setLinks] = useState('');
+  const [links, setLinks] = useState((initial?.links ?? []).join('\n'));
   const [subtasks, setSubtasks] = useState('');
 
   useEffect(() => {
@@ -209,6 +214,7 @@ export function TaskForm({
         void finish(create(input()));
       }}
     >
+      {notice === undefined || notice === null ? null : <p className="task-form-notice">{notice}</p>}
       {problem?.field === null ? <p role="alert">{problem.message}</p> : null}
       <TaskInput label="Title" value={title} error={errorOf('title')} onChange={setTitle} />
       <ProjectPicker choices={choices} value={shown} error={errorOf('project')} onChange={setPicked} />

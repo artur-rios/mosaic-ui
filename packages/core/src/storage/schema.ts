@@ -57,8 +57,13 @@ export const syncItem = sqliteTable('sync_item', {
   deleting: integer('deleting').notNull().default(0),
   /** 1 while a change waits to upload. */
   pending: integer('pending').notNull().default(0),
-  /** When it last changed on this device, in milliseconds. */
+  /** When it last changed on this device, in milliseconds: when it was saved here, or a download applied. */
   changedAt: integer('changed_at').notNull(),
+  /**
+   * When its content or name last changed, on whichever device changed it, in milliseconds (UC-38): what its revisions
+   * carry, encrypted, so it is the same on every device. Null when unknown: a revision written before it travelled.
+   */
+  revisedAt: integer('revised_at'),
   /** Why the last revision downloaded for it was rejected (AF-08); null when none was. */
   rejection: text('rejection'),
   /** Why its upload is refused (AF-04, AF-05, AF-09, AF-10); null when it is not. */

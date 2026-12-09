@@ -81,7 +81,7 @@ test("given a vault created on another device, when this device enters the passp
   expect((await envelopes).status()).toBe(200);
   expect((await keys).status()).toBe(200);
   await expect(second.page).toHaveURL(/\/$/u, KEYS_MADE);
-  await expect(second.page.getByRole('heading', { name: 'Mosaic' })).toBeVisible();
+  await expect(second.page.getByRole('heading', { name: 'Today', level: 1 })).toBeVisible();
   const leaked = second.sent.filter(
     (request) => (request.postData() ?? '').includes(PASSPHRASE) || request.url().includes(PASSPHRASE),
   );
@@ -89,7 +89,7 @@ test("given a vault created on another device, when this device enters the passp
   // The device holds the keys now: the passphrase is not asked again (FR-VK-08).
   await second.page.goto('/vault/unlock');
   await expect(second.page).toHaveURL(/\/$/u);
-  await expect(second.page.getByRole('heading', { name: 'Mosaic' })).toBeVisible();
+  await expect(second.page.getByRole('heading', { name: 'Today', level: 1 })).toBeVisible();
   await second.context.close();
 });
 
@@ -116,7 +116,7 @@ test('given a wrong passphrase, when entered, then the app says so and offers th
   );
   await expect(second.page).toHaveURL(/\/vault\/unlock$/u);
   await enterPassphrase(second.page, PASSPHRASE);
-  await expect(second.page.getByRole('heading', { name: 'Mosaic' })).toBeVisible(KEYS_MADE);
+  await expect(second.page.getByRole('heading', { name: 'Today', level: 1 })).toBeVisible(KEYS_MADE);
   await second.context.close();
 });
 
@@ -139,6 +139,6 @@ test('given the device offline, when the passphrase is entered, then the app say
   );
   await second.page.unroute('**/api/vault');
   await enterPassphrase(second.page, PASSPHRASE);
-  await expect(second.page.getByRole('heading', { name: 'Mosaic' })).toBeVisible(KEYS_MADE);
+  await expect(second.page.getByRole('heading', { name: 'Today', level: 1 })).toBeVisible(KEYS_MADE);
   await second.context.close();
 });
