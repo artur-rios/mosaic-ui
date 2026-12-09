@@ -407,23 +407,58 @@ describe('Events.edit (UC-41 step 1, FR-CA-03): the whole series', () => {
       repeat: { frequency: 'weekly', interval: 1, weekdays: ['mon', 'wed'], ends: { kind: 'never' } },
     });
     const kept = shown(await laptop.events.between('2026-12-14', '2026-12-27'));
-    // The series moves to 10:00: no old occurrence exists any more, so neither does its exception.
+    // The series moves to 10:00: the removed Monday moves with it, and stays removed.
     await laptop.events.edit(event.id, { start: '2026-12-14T10:00' });
     const moved = shown(await laptop.events.between('2026-12-14', '2026-12-27'));
 
     // Assert
     expect(kept).toEqual(['2026-12-14 09:00 Standup', '2026-12-16 09:00 Standup', '2026-12-23 09:00 Standup']);
-    expect(moved).toEqual([
-      '2026-12-14 10:00 Standup',
-      '2026-12-16 10:00 Standup',
-      '2026-12-21 10:00 Standup',
-      '2026-12-23 10:00 Standup',
-    ]);
+    expect(moved).toEqual(['2026-12-14 10:00 Standup', '2026-12-16 10:00 Standup', '2026-12-23 10:00 Standup']);
     expect((await laptop.events.event(event.id))?.when).toEqual({
       allDay: false,
       start: Date.parse('2026-12-14T10:00:00.000Z'),
       end: Date.parse('2026-12-14T10:15:00.000Z'),
     });
+  });
+
+  it('given a series with a changed and a removed occurrence, when its time moves, then both exceptions move with it: the removed one stays removed, and the changed one keeps its changes, named by its new start (the owner’s decision of 2026-12-09)', async () => {
+    // Arrange
+    const { laptop } = await setUp();
+    const event = await laptop.events.create(STANDUP);
+    await laptop.events.editOccurrence(event.id, '2026-12-21T09:00:00.000Z', { title: 'Standup (late)' });
+    await laptop.events.deleteOccurrence(event.id, '2026-12-28T09:00:00.000Z');
+
+    // Act
+    await laptop.events.edit(event.id, { start: '2026-12-14T10:00', end: '2026-12-14T10:15' });
+
+    // Assert: the changed occurrence keeps its own title and times; it is named by the series' new start.
+    expect(shown(await laptop.events.between('2026-12-14', '2027-01-04'))).toEqual([
+      '2026-12-14 10:00 Standup',
+      '2026-12-21 09:00 Standup (late) (changed)',
+      '2027-01-04 10:00 Standup',
+    ]);
+    const renamed = await laptop.events.editOccurrence(event.id, '2026-12-21T10:00:00.000Z', { place: 'Room 9' });
+    expect(renamed).toMatchObject({ title: 'Standup (late)', place: 'Room 9', changed: true });
+    await expect(
+      laptop.events.editOccurrence(event.id, '2026-12-21T09:00:00.000Z', { title: 'x' }),
+    ).rejects.toBeInstanceOf(EventOccurrenceNotFoundError);
+  });
+
+  it('given a series with a removed occurrence, when it becomes all day, then the exception names no occurrence any more and is dropped, as when the repeat itself changes', async () => {
+    // Arrange
+    const { laptop } = await setUp();
+    const event = await laptop.events.create(STANDUP);
+    await laptop.events.deleteOccurrence(event.id, '2026-12-21T09:00:00.000Z');
+
+    // Act
+    await laptop.events.edit(event.id, { allDay: true });
+    await laptop.events.edit(event.id, { allDay: false, start: '2026-12-14T09:00', end: '2026-12-14T09:15' });
+
+    // Assert
+    expect(shown(await laptop.events.between('2026-12-14', '2026-12-27'))).toEqual([
+      '2026-12-14 09:00 Standup',
+      '2026-12-21 09:00 Standup',
+    ]);
   });
 
   it('given an event, when it becomes all day and back, or stops repeating, then its times follow and only what changed is written', async () => {
@@ -495,6 +530,48 @@ describe('Events.editSeriesFrom (UC-41 AF-03): the whole series, from one of its
     expect(shown(await laptop.events.between('2026-12-14', '2026-12-27'))).toEqual([
       '2026-12-15 09:00 Standup',
       '2026-12-22 09:00 Standup',
+    ]);
+  });
+
+  it('given a weekly standup with a removed occurrence, when it moves a day later for the whole series, then the removed one moves a day too and stays removed', async () => {
+    // Arrange
+    const { laptop } = await setUp();
+    const event = await laptop.events.create(STANDUP);
+    await laptop.events.deleteOccurrence(event.id, '2026-12-28T09:00:00.000Z');
+
+    // Act
+    await laptop.events.editSeriesFrom(event.id, '2026-12-21T09:00:00.000Z', { start: '2026-12-22T09:00' });
+
+    // Assert
+    expect(shown(await laptop.events.between('2026-12-14', '2027-01-06'))).toEqual([
+      '2026-12-15 09:00 Standup',
+      '2026-12-22 09:00 Standup',
+      '2027-01-05 09:00 Standup',
+    ]);
+  });
+
+  it('given an all-day series with a changed occurrence, when it moves two days later for the whole series, then the changed one moves with it; one that lands past the series’ end is dropped', async () => {
+    // Arrange
+    const { laptop } = await setUp();
+    const event = await laptop.events.create({
+      title: 'Bins out',
+      allDay: true,
+      date: '2026-12-09',
+      repeat: { frequency: 'weekly', interval: 1, weekdays: ['wed'], ends: { kind: 'on', date: '2026-12-31' } },
+    });
+    await laptop.events.editOccurrence(event.id, '2026-12-16', { title: 'Bins and glass' });
+    await laptop.events.deleteOccurrence(event.id, '2026-12-30');
+
+    // Act
+    await laptop.events.editSeriesFrom(event.id, '2026-12-09', { date: '2026-12-11' });
+    await laptop.events.editSeriesFrom(event.id, '2026-12-11', { date: '2026-12-09' });
+
+    // Assert: the 30th moved to 1 January, past the end, and was dropped; moved back, the 30th shows again.
+    expect(shown(await laptop.events.between('2026-12-07', '2027-01-03'))).toEqual([
+      '2026-12-09 all day Bins out',
+      '2026-12-16 all day Bins and glass (changed)',
+      '2026-12-23 all day Bins out',
+      '2026-12-30 all day Bins out',
     ]);
   });
 

@@ -30,7 +30,7 @@ import {
   type EventWhen,
   type RepeatChoice,
 } from './event-repeat';
-import { deviceTimeZone, wallClock, zonedInstant } from './event-time';
+import { deviceTimeZone, isTimeZone, wallClock, zonedInstant } from './event-time';
 
 // The calendar's own events (UC-41, FR-CA-02 to FR-CA-05, FR-TR-01): each a record of kind `event` (event-records.ts),
 // encrypted with the personal content key, synced and merged field by field. An event is at a time, from a start to an
@@ -39,8 +39,9 @@ import { deviceTimeZone, wallClock, zonedInstant } from './event-time';
 //
 // A repeating event's occurrences are read for the days asked, never stored (FR-CA-05). One of them can be changed or
 // removed on its own (AF-03, the owner's decision of 2026-12-09): an exception of the record, named by the occurrence's
-// original start. A change to the whole series keeps the exceptions whose occurrence still exists in it, and drops the
-// others, which name no occurrence any more. Deleting the series puts the event in the Trash (AF-02), an entry of its
+// original start. A change to the whole series that moves its start, its rule as it was, moves each exception as much,
+// so it stays on its occurrence (the owner's decision of 2026-12-09); any other change keeps the exceptions whose
+// occurrence still exists in it. Either way it drops the others, which name no occurrence any more. Deleting the series puts the event in the Trash (AF-02), an entry of its
 // own, restored and deleted permanently as a task deleted on its own is (UC-51, UC-52).
 //
 // The calendar is a full device's (§7): an agent device, which holds no personal key, is refused.
@@ -460,8 +461,10 @@ export class Events {
   /**
    * Changes the whole event `id` (UC-41 step 1, FR-CA-03): the fields `changes` gives, checked as a new event's are
    * (AF-01). Only the fields whose value changes are written, at this device's time, so sync merges them with another
-   * device's changes field by field; nothing changed saves nothing. When its times or its repeat change, the exceptions
-   * of occurrences that no longer exist are dropped, and the others kept. EventNotFoundError without it.
+   * device's changes field by field; nothing changed saves nothing. When its start moves, its repeat as it was, its
+   * exceptions move as much, each written again under its occurrence's new start; when it becomes all day or timed, or
+   * its repeat changes, they stay where they were. Then those of occurrences that no longer exist are dropped.
+   * EventNotFoundError without it.
    */
   edit(id: string, changes: EditEvent): Promise<CalendarEvent> {
     return this.changeEvent(id, (held) => {
@@ -474,7 +477,8 @@ export class Events {
       const when = this.whenOf(record.when, changes, zone);
       values.when = when;
       Object.assign(values, this.placeAndNotes(changes));
-      let repeat = movedWeekdays(record, when, zone);
+      const moved = movedWeekdays(record, when, zone);
+      let repeat = moved;
       if (changes.repeat === null) {
         repeat = null;
       } else if (changes.repeat !== undefined) {
@@ -487,7 +491,8 @@ export class Events {
         Object.assign(written, reminderChanges(record.reminders, checkReminders(changes.reminders)));
       }
       if (!same(when, record.when) || !same(repeat, record.repeat)) {
-        Object.assign(written, this.droppedExceptions(record, when, repeat, zone));
+        const shift = repeat !== null && same(repeat, moved) ? seriesShift(record.when, when, repeat, zone) : null;
+        Object.assign(written, this.movedExceptions(record, when, repeat, zone, shift));
       }
       return written;
     });
@@ -839,17 +844,26 @@ export class Events {
   }
 
   /**
-   * The exceptions of `record` whose occurrence no longer exists once it is at `when` repeating by `repeat`, cleared:
-   * they would name nothing, and would come back if the series came back.
+   * The changes that take `record`'s exceptions to the series at `when` repeating by `repeat`: each moved to the key
+   * `shift` gives it (none: where it was), written again there with its value and cleared where it was; and those whose
+   * occurrence does not exist in it cleared: they would name nothing, and would come back if the series came back.
    */
-  private droppedExceptions(
+  private movedExceptions(
     record: EventRecord,
     when: EventWhen,
     repeat: EventRepeat | null,
     zone: string,
+    shift: ((key: string) => string) | null,
   ): Record<string, unknown> {
-    const keys = Object.keys(record.exceptions).sort(byText);
-    const last = keys.at(-1);
+    const moved = Object.entries(record.exceptions).map(([key, exception]) => ({
+      key,
+      to: shift === null ? key : shift(key),
+      exception,
+    }));
+    const last = moved
+      .map((each) => each.to)
+      .sort(byText)
+      .at(-1);
     const existing = new Set<string>();
     if (repeat !== null && last !== undefined) {
       for (const occurrence of occurrencesOf(when, repeat, zone)) {
@@ -859,7 +873,20 @@ export class Events {
         existing.add(occurrence.key);
       }
     }
-    return Object.fromEntries(keys.filter((key) => !existing.has(key)).map((key) => [exceptionField(key), null]));
+    const values: Record<string, unknown> = {};
+    for (const { key } of moved) {
+      values[exceptionField(key)] = null;
+    }
+    for (const { to, exception } of moved) {
+      if (existing.has(to)) {
+        values[exceptionField(to)] = exception;
+      }
+    }
+    return Object.fromEntries(
+      Object.entries(values).filter(
+        ([field, value]) => !same(value, record.exceptions[field.slice(exceptionField('').length)] ?? null),
+      ),
+    );
   }
 
   /**
@@ -934,6 +961,36 @@ function movedWeekdays(record: EventRecord, when: EventWhen, zone: string): Even
   }
   const weekdays = choice.weekdays.map((day) => WEEKDAYS[(((WEEKDAYS.indexOf(day) + shift) % 7) + 7) % 7] ?? day);
   return { rule: repeatRule({ ...choice, weekdays }, when, repeat.timeZone), timeZone: repeat.timeZone };
+}
+
+/**
+ * How a series at `from` moved to `to` moves each of its occurrences, by their keys: as many days, and for a timed one
+ * as many hours and minutes on the clock of `repeat`'s zone, so an occurrence past a change of summer time moves as its
+ * series' first did. Null when it became all day or timed: its occurrences are not the same kind of key any more.
+ */
+function seriesShift(
+  from: EventWhen,
+  to: EventWhen,
+  repeat: EventRepeat,
+  fallbackZone: string,
+): ((key: string) => string) | null {
+  if (from.allDay && to.allDay) {
+    const days = daysBetween(from.date, to.date);
+    return (key) => shiftDay(key, days);
+  }
+  if (from.allDay || to.allDay) {
+    return null;
+  }
+  const zone = isTimeZone(repeat.timeZone) ? repeat.timeZone : fallbackZone;
+  const onClock = (at: number) => {
+    const clock = wallClock(at, zone);
+    return Date.parse(`${clock.date}T${clock.time}:00.000Z`);
+  };
+  const by = onClock(to.start) - onClock(from.start);
+  return (key) => {
+    const moved = new Date(onClock(Date.parse(key)) + by).toISOString();
+    return new Date(zonedInstant(moved.slice(0, 10), moved.slice(11, 16), zone)).toISOString();
+  };
 }
 
 /** The changes that take `from`'s reminders to `to`'s, one field each. */
