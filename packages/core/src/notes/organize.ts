@@ -11,7 +11,7 @@ import { parentFolders } from '../storage/vault-path';
 import type { VaultStore } from '../storage/vault-store';
 import { ItemChangedError, type SyncEngine } from '../sync/sync-engine';
 import { FOLDER_KIND, VAULT_FILE_KINDS, type RecordStoreSyncItems } from '../sync/sync-items';
-import type { TrashEntry } from '../trash/trash';
+import type { TrashedEvent, TrashEntry } from '../trash/trash';
 import { randomUuid } from '../vault/content-keys';
 import { ATTACHMENT_KIND } from './attachments';
 import { conflictCopiesIn, renamedConflictCopy } from './conflict-copies';
@@ -122,6 +122,8 @@ export interface RestoredFromTrash {
    * because its own project is gone (AF-02); `from` and `path` are its title.
    */
   task?: { project: { id: string; name: string; key: string }; column: string; inbox: boolean };
+  /** Set for an event restored (UC-41 with UC-51): its first day and time, and whether it repeats; `path` is its title. */
+  event?: TrashedEvent;
 }
 
 /**

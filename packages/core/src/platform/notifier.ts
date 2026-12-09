@@ -6,4 +6,9 @@ export interface Notification {
 
 export interface Notifier {
   notify(notification: Notification): Promise<void>;
+  /**
+   * Asks for permission to notify where the platform asks for one and has not been answered (UC-41: when a first
+   * reminder is set); answers whether notifications are allowed. Absent where nothing is asked.
+   */
+  askPermission?(): Promise<boolean>;
 }

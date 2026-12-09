@@ -1,4 +1,4 @@
-import { shiftDate, type CalendarEntry } from '@mosaic/core';
+import { shiftDate, type CalendarEntry, type CalendarEventEntry, type CalendarWorkItem } from '@mosaic/core';
 import {
   useEffect,
   useLayoutEffect,
@@ -25,6 +25,8 @@ import {
   type CalendarView,
 } from '../calendar/periods';
 import type { CalendarState } from '../stores/calendar-store';
+import type { EventFormState } from '../stores/event-form-store';
+import { EventDialog } from './EventDialog';
 import { projectTaskPathOf } from './paths';
 
 /** How many entries a day of the month shows before "+N more", which opens the day. */
@@ -37,17 +39,33 @@ const STEP_NAMES: Record<CalendarView, string> = { month: 'month', week: 'week',
 
 /**
  * Each kind of entry in words, for every reader: the color says it too, never alone. A work item is a task (an issue's
- * comes with UC-61); UC-41 and UC-43 name theirs here.
+ * comes with UC-61), an event of Mosaic's an event (UC-41); UC-43 names its own here.
  */
-const KIND_NAMES: Record<CalendarEntry['kind'], string> = { 'work-item': 'Task' };
+const KIND_NAMES: Record<CalendarEntry['kind'], string> = { 'work-item': 'Task', event: 'Event' };
 
 /** Where following an entry goes (AF-02): a work item opens in its dialog on its board (UC-33; an issue's, UC-62). */
-function pathOf(entry: CalendarEntry): string {
+function pathOf(entry: CalendarWorkItem): string {
   return projectTaskPathOf(entry.project.key, entry.id);
 }
 
-/** An entry's accessible name: its kind, title, project, time and done state (UC-40, never by color alone). */
+/** An event's times on its day: from its start to its end, or all day. */
+function eventTimes(entry: CalendarEventEntry): string {
+  return entry.time === null ? 'all day' : `${entry.time}–${entry.until ?? ''}`;
+}
+
+/**
+ * An entry's accessible name (never by color alone): a work item's kind, title, project, time and done state (UC-40); an
+ * event's kind, title, place, times, and whether it repeats (UC-41).
+ */
 export function entryLabel(entry: CalendarEntry): string {
+  if (entry.kind === 'event') {
+    return [
+      `${KIND_NAMES.event}: ${entry.title}`,
+      ...(entry.place === null ? [] : [entry.place]),
+      entry.time === null ? 'all day' : `from ${entry.time} to ${entry.until ?? ''}`,
+      ...(entry.occurrence === null ? [] : ['repeats']),
+    ].join(', ');
+  }
   return [
     `${KIND_NAMES[entry.kind]}: ${entry.title}`,
     entry.project.name,
@@ -56,11 +74,47 @@ export function entryLabel(entry: CalendarEntry): string {
   ].join(', ');
 }
 
+/** An entry's key among a day's: an event's occurrences share its id, so their original starts tell them apart. */
+function entryKey(entry: CalendarEntry): string {
+  return entry.kind === 'event' ? `event:${entry.id}:${entry.occurrence ?? ''}` : `${entry.kind}:${entry.id}`;
+}
+
+/** What opening an event does: its dialog on that occurrence (UC-41 FR-CA-03); none without events here. */
+type OpenEvent = ((entry: CalendarEventEntry) => void) | null;
+
 /**
- * An entry of the calendar, in its kind's color (a work item's fixed color, muted and struck through when done; events
- * with UC-41 and UC-43), the whole a link to it: its time when `withTime`, its title and its project.
+ * An entry of the calendar, in its kind's color: a work item's fixed color, muted and struck through when done, the
+ * whole a link to it, its time when `withTime`, its title and its project; an event in the event color, a button that
+ * opens it, its times when `withTime`, its title and its place (UC-41).
  */
-function EntryLink({ entry, withTime }: { entry: CalendarEntry; withTime: boolean }) {
+function EntryLink({
+  entry,
+  withTime,
+  onOpenEvent,
+}: {
+  entry: CalendarEntry;
+  withTime: boolean;
+  onOpenEvent: OpenEvent;
+}) {
+  if (entry.kind === 'event') {
+    return (
+      <button
+        type="button"
+        className="calendar-entry calendar-entry-event"
+        aria-label={entryLabel(entry)}
+        disabled={onOpenEvent === null}
+        onClick={() => {
+          onOpenEvent?.(entry);
+        }}
+      >
+        {withTime ? (
+          <span className="calendar-entry-time">{entry.time === null ? 'All day' : eventTimes(entry)}</span>
+        ) : null}
+        <span className="calendar-entry-title">{entry.title}</span>
+        {entry.place === null ? null : <span className="calendar-entry-project">{entry.place}</span>}
+      </button>
+    );
+  }
   const classes = ['calendar-entry', `calendar-entry-${entry.kind}`, ...(entry.done ? ['calendar-entry-done'] : [])];
   return (
     <Link to={pathOf(entry)} className={classes.join(' ')} aria-label={entryLabel(entry)}>
@@ -104,13 +158,26 @@ interface ViewProps {
   onDayKey: (event: KeyboardEvent, date: string) => void;
   onFocusDay: (date: string) => void;
   onOpenDay: (date: string) => void;
+  onOpenEvent: OpenEvent;
+  /** Starts a new event on a day, at a time or all day (UC-41 step 1); null without events here. */
+  onNewEvent: ((date: string, time: string | null) => void) | null;
 }
 
 /**
  * The month (FR-CA-01): its weeks from Monday, as a grid of days, today marked; a day with more than 3 entries shows 2
  * and "+N more", which opens the day.
  */
-function MonthView({ date, today, entries, active, onDayKey, onFocusDay, onOpenDay }: ViewProps) {
+function MonthView({
+  date,
+  today,
+  entries,
+  active,
+  onDayKey,
+  onFocusDay,
+  onOpenDay,
+  onOpenEvent,
+  onNewEvent,
+}: ViewProps) {
   const weeks = monthWeeks(date);
   const month = date.slice(0, 7);
   return (
@@ -153,6 +220,12 @@ function MonthView({ date, today, entries, active, onDayKey, onFocusDay, onOpenD
                       onFocusDay(day);
                     }
                   }}
+                  onClick={(event) => {
+                    // The day's empty space starts a new event on it, all day (UC-41 step 1); its entries open themselves.
+                    if (!(event.target instanceof Element) || event.target.closest('a, button') === null) {
+                      onNewEvent?.(day, null);
+                    }
+                  }}
                 >
                   <span className="calendar-day-number" aria-hidden="true">
                     {Number(day.slice(8))}
@@ -160,8 +233,8 @@ function MonthView({ date, today, entries, active, onDayKey, onFocusDay, onOpenD
                   {shown.length === 0 ? null : (
                     <ul className="calendar-entries">
                       {shown.map((entry) => (
-                        <li key={`${entry.kind}:${entry.id}`}>
-                          <EntryLink entry={entry} withTime={false} />
+                        <li key={entryKey(entry)}>
+                          <EntryLink entry={entry} withTime={false} onOpenEvent={onOpenEvent} />
                         </li>
                       ))}
                     </ul>
@@ -186,6 +259,26 @@ function MonthView({ date, today, entries, active, onDayKey, onFocusDay, onOpenD
       </tbody>
     </table>
   );
+}
+
+/**
+ * Where an entry at `time` sits in the hours, in minutes after midnight: a work item for WORK_ITEM_MINUTES, an event to
+ * its end, at least as long as a work item, so its line shows.
+ */
+function timedOf(entry: CalendarEntry, time: string): { start: number; end: number } {
+  const start = minutesOf(time);
+  const end = entry.kind === 'event' && entry.until !== null ? minutesOf(entry.until) : start + WORK_ITEM_MINUTES;
+  return { start, end: Math.max(end, start + WORK_ITEM_MINUTES / 2) };
+}
+
+/** The half hour of a day's hours at `clientY`: 09:00 where they have no height yet. */
+function slotAt(hours: Element, clientY: number): string {
+  const { top, height } = hours.getBoundingClientRect();
+  if (height <= 0) {
+    return '09:00';
+  }
+  const minutes = Math.min(1410, Math.max(0, Math.floor((((clientY - top) / height) * 1440) / 30) * 30));
+  return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
 }
 
 /** The hours of the week and day views, for every reader but those of the screen: each entry says its time. */
@@ -216,6 +309,8 @@ function TimeGridView({
   onDayKey,
   onFocusDay,
   onOpenDay,
+  onOpenEvent,
+  onNewEvent,
 }: ViewProps & { days: string[] }) {
   const scroller = useRef<HTMLDivElement>(null);
   const allDayRows = Math.max(1, ...days.map((day) => (entries.get(day) ?? []).filter((e) => e.time === null).length));
@@ -240,11 +335,7 @@ function TimeGridView({
             const listed = entries.get(day) ?? [];
             const allDay = listed.filter((entry) => entry.time === null);
             const timed = lanesOf(
-              listed.flatMap((entry) =>
-                entry.time === null
-                  ? []
-                  : [{ entry, start: minutesOf(entry.time), end: minutesOf(entry.time) + WORK_ITEM_MINUTES }],
-              ),
+              listed.flatMap((entry) => (entry.time === null ? [] : [{ entry, ...timedOf(entry, entry.time) }])),
             );
             return (
               <div
@@ -275,17 +366,34 @@ function TimeGridView({
                 >
                   <span>{weekdayName(day)}</span> <span className="calendar-day-number">{Number(day.slice(8))}</span>
                 </button>
-                <ul className="calendar-all-day" aria-label="All day">
+                <ul
+                  className="calendar-all-day"
+                  aria-label="All day"
+                  onClick={(event) => {
+                    if (event.target === event.currentTarget) {
+                      onNewEvent?.(day, null);
+                    }
+                  }}
+                >
                   {allDay.map((entry) => (
-                    <li key={`${entry.kind}:${entry.id}`}>
-                      <EntryLink entry={entry} withTime={false} />
+                    <li key={entryKey(entry)}>
+                      <EntryLink entry={entry} withTime={false} onOpenEvent={onOpenEvent} />
                     </li>
                   ))}
                 </ul>
-                <ol className="calendar-hours" aria-label="By time">
+                <ol
+                  className="calendar-hours"
+                  aria-label="By time"
+                  onClick={(event) => {
+                    // A time slot starts a new event at its half hour (UC-41 step 1).
+                    if (event.target === event.currentTarget) {
+                      onNewEvent?.(day, slotAt(event.currentTarget, event.clientY));
+                    }
+                  }}
+                >
                   {timed.map(({ item, lane, lanes }) => (
                     <li
-                      key={`${item.entry.kind}:${item.entry.id}`}
+                      key={entryKey(item.entry)}
                       className="calendar-timed"
                       style={{
                         top: `${String((item.start / 1440) * 100)}%`,
@@ -294,7 +402,7 @@ function TimeGridView({
                         width: `${String(100 / lanes)}%`,
                       }}
                     >
-                      <EntryLink entry={item.entry} withTime />
+                      <EntryLink entry={item.entry} withTime onOpenEvent={onOpenEvent} />
                     </li>
                   ))}
                 </ol>
@@ -311,7 +419,15 @@ function TimeGridView({
  * The agenda (FR-CA-01): the coming entries from its first day through the next 30 days, grouped by day, the days
  * without any left out, today marked.
  */
-function AgendaView({ days, today, entries, active, onDayKey, onFocusDay }: ViewProps & { days: string[] }) {
+function AgendaView({
+  days,
+  today,
+  entries,
+  active,
+  onDayKey,
+  onFocusDay,
+  onOpenEvent,
+}: ViewProps & { days: string[] }) {
   const listed = days.filter((day) => (entries.get(day) ?? []).length > 0);
   if (listed.length === 0) {
     return <p className="calendar-agenda-empty">Nothing is on the calendar in these days.</p>;
@@ -343,8 +459,8 @@ function AgendaView({ days, today, entries, active, onDayKey, onFocusDay }: View
             </h3>
             <ul className="calendar-entries">
               {items.map((entry) => (
-                <li key={`${entry.kind}:${entry.id}`}>
-                  <EntryLink entry={entry} withTime />
+                <li key={entryKey(entry)}>
+                  <EntryLink entry={entry} withTime onOpenEvent={onOpenEvent} />
                 </li>
               ))}
             </ul>
@@ -395,20 +511,23 @@ export interface CalendarScreenProps {
   date: string | null;
   /** Shows another view or period, in the address, so reloading and going back keep it; a null date is today. */
   onNavigate: (view: CalendarView, date: string | null) => void;
+  /** The event's dialog (UC-41): new events and opening one; absent without events here. */
+  eventForm?: StoreApi<EventFormState>;
 }
 
 /**
  * The calendar (UC-40, FR-CA-01): month, week, day and agenda views of what is on each day, with the previous, next and
  * today controls; the view and period are in the address. Each entry is of a kind, in its kind's color and said in its
  * accessible name: the work items with a due date on that date (FR-CA-06), opening in their dialog on their board
- * (AF-02). Mosaic's events and the occurrences of the repeating ones (UC-41, FR-CA-05) and the subscribed calendars'
- * events (UC-43, AF-01) are added as kinds of entry beside them, in every view at once.
+ * (AF-02); Mosaic's events, each occurrence of a repeating one on its day (UC-41, FR-CA-05), opening in their dialog,
+ * which "New event", a day's empty space or a time slot also opens for a new one (UC-41 step 1). The subscribed
+ * calendars' events (UC-43, AF-01) are added as a kind of entry beside them, in every view at once.
  *
  * The days are a grid (a list in the agenda) that the arrow keys move through, Home and End to the week's ends, Page Up
  * and Page Down to the period before and after, and Enter opens the day. The entries are read when the days are shown,
  * after each sync, and today follows the device's calendar as the dashboard does (UC-38 AF-03).
  */
-export function CalendarScreen({ store, view, date, onNavigate }: CalendarScreenProps) {
+export function CalendarScreen({ store, view, date, onNavigate, eventForm }: CalendarScreenProps) {
   const available = useStore(store, (state) => state.available);
   const today = useStore(store, (state) => state.today);
   const entries = useStore(store, (state) => state.entries);
@@ -505,6 +624,7 @@ export function CalendarScreen({ store, view, date, onNavigate }: CalendarScreen
     );
   }
 
+  const events = eventForm?.getState().available === true ? eventForm : null;
   const viewProps: ViewProps = {
     date: shown,
     today,
@@ -515,6 +635,18 @@ export function CalendarScreen({ store, view, date, onNavigate }: CalendarScreen
     onOpenDay: (day) => {
       onNavigate('day', day);
     },
+    onOpenEvent:
+      events === null
+        ? null
+        : (entry) => {
+            void events.getState().openEvent(entry.id, entry.occurrence);
+          },
+    onNewEvent:
+      events === null
+        ? null
+        : (day, time) => {
+            events.getState().startNew({ date: day, time });
+          },
   };
   let content: ReactNode;
   if (view === 'month') {
@@ -561,6 +693,17 @@ export function CalendarScreen({ store, view, date, onNavigate }: CalendarScreen
         <h2 id="calendar-period" aria-live="polite">
           {periodTitle(view, shown)}
         </h2>
+        {events === null ? null : (
+          <button
+            type="button"
+            className="calendar-new-event"
+            onClick={() => {
+              events.getState().startNew({ date: active, time: '09:00' });
+            }}
+          >
+            New event
+          </button>
+        )}
         <div role="group" aria-label="View" className="calendar-views">
           {CALENDAR_VIEWS.map((each) => (
             <button
@@ -587,6 +730,7 @@ export function CalendarScreen({ store, view, date, onNavigate }: CalendarScreen
       <div ref={body} className={`calendar-body calendar-body-${view}`}>
         {content}
       </div>
+      {events === null ? null : <EventDialog store={events} />}
     </section>
   );
 }

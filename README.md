@@ -233,9 +233,27 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   the accent, a subscribed calendar (UC-43) the color chosen for it; and each says its kind, title, project, time and
   done state in its accessible name, never by color alone. The days are a grid (the agenda a list): the arrow keys move
   a day or a week, Home and End to the week's ends, Page Up and Page Down a period, and Enter opens the day. The entries
-  are read again after each sync and the day moves at the local midnight, as on the dashboard. Mosaic's events, the
-  occurrences of repeating ones (FR-CA-05) and the subscribed calendars' events (AF-01) come with UC-41 and UC-43, as
-  kinds of entry beside the work items.
+  are read again after each sync and the day moves at the local midnight, as on the dashboard. Mosaic's events are on it
+  too (UC-41), and the subscribed calendars' events (AF-01) come with UC-43, as a kind of entry beside them.
+- Events (UC-41, FR-CA-02 to FR-CA-05): New event on the calendar, a day's empty space in the month or a time slot in
+  the week and day views opens the event's dialog: a title, a start and an end (or All day and its date), a place,
+  notes, reminders before the start and a repeat (every N days, weeks on chosen days, months on the start's day of the
+  month, or years, ending never, on a day or after up to 999 times). A title is needed and the end must be after the
+  start, each refusal said under its field. An event is a synced, encrypted item merged field by field; its repeat is an
+  iCalendar rule (RRULE) kept with the time zone of the device that set it, so a meeting at 09:00 stays at 09:00 across
+  daylight saving changes and shows at the matching time in another zone, and a rule the form cannot show is kept as it
+  is and shown as "Custom repeat". Each occurrence of a repeating event is on its day, computed for the days shown only,
+  in the event color, its kind, title, place, times and whether it repeats in its accessible name. Opening one opens its
+  dialog; saving or deleting an occurrence asks "this occurrence or the whole series": this occurrence alone keeps its
+  own title, times, place, notes and reminders from then on, or is skipped; the whole series changes every occurrence,
+  moved as the one open was, or goes to the Trash. Two devices changing different occurrences keep both changes; the
+  same occurrence keeps the later one. Moving the whole series moves its changed and skipped occurrences with it;
+  making it all day or timed, or changing its repeat, forgets those of the occurrences it no longer has. A deleted event is its own entry of the Trash, restored or deleted permanently as a task is. Reminders
+  appear on Android, scheduled with the system so they show while the app is closed (inexactly, up to a few minutes
+  late, without the exact-alarm permission; the next 30 days, at most 200), and on the desktop and web while Mosaic is
+  open, those missed in the last 15 minutes when it starts; each device notifies each reminder once, keeps what it did
+  on the device and forgets it at sign-out, and the notification says the title and time only. The browser's
+  permission is asked when a first reminder is set.
 - The Inbox (FR-PJ-03): every vault has one, a normal project named Inbox with the key `inbox`, the columns To do,
   Doing and Done and a Board view, listed first. It can be renamed and given another key, but no other project can
   take the name Inbox or the key `inbox`, even then, and the Inbox can take them back. The device that creates the
@@ -329,6 +347,11 @@ mosaic today add 3f2a
 mosaic today remove 3f2a --json
 mosaic calendar
 mosaic calendar --from 2026-12-01 --to 2026-12-31 --json
+mosaic event add Standup --start 2027-01-04T09:00 --end 2027-01-04T09:15 --remind 10m
+mosaic event add Gym --start 2027-01-04T18:00 --repeat weekly --on mon,wed --until 2027-03-01
+mosaic event edit 3f2a --occurrence 2027-01-11T09:00 --this --start 2027-01-11T10:00 --end 2027-01-11T10:15
+mosaic event delete 3f2a --occurrence 2027-01-11T09:00 --this
+mosaic event show 3f2a --json
 mosaic trash list
 mosaic trash restore Archive
 mosaic trash restore Projects/Idea.md --json
@@ -700,12 +723,32 @@ task's JSON now has). `mosaic task show` says the plan. An agent device plans it
 `--to`, both included, today through the next 7 days by default, today being this computer's day: under each day that
 has any, the tasks due that day from every project, the Inbox included, each with the first 8 characters of its id, its
 due time or `all day`, `done` when done, and its project key, those without a time first, then by time, then by title.
+The events starting that day are listed too (UC-41), a repeating one's occurrences each on its day, with their times from
+start to end, `event` for a kind and their place after their title.
 A day that is not one written YYYY-MM-DD (`calendar-date-invalid`) and a range that ends before it starts
 (`calendar-range-invalid`) exit 2 (`--json`: `{"from","to","entries":[{"kind":"work-item","id","title","project":{"id",
-"key","name"},"date","time","done"}]}`, `time` HH:MM or null; every entry has a `kind`, so Mosaic's events (UC-41) and the
-subscribed calendars' (UC-43) are added as entries of their own kinds). An unreachable server lists them as this device
-last synced them, with a `projects-out-of-date` warning. It exits 0. An agent device is refused
+"key","name"},"date","time","done"}]}`, `time` HH:MM or null; an event's entry is
+`{"kind":"event","id","title","date","time","start","end","allDay","place","occurrence"}`, `start` and `end`
+YYYY-MM-DDTHH:MM±HH:MM on this computer's clock or the day all day, `occurrence`, set for a repeating event's, its
+original start; the subscribed calendars' (UC-43) are added as entries of their own kind). An unreachable server lists
+them as this device last synced them, with a `projects-out-of-date` warning. It exits 0. An agent device is refused
 (`agent-device-refused`, exit 8): the calendar is a full device's.
+
+`mosaic event add <title>` adds an event (UC-41) with the app form's options as flags: `--start` and `--end`
+(YYYY-MM-DDTHH:MM on this computer's clock; without `--end`, an hour) or `--date` for an all-day one, `--place`,
+`--notes`, `--remind` (times before the start, separated by commas: `0`, `10m`, `2h`, `1d`, `1w`, or `none`) and
+`--repeat daily|weekly|monthly|yearly|none` with `--every <n>`, `--on mon,wed` (weekly; its own day by default) and
+`--until <date>` or `--count <n>` (up to 999). `mosaic event edit <event>` changes the flags given, and `--title`;
+`mosaic event delete <event>` moves the event to the Trash, its reminders with it; `mosaic event show <event>` prints it.
+An event is given by its id or the start of it. With `--occurrence <start>`, its original start as `mosaic calendar
+--json` gives it, its day or its local time, `edit` and `delete` take `--this` for that occurrence alone (changed on its
+own, or skipped) or `--series` for the whole series, moved as the occurrence's times given move it; `show` prints the
+occurrence. Each syncs once first and once after (`--json`: `{"event":{"id","title","allDay","start","end","place",
+"notes","reminders","repeat":{"rule","timeZone","description","custom"}},"occurrence","scope","synced"}`, `delete`
+`{"id","title","scope","occurrence","synced"}`). An empty title (`event-title-required`), an end not after the start
+(`event-end-not-after-start`), a repeat that cannot be (`event-repeat-…-invalid`), an unknown event or occurrence and
+flags that do not go together exit 2, saying why; an agent device is refused (`agent-device-refused`, exit 8). The CLI
+notifies no reminder: the app does. `mosaic trash` lists, restores and deletes events as it does tasks.
 
 `mosaic trash list` lists the Trash after one sync (UC-51), the latest deletion first: each note, drawing, file and
 folder deleted, with its deletion date, the days left before it is purged, 30 days after its deletion by this computer's

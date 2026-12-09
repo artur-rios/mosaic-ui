@@ -2,6 +2,7 @@
 // screens are tested with. Imported by tests only.
 import {
   AgentKeyStore,
+  Events,
   ProjectContentKeys,
   Projects,
   RecordStoreContentKeyUploads,
@@ -60,6 +61,8 @@ export interface ProjectsDevice {
   workItems: WorkItems;
   /** The device's notes, over the same items and sync: its Trash holds both (UC-31). */
   notes: Notes;
+  /** The calendar's events (UC-41), over the same items and sync. */
+  events: Events;
   engine: SyncEngine;
   storage: MemorySecureStorage;
   /** Makes the vault's Inbox (FR-PJ-03), as unlocking does. */
@@ -121,6 +124,7 @@ export async function projectsDevice({
       sync: engine,
       settings: () => Promise.resolve(store),
     }),
+    events: new Events({ items: () => Promise.resolve(items), sync: engine, keys }),
     engine,
     storage,
     makeInbox: () =>

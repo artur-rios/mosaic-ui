@@ -1,6 +1,7 @@
-import { Calendar, checkCalendarRange, localDate, shiftDate, type CalendarEntry } from '@mosaic/core';
+import { Calendar, checkCalendarRange, deviceTimeZone, localDate, shiftDate, type CalendarEntry } from '@mosaic/core';
 
 import type { Services } from '../services';
+import { eventsOver, localIso } from './event';
 import { requireVault } from './note';
 import { pulled, settled, vaultProjectsOver } from './project';
 import { openSync } from './sync';
@@ -29,8 +30,29 @@ export interface CalendarWorkItemReport {
   done: boolean;
 }
 
+/**
+ * An occurrence of one of Mosaic's events in `mosaic calendar --json` (UC-41, FR-CA-05): kept within a major version
+ * (NFR-24). `occurrence` is set for a repeating event's: its original start, which `mosaic event --occurrence` takes.
+ */
+export interface CalendarEventReport {
+  kind: 'event';
+  /** The event's id: its occurrences share it. */
+  id: string;
+  title: string;
+  /** The day of its start on this computer's clock, YYYY-MM-DD; an all-day one's day. */
+  date: string;
+  /** The time of its start on this computer's clock, HH:MM; null all day. */
+  time: string | null;
+  /** Its start and end on this computer's clock, YYYY-MM-DDTHH:MM±HH:MM; an all-day one's day. */
+  start: string;
+  end: string;
+  allDay: boolean;
+  place: string | null;
+  occurrence?: string;
+}
+
 /** An entry of `mosaic calendar --json`, of one of the calendar's kinds. */
-export type CalendarEntryReport = CalendarWorkItemReport;
+export type CalendarEntryReport = CalendarWorkItemReport | CalendarEventReport;
 
 /** `mosaic calendar --json`'s shape (UC-40): kept within a major version (NFR-24). */
 export interface CalendarReport {
@@ -49,7 +71,22 @@ export interface CalendarOptions {
   to?: string;
 }
 
-function entryReport(entry: CalendarEntry): CalendarEntryReport {
+function entryReport(entry: CalendarEntry, zone: string): CalendarEntryReport {
+  if (entry.kind === 'event') {
+    const { when } = entry.event;
+    return {
+      kind: 'event',
+      id: entry.id,
+      title: entry.title,
+      date: entry.date,
+      time: entry.time,
+      start: when.allDay ? when.date : localIso(when.start, zone),
+      end: when.allDay ? when.date : localIso(when.end, zone),
+      allDay: entry.allDay,
+      place: entry.place,
+      ...(entry.occurrence === null ? {} : { occurrence: entry.occurrence }),
+    };
+  }
   const { project } = entry;
   return {
     kind: entry.kind,
@@ -66,7 +103,8 @@ function entryReport(entry: CalendarEntry): CalendarEntryReport {
  * `mosaic calendar` (UC-40): what is on the calendar from --from to --to, both included, after one sync; unreachable, as
  * this device last synced it, a warning saying so. The range is today through the next 7 days by default, today being
  * this computer's day; a day that is not one, or a range that ends before it starts, is refused before anything is
- * read. It lists the work items with a due date, from every project, the Inbox included, done ones too (FR-CA-06). The
+ * read. It lists the work items with a due date, from every project, the Inbox included, done ones too (FR-CA-06), and
+ * the occurrences of Mosaic's events whose start is on those days on this computer's clock (UC-41, FR-CA-05). The
  * calendar is a full device's: an agent device is refused before anything is synced (§7).
  */
 export async function calendar(services: Services, warn: Warn, options: CalendarOptions): Promise<CalendarReport> {
@@ -79,8 +117,10 @@ export async function calendar(services: Services, warn: Warn, options: Calendar
     await pulled(opened.engine, warn);
     const { projects, workItems } = vaultProjectsOver(opened);
     await settled(opened, projects);
-    const entries = await new Calendar({ workItems: () => workItems }).entries(from, to);
-    return { from, to, entries: entries.map(entryReport) };
+    const events = eventsOver(opened);
+    const entries = await new Calendar({ workItems: () => workItems, events: () => events }).entries(from, to);
+    const zone = deviceTimeZone();
+    return { from, to, entries: entries.map((entry) => entryReport(entry, zone)) };
   } finally {
     opened.close();
   }
@@ -96,19 +136,34 @@ function dayOf(date: string): string {
 /** How much of an id the list shows: what `<task>` takes, as `mosaic task list` shows it. */
 const SHORT_ID = 8;
 
-/** Each entry's row: its id, its time or "all day", "done" when done, its project's key, then its title. */
+/**
+ * Each entry's row: its id, its time or "all day", "done" when done, its project's key, then its title; an event's, its
+ * time from start to end, "event" for its kind, and its place after its title.
+ */
 function entryRows(entries: readonly CalendarEntryReport[]): string[] {
-  const cells = entries.map((entry) => [
-    entry.id.slice(0, SHORT_ID),
-    entry.time ?? 'all day',
-    entry.done ? 'done' : '',
-    entry.project.key,
-  ]);
+  const cells = entries.map((entry) =>
+    entry.kind === 'event'
+      ? [entry.id.slice(0, SHORT_ID), timesOf(entry), '', 'event']
+      : [entry.id.slice(0, SHORT_ID), entry.time ?? 'all day', entry.done ? 'done' : '', entry.project.key],
+  );
   const widths = (cells[0] ?? []).map((_, column) => Math.max(...cells.map((row) => (row[column] ?? '').length)));
   return entries.map((entry, index) => {
     const row = (cells[index] ?? []).map((cell, column) => cell.padEnd(widths[column] ?? 0));
-    return `  ${row.join('  ')}  ${entry.title}`;
+    const place = entry.kind === 'event' && entry.place !== null ? ` (${entry.place})` : '';
+    return `  ${row.join('  ')}  ${entry.title}${place}`;
   });
+}
+
+/** An event's time on its day: from its start to its end, the end's day too when it is another; or "all day". */
+function timesOf(entry: CalendarEventReport): string {
+  if (entry.allDay) {
+    return 'all day';
+  }
+  const end =
+    entry.end.slice(0, 10) === entry.date
+      ? entry.end.slice(11, 16)
+      : `${entry.end.slice(0, 10)} ${entry.end.slice(11, 16)}`;
+  return `${entry.time ?? ''}–${end}`;
 }
 
 export function formatCalendar(report: CalendarReport): string {

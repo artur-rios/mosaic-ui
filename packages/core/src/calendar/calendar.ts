@@ -4,16 +4,19 @@ import type { Project } from '../projects/projects';
 import { localDate } from '../projects/recurrence';
 import { isCalendarDate } from '../projects/task-fields';
 import type { DatedTask, Task } from '../projects/work-items';
+import { deviceTimeZone, wallClock } from './event-time';
+import type { EventOccurrence } from './events';
 
 // The calendar (UC-40, FR-CA-01): what is on each day of a range, for the app's month, week, day and agenda views and
 // for `mosaic calendar`, read here once for both. Each entry is of a kind, and every kind has what the views show of
 // it, its title, day and time, so the use cases after UC-40 add theirs beside the work items:
 //
 //   work-item         a work item with a due date, on that date, open or done, with its project (FR-CA-06, BR-24)
+//   event             an occurrence of one of Mosaic's own events (UC-41, FR-CA-02, FR-CA-05): the event itself, or
+//                     one occurrence of a repeating one, on the day and at the time of its start on this device's clock
 //
-// to come: `event`, Mosaic's own events and the occurrences of the repeating ones (UC-41, FR-CA-02, FR-CA-05), read
-// from their records over the range as the work items are; and `subscribed-event`, the events of the subscribed
-// calendars, from each device's cache, read-only and in the color chosen for each (UC-43, FR-CA-09, FR-CA-10, BR-25).
+// to come: `subscribed-event`, the events of the subscribed calendars, from each device's cache, read-only and in the
+// color chosen for each (UC-43, FR-CA-09, FR-CA-10, BR-25).
 
 /** What every entry of the calendar has, whatever its kind. */
 interface CalendarEntryBase {
@@ -38,8 +41,25 @@ export interface CalendarWorkItem extends CalendarEntryBase {
   project: Project;
 }
 
-/** An entry of the calendar, of one of its kinds: the work items now; events with UC-41 and UC-43. */
-export type CalendarEntry = CalendarWorkItem;
+/**
+ * An occurrence of an event on the calendar (UC-41, FR-CA-05): on the day and at the time its start is on this device's
+ * clock, an all-day one on its day. Opening one opens its event's dialog, to edit or delete it.
+ */
+export interface CalendarEventEntry extends CalendarEntryBase {
+  kind: 'event';
+  /** The id of its event: its occurrences share it. */
+  id: string;
+  /** HH:MM it ends at on its day; 24:00 when it ends on a later day; null when it takes the whole day. */
+  until: string | null;
+  allDay: boolean;
+  place: string | null;
+  /** Its original start, naming it among its event's occurrences; null for an event that does not repeat. */
+  occurrence: string | null;
+  event: EventOccurrence;
+}
+
+/** An entry of the calendar, of one of its kinds: the work items and Mosaic's events; subscribed events with UC-43. */
+export type CalendarEntry = CalendarWorkItem | CalendarEventEntry;
 
 /** The kinds of entry the calendar has. */
 export type CalendarEntryKind = CalendarEntry['kind'];
@@ -90,6 +110,8 @@ export function byCalendarEntry(a: CalendarEntry, b: CalendarEntry): number {
 export interface CalendarOptions {
   /** The vault's work items: those due in a range (WorkItems.dueBetween). */
   workItems: () => { dueBetween(from: string, to: string): Promise<DatedTask[]> };
+  /** The vault's events: the occurrences of a range (Events.between); none when absent. */
+  events?: () => { between(from: string, to: string): Promise<EventOccurrence[]> };
   clock?: Clock;
   /** The time zone of the device's calendar, whose today the views mark: its own when absent. */
   timeZone?: string;
@@ -109,6 +131,30 @@ function workItemEntry({ task, project }: DatedTask): CalendarWorkItem {
   };
 }
 
+/** The occurrence `event` as an entry of the calendar, on the clock of `zone`. */
+function eventEntry(event: EventOccurrence, zone: string): CalendarEventEntry {
+  const base = {
+    kind: 'event' as const,
+    id: event.eventId,
+    title: event.title,
+    place: event.place,
+    occurrence: event.occurrence,
+    event,
+  };
+  if (event.when.allDay) {
+    return { ...base, date: event.when.date, time: null, until: null, allDay: true };
+  }
+  const start = wallClock(event.when.start, zone);
+  const end = wallClock(event.when.end, zone);
+  return {
+    ...base,
+    date: start.date,
+    time: start.time,
+    until: end.date === start.date ? end.time : '24:00',
+    allDay: false,
+  };
+}
+
 /** The calendar's entries (UC-40), for the app and the CLI. */
 export class Calendar {
   private readonly clock: Clock;
@@ -125,11 +171,14 @@ export class Calendar {
   /**
    * The entries from `from` to `to` (YYYY-MM-DD, both included), of every kind, in the order `byCalendarEntry` says
    * (UC-40 step 2): the work items due on those days (FR-CA-06). A day that is not one, or a range that ends before it
-   * starts, is refused before anything is read.
+   * starts, is refused before anything is read. The occurrences of Mosaic's events whose start is on those days on this
+   * device's clock come beside them (UC-41, FR-CA-05).
    */
   async entries(from: string, to: string): Promise<CalendarEntry[]> {
     checkCalendarRange(from, to);
     const workItems = await this.options.workItems().dueBetween(from, to);
-    return workItems.map(workItemEntry).sort(byCalendarEntry);
+    const events = (await this.options.events?.().between(from, to)) ?? [];
+    const zone = this.options.timeZone ?? deviceTimeZone();
+    return [...workItems.map(workItemEntry), ...events.map((event) => eventEntry(event, zone))].sort(byCalendarEntry);
   }
 }

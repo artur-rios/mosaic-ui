@@ -377,7 +377,7 @@ describe('TrashScreen and projects (UC-31)', () => {
     expect(within(rowOf('Mosaic app')).getByText('Deleted January 14, 2027 · 30 days left')).toBeTruthy();
     expect(within(rowOf('Home')).getByText('Project home, with its board and 3 work items')).toBeTruthy();
     expect(
-      screen.getByText(/Deleted notes, drawings, files, folders, projects and tasks stay here for 30 days/u),
+      screen.getByText(/Deleted notes, drawings, files, folders, projects, tasks and events stay here for 30 days/u),
     ).toBeTruthy();
   });
 
@@ -440,7 +440,7 @@ describe('TrashScreen and tasks (UC-33)', () => {
     expect(within(rowOf('Call')).getByText('Task in Work (work), restored to the Inbox')).toBeTruthy();
     expect(within(rowOf('Sand')).getByText('Task, restored to the Inbox')).toBeTruthy();
     expect(
-      screen.getByText(/Deleted notes, drawings, files, folders, projects and tasks stay here for 30 days/u),
+      screen.getByText(/Deleted notes, drawings, files, folders, projects, tasks and events stay here for 30 days/u),
     ).toBeTruthy();
   });
 
@@ -479,6 +479,67 @@ describe('TrashScreen and tasks (UC-33)', () => {
       'Restored the task “Paint” to Home, column Doing.',
       'Restored the task “Paint” to the Inbox, column To do: its project is gone.',
       'Deleted the task “Paint” permanently.',
+    ]);
+  });
+});
+
+describe('TrashScreen and events (UC-41)', () => {
+  const event = entry('e1', 'Standup', {
+    kind: 'event',
+    files: [],
+    event: { date: '2030-01-07', time: '09:00', repeats: true },
+    items: [{ itemId: 'e1', kind: 'event', path: 'Standup' }],
+  });
+
+  it('given events in the Trash, when shown, then each says it is an event, on which day and time, and whether it repeats', () => {
+    // Act
+    show({
+      entries: [
+        event,
+        { ...event, id: 'e2', path: 'Holiday', event: { date: '2030-04-02', time: null, repeats: false } },
+      ],
+    });
+
+    // Assert
+    expect(within(rowOf('Standup')).getByText('Repeating event from 2030-01-07 at 09:00')).toBeTruthy();
+    expect(within(rowOf('Holiday')).getByText('Event on 2030-04-02, all day')).toBeTruthy();
+    expect(
+      screen.getByText(/Deleted notes, drawings, files, folders, projects, tasks and events stay here for 30 days/u),
+    ).toBeTruthy();
+  });
+
+  it('given an event, when Delete permanently is chosen, then the question names it an event', async () => {
+    // Arrange
+    const actions = show({ entries: [event] });
+
+    // Act
+    await userEvent.click(within(rowOf('Standup')).getByRole('button', { name: 'Delete Standup permanently' }));
+    const dialog = screen.getByRole('alertdialog', { name: 'Delete the event “Standup” permanently?' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete permanently' }));
+
+    // Assert
+    expect(actions.deletePermanently).toHaveBeenCalledExactlyOnceWith('e1');
+  });
+
+  it('given an event restored, or deleted permanently, when shown, then it says it is back on the calendar, or that it was an event', () => {
+    // Act
+    const said = [
+      describeRestored({
+        kind: 'event',
+        from: 'Standup',
+        path: 'Standup',
+        files: 0,
+        folders: 0,
+        renamed: [],
+        event: { date: '2030-01-07', time: '09:00', repeats: true },
+      }),
+      describeDeleted({ kind: 'event', path: 'Standup', files: 0, folders: 0 }),
+    ];
+
+    // Assert
+    expect(said).toEqual([
+      'Restored the event “Standup”: it is back on the calendar, with its reminders.',
+      'Deleted the event “Standup” permanently.',
     ]);
   });
 });

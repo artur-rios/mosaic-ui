@@ -10,12 +10,15 @@ import {
   DeviceManagement,
   DeviceSessions,
   DeviceSessionStore,
+  Events,
+  InAppReminders,
   JoinByPairing,
   NoteIndex,
   LiveSignOut,
   loadOrCreateDeviceKeys,
   Notes,
   noPendingUploads,
+  NOTIFIED_REMINDERS_KEY,
   ProjectContentKeys,
   Projects,
   Today,
@@ -23,7 +26,9 @@ import {
   RecordStoreContentKeyUploads,
   RecordStoreSyncItems,
   RecordStoreAccountCache,
+  RecordStoreReminderMemory,
   removeDeviceData,
+  SCHEDULED_REMINDERS_KEY,
   ServerClient,
   ServerPairing,
   ServerRemote,
@@ -31,6 +36,7 @@ import {
   storedKeyRing,
   storedSigningDevice,
   SyncEngine,
+  SystemReminders,
   syncHandOff,
   VaultInbox,
   VaultCreation,
@@ -49,6 +55,7 @@ import {
   type Notifier,
   type PendingUploads,
   type RecordStore,
+  type ReminderScheduler,
   type SecureStorage,
   type SessionEndReason,
   type SqlExecutor,
@@ -84,6 +91,11 @@ export interface PlatformAdapters {
   openTrashStore: () => Promise<VaultStore>;
   openSecureStorage: () => Promise<SecureStorage>;
   notifier: Notifier;
+  /**
+   * Where the system shows the events' reminders at their time while the app is closed (UC-41: Android); elsewhere the
+   * app notifies them while it runs.
+   */
+  reminderScheduler?: ReminderScheduler;
   /** The installed app's updater, where it has one (Windows and Linux). */
   updater?: Updater;
   /** How the platform signs in to Google (UC-03), with the clients the build names; null when it names none for it. */
@@ -103,6 +115,19 @@ export interface PlatformAdapters {
    * apps, a download on the web. Answers false when the User cancelled.
    */
   saveFile?: (file: FileToSave) => Promise<boolean>;
+}
+
+/**
+ * The events' reminders on this device (UC-41, FR-CA-04): scheduled with the system on Android, notified while the app
+ * runs elsewhere, each at most once.
+ */
+export interface EventReminders {
+  /** The device is signed in: notifies the reminders missed in the last 15 minutes, or schedules them, and waits. */
+  start(): Promise<void>;
+  /** The events changed, here or synced in: the reminders are decided again. */
+  changed(): Promise<void>;
+  /** The device is signed out: nothing more is notified. */
+  stop(): void;
 }
 
 /** Everything the screens and stores reach the platform and the remotes through, made once at start. */
@@ -187,10 +212,14 @@ export interface AppServices {
    */
   readonly today: (() => Today) | null;
   /**
-   * The calendar's entries (UC-40): the work items with a due date, by day; Mosaic's events with UC-41 and the
+   * The calendar's entries (UC-40): the work items with a due date and Mosaic's events' occurrences (UC-41), by day; the
    * subscribed calendars' with UC-43. None without a server, as the projects.
    */
   readonly calendar: (() => Calendar) | null;
+  /** Mosaic's events (UC-41): synced as items, so none without a server, as the projects. */
+  readonly events: (() => Events) | null;
+  /** The events' reminders on this device (UC-41); none without events. */
+  readonly reminders: EventReminders | null;
   /** Opens the vault's file at `path` with the system (UC-23 AF-03); null where the platform cannot. */
   readonly openFile: ((path: string) => Promise<void>) | null;
   /**
@@ -461,13 +490,28 @@ export function createAppServices({
           notes: notes === null ? null : () => notes,
           keys: projectKeys,
         });
-  // The calendar (UC-40), its today on this device's calendar.
+  // The calendar's events (UC-41), synced as records, their times on this device's clock.
+  const vaultEvents: Events | null = sync === null ? null : new Events({ items: syncItems, sync, keys: projectKeys });
+  // The calendar (UC-40), its today on this device's calendar: the work items with a due date and the events.
   const vaultCalendar: Calendar | null =
-    vaultWorkItems === null ? null : new Calendar({ workItems: () => vaultWorkItems });
+    vaultWorkItems === null
+      ? null
+      : new Calendar({
+          workItems: () => vaultWorkItems,
+          ...(vaultEvents === null ? {} : { events: () => vaultEvents }),
+        });
+  // The events' reminders (UC-41): Android schedules them with the system, so they show while the app is closed; the
+  // desktop apps and the web version notify them while they run. Each device keeps what it notified in its settings.
+  const reminders: (EventReminders & { forget: () => Promise<void> }) | null =
+    vaultEvents === null ? null : eventReminders(vaultEvents, platform, recordStore);
   // What signing out, closing the account or an ended session removes from the device's records: the account details
   // kept for the account screen, and the vault's sync records.
   const localData = [
     () => accountCache.clear(),
+    async () => {
+      // Android's reminders still to come are cancelled, so no title of the account's shows after it.
+      await reminders?.forget().catch(() => undefined);
+    },
     async () => {
       // Records that cannot be opened kept nothing on this run.
       await sync?.clear().catch(() => undefined);
@@ -577,6 +621,8 @@ export function createAppServices({
     workItems: vaultWorkItems === null ? null : () => vaultWorkItems,
     today: vaultToday === null ? null : () => vaultToday,
     calendar: vaultCalendar === null ? null : () => vaultCalendar,
+    events: vaultEvents === null ? null : () => vaultEvents,
+    reminders,
     openFile:
       platform.openVaultFile === undefined
         ? null
@@ -690,5 +736,37 @@ export function createAppServices({
             }),
     notifier: platform.notifier,
     updater: platform.updater ?? null,
+  };
+}
+
+/** The events' reminders of `platform`: with its scheduler where it has one (Android), else in the app. */
+function eventReminders(
+  events: Events,
+  platform: PlatformAdapters,
+  recordStore: () => Promise<RecordStore>,
+): EventReminders & { forget: () => Promise<void> } {
+  const { reminderScheduler } = platform;
+  if (reminderScheduler !== undefined) {
+    const system = new SystemReminders({
+      events: () => events,
+      scheduler: reminderScheduler,
+      memory: async () => new RecordStoreReminderMemory(await recordStore(), SCHEDULED_REMINDERS_KEY),
+    });
+    // The events cannot be read while the vault is locked: they are planned again at the next change.
+    const plan = () => system.plan().catch(() => undefined);
+    return { start: plan, changed: plan, stop: () => undefined, forget: () => system.forget() };
+  }
+  const inApp = new InAppReminders({
+    events: () => events,
+    notifier: platform.notifier,
+    memory: async () => new RecordStoreReminderMemory(await recordStore(), NOTIFIED_REMINDERS_KEY),
+  });
+  return {
+    start: () => inApp.start(),
+    changed: () => inApp.changed(),
+    stop: () => {
+      inApp.stop();
+    },
+    forget: () => inApp.forget(),
   };
 }

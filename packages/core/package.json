@@ -18,6 +18,7 @@
   "dependencies": {
     "@microsoft/signalr": "11.0.0",
     "drizzle-orm": "0.45.4",
+    "ical.js": "2.2.1",
     "libsodium-wrappers-sumo": "0.8.4"
   },
   "devDependencies": {

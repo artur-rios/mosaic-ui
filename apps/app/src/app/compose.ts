@@ -12,6 +12,7 @@ import { createNotesStore } from '../stores/notes-store';
 import { createProjectsStore } from '../stores/projects-store';
 import { createBoardStore } from '../stores/board-store';
 import { createCalendarStore } from '../stores/calendar-store';
+import { createEventFormStore } from '../stores/event-form-store';
 import { createTaskEditStore } from '../stores/task-edit-store';
 import { createTaskLinkStore } from '../stores/task-link-store';
 import { createTaskStore } from '../stores/task-store';
@@ -189,12 +190,17 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     notes: services.notes,
     projects: services.projects,
     workItems: services.workItems,
+    events: services.events,
     sync: services.sync,
     onRestored: () => void notes.getState().refresh(),
     onProjectsChanged: () => void projects.getState().load(),
     onTasksChanged: () => {
       void board.getState().refresh();
       void projects.getState().load();
+    },
+    // An event restored (UC-41) is back on the calendar, and its reminders are decided again.
+    onEventsChanged: () => {
+      eventsChanged();
     },
   });
   // Editing a task open from its card (UC-33): a change shows on the board open, in the counts and on the dashboard
@@ -230,6 +236,22 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
   const drawings = createDrawingsStore({ notes: services.notes, sync: services.sync });
   // The calendar (UC-40), which the dashboard links to: read again whenever a sync brought other devices' changes.
   const calendar = createCalendarStore({ calendar: services.calendar, sync: services.sync });
+  // The events' reminders (UC-41): decided again whenever the events change here, or a sync brought other devices'.
+  const reminders = services.reminders;
+  function eventsChanged() {
+    void calendar.getState().refresh();
+    void reminders?.changed();
+  }
+  // The event's dialog (UC-41), from the calendar: what it saves shows there, and a deleted event in the Trash.
+  const eventForm = createEventFormStore({
+    events: services.events,
+    notifier: services.notifier,
+    onChanged: eventsChanged,
+    onDeleted: () => {
+      eventsChanged();
+      void trash.getState().load();
+    },
+  });
   // The vault's search (UC-22): the web version's covers only the notes the browser has downloaded (AF-02).
   const search = createSearchStore({ notes: services.notes, web: services.platform === 'web' });
   // Once the device holds no session, the sign-in screens start over rather than lead on to the vault as they did.
@@ -255,6 +277,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     today.getState().forget();
     drawings.getState().forget();
     calendar.getState().forget();
+    eventForm.getState().forget();
   }
   // A renewal that finds the session ended (UC-05 AF-01, AF-02), or the server saying live that another device removed
   // this one (UC-14 step 5) or closed the account (UC-08 step 5), asks to sign in again, saying why.
@@ -277,12 +300,24 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     if (state.signedIn) {
       live?.().start();
       engine?.start({ live: services.live?.() ?? null, onOnline: environment.onOnline });
+      // The reminders missed in the last 15 minutes are notified, or Android's scheduled, and the next waited for.
+      void reminders?.start();
       if (services.account !== null) {
         void account.getState().load();
       }
     } else {
       void live?.().stop();
       void engine?.stop();
+      reminders?.stop();
+    }
+  });
+  // A sync that finished may have brought other devices' events: their reminders are decided again.
+  let remindedAfter: number | null = null;
+  engine?.subscribe((state) => {
+    const at = state.lastSyncedAt?.getTime() ?? null;
+    if (state.status === 'synced' && at !== remindedAfter) {
+      remindedAfter = at;
+      void reminders?.changed();
     }
   });
   // A forgotten password is reset through the server (UC-04); the vault and its passphrase stay as they are.
@@ -322,6 +357,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
       today,
       drawings,
       calendar,
+      eventForm,
     },
   };
 }

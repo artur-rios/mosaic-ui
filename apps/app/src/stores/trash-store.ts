@@ -1,4 +1,5 @@
 import {
+  EVENT_KIND,
   PROJECT_KIND,
   TRASH_LISTED_KINDS,
   TrashEntryNotFoundError,
@@ -6,10 +7,12 @@ import {
   VaultTrash,
   WORK_ITEM_KIND,
   type DeletionRefusal,
+  type Events,
   type Notes,
   type ProjectKind,
   type Projects,
   type SyncState,
+  type TrashedEvent,
   type TrashEntry,
   type WorkItems,
 } from '@mosaic/core';
@@ -45,6 +48,8 @@ export interface TrashRestored {
    * is gone (UC-51 AF-02); `from` and `path` are its title.
    */
   task?: { project: { id: string; key: string; name: string }; column: string; inbox: boolean };
+  /** Set for an event (UC-41): its first day and time, and whether it repeats; `from` and `path` are its title. */
+  event?: TrashedEvent;
 }
 
 /** What the last permanent deletion of an entry took (UC-52 step 2): the entry, and how many files and folders. */
@@ -115,6 +120,8 @@ export interface TrashStoreOptions {
   projects?: (() => Projects) | null;
   /** The vault's tasks, each deleted on its own an entry of the Trash (UC-33); absent or null without them. */
   workItems?: (() => WorkItems) | null;
+  /** The calendar's events, each deleted an entry of the Trash (UC-41); absent or null without them. */
+  events?: (() => Events) | null;
   sync: TrashSyncSource | null;
   /** Something came back: the notes read their tree again. */
   onRestored?: () => void;
@@ -122,6 +129,8 @@ export interface TrashStoreOptions {
   onProjectsChanged?: () => void;
   /** A task came back: the board open and the projects' counts are read again. */
   onTasksChanged?: () => void;
+  /** An event came back: the calendar is read again, and its reminders decided again (UC-41). */
+  onEventsChanged?: () => void;
 }
 
 function problemOf(error: unknown): TrashProblem {
@@ -135,7 +144,7 @@ function problemOf(error: unknown): TrashProblem {
 }
 
 /**
- * The Trash on screen (UC-51, FR-TR-02, FR-TR-03): its entries, the notes', the projects' (UC-31) and the tasks' (UC-33),
+ * The Trash on screen (UC-51, FR-TR-02, FR-TR-03): its entries, the notes', the projects' (UC-31), the tasks' (UC-33) and the events' (UC-41),
  * restoring one, what came back and why nothing did; read again whenever a sync finished, so what another device deleted
  * or restored shows.
  */
@@ -143,22 +152,33 @@ export function createTrashStore({
   notes,
   projects,
   workItems,
+  events,
   sync,
   onRestored,
   onProjectsChanged,
   onTasksChanged,
+  onEventsChanged,
 }: TrashStoreOptions): StoreApi<TrashState> {
   const vaultTrash = (open: () => Notes) =>
-    new VaultTrash({ notes: open(), projects: projects?.() ?? null, workItems: workItems?.() ?? null });
-  // The names of the projects and tasks whose permanent deletion was asked for here: a refusal names their record only.
+    new VaultTrash({
+      notes: open(),
+      projects: projects?.() ?? null,
+      workItems: workItems?.() ?? null,
+      events: events?.() ?? null,
+    });
+  // The names of the projects, tasks and events whose permanent deletion was asked for here: a refusal names their
+  // record only.
   const projectNames = new Map<string, string>();
   const taskNames = new Map<string, string>();
+  const eventNames = new Map<string, string>();
   function remember(entries: readonly TrashEntry[]) {
     for (const entry of entries) {
       if (entry.project !== undefined) {
         projectNames.set(entry.id, entry.path);
       } else if (entry.task !== undefined) {
         taskNames.set(entry.id, entry.path);
+      } else if (entry.event !== undefined) {
+        eventNames.set(entry.id, entry.path);
       }
     }
   }
@@ -212,12 +232,15 @@ export function createTrashStore({
             renamed: result.renamed,
             ...(result.project === undefined ? {} : { project: result.project }),
             ...(result.task === undefined ? {} : { task: result.task }),
+            ...(result.event === undefined ? {} : { event: result.event }),
           },
         });
         if (result.project !== undefined) {
           onProjectsChanged?.();
         } else if (result.task !== undefined) {
           onTasksChanged?.();
+        } else if (result.event !== undefined) {
+          onEventsChanged?.();
         } else {
           onRestored?.();
         }
@@ -275,6 +298,7 @@ export function createTrashStore({
       readings += 1;
       projectNames.clear();
       taskNames.clear();
+      eventNames.clear();
       set({
         entries: null,
         loadProblem: null,
@@ -295,13 +319,16 @@ export function createTrashStore({
   sync?.onDeletionRefused?.((refusal) => {
     const project = refusal.kind === PROJECT_KIND;
     const task = refusal.kind === WORK_ITEM_KIND;
+    const event = refusal.kind === EVENT_KIND;
     const name = project
       ? projectNames.get(refusal.itemId)
       : task
         ? taskNames.get(refusal.itemId)
-        : TRASH_LISTED_KINDS.has(refusal.kind)
-          ? refusal.name
-          : undefined;
+        : event
+          ? eventNames.get(refusal.itemId)
+          : TRASH_LISTED_KINDS.has(refusal.kind)
+            ? refusal.name
+            : undefined;
     if (name === undefined) {
       return;
     }
@@ -314,6 +341,8 @@ export function createTrashStore({
       onProjectsChanged?.();
     } else if (task) {
       onTasksChanged?.();
+    } else if (event) {
+      onEventsChanged?.();
     } else {
       onRestored?.();
     }

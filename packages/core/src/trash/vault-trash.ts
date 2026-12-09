@@ -1,3 +1,4 @@
+import type { Events } from '../calendar/events';
 import type { DeletedPermanently, Notes } from '../notes/notes';
 import type { RestoredFromTrash } from '../notes/organize';
 import type { Projects } from '../projects/projects';
@@ -5,10 +6,11 @@ import type { WorkItems } from '../projects/work-items';
 import { findTrashEntry, type TrashEntry } from './trash';
 
 // The vault's one Trash (UC-51, UC-52, FR-TR-02 to FR-TR-04): what the notes deleted (notes, drawings, files, folders,
-// UC-50), the projects deleted (UC-31) and the tasks deleted on their own (UC-33), listed together, the latest first; an
-// entry is found as findTrashEntry finds one, by its identifier or by where it was (a project by its name, a task by its
-// title), and restored or deleted permanently by what keeps it: a project by Projects, which restores its columns, views
-// and counter with it, a task by WorkItems, which finds it its place, anything else by Notes.
+// UC-50), the projects deleted (UC-31), the tasks deleted on their own (UC-33) and the calendar's events (UC-41), listed
+// together, the latest first; an entry is found as findTrashEntry finds one, by its identifier or by where it was (a
+// project by its name, a task or an event by its title), and restored or deleted permanently by what keeps it: a project
+// by Projects, which restores its columns, views and counter with it, a task by WorkItems, which finds it its place, an
+// event by Events, anything else by Notes.
 
 export interface VaultTrashOptions {
   notes: Pick<Notes, 'trashEntries' | 'restore' | 'deletePermanently'>;
@@ -16,6 +18,8 @@ export interface VaultTrashOptions {
   projects: Pick<Projects, 'trashEntries' | 'restoreFromTrash' | 'deleteFromTrash'> | null;
   /** The vault's work items, whose tasks deleted on their own the Trash holds (UC-33); absent or null without them. */
   workItems?: Pick<WorkItems, 'trashEntries' | 'restoreFromTrash' | 'deleteFromTrash'> | null;
+  /** The calendar's events, which the Trash holds when deleted (UC-41 AF-02); absent or null without them. */
+  events?: Pick<Events, 'trashEntries' | 'restoreFromTrash' | 'deleteFromTrash'> | null;
 }
 
 function byLatest(a: TrashEntry, b: TrashEntry): number {
@@ -31,7 +35,8 @@ export class VaultTrash {
     const notes = await this.options.notes.trashEntries();
     const projects = (await this.options.projects?.trashEntries()) ?? [];
     const tasks = (await this.options.workItems?.trashEntries()) ?? [];
-    return [...notes, ...projects, ...tasks].sort(byLatest);
+    const events = (await this.options.events?.trashEntries()) ?? [];
+    return [...notes, ...projects, ...tasks, ...events].sort(byLatest);
   }
 
   /**
@@ -41,6 +46,21 @@ export class VaultTrash {
    */
   async restore(given: string): Promise<RestoredFromTrash> {
     const entry = findTrashEntry(await this.trashEntries(), given);
+    const events = this.options.events ?? null;
+    if (entry.event !== undefined && events !== null) {
+      const { trashedAt } = await events.restoreFromTrash(entry.id);
+      return {
+        id: entry.id,
+        kind: entry.kind,
+        from: entry.path,
+        path: entry.path,
+        trashedAt,
+        files: [],
+        folders: [],
+        renamed: [],
+        event: entry.event,
+      };
+    }
     const workItems = this.options.workItems ?? null;
     if (entry.task !== undefined && workItems !== null) {
       const restored = await workItems.restoreFromTrash(entry.id);
@@ -93,6 +113,10 @@ export class VaultTrash {
   }
 
   private deleteEntry(entry: TrashEntry): Promise<DeletedPermanently> {
+    const events = this.options.events ?? null;
+    if (entry.event !== undefined && events !== null) {
+      return events.deleteFromTrash(entry.id);
+    }
     const workItems = this.options.workItems ?? null;
     if (entry.task !== undefined && workItems !== null) {
       return workItems.deleteFromTrash(entry.id);

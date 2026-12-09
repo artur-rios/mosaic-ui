@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { SafVaultStore } from './saf-vault-store';
 import { TauriFsVaultStore } from './tauri-fs-vault-store';
-import { TauriNotifier } from './tauri-notifier';
+import { TauriNotifier, TauriReminderScheduler } from './tauri-notifier';
 import { createTauriPlatform, VAULT_FOLDER_KEY, type TauriModules } from './tauri-platform';
 import { TauriSecureStorage } from './tauri-secure-storage';
 import { fakeSqlCommands } from './testing/fake-tauri';
@@ -35,6 +35,8 @@ async function modules(overrides: Partial<TauriModules> = {}): Promise<TauriModu
       isPermissionGranted: () => Promise.resolve(true),
       requestPermission: () => Promise.resolve('granted'),
       sendNotification: () => undefined,
+      cancel: () => Promise.resolve(),
+      scheduleAt: () => ({}) as never,
     },
     fetch: () => Promise.resolve(new Response('{}')),
     updater: { check: () => Promise.resolve(null) },
@@ -257,4 +259,17 @@ describe('createTauriPlatform', () => {
       expect(written).toEqual([{ path: '/home/ada/Pictures/Plan.png', data: new Uint8Array([1]) }]);
     },
   );
+
+  it('given Android, when composed, then it schedules reminders with the system, and the desktop apps notify them while they run (UC-41)', async () => {
+    // Arrange
+    const tauri = await modules();
+
+    // Act
+    const android = createTauriPlatform('android', tauri);
+    const desktop = createTauriPlatform('desktop', tauri);
+
+    // Assert
+    expect(android.reminderScheduler).toBeInstanceOf(TauriReminderScheduler);
+    expect(desktop.reminderScheduler).toBeUndefined();
+  });
 });

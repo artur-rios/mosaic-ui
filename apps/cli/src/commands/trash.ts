@@ -1,4 +1,5 @@
 import {
+  EVENT_KIND,
   findTrashEntry,
   MosaicError,
   PROJECT_KIND,
@@ -7,11 +8,13 @@ import {
   VaultTrash,
   WORK_ITEM_KIND,
   type SyncEngine,
+  type TrashedEvent,
   type TrashEntry,
 } from '@mosaic/core';
 
 import { UsageError } from '../output';
 import type { Services } from '../services';
+import { eventsOver } from './event';
 import { notesOver, requireVault, uploaded } from './note';
 import { settled, vaultProjectsOver, type ProjectKindOption } from './project';
 import { openSync, type OpenedSync } from './sync';
@@ -69,6 +72,8 @@ export interface TrashReportEntry {
   project?: TrashReportProject;
   /** Set for a task deleted on its own (kind `work-item`). */
   task?: TrashReportTask;
+  /** Set for an event (kind `event`, UC-41): its first day and time on this computer's clock, and whether it repeats. */
+  event?: TrashedEvent;
 }
 
 /** `mosaic trash restore --json`'s shape (UC-51 steps 2 and 3): kept within a major version (NFR-24). */
@@ -93,6 +98,8 @@ export interface TrashRestoredReport {
    * is gone (AF-02); `from` and `path` are its title.
    */
   task?: { project: { id: string; key: string; name: string }; column: string; inbox: boolean };
+  /** Set for an event (UC-41): its first day and time, and whether it repeats; `from` and `path` are its title. */
+  event?: TrashedEvent;
   /** Whether the sync after it uploaded the restoring; else it waits on this device for the next one. */
   synced: boolean;
 }
@@ -166,8 +173,8 @@ async function sentDeletions(
     const name =
       refusal.kind === PROJECT_KIND
         ? entries.find((entry) => entry.project !== undefined && entry.id === refusal.itemId)?.path
-        : refusal.kind === WORK_ITEM_KIND
-          ? entries.find((entry) => entry.task !== undefined && entry.id === refusal.itemId)?.path
+        : refusal.kind === WORK_ITEM_KIND || refusal.kind === EVENT_KIND
+          ? entries.find((entry) => entry.id === refusal.itemId)?.path
           : TRASH_LISTED_KINDS.has(refusal.kind)
             ? refusal.name
             : undefined;
@@ -189,10 +196,15 @@ export interface ListTrashOptions {
   timeZone?: string;
 }
 
-/** The vault's Trash on this CLI: the notes' entries, the projects' and the tasks' (VaultTrash). */
+/** The vault's Trash on this CLI: the notes' entries, the projects', the tasks' and the events' (VaultTrash). */
 function trashOver(opened: OpenedSync): VaultTrash {
   const { projects, workItems } = vaultProjectsOver(opened);
-  return new VaultTrash({ notes: notesOver(opened.folder, opened.engine, opened.items), projects, workItems });
+  return new VaultTrash({
+    notes: notesOver(opened.folder, opened.engine, opened.items),
+    projects,
+    workItems,
+    events: eventsOver(opened),
+  });
 }
 
 function projectKindOf(kind: 'Normal' | 'Issue'): ProjectKindOption {
@@ -247,6 +259,7 @@ export async function listTrash(services: Services, warn: Warn, options: ListTra
                 },
               }),
           ...(entry.task === undefined ? {} : { task: entry.task }),
+          ...(entry.event === undefined ? {} : { event: entry.event }),
         };
       }),
     };
@@ -275,9 +288,11 @@ export async function restoreFromTrash(
         ? 'project'
         : restored.task !== undefined
           ? 'task'
-          : restored.kind === 'folder'
-            ? 'folder'
-            : 'note';
+          : restored.event !== undefined
+            ? 'event'
+            : restored.kind === 'folder'
+              ? 'folder'
+              : 'note';
     return {
       id: restored.id,
       kind: restored.kind,
@@ -296,6 +311,7 @@ export async function restoreFromTrash(
             },
           }),
       ...(restored.task === undefined ? {} : { task: restored.task }),
+      ...(restored.event === undefined ? {} : { event: restored.event }),
       synced: await uploaded(opened.engine, warn, 'restored', subject),
     };
   } finally {
@@ -327,9 +343,11 @@ export async function deleteFromTrash(
           ? `the project ${entry.path}`
           : entry.task !== undefined
             ? `the task ${entry.path}`
-            : entry.kind === 'folder'
-              ? `the folder ${entry.path}`
-              : entry.path;
+            : entry.event !== undefined
+              ? `the event ${entry.path}`
+              : entry.kind === 'folder'
+                ? `the folder ${entry.path}`
+                : entry.path;
       const goes =
         entry.project !== undefined
           ? 'Its board goes with it. '
@@ -436,11 +454,19 @@ export function formatTrash(report: TrashReport, timeZone?: string): string {
         ? `${entry.project.kind} project ${entry.project.key}`
         : entry.task !== undefined
           ? taskKindOf(entry.task)
-          : entry.kind;
+          : entry.event !== undefined
+            ? eventKindOf(entry.event)
+            : entry.kind;
     const what = holds === '' ? kind : `${kind}, with ${holds}`;
     return `${entry.path} (${what}), deleted ${dayOf(new Date(entry.trashedAt), timeZone)}, ${timeLeft(entry)}. Id ${entry.id}`;
   });
   return [...lines, '', 'Restore one with `mosaic trash restore <path or id>`.'].join('\n');
+}
+
+/** An event's entry in words: its first day, its time, and whether it repeats (UC-41). */
+function eventKindOf(event: TrashedEvent): string {
+  const when = event.time === null ? `event on ${event.date}, all day` : `event on ${event.date} at ${event.time}`;
+  return event.repeats ? `${when}, repeating` : when;
 }
 
 /** A task's entry in words: the project it was in, and where restoring puts it when that is gone (AF-02). */
@@ -451,6 +477,9 @@ function taskKindOf(task: TrashReportTask): string {
 
 export function formatTrashRestored(report: TrashRestoredReport): string {
   const uploadedIt = report.synced ? ' and uploaded the change' : '';
+  if (report.event !== undefined) {
+    return `Restored the event ${report.path}${uploadedIt}: it is back on the calendar.`;
+  }
   if (report.task !== undefined) {
     const { project, column, inbox } = report.task;
     const done = `Restored the task ${report.path} to ${inbox ? 'the ' : ''}${project.name} (key ${project.key}), column ${column}`;
@@ -497,11 +526,13 @@ export function formatTrashDeleted(report: TrashDeletedReport): string {
       ? `the project ${report.path}`
       : report.kind === WORK_ITEM_KIND
         ? `the task ${report.path}`
-        : report.kind !== 'folder'
-          ? report.path
-          : holds === ''
-            ? `the folder ${report.path}`
-            : `the folder ${report.path} with ${holds} in it`;
+        : report.kind === EVENT_KIND
+          ? `the event ${report.path}`
+          : report.kind !== 'folder'
+            ? report.path
+            : holds === ''
+              ? `the folder ${report.path}`
+              : `the folder ${report.path} with ${holds} in it`;
   const where = report.synced ? ', on every device.' : '; the other devices delete it once this one syncs.';
   return [
     `Deleted ${what} permanently${report.synced ? '' : ' here'}${where}`,

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { Events } from '../calendar/events';
 import { loadOrCreateDeviceKeys } from '../crypto/device-keys';
 import { Notes } from '../notes/notes';
 import { Projects } from '../projects/projects';
@@ -61,7 +62,8 @@ async function setUp() {
     clock,
   });
   const projects = new Projects({ items: () => Promise.resolve(items), sync: engine, keys, clock });
-  return { clock, notes, projects, trash: new VaultTrash({ notes, projects }) };
+  const events = new Events({ items: () => Promise.resolve(items), sync: engine, keys, clock, timeZone: 'UTC' });
+  return { clock, notes, projects, events, trash: new VaultTrash({ notes, projects, events }) };
 }
 
 describe('VaultTrash', () => {
@@ -169,5 +171,39 @@ describe('VaultTrash', () => {
 
     // Assert
     expect(entries.map((entry) => entry.path)).toEqual(['Plan.md']);
+  });
+
+  it('given an event deleted beside a note, when the Trash is read, restored and emptied, then the event is an entry of its own that the events restore and delete (UC-41 AF-02)', async () => {
+    // Arrange
+    const { clock, notes, events, trash } = await setUp();
+    await notes.create({ name: 'Plan', folder: '' });
+    await notes.trash('Plan.md');
+    clock.advance(1_000);
+    const dentist = await events.create({ title: 'Dentist', start: '2026-12-10T15:00', end: '2026-12-10T15:30' });
+    await events.delete(dentist.id);
+
+    // Act
+    const listed = await trash.trashEntries();
+    const restored = await trash.restore('Dentist');
+    await events.delete(dentist.id);
+    const emptied = await trash.emptyTrash();
+
+    // Assert
+    expect(listed.map((entry) => [entry.kind, entry.path, entry.event])).toEqual([
+      ['event', 'Dentist', { date: '2026-12-10', time: '15:00', repeats: false }],
+      ['note', 'Plan.md', undefined],
+    ]);
+    expect(restored).toMatchObject({
+      id: dentist.id,
+      kind: 'event',
+      from: 'Dentist',
+      path: 'Dentist',
+      files: [],
+      folders: [],
+      renamed: [],
+      event: { date: '2026-12-10', time: '15:00', repeats: false },
+    });
+    expect(emptied.map(({ entry }) => entry.kind).sort()).toEqual(['event', 'note']);
+    expect(await events.events()).toEqual([]);
   });
 });
