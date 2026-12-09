@@ -51,6 +51,27 @@ export function drawingPathOf(path: string): string {
   return `${DRAWING_PATH}?${new URLSearchParams({ path }).toString()}`;
 }
 
+/** The vault's projects (UC-28): the list, with creating a project. */
+export const PROJECTS_PATH = '/projects';
+
+/** A project's board (UC-28 step 4), by the project's key. */
+export function projectPathOf(key: string): string {
+  return `${PROJECTS_PATH}/${encodeURIComponent(key)}`;
+}
+
+/** A task, by its id (UC-37: a checklist line's link to it): its board, with the task open, once it is found. */
+export const TASKS_PATH = '/tasks';
+
+/** The route of the task with the id `id`. */
+export function taskPathOf(id: string): string {
+  return `${TASKS_PATH}/${encodeURIComponent(id)}`;
+}
+
+/** The board of the project with the key `key`, with the task `taskId` open (UC-37). */
+export function projectTaskPathOf(key: string, taskId: string): string {
+  return `${projectPathOf(key)}?${new URLSearchParams({ task: taskId }).toString()}`;
+}
+
 /** The account's devices (UC-14), from the account screen: the list, and removing another device. */
 export const DEVICES_PATH = '/devices';
 

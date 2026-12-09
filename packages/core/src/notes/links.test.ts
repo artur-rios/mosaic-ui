@@ -9,6 +9,7 @@ import {
   linkNameKey,
   LinkTargets,
   linkText,
+  parseAddressLinks,
   parseLinks,
   type NoteLink,
 } from './links';
@@ -150,6 +151,30 @@ describe('parseLinks', () => {
 
     // Assert
     expect(link).toMatchObject({ embed: false, path: 'Idea' });
+  });
+});
+
+describe('parseAddressLinks (UC-37)', () => {
+  it('given links to addresses, notes and code, when read, then only the Markdown links to addresses are answered', () => {
+    // Arrange
+    const id = '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
+    const text = [
+      `- [Buy \\[paint\\]](mosaic://task/${id})`,
+      '[site](<https://example.com/a b>) and [[Note]] and [note](Note.md)',
+      `\`[code](mosaic://task/${id})\``,
+      '```',
+      `[fenced](mosaic://task/${id})`,
+      '```',
+    ].join('\n');
+
+    // Act
+    const links = parseAddressLinks(text).map(({ start, end, address }) => [text.slice(start, end), address]);
+
+    // Assert
+    expect(links).toEqual([
+      [`[Buy \\[paint\\]](mosaic://task/${id})`, `mosaic://task/${id}`],
+      ['[site](<https://example.com/a b>)', 'https://example.com/a b'],
+    ]);
   });
 });
 

@@ -91,7 +91,8 @@ its font fallback to rewrite (`apps/app/scripts/excalidraw-assets.ts` fails the 
 with it, is never installed: the workspace `apps/app/stubs/no-mermaid-to-excalidraw` has its name and the version
 Excalidraw asks for, so npm links it instead; give it the new version when Excalidraw asks for another
 (`src/drawings/no-mermaid.test.ts` fails otherwise). The root `package.json` also overrides Excalidraw's `nanoid`
-with the latest 3.x: Excalidraw 0.18.1 pins 3.3.3, which has known advisories.
+with its latest release: Excalidraw 0.18.1 pins 3.3.3, which has known advisories, and imports only `nanoid()`, which
+every major keeps. Check that it still imports nothing else before taking a new major.
 
 ## Branches and pull requests
 

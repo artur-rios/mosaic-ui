@@ -13,6 +13,7 @@ import {
   RemoteConflictError,
   RemoteItemDeletedError,
   RemoteItemNotTrashedError,
+  RemoteContentKeyTakenError,
   RemoteEnvelopeChangedError,
   RemoteRefusedError,
   RemoteVaultExistsError,
@@ -164,6 +165,13 @@ function parseReplaced(json: unknown): void {
   }
 }
 
+function parseKeyStored(json: unknown): void {
+  const created = (json as { data?: { created?: unknown } | null } | null)?.data?.created;
+  if (typeof created !== 'boolean') {
+    throw new TypeError('The answer does not say the key is stored.');
+  }
+}
+
 function bytes(text: unknown): Uint8Array {
   if (typeof text !== 'string') {
     throw new TypeError('A key is missing.');
@@ -224,7 +232,7 @@ function notYet<T>(feature: string, useCase: string): Promise<T> {
  * endpoints are defined, on both sides, by the use cases that use them: until then each operation fails naming its
  * use case, rather than guessing at a contract the server does not have yet: `about` (`GET /api/about`), creating
  * the vault (`POST /api/vault`, UC-09), reading its envelopes and content keys (`GET /api/vault`, `GET /api/keys`,
- * UC-10), replacing its passphrase envelope (`PUT /api/vault/passphrase-envelope`, UC-12) and listing and removing the
+ * UC-10), storing a project's new content key (`PUT /api/keys/{id}`, UC-28), replacing its passphrase envelope (`PUT /api/vault/passphrase-envelope`, UC-12) and listing and removing the
  * account's devices (`GET /api/devices`, `DELETE /api/devices/{id}`, UC-14), today.
  */
 export class ServerRemote implements Remote {
@@ -420,8 +428,32 @@ export class ServerRemote implements Remote {
     return this.client.request('GET', 'api/keys', { parse: parseContentKeys });
   }
 
-  putContentKey(): Promise<void> {
-    return notYet("Adding a project's content key on a Mosaic server", 'UC-28');
+  /**
+   * `PUT /api/keys/{id}` (UC-28): stores a new project's content key, wrapped by the vault key, for the account's other
+   * full devices. The same key again answers stored, so a lost answer is tried again. 409 is RemoteContentKeyTakenError,
+   * 404 VaultNotFoundError, 403 AgentDeviceRefusedError (AF-04).
+   */
+  async putContentKey(key: WrappedContentKey): Promise<void> {
+    try {
+      await this.client.request('PUT', `api/keys/${encodeURIComponent(key.keyId)}`, {
+        body: { kind: key.kind, wrappedKey: toBase64(key.wrappedKey) },
+        parse: parseKeyStored,
+      });
+    } catch (error) {
+      if (!(error instanceof RemoteRefusedError)) {
+        throw error;
+      }
+      if (error.status === 409 && error.serverErrors.includes(SERVER_MESSAGES.contentKeyTaken)) {
+        throw new RemoteContentKeyTakenError();
+      }
+      if (error.status === 404 && error.serverErrors.includes(SERVER_MESSAGES.vaultNotFound)) {
+        throw new VaultNotFoundError();
+      }
+      if (agentRefused(error, SERVER_MESSAGES.agentDeviceCannotCreateKey)) {
+        throw new AgentDeviceRefusedError(SERVER_MESSAGES.agentDeviceCannotCreateKey);
+      }
+      throw error;
+    }
   }
 
   deleteContentKey(): Promise<boolean> {

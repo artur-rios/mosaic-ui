@@ -1,11 +1,17 @@
 import {
+  PROJECT_KIND,
   TRASH_LISTED_KINDS,
   TrashEntryNotFoundError,
   VaultLockedError,
+  VaultTrash,
+  WORK_ITEM_KIND,
   type DeletionRefusal,
   type Notes,
+  type ProjectKind,
+  type Projects,
   type SyncState,
   type TrashEntry,
+  type WorkItems,
 } from '@mosaic/core';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
@@ -29,6 +35,16 @@ export interface TrashRestored {
   files: number;
   folders: number;
   renamed: { from: string; to: string }[];
+  /**
+   * Set for a project (UC-31): its kind, its key now and when deleted; `from` and `path` are its names, numbered when
+   * another project took them since.
+   */
+  project?: { kind: ProjectKind; key: string; fromKey: string };
+  /**
+   * Set for a task (UC-33): the project and column it is in now, and whether that is the Inbox because its own project
+   * is gone (UC-51 AF-02); `from` and `path` are its title.
+   */
+  task?: { project: { id: string; key: string; name: string }; column: string; inbox: boolean };
 }
 
 /** What the last permanent deletion of an entry took (UC-52 step 2): the entry, and how many files and folders. */
@@ -95,9 +111,17 @@ export interface TrashSyncSource {
 export interface TrashStoreOptions {
   /** The vault's notes, which hold its Trash; null when the app has no vault (no server, until UC-54). */
   notes: (() => Notes) | null;
+  /** The vault's projects, whose deleted ones the Trash holds too (UC-31); absent or null without them. */
+  projects?: (() => Projects) | null;
+  /** The vault's tasks, each deleted on its own an entry of the Trash (UC-33); absent or null without them. */
+  workItems?: (() => WorkItems) | null;
   sync: TrashSyncSource | null;
   /** Something came back: the notes read their tree again. */
   onRestored?: () => void;
+  /** A project came back: the projects are read again. */
+  onProjectsChanged?: () => void;
+  /** A task came back: the board open and the projects' counts are read again. */
+  onTasksChanged?: () => void;
 }
 
 function problemOf(error: unknown): TrashProblem {
@@ -111,10 +135,33 @@ function problemOf(error: unknown): TrashProblem {
 }
 
 /**
- * The Trash on screen (UC-51, FR-TR-02, FR-TR-03): its entries, restoring one, what came back and why nothing did; read
- * again whenever a sync finished, so what another device deleted or restored shows.
+ * The Trash on screen (UC-51, FR-TR-02, FR-TR-03): its entries, the notes', the projects' (UC-31) and the tasks' (UC-33),
+ * restoring one, what came back and why nothing did; read again whenever a sync finished, so what another device deleted
+ * or restored shows.
  */
-export function createTrashStore({ notes, sync, onRestored }: TrashStoreOptions): StoreApi<TrashState> {
+export function createTrashStore({
+  notes,
+  projects,
+  workItems,
+  sync,
+  onRestored,
+  onProjectsChanged,
+  onTasksChanged,
+}: TrashStoreOptions): StoreApi<TrashState> {
+  const vaultTrash = (open: () => Notes) =>
+    new VaultTrash({ notes: open(), projects: projects?.() ?? null, workItems: workItems?.() ?? null });
+  // The names of the projects and tasks whose permanent deletion was asked for here: a refusal names their record only.
+  const projectNames = new Map<string, string>();
+  const taskNames = new Map<string, string>();
+  function remember(entries: readonly TrashEntry[]) {
+    for (const entry of entries) {
+      if (entry.project !== undefined) {
+        projectNames.set(entry.id, entry.path);
+      } else if (entry.task !== undefined) {
+        taskNames.set(entry.id, entry.path);
+      }
+    }
+  }
   // Readings overlap (a sync finishing while an entry is deleted): only the latest one started may show, so an older
   // one finishing last cannot bring back what was deleted since. Forgetting outdates every reading under way.
   let readings = 0;
@@ -137,7 +184,7 @@ export function createTrashStore({ notes, sync, onRestored }: TrashStoreOptions)
       }
       const reading = ++readings;
       try {
-        const entries = await notes().trashEntries();
+        const entries = await vaultTrash(notes).trashEntries();
         if (reading === readings) {
           set({ entries, loadProblem: null });
         }
@@ -154,7 +201,7 @@ export function createTrashStore({ notes, sync, onRestored }: TrashStoreOptions)
       }
       set({ restoring: id, restored: null, restoreProblem: null });
       try {
-        const result = await notes().restore(id);
+        const result = await vaultTrash(notes).restore(id);
         set({
           restored: {
             kind: result.kind,
@@ -163,9 +210,17 @@ export function createTrashStore({ notes, sync, onRestored }: TrashStoreOptions)
             files: result.files.length,
             folders: result.folders.length,
             renamed: result.renamed,
+            ...(result.project === undefined ? {} : { project: result.project }),
+            ...(result.task === undefined ? {} : { task: result.task }),
           },
         });
-        onRestored?.();
+        if (result.project !== undefined) {
+          onProjectsChanged?.();
+        } else if (result.task !== undefined) {
+          onTasksChanged?.();
+        } else {
+          onRestored?.();
+        }
         return true;
       } catch (error) {
         set({ restoreProblem: problemOf(error) });
@@ -182,7 +237,8 @@ export function createTrashStore({ notes, sync, onRestored }: TrashStoreOptions)
       }
       set({ deleting: id, deleted: null, emptied: null, deleteProblem: null, restored: null, restoreProblem: null });
       try {
-        const { entry } = await notes().deletePermanently(id);
+        const { entry } = await vaultTrash(notes).deletePermanently(id);
+        remember([entry]);
         set({
           deleted: { kind: entry.kind, path: entry.path, files: entry.files.length, folders: entry.folders.length },
         });
@@ -202,7 +258,8 @@ export function createTrashStore({ notes, sync, onRestored }: TrashStoreOptions)
       }
       set({ deleting: 'all', deleted: null, emptied: null, deleteProblem: null, restored: null, restoreProblem: null });
       try {
-        const emptied = await notes().emptyTrash();
+        const emptied = await vaultTrash(notes).emptyTrash();
+        remember(emptied.map(({ entry }) => entry));
         set({ emptied: { entries: emptied.length } });
         return true;
       } catch (error) {
@@ -216,6 +273,8 @@ export function createTrashStore({ notes, sync, onRestored }: TrashStoreOptions)
 
     forget() {
       readings += 1;
+      projectNames.clear();
+      taskNames.clear();
       set({
         entries: null,
         loadProblem: null,
@@ -232,16 +291,32 @@ export function createTrashStore({ notes, sync, onRestored }: TrashStoreOptions)
   }));
   // A deletion asked for here lost to another device's restoring (UC-52): the item is back, which the Trash says. A pin
   // released with its note is not shown: its note says it.
+  // A project is said by its name, once for its whole entry; its other records are not. A task is said by its title.
   sync?.onDeletionRefused?.((refusal) => {
-    if (!TRASH_LISTED_KINDS.has(refusal.kind)) {
+    const project = refusal.kind === PROJECT_KIND;
+    const task = refusal.kind === WORK_ITEM_KIND;
+    const name = project
+      ? projectNames.get(refusal.itemId)
+      : task
+        ? taskNames.get(refusal.itemId)
+        : TRASH_LISTED_KINDS.has(refusal.kind)
+          ? refusal.name
+          : undefined;
+    if (name === undefined) {
       return;
     }
     store.setState((state) => ({
-      restoredElsewhere: state.restoredElsewhere.includes(refusal.name)
+      restoredElsewhere: state.restoredElsewhere.includes(name)
         ? state.restoredElsewhere
-        : [...state.restoredElsewhere, refusal.name],
+        : [...state.restoredElsewhere, name],
     }));
-    onRestored?.();
+    if (project) {
+      onProjectsChanged?.();
+    } else if (task) {
+      onTasksChanged?.();
+    } else {
+      onRestored?.();
+    }
   });
   // A finished sync may have brought other devices' deletions and restorings.
   let lastSynced: number | null = null;

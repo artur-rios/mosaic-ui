@@ -483,7 +483,7 @@ function findDrawing(drawings: string[], given: string): string {
 }
 
 /** The note `given` names: its exact path, else the one path that matches it in any case, `.md` optional. */
-async function findNote(vault: VaultStore, given: string): Promise<string> {
+export async function findNote(vault: VaultStore, given: string): Promise<string> {
   const wanted = given.replace(/\\/gu, '/').replace(/^\/+/u, '');
   const withExtension = /\.md$/iu.test(wanted) ? wanted : `${wanted}.md`;
   const notes = (await vault.list()).map((entry) => entry.path).filter((path) => /\.md$/iu.test(path));
@@ -621,10 +621,17 @@ export async function attachToNote(
 export async function uploaded(
   engine: SyncEngine,
   warn: Warn,
-  done: 'created' | 'saved' | 'renamed' | 'moved' | 'deleted' | 'restored',
-  subject: 'note' | 'folder' | 'pin' | 'drawing' | 'file' = 'note',
+  done: 'created' | 'saved' | 'renamed' | 'moved' | 'deleted' | 'restored' | 'added' | 'removed',
+  subject: 'note' | 'folder' | 'pin' | 'drawing' | 'file' | 'project' | 'column' | 'task' = 'note',
 ): Promise<boolean> {
-  const waiting = done === 'deleted' ? 'the deletion' : done === 'restored' ? 'the restoring' : `the ${subject}`;
+  const waiting =
+    done === 'deleted'
+      ? 'the deletion'
+      : done === 'restored'
+        ? 'the restoring'
+        : done === 'removed'
+          ? 'the removal'
+          : `the ${subject}`;
   const pending = `${waiting} waits on this device and uploads at the next sync (\`mosaic sync\`).`;
   try {
     const done = await engine.sync();

@@ -15,15 +15,20 @@ import {
   isMosaicError,
   isNotePath,
   isProgramFile,
+  linkChecklistLineInNote,
   LinkTargets,
   noteForLink,
   noteHeadings,
   rebaseText,
   NoteWriteFailedError,
+  taskOfChecklistLine,
+  withChecklistLineLinked,
   VaultFileNotFoundError,
   noteTitle,
   pastedImageName,
+  PROJECT_RECORD_KINDS,
   type Backlink,
+  type ChecklistLine,
   type ConflictCopy,
   type CreateDrawingInput,
   type CreateNoteInput,
@@ -176,6 +181,29 @@ export interface OpenNote {
   jump: NoteJump | null;
 }
 
+/**
+ * A checklist line being made a task (UC-37 steps 1 and 2): the note and the line as they were when it was chosen, and
+ * the task its text proposes, a longer text split between the title and the description (AF-01).
+ */
+export interface ChecklistTaskForm {
+  path: string;
+  line: ChecklistLine;
+  title: string;
+  description: string | null;
+  /** Whether the text was longer than a title holds. */
+  split: boolean;
+  /** Counts the forms opened, so each opens anew. */
+  seq: number;
+}
+
+/** What making a task of a checklist line did (UC-37 step 4): the task's title, its project, and the line rewritten. */
+export interface ChecklistNotice {
+  title: string;
+  project: string;
+  /** Whether the line now links to the task; false when it changed meanwhile and was left as it is. */
+  rewritten: boolean;
+}
+
 export interface NotesState {
   /** Whether notes can be made here: not without a vault to sync, until UC-54 lets a vault be kept on the device. */
   available: boolean;
@@ -325,6 +353,20 @@ export interface NotesState {
   receive: (change: RemoteChange) => void;
   /** The device signed out or its session ended: nothing of the vault stays on screen. */
   forget: () => void;
+  /** The task form open for a checklist line of the open note (UC-37); null while closed. */
+  checklistTask: ChecklistTaskForm | null;
+  /** What the last task made of a checklist line did; null until one is, and once another note opens. */
+  checklistNotice: ChecklistNotice | null;
+  /** Opens the task form for the checklist line `line` of the open note (UC-37 step 1). */
+  startChecklistTask: (line: ChecklistLine) => void;
+  /** Closes the task form: nothing is made. */
+  cancelChecklistTask: () => void;
+  /**
+   * The task `task` was made of the form's line, in the project named `project` (step 3): the line is rewritten as a link
+   * to it and the note saved (step 4), found again by its text when the note changed meanwhile; when it is gone or
+   * ambiguous, the note stays as it is. Answers whether the line was rewritten, and says it.
+   */
+  checklistTaskMade: (task: { id: string; title: string }, project: string) => Promise<boolean>;
 }
 
 /**
@@ -773,6 +815,47 @@ export function createNotesStore({
       drawingProblem: null,
       drawingToOpen: null,
       embedsVersion: 0,
+      checklistTask: null,
+      checklistNotice: null,
+
+      startChecklistTask(line) {
+        const open = get().open;
+        if (open === null) {
+          return;
+        }
+        const proposed = taskOfChecklistLine(line.text);
+        set({
+          checklistTask: { path: open.path, line, ...proposed, seq: (get().checklistTask?.seq ?? 0) + 1 },
+          checklistNotice: null,
+        });
+      },
+
+      cancelChecklistTask() {
+        set({ checklistTask: null });
+      },
+
+      async checklistTaskMade(task, project) {
+        const form = get().checklistTask;
+        if (form === null) {
+          return false;
+        }
+        set({ checklistTask: null });
+        const open = get().open;
+        let rewritten = false;
+        if (open?.path === form.path) {
+          // The editor's text, with what was typed since: saved as typing is, merged with any change that came meanwhile.
+          const next = withChecklistLineLinked(open.text, form.line, task.id);
+          if (next !== null) {
+            rewritten = true;
+            set({ open: { ...open, text: next, external: open.external + 1, saving: 'unsaved' } });
+            await save();
+          }
+        } else if (notes !== null) {
+          rewritten = await linkChecklistLineInNote(notes(), form.path, form.line, task.id).catch(() => false);
+        }
+        set({ checklistNotice: { title: task.title, project, rewritten } });
+        return rewritten;
+      },
 
       async openBeside(path) {
         if (notes === null) {
@@ -1017,7 +1100,13 @@ export function createNotesStore({
           return;
         }
         await get().flush();
-        set({ linkNotice: null, trashNotice: null, reading: at === undefined ? false : get().reading });
+        set({
+          linkNotice: null,
+          trashNotice: null,
+          reading: at === undefined ? false : get().reading,
+          checklistTask: null,
+          checklistNotice: null,
+        });
         if (get().open?.path !== path) {
           set({ beside: null, besideProblem: null });
         }
@@ -1230,6 +1319,8 @@ export function createNotesStore({
           creatingDrawing: null,
           drawingProblem: null,
           drawingToOpen: null,
+          checklistTask: null,
+          checklistNotice: null,
         });
       },
 
@@ -1265,6 +1356,10 @@ export function createNotesStore({
   });
   // A change of another device applied to the open note is taken into the editor (AF-01).
   sync?.onRemoteChange((change) => {
+    if (PROJECT_RECORD_KINDS.has(change.kind)) {
+      // A project's records, which come back with it (UC-31): the projects say so.
+      return;
+    }
     if (change.keptFrom !== undefined) {
       // Changed here and deleted permanently on another device: kept as a new one (UC-52, FR-SY-27), which the notes say.
       store.setState({ trashNotice: { kind: 'kept', path: change.name, by: deletedBy(change.by) } });

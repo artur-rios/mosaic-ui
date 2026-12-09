@@ -18,8 +18,23 @@ function inside(files: number, folders: number): string {
 
 const KINDS: Readonly<Record<string, string>> = { note: 'Note', drawing: 'Drawing', attachment: 'File' };
 
-/** What an entry is: a note, a drawing, a file, or a folder with what was deleted with it. */
+const PROJECT_KINDS = { Normal: 'Project', Issue: 'Issue project' } as const;
+
+/**
+ * What an entry is: a note, a drawing, a file, a folder with what was deleted with it, a project with its board, or a
+ * task deleted on its own, with the project it was in and, when that is gone, that it goes back to the Inbox (UC-33).
+ */
 function describeKind(entry: TrashEntry): string {
+  if (entry.task !== undefined) {
+    const { project, inbox } = entry.task;
+    const task = project === null ? 'Task' : `Task in ${project.name} (${project.key})`;
+    return inbox ? `${task}, restored to the Inbox` : task;
+  }
+  if (entry.project !== undefined) {
+    const { kind, key, workItems } = entry.project;
+    const holds = workItems === 0 ? 'its board' : `its board and ${plural(workItems, 'work item')}`;
+    return `${PROJECT_KINDS[kind]} ${key}, with ${holds}`;
+  }
   if (entry.kind !== 'folder') {
     return KINDS[entry.kind] ?? 'Item';
   }
@@ -39,6 +54,18 @@ function describeTimeLeft(entry: TrashEntry, now: Date, timeZone: string | undef
 
 /** What the last restoring brought back (step 3), and the files numbered because their names were taken (AF-01). */
 export function describeRestored(restored: TrashRestored): string {
+  if (restored.task !== undefined) {
+    const { project, column, inbox } = restored.task;
+    return inbox
+      ? `Restored the task “${restored.from}” to the Inbox, column ${column}: its project is gone.`
+      : `Restored the task “${restored.from}” to ${project.name}, column ${column}.`;
+  }
+  if (restored.project !== undefined) {
+    const done = `Restored the project “${restored.from}” with its board`;
+    return restored.path === restored.from && restored.project.key === restored.project.fromKey
+      ? `${done}.`
+      : `${done} as “${restored.path}” (key ${restored.project.key}): another project has its name or key now.`;
+  }
   if (restored.kind !== 'folder') {
     return restored.path === restored.from
       ? `Restored “${restored.from}”.`
@@ -57,6 +84,12 @@ export function describeRestored(restored: TrashRestored): string {
 
 /** What the last permanent deletion took (UC-52 step 2). */
 export function describeDeleted(deleted: TrashDeleted): string {
+  if (deleted.kind === 'project') {
+    return `Deleted the project “${deleted.path}” permanently.`;
+  }
+  if (deleted.kind === 'work-item') {
+    return `Deleted the task “${deleted.path}” permanently.`;
+  }
   if (deleted.kind !== 'folder') {
     return `Deleted “${deleted.path}” permanently.`;
   }
@@ -112,6 +145,12 @@ function DeleteDialog({
     title = 'Empty the Trash?';
     description = `The ${plural(confirming.all, 'item')} in it ${confirming.all === 1 ? 'is' : 'are'} deleted from every device, and cannot be restored.`;
     confirm = 'Empty the Trash';
+  } else if (confirming.entry.project !== undefined) {
+    title = `Delete the project “${confirming.entry.path}” permanently?`;
+    description = 'Its board goes with it. It is deleted from every device, and cannot be restored.';
+  } else if (confirming.entry.task !== undefined) {
+    title = `Delete the task “${confirming.entry.path}” permanently?`;
+    description = 'It is deleted from every device, and cannot be restored.';
   } else if (confirming.entry.kind === 'folder') {
     const { entry } = confirming;
     const holds = inside(entry.files.length, entry.folders.length);
@@ -180,7 +219,8 @@ function TrashItem({
 }
 
 /**
- * The Trash (UC-51): every note, drawing, file and folder deleted, a folder with what went with it as one entry, the
+ * The Trash (UC-51): every note, drawing, file, folder and project deleted, a folder with what went with it as one entry,
+ * a project with its board (UC-31), the
  * latest first, each with when it was deleted and the days left before it is purged, by the User's calendar (step 1,
  * FR-TR-02); restoring one puts it back where it was, with no confirmation (steps 2 and 3, FR-TR-03), and says what came
  * back, a file numbered when its name was taken since (AF-01). Deleting one permanently, a folder with its whole group,
@@ -233,7 +273,9 @@ export function TrashScreen({
   return (
     <section aria-labelledby="trash-heading" className="trash">
       <h1 id="trash-heading">Trash</h1>
-      <p>Deleted notes, drawings, files and folders stay here for 30 days, then are deleted for good.</p>
+      <p>
+        Deleted notes, drawings, files, folders, projects and tasks stay here for 30 days, then are deleted for good.
+      </p>
       {restored === null ? null : <p role="status">{describeRestored(restored)}</p>}
       {restoreProblem === null ? null : <p role="alert">{PROBLEMS[restoreProblem.kind]}</p>}
       {deleting === null ? null : <p role="status">Deleting…</p>}

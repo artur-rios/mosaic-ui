@@ -1,5 +1,6 @@
 import { MosaicError } from '../errors';
 import { sameEntryName } from '../notes/entry-names';
+import type { ProjectKind } from '../projects/project-records';
 import { FOLDER_KIND, VAULT_FILE_KINDS, type ItemSummary } from '../sync/sync-items';
 
 // The Trash (UC-51, FR-TR-02, FR-TR-03): what a deletion put there (UC-50), listed with when it went and how long it
@@ -9,7 +10,9 @@ import { FOLDER_KIND, VAULT_FILE_KINDS, type ItemSummary } from '../sync/sync-it
 // A folder deleted with its contents is one entry (UC-50 AF-01): every item that deletion took has the folder's one
 // trashed time, so the folder item and the items under its path with that time are restored together, as they went.
 // Its files are not restored one by one: the folder's structure comes back whole, and nothing of it is left behind to
-// be purged on its own.
+// be purged on its own. A project deleted (UC-31) is one entry the same way, with its columns, views, issue counter and
+// the work items deleted with it (Projects.trashEntries), under its name. A task deleted on its own (UC-33) is an entry
+// of its own, under its title (WorkItems.trashEntries).
 
 /** How many days an item stays in the Trash before it is purged (FR-TR-06, FR-TR-07). */
 export const TRASH_DAYS = 30;
@@ -17,13 +20,31 @@ export const TRASH_DAYS = 30;
 const DAY_MS = 86_400_000;
 
 /**
- * The kinds the Trash lists today: the vault's files and folders. Records join as their features come (work items,
- * milestones, projects and events, UC-31 to UC-44), each with how its restore finds its place (AF-02 to AF-05); a
- * note's pin (UC-24) never does, released with its note and purged with it.
+ * The kinds `trashEntries` lists: the vault's files and folders. A project and its records are listed by
+ * Projects.trashEntries, one entry each (UC-31), a task deleted on its own by WorkItems.trashEntries (UC-33), and the
+ * vault's Trash holds them all (VaultTrash). Other records join as their features come (issues, milestones and events:
+ * UC-61, UC-65 and UC-44), each with how its restore finds its place (AF-04, AF-05); a note's pin (UC-24) never does,
+ * released with its note and purged with it.
  */
 export const TRASH_LISTED_KINDS: ReadonlySet<string> = new Set([...VAULT_FILE_KINDS, FOLDER_KIND]);
 
-/** An entry of the Trash: an item, or a folder with what was deleted with it. */
+/** What a project's entry of the Trash says of it (UC-31): its kind, its key, and the work items deleted with it. */
+export interface TrashedProject {
+  kind: ProjectKind;
+  key: string;
+  workItems: number;
+}
+
+/**
+ * What a task's entry of the Trash says of it (UC-33 with UC-51): the project it was in, while this device holds that
+ * project's record, in the Trash or not; and whether restoring it puts it in the Inbox, as its project is gone (AF-02).
+ */
+export interface TrashedTask {
+  project: { id: string; name: string; key: string } | null;
+  inbox: boolean;
+}
+
+/** An entry of the Trash: an item, a folder with what was deleted with it, or a project with its records. */
 export interface TrashEntry {
   /** The entry's item: the folder's, for a folder deleted with its contents. */
   id: string;
@@ -36,8 +57,12 @@ export interface TrashEntry {
   files: string[];
   /** The paths of the folders restored with it, a folder entry's own first among them, sorted. */
   folders: string[];
-  /** Every item restored with it, itself included, by path. */
+  /** Every item restored with it, itself included, by path; a project's last. */
   items: TrashedItem[];
+  /** Set for a project's entry (kind `project`), whose path is the project's name. */
+  project?: TrashedProject;
+  /** Set for a task deleted on its own (kind `work-item`), whose path is its title. */
+  task?: TrashedTask;
 }
 
 /** An item of a Trash entry. */
@@ -204,10 +229,20 @@ export class TrashEntryInFolderError extends MosaicError {
   }
 }
 
+/** What was given went to the Trash with its project (UC-31), which is restored, or deleted, whole. */
+export class TrashEntryInProjectError extends MosaicError {
+  constructor(
+    readonly project: string,
+    action: TrashAction = 'restore',
+  ) {
+    super('trash-entry-in-project', `That went to the Trash with the project “${project}”: ${action} the project.`);
+  }
+}
+
 /**
  * The entry `given` names among `entries`: by its identifier, in any case, or by where it was, in any case and with
  * either slash. An item deleted with its folder is restored, or deleted permanently, with it: naming it says which
- * folder. `action` is what the refusals say to do.
+ * folder; one deleted with its project, which project. `action` is what the refusals say to do.
  */
 export function findTrashEntry(
   entries: readonly TrashEntry[],
@@ -231,6 +266,9 @@ export function findTrashEntry(
   for (const entry of entries) {
     const inner = entry.items.find((item) => item.itemId.toLowerCase() === id || sameEntryName(item.path, wanted));
     if (inner !== undefined) {
+      if (entry.project !== undefined) {
+        throw new TrashEntryInProjectError(entry.path, action);
+      }
       throw new TrashEntryInFolderError(inner.path, entry.path, action);
     }
   }

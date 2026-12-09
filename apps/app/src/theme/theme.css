@@ -550,6 +550,29 @@ button:disabled {
   outline-offset: 2px;
 }
 
+/* A checklist line turned into a task (UC-37): its link opens the task. */
+.cm-task-link,
+.note-read .note-task-link {
+  color: var(--mosaic-accent);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.note-read .note-task-link:focus-visible {
+  outline: 2px solid var(--mosaic-accent);
+  outline-offset: 2px;
+}
+
+/* Make a task, beside an unticked checklist line (UC-37 step 1): small, after the line's text. */
+.cm-make-task,
+.note-read .note-make-task {
+  margin-left: 0.5rem;
+  padding: 0 0.375rem;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  vertical-align: baseline;
+}
+
 .cm-md-quote,
 .note-read blockquote {
   color: var(--mosaic-muted);
@@ -840,4 +863,249 @@ button:disabled {
   gap: 0.5rem;
   grid-column: 2;
   grid-row: 1 / span 3;
+}
+
+/* The projects (UC-28): each with its kind, key and open work items, and creating one. */
+.project-list {
+  list-style: none;
+  padding: 0;
+}
+
+.project-item {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.125rem 1rem;
+  align-items: center;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--mosaic-border);
+}
+
+.project-name {
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.project-kind,
+.project-open {
+  grid-column: 1;
+  color: var(--mosaic-muted);
+}
+
+.project-key {
+  grid-column: 2;
+  grid-row: 1 / span 3;
+}
+
+.project-form fieldset {
+  border: none;
+  padding: 0;
+  display: flex;
+  gap: 1rem;
+}
+
+.field-hint {
+  margin: 0.25rem 0 0;
+  color: var(--mosaic-muted);
+}
+
+.project-form-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+/* A project's board (UC-28 step 4): its columns side by side, first to last. */
+.board-project {
+  color: var(--mosaic-muted);
+}
+
+.board-columns {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(12rem, 1fr);
+  gap: 1rem;
+  overflow-x: auto;
+}
+
+.board-column {
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--mosaic-border);
+  border-radius: 0.5rem;
+}
+
+.board-column h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+}
+
+/* A column's name is what is dragged to reorder the board (UC-30); its actions are the keyboard's way. */
+.board-column-name {
+  cursor: grab;
+}
+
+.board-column-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-bottom: 0.5rem;
+}
+
+.board-column-form {
+  margin-bottom: 0.5rem;
+}
+
+.board-empty {
+  margin: 0;
+  color: var(--mosaic-muted);
+}
+
+/* A task's card in its column (UC-32): its title, then what it has of its details. */
+.board-cards {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.task-card {
+  padding: 0.5rem;
+  border: 1px solid var(--mosaic-border);
+  border-radius: 0.375rem;
+}
+
+.task-card-title {
+  margin: 0;
+  font-size: 0.95rem;
+  overflow-wrap: anywhere;
+}
+
+.task-card-detail {
+  margin: 0.25rem 0 0;
+  font-size: 0.85rem;
+  color: var(--mosaic-muted);
+}
+
+.task-card-tags,
+.task-card-links {
+  list-style: none;
+  padding: 0;
+  margin: 0.25rem 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  font-size: 0.85rem;
+}
+
+.task-card-tags li {
+  padding: 0 0.375rem;
+  border-radius: 0.25rem;
+  background: var(--mosaic-border);
+}
+
+.task-card-link {
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+  font: inherit;
+}
+
+.task-form textarea {
+  width: 100%;
+  font: inherit;
+}
+
+/* A task's title on its card opens it (UC-33): a button that reads as the title. */
+.task-card-open {
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+/* A task's card is dragged to move it (UC-34); ticked, or in the last column, it reads as done. */
+.task-card[draggable='true'] {
+  cursor: grab;
+}
+
+.task-card-done-box {
+  margin: 0 0.375rem 0 0;
+  vertical-align: middle;
+}
+
+.task-card-done .task-card-title {
+  color: var(--mosaic-muted);
+  text-decoration: line-through;
+}
+
+/* A task open (UC-33): its details, checklist and links, scrolled within the screen. */
+.task-detail {
+  inset: 1rem;
+  max-width: 36rem;
+  overflow-y: auto;
+  z-index: 20;
+}
+
+.task-detail-section {
+  margin-top: 1rem;
+}
+
+.task-detail-section h3 {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+}
+
+.task-subtasks {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 0.5rem;
+  display: grid;
+  gap: 0.25rem;
+}
+
+.task-subtasks li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.task-subtask-text {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+/* A task's Repeat setting (UC-35): its choices side by side; and the sign on a repeating task's card. */
+.task-repeat-choices {
+  border: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+}
+
+.task-repeat-choices legend {
+  padding: 0;
+  margin-bottom: 0.25rem;
+}
+
+.task-repeat-interval {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.task-repeat-now {
+  margin: 0 0 0.5rem;
+}
+
+.task-card-repeat {
+  font-size: 1rem;
 }

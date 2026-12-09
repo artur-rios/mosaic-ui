@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 
 import { expect, test, type Browser, type Page, type Request } from '@playwright/test';
 
+import { syncStatus } from './support/notes';
+
 // UC-10, unlocking the vault on a device, through the web app, mosaic-api and the fake Heimdall: one browser context
 // creates the vault (UC-09), and a second one, another device of the same account, signs in, enters the passphrase and
 // goes on to the vault's home holding the same vault; a wrong passphrase says so and offers the recovery key (AF-01),
@@ -35,6 +37,8 @@ async function createVault(page: Page, email: string) {
   await page.getByRole('checkbox', { name: 'I saved the recovery key somewhere safe' }).check();
   await page.getByRole('button', { name: 'Turn on sync' }).click();
   await expect(page.getByRole('heading', { name: 'Your vault is ready' })).toBeVisible();
+  // Its first sync uploads the vault's Inbox (FR-PJ-03), which waits on the device until then.
+  await expect(syncStatus(page)).toContainText('Synced.', KEYS_MADE);
 }
 
 /** A second device of the same account, in a browser context of its own, signed in and asked for the passphrase. */

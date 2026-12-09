@@ -461,3 +461,52 @@ describe('renderMarkdown: exporting diagrams (UC-27 step 1)', () => {
     expect(screen.queryByRole('button')).toBeNull();
   });
 });
+
+describe('renderMarkdown checklist lines and links to tasks (UC-37)', () => {
+  const ID = '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
+  const LINKS = { source: 'Plans.md', targets: new LinkTargets(['Plans.md']) };
+
+  function readWith(text: string, makeTasks: boolean): HTMLElement {
+    return render(<div>{renderMarkdown(text, { ...LINKS, makeTasks })}</div>).container;
+  }
+
+  it('given a way to make tasks, when rendered, then each unticked checklist line offers one, naming its line', () => {
+    // Act
+    const view = readWith('# Plans\n\n- [ ] Buy paint\n- [x] Sand the walls\n  1. [ ] Call *the* plumber\n', true);
+
+    // Assert
+    const buttons = [...view.querySelectorAll('button')];
+    expect(buttons.map((button) => [button.textContent, button.getAttribute('aria-label')])).toEqual([
+      ['Make a task', 'Make a task of “Buy paint”'],
+      ['Make a task', 'Make a task of “Call *the* plumber”'],
+    ]);
+    expect(buttons.map((button) => [button.type, button.dataset.checklistLine])).toEqual([
+      ['button', '2'],
+      ['button', '4'],
+    ]);
+  });
+
+  it('given no way to make tasks, or a line in code, when rendered, then no line offers one', () => {
+    // Act
+    const without = readWith('- [ ] Buy paint\n', false);
+    const inCode = readWith('```\n- [ ] Buy paint\n```\n', true);
+
+    // Assert
+    expect([without.querySelector('button'), inCode.querySelector('button')]).toEqual([null, null]);
+  });
+
+  it('given a link to a task, when rendered, then it is a link the app follows, with no address (NFR-19)', () => {
+    // Act
+    const view = rendered(`- [Buy paint](mosaic://task/${ID})\n- [odd](mosaic://settings)\n`);
+
+    // Assert
+    const link = screen.getByRole('link', { name: 'Buy paint' });
+    expect([link.getAttribute('href'), link.dataset.taskLink, link.getAttribute('tabindex'), link.className]).toEqual([
+      null,
+      ID,
+      '0',
+      'note-task-link',
+    ]);
+    expect(view.querySelector('a:not([data-task-link])')?.getAttribute('href')).toBeNull();
+  });
+});

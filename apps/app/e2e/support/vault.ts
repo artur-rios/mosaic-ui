@@ -2,16 +2,13 @@ import { toBase64 } from '../../../../packages/core/src/encoding';
 import { AddDevice } from '../../../../packages/core/src/pairing/add-device';
 import { deviceFingerprint } from '../../../../packages/core/src/pairing/fingerprint';
 import { ServerPairing } from '../../../../packages/core/src/pairing/server-pairing';
-import { ServerClient } from '../../../../packages/core/src/remotes/server/server-client';
-import { ServerRemote } from '../../../../packages/core/src/remotes/server/server-remote';
-import { MemorySecureStorage } from '../../../../packages/core/src/testing/memory-secure-storage';
 import { VaultCreation } from '../../../../packages/core/src/vault/create-vault';
 import { VaultKeyStore } from '../../../../packages/core/src/vault/vault-keys';
-import { signInDevice } from './device-session';
-import { WEB_ORIGIN } from './web-origin';
+import { signedInDevice, syncInbox } from './sync-device';
 
 // A vault created outside the app's screens, for the journeys that join one (UC-10): another device of the account
-// signs in and creates it through the core, as the app does (UC-09), against the suite's server.
+// signs in and creates it through the core, as the app does (UC-09), with its Inbox (FR-PJ-03), against the suite's
+// server.
 
 /** The vault key the creating device keeps, in base64, to compare with what a joining device holds. */
 export interface CreatedVault {
@@ -33,14 +30,14 @@ export async function createVaultFor(email: string, passphrase: string): Promise
 
 /** Creates `email`'s account's vault as createVaultFor does, and answers the device that created it, unlocked. */
 export async function unlockedDeviceFor(email: string, passphrase: string): Promise<UnlockedDevice> {
-  const session = await signInDevice(email);
-  const client = new ServerClient({ baseUrl: WEB_ORIGIN, accessToken: () => Promise.resolve(session.accessToken) });
-  const remote = new ServerRemote(client);
-  const keys = new VaultKeyStore(new MemorySecureStorage());
+  const { storage, remote, client } = await signedInDevice(email);
+  const keys = new VaultKeyStore(storage);
   const creation = new VaultCreation({ remote: () => remote, keys: () => Promise.resolve(keys) });
   const prepared = await creation.prepare(passphrase, passphrase);
   const recoveryKey = prepared.recoveryKey;
   await prepared.store();
+  // The vault has its Inbox, as one the app creates does (FR-PJ-03).
+  await syncInbox(storage, remote);
   const held = await keys.load();
   if (held === null) {
     throw new Error('The creating device holds no keys.');

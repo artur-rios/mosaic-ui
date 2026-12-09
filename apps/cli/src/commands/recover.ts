@@ -23,6 +23,7 @@ import {
 import { UsageError } from '../output';
 import { requireSecureStorage } from '../platform/secure-storage';
 import { SERVER_URL_OVERRIDE, type Services } from '../services';
+import { inboxOnUnlocking } from './project';
 import { deviceSessionsIn } from './session';
 
 /** `mosaic vault recover`'s options, as commander parses them. */
@@ -145,6 +146,7 @@ export async function recoverVault(
   if (options.passphraseStdin === true) {
     const { recoveryKey, next } = secretsFrom(await terminal.readStdin());
     await attempt(recovery, recoveryKey, next, next);
+    await inboxOnUnlocking(services, warn);
     return { recovered: true };
   }
   if (!options.input || !terminal.interactive) {
@@ -155,6 +157,7 @@ export async function recoverVault(
   const recoveryKey = await askRecoveryKey(services, warn);
   const { next, repeated } = await askNewPassphrase(services, warn);
   await attempt(recovery, recoveryKey, next, repeated);
+  await inboxOnUnlocking(services, warn);
   return { recovered: true };
 }
 

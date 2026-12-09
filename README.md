@@ -110,6 +110,94 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   restored the item before the deletion reached the server, the restoring wins, and the Trash says the item is back.
   A device that changed the note, drawing or file and had not synced the change keeps it as a new one at the same
   path (or a numbered name if that path is taken now), still open in its editor, and says it came back.
+- Projects (UC-28): signed in, the header links Projects (`/projects`), which lists the vault's projects, the Inbox
+  first, then by name, each with its kind, key and open work items. New project picks a normal project (tasks) or an
+  issue project (issues and milestones), a name, unique in the vault ignoring case, and a key, which the app suggests
+  from the name until one is typed: 1 to 20 lowercase letters, digits and hyphens, unique in the vault. A refused name
+  or key says why under its field. The project gets its own content key, which the server stores wrapped by the vault
+  key before any of its records, the columns To do, Doing and Done (Closed for an issue project), a Board view and,
+  for an issue project, its issue counter, each an encrypted record that syncs; its board opens
+  (`/projects/<key>`). A project created offline waits on the device with its key. Two devices offline can give two
+  projects one name or key: once both sync, every device numbers the younger one's (`Work 2`, `work-2`). Projects in
+  the Trash do not count. An agent device cannot create a project.
+- Renaming a project (UC-29): Rename in a project's board changes its name, its key, or both, checked as on creation,
+  its own name and key free to it, each refusal said under its field. A new key moves the board to `/projects/<new key>`,
+  on this device and on any other whose board of the project is open once the change syncs; the old key addresses
+  nothing. Two devices offline that rename one project keep, for each of its name and key, the change made last; two
+  projects given one name or key offline are settled as created ones are, the project created first keeping it. An
+  agent device cannot rename a project, and the other devices reject any change it makes to one.
+- A board's columns (UC-30): New column on a project's board adds a column before its last one, which keeps what is
+  done, until the board has 8; each column is renamed in its own form, its name unique in the board ignoring case and
+  each refusal said under it, reordered by dragging its name onto another column or with its Move left and Move right
+  buttons, and removed, while the board has more than 2, after the board asks where its work items go when it holds
+  some, suggesting the column to its left (right for the first). Columns are records of the project and sync. Two
+  devices offline that reorder one board keep each one's move; a removed column's record names where its work items
+  went, so a work item another device moved into it offline goes there too, or to the first column when that one is
+  gone. A board merged to more than 8 columns keeps them, adding waiting until it has fewer than 8; one left with fewer
+  than 2 gets back, empty, the column removed last; two columns given one name offline leave it to the one made first,
+  the newer numbered (`Review 2`). An agent device cannot change a board's columns, and the other devices reject any
+  change it makes to one.
+- Tasks (UC-32): New task on a normal project's board, or the Inbox's, opens the task form: a title (1 to 200
+  characters), the project it goes to, the board's at first, picked among the normal projects (the Inbox first) and,
+  optionally, a Markdown description, start and due dates, a due time on the due date, tags, an
+  estimate in Pomodoro sessions, notes to link, by their path in the vault, and subtasks, one on each line. The task
+  shows as a card at the end of the board's first column, with its due date, tags, estimate, subtasks done and linked
+  notes; one created in another project goes to that board's first column, and the board says where, offering to open
+  it. The projects list counts each project's open tasks. Each refusal is said under its field, and a linked note
+  that does not exist is offered for creation, then linked. An issue project's board offers no New task. A task is an
+  encrypted record of its project: each tag, link and subtask is a field of its own, so what two devices change
+  offline is all kept, and a link names the note's item, following it when it is renamed or moved. The task form
+  creates a task in the Inbox when it is for no project, as the Today dashboard's will (UC-41).
+- Moving tasks (UC-34): a task's card is dragged onto another column, to its end, or onto another card, before or after
+  it; from its focused title, Alt and the arrow keys move it up or down its column or to the same place in the column on
+  either side, the focus staying on it; each move is said on the board. A task in the board's last column is done, its
+  card ticked and struck through, and one moved out of it is open again; ticking a card moves it to the end of the last
+  column, and unticking it to the end of the first. A card takes a position between its new neighbours, so two devices
+  moving cards offline keep both moves. A column moved or removed so that another is last makes that column's tasks
+  done and reopens the old last column's; when two devices' changes leave a task done out of the last column, or open
+  in it, a full device puts its done state back in line with its column after the next sync.
+- Repeating tasks (UC-35): the task dialog's Repeat setting makes a task repeat on a schedule, every week on chosen
+  days, every month on a day (a month without that day takes its last day), or every N days, weeks or months counted
+  from its due date, or N days after it is completed; Stop repeating ends it, the task and its due date staying. A task
+  without a due date gets the first day the rule allows from today on the device's calendar, today included, or from
+  its start date when that is later; one with a due date keeps it. A rule with no day of the week, or a number below 1
+  or above 999, is refused under the setting. A repeating task's card shows a ↻ sign whose name says the rule. The
+  rule is one field of the task's encrypted record, so of two rules set offline on two devices the later one is kept
+  whole. Issues never repeat.
+- Completing tasks (UC-36): a repeating task made done, by its Done box, a drag or a keyboard move into the last column,
+  or its column made last, gets its next occurrence at the end of the first column, the board saying when it is next
+  due. It carries the task's title, description, tags, estimate, links, subtasks (unticked), due time and rule; its due
+  date is the next the schedule allows after the due date, or after the completion date when it has none, stepped on to
+  today or later when the task was overdue, or the completion date on the device's calendar plus the days after
+  completion; its start date moves as many days. Every N months keeps the day of the month the rule started on, set
+  when the rule is saved and when the due date is changed, so the 31st falls on a shorter month's last day and comes
+  back after it. The next occurrence's identifier is derived from the completed one's under the project's content key,
+  which the server never holds: two devices completing one occurrence offline make the same occurrence, which merges as
+  one, and its fields are written as if before any change, so an edit made to it meanwhile wins. A task keeps one open
+  occurrence at a time: a done occurrence reopened and done again makes none, nor does one whose next occurrence is in
+  the Trash. Reopening a completed occurrence leaves its next one as it is. Settling a done state after a sync makes
+  none. An agent device makes it in its project, without links.
+- Turning a checklist line into a task (UC-37): an unticked checklist line of a note with text, `- [ ] Buy paint` (the
+  marker `-`, `*`, `+`, `1.` or `1)`), offers Make a task beside it in live preview and in read mode, and
+  Ctrl+Shift+Enter (Cmd+Shift+Enter on a Mac) makes one of the line at the cursor in either writing mode. Lines in
+  fenced or indented code, `%%` comments, inline code and front matter are not checklist lines. The task form opens
+  with the line's text, trimmed, as the title, the note linked and the Inbox picked; another normal project can be
+  picked (issue projects come with UC-61). A text over 200 characters puts its first 200 in the title and the rest in
+  the description, both editable, which the form says (AF-01). The task is created at the end of the project's first
+  column, linked to the note, and the line becomes `- [Buy paint](mosaic://task/<id>)`: its indentation and marker
+  kept, its checkbox dropped, `[` and `]` in its text escaped. The note is saved then; when it changed meanwhile, the
+  same unticked line is found by its text, and when it is gone or several lines have it, the note is left as it is and
+  the app says so. A checklist line is never a task of its own: it shows in no project's view, and ticking it changes
+  only the note (FR-TK-18). A link to a task, clicked with Ctrl in edit mode or plainly in live preview and read mode,
+  or Alt+Enter at the cursor, opens the task's board with the task open (`/tasks/<id>`); a task in the Trash or not on
+  the device says so. The installed apps open `mosaic://task/<id>` links the same way; other `mosaic://` links open
+  nothing.
+- The Inbox (FR-PJ-03): every vault has one, a normal project named Inbox with the key `inbox`, the columns To do,
+  Doing and Done and a Board view, listed first. It can be renamed and given another key, but no other project can
+  take the name Inbox or the key `inbox`, even then, and the Inbox can take them back. The device that creates the
+  vault makes it, and a full device that unlocks, recovers or pairs into a vault made before the Inbox existed makes it
+  then. Its items' identifiers and its content key are derived from the vault key, so two devices making it at once,
+  online or not, make the same Inbox, which syncs into one; a rename made since wins over them on every device.
 - The web version's image (`apps/app/web/Dockerfile`, built from the repository's root) serves the app, `/healthz`
   and the public pages: `/features`, `/prices`, `/terms`, `/refund-policy` and `/privacy`.
 
@@ -164,9 +252,37 @@ mosaic note delete Projects/Idea --json
 mosaic drawing delete Sketches/Plan
 mosaic attachment delete attachments/sketch.png
 mosaic folder delete Archive --json
+mosaic project create --kind normal "Home renovation"
+mosaic project create --kind issue "Mosaic app" --key app --json
+mosaic project rename app --name "Mosaic" --key mosaic --json
+mosaic project delete home --tasks inbox
+mosaic project delete app --issues api --yes --json
+mosaic project list
+mosaic project column add home Review
+mosaic project column rename home Doing "In progress" --json
+mosaic project column move home Review --to 1
+mosaic project column remove home Review --move-to "To do" --json
+mosaic project column list home
+mosaic task create "Call the bank"
+mosaic task create "Paint the hall" --project home --due 2026-12-12 --due-time 18:00 --tag diy --json
+mosaic task create "Plan the trip" --link Travel/Lisbon --subtask "Book flights" --subtask "Book a hotel"
+mosaic task list --project home
+mosaic task show 3f2a91c4
+mosaic task edit 3f2a --title "Paint the hall twice" --due 2026-12-13 --add-tag paint --json
+mosaic task edit 3f2a --project garden
+mosaic task subtask check 3f2a 1
+mosaic task subtask add 3f2a "Sand the walls" --at 1
+mosaic task move 3f2a --column Doing --to 1
+mosaic task done 3f2a
+mosaic task reopen 3f2a --json
+mosaic task repeat 3f2a --weekdays mon,wed
+mosaic task repeat 3f2a --stop
+mosaic task from-line House/Plans 4 --project home
+mosaic task delete 3f2a
 mosaic trash list
 mosaic trash restore Archive
 mosaic trash restore Projects/Idea.md --json
+mosaic trash restore "Mosaic app"
 mosaic trash delete Archive
 mosaic trash delete Projects/Idea.md --yes --json --no-input
 mosaic trash empty --yes
@@ -372,32 +488,181 @@ deletion comes back out of the Trash on every device with that change. A path th
 command's kind, exits 2 (`note-not-found`, `drawing-not-found`, `entry-not-found`). An unreachable server leaves the
 deletion waiting with a `sync-pending` warning. An agent device cannot delete (exit 8, `agent-device-refused`).
 
+`mosaic project create --kind normal|issue <name> [--key <key>]` creates a project as the app does (UC-28): it syncs
+once first, so the name, unique ignoring case, and the key, 1 to 20 lowercase letters, digits and hyphens and suggested
+from the name when `--key` is absent, are checked against every device's projects; then it makes the project's content
+key, its columns, its Board view and an issue project's counter, and syncs once more to upload them, the key first
+(`--json`: `{"project":{"id","kind","name","key","inbox","openWorkItems"},"board":{"view","columns"},"synced"}`,
+`kind` being `normal` or `issue`). A name or key refused exits 2 saying why (`project-name-required`,
+`project-name-taken`, `project-key-required`, `project-key-too-long`, `project-key-invalid`, `project-key-taken`). An
+unreachable server leaves the project waiting on this device with `projects-out-of-date` and `sync-pending` warnings.
+An agent device cannot create a project (exit 8, `agent-device-refused`). `mosaic project list` lists the projects
+after one sync, the Inbox first, then by name, each with its key, kind and open work items (`--json`:
+`{"projects":[{"id","kind","name","key","inbox","openWorkItems"}]}`); unreachable, as this device last synced them,
+with a `projects-out-of-date` warning. On a full device it also settles two projects that two devices gave one name or
+key offline, numbering the younger one's (`Work 2`, `work-2`), and uploads that; an agent device lists its projects.
+`mosaic vault unlock`, `mosaic vault recover` and `mosaic pair`, as a full device, make the vault's Inbox when the server
+holds none; it uploads with the next sync.
+
+`mosaic project rename <project> [--name <name>] [--key <key>]` renames the project with the key `<project>`, gives it
+another key, or both, as the app does (UC-29), with at least one of `--name` and `--key` (exit 2, `usage`, without
+either): it syncs once first, so the new name and key are checked against every device's projects as on creation, the
+project's own being free to it, then once more to upload the change (`--json`:
+`{"project":{"id","kind","name","key","inbox","openWorkItems"},"previous":{"name","key"},"synced"}`). The new key
+addresses the project and its issues; the old one addresses nothing (exit 2, `project-not-found`, as for any key no
+project has). A name or key refused exits 2 saying why, as for `project create`; the Inbox can be renamed too, but no
+other project takes the name Inbox or the key `inbox`, even then (`project-name-reserved`, `project-key-reserved`). An
+unreachable server leaves the change waiting on this device with `projects-out-of-date` and `sync-pending` warnings. An
+agent device cannot rename a project (exit 8, `agent-device-refused`).
+
+`mosaic project delete <project> [--tasks inbox|trash] [--issues <key>|trash] [--yes]` deletes the project with the
+key `<project>` as the app does (UC-31): it goes to the Trash with its columns, its views and its issue counter, one
+entry there, restored whole within 30 days (`mosaic trash restore <name>`); its name and key are free meanwhile, and it
+comes back numbered (`Work 2`, `work-2`) when another project took them. A normal project's tasks go to the Inbox (an
+open task to its first column, a done one to its last, still done) or the Trash with it (`--tasks`), an issue project's
+issues and milestones to another issue project, given by its key, or
+the Trash (`--issues`); the option of the other kind exits 2. When the project holds some and the option is absent, it
+asks at a terminal, and exits 2 naming the option with `--no-input` or without a terminal. It asks to confirm at a
+terminal (`[y/N]`; any other answer deletes nothing, `project-deletion-cancelled`), and needs `--yes` otherwise (exit
+2). It syncs once first and once after to upload the deletion (`--json`:
+`{"project":{"id","kind","name","key","inbox","openWorkItems"},"trashedAt","held":{"workItems","milestones"},"movedTo",
+"synced"}`, `movedTo` the project the work items went to, or null). The Inbox cannot be deleted (exit 2,
+`inbox-not-deletable`); a key no project has exits 2 (`project-not-found`), and so does `--issues` naming no other
+issue project (`project-move-target-invalid`). A project another device changed before the deletion reached it comes
+back whole, on every device. An unreachable server leaves the deletion waiting with `projects-out-of-date` and
+`sync-pending` warnings, which name no project. An agent device cannot delete a project (exit 8,
+`agent-device-refused`).
+
+`mosaic project column add <project> <name>`, `rename <project> <column> <new-name>`, `move <project> <column> --to
+<position>` and `remove <project> <column> [--move-to <column>]` change the board of the project with the key
+`<project>` as the app does (UC-30), a column named ignoring case: each syncs once first, so the board is the one every
+device left, then once more to upload the change. A column is added before the last one; `--to` is its new position, 1
+for the first; a removed column's work items go first to the column `--move-to` names, or to the one to its left (right
+for the first). The JSON of each holds the board after it, `{"project":{"id","key","name"},"columns":[{"id","name",
+"position","workItems"}]}`, with `"column"` and `"synced"` (and `"previous":{"name"}` for a rename,
+`"previous":{"position"}` for a move), or, for a removal, `"removed":{"id","name"}`, `"movedTo"`, `"movedWorkItems"`
+and `"synced"`. `mosaic project column list <project>` lists the board after one sync (`--json`: the board as above);
+an agent device lists its projects' boards. A board of 8 columns refuses another (`column-limit-reached`), one of 2
+refuses a removal (`column-minimum-reached`), and a name empty or another column's (`column-name-required`,
+`column-name-taken`), a column the board does not have (`column-not-found`), `--move-to` the column itself
+(`column-move-to-itself`) and a position the board does not have (`column-position-invalid`) are refused: each exits 2
+saying why. An unreachable server leaves the change waiting with `projects-out-of-date` and `sync-pending` warnings,
+which name no project or column. An agent device cannot change a board (exit 8, `agent-device-refused`).
+
+`mosaic task create <title> [--project <key>] [--description <markdown>|--description-file <path>] [--start <date>]
+[--due <date>] [--due-time <HH:MM>] [--tag <tag>]... [--estimate <sessions>] [--link <note>]... [--subtask <text>]...`
+creates a task as the app does (UC-32), in the normal project with the key `--project`, or the Inbox when absent: it
+syncs once first, so the board is the one every device left, puts the task at the end of the board's first column, and
+syncs once more to upload it (`--json`: `{"task":{"id","project":{"id","key","name"},"column":{"id","name"},"position",
+"title","description","startDate","dueDate","dueTime","tags","estimate","done","links":[{"noteId","path"}],"subtasks":
+[{"text","done"}]},"synced"}`). Dates are `YYYY-MM-DD`, days of the calendar in no time zone, and `--due-time` needs
+`--due`; `--tag`, `--link` and `--subtask` repeat, a link naming a note by its path in the vault, with or without `.md`.
+A title empty or over 200 characters (`task-title-required`, `task-title-too-long`), a date or time not written so
+(`task-date-invalid`, `task-time-invalid`), a time without a date (`task-due-date-required`), a start date after the due
+date (`task-start-after-due`), an estimate that is not a whole number of 1 or more (`task-estimate-invalid`), an issue
+project (`task-project-not-normal`) and both description options are refused: each exits 2 saying why. A linked note
+that does not exist is offered for creation at a terminal (`[y/N]`; no creates nothing, `task-creation-cancelled`), and
+exits 2 with `--no-input` or without a terminal (`linked-note-not-found`). `mosaic task list [--project <key>]` lists
+the tasks of a project, or of every project, the Inbox first, column by column, each in its place, after one sync
+(`--json`: `{"tasks":[...]}`, each as above). An unreachable server leaves the task waiting on this device with
+`projects-out-of-date` and `sync-pending` warnings, which name no task. An agent device creates and lists tasks in its
+projects only, and links no notes (exit 8, `agent-device-refused`).
+
+`mosaic task show <task>`, `mosaic task edit <task>`, `mosaic task subtask ...` and `mosaic task delete <task>` change a
+task as the app does (UC-33). `<task>` is its id, or the start of it that no other task shares, in any case: `mosaic
+task list` shows the first 8 characters of each first on its line, and `--json` the whole id. A start no task has
+exits 2 (`task-not-found`), and so does one several share (`task-ambiguous`). Each syncs once first, so the task is
+the one every device left, then once more to upload the change. `mosaic task show <task>` prints the task with every
+detail, its subtasks numbered (`--json`: `{"task":{...}}`, as `task create` reports it, each subtask with its `id`).
+`mosaic task edit <task> [--title <title>] [--description <markdown>|--description-file <path>] [--start <date>|
+--no-start] [--due <date>|--no-due] [--due-time <HH:MM>|--no-due-time] [--add-tag <tag>]... [--remove-tag <tag>]...
+[--estimate <sessions>|--no-estimate] [--link <note>]... [--unlink <note>]... [--project <key>]` changes only the fields
+given, so what another device changed meanwhile in the others stays (AF-02); nothing given exits 2. Each refusal is the
+one `task create` gives (AF-01), and clearing the due date of a task with a due time needs `--no-due-time` too.
+`--unlink` takes a linked note's path or id (`task-link-not-found` when the task does not link it); a missing note to
+link is offered for creation as `task create` does. `--project` moves the task to the end of that normal project's
+first column, open again if it was done (`--json`: `{"task","movedFrom":{"id","key","name"}|null,"synced"}`). `mosaic
+task subtask add <task> <text> [--at <n>]`, `check <task> <subtask>`, `uncheck <task> <subtask>`, `rename <task>
+<subtask> <text>`, `move <task> <subtask> --to <n>` and `remove <task> <subtask>` change its checklist, a subtask given
+by its number, 1 for the first, or its id (`subtask-not-found`; `--json`: `{"task","action","subtask":{"id","number"},
+"synced"}`). `mosaic task delete <task>` moves the task to the Trash on its own (`--json`: `{"task","trashedAt",
+"synced"}`). An unreachable server leaves the change waiting on this device with `projects-out-of-date` and
+`sync-pending` warnings, which name no task. An agent device edits and moves tasks between its projects only, and
+neither links or unlinks notes nor deletes tasks (exit 8, `agent-device-refused`).
+
+`mosaic task move <task> [--column <name>] [--to <n>]` moves a task on its board as the app does (UC-34): to the column
+`--column` names, ignoring case, its own when absent (`column-not-found` when its board has none), at the place `--to`
+gives in it, 1 for the first, the end when absent; a place the column does not have, or neither option, exits 2. In the
+board's last column the task is done; moved out of it, it is open again. `mosaic task done <task>` moves it to the end
+of the last column, done, and `mosaic task reopen <task>` a done task to the end of the first column, open; a task done,
+or open, already stays where it is. Each syncs once first and once after (`--json`: `{"task","action":"moved"|"done"|
+"reopened","changed","from":{"column":{"id","name"},"place","done"},"place","of","synced"}`). An agent device moves its
+projects' tasks. A repeating task made done by `mosaic task done` or `mosaic task move` gets its next occurrence as in
+the app (UC-36), and the command says when it is due (`--json`: `"next":{"task","dueDate"}`, or null when no repeating
+task was made done; a done occurrence reopened and done again names the next occurrence it has already).
+
+`mosaic task repeat <task>` makes a task repeat as the app does (UC-35), with exactly one of `--weekdays <days>` (`mon`
+to `sun`, or the days' names, separated by commas), `--day-of-month <1-31>`, `--every <n> --unit days|weeks|months` and
+`--after-completion <days>`, or stops it with `--stop`, the task and its due date staying; other combinations, and a
+day of the week it does not know, exit 2 (`usage`), and so does a rule refused (`recurrence-weekday-required`,
+`recurrence-day-of-month-invalid`, `recurrence-interval-invalid`, `recurrence-days-invalid`). A task without a due date
+gets the first day the rule allows from today, by this computer's calendar. It syncs once first and once after
+(`--json`: `{"task","action":"repeating"|"stopped","changed","dueDateSet","synced"}`, the task's `recurrence` being
+`{"kind":"Schedule","weekdays"}`, `{"kind":"Schedule","dayOfMonth"}`, `{"kind":"Schedule","interval","intervalUnit"}`,
+every N months with `"anchorDay"`, the day of the month it keeps (UC-36), `{"kind":"AfterCompletion",
+"daysAfterCompletion"}` or null, in every task's JSON). `mosaic task show` says the rule. An
+agent device makes its projects' tasks repeat.
+
+`mosaic task from-line <note> <line> [--project <key>]` turns a checklist line of a note into a task as the app does
+(UC-37): `<note>` is the note's path in the vault, with or without `.md`, and `<line>` its line number, 1 for the first.
+A line that is not an unticked checklist line with text, as the note is on this computer, exits 2
+(`checklist-line-not-found`), and so does a line number that is not a whole number of 1 or more (`usage`). It syncs once,
+creates the task titled with the line's text at the end of the first column of the normal project `--project` names,
+or the Inbox, linked to the note, then rewrites the line as a link to it, `- [Buy paint](mosaic://task/<id>)`, and syncs
+once more. A text over 200 characters puts its first 200 in the title and the rest in the description, which the
+command says (AF-01). When the sync changed the note, the line is found again by its text; when it is gone or several
+lines have it, the note is left as it is and the command says so (`--json`: `{"task","note":{"path","line"},
+"rewritten","split","synced"}`). An unreachable server leaves the change waiting with `projects-out-of-date` and
+`sync-pending` warnings, which name no task or note. An agent device cannot read notes (exit 8,
+`agent-device-refused`).
+
 `mosaic trash list` lists the Trash after one sync (UC-51), the latest deletion first: each note, drawing, file and
-folder deleted, with its deletion date, the days left before it is purged, 30 days after its deletion by this
-computer's calendar ("last day" on the last day, "purged soon" once the 30 days are over and until the daily purge
-runs), and its id. A folder deleted with what was in it is one entry, with how many files and folders went with it
-(`--json`:
-`{"entries":[{"id","kind","path","trashedAt","purgeAt","daysLeft","expired","files","folders"}]}`, `files` and
-`folders` the paths that went). `mosaic trash restore <entry>` puts one back where it was, named by its id or by the
-path it was deleted from, in any case: the folders it was in are made again when they are gone, a folder comes back
-with everything that went with it, and a file whose name was taken since comes back numbered, `Plan 1.md`, which the
-command says (AF-01). Then it syncs once, and every device moves its copy back; a note's pin stays released
-(`--json`: `{"id","kind","from","path","files","folders","renamed","synced"}`, `renamed` the `{"from","to"}` of each
-file numbered). A path or id the Trash does not hold, two entries deleted from the same path, or a file that went with
-a folder (restore the folder) exit 2 (`trash-entry-not-found`, `trash-entry-ambiguous`, `trash-entry-in-folder`). An
-unreachable server lists the Trash as this device last synced it, with a `trash-out-of-date` warning, and leaves a
-restore waiting with a `sync-pending` warning. An agent device cannot use the Trash (exit 8, `agent-device-refused`).
+folder deleted, with its deletion date, the days left before it is purged, 30 days after its deletion by this computer's
+calendar ("last day" on the last day, "purged soon" once the 30 days are over and until the daily purge runs), and its
+id. A folder deleted with what was in it is one entry, with how many files and folders went with it, and so is a project
+deleted with its board, its kind `project` and its path its name (`--json`:
+`{"entries":[{"id","kind","path","trashedAt","purgeAt","daysLeft","expired","files","folders","project"}]}`, `files` and
+`folders` the paths that went, `project` only for a project: `{"kind","key","workItems"}`). `mosaic trash restore
+<entry>` puts one back where it was, named by its id or by the path it was deleted from, in any case: the folders it was
+in are made again when they are gone, a folder comes back with everything that went with it, and a file whose name was
+taken since comes back numbered, `Plan 1.md`, which the command says (AF-01). Then it syncs once, and every device moves
+its copy back; a note's pin stays released (`--json`:
+`{"id","kind","from","path","files","folders","renamed","synced"}`, `renamed` the `{"from","to"}` of each file
+numbered). A project, named by its id or its name, comes back with its board, under a numbered name and key when another
+project took them, which the command says (`--json` adds `"project":{"kind","key","fromKey"}`; `from` and `path` are its
+names before and after); a work item deleted with it comes back with it, and is not restored alone
+(`trash-entry-in-project`). A task deleted on its own (`mosaic task delete`) is an entry of its own, kind `work-item`, its path
+its title (`--json` adds `"task":{"project":{"id","key","name"}|null,"inbox"}`): restored, it goes back to its column,
+to the first column of its board when that column is gone, or to the Inbox when its project is in the Trash or gone
+(its first column, or its last when the task is done, still done), which the command says (`--json` adds
+`"task":{"project","column","inbox"}`). A path or id the Trash does not hold, two entries deleted from the same path, or a file that
+went with a folder (restore the folder) exit 2 (`trash-entry-not-found`, `trash-entry-ambiguous`,
+`trash-entry-in-folder`). An unreachable server lists the Trash as this device last synced it, with a
+`trash-out-of-date` warning, and leaves a restore waiting with a `sync-pending` warning. An agent device cannot use the
+Trash (exit 8, `agent-device-refused`).
 
 `mosaic trash delete <entry>` deletes one entry of the Trash permanently (UC-52), named as `mosaic trash restore` names
-it: a folder goes with everything that went with it. `mosaic trash empty` deletes every entry. Nothing comes back from
-either, on any device, so at a terminal each asks first (`[y/N]`; any answer but yes deletes nothing and fails with
-`trash-deletion-cancelled`), and with `--no-input`, or without a terminal, each needs `--yes` (exit 2 otherwise). The
-entry leaves this device's Trash at once; then the command syncs once to send the deletion, and every other device
-deletes it at its next sync (`--json`: `{"id","kind","path","files","folders","synced","restoredElsewhere"}` and
+it: a folder goes with everything that went with it, a project with its board, a task alone. `mosaic trash empty` deletes
+every entry.
+Nothing comes back from either, on any device, so at a terminal each asks first (`[y/N]`; any answer but yes deletes
+nothing and fails with `trash-deletion-cancelled`), and with `--no-input`, or without a terminal, each needs `--yes`
+(exit 2 otherwise). The entry leaves this device's Trash at once; then the command syncs once to send the deletion, and
+every other device deletes it at its next sync (`--json`:
+`{"id","kind","path","files","folders","synced","restoredElsewhere"}` and
 `{"entries":[{"id","kind","path"}],"synced","restoredElsewhere"}`). An item another device restored before the deletion
-reached the server comes back instead, its path in `restoredElsewhere`. An unreachable server leaves the deletion
-waiting, out of the Trash here, with a `sync-pending` warning; the next `mosaic sync` sends it. An agent device is
-refused (exit 8, `agent-device-refused`).
+reached the server comes back instead, its path (a project's name) in `restoredElsewhere`. An unreachable server leaves
+the deletion waiting, out of the Trash here, with a `sync-pending` warning; the next `mosaic sync` sends it. An agent
+device is refused (exit 8, `agent-device-refused`).
 
 `mosaic note links <note>` lists a note's links and embeds in order, each with its line and the vault file it leads
 to, resolved as Obsidian resolves it, or that nothing is there (`--json`:
