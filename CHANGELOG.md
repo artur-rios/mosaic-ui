@@ -684,6 +684,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   follows the other devices' changes as they sync and moves to the new day at midnight. The CLI gains
   `mosaic calendar [--from <date>] [--to <date>] [--json]`, today through the next 7 days by default, each entry with
   its `kind`; an agent device is refused, the calendar being a full device's.
+- Managing events (UC-41): New event on the calendar, a day's empty space in the month or a time slot in the week and
+  day views opens the event's dialog: a title, a start and an end or All day, a place, notes, reminders and a repeat
+  (every N days, weeks on chosen days, months or years, ending never, on a day or after up to 999 times). Events sync
+  encrypted and merge field by field; a repeat is an iCalendar rule kept with the time zone that set it, so its time
+  stays across daylight saving changes, and a rule from another app is kept and shown as "Custom repeat". Each
+  occurrence of a repeating event shows on its day in the event color, and opens the event's dialog, where saving or
+  deleting asks "this occurrence or the whole series": one occurrence is changed on its own or skipped, the whole series
+  changed or put in the Trash, as its own entry, restored or deleted permanently there. Reminders are scheduled with
+  the system on Android, and notified on the desktop and web while Mosaic is open, those missed in the last 15 minutes
+  at start; each device notifies each once, and the browser asks its permission when a first reminder is set. The CLI
+  gains `mosaic event add|edit|delete|show`, with the form's options as flags and `--occurrence` with `--this` or
+  `--series`; `mosaic calendar` lists the events' occurrences (`kind` `event`), and `mosaic trash` the deleted events.
 
 ### Changed
 
