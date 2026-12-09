@@ -1,5 +1,7 @@
 import {
   INTERVAL_UNITS,
+  localDate,
+  todayOffer,
   WEEKDAYS,
   type EditTask,
   type IntervalUnit,
@@ -13,7 +15,7 @@ import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
 import type { TaskEditState } from '../stores/task-edit-store';
-import { estimateOf, linkText, ProjectPicker, repeatText, TaskInput } from './TaskForm';
+import { estimateOf, linkText, plannedText, ProjectPicker, repeatText, TaskInput } from './TaskForm';
 
 /** The task's fields as the form holds them: text, as typed. */
 interface Fields {
@@ -694,6 +696,40 @@ function Links({
 }
 
 /**
+ * The task's Today part (UC-39): an open task neither planned nor due today or overdue is added to today in one action
+ * (FR-TD-04); a planned one says the day and is removed (FR-TD-05); one due today or overdue says it is on today
+ * already, offering nothing (AF-01). A done task has none (AF-02).
+ */
+function TodayPart({ store, task }: { store: StoreApi<TaskEditState>; task: Task }) {
+  const saving = useStore(store, (state) => state.saving);
+  const setPlanned = useStore(store, (state) => state.setPlanned);
+  if (task.done) {
+    return null;
+  }
+  const today = localDate(new Date());
+  const offer = todayOffer(task, today);
+  return (
+    <section aria-label="Today" className="task-detail-section">
+      <h3>Today</h3>
+      {offer === null ? (
+        <p>Due today or overdue: it is on today already.</p>
+      ) : offer === 'remove' && task.plannedFor !== null ? (
+        <p>
+          {`${plannedText(task.plannedFor, today)}. `}
+          <button type="button" disabled={saving} onClick={() => void setPlanned(false)}>
+            Remove from today
+          </button>
+        </p>
+      ) : (
+        <button type="button" disabled={saving} onClick={() => void setPlanned(true)}>
+          Add to today
+        </button>
+      )}
+    </section>
+  );
+}
+
+/**
  * A task open from its card (UC-33 step 1): where it is, its details, saved together (step 2), its project picked to
  * move it to the end of that board's first column (step 3), its Repeat setting (UC-35), its checklist and its linked
  * notes, each change saved at once, and Delete, which puts it in the Trash on its own. Each refusal is said under its field (AF-01); what another
@@ -730,6 +766,7 @@ export function TaskDetail({
             <p className="task-detail-place">{`In ${place.projectName}, column ${place.columnName}.`}</p>
           )}
           {problem?.field === null ? <p role="alert">{problem.message}</p> : null}
+          <TodayPart store={store} task={task} />
           <DetailsForm key={task.id} store={store} task={task} />
           <Repeat store={store} task={task} />
           <Subtasks store={store} task={task} />

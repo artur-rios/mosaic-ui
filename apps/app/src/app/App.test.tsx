@@ -766,6 +766,8 @@ describe('The Today dashboard (UC-38)', () => {
         overdue: false,
       },
     ],
+    planned: [],
+    suggestions: [],
     recentNotes: [{ itemId: 'n1', path: 'Idea.md', title: 'Idea', changedAt: new Date(0) }],
     pinnedNotes: [],
   } as unknown as import('@mosaic/core').TodayView;

@@ -1,4 +1,11 @@
-import { changeRecord, type BoardWorkItems, type ColumnWorkItem, type ProjectWorkItems } from '@mosaic/core';
+import {
+  changeRecord,
+  localDate,
+  shiftDate,
+  type BoardWorkItems,
+  type ColumnWorkItem,
+  type ProjectWorkItems,
+} from '@mosaic/core';
 import { createEvent, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -285,6 +292,9 @@ describe('BoardScreen renaming its project (UC-29)', () => {
       moveProblem: null,
       moveTask: () => Promise.resolve(false),
       setTaskDone: () => Promise.resolve(false),
+      planningTask: false,
+      planProblem: null,
+      setTaskPlanned: () => Promise.resolve(false),
       forget: () => undefined,
     }));
     render(<BoardScreen store={store} projectKey="home" />);
@@ -600,6 +610,9 @@ describe('BoardScreen managing its columns (UC-30)', () => {
       moveProblem: null,
       moveTask: () => Promise.resolve(false),
       setTaskDone: () => Promise.resolve(false),
+      planningTask: false,
+      planProblem: null,
+      setTaskPlanned: () => Promise.resolve(false),
       forget: () => undefined,
     }));
 
@@ -1253,6 +1266,131 @@ describe('BoardScreen moving tasks (UC-34)', () => {
 
     // Assert
     expect(screen.getByRole('alert').textContent).toBe('The task cannot be moved right now. Try again.');
+  });
+});
+
+describe('BoardScreen planning tasks for today from their cards (UC-39)', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** Home's board on screen with its tasks `titles` in To do, once their cards show; answers their ids. */
+  async function homeWith(...titles: string[]) {
+    await device.projects.create({ kind: 'Normal', name: 'Home' });
+    const ids: string[] = [];
+    for (const title of titles) {
+      ids.push((await device.workItems.createTask({ project: 'home', title })).id);
+    }
+    const store = createBoardStore({ projects: () => device.projects, workItems: () => device.workItems, sync: null });
+    return {
+      store,
+      ids,
+      show: async () => {
+        render(<BoardScreen store={store} projectKey="home" />);
+        await screen.findByRole('article', { name: titles[0] });
+      },
+    };
+  }
+
+  function card(title: string) {
+    return screen.getByRole('article', { name: title });
+  }
+
+  it('given an open task, when its card adds it to today, then the card says it is planned and offers to remove it; removed, it offers to add again', async () => {
+    // Arrange
+    const { show } = await homeWith('Paint');
+    await show();
+
+    // Act
+    await userEvent.click(within(card('Paint')).getByRole('button', { name: 'Add to today: Paint' }));
+
+    // Assert
+    const remove = await within(card('Paint')).findByRole('button', { name: 'Remove from today: Paint' });
+    expect(card('Paint').textContent).toContain('Planned for today');
+    await userEvent.click(remove);
+    await within(card('Paint')).findByRole('button', { name: 'Add to today: Paint' });
+    expect(card('Paint').textContent).not.toContain('Planned');
+  });
+
+  it('given a card, when its today action is reached by keyboard, then Enter adds the task to today', async () => {
+    // Arrange
+    const { show } = await homeWith('Paint');
+    await show();
+    within(card('Paint')).getByRole('checkbox', { name: 'Done: Paint' }).focus();
+
+    // Act
+    await userEvent.tab();
+    const focused = document.activeElement?.getAttribute('aria-label');
+    await userEvent.keyboard('{Enter}');
+
+    // Assert
+    expect(focused).toBe('Add to today: Paint');
+    await within(card('Paint')).findByRole('button', { name: 'Remove from today: Paint' });
+  });
+
+  it('given tasks due today, overdue and done, when shown, then their cards offer no today action (AF-01, AF-02)', async () => {
+    // Arrange
+    const today = localDate(new Date());
+    const { ids, show } = await homeWith('Due', 'Overdue', 'Done', 'Later');
+    await device.workItems.editTask(ids[0] ?? '', { dueDate: today });
+    await device.workItems.editTask(ids[1] ?? '', { dueDate: shiftDate(today, -3) });
+    await device.workItems.planForToday(ids[2] ?? '');
+    await device.workItems.completeTask(ids[2] ?? '');
+    await device.workItems.editTask(ids[3] ?? '', { dueDate: shiftDate(today, 3) });
+
+    // Act
+    await show();
+
+    // Assert
+    for (const title of ['Due', 'Overdue', 'Done']) {
+      expect(within(card(title)).queryByRole('button', { name: /today/u })).toBeNull();
+    }
+    expect(within(card('Later')).getByRole('button', { name: 'Add to today: Later' })).toBeTruthy();
+  });
+
+  it('given a task planned on an earlier day, when shown, then its card says the day and offers to remove it', async () => {
+    // Arrange
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-07T12:00:00'));
+    const { ids, show } = await homeWith('Paint');
+    await device.workItems.planForToday(ids[0] ?? '');
+    vi.setSystemTime(new Date('2026-12-09T12:00:00'));
+
+    // Act
+    await show();
+
+    // Assert
+    expect(card('Paint').textContent).toContain('Planned Dec 7');
+    expect(within(card('Paint')).getByRole('button', { name: 'Remove from today: Paint' })).toBeTruthy();
+  });
+
+  it('given a refused plan, when shown, then the board says why as an alert', () => {
+    // Arrange
+    const store = createStore<BoardState>()(() => ({
+      ...createBoardStore({ projects: null, sync: null }).getState(),
+      available: true,
+      board: {
+        project: {
+          id: 'p',
+          kind: 'Normal',
+          name: 'Home',
+          key: 'home',
+          inbox: false,
+          contentKeyId: 'k',
+          createdAt: 0,
+          openWorkItems: 0,
+        },
+        view: null,
+        columns: [],
+      },
+      planProblem: 'The task is due today or overdue: it is on today already.',
+    }));
+
+    // Act
+    render(<BoardScreen store={store} projectKey="home" />);
+
+    // Assert
+    expect(screen.getByRole('alert').textContent).toBe('The task is due today or overdue: it is on today already.');
   });
 });
 

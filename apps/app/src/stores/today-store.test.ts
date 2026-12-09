@@ -1,11 +1,12 @@
-import { VaultLockedError, type Task, type Today, type TodayView } from '@mosaic/core';
+import { TaskAlreadyDueError, VaultLockedError, type Task, type Today, type TodayView } from '@mosaic/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FakeProjectsSync } from './testing/projects';
 import { createTodayStore } from './today-store';
 
 // UC-38 in the app: the dashboard's lists, read for the device's today, again when a sync brings other devices' changes
-// (live), and again when the day changes while it is open (AF-03).
+// (live), and again when the day changes while it is open (AF-03). UC-39: a task added to today or removed from it on the
+// dashboard, the lists read again after.
 
 const INBOX = {
   id: 'p1',
@@ -23,6 +24,8 @@ function viewOn(date: string): TodayView {
   return {
     date,
     due: [{ task: { id: 't1', title: 'Pay rent', dueDate: date } as Task, project: INBOX, overdue: false }],
+    planned: [],
+    suggestions: [],
     recentNotes: [],
     pinnedNotes: [],
   };
@@ -224,5 +227,147 @@ describe('today store (UC-38)', () => {
 
     // Assert
     expect(store.getState()).toMatchObject({ view: null, loadProblem: null });
+  });
+});
+
+describe('today store, planning (UC-39)', () => {
+  /** Work items that plan and unplan, counting what was asked; `refusal` refuses each. */
+  function fakeWorkItems(refusal?: Error) {
+    const asked: string[] = [];
+    const answer = (what: string) => (id: string) => {
+      asked.push(`${what} ${id}`);
+      return refusal === undefined ? Promise.resolve({ id } as Task) : Promise.reject(refusal);
+    };
+    return { asked, workItems: { planForToday: answer('plan'), removeFromToday: answer('remove') } };
+  }
+
+  it.each([
+    [true, 'plan t2'],
+    [false, 'remove t2'],
+  ])(
+    'given the dashboard, when a task is set planned %s, then it is asked, the lists read again and the change told',
+    async (planned, expected) => {
+      // Arrange
+      const { service, reads } = fakeToday();
+      const { asked, workItems } = fakeWorkItems();
+      const onPlanned = vi.fn();
+      const store = createTodayStore({ today: () => service, workItems: () => workItems, onPlanned, sync: null });
+      await store.getState().load();
+
+      // Act
+      const done = await store.getState().setPlanned('t2', planned);
+
+      // Assert
+      expect(done).toBe(true);
+      expect(asked).toEqual([expected]);
+      expect(reads).toHaveBeenCalledTimes(2);
+      expect(onPlanned).toHaveBeenCalledTimes(1);
+      expect(store.getState()).toMatchObject({ planning: null, planProblem: null });
+    },
+  );
+
+  it('given a refusal, when a task is added to today, then the refusal is said and the lists read again', async () => {
+    // Arrange
+    const { service, reads } = fakeToday();
+    const { workItems } = fakeWorkItems(new TaskAlreadyDueError());
+    const store = createTodayStore({ today: () => service, workItems: () => workItems, sync: null });
+    await store.getState().load();
+
+    // Act
+    const done = await store.getState().setPlanned('t2', true);
+
+    // Assert
+    expect(done).toBe(false);
+    expect(store.getState().planProblem).toBe('The task is due today or overdue: it is on today already.');
+    expect(reads).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    [new VaultLockedError(), "The vault's keys are not on this device: unlock the vault to plan a task."],
+    [new Error('disk'), 'The task cannot be planned right now. Try again.'],
+  ])('given a failure, when a task is added to today, then it says so', async (error, message) => {
+    // Arrange
+    const { service } = fakeToday();
+    const { workItems } = fakeWorkItems(error);
+    const store = createTodayStore({ today: () => service, workItems: () => workItems, sync: null });
+
+    // Act
+    await store.getState().setPlanned('t2', true);
+
+    // Assert
+    expect(store.getState().planProblem).toBe(message);
+  });
+
+  it('given a change being made, when another is asked, then it waits for none and is not made', async () => {
+    // Arrange
+    const { service } = fakeToday();
+    const asked: string[] = [];
+    let finish: () => void = () => undefined;
+    const workItems = {
+      planForToday: (id: string) => {
+        asked.push(id);
+        return new Promise<Task>((resolve) => {
+          finish = () => {
+            resolve({ id } as Task);
+          };
+        });
+      },
+      removeFromToday: () => Promise.reject(new Error('not asked')),
+    };
+    const store = createTodayStore({ today: () => service, workItems: () => workItems, sync: null });
+
+    // Act
+    const first = store.getState().setPlanned('t1', true);
+    const second = await store.getState().setPlanned('t2', true);
+    const during = store.getState().planning;
+    finish();
+    await first;
+
+    // Assert
+    expect(second).toBe(false);
+    expect(during).toBe('t1');
+    expect(asked).toEqual(['t1']);
+  });
+
+  it('given no work items here, when a task is added to today, then nothing is done', async () => {
+    // Arrange
+    const { service } = fakeToday();
+    const store = createTodayStore({ today: () => service, sync: null });
+
+    // Act
+    const done = await store.getState().setPlanned('t2', true);
+
+    // Assert
+    expect(done).toBe(false);
+  });
+
+  it('given the dashboard read, when refreshed, then it is read again; given it never was, then it is not', async () => {
+    // Arrange
+    const { service, reads } = fakeToday();
+    const store = createTodayStore({ today: () => service, sync: null });
+
+    // Act
+    await store.getState().refresh();
+    const unread = reads.mock.calls.length;
+    await store.getState().load();
+    await store.getState().refresh();
+
+    // Assert
+    expect(unread).toBe(0);
+    expect(reads).toHaveBeenCalledTimes(2);
+  });
+
+  it('given a refusal said, when forgotten, then it is no longer said', async () => {
+    // Arrange
+    const { service } = fakeToday();
+    const { workItems } = fakeWorkItems(new TaskAlreadyDueError());
+    const store = createTodayStore({ today: () => service, workItems: () => workItems, sync: null });
+    await store.getState().setPlanned('t2', true);
+
+    // Act
+    store.getState().forget();
+
+    // Assert
+    expect(store.getState().planProblem).toBeNull();
   });
 });

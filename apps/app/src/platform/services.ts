@@ -181,8 +181,8 @@ export interface AppServices {
    */
   readonly workItems: (() => WorkItems) | null;
   /**
-   * The Today dashboard's lists (UC-38): the work items due today or overdue, and the recent and pinned notes. None
-   * without a server, as the projects and the notes.
+   * The Today dashboard's lists (UC-38): the work items due today or overdue, those planned for today and the
+   * suggestions (UC-39), and the recent and pinned notes. None without a server, as the projects and the notes.
    */
   readonly today: (() => Today) | null;
   /** Opens the vault's file at `path` with the system (UC-23 AF-03); null where the platform cannot. */

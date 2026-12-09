@@ -4,13 +4,14 @@ import {
   PROJECT_KIND,
   WORK_ITEM_KIND,
   writeBoardColumnRecord,
+  localDate,
   writeProjectRecord,
   type BoardWorkItems,
   type ColumnWorkItem,
   type ProjectWorkItems,
 } from '@mosaic/core';
 import { PROJECT_A_KEY_ID } from '@mosaic/core/testing';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createBoardStore } from './board-store';
 import { FakeProjectsSync, projectsDevice, type ProjectsDevice } from './testing/projects';
@@ -930,6 +931,107 @@ describe('the board store moving its tasks (UC-34)', () => {
     // Assert
     expect(opened).toBeNull();
     expect(store.getState()).toMatchObject({ taskMoved: null, moveProblem: null });
+  });
+});
+
+describe('the board store planning its tasks for today (UC-39)', () => {
+  async function homeWith(...titles: string[]) {
+    await device.projects.create({ kind: 'Normal', name: 'Home' });
+    const ids: string[] = [];
+    for (const title of titles) {
+      ids.push((await device.workItems.createTask({ project: 'home', title })).id);
+    }
+    const onPlanned = vi.fn();
+    const store = createBoardStore({
+      projects: () => device.projects,
+      workItems: () => device.workItems,
+      sync,
+      onPlanned,
+    });
+    await store.getState().open('home');
+    return { store, ids, onPlanned };
+  }
+
+  function planOf(store: ReturnType<typeof createBoardStore>, id: string): string | null | undefined {
+    return [...store.getState().tasks.values()].flat().find((task) => task.id === id)?.plannedFor;
+  }
+
+  it('given a task, when it is added to today and removed, then the board shows its plan each time, and says it changed', async () => {
+    // Arrange
+    const { store, ids, onPlanned } = await homeWith('Paint');
+    const id = ids[0] ?? '';
+
+    // Act
+    const added = await store.getState().setTaskPlanned(id, true);
+    const planned = planOf(store, id);
+    const removed = await store.getState().setTaskPlanned(id, false);
+
+    // Assert
+    expect([added, removed]).toEqual([true, true]);
+    expect(planned).toBe(localDate(new Date()));
+    expect(planOf(store, id)).toBeNull();
+    expect(onPlanned).toHaveBeenCalledTimes(2);
+    expect(store.getState()).toMatchObject({ planningTask: false, planProblem: null });
+  });
+
+  it('given a task due today, when it is added to today, then it says why not (AF-01), and a later change clears it', async () => {
+    // Arrange
+    const { store, ids, onPlanned } = await homeWith('Pay rent', 'Paint');
+    await device.workItems.editTask(ids[0] ?? '', { dueDate: localDate(new Date()) });
+
+    // Act
+    const added = await store.getState().setTaskPlanned(ids[0] ?? '', true);
+    const problem = store.getState().planProblem;
+    await store.getState().setTaskPlanned(ids[1] ?? '', true);
+
+    // Assert
+    expect(added).toBe(false);
+    expect(problem).toBe('The task is due today or overdue: it is on today already.');
+    expect(store.getState().planProblem).toBeNull();
+    expect(onPlanned).toHaveBeenCalledTimes(1);
+  });
+
+  it('given a locked vault, when a task is added to today, then it asks to unlock first', async () => {
+    // Arrange
+    const { store, ids } = await homeWith('Paint');
+    await device.storage.delete('mosaic.vault-keys');
+
+    // Act
+    await store.getState().setTaskPlanned(ids[0] ?? '', true);
+
+    // Assert
+    expect(store.getState().planProblem).toBe(
+      "The vault's keys are not on this device: unlock the vault to plan a task.",
+    );
+  });
+
+  it('given no board open, when a task is added to today, then nothing happens', async () => {
+    // Arrange
+    const closed = createBoardStore({ projects: () => device.projects, workItems: () => device.workItems, sync });
+
+    // Act
+    const added = await closed.getState().setTaskPlanned('t', true);
+
+    // Assert
+    expect(added).toBe(false);
+  });
+
+  it('given a refusal said, when another board opens or the board is forgotten, then it is said no more', async () => {
+    // Arrange
+    const { store, ids } = await homeWith('Paint');
+    await device.projects.create({ kind: 'Normal', name: 'Garden' });
+    await store.getState().setTaskPlanned(ids[0] ?? '', false);
+
+    // Act
+    const said = store.getState().planProblem;
+    await store.getState().open('garden');
+    const opened = store.getState().planProblem;
+    store.getState().forget();
+
+    // Assert
+    expect(said).toBe('The task is not planned for today: there is nothing to remove.');
+    expect(opened).toBeNull();
+    expect(store.getState().planProblem).toBeNull();
   });
 });
 

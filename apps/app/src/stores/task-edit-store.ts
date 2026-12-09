@@ -63,6 +63,11 @@ export interface TaskEditState {
    * Answers whether it was saved.
    */
   repeat: (rule: Recurrence | null) => Promise<boolean>;
+  /**
+   * Adds the task open to today, or removes it (UC-39 steps 1 to 3); a refusal is said of the task. Answers whether it was
+   * done.
+   */
+  setPlanned: (planned: boolean) => Promise<boolean>;
   /** Deletes the task open to the Trash (with UC-50), where it is an entry of its own; answers whether it was. */
   remove: () => Promise<boolean>;
   /** A field changed or the refusal was read: it is no longer said. */
@@ -248,6 +253,12 @@ export function createTaskEditStore({
 
       async repeat(rule) {
         return (await changing((service, id) => service.setRecurrence(id, rule))) !== null;
+      },
+
+      async setPlanned(planned) {
+        return (
+          (await changing((service, id) => (planned ? service.planForToday(id) : service.removeFromToday(id)))) !== null
+        );
       },
 
       async remove() {

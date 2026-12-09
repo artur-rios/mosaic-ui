@@ -1,4 +1,4 @@
-import type { DueTask, PinnedNote, RecentNote } from '@mosaic/core';
+import type { DueTask, PinnedNote, PlannedTask, RecentNote, SuggestedTask } from '@mosaic/core';
 import { useEffect } from 'react';
 import { Link } from 'react-router';
 import { useStore } from 'zustand';
@@ -8,6 +8,7 @@ import type { HomeState } from '../stores/home-store';
 import type { TodayState } from '../stores/today-store';
 import { DeviceStatus, HomeScreen } from './HomeScreen';
 import { DRAWINGS_PATH, PROJECTS_PATH, projectTaskPathOf } from './paths';
+import { shortDay } from './TaskForm';
 
 // The app speaks English: its dates read the same on every device. Today's date is a day of the calendar, in no time
 // zone, so it is written at noon UTC and read back in UTC.
@@ -40,6 +41,55 @@ function DueItem({ due }: { due: DueTask }) {
       </Link>
     </li>
   );
+}
+
+/**
+ * A task listed with its project and what it says of it (UC-39), the whole a link to its board with it open, and the
+ * action that adds it to today or removes it.
+ */
+function PlanItem({
+  task,
+  project,
+  said,
+  action,
+  busy,
+  onAction,
+}: {
+  task: PlannedTask['task'];
+  project: PlannedTask['project'];
+  said: string | null;
+  action: 'Add to today' | 'Remove from today';
+  busy: boolean;
+  onAction: () => void;
+}) {
+  const parts = [project.name, ...(said === null ? [] : [said])];
+  return (
+    <li className="today-task">
+      <Link to={projectTaskPathOf(project.key, task.id)} aria-label={[task.title, ...parts].join(', ')}>
+        <span className="today-task-title">{task.title}</span>
+        <span className="today-task-meta">{parts.join(' · ')}</span>
+      </Link>
+      <button
+        type="button"
+        className="today-task-plan"
+        aria-label={`${action}: ${task.title}`}
+        disabled={busy}
+        onClick={onAction}
+      >
+        {action}
+      </button>
+    </li>
+  );
+}
+
+/** What a planned task says: the day it was planned on, when earlier than today. */
+function plannedSaid({ task, earlier }: PlannedTask): string | null {
+  return earlier && task.plannedFor !== null ? `planned ${shortDay(task.plannedFor)}` : null;
+}
+
+/** Why a task is suggested: its start date came, or it is due soon. */
+function suggestedSaid({ reason, date }: SuggestedTask): string {
+  return `${reason === 'started' ? 'started' : 'due'} ${shortDay(date)}`;
 }
 
 /** The folder a note is in, for telling two notes of one title apart; empty at the top of the vault. */
@@ -102,8 +152,11 @@ export interface TodayScreenProps {
  * The Today dashboard (UC-38, FR-TD-01): what the app opens on once the vault is unlocked. Each part is a headed region
  * of its own, so the use cases after it add theirs beside the others:
  *
- * - due today and overdue (FR-TD-02); the work items planned for today come after it with UC-39, which also offers to
- *   plan one on a clear day (AF-01), and the open issues of milestones due with UC-61 and UC-65;
+ * - due today and overdue (FR-TD-02), saying the day is clear when nothing is due or planned (AF-01); the open issues
+ *   of milestones due come with UC-61 and UC-65;
+ * - planned for today (UC-39, FR-TD-03): the open work items planned for today or an earlier day, each removed from
+ *   today in one action (FR-TD-05); and the suggestions, open tasks started or due soon, each added to today in one
+ *   action (FR-TD-04), which is what a clear day offers (AF-01);
  * - today's events (FR-TD-06) go after those, with UC-41 and UC-43;
  * - the notes, pinned and recent, and a new note (FR-TD-07);
  * - the links (FR-TD-08), where UC-40 adds the calendar and UC-45 the Pomodoro view, and the Focus button goes beside
@@ -120,6 +173,9 @@ export function TodayScreen({ store, home, version, onOpenNote, onNewNote }: Tod
   const load = useStore(store, (state) => state.load);
   const checkDay = useStore(store, (state) => state.checkDay);
   const watchDay = useStore(store, (state) => state.watchDay);
+  const planning = useStore(store, (state) => state.planning);
+  const planProblem = useStore(store, (state) => state.planProblem);
+  const setPlanned = useStore(store, (state) => state.setPlanned);
 
   useEffect(() => {
     void load();
@@ -158,7 +214,7 @@ export function TodayScreen({ store, home, version, onOpenNote, onNewNote }: Tod
           <section aria-labelledby="today-due-heading" className="today-section">
             <h2 id="today-due-heading">Due today and overdue</h2>
             {view.due.length === 0 ? (
-              <p>Nothing is due: the day is clear.</p>
+              <p>{view.planned.length === 0 ? 'Nothing is due or planned: the day is clear.' : 'Nothing is due.'}</p>
             ) : (
               <ul className="today-tasks">
                 {view.due.map((due) => (
@@ -167,6 +223,43 @@ export function TodayScreen({ store, home, version, onOpenNote, onNewNote }: Tod
               </ul>
             )}
           </section>
+          {planProblem === null ? null : <p role="alert">{planProblem}</p>}
+          {view.planned.length === 0 ? null : (
+            <section aria-labelledby="today-planned-heading" className="today-section">
+              <h2 id="today-planned-heading">Planned for today</h2>
+              <ul className="today-tasks">
+                {view.planned.map((planned) => (
+                  <PlanItem
+                    key={planned.task.id}
+                    task={planned.task}
+                    project={planned.project}
+                    said={plannedSaid(planned)}
+                    action="Remove from today"
+                    busy={planning !== null}
+                    onAction={() => void setPlanned(planned.task.id, false)}
+                  />
+                ))}
+              </ul>
+            </section>
+          )}
+          {view.suggestions.length === 0 ? null : (
+            <section aria-labelledby="today-suggestions-heading" className="today-section">
+              <h2 id="today-suggestions-heading">Suggestions</h2>
+              <ul className="today-tasks">
+                {view.suggestions.map((suggested) => (
+                  <PlanItem
+                    key={suggested.task.id}
+                    task={suggested.task}
+                    project={suggested.project}
+                    said={suggestedSaid(suggested)}
+                    action="Add to today"
+                    busy={planning !== null}
+                    onAction={() => void setPlanned(suggested.task.id, true)}
+                  />
+                ))}
+              </ul>
+            </section>
+          )}
           {view.recentNotes === null || view.pinnedNotes === null ? null : (
             <section aria-labelledby="today-notes-heading" className="today-section">
               <h2 id="today-notes-heading">Notes</h2>

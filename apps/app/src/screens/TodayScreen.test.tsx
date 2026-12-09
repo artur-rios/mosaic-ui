@@ -12,7 +12,8 @@ import { TodayScreen } from './TodayScreen';
 
 // UC-38 on screen: the dashboard's sections, each a headed region; the due tasks, the overdue marked in words, each
 // opening on its board; the clear day (AF-01); the notes, pinned and recent, and a new note; the links; the device's
-// status; and the lists read again when the day changes (AF-03).
+// status; and the lists read again when the day changes (AF-03). UC-39: the planned tasks after the due ones, an earlier
+// day's plan said, each removed from today; the suggestions, each added to today, after the clear day.
 
 const INBOX = {
   id: 'p1',
@@ -26,8 +27,12 @@ const INBOX = {
 };
 const HOME = { ...INBOX, id: 'p2', name: 'Home', key: 'home', inbox: false };
 
-function task(id: string, title: string, dueDate: string, dueTime: string | null = null): Task {
+function task(id: string, title: string, dueDate: string | null, dueTime: string | null = null): Task {
   return { id, title, dueDate, dueTime } as Task;
+}
+
+function plannedTask(id: string, title: string, plannedFor: string): Task {
+  return { ...task(id, title, null), plannedFor };
 }
 
 const RECENT: RecentNote[] = [
@@ -42,6 +47,14 @@ const VIEW: TodayView = {
     { task: task('t1', 'Fix the tap', '2026-12-01', '18:00'), project: HOME, overdue: true },
     { task: task('t2', 'Pay rent', '2026-12-08'), project: INBOX, overdue: false },
   ],
+  planned: [
+    { task: plannedTask('t3', 'Sort the post', '2026-12-07'), project: HOME, earlier: true },
+    { task: plannedTask('t4', 'Call mum', '2026-12-08'), project: INBOX, earlier: false },
+  ],
+  suggestions: [
+    { task: task('t5', 'Paint the hall', null), project: HOME, reason: 'started', date: '2026-12-07' },
+    { task: task('t6', 'Book flights', '2026-12-11'), project: INBOX, reason: 'due', date: '2026-12-11' },
+  ],
   recentNotes: RECENT,
   pinnedNotes: PINNED,
 };
@@ -50,11 +63,20 @@ function show({
   view = VIEW,
   loadProblem = null,
   available = true,
-}: { view?: TodayView | null; loadProblem?: TodayProblem | null; available?: boolean } = {}) {
+  planning = null,
+  planProblem = null,
+}: {
+  view?: TodayView | null;
+  loadProblem?: TodayProblem | null;
+  available?: boolean;
+  planning?: string | null;
+  planProblem?: string | null;
+} = {}) {
   const load = vi.fn(() => Promise.resolve());
   const checkDay = vi.fn();
   const stopWatching = vi.fn();
   const watchDay = vi.fn(() => stopWatching);
+  const setPlanned = vi.fn<(taskId: string, planned: boolean) => Promise<boolean>>(() => Promise.resolve(true));
   const store = createStore<TodayState>()(() => ({
     available,
     view,
@@ -62,6 +84,10 @@ function show({
     load,
     checkDay,
     watchDay,
+    refresh: vi.fn(() => Promise.resolve()),
+    planning,
+    planProblem,
+    setPlanned,
     forget: vi.fn(),
   }));
   const checkServer = vi.fn(() => Promise.resolve());
@@ -88,7 +114,18 @@ function show({
     { initialEntries: [VAULT_HOME_PATH] },
   );
   const view_ = render(<RouterProvider router={router} />);
-  return { load, checkDay, watchDay, stopWatching, onOpenNote, onNewNote, router, checkServer, unmount: view_.unmount };
+  return {
+    load,
+    checkDay,
+    watchDay,
+    stopWatching,
+    onOpenNote,
+    onNewNote,
+    router,
+    checkServer,
+    setPlanned,
+    unmount: view_.unmount,
+  };
 }
 
 function region(name: string) {
@@ -146,13 +183,125 @@ describe('TodayScreen (UC-38)', () => {
     expect(screen.getByRole('heading', { name: 'Board' })).toBeTruthy();
   });
 
-  it('given nothing due, when shown, then it says the day is clear (AF-01)', () => {
+  it('given nothing due or planned, when shown, then it says the day is clear, and the suggestions follow (AF-01)', () => {
+    // Act
+    show({ view: { ...VIEW, due: [], planned: [] } });
+
+    // Assert
+    const due = region('Due today and overdue');
+    expect(within(due).getByText('Nothing is due or planned: the day is clear.')).toBeTruthy();
+    expect(within(due).queryByRole('list')).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Planned for today' })).toBeNull();
+    expect(due.compareDocumentPosition(region('Suggestions')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('given nothing due but tasks planned, when shown, then the due part says only that nothing is due', () => {
     // Act
     show({ view: { ...VIEW, due: [] } });
 
     // Assert
-    expect(within(region('Due today and overdue')).getByText('Nothing is due: the day is clear.')).toBeTruthy();
-    expect(within(region('Due today and overdue')).queryByRole('list')).toBeNull();
+    expect(within(region('Due today and overdue')).getByText('Nothing is due.')).toBeTruthy();
+  });
+
+  it('given due tasks, when shown, then they offer no plan to add or remove', () => {
+    // Act
+    show();
+
+    // Assert
+    expect(within(region('Due today and overdue')).queryByRole('button')).toBeNull();
+  });
+
+  it('given planned tasks, when shown, then they come after the due ones, each with its project, an earlier day’s plan said', () => {
+    // Act
+    show();
+
+    // Assert
+    const planned = region('Planned for today');
+    expect(
+      region('Due today and overdue').compareDocumentPosition(planned) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      within(planned)
+        .getAllByRole('link')
+        .map((link) => [link.textContent, link.getAttribute('aria-label')]),
+    ).toEqual([
+      ['Sort the postHome · planned Dec 7', 'Sort the post, Home, planned Dec 7'],
+      ['Call mumInbox', 'Call mum, Inbox'],
+    ]);
+  });
+
+  it('given a planned task, when followed, then its board opens with it', async () => {
+    // Arrange
+    const { router } = show();
+
+    // Act
+    await userEvent.click(within(region('Planned for today')).getByRole('link', { name: /^Sort the post/u }));
+
+    // Assert
+    expect(`${router.state.location.pathname}${router.state.location.search}`).toBe(projectTaskPathOf('home', 't3'));
+  });
+
+  it('given a planned task, when removed from today, then its plan is removed (step 3)', async () => {
+    // Arrange
+    const { setPlanned } = show();
+
+    // Act
+    await userEvent.click(
+      within(region('Planned for today')).getByRole('button', { name: 'Remove from today: Call mum' }),
+    );
+
+    // Assert
+    expect(setPlanned.mock.calls).toEqual([['t4', false]]);
+  });
+
+  it('given suggestions, when shown, then each says its project and why, and adds it to today (step 1)', async () => {
+    // Arrange
+    const { setPlanned } = show();
+    const suggestions = region('Suggestions');
+
+    // Act
+    await userEvent.click(within(suggestions).getByRole('button', { name: 'Add to today: Book flights' }));
+
+    // Assert
+    expect(
+      within(suggestions)
+        .getAllByRole('link')
+        .map((link) => [link.textContent, link.getAttribute('aria-label')]),
+    ).toEqual([
+      ['Paint the hallHome · started Dec 7', 'Paint the hall, Home, started Dec 7'],
+      ['Book flightsInbox · due Dec 11', 'Book flights, Inbox, due Dec 11'],
+    ]);
+    expect(setPlanned.mock.calls).toEqual([['t6', true]]);
+  });
+
+  it('given no planned tasks and no suggestions, when shown, then neither part shows', () => {
+    // Act
+    show({ view: { ...VIEW, planned: [], suggestions: [] } });
+
+    // Assert
+    expect(screen.queryByRole('region', { name: 'Planned for today' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Suggestions' })).toBeNull();
+  });
+
+  it('given a plan being changed, when shown, then the plan actions wait', () => {
+    // Act
+    show({ planning: 't4' });
+
+    // Assert
+    for (const button of [
+      ...within(region('Planned for today')).getAllByRole('button'),
+      ...within(region('Suggestions')).getAllByRole('button'),
+    ]) {
+      expect((button as HTMLButtonElement).disabled).toBe(true);
+    }
+  });
+
+  it('given a plan change refused, when shown, then the refusal is said', () => {
+    // Act
+    show({ planProblem: 'The task is due today or overdue: it is on today already.' });
+
+    // Assert
+    expect(screen.getByRole('alert').textContent).toBe('The task is due today or overdue: it is on today already.');
   });
 
   it('given pinned and recent notes, when shown, then each list has them, by title, opening each', async () => {
