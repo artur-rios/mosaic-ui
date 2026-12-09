@@ -119,7 +119,7 @@ test("given a forgotten passphrase, when the User recovers the vault with the re
   });
   expect(leaked).toHaveLength(0);
   await page.getByRole('link', { name: 'Go to your vault' }).click();
-  await expect(page.getByRole('heading', { name: 'Mosaic' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Today', level: 1 })).toBeVisible();
   // The device holds the keys now: the passphrase is not asked (FR-VK-08).
   await page.goto('/vault/unlock');
   await expect(page).toHaveURL(/\/$/u);
@@ -127,7 +127,7 @@ test("given a forgotten passphrase, when the User recovers the vault with the re
   await enterPassphrase(page, FORGOTTEN);
   await expect(page.getByText('This passphrase does not open the vault.', { exact: false })).toBeVisible(KEYS_MADE);
   await enterPassphrase(page, NEW_PASSPHRASE);
-  await expect(page.getByRole('heading', { name: 'Mosaic' })).toBeVisible(KEYS_MADE);
+  await expect(page.getByRole('heading', { name: 'Today', level: 1 })).toBeVisible(KEYS_MADE);
 });
 
 test('given a recovery key that is not one, or not this vault’s, or no connection, when the User recovers the vault, then the app says so, nothing changes, and the passphrase still unlocks (AF-01, AF-03)', async ({
@@ -162,5 +162,5 @@ test('given a recovery key that is not one, or not this vault’s, or no connect
   // Nothing changed: the passphrase still unlocks.
   await page.getByRole('link', { name: 'Unlock with the passphrase' }).click();
   await enterPassphrase(page, FORGOTTEN);
-  await expect(page.getByRole('heading', { name: 'Mosaic' })).toBeVisible(KEYS_MADE);
+  await expect(page.getByRole('heading', { name: 'Today', level: 1 })).toBeVisible(KEYS_MADE);
 });

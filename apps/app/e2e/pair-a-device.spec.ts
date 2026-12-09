@@ -79,7 +79,7 @@ test("given a full device showing a code, when a new browser types it and is app
   // Assert
   await expect(page.getByText('is approved as a full device', { exact: false })).toBeVisible();
   await expect(second.page).toHaveURL(/\/$/u, CLAIMED);
-  await expect(second.page.getByRole('heading', { name: 'Mosaic' })).toBeVisible();
+  await expect(second.page.getByRole('heading', { name: 'Today', level: 1 })).toBeVisible();
   await expect(second.page.getByRole('link', { name: 'Account' })).toBeVisible();
   // It holds the vault's keys: the passphrase is not asked (FR-VK-08).
   await second.page.goto('/vault/unlock');

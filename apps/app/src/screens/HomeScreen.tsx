@@ -33,8 +33,11 @@ export interface HomeScreenProps {
   store: StoreApi<HomeState>;
 }
 
-/** The foundation's home screen: the app's version and whether its server answers, until Today replaces it. */
-export function HomeScreen({ version, store }: HomeScreenProps) {
+/**
+ * The app's version, whether its server answers and whether the data on this device opened: on the home screen, and in
+ * the Today dashboard's own section about this device (UC-38).
+ */
+export function DeviceStatus({ version, store }: HomeScreenProps) {
   const server = useStore(store, (state) => state.server);
   const localData = useStore(store, (state) => state.localData);
   const checkServer = useStore(store, (state) => state.checkServer);
@@ -44,8 +47,7 @@ export function HomeScreen({ version, store }: HomeScreenProps) {
   }, [checkServer]);
 
   return (
-    <section className="home">
-      <h1>Mosaic</h1>
+    <>
       <p>Version {version}</p>
       <p role="status" aria-label="Server" aria-live="polite">
         {describeServer(server)}
@@ -58,6 +60,19 @@ export function HomeScreen({ version, store }: HomeScreenProps) {
           Check again
         </button>
       ) : null}
+    </>
+  );
+}
+
+/**
+ * The home screen of a device without the vault's keys, signed out or locked: the app's version and whether its server
+ * answers. Once the vault is unlocked, the Today dashboard is the home (UC-38).
+ */
+export function HomeScreen({ version, store }: HomeScreenProps) {
+  return (
+    <section className="home">
+      <h1>Mosaic</h1>
+      <DeviceStatus version={version} store={store} />
     </section>
   );
 }

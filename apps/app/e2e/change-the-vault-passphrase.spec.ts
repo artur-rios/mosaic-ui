@@ -36,7 +36,7 @@ async function enterPassphrase(page: Page, passphrase: string) {
 async function unlockedOnTheChangeScreen(page: Page, email: string) {
   await signIn(page, email);
   await enterPassphrase(page, PASSPHRASE);
-  await expect(page.getByRole('heading', { name: 'Mosaic' })).toBeVisible(KEYS_MADE);
+  await expect(page.getByRole('heading', { name: 'Today', level: 1 })).toBeVisible(KEYS_MADE);
   await page.getByRole('link', { name: 'Account', exact: true }).click();
   await page
     .getByRole('navigation', { name: 'Account' })
@@ -94,7 +94,7 @@ test('given an unlocked device, when the User changes the passphrase, then the n
   await enterPassphrase(page, PASSPHRASE);
   await expect(page.getByText('This passphrase does not open the vault.', { exact: false })).toBeVisible(KEYS_MADE);
   await enterPassphrase(page, NEW_PASSPHRASE);
-  await expect(page.getByRole('heading', { name: 'Mosaic' })).toBeVisible(KEYS_MADE);
+  await expect(page.getByRole('heading', { name: 'Today', level: 1 })).toBeVisible(KEYS_MADE);
 });
 
 test('given a wrong current passphrase, when the User changes the passphrase, then the app says so, nothing changes, and the old passphrase still unlocks (AF-01)', async ({
@@ -113,5 +113,5 @@ test('given a wrong current passphrase, when the User changes the passphrase, th
   await expect(page.getByLabel('Current vault passphrase', { exact: true })).toHaveAttribute('aria-invalid', 'true');
   await signOutAndBackIn(page, email);
   await enterPassphrase(page, PASSPHRASE);
-  await expect(page.getByRole('heading', { name: 'Mosaic' })).toBeVisible(KEYS_MADE);
+  await expect(page.getByRole('heading', { name: 'Today', level: 1 })).toBeVisible(KEYS_MADE);
 });

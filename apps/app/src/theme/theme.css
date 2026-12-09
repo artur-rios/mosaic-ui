@@ -1109,3 +1109,91 @@ button:disabled {
 .task-card-repeat {
   font-size: 1rem;
 }
+
+/* The Today dashboard (UC-38): one section under another, each headed, the overdue marked in words and in bold. */
+.today {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  max-width: 48rem;
+}
+
+.today h1 {
+  margin-bottom: 0;
+}
+
+.today-date {
+  margin: 0;
+  color: var(--mosaic-muted);
+}
+
+.today-section {
+  background: var(--mosaic-surface);
+  border: 1px solid var(--mosaic-border);
+  border-radius: 0.5rem;
+  padding: 0.75rem 1rem;
+}
+
+.today-section h2 {
+  margin-top: 0;
+  font-size: 1.15rem;
+}
+
+.today-tasks,
+.today-notes-list ul,
+.drawings-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.today-task a {
+  display: flex;
+  flex-direction: column;
+  text-decoration: none;
+  color: inherit;
+}
+
+.today-task-title {
+  color: var(--mosaic-accent);
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+}
+
+.today-task-meta,
+.today-note-folder {
+  color: var(--mosaic-muted);
+  font-size: 0.9rem;
+}
+
+.today-task-overdue .today-task-meta {
+  font-weight: 700;
+  color: var(--mosaic-text);
+}
+
+.today-notes-list h3 {
+  font-size: 1rem;
+  margin: 0.75rem 0 0.25rem;
+}
+
+.today-note-folder {
+  margin-left: 0.5rem;
+}
+
+.today-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
+.today-device {
+  font-size: 0.9rem;
+  color: var(--mosaic-muted);
+}
+
+.today-device p {
+  margin: 0.25rem 0;
+}

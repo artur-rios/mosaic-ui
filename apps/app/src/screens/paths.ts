@@ -10,7 +10,7 @@ export const VAULT_SETUP_PATH = '/vault/new';
 /** Where a signed-in device whose account has a vault goes next: unlocking it (UC-10). */
 export const UNLOCK_VAULT_PATH = '/vault/unlock';
 
-/** Where a device that holds the vault's keys goes: the vault's home, the home screen until Today replaces it (UC-38). */
+/** Where a device that holds the vault's keys goes: the vault's home, the Today dashboard (UC-38, FR-TD-01). */
 export const VAULT_HOME_PATH = '/';
 
 /** Where a forgotten password is reset from: asking for the email with the link (UC-04). */
@@ -45,6 +45,9 @@ export const NOTES_PATH = '/notes';
 
 /** A drawing open in the canvas (UC-26, FR-DG-05): its vault path in `?path=`. */
 export const DRAWING_PATH = '/drawing';
+
+/** The vault's drawings (UC-38, FR-TD-08: the dashboard links to them), each opening in the canvas. */
+export const DRAWINGS_PATH = '/drawings';
 
 /** The canvas route of the drawing at a vault path. */
 export function drawingPathOf(path: string): string {
