@@ -1,6 +1,7 @@
 import { MosaicError } from '../errors';
 import type { DeletedPermanently } from '../notes/notes';
 import { systemClock, type Clock } from '../platform/clock';
+import { daysBetween, WEEKDAYS } from '../projects/recurrence';
 import { isCalendarDate, isTimeOfDay } from '../projects/task-fields';
 import { ItemChangedError, type ItemChangeInput, type PermanentDeletion } from '../sync/sync-engine';
 import type { LocalItem } from '../sync/sync-items';
@@ -21,6 +22,7 @@ import {
   type EventRecord,
 } from './event-records';
 import {
+  firstDayOf,
   occurrencesOf,
   readRepeatChoice,
   repeatRule,
@@ -472,7 +474,7 @@ export class Events {
       const when = this.whenOf(record.when, changes, zone);
       values.when = when;
       Object.assign(values, this.placeAndNotes(changes));
-      let { repeat } = record;
+      let repeat = movedWeekdays(record, when, zone);
       if (changes.repeat === null) {
         repeat = null;
       } else if (changes.repeat !== undefined) {
@@ -488,6 +490,37 @@ export class Events {
         Object.assign(written, this.droppedExceptions(record, when, repeat, zone));
       }
       return written;
+    });
+  }
+
+  /**
+   * Changes the whole repeating event `id` from its occurrence `key`, as the User saw and changed it (AF-03, "the whole
+   * series"): as `edit` does, but times given are the occurrence's, and the series moves as much: to the same time of
+   * day, as many days later or earlier, lasting as long. EventOccurrenceNotFoundError when the event has no such
+   * occurrence; EventNotFoundError without it.
+   */
+  async editSeriesFrom(id: string, key: string, changes: EditEvent): Promise<CalendarEvent> {
+    const timed = [changes.allDay, changes.date, changes.start, changes.end].some((each) => each !== undefined);
+    const held = await this.heldOne(id);
+    const occurrence = this.resolvedAt(held, key);
+    if (!timed) {
+      return this.edit(id, changes);
+    }
+    const zone = this.zone();
+    const moved = this.whenOf(occurrence.when, changes, zone);
+    const shift = daysBetween(firstDayOf(occurrence.when, zone), firstDayOf(moved, zone));
+    const day = shiftDay(firstDayOf(held.record.when, zone), shift);
+    if (moved.allDay) {
+      return this.edit(id, { ...changes, allDay: true, date: day, start: undefined, end: undefined });
+    }
+    const start = zonedInstant(day, wallClock(moved.start, zone).time, zone);
+    const end = wallClock(start + (moved.end - moved.start), zone);
+    return this.edit(id, {
+      ...changes,
+      allDay: false,
+      date: undefined,
+      start: `${day}T${wallClock(start, zone).time}`,
+      end: `${end.date}T${end.time}`,
     });
   }
 
@@ -883,6 +916,24 @@ function resolve(record: EventRecord, key: string, original: EventWhen): Resolve
     reminders: record.reminders,
   };
   return { key, original, ...own, changed: exception !== undefined };
+}
+
+/**
+ * The repeat of `record` once it is at `when`: a weekly repeat the form shows moves its days of the week as many days as
+ * its first day moved, so a series moved from Monday to Tuesday repeats on Tuesdays; any other stays as it is.
+ */
+function movedWeekdays(record: EventRecord, when: EventWhen, zone: string): EventRepeat | null {
+  const { repeat } = record;
+  const choice = repeat === null ? null : readRepeatChoice(repeat);
+  if (repeat === null || choice?.frequency !== 'weekly') {
+    return repeat;
+  }
+  const shift = daysBetween(firstDayOf(record.when, zone), firstDayOf(when, zone));
+  if (shift % 7 === 0) {
+    return repeat;
+  }
+  const weekdays = choice.weekdays.map((day) => WEEKDAYS[(((WEEKDAYS.indexOf(day) + shift) % 7) + 7) % 7] ?? day);
+  return { rule: repeatRule({ ...choice, weekdays }, when, repeat.timeZone), timeZone: repeat.timeZone };
 }
 
 /** The changes that take `from`'s reminders to `to`'s, one field each. */

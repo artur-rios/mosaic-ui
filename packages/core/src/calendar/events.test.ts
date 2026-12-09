@@ -455,6 +455,70 @@ describe('Events.edit (UC-41 step 1, FR-CA-03): the whole series', () => {
   });
 });
 
+describe('Events.editSeriesFrom (UC-41 AF-03): the whole series, from one of its occurrences', () => {
+  it('given a weekly standup opened on one occurrence, when its time changes for the whole series, then every occurrence moves to that time', async () => {
+    // Arrange
+    const { laptop } = await setUp();
+    const event = await laptop.events.create(STANDUP);
+
+    // Act
+    const edited = await laptop.events.editSeriesFrom(event.id, '2026-12-21T09:00:00.000Z', {
+      start: '2026-12-21T10:00',
+      end: '2026-12-21T10:30',
+      title: 'Later standup',
+    });
+
+    // Assert
+    expect(edited.when).toEqual({
+      allDay: false,
+      start: Date.parse('2026-12-14T10:00:00.000Z'),
+      end: Date.parse('2026-12-14T10:30:00.000Z'),
+    });
+    expect(shown(await laptop.events.between('2026-12-14', '2026-12-27'))).toEqual([
+      '2026-12-14 10:00 Later standup',
+      '2026-12-21 10:00 Later standup',
+    ]);
+  });
+
+  it('given a weekly standup opened on one occurrence, when it moves a day later for the whole series, then the series moves a day too, its weekday with it', async () => {
+    // Arrange
+    const { laptop } = await setUp();
+    const event = await laptop.events.create(STANDUP);
+
+    // Act
+    const edited = await laptop.events.editSeriesFrom(event.id, '2026-12-21T09:00:00.000Z', {
+      start: '2026-12-22T09:00',
+    });
+
+    // Assert
+    expect(edited.repeatChoice?.weekdays).toEqual(['tue']);
+    expect(shown(await laptop.events.between('2026-12-14', '2026-12-27'))).toEqual([
+      '2026-12-15 09:00 Standup',
+      '2026-12-22 09:00 Standup',
+    ]);
+  });
+
+  it('given an all-day series opened on one occurrence, when it moves two days later for the whole series, then the series moves two days', async () => {
+    // Arrange
+    const { laptop } = await setUp();
+    const event = await laptop.events.create({
+      title: 'Bins out',
+      allDay: true,
+      date: '2026-12-09',
+      repeat: { frequency: 'daily', interval: 7, weekdays: [], ends: { kind: 'never' } },
+    });
+
+    // Act
+    const edited = await laptop.events.editSeriesFrom(event.id, '2026-12-16', { date: '2026-12-18' });
+
+    // Assert
+    expect(edited.when).toEqual({ allDay: true, date: '2026-12-11' });
+    await expect(laptop.events.editSeriesFrom(event.id, '2026-12-17', { title: 'x' })).rejects.toBeInstanceOf(
+      EventOccurrenceNotFoundError,
+    );
+  });
+});
+
 describe('Events across devices (UC-41 step 2, FR-SY-06)', () => {
   it('given two devices offline that change two occurrences of one series, when both sync, then both changes are kept on both', async () => {
     // Arrange
