@@ -22,9 +22,12 @@ import {
   fromBase64,
   formatRecoveryKey,
   generateRecoveryKey,
+  deviceTimeZone,
+  wallClock,
   type FetchLike,
+  type ScheduledReminder,
 } from '@mosaic/core';
-import { FakeLiveConnection, MemoryVaultStore } from '@mosaic/core/testing';
+import { FakeLiveConnection, MemoryVaultStore, RecordingNotifier } from '@mosaic/core/testing';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { BuildConfig } from './build-config';
@@ -1514,6 +1517,110 @@ describe('createAppServices sync', () => {
     // Assert
     expect(services.sync).toBeNull();
     expect(services.live).toBeNull();
+  });
+});
+
+describe('createAppServices events and their reminders (UC-41)', () => {
+  const stored = {
+    accountId: 'account',
+    deviceId: 'c0ffee00-0000-4000-8000-000000000041',
+    accessToken: 'access-1',
+    accessTokenExpiresAt: '2999-01-01T00:00:00Z',
+    renewalToken: 'renewal-1',
+    renewalTokenExpiresAt: '2999-01-01T00:00:00Z',
+  };
+  const KEY_ID = 'c4444444-0000-4000-8000-000000000000';
+
+  async function unlocked(platform: ReturnType<typeof memoryPlatform>) {
+    const services = createAppServices({ version: '0.1.0', buildConfig: BUILD, platform });
+    await (await services.deviceSessions()).save(stored);
+    await new VaultKeyStore(await services.secureStorage()).save({
+      vaultKey: await randomKey(),
+      personalKeyId: KEY_ID,
+      contentKeys: new Map([[KEY_ID, await randomKey()]]),
+      projectKeys: new Map(),
+    });
+    return services;
+  }
+
+  /** `minutes` from now on this device's clock, YYYY-MM-DDTHH:MM. */
+  function inMinutes(minutes: number): string {
+    const { date, time } = wallClock(Date.now() + minutes * 60_000, deviceTimeZone());
+    return `${date}T${time}`;
+  }
+
+  it('given an event created, when the calendar is read, then it is there as an event entry', async () => {
+    // Arrange
+    const services = await unlocked(memoryPlatform('web'));
+    const start = inMinutes(24 * 60);
+
+    // Act
+    await services.events?.().create({ title: 'Dentist', start, end: inMinutes(25 * 60) });
+    const entries = await services.calendar?.().entries(start.slice(0, 10), start.slice(0, 10));
+
+    // Assert
+    expect(entries?.map((entry) => [entry.kind, entry.title])).toEqual([['event', 'Dentist']]);
+  });
+
+  it('given the web version and a reminder due a minute ago, when the reminders start, then it is notified with the title and time, once', async () => {
+    // Arrange
+    const notifier = new RecordingNotifier();
+    const services = await unlocked(memoryPlatform('web', { notifier }));
+    await services.events?.().create({ title: 'Standup', start: inMinutes(4), end: inMinutes(20), reminders: [5] });
+
+    // Act
+    await services.reminders?.start();
+    services.reminders?.stop();
+    await services.reminders?.start();
+    services.reminders?.stop();
+
+    // Assert
+    expect(notifier.notifications).toHaveLength(1);
+    expect(notifier.notifications[0]?.title).toBe('Standup');
+  });
+
+  it('given Android, when the reminders start, then they are scheduled with the system, and signing out cancels them', async () => {
+    // Arrange
+    const scheduled = new Map<number, ScheduledReminder>();
+    const reminderScheduler = {
+      schedule: (reminders: ScheduledReminder[]) => {
+        for (const each of reminders) {
+          scheduled.set(each.id, each);
+        }
+        return Promise.resolve();
+      },
+      cancel: (ids: number[]) => {
+        for (const id of ids) {
+          scheduled.delete(id);
+        }
+        return Promise.resolve();
+      },
+    };
+    const fetch = vi.fn<FetchLike>(() => Promise.resolve(new Response('{}')));
+    const services = await unlocked(memoryPlatform('android', { reminderScheduler, fetch }));
+    await services.events?.().create({ title: 'Flight', start: inMinutes(120), end: inMinutes(180), reminders: [60] });
+
+    // Act
+    await services.reminders?.start();
+    const before = [...scheduled.values()].map(({ title }) => title);
+    await (await services.signOut()).signOut({ discardPendingChanges: true });
+
+    // Assert
+    expect(before).toEqual(['Flight']);
+    expect(scheduled.size).toBe(0);
+  });
+
+  it('given no configured server, when composed, then there are no events and no reminders', () => {
+    // Act
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: { ...BUILD, serverUrl: null },
+      platform: memoryPlatform(),
+    });
+
+    // Assert
+    expect(services.events).toBeNull();
+    expect(services.reminders).toBeNull();
   });
 });
 

@@ -40,4 +40,16 @@ export class WebNotifier implements Notifier {
       this.api.show(title, { body });
     }
   }
+
+  /**
+   * Asks the browser for permission to notify, once (UC-41: when a first reminder is set), so a reminder's notification
+   * needs no asking when it comes; never again once refused. Answers whether it is granted.
+   */
+  async askPermission(): Promise<boolean> {
+    if (this.api === null) {
+      return false;
+    }
+    const permission = this.api.permission();
+    return (permission === 'default' ? await this.api.requestPermission() : permission) === 'granted';
+  }
 }

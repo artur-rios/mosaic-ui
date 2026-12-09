@@ -23,9 +23,26 @@ vi.mock('@tauri-apps/plugin-notification', () => ({
   isPermissionGranted: vi.fn(),
   requestPermission: vi.fn(),
   sendNotification: vi.fn(),
+  cancel: vi.fn(() => Promise.resolve()),
+  Schedule: {
+    at: vi.fn((date: Date, repeating: boolean, allowWhileIdle: boolean) => ({ date, repeating, allowWhileIdle })),
+  },
 }));
 
 describe('loadTauriModules', () => {
+  it('given the notification plugin, when a reminder is scheduled, then it is once, at its time, even while the device is idle (UC-41)', async () => {
+    // Arrange
+    const { loadTauriModules } = await import('./tauri-modules');
+    const modules = loadTauriModules(localStorage);
+    const at = new Date('2030-01-07T08:50:00.000Z');
+
+    // Act
+    const schedule = modules.notification.scheduleAt(at);
+
+    // Assert
+    expect(schedule).toEqual({ date: at, repeating: false, allowWhileIdle: true });
+  });
+
   it("given the shell's plugins, when loaded, then a file is created new and never replaced in place", async () => {
     // Arrange
     const fs = await import('@tauri-apps/plugin-fs');

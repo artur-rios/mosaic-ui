@@ -10,7 +10,7 @@ import { openVaultFile } from './open-vault-file';
 import { saveFileWithDialog, type SaveDialog } from './save-file';
 import { SafVaultStore } from './saf-vault-store';
 import { TauriFsError, TauriFsVaultStore, type FsApi } from './tauri-fs-vault-store';
-import { TauriNotifier, type NotificationPlugin } from './tauri-notifier';
+import { TauriNotifier, TauriReminderScheduler, type NotificationPlugin } from './tauri-notifier';
 import { TauriSecureStorage } from './tauri-secure-storage';
 import { openTauriSqlExecutor } from './tauri-sql-executor';
 
@@ -87,6 +87,9 @@ export function createTauriPlatform(kind: 'desktop' | 'android', tauri: TauriMod
     openTrashStore: async () => new TauriFsVaultStore(`${await tauri.appDataDir()}/trash`, tauri.fs),
     openSecureStorage: () => Promise.resolve(new TauriSecureStorage(tauri.invoke)),
     notifier: new TauriNotifier(tauri.notification),
+    // Android schedules the events' reminders with the system, so they show while the app is closed (UC-41); the desktop
+    // apps notify them while they run, as the web version does.
+    ...(kind === 'android' ? { reminderScheduler: new TauriReminderScheduler(tauri.notification) } : {}),
     // A file that is not a note opens in the system's app for it (UC-23 AF-03).
     openVaultFile: (vault, path) => openVaultFile(kind, tauri.invoke, vault, path),
     // An image the app made is saved where the system's save dialog says (UC-27 step 2).

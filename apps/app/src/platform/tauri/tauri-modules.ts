@@ -5,7 +5,13 @@ import { appDataDir, documentDir, homeDir } from '@tauri-apps/api/path';
 import { save } from '@tauri-apps/plugin-dialog';
 import { exists, lstat, mkdir, readDir, readFile, remove, rename, writeFile } from '@tauri-apps/plugin-fs';
 import { fetch } from '@tauri-apps/plugin-http';
-import { isPermissionGranted, requestPermission, sendNotification } from '@tauri-apps/plugin-notification';
+import {
+  cancel,
+  isPermissionGranted,
+  requestPermission,
+  Schedule,
+  sendNotification,
+} from '@tauri-apps/plugin-notification';
 import { check } from '@tauri-apps/plugin-updater';
 
 import type { PreferenceStorage } from '../../stores/theme-store';
@@ -27,7 +33,14 @@ export function loadTauriModules(preferences: PreferenceStorage): TauriModules {
     appDataDir,
     documentDir,
     homeDir,
-    notification: { isPermissionGranted, requestPermission, sendNotification },
+    notification: {
+      isPermissionGranted,
+      requestPermission,
+      sendNotification,
+      cancel,
+      // Once, and even while the device is idle: Android otherwise holds it until the device wakes.
+      scheduleAt: (at) => Schedule.at(at, false, true),
+    },
     fetch: (url, init) => fetch(url, init),
     updater: {
       // The plugin checks the manifest's signature against the public key the release build set.

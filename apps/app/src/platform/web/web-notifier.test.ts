@@ -59,3 +59,31 @@ describe('WebNotifier', () => {
     await expect(act).resolves.toBeUndefined();
   });
 });
+
+describe('WebNotifier.askPermission (UC-41: when a first reminder is set)', () => {
+  it('given the browser has not been asked, when asked, then it asks once and answers whether it was granted', async () => {
+    // Arrange
+    const { api } = fakeApi('default', 'granted');
+
+    // Act
+    const granted = await new WebNotifier(api).askPermission();
+
+    // Assert
+    expect(granted).toBe(true);
+    expect(api.requestPermission).toHaveBeenCalledTimes(1);
+  });
+
+  it('given the browser refused before, or has no notifications, when asked, then nothing is asked again and the answer is no', async () => {
+    // Arrange
+    const { api } = fakeApi('denied');
+
+    // Act
+    const refused = await new WebNotifier(api).askPermission();
+    const none = await new WebNotifier(null).askPermission();
+
+    // Assert
+    expect(refused).toBe(false);
+    expect(none).toBe(false);
+    expect(api.requestPermission).not.toHaveBeenCalled();
+  });
+});
