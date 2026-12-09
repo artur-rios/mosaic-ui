@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 
+import { dragOnto } from './support/drag';
 import { anyHolds, createNote, expectNoteText, fileTree, openNote, twoDevices, uploadsOf } from './support/notes';
 
 // UC-20, organizing the vault, through the web app's notes area: the User makes a folder from the file tree, moves a
@@ -85,9 +86,10 @@ test('given a note linked from another, when it is moved into a new folder and t
   expect(anyHolds(uploads, 'Projects', 'Someday', 'Inbox/', 'Work/', 'the idea')).toBe(false);
 
   // Act: the note dragged onto the empty folder.
-  await fileTree(a)
-    .getByRole('button', { name: 'Idea', exact: true })
-    .dragTo(fileTree(a).getByText('Someday', { exact: true }));
+  await dragOnto(
+    fileTree(a).getByRole('button', { name: 'Idea', exact: true }),
+    fileTree(a).getByText('Someday', { exact: true }),
+  );
 
   // Assert
   await expect(fileTree(a).getByRole('status')).toHaveText(

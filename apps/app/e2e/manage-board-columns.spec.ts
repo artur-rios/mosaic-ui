@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 
+import { dragOnto } from './support/drag';
 import { anyHolds, oneDevice, syncStatus, twoDevices, uploadsOf } from './support/notes';
 
 // UC-30, managing a board's columns, through the web app: on one device, a project's board gets a new column (before
@@ -84,7 +85,7 @@ test('given two devices with a board open, when one adds, renames, drags, moves 
   await rename.getByLabel('Name', { exact: true }).fill('In progress');
   await rename.getByRole('button', { name: 'Save', exact: true }).click();
   await expectColumns(a, ['To do', 'In progress', 'Review', 'Done']);
-  await column(a, 'Review').getByRole('heading', { name: 'Review', level: 2 }).dragTo(column(a, 'To do'));
+  await dragOnto(column(a, 'Review').getByRole('heading', { name: 'Review', level: 2 }), column(a, 'To do'));
   await expectColumns(a, ['Review', 'To do', 'In progress', 'Done']);
   await a.getByRole('button', { name: 'Move Review right', exact: true }).focus();
   await a.keyboard.press('Enter');

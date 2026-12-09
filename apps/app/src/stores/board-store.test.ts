@@ -347,6 +347,41 @@ describe('the board store managing its columns (UC-30)', () => {
     expect(columnNames(store)).toEqual(['Done', 'To do', 'Doing']);
   });
 
+  it('given a column being renamed, when a column is moved before the rename ends, then both are made, in turn', async () => {
+    // Arrange: a drag dropped while the rename the board already shows is still being saved.
+    const store = await openHome();
+    const renaming = store.getState().renameColumn(columnOf(store, 'Doing'), 'In progress');
+
+    // Act
+    const moving = store.getState().moveColumn(columnOf(store, 'Done'), 0);
+
+    // Assert
+    expect(await Promise.all([renaming, moving])).toEqual([true, true]);
+    expect(columnNames(store)).toEqual(['Done', 'To do', 'In progress']);
+    expect(store.getState()).toMatchObject({ changingColumns: false, columnProblem: null });
+  });
+
+  it('given column changes under way, when another board is opened, then they are made on their board and the one open stays', async () => {
+    // Arrange
+    const store = await openHome();
+    await device.projects.create({ kind: 'Normal', name: 'House' });
+    const renaming = store.getState().renameColumn(columnOf(store, 'Doing'), 'In progress');
+    const moving = store.getState().moveColumn(columnOf(store, 'Done'), 0);
+
+    // Act
+    const opening = store.getState().open('house');
+    const results = await Promise.all([renaming, moving]);
+    await opening;
+
+    // Assert
+    expect(results).toEqual([true, true]);
+    expect(store.getState().board?.project.key).toBe('house');
+    expect(columnNames(store)).toEqual(['To do', 'Doing', 'Done']);
+    expect(store.getState()).toMatchObject({ changingColumns: false, columnProblem: null });
+    await store.getState().open('home');
+    expect(columnNames(store)).toEqual(['Done', 'To do', 'In progress']);
+  });
+
   it('given a column moved past the board, when moved, then it is refused, said of the board', async () => {
     // Arrange
     const store = await openHome();
