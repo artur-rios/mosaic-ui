@@ -24,6 +24,7 @@ import { IMAGE_FORMATS, type ImageFormat } from './drawings/drawing-assets';
 import { formatRenewSession, renewSession } from './commands/session';
 import { formatSignIn, signIn, type SignInOptions } from './commands/sign-in';
 import { formatSignOut, signOut, type SignOutOptions } from './commands/sign-out';
+import { formatToday, today } from './commands/today';
 import {
   createDrawing,
   exportDrawing,
@@ -437,6 +438,31 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         output.warning(code, message);
       });
       output.result(report, formatSyncStatus);
+    });
+
+  program
+    .command('today')
+    .description("today's dashboard, as the app opens on it, after one sync (UC-38)")
+    .addHelpText(
+      'after',
+      [
+        '',
+        'It prints the open tasks due today or overdue, from every project, the Inbox included, overdue first and marked',
+        '"overdue"; the pinned notes; and the 8 notes changed most recently on any device, the pinned ones left out. Today',
+        "is this computer's day. It syncs once first; unreachable, it lists them as this device last synced them, a",
+        'warning saying so.',
+        '',
+        'With --json it answers {date, due, recentNotes, pinnedNotes}: each due task with its id, title, project {id, key,',
+        'name}, dueDate, dueTime and overdue; each note with its itemId, path and title, a recent one with changedAt too.',
+        "An agent device lists its projects' tasks, and no notes: recentNotes and pinnedNotes are null.",
+        '',
+        'Examples:',
+        '  mosaic today',
+        '  mosaic today --json',
+      ].join('\n'),
+    )
+    .action(async () => {
+      output.result(await today(services, warnOf), formatToday);
     });
 
   const note = program.command('note').description("the vault's notes: Markdown files in this CLI's vault folder");

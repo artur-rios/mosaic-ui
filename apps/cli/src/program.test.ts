@@ -1250,6 +1250,67 @@ describe('mosaic sync', () => {
   });
 });
 
+describe('mosaic today (UC-38 AF-04)', () => {
+  async function todayServices(unlocked: boolean) {
+    const storage = new MemorySecureStorage();
+    await new DeviceSessionStore(storage).save({
+      accountId: 'account',
+      deviceId: 'c0ffee00-0000-4000-8000-000000000001',
+      accessToken: 'access-1',
+      accessTokenExpiresAt: '2999-01-01T00:00:00Z',
+      renewalToken: 'renewal-1',
+      renewalTokenExpiresAt: '2999-01-01T00:00:00Z',
+    });
+    if (unlocked) {
+      await new VaultKeyStore(storage).save({
+        vaultKey: new Uint8Array(32),
+        personalKeyId: 'c3333333-0000-4000-8000-000000000000',
+        contentKeys: new Map([['c3333333-0000-4000-8000-000000000000', new Uint8Array(32)]]),
+        projectKeys: new Map(),
+      });
+    }
+    const remote = new MemoryRemote();
+    return createFakeServices({
+      sessions: () => ({ renewSession: () => Promise.reject(new SessionEndedError()) }),
+      vaultRemote: () => remote,
+      chooseSecureStorage: () => Promise.resolve({ keychain: 'available', backend: 'keychain', storage }),
+    });
+  }
+
+  it('given today --help, when run, then describes it, its sections and its JSON', async () => {
+    const result = await mosaic(['today', '--help']);
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain('Usage: mosaic today [options]');
+    expect(result.stdout).toContain('overdue');
+    expect(result.stdout).toContain('mosaic today --json');
+  });
+
+  it('given an unlocked vault with nothing in it, when today runs with --json, then answers a key per section and exits 0', async () => {
+    const result = await mosaic(['today', '--json'], await todayServices(true));
+
+    expect(result.exitCode).toBe(0);
+    const report = JSON.parse(result.stdout) as Record<string, unknown>;
+    expect(Object.keys(report).sort()).toEqual(['date', 'due', 'pinnedNotes', 'recentNotes']);
+    expect(report).toMatchObject({ due: [], recentNotes: [], pinnedNotes: [] });
+    expect(report.date).toMatch(/^\d{4}-\d{2}-\d{2}$/u);
+  });
+
+  it('given an unlocked vault with nothing due, when today runs, then it says the day is clear and exits 0', async () => {
+    const result = await mosaic(['today'], await todayServices(true));
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain('Nothing is due: the day is clear.');
+  });
+
+  it('given a locked vault, when today runs with --json, then fails asking to unlock it and exits 8', async () => {
+    const result = await mosaic(['today', '--json'], await todayServices(false));
+
+    expect(result.exitCode).toBe(EXIT_CODES.remoteRefused);
+    expect(JSON.parse(result.stderr)).toMatchObject({ error: { code: 'vault-locked' } });
+  });
+});
+
 describe('mosaic note (UC-18)', () => {
   async function noteServices() {
     const storage = new MemorySecureStorage();
