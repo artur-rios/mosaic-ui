@@ -630,3 +630,99 @@ describe('createTrashStore and tasks (UC-33)', () => {
     device.close();
   });
 });
+
+describe('createTrashStore and events (UC-41)', () => {
+  async function withEvent() {
+    const device = await projectsDevice();
+    const event = await device.events.create({
+      title: 'Standup',
+      start: '2030-01-07T09:00',
+      end: '2030-01-07T09:15',
+      reminders: [10],
+      repeat: { frequency: 'weekly', interval: 1, weekdays: ['mon'], ends: { kind: 'never' } },
+    });
+    await device.events.delete(event.id);
+    return { device, event };
+  }
+
+  function trashOf(device: Awaited<ReturnType<typeof projectsDevice>>, options: Partial<TrashStoreOptions> = {}) {
+    return createTrashStore({
+      notes: () => device.notes,
+      projects: () => device.projects,
+      workItems: () => device.workItems,
+      events: () => device.events,
+      sync: null,
+      ...options,
+    });
+  }
+
+  it('given an event deleted, when loaded, then it is an entry of its own, under its title, with its first day and time', async () => {
+    // Arrange
+    const { device, event } = await withEvent();
+    const trashStore = trashOf(device);
+
+    // Act
+    await trashStore.getState().load();
+
+    // Assert
+    expect(trashStore.getState().entries).toMatchObject([
+      { id: event.id, kind: 'event', path: 'Standup', event: { date: '2030-01-07', time: '09:00', repeats: true } },
+    ]);
+    device.close();
+  });
+
+  it('given an event deleted, when restored, then it says so, and the events are told, so the calendar and the reminders take it back', async () => {
+    // Arrange
+    const { device, event } = await withEvent();
+    const onEventsChanged = vi.fn();
+    const onRestored = vi.fn();
+    const trashStore = trashOf(device, { onEventsChanged, onRestored });
+
+    // Act
+    const restored = await trashStore.getState().restore(event.id);
+
+    // Assert
+    expect(restored).toBe(true);
+    expect(trashStore.getState().restored).toMatchObject({
+      kind: 'event',
+      from: 'Standup',
+      event: { date: '2030-01-07', time: '09:00', repeats: true },
+    });
+    expect(onEventsChanged).toHaveBeenCalledOnce();
+    expect(onRestored).not.toHaveBeenCalled();
+    expect((await device.events.events()).map((each) => each.id)).toEqual([event.id]);
+    device.close();
+  });
+
+  it('given an event deleted, when deleted permanently, then it is gone, and it says it was an event', async () => {
+    // Arrange
+    const { device, event } = await withEvent();
+    const trashStore = trashOf(device);
+
+    // Act
+    const deleted = await trashStore.getState().deletePermanently(event.id);
+
+    // Assert
+    expect(deleted).toBe(true);
+    expect(trashStore.getState().deleted).toEqual({ kind: 'event', path: 'Standup', files: 0, folders: 0 });
+    expect(await device.events.trashEntries()).toEqual([]);
+    device.close();
+  });
+
+  it("given an event's permanent deletion another device's restoring won over, when sync says so, then the Trash says it is back by its title, and the events are told", async () => {
+    // Arrange
+    const { device, event } = await withEvent();
+    const sync = new FakeSync();
+    const onEventsChanged = vi.fn();
+    const trashStore = trashOf(device, { sync, onEventsChanged });
+    await trashStore.getState().deletePermanently(event.id);
+
+    // Act
+    sync.refused({ itemId: event.id, kind: 'event', name: 'event' });
+
+    // Assert
+    expect(trashStore.getState().restoredElsewhere).toEqual(['Standup']);
+    expect(onEventsChanged).toHaveBeenCalledOnce();
+    device.close();
+  });
+});

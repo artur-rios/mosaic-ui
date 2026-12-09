@@ -25,6 +25,13 @@ const PROJECT_KINDS = { Normal: 'Project', Issue: 'Issue project' } as const;
  * task deleted on its own, with the project it was in and, when that is gone, that it goes back to the Inbox (UC-33).
  */
 function describeKind(entry: TrashEntry): string {
+  if (entry.event !== undefined) {
+    const { date, time, repeats } = entry.event;
+    if (repeats) {
+      return time === null ? `Repeating event from ${date}, all day` : `Repeating event from ${date} at ${time}`;
+    }
+    return time === null ? `Event on ${date}, all day` : `Event on ${date} at ${time}`;
+  }
   if (entry.task !== undefined) {
     const { project, inbox } = entry.task;
     const task = project === null ? 'Task' : `Task in ${project.name} (${project.key})`;
@@ -54,6 +61,9 @@ function describeTimeLeft(entry: TrashEntry, now: Date, timeZone: string | undef
 
 /** What the last restoring brought back (step 3), and the files numbered because their names were taken (AF-01). */
 export function describeRestored(restored: TrashRestored): string {
+  if (restored.event !== undefined) {
+    return `Restored the event “${restored.from}”: it is back on the calendar, with its reminders.`;
+  }
   if (restored.task !== undefined) {
     const { project, column, inbox } = restored.task;
     return inbox
@@ -89,6 +99,9 @@ export function describeDeleted(deleted: TrashDeleted): string {
   }
   if (deleted.kind === 'work-item') {
     return `Deleted the task “${deleted.path}” permanently.`;
+  }
+  if (deleted.kind === 'event') {
+    return `Deleted the event “${deleted.path}” permanently.`;
   }
   if (deleted.kind !== 'folder') {
     return `Deleted “${deleted.path}” permanently.`;
@@ -151,6 +164,9 @@ function DeleteDialog({
   } else if (confirming.entry.task !== undefined) {
     title = `Delete the task “${confirming.entry.path}” permanently?`;
     description = 'It is deleted from every device, and cannot be restored.';
+  } else if (confirming.entry.event !== undefined) {
+    title = `Delete the event “${confirming.entry.path}” permanently?`;
+    description = 'It is deleted from every device, its occurrences with it, and cannot be restored.';
   } else if (confirming.entry.kind === 'folder') {
     const { entry } = confirming;
     const holds = inside(entry.files.length, entry.folders.length);
@@ -274,7 +290,8 @@ export function TrashScreen({
     <section aria-labelledby="trash-heading" className="trash">
       <h1 id="trash-heading">Trash</h1>
       <p>
-        Deleted notes, drawings, files, folders, projects and tasks stay here for 30 days, then are deleted for good.
+        Deleted notes, drawings, files, folders, projects, tasks and events stay here for 30 days, then are deleted for
+        good.
       </p>
       {restored === null ? null : <p role="status">{describeRestored(restored)}</p>}
       {restoreProblem === null ? null : <p role="alert">{PROBLEMS[restoreProblem.kind]}</p>}
