@@ -165,6 +165,10 @@ const CODE_EXIT: Readonly<Record<string, number>> = {
   'recurrence-days-invalid': EXIT_CODES.usage,
   'recurrence-invalid': EXIT_CODES.usage,
   'issue-cannot-repeat': EXIT_CODES.usage,
+  'task-done': EXIT_CODES.usage,
+  'task-already-due': EXIT_CODES.usage,
+  'task-already-planned': EXIT_CODES.usage,
+  'task-not-planned': EXIT_CODES.usage,
   'remote-content-key-taken': EXIT_CODES.remoteRefused,
 };
 

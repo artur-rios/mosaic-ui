@@ -664,6 +664,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `mosaic today [--json]`, which prints the same lists after one sync; on an agent device its notes lists are null. Each
   revision now carries the time its content or name last changed, encrypted with it, so every device orders the
   recent notes the same way; revisions made before keep the time this device received them.
+- Planning a work item for today (UC-39): an open task is added to today from its dialog, from a compact action on
+  its card, reached by keyboard, or from the dashboard's suggestions, and removed the same ways; nothing is offered
+  for a done task or one due today or overdue. The dashboard lists the planned tasks after the due ones, until done,
+  the oldest plan first, an earlier day's said ("planned Dec 7"), a task both due and planned once among the due; and
+  suggests up to 8 open tasks, those started first, then those due within 7 days, each saying why, after the
+  clear-day message on a clear day. The plan syncs to every device as a field of the task, and two devices planning
+  and unplanning it offline keep the later change; a repeating task's next occurrence is not planned. The CLI gains
+  `mosaic today add <task>` and `mosaic today remove <task>`, `mosaic today --json` the keys `planned` and
+  `suggestions`, and every task's JSON `plannedFor`; `mosaic task show` says the plan.
 
 ### Changed
 

@@ -1,5 +1,6 @@
 import {
   heldInWords,
+  localDate,
   MAX_BOARD_COLUMNS,
   MIN_BOARD_COLUMNS,
   suggestedMoveTarget,
@@ -411,6 +412,7 @@ function BoardColumnItem({
   onMoveTask,
   moveHint,
   focus,
+  today,
 }: {
   store: StoreApi<BoardState>;
   column: BoardColumn;
@@ -424,6 +426,8 @@ function BoardColumnItem({
   moveHint?: string;
   /** The task whose card takes the focus back, and how many times it was asked to. */
   focus: { taskId: string; count: number } | null;
+  /** Today on the device's calendar: what each card offers for today by (UC-39). */
+  today: string;
 }) {
   const changing = useStore(store, (state) => state.changingColumns);
   const renameColumn = useStore(store, (state) => state.renameColumn);
@@ -434,6 +438,8 @@ function BoardColumnItem({
   const moveTask = useStore(store, (state) => state.moveTask);
   const setTaskDone = useStore(store, (state) => state.setTaskDone);
   const movingTask = useStore(store, (state) => state.movingTask);
+  const setTaskPlanned = useStore(store, (state) => state.setTaskPlanned);
+  const planningTask = useStore(store, (state) => state.planningTask);
   const [form, setForm] = useState<'rename' | 'remove' | null>(null);
   const close = () => {
     clearColumnProblem();
@@ -571,6 +577,9 @@ function BoardColumnItem({
                 dragType={DRAGGED_TASK}
                 busy={movingTask}
                 onSetDone={(done) => void setTaskDone(task.id, done)}
+                today={today}
+                planBusy={planningTask}
+                onSetPlanned={(planned) => void setTaskPlanned(task.id, planned)}
                 {...(focus?.taskId === task.id ? { focusKey: focus.count } : {})}
                 {...(moveHint === undefined ? {} : { moveHint })}
                 {...(onMoveTask === undefined
@@ -649,6 +658,9 @@ export function BoardScreen({
   const editing = useStore(taskEditStore ?? NO_TASK_EDIT_STORE, (state) => state.task !== null || state.gone);
   const taskMoved = useStore(store, (state) => state.taskMoved);
   const moveProblem = useStore(store, (state) => state.moveProblem);
+  const planProblem = useStore(store, (state) => state.planProblem);
+  // What each card offers for today (UC-39) goes by today on the device's calendar, read at each showing.
+  const today = localDate(new Date());
   const [focus, setFocus] = useState<{ taskId: string; count: number } | null>(null);
   const moveHint = useId();
 
@@ -837,6 +849,7 @@ export function BoardScreen({
         <p role="alert">{columnProblem.message}</p>
       ) : null}
       {moveProblem === null ? null : <p role="alert">{moveProblem}</p>}
+      {planProblem === null ? null : <p role="alert">{planProblem}</p>}
       {taskMoved === null ? null : (
         <p role="status" className="board-placed">
           {movedText(taskMoved)}
@@ -854,6 +867,7 @@ export function BoardScreen({
             columns={columns}
             index={index}
             focus={focus}
+            today={today}
             moveHint={moveHint}
             onMoveTask={(task, move) => void moveByKey(task, move)}
             {...(onOpenNote === undefined ? {} : { onOpenNote })}

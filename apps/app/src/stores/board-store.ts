@@ -136,6 +136,15 @@ export interface BoardState {
   moveTask: (taskId: string, columnId: string, index?: number) => Promise<boolean>;
   /** Ticks the task `taskId`, to the end of the last column, or unticks it, to the end of the first (AF-01, AF-02). */
   setTaskDone: (taskId: string, done: boolean) => Promise<boolean>;
+  /** Whether a task is being added to today or removed from it (UC-39). */
+  planningTask: boolean;
+  /** Why the last change of a task's plan was not made. */
+  planProblem: string | null;
+  /**
+   * Adds the task `taskId` to today from its card, or removes it (UC-39 steps 1 to 3), then reads the board again;
+   * answers whether it was done, saying why not.
+   */
+  setTaskPlanned: (taskId: string, planned: boolean) => Promise<boolean>;
   /** The tasks that came back on their own since the notice was last dismissed, each once (UC-33). */
   tasksCameBack: TaskCameBack[];
   /** The notice of the tasks that came back was dismissed. */
@@ -149,6 +158,8 @@ export interface BoardStoreOptions {
   /** The projects' tasks (UC-32): a board shows none without them. */
   workItems?: (() => WorkItems) | null;
   sync: ProjectsSyncSource | null;
+  /** A task was added to today or removed from it here (UC-39): the dashboard reads its lists again. */
+  onPlanned?: () => void;
 }
 
 const RENAMING = {
@@ -202,6 +213,19 @@ function moveProblemOf(error: unknown): string {
   return isMosaicError(error) ? error.message : MOVING.unavailable;
 }
 
+const PLANNING = {
+  locked: "The vault's keys are not on this device: unlock the vault to plan a task.",
+  unavailable: 'The task cannot be planned right now. Try again.',
+};
+
+/** What to say of `error`, a refusal of adding a task to today or removing it. */
+function planProblemOf(error: unknown): string {
+  if (error instanceof VaultLockedError) {
+    return PLANNING.locked;
+  }
+  return isMosaicError(error) ? error.message : PLANNING.unavailable;
+}
+
 const NO_TASKS: ReadonlyMap<string, readonly Task[]> = new Map();
 
 /** The tasks of `board` by the column they show in. */
@@ -215,7 +239,12 @@ function tasksByColumn(board: TaskBoard | null): ReadonlyMap<string, readonly Ta
  * cards in their columns (UC-32). Read again whenever a sync finished, by the project's identifier, so a board stays open when its project is
  * given another key on another device or settled under a numbered one, and shows the columns other devices changed.
  */
-export function createBoardStore({ projects, workItems = null, sync }: BoardStoreOptions): StoreApi<BoardState> {
+export function createBoardStore({
+  projects,
+  workItems = null,
+  sync,
+  onPlanned,
+}: BoardStoreOptions): StoreApi<BoardState> {
   let readings = 0;
   let projectId: string | null = null;
   // The tasks heard coming back on their own, by the device that changed them, until the sync that brought them finished.
@@ -391,6 +420,7 @@ export function createBoardStore({ projects, workItems = null, sync }: BoardStor
         deleteProblem: null,
         taskMoved: null,
         moveProblem: null,
+        planProblem: null,
       });
       await read(key);
     },
@@ -508,6 +538,8 @@ export function createBoardStore({ projects, workItems = null, sync }: BoardStor
         movingTask: false,
         taskMoved: null,
         moveProblem: null,
+        planningTask: false,
+        planProblem: null,
         tasksCameBack: [],
       });
       heard.clear();
@@ -525,6 +557,30 @@ export function createBoardStore({ projects, workItems = null, sync }: BoardStor
 
     setTaskDone(taskId, done) {
       return moveTaskBy(taskId, (service) => (done ? service.completeTask(taskId) : service.reopenTask(taskId)));
+    },
+
+    planningTask: false,
+    planProblem: null,
+
+    async setTaskPlanned(taskId, planned) {
+      const id = projectId;
+      if (workItems === null || id === null || get().planningTask) {
+        return false;
+      }
+      set({ planningTask: true, planProblem: null });
+      try {
+        await (planned ? workItems().planForToday(taskId) : workItems().removeFromToday(taskId));
+        onPlanned?.();
+        return true;
+      } catch (error) {
+        set({ planProblem: planProblemOf(error) });
+        return false;
+      } finally {
+        set({ planningTask: false });
+        if (projectId === id) {
+          await read(id);
+        }
+      }
     },
 
     tasksCameBack: [],

@@ -1,5 +1,6 @@
 import {
   describeRecurrence,
+  todayOffer,
   type CreateTask,
   type Project,
   type Recurrence,
@@ -317,6 +318,56 @@ const CARD_MOVE_KEYS = 'Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight';
  * from the focused card (FR-TK-10), which `moveHint`, the id of the board's one hint, says. Each new `focusKey` puts the
  * focus back on it, after a move took it elsewhere.
  */
+const SHORT_DAY = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+
+/** A day of the calendar as the plans and the suggestions say it (UC-39): "Dec 7". */
+export function shortDay(date: string): string {
+  return SHORT_DAY.format(new Date(`${date}T12:00:00.000Z`));
+}
+
+/** How a task's plan reads (UC-39): "Planned for today", or the day it was planned for when it is another. */
+export function plannedText(plannedFor: string, today: string): string {
+  return plannedFor === today ? 'Planned for today' : `Planned ${shortDay(plannedFor)}`;
+}
+
+/**
+ * A card's compact today action (UC-39 step 1, FR-TD-04, FR-TD-05): an open task neither planned nor due today or
+ * overdue is added to today; a planned one says so and is removed. None for a done task (AF-02) or one due today or
+ * overdue (AF-01). A button of its own, reached by keyboard after the card's title.
+ */
+function TodayAction({
+  task,
+  today,
+  busy,
+  onSetPlanned,
+}: {
+  task: Task;
+  today: string;
+  busy: boolean;
+  onSetPlanned: (planned: boolean) => void;
+}) {
+  const offer = todayOffer(task, today);
+  if (offer === null) {
+    return null;
+  }
+  return (
+    <p className="task-card-today">
+      {offer === 'remove' && task.plannedFor !== null ? <span>{plannedText(task.plannedFor, today)}</span> : null}
+      <button
+        type="button"
+        aria-label={offer === 'add' ? `Add to today: ${task.title}` : `Remove from today: ${task.title}`}
+        title={offer === 'add' ? 'Add to today' : 'Remove from today'}
+        disabled={busy}
+        onClick={() => {
+          onSetPlanned(offer === 'add');
+        }}
+      >
+        {offer === 'add' ? '+ Today' : 'Remove'}
+      </button>
+    </p>
+  );
+}
+
 export function TaskCard({
   task,
   onOpenNote,
@@ -327,6 +378,9 @@ export function TaskCard({
   focusKey,
   moveHint,
   busy = false,
+  today,
+  onSetPlanned,
+  planBusy = false,
 }: {
   task: Task;
   onOpenNote?: (path: string) => void;
@@ -337,6 +391,12 @@ export function TaskCard({
   focusKey?: number;
   moveHint?: string;
   busy?: boolean;
+  /** Today on the device's calendar, YYYY-MM-DD: what the today action is offered by (UC-39). */
+  today?: string;
+  /** Adds the task to today, or removes it (UC-39); without it, the card offers neither. */
+  onSetPlanned?: (planned: boolean) => void;
+  /** Whether a plan is being changed: the today action waits. */
+  planBusy?: boolean;
 }) {
   const due = task.dueDate === null ? null : [task.dueDate, task.dueTime].filter((part) => part !== null).join(' ');
   const done = task.subtasks.filter((subtask) => subtask.done).length;
@@ -405,6 +465,9 @@ export function TaskCard({
         )}
       </h3>
       {due === null ? null : <p className="task-card-detail">Due {due}</p>}
+      {today === undefined || onSetPlanned === undefined ? null : (
+        <TodayAction task={task} today={today} busy={planBusy} onSetPlanned={onSetPlanned} />
+      )}
       {task.recurrence === null ? null : (
         <p className="task-card-detail">
           <span

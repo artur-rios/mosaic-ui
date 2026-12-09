@@ -72,6 +72,11 @@ export interface TaskReport {
    * does not repeat.
    */
   recurrence: Recurrence | null;
+  /**
+   * The day it was added to today for (UC-39), YYYY-MM-DD on the calendar of the device that planned it; null when it is
+   * not planned. `mosaic today add` and `remove` change it.
+   */
+  plannedFor: string | null;
 }
 
 /** `mosaic task create --json`'s shape: kept within a major version (NFR-24). */
@@ -319,6 +324,7 @@ function reportOf(task: Task, project: Project, board: TaskBoard | null): TaskRe
     links: task.links,
     subtasks: task.subtasks.map(({ id, text, done }) => ({ id, text, done })),
     recurrence: task.recurrence,
+    plannedFor: task.plannedFor,
   };
 }
 
@@ -475,7 +481,7 @@ export async function taskFromLine(
  * Opens the CLI's sync for a task command, after one sync and the projects settled, so the boards are the ones every
  * device left; `work` runs over the vault's work items, and the sync is closed after it.
  */
-async function overTasks<T>(
+export async function overTasks<T>(
   services: Services,
   warn: Warn,
   work: (tasks: { opened: OpenedSync; projects: Projects; workItems: WorkItems }) => Promise<T>,
@@ -918,7 +924,8 @@ function estimateOf(given: string): number {
   return /^\s*-?\d+\s*$/u.test(given) ? Number(given) : Number.NaN;
 }
 
-async function reported(projects: Projects, workItems: WorkItems, task: Task): Promise<TaskReport> {
+/** `task` as `--json` reports it, with its project and column. */
+export async function reported(projects: Projects, workItems: WorkItems, task: Task): Promise<TaskReport> {
   const project = await projectOrNone(projects, task.projectId);
   return reportOf(task, project, await workItems.taskBoard(project.id));
 }
@@ -1018,6 +1025,7 @@ export function formatTaskShown({ task }: TaskShownReport): string {
     ...(task.startDate === null ? [] : [`Starts ${task.startDate}`]),
     ...(due === null ? [] : [`Due ${due}`]),
     ...(task.recurrence === null ? [] : [`Repeats ${ruleText(task.recurrence)}`]),
+    ...(task.plannedFor === null ? [] : [`Planned for ${task.plannedFor}`]),
     ...(task.tags.length === 0 ? [] : [`Tags ${task.tags.join(', ')}`]),
     ...(task.estimate === null ? [] : [`Estimate ${sessions(task.estimate)}`]),
     ...(task.links.length === 0

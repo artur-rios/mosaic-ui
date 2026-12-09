@@ -3,18 +3,19 @@ import type { PinnedNote } from '../notes/note-pins';
 import type { RecentNote } from '../notes/recent-notes';
 import { systemClock, type Clock } from '../platform/clock';
 import { localDate } from '../projects/recurrence';
-import type { DueTask } from '../projects/work-items';
+import type { DueTask, PlannedTask, SuggestedTask } from '../projects/work-items';
 
 // The Today dashboard (UC-38): what the app opens on and `mosaic today` prints, read here once for both. Each list is a
 // section of its own, side by side, so the use cases after UC-38 each add theirs beside the others:
 //
 //   due          the open work items due today or overdue (FR-TD-02); UC-61 and UC-65 add the open issues of the
 //                milestones due today or overdue, in a section of their own
+//   planned      the open work items planned for today or an earlier day, those due left to `due` (UC-39, FR-TD-03)
+//   suggestions  open work items to add to today: started, or due within 7 days (UC-39 step 1)
 //   recentNotes  the notes changed most recently on any device (FR-TD-07)
 //   pinnedNotes  the pinned notes (FR-TD-07)
 //
-// to come: `planned`, the work items planned for today or an earlier day (UC-39, FR-TD-03); `events`, today's events of
-// Mosaic's calendar and the subscribed ones (UC-41, UC-43, FR-TD-06).
+// to come: `events`, today's events of Mosaic's calendar and the subscribed ones (UC-41, UC-43, FR-TD-06).
 
 /** Why an agent device reads no notes for the dashboard (the System Requirements Document §7). */
 const AGENT_READS_NO_NOTES = 'An agent device cannot read notes.';
@@ -25,6 +26,10 @@ export interface TodayView {
   date: string;
   /** The open work items due today or overdue, overdue first (WorkItems.dueBy). */
   due: DueTask[];
+  /** The open work items planned for today or an earlier day, not due, the oldest plan first (WorkItems.plannedBy). */
+  planned: PlannedTask[];
+  /** Open work items to add to today, 8 at most (WorkItems.suggestedFor). */
+  suggestions: SuggestedTask[];
   /** The notes changed most recently, the pinned ones left out; null where notes cannot be read (an agent device). */
   recentNotes: RecentNote[] | null;
   /** The pinned notes, by title; null where notes cannot be read (an agent device). */
@@ -32,7 +37,11 @@ export interface TodayView {
 }
 
 export interface TodayOptions {
-  workItems: () => { dueBy(today: string): Promise<DueTask[]> };
+  workItems: () => {
+    dueBy(today: string): Promise<DueTask[]>;
+    plannedBy(today: string): Promise<PlannedTask[]>;
+    suggestedFor(today: string): Promise<SuggestedTask[]>;
+  };
   /** The vault's notes; null where there are none to read. */
   notes: (() => { recentNotes(): Promise<RecentNote[]>; pinnedNotes(): Promise<PinnedNote[]> }) | null;
   /** Whether this is a full device: an agent device reads no notes (§7). */
@@ -42,7 +51,7 @@ export interface TodayOptions {
   timeZone?: string;
 }
 
-/** The Today dashboard's lists (UC-38 steps 2 and 4), for the app and the CLI. */
+/** The Today dashboard's lists (UC-38 steps 2 and 4, UC-39), for the app and the CLI. */
 export class Today {
   private readonly clock: Clock;
 
@@ -55,11 +64,16 @@ export class Today {
     // A device without the vault's keys says so first (VaultLockedError), before anything is read.
     const readsNotes = await this.readsNotes();
     const date = localDate(this.clock.now(), this.options.timeZone);
-    const due = await this.options.workItems().dueBy(date);
+    const workItems = this.options.workItems();
+    const due = await workItems.dueBy(date);
+    const planned = await workItems.plannedBy(date);
+    const suggestions = await workItems.suggestedFor(date);
     const notes = readsNotes ? (this.options.notes?.() ?? null) : null;
     return {
       date,
       due,
+      planned,
+      suggestions,
       recentNotes: notes === null ? null : await notes.recentNotes(),
       pinnedNotes: notes === null ? null : await notes.pinnedNotes(),
     };

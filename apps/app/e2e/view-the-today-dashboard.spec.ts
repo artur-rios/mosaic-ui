@@ -74,7 +74,7 @@ test('given two devices, when one adds due tasks and edits a note, then the othe
   const { a, b } = await twoDevices(page, browser);
   await openToday(b);
   const due = b.getByRole('region', { name: 'Due today and overdue' });
-  await expect(due).toContainText('Nothing is due: the day is clear.');
+  await expect(due).toContainText('Nothing is due or planned: the day is clear.');
   const device = b.getByRole('region', { name: 'This device' });
   await expect(device).toContainText('Version ');
   await expect(device.getByRole('status', { name: 'Server' })).toContainText('answers', LIVE);

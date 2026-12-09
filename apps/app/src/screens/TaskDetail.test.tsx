@@ -507,3 +507,73 @@ describe('the task detail: a task made to repeat (UC-35)', () => {
     expect((await device.workItems.task(task.id))?.recurrence).toBeNull();
   });
 });
+
+describe('the task detail: today (UC-39)', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('given an open task, when added to today from its detail, then it says it is planned and its card too; removed, it offers to add again', async () => {
+    // Arrange
+    await device.workItems.createTask({ project: 'home', title: 'Sort the post' });
+    showBoard('home');
+    const dialog = await openTask('Sort the post');
+    const today = within(dialog).getByRole('region', { name: 'Today' });
+
+    // Act
+    await userEvent.click(within(today).getByRole('button', { name: 'Add to today' }));
+
+    // Assert
+    await within(today).findByText('Planned for today.');
+    const card = screen.getByRole('article', { name: 'Sort the post' });
+    await within(card).findByRole('button', { name: 'Remove from today: Sort the post' });
+    await userEvent.click(within(today).getByRole('button', { name: 'Remove from today' }));
+    await within(today).findByRole('button', { name: 'Add to today' });
+    expect(today.textContent).not.toContain('Planned');
+  });
+
+  it('given a task due today, when opened, then it says it is on today already and offers no action (AF-01)', async () => {
+    // Arrange
+    await device.workItems.createTask({ project: 'home', title: 'Pay rent', dueDate: localDate(new Date()) });
+    showBoard('home');
+
+    // Act
+    const dialog = await openTask('Pay rent');
+
+    // Assert
+    const today = within(dialog).getByRole('region', { name: 'Today' });
+    expect(today.textContent).toContain('Due today or overdue: it is on today already.');
+    expect(within(today).queryByRole('button')).toBeNull();
+  });
+
+  it('given a done task, when opened, then its detail offers no today action (AF-02)', async () => {
+    // Arrange
+    const task = await device.workItems.createTask({ project: 'home', title: 'Done already' });
+    await device.workItems.completeTask(task.id);
+    showBoard('home');
+
+    // Act
+    const dialog = await openTask('Done already');
+
+    // Assert
+    expect(within(dialog).queryByRole('region', { name: 'Today' })).toBeNull();
+  });
+
+  it('given a task planned on an earlier day, when opened, then it says the day and offers to remove it', async () => {
+    // Arrange
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-07T12:00:00'));
+    const task = await device.workItems.createTask({ project: 'home', title: 'Sort the post' });
+    await device.workItems.planForToday(task.id);
+    vi.setSystemTime(new Date('2026-12-09T12:00:00'));
+    showBoard('home');
+
+    // Act
+    const dialog = await openTask('Sort the post');
+
+    // Assert
+    const today = within(dialog).getByRole('region', { name: 'Today' });
+    expect(today.textContent).toContain('Planned Dec 7.');
+    expect(within(today).getByRole('button', { name: 'Remove from today' })).toBeTruthy();
+  });
+});

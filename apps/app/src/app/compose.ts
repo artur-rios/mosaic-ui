@@ -163,7 +163,13 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
   });
   // The projects and the board open (UC-28): read again whenever a sync brought other devices' projects.
   const projects = createProjectsStore({ projects: services.projects, sync: services.sync });
-  const board = createBoardStore({ projects: services.projects, workItems: services.workItems, sync: services.sync });
+  // A task added to today or removed from its card (UC-39) shows on the dashboard at once.
+  const board = createBoardStore({
+    projects: services.projects,
+    workItems: services.workItems,
+    sync: services.sync,
+    onPlanned: () => void today.getState().refresh(),
+  });
   // Creating a task (UC-32) in the project picked among the normal ones: the board open shows its card, the projects
   // list counts it, and a note created for a link (AF-04) shows in the tree.
   const tasks = createTaskStore({
@@ -190,8 +196,8 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
       void projects.getState().load();
     },
   });
-  // Editing a task open from its card (UC-33): a change shows on the board open and in the counts, a task deleted in
-  // the Trash, and a note created for a link in the tree.
+  // Editing a task open from its card (UC-33): a change shows on the board open, in the counts and on the dashboard
+  // (UC-39), a task deleted in the Trash, and a note created for a link in the tree.
   const taskEdit = createTaskEditStore({
     workItems: services.workItems,
     notes: services.notes,
@@ -200,6 +206,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     onChanged: () => {
       void board.getState().refresh();
       void projects.getState().load();
+      void today.getState().refresh();
     },
     onDeleted: () => {
       void board.getState().refresh();
@@ -210,8 +217,14 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
   });
   // Following a link to a task (UC-37): a task not here yet is looked for again after each sync.
   const taskLink = createTaskLinkStore({ workItems: services.workItems, sync: services.sync });
-  // The Today dashboard (UC-38): read again whenever a sync brought other devices' changes, and as the day changes.
-  const today = createTodayStore({ today: services.today, sync: services.sync });
+  // The Today dashboard (UC-38): read again whenever a sync brought other devices' changes, and as the day changes. A
+  // task added to today or removed there (UC-39) shows on the board open.
+  const today = createTodayStore({
+    today: services.today,
+    workItems: services.workItems,
+    sync: services.sync,
+    onPlanned: () => void board.getState().refresh(),
+  });
   // The vault's drawings, which the dashboard links to (FR-TD-08).
   const drawings = createDrawingsStore({ notes: services.notes, sync: services.sync });
   // The vault's search (UC-22): the web version's covers only the notes the browser has downloaded (AF-02).

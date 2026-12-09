@@ -1291,8 +1291,8 @@ describe('mosaic today (UC-38 AF-04)', () => {
 
     expect(result.exitCode).toBe(0);
     const report = JSON.parse(result.stdout) as Record<string, unknown>;
-    expect(Object.keys(report).sort()).toEqual(['date', 'due', 'pinnedNotes', 'recentNotes']);
-    expect(report).toMatchObject({ due: [], recentNotes: [], pinnedNotes: [] });
+    expect(Object.keys(report).sort()).toEqual(['date', 'due', 'pinnedNotes', 'planned', 'recentNotes', 'suggestions']);
+    expect(report).toMatchObject({ due: [], planned: [], suggestions: [], recentNotes: [], pinnedNotes: [] });
     expect(report.date).toMatch(/^\d{4}-\d{2}-\d{2}$/u);
   });
 
@@ -1300,7 +1300,51 @@ describe('mosaic today (UC-38 AF-04)', () => {
     const result = await mosaic(['today'], await todayServices(true));
 
     expect(result.exitCode).toBe(0);
-    expect(result.stdout).toContain('Nothing is due: the day is clear.');
+    expect(result.stdout).toContain('Nothing is due or planned: the day is clear.');
+  });
+
+  it('given today add and remove --help, when run, then they are listed with their examples (UC-39)', async () => {
+    // Act
+    const group = await mosaic(['today', '--help']);
+    const add = await mosaic(['today', 'add', '--help']);
+    const remove = await mosaic(['today', 'remove', '--help']);
+
+    // Assert
+    expect([group, add, remove].map((result) => result.exitCode)).toEqual([0, 0, 0]);
+    expect(group.stdout).toContain('add <task>');
+    expect(group.stdout).toContain('remove <task>');
+    expect(add.stdout).toContain('mosaic today add 3f2a');
+    expect(remove.stdout).toContain('mosaic today remove 3f2a --json');
+  });
+
+  it('given a task, when added to today, added again, removed and removed again, then each says what it did, the refusals exit 2 (UC-39)', async () => {
+    // Arrange
+    const { services } = await projectServices();
+    await makeInbox(services, () => undefined);
+    const created = await mosaic(['task', 'create', 'Sort the post', '--json'], services);
+    const short = (JSON.parse(created.stdout) as { task: TaskReport }).task.id.slice(0, 8);
+
+    // Act
+    const added = await mosaic(['today', 'add', short, '--json'], services);
+    const again = await mosaic(['today', 'add', short, '--json'], services);
+    const listed = await mosaic(['today', '--json'], services);
+    const removed = await mosaic(['today', 'remove', short], services);
+    const none = await mosaic(['today', 'remove', short, '--json'], services);
+
+    // Assert
+    expect(added.exitCode).toBe(0);
+    const report = JSON.parse(added.stdout) as { action: string; synced: boolean; task: TaskReport };
+    expect(report).toMatchObject({ action: 'added', synced: true, task: { title: 'Sort the post' } });
+    expect(report.task.plannedFor).toMatch(/^\d{4}-\d{2}-\d{2}$/u);
+    expect(again.exitCode).toBe(EXIT_CODES.usage);
+    expect(JSON.parse(again.stderr)).toMatchObject({ error: { code: 'task-already-planned' } });
+    expect((JSON.parse(listed.stdout) as { planned: { title: string }[] }).planned.map(({ title }) => title)).toEqual([
+      'Sort the post',
+    ]);
+    expect(removed.exitCode).toBe(0);
+    expect(removed.stdout).toBe('Removed the task from today, and uploaded it.\n');
+    expect(none.exitCode).toBe(EXIT_CODES.usage);
+    expect(JSON.parse(none.stderr)).toMatchObject({ error: { code: 'task-not-planned' } });
   });
 
   it('given a locked vault, when today runs with --json, then fails asking to unlock it and exits 8', async () => {

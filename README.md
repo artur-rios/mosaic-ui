@@ -196,16 +196,30 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   locked, the home screen shows as before. It lists the open tasks due today or overdue from every project, the Inbox
   included, by this device's calendar: the overdue first, the oldest first, marked "Overdue" in words; then today's by
   due time, those without one last, then by title. Each shows its title, project and due date and time, and opens its
-  board with the task open (`/projects/<key>?task=<id>`). With nothing due it says the day is clear (AF-01). Then the
-  pinned notes, by title, and the 8 notes changed most recently on any device, newest first, the pinned ones left out,
-  each opening in the notes area, with New note; links to the boards and to the drawings (`/drawings`, the vault's
-  drawings, each opening in the canvas); and the version, server and data status of this device. The lists are read
-  again after each sync and at the local midnight, or when the app shows again or takes the focus on a new day (AF-03).
-  Every revision carries, encrypted in its header, the time its content or name last changed (`changedAt`), which
-  orders the recent notes alike on every device; a revision without one is ordered by when this device received it.
-  Each section is a headed region of its own, so the sections of later use cases sit beside them: the planned items
-  (UC-39) under the due tasks, today's events (UC-41, UC-43) above them, the milestones' due issues (UC-61, UC-65)
-  beside the due tasks, the calendar's link (UC-40) and the Pomodoro (UC-45) among the links.
+  board with the task open (`/projects/<key>?task=<id>`). With nothing due or planned it says the day is clear (AF-01).
+  Then the pinned notes, by title, and the 8 notes changed most recently on any device, newest first, the pinned ones
+  left out, each opening in the notes area, with New note; links to the boards and to the drawings (`/drawings`, the
+  vault's drawings, each opening in the canvas); and the version, server and data status of this device. The lists are
+  read again after each sync and at the local midnight, or when the app shows again or takes the focus on a new day
+  (AF-03). Every revision carries, encrypted in its header, the time its content or name last changed (`changedAt`),
+  which orders the recent notes alike on every device; a revision without one is ordered by when this device received
+  it. Each section is a headed region of its own, so the sections of later use cases sit beside them: today's events
+  (UC-41, UC-43) above the due tasks, the milestones' due issues (UC-61, UC-65) beside them, the calendar's link (UC-40)
+  and the Pomodoro (UC-45) among the links.
+- Planning a work item for today (UC-39, FR-TD-03 to FR-TD-05): an open task is added to today in one action from its
+  dialog (its Today part), from its card (a compact "+ Today" button after its Done box and title, reached by
+  keyboard) and from the dashboard's suggestions; a planned one says so ("Planned for today", or "Planned Dec 7" for an
+  earlier day) and is removed the same ways. Nothing is offered for a done task (AF-02), one due today or overdue,
+  which is listed already (AF-01), or one in the Trash. The plan is the field `plannedFor` of the work item's record,
+  today's date on the device's calendar, so it syncs to every device and two devices planning and unplanning it offline
+  keep the later change; removing it clears the field. The dashboard lists, under "Planned for today" after the due
+  tasks, every open task planned for today or an earlier day until it is done, the oldest plan first, then by title,
+  an earlier day's plan said; a task both due and planned shows once, among the due. Under "Suggestions" it offers up
+  to 8 open tasks neither planned nor due: those whose start date has come, the latest start first, then those due
+  within the next 7 days, the soonest first, each saying why ("started Dec 7", "due Dec 11") with Add to today; on a
+  clear day they follow the clear-day message. A plan made on another device shows as sync brings it, and on a new day
+  today's plans read as an earlier day's. A repeating task's next occurrence is not planned: the plan stays with the
+  occurrence completed. An agent device plans its projects' tasks, as it edits them.
 - The Inbox (FR-PJ-03): every vault has one, a normal project named Inbox with the key `inbox`, the columns To do,
   Doing and Done and a Board view, listed first. It can be renamed and given another key, but no other project can
   take the name Inbox or the key `inbox`, even then, and the Inbox can take them back. The device that creates the
@@ -295,6 +309,8 @@ mosaic task from-line House/Plans 4 --project home
 mosaic task delete 3f2a
 mosaic today
 mosaic today --json
+mosaic today add 3f2a
+mosaic today remove 3f2a --json
 mosaic trash list
 mosaic trash restore Archive
 mosaic trash restore Projects/Idea.md --json
@@ -644,13 +660,23 @@ lines have it, the note is left as it is and the command says so (`--json`: `{"t
 
 `mosaic today` prints the Today dashboard's lists as the app shows them (UC-38 AF-04), after one sync: the open tasks
 due today or overdue from every project, overdue first and marked `overdue`, each with the first 8 characters of its
-id, due date and time and project key; the pinned notes; and the 8 notes changed most recently on any device, the
-pinned ones left out. Today is this computer's day. With nothing due it says the day is clear (`--json`: `{"date",
-"due":[{"id","title","project":{"id","key","name"},"dueDate","dueTime","overdue"}],"recentNotes":[{"itemId","path",
-"title","changedAt"}],"pinnedNotes":[{"itemId","path","title"}]}`, a key per section, which later sections add to).
-An unreachable server lists them as this device last synced them, with a `projects-out-of-date` warning. An agent
-device lists its projects' due tasks and no notes: `recentNotes` and `pinnedNotes` are null, and the text says notes
-are not available on an agent device. It exits 0.
+id, due date and time and project key; the open tasks planned for today or an earlier day (UC-39), the oldest plan
+first, an earlier day's marked `planned <date>`; up to 8 suggestions to add, `started <date>` or `due <date>`; the
+pinned notes; and the 8 notes changed most recently on any device, the pinned ones left out. Today is this computer's
+day. With nothing due or planned it says the day is clear (`--json`: `{"date","due":[{"id","title","project":{"id",
+"key","name"},"dueDate","dueTime","overdue"}],"planned":[{"id","title","project","plannedFor","earlier"}],
+"suggestions":[{"id","title","project","reason":"started"|"due","date"}],"recentNotes":[{"itemId","path","title",
+"changedAt"}],"pinnedNotes":[{"itemId","path","title"}]}`, a key per section, which later sections add to). An
+unreachable server lists them as this device last synced them, with a `projects-out-of-date` warning. An agent device
+lists its projects' tasks and no notes: `recentNotes` and `pinnedNotes` are null, and the text says notes are not
+available on an agent device. It exits 0.
+
+`mosaic today add <task>` adds a task to today as the app does (UC-39), its plan recording today by this computer's
+calendar, and `mosaic today remove <task>` deletes its plan; the task is given as the `task` commands take it. A done
+task (`task-done`), one due today or overdue (`task-already-due`), one planned already (`task-already-planned`) and,
+to remove, one not planned (`task-not-planned`) exit 2, saying why. Each syncs once first and once after (`--json`:
+`{"task","action":"added"|"removed","synced"}`, the plan in the task's `plannedFor`, YYYY-MM-DD or null, which every
+task's JSON now has). `mosaic task show` says the plan. An agent device plans its projects' tasks.
 
 `mosaic trash list` lists the Trash after one sync (UC-51), the latest deletion first: each note, drawing, file and
 folder deleted, with its deletion date, the days left before it is purged, 30 days after its deletion by this computer's

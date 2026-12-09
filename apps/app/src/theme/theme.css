@@ -1040,6 +1040,21 @@ button:disabled {
   vertical-align: middle;
 }
 
+/* A task's compact today action on its card (UC-39): planned, it says so beside the action that removes it. */
+.task-card-today {
+  margin: 0.25rem 0 0;
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: 0.85rem;
+  color: var(--mosaic-muted);
+}
+
+.task-card-today button {
+  padding: 0 0.375rem;
+  font-size: 0.8rem;
+}
+
 .task-card-done .task-card-title {
   color: var(--mosaic-muted);
   text-decoration: line-through;
@@ -1172,6 +1187,18 @@ button:disabled {
 .today-task-overdue .today-task-meta {
   font-weight: 700;
   color: var(--mosaic-text);
+}
+
+/* A planned or suggested task (UC-39): its link, and beside it the action that removes it from today or adds it. */
+.today-task:has(.today-task-plan) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.today-task-plan {
+  flex: none;
 }
 
 .today-notes-list h3 {

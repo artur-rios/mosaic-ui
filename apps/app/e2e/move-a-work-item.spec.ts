@@ -77,9 +77,9 @@ test('given two devices with a board open, when a card is dragged into the last 
   const form = a.getByRole('form', { name: 'New task' });
   await form.getByLabel('Title', { exact: true }).fill(TITLE);
   await form.getByRole('button', { name: 'Create task', exact: true }).click();
-  await expect(cardsIn(a, 'To do')).toHaveText([TITLE]);
+  await expect(cardsIn(a, 'To do')).toHaveText([new RegExp(`^${TITLE}`, 'u')]);
   await openBoard(b, 'Home');
-  await expect(cardsIn(b, 'To do')).toHaveText([TITLE], LIVE);
+  await expect(cardsIn(b, 'To do')).toHaveText([new RegExp(`^${TITLE}`, 'u')], LIVE);
 
   // Act: dragged by its card onto Done, the last column.
   await dragOnto(a.getByRole('article', { name: TITLE, exact: true }), column(a, 'Done'), {

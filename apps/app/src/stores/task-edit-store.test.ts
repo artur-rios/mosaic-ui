@@ -325,6 +325,45 @@ describe('the task edit store', () => {
   });
 });
 
+describe('the task edit store planning the task for today (UC-39)', () => {
+  it('given an open task, when added to today and removed, then the task holds its plan each time, and the board is told', async () => {
+    // Arrange
+    const task = await device.workItems.createTask({ project: 'home', title: 'Sort the post' });
+    const onChanged = vi.fn();
+    const store = storeOf({ onChanged });
+    await store.getState().open(task.id);
+
+    // Act
+    const added = await store.getState().setPlanned(true);
+    const planned = store.getState().task?.plannedFor;
+    const removed = await store.getState().setPlanned(false);
+
+    // Assert
+    expect([added, removed]).toEqual([true, true]);
+    expect(planned).toBe(localDate(new Date()));
+    expect(store.getState().task?.plannedFor).toBeNull();
+    expect(onChanged).toHaveBeenCalledTimes(2);
+  });
+
+  it('given a done task, when added to today, then it says why, of the task (AF-02)', async () => {
+    // Arrange
+    const task = await device.workItems.createTask({ project: 'home', title: 'Sort the post' });
+    await device.workItems.completeTask(task.id);
+    const store = storeOf();
+    await store.getState().open(task.id);
+
+    // Act
+    const added = await store.getState().setPlanned(true);
+
+    // Assert
+    expect(added).toBe(false);
+    expect(store.getState().problem).toEqual({
+      field: null,
+      message: 'The task is done: only an open task can be added to today.',
+    });
+  });
+});
+
 describe('the task edit store on an agent device', () => {
   it('given an agent device, when it deletes a task, then it is refused, saying why', async () => {
     // Arrange
