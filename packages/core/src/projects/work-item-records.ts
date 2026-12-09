@@ -21,6 +21,10 @@ import { readRecurrence, type Recurrence } from './recurrence';
 //   recurrence    how a task repeats (UC-35, recurrence.ts), the whole rule in one field, so a merge keeps one device's
 //                 rule and never mixes two; null, or absent in a record written before tasks repeated, for none. An
 //                 issue never repeats (FR-IS-02): one an issue holds is read as none
+//   plannedFor    its today plan (UC-39, §4.11 TodayPlan): the day, YYYY-MM-DD on the calendar of the device that
+//                 planned it, it was added to today for; null, or absent in a record written before work items were
+//                 planned, for none. One field, so two devices planning and unplanning it before they sync keep the
+//                 later change, as with any other field
 //
 // What a device adds or takes away of a list, on two devices at once, must survive the merge, so each entry of its lists
 // is a field of its own rather than one field holding the list:
@@ -38,8 +42,7 @@ import { readRecurrence, type Recurrence } from './recurrence';
 // one device and changed later on another comes back, as a change wins over a deletion (FR-SY-27).
 //
 // The fields of later use cases go in the same record: an issue's number, its close reason and its milestone (UC-61,
-// UC-63, UC-65), and the day a task is planned for (UC-39). A project's deletion writes its
-// mark, `deletedAt` (project-records.ts).
+// UC-63, UC-65). A project's deletion writes its mark, `deletedAt` (project-records.ts).
 
 export type WorkItemKind = 'Task' | 'Issue';
 
@@ -75,6 +78,8 @@ export interface WorkItemRecord {
   subtasks: Subtask[];
   /** How the task repeats; null when it does not (§4.11 Recurrence). */
   recurrence: Recurrence | null;
+  /** The day it was added to today for, YYYY-MM-DD; null when it is not planned (§4.11 TodayPlan, UC-39). */
+  plannedFor: string | null;
 }
 
 const TAG = 'tag:';
@@ -127,6 +132,7 @@ export function workItemValues(record: WorkItemRecord): Record<string, unknown> 
     completedAt: record.completedAt,
     createdAt: record.createdAt,
     recurrence: record.recurrence,
+    plannedFor: record.plannedFor,
   };
   for (const tag of record.tags) {
     values[tagField(tag)] = tag;
@@ -226,5 +232,6 @@ export function readWorkItemRecord(body: Uint8Array): WorkItemRecord | null {
     links: links.sort(byText),
     subtasks,
     recurrence: kind === 'Task' ? readRecurrence(values.recurrence) : null,
+    plannedFor: textOrNull(values.plannedFor),
   };
 }

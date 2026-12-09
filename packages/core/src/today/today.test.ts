@@ -5,7 +5,7 @@ import type { PinnedNote } from '../notes/note-pins';
 import { VaultLockedError } from '../pairing/errors';
 import type { RecentNote } from '../notes/recent-notes';
 import type { Project } from '../projects/projects';
-import type { DueTask, Task } from '../projects/work-items';
+import type { DueTask, PlannedTask, SuggestedTask, Task } from '../projects/work-items';
 import { FakeClock } from '../testing/fake-clock';
 import { msUntilNextDay, Today, type TodayOptions } from './today';
 
@@ -26,6 +26,14 @@ function due(title: string, dueDate: string, overdue: boolean): DueTask {
   return { task: { id: title, title, dueDate } as Task, project: INBOX, overdue };
 }
 
+function planned(title: string, plannedFor: string, earlier: boolean): PlannedTask {
+  return { task: { id: title, title, plannedFor } as Task, project: INBOX, earlier };
+}
+
+function suggested(title: string, startDate: string): SuggestedTask {
+  return { task: { id: title, title, startDate } as Task, project: INBOX, reason: 'started', date: startDate };
+}
+
 const RECENT: RecentNote[] = [{ itemId: 'n1', path: 'Idea.md', title: 'Idea', changedAt: new Date(1) }];
 const PINNED: PinnedNote[] = [{ itemId: 'n2', path: 'Plan.md', title: 'Plan' }];
 
@@ -36,6 +44,14 @@ function options(overrides: Partial<TodayOptions> = {}) {
       dueBy: (today: string) => {
         asked.push(today);
         return Promise.resolve([due('Late', '2026-12-01', true), due('Now', today, false)]);
+      },
+      plannedBy: (today: string) => {
+        asked.push(`planned ${today}`);
+        return Promise.resolve([planned('Earlier', '2026-12-07', true), planned('Planned', today, false)]);
+      },
+      suggestedFor: (today: string) => {
+        asked.push(`suggested ${today}`);
+        return Promise.resolve([suggested('Started', '2026-12-01')]);
       },
     }),
     notes: () => ({
@@ -50,7 +66,7 @@ function options(overrides: Partial<TodayOptions> = {}) {
   return { base, asked };
 }
 
-describe('Today (UC-38)', () => {
+describe('Today (UC-38, UC-39)', () => {
   it('given a full device, when the day is read, then it has today’s date on the device’s calendar and every section', async () => {
     // Arrange
     const { base, asked } = options();
@@ -59,10 +75,12 @@ describe('Today (UC-38)', () => {
     const day = await new Today(base).read();
 
     // Assert
-    expect(asked).toEqual(['2026-12-08']);
+    expect(asked).toEqual(['2026-12-08', 'planned 2026-12-08', 'suggested 2026-12-08']);
     expect(day).toEqual({
       date: '2026-12-08',
       due: [due('Late', '2026-12-01', true), due('Now', '2026-12-08', false)],
+      planned: [planned('Earlier', '2026-12-07', true), planned('Planned', '2026-12-08', false)],
+      suggestions: [suggested('Started', '2026-12-01')],
       recentNotes: RECENT,
       pinnedNotes: PINNED,
     });
@@ -77,10 +95,10 @@ describe('Today (UC-38)', () => {
 
     // Assert
     expect(day.date).toBe('2026-12-09');
-    expect(asked).toEqual(['2026-12-09']);
+    expect(asked).toEqual(['2026-12-09', 'planned 2026-12-09', 'suggested 2026-12-09']);
   });
 
-  it('given an agent device, when the day is read, then its due tasks come and its notes sections are null, never read', async () => {
+  it('given an agent device, when the day is read, then its due, planned and suggested tasks come and its notes sections are null, never read', async () => {
     // Arrange
     let notesRead = false;
     const { base } = options({
@@ -96,6 +114,8 @@ describe('Today (UC-38)', () => {
 
     // Assert
     expect(day.due).toHaveLength(2);
+    expect(day.planned).toHaveLength(2);
+    expect(day.suggestions).toHaveLength(1);
     expect(day.recentNotes).toBeNull();
     expect(day.pinnedNotes).toBeNull();
     expect(notesRead).toBe(false);

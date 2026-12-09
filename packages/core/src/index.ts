@@ -51,6 +51,7 @@ export * from './projects/project-records';
 export * from './projects/projects';
 export * from './projects/recurrence';
 export * from './projects/task-fields';
+export * from './projects/today-plans';
 export * from './projects/work-item-records';
 export * from './projects/work-items';
 export * from './remotes/dropbox/dropbox-remote';

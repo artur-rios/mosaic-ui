@@ -39,6 +39,7 @@ const task: WorkItemRecord = {
     { id: SUB_2, text: 'Tape the edges', done: true, position: 1 },
   ],
   recurrence: null,
+  plannedFor: '2026-12-08',
 };
 
 const strategy = BUILT_IN_ITEM_KINDS.strategyOf(WORK_ITEM_KIND);
@@ -91,6 +92,7 @@ describe('work-item records (UC-32, the System Requirements Document §4.11)', (
       estimate: null,
       links: [],
       subtasks: [],
+      plannedFor: null,
     };
 
     // Act
@@ -153,6 +155,28 @@ describe('work-item records (UC-32, the System Requirements Document §4.11)', (
     // Assert
     expect(read).toEqual(task);
     expect(read?.recurrence).toBeNull();
+  });
+
+  it('given a task planned for a day, when its record is written, then its plan is one field holding the day (UC-39)', () => {
+    // Act
+    const body = writeWorkItemRecord(task, 1_000);
+
+    // Assert
+    expect(readFieldRecord(body)?.fields.plannedFor).toEqual({ v: '2026-12-08', t: 1_000 });
+  });
+
+  it('given a record of format 1 written before tasks were planned, when read, then the task is planned for no day (UC-39)', () => {
+    // Arrange
+    const record = readFieldRecord(writeWorkItemRecord(task, 1_000));
+    const fields = { ...record?.fields };
+    delete fields.plannedFor;
+    const older = writeFieldRecord({ format: PROJECT_RECORD_FORMAT, fields });
+
+    // Act
+    const read = readWorkItemRecord(older);
+
+    // Assert
+    expect(read).toEqual({ ...task, plannedFor: null });
   });
 
   it('given a rule this version does not read, or one on an issue, when read, then the work item does not repeat', () => {
@@ -262,6 +286,34 @@ describe('work-item records merged from two devices (FR-SY-06, UC-33 AF-02)', ()
 
     // Assert
     expect(result).toMatchObject({ title: 'Paint the hallway', recurrence: null });
+  });
+
+  it('given a task planned on one device and taken off today later on another, when merged either way, then it is planned for no day (UC-39)', () => {
+    // Arrange
+    const ours = changeRecord(base, { plannedFor: '2026-12-08' }, 2_000);
+    const theirs = changeRecord(base, { plannedFor: null, title: 'Paint the hallway' }, 2_500);
+
+    // Act
+    const one = merged(ours, theirs);
+    const other = merged(theirs, ours);
+
+    // Assert
+    expect(one).toMatchObject({ title: 'Paint the hallway', plannedFor: null });
+    expect(other).toEqual(one);
+  });
+
+  it('given a task planned on two devices on two days, when merged either way, then the later plan wins (UC-39)', () => {
+    // Arrange
+    const ours = changeRecord(base, { plannedFor: '2026-12-08', estimate: 2 }, 2_000);
+    const theirs = changeRecord(base, { plannedFor: '2026-12-09' }, 2_500);
+
+    // Act
+    const one = merged(ours, theirs);
+    const other = merged(theirs, ours);
+
+    // Assert
+    expect(one).toMatchObject({ plannedFor: '2026-12-09', estimate: 2 });
+    expect(other).toEqual(one);
   });
 
   it('given the title changed on two devices, when merged, then the later change wins and the rest is kept', () => {

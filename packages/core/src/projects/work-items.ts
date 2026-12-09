@@ -49,6 +49,7 @@ import {
   TaskProjectNotNormalError,
   type TaskFieldsInput,
 } from './task-fields';
+import { TaskAlreadyDueError, TaskAlreadyPlannedError, TaskDoneError, TaskNotPlannedError } from './today-plans';
 import {
   foldTag,
   linkField,
@@ -157,6 +158,8 @@ export interface Task {
   subtasks: Subtask[];
   /** How it repeats (UC-35); null when it does not. */
   recurrence: Recurrence | null;
+  /** The day it was added to today for, YYYY-MM-DD (UC-39); null when it is not planned. */
+  plannedFor: string | null;
 }
 
 /**
@@ -177,6 +180,63 @@ export interface DueTask {
 }
 
 /**
+ * A task planned for today on the dashboard (UC-39 step 2, FR-TD-03): open and planned for the day asked or before it, with
+ * its project, and whether it was planned on an earlier day.
+ */
+export interface PlannedTask {
+  task: Task;
+  project: Project;
+  earlier: boolean;
+}
+
+/**
+ * A task the dashboard suggests adding to today (UC-39 step 1, the owner's decision of 2026-12-09), and why: its start
+ * date has come (`started`, `date` its start date), or it is due within the next 7 days (`due`, `date` its due date).
+ */
+export interface SuggestedTask {
+  task: Task;
+  project: Project;
+  reason: 'started' | 'due';
+  date: string;
+}
+
+/** How many tasks the dashboard suggests at most. */
+export const SUGGESTED_TASKS = 8;
+
+/** How many days ahead a task due is suggested. */
+const SUGGESTED_DUE_DAYS = 7;
+
+/** By title, ignoring case, then as written, then by id: what breaks the dashboard's ties. */
+function byTitle(left: Task, right: Task): number {
+  return (
+    byText(left.title.toLowerCase(), right.title.toLowerCase()) ||
+    byText(left.title, right.title) ||
+    byText(left.id, right.id)
+  );
+}
+
+/** The order of the planned tasks (UC-39): by the day planned for, the oldest first, then by title. */
+function byPlan(a: PlannedTask, b: PlannedTask): number {
+  return byText(a.task.plannedFor ?? '', b.task.plannedFor ?? '') || byTitle(a.task, b.task);
+}
+
+/**
+ * The order of the suggestions: those started first, the latest start first (the nearest today), then those due soon,
+ * the soonest first, by due time, those without one last; then by title.
+ */
+function bySuggestion(a: SuggestedTask, b: SuggestedTask): number {
+  if (a.reason !== b.reason) {
+    return a.reason === 'started' ? -1 : 1;
+  }
+  const byDate = a.reason === 'started' ? byText(b.date, a.date) : byText(a.date, b.date);
+  return (
+    byDate ||
+    (a.reason === 'due' ? byText(a.task.dueTime ?? '99:99', b.task.dueTime ?? '99:99') : 0) ||
+    byTitle(a.task, b.task)
+  );
+}
+
+/**
  * The order of the dashboard's due tasks (UC-38): by due date, so the overdue come first, the oldest first; then by due
  * time, those without one last; then by title, ignoring case; then by id.
  */
@@ -186,9 +246,7 @@ function byDue(a: DueTask, b: DueTask): number {
   return (
     byText(left.dueDate ?? '', right.dueDate ?? '') ||
     byText(left.dueTime ?? '99:99', right.dueTime ?? '99:99') ||
-    byText(left.title.toLowerCase(), right.title.toLowerCase()) ||
-    byText(left.title, right.title) ||
-    byText(left.id, right.id)
+    byTitle(left, right)
   );
 }
 
@@ -379,6 +437,7 @@ export class WorkItems {
       links: [...new Set(notes)],
       subtasks: fields.subtasks.map((text, position) => ({ id: this.newId(), text, done: false, position })),
       recurrence: null,
+      plannedFor: null,
     };
     const item = await this.options.sync.save({
       itemId: this.newId(),
@@ -431,29 +490,83 @@ export class WorkItems {
    * closed, as a task is until done.
    */
   async dueBy(today: string): Promise<DueTask[]> {
+    const due = await this.openListed(({ dueDate }) => dueDate !== null && dueDate <= today);
+    return due.map(({ task, project }) => ({ task, project, overdue: (task.dueDate ?? today) < today })).sort(byDue);
+  }
+
+  /**
+   * The open work items planned for `today` (YYYY-MM-DD, a day of the device's calendar) or an earlier day (UC-39 step 2,
+   * FR-TD-03, BR-22), from every project this device lists, each with its project and marked when planned on an earlier
+   * day, until done: by the day planned for, the oldest first, then by title. One due on `today` or before is left out, as
+   * the due ones list it (UC-38): a work item shows once. Done ones and those in the Trash, alone or with their project,
+   * are left out, as by dueBy. A plan for a later day, made on a device whose calendar is ahead, waits for that day.
+   */
+  async plannedBy(today: string): Promise<PlannedTask[]> {
+    const planned = await this.openListed(
+      ({ plannedFor, dueDate }) =>
+        plannedFor !== null && plannedFor <= today && !(dueDate !== null && dueDate <= today),
+    );
+    return planned
+      .map(({ task, project }) => ({ task, project, earlier: (task.plannedFor ?? today) < today }))
+      .sort(byPlan);
+  }
+
+  /**
+   * The open work items the dashboard suggests adding to `today` (UC-39 step 1, the owner's decision of 2026-12-09):
+   * neither planned nor due on `today` or before; first those whose start date has come, the latest start first, then
+   * those due within the next 7 days, the soonest first; ties by title; 8 at most. Each with its project and why.
+   */
+  async suggestedFor(today: string): Promise<SuggestedTask[]> {
+    const until = shiftDate(today, SUGGESTED_DUE_DAYS);
+    const reasonOf = ({ startDate, dueDate }: WorkItemRecord): Pick<SuggestedTask, 'reason' | 'date'> | null => {
+      if (startDate !== null && startDate <= today) {
+        return { reason: 'started', date: startDate };
+      }
+      return dueDate !== null && dueDate <= until ? { reason: 'due', date: dueDate } : null;
+    };
+    const suggested = await this.openListed(
+      (record) =>
+        record.plannedFor === null &&
+        !(record.dueDate !== null && record.dueDate <= today) &&
+        reasonOf(record) !== null,
+    );
+    return suggested
+      .flatMap(({ task, project, record }) => {
+        const why = reasonOf(record);
+        return why === null ? [] : [{ task, project, ...why }];
+      })
+      .sort(bySuggestion)
+      .slice(0, SUGGESTED_TASKS);
+  }
+
+  /**
+   * The open work items out of the Trash of every project this device lists whose record `wanted` takes, each as its
+   * board shows it, with its project.
+   */
+  private async openListed(
+    wanted: (record: WorkItemRecord) => boolean,
+  ): Promise<{ task: Task; project: Project; record: WorkItemRecord }[]> {
     const projects = this.options.projects();
     const listed = new Map((await projects.list()).map((project) => [project.id, project]));
-    const due = (await this.held()).filter(
-      ({ record }) =>
-        record.completedAt === null && record.dueDate !== null && record.dueDate <= today && listed.has(record.project),
+    const found = (await this.held()).filter(
+      ({ record }) => record.completedAt === null && listed.has(record.project) && wanted(record),
     );
-    if (due.length === 0) {
+    if (found.length === 0) {
       return [];
     }
     const paths = await this.notePaths();
     const boards = new Map<string, SettledBoard>();
-    const tasks: DueTask[] = [];
-    for (const held of due) {
+    const tasks: { task: Task; project: Project; record: WorkItemRecord }[] = [];
+    for (const held of found) {
       const project = listed.get(held.record.project);
       if (project === undefined) {
         continue;
       }
       const settled = boards.get(project.id) ?? (await projects.settledColumns(project.id));
       boards.set(project.id, settled);
-      const task = this.taskOf(held, settled, paths);
-      tasks.push({ task, project, overdue: (task.dueDate ?? today) < today });
+      tasks.push({ task: this.taskOf(held, settled, paths), project, record: held.record });
     }
-    return tasks.sort(byDue);
+    return tasks;
   }
 
   /** The board of the project with the key or identifier `keyOrId` with its tasks in their columns; null without it. */
@@ -600,6 +713,46 @@ export class WorkItems {
         return Promise.resolve({ changes: { recurrence: rule, ...changes } });
       });
     });
+  }
+
+  /**
+   * Adds the task `id` to today (UC-39 steps 1 and 2, FR-TD-04): its plan records today, on the device's calendar, as the
+   * field `plannedFor` of its record, written at this device's time, so it syncs to every device and merges as the other
+   * fields do. TaskDoneError for a done one (AF-02); TaskAlreadyDueError for one due today or overdue, on today already
+   * (AF-01); TaskAlreadyPlannedError for one planned already, for today or an earlier day; TaskNotFoundError without it,
+   * in the Trash included. An agent device plans its projects' tasks, as it edits them (§7).
+   */
+  planForToday(id: string): Promise<Task> {
+    return this.oneAtATime(() =>
+      this.changeTask(id, ({ record }) => {
+        const today = localDate(this.clock.now(), this.options.timeZone);
+        if (record.completedAt !== null) {
+          throw new TaskDoneError();
+        }
+        if (record.plannedFor !== null) {
+          throw new TaskAlreadyPlannedError(record.plannedFor);
+        }
+        if (record.dueDate !== null && record.dueDate <= today) {
+          throw new TaskAlreadyDueError();
+        }
+        return Promise.resolve({ changes: { plannedFor: today } });
+      }),
+    );
+  }
+
+  /**
+   * Removes the task `id` from today (UC-39 step 3, FR-TD-05): its plan is deleted, whatever day it was for.
+   * TaskNotPlannedError when it has none; TaskNotFoundError without it.
+   */
+  removeFromToday(id: string): Promise<Task> {
+    return this.oneAtATime(() =>
+      this.changeTask(id, ({ record }) => {
+        if (record.plannedFor === null) {
+          throw new TaskNotPlannedError();
+        }
+        return Promise.resolve({ changes: { plannedFor: null } });
+      }),
+    );
   }
 
   /** The changes of `changes`'s tags to `record`'s: each removed one null, each added one as written. */
@@ -961,6 +1114,8 @@ export class WorkItems {
       links: full ? record.links : [],
       subtasks: record.subtasks.map((line) => ({ ...line, done: false })),
       recurrence: rule,
+      // The plan stays with the occurrence completed (UC-39).
+      plannedFor: null,
     };
     await this.options.sync.save({
       itemId: nextId,
@@ -1247,6 +1402,7 @@ export class WorkItems {
       links,
       subtasks: record.subtasks,
       recurrence: record.recurrence,
+      plannedFor: record.plannedFor,
     };
   }
 
