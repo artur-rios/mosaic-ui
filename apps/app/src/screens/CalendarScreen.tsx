@@ -219,12 +219,12 @@ function TimeGridView({
 }: ViewProps & { days: string[] }) {
   const scroller = useRef<HTMLDivElement>(null);
   const allDayRows = Math.max(1, ...days.map((day) => (entries.get(day) ?? []).filter((e) => e.time === null).length));
-  // The hours open at 07:00, where a day's entries usually start.
+  // The hours open at 07:00, where a day's entries usually start, under the days' names and the all-day row, which stay.
   useLayoutEffect(() => {
     const element = scroller.current;
     const hours = element?.querySelector<HTMLElement>('.calendar-hours');
     if (element !== null && hours !== null && hours !== undefined) {
-      element.scrollTop = hours.offsetTop + (hours.offsetHeight / 24) * 7;
+      element.scrollTop = (hours.offsetHeight / 24) * 7;
     }
   }, []);
   return (

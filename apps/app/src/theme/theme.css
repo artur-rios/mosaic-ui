@@ -1407,6 +1407,26 @@ button:disabled {
   text-align: right;
 }
 
+/* The days' names and the all-day row stay at the top while the hours scroll under them. */
+.calendar-axis-head,
+.calendar-axis-all-day,
+.calendar-column-head,
+.calendar-column .calendar-all-day {
+  position: sticky;
+  z-index: 1;
+  background: var(--mosaic-surface);
+}
+
+.calendar-axis-head,
+.calendar-column-head {
+  top: 0;
+}
+
+.calendar-axis-all-day,
+.calendar-column .calendar-all-day {
+  top: var(--calendar-head);
+}
+
 .calendar-axis-head {
   height: var(--calendar-head);
 }
@@ -1414,6 +1434,7 @@ button:disabled {
 .calendar-axis-all-day {
   height: calc(var(--calendar-all-day-rows) * var(--calendar-all-day-row) + 0.5rem);
   padding-right: 0.35rem;
+  border-bottom: 1px solid var(--mosaic-border);
 }
 
 .calendar-axis-hours {
@@ -1444,7 +1465,6 @@ button:disabled {
   height: var(--calendar-head);
   border: 0;
   border-radius: 0;
-  background: none;
   color: inherit;
 }
 
