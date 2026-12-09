@@ -739,7 +739,8 @@ export class Projects {
       });
       const settling = settleTrashGroup({
         project: { ...record(group.item), inbox: group.record.inbox },
-        members: [...group.members, ...group.workItems].map(record),
+        members: group.members.map(record),
+        workItems: group.workItems.map(record),
       });
       if (settling !== null) {
         unsettled.push({ group, settling });
