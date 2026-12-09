@@ -121,6 +121,7 @@ import {
   formatTaskFromLine,
   formatTaskMoved,
   formatTaskRepeated,
+  formatTaskRescheduled,
   formatTasks,
   formatTaskShown,
   listTasks,
@@ -130,6 +131,7 @@ import {
   renameSubtask,
   reopenTask,
   repeatTask,
+  rescheduleTask,
   setSubtaskDone,
   showTask,
   taskFromLine,
@@ -2048,6 +2050,29 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         );
       },
     );
+
+  task
+    .command('reschedule')
+    .description('move a task to another day, keeping its time, then sync once (UC-42)')
+    .argument(...taskArgument)
+    .argument('<date>', 'the day it is due from now on, YYYY-MM-DD')
+    .addHelpText(
+      'after',
+      taskHelp([
+        'As a drag on the calendar does: its due date becomes the day given, its due time stays, and its start date',
+        "moves by as many days. A repeating task's occurrence moves alone: its rule is unchanged, and its next",
+        'occurrence keeps to the schedule. `mosaic task edit --due` moves the whole series instead. A task without a',
+        "due date is refused. An agent device moves its projects' tasks.",
+        '',
+        'Examples:',
+        '  mosaic task reschedule 3f2a 2026-12-10',
+        '  mosaic task reschedule 3f2a91c4 2026-12-14 --json',
+        '',
+      ]),
+    )
+    .action(async (given: string, date: string) => {
+      output.result(await rescheduleTask(services, warnOf, { task: given, date }), formatTaskRescheduled);
+    });
 
   task
     .command('delete')
