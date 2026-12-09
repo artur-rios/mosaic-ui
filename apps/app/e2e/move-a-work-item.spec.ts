@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
+import { dragOnto } from './support/drag';
 import { anyHolds, syncStatus, twoDevices, uploadsOf } from './support/notes';
 
 // UC-34, moving a work item across columns, through the web app: on one device a task's card is dragged into the
@@ -81,9 +82,9 @@ test('given two devices with a board open, when a card is dragged into the last 
   await expect(cardsIn(b, 'To do')).toHaveText([TITLE], LIVE);
 
   // Act: dragged by its card onto Done, the last column.
-  await a
-    .getByRole('article', { name: TITLE, exact: true })
-    .dragTo(column(a, 'Done'), { sourcePosition: { x: 3, y: 3 } });
+  await dragOnto(a.getByRole('article', { name: TITLE, exact: true }), column(a, 'Done'), {
+    sourcePosition: { x: 3, y: 3 },
+  });
 
   // Assert: done on both devices.
   await expect(cardsIn(a, 'Done')).toHaveCount(1);

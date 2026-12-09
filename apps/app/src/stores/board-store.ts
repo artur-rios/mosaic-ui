@@ -281,27 +281,48 @@ export function createBoardStore({ projects, workItems = null, sync }: BoardStor
     }
   }
 
-  /** Makes the change `work` of `action` to the board open, one at a time, then reads the board again. */
-  async function changeColumns(
+  /** The column changes asked for, each made once the one before it ends. */
+  let columnChanges: Promise<unknown> = Promise.resolve();
+
+  /**
+   * Makes the change `work` of `action` to the board open, once the changes asked for before it end, then reads the
+   * board again. A change asked for while another is being made waits for it, not dropped: the board shows a change
+   * before its save ends, and a column dragged meanwhile must still move. A change is made on the board it was asked
+   * on even if another board is open by then, which is left as it is: neither read again nor told of a refusal.
+   */
+  function changeColumns(
     action: ColumnAction,
     columnId: string | null,
     work: (service: Projects, id: string) => Promise<unknown>,
   ): Promise<boolean> {
     const id = projectId;
-    if (projects === null || id === null || store.getState().changingColumns) {
-      return false;
+    if (projects === null || id === null) {
+      return Promise.resolve(false);
     }
+    const service = projects;
     store.setState({ changingColumns: true, columnProblem: null });
-    try {
-      await work(projects(), id);
-      return true;
-    } catch (error) {
-      store.setState({ columnProblem: columnProblemOf(error, action, columnId) });
-      return false;
-    } finally {
-      store.setState({ changingColumns: false });
-      await read(id);
-    }
+    const change = columnChanges.then(async () => {
+      try {
+        await work(service(), id);
+        return true;
+      } catch (error) {
+        if (projectId === id) {
+          store.setState({ columnProblem: columnProblemOf(error, action, columnId) });
+        }
+        return false;
+      } finally {
+        if (projectId === id) {
+          await read(id);
+        }
+      }
+    });
+    columnChanges = change;
+    void change.finally(() => {
+      if (columnChanges === change) {
+        store.setState({ changingColumns: false });
+      }
+    });
+    return change;
   }
 
   /**
