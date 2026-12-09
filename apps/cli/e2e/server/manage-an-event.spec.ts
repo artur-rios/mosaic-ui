@@ -146,7 +146,9 @@ test('given an empty title, when an event is added, then it is refused, saying w
 
   // Assert
   expect(result.exitCode).toBe(2);
-  expect(JSON.parse(result.stderr)).toMatchObject({ error: { code: 'event-title-required' } });
+  expect(JSON.parse(result.stderr.trim().split('\n').at(-1) ?? '{}')).toMatchObject({
+    error: { code: 'event-title-required' },
+  });
 });
 
 test('given a CLI holding an agent device keys, when it adds an event, then it is refused, saying to use a full device, exit 8 (§7)', async () => {
