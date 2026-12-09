@@ -166,6 +166,32 @@ export interface Task {
 export type TaskWhereabouts =
   { state: 'open'; task: Task; project: Project } | { state: 'trashed' } | { state: 'gone' };
 
+/**
+ * A task on the Today dashboard (UC-38 step 2, FR-TD-02): open and due on or before the day asked, with its project, and
+ * whether it is overdue, its due date before that day.
+ */
+export interface DueTask {
+  task: Task;
+  project: Project;
+  overdue: boolean;
+}
+
+/**
+ * The order of the dashboard's due tasks (UC-38): by due date, so the overdue come first, the oldest first; then by due
+ * time, those without one last; then by title, ignoring case; then by id.
+ */
+function byDue(a: DueTask, b: DueTask): number {
+  const left = a.task;
+  const right = b.task;
+  return (
+    byText(left.dueDate ?? '', right.dueDate ?? '') ||
+    byText(left.dueTime ?? '99:99', right.dueTime ?? '99:99') ||
+    byText(left.title.toLowerCase(), right.title.toLowerCase()) ||
+    byText(left.title, right.title) ||
+    byText(left.id, right.id)
+  );
+}
+
 /** A column of a board with its tasks, first to last. */
 export interface TaskColumn extends BoardColumn {
   tasks: Task[];
@@ -394,6 +420,40 @@ export class WorkItems {
       }
     }
     return tasks;
+  }
+
+  /**
+   * The open work items due on `today` (YYYY-MM-DD, a day of the device's calendar) or before it (UC-38 step 2,
+   * FR-TD-02, BR-22), from every project this device lists, the Inbox included, each with its project and marked overdue
+   * when its due date is before `today`; a due time already past today does not make it overdue. Done ones, those in the
+   * Trash, alone or with their project, are left out; a repeating task shows its one open occurrence. In the order
+   * `byDue` says. An agent device lists its projects' only, which are all it holds. Issues come with UC-61: open until
+   * closed, as a task is until done.
+   */
+  async dueBy(today: string): Promise<DueTask[]> {
+    const projects = this.options.projects();
+    const listed = new Map((await projects.list()).map((project) => [project.id, project]));
+    const due = (await this.held()).filter(
+      ({ record }) =>
+        record.completedAt === null && record.dueDate !== null && record.dueDate <= today && listed.has(record.project),
+    );
+    if (due.length === 0) {
+      return [];
+    }
+    const paths = await this.notePaths();
+    const boards = new Map<string, SettledBoard>();
+    const tasks: DueTask[] = [];
+    for (const held of due) {
+      const project = listed.get(held.record.project);
+      if (project === undefined) {
+        continue;
+      }
+      const settled = boards.get(project.id) ?? (await projects.settledColumns(project.id));
+      boards.set(project.id, settled);
+      const task = this.taskOf(held, settled, paths);
+      tasks.push({ task, project, overdue: (task.dueDate ?? today) < today });
+    }
+    return tasks.sort(byDue);
   }
 
   /** The board of the project with the key or identifier `keyOrId` with its tasks in their columns; null without it. */

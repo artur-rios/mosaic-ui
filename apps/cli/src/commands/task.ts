@@ -294,7 +294,7 @@ export class TaskCreationCancelledError extends MosaicError {
 }
 
 /** Refuses a CLI holding no keys of the vault: neither the vault's nor an agent device's. */
-async function requireKeys(opened: OpenedSync): Promise<void> {
+export async function requireKeys(opened: OpenedSync): Promise<void> {
   const { storage } = opened;
   if ((await new VaultKeyStore(storage).load()) === null && (await new AgentKeyStore(storage).load()) === null) {
     throw new VaultLockedError();

@@ -1,0 +1,1 @@
+ALTER TABLE `sync_item` ADD `revised_at` integer;

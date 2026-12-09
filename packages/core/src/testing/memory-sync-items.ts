@@ -16,6 +16,7 @@ function copy(item: LocalItem): LocalItem {
               : { trashedAt: item.base.trashedAt === null ? null : new Date(item.base.trashedAt) }),
           },
     changedAt: new Date(item.changedAt),
+    ...(item.revisedAt === undefined ? {} : { revisedAt: new Date(item.revisedAt) }),
   };
 }
 

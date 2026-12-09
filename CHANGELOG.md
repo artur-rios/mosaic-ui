@@ -655,6 +655,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   project's views. Following a link to a task, in a note or as a `mosaic://task/<id>` link to the installed apps, opens
   its board with the task; one in the Trash or gone says so. The CLI gains `mosaic task from-line <note> <line>
 [--project <key>]`, which an agent device cannot use.
+- The Today dashboard (UC-38): once the vault is unlocked, the app opens on it. It lists the open tasks due today or
+  overdue from every project, the Inbox included, overdue first and marked "Overdue", the oldest first, then today's
+  by due time, each opening its board with the task; when nothing is due it says the day is clear. Below them come the
+  pinned notes, the 8 notes changed most recently on any device, a New note action, links to the boards and to the
+  drawings, and the version, server and data status the home screen showed. The lists follow the other devices' changes
+  as they sync, and move to the new day at midnight, or when the app shows again after it. The CLI gains
+  `mosaic today [--json]`, which prints the same lists after one sync; on an agent device its notes lists are null. Each
+  revision now carries the time its content or name last changed, encrypted with it, so every device orders the
+  recent notes the same way; revisions made before keep the time this device received them.
 
 ### Changed
 

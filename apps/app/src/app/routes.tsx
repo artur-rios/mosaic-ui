@@ -8,6 +8,7 @@ import { BoardScreen } from '../screens/BoardScreen';
 import { CLOSE_ACCOUNT_PATH, CloseAccountScreen } from '../screens/CloseAccountScreen';
 import { DevicesScreen } from '../screens/DevicesScreen';
 import { DrawingScreen } from '../screens/DrawingScreen';
+import { DrawingsScreen } from '../screens/DrawingsScreen';
 import { GOOGLE_CALLBACK_PATH, GoogleCallbackScreen } from '../screens/GoogleCallbackScreen';
 import { HomeScreen } from '../screens/HomeScreen';
 import { InvitationScreen, VAULT_SETUP_PATH } from '../screens/InvitationScreen';
@@ -22,6 +23,7 @@ import {
   DEVICES_PATH,
   DRAWING_PATH,
   drawingPathOf,
+  DRAWINGS_PATH,
   NOTES_PATH,
   PAIR_DEVICE_PATH,
   PRIVACY_PATH,
@@ -42,6 +44,7 @@ import { UnlockVaultScreen } from '../screens/UnlockVaultScreen';
 import { ChangePassphraseScreen } from '../screens/ChangePassphraseScreen';
 import { SettingsScreen } from '../screens/SettingsScreen';
 import { TaskLinkScreen } from '../screens/TaskLinkScreen';
+import { TodayScreen } from '../screens/TodayScreen';
 import { TrashScreen } from '../screens/TrashScreen';
 import { RecoverVaultScreen } from '../screens/RecoverVaultScreen';
 import { VaultSetupScreen } from '../screens/VaultSetupScreen';
@@ -52,9 +55,38 @@ import { Layout } from './Layout';
 export { RESET_PASSWORD_PATH };
 export const INVITATION_PATH = '/invitation';
 
+/**
+ * The vault's home (FR-TD-01): the Today dashboard on a signed-in device (UC-38), which shows the home screen as before
+ * while the vault is locked; the home screen on a device signed out.
+ */
 function HomeRoute() {
   const { version, stores } = useAppContext();
-  return <HomeScreen version={version} store={stores.home} />;
+  const signedIn = useStore(stores.session, (state) => state.signedIn);
+  const navigate = useNavigate();
+  // A note opens in the notes area, as from a task's links; a new note starts there, at the top of the vault.
+  const onOpenNote = useCallback(
+    (path: string) => {
+      void stores.notes.getState().openNote(path);
+      void navigate(NOTES_PATH);
+    },
+    [navigate, stores.notes],
+  );
+  const onNewNote = useCallback(() => {
+    stores.notes.getState().startCreating('');
+    void navigate(NOTES_PATH);
+  }, [navigate, stores.notes]);
+  if (!signedIn) {
+    return <HomeScreen version={version} store={stores.home} />;
+  }
+  return (
+    <TodayScreen
+      store={stores.today}
+      home={stores.home}
+      version={version}
+      onOpenNote={onOpenNote}
+      onNewNote={onNewNote}
+    />
+  );
 }
 
 function InvitationRoute() {
@@ -161,6 +193,13 @@ function DrawingRoute() {
   );
 }
 
+/** The vault's drawings (UC-38, FR-TD-08), each opening in the canvas. */
+function DrawingsRoute() {
+  const { stores } = useAppContext();
+  const navigate = useNavigate();
+  return <DrawingsScreen store={stores.drawings} onOpen={(path) => void navigate(drawingPathOf(path))} />;
+}
+
 /** The projects (UC-28): a project created, or chosen, opens its board. */
 function ProjectsRoute() {
   const { stores } = useAppContext();
@@ -258,6 +297,7 @@ export const appRoutes: RouteObject[] = [
       { path: PAIR_DEVICE_PATH, element: <PairDeviceRoute /> },
       { path: NOTES_PATH, element: <NotesRoute /> },
       { path: DRAWING_PATH, element: <DrawingRoute /> },
+      { path: DRAWINGS_PATH, element: <DrawingsRoute /> },
       { path: PROJECTS_PATH, element: <ProjectsRoute /> },
       { path: `${PROJECTS_PATH}/:key`, element: <BoardRoute /> },
       { path: `${TASKS_PATH}/:id`, element: <TaskLinkRoute /> },

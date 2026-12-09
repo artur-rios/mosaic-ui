@@ -52,7 +52,14 @@ export interface LocalItem {
    * remote holds it in the Trash, and the item removed here once it is deleted there. Absent: it does not.
    */
   deleting?: boolean;
+  /** When it last changed on this device: saved here, or a download applied. */
   changedAt: Date;
+  /**
+   * When its content or name last changed, on whichever device changed it (UC-38): set by the change made here, and
+   * otherwise the time its revision carries, kept through merges and re-encryption, so it is the same on every device.
+   * Absent when unknown: a revision written before change times travelled.
+   */
+  revisedAt?: Date;
   rejection: DownloadRejection | null;
   failure: UploadFailure | null;
 }
@@ -164,6 +171,7 @@ function fromRow(row: Row, body: Uint8Array): LocalItem {
     ...(row.overruledDeletion === 1 ? { overruledDeletion: true } : {}),
     ...(row.deleting === 1 ? { deleting: true } : {}),
     changedAt: new Date(row.changedAt),
+    ...(row.revisedAt === null ? {} : { revisedAt: new Date(row.revisedAt) }),
     rejection: row.rejection as DownloadRejection | null,
     failure: row.failure as UploadFailure | null,
   };
@@ -190,6 +198,7 @@ function toRow(item: LocalItem, filed: boolean, baseHash: string | null): Row {
     overruledDeletion: item.overruledDeletion === true ? 1 : 0,
     deleting: item.deleting === true ? 1 : 0,
     changedAt: item.changedAt.getTime(),
+    revisedAt: item.revisedAt?.getTime() ?? null,
     rejection: item.rejection,
     failure: item.failure,
   };
@@ -413,6 +422,28 @@ export class RecordStoreSyncItems implements SyncItems {
   async files(): Promise<{ path: string; itemId: string }[]> {
     await this.settled();
     return this.store.db.select({ path: vaultFile.path, itemId: vaultFile.itemId }).from(vaultFile);
+  }
+
+  /**
+   * The vault folder's files that are items, each with when it last changed (UC-38): the change time its revisions
+   * carry, the same on every device, or, for one whose revision carried none, when it last changed on this device.
+   */
+  async fileChanges(): Promise<{ path: string; itemId: string; changedAt: Date }[]> {
+    await this.settled();
+    const rows = await this.store.db
+      .select({
+        path: vaultFile.path,
+        itemId: vaultFile.itemId,
+        changedAt: syncItem.changedAt,
+        revisedAt: syncItem.revisedAt,
+      })
+      .from(vaultFile)
+      .innerJoin(syncItem, eq(syncItem.itemId, vaultFile.itemId));
+    return rows.map(({ path, itemId, changedAt, revisedAt }) => ({
+      path,
+      itemId,
+      changedAt: new Date(revisedAt ?? changedAt),
+    }));
   }
 
   /** The folders that are items, out of the Trash, by path (UC-20). */

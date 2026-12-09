@@ -11,7 +11,10 @@ import { NONCE_BYTES } from '../vault/vault-crypto';
 //
 // The header adds "overruledDeletion": true to a change that brought the item back out of another device's Trash
 // (FR-SY-27), so the devices holding it there tell a change that won over the deletion from a restoring (UC-51);
-// a reader that knows nothing of it ignores it, and the format stays 1.
+// a reader that knows nothing of it ignores it, and the format stays 1. It adds "changedAt", in milliseconds since the
+// epoch, when the device that made the revision knows when the item's content or name last changed (UC-38: the recent
+// notes, the same on every device); it travels unchanged through applying, merging and re-encrypting, and the remote
+// never sees it. A revision written before it has none.
 //   additional data = UTF-8 of "mosaic:item:<item id>:<content key id>:1", the identifiers in lowercase
 //
 // The additional data binds the ciphertext to its item and its content key: a remote that moved one item's content
@@ -30,16 +33,30 @@ export interface ItemPlaintext {
   body: Uint8Array;
   /** Whether this change brought the item back out of another device's Trash (FR-SY-27). Absent: it did not. */
   overruledDeletion?: boolean;
+  /**
+   * When its content or name last changed, on whichever device changed it, in milliseconds since the epoch (UC-38).
+   * Absent when unknown: a revision written before change times travelled.
+   */
+  changedAt?: number;
 }
 
-/** The header's bytes: the kind and the name, and whether the change overruled a deletion only when it did. */
+/** Whether `value` is a change time a header may carry: a whole number of milliseconds, not before the epoch. */
+function isChangeTime(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+/**
+ * The header's bytes: the kind and the name, whether the change overruled a deletion only when it did, and the change
+ * time when it is known.
+ */
 function headerOf(item: ItemPlaintext): Uint8Array {
   return utf8(
-    JSON.stringify(
-      item.overruledDeletion === true
-        ? { kind: item.kind, name: item.name, overruledDeletion: true }
-        : { kind: item.kind, name: item.name },
-    ),
+    JSON.stringify({
+      kind: item.kind,
+      name: item.name,
+      ...(item.overruledDeletion === true ? { overruledDeletion: true } : {}),
+      ...(isChangeTime(item.changedAt) ? { changedAt: item.changedAt } : {}),
+    }),
   );
 }
 
@@ -122,7 +139,7 @@ export async function decryptItem(
       new TextDecoder('utf-8', { fatal: true }).decode(
         plaintext.subarray(HEADER_LENGTH_BYTES, HEADER_LENGTH_BYTES + length),
       ),
-    ) as { kind?: unknown; name?: unknown; overruledDeletion?: unknown };
+    ) as { kind?: unknown; name?: unknown; overruledDeletion?: unknown; changedAt?: unknown };
     if (
       typeof header.kind !== 'string' ||
       typeof header.name !== 'string' ||
@@ -131,9 +148,13 @@ export async function decryptItem(
       throw new TypeError("The item's header is not Mosaic's.");
     }
     const body = plaintext.slice(HEADER_LENGTH_BYTES + length);
-    return header.overruledDeletion === true
-      ? { kind: header.kind, name: header.name, body, overruledDeletion: true }
-      : { kind: header.kind, name: header.name, body };
+    return {
+      kind: header.kind,
+      name: header.name,
+      body,
+      ...(header.overruledDeletion === true ? { overruledDeletion: true } : {}),
+      ...(isChangeTime(header.changedAt) ? { changedAt: header.changedAt } : {}),
+    };
   } catch (error) {
     throw new ItemUnreadableError({ cause: error });
   }

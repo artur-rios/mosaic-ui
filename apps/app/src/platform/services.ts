@@ -17,6 +17,7 @@ import {
   noPendingUploads,
   ProjectContentKeys,
   Projects,
+  Today,
   WorkItems,
   RecordStoreContentKeyUploads,
   RecordStoreSyncItems,
@@ -179,6 +180,11 @@ export interface AppServices {
    * into the projects, whose boards and deletions hold them; none without a server, as projects.
    */
   readonly workItems: (() => WorkItems) | null;
+  /**
+   * The Today dashboard's lists (UC-38): the work items due today or overdue, and the recent and pinned notes. None
+   * without a server, as the projects and the notes.
+   */
+  readonly today: (() => Today) | null;
   /** Opens the vault's file at `path` with the system (UC-23 AF-03); null where the platform cannot. */
   readonly openFile: ((path: string) => Promise<void>) | null;
   /**
@@ -440,6 +446,15 @@ export function createAppServices({
           workItems: vaultWorkItems.board,
           projectWorkItems: vaultWorkItems.project,
         });
+  // The dashboard's lists (UC-38), for today on this device's calendar.
+  const vaultToday: Today | null =
+    vaultWorkItems === null
+      ? null
+      : new Today({
+          workItems: () => vaultWorkItems,
+          notes: notes === null ? null : () => notes,
+          keys: projectKeys,
+        });
   // What signing out, closing the account or an ended session removes from the device's records: the account details
   // kept for the account screen, and the vault's sync records.
   const localData = [
@@ -551,6 +566,7 @@ export function createAppServices({
     notes: notes === null ? null : () => notes,
     projects: vaultProjects === null ? null : () => vaultProjects,
     workItems: vaultWorkItems === null ? null : () => vaultWorkItems,
+    today: vaultToday === null ? null : () => vaultToday,
     openFile:
       platform.openVaultFile === undefined
         ? null

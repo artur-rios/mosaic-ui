@@ -192,6 +192,20 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   or Alt+Enter at the cursor, opens the task's board with the task open (`/tasks/<id>`); a task in the Trash or not on
   the device says so. The installed apps open `mosaic://task/<id>` links the same way; other `mosaic://` links open
   nothing.
+- The Today dashboard (UC-38, FR-TD-01): signed in with the vault unlocked, the app opens on it at `/`; signed out or
+  locked, the home screen shows as before. It lists the open tasks due today or overdue from every project, the Inbox
+  included, by this device's calendar: the overdue first, the oldest first, marked "Overdue" in words; then today's by
+  due time, those without one last, then by title. Each shows its title, project and due date and time, and opens its
+  board with the task open (`/projects/<key>?task=<id>`). With nothing due it says the day is clear (AF-01). Then the
+  pinned notes, by title, and the 8 notes changed most recently on any device, newest first, the pinned ones left out,
+  each opening in the notes area, with New note; links to the boards and to the drawings (`/drawings`, the vault's
+  drawings, each opening in the canvas); and the version, server and data status of this device. The lists are read
+  again after each sync and at the local midnight, or when the app shows again or takes the focus on a new day (AF-03).
+  Every revision carries, encrypted in its header, the time its content or name last changed (`changedAt`), which
+  orders the recent notes alike on every device; a revision without one is ordered by when this device received it.
+  Each section is a headed region of its own, so the sections of later use cases sit beside them: the planned items
+  (UC-39) under the due tasks, today's events (UC-41, UC-43) above them, the milestones' due issues (UC-61, UC-65)
+  beside the due tasks, the calendar's link (UC-40) and the Pomodoro (UC-45) among the links.
 - The Inbox (FR-PJ-03): every vault has one, a normal project named Inbox with the key `inbox`, the columns To do,
   Doing and Done and a Board view, listed first. It can be renamed and given another key, but no other project can
   take the name Inbox or the key `inbox`, even then, and the Inbox can take them back. The device that creates the
@@ -279,6 +293,8 @@ mosaic task repeat 3f2a --weekdays mon,wed
 mosaic task repeat 3f2a --stop
 mosaic task from-line House/Plans 4 --project home
 mosaic task delete 3f2a
+mosaic today
+mosaic today --json
 mosaic trash list
 mosaic trash restore Archive
 mosaic trash restore Projects/Idea.md --json
@@ -625,6 +641,16 @@ lines have it, the note is left as it is and the command says so (`--json`: `{"t
 "rewritten","split","synced"}`). An unreachable server leaves the change waiting with `projects-out-of-date` and
 `sync-pending` warnings, which name no task or note. An agent device cannot read notes (exit 8,
 `agent-device-refused`).
+
+`mosaic today` prints the Today dashboard's lists as the app shows them (UC-38 AF-04), after one sync: the open tasks
+due today or overdue from every project, overdue first and marked `overdue`, each with the first 8 characters of its
+id, due date and time and project key; the pinned notes; and the 8 notes changed most recently on any device, the
+pinned ones left out. Today is this computer's day. With nothing due it says the day is clear (`--json`: `{"date",
+"due":[{"id","title","project":{"id","key","name"},"dueDate","dueTime","overdue"}],"recentNotes":[{"itemId","path",
+"title","changedAt"}],"pinnedNotes":[{"itemId","path","title"}]}`, a key per section, which later sections add to).
+An unreachable server lists them as this device last synced them, with a `projects-out-of-date` warning. An agent
+device lists its projects' due tasks and no notes: `recentNotes` and `pinnedNotes` are null, and the text says notes
+are not available on an agent device. It exits 0.
 
 `mosaic trash list` lists the Trash after one sync (UC-51), the latest deletion first: each note, drawing, file and
 folder deleted, with its deletion date, the days left before it is purged, 30 days after its deletion by this computer's
