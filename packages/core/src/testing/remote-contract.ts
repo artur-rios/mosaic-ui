@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { RemoteConflictError, RemoteEnvelopeChangedError, RemoteVaultExistsError } from '../remotes/errors';
+import {
+  RemoteConflictError,
+  RemoteEnvelopeChangedError,
+  RemoteItemNotTrashedError,
+  RemoteVaultExistsError,
+} from '../remotes/errors';
 import type { ItemUpload, Remote } from '../remotes/remote';
 import { VaultNotFoundError } from '../vault/errors';
 
@@ -114,29 +119,47 @@ export function describeRemoteContract(name: string, create: () => Promise<Remot
       expect(item).toBeNull();
     });
 
-    it('given an item, when deleted, then answers true and it is gone', async () => {
+    it('given an item in the Trash, when deleted, then answers true and it is gone (UC-52)', async () => {
       // Arrange
       const remote = await create();
-      await remote.putItem(upload());
+      await remote.putItem(upload({ trashedAt: new Date('2027-01-14T09:00:00Z') }));
 
       // Act
       const deleted = await remote.deleteItem(upload().itemId);
 
-      // Assert
+      // Assert: a feed may name the deletion, for the devices that held the item; it lists the item no more.
       expect(deleted).toBe(true);
       expect(await remote.getItem(upload().itemId)).toBeNull();
-      expect((await remote.listChanges(null)).changes).toEqual([]);
+      expect((await remote.listChanges(null)).changes.filter((change) => change.deleted !== true)).toEqual([]);
     });
 
-    it('given no item, when deleted, then answers false', async () => {
+    it('given an item out of the Trash, when deleted, then refuses it as not in the Trash and keeps it', async () => {
       // Arrange
       const remote = await create();
+      const revision = await remote.putItem(upload());
 
       // Act
-      const deleted = await remote.deleteItem(upload().itemId);
+      const act = remote.deleteItem(upload().itemId);
 
       // Assert
-      expect(deleted).toBe(false);
+      await expect(act).rejects.toBeInstanceOf(RemoteItemNotTrashedError);
+      await expect(act).rejects.toMatchObject({ currentRevision: revision });
+      expect((await remote.getItem(upload().itemId))?.revision).toBe(revision);
+    });
+
+    it('given no item, or one deleted already, when deleted, then answers false', async () => {
+      // Arrange
+      const remote = await create();
+      await remote.putItem(upload({ trashedAt: new Date('2027-01-14T09:00:00Z') }));
+      await remote.deleteItem(upload().itemId);
+
+      // Act
+      const again = await remote.deleteItem(upload().itemId);
+      const never = await remote.deleteItem('a1111111-0000-4000-8000-000000000000');
+
+      // Assert
+      expect(again).toBe(false);
+      expect(never).toBe(false);
     });
 
     it('given items, when the changes are listed from the start, then answers each current revision', async () => {

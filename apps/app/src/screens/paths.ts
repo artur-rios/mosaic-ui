@@ -51,6 +51,14 @@ export function drawingPathOf(path: string): string {
   return `${DRAWING_PATH}?${new URLSearchParams({ path }).toString()}`;
 }
 
+/** The vault's projects (UC-28): the list, with creating a project. */
+export const PROJECTS_PATH = '/projects';
+
+/** A project's board (UC-28 step 4), by the project's key. */
+export function projectPathOf(key: string): string {
+  return `${PROJECTS_PATH}/${encodeURIComponent(key)}`;
+}
+
 /** The account's devices (UC-14), from the account screen: the list, and removing another device. */
 export const DEVICES_PATH = '/devices';
 

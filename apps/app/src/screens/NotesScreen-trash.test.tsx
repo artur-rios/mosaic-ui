@@ -136,6 +136,25 @@ describe('NotesScreen deleting to the Trash (UC-50)', () => {
   });
 
   it.each([
+    ['Laptop', '“Idea” came back: you changed it after it was deleted on Laptop.'],
+    [null, '“Idea” came back: you changed it after it was deleted.'],
+  ])(
+    'given a note changed here and deleted permanently on another device (%s), when it is kept as a new note, then the tree says it came back, naming the device when it is known',
+    async (by, text) => {
+      // Arrange
+      const { notesStore } = await shown(['Plan.md', 'Work/Idea.md']);
+
+      // Act
+      act(() => {
+        notesStore.setState({ trashNotice: { kind: 'kept', path: 'Work/Idea.md', by } });
+      });
+
+      // Assert
+      expect(within(files()).getByText(text)).toBeTruthy();
+    },
+  );
+
+  it.each([
     [{ action: 'trashed', kind: 'note', path: 'Plan.md', files: 1, folders: 0 }, 'Moved “Plan.md” to the Trash.'],
     [{ action: 'trashed', kind: 'file', path: 'scan.png', files: 1, folders: 0 }, 'Moved “scan.png” to the Trash.'],
     [

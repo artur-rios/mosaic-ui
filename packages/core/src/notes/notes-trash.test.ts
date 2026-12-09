@@ -300,6 +300,7 @@ describe('Notes.trash (UC-50)', () => {
         rename: (itemId, name) => stopped.rename(itemId, name),
         item: (itemId) => stopped.item(itemId),
         saveConflictCopy: (input) => stopped.saveConflictCopy(input),
+        deletePermanently: (itemId) => stopped.deletePermanently(itemId),
         setTrashed: async (itemId, at) => {
           calls += 1;
           if (calls > 1) {

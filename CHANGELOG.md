@@ -486,7 +486,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `mosaic note delete` (`drawing delete`, `attachment delete`).
 - Restoring from the Trash (UC-51): Trash, in the header beside Notes, lists every note, drawing, file and folder
   deleted, the latest first, each with its deletion date and the days left before it is purged, 30 days after its
-  deletion by the device's calendar ("1 day left", "Purged today", and "Purged soon" once the 30 days are over and
+  deletion by the device's calendar ("1 day left", "Last day", and "Purged soon" once the 30 days are over and
   until the purge runs), or says the Trash is empty. A folder deleted with what was in it is one entry, such as
   "Folder with 2 files and 1 folder", restored whole. Restore puts an entry back where it was, with no confirmation,
   making again the folders it was in when they are gone; it uploads untrashed, and every device moves its copy back,
@@ -500,9 +500,157 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   its entries, then sync once (`--json`:
   `{"entries":[{"id","kind","path","trashedAt","purgeAt","daysLeft","expired","files","folders"}]}` and
   `{"id","kind","from","path","files","folders","renamed","synced"}`). An agent device is refused.
+- Deleting permanently (UC-52): each entry of the Trash has Delete permanently, and the Trash has Empty the Trash. Both
+  ask first, saying the item, or the folder with what went with it, is deleted from every device and cannot be
+  restored. A folder entry goes whole, with the pins released with its notes. The entry leaves the Trash at once; the
+  deletion is sent to the server (`DELETE /api/items/{id}`), after uploading the item's Trash change if it had not yet,
+  and once done its file leaves the device's Trash area. Offline, it waits among the changes the sync status counts,
+  through a restart, and is sent once the connection returns (AF-01). Every other device removes the item when the
+  change feed names its deletion, from its Trash, or from its vault folder if it holds the item there with no change
+  waiting. A note, drawing or file held out of the Trash with a change to its text, strokes or name not synced yet, the
+  open editor's typing and the canvas's strokes still waiting included, is kept instead, when the feed names the
+  deletion or the server refuses its upload (410): as a new item, in the same content key, at the same path or a
+  numbered name if that path is taken now, uploaded like any new file; the deleted item stays deleted (FR-SY-27). The
+  editor or canvas stays open on it, and the notes say “Plan” came back: you changed it after it was deleted. Of a
+  folder deleted with its notes, only the changed ones come back, their folder with them. A restoring that reached the
+  server first wins instead: the server refuses the deletion, the item comes back, and the Trash says it was restored
+  on another device. The device's database adds `sync_item.deleting` (migration 0007), and `sync_item.base_hash`
+  (migration 0008), the hash of the body a drawing or file was last synced with, which tells a change of one restored
+  here from the restoring alone.
+- `mosaic trash delete <path or id>` and `mosaic trash empty` (UC-52) delete permanently, then sync once (`--json`:
+  `{"id","kind","path","files","folders","synced","restoredElsewhere"}` and
+  `{"entries":[{"id","kind","path"}],"synced","restoredElsewhere"}`). At a terminal they ask first; with `--no-input`,
+  or without a terminal, they need `--yes` (exit 2 otherwise), and an answer other than yes deletes nothing
+  (`trash-deletion-cancelled`). An unreachable server leaves the deletion waiting with a `sync-pending` warning. An
+  agent device is refused (AF-03).
+- Purging expired Trash items (UC-53): what the server's daily purge deletes, 30 days after it was put in the Trash,
+  leaves every device at its next sync the way a permanent deletion does: from its Trash, or kept as a new item when
+  this device changed it out of the Trash without syncing (FR-SY-28). On its last day an entry of the Trash says "Last
+  day" (`last day` in `mosaic trash list`), not "Purged today": the purge runs once a day and may take it only the next
+  day. In the core, a folder remote can purge its Trash once a day and record the day (UC-53 AF-03); no vault syncs
+  through a folder yet, so nothing calls it until UC-56.
+- Creating a project (UC-28): Projects in the header lists the vault's projects with their kind, key and open work
+  items, and New project creates a normal or an issue project with a name, unique ignoring case, and a key suggested
+  from it (1 to 20 lowercase letters, digits and hyphens, unique), each refusal said under its field; the new
+  project's board opens with its columns, To do, Doing and Done, or To do, Doing and Closed.
+  `mosaic project create --kind normal|issue <name> [--key <key>]` and `mosaic project list` do the same from the CLI
+  (exit 2 for a refused name or key, 8 on an agent device). A project gets its own content key, stored on the server
+  wrapped by the vault key ahead of its records (`PUT /api/keys/{id}`), so a device given only that project can read it
+  later; its columns, Board view and issue counter are encrypted records that sync, of format 1. A project created
+  offline waits with its key. A device that receives a project made on another device reads its new key from the server first. Two devices
+  offline that give two projects one name or key are settled once both sync: the younger project's is numbered
+  (`Work 2`, `work-2`) on every device. A project created by an agent device is rejected by the other devices.
+- The migration `0009_content_key_upload` adds the `content_key_upload` table: the projects' content keys made on the
+  device and not yet stored on the server, wrapped by the vault key.
+- The vault's Inbox (FR-PJ-03): every vault has one, a normal project named Inbox, key `inbox`, with the columns To
+  do, Doing and Done and a Board view, listed first in the app and by `mosaic project list`; no project can take its
+  name or key. The device that creates the vault makes it, before its first sync; a full device that unlocks, recovers
+  or pairs into a vault without one makes it then, in the app after its first sync, in the CLI unless the server holds
+  it or the vault, read once, has one (it uploads with the next sync). An agent device never makes it. Its items'
+  identifiers and its content key are derived from the vault key, so two devices making it at once, offline or not,
+  make the same items, which merge into one Inbox, and the same key: a device whose wrapping of a key the server
+  refuses as taken checks that the server's opens to the same key, and goes on. A device that holds an Inbox under
+  other identifiers, as once the vault key is replaced (FR-VK-20), makes none.
+- Renaming a project (UC-29): Rename in a project's board changes its name, its key, or both, the new name unique
+  ignoring case and the key valid and unique as on creation, its own free to it, each refusal said under its field; a
+  new key moves the board to the new key's path, here and on another device whose board of the project is open once
+  the change syncs. `mosaic project rename <project> [--name <name>] [--key <key>]` does the same from the CLI (exit 2
+  for a refused name or key, or a key no project has, 8 on an agent device). Only the fields changed are saved, so two
+  devices renaming one project offline keep, for each field, the change made last, and the Inbox's rename wins over
+  the records every device made it with. Two projects renamed, or one renamed and one created, offline with one name or
+  key are settled as on creation: the project created first keeps it. The old key addresses nothing: every record of a
+  project, and later its issues, names it by its identifier. The Inbox can be renamed too, and the name Inbox and the
+  key `inbox` stay left to it: no other project takes them (`project-name-reserved`, `project-key-reserved`).
+- Managing a board's columns (UC-30): New column on a project's board adds one before its last column, which keeps
+  holding what is done, until the board has 8 (AF-01); a column is renamed in its own form, its name unique in the
+  board ignoring case (AF-03), reordered by dragging it onto another column or with its Move left and Move right
+  buttons, and removed while the board has more than 2 (AF-02), the board asking where its work items go when it holds
+  some, the column to its left suggested. `mosaic project column add|rename|move|remove|list` does the same from the
+  CLI (exit 2 for a refused name, bound or position, 8 on an agent device). Positions are real numbers, so two devices
+  reordering offline keep each one's move; a removed column keeps its record, naming where its work items went, so a
+  work item moved into it offline goes there too, or to the first column. A board merged past 8 columns keeps them,
+  one left below 2 gets back the column removed last, and two columns given one name keep it for the older, the newer
+  numbered. Work items plug into the board through a seam that tasks now fill (UC-32), and issues will.
+- Deleting a project (UC-31): Delete in a project's board asks to confirm, and, when the project holds work items,
+  where they go: a normal project's tasks to the Inbox or the Trash with it, an issue project's issues and milestones
+  to another issue project or the Trash, which is the only way when there is no other issue project. The project goes
+  to the Trash with its columns, its views and its issue counter, one entry there, and the Inbox's board opens; its
+  name and key are free meanwhile, and restoring it from the Trash brings it back whole, under a numbered name and key
+  (`Work 2`, `work-2`) when another project took them. Deleting it permanently, emptying the Trash and the purge take
+  the whole entry. The Inbox cannot be deleted. `mosaic project delete <project>`, with `--tasks inbox|trash` or
+  `--issues <key>|trash` and `--yes`, does the same from the CLI, asking at a terminal and needing `--yes` and the
+  option of the project's kind otherwise (exit 2), and `mosaic trash list|restore|delete|empty` show and handle the
+  project's entry (exit 8 for either on an agent device). A project another device changed, or whose column or view
+  it changed, before the deletion reached it comes back whole, and the projects list says so, naming that device
+  (FR-SY-27); a column added to it offline goes to the Trash with it. Only a full device deletes or restores a project,
+  and the other devices reject an agent device's change that would put a project's records in the Trash. Work items
+  plug into the deletion through a seam that tasks now fill (UC-32), and issues and milestones will.
+- Creating a task (UC-32): New task on a normal project's board opens the task form, with a title, the project it
+  goes to (the board's at first, or another normal project, the Inbox among them) and, optionally, a
+  Markdown description, start and due dates, a due time, tags, an estimate in Pomodoro sessions, linked notes and
+  subtasks; the task shows as a card at the end of the board's first column, with its due date, tags, estimate,
+  subtasks done and linked notes (each opening its note), or, in another project, the board says where it went and
+  offers to open it; the projects list counts the open ones. Each refusal is said under its field: a
+  title empty or over 200 characters, a due time without a due date, an estimate that is not a whole number of 1 or
+  more, and a start date after the due date; a linked note that does not exist is offered for creation, then linked.
+  An issue project holds issues, not tasks. `mosaic task create <title>` does the same from the CLI, in the project
+  `--project` names or the Inbox, with `--description` or `--description-file`, `--start`, `--due`, `--due-time`,
+  `--tag`, `--estimate`, `--link` and `--subtask` (exit 2 for a refused detail, a missing note offered at a terminal),
+  and `mosaic task list [--project <key>]` lists the tasks. A task is an encrypted record of its project, merged field
+  by field, each tag, link and subtask a field of its own, so changes two devices make offline are all kept; a link
+  names the note's item, so it follows the note when it is renamed or moved. A removed column moves its tasks, and
+  deleting a project moves them to the Inbox's first column under the Inbox's key or puts them in the Trash with it,
+  restored with it. An agent device creates tasks only in its projects, and links no notes: the other devices reject
+  its task naming a project it was not given.
+- Editing a task (UC-33): a task's card opens its detail, where its fields are changed and saved with the same
+  refusals as creating one, only the fields changed written, so what another device changed meanwhile in other fields
+  stays; its subtasks are ticked, added, renamed, moved and removed, and its linked notes opened, added (a missing one
+  offered for creation) and removed. Picking another normal project moves the task to the end of that board's first
+  column, open again if it was done, under that project's key; when two devices move one task offline, the later move
+  wins and the key follows it. Delete puts the task in the Trash on its own, listed under its title and project:
+  restored, it goes back to its column, to the first column when that is gone, or to the Inbox when its project is in
+  the Trash or gone; a change another device made after it was deleted brings it back, which the board says. The CLI
+  gains `mosaic task show <task>`, `mosaic task edit <task>` (`--title`, `--description` or `--description-file`,
+  `--start`/`--no-start`, `--due`/`--no-due`, `--due-time`/`--no-due-time`, `--add-tag`, `--remove-tag`,
+  `--estimate`/`--no-estimate`, `--link`, `--unlink`, `--project`), `mosaic task subtask` (`add`, `check`,
+  `uncheck`, `rename`, `move`, `remove`) and `mosaic task delete <task>`, a task given by its id or the start of it,
+  which `mosaic task list` now shows first on each line; `mosaic trash` lists, restores and deletes tasks. An agent device edits its projects'
+  tasks and moves them between its projects only; it deletes no task and links no note, and the other devices reject
+  its change that would.
+- Moving a task across columns (UC-34): a task's card is dragged onto another column or card, or moved with Alt and
+  the arrow keys from its focused title, each move said on the board; it takes a position between its new neighbours,
+  the column numbered again only when there is no room. A task entering the board's last column is done, its card
+  ticked and struck through, and one leaving it is open again; ticking a card moves it to the end of the last column,
+  unticking it to the end of the first. A column moved or removed so that another is last now makes that column's tasks
+  done and reopens the old last column's, and a full device settles after each sync any task two devices' changes
+  left done out of the last column or open in it, at a completion time every device reads the same. The CLI gains
+  `mosaic task move <task> [--column <name>] [--to <n>]`, `mosaic task done <task>` and `mosaic task reopen <task>`.
+  An agent device moves its projects' tasks.
+- Repeating tasks (UC-35): the task dialog's Repeat setting makes a task repeat every week on chosen days, every month
+  on a day (the last day of a month without it), every N days, weeks or months, or N days after it is completed, and
+  Stop repeating ends it, the task and its due date staying. A task without a due date gets the first day the rule
+  allows from today, today included; a rule with no day of the week, or a number below 1, is refused saying why. A
+  repeating task's card shows a sign naming its rule. The rule is one field of the task's record, so two devices
+  setting rules offline keep the later one whole. The CLI gains `mosaic task repeat <task>` with `--weekdays`,
+  `--day-of-month`, `--every` and `--unit`, `--after-completion` or `--stop`, and `mosaic task show` says the rule. An
+  agent device makes its projects' tasks repeat.
+- Completing a repeating task (UC-36): a repeating task made done, ticked, moved into the last column, or in a column
+  made last, gets its next occurrence at the end of the board's first column, with its title, description, tags,
+  estimate, links, subtasks unticked, due time and rule. Its due date is the next one the schedule allows after the
+  due date, stepped on to today or later when the task was overdue, or the completion date plus the days after
+  completion; its start date moves as far. Every N months keeps the day of the month the rule started on, so the 31st
+  falls on a shorter month's last day and comes back after it. One open occurrence at a time: a done occurrence
+  reopened and done again makes no second one, and neither do two devices completing it offline, which make the same
+  occurrence; one deleted is not made again. Reopening a completed occurrence leaves its next one as it is. The board
+  says when the next one is due, and `mosaic task done` and `mosaic task move` say it too (`--json`: `next`). An
+  agent device makes it in its project, without links, which it cannot read.
 
 ### Changed
 
+- A done task stays done when it lands in the Inbox because its project was deleted, or was in the Trash or gone
+  when the task was restored: it goes to the end of the Inbox's last column instead of reopening in its first.
+- The other devices now reject every change an agent device makes to a board's columns, as they do for a project's
+  record: only a full device adds, renames, moves or removes a column (UC-30).
 - A note both devices changed on the same lines no longer gets conflict markers (`<<<<<<<`, `=======`, `>>>>>>>`):
   the device whose upload was stale keeps its own version in the note and writes the other device's beside it as a
   conflict copy, and every device ends with the same note and the same copy, whichever order the changes arrive in
@@ -510,10 +658,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   device's version and is named after it, as the editor's and the canvas's copies already were. Every conflict copy,
   from sync, the editor, the canvas or a note brought back from the Trash, is named and numbered the same way, in the
   same folder as its file. Notes that already hold conflict markers are left as they are.
+- The other devices now reject every change an agent device makes to a project's record, not only a project it
+  creates: only a full device renames a project or gives it another key (UC-29). An agent device no longer saves the
+  numbered names and keys of projects two devices gave one name offline; it lists them numbered and leaves saving
+  them to a full device.
 
 ### Fixed
 
+- Exporting a drawing while what was just drawn is being saved now exports it as drawn, not as it was last saved.
+- A board's column changes made in quick succession, such as dragging a column right after renaming another, now each
+  take effect in turn: one asked for while another was still being saved was dropped without a word. Leaving a board
+  while its columns are being changed no longer shows that board again in place of the one opened.
 - On the web, adding an attachment, or anything else that lists the vault's files, no longer fails with "The vault
   folder cannot be used right now." while a note is being saved or synced: Chromium lists a file's swap file
   (`<name>.crswap`) while it is written and removes it when the write ends, and the vault now leaves swap files out
   and passes over a file or folder removed while it lists them.
+- Deleting permanently, or emptying the Trash, right after an item was created no longer brings the item back: when
+  its first upload was still on its way, the device removed it at once and the upload then put it back here and on the
+  server, so it reappeared in the Trash once read again (UC-52). Its deletion now waits for that upload and is sent.
+- Emptying the Trash, or deleting permanently, just as a sync was about to upload an item that had never been
+  uploaded no longer brings the item back: the sync had read the item before the deletion removed it, then uploaded it
+  anyway and put it back on the device. An item is now marked as being uploaded only once the sync finds it still
+  there, so the deletion either comes first, and nothing is sent, or waits for the upload and is sent after it.

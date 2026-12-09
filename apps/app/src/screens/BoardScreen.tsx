@@ -1,0 +1,861 @@
+import {
+  heldInWords,
+  MAX_BOARD_COLUMNS,
+  MIN_BOARD_COLUMNS,
+  suggestedMoveTarget,
+  type BoardColumn,
+  type DeleteProject,
+  type Project,
+  type ProjectDeletion,
+  type Task,
+} from '@mosaic/core';
+import { useEffect, useId, useState } from 'react';
+import { useStore } from 'zustand';
+import type { StoreApi } from 'zustand/vanilla';
+
+import type { BoardProblem, BoardState, TaskMoved } from '../stores/board-store';
+import { createTaskEditStore, type TaskEditState } from '../stores/task-edit-store';
+import { createTaskStore, type TaskState } from '../stores/task-store';
+import { ProjectFormField } from './ProjectFormField';
+import { TaskDetail } from './TaskDetail';
+import { TaskCard, TaskForm, type CardMove } from './TaskForm';
+
+const KIND_NAMES = { Normal: 'Normal project', Issue: 'Issue project' } as const;
+
+/** What a board without a task form reads where it went: nothing. */
+const NO_TASK_STORE = createTaskStore({ workItems: null, notes: null });
+const NO_TASK_EDIT_STORE = createTaskEditStore({ workItems: null, notes: null, sync: null });
+
+/** The kind of data a column carries while dragged: its identifier. */
+const DRAGGED_COLUMN = 'application/x-mosaic-column';
+
+/** The kind of data a task's card carries while dragged: the task's identifier (UC-34). */
+const DRAGGED_TASK = 'application/x-mosaic-task';
+
+/**
+ * What the board says of a task moved (UC-34): where it is, whether that made it done or open again, and when a
+ * repeating task made done is next due, its next occurrence in the first column (UC-36).
+ */
+function movedText(moved: TaskMoved): string {
+  const where = `Moved “${moved.title}” to ${moved.columnName}, ${String(moved.place)} of ${String(moved.of)}.`;
+  const next = moved.next === null ? '' : ` Next on ${moved.next.dueDate}.`;
+  return moved.state === 'done'
+    ? `${where} It is done.${next}`
+    : moved.state === 'reopened'
+      ? `${where} It is open again.`
+      : where;
+}
+
+/** The place of a task moved by keyboard (UC-34, FR-TK-10): its column and its index among that column's other tasks. */
+export interface CardPlace {
+  columnId: string;
+  index: number;
+}
+
+/**
+ * Where `move` takes the task `taskId`, from the board's `columns` and the tasks of each: up or down its column, or to
+ * the same place in the column on either side, the last there when it holds fewer; null at an edge.
+ */
+export function placeOfMove(
+  columns: readonly { id: string }[],
+  tasks: ReadonlyMap<string, readonly Task[]>,
+  taskId: string,
+  move: CardMove,
+): CardPlace | null {
+  const columnIndex = columns.findIndex((column) => (tasks.get(column.id) ?? []).some((task) => task.id === taskId));
+  const column = columns[columnIndex];
+  if (column === undefined) {
+    return null;
+  }
+  const inColumn = tasks.get(column.id) ?? [];
+  const at = inColumn.findIndex((task) => task.id === taskId);
+  if (move === 'up' || move === 'down') {
+    const index = move === 'up' ? at - 1 : at + 1;
+    return index < 0 || index >= inColumn.length ? null : { columnId: column.id, index };
+  }
+  const beside = columns[move === 'left' ? columnIndex - 1 : columnIndex + 1];
+  if (beside === undefined) {
+    return null;
+  }
+  return { columnId: beside.id, index: Math.min(at, (tasks.get(beside.id) ?? []).length) };
+}
+
+function workItemsText(count: number): string {
+  return count === 0 ? 'No work items.' : `${String(count)} work item${count === 1 ? '' : 's'}.`;
+}
+
+function problemText(problem: BoardProblem, projectKey: string): string {
+  switch (problem.kind) {
+    case 'not-found':
+      return `There is no project with the key “${projectKey}”.`;
+    case 'locked':
+      return "The vault's keys are not on this device: unlock the vault to see its projects.";
+    case 'unavailable':
+      return 'The board cannot be read right now.';
+  }
+}
+
+/** Renaming the project (UC-29): its name and key as they are, each refusal said by its field, or of the device. */
+function RenameProjectForm({
+  store,
+  project,
+  onDone,
+}: {
+  store: StoreApi<BoardState>;
+  project: Project;
+  onDone: () => void;
+}) {
+  const renaming = useStore(store, (state) => state.renaming);
+  const problem = useStore(store, (state) => state.renameProblem);
+  const rename = useStore(store, (state) => state.rename);
+  const [name, setName] = useState(project.name);
+  const [key, setKey] = useState(project.key);
+
+  async function submit() {
+    if ((await rename({ name, key })) !== null) {
+      onDone();
+    }
+  }
+
+  return (
+    <form
+      aria-label="Rename project"
+      className="project-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void submit();
+      }}
+    >
+      {problem?.field === null ? <p role="alert">{problem.message}</p> : null}
+      <ProjectFormField
+        label="Name"
+        value={name}
+        error={problem?.field === 'name' ? problem.message : undefined}
+        onChange={setName}
+      />
+      <ProjectFormField
+        label="Key"
+        hint="Up to 20 lowercase letters, digits and hyphens: it addresses the project and its issues, which the old key no longer does."
+        value={key}
+        error={problem?.field === 'key' ? problem.message : undefined}
+        onChange={setKey}
+      />
+      <div className="project-form-actions">
+        <button type="button" onClick={onDone}>
+          Cancel
+        </button>
+        <button type="submit" disabled={renaming}>
+          Save
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/**
+ * Deleting the project (UC-31): the question to confirm, and, when it holds work items or milestones, where they go
+ * (step 2): a normal project's tasks to the Inbox, suggested, or the Trash with it; an issue project's issues and
+ * milestones to another issue project, or the Trash, which is the only way when there is no other (AF-04).
+ */
+function DeleteProjectDialog({
+  store,
+  deletion,
+  onDeleted,
+}: {
+  store: StoreApi<BoardState>;
+  deletion: ProjectDeletion;
+  onDeleted?: (inboxKey: string | null) => void;
+}) {
+  const deleting = useStore(store, (state) => state.deleting);
+  const problem = useStore(store, (state) => state.deleteProblem);
+  const deleteProject = useStore(store, (state) => state.deleteProject);
+  const cancelDelete = useStore(store, (state) => state.cancelDelete);
+  const { project, held, moveTargets } = deletion;
+  const holds = held.workItems + held.milestones > 0 ? heldInWords(project.kind, held) : null;
+  const canMove = project.kind === 'Normal' || moveTargets.length > 0;
+  const [where, setWhere] = useState<'move' | 'trash'>(canMove ? 'move' : 'trash');
+  const [moveTo, setMoveTo] = useState(moveTargets[0]?.id ?? '');
+  const targetId = useId();
+
+  async function confirm() {
+    const choice: DeleteProject =
+      holds === null
+        ? {}
+        : where === 'trash'
+          ? { workItems: 'trash' }
+          : project.kind === 'Normal'
+            ? { workItems: 'move' }
+            : { workItems: 'move', moveTo };
+    const deleted = await deleteProject(choice);
+    if (deleted !== null) {
+      onDeleted?.(deleted.inbox);
+    }
+  }
+
+  return (
+    <div
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby="project-delete-title"
+      aria-describedby="project-delete-description"
+      className="shell-dialog"
+    >
+      <h2 id="project-delete-title">Delete the project “{project.name}”?</h2>
+      <p id="project-delete-description">
+        It goes to the Trash with its board for 30 days, and can be restored from there.
+      </p>
+      {holds === null ? null : canMove ? (
+        <fieldset role="radiogroup" aria-label={`The project holds ${holds}`}>
+          <legend>The project holds {holds}</legend>
+          <label>
+            <input
+              type="radio"
+              name="project-delete-where"
+              checked={where === 'move'}
+              onChange={() => {
+                setWhere('move');
+              }}
+            />
+            {project.kind === 'Normal' ? 'Move them to the Inbox' : 'Move them to another issue project'}
+          </label>
+          {project.kind === 'Issue' && where === 'move' ? (
+            <div className="field">
+              <label htmlFor={targetId}>Issue project</label>
+              <select
+                id={targetId}
+                value={moveTo}
+                onChange={(event) => {
+                  setMoveTo(event.target.value);
+                }}
+              >
+                {moveTargets.map((target) => (
+                  <option key={target.id} value={target.id}>
+                    {target.name} ({target.key})
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : null}
+          <label>
+            <input
+              type="radio"
+              name="project-delete-where"
+              checked={where === 'trash'}
+              onChange={() => {
+                setWhere('trash');
+              }}
+            />
+            Delete them with it
+          </label>
+        </fieldset>
+      ) : (
+        <p>The project holds {holds}: there is no other issue project to move them to, so they are deleted with it.</p>
+      )}
+      {problem === null ? null : <p role="alert">{problem}</p>}
+      <div className="shell-dialog-actions">
+        <button type="button" onClick={cancelDelete}>
+          Cancel
+        </button>
+        <button
+          type="button"
+          disabled={deleting}
+          onClick={() => {
+            void confirm();
+          }}
+        >
+          Delete
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** A column's name in a form, adding one (UC-30 step 1) or renaming one: its refusal said by the field, or as an alert. */
+function ColumnNameForm({
+  store,
+  label,
+  submit,
+  initial,
+  action,
+  columnId,
+  onSave,
+  onDone,
+}: {
+  store: StoreApi<BoardState>;
+  label: string;
+  submit: string;
+  initial: string;
+  action: 'add' | 'rename';
+  columnId: string | null;
+  onSave: (name: string) => Promise<boolean>;
+  onDone: () => void;
+}) {
+  const changing = useStore(store, (state) => state.changingColumns);
+  const columnProblem = useStore(store, (state) => state.columnProblem);
+  const problem = columnProblem?.action === action && columnProblem.columnId === columnId ? columnProblem : null;
+  const [name, setName] = useState(initial);
+
+  async function save() {
+    if (await onSave(name)) {
+      onDone();
+    }
+  }
+
+  return (
+    <form
+      aria-label={label}
+      className="project-form board-column-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void save();
+      }}
+    >
+      {problem?.field === null ? <p role="alert">{problem.message}</p> : null}
+      <ProjectFormField
+        label="Name"
+        value={name}
+        error={problem?.field === 'name' ? problem.message : undefined}
+        onChange={setName}
+      />
+      <div className="project-form-actions">
+        <button type="button" onClick={onDone}>
+          Cancel
+        </button>
+        <button type="submit" disabled={changing}>
+          {submit}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/**
+ * Where a removed column's work items go (UC-30 step 3, FR-PJ-08): the board's other columns, the one to its left
+ * suggested (the one to its right for the first).
+ */
+function RemoveColumnForm({
+  store,
+  column,
+  columns,
+  onDone,
+}: {
+  store: StoreApi<BoardState>;
+  column: BoardColumn;
+  columns: readonly BoardColumn[];
+  onDone: () => void;
+}) {
+  const changing = useStore(store, (state) => state.changingColumns);
+  const removeColumn = useStore(store, (state) => state.removeColumn);
+  const id = useId();
+  const [target, setTarget] = useState(suggestedMoveTarget(columns, column.id) ?? '');
+
+  async function remove() {
+    if (await removeColumn(column.id, target)) {
+      onDone();
+    }
+  }
+
+  return (
+    <form
+      aria-label="Remove column"
+      className="project-form board-column-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void remove();
+      }}
+    >
+      <div className="field">
+        <label htmlFor={id}>
+          Move its {String(column.workItems)} work item{column.workItems === 1 ? '' : 's'} to
+        </label>
+        <select
+          id={id}
+          value={target}
+          onChange={(event) => {
+            setTarget(event.target.value);
+          }}
+        >
+          {columns
+            .filter((other) => other.id !== column.id)
+            .map((other) => (
+              <option key={other.id} value={other.id}>
+                {other.name}
+              </option>
+            ))}
+        </select>
+      </div>
+      <div className="project-form-actions">
+        <button type="button" onClick={onDone}>
+          Cancel
+        </button>
+        <button type="submit" disabled={changing}>
+          Move and remove
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/**
+ * A column of the board (UC-30): its name, which can be dragged onto another column to take its place, and its actions:
+ * Rename, Move left and Move right (the keyboard's way to reorder), and Remove, offered while the board has more than 2
+ * columns (AF-02), which asks where its work items go when it holds some.
+ */
+function BoardColumnItem({
+  store,
+  column,
+  columns,
+  index,
+  onOpenNote,
+  onOpenTask,
+  onMoveTask,
+  moveHint,
+  focus,
+}: {
+  store: StoreApi<BoardState>;
+  column: BoardColumn;
+  columns: readonly BoardColumn[];
+  index: number;
+  onOpenNote?: (path: string) => void;
+  onOpenTask?: (task: Task) => void;
+  /** Moves a task by keyboard (UC-34); without it, its cards move by dragging and ticking only. */
+  onMoveTask?: (task: Task, move: CardMove) => void;
+  /** The id of the board's hint saying how cards move by keyboard. */
+  moveHint?: string;
+  /** The task whose card takes the focus back, and how many times it was asked to. */
+  focus: { taskId: string; count: number } | null;
+}) {
+  const changing = useStore(store, (state) => state.changingColumns);
+  const renameColumn = useStore(store, (state) => state.renameColumn);
+  const moveColumn = useStore(store, (state) => state.moveColumn);
+  const removeColumn = useStore(store, (state) => state.removeColumn);
+  const clearColumnProblem = useStore(store, (state) => state.clearColumnProblem);
+  const tasks = useStore(store, (state) => state.tasks.get(column.id));
+  const moveTask = useStore(store, (state) => state.moveTask);
+  const setTaskDone = useStore(store, (state) => state.setTaskDone);
+  const movingTask = useStore(store, (state) => state.movingTask);
+  const [form, setForm] = useState<'rename' | 'remove' | null>(null);
+  const close = () => {
+    clearColumnProblem();
+    setForm(null);
+  };
+
+  return (
+    <li
+      aria-label={column.name}
+      className="board-column"
+      onDragOver={(event) => {
+        const types = event.dataTransfer.types;
+        if (types.includes(DRAGGED_COLUMN) || types.includes(DRAGGED_TASK)) {
+          event.preventDefault();
+          event.dataTransfer.dropEffect = 'move';
+        }
+      }}
+      onDrop={(event) => {
+        const dragged = event.dataTransfer.getData(DRAGGED_COLUMN);
+        const task = event.dataTransfer.getData(DRAGGED_TASK);
+        if (dragged !== '') {
+          event.preventDefault();
+          if (dragged !== column.id) {
+            void moveColumn(dragged, index);
+          }
+        } else if (task !== '') {
+          // Dropped on the column, not on a card: at its end.
+          event.preventDefault();
+          void moveTask(task, column.id);
+        }
+      }}
+    >
+      {form === 'rename' ? (
+        <ColumnNameForm
+          store={store}
+          label="Rename column"
+          submit="Save"
+          initial={column.name}
+          action="rename"
+          columnId={column.id}
+          onSave={(name) => renameColumn(column.id, name)}
+          onDone={close}
+        />
+      ) : (
+        <h2
+          className="board-column-name"
+          draggable
+          onDragStart={(event) => {
+            event.dataTransfer.setData(DRAGGED_COLUMN, column.id);
+            event.dataTransfer.effectAllowed = 'move';
+          }}
+        >
+          {column.name}
+        </h2>
+      )}
+      <div className="board-column-actions">
+        <button
+          type="button"
+          aria-label={`Rename column ${column.name}`}
+          onClick={() => {
+            clearColumnProblem();
+            setForm('rename');
+          }}
+        >
+          Rename
+        </button>
+        <button
+          type="button"
+          aria-label={`Move ${column.name} left`}
+          disabled={changing || index === 0}
+          onClick={() => void moveColumn(column.id, index - 1)}
+        >
+          ←
+        </button>
+        <button
+          type="button"
+          aria-label={`Move ${column.name} right`}
+          disabled={changing || index === columns.length - 1}
+          onClick={() => void moveColumn(column.id, index + 1)}
+        >
+          →
+        </button>
+        {columns.length > MIN_BOARD_COLUMNS ? (
+          <button
+            type="button"
+            aria-label={`Remove column ${column.name}`}
+            disabled={changing}
+            onClick={() => {
+              clearColumnProblem();
+              if (column.workItems > 0) {
+                setForm('remove');
+              } else {
+                void removeColumn(column.id);
+              }
+            }}
+          >
+            Remove
+          </button>
+        ) : null}
+      </div>
+      {form === 'remove' ? <RemoveColumnForm store={store} column={column} columns={columns} onDone={close} /> : null}
+      {tasks === undefined || tasks.length === 0 ? (
+        <p className="board-empty">{workItemsText(column.workItems)}</p>
+      ) : (
+        <ul aria-label={`Tasks in ${column.name}`} className="board-cards">
+          {tasks.map((task) => (
+            <li
+              key={task.id}
+              onDragOver={(event) => {
+                if (event.dataTransfer.types.includes(DRAGGED_TASK)) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  event.dataTransfer.dropEffect = 'move';
+                }
+              }}
+              onDrop={(event) => {
+                const dragged = event.dataTransfer.getData(DRAGGED_TASK);
+                if (dragged === '') {
+                  return;
+                }
+                event.preventDefault();
+                event.stopPropagation();
+                if (dragged === task.id) {
+                  return;
+                }
+                // Before the card dropped on, or after it when dropped on its lower half.
+                const box = event.currentTarget.getBoundingClientRect();
+                const after = event.clientY > box.top + box.height / 2;
+                const others = tasks.filter((each) => each.id !== dragged);
+                void moveTask(dragged, column.id, others.findIndex((each) => each.id === task.id) + (after ? 1 : 0));
+              }}
+            >
+              <TaskCard
+                task={task}
+                dragType={DRAGGED_TASK}
+                busy={movingTask}
+                onSetDone={(done) => void setTaskDone(task.id, done)}
+                {...(focus?.taskId === task.id ? { focusKey: focus.count } : {})}
+                {...(moveHint === undefined ? {} : { moveHint })}
+                {...(onMoveTask === undefined
+                  ? {}
+                  : {
+                      onMove: (move: CardMove) => {
+                        onMoveTask(task, move);
+                      },
+                    })}
+                {...(onOpenNote === undefined ? {} : { onOpenNote })}
+                {...(onOpenTask === undefined ? {} : { onOpen: onOpenTask })}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+/**
+ * A project's board (UC-28 step 4): its name, kind and key, and its columns, first to last, through its Board view
+ * (FR-VW-02), each with its tasks' cards in their places (UC-32). New task, on a normal project's board, opens the task
+ * form, which creates the task at the end of the first column (UC-32); an issue project's board holds issues. Rename in its header renames the project or gives it
+ * another key (UC-29); once its key changes, here or on another device, `onKeyChanged` takes the board to its new
+ * address, the old key addressing nothing. New column adds a column before the last one, until the board has 8 (UC-30,
+ * AF-01), and each column is renamed, moved or removed from its own actions. Delete puts the project in the Trash with
+ * its board (UC-31), once confirmed; `onDeleted` then takes the screen to the Inbox's board. The Inbox has no Delete
+ * (AF-01). A task's card opens the task (UC-33), to edit, move or delete it; a task that came back on its own, another
+ * device's change winning over its deletion here, is said.
+ */
+export function BoardScreen({
+  store,
+  taskStore,
+  taskEditStore,
+  projectKey,
+  onKeyChanged,
+  onDeleted,
+  onOpenNote,
+  onOpenProject,
+}: {
+  store: StoreApi<BoardState>;
+  /** Creating tasks (UC-32): without it, the board offers no New task. */
+  taskStore?: StoreApi<TaskState>;
+  /** Editing tasks (UC-33): without it, a task's card opens nothing. */
+  taskEditStore?: StoreApi<TaskEditState>;
+  /** Opens the note at a vault path, linked from a task's card (FR-TK-06). */
+  onOpenNote?: (path: string) => void;
+  /** Opens the board of the project with a key: the one a task was created in, when it is not this one (UC-32). */
+  onOpenProject?: (key: string) => void;
+  projectKey: string;
+  onKeyChanged?: (key: string) => void;
+  onDeleted?: (inboxKey: string | null) => void;
+}) {
+  const available = useStore(store, (state) => state.available);
+  const opened = useStore(store, (state) => state.opened);
+  const board = useStore(store, (state) => state.board);
+  const problem = useStore(store, (state) => state.problem);
+  const open = useStore(store, (state) => state.open);
+  const clearRenameProblem = useStore(store, (state) => state.clearRenameProblem);
+  const columnProblem = useStore(store, (state) => state.columnProblem);
+  const addColumn = useStore(store, (state) => state.addColumn);
+  const clearColumnProblem = useStore(store, (state) => state.clearColumnProblem);
+  const deletion = useStore(store, (state) => state.deletion);
+  const deleteProblem = useStore(store, (state) => state.deleteProblem);
+  const askDelete = useStore(store, (state) => state.askDelete);
+  const [renaming, setRenaming] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [creatingTask, setCreatingTask] = useState(false);
+  const placed = useStore(taskStore ?? NO_TASK_STORE, (state) => state.placed);
+  const tasksCameBack = useStore(store, (state) => state.tasksCameBack);
+  const clearTasksCameBack = useStore(store, (state) => state.clearTasksCameBack);
+  const editing = useStore(taskEditStore ?? NO_TASK_EDIT_STORE, (state) => state.task !== null || state.gone);
+  const taskMoved = useStore(store, (state) => state.taskMoved);
+  const moveProblem = useStore(store, (state) => state.moveProblem);
+  const [focus, setFocus] = useState<{ taskId: string; count: number } | null>(null);
+  const moveHint = useId();
+
+  /** Moves `task` by keyboard (UC-34, FR-TK-10), then gives its card the focus back, wherever it went. */
+  async function moveByKey(task: Task, move: CardMove) {
+    const { board: shown, tasks, moveTask } = store.getState();
+    const place = placeOfMove(shown?.columns ?? [], tasks, task.id, move);
+    if (place !== null && (await moveTask(task.id, place.columnId, place.index))) {
+      setFocus((before) => ({ taskId: task.id, count: (before?.count ?? 0) + 1 }));
+    }
+  }
+  const deletedTask = useStore(taskEditStore ?? NO_TASK_EDIT_STORE, (state) => state.deleted);
+
+  // Where a task went is said on the board it was created from only.
+  useEffect(() => {
+    taskStore?.getState().clear();
+  }, [taskStore, projectKey]);
+
+  // A task open, or deleted, is said on the board it was opened from only.
+  useEffect(() => {
+    taskEditStore?.getState().close();
+  }, [taskEditStore, projectKey]);
+
+  useEffect(() => {
+    void open(projectKey);
+  }, [open, projectKey]);
+
+  // Only the board this address opened follows its key: another one still on screen is about to be replaced.
+  const movedTo =
+    opened === projectKey && board !== null && board.project.key !== projectKey ? board.project.key : null;
+  useEffect(() => {
+    if (movedTo !== null) {
+      onKeyChanged?.(movedTo);
+    }
+  }, [movedTo, onKeyChanged]);
+
+  if (!available) {
+    return (
+      <section aria-labelledby="board-heading">
+        <h1 id="board-heading">Board</h1>
+        <p>Projects need a vault: sign in to a server and create or unlock it.</p>
+      </section>
+    );
+  }
+  if (problem !== null) {
+    return (
+      <section aria-labelledby="board-heading">
+        <h1 id="board-heading">Board</h1>
+        <p role="alert">{problemText(problem, projectKey)}</p>
+      </section>
+    );
+  }
+  if (board === null) {
+    return <p role="status">Reading the board…</p>;
+  }
+  const { project, view, columns } = board;
+  return (
+    <section aria-labelledby="board-heading" className="board">
+      <h1 id="board-heading">{project.name}</h1>
+      <p className="board-project">
+        {KIND_NAMES[project.kind]} · {project.key}
+      </p>
+      {renaming ? (
+        <RenameProjectForm
+          store={store}
+          project={project}
+          onDone={() => {
+            clearRenameProblem();
+            setRenaming(false);
+          }}
+        />
+      ) : (
+        <button
+          type="button"
+          onClick={() => {
+            setRenaming(true);
+          }}
+        >
+          Rename
+        </button>
+      )}
+      {project.inbox ? null : (
+        <button
+          type="button"
+          onClick={() => {
+            void askDelete();
+          }}
+        >
+          Delete
+        </button>
+      )}
+      {deletion === null ? (
+        deleteProblem === null ? null : (
+          <p role="alert">{deleteProblem}</p>
+        )
+      ) : (
+        <DeleteProjectDialog key={deletion.project.id} store={store} deletion={deletion} onDeleted={onDeleted} />
+      )}
+      {taskStore === undefined || project.kind !== 'Normal' ? null : creatingTask ? (
+        <TaskForm
+          store={taskStore}
+          project={project.id}
+          onDone={() => {
+            setCreatingTask(false);
+          }}
+        />
+      ) : (
+        <button
+          type="button"
+          onClick={() => {
+            taskStore.getState().clear();
+            setCreatingTask(true);
+          }}
+        >
+          New task
+        </button>
+      )}
+      {placed === null || placed.projectId === project.id ? null : (
+        <p role="status" className="board-placed">
+          The task is in {placed.projectName}, column {placed.columnName}.{' '}
+          {onOpenProject === undefined ? null : (
+            <button
+              type="button"
+              onClick={() => {
+                taskStore?.getState().clear();
+                onOpenProject(placed.projectKey);
+              }}
+            >
+              Open {placed.projectName}
+            </button>
+          )}
+        </p>
+      )}
+      {deletedTask === null ? null : (
+        <p role="status" className="board-placed">
+          {`Deleted “${deletedTask.title}”: it is in the Trash for 30 days.`}
+        </p>
+      )}
+      {tasksCameBack.length === 0 ? null : (
+        <div role="status" className="board-placed">
+          {tasksCameBack.map((came) => (
+            <p key={`${came.projectName}/${came.title}`}>
+              {`“${came.title}” in ${came.projectName} came back: ${came.by} changed it after it was deleted here.`}
+            </p>
+          ))}
+          <button type="button" onClick={clearTasksCameBack}>
+            Dismiss
+          </button>
+        </div>
+      )}
+      {columns.length < MAX_BOARD_COLUMNS ? (
+        adding ? (
+          <ColumnNameForm
+            store={store}
+            label="New column"
+            submit="Add column"
+            initial=""
+            action="add"
+            columnId={null}
+            onSave={addColumn}
+            onDone={() => {
+              clearColumnProblem();
+              setAdding(false);
+            }}
+          />
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              clearColumnProblem();
+              setAdding(true);
+            }}
+          >
+            New column
+          </button>
+        )
+      ) : null}
+      {columnProblem !== null && (columnProblem.action === 'move' || columnProblem.action === 'remove') ? (
+        <p role="alert">{columnProblem.message}</p>
+      ) : null}
+      {moveProblem === null ? null : <p role="alert">{moveProblem}</p>}
+      {taskMoved === null ? null : (
+        <p role="status" className="board-placed">
+          {movedText(taskMoved)}
+        </p>
+      )}
+      <p id={moveHint} className="visually-hidden">
+        Alt and the arrow keys move a focused card: up and down its column, left and right to the columns beside.
+      </p>
+      <ol aria-label={view?.name ?? 'Board'} className="board-columns">
+        {columns.map((column, index) => (
+          <BoardColumnItem
+            key={column.id}
+            store={store}
+            column={column}
+            columns={columns}
+            index={index}
+            focus={focus}
+            moveHint={moveHint}
+            onMoveTask={(task, move) => void moveByKey(task, move)}
+            {...(onOpenNote === undefined ? {} : { onOpenNote })}
+            {...(taskEditStore === undefined
+              ? {}
+              : { onOpenTask: (task: Task) => void taskEditStore.getState().open(task.id) })}
+          />
+        ))}
+      </ol>
+      {taskEditStore === undefined || !editing ? null : (
+        <TaskDetail store={taskEditStore} {...(onOpenNote === undefined ? {} : { onOpenNote })} />
+      )}
+    </section>
+  );
+}

@@ -9,6 +9,11 @@ export interface FieldValue {
 }
 
 export interface FieldRecord {
+  /**
+   * The format of the record's fields, for the kinds that name one (a project's records, UC-28): a device that reads a
+   * format newer than its own leaves the record as it is. Absent for the kinds that name none (a pin, UC-24).
+   */
+  format?: number;
   fields: Record<string, FieldValue>;
 }
 
@@ -31,14 +36,18 @@ export function mergeFields(ours: FieldRecord, theirs: FieldRecord): FieldRecord
       fields[name] = kept;
     }
   }
-  return { fields };
+  const format = Math.max(ours.format ?? 0, theirs.format ?? 0);
+  return format === 0 ? { fields } : { format, fields };
 }
 
 /** Reads a record's body; null when it is not a FieldRecord. */
 export function readFieldRecord(body: Uint8Array): FieldRecord | null {
   try {
-    const parsed = JSON.parse(new TextDecoder().decode(body)) as { fields?: unknown };
+    const parsed = JSON.parse(new TextDecoder().decode(body)) as { format?: unknown; fields?: unknown };
     if (typeof parsed.fields !== 'object' || parsed.fields === null || Array.isArray(parsed.fields)) {
+      return null;
+    }
+    if (parsed.format !== undefined && typeof parsed.format !== 'number') {
       return null;
     }
     for (const value of Object.values(parsed.fields as Record<string, unknown>)) {
@@ -52,6 +61,9 @@ export function readFieldRecord(body: Uint8Array): FieldRecord | null {
   }
 }
 
+/** A record's body: its format first, when it has one, then its fields. */
 export function writeFieldRecord(record: FieldRecord): Uint8Array {
-  return new TextEncoder().encode(JSON.stringify(record));
+  const written =
+    record.format === undefined ? { fields: record.fields } : { format: record.format, fields: record.fields };
+  return new TextEncoder().encode(JSON.stringify(written));
 }

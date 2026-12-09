@@ -11,12 +11,14 @@ import {
   type DeviceSession,
   type FetchLike,
   type Notes,
+  type Projects,
 } from '@mosaic/core';
 import { FakeLiveConnection, MemoryRemote, MemorySecureStorage } from '@mosaic/core/testing';
 import { describe, expect, it, vi } from 'vitest';
 
 import { createAppServices, type AppServices } from '../platform/services';
 import { memoryPlatform } from '../platform/testing/memory-platform';
+import { projectsDevice } from '../stores/testing/projects';
 import { createAppContext } from './compose';
 
 function services(overrides: Partial<AppServices> = {}): AppServices {
@@ -1010,8 +1012,21 @@ describe('createAppContext: managing devices (UC-14)', () => {
   it('given a vault, when an entry is restored from the Trash, then the notes read the vault folder again, and signing out forgets the Trash (UC-51)', async () => {
     // Arrange
     const tree = vi.fn(() => Promise.resolve({ name: '', path: '', folders: [], files: [] }));
+    const deleted = new Date('2027-01-14T09:00:00.000Z');
     const notes = {
-      trashEntries: () => Promise.resolve([]),
+      // The Trash finds the entry first: the notes' and the projects' entries are one list (UC-31).
+      trashEntries: () =>
+        Promise.resolve([
+          {
+            id: 'n1',
+            kind: 'note',
+            path: 'Plan.md',
+            trashedAt: deleted,
+            files: ['Plan.md'],
+            folders: [],
+            items: [{ itemId: 'n1', kind: 'note', path: 'Plan.md' }],
+          },
+        ]),
       restore: () =>
         Promise.resolve({
           id: 'n1',
@@ -1043,6 +1058,48 @@ describe('createAppContext: managing devices (UC-14)', () => {
     });
   });
 
+  it('given no vault, when composed, then there are no projects to show (UC-28)', () => {
+    // Act
+    const context = createAppContext(services(), { storage, systemPrefersDark: false });
+
+    // Assert
+    expect(context.stores.projects.getState().available).toBe(false);
+    expect(context.stores.board.getState().available).toBe(false);
+  });
+
+  it('given a vault, when projects are listed and the device signs out, then the projects are forgotten (UC-28)', async () => {
+    // Arrange
+    const listed = [
+      {
+        id: 'p1',
+        kind: 'Normal',
+        name: 'Home',
+        key: 'home',
+        inbox: false,
+        contentKeyId: 'k',
+        createdAt: 1,
+        openWorkItems: 0,
+      },
+    ];
+    const projects = {
+      list: () => Promise.resolve(listed),
+      board: () => Promise.resolve({ project: listed[0], view: null, columns: [] }),
+    } as unknown as Projects;
+    const context = createAppContext(services({ projects: () => projects }), { storage, systemPrefersDark: false });
+    await context.stores.projects.getState().load();
+    await context.stores.board.getState().open('home');
+
+    // Act
+    await context.stores.signOut.getState().start();
+
+    // Assert
+    expect(context.stores.projects.getState().available).toBe(true);
+    await vi.waitFor(() => {
+      expect(context.stores.projects.getState().projects).toBeNull();
+      expect(context.stores.board.getState().board).toBeNull();
+    });
+  });
+
   it('given a server, when composed, then the devices store manages the devices through it', async () => {
     // Arrange
     const management = new DeviceManagement({ remote: () => new MemoryRemote() });
@@ -1056,5 +1113,32 @@ describe('createAppContext: managing devices (UC-14)', () => {
 
     // Assert
     expect(context.stores.devices.getState().status).toMatchObject({ state: 'listed', list: { devices: [] } });
+  });
+
+  it('given a board open, when a task is created on it, then the form offers the projects, its card shows and the projects list counts it (UC-32)', async () => {
+    // Arrange
+    const device = await projectsDevice();
+    try {
+      await device.projects.create({ kind: 'Normal', name: 'Home' });
+      const context = createAppContext(
+        services({ projects: () => device.projects, workItems: () => device.workItems, notes: () => device.notes }),
+        { storage, systemPrefersDark: false },
+      );
+      await context.stores.projects.getState().load();
+      await context.stores.board.getState().open('home');
+
+      // Act
+      await context.stores.tasks.getState().loadChoices();
+      await context.stores.tasks.getState().create({ project: 'home', title: 'Paint' });
+
+      // Assert
+      await vi.waitFor(() => {
+        expect([...context.stores.board.getState().tasks.values()].flat().map((task) => task.title)).toEqual(['Paint']);
+        expect(context.stores.projects.getState().projects?.map((project) => project.openWorkItems)).toEqual([1]);
+      });
+      expect(context.stores.tasks.getState().choices?.map((project) => project.key)).toEqual(['home']);
+    } finally {
+      device.close();
+    }
   });
 });

@@ -12,6 +12,7 @@ import {
 import { UsageError } from '../output';
 import { requireSecureStorage } from '../platform/secure-storage';
 import { SERVER_URL_OVERRIDE, type Services } from '../services';
+import { inboxOnUnlocking } from './project';
 
 /** `mosaic pair`'s options, as commander parses them. */
 export interface PairOptions {
@@ -103,6 +104,9 @@ export async function pair(services: Services, options: PairOptions, warn: Warn)
     `Approve "${name}" on the device you pair from, only if it shows the same security code. Security code: ${pending.fingerprint}. Waiting until ${until(pending.expiresAt)}; Ctrl+C stops.`,
   );
   const joined = await joining.complete(pending);
+  if (joined.deviceKind === 'Full') {
+    await inboxOnUnlocking(services, warn);
+  }
   return {
     paired: true,
     accountId: joined.accountId,

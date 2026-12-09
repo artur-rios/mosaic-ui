@@ -3,10 +3,12 @@ import { describe, expect, it } from 'vitest';
 import { FOLDER_KIND, type ItemSummary } from '../sync/sync-items';
 import {
   findTrashEntry,
+  purgeDue,
   TRASH_DAYS,
   TRASH_LISTED_KINDS,
   TrashEntryAmbiguousError,
   TrashEntryInFolderError,
+  TrashEntryInProjectError,
   TrashEntryNotFoundError,
   trashEntries,
   trashTimeLeft,
@@ -90,6 +92,26 @@ describe('trashTimeLeft (FR-TR-02)', () => {
     // Assert
     expect(left.purgeAt).toEqual(at('2027-02-13T09:00:00.000Z'));
     expect(left.daysLeft).toBe(30);
+  });
+});
+
+describe('purgeDue (FR-TR-06, FR-TR-07)', () => {
+  it.each([
+    ['30 days to the millisecond', '2027-02-13T09:00:00.000Z', false],
+    ['30 days and a millisecond', '2027-02-13T09:00:00.001Z', true],
+    ['29 days', '2027-02-12T09:00:00.000Z', false],
+    ['45 days', '2027-02-28T09:00:00.000Z', true],
+  ])('given an item in the Trash for %s (at %s), when checked, then whether it is due is %s', (_case, now, due) => {
+    // Act & Assert
+    expect(purgeDue(T, at(now))).toBe(due);
+  });
+
+  it('given a trash time written in another time zone, when checked, then only the instant counts', () => {
+    // Arrange: the same instant as T, a millisecond earlier, written at UTC-05:00.
+    const trashedAt = at('2027-01-14T03:59:59.999-05:00');
+
+    // Act & Assert
+    expect(purgeDue(trashedAt, at('2027-02-13T09:00:00.000Z'))).toBe(true);
   });
 });
 
@@ -246,6 +268,42 @@ describe('findTrashEntry (UC-51 step 2)', () => {
     // Assert
     expect(find).toThrow(TrashEntryAmbiguousError);
     expect(find).toThrow('2 items in the Trash were at “OLD.md”: give the identifier of the one to restore.');
+  });
+
+  it('given an entry to delete permanently, when a file deleted with its folder or a shared path is given, then the refusal says to delete (UC-52)', () => {
+    // Act
+    const inFolder = () => findTrashEntry(entries, 'Work/Idea.md', 'delete');
+    const ambiguous = () => findTrashEntry(entries, 'OLD.md', 'delete');
+
+    // Assert
+    expect(inFolder).toThrow('“Work/Idea.md” went to the Trash with the folder “Work”: delete the folder.');
+    expect(ambiguous).toThrow('2 items in the Trash were at “OLD.md”: give the identifier of the one to delete.');
+  });
+
+  it('given a project in the Trash (UC-31), when found by its name in any case, then answers it; by one of its records, then refuses, naming the project', () => {
+    // Arrange
+    const project = {
+      id: 'p1',
+      kind: 'project',
+      path: 'Home',
+      trashedAt: T,
+      files: [],
+      folders: [],
+      items: [
+        { itemId: 'c1', kind: 'board-column', path: 'Home' },
+        { itemId: 'p1', kind: 'project', path: 'Home' },
+      ],
+      project: { kind: 'Normal' as const, key: 'home', workItems: 0 },
+    };
+
+    // Act
+    const found = findTrashEntry([...entries, project], 'HOME');
+    const byRecord = () => findTrashEntry([...entries, project], 'c1', 'delete');
+
+    // Assert
+    expect(found.id).toBe('p1');
+    expect(byRecord).toThrow(TrashEntryInProjectError);
+    expect(byRecord).toThrow('That went to the Trash with the project “Home”: delete the project.');
   });
 
   it('given a path nothing in the Trash was at, when found, then refuses', () => {

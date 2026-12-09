@@ -120,11 +120,15 @@ export function describeOrganized(organized: Organized): string {
 }
 
 /**
- * A note, drawing or file deleted here that came back because another device changed it meanwhile (UC-50): named by its
- * title, with that device's name, never its text.
+ * A note, drawing or file deleted here that came back because another device changed it meanwhile (UC-50), or one
+ * changed here and deleted permanently on another device, kept as a new one (UC-52, FR-SY-27): named by its title, with
+ * the other device's name when it is known, never its text.
  */
 export function describeCameBack(notice: TrashNotice): string {
   const name = notice.path.slice(notice.path.lastIndexOf('/') + 1).replace(/\.md$/iu, '');
+  if (notice.kind === 'kept') {
+    return `“${name}” came back: you changed it after it was deleted${notice.by === null ? '' : ` on ${notice.by}`}.`;
+  }
   return `“${name}” came back from the Trash: ${notice.by} edited it after it was deleted.`;
 }
 
@@ -1411,7 +1415,7 @@ export function NotesScreen({
                   {describeProblem(pinProblem)}
                 </p>
               )}
-              {trashNotice?.kind === 'came-back' ? (
+              {trashNotice?.kind === 'came-back' || trashNotice?.kind === 'kept' ? (
                 <p role="status" className="notes-organized">
                   {describeCameBack(trashNotice)}
                 </p>

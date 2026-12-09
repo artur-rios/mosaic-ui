@@ -24,6 +24,10 @@ import type { SignInState } from '../stores/sign-in-store';
 import { createSignOutStore, type SignOutState } from '../stores/sign-out-store';
 import { createThemeStore } from '../stores/theme-store';
 import { createTrashStore } from '../stores/trash-store';
+import { createProjectsStore } from '../stores/projects-store';
+import { createBoardStore } from '../stores/board-store';
+import { createTaskEditStore } from '../stores/task-edit-store';
+import { createTaskStore } from '../stores/task-store';
 import { createUpdateStore } from '../stores/update-store';
 import { createVaultSetupStore } from '../stores/vault-setup-store';
 import { createVaultUnlockStore } from '../stores/vault-unlock-store';
@@ -126,6 +130,10 @@ function renderApp(
           drawing: createDrawingStore({ notes: null, sync: null }),
           imageExport: createImageExportStore({ saveFile: null, notes: null }),
           trash: createTrashStore({ notes: null, sync: null }),
+          projects: createProjectsStore({ projects: null, sync: null }),
+          board: createBoardStore({ projects: null, sync: null }),
+          tasks: createTaskStore({ workItems: null, notes: null }),
+          taskEdit: createTaskEditStore({ workItems: null, notes: null, sync: null }),
         },
       }}
     />,
@@ -569,6 +577,37 @@ describe('Restoring from the Trash (UC-51)', () => {
     // Assert
     expect(await screen.findByRole('link', { name: 'Sign in' })).toBeTruthy();
     expect(screen.queryByRole('link', { name: 'Trash' })).toBeNull();
+  });
+});
+
+describe('Creating a project (UC-28)', () => {
+  it('given a signed-in device, when a screen is shown, then the header links the projects', async () => {
+    // Arrange
+    const { router } = renderSignedIn('/vault/new', withPending(0));
+
+    // Act
+    await userEvent.click(await screen.findByRole('link', { name: 'Projects' }));
+
+    // Assert
+    expect(router.state.location.pathname).toBe('/projects');
+    expect(await screen.findByRole('heading', { name: 'Projects', level: 1 })).toBeTruthy();
+  });
+
+  it("given a project's key in the path, when opened, then its board screen shows", async () => {
+    // Act
+    renderSignedIn('/projects/app', withPending(0));
+
+    // Assert
+    expect(await screen.findByRole('heading', { name: 'Board', level: 1 })).toBeTruthy();
+  });
+
+  it('given a signed-out device, when a screen is shown, then the header does not link the projects', async () => {
+    // Act
+    renderApp('/');
+
+    // Assert
+    expect(await screen.findByRole('link', { name: 'Sign in' })).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'Projects' })).toBeNull();
   });
 });
 

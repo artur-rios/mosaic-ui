@@ -16,6 +16,9 @@ const TYPES: Record<string, string> = {
   '.woff2': 'font/woff2',
 };
 
+/** How long an idle connection stays open: a minute, longer than any test holds its process. */
+const KEEP_ALIVE_MS = 60_000;
+
 /** The server's paths: what the proxy forwards to mosaic-api. */
 const API_PATHS = /^\/(api\/|hubs\/|healthcheck$)/u;
 
@@ -61,6 +64,10 @@ export function startWebServer({ root, port, api }: WebServerOptions): Promise<S
         createReadStream(served).pipe(response);
       });
   });
+  // Idle connections stay open a minute, as a reverse proxy in front of mosaic-api keeps them, not Node's 5 seconds:
+  // a test's passphrase derivation holds its process for seconds under CI's load, and the request it makes next would
+  // reuse a connection this server closed meanwhile, failing with "other side closed".
+  server.keepAliveTimeout = KEEP_ALIVE_MS;
   server.on('upgrade', (request: IncomingMessage, socket: Duplex, head: Buffer) => {
     const url = new URL(request.url ?? '/', 'http://localhost');
     if (!API_PATHS.test(url.pathname)) {

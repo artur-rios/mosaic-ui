@@ -37,6 +37,41 @@ export class RemoteEnvelopeChangedError extends MosaicError {
   }
 }
 
+/**
+ * The remote holds another content key under the identifier a device made for a new project's key (UC-28): it never
+ * replaces a key items may already be encrypted with. A device makes a key's identifier at random, so this does not
+ * happen in use; the key stays on the device, waiting.
+ */
+export class RemoteContentKeyTakenError extends MosaicError {
+  constructor() {
+    super('remote-content-key-taken', 'The remote already holds another content key with this identifier.');
+  }
+}
+
+/**
+ * Only an item in the Trash is deleted permanently (UC-52), and this one is not on the remote: another device restored
+ * it, or changed it, before the deletion arrived, and that change wins. Nothing was deleted.
+ */
+export class RemoteItemNotTrashedError extends MosaicError {
+  /** The item's current revision on the remote, or null when it did not say. */
+  readonly currentRevision: string | null;
+
+  constructor(currentRevision: string | null) {
+    super('remote-item-not-trashed', 'The item is not in the Trash on the remote: it was restored on another device.');
+    this.currentRevision = currentRevision;
+  }
+}
+
+/**
+ * The item was deleted permanently (UC-52), on another device or by the Trash's purge (UC-53): the remote keeps no
+ * revision of it and takes none, so the change waiting for it is dropped.
+ */
+export class RemoteItemDeletedError extends MosaicError {
+  constructor() {
+    super('remote-item-deleted', 'The item was deleted permanently on the remote.');
+  }
+}
+
 /** The remote could not be reached: offline, refused connection, a folder that is gone, a server error. */
 export class RemoteUnavailableError extends MosaicError {
   constructor(options?: ErrorOptions) {

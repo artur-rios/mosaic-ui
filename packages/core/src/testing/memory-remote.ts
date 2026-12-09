@@ -1,7 +1,13 @@
 import type { AccountDevice, DeviceList, KeysDue, RemovedDevice, RemovedSigner } from '../devices/devices';
 import { CurrentDeviceRemovalError, DeviceNotFoundError } from '../devices/errors';
 import { sameBytes } from '../encoding';
-import { RemoteConflictError, RemoteEnvelopeChangedError, RemoteVaultExistsError } from '../remotes/errors';
+import {
+  RemoteConflictError,
+  RemoteEnvelopeChangedError,
+  RemoteItemDeletedError,
+  RemoteItemNotTrashedError,
+  RemoteVaultExistsError,
+} from '../remotes/errors';
 import type {
   ChangeFeed,
   ItemRevision,
@@ -52,6 +58,8 @@ function copyItem(item: ItemRevision): ItemRevision {
 export class MemoryRemote implements Remote {
   readonly calls: RecordedCall[] = [];
   private readonly items = new Map<string, { item: ItemRevision; sequence: number }>();
+  /** The items deleted permanently (UC-52), each at the revision of its deletion: what the feed names, as a tombstone. */
+  private readonly deleted = new Map<string, number>();
   private readonly keys = new Map<string, WrappedContentKey>();
   private readonly failures = new Map<RemoteMethod, Error[]>();
   private envelopes: VaultEnvelopes | null = null;
@@ -70,10 +78,19 @@ export class MemoryRemote implements Remote {
   listChanges(cursor: string | null): Promise<ChangeFeed> {
     return this.call('listChanges', [cursor], () => {
       const since = cursor === null ? 0 : Number(cursor);
-      const changes = [...this.items.values()]
+      const changes = [
+        ...[...this.items.values()].map(({ item, sequence }) => ({
+          sequence,
+          change: { itemId: item.itemId, revision: item.revision },
+        })),
+        ...[...this.deleted].map(([itemId, sequence]) => ({
+          sequence,
+          change: { itemId, revision: String(sequence), deleted: true as const },
+        })),
+      ]
         .filter((stored) => stored.sequence > since)
         .sort((a, b) => a.sequence - b.sequence)
-        .map(({ item }) => ({ itemId: item.itemId, revision: item.revision }));
+        .map(({ change }) => change);
       return { changes, cursor: String(this.sequence) };
     });
   }
@@ -87,6 +104,9 @@ export class MemoryRemote implements Remote {
 
   putItem(upload: ItemUpload): Promise<string> {
     return this.call('putItem', [upload], () => {
+      if (this.deleted.has(upload.itemId)) {
+        throw new RemoteItemDeletedError();
+      }
       const current = this.items.get(upload.itemId)?.item.revision ?? null;
       if (upload.baseRevision !== current) {
         throw new RemoteConflictError(current);
@@ -100,7 +120,36 @@ export class MemoryRemote implements Remote {
   }
 
   deleteItem(itemId: string): Promise<boolean> {
-    return this.call('deleteItem', [itemId], () => this.items.delete(itemId));
+    return this.call('deleteItem', [itemId], () => {
+      const stored = this.items.get(itemId);
+      if (stored === undefined) {
+        return false;
+      }
+      if (stored.item.trashedAt === null) {
+        throw new RemoteItemNotTrashedError(stored.item.revision);
+      }
+      this.items.delete(itemId);
+      this.sequence += 1;
+      this.deleted.set(itemId, this.sequence);
+      return true;
+    });
+  }
+
+  /**
+   * What the server's daily purge does (UC-53), asked by no device and so recorded as no call: every item put in the
+   * Trash before `trashedBefore` is deleted permanently, each a tombstone at a revision of its own, as `deleteItem`
+   * leaves. Answers the items purged.
+   */
+  purgeTrash(trashedBefore: Date): string[] {
+    const purged = [...this.items.values()]
+      .filter(({ item }) => item.trashedAt !== null && item.trashedAt.getTime() < trashedBefore.getTime())
+      .map(({ item }) => item.itemId);
+    for (const itemId of purged) {
+      this.items.delete(itemId);
+      this.sequence += 1;
+      this.deleted.set(itemId, this.sequence);
+    }
+    return purged;
   }
 
   createVault(vault: NewVault): Promise<void> {
