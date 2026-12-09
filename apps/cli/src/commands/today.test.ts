@@ -1,5 +1,10 @@
 import {
   AgentKeyStore,
+  TaskAlreadyDueError,
+  TaskAlreadyPlannedError,
+  TaskDoneError,
+  TaskNotFoundError,
+  TaskNotPlannedError,
   DeviceSessionStore,
   loadOrCreateDeviceKeys,
   localDate,
@@ -24,12 +29,21 @@ import type { Terminal } from '../platform/terminal';
 import { createFakeServices } from '../testing';
 import { createNote, editNote, pinNote } from './note';
 import { createProject, makeInbox } from './project';
-import { createTask } from './task';
-import { formatToday, today, type TodayReport } from './today';
+import { completeTask, createTask, editTask, formatTaskShown, listTasks, showTask } from './task';
+import {
+  addToToday,
+  formatToday,
+  formatTodayChanged,
+  removeFromToday,
+  today,
+  type TodayChangedReport,
+  type TodayReport,
+} from './today';
 
 // UC-38 AF-04 in the CLI: `mosaic today` prints the dashboard's lists after one sync, the same as the app's: the open
-// tasks due today or overdue, the overdue marked; the recent notes; the pinned notes. Its JSON has a key per section,
-// which later use cases add to. An agent device lists its projects' tasks, and no notes (§7).
+// tasks due today or overdue, the overdue marked; the tasks planned for today or an earlier day, and the suggestions
+// (UC-39); the recent notes; the pinned notes. Its JSON has a key per section, which later use cases add to. An agent
+// device lists its projects' tasks, and no notes (§7). `mosaic today add` and `remove` plan a task for today (UC-39).
 
 const closers: (() => void)[] = [];
 
@@ -179,7 +193,14 @@ describe('mosaic today (UC-38 AF-04)', () => {
     const report = await today(agent.services, quiet);
 
     // Assert
-    expect(report).toEqual({ date: TODAY, due: [], recentNotes: null, pinnedNotes: null });
+    expect(report).toEqual({
+      date: TODAY,
+      due: [],
+      planned: [],
+      suggestions: [],
+      recentNotes: null,
+      pinnedNotes: null,
+    });
     expect(formatToday(report)).toContain('Notes are not available on an agent device.');
   });
 
@@ -195,6 +216,175 @@ describe('mosaic today (UC-38 AF-04)', () => {
     // Assert
     expect(error).toBeInstanceOf(VaultLockedError);
     expect(exitCodeFor((error as { code: string }).code)).toBe(8);
+  });
+});
+
+describe('mosaic today with planned tasks and suggestions (UC-39)', () => {
+  it('given tasks planned and due, one planned that became due, when run, then the planned come apart by title, the one due among the due only', async () => {
+    // Arrange
+    const vault = await unlockedVault();
+    const cli = await withHome(vault);
+    const input = false;
+    for (const [title, project, due] of [
+      ['Sort the post', 'home', undefined],
+      ['Pay rent', undefined, TOMORROW],
+      ['Call mum', undefined, undefined],
+    ] as const) {
+      const { task } = await createTask(cli.services, quiet, {
+        title,
+        ...(project === undefined ? {} : { project }),
+        ...(due === undefined ? {} : { due }),
+        input,
+      });
+      await addToToday(cli.services, quiet, { task: task.id });
+      if (due !== undefined) {
+        await editTask(cli.services, quiet, { task: task.id, due: TODAY, input });
+      }
+    }
+    await createTask(cli.services, quiet, { title: 'Fix the tap', due: TODAY, input });
+
+    // Act
+    const report = await today(cli.services, quiet);
+
+    // Assert
+    expect(report.due.map((task) => task.title)).toEqual(['Fix the tap', 'Pay rent']);
+    expect(report.planned.map((task) => [task.title, task.project.key, task.plannedFor, task.earlier])).toEqual([
+      ['Call mum', 'inbox', TODAY, false],
+      ['Sort the post', 'home', TODAY, false],
+    ]);
+    expect(Object.keys(report.planned[0] ?? {}).sort()).toEqual(['earlier', 'id', 'plannedFor', 'project', 'title']);
+  });
+
+  it('given tasks started and due soon, when run, then the suggestions say why, the planned and due left out', async () => {
+    // Arrange
+    const vault = await unlockedVault();
+    const cli = await withHome(vault);
+    const input = false;
+    await createTask(cli.services, quiet, { title: 'Paint', project: 'home', start: YESTERDAY, input });
+    await createTask(cli.services, quiet, { title: 'Book flights', due: TOMORROW, input });
+    await createTask(cli.services, quiet, { title: 'Due today', start: YESTERDAY, due: TODAY, input });
+    const { task: planned } = await createTask(cli.services, quiet, { title: 'Planned', start: YESTERDAY, input });
+    await addToToday(cli.services, quiet, { task: planned.id });
+
+    // Act
+    const report = await today(cli.services, quiet);
+
+    // Assert
+    expect(report.suggestions.map((task) => [task.title, task.project.key, task.reason, task.date])).toEqual([
+      ['Paint', 'home', 'started', YESTERDAY],
+      ['Book flights', 'inbox', 'due', TOMORROW],
+    ]);
+    expect(Object.keys(report.suggestions[0] ?? {}).sort()).toEqual(['date', 'id', 'project', 'reason', 'title']);
+  });
+});
+
+describe('mosaic today add and remove (UC-39)', () => {
+  it('given an open task, when added to today by the start of its id, then it is planned for today, shown so, and uploaded', async () => {
+    // Arrange
+    const vault = await unlockedVault();
+    const cli = await withHome(vault);
+    const { task } = await createTask(cli.services, quiet, { title: 'Sort the post', project: 'home', input: false });
+
+    // Act
+    const report = await addToToday(cli.services, quiet, { task: task.id.slice(0, 8) });
+
+    // Assert
+    expect(report).toMatchObject({ action: 'added', synced: true, task: { id: task.id, plannedFor: TODAY } });
+    expect(formatTodayChanged(report)).toBe('Added the task to today, and uploaded it.');
+    const shown = await showTask(cli.services, quiet, { task: task.id });
+    expect(shown.task.plannedFor).toBe(TODAY);
+    expect(formatTaskShown(shown)).toContain(`Planned for ${TODAY}`);
+    expect((await listTasks(cli.services, quiet, {})).tasks[0]?.plannedFor).toBe(TODAY);
+  });
+
+  it('given a planned task, when removed from today, then its plan is gone', async () => {
+    // Arrange
+    const vault = await unlockedVault();
+    const cli = await withHome(vault);
+    const { task } = await createTask(cli.services, quiet, { title: 'Sort the post', input: false });
+    await addToToday(cli.services, quiet, { task: task.id });
+
+    // Act
+    const report = await removeFromToday(cli.services, quiet, { task: task.id });
+
+    // Assert
+    expect(report).toMatchObject({ action: 'removed', synced: true, task: { plannedFor: null } });
+    expect(formatTodayChanged(report)).toBe('Removed the task from today, and uploaded it.');
+    expect((await today(cli.services, quiet)).planned).toEqual([]);
+    expect(formatTaskShown(await showTask(cli.services, quiet, { task: task.id }))).not.toContain('Planned');
+  });
+
+  it('given a done task, one due today, one overdue and one planned, when added, then each is refused, saying why, exit 2', async () => {
+    // Arrange
+    const vault = await unlockedVault();
+    const cli = await withHome(vault);
+    const input = false;
+    const { task: done } = await createTask(cli.services, quiet, { title: 'Done', input });
+    await completeTask(cli.services, quiet, { task: done.id });
+    const { task: due } = await createTask(cli.services, quiet, { title: 'Due', due: TODAY, input });
+    const { task: overdue } = await createTask(cli.services, quiet, { title: 'Overdue', due: YESTERDAY, input });
+    const { task: planned } = await createTask(cli.services, quiet, { title: 'Planned', input });
+    await addToToday(cli.services, quiet, { task: planned.id });
+
+    // Act
+    const errors: unknown[] = [];
+    for (const task of [done, due, overdue, planned]) {
+      errors.push(await addToToday(cli.services, quiet, { task: task.id }).catch((caught: unknown) => caught));
+    }
+
+    // Assert
+    expect(errors[0]).toBeInstanceOf(TaskDoneError);
+    expect(errors[1]).toBeInstanceOf(TaskAlreadyDueError);
+    expect(errors[2]).toBeInstanceOf(TaskAlreadyDueError);
+    expect(errors[3]).toBeInstanceOf(TaskAlreadyPlannedError);
+    for (const error of errors) {
+      expect(exitCodeFor((error as { code: string }).code)).toBe(2);
+    }
+  });
+
+  it('given a task not planned, when removed from today, then it is refused, saying so, exit 2', async () => {
+    // Arrange
+    const vault = await unlockedVault();
+    const cli = await withHome(vault);
+    const { task } = await createTask(cli.services, quiet, { title: 'Sort the post', input: false });
+
+    // Act
+    const error: unknown = await removeFromToday(cli.services, quiet, { task: task.id }).catch(
+      (caught: unknown) => caught,
+    );
+
+    // Assert
+    expect(error).toBeInstanceOf(TaskNotPlannedError);
+    expect(exitCodeFor((error as { code: string }).code)).toBe(2);
+  });
+
+  it.each([
+    ['adds', addToToday],
+    ['removes', removeFromToday],
+  ])(
+    'given an agent device, when it %s a task, then it is not refused as an agent: it looks for the task (§7)',
+    async (_case, run) => {
+      // Arrange
+      const vault = await unlockedVault();
+      const agent = await deviceOf(vault, { agent: true });
+
+      // Act
+      const error: unknown = await run(agent.services, quiet, { task: 'abc' }).catch((caught: unknown) => caught);
+
+      // Assert
+      expect(error).toBeInstanceOf(TaskNotFoundError);
+    },
+  );
+});
+
+describe('formatTodayChanged (UC-39)', () => {
+  it('given a change that waits for the next sync, when printed, then it says it was made', () => {
+    // Arrange
+    const report = { action: 'added', synced: false } as TodayChangedReport;
+
+    // Act & Assert
+    expect(formatTodayChanged(report)).toBe('Added the task to today.');
+    expect(formatTodayChanged({ ...report, action: 'removed' })).toBe('Removed the task from today.');
   });
 });
 
@@ -219,6 +409,38 @@ describe('formatToday (UC-38 AF-04)', () => {
         overdue: false,
       },
     ],
+    planned: [
+      {
+        id: '2c3d4e5f-4e5f-4a6b-8c7d-9e0f1a2b3c4d',
+        title: 'Sort the post',
+        project: { id: 'p2', key: 'home', name: 'Home' },
+        plannedFor: '2026-12-07',
+        earlier: true,
+      },
+      {
+        id: '3d4e5f60-4e5f-4a6b-8c7d-9e0f1a2b3c4d',
+        title: 'Call mum',
+        project: { id: 'p1', key: 'inbox', name: 'Inbox' },
+        plannedFor: '2026-12-08',
+        earlier: false,
+      },
+    ],
+    suggestions: [
+      {
+        id: '4e5f6071-4e5f-4a6b-8c7d-9e0f1a2b3c4d',
+        title: 'Paint the hall',
+        project: { id: 'p2', key: 'home', name: 'Home' },
+        reason: 'started',
+        date: '2026-12-01',
+      },
+      {
+        id: '5f607182-4e5f-4a6b-8c7d-9e0f1a2b3c4d',
+        title: 'Book flights',
+        project: { id: 'p1', key: 'inbox', name: 'Inbox' },
+        reason: 'due',
+        date: '2026-12-10',
+      },
+    ],
     recentNotes: [{ itemId: 'n1', path: 'Work/Idea.md', title: 'Idea', changedAt: '2026-12-08T09:00:00.000Z' }],
     pinnedNotes: [{ itemId: 'n2', path: 'Plan.md', title: 'Plan' }],
   };
@@ -236,6 +458,14 @@ describe('formatToday (UC-38 AF-04)', () => {
         '  0a1b2c3d  overdue  2026-12-01 18:00  home   Fix the tap',
         '  1b2c3d4e           2026-12-08        inbox  Pay rent',
         '',
+        'Planned for today:',
+        '  2c3d4e5f  planned 2026-12-07  home   Sort the post',
+        '  3d4e5f60                      inbox  Call mum',
+        '',
+        'Suggestions (add one with `mosaic today add <task>`):',
+        '  4e5f6071  started 2026-12-01  home   Paint the hall',
+        '  5f607182  due 2026-12-10      inbox  Book flights',
+        '',
         'Pinned notes:',
         '  Plan.md',
         '',
@@ -245,9 +475,9 @@ describe('formatToday (UC-38 AF-04)', () => {
     );
   });
 
-  it('given nothing due and no notes, when printed, then it says the day is clear and the notes lists are empty', () => {
+  it('given nothing due or planned, nothing to suggest and no notes, when printed, then it says the day is clear and the notes lists are empty', () => {
     // Act
-    const text = formatToday({ ...REPORT, due: [], recentNotes: [], pinnedNotes: [] });
+    const text = formatToday({ ...REPORT, due: [], planned: [], suggestions: [], recentNotes: [], pinnedNotes: [] });
 
     // Assert
     expect(text).toBe(
@@ -255,7 +485,7 @@ describe('formatToday (UC-38 AF-04)', () => {
         'Today: Tuesday, December 8, 2026',
         '',
         'Due today and overdue:',
-        '  Nothing is due: the day is clear.',
+        '  Nothing is due or planned: the day is clear.',
         '',
         'Pinned notes:',
         '  None.',
@@ -264,6 +494,37 @@ describe('formatToday (UC-38 AF-04)', () => {
         '  None.',
       ].join('\n'),
     );
+  });
+
+  it('given nothing due but tasks planned, when printed, then the due part says only that nothing is due', () => {
+    // Act
+    const text = formatToday({ ...REPORT, due: [], suggestions: [] });
+
+    // Assert
+    expect(text.split('\n').slice(2, 8)).toEqual([
+      'Due today and overdue:',
+      '  Nothing is due.',
+      '',
+      'Planned for today:',
+      '  2c3d4e5f  planned 2026-12-07  home   Sort the post',
+      '  3d4e5f60                      inbox  Call mum',
+    ]);
+  });
+
+  it('given a clear day with suggestions, when printed, then the clear day is said and the suggestions follow', () => {
+    // Act
+    const text = formatToday({ ...REPORT, due: [], planned: [] });
+
+    // Assert
+    expect(text.split('\n').slice(2, 9)).toEqual([
+      'Due today and overdue:',
+      '  Nothing is due or planned: the day is clear.',
+      '',
+      'Suggestions (add one with `mosaic today add <task>`):',
+      '  4e5f6071  started 2026-12-01  home   Paint the hall',
+      '  5f607182  due 2026-12-10      inbox  Book flights',
+      '',
+    ]);
   });
 
   it('given an agent device’s report, when printed, then it says notes are not available there', () => {

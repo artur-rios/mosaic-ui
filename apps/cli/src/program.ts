@@ -24,7 +24,7 @@ import { IMAGE_FORMATS, type ImageFormat } from './drawings/drawing-assets';
 import { formatRenewSession, renewSession } from './commands/session';
 import { formatSignIn, signIn, type SignInOptions } from './commands/sign-in';
 import { formatSignOut, signOut, type SignOutOptions } from './commands/sign-out';
-import { formatToday, today } from './commands/today';
+import { addToToday, formatToday, formatTodayChanged, removeFromToday, today } from './commands/today';
 import {
   createDrawing,
   exportDrawing,
@@ -440,29 +440,84 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
       output.result(report, formatSyncStatus);
     });
 
-  program
+  const todayCommand = program
     .command('today')
-    .description("today's dashboard, as the app opens on it, after one sync (UC-38)")
+    .description(
+      "today's dashboard, as the app opens on it, after one sync (UC-38); add a task to it or remove one (UC-39)",
+    )
     .addHelpText(
       'after',
       [
         '',
         'It prints the open tasks due today or overdue, from every project, the Inbox included, overdue first and marked',
-        '"overdue"; the pinned notes; and the 8 notes changed most recently on any device, the pinned ones left out. Today',
-        "is this computer's day. It syncs once first; unreachable, it lists them as this device last synced them, a",
-        'warning saying so.',
+        '"overdue"; the open tasks planned for today or an earlier day, the oldest plan first, an earlier day said; up to',
+        '8 suggestions to add, the tasks started first, then those due within 7 days; the pinned notes; and the 8 notes',
+        "changed most recently on any device, the pinned ones left out. Today is this computer's day. It syncs once first;",
+        'unreachable, it lists them as this device last synced them, a warning saying so.',
         '',
-        'With --json it answers {date, due, recentNotes, pinnedNotes}: each due task with its id, title, project {id, key,',
-        'name}, dueDate, dueTime and overdue; each note with its itemId, path and title, a recent one with changedAt too.',
-        "An agent device lists its projects' tasks, and no notes: recentNotes and pinnedNotes are null.",
+        'With --json it answers {date, due, planned, suggestions, recentNotes, pinnedNotes}: each due task with its id,',
+        'title, project {id, key, name}, dueDate, dueTime and overdue; each planned one with its id, title, project,',
+        'plannedFor and earlier; each suggestion with its id, title, project, reason ("started" or "due") and date; each',
+        "note with its itemId, path and title, a recent one with changedAt too. An agent device lists its projects' tasks,",
+        'and no notes: recentNotes and pinnedNotes are null.',
         '',
         'Examples:',
         '  mosaic today',
         '  mosaic today --json',
+        '  mosaic today add 3f2a',
       ].join('\n'),
     )
     .action(async () => {
       output.result(await today(services, warnOf), formatToday);
+    });
+
+  const todayTaskHelp = (lines: string[]) =>
+    [
+      '',
+      ...lines,
+      'The task is given by its id, or by the start of it that no other task shares, in any case, as `mosaic task list`',
+      'shows it. It syncs once first, then once more to upload the change; unreachable, the change is made here and',
+      'uploads at the next `mosaic sync`, a warning saying so.',
+    ].join('\n');
+
+  todayCommand
+    .command('add')
+    .description('add an open task to today, so the dashboard lists it until it is done, then sync once (UC-39)')
+    .argument('<task>', 'the task: its id, or the start of it, as `mosaic task list` shows it')
+    .addHelpText(
+      'after',
+      todayTaskHelp([
+        "Its plan records today, by this computer's calendar. A done task, one due today or overdue (listed already) and",
+        'one planned already are refused, exit 2. --json gives the task, its plan in plannedFor. An agent device plans its',
+        "projects' tasks.",
+        '',
+        'Examples:',
+        '  mosaic today add 3f2a',
+        '  mosaic today add 3f2a91c4 --json',
+        '',
+      ]),
+    )
+    .action(async (given: string) => {
+      output.result(await addToToday(services, warnOf, { task: given }), formatTodayChanged);
+    });
+
+  todayCommand
+    .command('remove')
+    .description('take a planned task off today: its plan is deleted, then sync once (UC-39)')
+    .argument('<task>', 'the task: its id, or the start of it, as `mosaic task list` shows it')
+    .addHelpText(
+      'after',
+      todayTaskHelp([
+        'A task not planned is refused, exit 2. A task due today or overdue stays listed, as due.',
+        '',
+        'Examples:',
+        '  mosaic today remove 3f2a',
+        '  mosaic today remove 3f2a --json',
+        '',
+      ]),
+    )
+    .action(async (given: string) => {
+      output.result(await removeFromToday(services, warnOf, { task: given }), formatTodayChanged);
     });
 
   const note = program.command('note').description("the vault's notes: Markdown files in this CLI's vault folder");
