@@ -424,6 +424,28 @@ export class RecordStoreSyncItems implements SyncItems {
     return this.store.db.select({ path: vaultFile.path, itemId: vaultFile.itemId }).from(vaultFile);
   }
 
+  /**
+   * The vault folder's files that are items, each with when it last changed (UC-38): the change time its revisions
+   * carry, the same on every device, or, for one whose revision carried none, when it last changed on this device.
+   */
+  async fileChanges(): Promise<{ path: string; itemId: string; changedAt: Date }[]> {
+    await this.settled();
+    const rows = await this.store.db
+      .select({
+        path: vaultFile.path,
+        itemId: vaultFile.itemId,
+        changedAt: syncItem.changedAt,
+        revisedAt: syncItem.revisedAt,
+      })
+      .from(vaultFile)
+      .innerJoin(syncItem, eq(syncItem.itemId, vaultFile.itemId));
+    return rows.map(({ path, itemId, changedAt, revisedAt }) => ({
+      path,
+      itemId,
+      changedAt: new Date(revisedAt ?? changedAt),
+    }));
+  }
+
   /** The folders that are items, out of the Trash, by path (UC-20). */
   async folders(): Promise<FolderItem[]> {
     await this.settled();

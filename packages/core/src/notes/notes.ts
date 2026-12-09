@@ -44,6 +44,7 @@ import type { Backlink, NoteIndex, NoteSearchOptions, NoteSearchResults, Outgoin
 import { NoteDocument } from './note-document';
 import { NotePins, type PinChange, type PinnedNote } from './note-pins';
 import { PIN_KIND, readPinRecord } from './pins';
+import { RECENT_NOTES, recentNotes, type RecentNote } from './recent-notes';
 import {
   isShownPath,
   namesIn,
@@ -407,7 +408,9 @@ export interface NotesOptions {
    * The vault index, which says which item a file is, the folders that are items (UC-20), and the records of the notes'
    * pins with where their notes stand (UC-24).
    */
-  items: () => Promise<Pick<RecordStoreSyncItems, 'itemAt' | 'folders' | 'files' | 'ofKind' | 'summary' | 'trashed'>>;
+  items: () => Promise<
+    Pick<RecordStoreSyncItems, 'itemAt' | 'folders' | 'files' | 'fileChanges' | 'ofKind' | 'summary' | 'trashed'>
+  >;
   /**
    * Saving a note's change or an item's new name, which queues its upload (UC-15), and the item limit the remote said
    * when it last refused an item as too large, which an attachment is checked against too (UC-23 AF-01).
@@ -616,6 +619,16 @@ export class Notes {
    */
   pinnedNotes(): Promise<PinnedNote[]> {
     return this.pins.pinned();
+  }
+
+  /**
+   * The notes changed most recently on any device, newest first, at most `limit` (UC-38 step 4, FR-TD-07): the same list
+   * on every device once synced, the pinned notes left out, as the dashboard lists them in their own section.
+   */
+  async recentNotes(limit = RECENT_NOTES): Promise<RecentNote[]> {
+    const pinned = new Set((await this.pins.pinned()).map((note) => note.itemId));
+    const files = await (await this.options.items()).fileChanges();
+    return recentNotes(files, pinned, await this.options.vault(), limit);
   }
 
   /** Whether the note at `path` is pinned (UC-24). */
