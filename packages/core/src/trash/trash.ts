@@ -21,9 +21,9 @@ const DAY_MS = 86_400_000;
 
 /**
  * The kinds `trashEntries` lists: the vault's files and folders. A project and its records are listed by
- * Projects.trashEntries, one entry each (UC-31), a task deleted on its own by WorkItems.trashEntries (UC-33), and the
- * vault's Trash holds them all (VaultTrash). Other records join as their features come (issues, milestones and events:
- * UC-61, UC-65 and UC-44), each with how its restore finds its place (AF-04, AF-05); a note's pin (UC-24) never does,
+ * Projects.trashEntries, one entry each (UC-31), a task deleted on its own by WorkItems.trashEntries (UC-33), an event by
+ * Events.trashEntries (UC-41), and the vault's Trash holds them all (VaultTrash). Other records join as their features
+ * come (issues and milestones: UC-61 and UC-65), each with how its restore finds its place (AF-04, AF-05); a note's pin (UC-24) never does,
  * released with its note and purged with it.
  */
 export const TRASH_LISTED_KINDS: ReadonlySet<string> = new Set([...VAULT_FILE_KINDS, FOLDER_KIND]);
@@ -42,6 +42,16 @@ export interface TrashedProject {
 export interface TrashedTask {
   project: { id: string; name: string; key: string } | null;
   inbox: boolean;
+}
+
+/**
+ * What an event's entry of the Trash says of it (UC-41 AF-02): its first day and its time on this device's calendar (null
+ * all day), and whether it repeats.
+ */
+export interface TrashedEvent {
+  date: string;
+  time: string | null;
+  repeats: boolean;
 }
 
 /** An entry of the Trash: an item, a folder with what was deleted with it, or a project with its records. */
@@ -63,6 +73,8 @@ export interface TrashEntry {
   project?: TrashedProject;
   /** Set for a task deleted on its own (kind `work-item`), whose path is its title. */
   task?: TrashedTask;
+  /** Set for an event (kind `event`, UC-41), whose path is its title. */
+  event?: TrashedEvent;
 }
 
 /** An item of a Trash entry. */

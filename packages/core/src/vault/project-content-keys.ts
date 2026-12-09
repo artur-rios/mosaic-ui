@@ -31,6 +31,9 @@ export const AGENT_CANNOT_DELETE_PROJECTS = 'An agent device cannot delete proje
 /** What refuses an agent device the Trash, a project's restoring and permanent deletion included (UC-51, UC-52, §7). */
 export const AGENT_CANNOT_USE_TRASH = 'An agent device cannot use the Trash. Use a full device.';
 
+/** What refuses an agent device the calendar's events (UC-41, §7: the calendar is a full device's). */
+export const AGENT_CANNOT_USE_CALENDAR = 'An agent device cannot use the calendar. Use a full device.';
+
 /** What refuses an agent device the deletion of a work item (UC-33 with UC-50, §7). */
 export const AGENT_CANNOT_DELETE_WORK_ITEMS = 'An agent device cannot delete work items. Use a full device.';
 

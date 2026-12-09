@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { Project } from '../projects/projects';
 import type { DatedTask, Task } from '../projects/work-items';
 import { FakeClock } from '../testing/fake-clock';
+import type { EventOccurrence } from './events';
 import {
   Calendar,
   CalendarDateInvalidError,
@@ -59,28 +60,30 @@ describe('Calendar (UC-40)', () => {
 
     // Assert
     expect(asked).toEqual(['2026-12-07..2026-12-13']);
-    expect(entries.map((entry) => ({ ...entry, task: entry.task.title }))).toEqual([
-      {
-        kind: 'work-item',
-        id: 'id-Pay rent',
-        title: 'Pay rent',
-        date: '2026-12-08',
-        time: '18:00',
-        done: false,
-        task: 'Pay rent',
-        project: HOME,
-      },
-      {
-        kind: 'work-item',
-        id: 'id-Fix the tap',
-        title: 'Fix the tap',
-        date: '2026-12-09',
-        time: null,
-        done: true,
-        task: 'Fix the tap',
-        project: HOME,
-      },
-    ]);
+    expect(entries.map((entry) => (entry.kind === 'work-item' ? { ...entry, task: entry.task.title } : entry))).toEqual(
+      [
+        {
+          kind: 'work-item',
+          id: 'id-Pay rent',
+          title: 'Pay rent',
+          date: '2026-12-08',
+          time: '18:00',
+          done: false,
+          task: 'Pay rent',
+          project: HOME,
+        },
+        {
+          kind: 'work-item',
+          id: 'id-Fix the tap',
+          title: 'Fix the tap',
+          date: '2026-12-09',
+          time: null,
+          done: true,
+          task: 'Fix the tap',
+          project: HOME,
+        },
+      ],
+    );
   });
 
   it('given entries of one day with and without a time, when they are read, then they come by date, the all-day ones first, then by time, then by title', async () => {
@@ -180,5 +183,113 @@ describe('Calendar (UC-40)', () => {
 
     // Assert
     expect([before, after]).toEqual(['2026-12-08', '2026-12-09']);
+  });
+
+  it('given events of Mosaic’s calendar beside work items, when a range is read, then each occurrence is an event entry on its day and time on this device’s clock, with its end, place and occurrence, in the calendar’s order (UC-41, FR-CA-05)', async () => {
+    // Arrange
+    const standup: EventOccurrence = {
+      eventId: 'e1',
+      occurrence: '2026-12-08T09:00:00.000Z',
+      title: 'Standup',
+      when: {
+        allDay: false,
+        start: Date.parse('2026-12-08T09:00:00.000Z'),
+        end: Date.parse('2026-12-08T09:30:00.000Z'),
+      },
+      place: 'Room 2',
+      notes: null,
+      reminders: [10],
+      changed: false,
+      repeating: true,
+    };
+    const holiday: EventOccurrence = {
+      eventId: 'e2',
+      occurrence: null,
+      title: 'Holiday',
+      when: { allDay: true, date: '2026-12-08' },
+      place: null,
+      notes: null,
+      reminders: [],
+      changed: false,
+      repeating: false,
+    };
+    const party: EventOccurrence = {
+      ...holiday,
+      eventId: 'e3',
+      title: 'Party',
+      when: {
+        allDay: false,
+        start: Date.parse('2026-12-08T22:00:00.000Z'),
+        end: Date.parse('2026-12-09T02:00:00.000Z'),
+      },
+    };
+    const asked: string[] = [];
+    const { base } = options({
+      timeZone: 'Europe/Lisbon',
+      events: () => ({
+        between: (from: string, to: string) => {
+          asked.push(`${from}..${to}`);
+          return Promise.resolve([party, standup, holiday]);
+        },
+      }),
+    });
+
+    // Act
+    const entries = await new Calendar(base).entries('2026-12-07', '2026-12-13');
+
+    // Assert
+    expect(asked).toEqual(['2026-12-07..2026-12-13']);
+    expect(entries.map((entry) => [entry.kind, entry.title, entry.date, entry.time])).toEqual([
+      ['event', 'Holiday', '2026-12-08', null],
+      ['event', 'Standup', '2026-12-08', '09:00'],
+      ['work-item', 'Pay rent', '2026-12-08', '18:00'],
+      ['event', 'Party', '2026-12-08', '22:00'],
+      ['work-item', 'Fix the tap', '2026-12-09', null],
+    ]);
+    expect(entries[1]).toEqual({
+      kind: 'event',
+      id: 'e1',
+      title: 'Standup',
+      date: '2026-12-08',
+      time: '09:00',
+      until: '09:30',
+      allDay: false,
+      place: 'Room 2',
+      occurrence: '2026-12-08T09:00:00.000Z',
+      event: standup,
+    });
+    expect(entries[0]).toMatchObject({ kind: 'event', allDay: true, until: null, occurrence: null });
+    expect(entries[3]).toMatchObject({ kind: 'event', until: '24:00' });
+  });
+
+  it('given a device in another zone, when an event is read, then it is on the day and at the time that device’s clock shows', async () => {
+    // Arrange
+    const call: EventOccurrence = {
+      eventId: 'e1',
+      occurrence: null,
+      title: 'Call',
+      when: {
+        allDay: false,
+        start: Date.parse('2026-12-08T23:30:00.000Z'),
+        end: Date.parse('2026-12-09T00:00:00.000Z'),
+      },
+      place: null,
+      notes: null,
+      reminders: [],
+      changed: false,
+      repeating: false,
+    };
+    const { base } = options({
+      timeZone: 'Pacific/Auckland',
+      workItems: () => ({ dueBetween: () => Promise.resolve([]) }),
+      events: () => ({ between: () => Promise.resolve([call]) }),
+    });
+
+    // Act
+    const entries = await new Calendar(base).entries('2026-12-09', '2026-12-09');
+
+    // Assert
+    expect(entries.map(({ date, time }) => `${date} ${String(time)}`)).toEqual(['2026-12-09 12:30']);
+    expect(entries[0]).toMatchObject({ until: '13:00' });
   });
 });
