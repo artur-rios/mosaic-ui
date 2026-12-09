@@ -9,6 +9,8 @@ import {
   ItemTooLargeError,
   QuotaExceededError,
   RemoteConflictError,
+  RemoteItemDeletedError,
+  RemoteItemNotTrashedError,
   RemoteTimeoutError,
   RemoteUnauthorizedError,
   RemoteUnavailableError,
@@ -18,17 +20,41 @@ import type { LiveConnection, Unsubscribe } from '../remotes/live-connection';
 import type { ItemRevision, Remote } from '../remotes/remote';
 import { randomUuid } from '../vault/content-keys';
 import { conflictCopyDate, conflictCopyPath } from '../notes/conflict-copies';
+import { deletedWithProject, holdingProject, readRecordProject, WORK_ITEM_KIND } from '../projects/project-records';
+import { freeEntryName } from '../notes/entry-names';
 import { decryptItem, encryptItem, encryptedItemSize, ItemUnreadableError, type ItemPlaintext } from './item-envelope';
 import { BUILT_IN_ITEM_KINDS, mergeItems, mergeTrashedAt, overruledDeletion, type ItemKinds } from './item-merge';
-import { checkRevision } from './revision-check';
+import { checkProjectChange, checkRevision, checkWorkItemLinks, checkWorkItemProject } from './revision-check';
 import { signRevision } from './revision-signature';
-import type { DownloadRejection, LocalItem, LocalItemState, SyncItems, UploadFailure } from './sync-items';
+import {
+  contentHash,
+  VAULT_FILE_KINDS,
+  type DownloadRejection,
+  type LocalItem,
+  type LocalItemState,
+  type SyncItems,
+  type UploadFailure,
+} from './sync-items';
 
 /** The content keys this device holds: every one on a full device, its projects' on an agent device. */
 export interface ContentKeyRing {
   keys: ReadonlyMap<string, Uint8Array>;
   /** The key of items outside a project, which a new item uses unless it names one; null on an agent device. */
   personalKeyId: string | null;
+}
+
+/**
+ * The projects' content keys as sync needs them (UC-28, FR-VK-15): the keys made here are stored on the remote before
+ * any item, so no item names a key the remote and the other devices do not have; and the keys made on other devices
+ * are read when an item names one this device lacks.
+ */
+export interface ContentKeySync {
+  /** Stores on `remote` the keys made here that wait. */
+  push(remote: Remote): Promise<void>;
+  /** Reads the keys on `remote` this device lacks; answers its keys now, null when it reads none (an agent device). */
+  pull(remote: Remote): Promise<ContentKeyRing | null>;
+  /** Forgets the keys waiting. */
+  clear(): Promise<void>;
 }
 
 /** This device as sync signs with it: its identifier on the remote and its Ed25519 secret key (FR-SY-20). */
@@ -121,6 +147,12 @@ export interface ConflictCopyInput {
 }
 
 /** Another device's change was applied to an item, or merged into this device's (UC-15 step 4, AF-01). */
+/**
+ * Who changed or deleted an item, when no device of the account can be named: a change signed by a device no longer
+ * listed, or a permanent deletion, which no device signs (UC-52).
+ */
+export const ANOTHER_DEVICE = 'another device';
+
 export interface RemoteChange {
   itemId: string;
   kind: string;
@@ -137,6 +169,47 @@ export interface RemoteChange {
    * of this device's own deletion with it.
    */
   cameBack: boolean;
+  /**
+   * True when the item was deleted permanently on another device (UC-52): this device no longer holds it, in the Trash or
+   * out of it. Absent otherwise.
+   */
+  deleted?: true;
+  /**
+   * Set when the item was deleted permanently on another device while this device held it out of the Trash with a
+   * change to its body or name not uploaded yet (UC-52, FR-SY-27): the id of the item deleted, which this one, a new
+   * item holding that change, replaces; `cameBack` is true. `by` names the device that deleted it when known, and is
+   * ANOTHER_DEVICE otherwise. Absent otherwise.
+   */
+  keptFrom?: string;
+  /**
+   * Set when a project's record came back (`cameBack`): whether its project comes back with it, as it went to the Trash
+   * with its project (UC-31) and still names it. False for a work item deleted on its own (UC-33), or moved out of the
+   * project deleted with it, which comes back alone. Absent for any other item.
+   */
+  withProject?: boolean;
+}
+
+/**
+ * A permanent deletion asked for here that did not happen (UC-52): another device restored the item first, and the
+ * restoring won. The item is back where it was restored, or on its way.
+ */
+export interface DeletionRefusal {
+  itemId: string;
+  kind: string;
+  /** The item's name when the deletion was asked for. */
+  name: string;
+}
+
+/** What asking to delete an item permanently did (UC-52 step 2). */
+export interface PermanentDeletion {
+  itemId: string;
+  kind: string;
+  name: string;
+  /**
+   * True when the item is gone already: never uploaded, there was nothing to delete on the remote. False when the
+   * deletion waits for the next sync, the item out of the Trash's list meanwhile (AF-01).
+   */
+  removed: boolean;
 }
 
 /**
@@ -145,6 +218,36 @@ export interface RemoteChange {
  */
 function cameBack(before: LocalItem | null, after: LocalItem | null, overruled: boolean): boolean {
   return overruled && before !== null && after !== null && before.trashedAt !== null && after.trashedAt === null;
+}
+
+/**
+ * For a project's record that came back out of this device's Trash, `before` there and `after` out of it: whether its
+ * project comes back with it (RemoteChange.withProject). Absent for any other item.
+ */
+function comesWithProject(before: LocalItem | null, after: LocalItem | null): { withProject?: boolean } {
+  const holder = before === null ? null : holdingProject(before.kind, before.body);
+  if (before === null || after === null || holder === null) {
+    return {};
+  }
+  return {
+    withProject:
+      deletedWithProject(before.kind, before.body, before.trashedAt) &&
+      holdingProject(after.kind, after.body) === holder,
+  };
+}
+
+/**
+ * The body of the revision `revision` was based on, as this device holds it, for checkWorkItemLinks: null for a new
+ * item; undefined when this device does not hold that revision.
+ */
+function baseBodyOf(revision: ItemRevision, local: LocalItem | null): Uint8Array | null | undefined {
+  if (revision.baseRevision === null) {
+    return null;
+  }
+  if (local?.revision !== revision.baseRevision) {
+    return undefined;
+  }
+  return local.base?.body ?? (local.pending ? undefined : local.body);
 }
 
 /** `item` without the mark of a change that overruled a deletion: once uploaded, or when its Trash time changes here. */
@@ -158,6 +261,13 @@ function unmarked(item: LocalItem): LocalItem {
 export class ItemChangedError extends MosaicError {
   constructor() {
     super('item-changed', 'The item changed since this change was made: merge the change in and save again.');
+  }
+}
+
+/** Only an item in the Trash is deleted permanently (UC-52, FR-TR-04): this one is not. */
+export class ItemNotInTrashError extends MosaicError {
+  constructor() {
+    super('item-not-in-trash', 'Only an item in the Trash can be deleted permanently.');
   }
 }
 
@@ -191,6 +301,8 @@ export interface SyncEngineOptions {
   items: () => Promise<SyncItems>;
   /** The vault's content keys on this device; null while it holds none (locked, or signed out). */
   keys: () => Promise<ContentKeyRing | null>;
+  /** The projects' content keys made here, stored before the items, and those made elsewhere, read when needed. */
+  contentKeys?: ContentKeySync;
   /** This device's identifier and signing key; null when it has none (signed out). */
   device: () => Promise<SigningDevice | null>;
   kinds?: ItemKinds;
@@ -281,11 +393,22 @@ export class SyncEngine {
   private readonly pushDelayMs: number;
   private readonly conflictRetries: number;
   private readonly newId: () => string;
+  /** The content keys of the items removed here as deleted permanently since this engine started (FR-SY-27). */
+  private readonly deletedKeys = new Map<string, string>();
   private readonly listeners = new Set<(state: SyncState) => void>();
   private readonly remoteListeners = new Set<(change: RemoteChange) => void>();
+  private readonly refusalListeners = new Set<(refusal: DeletionRefusal) => void>();
+  /** Set when a deletion was refused as restored meanwhile: the restoring is pulled before the sync ends. */
+  private restoredMeanwhile = false;
+  /** The item whose upload is on its way to the remote, if any: it may be there once the upload ends. */
+  private uploading: string | null = null;
   /** The last task holding each item: an item's record is read and written by one task at a time. */
   private readonly itemLocks = new Map<string, Promise<void>>();
   private readonly sessionRejections = new Set<string>();
+  /** The keys this run learned after it began: made here since, or read from the remote (UC-28). */
+  private readonly laterKeys = new Map<string, Uint8Array>();
+  /** Whether this run read the remote's keys already: once per run. */
+  private keysPulled = false;
   private current: SyncState = { status: 'idle', pending: 0, rejected: 0, failure: null, lastSyncedAt: null };
   private running: Promise<SyncReport> | null = null;
   private queued: Promise<SyncReport> | null = null;
@@ -329,6 +452,15 @@ export class SyncEngine {
   onRemoteChange(listener: (change: RemoteChange) => void): Unsubscribe {
     this.remoteListeners.add(listener);
     return () => this.remoteListeners.delete(listener);
+  }
+
+  /**
+   * Registers `listener`, told of every permanent deletion asked for here that another device's restoring won over
+   * (UC-52); answers what unregisters it.
+   */
+  onDeletionRefused(listener: (refusal: DeletionRefusal) => void): Unsubscribe {
+    this.refusalListeners.add(listener);
+    return () => this.refusalListeners.delete(listener);
   }
 
   /**
@@ -506,6 +638,7 @@ export class SyncEngine {
         changedAt: this.clock.now(),
         failure: null,
       };
+      delete item.deleting;
       await items.put(item);
       return item;
     });
@@ -514,6 +647,42 @@ export class SyncEngine {
       this.schedulePush();
     }
     return changed;
+  }
+
+  /**
+   * Deletes an item in the Trash permanently (UC-52 step 2, FR-TR-04): it leaves the Trash's list at once, and the
+   * deletion waits to be sent, as a change does, outliving a restart while the device is offline (AF-01); its Trash
+   * change uploads first when it has not yet, since the remote deletes only an item in its Trash. Once the remote
+   * deleted it, the item and its file in the Trash area go. An item never uploaded is removed at once, unless its first
+   * upload is on its way: the remote may hold it once that ends, so its deletion waits to be sent too. Null when there
+   * is no such item; ItemNotInTrashError when it is not in the Trash; VaultLockedError without the vault's keys.
+   */
+  async deletePermanently(itemId: string): Promise<PermanentDeletion | null> {
+    if ((await this.options.keys()) === null) {
+      throw new VaultLockedError();
+    }
+    const items = await this.options.items();
+    const asked = await this.locked(itemId, async () => {
+      const existing = await items.get(itemId);
+      if (existing === null) {
+        return null;
+      }
+      if (existing.trashedAt === null) {
+        throw new ItemNotInTrashError();
+      }
+      const { kind, name } = existing;
+      if (existing.revision === null && this.uploading !== itemId) {
+        await items.remove(itemId);
+        return { itemId, kind, name, removed: true };
+      }
+      await items.put({ ...existing, deleting: true, pending: true, changedAt: this.clock.now(), failure: null });
+      return { itemId, kind, name, removed: false };
+    });
+    if (asked !== null) {
+      await this.publish({ pending: await items.countPending() });
+      this.schedulePush();
+    }
+    return asked;
   }
 
   /** Runs `work` once every task before it holding `itemId` is done, and holds it until `work` ends. */
@@ -542,6 +711,12 @@ export class SyncEngine {
     }
   }
 
+  private refusedDeletion(refusal: DeletionRefusal): void {
+    for (const listener of [...this.refusalListeners]) {
+      listener(refusal);
+    }
+  }
+
   /** Downloads and applies every change since the last revision seen, then uploads every queued change. */
   sync(): Promise<SyncReport> {
     return this.serialized(this.fullSync);
@@ -561,6 +736,7 @@ export class SyncEngine {
     return this.serialized(async (ring, device) => {
       const work = nothing();
       await this.pushWith(ring, device, work);
+      await this.pullRestored(ring, work);
       return work;
     });
   }
@@ -610,6 +786,7 @@ export class SyncEngine {
   async clear(): Promise<void> {
     this.halt();
     await (await this.options.items()).clear();
+    await this.options.contentKeys?.clear();
     this.sessionRejections.clear();
     this.failureDetails.clear();
     this.deviceList = null;
@@ -694,8 +871,17 @@ export class SyncEngine {
     const work = nothing();
     await this.pullWith(ring, work);
     await this.pushWith(ring, device, work);
+    await this.pullRestored(ring, work);
     return work;
   };
+
+  /** Pulls the restorings that won over deletions this push sent (UC-52), so the items are back before the sync ends. */
+  private async pullRestored(ring: ContentKeyRing, work: Work): Promise<void> {
+    if (this.restoredMeanwhile) {
+      this.restoredMeanwhile = false;
+      await this.pullWith(ring, work);
+    }
+  }
 
   private async run(work: (ring: ContentKeyRing, device: SigningDevice) => Promise<Work>): Promise<SyncReport> {
     const [ring, device] = await Promise.all([this.options.keys(), this.options.device()]);
@@ -705,6 +891,8 @@ export class SyncEngine {
       return { ...nothing(), pending: state.pending, state };
     }
     await this.publish({ status: 'syncing' });
+    this.laterKeys.clear();
+    this.keysPulled = false;
     let status: SyncStatus = 'synced';
     let failed: SyncFailure | null = null;
     let done = nothing();
@@ -765,10 +953,17 @@ export class SyncEngine {
     const items = await this.options.items();
     const remote = this.options.remote();
     let cursor = await items.cursor();
+    // Agent devices' work items naming a project not here yet, which may come later in the feed (UC-32): checked again
+    // once the whole feed is read. The cursor is kept before them until then, so a run stopped meanwhile reads them again.
+    const deferred: string[] = [];
     for (;;) {
       const feed = await remote.listChanges(cursor);
       for (const change of feed.changes) {
         const local = await items.get(change.itemId);
+        if (change.deleted === true) {
+          await this.removeDeleted(change.itemId);
+          continue;
+        }
         if (local !== null && local.revision === change.revision) {
           continue;
         }
@@ -776,55 +971,105 @@ export class SyncEngine {
         if (revision === null || (local !== null && local.revision === revision.revision)) {
           continue;
         }
-        await this.receive(ring, revision, local, work);
+        if ((await this.receive(ring, revision, local, work, true)) === 'deferred') {
+          deferred.push(change.itemId);
+        }
       }
       cursor = feed.cursor;
-      await items.saveCursor(cursor);
+      if (deferred.length === 0) {
+        await items.saveCursor(cursor);
+      }
       if (feed.more !== true || feed.changes.length === 0) {
         break;
       }
     }
-  }
-
-  /** Checks, decrypts and applies a downloaded revision, merging it with a change waiting here. */
-  private async receive(ring: ContentKeyRing, revision: ItemRevision, local: LocalItem | null, work: Work) {
-    const theirs = await this.open(ring, revision, local);
-    if (theirs === null) {
-      work.rejected += 1;
+    if (deferred.length === 0) {
       return;
     }
+    for (const itemId of deferred) {
+      const local = await items.get(itemId);
+      const revision = await remote.getItem(itemId);
+      if (revision === null || (local !== null && local.revision === revision.revision)) {
+        continue;
+      }
+      await this.receive(ring, revision, local, work, false);
+    }
+    await items.saveCursor(cursor);
+  }
+
+  /**
+   * Checks, decrypts and applies a downloaded revision, merging it with a change waiting here; with `defer`, an agent
+   * device's work item naming a project not here yet is left 'deferred', to be received again once the feed is read.
+   */
+  private async receive(
+    ring: ContentKeyRing,
+    revision: ItemRevision,
+    local: LocalItem | null,
+    work: Work,
+    defer: boolean,
+  ): Promise<'deferred' | undefined> {
+    const theirs = await this.open(ring, revision, local, defer);
+    if (theirs === 'deferred') {
+      return 'deferred';
+    }
+    if (theirs === null) {
+      work.rejected += 1;
+      return undefined;
+    }
     const items = await this.options.items();
-    const { before, held, lost } = await this.locked(revision.itemId, async () => {
+    const { before, held, lost, restored } = await this.locked(revision.itemId, async () => {
       // Read again: a change saved here while the revision was checked is merged, not overwritten.
       const now = await items.get(revision.itemId);
       let overruled: 'ours' | 'theirs' | null = null;
-      if (now?.pending === true) {
+      let restored = false;
+      if (now?.deleting === true) {
+        // A permanent deletion waits here (UC-52): another device's change to an item still in the Trash keeps it
+        // waiting, on the new revision; a restoring wins over it, and the item comes back.
+        await this.apply(revision, theirs.plaintext);
+        if (revision.trashedAt === null) {
+          restored = true;
+        } else {
+          const applied = await items.get(revision.itemId);
+          if (applied !== null) {
+            await items.put({ ...applied, deleting: true, pending: true });
+          }
+        }
+      } else if (now?.pending === true) {
         overruled = await this.merge(now, revision, theirs.plaintext, theirs.signer, work);
       } else {
         await this.apply(revision, theirs.plaintext);
       }
-      return { before: now, held: await items.get(revision.itemId), lost: overruled === 'ours' };
+      return { before: now, held: await items.get(revision.itemId), lost: overruled === 'ours', restored };
     });
+    if (restored && before !== null) {
+      this.refusedDeletion({ itemId: before.itemId, kind: before.kind, name: before.name });
+    }
     work.pulled += 1;
+    const back = cameBack(before, held, lost || theirs.plaintext.overruledDeletion === true);
     this.heard({
       itemId: revision.itemId,
       kind: theirs.plaintext.kind,
       name: held?.name ?? theirs.plaintext.name,
       by: theirs.signer,
       trashed: (held === null ? revision.trashedAt : held.trashedAt) !== null,
-      cameBack: cameBack(before, held, lost || theirs.plaintext.overruledDeletion === true),
+      cameBack: back,
+      ...(back ? comesWithProject(before, held) : {}),
     });
+    return undefined;
   }
 
   /**
    * The plaintext of a downloaded revision and its signer's name, once its signature holds for a device allowed to make
-   * it (AF-08) and its key opens it; null when it is rejected, which is recorded on the device's own copy.
+   * it (AF-08) and its key opens it; null when it is rejected, which is recorded on the device's own copy. With `defer`,
+   * an agent device's work item naming a project this device does not hold yet is 'deferred' rather than rejected: the
+   * project's record may come later in the same feed (UC-32).
    */
   private async open(
     ring: ContentKeyRing,
     revision: ItemRevision,
     local: LocalItem | null,
-  ): Promise<{ plaintext: ItemPlaintext; signer: string } | null> {
+    defer: boolean,
+  ): Promise<{ plaintext: ItemPlaintext; signer: string } | 'deferred' | null> {
     let devices = await this.devices(false);
     const previouslyTrashed = local === null ? null : local.trashedAt !== null;
     const check = (list: Signers) => checkRevision(revision, list.devices, previouslyTrashed, list.removedSigners);
@@ -836,7 +1081,7 @@ export class SyncEngine {
     }
     let plaintext: ItemPlaintext | null = null;
     if (rejection === null) {
-      const key = ring.keys.get(revision.contentKeyId);
+      const key = await this.keyOf(ring, revision.contentKeyId, 'read');
       if (key === undefined) {
         rejection = 'key-unknown';
       } else {
@@ -850,13 +1095,67 @@ export class SyncEngine {
         }
       }
     }
+    if (rejection === null && plaintext !== null) {
+      const projectKeyId = await this.projectKeyOf(plaintext);
+      rejection =
+        checkProjectChange(revision, plaintext.kind, devices.devices, devices.removedSigners) ??
+        checkWorkItemProject(revision, plaintext.kind, projectKeyId, devices.devices, devices.removedSigners) ??
+        checkWorkItemLinks(
+          revision,
+          plaintext.kind,
+          plaintext.body,
+          baseBodyOf(revision, local),
+          devices.devices,
+          devices.removedSigners,
+        );
+      if (rejection === 'agent-outside-projects' && projectKeyId === null && defer) {
+        return 'deferred';
+      }
+    }
     if (rejection !== null || plaintext === null) {
       await this.reject(revision.itemId, local, rejection ?? 'unreadable');
       return null;
     }
     this.sessionRejections.delete(revision.itemId);
     const signer = devices.devices.find((device) => device.id.toLowerCase() === revision.deviceId.toLowerCase());
-    return { plaintext, signer: signer?.name ?? 'another device' };
+    return { plaintext, signer: signer?.name ?? ANOTHER_DEVICE };
+  }
+
+  /**
+   * The content key of the project whose record holds `plaintext`, as this device holds that project (a work item's,
+   * UC-32); null when it holds none, or the item is no project's record.
+   */
+  private async projectKeyOf(plaintext: ItemPlaintext): Promise<string | null> {
+    const projectId = plaintext.kind === WORK_ITEM_KIND ? holdingProject(plaintext.kind, plaintext.body) : null;
+    if (projectId === null) {
+      return null;
+    }
+    return (await (await this.options.items()).get(projectId))?.contentKeyId ?? null;
+  }
+
+  /**
+   * The content key `keyId`: from the run's ring, else from the device's keys now, for a project created since the run
+   * began, else, when it reads an item, from the remote's keys, read once a run, for a project created on another
+   * device (UC-28). Undefined when none has it.
+   */
+  private async keyOf(ring: ContentKeyRing, keyId: string, use: 'read' | 'write'): Promise<Uint8Array | undefined> {
+    const known = ring.keys.get(keyId) ?? this.laterKeys.get(keyId);
+    if (known !== undefined) {
+      return known;
+    }
+    const now = await this.options.keys();
+    let key = now?.keys.get(keyId);
+    if (key === undefined && use === 'read' && this.options.contentKeys !== undefined && !this.keysPulled) {
+      this.keysPulled = true;
+      key = (await this.options.contentKeys.pull(this.options.remote()))?.keys.get(keyId);
+    } else if (key !== undefined && use === 'write') {
+      // Made since the keys were stored at the start of the push: stored now, before the item that names it.
+      await this.options.contentKeys?.push(this.options.remote());
+    }
+    if (key !== undefined) {
+      this.laterKeys.set(keyId, key);
+    }
+    return key;
   }
 
   private async reject(itemId: string, local: LocalItem | null, rejection: DownloadRejection): Promise<void> {
@@ -967,6 +1266,7 @@ export class SyncEngine {
       await items.put({
         ...unmarked(local),
         kind: merged.item.kind,
+        contentKeyId: keyOfMerged(local, revision.contentKeyId, theirs, merged.item),
         name: merged.item.name,
         body: merged.item.body,
         trashedAt,
@@ -1004,6 +1304,8 @@ export class SyncEngine {
 
   /** Uploads every queued change, those queued meanwhile too (a merge's conflict copy), each tried once. */
   private async pushWith(ring: ContentKeyRing, device: SigningDevice, work: Work): Promise<void> {
+    // The projects' keys made here first (UC-28): the remote refuses an item under a key it does not hold.
+    await this.options.contentKeys?.push(this.options.remote());
     const items = await this.options.items();
     const tried = new Set<string>();
     for (;;) {
@@ -1011,6 +1313,10 @@ export class SyncEngine {
       if (queued.length === 0) {
         return;
       }
+      // A project's records after the projects: their deletions wait for the project's, and a restoring that lost to the
+      // project's deletion is not sent for them (UC-31). A work item moved to another project goes first, so a deleted
+      // project's tasks reach the Inbox before it leaves (UC-32).
+      queued.sort((a, b) => uploadRank(a) - uploadRank(b));
       for (const item of queued) {
         tried.add(item.itemId);
         if ((await this.upload(ring, device, item, work)) === 'stop') {
@@ -1023,8 +1329,34 @@ export class SyncEngine {
   /** Uploads one queued item; 'stop' when no other upload can succeed now (the account's quota or subscription). */
   private async upload(ring: ContentKeyRing, device: SigningDevice, queued: LocalItem, work: Work) {
     let local: LocalItem | null = queued;
+    const holder = heldBy(queued);
+    if (holder !== null) {
+      // A project's column, view, counter or work item goes with its project, never without it (UC-31, UC-52 AF-04).
+      const project = await (await this.options.items()).get(holder);
+      if (
+        queued.deleting === true &&
+        project !== null &&
+        deletedWithProject(queued.kind, queued.body, queued.trashedAt)
+      ) {
+        // Its permanent deletion is sent once the project's went through: while that waits, so does this one; when it
+        // was refused, as another device restored the project first, this one is dropped and the record kept.
+        if (project.deleting !== true) {
+          await this.dropDeletion(queued);
+        }
+        return 'next';
+      }
+      if (queued.deleting !== true && project === null) {
+        // The project was deleted permanently: no change of its records is sent, and they go when the deletion of
+        // each comes, or the purge's.
+        return 'next';
+      }
+    }
+    if (local.deleting === true && local.base?.trashedAt != null) {
+      // The remote holds the item in the Trash, as this device last had it: the deletion is sent (UC-52 step 2).
+      return this.sendDeletion(local, work);
+    }
     for (let attempt = 0; local !== null && local.pending && attempt <= this.conflictRetries; attempt++) {
-      const key = ring.keys.get(local.contentKeyId);
+      const key = await this.keyOf(ring, local.contentKeyId, 'write');
       if (key === undefined) {
         await this.fail(local, 'key-unknown');
         return 'next';
@@ -1046,26 +1378,190 @@ export class SyncEngine {
         trashedAt: local.trashedAt,
         content,
       };
+      const signature = await signRevision(device.signingPrivateKey, signed);
+      // Marked as uploading under the item's lock: a permanent deletion asked for since the push read the item either
+      // removed it already, and nothing is sent, or finds it uploading and waits for it (UC-52).
+      const sending = local.itemId;
+      const still = await this.locked(sending, async () => {
+        const now = await (await this.options.items()).get(sending);
+        if (now !== null) {
+          this.uploading = sending;
+        }
+        return now !== null;
+      });
+      if (!still) {
+        return 'next';
+      }
       let revision: string;
       try {
-        revision = await this.options.remote().putItem({
-          ...signed,
-          deviceId: device.id,
-          signature: await signRevision(device.signingPrivateKey, signed),
-        });
+        revision = await this.options.remote().putItem({ ...signed, deviceId: device.id, signature });
       } catch (error) {
+        this.uploading = null;
         if (error instanceof RemoteConflictError) {
           local = await this.refresh(ring, local, work);
           continue;
         }
+        if (error instanceof RemoteItemDeletedError) {
+          // Deleted permanently on another device or by the purge (UC-52, UC-53): the deletion wins over this change.
+          await this.removeDeleted(local.itemId);
+          return 'next';
+        }
         return this.refused(local, error);
       }
       await this.uploaded(local, revision);
+      this.uploading = null;
       this.failureDetails.delete(local.itemId);
       work.pushed += 1;
+      if (local.deleting === true) {
+        // Its Trash change is on the remote now: the deletion follows.
+        const now = await (await this.options.items()).get(local.itemId);
+        return now?.deleting === true ? this.sendDeletion(now, work) : 'next';
+      }
       return 'next';
     }
     return 'next';
+  }
+
+  /**
+   * Drops the permanent deletion waiting for `local`, whose project's deletion was refused (UC-31, UC-52 AF-04): it stays
+   * as it is, in the Trash, out of it once the restoring of it comes; a move to the Trash not sent yet still is.
+   */
+  private async dropDeletion(local: LocalItem): Promise<void> {
+    const items = await this.options.items();
+    await this.locked(local.itemId, async () => {
+      const now = await items.get(local.itemId);
+      if (now?.deleting !== true) {
+        return;
+      }
+      const kept: LocalItem = { ...now, pending: now.base?.trashedAt == null, failure: null };
+      delete kept.deleting;
+      await items.put(kept);
+    });
+  }
+
+  /**
+   * Sends the permanent deletion of `local` (UC-52 step 2): once done, or when the remote no longer has the item (AF-02),
+   * the item goes here too. When another device restored it first, the remote refuses, nothing is deleted, the deletion
+   * is dropped and the restoring pulled, and the listeners hear it.
+   */
+  private async sendDeletion(local: LocalItem, work: Work): Promise<'next' | 'stop'> {
+    const items = await this.options.items();
+    try {
+      await this.options.remote().deleteItem(local.itemId);
+    } catch (error) {
+      if (error instanceof RemoteItemNotTrashedError) {
+        await this.locked(local.itemId, async () => {
+          const now = (await items.get(local.itemId)) ?? local;
+          const kept: LocalItem = { ...now, pending: false, failure: null };
+          delete kept.deleting;
+          await items.put(kept);
+        });
+        this.restoredMeanwhile = true;
+        this.refusedDeletion({ itemId: local.itemId, kind: local.kind, name: local.name });
+        return 'next';
+      }
+      return this.refused(local, error);
+    }
+    await this.locked(local.itemId, () => items.remove(local.itemId));
+    this.failureDetails.delete(local.itemId);
+    work.pushed += 1;
+    return 'next';
+  }
+
+  /**
+   * The content key of an item this device removed as deleted permanently on another device since the engine started
+   * (UC-52): what a change still waiting in an editor, kept as a new item (FR-SY-27), is encrypted with, as the item
+   * was. Null when no such item was removed.
+   */
+  contentKeyOfDeleted(itemId: string): string | null {
+    return this.deletedKeys.get(itemId) ?? null;
+  }
+
+  /**
+   * Removes an item another device deleted permanently, or the purge did (UC-52, UC-53): from the Trash here, or from
+   * the vault folder when it is out of the Trash here. A note, drawing or file held here out of the Trash with a change
+   * to its body or name not uploaded yet is kept instead, as a new item (FR-SY-27): a new id, the same kind, content key
+   * and path, numbered when another item has taken that path since, waiting to upload like any new file; the deleted
+   * item stays deleted. Without such a change, the item goes, and any other change of it waiting is dropped. The
+   * listeners hear either, so an editor holding it closes, or follows the kept item.
+   */
+  private async removeDeleted(itemId: string): Promise<void> {
+    const items = await this.options.items();
+    const { removed, kept } = await this.locked(itemId, async () => {
+      const local = await items.get(itemId);
+      if (local === null) {
+        return { removed: null, kept: null };
+      }
+      const keep =
+        (await changedHere(local)) && (await projectHeld(items, local)) ? await this.keptItem(items, local) : null;
+      await items.remove(itemId);
+      if (keep !== null) {
+        await items.put(keep);
+      }
+      return { removed: local, kept: keep };
+    });
+    this.failureDetails.delete(itemId);
+    if (removed !== null) {
+      this.deletedKeys.set(itemId, removed.contentKeyId);
+    }
+    if (kept !== null) {
+      await this.publish({ pending: await items.countPending() });
+      this.schedulePush();
+      this.heard({
+        itemId: kept.itemId,
+        kind: kept.kind,
+        name: kept.name,
+        by: ANOTHER_DEVICE,
+        trashed: false,
+        cameBack: true,
+        keptFrom: itemId,
+      });
+      return;
+    }
+    if (removed !== null && removed.deleting !== true) {
+      this.heard({
+        itemId,
+        kind: removed.kind,
+        name: removed.name,
+        by: ANOTHER_DEVICE,
+        trashed: true,
+        cameBack: false,
+        deleted: true,
+      });
+    }
+  }
+
+  /**
+   * The new item a change deleted permanently elsewhere is kept as (FR-SY-27, `removeDeleted`): its path, or the first
+   * numbered name free there when another item holds that path now.
+   */
+  private async keptItem(items: SyncItems, local: LocalItem): Promise<LocalItem> {
+    let name = local.name;
+    // A record (a work item, UC-33) is named by its kind, never by a path: its new item keeps the name.
+    if (VAULT_FILE_KINDS.has(local.kind)) {
+      const folder = local.name.slice(0, local.name.lastIndexOf('/') + 1);
+      // Only the items out of the Trash hold a path: one in the Trash under the same name does not take it.
+      const siblings = (await items.all())
+        .filter((item) => item.itemId !== local.itemId && item.trashedAt === null)
+        .map((item) => item.name)
+        .filter((each) => each.startsWith(folder) && !each.slice(folder.length).includes('/'))
+        .map((each) => each.slice(folder.length));
+      name = folder + freeEntryName(local.name.slice(folder.length), siblings);
+    }
+    return {
+      itemId: this.newId(),
+      kind: local.kind,
+      contentKeyId: local.contentKeyId,
+      name,
+      body: local.body.slice(),
+      trashedAt: null,
+      revision: null,
+      base: null,
+      pending: true,
+      changedAt: this.clock.now(),
+      rejection: null,
+      failure: null,
+    };
   }
 
   /** After a stale upload: the current revision, merged into the waiting change; null when it cannot be. */
@@ -1080,8 +1576,9 @@ export class SyncEngine {
         return again;
       });
     }
-    const theirs = await this.open(ring, current, local);
-    if (theirs === null) {
+    // Not deferred: merging a change made here, its project, if any, is here.
+    const theirs = await this.open(ring, current, local, false);
+    if (theirs === null || theirs === 'deferred') {
       work.rejected += 1;
       return null;
     }
@@ -1091,13 +1588,15 @@ export class SyncEngine {
       return { before: now, merged: await items.get(local.itemId), lost: overruled === 'ours' };
     });
     if (merged !== null) {
+      const back = cameBack(before, merged, lost || theirs.plaintext.overruledDeletion === true);
       this.heard({
         itemId: merged.itemId,
         kind: merged.kind,
         name: merged.name,
         by: theirs.signer,
         trashed: merged.trashedAt !== null,
-        cameBack: cameBack(before, merged, lost || theirs.plaintext.overruledDeletion === true),
+        cameBack: back,
+        ...(back ? comesWithProject(before, merged) : {}),
       });
     }
     return merged;
@@ -1114,7 +1613,7 @@ export class SyncEngine {
         ...unmarked(now),
         revision,
         base: { name: uploaded.name, body: uploaded.body, trashedAt: uploaded.trashedAt },
-        pending: changedMeanwhile,
+        pending: changedMeanwhile || now.deleting === true,
         failure: null,
         rejection: null,
       });
@@ -1163,4 +1662,75 @@ export class SyncEngine {
       await items.put({ ...((await items.get(local.itemId)) ?? local), failure });
     });
   }
+}
+
+/**
+ * The content key a merged record is saved under: this device's, unless the other side moved it to another project
+ * (FR-TK-08, UC-31) and that move won the merge, when the record follows its project's key, as the other side saved it
+ * (FR-VK-15).
+ */
+function keyOfMerged(local: LocalItem, theirKey: string, theirs: ItemPlaintext, merged: ItemPlaintext): string {
+  const project = readRecordProject(merged.body);
+  return project !== null && project === readRecordProject(theirs.body) && project !== readRecordProject(local.body)
+    ? theirKey
+    : local.contentKeyId;
+}
+
+/**
+ * Where a queued change goes in a push: a project's record moved to another project first (0), then the projects and the
+ * items of no project (1), then the other records of a project (2).
+ */
+function uploadRank(item: LocalItem): number {
+  const holder = heldBy(item);
+  if (holder === null) {
+    return 1;
+  }
+  const before = item.base === null ? null : holdingProject(item.kind, item.base.body);
+  return before !== null && before !== holder ? 0 : 2;
+}
+
+/** The project holding `item`, whose deletion and changes go with that project's (holdingProject); null for others. */
+function heldBy(item: LocalItem): string | null {
+  return holdingProject(item.kind, item.body);
+}
+
+/**
+ * Whether the project holding `item` is here, out of a permanent deletion, for an item that is a project's record; true
+ * for any other: what a change kept from a permanent deletion needs to be sent (FR-SY-28).
+ */
+async function projectHeld(items: SyncItems, item: LocalItem): Promise<boolean> {
+  const holder = heldBy(item);
+  if (holder === null) {
+    return true;
+  }
+  const project = await items.get(holder);
+  return project !== null && project.deleting !== true;
+}
+
+/**
+ * Whether `local`, a note, drawing, file or work item, is held here out of the Trash with a change to its body or name
+ * not uploaded yet: what a permanent deletion made elsewhere does not take away (FR-SY-27, FR-SY-28). A restoring alone,
+ * or a change waiting for the Trash, is not. A drawing's or a file's merge base keeps only its name and the hash of its
+ * body, which its body now is compared with; one kept before that hash was is taken, restored here, for the restoring
+ * alone.
+ */
+async function changedHere(local: LocalItem): Promise<boolean> {
+  if (!local.pending || local.deleting === true || local.trashedAt !== null) {
+    return false;
+  }
+  const { base } = local;
+  if (local.kind === WORK_ITEM_KIND) {
+    // A task changed here (UC-33): its body differs from the one it was last synced with.
+    return base !== null && !sameBytes(base.body, local.body);
+  }
+  if (!VAULT_FILE_KINDS.has(local.kind)) {
+    return false;
+  }
+  if (base?.name !== local.name) {
+    return true;
+  }
+  if (base.bodyHash === undefined) {
+    return !sameBytes(base.body, local.body);
+  }
+  return base.bodyHash === null ? base.trashedAt == null : (await contentHash(local.body)) !== base.bodyHash;
 }

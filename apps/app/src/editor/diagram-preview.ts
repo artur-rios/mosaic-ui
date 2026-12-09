@@ -1,4 +1,4 @@
-import { syntaxTree } from '@codemirror/language';
+import { syntaxTree, syntaxTreeAvailable } from '@codemirror/language';
 import { Facet, StateField, type EditorState, type Range } from '@codemirror/state';
 import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view';
 import type { SyntaxNode } from '@lezer/common';
@@ -151,12 +151,24 @@ function diagramOf(state: EditorState, block: SyntaxNode, theme: Theme): Range<D
 /** Nodes that may hold a fenced block: a list's items. A quote's blocks keep their text, as said above. */
 const CONTAINERS = new Set(['Document', 'BulletList', 'OrderedList', 'ListItem']);
 
-function decorations(state: EditorState): DecorationSet {
+/**
+ * The diagrams of the parsed note. CodeMirror parses an edit for 20 ms and leaves the rest to later, so on a busy
+ * device the tree may stop short of the note's end: from the first block it does not hold whole, the diagrams `shown`
+ * (mapped through the edit) stay as they are until the parse ends, rather than going and coming back.
+ */
+function decorations(state: EditorState, shown: DecorationSet = Decoration.none): DecorationSet {
   const theme = state.facet(diagramTheme);
   const ranges: Range<Decoration>[] = [];
-  syntaxTree(state).iterate({
+  const tree = syntaxTree(state);
+  const parsedTo = syntaxTreeAvailable(state) ? Infinity : tree.length;
+  let keptFrom = parsedTo;
+  tree.iterate({
     enter: (node) => {
       if (node.name === 'FencedCode') {
+        if (node.to >= parsedTo) {
+          keptFrom = Math.min(keptFrom, node.from);
+          return false;
+        }
         const diagram = diagramOf(state, node.node, theme);
         if (diagram !== null) {
           ranges.push(diagram);
@@ -166,6 +178,13 @@ function decorations(state: EditorState): DecorationSet {
       return CONTAINERS.has(node.name);
     },
   });
+  if (keptFrom !== Infinity) {
+    shown.between(keptFrom, state.doc.length, (from, to, diagram) => {
+      if (from >= keptFrom) {
+        ranges.push(diagram.range(from, to));
+      }
+    });
+  }
   return Decoration.set(ranges, true);
 }
 
@@ -178,7 +197,7 @@ export const diagramPreview = StateField.define<DecorationSet>({
       transaction.selection !== undefined ||
       syntaxTree(startState) !== syntaxTree(state) ||
       startState.facet(diagramTheme) !== state.facet(diagramTheme)
-      ? decorations(state)
+      ? decorations(state, value.map(transaction.changes))
       : value;
   },
   provide: (field) => EditorView.decorations.from(field),

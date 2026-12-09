@@ -1,4 +1,5 @@
 import {
+  ANOTHER_DEVICE,
   ATTACHMENT_KIND,
   AttachmentTooLargeError,
   AttachmentWriteFailedError,
@@ -14,15 +15,20 @@ import {
   isMosaicError,
   isNotePath,
   isProgramFile,
+  linkChecklistLineInNote,
   LinkTargets,
   noteForLink,
   noteHeadings,
   rebaseText,
   NoteWriteFailedError,
+  taskOfChecklistLine,
+  withChecklistLineLinked,
   VaultFileNotFoundError,
   noteTitle,
   pastedImageName,
+  PROJECT_RECORD_KINDS,
   type Backlink,
+  type ChecklistLine,
   type ConflictCopy,
   type CreateDrawingInput,
   type CreateNoteInput,
@@ -100,12 +106,16 @@ export type Organized =
 /**
  * What another device's change did about the Trash (UC-50), said by the notes: it put the open note there, which closed
  * (`trashed`); or it changed a note, drawing or file deleted here, which came back, a change winning over a deletion
- * (`came-back`). With its path then, and that device's name.
+ * (`came-back`). With its path then, and that device's name. Or another device deleted permanently a note, drawing or
+ * file changed here and not synced yet, and the change was kept as a new one at `path` (`kept`, UC-52, FR-SY-27), with
+ * the name of the device that deleted it when it is known, null otherwise.
  */
-export interface TrashNotice {
-  kind: 'trashed' | 'came-back';
-  path: string;
-  by: string;
+export type TrashNotice =
+  { kind: 'trashed' | 'came-back'; path: string; by: string } | { kind: 'kept'; path: string; by: string | null };
+
+/** The device a permanent deletion is said to come from: null when none can be named (UC-52). */
+function deletedBy(by: string | undefined): string | null {
+  return by === undefined || by === ANOTHER_DEVICE || by === ANOTHER_APP ? null : by;
 }
 
 /** What the last pin action did (UC-24): the note at `path` is pinned now, or unpinned (AF-01). */
@@ -169,6 +179,29 @@ export interface OpenNote {
   external: number;
   /** Where to show it from, when a link or a backlink opened it (UC-21); null for its start. */
   jump: NoteJump | null;
+}
+
+/**
+ * A checklist line being made a task (UC-37 steps 1 and 2): the note and the line as they were when it was chosen, and
+ * the task its text proposes, a longer text split between the title and the description (AF-01).
+ */
+export interface ChecklistTaskForm {
+  path: string;
+  line: ChecklistLine;
+  title: string;
+  description: string | null;
+  /** Whether the text was longer than a title holds. */
+  split: boolean;
+  /** Counts the forms opened, so each opens anew. */
+  seq: number;
+}
+
+/** What making a task of a checklist line did (UC-37 step 4): the task's title, its project, and the line rewritten. */
+export interface ChecklistNotice {
+  title: string;
+  project: string;
+  /** Whether the line now links to the task; false when it changed meanwhile and was left as it is. */
+  rewritten: boolean;
 }
 
 export interface NotesState {
@@ -320,6 +353,20 @@ export interface NotesState {
   receive: (change: RemoteChange) => void;
   /** The device signed out or its session ended: nothing of the vault stays on screen. */
   forget: () => void;
+  /** The task form open for a checklist line of the open note (UC-37); null while closed. */
+  checklistTask: ChecklistTaskForm | null;
+  /** What the last task made of a checklist line did; null until one is, and once another note opens. */
+  checklistNotice: ChecklistNotice | null;
+  /** Opens the task form for the checklist line `line` of the open note (UC-37 step 1). */
+  startChecklistTask: (line: ChecklistLine) => void;
+  /** Closes the task form: nothing is made. */
+  cancelChecklistTask: () => void;
+  /**
+   * The task `task` was made of the form's line, in the project named `project` (step 3): the line is rewritten as a link
+   * to it and the note saved (step 4), found again by its text when the note changed meanwhile; when it is gone or
+   * ambiguous, the note stays as it is. Answers whether the line was rewritten, and says it.
+   */
+  checklistTaskMade: (task: { id: string; title: string }, project: string) => Promise<boolean>;
 }
 
 /**
@@ -580,9 +627,18 @@ export function createNotesStore({
 
     /** Applies what saving did to the open note, typing done meanwhile included. */
     const settle = async (service: Notes, path: string, sent: string, result: NoteSaveResult, by: string) => {
-      const now = get().open;
+      let now = get().open;
       if (now?.path !== path) {
         return;
+      }
+      if (result.kept !== undefined) {
+        // Deleted permanently on another device while the typing waited (UC-52, FR-SY-27): kept as a new note, which the
+        // editor follows.
+        const { kept } = result;
+        now = { ...now, path: kept.path, name: noteTitle(kept.path), itemId: kept.itemId };
+        set({ trashNotice: { kind: 'kept', path: kept.path, by: deletedBy(by) } });
+        await withTree(service);
+        void loadBacklinks();
       }
       let { text, external, notice } = now;
       // What was typed while saving goes onto what the file holds now; where it overlaps the change that landed, the
@@ -759,6 +815,47 @@ export function createNotesStore({
       drawingProblem: null,
       drawingToOpen: null,
       embedsVersion: 0,
+      checklistTask: null,
+      checklistNotice: null,
+
+      startChecklistTask(line) {
+        const open = get().open;
+        if (open === null) {
+          return;
+        }
+        const proposed = taskOfChecklistLine(line.text);
+        set({
+          checklistTask: { path: open.path, line, ...proposed, seq: (get().checklistTask?.seq ?? 0) + 1 },
+          checklistNotice: null,
+        });
+      },
+
+      cancelChecklistTask() {
+        set({ checklistTask: null });
+      },
+
+      async checklistTaskMade(task, project) {
+        const form = get().checklistTask;
+        if (form === null) {
+          return false;
+        }
+        set({ checklistTask: null });
+        const open = get().open;
+        let rewritten = false;
+        if (open?.path === form.path) {
+          // The editor's text, with what was typed since: saved as typing is, merged with any change that came meanwhile.
+          const next = withChecklistLineLinked(open.text, form.line, task.id);
+          if (next !== null) {
+            rewritten = true;
+            set({ open: { ...open, text: next, external: open.external + 1, saving: 'unsaved' } });
+            await save();
+          }
+        } else if (notes !== null) {
+          rewritten = await linkChecklistLineInNote(notes(), form.path, form.line, task.id).catch(() => false);
+        }
+        set({ checklistNotice: { title: task.title, project, rewritten } });
+        return rewritten;
+      },
 
       async openBeside(path) {
         if (notes === null) {
@@ -1003,7 +1100,13 @@ export function createNotesStore({
           return;
         }
         await get().flush();
-        set({ linkNotice: null, trashNotice: null, reading: at === undefined ? false : get().reading });
+        set({
+          linkNotice: null,
+          trashNotice: null,
+          reading: at === undefined ? false : get().reading,
+          checklistTask: null,
+          checklistNotice: null,
+        });
         if (get().open?.path !== path) {
           set({ beside: null, besideProblem: null });
         }
@@ -1216,12 +1319,15 @@ export function createNotesStore({
           creatingDrawing: null,
           drawingProblem: null,
           drawingToOpen: null,
+          checklistTask: null,
+          checklistNotice: null,
         });
       },
 
       receive(change) {
         const open = get().open;
-        if (open === null || (change.itemId !== open.itemId && change.name !== open.path)) {
+        const kept = change.keptFrom !== undefined && change.keptFrom === open?.itemId;
+        if (open === null || (!kept && change.itemId !== open.itemId && change.name !== open.path)) {
           return;
         }
         if (change.trashed && open.saving !== 'unsaved') {
@@ -1238,8 +1344,9 @@ export function createNotesStore({
           });
           return;
         }
-        if (change.name !== open.path) {
-          // Renamed or moved on another device: the same note, at its new path.
+        if (change.name !== open.path || kept) {
+          // Renamed or moved on another device: the same note, at its new path. Or deleted permanently there while a
+          // change of it waited here: kept as a new note (UC-52, FR-SY-27), which the editor follows.
           set({ open: { ...open, path: change.name, name: noteTitle(change.name), itemId: change.itemId } });
           void loadBacklinks();
         }
@@ -1249,7 +1356,14 @@ export function createNotesStore({
   });
   // A change of another device applied to the open note is taken into the editor (AF-01).
   sync?.onRemoteChange((change) => {
-    if (change.cameBack) {
+    if (PROJECT_RECORD_KINDS.has(change.kind)) {
+      // A project's records, which come back with it (UC-31): the projects say so.
+      return;
+    }
+    if (change.keptFrom !== undefined) {
+      // Changed here and deleted permanently on another device: kept as a new one (UC-52, FR-SY-27), which the notes say.
+      store.setState({ trashNotice: { kind: 'kept', path: change.name, by: deletedBy(change.by) } });
+    } else if (change.cameBack) {
       // Deleted here, and changed on another device meanwhile: it came back (UC-50), which the notes say.
       store.setState({ trashNotice: { kind: 'came-back', path: change.name, by: change.by } });
     }

@@ -10,6 +10,7 @@ import {
 import { UsageError } from '../output';
 import { requireSecureStorage } from '../platform/secure-storage';
 import { SERVER_URL_OVERRIDE, type Services } from '../services';
+import { inboxOnUnlocking } from './project';
 import { deviceSessionsIn } from './session';
 
 /** `mosaic vault unlock`'s options, as commander parses them. */
@@ -83,6 +84,7 @@ export async function unlockVault(
   const { terminal } = services;
   if (options.passphraseStdin === true) {
     await attempt(unlock, passphraseFrom(await terminal.readStdin()));
+    await inboxOnUnlocking(services, warn);
     return { unlocked: true, alreadyUnlocked: false };
   }
   if (!options.input || !terminal.interactive) {
@@ -92,6 +94,7 @@ export async function unlockVault(
     const passphrase = await terminal.ask('Vault passphrase: ', { hidden: true });
     try {
       await attempt(unlock, passphrase);
+      await inboxOnUnlocking(services, warn);
       return { unlocked: true, alreadyUnlocked: false };
     } catch (error) {
       if (!(error instanceof PassphraseWrongError) || tries >= PASSPHRASE_ATTEMPTS) {

@@ -40,6 +40,8 @@ function describeNotice(notice: DrawingNotice): string {
       return `${notice.by} changed this drawing too: yours is kept, and theirs is saved as “${nameOf(notice.copy)}”.`;
     case 'came-back':
       return `${notice.by} moved this drawing to the Trash: what you drew brought it back.`;
+    case 'kept':
+      return `This drawing came back: you changed it after it was deleted${notice.by === null ? '' : ` on ${notice.by}`}.`;
   }
 }
 

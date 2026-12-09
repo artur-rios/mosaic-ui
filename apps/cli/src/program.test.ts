@@ -16,9 +16,17 @@ import {
   type CloseAccountResult,
   type DeviceSession,
 } from '@mosaic/core';
-import { createMemoryRecordStore, MemoryRemote, MemorySecureStorage, MemoryVaultStore } from '@mosaic/core/testing';
+import {
+  createMemoryRecordStore,
+  MemoryRemote,
+  MemorySecureStorage,
+  MemoryVaultStore,
+  unlockedVault,
+} from '@mosaic/core/testing';
 import { describe, expect, it } from 'vitest';
 
+import { makeInbox } from './commands/project';
+import type { TaskReport, TasksReport } from './commands/task';
 import { DataFolderUnusableError } from './platform/errors';
 import { EXIT_CODES } from './output';
 import { run } from './program';
@@ -1803,6 +1811,69 @@ describe('mosaic note (UC-18)', () => {
     expect(await trash.list()).toEqual([]);
   });
 
+  it('given trash --help, trash delete --help and trash empty --help, when run, then they list delete and empty, each saying how --yes answers (UC-52)', async () => {
+    // Act
+    const group = await mosaic(['trash', '--help']);
+    const deleting = await mosaic(['trash', 'delete', '--help']);
+    const emptying = await mosaic(['trash', 'empty', '--help']);
+
+    // Assert
+    expect([group.exitCode, deleting.exitCode, emptying.exitCode]).toEqual([0, 0, 0]);
+    expect(group.stdout).toContain('delete');
+    expect(group.stdout).toContain('empty');
+    for (const help of [deleting, emptying]) {
+      expect(help.stdout).toContain('--yes');
+      expect(help.stdout).toContain('cannot be restored');
+    }
+    expect(deleting.stdout).toContain('mosaic trash delete Ideas/Plan.md --yes --json --no-input');
+    expect(emptying.stdout).toContain('mosaic trash empty --yes');
+  });
+
+  it('given notes in the Trash, when trash delete and trash empty run with --yes, then each deletes permanently, prints what went and exits 0 (UC-52)', async () => {
+    // Arrange
+    const { services, trash } = await noteServices();
+    await mosaic(['note', 'create', 'Idea'], services);
+    await mosaic(['note', 'create', 'Plan'], services);
+    await mosaic(['note', 'create', 'Kept'], services);
+    await mosaic(['note', 'delete', 'idea'], services);
+    await mosaic(['note', 'delete', 'plan'], services);
+
+    // Act
+    const deleted = await mosaic(['trash', 'delete', 'Idea.md', '--yes', '--json'], services);
+    const emptied = await mosaic(['trash', 'empty', '--yes'], services);
+    const empty = await mosaic(['trash', 'list'], services);
+
+    // Assert
+    expect([deleted.exitCode, emptied.exitCode, empty.exitCode]).toEqual([0, 0, 0]);
+    expect(JSON.parse(deleted.stdout)).toMatchObject({
+      kind: 'note',
+      path: 'Idea.md',
+      synced: true,
+      restoredElsewhere: [],
+    });
+    expect(emptied.stdout).toBe('Emptied the Trash: 1 item deleted permanently, on every device.\n');
+    expect(empty.stdout).toBe('The Trash is empty.\n');
+    expect(await trash.list()).toEqual([]);
+  });
+
+  it.each([[['trash', 'delete', 'Idea.md']], [['trash', 'empty']]])(
+    'given %j --json --no-input without --yes, when run, then it fails naming --yes, exits 2, and nothing is deleted (FR-CL-10)',
+    async (command) => {
+      // Arrange
+      const { services, trash } = await noteServices();
+      await mosaic(['note', 'create', 'Idea'], services);
+      await mosaic(['note', 'delete', 'idea'], services);
+
+      // Act
+      const result = await mosaic([...command, '--json', '--no-input'], services);
+
+      // Assert
+      expect(result.exitCode).toBe(EXIT_CODES.usage);
+      expect((JSON.parse(result.stderr) as { error: { message: string } }).error.message).toContain('--yes');
+      expect((await trash.list()).length).toBe(1);
+    },
+  );
+
   it('given nothing in the Trash at a path, when trash restore runs with --json, then it fails with trash-entry-not-found and exits 2 (UC-51)', async () => {
     // Arrange
     const { services } = await noteServices();
@@ -1838,5 +1909,712 @@ describe('mosaic note (UC-18)', () => {
     // Assert
     expect(result.exitCode).toBe(EXIT_CODES.usage);
     expect(JSON.parse(result.stderr)).toMatchObject({ error: { code: 'folder-into-itself' } });
+  });
+});
+
+/** A signed-in full device holding the vault's keys, over a remote that holds them wrapped. */
+async function projectServices() {
+  const vault = await unlockedVault();
+  const storage = new MemorySecureStorage();
+  await new DeviceSessionStore(storage).save({
+    accountId: 'account',
+    deviceId: 'c0ffee00-0000-4000-8000-000000000001',
+    accessToken: 'access-1',
+    accessTokenExpiresAt: '2999-01-01T00:00:00Z',
+    renewalToken: 'renewal-1',
+    renewalTokenExpiresAt: '2999-01-01T00:00:00Z',
+  });
+  await new VaultKeyStore(storage).save(vault.keys);
+  const { store } = await createMemoryRecordStore();
+  const services = createFakeServices({
+    sessions: () => ({ renewSession: () => Promise.reject(new SessionEndedError()) }),
+    vaultRemote: () => vault.remote,
+    chooseSecureStorage: () => Promise.resolve({ keychain: 'available', backend: 'keychain', storage }),
+    openDataFolder: () =>
+      Promise.resolve({
+        dataDir: '/home/user/.local/share/mosaic-cli',
+        store,
+        vault: new MemoryVaultStore(),
+        trash: new MemoryVaultStore(),
+        migration: { applied: 0, schemaVersion: 3 },
+        close: () => undefined,
+      }),
+  });
+  return { services, remote: vault.remote };
+}
+
+describe('mosaic project (UC-28 to UC-31)', () => {
+  it('given project --help and project create --help, when run, then they list create and list, the kinds and examples', async () => {
+    // Act
+    const group = await mosaic(['project', '--help']);
+    const help = await mosaic(['project', 'create', '--help']);
+
+    // Assert
+    expect([group.exitCode, help.exitCode]).toEqual([0, 0]);
+    expect(group.stdout).toContain('create');
+    expect(group.stdout).toContain('list');
+    expect(help.stdout).toContain('--kind <kind>');
+    expect(help.stdout).toContain('"normal", "issue"');
+    expect(help.stdout).toContain('--key <key>');
+    expect(help.stdout).toContain('mosaic project create --kind issue "Mosaic app" --key app --json');
+    expect(help.stdout).toContain('An agent device is refused');
+  });
+
+  it('given a normal and an issue project created, when listed with and without --json, then each prints and exits 0', async () => {
+    // Arrange
+    const { services } = await projectServices();
+
+    // Act
+    const normal = await mosaic(['project', 'create', '--kind', 'normal', 'Home renovation'], services);
+    const issue = await mosaic(
+      ['project', 'create', '--kind', 'issue', 'Mosaic app', '--key', 'app', '--json'],
+      services,
+    );
+    const listed = await mosaic(['project', 'list', '--json'], services);
+    const text = await mosaic(['project', 'list'], services);
+
+    // Assert
+    expect([normal.exitCode, issue.exitCode, listed.exitCode, text.exitCode]).toEqual([0, 0, 0, 0]);
+    expect(normal.stdout).toBe(
+      'Created the normal project Home renovation (key home-renovation), with the columns To do, Doing and Done, and uploaded it.\n',
+    );
+    expect(JSON.parse(issue.stdout)).toMatchObject({
+      project: { kind: 'issue', name: 'Mosaic app', key: 'app', inbox: false, openWorkItems: 0 },
+      board: { view: 'Board', columns: ['To do', 'Doing', 'Closed'] },
+      synced: true,
+    });
+    expect(
+      (JSON.parse(listed.stdout) as { projects: { key: string }[] }).projects.map((project) => project.key),
+    ).toEqual(['home-renovation', 'app']);
+    expect(text.stdout).toBe(
+      [
+        'home-renovation  normal  0 open work items  Home renovation',
+        'app              issue   0 open work items  Mosaic app',
+        '',
+      ].join('\n'),
+    );
+  });
+
+  it('given a taken name, when created with --json, then it fails as a usage error saying why (AF-02)', async () => {
+    // Arrange
+    const { services } = await projectServices();
+    await mosaic(['project', 'create', '--kind', 'normal', 'Home'], services);
+
+    // Act
+    const result = await mosaic(['project', 'create', '--kind', 'issue', 'HOME', '--key', 'other', '--json'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(EXIT_CODES.usage);
+    expect(JSON.parse(result.stderr)).toEqual({
+      error: {
+        code: 'project-name-taken',
+        message: 'Another project already has this name (names are compared ignoring case).',
+      },
+    });
+  });
+
+  it('given project rename --help, when run, then it lists --name, --key and examples, and says the old key no longer addresses it', async () => {
+    // Act
+    const group = await mosaic(['project', '--help']);
+    const help = await mosaic(['project', 'rename', '--help']);
+
+    // Assert
+    expect([group.exitCode, help.exitCode]).toEqual([0, 0]);
+    expect(group.stdout).toContain('rename');
+    expect(help.stdout).toContain('<project>');
+    expect(help.stdout).toContain('--name <name>');
+    expect(help.stdout).toContain('--key <key>');
+    expect(help.stdout).toContain('mosaic project rename app --key mosaic --json');
+    expect(help.stdout).toContain('the old key no longer does');
+    expect(help.stdout).toContain('An agent device is refused');
+  });
+
+  it('given a project, when renamed with and without --json, then each prints and exits 0, and the list shows it', async () => {
+    // Arrange
+    const { services } = await projectServices();
+    await mosaic(['project', 'create', '--kind', 'issue', 'Mosaic app', '--key', 'app'], services);
+
+    // Act
+    const text = await mosaic(['project', 'rename', 'app', '--name', 'Mosaic'], services);
+    const json = await mosaic(['project', 'rename', 'app', '--key', 'mosaic', '--json'], services);
+    const listed = await mosaic(['project', 'list', '--json'], services);
+
+    // Assert
+    expect([text.exitCode, json.exitCode, listed.exitCode]).toEqual([0, 0, 0]);
+    expect(text.stdout).toBe('Renamed the project Mosaic app (key app) to Mosaic (key app), and uploaded it.\n');
+    expect(JSON.parse(json.stdout)).toMatchObject({
+      project: { kind: 'issue', name: 'Mosaic', key: 'mosaic', inbox: false, openWorkItems: 0 },
+      previous: { name: 'Mosaic', key: 'app' },
+      synced: true,
+    });
+    expect(
+      (JSON.parse(listed.stdout) as { projects: { key: string }[] }).projects.map((project) => project.key),
+    ).toEqual(['mosaic']);
+  });
+
+  it.each([
+    ['neither --name nor --key', ['project', 'rename', 'home'], 'usage'],
+    ['a key no project has', ['project', 'rename', 'nothing', '--name', 'Other'], 'project-not-found'],
+    ['a name another project has', ['project', 'rename', 'home', '--name', 'OFFICE'], 'project-name-taken'],
+    ['an invalid key', ['project', 'rename', 'home', '--key', 'My Home'], 'project-key-invalid'],
+    ["the Inbox's key", ['project', 'rename', 'home', '--key', 'inbox'], 'project-key-reserved'],
+  ])('given %s, when renamed with --json, then it fails as a usage error saying why', async (_case, argv, code) => {
+    // Arrange
+    const { services } = await projectServices();
+    await mosaic(['project', 'create', '--kind', 'normal', 'Home'], services);
+    await mosaic(['project', 'create', '--kind', 'normal', 'Office'], services);
+
+    // Act
+    const result = await mosaic([...argv, '--json'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(EXIT_CODES.usage);
+    expect(JSON.parse(result.stderr)).toMatchObject({ error: { code } });
+  });
+
+  it('given project delete --help, when run, then it lists --tasks, --issues and --yes, with examples, and says where it goes', async () => {
+    // Act
+    const group = await mosaic(['project', '--help']);
+    const help = await mosaic(['project', 'delete', '--help']);
+
+    // Assert
+    expect([group.exitCode, help.exitCode]).toEqual([0, 0]);
+    expect(group.stdout).toContain('delete');
+    expect(help.stdout).toContain('<project>');
+    expect(help.stdout).toContain('--tasks <where>');
+    expect(help.stdout).toContain('--issues <where>');
+    expect(help.stdout).toContain('--yes');
+    expect(help.stdout).toContain('mosaic project delete app --issues api --yes --json');
+    expect(help.stdout).toContain('The Inbox cannot be deleted');
+    expect(help.stdout).toContain('An agent device is refused');
+  });
+
+  it('given a project, when deleted with --yes, then it prints and exits 0, the Trash lists it, and restored it is listed again', async () => {
+    // Arrange
+    const { services } = await projectServices();
+    await mosaic(['project', 'create', '--kind', 'issue', 'Mosaic app', '--key', 'app'], services);
+
+    // Act
+    const deleted = await mosaic(['project', 'delete', 'app', '--yes', '--no-input'], services);
+    const trash = await mosaic(['trash', 'list', '--json'], services);
+    const restored = await mosaic(['trash', 'restore', 'Mosaic app', '--json'], services);
+    const listed = await mosaic(['project', 'list', '--json'], services);
+
+    // Assert
+    expect([deleted.exitCode, trash.exitCode, restored.exitCode, listed.exitCode]).toEqual([0, 0, 0, 0]);
+    expect(deleted.stdout).toBe('Deleted the project Mosaic app (key app) to the Trash, and uploaded the change.\n');
+    expect(JSON.parse(trash.stdout)).toMatchObject({
+      entries: [{ kind: 'project', path: 'Mosaic app', daysLeft: 30, project: { kind: 'issue', key: 'app' } }],
+    });
+    expect(JSON.parse(restored.stdout)).toMatchObject({
+      kind: 'project',
+      path: 'Mosaic app',
+      project: { kind: 'issue', key: 'app', fromKey: 'app' },
+    });
+    expect(
+      (JSON.parse(listed.stdout) as { projects: { key: string }[] }).projects.map((project) => project.key),
+    ).toEqual(['app']);
+  });
+
+  it.each([
+    ['no --yes with --no-input', ['project', 'delete', 'home', '--no-input'], 'usage'],
+    ['a key no project has', ['project', 'delete', 'nothing', '--yes'], 'project-not-found'],
+    ['--issues for a normal project', ['project', 'delete', 'home', '--issues', 'trash', '--yes'], 'usage'],
+    ['--tasks of neither inbox nor trash', ['project', 'delete', 'home', '--tasks', 'elsewhere', '--yes'], 'usage'],
+  ])('given %s, when deleted with --json, then it fails as a usage error saying why', async (_case, argv, code) => {
+    // Arrange
+    const { services } = await projectServices();
+    await mosaic(['project', 'create', '--kind', 'normal', 'Home'], services);
+
+    // Act
+    const result = await mosaic([...argv, '--json'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(EXIT_CODES.usage);
+    expect(JSON.parse(result.stderr)).toMatchObject({ error: { code } });
+  });
+
+  it('given project column --help, when run, then it lists add, rename, move, remove and list, with their arguments and examples', async () => {
+    // Act
+    const group = await mosaic(['project', 'column', '--help']);
+    const move = await mosaic(['project', 'column', 'move', '--help']);
+    const remove = await mosaic(['project', 'column', 'remove', '--help']);
+
+    // Assert
+    expect([group.exitCode, move.exitCode, remove.exitCode]).toEqual([0, 0, 0]);
+    for (const command of ['add', 'rename', 'move', 'remove', 'list']) {
+      expect(group.stdout).toContain(command);
+    }
+    expect(move.stdout).toContain('--to <position>');
+    expect(move.stdout).toContain('mosaic project column move home Done --to 1');
+    expect(remove.stdout).toContain('--move-to <column>');
+    expect(remove.stdout).toContain('An agent device is refused');
+  });
+
+  it('given a project, when its columns are added, renamed, moved, removed and listed, with and without --json, then each prints and exits 0', async () => {
+    // Arrange
+    const { services } = await projectServices();
+    await mosaic(['project', 'create', '--kind', 'normal', 'Home'], services);
+
+    // Act
+    const added = await mosaic(['project', 'column', 'add', 'home', 'Review'], services);
+    const renamed = await mosaic(['project', 'column', 'rename', 'home', 'review', 'Check', '--json'], services);
+    const moved = await mosaic(['project', 'column', 'move', 'home', 'Check', '--to', '1'], services);
+    const removed = await mosaic(['project', 'column', 'remove', 'home', 'Doing', '--move-to', 'Done'], services);
+    const listed = await mosaic(['project', 'column', 'list', 'home', '--json'], services);
+    const text = await mosaic(['project', 'column', 'list', 'home'], services);
+
+    // Assert
+    expect([added, renamed, moved, removed, listed, text].map((result) => result.exitCode)).toEqual([0, 0, 0, 0, 0, 0]);
+    expect(added.stdout).toBe(
+      'Added the column Review to the project Home (key home): To do, Doing, Review and Done, and uploaded it.\n',
+    );
+    expect(JSON.parse(renamed.stdout)).toMatchObject({
+      column: { name: 'Check', position: 3 },
+      previous: { name: 'Review' },
+      synced: true,
+    });
+    expect(moved.stdout).toBe(
+      'Moved the column Check of the project Home (key home) from position 3 to 1: Check, To do, Doing and Done, and uploaded it.\n',
+    );
+    expect(removed.stdout).toBe(
+      'Removed the column Doing of the project Home (key home): Check, To do and Done, and uploaded it.\n',
+    );
+    expect(JSON.parse(listed.stdout)).toMatchObject({
+      project: { key: 'home', name: 'Home' },
+      columns: [
+        { name: 'Check', position: 1, workItems: 0 },
+        { name: 'To do', position: 2, workItems: 0 },
+        { name: 'Done', position: 3, workItems: 0 },
+      ],
+    });
+    expect(text.stdout).toBe(
+      ['1  0 work items  Check', '2  0 work items  To do', '3  0 work items  Done', ''].join('\n'),
+    );
+  });
+
+  it.each([
+    ['an empty name', ['project', 'column', 'add', 'home', ' '], 'column-name-required'],
+    ['a column the board does not have', ['project', 'column', 'rename', 'home', 'Later', 'Soon'], 'column-not-found'],
+    [
+      'a position the board does not have',
+      ['project', 'column', 'move', 'home', 'Done', '--to', '9'],
+      'column-position-invalid',
+    ],
+    ['no --to', ['project', 'column', 'move', 'home', 'Done'], 'usage'],
+  ])(
+    'given %s, when a column command runs with --json, then it fails as a usage error saying why',
+    async (_case, argv, code) => {
+      // Arrange
+      const { services } = await projectServices();
+      await mosaic(['project', 'create', '--kind', 'normal', 'Home'], services);
+
+      // Act
+      const result = await mosaic([...argv, '--json'], services);
+
+      // Assert
+      expect(result.exitCode).toBe(EXIT_CODES.usage);
+      expect(JSON.parse(result.stderr)).toMatchObject({ error: { code } });
+    },
+  );
+
+  it('given no project argument, when renamed, then it is a usage error', async () => {
+    // Act
+    const result = await mosaic(['project', 'rename', '--name', 'Home']);
+
+    // Assert
+    expect(result.exitCode).toBe(EXIT_CODES.usage);
+  });
+
+  it.each([
+    ['no --kind', ['project', 'create', 'Home']],
+    ['a kind there is not', ['project', 'create', '--kind', 'shared', 'Home']],
+    ['no name', ['project', 'create', '--kind', 'normal']],
+  ])('given %s, when created, then it is a usage error', async (_case, argv) => {
+    // Act
+    const result = await mosaic(argv);
+
+    // Assert
+    expect(result.exitCode).toBe(EXIT_CODES.usage);
+  });
+});
+
+describe('mosaic task from-line (UC-37)', () => {
+  it('given task from-line --help, when run, then it lists its arguments, --project and examples', async () => {
+    // Act
+    const group = await mosaic(['task', '--help']);
+    const help = await mosaic(['task', 'from-line', '--help']);
+
+    // Assert
+    expect([group.exitCode, help.exitCode]).toEqual([0, 0]);
+    expect(group.stdout).toContain('from-line');
+    for (const part of ['<note>', '<line>', '--project <key>', 'mosaic task from-line House/Plans 4']) {
+      expect(help.stdout).toContain(part);
+    }
+  });
+
+  it('given a line that is no number, when run with --json, then it is a usage error with exit 2', async () => {
+    // Act
+    const result = await mosaic(['task', 'from-line', 'Plans', 'first', '--json']);
+
+    // Assert
+    expect([result.exitCode, result.stdout, JSON.parse(result.stderr)]).toEqual([
+      2,
+      '',
+      { error: { code: 'usage', message: '<line> is the line’s number in the note: 1 for the first.' } },
+    ]);
+  });
+});
+
+describe('mosaic task (UC-32)', () => {
+  it('given task --help and task create --help, when run, then they list create and list, the options and examples', async () => {
+    // Act
+    const group = await mosaic(['task', '--help']);
+    const help = await mosaic(['task', 'create', '--help']);
+
+    // Assert
+    expect([group.exitCode, help.exitCode]).toEqual([0, 0]);
+    expect(group.stdout).toContain('create');
+    expect(group.stdout).toContain('list');
+    for (const option of [
+      '--project <key>',
+      '--description <markdown>',
+      '--description-file <path>',
+      '--start <date>',
+      '--due <date>',
+      '--due-time <time>',
+      '--tag <tag>',
+      '--estimate <sessions>',
+      '--link <note>',
+      '--subtask <text>',
+    ]) {
+      expect(help.stdout).toContain(option);
+    }
+    expect(help.stdout).toContain('mosaic task create "Paint the hall" --project home --due 2026-12-12');
+  });
+
+  it('given repeated options, when a task is created and listed with --json, then it has them all and exits 0', async () => {
+    // Arrange
+    const { services } = await projectServices();
+    await makeInbox(services, () => undefined);
+    await mosaic(['project', 'create', '--kind', 'normal', 'Home'], services);
+
+    // Act
+    const created = await mosaic(
+      [
+        'task',
+        'create',
+        'Paint the hall',
+        '--project',
+        'home',
+        '--due',
+        '2026-12-12',
+        '--due-time',
+        '18:30',
+        '--tag',
+        'paint',
+        '--tag',
+        'diy',
+        '--estimate',
+        '3',
+        '--subtask',
+        'Buy paint',
+        '--subtask',
+        'Tape',
+        '--json',
+      ],
+      services,
+    );
+    const inbox = await mosaic(['task', 'create', 'Call the bank'], services);
+    const listed = await mosaic(['task', 'list', '--project', 'home', '--json'], services);
+    const text = await mosaic(['task', 'list'], services);
+
+    // Assert
+    expect([created.exitCode, inbox.exitCode, listed.exitCode, text.exitCode]).toEqual([0, 0, 0, 0]);
+    expect(JSON.parse(created.stdout)).toMatchObject({
+      task: {
+        project: { key: 'home' },
+        column: { name: 'To do' },
+        title: 'Paint the hall',
+        dueDate: '2026-12-12',
+        dueTime: '18:30',
+        tags: ['diy', 'paint'],
+        estimate: 3,
+        subtasks: [
+          { text: 'Buy paint', done: false },
+          { text: 'Tape', done: false },
+        ],
+      },
+      synced: true,
+    });
+    expect(inbox.stdout).toBe('Created the task in Inbox (key inbox), column To do, and uploaded it.\n');
+    expect((JSON.parse(listed.stdout) as { tasks: { title: string }[] }).tasks.map((task) => task.title)).toEqual([
+      'Paint the hall',
+    ]);
+    const ids = (JSON.parse((await mosaic(['task', 'list', '--json'], services)).stdout) as TasksReport).tasks.map(
+      (task) => task.id.slice(0, 8),
+    );
+    expect(text.stdout).toBe(
+      [
+        `${ids[0] ?? ''}  inbox  To do  -                 Call the bank`,
+        `${ids[1] ?? ''}  home   To do  2026-12-12 18:30  Paint the hall`,
+        '',
+      ].join('\n'),
+    );
+  });
+
+  it('given task edit, subtask and delete --help, when run, then they list their options and examples', async () => {
+    // Act
+    const group = await mosaic(['task', '--help']);
+    const edit = await mosaic(['task', 'edit', '--help']);
+    const subtask = await mosaic(['task', 'subtask', '--help']);
+    const show = await mosaic(['task', 'show', '--help']);
+    const remove = await mosaic(['task', 'delete', '--help']);
+
+    // Assert
+    expect([group, edit, subtask, show, remove].map((result) => result.exitCode)).toEqual([0, 0, 0, 0, 0]);
+    for (const command of ['show', 'edit', 'subtask', 'delete']) {
+      expect(group.stdout).toContain(command);
+    }
+    for (const option of [
+      '--title <title>',
+      '--description <markdown>',
+      '--description-file <path>',
+      '--start <date>',
+      '--no-start',
+      '--due <date>',
+      '--no-due',
+      '--due-time <time>',
+      '--no-due-time',
+      '--add-tag <tag>',
+      '--remove-tag <tag>',
+      '--estimate <sessions>',
+      '--no-estimate',
+      '--link <note>',
+      '--unlink <note>',
+      '--project <key>',
+    ]) {
+      expect(edit.stdout).toContain(option);
+    }
+    for (const command of ['add', 'check', 'uncheck', 'rename', 'remove', 'move']) {
+      expect(subtask.stdout).toContain(command);
+    }
+    expect(edit.stdout).toContain('mosaic task edit 3f2a91c4 --due 2026-12-12 --add-tag diy');
+    expect(remove.stdout).toContain('mosaic trash restore');
+  });
+
+  it('given a task, when shown, edited, its subtasks changed and deleted with --json, then each says what it did and exits 0', async () => {
+    // Arrange
+    const { services } = await projectServices();
+    await makeInbox(services, () => undefined);
+    await mosaic(['project', 'create', '--kind', 'normal', 'Home'], services);
+    const created = await mosaic(
+      ['task', 'create', 'Paint', '--project', 'home', '--subtask', 'Buy paint', '--json'],
+      services,
+    );
+    const id = (JSON.parse(created.stdout) as { task: TaskReport }).task.id;
+    const short = id.slice(0, 8);
+
+    // Act
+    const shown = await mosaic(['task', 'show', short], services);
+    const edited = await mosaic(
+      [
+        'task',
+        'edit',
+        short,
+        '--title',
+        'Paint the hall',
+        '--due',
+        '2026-12-12',
+        '--add-tag',
+        'diy',
+        '--add-tag',
+        'home',
+        '--estimate',
+        '2',
+        '--json',
+      ],
+      services,
+    );
+    const cleared = await mosaic(
+      ['task', 'edit', short, '--no-due', '--no-estimate', '--remove-tag', 'home', '--json'],
+      services,
+    );
+    const moved = await mosaic(['task', 'edit', short, '--project', 'inbox'], services);
+    const added = await mosaic(['task', 'subtask', 'add', short, 'Sand', '--at', '1'], services);
+    const checked = await mosaic(['task', 'subtask', 'check', short, '2', '--json'], services);
+    const unchecked = await mosaic(['task', 'subtask', 'uncheck', short, '2'], services);
+    const renamed = await mosaic(['task', 'subtask', 'rename', short, '1', 'Sand the walls'], services);
+    const reordered = await mosaic(['task', 'subtask', 'move', short, '1', '--to', '2'], services);
+    const removed = await mosaic(['task', 'subtask', 'remove', short, '2', '--json'], services);
+    const deleted = await mosaic(['task', 'delete', short, '--json'], services);
+
+    // Assert
+    const results = [shown, edited, cleared, moved, added, checked, unchecked, renamed, reordered, removed, deleted];
+    expect(results.map((result) => result.exitCode)).toEqual(results.map(() => 0));
+    expect(shown.stdout).toContain(`Paint\nId ${id}\nProject Home (key home), column To do`);
+    expect(JSON.parse(edited.stdout)).toMatchObject({
+      task: { title: 'Paint the hall', dueDate: '2026-12-12', tags: ['diy', 'home'], estimate: 2 },
+      movedFrom: null,
+      synced: true,
+    });
+    expect(JSON.parse(cleared.stdout)).toMatchObject({ task: { dueDate: null, estimate: null, tags: ['diy'] } });
+    expect(moved.stdout).toBe(
+      'Moved the task from Home (key home) to Inbox (key inbox), column To do, and uploaded it.\n',
+    );
+    expect(added.stdout).toBe('Added subtask 1 to the task, and uploaded it.\n');
+    expect(JSON.parse(checked.stdout)).toMatchObject({ action: 'checked', subtask: { number: 2 } });
+    expect(unchecked.stdout).toBe('Unticked subtask 2 of the task, and uploaded it.\n');
+    expect(renamed.stdout).toBe('Renamed subtask 1 of the task, and uploaded it.\n');
+    expect(reordered.stdout).toBe('Moved subtask 1 of the task to 2, and uploaded it.\n');
+    expect(JSON.parse(removed.stdout)).toMatchObject({
+      action: 'removed',
+      task: { subtasks: [{ text: 'Buy paint', done: false }] },
+    });
+    expect(JSON.parse(deleted.stdout)).toMatchObject({ task: { id }, synced: true });
+  });
+
+  it.each<[string, string[], string]>([
+    ['no change', ['task', 'edit', 'TASK'], 'usage'],
+    ['an id no task has', ['task', 'edit', 'nope', '--title', 'Paint'], 'task-not-found'],
+    ['a subtask number past the last', ['task', 'subtask', 'check', 'TASK', '9'], 'subtask-not-found'],
+    ['no --to', ['task', 'subtask', 'move', 'TASK', '1'], 'usage'],
+  ])('given %s, when run with --json, then it fails as a usage error saying why', async (_case, argv, code) => {
+    // Arrange
+    const { services } = await projectServices();
+    await makeInbox(services, () => undefined);
+    const created = await mosaic(['task', 'create', 'Paint', '--subtask', 'Sand', '--json'], services);
+    const id = (JSON.parse(created.stdout) as { task: TaskReport }).task.id;
+
+    // Act
+    const result = await mosaic([...argv.map((arg) => (arg === 'TASK' ? id : arg)), '--json'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(EXIT_CODES.usage);
+    expect(JSON.parse(result.stderr)).toMatchObject({ error: { code } });
+  });
+
+  it('given task move, done and reopen --help, when run, then they list their options and examples (UC-34)', async () => {
+    // Act
+    const group = await mosaic(['task', '--help']);
+    const move = await mosaic(['task', 'move', '--help']);
+    const done = await mosaic(['task', 'done', '--help']);
+    const reopen = await mosaic(['task', 'reopen', '--help']);
+
+    // Assert
+    expect([group, move, done, reopen].map((result) => result.exitCode)).toEqual([0, 0, 0, 0]);
+    for (const command of ['move', 'done', 'reopen']) {
+      expect(group.stdout).toContain(command);
+    }
+    expect(move.stdout).toContain('--column <name>');
+    expect(move.stdout).toContain('--to <position>');
+    expect(move.stdout).toContain('mosaic task move 3f2a --column Doing --to 1');
+    expect(done.stdout).toContain('mosaic task done 3f2a');
+    expect(reopen.stdout).toContain('mosaic task reopen 3f2a --json');
+  });
+
+  it('given a task, when moved, done and reopened, then each says what it did and exits 0 (UC-34)', async () => {
+    // Arrange
+    const { services } = await projectServices();
+    await makeInbox(services, () => undefined);
+    await mosaic(['project', 'create', '--kind', 'normal', 'Home'], services);
+    const created = await mosaic(['task', 'create', 'Paint', '--project', 'home', '--json'], services);
+    const short = (JSON.parse(created.stdout) as { task: TaskReport }).task.id.slice(0, 8);
+
+    // Act
+    const moved = await mosaic(['task', 'move', short, '--column', 'doing'], services);
+    const done = await mosaic(['task', 'done', short, '--json'], services);
+    const reopened = await mosaic(['task', 'reopen', short], services);
+    const nothing = await mosaic(['task', 'move', short, '--json'], services);
+
+    // Assert
+    expect([moved, done, reopened].map((result) => result.exitCode)).toEqual([0, 0, 0]);
+    expect(moved.stdout).toBe('Moved the task to Doing, place 1 of 1, and uploaded it.\n');
+    expect(JSON.parse(done.stdout)).toMatchObject({
+      action: 'done',
+      changed: true,
+      task: { column: { name: 'Done' }, done: true },
+      from: { column: { name: 'Doing' }, place: 1, done: false },
+      place: 1,
+      of: 1,
+      synced: true,
+    });
+    expect(reopened.stdout).toBe('Reopened the task, in To do, and uploaded it.\n');
+    expect(nothing.exitCode).toBe(EXIT_CODES.usage);
+    expect(JSON.parse(nothing.stderr)).toMatchObject({ error: { code: 'usage' } });
+  });
+
+  it('given task repeat --help, when run, then it lists its options and examples (UC-35)', async () => {
+    // Act
+    const group = await mosaic(['task', '--help']);
+    const repeat = await mosaic(['task', 'repeat', '--help']);
+
+    // Assert
+    expect([group, repeat].map((result) => result.exitCode)).toEqual([0, 0]);
+    expect(group.stdout).toContain('repeat');
+    for (const option of [
+      '--weekdays <days>',
+      '--day-of-month <day>',
+      '--every <n>',
+      '--unit <unit>',
+      '--after-completion <days>',
+      '--stop',
+    ]) {
+      expect(repeat.stdout).toContain(option);
+    }
+    expect(repeat.stdout).toContain('mosaic task repeat 3f2a --weekdays mon,wed');
+    expect(repeat.stdout).toContain('mosaic task repeat 3f2a --stop');
+  });
+
+  it('given a task, when made to repeat, shown and stopped, then each says what it did and exits 0 (UC-35)', async () => {
+    // Arrange
+    const { services } = await projectServices();
+    await makeInbox(services, () => undefined);
+    await mosaic(['project', 'create', '--kind', 'normal', 'Home'], services);
+    const created = await mosaic(
+      ['task', 'create', 'Water the plants', '--project', 'home', '--due', '2026-12-18', '--json'],
+      services,
+    );
+    const short = (JSON.parse(created.stdout) as { task: TaskReport }).task.id.slice(0, 8);
+
+    // Act
+    const repeated = await mosaic(['task', 'repeat', short, '--every', '2', '--unit', 'weeks'], services);
+    const shown = await mosaic(['task', 'show', short], services);
+    const stopped = await mosaic(['task', 'repeat', short, '--stop', '--json'], services);
+    const nothing = await mosaic(['task', 'repeat', short, '--json'], services);
+    const both = await mosaic(['task', 'repeat', short, '--stop', '--day-of-month', '3', '--json'], services);
+    const zero = await mosaic(['task', 'repeat', short, '--after-completion', '0', '--json'], services);
+
+    // Assert
+    expect([repeated, shown, stopped].map((result) => result.exitCode)).toEqual([0, 0, 0]);
+    expect(repeated.stdout).toBe('Made the task repeat every 2 weeks, and uploaded it.\n');
+    expect(shown.stdout).toContain('Repeats every 2 weeks');
+    expect(JSON.parse(stopped.stdout)).toMatchObject({
+      action: 'stopped',
+      changed: true,
+      dueDateSet: null,
+      task: { dueDate: '2026-12-18', recurrence: null },
+      synced: true,
+    });
+    expect([nothing, both, zero].map((result) => result.exitCode)).toEqual([
+      EXIT_CODES.usage,
+      EXIT_CODES.usage,
+      EXIT_CODES.usage,
+    ]);
+    expect(JSON.parse(nothing.stderr)).toMatchObject({ error: { code: 'usage' } });
+    expect(JSON.parse(both.stderr)).toMatchObject({ error: { code: 'usage' } });
+    expect(JSON.parse(zero.stderr)).toMatchObject({ error: { code: 'recurrence-days-invalid' } });
+  });
+
+  it('given an estimate of 0, when created with --json, then it fails as a usage error saying why (AF-03)', async () => {
+    // Arrange
+    const { services } = await projectServices();
+
+    // Act
+    const result = await mosaic(['task', 'create', 'Call', '--estimate', '0', '--json'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(EXIT_CODES.usage);
+    expect(JSON.parse(result.stderr)).toMatchObject({ error: { code: 'task-estimate-invalid' } });
   });
 });

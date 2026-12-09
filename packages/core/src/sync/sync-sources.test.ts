@@ -66,13 +66,59 @@ describe('storedSigningDevice', () => {
 });
 
 describe('syncHandOff', () => {
-  it('given an engine, when the vault is created or unlocked, then it syncs without being awaited', () => {
+  it('given an engine, when the vault is created or unlocked, then it syncs without being awaited', async () => {
     const sync = vi.fn(() => Promise.reject(new Error('offline')));
     const handOff = syncHandOff({ sync } as unknown as SyncEngine);
 
     handOff.vaultCreated();
     handOff.vaultUnlocked();
 
-    expect(sync).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => {
+      expect(sync).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it.each([
+    ['created', 'vaultCreated', ['ensure', 'sync']],
+    ['unlocked', 'vaultUnlocked', ['sync', 'ensure', 'sync']],
+  ] as const)(
+    'given an Inbox, when the vault is %s, then it makes the Inbox, after a first sync of a vault that exists, and syncs it up (FR-PJ-03)',
+    async (_, step, expected) => {
+      // Arrange
+      const order: string[] = [];
+      const sync = vi.fn(() => {
+        order.push('sync');
+        return Promise.resolve();
+      });
+      const ensure = vi.fn(() => {
+        order.push('ensure');
+        return Promise.resolve(true);
+      });
+      const handOff = syncHandOff({ sync } as unknown as SyncEngine, { ensure });
+
+      // Act
+      handOff[step]();
+
+      // Assert
+      await vi.waitFor(() => {
+        expect(order).toEqual(expected);
+      });
+      expect(ensure).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('given the first sync fails, when the vault is unlocked, then the Inbox is still made, and a failure to make it is not thrown', async () => {
+    // Arrange
+    const sync = vi.fn(() => Promise.reject(new Error('offline')));
+    const ensure = vi.fn(() => Promise.reject(new Error('records closed')));
+    const handOff = syncHandOff({ sync } as unknown as SyncEngine, { ensure });
+
+    // Act
+    handOff.vaultUnlocked();
+
+    // Assert
+    await vi.waitFor(() => {
+      expect(ensure).toHaveBeenCalledTimes(1);
+    });
   });
 });

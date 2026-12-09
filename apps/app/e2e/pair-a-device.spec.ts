@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 
 import { expect, test, type Browser, type Page } from '@playwright/test';
 
+import { syncStatus } from './support/notes';
+
 // UC-11, pairing a device, through the web app, mosaic-api and the fake Heimdall, in two browser contexts: the first
 // signs in and creates the vault (UC-09), then adds a device and shows its code; the second, a new device that never
 // signed in, types the code, waits while the first approves it by name and the same security code on both, then goes on to the vault's home signed in and
@@ -32,6 +34,8 @@ async function showCode(page: Page): Promise<string> {
   await page.getByRole('checkbox', { name: 'I saved the recovery key somewhere safe' }).check();
   await page.getByRole('button', { name: 'Turn on sync' }).click();
   await expect(page.getByRole('heading', { name: 'Your vault is ready' })).toBeVisible();
+  // Its first sync uploads the vault's Inbox (FR-PJ-03), which waits on the device until then.
+  await expect(syncStatus(page)).toContainText('Synced.', KEYS_MADE);
   await page.goto('/account');
   await page.getByRole('link', { name: 'Add a device' }).click();
   await expect(page.getByRole('heading', { name: 'Add a device' })).toBeVisible();

@@ -2,10 +2,12 @@ import type { DeviceList, RemovedDevice } from '../../devices/devices';
 import { MosaicError, NotAvailableYetError } from '../../errors';
 import { sameBytes, sha256Hex, toHex } from '../../encoding';
 import type { VaultStore } from '../../storage/vault-store';
+import { purgeDue } from '../../trash/trash';
 import { VaultNotFoundError } from '../../vault/errors';
 import {
   RemoteConflictError,
   RemoteEnvelopeChangedError,
+  RemoteItemNotTrashedError,
   RemoteUnavailableError,
   RemoteVaultExistsError,
 } from '../errors';
@@ -35,17 +37,21 @@ import {
 //   items/<random>   one file per item revision, named by 128 random bits: the revision's name
 //   vault/envelopes  the passphrase and recovery envelopes
 //   keys/<key id>    each content key: its kind and the key wrapped by the vault key
+//   vault/purged     the day, by UTC, of the last purge of the Trash (UC-53 AF-03), as YYYY-MM-DD: nothing of an item
 //
 // A vault's creation writes its content keys first and its envelopes last, so the envelopes file says the vault exists
 // only once everything it needs is there.
 //
 // Not here yet (UC-56): the short lock that makes a vault's creation, a conditional upload and a passphrase change safe against another
 // device or program writing at the same moment, watching the folder for the other program's changes, and an index instead of reading every
-// item file to find an item's current revision.
+// item file to find an item's current revision. The purge of the Trash (UC-53 AF-03, FR-TR-07) is here, but nothing calls it yet: UC-56 has
+// the sync engine of a full device call `purgeExpiredTrash` as it syncs, removes the items it purged from that device, and has the other
+// devices remove an item once the folder no longer lists it (as for `deleteItem`), since a folder keeps no tombstone.
 
 const ITEMS = 'items';
 const FOLDER_DEVICES = "Managing a folder vault's devices";
 const ENVELOPES = 'vault/envelopes';
+const PURGED = 'vault/purged';
 const KEYS = 'keys';
 const IDENTIFIER = /^[A-Za-z0-9-]{1,64}$/u;
 
@@ -122,7 +128,46 @@ export class FolderRemote implements Remote {
   deleteItem(itemId: string): Promise<boolean> {
     return guard(async () => {
       const current = (await this.currentRevisions()).get(itemId);
-      return current === undefined ? false : this.files.delete(`${ITEMS}/${current.revision.revision}`);
+      if (current === undefined) {
+        return false;
+      }
+      if (current.revision.trashedAt === null) {
+        throw new RemoteItemNotTrashedError(current.revision.revision);
+      }
+      // A folder keeps no tombstone: a device that held the item learns of its deletion when it is no longer listed
+      // (UC-56).
+      return this.files.delete(`${ITEMS}/${current.revision.revision}`);
+    });
+  }
+
+  /**
+   * Purges the Trash (UC-53 AF-03, FR-TR-07): deletes every item in it for more than 30 days, each with every file it
+   * has, and records the day, by UTC, so that the other devices skip it that day. Answers the items purged, or null when
+   * the day's purge already ran here. A full device calls it as it syncs; an agent device never does.
+   *
+   * The day is recorded once every file is gone: a purge that fails midway (RemoteUnavailableError) is run again whole by
+   * the next sync, here or on another device, and finds what is left. Two devices purging at once delete the same files,
+   * which is harmless. A restore saved meanwhile writes a new file for the item, which the purge, deleting only the files
+   * it read, never touches (AF-01).
+   */
+  purgeExpiredTrash(now: Date): Promise<string[] | null> {
+    return guard(async () => {
+      const day = now.toISOString().slice(0, 10);
+      if ((await this.files.stat(PURGED)) !== null && new TextDecoder().decode(await this.files.read(PURGED)) === day) {
+        return null;
+      }
+      const { current, files } = await this.revisions();
+      const purged = [...current.values()]
+        .filter(({ revision }) => revision.trashedAt !== null && purgeDue(revision.trashedAt, now))
+        .map(({ revision }) => revision.itemId)
+        .sort();
+      for (const itemId of purged) {
+        for (const revision of files.get(itemId) ?? []) {
+          await this.files.delete(`${ITEMS}/${revision}`);
+        }
+      }
+      await this.files.write(PURGED, new TextEncoder().encode(day));
+      return purged;
     });
   }
 
@@ -205,12 +250,19 @@ export class FolderRemote implements Remote {
    * leaves two files for one item: the one based on the other wins, or else the later one.
    */
   private async currentRevisions(): Promise<Map<string, StoredRevision>> {
+    return (await this.revisions()).current;
+  }
+
+  /** Each item's current revision, and every revision file each item has, the current one among them. */
+  private async revisions(): Promise<{ current: Map<string, StoredRevision>; files: Map<string, string[]> }> {
     const current = new Map<string, StoredRevision>();
+    const files = new Map<string, string[]>();
     for (const entry of await this.files.list(ITEMS)) {
       const revision = {
         ...decodeItemFile(await this.files.read(entry.path)),
         revision: entry.path.slice(ITEMS.length + 1),
       };
+      files.set(revision.itemId, [...(files.get(revision.itemId) ?? []), revision.revision]);
       const stored = { revision, modifiedAt: entry.modifiedAt.getTime() };
       const other = current.get(revision.itemId);
       const replaces =
@@ -221,6 +273,6 @@ export class FolderRemote implements Remote {
         current.set(revision.itemId, stored);
       }
     }
-    return current;
+    return { current, files };
   }
 }

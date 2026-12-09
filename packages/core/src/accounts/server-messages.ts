@@ -72,6 +72,9 @@ export const SERVER_MESSAGES = {
   pairingFinished: 'This pairing is finished: it was approved, declined, used or has expired.',
   pairingDeclined: 'The device you pair from declined this pairing.',
   agentDeviceCannotRemove: 'An agent device cannot remove devices. Use a full device.',
+  agentDeviceCannotCreateKey:
+    'An agent device cannot create content keys: it cannot create projects. Use a full device.',
+  contentKeyTaken: 'The vault already has another content key with this identifier.',
   currentDeviceCannotBeRemoved:
     "This is the device you are using. Sign it out instead: removing is for the account's other devices.",
   deviceNotFound: 'This account has no such device.',

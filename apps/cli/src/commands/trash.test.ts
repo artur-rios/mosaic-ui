@@ -19,7 +19,18 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { exitCodeFor } from '../output';
 import { createFakeServices } from '../testing';
 import { deleteFolder, deleteNote } from './note';
-import { formatTrash, formatTrashRestored, listTrash, restoreFromTrash, type TrashReport } from './trash';
+import type { Terminal } from '../platform/terminal';
+import {
+  deleteFromTrash,
+  emptyTrash,
+  formatTrash,
+  formatTrashDeleted,
+  formatTrashEmptied,
+  formatTrashRestored,
+  listTrash,
+  restoreFromTrash,
+  type TrashReport,
+} from './trash';
 
 // UC-51 in the CLI (FR-CL-02): `mosaic trash list` lists the Trash with each entry's deletion date and days left, and
 // `mosaic trash restore` brings an entry back, each after or with one sync. An agent device keeps no personal notes, and
@@ -326,6 +337,15 @@ describe('the Trash on an agent device', () => {
       'restoreFromTrash',
       (services: ReturnType<typeof createFakeServices>) => restoreFromTrash(services, warn, { entry: 'Plan.md' }),
     ],
+    [
+      'deleteFromTrash',
+      (services: ReturnType<typeof createFakeServices>) =>
+        deleteFromTrash(services, warn, { entry: 'Plan.md', yes: true, input: true }),
+    ],
+    [
+      'emptyTrash',
+      (services: ReturnType<typeof createFakeServices>) => emptyTrash(services, warn, { yes: true, input: true }),
+    ],
   ])('given an agent device, when %s runs, then it is refused before anything is read', async (_name, run) => {
     // Arrange
     const { cli } = await setup({}, true);
@@ -375,7 +395,7 @@ describe('formatTrash', () => {
       [
         'Plan.md (note), deleted 2027-01-14, 30 days left. Id n1',
         'Work (folder, with 2 files and 1 folder), deleted 2027-01-14, 1 day left. Id f1',
-        'Sketch.excalidraw (drawing), deleted 2027-01-14, purged today. Id d1',
+        'Sketch.excalidraw (drawing), deleted 2027-01-14, last day. Id d1',
         'scan.png (attachment), deleted 2027-01-14, purged soon. Id a1',
         '',
         'Restore one with `mosaic trash restore <path or id>`.',
@@ -431,5 +451,293 @@ describe('formatTrashRestored', () => {
         renamed: 'renamed' in report ? [...report.renamed] : [],
       }),
     ).toBe(message);
+  });
+});
+
+/** A terminal where a person answers `answer` to every question. */
+function terminalAnswering(answer: string) {
+  const ask = vi.fn<Terminal['ask']>(() => Promise.resolve(answer));
+  const terminal: Terminal = { interactive: true, ask, readStdin: () => Promise.resolve('') };
+  return { terminal, ask };
+}
+
+describe('deleteFromTrash (UC-52, FR-TR-04)', () => {
+  it('given a note in the Trash, when deleted permanently with --yes, then it is gone here, from the server and from the phone after its sync (main flow)', async () => {
+    // Arrange
+    const { cli, phone, remote } = await setup({ 'Work/Plan.md': 'the plan', 'Work/Other.md': 'other' });
+    await deleteNote(cli.services, warn, { note: 'Work/Plan' });
+    await phone.engine.sync();
+
+    // Act
+    const report = await deleteFromTrash(cli.services, warn, { entry: 'work/plan.md', yes: true, input: true });
+
+    // Assert
+    expect(report).toEqual({
+      id: expect.stringMatching(/^[0-9a-f-]{36}$/u) as string,
+      kind: 'note',
+      path: 'Work/Plan.md',
+      files: ['Work/Plan.md'],
+      folders: [],
+      synced: true,
+      restoredElsewhere: [],
+    });
+    expect(await remote.getItem(report.id)).toBeNull();
+    expect(await cli.trash.list()).toEqual([]);
+    expect((await listTrash(cli.services, warn)).entries).toEqual([]);
+    await phone.engine.sync();
+    expect(await phone.trash.list()).toEqual([]);
+    expect(await phone.items.get(report.id)).toBeNull();
+  });
+
+  it('given a folder deleted with its files, when its entry is deleted permanently by its identifier, then the whole group goes', async () => {
+    // Arrange
+    const { cli, remote } = await setup({ 'Work/Idea.md': 'idea', 'Work/Deep/Note.md': 'deep' });
+    await deleteFolder(cli.services, warn, { folder: 'Work' });
+    const [entry] = (await listTrash(cli.services, warn)).entries;
+
+    // Act
+    const report = await deleteFromTrash(cli.services, warn, { entry: entry?.id ?? '', yes: true, input: true });
+
+    // Assert
+    expect(report).toMatchObject({
+      kind: 'folder',
+      path: 'Work',
+      files: ['Work/Deep/Note.md', 'Work/Idea.md'],
+      folders: ['Work'],
+      synced: true,
+    });
+    expect(await cli.trash.list()).toEqual([]);
+    expect((await remote.listChanges(null)).changes.filter((change) => change.deleted !== true)).toEqual([]);
+  });
+
+  it('given a person at a terminal, when they answer yes, then it asks naming the entry and deletes it; when they answer no, nothing is', async () => {
+    // Arrange
+    const { cli } = await setup({ 'Plan.md': 'plan', 'Idea.md': 'idea' });
+    await deleteNote(cli.services, warn, { note: 'Plan' });
+    await deleteNote(cli.services, warn, { note: 'Idea' });
+    const yes = terminalAnswering('y');
+    const no = terminalAnswering('n');
+
+    // Act
+    const deleted = await deleteFromTrash({ ...cli.services, terminal: yes.terminal }, warn, {
+      entry: 'Plan.md',
+      input: true,
+    });
+    const cancelled = deleteFromTrash({ ...cli.services, terminal: no.terminal }, warn, {
+      entry: 'Idea.md',
+      input: true,
+    });
+
+    // Assert
+    expect(deleted.path).toBe('Plan.md');
+    expect(yes.ask).toHaveBeenCalledExactlyOnceWith(
+      'Delete Plan.md permanently? It is deleted from every device, and cannot be restored. [y/N] ',
+    );
+    await expect(cancelled).rejects.toMatchObject({
+      code: 'trash-deletion-cancelled',
+      message: 'Nothing was deleted.',
+    });
+    expect((await listTrash(cli.services, warn)).entries.map((entry) => entry.path)).toEqual(['Idea.md']);
+  });
+
+  it.each([
+    ['without a terminal', true],
+    ['with --no-input', false],
+  ])(
+    'given no --yes %s, when deleting, then it is refused, exit 2, naming --yes, and nothing is deleted',
+    async (_case, input) => {
+      // Arrange
+      const { cli } = await setup({ 'Plan.md': 'plan' });
+      await deleteNote(cli.services, warn, { note: 'Plan' });
+      const { terminal, ask } = terminalAnswering('y');
+      const services = input ? cli.services : { ...cli.services, terminal };
+
+      // Act
+      const act = deleteFromTrash(services, warn, { entry: 'Plan.md', input });
+
+      // Assert
+      await expect(act).rejects.toMatchObject({ code: 'usage' });
+      await expect(act).rejects.toThrow('--yes');
+      expect(exitCodeFor('usage')).toBe(2);
+      expect(ask).not.toHaveBeenCalled();
+      expect((await listTrash(cli.services, warn)).entries).toHaveLength(1);
+    },
+  );
+
+  it.each([
+    ['nothing at the path', 'Nothing.md', 'trash-entry-not-found'],
+    ['a file deleted with its folder', 'Work/Idea.md', 'trash-entry-in-folder'],
+  ])('given %s, when deleted, then it is refused before asking, exit 2', async (_case, given, code) => {
+    // Arrange
+    const { cli } = await setup({ 'Work/Idea.md': 'idea' });
+    await deleteFolder(cli.services, warn, { folder: 'Work' });
+    const { terminal, ask } = terminalAnswering('y');
+
+    // Act
+    const act = deleteFromTrash({ ...cli.services, terminal }, warn, { entry: given, input: true });
+
+    // Assert
+    await expect(act).rejects.toMatchObject({ code });
+    expect(exitCodeFor(code)).toBe(2);
+    expect(ask).not.toHaveBeenCalled();
+  });
+
+  it('given the server unreachable, when deleted, then it leaves the Trash here, waits to be sent, and the warning names nothing (AF-01)', async () => {
+    // Arrange
+    const { cli, remote } = await setup({ 'Secret.md': 'secret words' });
+    await deleteNote(cli.services, warn, { note: 'Secret' });
+    remote.failNext('listChanges', new RemoteUnavailableError());
+    const warned = vi.fn();
+
+    // Act
+    const report = await deleteFromTrash(cli.services, warned, { entry: 'Secret.md', yes: true, input: true });
+
+    // Assert
+    expect(report.synced).toBe(false);
+    expect(await cli.items.countPending()).toBe(1);
+    expect(await remote.getItem(report.id)).not.toBeNull();
+    expect(warned).toHaveBeenCalledExactlyOnceWith(
+      'sync-pending',
+      expect.stringContaining('the deletion waits') as string,
+    );
+    expect(JSON.stringify(warned.mock.calls)).not.toMatch(/secret/iu);
+    expect((await listTrash(cli.services, warn)).entries).toEqual([]);
+    expect(await remote.getItem(report.id)).toBeNull();
+  });
+
+  it('given the note restored on the phone before the deletion reached the server, when deleted, then it says so and the note is back here', async () => {
+    // Arrange
+    const { cli, phone } = await setup({ 'Plan.md': 'the plan' });
+    await deleteNote(phone.services, warn, { note: 'Plan' });
+    await listTrash(cli.services, warn);
+    await restoreFromTrash(phone.services, warn, { entry: 'Plan.md' });
+
+    // Act
+    const report = await deleteFromTrash(cli.services, warn, { entry: 'Plan.md', yes: true, input: true });
+
+    // Assert
+    expect(report).toMatchObject({ synced: true, restoredElsewhere: ['Plan.md'] });
+    expect(decoder.decode(await cli.vault.read('Plan.md'))).toBe('the plan');
+  });
+});
+
+describe('emptyTrash (UC-52)', () => {
+  it('given several entries, when the Trash is emptied with --yes, then every one is deleted here, on the server and on the phone', async () => {
+    // Arrange
+    const { cli, phone } = await setup({ 'Plan.md': 'plan', 'Work/Idea.md': 'idea', 'Kept.md': 'kept' });
+    await deleteNote(cli.services, warn, { note: 'Plan' });
+    await deleteFolder(cli.services, warn, { folder: 'Work' });
+
+    // Act
+    const report = await emptyTrash(cli.services, warn, { yes: true, input: true });
+
+    // Assert
+    expect(report).toEqual({
+      entries: [
+        { id: expect.any(String) as string, kind: 'folder', path: 'Work' },
+        { id: expect.any(String) as string, kind: 'note', path: 'Plan.md' },
+      ],
+      synced: true,
+      restoredElsewhere: [],
+    });
+    expect(await cli.trash.list()).toEqual([]);
+    await phone.engine.sync();
+    expect(await phone.trash.list()).toEqual([]);
+    expect(await paths(phone.vault)).toEqual(['Kept.md']);
+  });
+
+  it('given an empty Trash, when emptied, then nothing is asked or deleted', async () => {
+    // Arrange
+    const { cli } = await setup({ 'Plan.md': 'plan' });
+    const { terminal, ask } = terminalAnswering('y');
+
+    // Act
+    const report = await emptyTrash({ ...cli.services, terminal }, warn, { input: true });
+
+    // Assert
+    expect(report).toEqual({ entries: [], synced: true, restoredElsewhere: [] });
+    expect(ask).not.toHaveBeenCalled();
+  });
+
+  it('given a person at a terminal, when they answer no, then it asks how many go and nothing is deleted', async () => {
+    // Arrange
+    const { cli } = await setup({ 'Plan.md': 'plan', 'Idea.md': 'idea' });
+    await deleteNote(cli.services, warn, { note: 'Plan' });
+    await deleteNote(cli.services, warn, { note: 'Idea' });
+    const { terminal, ask } = terminalAnswering('no');
+
+    // Act
+    const act = emptyTrash({ ...cli.services, terminal }, warn, { input: true });
+
+    // Assert
+    await expect(act).rejects.toMatchObject({ code: 'trash-deletion-cancelled' });
+    expect(ask).toHaveBeenCalledExactlyOnceWith(
+      'Empty the Trash? The 2 items in it are deleted from every device, and cannot be restored. [y/N] ',
+    );
+    expect((await listTrash(cli.services, warn)).entries).toHaveLength(2);
+  });
+
+  it('given no --yes and no terminal, when emptying, then it is refused naming --yes', async () => {
+    // Arrange
+    const { cli } = await setup({ 'Plan.md': 'plan' });
+    await deleteNote(cli.services, warn, { note: 'Plan' });
+
+    // Act
+    const act = emptyTrash(cli.services, warn, { input: true });
+
+    // Assert
+    await expect(act).rejects.toThrow('Pass --yes');
+    expect((await listTrash(cli.services, warn)).entries).toHaveLength(1);
+  });
+});
+
+describe('formatTrashDeleted and formatTrashEmptied', () => {
+  it.each([
+    [
+      { kind: 'note', path: 'Plan.md', files: ['Plan.md'], folders: [], synced: true, restoredElsewhere: [] },
+      'Deleted Plan.md permanently, on every device.',
+    ],
+    [
+      { kind: 'note', path: 'Plan.md', files: ['Plan.md'], folders: [], synced: false, restoredElsewhere: [] },
+      'Deleted Plan.md permanently here; the other devices delete it once this one syncs.',
+    ],
+    [
+      {
+        kind: 'folder',
+        path: 'Work',
+        files: ['Work/a.md', 'Work/b/c.md'],
+        folders: ['Work', 'Work/b'],
+        synced: true,
+        restoredElsewhere: [],
+      },
+      'Deleted the folder Work with 2 files and 1 folder in it permanently, on every device.',
+    ],
+    [
+      { kind: 'note', path: 'Plan.md', files: ['Plan.md'], folders: [], synced: true, restoredElsewhere: ['Plan.md'] },
+      'Plan.md was restored on another device before the deletion reached the server: it is back, and was not deleted.',
+    ],
+  ])('given %j, when shown, then says %j', (report, text) => {
+    expect(formatTrashDeleted({ id: 'n1', ...report })).toBe(text);
+  });
+
+  it.each([
+    [{ entries: [], synced: true, restoredElsewhere: [] }, 'The Trash is already empty.'],
+    [
+      { entries: [{ id: 'n1', kind: 'note', path: 'Plan.md' }], synced: true, restoredElsewhere: [] },
+      'Emptied the Trash: 1 item deleted permanently, on every device.',
+    ],
+    [
+      {
+        entries: [
+          { id: 'n1', kind: 'note', path: 'Plan.md' },
+          { id: 'n2', kind: 'note', path: 'Idea.md' },
+        ],
+        synced: false,
+        restoredElsewhere: ['Idea.md'],
+      },
+      'Emptied the Trash: 2 items deleted permanently here; the other devices delete them once this one syncs. Idea.md was restored on another device before the deletion reached the server: it is back, and was not deleted.',
+    ],
+  ])('given %j, when shown, then says %j', (report, text) => {
+    expect(formatTrashEmptied(report)).toBe(text);
   });
 });

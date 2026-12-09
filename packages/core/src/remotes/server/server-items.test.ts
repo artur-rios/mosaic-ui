@@ -6,6 +6,8 @@ import {
   QuotaExceededError,
   RemoteBadResponseError,
   RemoteConflictError,
+  RemoteItemDeletedError,
+  RemoteItemNotTrashedError,
   RemoteUnauthorizedError,
   RemoteUnavailableError,
   SubscriptionRequiredError,
@@ -147,6 +149,14 @@ describe('ServerRemote.putItem', () => {
     await expect(remote.putItem(UPLOAD)).rejects.toBeInstanceOf(AgentDeviceRefusedError);
   });
 
+  it('given an item deleted permanently, when uploaded over, then fails as deleted (UC-52)', async () => {
+    const { remote } = remoteAnswering(
+      json(410, { data: { id: ITEM }, errors: ['The item was deleted permanently: it cannot change any more.'] }),
+    );
+
+    await expect(remote.putItem(UPLOAD)).rejects.toBeInstanceOf(RemoteItemDeletedError);
+  });
+
   it('given a refused access token, when uploading, then renews it and sends the body again (AF-06)', async () => {
     const { remote, sent, renewed } = remoteAnswering(
       json(401, {}),
@@ -256,6 +266,36 @@ describe('ServerRemote.listChanges', () => {
     expect(feed).toEqual({ changes: [{ itemId: ITEM, revision: '3' }], cursor: '3', more: true });
   });
 
+  it('given an item deleted permanently, when listed, then its change says it is deleted (UC-52)', async () => {
+    const { remote } = remoteAnswering(
+      json(200, {
+        data: {
+          changes: [
+            { id: ITEM, revision: 4, contentKeyId: KEY, size: 3, trashedAt: null, deletedAt: null },
+            {
+              id: KEY,
+              revision: 5,
+              contentKeyId: KEY,
+              size: 0,
+              trashedAt: null,
+              updatedAt: '2026-12-07T10:00:00Z',
+              deletedAt: '2026-12-07T10:00:00Z',
+            },
+          ],
+          cursor: 5,
+          more: false,
+        },
+      }),
+    );
+
+    const feed = await remote.listChanges('3');
+
+    expect(feed.changes).toEqual([
+      { itemId: ITEM, revision: '4' },
+      { itemId: KEY, revision: '5', deleted: true },
+    ]);
+  });
+
   it('given a cursor, when listed, then asks since it', async () => {
     const { remote, sent } = remoteAnswering(json(200, { data: { changes: [], cursor: 12, more: false } }));
 
@@ -267,5 +307,53 @@ describe('ServerRemote.listChanges', () => {
     const { remote } = remoteAnswering(json(200, { data: { changes: 'none' } }));
 
     await expect(remote.listChanges(null)).rejects.toBeInstanceOf(RemoteBadResponseError);
+  });
+});
+
+describe('ServerRemote.deleteItem', () => {
+  it('given an item in the Trash, when deleted, then sends DELETE and answers that there was one (UC-52 step 2)', async () => {
+    const { remote, sent } = remoteAnswering(json(200, { data: { id: ITEM, revision: 9 }, success: true }));
+
+    const deleted = await remote.deleteItem(ITEM);
+
+    expect(deleted).toBe(true);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.method).toBe('DELETE');
+    expect(sent[0]?.url).toBe(`https://mosaic-api.example.net/api/items/${ITEM}`);
+    expect(sent[0]?.headers.get('authorization')).toBe('Bearer access-token');
+  });
+
+  it('given an item the vault does not have, or no longer, when deleted, then answers that there was none (AF-02)', async () => {
+    const { remote } = remoteAnswering(json(404, { data: { id: ITEM }, errors: ['The vault has no such item.'] }));
+
+    expect(await remote.deleteItem(ITEM)).toBe(false);
+  });
+
+  it('given an item restored before the deletion arrived, when deleted, then fails as not in the Trash', async () => {
+    const { remote } = remoteAnswering(
+      json(409, {
+        data: { id: ITEM, currentRevision: 8 },
+        errors: ['Only an item in the Trash is deleted permanently.'],
+      }),
+    );
+
+    const act = remote.deleteItem(ITEM);
+
+    await expect(act).rejects.toBeInstanceOf(RemoteItemNotTrashedError);
+    await expect(act).rejects.toMatchObject({ currentRevision: '8' });
+  });
+
+  it('given an agent device, when it deletes, then fails as an agent refusal (AF-03)', async () => {
+    const { remote } = remoteAnswering(
+      json(403, { data: { id: ITEM }, errors: ['An agent device cannot delete items or take them out of the Trash.'] }),
+    );
+
+    await expect(remote.deleteItem(ITEM)).rejects.toBeInstanceOf(AgentDeviceRefusedError);
+  });
+
+  it('given a server error, when deleting, then fails as unavailable, the deletion still to do (AF-01)', async () => {
+    const { remote } = remoteAnswering(() => new Response('', { status: 503 }));
+
+    await expect(remote.deleteItem(ITEM)).rejects.toBeInstanceOf(RemoteUnavailableError);
   });
 });

@@ -1,4 +1,5 @@
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
+import { syntaxTreeAvailable } from '@codemirror/language';
 import { Compartment, EditorSelection, EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -214,6 +215,29 @@ describe('diagramPreview as the block is edited (UC-25 step 3)', () => {
 
     // Assert
     expect(view.contentDOM.querySelector('.cm-diagram img')).toBe(image);
+  });
+
+  it('given a device too busy to parse the note in time, when text is typed elsewhere, then the diagram is kept until the parse ends', async () => {
+    // Arrange: CodeMirror parses an edit for 20 ms of the clock; a clock leaping a second at each look cuts it short,
+    // as a busy device does.
+    const view = editor(NOTE, NOTE.length);
+    const image = await shownImage(view);
+    let leap = 0;
+    const realNow = Date.now.bind(Date);
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + (leap += 1000));
+
+    // Act
+    view.dispatch({ changes: { from: 0, insert: 'Intro.\n\n' } });
+    clock.mockRestore();
+
+    // Assert
+    expect(syntaxTreeAvailable(view.state)).toBe(false);
+    expect(view.contentDOM.querySelector('.cm-diagram img')).toBe(image);
+    await vi.waitFor(() => {
+      expect(syntaxTreeAvailable(view.state)).toBe(true);
+    });
+    expect(diagrams(view)).toHaveLength(1);
+    expect(imageOf(view)).toBe(image);
   });
 });
 

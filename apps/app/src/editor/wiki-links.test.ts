@@ -580,3 +580,67 @@ describe('drawings in live preview (UC-26 step 3, FR-DG-06)', () => {
     expect(link?.getAttribute('title')).toBe('“Gone.excalidraw” is not in the vault');
   });
 });
+
+describe('following links to tasks (UC-37)', () => {
+  const ID = '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
+  const LINE = `- [Buy paint](mosaic://task/${ID})\n\nnext line`;
+
+  it.each([
+    ['edit mode, Ctrl held', false, true, LINE.length, true],
+    ['edit mode, plain click', false, false, LINE.length, false],
+    ['live preview, plain click off the line being edited', true, false, LINE.length, true],
+    ['live preview, plain click on the line being edited', true, false, 2, false],
+  ])('given %s, when a link to a task is clicked, then the task is opened: %s', (_case, live, mod, cursor, opened) => {
+    // Arrange
+    const openTask = vi.fn();
+    const view = editor(LINE, cursor, config({ livePreview: live, openTask }));
+
+    // Act
+    const handled = followLinkAt(view, 5, mod);
+
+    // Assert
+    expect(handled).toBe(opened);
+    expect(openTask.mock.calls).toEqual(opened ? [[ID]] : []);
+  });
+
+  it('given the cursor in a link to a task, when Alt+Enter is pressed, then the task is opened, not a note', () => {
+    // Arrange
+    const links = config({ openTask: vi.fn() });
+    const view = editor(LINE, 6, links);
+
+    // Act
+    view.contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', altKey: true, bubbles: true }));
+
+    // Assert
+    expect(links.openTask).toHaveBeenCalledWith(ID);
+    expect(links.follow).not.toHaveBeenCalled();
+  });
+
+  it('given other addresses, a link in code, or no way to open tasks, when clicked, then nothing opens', () => {
+    // Arrange
+    const openTask = vi.fn();
+    const text = `[site](https://example.com) [odd](mosaic://settings) \`[code](mosaic://task/${ID})\``;
+    const view = editor(text, 0, config({ openTask }));
+    const without = editor(LINE, 0, config());
+
+    // Act
+    const handled = [3, 32, 60].map((pos) => followLinkAt(view, pos, true));
+    const withoutHandled = followLinkAt(without, 5, true);
+
+    // Assert
+    expect([...handled, withoutHandled]).toEqual([false, false, false, false]);
+    expect(openTask).not.toHaveBeenCalled();
+  });
+
+  it('given a link to a task, when shown, then it says how to open the task', () => {
+    // Act
+    const view = editor(LINE, LINE.length, config({ openTask: vi.fn() }));
+
+    // Assert
+    const mark = view.contentDOM.querySelector('.cm-task-link');
+    expect([mark?.textContent, mark?.getAttribute('title')]).toEqual([
+      'Buy paint',
+      'A task: Ctrl+click or Alt+Enter to open it',
+    ]);
+  });
+});

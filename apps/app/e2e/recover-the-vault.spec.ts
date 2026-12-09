@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { expect, test, type Page, type Request } from '@playwright/test';
 
+import { syncStatus } from './support/notes';
 import { createVaultFor } from './support/vault';
 
 // UC-13, recovering the vault, through the web app, mosaic-api and the fake Heimdall. The User creates the vault on
@@ -44,6 +45,8 @@ async function createVault(page: Page, email: string): Promise<string> {
   await page.getByRole('checkbox', { name: 'I saved the recovery key somewhere safe' }).check();
   await page.getByRole('button', { name: 'Turn on sync' }).click();
   await expect(page.getByRole('heading', { name: 'Your vault is ready' })).toBeVisible();
+  // Its first sync uploads the vault's Inbox (FR-PJ-03), which waits on the device until then.
+  await expect(syncStatus(page)).toContainText('Synced.', KEYS_MADE);
   return recoveryKey;
 }
 

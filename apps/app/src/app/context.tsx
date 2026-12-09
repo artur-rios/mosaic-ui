@@ -4,6 +4,10 @@ import type { StoreApi } from 'zustand/vanilla';
 
 import type { AccountState } from '../stores/account-store';
 import type { AddDeviceState } from '../stores/add-device-store';
+import type { BoardState } from '../stores/board-store';
+import type { TaskEditState } from '../stores/task-edit-store';
+import type { TaskLinkState } from '../stores/task-link-store';
+import type { TaskState } from '../stores/task-store';
 import type { ChangePassphraseState } from '../stores/change-passphrase-store';
 import type { CloseAccountState } from '../stores/close-account-store';
 import type { DevicesState } from '../stores/devices-store';
@@ -13,6 +17,7 @@ import type { ImageExportState } from '../stores/image-export-store';
 import type { NotesState } from '../stores/notes-store';
 import type { PairDeviceState } from '../stores/pair-device-store';
 import type { PasswordResetState } from '../stores/password-reset-store';
+import type { ProjectsState } from '../stores/projects-store';
 import type { SearchState } from '../stores/search-store';
 import type { RegistrationState } from '../stores/registration-store';
 import type { SessionState } from '../stores/session-store';
@@ -56,6 +61,16 @@ export interface AppStores {
   imageExport: StoreApi<ImageExportState>;
   /** The Trash (UC-51): listing what was deleted, and restoring it. */
   trash: StoreApi<TrashState>;
+  /** The projects (UC-28): the list, and creating a project. */
+  projects: StoreApi<ProjectsState>;
+  /** The project's board open (UC-28 step 4). */
+  board: StoreApi<BoardState>;
+  /** Creating a task (UC-32): from a normal project's board, or, for no project, in the Inbox (the dashboard, UC-41). */
+  tasks: StoreApi<TaskState>;
+  /** Editing a task open from its card (UC-33): its fields, subtasks, links and project, and deleting it. */
+  taskEdit: StoreApi<TaskEditState>;
+  /** Following a link to a task (UC-37): looking it up by its id, to open its board with it. */
+  taskLink: StoreApi<TaskLinkState>;
 }
 
 export interface AppContextValue {

@@ -27,6 +27,8 @@ async function createVault(page: Page, email: string) {
   await page.getByRole('checkbox', { name: 'I saved the recovery key somewhere safe' }).check();
   await page.getByRole('button', { name: 'Turn on sync' }).click();
   await expect(page.getByRole('heading', { name: 'Your vault is ready' })).toBeVisible();
+  // Its first sync uploads the vault's Inbox (FR-PJ-03): a device unlocking the vault next finds it there.
+  await expect(syncStatus(page)).toContainText('Synced.', KEYS_MADE);
 }
 
 async function unlockVault(browser: Browser, email: string): Promise<{ context: BrowserContext; page: Page }> {
@@ -36,6 +38,7 @@ async function unlockVault(browser: Browser, email: string): Promise<{ context: 
   await page.getByLabel('Vault passphrase').fill(PASSPHRASE);
   await page.getByRole('button', { name: 'Unlock' }).click();
   await expect(page).toHaveURL(/\/$/u, KEYS_MADE);
+  await expect(syncStatus(page)).toContainText('Synced.', KEYS_MADE);
   return { context, page };
 }
 

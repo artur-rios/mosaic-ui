@@ -1,8 +1,10 @@
-import { useLocation, useNavigate, useSearchParams, type RouteObject } from 'react-router';
+import { useCallback } from 'react';
+import { useLocation, useNavigate, useParams, useSearchParams, type RouteObject } from 'react-router';
 import { useStore } from 'zustand';
 
 import { AccountScreen } from '../screens/AccountScreen';
 import { AddDeviceScreen } from '../screens/AddDeviceScreen';
+import { BoardScreen } from '../screens/BoardScreen';
 import { CLOSE_ACCOUNT_PATH, CloseAccountScreen } from '../screens/CloseAccountScreen';
 import { DevicesScreen } from '../screens/DevicesScreen';
 import { DrawingScreen } from '../screens/DrawingScreen';
@@ -12,6 +14,7 @@ import { InvitationScreen, VAULT_SETUP_PATH } from '../screens/InvitationScreen'
 import { NotFoundScreen } from '../screens/NotFoundScreen';
 import { NotesScreen } from '../screens/NotesScreen';
 import { PairDeviceScreen } from '../screens/PairDeviceScreen';
+import { ProjectsScreen } from '../screens/ProjectsScreen';
 import {
   ACCOUNT_PATH,
   ADD_DEVICE_PATH,
@@ -22,8 +25,13 @@ import {
   NOTES_PATH,
   PAIR_DEVICE_PATH,
   PRIVACY_PATH,
+  projectPathOf,
+  PROJECTS_PATH,
+  projectTaskPathOf,
   RECOVER_VAULT_PATH,
   SETTINGS_PATH,
+  taskPathOf,
+  TASKS_PATH,
   TRASH_PATH,
 } from '../screens/paths';
 import { PrivacyScreen } from '../screens/PrivacyScreen';
@@ -33,6 +41,7 @@ import { SIGN_IN_PATH, SignInScreen, UNLOCK_VAULT_PATH } from '../screens/SignIn
 import { UnlockVaultScreen } from '../screens/UnlockVaultScreen';
 import { ChangePassphraseScreen } from '../screens/ChangePassphraseScreen';
 import { SettingsScreen } from '../screens/SettingsScreen';
+import { TaskLinkScreen } from '../screens/TaskLinkScreen';
 import { TrashScreen } from '../screens/TrashScreen';
 import { RecoverVaultScreen } from '../screens/RecoverVaultScreen';
 import { VaultSetupScreen } from '../screens/VaultSetupScreen';
@@ -124,6 +133,8 @@ function NotesRoute() {
       theme={theme}
       onOpenDrawing={(path) => void navigate(drawingPathOf(path))}
       exports={stores.imageExport}
+      tasks={stores.tasks}
+      onOpenTask={(id) => void navigate(taskPathOf(id))}
     />
   );
 }
@@ -148,6 +159,68 @@ function DrawingRoute() {
       }}
     />
   );
+}
+
+/** The projects (UC-28): a project created, or chosen, opens its board. */
+function ProjectsRoute() {
+  const { stores } = useAppContext();
+  const navigate = useNavigate();
+  return <ProjectsScreen store={stores.projects} onOpen={(key) => void navigate(projectPathOf(key))} />;
+}
+
+/**
+ * A project's board (UC-28 step 4), by the key in its path; given another key (UC-29), here or on another device, it
+ * moves to its new path, in place of the old one, which addresses nothing now.
+ */
+function BoardRoute() {
+  const { stores } = useAppContext();
+  const { key = '' } = useParams();
+  // A task a link named opens with the board (UC-37).
+  const [params] = useSearchParams();
+  const navigate = useNavigate();
+  const onKeyChanged = useCallback(
+    (moved: string) => void navigate(projectPathOf(moved), { replace: true }),
+    [navigate],
+  );
+  // The project deleted (UC-31), the Inbox's board opens in its place; without an Inbox here yet, the projects.
+  const onDeleted = useCallback(
+    (inbox: string | null) => void navigate(inbox === null ? PROJECTS_PATH : projectPathOf(inbox), { replace: true }),
+    [navigate],
+  );
+  // A note a task links to opens in the notes area (FR-TK-06).
+  const onOpenNote = useCallback(
+    (path: string) => {
+      stores.taskEdit.getState().close();
+      void stores.notes.getState().openNote(path);
+      void navigate(NOTES_PATH);
+    },
+    [navigate, stores.notes, stores.taskEdit],
+  );
+  return (
+    <BoardScreen
+      store={stores.board}
+      taskStore={stores.tasks}
+      taskEditStore={stores.taskEdit}
+      projectKey={key}
+      onKeyChanged={onKeyChanged}
+      onDeleted={onDeleted}
+      onOpenNote={onOpenNote}
+      onOpenProject={(moved) => void navigate(projectPathOf(moved))}
+      openTask={params.get('task')}
+    />
+  );
+}
+
+/** A link to a task (UC-37): its board, with it open, in the link's place once it is found; or where it is. */
+function TaskLinkRoute() {
+  const { stores } = useAppContext();
+  const { id = '' } = useParams();
+  const navigate = useNavigate();
+  const onFound = useCallback(
+    (key: string, taskId: string) => void navigate(projectTaskPathOf(key, taskId), { replace: true }),
+    [navigate],
+  );
+  return <TaskLinkScreen store={stores.taskLink} taskId={id} onFound={onFound} />;
 }
 
 function TrashRoute() {
@@ -185,6 +258,9 @@ export const appRoutes: RouteObject[] = [
       { path: PAIR_DEVICE_PATH, element: <PairDeviceRoute /> },
       { path: NOTES_PATH, element: <NotesRoute /> },
       { path: DRAWING_PATH, element: <DrawingRoute /> },
+      { path: PROJECTS_PATH, element: <ProjectsRoute /> },
+      { path: `${PROJECTS_PATH}/:key`, element: <BoardRoute /> },
+      { path: `${TASKS_PATH}/:id`, element: <TaskLinkRoute /> },
       { path: TRASH_PATH, element: <TrashRoute /> },
       { path: SETTINGS_PATH, element: <SettingsRoute /> },
       { path: ACCOUNT_PATH, element: <AccountRoute /> },

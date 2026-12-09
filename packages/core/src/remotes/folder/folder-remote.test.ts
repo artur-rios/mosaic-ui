@@ -165,3 +165,126 @@ describe('FolderRemote', () => {
     await expect(act).rejects.toThrow(RemoteUnavailableError);
   });
 });
+
+describe('FolderRemote purging the Trash (UC-53 AF-03, FR-TR-07)', () => {
+  const DAY = 86_400_000;
+  const NOW = new Date('2027-02-14T09:00:00.000Z');
+  const ago = (days: number, milliseconds = 0) => new Date(NOW.getTime() - days * DAY - milliseconds);
+  const id = (n: number) => `0b6f8c55-4a3e-4f0e-9a51-6f3c2b1d7e9${n}`;
+  const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
+
+  async function stored(remote: FolderRemote, n: number, trashedAt: Date | null) {
+    return remote.putItem({ ...upload, itemId: id(n), trashedAt });
+  }
+
+  it('given items in the Trash for more than 30 days, exactly 30, a few, or out of it, when the first purge of the day runs, then only the expired ones go and the day is recorded', async () => {
+    // Arrange
+    const files = new MemoryVaultStore();
+    const remote = new FolderRemote(files);
+    await stored(remote, 1, ago(30, 1));
+    await stored(remote, 2, ago(30));
+    await stored(remote, 3, ago(2));
+    await stored(remote, 4, null);
+    const restored = await stored(remote, 5, ago(40));
+    await remote.putItem({ ...upload, itemId: id(5), baseRevision: restored, trashedAt: null });
+    await stored(remote, 6, ago(45));
+
+    // Act
+    const purged = await remote.purgeExpiredTrash(NOW);
+
+    // Assert
+    expect(purged).toEqual([id(1), id(6)]);
+    expect(await remote.getItem(id(1))).toBeNull();
+    expect(await remote.getItem(id(6))).toBeNull();
+    for (const kept of [2, 3, 4, 5]) {
+      expect(await remote.getItem(id(kept))).not.toBeNull();
+    }
+    expect((await files.list('items')).length).toBe(4);
+    expect(text(await files.read('vault/purged'))).toBe('2027-02-14');
+  });
+
+  it('given the day recorded by another device, when a purge runs the same day by UTC, then it skips and deletes nothing', async () => {
+    // Arrange
+    const files = new MemoryVaultStore();
+    const remote = new FolderRemote(files);
+    await stored(remote, 1, ago(31));
+    await files.write('vault/purged', new TextEncoder().encode('2027-02-14'));
+
+    // Act: late that evening west of UTC, still the 14th by UTC.
+    const purged = await remote.purgeExpiredTrash(new Date('2027-02-14T18:59:00.000-05:00'));
+
+    // Assert
+    expect(purged).toBeNull();
+    expect(await remote.getItem(id(1))).not.toBeNull();
+  });
+
+  it('given the day before recorded, when a purge runs past midnight UTC, then it runs and records the new day', async () => {
+    // Arrange
+    const files = new MemoryVaultStore();
+    const remote = new FolderRemote(files);
+    await stored(remote, 1, ago(31));
+    await files.write('vault/purged', new TextEncoder().encode('2027-02-14'));
+
+    // Act
+    const purged = await remote.purgeExpiredTrash(new Date('2027-02-14T19:01:00.000-05:00'));
+
+    // Assert
+    expect(purged).toEqual([id(1)]);
+    expect(text(await files.read('vault/purged'))).toBe('2027-02-15');
+  });
+
+  it('given an expired item with a file left behind by an interrupted upload, when it is purged, then both files go and it does not come back', async () => {
+    // Arrange
+    const files = new MemoryVaultStore();
+    const remote = new FolderRemote(files);
+    const first = await stored(remote, 1, ago(31));
+    await files.write(
+      'items/00000000000000000000000000000002',
+      encodeItemFile({ ...upload, itemId: id(1), baseRevision: first, trashedAt: ago(31) }),
+    );
+
+    // Act
+    const purged = await remote.purgeExpiredTrash(NOW);
+
+    // Assert
+    expect(purged).toEqual([id(1)]);
+    expect(await files.list('items')).toEqual([]);
+    expect(await remote.getItem(id(1))).toBeNull();
+  });
+
+  it('given a file the folder fails to delete, when a purge runs, then it fails as unavailable and records no day, so the next sync tries again', async () => {
+    // Arrange
+    let failing = true;
+    const files = new (class extends MemoryVaultStore {
+      override delete(path: string): Promise<boolean> {
+        return failing && path.startsWith('items/') ? Promise.reject(new Error('EACCES')) : super.delete(path);
+      }
+    })();
+    const remote = new FolderRemote(files);
+    await stored(remote, 1, ago(31));
+
+    // Act
+    const failed = remote.purgeExpiredTrash(NOW);
+    await expect(failed).rejects.toThrow(RemoteUnavailableError);
+    failing = false;
+    const again = await remote.purgeExpiredTrash(NOW);
+
+    // Assert
+    expect(again).toEqual([id(1)]);
+    expect(text(await files.read('vault/purged'))).toBe('2027-02-14');
+  });
+
+  it('given a folder vault, when the expired items are purged, then the day record names no item, path or content', async () => {
+    // Arrange
+    const files = new MemoryVaultStore();
+    const remote = new FolderRemote(files);
+    await stored(remote, 1, ago(31));
+
+    // Act
+    await remote.purgeExpiredTrash(NOW);
+
+    // Assert
+    expect((await files.list()).map((entry) => entry.path)).toEqual(['vault/purged']);
+    expect(await files.read('vault/purged')).toEqual(new TextEncoder().encode('2027-02-14'));
+  });
+});

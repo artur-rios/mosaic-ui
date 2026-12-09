@@ -318,7 +318,7 @@ const GIVE_TEXT = 'give the text with --from <file> or --stdin';
 /** The vault's notes over this CLI's data folder; `sync` saves the notes it creates or changes (UC-18, UC-19). */
 export function notesOver(
   folder: Awaited<ReturnType<Services['openDataFolder']>>,
-  sync: Pick<SyncEngine, 'save' | 'rename' | 'item' | 'setTrashed' | 'saveConflictCopy'>,
+  sync: Pick<SyncEngine, 'save' | 'rename' | 'item' | 'setTrashed' | 'saveConflictCopy' | 'deletePermanently'>,
   items?: RecordStoreSyncItems,
   itemLimit?: () => Promise<number | null>,
 ): Notes {
@@ -483,7 +483,7 @@ function findDrawing(drawings: string[], given: string): string {
 }
 
 /** The note `given` names: its exact path, else the one path that matches it in any case, `.md` optional. */
-async function findNote(vault: VaultStore, given: string): Promise<string> {
+export async function findNote(vault: VaultStore, given: string): Promise<string> {
   const wanted = given.replace(/\\/gu, '/').replace(/^\/+/u, '');
   const withExtension = /\.md$/iu.test(wanted) ? wanted : `${wanted}.md`;
   const notes = (await vault.list()).map((entry) => entry.path).filter((path) => /\.md$/iu.test(path));
@@ -621,10 +621,17 @@ export async function attachToNote(
 export async function uploaded(
   engine: SyncEngine,
   warn: Warn,
-  done: 'created' | 'saved' | 'renamed' | 'moved' | 'deleted' | 'restored',
-  subject: 'note' | 'folder' | 'pin' | 'drawing' | 'file' = 'note',
+  done: 'created' | 'saved' | 'renamed' | 'moved' | 'deleted' | 'restored' | 'added' | 'removed',
+  subject: 'note' | 'folder' | 'pin' | 'drawing' | 'file' | 'project' | 'column' | 'task' = 'note',
 ): Promise<boolean> {
-  const waiting = done === 'deleted' ? 'the deletion' : done === 'restored' ? 'the restoring' : `the ${subject}`;
+  const waiting =
+    done === 'deleted'
+      ? 'the deletion'
+      : done === 'restored'
+        ? 'the restoring'
+        : done === 'removed'
+          ? 'the removal'
+          : `the ${subject}`;
   const pending = `${waiting} waits on this device and uploads at the next sync (\`mosaic sync\`).`;
   try {
     const done = await engine.sync();
@@ -1028,13 +1035,15 @@ export function noteConflicts(services: Services, warn: Warn): Promise<NoteConfl
 }
 
 /** Listing templates and setting their folder save no item. */
-const NO_SAVE: Pick<SyncEngine, 'save' | 'rename' | 'item' | 'setTrashed' | 'saveConflictCopy'> = {
-  save: () => Promise.reject(new Error('Nothing is saved here.')),
-  saveConflictCopy: () => Promise.reject(new Error('Nothing is saved here.')),
-  rename: () => Promise.reject(new Error('Nothing is saved here.')),
-  setTrashed: () => Promise.reject(new Error('Nothing is saved here.')),
-  item: () => Promise.resolve(null),
-};
+const NO_SAVE: Pick<SyncEngine, 'save' | 'rename' | 'item' | 'setTrashed' | 'saveConflictCopy' | 'deletePermanently'> =
+  {
+    save: () => Promise.reject(new Error('Nothing is saved here.')),
+    deletePermanently: () => Promise.reject(new Error('Nothing is saved here.')),
+    saveConflictCopy: () => Promise.reject(new Error('Nothing is saved here.')),
+    rename: () => Promise.reject(new Error('Nothing is saved here.')),
+    setTrashed: () => Promise.reject(new Error('Nothing is saved here.')),
+    item: () => Promise.resolve(null),
+  };
 
 export function formatNotePinned(report: NotePinnedReport): string {
   if (!report.changed) {

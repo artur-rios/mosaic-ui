@@ -11,6 +11,9 @@ import {
   QuotaExceededError,
   RemoteBadResponseError,
   RemoteConflictError,
+  RemoteItemDeletedError,
+  RemoteItemNotTrashedError,
+  RemoteContentKeyTakenError,
   RemoteEnvelopeChangedError,
   RemoteRefusedError,
   RemoteVaultExistsError,
@@ -61,11 +64,14 @@ function parseChanges(json: unknown): ChangeFeed {
   }
   return {
     changes: data.changes.map((change: unknown) => {
-      const { id, revision } = (change ?? {}) as { id?: unknown; revision?: unknown };
+      const { id, revision, deletedAt } = (change ?? {}) as { id?: unknown; revision?: unknown; deletedAt?: unknown };
       if (typeof id !== 'string' || typeof revision !== 'number') {
         throw new TypeError('A change names no item or revision.');
       }
-      return { itemId: id, revision: String(revision) };
+      // A tombstone (UC-52): the item was deleted permanently at this revision.
+      return typeof deletedAt === 'string'
+        ? { itemId: id, revision: String(revision), deleted: true as const }
+        : { itemId: id, revision: String(revision) };
     }),
     cursor: String(data.cursor),
     more: data.more === true,
@@ -99,6 +105,8 @@ function uploadRefusal(answer: Exchange): Error {
         : new ItemTooLargeError(numberOrNull(data.size), numberOrNull(data.itemBytes), payments);
     case 402:
       return new SubscriptionRequiredError(payments);
+    case 410:
+      return new RemoteItemDeletedError();
     case 403:
       return new AgentDeviceRefusedError();
     default:
@@ -154,6 +162,13 @@ function parseReplaced(json: unknown): void {
   const replaced = (json as { data?: { replaced?: unknown } | null } | null)?.data?.replaced;
   if (replaced !== true) {
     throw new TypeError('The answer does not say the envelope was replaced.');
+  }
+}
+
+function parseKeyStored(json: unknown): void {
+  const created = (json as { data?: { created?: unknown } | null } | null)?.data?.created;
+  if (typeof created !== 'boolean') {
+    throw new TypeError('The answer does not say the key is stored.');
   }
 }
 
@@ -217,7 +232,7 @@ function notYet<T>(feature: string, useCase: string): Promise<T> {
  * endpoints are defined, on both sides, by the use cases that use them: until then each operation fails naming its
  * use case, rather than guessing at a contract the server does not have yet: `about` (`GET /api/about`), creating
  * the vault (`POST /api/vault`, UC-09), reading its envelopes and content keys (`GET /api/vault`, `GET /api/keys`,
- * UC-10), replacing its passphrase envelope (`PUT /api/vault/passphrase-envelope`, UC-12) and listing and removing the
+ * UC-10), storing a project's new content key (`PUT /api/keys/{id}`, UC-28), replacing its passphrase envelope (`PUT /api/vault/passphrase-envelope`, UC-12) and listing and removing the
  * account's devices (`GET /api/devices`, `DELETE /api/devices/{id}`, UC-14), today.
  */
 export class ServerRemote implements Remote {
@@ -263,7 +278,8 @@ export class ServerRemote implements Remote {
   /**
    * `PUT /api/items/{id}` (UC-15 steps 2–3): the ciphertext as the body, the base, the content key, the signature and
    * the trash time in headers. 409 is RemoteConflictError with the current revision (AF-01), 413 QuotaExceededError
-   * (AF-04) or ItemTooLargeError (AF-05), 402 SubscriptionRequiredError (AF-10), 403 AgentDeviceRefusedError (AF-09).
+   * (AF-04) or ItemTooLargeError (AF-05), 402 SubscriptionRequiredError (AF-10), 403 AgentDeviceRefusedError (AF-09),
+   * 410 RemoteItemDeletedError (an item deleted permanently, UC-52).
    */
   async putItem(upload: ItemUpload): Promise<string> {
     const headers: Record<string, string> = {
@@ -291,8 +307,27 @@ export class ServerRemote implements Remote {
     return String(revision);
   }
 
-  deleteItem(): Promise<boolean> {
-    return notYet('Deleting an item permanently from a Mosaic server', 'UC-52');
+  /**
+   * `DELETE /api/items/{id}` (UC-52 step 2): deletes an item in the Trash permanently, its content, revision and size
+   * included. 404, an item the vault does not have or no longer (AF-02), is false: there is nothing left to delete. 409
+   * is RemoteItemNotTrashedError (restored on another device first), 403 AgentDeviceRefusedError (AF-03).
+   */
+  async deleteItem(itemId: string): Promise<boolean> {
+    const answer = await this.client.exchange('DELETE', `api/items/${encodeURIComponent(itemId)}`);
+    switch (answer.status) {
+      case 200:
+        return true;
+      case 404:
+        return false;
+      case 409: {
+        const current = answerData(answer).currentRevision;
+        throw new RemoteItemNotTrashedError(typeof current === 'number' ? String(current) : null);
+      }
+      case 403:
+        throw new AgentDeviceRefusedError();
+      default:
+        throw ServerClient.refusal(answer);
+    }
   }
 
   /**
@@ -393,8 +428,32 @@ export class ServerRemote implements Remote {
     return this.client.request('GET', 'api/keys', { parse: parseContentKeys });
   }
 
-  putContentKey(): Promise<void> {
-    return notYet("Adding a project's content key on a Mosaic server", 'UC-28');
+  /**
+   * `PUT /api/keys/{id}` (UC-28): stores a new project's content key, wrapped by the vault key, for the account's other
+   * full devices. The same key again answers stored, so a lost answer is tried again. 409 is RemoteContentKeyTakenError,
+   * 404 VaultNotFoundError, 403 AgentDeviceRefusedError (AF-04).
+   */
+  async putContentKey(key: WrappedContentKey): Promise<void> {
+    try {
+      await this.client.request('PUT', `api/keys/${encodeURIComponent(key.keyId)}`, {
+        body: { kind: key.kind, wrappedKey: toBase64(key.wrappedKey) },
+        parse: parseKeyStored,
+      });
+    } catch (error) {
+      if (!(error instanceof RemoteRefusedError)) {
+        throw error;
+      }
+      if (error.status === 409 && error.serverErrors.includes(SERVER_MESSAGES.contentKeyTaken)) {
+        throw new RemoteContentKeyTakenError();
+      }
+      if (error.status === 404 && error.serverErrors.includes(SERVER_MESSAGES.vaultNotFound)) {
+        throw new VaultNotFoundError();
+      }
+      if (agentRefused(error, SERVER_MESSAGES.agentDeviceCannotCreateKey)) {
+        throw new AgentDeviceRefusedError(SERVER_MESSAGES.agentDeviceCannotCreateKey);
+      }
+      throw error;
+    }
   }
 
   deleteContentKey(): Promise<boolean> {

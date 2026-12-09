@@ -5,6 +5,7 @@ import { SERVER_MESSAGES } from '../../accounts/server-messages';
 import { NotAvailableYetError } from '../../errors';
 import {
   RemoteBadResponseError,
+  RemoteContentKeyTakenError,
   RemoteEnvelopeChangedError,
   RemoteRefusedError,
   RemoteUnavailableError,
@@ -274,6 +275,81 @@ const REPLACED = {
   success: true,
 };
 
+const KEY_STORED = { data: { created: true }, messages: ['The content key is stored.'], success: true };
+const PROJECT_KEY = {
+  keyId: 'a1111111-0000-4000-8000-00000000000a',
+  kind: 'Project' as const,
+  wrappedKey: new Uint8Array([1, 2, 3]),
+};
+
+describe('ServerRemote.putContentKey (UC-28)', () => {
+  it.each([201, 200])(
+    "given a project's new key, when the server answers %i, then it was put wrapped to /api/keys/{id} with the device session",
+    async (status) => {
+      // Arrange
+      const { remote, sent } = signedInRemote(status, { ...KEY_STORED, data: { created: status === 201 } });
+
+      // Act
+      await remote.putContentKey(PROJECT_KEY);
+
+      // Assert
+      expect(sent).toEqual([
+        {
+          method: 'PUT',
+          url: 'https://mosaic-api.example.net/api/keys/a1111111-0000-4000-8000-00000000000a',
+          authorization: 'Bearer access-token',
+          body: { kind: 'Project', wrappedKey: 'AQID' },
+        },
+      ]);
+    },
+  );
+
+  it('given another key under the identifier on the server, when put, then fails as taken', async () => {
+    // Arrange
+    const { remote } = signedInRemote(409, { errors: [SERVER_MESSAGES.contentKeyTaken] });
+
+    // Act
+    const act = remote.putContentKey(PROJECT_KEY);
+
+    // Assert
+    await expect(act).rejects.toThrow(RemoteContentKeyTakenError);
+  });
+
+  it('given the account has no vault, when put, then fails as there is no vault', async () => {
+    // Arrange
+    const { remote } = signedInRemote(404, { errors: [SERVER_MESSAGES.vaultNotFound] });
+
+    // Act
+    const act = remote.putContentKey(PROJECT_KEY);
+
+    // Assert
+    await expect(act).rejects.toThrow(VaultNotFoundError);
+  });
+
+  it('given an agent device, when it puts a key, then fails as an agent device refused', async () => {
+    // Arrange
+    const { remote } = signedInRemote(403, { errors: [SERVER_MESSAGES.agentDeviceCannotCreateKey] });
+
+    // Act
+    const act = remote.putContentKey(PROJECT_KEY);
+
+    // Assert
+    await expect(act).rejects.toThrow(AgentDeviceRefusedError);
+    await expect(act).rejects.toMatchObject({ message: SERVER_MESSAGES.agentDeviceCannotCreateKey });
+  });
+
+  it('given an answer that does not say the key is stored, when put, then fails as a bad response', async () => {
+    // Arrange
+    const { remote } = signedInRemote(200, { data: null, success: true });
+
+    // Act
+    const act = remote.putContentKey(PROJECT_KEY);
+
+    // Assert
+    await expect(act).rejects.toThrow(RemoteBadResponseError);
+  });
+});
+
 describe('ServerRemote.replacePassphraseEnvelope', () => {
   it('given a new passphrase envelope, when it replaces the one read, then puts it with the wrapped key it replaces to /api/vault/passphrase-envelope with the device session', async () => {
     // Arrange
@@ -487,13 +563,7 @@ describe('ServerRemote', () => {
   );
 
   it.each<[string, (remote: Remote) => Promise<unknown>, string]>([
-    ['deleteItem', (remote) => remote.deleteItem('item'), 'UC-52'],
     ['putEnvelopes', (remote) => remote.putEnvelopes(sampleEnvelopes()), 'UC-59'],
-    [
-      'putContentKey',
-      (remote) => remote.putContentKey({ keyId: 'key', kind: 'Project', wrappedKey: new Uint8Array() }),
-      'UC-28',
-    ],
     ['deleteContentKey', (remote) => remote.deleteContentKey('key'), 'UC-59'],
   ])(
     'given the server contract is not defined yet, when calling %s, then fails naming %s',
