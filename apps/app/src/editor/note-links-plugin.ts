@@ -1,13 +1,16 @@
 import {
+  checklistLines,
   embedKindOf,
   noteForLink,
   parseLinks,
   parseTags,
+  taskIdOfLink,
+  type ChecklistLine,
   type LinkTargets,
   type NoteLink,
   type NoteTagMention,
 } from '@mosaic/core';
-import type { Link, Parent, PhrasingContent, Root, RootContent, Text } from 'mdast';
+import type { Link, ListItem, Parent, PhrasingContent, Root, RootContent, Text } from 'mdast';
 
 // Read mode's links between notes (UC-21, FR-NO-11): `[[Note]]`, `[[Note|alias]]`, `[[Note#Heading]]`, `![[file]]` and
 // Markdown links to the vault's files become links the app follows itself: an `a` element with no address (so nothing
@@ -23,11 +26,17 @@ import type { Link, Parent, PhrasingContent, Root, RootContent, Text } from 'mda
 //
 // Tags (UC-22, FR-NO-13) are found the same way (`parseTags`) and shown as links the app follows to the notes with the
 // tag: no address either, the tag in a data attribute. A tag in the text of a link stays text.
+//
+// A link to a task, `mosaic://task/<id>` (UC-37: a checklist line turned into one), is a link the app follows to the
+// task, its id in a data attribute and no address; and, where read mode is given the way, each unticked checklist line
+// the core reads (`checklistLines`) offers Make a task, a button naming its line (from 0) in a data attribute.
 
 /** What read mode resolves links against: the note's path and the vault's files. */
 export interface ReadModeLinks {
   source: string;
   targets: LinkTargets;
+  /** Whether each unticked checklist line offers Make a task (UC-37 step 1). */
+  makeTasks?: boolean;
 }
 
 const SCHEME = /^[a-z][a-z0-9+.-]*:/iu;
@@ -188,9 +197,44 @@ function noteLink(node: Link, links: ReadModeLinks | null): void {
   node.data = { ...node.data, hName: 'a', hProperties: { ...properties(links, path, subpath, false, text) } };
 }
 
+/** A link to a task (UC-37) as a link the app follows to it. */
+function taskLink(node: Link, taskId: string): void {
+  node.url = '';
+  node.data = {
+    ...node.data,
+    hName: 'a',
+    hProperties: { className: ['note-task-link'], dataTaskLink: taskId, role: 'link', tabIndex: 0 },
+  };
+}
+
+/** Make a task, after the text of the unticked checklist line `line` (UC-37 step 1). */
+function makeTaskButton(item: ListItem, line: ChecklistLine): void {
+  const button: Text = {
+    type: 'text',
+    value: 'Make a task',
+    data: {
+      hName: 'button',
+      hProperties: {
+        type: 'button',
+        className: ['note-make-task'],
+        dataChecklistLine: line.line,
+        ariaLabel: `Make a task of “${line.text}”`,
+      },
+    },
+  };
+  const first = item.children[0];
+  if (first?.type === 'paragraph') {
+    first.children.push(button);
+  } else {
+    item.children.push({ type: 'paragraph', children: [button] });
+  }
+}
+
 interface Found {
   wikilinks: readonly Inline[];
   tags: readonly Inline[];
+  /** The unticked checklist lines that offer Make a task, by their line from 0; none when read mode offers none. */
+  checklist: ReadonlyMap<number, ChecklistLine>;
 }
 
 function visit(parent: Parent, source: string, found: Found, links: ReadModeLinks | null, inLink: boolean): void {
@@ -201,11 +245,21 @@ function visit(parent: Parent, source: string, found: Found, links: ReadModeLink
       children.push(...splitText(child, source, inlines));
       continue;
     }
-    if (child.type === 'link' && child.url !== '' && !SCHEME.test(child.url) && !child.url.startsWith('#')) {
+    const taskId = child.type === 'link' ? taskIdOfLink(child.url) : null;
+    if (child.type === 'link' && taskId !== null) {
+      taskLink(child, taskId);
+    } else if (child.type === 'link' && child.url !== '' && !SCHEME.test(child.url) && !child.url.startsWith('#')) {
       noteLink(child, links);
     }
     if ('children' in child) {
       visit(child, source, found, links, inLink || child.type === 'link' || child.type === 'linkReference');
+    }
+    const line =
+      child.type === 'listItem' && child.checked === false && child.position !== undefined
+        ? found.checklist.get(child.position.start.line - 1)
+        : undefined;
+    if (child.type === 'listItem' && line !== undefined) {
+      makeTaskButton(child, line);
     }
     children.push(child);
   }
@@ -221,6 +275,8 @@ export function remarkNoteLinks(links: ReadModeLinks | null = null) {
         .filter((link) => link.syntax === 'wikilink')
         .map((link) => ({ start: link.start, end: link.end, node: () => wikiLinkNode(links, link) })),
       tags: parseTags(source).map((tag) => ({ start: tag.start, end: tag.end, node: () => tagNode(tag) })),
+      checklist:
+        links?.makeTasks === true ? new Map(checklistLines(source).map((line) => [line.line, line])) : new Map(),
     };
     visit(tree, source, found, links, false);
   };

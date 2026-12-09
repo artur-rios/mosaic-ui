@@ -644,6 +644,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   occurrence; one deleted is not made again. Reopening a completed occurrence leaves its next one as it is. The board
   says when the next one is due, and `mosaic task done` and `mosaic task move` say it too (`--json`: `next`). An
   agent device makes it in its project, without links, which it cannot read.
+- Turning a checklist line into a task (UC-37): in a note, an unticked checklist line (`- [ ] Buy paint`, with `-`, `*`,
+  `+` or a number) offers Make a task beside it, in live preview and in read mode, and Ctrl+Shift+Enter makes one of the
+  line at the cursor. The task form opens with the line's text as the title, the note linked and the Inbox picked, or
+  another normal project; a text over 200 characters puts its first 200 in the title and the rest in the description,
+  and says so. Once the task is made, at the end of the project's first column, the line becomes a link to it,
+  `- [Buy paint](mosaic://task/<id>)`, keeping its indentation and list marker, and the note is saved. When the note
+  changed meanwhile, the line is found again by its text; when it is gone or no longer one line, the note is left as
+  it is, which is said. Lines in code, ticked lines and empty ones offer nothing, and checklist lines never show in a
+  project's views. Following a link to a task, in a note or as a `mosaic://task/<id>` link to the installed apps, opens
+  its board with the task; one in the Trash or gone says so. The CLI gains `mosaic task from-line <note> <line>
+[--project <key>]`, which an agent device cannot use.
 
 ### Changed
 

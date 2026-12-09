@@ -2239,6 +2239,33 @@ describe('mosaic project (UC-28 to UC-31)', () => {
   });
 });
 
+describe('mosaic task from-line (UC-37)', () => {
+  it('given task from-line --help, when run, then it lists its arguments, --project and examples', async () => {
+    // Act
+    const group = await mosaic(['task', '--help']);
+    const help = await mosaic(['task', 'from-line', '--help']);
+
+    // Assert
+    expect([group.exitCode, help.exitCode]).toEqual([0, 0]);
+    expect(group.stdout).toContain('from-line');
+    for (const part of ['<note>', '<line>', '--project <key>', 'mosaic task from-line House/Plans 4']) {
+      expect(help.stdout).toContain(part);
+    }
+  });
+
+  it('given a line that is no number, when run with --json, then it is a usage error with exit 2', async () => {
+    // Act
+    const result = await mosaic(['task', 'from-line', 'Plans', 'first', '--json']);
+
+    // Assert
+    expect([result.exitCode, result.stdout, JSON.parse(result.stderr)]).toEqual([
+      2,
+      '',
+      { error: { code: 'usage', message: '<line> is the line’s number in the note: 1 for the first.' } },
+    ]);
+  });
+});
+
 describe('mosaic task (UC-32)', () => {
   it('given task --help and task create --help, when run, then they list create and list, the options and examples', async () => {
     // Act

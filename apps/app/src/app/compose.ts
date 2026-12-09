@@ -12,6 +12,7 @@ import { createNotesStore } from '../stores/notes-store';
 import { createProjectsStore } from '../stores/projects-store';
 import { createBoardStore } from '../stores/board-store';
 import { createTaskEditStore } from '../stores/task-edit-store';
+import { createTaskLinkStore } from '../stores/task-link-store';
 import { createTaskStore } from '../stores/task-store';
 import { createPasswordResetStore } from '../stores/password-reset-store';
 import { createRegistrationStore } from '../stores/registration-store';
@@ -205,6 +206,8 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     },
     onNoteCreated: () => void notes.getState().refresh(),
   });
+  // Following a link to a task (UC-37): a task not here yet is looked for again after each sync.
+  const taskLink = createTaskLinkStore({ workItems: services.workItems, sync: services.sync });
   // The vault's search (UC-22): the web version's covers only the notes the browser has downloaded (AF-02).
   const search = createSearchStore({ notes: services.notes, web: services.platform === 'web' });
   // Once the device holds no session, the sign-in screens start over rather than lead on to the vault as they did.
@@ -290,6 +293,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
       board,
       tasks,
       taskEdit,
+      taskLink,
     },
   };
 }

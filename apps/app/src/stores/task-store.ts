@@ -54,6 +54,12 @@ export interface TaskState {
   clear: () => void;
 }
 
+/**
+ * The kinds of project a task can be created in, by this form and by a checklist line (UC-37): the normal ones, the
+ * Inbox among them. Issue projects join when UC-61 brings issues, which a checklist line will make there too.
+ */
+export const TASK_PROJECT_KINDS: readonly Project['kind'][] = ['Normal'];
+
 export interface TaskStoreOptions {
   workItems: (() => WorkItems) | null;
   notes: (() => Notes) | null;
@@ -146,7 +152,7 @@ export function createTaskStore({
         try {
           // The list holds no project in the Trash, and puts the Inbox first, then the others by name.
           const listed = await projects().list();
-          set({ choices: listed.filter((project) => project.kind === 'Normal') });
+          set({ choices: listed.filter((project) => TASK_PROJECT_KINDS.includes(project.kind)) });
         } catch {
           set({ choices: null });
         }

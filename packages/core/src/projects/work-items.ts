@@ -159,6 +159,13 @@ export interface Task {
   recurrence: Recurrence | null;
 }
 
+/**
+ * Where a task a link names is (UC-37: a checklist line's link opens its task): open in its project, in the Trash, or
+ * gone, deleted for good or never on this device (not synced here yet).
+ */
+export type TaskWhereabouts =
+  { state: 'open'; task: Task; project: Project } | { state: 'trashed' } | { state: 'gone' };
+
 /** A column of a board with its tasks, first to last. */
 export interface TaskColumn extends BoardColumn {
   tasks: Task[];
@@ -412,6 +419,24 @@ export class WorkItems {
   async task(id: string): Promise<Task | null> {
     const held = (await this.held()).find(({ item }) => item.itemId === id);
     return held === undefined ? null : this.shown(held);
+  }
+
+  /**
+   * Where the task `id` is (UC-37), its id in any case: open, with its project; in the Trash, on its own or with its
+   * project; or gone, deleted for good, never synced here, or not a task.
+   */
+  async locateTask(id: string): Promise<TaskWhereabouts> {
+    const wanted = id.trim().toLowerCase();
+    const item = await (await this.options.items()).get(wanted);
+    if (item?.kind !== WORK_ITEM_KIND || item.deleting === true || readWorkItemRecord(item.body) === null) {
+      return { state: 'gone' };
+    }
+    if (item.trashedAt !== null) {
+      return { state: 'trashed' };
+    }
+    const task = await this.task(wanted);
+    const project = task === null ? null : await this.options.projects().get(task.projectId);
+    return task === null || project === null ? { state: 'gone' } : { state: 'open', task, project };
   }
 
   /**
