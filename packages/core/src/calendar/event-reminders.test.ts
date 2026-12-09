@@ -372,6 +372,43 @@ describe('SystemReminders: Android (UC-41 step 2, AF-02)', () => {
   });
 });
 
+describe('Forgetting the reminders at sign-out (UC-06, NFR-10)', () => {
+  it('given reminders scheduled with the system, when the device signs out, then those still to come are cancelled and nothing is remembered', async () => {
+    // Arrange
+    const clock = new FakeClock(new Date(NOW));
+    const memory = new MemoryMarks();
+    const scheduler = new FakeScheduler();
+    const { events } = eventsOf(() => [reminder('a|k|1', NOW + 10 * MINUTE), reminder('b|k|1', NOW + 20 * MINUTE)]);
+    const reminders = new SystemReminders({ events, scheduler, memory: () => Promise.resolve(memory), clock });
+    await reminders.plan();
+
+    // Act
+    await reminders.forget();
+
+    // Assert
+    expect(scheduler.pending.size).toBe(0);
+    expect(memory.marks.size).toBe(0);
+  });
+
+  it('given reminders notified in the app, when the device signs out, then it stops and nothing is remembered', async () => {
+    // Arrange
+    const clock = new FakeClock(new Date(NOW));
+    const memory = new MemoryMarks();
+    const notifier = new RecordingNotifier();
+    const { timer, timers } = fakeTimer();
+    const { events } = eventsOf(() => [reminder('a|k|1', NOW - MINUTE), reminder('b|k|1', NOW + 10 * MINUTE)]);
+    const reminders = new InAppReminders({ events, notifier, memory: () => Promise.resolve(memory), clock, timer });
+    await reminders.start();
+
+    // Act
+    await reminders.forget();
+
+    // Assert
+    expect(memory.marks.size).toBe(0);
+    expect(timers.every((each) => each.cancelled)).toBe(true);
+  });
+});
+
 describe('RecordStoreReminderMemory', () => {
   it('given marks saved in the device’s settings, when they are loaded again, then they come back; an unreadable value reads as none', async () => {
     // Arrange

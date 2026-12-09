@@ -199,6 +199,13 @@ export class InAppReminders {
     this.cancel = null;
   }
 
+  /** The device signs out (UC-06): it stops, and forgets what it notified, the account's events with it. */
+  async forget(): Promise<void> {
+    this.stop();
+    await this.checking.catch(() => undefined);
+    await (await this.options.memory()).save(new Map());
+  }
+
   /** Whether it was started and not stopped since: a stop during a check sets no timer after it. */
   private isRunning(): boolean {
     return this.running;
@@ -306,6 +313,27 @@ export class SystemReminders {
 
   plan(): Promise<void> {
     const next = this.planning.then(() => this.planNow());
+    this.planning = next.catch(() => undefined);
+    return next;
+  }
+
+  /**
+   * The device signs out (UC-06): the reminders still to come are cancelled, so no title of the account's shows after
+   * it, and nothing of them is remembered.
+   */
+  forget(): Promise<void> {
+    const next = this.planning.then(async () => {
+      const now = this.clock.now().getTime();
+      const memory = await this.options.memory();
+      const marks = await memory.load();
+      const ids = [...marks.values()]
+        .filter((mark) => mark.at > now && mark.id !== undefined)
+        .map((mark) => mark.id ?? 0);
+      if (ids.length > 0) {
+        await this.options.scheduler.cancel(ids);
+      }
+      await memory.save(new Map());
+    });
     this.planning = next.catch(() => undefined);
     return next;
   }
