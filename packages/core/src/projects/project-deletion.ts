@@ -128,10 +128,12 @@ export interface GroupRecord {
   deletedAt: number | null;
 }
 
-/** A project's records: its own, and its columns', views' and issue counter's. */
+/** A project's records: its own, its columns', views' and issue counter's, and its work items' and milestones'. */
 export interface TrashGroup {
   project: GroupRecord & { inbox: boolean };
   members: GroupRecord[];
+  /** Its work items and milestones: none when left out. */
+  workItems?: GroupRecord[];
 }
 
 /**
@@ -147,7 +149,8 @@ export type GroupSettling =
  * is in the Trash whole or out of it whole (UC-31, FR-SY-27). A deletion puts each record in the Trash at the project's
  * deletion time T with T as its mark (project-records.ts); it reaches other devices one record at a time, in any order.
  *
- * - The Inbox is never in the Trash (FR-PJ-03): any of its records there comes out.
+ * - The Inbox is never in the Trash (FR-PJ-03): any of its own records there comes out. Its work items and milestones
+ *   are deleted on their own (UC-50), never with it, so they stay where they are.
  * - The project out of the Trash with its mark T, and members in the Trash at T: a change to the project won over its
  *   deletion (FR-SY-27). The members come back with it.
  * - The project in the Trash at T, and a member out of it with the mark T: a change to that member won over the
@@ -158,11 +161,12 @@ export type GroupSettling =
  * Before the whole deletion arrived, a device never brings anything back: the project out of the Trash has not got the
  * mark yet, and a member out of it has not either. Null when nothing is to change.
  */
-export function settleTrashGroup({ project, members }: TrashGroup): GroupSettling | null {
+export function settleTrashGroup({ project, members: own, workItems = [] }: TrashGroup): GroupSettling | null {
   if (project.inbox) {
-    const ids = [project, ...members].filter((record) => record.trashedAt !== null).map((record) => record.itemId);
+    const ids = [project, ...own].filter((record) => record.trashedAt !== null).map((record) => record.itemId);
     return ids.length === 0 ? null : { action: 'restore', project: project.trashedAt !== null, at: null, ids };
   }
+  const members = [...own, ...workItems];
   if (project.trashedAt === null) {
     const at = project.deletedAt;
     const ids = members.filter((member) => at !== null && member.trashedAt === at).map((member) => member.itemId);

@@ -406,6 +406,23 @@ describe('WorkItems.tasks and the Inbox (UC-32)', () => {
     expect(task.links).toEqual([{ noteId, path: 'Plumbers.md' }]);
   });
 
+  it('given an Inbox task deleted on its own, when the projects settle and sync, then it stays in the Trash (UC-50)', async () => {
+    // Arrange
+    const { laptop } = await setUp();
+    const kept = await laptop.workItems.createTask({ title: 'Call' });
+    const deleted = await laptop.workItems.createTask({ title: 'Bank' });
+    await laptop.workItems.deleteTask(deleted.id);
+
+    // Act
+    const settled = await laptop.projects.settle();
+    await laptop.engine.sync();
+
+    // Assert
+    expect(settled).toBe(0);
+    expect((await laptop.workItems.tasks('inbox')).map((task) => task.id)).toEqual([kept.id]);
+    expect((await laptop.workItems.trashEntries()).map((entry) => entry.id)).toEqual([deleted.id]);
+  });
+
   it('given the last column changed by a reorder, when told, then the tasks keep their state until UC-34', async () => {
     // Arrange
     const { laptop } = await setUp();

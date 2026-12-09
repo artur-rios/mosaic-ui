@@ -29,6 +29,33 @@ describe('settleTrashGroup', () => {
     ).toEqual({ action: 'restore', project: true, at: null, ids: ['p', 'c'] });
   });
 
+  it('given the Inbox with work items deleted on their own, when settled, then they stay in the Trash', () => {
+    expect(
+      settleTrashGroup({
+        project: { ...record('p', null), inbox: true },
+        members: [record('c', null)],
+        workItems: [record('t', T), record('u', null)],
+      }),
+    ).toBeNull();
+    expect(
+      settleTrashGroup({
+        project: { ...record('p', T), inbox: true },
+        members: [record('c', null)],
+        workItems: [record('t', T)],
+      }),
+    ).toEqual({ action: 'restore', project: true, at: null, ids: ['p'] });
+  });
+
+  it('given a project deleted with its work items, when one of them is changed meanwhile, then the whole project comes back', () => {
+    expect(
+      settleTrashGroup({
+        project: { ...record('p', T, T), inbox: false },
+        members: [record('c', T, T)],
+        workItems: [record('t', null, T), record('u', T, T)],
+      }),
+    ).toEqual({ action: 'restore', project: true, at: T, ids: ['p', 'c', 'u'] });
+  });
+
   it('given the project out of the Trash with its deletion mark and members in it at that time, when settled, then they come back', () => {
     expect(
       settleTrashGroup({
