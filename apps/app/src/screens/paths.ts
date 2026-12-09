@@ -49,6 +49,12 @@ export const DRAWING_PATH = '/drawing';
 /** The vault's drawings (UC-38, FR-TD-08: the dashboard links to them), each opening in the canvas. */
 export const DRAWINGS_PATH = '/drawings';
 
+/**
+ * The calendar (UC-40, FR-CA-01; FR-TD-08: the dashboard links to it): its view in `?view=` (month, week, day or
+ * agenda) and its day in `?date=` (YYYY-MM-DD), today when absent.
+ */
+export const CALENDAR_PATH = '/calendar';
+
 /** The canvas route of the drawing at a vault path. */
 export function drawingPathOf(path: string): string {
   return `${DRAWING_PATH}?${new URLSearchParams({ path }).toString()}`;

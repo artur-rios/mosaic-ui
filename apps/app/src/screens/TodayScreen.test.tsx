@@ -7,7 +7,7 @@ import { createStore } from 'zustand/vanilla';
 
 import type { HomeState } from '../stores/home-store';
 import type { TodayProblem, TodayState } from '../stores/today-store';
-import { DRAWINGS_PATH, PROJECTS_PATH, projectTaskPathOf, VAULT_HOME_PATH } from './paths';
+import { CALENDAR_PATH, DRAWINGS_PATH, PROJECTS_PATH, projectTaskPathOf, VAULT_HOME_PATH } from './paths';
 import { TodayScreen } from './TodayScreen';
 
 // UC-38 on screen: the dashboard's sections, each a headed region; the due tasks, the overdue marked in words, each
@@ -110,6 +110,7 @@ function show({
       { path: `${PROJECTS_PATH}/:key`, element: <h1>Board</h1> },
       { path: PROJECTS_PATH, element: <h1>Projects</h1> },
       { path: DRAWINGS_PATH, element: <h1>Drawings</h1> },
+      { path: CALENDAR_PATH, element: <h1>Calendar</h1> },
     ],
     { initialEntries: [VAULT_HOME_PATH] },
   );
@@ -357,6 +358,7 @@ describe('TodayScreen (UC-38)', () => {
   });
 
   it.each([
+    ['Calendar', CALENDAR_PATH],
     ['Boards', PROJECTS_PATH],
     ['Drawings', DRAWINGS_PATH],
   ])('given the links, when %s is followed, then it opens', async (name, path) => {

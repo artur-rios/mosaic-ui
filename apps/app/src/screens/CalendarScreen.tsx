@@ -1,0 +1,592 @@
+import { shiftDate, type CalendarEntry } from '@mosaic/core';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
+import { Link } from 'react-router';
+import { useStore } from 'zustand';
+import type { StoreApi } from 'zustand/vanilla';
+
+import { lanesOf, minutesOf, WORK_ITEM_MINUTES } from '../calendar/layout';
+import {
+  CALENDAR_VIEWS,
+  dayLabel,
+  daysBetweenInclusive,
+  monthWeeks,
+  periodOf,
+  periodTitle,
+  stepPeriod,
+  weekdayName,
+  type CalendarView,
+} from '../calendar/periods';
+import type { CalendarState } from '../stores/calendar-store';
+import { projectTaskPathOf } from './paths';
+
+/** How many entries a day of the month shows before "+N more", which opens the day. */
+export const MONTH_DAY_ENTRIES = 3;
+
+const VIEW_NAMES: Record<CalendarView, string> = { month: 'Month', week: 'Week', day: 'Day', agenda: 'Agenda' };
+
+/** What the previous and next controls move by, in their names. */
+const STEP_NAMES: Record<CalendarView, string> = { month: 'month', week: 'week', day: 'day', agenda: '31 days' };
+
+/**
+ * Each kind of entry in words, for every reader: the color says it too, never alone. A work item is a task (an issue's
+ * comes with UC-61); UC-41 and UC-43 name theirs here.
+ */
+const KIND_NAMES: Record<CalendarEntry['kind'], string> = { 'work-item': 'Task' };
+
+/** Where following an entry goes (AF-02): a work item opens in its dialog on its board (UC-33; an issue's, UC-62). */
+function pathOf(entry: CalendarEntry): string {
+  return projectTaskPathOf(entry.project.key, entry.id);
+}
+
+/** An entry's accessible name: its kind, title, project, time and done state (UC-40, never by color alone). */
+export function entryLabel(entry: CalendarEntry): string {
+  return [
+    `${KIND_NAMES[entry.kind]}: ${entry.title}`,
+    entry.project.name,
+    entry.time === null ? 'all day' : `at ${entry.time}`,
+    entry.done ? 'done' : 'open',
+  ].join(', ');
+}
+
+/**
+ * An entry of the calendar, in its kind's color (a work item's fixed color, muted and struck through when done; events
+ * with UC-41 and UC-43), the whole a link to it: its time when `withTime`, its title and its project.
+ */
+function EntryLink({ entry, withTime }: { entry: CalendarEntry; withTime: boolean }) {
+  const classes = ['calendar-entry', `calendar-entry-${entry.kind}`, ...(entry.done ? ['calendar-entry-done'] : [])];
+  return (
+    <Link to={pathOf(entry)} className={classes.join(' ')} aria-label={entryLabel(entry)}>
+      {withTime ? <span className="calendar-entry-time">{entry.time ?? 'All day'}</span> : null}
+      {entry.done ? (
+        <span className="calendar-entry-mark" aria-hidden="true">
+          ✓
+        </span>
+      ) : null}
+      <span className="calendar-entry-title">{entry.title}</span>
+      <span className="calendar-entry-project">{entry.project.name}</span>
+    </Link>
+  );
+}
+
+/** The entries of each day, by day. */
+function byDay(entries: readonly CalendarEntry[]): Map<string, CalendarEntry[]> {
+  const days = new Map<string, CalendarEntry[]>();
+  for (const entry of entries) {
+    days.set(entry.date, [...(days.get(entry.date) ?? []), entry]);
+  }
+  return days;
+}
+
+/** A day's accessible name: the day, whether it is today, and how many entries it has. */
+function dayName(date: string, today: string, count: number): string {
+  return [
+    dayLabel(date),
+    ...(date === today ? ['today'] : []),
+    count === 0 ? 'nothing on the calendar' : `${String(count)} ${count === 1 ? 'entry' : 'entries'}`,
+  ].join(', ');
+}
+
+/** What every view gets: the days' entries, today, the day that takes the keyboard, and what moves it. */
+interface ViewProps {
+  date: string;
+  today: string;
+  entries: Map<string, CalendarEntry[]>;
+  /** The day reached by Tab: the others are reached by the arrow keys. */
+  active: string;
+  onDayKey: (event: KeyboardEvent, date: string) => void;
+  onFocusDay: (date: string) => void;
+  onOpenDay: (date: string) => void;
+}
+
+/**
+ * The month (FR-CA-01): its weeks from Monday, as a grid of days, today marked; a day with more than 3 entries shows 2
+ * and "+N more", which opens the day.
+ */
+function MonthView({ date, today, entries, active, onDayKey, onFocusDay, onOpenDay }: ViewProps) {
+  const weeks = monthWeeks(date);
+  const month = date.slice(0, 7);
+  return (
+    <table role="grid" className="calendar-month" aria-labelledby="calendar-period">
+      <thead>
+        <tr>
+          {(weeks[0] ?? []).map((day) => (
+            <th key={day} scope="col" abbr={dayLabel(day).split(',')[0]}>
+              {weekdayName(day)}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {weeks.map((week) => (
+          <tr key={week[0]}>
+            {week.map((day) => {
+              const listed = entries.get(day) ?? [];
+              const shown = listed.length > MONTH_DAY_ENTRIES ? listed.slice(0, MONTH_DAY_ENTRIES - 1) : listed;
+              const more = listed.length - shown.length;
+              const classes = [
+                'calendar-day',
+                ...(day === today ? ['calendar-today'] : []),
+                ...(day.slice(0, 7) === month ? [] : ['calendar-day-outside']),
+              ];
+              return (
+                <td
+                  key={day}
+                  role="gridcell"
+                  data-date={day}
+                  className={classes.join(' ')}
+                  tabIndex={day === active ? 0 : -1}
+                  aria-label={dayName(day, today, listed.length)}
+                  {...(day === today ? { 'aria-current': 'date' as const } : {})}
+                  onKeyDown={(event) => {
+                    onDayKey(event, day);
+                  }}
+                  onFocus={(event) => {
+                    if (event.target === event.currentTarget) {
+                      onFocusDay(day);
+                    }
+                  }}
+                >
+                  <span className="calendar-day-number" aria-hidden="true">
+                    {Number(day.slice(8))}
+                  </span>
+                  {shown.length === 0 ? null : (
+                    <ul className="calendar-entries">
+                      {shown.map((entry) => (
+                        <li key={`${entry.kind}:${entry.id}`}>
+                          <EntryLink entry={entry} withTime={false} />
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {more === 0 ? null : (
+                    <button
+                      type="button"
+                      className="calendar-more"
+                      aria-label={`${String(more)} more on ${dayLabel(day)}`}
+                      onClick={() => {
+                        onOpenDay(day);
+                      }}
+                    >
+                      +{more} more
+                    </button>
+                  )}
+                </td>
+              );
+            })}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+/** The hours of the week and day views, for every reader but those of the screen: each entry says its time. */
+function HourAxis() {
+  return (
+    <div className="calendar-axis" aria-hidden="true">
+      <div className="calendar-axis-head" />
+      <div className="calendar-axis-all-day">All day</div>
+      <ol className="calendar-axis-hours">
+        {Array.from({ length: 24 }, (_, hour) => (
+          <li key={hour}>{`${String(hour).padStart(2, '0')}:00`}</li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
+/**
+ * The week or the day (FR-CA-01): a column per day, today marked, its name opening the day; above the hours, the all-day
+ * row, where an entry without a time sits; then the hours, where an entry at a time sits at it, beside those whose
+ * times overlap it.
+ */
+function TimeGridView({
+  days,
+  today,
+  entries,
+  active,
+  onDayKey,
+  onFocusDay,
+  onOpenDay,
+}: ViewProps & { days: string[] }) {
+  const scroller = useRef<HTMLDivElement>(null);
+  const allDayRows = Math.max(1, ...days.map((day) => (entries.get(day) ?? []).filter((e) => e.time === null).length));
+  // The hours open at 07:00, where a day's entries usually start.
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    const hours = element?.querySelector<HTMLElement>('.calendar-hours');
+    if (element !== null && hours !== null && hours !== undefined) {
+      element.scrollTop = hours.offsetTop + (hours.offsetHeight / 24) * 7;
+    }
+  }, []);
+  return (
+    <div
+      ref={scroller}
+      className="calendar-time-grid"
+      style={{ '--calendar-days': days.length, '--calendar-all-day-rows': allDayRows } as CSSProperties}
+    >
+      <HourAxis />
+      <div role="grid" className="calendar-columns" aria-labelledby="calendar-period">
+        <div role="row" className="calendar-columns-row">
+          {days.map((day) => {
+            const listed = entries.get(day) ?? [];
+            const allDay = listed.filter((entry) => entry.time === null);
+            const timed = lanesOf(
+              listed.flatMap((entry) =>
+                entry.time === null
+                  ? []
+                  : [{ entry, start: minutesOf(entry.time), end: minutesOf(entry.time) + WORK_ITEM_MINUTES }],
+              ),
+            );
+            return (
+              <div
+                key={day}
+                role="gridcell"
+                data-date={day}
+                className={day === today ? 'calendar-column calendar-today' : 'calendar-column'}
+                tabIndex={day === active ? 0 : -1}
+                aria-label={dayName(day, today, listed.length)}
+                {...(day === today ? { 'aria-current': 'date' as const } : {})}
+                onKeyDown={(event) => {
+                  onDayKey(event, day);
+                }}
+                onFocus={(event) => {
+                  if (event.target === event.currentTarget) {
+                    onFocusDay(day);
+                  }
+                }}
+              >
+                <button
+                  type="button"
+                  className="calendar-column-head"
+                  tabIndex={-1}
+                  aria-label={`Open ${dayLabel(day)}`}
+                  onClick={() => {
+                    onOpenDay(day);
+                  }}
+                >
+                  <span>{weekdayName(day)}</span> <span className="calendar-day-number">{Number(day.slice(8))}</span>
+                </button>
+                <ul className="calendar-all-day" aria-label="All day">
+                  {allDay.map((entry) => (
+                    <li key={`${entry.kind}:${entry.id}`}>
+                      <EntryLink entry={entry} withTime={false} />
+                    </li>
+                  ))}
+                </ul>
+                <ol className="calendar-hours" aria-label="By time">
+                  {timed.map(({ item, lane, lanes }) => (
+                    <li
+                      key={`${item.entry.kind}:${item.entry.id}`}
+                      className="calendar-timed"
+                      style={{
+                        top: `${String((item.start / 1440) * 100)}%`,
+                        height: `${String(((Math.min(item.end, 1440) - item.start) / 1440) * 100)}%`,
+                        left: `${String((lane / lanes) * 100)}%`,
+                        width: `${String(100 / lanes)}%`,
+                      }}
+                    >
+                      <EntryLink entry={item.entry} withTime />
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The agenda (FR-CA-01): the coming entries from its first day through the next 30 days, grouped by day, the days
+ * without any left out, today marked.
+ */
+function AgendaView({ days, today, entries, active, onDayKey, onFocusDay }: ViewProps & { days: string[] }) {
+  const listed = days.filter((day) => (entries.get(day) ?? []).length > 0);
+  if (listed.length === 0) {
+    return <p className="calendar-agenda-empty">Nothing is on the calendar in these days.</p>;
+  }
+  return (
+    <ol className="calendar-agenda" aria-labelledby="calendar-period">
+      {listed.map((day) => {
+        const items = entries.get(day) ?? [];
+        return (
+          <li
+            key={day}
+            data-date={day}
+            className={day === today ? 'calendar-agenda-day calendar-today' : 'calendar-agenda-day'}
+            tabIndex={day === active ? 0 : -1}
+            aria-label={dayName(day, today, items.length)}
+            {...(day === today ? { 'aria-current': 'date' as const } : {})}
+            onKeyDown={(event) => {
+              onDayKey(event, day);
+            }}
+            onFocus={(event) => {
+              if (event.target === event.currentTarget) {
+                onFocusDay(day);
+              }
+            }}
+          >
+            <h3>
+              {dayLabel(day)}
+              {day === today ? <span className="calendar-today-mark"> · Today</span> : null}
+            </h3>
+            <ul className="calendar-entries">
+              {items.map((entry) => (
+                <li key={`${entry.kind}:${entry.id}`}>
+                  <EntryLink entry={entry} withTime />
+                </li>
+              ))}
+            </ul>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+/**
+ * The day a key moves to from `date` in `view` (keyboard navigation between days): the arrow keys a day on either side,
+ * or a week up and down, Home and End the week's first and last day; in the agenda, the listed day before or after, or
+ * the first and last. Null for any other key.
+ */
+function dayMovedTo(key: string, view: CalendarView, date: string, listed: readonly string[]): string | null {
+  if (view === 'agenda') {
+    const at = listed.indexOf(date);
+    const moves: Record<string, number> = {
+      ArrowUp: at - 1,
+      ArrowLeft: at - 1,
+      ArrowDown: at + 1,
+      ArrowRight: at + 1,
+      Home: 0,
+      End: listed.length - 1,
+    };
+    const to = moves[key];
+    return to === undefined ? null : (listed[Math.max(0, Math.min(to, listed.length - 1))] ?? null);
+  }
+  const weekday = (new Date(`${date}T12:00:00.000Z`).getUTCDay() + 6) % 7;
+  const moves: Record<string, number> = {
+    ArrowLeft: -1,
+    ArrowRight: 1,
+    ArrowUp: -7,
+    ArrowDown: 7,
+    Home: -weekday,
+    End: 6 - weekday,
+  };
+  const by = moves[key];
+  return by === undefined ? null : shiftDate(date, by);
+}
+
+export interface CalendarScreenProps {
+  store: StoreApi<CalendarState>;
+  /** The view the address names (`?view=`). */
+  view: CalendarView;
+  /** The day the address names (`?date=`); null for today, which follows the device's calendar. */
+  date: string | null;
+  /** Shows another view or period, in the address, so reloading and going back keep it; a null date is today. */
+  onNavigate: (view: CalendarView, date: string | null) => void;
+}
+
+/**
+ * The calendar (UC-40, FR-CA-01): month, week, day and agenda views of what is on each day, with the previous, next and
+ * today controls; the view and period are in the address. Each entry is of a kind, in its kind's color and said in its
+ * accessible name: the work items with a due date on that date (FR-CA-06), opening in their dialog on their board
+ * (AF-02). Mosaic's events and the occurrences of the repeating ones (UC-41, FR-CA-05) and the subscribed calendars'
+ * events (UC-43, AF-01) are added as kinds of entry beside them, in every view at once.
+ *
+ * The days are a grid (a list in the agenda) that the arrow keys move through, Home and End to the week's ends, Page Up
+ * and Page Down to the period before and after, and Enter opens the day. The entries are read when the days are shown,
+ * after each sync, and today follows the device's calendar as the dashboard does (UC-38 AF-03).
+ */
+export function CalendarScreen({ store, view, date, onNavigate }: CalendarScreenProps) {
+  const available = useStore(store, (state) => state.available);
+  const today = useStore(store, (state) => state.today);
+  const entries = useStore(store, (state) => state.entries);
+  const loadProblem = useStore(store, (state) => state.loadProblem);
+  const show = useStore(store, (state) => state.show);
+  const checkDay = useStore(store, (state) => state.checkDay);
+  const watchDay = useStore(store, (state) => state.watchDay);
+  const shown = date ?? today;
+  const { from, to } = periodOf(view, shown);
+  const [focused, setFocused] = useState<string | null>(null);
+  /** The day the keyboard moved to, which takes the focus once drawn. */
+  const moving = useRef<string | null>(null);
+  const body = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    void show(from, to);
+  }, [show, from, to]);
+
+  useEffect(() => {
+    checkDay();
+    const stop = watchDay();
+    const check = () => {
+      if (document.visibilityState === 'visible') {
+        checkDay();
+      }
+    };
+    document.addEventListener('visibilitychange', check);
+    window.addEventListener('focus', check);
+    return () => {
+      stop();
+      document.removeEventListener('visibilitychange', check);
+      window.removeEventListener('focus', check);
+    };
+  }, [checkDay, watchDay]);
+
+  const days = daysBetweenInclusive(from, to);
+  const dayEntries = byDay((entries ?? []).filter((entry) => from <= entry.date && entry.date <= to));
+  const listed = view === 'agenda' ? days.filter((day) => (dayEntries.get(day) ?? []).length > 0) : days;
+  const reachable = (day: string | null) => day !== null && listed.includes(day);
+  const active = [focused, shown, today].find(reachable) ?? listed[0] ?? shown;
+
+  // A day reached by the keyboard takes the focus once its period is drawn, this one or the one it moved to; when it is
+  // not listed there (an agenda's day without entries), the day Tab reaches does.
+  useEffect(() => {
+    const target = moving.current;
+    if (target === null || !days.includes(target)) {
+      return;
+    }
+    moving.current = null;
+    const cell =
+      body.current?.querySelector<HTMLElement>(`[data-date="${target}"]`) ??
+      body.current?.querySelector<HTMLElement>('[data-date][tabindex="0"]');
+    cell?.focus();
+  });
+
+  const go = (step: 1 | -1) => {
+    onNavigate(view, stepPeriod(view, shown, step));
+  };
+  const onDayKey = (event: KeyboardEvent, day: string) => {
+    if (event.target !== event.currentTarget) {
+      return;
+    }
+    if (event.key === 'PageUp' || event.key === 'PageDown') {
+      event.preventDefault();
+      const moved = stepPeriod(view, shown, event.key === 'PageUp' ? -1 : 1);
+      moving.current = moved;
+      setFocused(moved);
+      onNavigate(view, moved);
+      return;
+    }
+    if (event.key === 'Enter' && view !== 'day' && view !== 'agenda') {
+      event.preventDefault();
+      onNavigate('day', day);
+      return;
+    }
+    const to_ = dayMovedTo(event.key, view, day, listed);
+    if (to_ === null) {
+      return;
+    }
+    event.preventDefault();
+    moving.current = to_;
+    setFocused(to_);
+    if (!days.includes(to_)) {
+      onNavigate(view, to_);
+    }
+  };
+
+  if (!available) {
+    return (
+      <section aria-labelledby="calendar-heading" className="calendar">
+        <h1 id="calendar-heading">Calendar</h1>
+        <p>The calendar needs a vault: sign in to a server and create or unlock it.</p>
+      </section>
+    );
+  }
+
+  const viewProps: ViewProps = {
+    date: shown,
+    today,
+    entries: dayEntries,
+    active,
+    onDayKey,
+    onFocusDay: setFocused,
+    onOpenDay: (day) => {
+      onNavigate('day', day);
+    },
+  };
+  let content: ReactNode;
+  if (view === 'month') {
+    content = <MonthView {...viewProps} />;
+  } else if (view === 'agenda') {
+    content = <AgendaView {...viewProps} days={days} />;
+  } else {
+    content = <TimeGridView key={view} {...viewProps} days={days} />;
+  }
+  return (
+    <section aria-labelledby="calendar-heading" className="calendar">
+      <h1 id="calendar-heading">Calendar</h1>
+      <div className="calendar-toolbar">
+        <div role="group" aria-label="Period" className="calendar-steps">
+          <button
+            type="button"
+            aria-label={`Previous ${STEP_NAMES[view]}`}
+            onClick={() => {
+              go(-1);
+            }}
+          >
+            ‹
+          </button>
+          <button
+            type="button"
+            aria-pressed={date === null}
+            onClick={() => {
+              setFocused(null);
+              onNavigate(view, null);
+            }}
+          >
+            Today
+          </button>
+          <button
+            type="button"
+            aria-label={`Next ${STEP_NAMES[view]}`}
+            onClick={() => {
+              go(1);
+            }}
+          >
+            ›
+          </button>
+        </div>
+        <h2 id="calendar-period" aria-live="polite">
+          {periodTitle(view, shown)}
+        </h2>
+        <div role="group" aria-label="View" className="calendar-views">
+          {CALENDAR_VIEWS.map((each) => (
+            <button
+              key={each}
+              type="button"
+              aria-pressed={each === view}
+              onClick={() => {
+                onNavigate(each, date);
+              }}
+            >
+              {VIEW_NAMES[each]}
+            </button>
+          ))}
+        </div>
+      </div>
+      {loadProblem === null ? null : (
+        <p role="alert">
+          {loadProblem.kind === 'locked'
+            ? "The vault's keys are not on this device: unlock the vault to see the calendar."
+            : 'The calendar cannot be read right now. Try again.'}
+        </p>
+      )}
+      {entries === null && loadProblem === null ? <p role="status">Reading the calendar…</p> : null}
+      <div ref={body} className={`calendar-body calendar-body-${view}`}>
+        {content}
+      </div>
+    </section>
+  );
+}

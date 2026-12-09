@@ -7,7 +7,7 @@ import type { StoreApi } from 'zustand/vanilla';
 import type { HomeState } from '../stores/home-store';
 import type { TodayState } from '../stores/today-store';
 import { DeviceStatus, HomeScreen } from './HomeScreen';
-import { DRAWINGS_PATH, PROJECTS_PATH, projectTaskPathOf } from './paths';
+import { CALENDAR_PATH, DRAWINGS_PATH, PROJECTS_PATH, projectTaskPathOf } from './paths';
 import { shortDay } from './TaskForm';
 
 // The app speaks English: its dates read the same on every device. Today's date is a day of the calendar, in no time
@@ -159,8 +159,8 @@ export interface TodayScreenProps {
  *   action (FR-TD-04), which is what a clear day offers (AF-01);
  * - today's events (FR-TD-06) go after those, with UC-41 and UC-43;
  * - the notes, pinned and recent, and a new note (FR-TD-07);
- * - the links (FR-TD-08), where UC-40 adds the calendar and UC-45 the Pomodoro view, and the Focus button goes beside
- *   the heading (FR-TD-09);
+ * - the links (FR-TD-08): the calendar (UC-40), the boards and the drawings, where UC-45 adds the Pomodoro view, and
+ *   the Focus button goes beside the heading (FR-TD-09);
  * - this device's version, server and data.
  *
  * The lists are read when it opens, after each sync, and again when the day changes while it is open (AF-03): at the
@@ -283,6 +283,7 @@ export function TodayScreen({ store, home, version, onOpenNote, onNewNote }: Tod
             </section>
           )}
           <nav aria-label="Go to" className="today-links">
+            <Link to={CALENDAR_PATH}>Calendar</Link>
             <Link to={PROJECTS_PATH}>Boards</Link>
             <Link to={DRAWINGS_PATH}>Drawings</Link>
           </nav>

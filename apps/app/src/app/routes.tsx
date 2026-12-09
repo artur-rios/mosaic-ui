@@ -5,6 +5,7 @@ import { useStore } from 'zustand';
 import { AccountScreen } from '../screens/AccountScreen';
 import { AddDeviceScreen } from '../screens/AddDeviceScreen';
 import { BoardScreen } from '../screens/BoardScreen';
+import { CalendarScreen } from '../screens/CalendarScreen';
 import { CLOSE_ACCOUNT_PATH, CloseAccountScreen } from '../screens/CloseAccountScreen';
 import { DevicesScreen } from '../screens/DevicesScreen';
 import { DrawingScreen } from '../screens/DrawingScreen';
@@ -19,6 +20,7 @@ import { ProjectsScreen } from '../screens/ProjectsScreen';
 import {
   ACCOUNT_PATH,
   ADD_DEVICE_PATH,
+  CALENDAR_PATH,
   CHANGE_PASSPHRASE_PATH,
   DEVICES_PATH,
   DRAWING_PATH,
@@ -48,6 +50,7 @@ import { TodayScreen } from '../screens/TodayScreen';
 import { TrashScreen } from '../screens/TrashScreen';
 import { RecoverVaultScreen } from '../screens/RecoverVaultScreen';
 import { VaultSetupScreen } from '../screens/VaultSetupScreen';
+import { parseCalendarDate, parseCalendarView, type CalendarView } from '../calendar/periods';
 import { useAppContext } from './context';
 import { Layout } from './Layout';
 
@@ -262,6 +265,30 @@ function TaskLinkRoute() {
   return <TaskLinkScreen store={stores.taskLink} taskId={id} onFound={onFound} />;
 }
 
+/**
+ * The calendar (UC-40): its view and its day in the address, `?view=week&date=2026-12-09`, so reloading and going back
+ * keep them; each move between views and periods is a step of the history. Without a day, it is today's period, which
+ * follows the day as it changes.
+ */
+function CalendarRoute() {
+  const { stores } = useAppContext();
+  const [params, setParams] = useSearchParams();
+  const onNavigate = useCallback(
+    (view: CalendarView, date: string | null) => {
+      setParams(date === null ? { view } : { view, date });
+    },
+    [setParams],
+  );
+  return (
+    <CalendarScreen
+      store={stores.calendar}
+      view={parseCalendarView(params.get('view'))}
+      date={parseCalendarDate(params.get('date'))}
+      onNavigate={onNavigate}
+    />
+  );
+}
+
 function TrashRoute() {
   const { stores } = useAppContext();
   return <TrashScreen store={stores.trash} />;
@@ -298,6 +325,7 @@ export const appRoutes: RouteObject[] = [
       { path: NOTES_PATH, element: <NotesRoute /> },
       { path: DRAWING_PATH, element: <DrawingRoute /> },
       { path: DRAWINGS_PATH, element: <DrawingsRoute /> },
+      { path: CALENDAR_PATH, element: <CalendarRoute /> },
       { path: PROJECTS_PATH, element: <ProjectsRoute /> },
       { path: `${PROJECTS_PATH}/:key`, element: <BoardRoute /> },
       { path: `${TASKS_PATH}/:id`, element: <TaskLinkRoute /> },

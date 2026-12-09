@@ -11,6 +11,7 @@ import { createImageExportStore } from '../stores/image-export-store';
 import { createNotesStore } from '../stores/notes-store';
 import { createProjectsStore } from '../stores/projects-store';
 import { createBoardStore } from '../stores/board-store';
+import { createCalendarStore } from '../stores/calendar-store';
 import { createTaskEditStore } from '../stores/task-edit-store';
 import { createTaskLinkStore } from '../stores/task-link-store';
 import { createTaskStore } from '../stores/task-store';
@@ -227,6 +228,8 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
   });
   // The vault's drawings, which the dashboard links to (FR-TD-08).
   const drawings = createDrawingsStore({ notes: services.notes, sync: services.sync });
+  // The calendar (UC-40), which the dashboard links to: read again whenever a sync brought other devices' changes.
+  const calendar = createCalendarStore({ calendar: services.calendar, sync: services.sync });
   // The vault's search (UC-22): the web version's covers only the notes the browser has downloaded (AF-02).
   const search = createSearchStore({ notes: services.notes, web: services.platform === 'web' });
   // Once the device holds no session, the sign-in screens start over rather than lead on to the vault as they did.
@@ -251,6 +254,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     taskEdit.getState().close();
     today.getState().forget();
     drawings.getState().forget();
+    calendar.getState().forget();
   }
   // A renewal that finds the session ended (UC-05 AF-01, AF-02), or the server saying live that another device removed
   // this one (UC-14 step 5) or closed the account (UC-08 step 5), asks to sign in again, saying why.
@@ -317,6 +321,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
       taskLink,
       today,
       drawings,
+      calendar,
     },
   };
 }

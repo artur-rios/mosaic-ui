@@ -6,6 +6,11 @@
   --mosaic-muted: #5b6478;
   --mosaic-accent: #2f7f77;
   --mosaic-border: #d9d2c3;
+  /* The calendar's kinds of entry (UC-40), each in one color, said in words too: Mosaic's events (UC-41) in the
+     accent, the work items in a second fixed color, done ones muted; a subscribed calendar (UC-43) in its own. */
+  --calendar-event: #2f7f77;
+  --calendar-work-item: #8a4fb0;
+  --calendar-done: #5b6478;
   font-family:
     system-ui,
     -apple-system,
@@ -22,6 +27,9 @@
   --mosaic-muted: #aab1c2;
   --mosaic-accent: #6cc9bf;
   --mosaic-border: #33405f;
+  --calendar-event: #6cc9bf;
+  --calendar-work-item: #c9a2e6;
+  --calendar-done: #aab1c2;
 }
 
 * {
@@ -1223,4 +1231,273 @@ button:disabled {
 
 .today-device p {
   margin: 0.25rem 0;
+}
+
+/* The calendar (UC-40): wider than the other screens, its toolbar above the month, week, day or agenda. */
+.shell-main:has(.calendar) {
+  max-width: 72rem;
+}
+
+.calendar h1 {
+  margin-bottom: 0.5rem;
+}
+
+.calendar-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1rem;
+  margin-bottom: 0.75rem;
+}
+
+.calendar-toolbar h2 {
+  flex: 1;
+  margin: 0;
+  font-size: 1.2rem;
+}
+
+.calendar-steps,
+.calendar-views {
+  display: flex;
+  gap: 0.25rem;
+}
+
+.calendar-views button[aria-pressed='true'],
+.calendar-steps button[aria-pressed='true'] {
+  border-color: var(--mosaic-accent);
+  font-weight: 700;
+}
+
+.calendar-today .calendar-day-number {
+  background: var(--mosaic-accent);
+  color: var(--mosaic-surface);
+  border-radius: 999px;
+  padding: 0 0.4rem;
+  font-weight: 700;
+}
+
+.calendar [data-date]:focus-visible {
+  outline: 2px solid var(--mosaic-accent);
+  outline-offset: -2px;
+}
+
+/* An entry: its kind's color at its side and in its background, its text in the theme's; a done one muted, struck
+   through and ticked. A kind sets --calendar-entry-color; a subscribed calendar's entry sets it to its own color. */
+.calendar-entry {
+  --calendar-entry-color: var(--calendar-event);
+  display: flex;
+  align-items: baseline;
+  gap: 0.35rem;
+  min-width: 0;
+  padding: 0.1rem 0.35rem;
+  border-left: 3px solid var(--calendar-entry-color);
+  border-radius: 0.25rem;
+  background: color-mix(in srgb, var(--calendar-entry-color) 14%, var(--mosaic-surface));
+  color: var(--mosaic-text);
+  font-size: 0.85rem;
+  text-decoration: none;
+  overflow: hidden;
+}
+
+.calendar-entry-work-item {
+  --calendar-entry-color: var(--calendar-work-item);
+}
+
+.calendar-entry-done {
+  --calendar-entry-color: var(--calendar-done);
+  color: var(--mosaic-muted);
+}
+
+.calendar-entry-done .calendar-entry-title {
+  text-decoration: line-through;
+}
+
+.calendar-entry-title {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.calendar-entry-time,
+.calendar-entry-project {
+  flex: none;
+  color: var(--mosaic-muted);
+  font-size: 0.8rem;
+}
+
+.calendar-entry-project {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.calendar-entries,
+.calendar-all-day,
+.calendar-agenda,
+.calendar-hours {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.calendar-entries,
+.calendar-all-day {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+/* The month: a grid of days, seven to a week from Monday; the days of the months around it muted. */
+.calendar-month {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  background: var(--mosaic-surface);
+}
+
+.calendar-month th {
+  padding: 0.25rem;
+  color: var(--mosaic-muted);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.calendar-day {
+  height: 7rem;
+  padding: 0.25rem;
+  vertical-align: top;
+  border: 1px solid var(--mosaic-border);
+}
+
+.calendar-day-outside .calendar-day-number {
+  color: var(--mosaic-muted);
+}
+
+.calendar-day-number {
+  display: inline-block;
+  margin-bottom: 0.15rem;
+  font-size: 0.85rem;
+}
+
+.calendar-more {
+  margin-top: 0.15rem;
+  padding: 0 0.25rem;
+  font-size: 0.8rem;
+}
+
+/* The week and the day: the hours' axis beside a column per day, the all-day row above the hours, which scroll. */
+.calendar-time-grid {
+  --calendar-hour: 3rem;
+  --calendar-head: 2.25rem;
+  --calendar-all-day-row: 1.6rem;
+  display: grid;
+  grid-template-columns: 3.5rem 1fr;
+  max-height: 75vh;
+  overflow-y: auto;
+  background: var(--mosaic-surface);
+  border: 1px solid var(--mosaic-border);
+}
+
+.calendar-axis {
+  color: var(--mosaic-muted);
+  font-size: 0.75rem;
+  text-align: right;
+}
+
+.calendar-axis-head {
+  height: var(--calendar-head);
+}
+
+.calendar-axis-all-day {
+  height: calc(var(--calendar-all-day-rows) * var(--calendar-all-day-row) + 0.5rem);
+  padding-right: 0.35rem;
+}
+
+.calendar-axis-hours {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.calendar-axis-hours li {
+  height: var(--calendar-hour);
+  padding-right: 0.35rem;
+  transform: translateY(-0.5em);
+}
+
+.calendar-columns-row {
+  display: grid;
+  grid-template-columns: repeat(var(--calendar-days), minmax(0, 1fr));
+}
+
+.calendar-column {
+  min-width: 0;
+  border-left: 1px solid var(--mosaic-border);
+}
+
+.calendar-column-head {
+  display: block;
+  width: 100%;
+  height: var(--calendar-head);
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+}
+
+.calendar-column .calendar-all-day {
+  height: calc(var(--calendar-all-day-rows) * var(--calendar-all-day-row) + 0.5rem);
+  padding: 0.25rem;
+  border-bottom: 1px solid var(--mosaic-border);
+}
+
+.calendar-hours {
+  position: relative;
+  height: calc(24 * var(--calendar-hour));
+  background: repeating-linear-gradient(
+    to bottom,
+    var(--mosaic-border) 0,
+    var(--mosaic-border) 1px,
+    transparent 1px,
+    transparent var(--calendar-hour)
+  );
+}
+
+.calendar-timed {
+  position: absolute;
+  padding: 0 1px;
+}
+
+.calendar-timed .calendar-entry {
+  height: 100%;
+}
+
+/* The agenda: the days with entries, each headed, its entries under it with their times. */
+.calendar-agenda {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.calendar-agenda-day {
+  padding: 0.5rem 0.75rem;
+  background: var(--mosaic-surface);
+  border: 1px solid var(--mosaic-border);
+  border-radius: 0.5rem;
+}
+
+.calendar-agenda-day h3 {
+  margin: 0 0 0.35rem;
+  font-size: 1rem;
+}
+
+.calendar-today-mark {
+  color: var(--mosaic-accent);
+}
+
+.calendar-agenda .calendar-entry-time {
+  min-width: 3.5rem;
 }
