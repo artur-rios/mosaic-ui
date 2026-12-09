@@ -1,3 +1,10 @@
 {
-  "extends": ["local>artur-rios/yggdrasil//renovate/default"]
+  "extends": ["local>artur-rios/yggdrasil//renovate/default"],
+  "packageRules": [
+    {
+      "description": "TypeScript stays below 7 until typescript-eslint supports it: every typescript-eslint release, 8.75.0 and its canary included, requires typescript >=4.8.4 <6.1.0, so TypeScript 7 cannot be installed beside it and every check fails (#37). Remove this rule once typescript-eslint's peer range admits 7.",
+      "matchPackageNames": ["typescript"],
+      "allowedVersions": "<7"
+    }
+  ]
 }
