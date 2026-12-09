@@ -40,6 +40,7 @@ const task: WorkItemRecord = {
   ],
   recurrence: null,
   plannedFor: '2026-12-08',
+  scheduledFor: '2026-12-11',
 };
 
 const strategy = BUILT_IN_ITEM_KINDS.strategyOf(WORK_ITEM_KIND);
@@ -93,6 +94,7 @@ describe('work-item records (UC-32, the System Requirements Document §4.11)', (
       links: [],
       subtasks: [],
       plannedFor: null,
+      scheduledFor: null,
     };
 
     // Act
@@ -177,6 +179,28 @@ describe('work-item records (UC-32, the System Requirements Document §4.11)', (
 
     // Assert
     expect(read).toEqual({ ...task, plannedFor: null });
+  });
+
+  it('given an occurrence moved on the calendar, when its record is written, then the day its rule gave it is one field (UC-42)', () => {
+    // Act
+    const body = writeWorkItemRecord(task, 1_000);
+
+    // Assert
+    expect(readFieldRecord(body)?.fields.scheduledFor).toEqual({ v: '2026-12-11', t: 1_000 });
+  });
+
+  it('given a record of format 1 written before occurrences remembered their day, when read, then it has none (UC-42)', () => {
+    // Arrange
+    const record = readFieldRecord(writeWorkItemRecord(task, 1_000));
+    const fields = { ...record?.fields };
+    delete fields.scheduledFor;
+    const older = writeFieldRecord({ format: PROJECT_RECORD_FORMAT, fields });
+
+    // Act
+    const read = readWorkItemRecord(older);
+
+    // Assert
+    expect(read).toEqual({ ...task, scheduledFor: null });
   });
 
   it('given a rule this version does not read, or one on an issue, when read, then the work item does not repeat', () => {
@@ -313,6 +337,43 @@ describe('work-item records merged from two devices (FR-SY-06, UC-33 AF-02)', ()
 
     // Assert
     expect(one).toMatchObject({ plannedFor: '2026-12-09', estimate: 2 });
+    expect(other).toEqual(one);
+  });
+
+  it('given a task moved to another day on one device and renamed on another, when merged either way, then both changes are kept (UC-42)', () => {
+    // Arrange
+    const moved = { dueDate: '2026-12-14', startDate: '2026-12-12', scheduledFor: '2026-12-12' };
+    const ours = changeRecord(base, moved, 2_000);
+    const theirs = changeRecord(base, { title: 'Paint the hallway' }, 2_500);
+
+    // Act
+    const one = merged(ours, theirs);
+    const other = merged(theirs, ours);
+
+    // Assert
+    expect(one).toMatchObject({ title: 'Paint the hallway', dueTime: '18:30', ...moved });
+    expect(other).toEqual(one);
+  });
+
+  it('given a task moved to two days on two devices, when merged either way, then the later move wins whole (UC-42)', () => {
+    // Arrange
+    const ours = changeRecord(
+      base,
+      { dueDate: '2026-12-14', startDate: '2026-12-12', scheduledFor: '2026-12-12' },
+      2_000,
+    );
+    const theirs = changeRecord(
+      base,
+      { dueDate: '2026-12-10', startDate: '2026-12-08', scheduledFor: '2026-12-12' },
+      2_500,
+    );
+
+    // Act
+    const one = merged(ours, theirs);
+    const other = merged(theirs, ours);
+
+    // Assert
+    expect(one).toMatchObject({ dueDate: '2026-12-10', startDate: '2026-12-08', scheduledFor: '2026-12-12' });
     expect(other).toEqual(one);
   });
 

@@ -70,6 +70,13 @@ export class TaskDueDateRequiredError extends TaskFieldError {
   }
 }
 
+/** UC-42: a work item without a due date is on no day of the calendar, so it moves to none. */
+export class TaskNotDueError extends TaskFieldError {
+  constructor() {
+    super('task-not-due', 'The task has no due date: set one to put it on the calendar.', 'dueDate');
+  }
+}
+
 /** AF-05: the start date is after the due date. */
 export class TaskStartAfterDueError extends TaskFieldError {
   constructor() {
