@@ -666,6 +666,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - Exporting a drawing while what was just drawn is being saved now exports it as drawn, not as it was last saved.
+- A board's column changes made in quick succession, such as dragging a column right after renaming another, now each
+  take effect in turn: one asked for while another was still being saved was dropped without a word. Leaving a board
+  while its columns are being changed no longer shows that board again in place of the one opened.
 - On the web, adding an attachment, or anything else that lists the vault's files, no longer fails with "The vault
   folder cannot be used right now." while a note is being saved or synced: Chromium lists a file's swap file
   (`<name>.crswap`) while it is written and removes it when the write ends, and the vault now leaves swap files out
