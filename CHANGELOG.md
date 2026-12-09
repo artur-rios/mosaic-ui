@@ -697,6 +697,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   at start; each device notifies each once, and the browser asks its permission when a first reminder is set. The CLI
   gains `mosaic event add|edit|delete|show`, with the form's options as flags and `--occurrence` with `--this` or
   `--series`; `mosaic calendar` lists the events' occurrences (`kind` `event`), and `mosaic trash` the deleted events.
+- Rescheduling a work item on the calendar (UC-42): a work item is dragged onto another day, in the month, a column of
+  the week or the day (its time slots and all-day row included) or a day of the agenda, or moved by Alt and the arrow
+  keys while focused, a day left and right and a week up and down, keeping the focus; its due date becomes that day,
+  its due time stays and its start date moves by as many days, and the calendar says where it went. Done ones move
+  too. It saves and syncs like any edit, so another device shows it there live and a change to another field merges.
+  A repeating task's occurrence moves alone: its rule, and the day every N months keeps, stay as they are, and the
+  occurrence remembers the day its rule gave it, so its next occurrence is the first the rule allows after both that
+  day and the day it was moved to (every 3 days moved a day later stays on its 3-day grid; a Monday task moved to
+  Wednesday comes back the next Monday). A due date changed in the task's form still moves the whole series, as
+  before. Events do not move by dragging: they are changed in their dialog. `mosaic task reschedule <task> <date>`
+  does the same as a drag (`--json`: `{"task","from","changed","synced"}`); a task without a due date exits 2
+  (`task-not-due`).
 
 ### Changed
 
