@@ -169,6 +169,8 @@ const CODE_EXIT: Readonly<Record<string, number>> = {
   'task-already-due': EXIT_CODES.usage,
   'task-already-planned': EXIT_CODES.usage,
   'task-not-planned': EXIT_CODES.usage,
+  'calendar-date-invalid': EXIT_CODES.usage,
+  'calendar-range-invalid': EXIT_CODES.usage,
   'remote-content-key-taken': EXIT_CODES.remoteRefused,
 };
 

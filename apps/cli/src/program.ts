@@ -25,6 +25,7 @@ import { formatRenewSession, renewSession } from './commands/session';
 import { formatSignIn, signIn, type SignInOptions } from './commands/sign-in';
 import { formatSignOut, signOut, type SignOutOptions } from './commands/sign-out';
 import { addToToday, formatToday, formatTodayChanged, removeFromToday, today } from './commands/today';
+import { calendar, formatCalendar } from './commands/calendar';
 import {
   createDrawing,
   exportDrawing,
@@ -518,6 +519,33 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     )
     .action(async (given: string) => {
       output.result(await removeFromToday(services, warnOf, { task: given }), formatTodayChanged);
+    });
+
+  program
+    .command('calendar')
+    .description('what is on the calendar, day by day, after one sync: the work items with a due date (UC-40)')
+    .option('--from <date>', "the first day, YYYY-MM-DD (default: today, by this computer's calendar)")
+    .option('--to <date>', 'the last day, YYYY-MM-DD, included (default: 7 days after the first)')
+    .addHelpText(
+      'after',
+      [
+        '',
+        'It prints, under each day that has any, the work items due that day, from every project, the Inbox included,',
+        'done ones marked "done": each with the first 8 characters of its id, its due time or "all day", and its project',
+        'key, those taking the whole day first, then by time. The range is today through the next 7 days unless --from',
+        'and --to say otherwise. It syncs once first; unreachable, it lists them as this device last synced them, a',
+        'warning saying so. A day that is not one, or a range ending before it starts, is refused, exit 2.',
+        '',
+        'With --json it answers {from, to, entries}: each entry with its kind, "work-item" for a work item, its id, title,',
+        "project {id, key, name}, date, time (HH:MM or null) and done. An agent device lists its projects' work items.",
+        '',
+        'Examples:',
+        '  mosaic calendar',
+        '  mosaic calendar --from 2026-12-01 --to 2026-12-31 --json',
+      ].join('\n'),
+    )
+    .action(async (options: { from?: string; to?: string }) => {
+      output.result(await calendar(services, warnOf, options), formatCalendar);
     });
 
   const note = program.command('note').description("the vault's notes: Markdown files in this CLI's vault folder");

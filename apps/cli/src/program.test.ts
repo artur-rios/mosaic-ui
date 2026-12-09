@@ -1250,33 +1250,34 @@ describe('mosaic sync', () => {
   });
 });
 
-describe('mosaic today (UC-38 AF-04)', () => {
-  async function todayServices(unlocked: boolean) {
-    const storage = new MemorySecureStorage();
-    await new DeviceSessionStore(storage).save({
-      accountId: 'account',
-      deviceId: 'c0ffee00-0000-4000-8000-000000000001',
-      accessToken: 'access-1',
-      accessTokenExpiresAt: '2999-01-01T00:00:00Z',
-      renewalToken: 'renewal-1',
-      renewalTokenExpiresAt: '2999-01-01T00:00:00Z',
-    });
-    if (unlocked) {
-      await new VaultKeyStore(storage).save({
-        vaultKey: new Uint8Array(32),
-        personalKeyId: 'c3333333-0000-4000-8000-000000000000',
-        contentKeys: new Map([['c3333333-0000-4000-8000-000000000000', new Uint8Array(32)]]),
-        projectKeys: new Map(),
-      });
-    }
-    const remote = new MemoryRemote();
-    return createFakeServices({
-      sessions: () => ({ renewSession: () => Promise.reject(new SessionEndedError()) }),
-      vaultRemote: () => remote,
-      chooseSecureStorage: () => Promise.resolve({ keychain: 'available', backend: 'keychain', storage }),
+/** A signed-in CLI's services over an empty vault, holding its keys when `unlocked`. */
+async function todayServices(unlocked: boolean) {
+  const storage = new MemorySecureStorage();
+  await new DeviceSessionStore(storage).save({
+    accountId: 'account',
+    deviceId: 'c0ffee00-0000-4000-8000-000000000001',
+    accessToken: 'access-1',
+    accessTokenExpiresAt: '2999-01-01T00:00:00Z',
+    renewalToken: 'renewal-1',
+    renewalTokenExpiresAt: '2999-01-01T00:00:00Z',
+  });
+  if (unlocked) {
+    await new VaultKeyStore(storage).save({
+      vaultKey: new Uint8Array(32),
+      personalKeyId: 'c3333333-0000-4000-8000-000000000000',
+      contentKeys: new Map([['c3333333-0000-4000-8000-000000000000', new Uint8Array(32)]]),
+      projectKeys: new Map(),
     });
   }
+  const remote = new MemoryRemote();
+  return createFakeServices({
+    sessions: () => ({ renewSession: () => Promise.reject(new SessionEndedError()) }),
+    vaultRemote: () => remote,
+    chooseSecureStorage: () => Promise.resolve({ keychain: 'available', backend: 'keychain', storage }),
+  });
+}
 
+describe('mosaic today (UC-38 AF-04)', () => {
   it('given today --help, when run, then describes it, its sections and its JSON', async () => {
     const result = await mosaic(['today', '--help']);
 
@@ -1349,6 +1350,65 @@ describe('mosaic today (UC-38 AF-04)', () => {
 
   it('given a locked vault, when today runs with --json, then fails asking to unlock it and exits 8', async () => {
     const result = await mosaic(['today', '--json'], await todayServices(false));
+
+    expect(result.exitCode).toBe(EXIT_CODES.remoteRefused);
+    expect(JSON.parse(result.stderr)).toMatchObject({ error: { code: 'vault-locked' } });
+  });
+});
+
+describe('mosaic calendar (UC-40)', () => {
+  it('given calendar --help, when run, then describes it, its range, its kinds of entry and its JSON', async () => {
+    const result = await mosaic(['calendar', '--help']);
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain('Usage: mosaic calendar [options]');
+    expect(result.stdout).toContain('--from <date>');
+    expect(result.stdout).toContain('--to <date>');
+    expect(result.stdout).toContain('work-item');
+    expect(result.stdout).toContain('mosaic calendar --from 2026-12-01 --to 2026-12-31 --json');
+  });
+
+  it('given a task due in the range, when calendar runs with --json and without, then it answers the range and the task, and prints it under its day, exit 0', async () => {
+    // Arrange
+    const { services } = await projectServices();
+    await makeInbox(services, () => undefined);
+    await mosaic(['task', 'create', 'Pay rent', '--due', '2026-12-08', '--due-time', '18:00', '--json'], services);
+
+    // Act
+    const json = await mosaic(['calendar', '--from', '2026-12-07', '--to', '2026-12-13', '--json'], services);
+    const text = await mosaic(['calendar', '--from', '2026-12-07', '--to', '2026-12-13'], services);
+
+    // Assert
+    expect(json.exitCode).toBe(0);
+    const report = JSON.parse(json.stdout) as { from: string; to: string; entries: Record<string, unknown>[] };
+    expect(report).toMatchObject({ from: '2026-12-07', to: '2026-12-13' });
+    expect(report.entries).toMatchObject([
+      {
+        kind: 'work-item',
+        title: 'Pay rent',
+        date: '2026-12-08',
+        time: '18:00',
+        done: false,
+        project: { key: 'inbox' },
+      },
+    ]);
+    expect(text.exitCode).toBe(0);
+    expect(text.stdout).toContain('Tuesday, December 8, 2026\n');
+    expect(text.stdout).toMatch(/18:00\s+inbox\s+Pay rent\n$/u);
+  });
+
+  it.each([
+    [['--from', '2026-02-30'], 'calendar-date-invalid'],
+    [['--from', '2026-12-09', '--to', '2026-12-08'], 'calendar-range-invalid'],
+  ])('given %j, when calendar runs, then it is refused, saying why, exit 2', async (range, code) => {
+    const result = await mosaic(['calendar', ...range, '--json'], await todayServices(true));
+
+    expect(result.exitCode).toBe(EXIT_CODES.usage);
+    expect(JSON.parse(result.stderr)).toMatchObject({ error: { code } });
+  });
+
+  it('given a locked vault, when calendar runs with --json, then fails asking to unlock it and exits 8', async () => {
+    const result = await mosaic(['calendar', '--json'], await todayServices(false));
 
     expect(result.exitCode).toBe(EXIT_CODES.remoteRefused);
     expect(JSON.parse(result.stderr)).toMatchObject({ error: { code: 'vault-locked' } });
