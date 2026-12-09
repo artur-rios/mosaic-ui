@@ -27,6 +27,17 @@ import { formatSignOut, signOut, type SignOutOptions } from './commands/sign-out
 import { addToToday, formatToday, formatTodayChanged, removeFromToday, today } from './commands/today';
 import { calendar, formatCalendar } from './commands/calendar';
 import {
+  addEvent,
+  deleteEvent,
+  editEvent,
+  formatEventDeleted,
+  formatEventSaved,
+  formatEventShown,
+  showEvent,
+  type EventFlags,
+  type OccurrenceFlags,
+} from './commands/event';
+import {
   createDrawing,
   exportDrawing,
   formatDrawingExported,
@@ -523,7 +534,9 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
 
   program
     .command('calendar')
-    .description('what is on the calendar, day by day, after one sync: the work items with a due date (UC-40)')
+    .description(
+      "what is on the calendar, day by day, after one sync: the work items with a due date and the events' occurrences (UC-40, UC-41)",
+    )
     .option('--from <date>', "the first day, YYYY-MM-DD (default: today, by this computer's calendar)")
     .option('--to <date>', 'the last day, YYYY-MM-DD, included (default: 7 days after the first)')
     .addHelpText(
@@ -532,13 +545,16 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         '',
         'It prints, under each day that has any, the work items due that day, from every project, the Inbox included,',
         'done ones marked "done": each with the first 8 characters of its id, its due time or "all day", and its project',
-        'key, those taking the whole day first, then by time. The range is today through the next 7 days unless --from',
+        "key; and the events starting that day, a repeating one's occurrences each on its day, with their times from start",
+        'to end and "event" for a kind: those taking the whole day first, then by time. The range is today through the next 7 days unless --from',
         'and --to say otherwise. It syncs once first; unreachable, it lists them as this device last synced them, a',
         'warning saying so. A day that is not one, or a range ending before it starts, is refused, exit 2.',
         '',
         'With --json it answers {from, to, entries}: each entry with its kind, "work-item" for a work item, its id, title,',
-        'project {id, key, name}, date, time (HH:MM or null) and done. An agent device is refused: the calendar is a full',
-        "device's.",
+        'project {id, key, name}, date, time (HH:MM or null) and done; "event" for an event, its id, title, date, time,',
+        "start, end (YYYY-MM-DDTHH:MM±HH:MM, or the day all day), allDay and place, and for a repeating one's occurrence,",
+        'occurrence: its original start, which `mosaic event --occurrence` takes. An agent device is refused: the',
+        "calendar is a full device's.",
         '',
         'Examples:',
         '  mosaic calendar',
@@ -547,6 +563,142 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     )
     .action(async (options: { from?: string; to?: string }) => {
       output.result(await calendar(services, warnOf, options), formatCalendar);
+    });
+
+  const event = program
+    .command('event')
+    .description(
+      "the calendar's events: added, changed, shown and deleted, one occurrence or the whole series (UC-41)",
+    );
+  const formOptions = (command: Command) =>
+    command
+      .option('--start <time>', "its start, YYYY-MM-DDTHH:MM on this computer's clock")
+      .option('--end <time>', 'its end, YYYY-MM-DDTHH:MM, after its start (default: an hour after the start)')
+      .option('--date <date>', 'its day, YYYY-MM-DD, for an all-day event (instead of --start and --end)')
+      .option('--place <text>', 'where it is; "" for none')
+      .option('--notes <text>', 'its notes; "" for none')
+      .option(
+        '--remind <times>',
+        'its reminders before the start, separated by commas: 0, 10m, 2h, 1d, 1w; "none" for none',
+      )
+      .option('--repeat <rule>', 'daily, weekly, monthly (on its day of the month), yearly, or none')
+      .option('--every <n>', 'every N days, weeks, months or years (default: 1)')
+      .option(
+        '--on <days>',
+        'with --repeat weekly, the days of the week, mon to sun, separated by commas (default: its own)',
+      )
+      .option('--until <date>', 'the last day it repeats, YYYY-MM-DD')
+      .option('--count <n>', 'how many times it happens, 1 to 999');
+  const occurrenceOptions = (command: Command) =>
+    command
+      .option(
+        '--occurrence <start>',
+        "an occurrence of a repeating event, by its original start: its day, its time on this computer's clock, or as `mosaic calendar --json` gives it",
+      )
+      .option('--this', 'with --occurrence: that occurrence alone')
+      .option('--series', 'with --occurrence: the whole series');
+  const eventHelp = [
+    '',
+    "Times are on this computer's clock; a repeating event keeps its time of day across daylight saving changes, in",
+    'the time zone it was set in. A reminder is notified by the app on Android, and on the desktop and the web while',
+    'Mosaic is open: this CLI notifies none. An empty title, an end not after the start, or a repeat that cannot be is',
+    "refused, saying why, exit 2. An agent device is refused, exit 8: the calendar is a full device's.",
+  ];
+
+  formOptions(
+    event
+      .command('add')
+      .description('add an event to the calendar, then sync once to upload it (UC-41)')
+      .argument('<title>', 'its title: 1 to 200 characters'),
+  )
+    .addHelpText(
+      'after',
+      [
+        ...eventHelp,
+        '',
+        'Examples:',
+        '  mosaic event add "Standup" --start 2027-01-04T09:00 --end 2027-01-04T09:15 --remind 10m',
+        '  mosaic event add "Gym" --start 2027-01-04T18:00 --repeat weekly --on mon,wed --until 2027-03-01',
+        '  mosaic event add "Holiday" --date 2027-04-02 --json',
+        '',
+      ].join('\n'),
+    )
+    .action(async (title: string, options: EventFlags) => {
+      output.result(await addEvent(services, warnOf, { ...options, title }), formatEventSaved);
+    });
+
+  occurrenceOptions(
+    formOptions(
+      event
+        .command('edit')
+        .description('change an event, or one occurrence of a repeating one, then sync once (UC-41)')
+        .argument('<event>', 'the event: its id or the start of it')
+        .option('--title <title>', 'its new title'),
+    ),
+  )
+    .addHelpText(
+      'after',
+      [
+        ...eventHelp,
+        'Only the options given change. With --occurrence and --this, that occurrence alone changes, and keeps its own',
+        'title, times, place, notes and reminders from then on; with --series, the whole series changes, moved as much',
+        'as its times given for that occurrence move it. --repeat goes with the whole series only.',
+        '',
+        'Examples:',
+        '  mosaic event edit 3f2a --place "Room 4"',
+        '  mosaic event edit 3f2a --occurrence 2027-01-11T09:00 --this --start 2027-01-11T10:00 --end 2027-01-11T10:15',
+        '  mosaic event edit 3f2a --repeat none',
+        '',
+      ].join('\n'),
+    )
+    .action(async (given: string, options: EventFlags & OccurrenceFlags & { title?: string }) => {
+      output.result(await editEvent(services, warnOf, { ...options, event: given }), formatEventSaved);
+    });
+
+  occurrenceOptions(
+    event
+      .command('delete')
+      .description('move an event to the Trash, or remove one occurrence of a repeating one, then sync once (UC-41)')
+      .argument('<event>', 'the event: its id or the start of it'),
+  )
+    .addHelpText(
+      'after',
+      [
+        '',
+        'The event goes to the Trash, its reminders cancelled: `mosaic trash restore` brings it back. With --occurrence',
+        'and --this, that occurrence alone is removed, and the others stay; with --series, the whole event goes.',
+        '',
+        'Examples:',
+        '  mosaic event delete 3f2a',
+        '  mosaic event delete 3f2a --occurrence 2027-01-11T09:00 --this',
+        '',
+      ].join('\n'),
+    )
+    .action(async (given: string, options: OccurrenceFlags) => {
+      output.result(await deleteEvent(services, warnOf, { ...options, event: given }), formatEventDeleted);
+    });
+
+  event
+    .command('show')
+    .description('show an event, or one occurrence of a repeating one, after one sync (UC-41)')
+    .argument('<event>', 'the event: its id or the start of it')
+    .option('--occurrence <start>', 'an occurrence, by its original start')
+    .addHelpText(
+      'after',
+      [
+        '',
+        'With --json: {event: {id, title, allDay, start, end, place, notes, reminders (minutes before the start), repeat',
+        '{rule, timeZone, description, custom} or null}}, and occurrence {occurrence, title, allDay, start, end, place,',
+        'notes, reminders, changed} with --occurrence.',
+        '',
+        'Examples:',
+        '  mosaic event show 3f2a',
+        '  mosaic event show 3f2a --occurrence 2027-01-11 --json',
+        '',
+      ].join('\n'),
+    )
+    .action(async (given: string, options: { occurrence?: string }) => {
+      output.result(await showEvent(services, warnOf, { ...options, event: given }), formatEventShown);
     });
 
   const note = program.command('note').description("the vault's notes: Markdown files in this CLI's vault folder");

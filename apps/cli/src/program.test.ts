@@ -1416,6 +1416,103 @@ describe('mosaic calendar (UC-40)', () => {
   });
 });
 
+describe('mosaic event (UC-41)', () => {
+  it('given event and its subcommands with --help, when run, then they describe the form as flags, the occurrences and the refusals', async () => {
+    // Act
+    const top = await mosaic(['event', '--help']);
+    const add = await mosaic(['event', 'add', '--help']);
+    const edit = await mosaic(['event', 'edit', '--help']);
+    const remove = await mosaic(['event', 'delete', '--help']);
+    const show = await mosaic(['event', 'show', '--help']);
+
+    // Assert
+    expect(top.stdout).toMatch(/add[\s\S]*edit[\s\S]*delete[\s\S]*show/u);
+    for (const flag of ['--start <time>', '--end <time>', '--date <date>', '--place <text>', '--notes <text>']) {
+      expect(add.stdout).toContain(flag);
+    }
+    for (const flag of [
+      '--remind <times>',
+      '--repeat <rule>',
+      '--every <n>',
+      '--on <days>',
+      '--until <date>',
+      '--count <n>',
+    ]) {
+      expect(add.stdout).toContain(flag);
+    }
+    expect(add.stdout).toContain(
+      'mosaic event add "Gym" --start 2027-01-04T18:00 --repeat weekly --on mon,wed --until 2027-03-01',
+    );
+    expect(add.stdout).toContain('this CLI notifies none');
+    expect(add.stdout).toContain('exit 8');
+    expect(edit.stdout).toMatch(/--occurrence <start>[\s\S]*--this[\s\S]*--series/u);
+    expect(remove.stdout).toContain('mosaic event delete 3f2a --occurrence 2027-01-11T09:00 --this');
+    expect(show.stdout).toContain('--occurrence <start>');
+  });
+
+  it('given an event added and shown with --json, when run, then each answers its report, and the calendar lists it, exit 0', async () => {
+    // Arrange
+    const { services } = await projectServices();
+    const added = await mosaic(
+      [
+        'event',
+        'add',
+        'Dentist',
+        '--start',
+        '2026-12-08T15:00',
+        '--end',
+        '2026-12-08T16:00',
+        '--place',
+        'Clinic',
+        '--json',
+      ],
+      services,
+    );
+    const { event } = JSON.parse(added.stdout) as { event: { id: string } };
+
+    // Act
+    const shown = await mosaic(['event', 'show', event.id.slice(0, 8)], services);
+    const listed = await mosaic(['calendar', '--from', '2026-12-07', '--to', '2026-12-13'], services);
+
+    // Assert
+    expect(added.exitCode).toBe(0);
+    expect(JSON.parse(added.stdout)).toMatchObject({ event: { title: 'Dentist', place: 'Clinic' }, synced: true });
+    expect(shown.exitCode).toBe(0);
+    expect(shown.stdout).toContain('Dentist\n  When: 2026-12-08 15:00–16:00\n  Place: Clinic\n');
+    expect(listed.stdout).toMatch(/15:00–16:00\s+event\s+Dentist \(Clinic\)\n$/u);
+  });
+
+  it.each([
+    [['add', ' ', '--start', '2026-12-08T15:00'], 'event-title-required'],
+    [['add', 'x', '--start', '2026-12-08T15:00', '--end', '2026-12-08T14:00'], 'event-end-not-after-start'],
+    [
+      ['add', 'x', '--start', '2026-12-08T15:00', '--repeat', 'weekly', '--count', '1000'],
+      'event-repeat-count-invalid',
+    ],
+    [['add', 'x', '--date', '2026-12-08', '--repeat', 'fortnightly'], 'usage'],
+    [['delete', 'nothing'], 'event-not-found'],
+  ])('given %j, when event runs, then it is refused, saying why, exit 2', async (args, code) => {
+    // Arrange
+    const { services } = await projectServices();
+
+    // Act
+    const result = await mosaic(['event', ...args, '--json'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(EXIT_CODES.usage);
+    expect(JSON.parse(result.stderr)).toMatchObject({ error: { code } });
+  });
+
+  it('given a locked vault, when event add runs with --json, then fails asking to unlock it and exits 8', async () => {
+    // Act
+    const result = await mosaic(['event', 'add', 'x', '--date', '2026-12-08', '--json'], await todayServices(false));
+
+    // Assert
+    expect(result.exitCode).toBe(EXIT_CODES.remoteRefused);
+    expect(JSON.parse(result.stderr)).toMatchObject({ error: { code: 'vault-locked' } });
+  });
+});
+
 describe('mosaic note (UC-18)', () => {
   async function noteServices() {
     const storage = new MemorySecureStorage();

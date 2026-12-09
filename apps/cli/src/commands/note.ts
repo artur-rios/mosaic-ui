@@ -622,7 +622,7 @@ export async function uploaded(
   engine: SyncEngine,
   warn: Warn,
   done: 'created' | 'saved' | 'renamed' | 'moved' | 'deleted' | 'restored' | 'added' | 'removed',
-  subject: 'note' | 'folder' | 'pin' | 'drawing' | 'file' | 'project' | 'column' | 'task' = 'note',
+  subject: 'note' | 'folder' | 'pin' | 'drawing' | 'file' | 'project' | 'column' | 'task' | 'event' = 'note',
 ): Promise<boolean> {
   const waiting =
     done === 'deleted'

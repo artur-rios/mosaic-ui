@@ -147,8 +147,9 @@ describe('mosaic calendar (UC-40)', () => {
     // Assert
     expect(report.from).toBe(TODAY);
     expect(report.to).toBe(shiftDate(TODAY, 7));
+    const workItems = report.entries.filter((entry) => entry.kind === 'work-item');
     expect(
-      report.entries.map((entry) => [entry.kind, entry.title, entry.project.key, entry.date, entry.time, entry.done]),
+      workItems.map((entry) => [entry.kind, entry.title, entry.project.key, entry.date, entry.time, entry.done]),
     ).toEqual([
       ['work-item', 'Pay rent', 'inbox', TODAY, '18:00', false],
       ['work-item', 'Fix the tap', 'home', TOMORROW, null, true],
@@ -164,7 +165,7 @@ describe('mosaic calendar (UC-40)', () => {
       'time',
       'title',
     ]);
-    expect(Object.keys(report.entries[0]?.project ?? {}).sort()).toEqual(['id', 'key', 'name']);
+    expect(Object.keys(workItems[0]?.project ?? {}).sort()).toEqual(['id', 'key', 'name']);
     expect(report.entries[1]?.id).toBe(tap.id);
   });
 
