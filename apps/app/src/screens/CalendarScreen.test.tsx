@@ -1,0 +1,594 @@
+import type { CalendarEntry, Project, Task } from '@mosaic/core';
+import { act, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { createMemoryRouter, RouterProvider, useSearchParams } from 'react-router';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createStore, type StoreApi } from 'zustand/vanilla';
+
+import { parseCalendarDate, parseCalendarView, type CalendarView } from '../calendar/periods';
+import type { CalendarProblem, CalendarState } from '../stores/calendar-store';
+import { CalendarScreen, entryLabel } from './CalendarScreen';
+import { PROJECTS_PATH, projectTaskPathOf } from './paths';
+
+// UC-40 on screen (FR-CA-01, FR-CA-06): the month, week, day and agenda views; moving between periods and back to today,
+// in the address; today marked; "+N more" opening the day; the days a grid the arrow keys move through; each entry in its
+// kind's color with its kind, title, project, time and done state in its name, opening in its dialog on its board
+// (AF-02); and the entries read for the days shown, following the store as sync and the day change it.
+
+const INBOX: Project = {
+  id: 'p1',
+  kind: 'Normal',
+  name: 'Inbox',
+  key: 'inbox',
+  contentKeyId: 'k1',
+  inbox: true,
+  createdAt: 0,
+  openWorkItems: 2,
+};
+const HOME: Project = { ...INBOX, id: 'p2', name: 'Home', key: 'home', inbox: false };
+
+function entry(
+  id: string,
+  title: string,
+  date: string,
+  { time = null, done = false, project = INBOX }: { time?: string | null; done?: boolean; project?: Project } = {},
+): CalendarEntry {
+  return {
+    kind: 'work-item',
+    id,
+    title,
+    date,
+    time,
+    done,
+    task: { id, title, dueDate: date, dueTime: time, done } as Task,
+    project,
+  };
+}
+
+const ENTRIES: CalendarEntry[] = [
+  entry('t1', 'Pay rent', '2026-12-09', { time: '18:00' }),
+  entry('t2', 'Fix the tap', '2026-12-10', { done: true, project: HOME }),
+  entry('t3', 'Plan the trip', '2026-12-31'),
+];
+
+function calendarStore({
+  entries = ENTRIES,
+  today = '2026-12-09',
+  available = true,
+  loadProblem = null,
+}: {
+  entries?: CalendarEntry[] | null;
+  today?: string;
+  available?: boolean;
+  loadProblem?: CalendarProblem | null;
+} = {}) {
+  const show = vi.fn<(from: string, to: string) => Promise<void>>(() => Promise.resolve());
+  const checkDay = vi.fn();
+  const stopWatching = vi.fn();
+  const watchDay = vi.fn(() => stopWatching);
+  const store = createStore<CalendarState>()(() => ({
+    available,
+    today,
+    range: null,
+    entries,
+    loadProblem,
+    show,
+    checkDay,
+    watchDay,
+    refresh: vi.fn(() => Promise.resolve()),
+    forget: vi.fn(),
+  }));
+  return { store, show, checkDay, watchDay, stopWatching };
+}
+
+/** The calendar's route as the app has it: the view and the day in the address, a move pushed onto the history. */
+function Route({ store }: { store: StoreApi<CalendarState> }) {
+  const [params, setParams] = useSearchParams();
+  return (
+    <CalendarScreen
+      store={store}
+      view={parseCalendarView(params.get('view'))}
+      date={parseCalendarDate(params.get('date'))}
+      onNavigate={(view: CalendarView, date: string | null) => {
+        setParams(date === null ? { view } : { view, date });
+      }}
+    />
+  );
+}
+
+function show(path = '/calendar', options: Parameters<typeof calendarStore>[0] = {}) {
+  const fake = calendarStore(options);
+  const router = createMemoryRouter(
+    [
+      { path: '/calendar', element: <Route store={fake.store} /> },
+      { path: `${PROJECTS_PATH}/:key`, element: <h1>Board</h1> },
+    ],
+    { initialEntries: [path] },
+  );
+  const view = render(<RouterProvider router={router} />);
+  const address = () => `${router.state.location.pathname}${router.state.location.search}`;
+  return { ...fake, router, address, unmount: view.unmount };
+}
+
+/** The day cell of `date` in the grid shown. */
+function day(date: string): HTMLElement {
+  const cell = document.querySelector<HTMLElement>(`[data-date="${date}"]`);
+  if (cell === null) {
+    throw new Error(`no day ${date}`);
+  }
+  return cell;
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe('CalendarScreen, the month (UC-40, FR-CA-01)', () => {
+  it('given the calendar opened without a view or day, when shown, then it is today’s month, its weeks from Monday, the days of the grid read', () => {
+    // Act
+    const { show: read, watchDay, checkDay } = show();
+
+    // Assert
+    expect(screen.getByRole('heading', { name: 'Calendar', level: 1 })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'December 2026', level: 2 })).toBeTruthy();
+    const grid = screen.getByRole('grid', { name: 'December 2026' });
+    expect(
+      within(grid)
+        .getAllByRole('columnheader')
+        .map((header) => header.textContent),
+    ).toEqual(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']);
+    expect(within(grid).getAllByRole('row')).toHaveLength(6);
+    expect(within(grid).getAllByRole('gridcell')).toHaveLength(35);
+    expect(read).toHaveBeenCalledWith('2026-11-30', '2027-01-03');
+    expect(watchDay).toHaveBeenCalledTimes(1);
+    expect(checkDay).toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Month' }).getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('given today in the month, when shown, then its day is marked current, in its name too, and Tab reaches it', () => {
+    // Act
+    show();
+
+    // Assert
+    const today = screen.getByRole('gridcell', { current: 'date' });
+    expect(today.dataset.date).toBe('2026-12-09');
+    expect(today.getAttribute('aria-label')).toBe('Wednesday, December 9, 2026, today, 1 entry');
+    expect(today.tabIndex).toBe(0);
+    expect(day('2026-12-08').tabIndex).toBe(-1);
+    expect(day('2026-11-30').className).toContain('calendar-day-outside');
+  });
+
+  it('given work items due in the month, when shown, then each is on its due date with its title and project, its kind, time and done state in its name', () => {
+    // Act
+    show();
+
+    // Assert
+    const rent = within(day('2026-12-09')).getByRole('link', { name: 'Task: Pay rent, Inbox, at 18:00, open' });
+    expect(rent.textContent).toBe('Pay rentInbox');
+    expect(rent.className).toBe('calendar-entry calendar-entry-work-item');
+    const tap = within(day('2026-12-10')).getByRole('link', { name: 'Task: Fix the tap, Home, all day, done' });
+    expect(tap.className).toContain('calendar-entry-done');
+    expect(tap.textContent).toBe('✓Fix the tapHome');
+    expect(within(day('2026-12-31')).getByRole('link', { name: /^Task: Plan the trip/u })).toBeTruthy();
+    expect(day('2026-12-11').getAttribute('aria-label')).toBe('Friday, December 11, 2026, nothing on the calendar');
+  });
+
+  it('given a day with more entries than it shows, when shown, then it shows two and "+N more", which opens the day', async () => {
+    // Arrange
+    const many = ['A', 'B', 'C', 'D', 'E'].map((title) => entry(title, title, '2026-12-15'));
+    const { address } = show('/calendar', { entries: many });
+    const cell = day('2026-12-15');
+
+    // Act
+    const shownBefore = within(cell)
+      .getAllByRole('link')
+      .map((link) => link.textContent);
+    await userEvent.click(within(cell).getByRole('button', { name: '3 more on Tuesday, December 15, 2026' }));
+
+    // Assert
+    expect(shownBefore).toEqual(['AInbox', 'BInbox']);
+    expect(address()).toBe('/calendar?view=day&date=2026-12-15');
+    expect(screen.getByRole('heading', { name: 'Tuesday, December 15, 2026', level: 2 })).toBeTruthy();
+  });
+
+  it('given a day with exactly as many entries as it shows, when shown, then all show and no "+N more"', () => {
+    // Arrange
+    const three = ['A', 'B', 'C'].map((title) => entry(title, title, '2026-12-15'));
+
+    // Act
+    show('/calendar', { entries: three });
+
+    // Assert
+    expect(within(day('2026-12-15')).getAllByRole('link')).toHaveLength(3);
+    expect(within(day('2026-12-15')).queryByRole('button')).toBeNull();
+  });
+
+  it('given an entry, when followed, then its task opens in its dialog on its board (AF-02)', async () => {
+    // Arrange
+    const { address } = show();
+
+    // Act
+    await userEvent.click(screen.getByRole('link', { name: /^Task: Fix the tap/u }));
+
+    // Assert
+    expect(address()).toBe(projectTaskPathOf('home', 't2'));
+    expect(screen.getByRole('heading', { name: 'Board' })).toBeTruthy();
+  });
+});
+
+describe('CalendarScreen, moving between periods (UC-40 step 3)', () => {
+  it('given the month, when Next, Previous and Today are chosen, then the address and the period follow, Today leaving the day to the device', async () => {
+    // Arrange
+    const { address, show: read } = show();
+
+    // Act
+    await userEvent.click(screen.getByRole('button', { name: 'Next month' }));
+    const next = address();
+    const nextTitle = screen.getByRole('heading', { level: 2 }).textContent;
+    await userEvent.click(screen.getByRole('button', { name: 'Previous month' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Previous month' }));
+    const previous = address();
+    await userEvent.click(screen.getByRole('button', { name: 'Today' }));
+
+    // Assert
+    expect(next).toBe('/calendar?view=month&date=2027-01-01');
+    expect(nextTitle).toBe('January 2027');
+    expect(read).toHaveBeenCalledWith('2026-12-28', '2027-01-31');
+    expect(previous).toBe('/calendar?view=month&date=2026-11-01');
+    expect(address()).toBe('/calendar?view=month');
+    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('December 2026');
+    expect(screen.getByRole('button', { name: 'Today' }).getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('given another view chosen, when shown, then the address names it, the day kept', async () => {
+    // Arrange
+    const { address } = show('/calendar?view=month&date=2026-12-20');
+
+    // Act
+    await userEvent.click(screen.getByRole('button', { name: 'Week' }));
+
+    // Assert
+    expect(address()).toBe('/calendar?view=week&date=2026-12-20');
+    expect(screen.getByRole('button', { name: 'Week' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Dec 14 – Dec 20, 2026');
+  });
+
+  it('given the week, when moved on and back in the history, then each period comes back from the address', async () => {
+    // Arrange
+    const { address, router } = show('/calendar?view=week&date=2026-12-09');
+
+    // Act
+    await userEvent.click(screen.getByRole('button', { name: 'Next week' }));
+    const moved = address();
+    await act(async () => {
+      await router.navigate(-1);
+    });
+
+    // Assert
+    expect(moved).toBe('/calendar?view=week&date=2026-12-16');
+    expect(address()).toBe('/calendar?view=week&date=2026-12-09');
+    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Dec 7 – Dec 13, 2026');
+  });
+
+  it.each([
+    ['/calendar?view=year&date=2026-12-09', 'December 2026'],
+    ['/calendar?view=day&date=someday', 'Wednesday, December 9, 2026'],
+  ])('given the address %s, when shown, then what it does not name right is the default', (path, title) => {
+    // Act
+    show(path);
+
+    // Assert
+    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe(title);
+  });
+});
+
+describe('CalendarScreen, the week and the day (FR-CA-01)', () => {
+  it('given the week, when shown, then each day is a column from Monday, today marked, the all-day entries above the hours and the timed ones at their time', () => {
+    // Act
+    const { show: read } = show('/calendar?view=week&date=2026-12-09');
+
+    // Assert
+    expect(read).toHaveBeenCalledWith('2026-12-07', '2026-12-13');
+    const grid = screen.getByRole('grid', { name: 'Dec 7 – Dec 13, 2026' });
+    const columns = within(grid).getAllByRole('gridcell');
+    expect(columns.map((column) => column.dataset.date)).toEqual([
+      '2026-12-07',
+      '2026-12-08',
+      '2026-12-09',
+      '2026-12-10',
+      '2026-12-11',
+      '2026-12-12',
+      '2026-12-13',
+    ]);
+    expect(columns[2]?.getAttribute('aria-current')).toBe('date');
+    const wednesday = day('2026-12-09');
+    const timed = within(within(wednesday).getByRole('list', { name: 'By time' })).getByRole('link');
+    expect(timed.getAttribute('aria-label')).toBe('Task: Pay rent, Inbox, at 18:00, open');
+    expect(timed.textContent).toBe('18:00Pay rentInbox');
+    expect(timed.closest('li')?.style.top).toBe('75%');
+    const allDay = within(day('2026-12-10')).getByRole('list', { name: 'All day' });
+    expect(within(allDay).getByRole('link', { name: /^Task: Fix the tap/u })).toBeTruthy();
+    expect(within(within(wednesday).getByRole('list', { name: 'All day' })).queryByRole('link')).toBeNull();
+  });
+
+  it('given two entries at one time, when shown in the week, then they sit side by side', () => {
+    // Arrange
+    const both = [
+      entry('a', 'Call the bank', '2026-12-09', { time: '09:00' }),
+      entry('b', 'Call the school', '2026-12-09', { time: '09:00' }),
+    ];
+
+    // Act
+    show('/calendar?view=week&date=2026-12-09', { entries: both });
+
+    // Assert
+    const items = within(within(day('2026-12-09')).getByRole('list', { name: 'By time' })).getAllByRole('listitem');
+    expect(items.map((item) => [item.style.left, item.style.width])).toEqual([
+      ['0%', '50%'],
+      ['50%', '50%'],
+    ]);
+  });
+
+  it('given a day’s name in the week, when chosen, then the day opens', async () => {
+    // Arrange
+    const { address } = show('/calendar?view=week&date=2026-12-09');
+
+    // Act
+    await userEvent.click(screen.getByRole('button', { name: 'Open Thursday, December 10, 2026' }));
+
+    // Assert
+    expect(address()).toBe('/calendar?view=day&date=2026-12-10');
+  });
+
+  it('given the day, when shown, then it is one column, with its entries, and Next day moves to the next', async () => {
+    // Arrange
+    const { address, show: read } = show('/calendar?view=day&date=2026-12-09');
+
+    // Act
+    const columns = within(screen.getByRole('grid')).getAllByRole('gridcell');
+    await userEvent.click(screen.getByRole('button', { name: 'Next day' }));
+
+    // Assert
+    expect(columns.map((column) => column.dataset.date)).toEqual(['2026-12-09']);
+    expect(read).toHaveBeenCalledWith('2026-12-09', '2026-12-09');
+    expect(address()).toBe('/calendar?view=day&date=2026-12-10');
+    expect(within(day('2026-12-10')).getByRole('link', { name: /^Task: Fix the tap/u })).toBeTruthy();
+  });
+});
+
+describe('CalendarScreen, the agenda (FR-CA-01)', () => {
+  it('given the agenda, when shown, then it lists the days with entries from its day through the next 30, by day, the empty days left out', () => {
+    // Act
+    const { show: read } = show('/calendar?view=agenda&date=2026-12-09');
+
+    // Assert
+    expect(read).toHaveBeenCalledWith('2026-12-09', '2027-01-08');
+    const list = screen.getByRole('list', { name: 'Dec 9, 2026 – Jan 8, 2027' });
+    const days = within(list)
+      .getAllByRole('heading', { level: 3 })
+      .map((heading) => heading.textContent);
+    expect(days).toEqual([
+      'Wednesday, December 9, 2026 · Today',
+      'Thursday, December 10, 2026',
+      'Thursday, December 31, 2026',
+    ]);
+    expect(within(day('2026-12-09')).getByRole('link').textContent).toBe('18:00Pay rentInbox');
+    expect(within(day('2026-12-10')).getByRole('link').textContent).toBe('All day✓Fix the tapHome');
+  });
+
+  it('given nothing in the agenda’s days, when shown, then it says so', () => {
+    // Act
+    show('/calendar?view=agenda&date=2027-02-01');
+
+    // Assert
+    expect(screen.getByText('Nothing is on the calendar in these days.')).toBeTruthy();
+  });
+
+  it('given the agenda, when moved on, then it starts the day after its last', async () => {
+    // Arrange
+    const { address } = show('/calendar?view=agenda&date=2026-12-09');
+
+    // Act
+    await userEvent.click(screen.getByRole('button', { name: 'Next 31 days' }));
+
+    // Assert
+    expect(address()).toBe('/calendar?view=agenda&date=2027-01-09');
+  });
+});
+
+describe('CalendarScreen, the keyboard (NFR-16)', () => {
+  it('given today focused in the month, when the arrow keys, Home and End are pressed, then the focus moves a day, a week, and to the week’s ends', async () => {
+    // Arrange
+    show();
+    day('2026-12-09').focus();
+
+    // Act & Assert
+    await userEvent.keyboard('{ArrowRight}');
+    expect(document.activeElement).toBe(day('2026-12-10'));
+    await userEvent.keyboard('{ArrowDown}');
+    expect(document.activeElement).toBe(day('2026-12-17'));
+    await userEvent.keyboard('{ArrowLeft}');
+    expect(document.activeElement).toBe(day('2026-12-16'));
+    await userEvent.keyboard('{ArrowUp}');
+    expect(document.activeElement).toBe(day('2026-12-09'));
+    await userEvent.keyboard('{Home}');
+    expect(document.activeElement).toBe(day('2026-12-07'));
+    await userEvent.keyboard('{End}');
+    expect(document.activeElement).toBe(day('2026-12-13'));
+    expect(day('2026-12-13').tabIndex).toBe(0);
+    expect(day('2026-12-09').tabIndex).toBe(-1);
+  });
+
+  it('given the last day of the grid focused, when moved on by a week, then the next month shows with that day focused', async () => {
+    // Arrange
+    const { address } = show();
+    day('2027-01-01').focus();
+
+    // Act
+    await userEvent.keyboard('{ArrowDown}');
+
+    // Assert
+    expect(address()).toBe('/calendar?view=month&date=2027-01-08');
+    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('January 2027');
+    expect(document.activeElement).toBe(day('2027-01-08'));
+  });
+
+  it('given a day focused in the month, when Page Down and Enter are pressed, then the next month shows, then the day focused opens', async () => {
+    // Arrange
+    const { address } = show();
+    day('2026-12-09').focus();
+
+    // Act
+    await userEvent.keyboard('{PageDown}');
+    const paged = address();
+    const focused = (document.activeElement as HTMLElement).dataset.date;
+    await userEvent.keyboard('{Enter}');
+
+    // Assert
+    expect(paged).toBe('/calendar?view=month&date=2027-01-01');
+    expect(focused).toBe('2027-01-01');
+    expect(address()).toBe('/calendar?view=day&date=2027-01-01');
+  });
+
+  it('given the week, when the arrow keys pass its Sunday, then the next week shows with Monday focused', async () => {
+    // Arrange
+    const { address } = show('/calendar?view=week&date=2026-12-09');
+    day('2026-12-13').focus();
+
+    // Act
+    await userEvent.keyboard('{ArrowRight}');
+
+    // Assert
+    expect(address()).toBe('/calendar?view=week&date=2026-12-14');
+    expect(document.activeElement).toBe(day('2026-12-14'));
+  });
+
+  it('given the agenda, when the arrow keys are pressed, then the focus moves between its listed days', async () => {
+    // Arrange
+    show('/calendar?view=agenda&date=2026-12-09');
+    day('2026-12-09').focus();
+
+    // Act
+    await userEvent.keyboard('{ArrowDown}');
+    const second = document.activeElement;
+    await userEvent.keyboard('{End}');
+    const last = document.activeElement;
+    await userEvent.keyboard('{ArrowUp}');
+
+    // Assert
+    expect(second).toBe(day('2026-12-10'));
+    expect(last).toBe(day('2026-12-31'));
+    expect(document.activeElement).toBe(day('2026-12-10'));
+  });
+
+  it('given an entry focused in a day, when an arrow key is pressed, then the focus stays on it', async () => {
+    // Arrange
+    show();
+    const link = screen.getByRole('link', { name: /^Task: Pay rent/u });
+    link.focus();
+
+    // Act
+    await userEvent.keyboard('{ArrowRight}');
+
+    // Assert
+    expect(document.activeElement).toBe(link);
+  });
+});
+
+describe('CalendarScreen, live (UC-40 with UC-38 AF-03)', () => {
+  it('given the calendar open, when a sync brings another entry, then it shows on its day', () => {
+    // Arrange
+    const { store } = show();
+
+    // Act
+    act(() => {
+      store.setState({ entries: [...ENTRIES, entry('t9', 'Water the plants', '2026-12-12')] });
+    });
+
+    // Assert
+    expect(within(day('2026-12-12')).getByRole('link', { name: /^Task: Water the plants/u })).toBeTruthy();
+  });
+
+  it('given today’s month open, when the day changes, then today’s mark moves; given the last day of the month, then the next month shows', () => {
+    // Arrange
+    const { store, show: read } = show();
+
+    // Act
+    act(() => {
+      store.setState({ today: '2026-12-10' });
+    });
+    const marked = screen.getByRole('gridcell', { current: 'date' }).dataset.date;
+    act(() => {
+      store.setState({ today: '2027-01-04' });
+    });
+
+    // Assert
+    expect(marked).toBe('2026-12-10');
+    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('January 2027');
+    expect(read).toHaveBeenLastCalledWith('2026-12-28', '2027-01-31');
+  });
+
+  it('given a day named in the address, when today changes, then the period shown stays', () => {
+    // Arrange
+    const { store } = show('/calendar?view=month&date=2026-12-09');
+
+    // Act
+    act(() => {
+      store.setState({ today: '2027-01-04' });
+    });
+
+    // Assert
+    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('December 2026');
+    expect(screen.queryByRole('gridcell', { current: 'date' })).toBeNull();
+  });
+
+  it('given the calendar closed, when it unmounts, then the day is no longer watched', () => {
+    // Arrange
+    const { unmount, stopWatching } = show();
+
+    // Act
+    unmount();
+
+    // Assert
+    expect(stopWatching).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('CalendarScreen, what it says', () => {
+  it('given the entries being read, when shown, then it says so over the grid', () => {
+    // Act
+    show('/calendar', { entries: null });
+
+    // Assert
+    expect(screen.getByRole('status').textContent).toBe('Reading the calendar…');
+    expect(screen.getByRole('grid')).toBeTruthy();
+  });
+
+  it.each([
+    [{ kind: 'locked' } as const, "The vault's keys are not on this device: unlock the vault to see the calendar."],
+    [{ kind: 'unavailable' } as const, 'The calendar cannot be read right now. Try again.'],
+  ])('given a problem %j, when shown, then it says why', (loadProblem, said) => {
+    // Act
+    show('/calendar', { entries: null, loadProblem });
+
+    // Assert
+    expect(screen.getByRole('alert').textContent).toBe(said);
+  });
+
+  it('given no vault here, when shown, then it says the calendar needs one', () => {
+    // Act
+    show('/calendar', { available: false });
+
+    // Assert
+    expect(screen.getByText('The calendar needs a vault: sign in to a server and create or unlock it.')).toBeTruthy();
+    expect(screen.queryByRole('grid')).toBeNull();
+  });
+
+  it('given an open and a done work item, when named, then each says its kind, title, project, time and done state', () => {
+    // Act
+    const names = ENTRIES.slice(0, 2).map(entryLabel);
+
+    // Assert
+    expect(names).toEqual(['Task: Pay rent, Inbox, at 18:00, open', 'Task: Fix the tap, Home, all day, done']);
+  });
+});

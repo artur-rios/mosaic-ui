@@ -1,0 +1,130 @@
+import { Calendar, checkCalendarRange, localDate, shiftDate, type CalendarEntry } from '@mosaic/core';
+
+import type { Services } from '../services';
+import { requireVault } from './note';
+import { pulled, settled, vaultProjectsOver } from './project';
+import { openSync } from './sync';
+
+type Warn = (code: string, message: string) => void;
+
+/** How many days after its first the range runs when --to is not given: today through the next 7 days. */
+const DAYS_AFTER = 7;
+
+/**
+ * A work item on the calendar in `mosaic calendar --json` (UC-40, FR-CA-06): kept within a major version (NFR-24). Every
+ * entry has `kind`, `id`, `title`, `date` and `time`, so Mosaic's events (UC-41, `"event"`) and the subscribed
+ * calendars' (UC-43, `"subscribed-event"`) are added as entries of their own kinds.
+ */
+export interface CalendarWorkItemReport {
+  kind: 'work-item';
+  id: string;
+  title: string;
+  /** The project it is in. */
+  project: { id: string; key: string; name: string };
+  /** Its due date, YYYY-MM-DD, a day of the calendar as written, in no time zone. */
+  date: string;
+  /** Its due time, HH:MM; null when it has none, and shows in the all-day row. */
+  time: string | null;
+  /** Whether it is done. */
+  done: boolean;
+}
+
+/** An entry of `mosaic calendar --json`, of one of the calendar's kinds. */
+export type CalendarEntryReport = CalendarWorkItemReport;
+
+/** `mosaic calendar --json`'s shape (UC-40): kept within a major version (NFR-24). */
+export interface CalendarReport {
+  /** The range's first day, YYYY-MM-DD: today on this computer's calendar unless --from says another. */
+  from: string;
+  /** The range's last day, included: 7 days after the first unless --to says another. */
+  to: string;
+  /** What is on the calendar on those days, by day, those taking the whole day first, then by time, then by title. */
+  entries: CalendarEntryReport[];
+}
+
+export interface CalendarOptions {
+  /** The range's first day, YYYY-MM-DD; today when absent. */
+  from?: string;
+  /** The range's last day, YYYY-MM-DD; 7 days after the first when absent. */
+  to?: string;
+}
+
+function entryReport(entry: CalendarEntry): CalendarEntryReport {
+  const { project } = entry;
+  return {
+    kind: entry.kind,
+    id: entry.id,
+    title: entry.title,
+    project: { id: project.id, key: project.key, name: project.name },
+    date: entry.date,
+    time: entry.time,
+    done: entry.done,
+  };
+}
+
+/**
+ * `mosaic calendar` (UC-40): what is on the calendar from --from to --to, both included, after one sync; unreachable, as
+ * this device last synced it, a warning saying so. The range is today through the next 7 days by default, today being
+ * this computer's day; a day that is not one, or a range that ends before it starts, is refused before anything is
+ * read. It lists the work items with a due date, from every project, the Inbox included, done ones too (FR-CA-06). The
+ * calendar is a full device's: an agent device is refused before anything is synced (§7).
+ */
+export async function calendar(services: Services, warn: Warn, options: CalendarOptions): Promise<CalendarReport> {
+  const from = options.from ?? localDate(new Date());
+  checkCalendarRange(from, options.to ?? from);
+  const to = options.to ?? shiftDate(from, DAYS_AFTER);
+  const opened = await openSync(services, warn, 'sync');
+  try {
+    await requireVault(opened.storage, 'browse the calendar');
+    await pulled(opened.engine, warn);
+    const { projects, workItems } = vaultProjectsOver(opened);
+    await settled(opened, projects);
+    const entries = await new Calendar({ workItems: () => workItems }).entries(from, to);
+    return { from, to, entries: entries.map(entryReport) };
+  } finally {
+    opened.close();
+  }
+}
+
+// The CLI speaks English: its dates read the same on every computer. A day of the calendar is in no time zone.
+const DAY = new Intl.DateTimeFormat('en-US', { dateStyle: 'full', timeZone: 'UTC' });
+
+function dayOf(date: string): string {
+  return DAY.format(new Date(`${date}T12:00:00.000Z`));
+}
+
+/** How much of an id the list shows: what `<task>` takes, as `mosaic task list` shows it. */
+const SHORT_ID = 8;
+
+/** Each entry's row: its id, its time or "all day", "done" when done, its project's key, then its title. */
+function entryRows(entries: readonly CalendarEntryReport[]): string[] {
+  const cells = entries.map((entry) => [
+    entry.id.slice(0, SHORT_ID),
+    entry.time ?? 'all day',
+    entry.done ? 'done' : '',
+    entry.project.key,
+  ]);
+  const widths = (cells[0] ?? []).map((_, column) => Math.max(...cells.map((row) => (row[column] ?? '').length)));
+  return entries.map((entry, index) => {
+    const row = (cells[index] ?? []).map((cell, column) => cell.padEnd(widths[column] ?? 0));
+    return `  ${row.join('  ')}  ${entry.title}`;
+  });
+}
+
+export function formatCalendar(report: CalendarReport): string {
+  const lines = [`Calendar from ${dayOf(report.from)} to ${dayOf(report.to)}`];
+  if (report.entries.length === 0) {
+    lines.push('', 'Nothing is on the calendar then.');
+    return lines.join('\n');
+  }
+  const rows = entryRows(report.entries);
+  let day: string | null = null;
+  for (const [index, entry] of report.entries.entries()) {
+    if (entry.date !== day) {
+      day = entry.date;
+      lines.push('', dayOf(day));
+    }
+    lines.push(rows[index] ?? '');
+  }
+  return lines.join('\n');
+}

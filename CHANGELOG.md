@@ -673,6 +673,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   and unplanning it offline keep the later change; a repeating task's next occurrence is not planned. The CLI gains
   `mosaic today add <task>` and `mosaic today remove <task>`, `mosaic today --json` the keys `planned` and
   `suggestions`, and every task's JSON `plannedFor`; `mosaic task show` says the plan.
+- Browsing the calendar (UC-40): the calendar (`/calendar`), linked from the dashboard, shows by month (weeks from
+  Monday), week, day or agenda (the days with entries from the first day shown through the next 30) the tasks with a
+  due date, from every project, the Inbox included, on that date: at their due time in the week and day views, in
+  the all-day row without one. Done ones stay, muted, struck through and ticked. Each says its kind, title, project,
+  time and done state to screen readers; a day with more than 3 in the month shows 2 and "+N more", which opens the
+  day. Previous, next and Today move between periods, the view and the day stay in the address
+  (`/calendar?view=week&date=2026-12-09`) through a reload and the history, and the arrow keys, Home, End, Page Up and
+  Page Down move between days, Enter opening one. Following a task opens it in its dialog on its board. The calendar
+  follows the other devices' changes as they sync and moves to the new day at midnight. The CLI gains
+  `mosaic calendar [--from <date>] [--to <date>] [--json]`, today through the next 7 days by default, each entry with
+  its `kind`; an agent device is refused, the calendar being a full device's.
 
 ### Changed
 

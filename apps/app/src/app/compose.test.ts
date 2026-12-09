@@ -1,5 +1,6 @@
 import {
   DeviceManagement,
+  type Calendar,
   InvalidServerAddressError,
   ServerClient,
   ServerRemote,
@@ -1097,6 +1098,31 @@ describe('createAppContext: managing devices (UC-14)', () => {
     await vi.waitFor(() => {
       expect(context.stores.projects.getState().projects).toBeNull();
       expect(context.stores.board.getState().board).toBeNull();
+    });
+  });
+
+  it('given no vault, when composed, then there is no calendar to show (UC-40)', () => {
+    // Act
+    const context = createAppContext(services(), { storage, systemPrefersDark: false });
+
+    // Assert
+    expect(context.stores.calendar.getState().available).toBe(false);
+  });
+
+  it('given a vault, when the calendar shows days and the device signs out, then they are forgotten (UC-40)', async () => {
+    // Arrange
+    const calendar = { entries: () => Promise.resolve([]) } as unknown as Calendar;
+    const context = createAppContext(services({ calendar: () => calendar }), { storage, systemPrefersDark: false });
+    await context.stores.calendar.getState().show('2026-12-07', '2026-12-13');
+    const shown = context.stores.calendar.getState().entries;
+
+    // Act
+    await context.stores.signOut.getState().start();
+
+    // Assert
+    expect(shown).toEqual([]);
+    await vi.waitFor(() => {
+      expect(context.stores.calendar.getState()).toMatchObject({ range: null, entries: null });
     });
   });
 

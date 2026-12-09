@@ -3,6 +3,7 @@ import {
   AccountView,
   AddDevice,
   AgentKeyStore,
+  Calendar,
   CloseAccount,
   createRecordStore,
   createServerLiveConnection,
@@ -185,6 +186,11 @@ export interface AppServices {
    * suggestions (UC-39), and the recent and pinned notes. None without a server, as the projects and the notes.
    */
   readonly today: (() => Today) | null;
+  /**
+   * The calendar's entries (UC-40): the work items with a due date, by day; Mosaic's events with UC-41 and the
+   * subscribed calendars' with UC-43. None without a server, as the projects.
+   */
+  readonly calendar: (() => Calendar) | null;
   /** Opens the vault's file at `path` with the system (UC-23 AF-03); null where the platform cannot. */
   readonly openFile: ((path: string) => Promise<void>) | null;
   /**
@@ -455,6 +461,9 @@ export function createAppServices({
           notes: notes === null ? null : () => notes,
           keys: projectKeys,
         });
+  // The calendar (UC-40), its today on this device's calendar.
+  const vaultCalendar: Calendar | null =
+    vaultWorkItems === null ? null : new Calendar({ workItems: () => vaultWorkItems });
   // What signing out, closing the account or an ended session removes from the device's records: the account details
   // kept for the account screen, and the vault's sync records.
   const localData = [
@@ -567,6 +576,7 @@ export function createAppServices({
     projects: vaultProjects === null ? null : () => vaultProjects,
     workItems: vaultWorkItems === null ? null : () => vaultWorkItems,
     today: vaultToday === null ? null : () => vaultToday,
+    calendar: vaultCalendar === null ? null : () => vaultCalendar,
     openFile:
       platform.openVaultFile === undefined
         ? null

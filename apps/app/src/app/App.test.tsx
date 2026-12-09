@@ -31,6 +31,7 @@ import { createTaskLinkStore, type TaskLinkState } from '../stores/task-link-sto
 import { createTaskStore } from '../stores/task-store';
 import { createDrawingsStore } from '../stores/drawings-store';
 import { createTodayStore, type TodayState } from '../stores/today-store';
+import { createCalendarStore, type CalendarState } from '../stores/calendar-store';
 import { createUpdateStore } from '../stores/update-store';
 import { createVaultSetupStore } from '../stores/vault-setup-store';
 import { createVaultUnlockStore } from '../stores/vault-unlock-store';
@@ -59,6 +60,7 @@ function renderApp(
   }),
   taskLink: StoreApi<TaskLinkState> = createTaskLinkStore({ workItems: null, sync: null }),
   today: StoreApi<TodayState> = createTodayStore({ today: null, sync: null }),
+  calendar: StoreApi<CalendarState> = createCalendarStore({ calendar: null, sync: null }),
 ) {
   const values = new Map<string, string>();
   const theme = createThemeStore({
@@ -142,6 +144,7 @@ function renderApp(
           taskLink,
           today,
           drawings: createDrawingsStore({ notes: null, sync: null }),
+          calendar,
         },
       }}
     />,
@@ -776,7 +779,8 @@ describe('The Today dashboard (UC-38)', () => {
     const session = createSessionStore();
     session.getState().found(true);
     const today = createTodayStore({ today: () => ({ read: () => Promise.resolve(view) }), sync: null });
-    return renderApp(path, createUpdateStore(null), session, idleSignOut, undefined, undefined, today);
+    const calendar = createCalendarStore({ calendar: () => ({ entries: () => Promise.resolve([]) }), sync: null });
+    return renderApp(path, createUpdateStore(null), session, idleSignOut, undefined, undefined, today, calendar);
   }
 
   it('given a signed-in device with its vault, when the app opens, then it opens on the dashboard, its status with it (FR-TD-01)', async () => {
@@ -832,6 +836,62 @@ describe('The Today dashboard (UC-38)', () => {
     // Assert
     expect(router.state.location.pathname).toBe('/notes');
     expect(openNote).toHaveBeenCalledWith('Idea.md');
+  });
+
+  it('given the calendar link, when followed, then the calendar shows today’s month (UC-40)', async () => {
+    // Arrange
+    const { router } = signedIn('/');
+
+    // Act
+    await userEvent.click(await screen.findByRole('link', { name: 'Calendar' }));
+
+    // Assert
+    expect(router.state.location.pathname).toBe('/calendar');
+    expect(await screen.findByRole('heading', { name: 'Calendar', level: 1 })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Month' }).getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('given the calendar’s address with a view and a day, when opened, then that view shows that day’s period, and a move is kept in the address (UC-40)', async () => {
+    // Arrange
+    const session = createSessionStore();
+    session.getState().found(true);
+    const entries = [
+      {
+        kind: 'work-item',
+        id: 't1',
+        title: 'Pay rent',
+        date: '2026-12-09',
+        time: '18:00',
+        done: false,
+        task: { id: 't1' },
+        project: { key: 'inbox', name: 'Inbox' },
+      },
+    ] as unknown as import('@mosaic/core').CalendarEntry[];
+    const calendar = createCalendarStore({ calendar: () => ({ entries: () => Promise.resolve(entries) }), sync: null });
+    const { router } = renderApp(
+      '/calendar?view=week&date=2026-12-09',
+      createUpdateStore(null),
+      session,
+      idleSignOut,
+      undefined,
+      undefined,
+      undefined,
+      calendar,
+    );
+
+    // Act
+    const link = await screen.findByRole('link', { name: 'Task: Pay rent, Inbox, at 18:00, open' });
+    const title = screen.getByRole('heading', { level: 2 }).textContent;
+    await userEvent.click(screen.getByRole('button', { name: 'Next week' }));
+    const moved = `${router.state.location.pathname}${router.state.location.search}`;
+    await userEvent.click(screen.getByRole('button', { name: 'Previous week' }));
+    await userEvent.click(await screen.findByRole('link', { name: 'Task: Pay rent, Inbox, at 18:00, open' }));
+
+    // Assert
+    expect(link).toBeTruthy();
+    expect(title).toBe('Dec 7 – Dec 13, 2026');
+    expect(moved).toBe('/calendar?view=week&date=2026-12-16');
+    expect(`${router.state.location.pathname}${router.state.location.search}`).toBe('/projects/inbox?task=t1');
   });
 
   it('given the drawings link, when followed, then the drawings show', async () => {

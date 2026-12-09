@@ -198,14 +198,15 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   due time, those without one last, then by title. Each shows its title, project and due date and time, and opens its
   board with the task open (`/projects/<key>?task=<id>`). With nothing due or planned it says the day is clear (AF-01).
   Then the pinned notes, by title, and the 8 notes changed most recently on any device, newest first, the pinned ones
-  left out, each opening in the notes area, with New note; links to the boards and to the drawings (`/drawings`, the
-  vault's drawings, each opening in the canvas); and the version, server and data status of this device. The lists are
+  left out, each opening in the notes area, with New note; links to the calendar (UC-40), the boards and the drawings
+  (`/drawings`, the vault's drawings, each opening in the canvas); and the version, server and data status of this
+  device. The lists are
   read again after each sync and at the local midnight, or when the app shows again or takes the focus on a new day
   (AF-03). Every revision carries, encrypted in its header, the time its content or name last changed (`changedAt`),
   which orders the recent notes alike on every device; a revision without one is ordered by when this device received
   it. Each section is a headed region of its own, so the sections of later use cases sit beside them: today's events
-  (UC-41, UC-43) above the due tasks, the milestones' due issues (UC-61, UC-65) beside them, the calendar's link (UC-40)
-  and the Pomodoro (UC-45) among the links.
+  (UC-41, UC-43) above the due tasks, the milestones' due issues (UC-61, UC-65) beside them, and the Pomodoro (UC-45)
+  among the links.
 - Planning a work item for today (UC-39, FR-TD-03 to FR-TD-05): an open task is added to today in one action from its
   dialog (its Today part), from its card (a compact "+ Today" button after its Done box and title, reached by
   keyboard) and from the dashboard's suggestions; a planned one says so ("Planned for today", or "Planned Dec 7" for an
@@ -220,6 +221,21 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   clear day they follow the clear-day message. A plan made on another device shows as sync brings it, and on a new day
   today's plans read as an earlier day's. A repeating task's next occurrence is not planned: the plan stays with the
   occurrence completed. An agent device plans its projects' tasks, as it edits them.
+- The calendar (UC-40, FR-CA-01, FR-CA-06), at `/calendar` and linked from the dashboard: the month (its weeks from
+  Monday, a day with more than 3 entries showing 2 and "+N more", which opens the day), the week and the day (an hour
+  grid under an all-day row) and the agenda (the days with entries from the first day shown through the next 30, the
+  empty ones left out), today marked in each. Previous, next and Today move between periods (Today follows the day as it
+  changes); the view and the day are in the address, `/calendar?view=week&date=2026-12-09`, so a reload and the history
+  keep them. On it are the tasks with a due date, from every project, the Inbox included, on that date, as this device
+  holds them: at their due time in the week and day views, in the all-day row without one; done ones stay, muted, struck
+  through and ticked, so the calendar shows what happened. Following one opens its dialog on its board. Each entry is
+  in its kind's color, one per kind and the same in every vault: the work items a fixed color, Mosaic's events (UC-41)
+  the accent, a subscribed calendar (UC-43) the color chosen for it; and each says its kind, title, project, time and
+  done state in its accessible name, never by color alone. The days are a grid (the agenda a list): the arrow keys move
+  a day or a week, Home and End to the week's ends, Page Up and Page Down a period, and Enter opens the day. The entries
+  are read again after each sync and the day moves at the local midnight, as on the dashboard. Mosaic's events, the
+  occurrences of repeating ones (FR-CA-05) and the subscribed calendars' events (AF-01) come with UC-41 and UC-43, as
+  kinds of entry beside the work items.
 - The Inbox (FR-PJ-03): every vault has one, a normal project named Inbox with the key `inbox`, the columns To do,
   Doing and Done and a Board view, listed first. It can be renamed and given another key, but no other project can
   take the name Inbox or the key `inbox`, even then, and the Inbox can take them back. The device that creates the
@@ -311,6 +327,8 @@ mosaic today
 mosaic today --json
 mosaic today add 3f2a
 mosaic today remove 3f2a --json
+mosaic calendar
+mosaic calendar --from 2026-12-01 --to 2026-12-31 --json
 mosaic trash list
 mosaic trash restore Archive
 mosaic trash restore Projects/Idea.md --json
@@ -677,6 +695,17 @@ task (`task-done`), one due today or overdue (`task-already-due`), one planned a
 to remove, one not planned (`task-not-planned`) exit 2, saying why. Each syncs once first and once after (`--json`:
 `{"task","action":"added"|"removed","synced"}`, the plan in the task's `plannedFor`, YYYY-MM-DD or null, which every
 task's JSON now has). `mosaic task show` says the plan. An agent device plans its projects' tasks.
+
+`mosaic calendar [--from <date>] [--to <date>]` prints what is on the calendar (UC-40) after one sync, from `--from` to
+`--to`, both included, today through the next 7 days by default, today being this computer's day: under each day that
+has any, the tasks due that day from every project, the Inbox included, each with the first 8 characters of its id, its
+due time or `all day`, `done` when done, and its project key, those without a time first, then by time, then by title.
+A day that is not one written YYYY-MM-DD (`calendar-date-invalid`) and a range that ends before it starts
+(`calendar-range-invalid`) exit 2 (`--json`: `{"from","to","entries":[{"kind":"work-item","id","title","project":{"id",
+"key","name"},"date","time","done"}]}`, `time` HH:MM or null; every entry has a `kind`, so Mosaic's events (UC-41) and the
+subscribed calendars' (UC-43) are added as entries of their own kinds). An unreachable server lists them as this device
+last synced them, with a `projects-out-of-date` warning. It exits 0. An agent device is refused
+(`agent-device-refused`, exit 8): the calendar is a full device's.
 
 `mosaic trash list` lists the Trash after one sync (UC-51), the latest deletion first: each note, drawing, file and
 folder deleted, with its deletion date, the days left before it is purged, 30 days after its deletion by this computer's
