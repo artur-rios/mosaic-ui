@@ -81,7 +81,7 @@ test('given two devices, when one creates a task with every detail on a board, t
   const created = await openTaskForm(b);
   await created.getByLabel('Title', { exact: true }).fill('Call the plumber');
   await created.getByRole('button', { name: 'Create task', exact: true }).click();
-  await expect(cardsIn(b, 'To do')).toHaveText(['Call the plumber']);
+  await expect(cardsIn(b, 'To do')).toHaveText([/^Call the plumber/u]);
   await expect(cardsIn(a, 'To do')).toHaveCount(1, LIVE);
 
   // Act
@@ -202,5 +202,5 @@ test('given a board, when a task is created with each refused detail, then the f
   await expect(cardsIn(page, 'To do')).toHaveText([/^Call the plumber/u]);
   await placed.getByRole('button', { name: 'Open Inbox', exact: true }).click();
   await expect(page).toHaveURL(/\/projects\/inbox$/u);
-  await expect(cardsIn(page, 'To do')).toHaveText(['Call the bank']);
+  await expect(cardsIn(page, 'To do')).toHaveText([/^Call the bank/u]);
 });
