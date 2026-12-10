@@ -55,6 +55,14 @@ export const BUILT_IN_ITEM_KINDS: ItemKinds = itemKinds({
   [DRAWING_KIND]: 'conflict-copy',
 });
 
+/**
+ * The kinds whose removal deletes them at once (UC-44, the owner's decision of 2026-12-10): a calendar subscription. It
+ * goes to no Trash, only through it on the way to its permanent deletion (UC-52), and its removal wins over a change
+ * another device made to it and had not synced (no FR-SY-27, no FR-SY-28): it stays gone everywhere. A device that finds
+ * one in the Trash, removed elsewhere while its deletion is on its way, takes it as removed.
+ */
+export const REMOVED_AT_ONCE_KINDS: ReadonlySet<string> = new Set([SUBSCRIPTION_KIND]);
+
 export type ItemMerge =
   | { outcome: 'merged'; item: ItemPlaintext }
   /**

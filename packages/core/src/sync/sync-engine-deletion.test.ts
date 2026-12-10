@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { AgentDeviceRefusedError } from '../accounts/errors';
+import {
+  changeSubscriptionRecord,
+  readSubscriptionRecord,
+  SUBSCRIPTION_KIND,
+  writeSubscriptionRecord,
+} from '../calendar/subscription-records';
 import { loadSodium } from '../crypto/sodium';
 import type { AccountDevice } from '../devices/devices';
 import { VaultLockedError } from '../pairing/errors';
@@ -811,5 +817,143 @@ describe('SyncEngine after the daily purge (UC-53)', () => {
     expect(kept).toMatchObject({ pending: false, trashedAt: null });
     expect(await shared.remote.getItem(kept?.itemId ?? '')).not.toBeNull();
     expect(heard.map((change) => [change.keptFrom, change.cameBack])).toEqual([[itemId, true]]);
+  });
+});
+
+describe('SyncEngine removing a calendar subscription (UC-44, the owner’s decisions of 2026-12-10)', () => {
+  // A subscription is deleted at once, through the permanent deletion: never kept in the Trash, and its removal wins over
+  // another device's change not synced yet, which FR-SY-27 and FR-SY-28 do not keep. A device that finds it in the Trash,
+  // removed elsewhere while the deletion is on its way, takes it as removed.
+
+  const record = (name: string) =>
+    writeSubscriptionRecord(
+      { name, address: 'https://calendar.example/private/team.ics', color: 'blue', createdAt: 1 },
+      1,
+    );
+
+  /** A subscription both devices hold, synced. */
+  async function subscribedOnBoth() {
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const phone = await device(shared, 'Phone');
+    const { itemId } = await laptop.engine.save({
+      kind: SUBSCRIPTION_KIND,
+      name: SUBSCRIPTION_KIND,
+      body: record('Team'),
+    });
+    await laptop.engine.sync();
+    await phone.engine.sync();
+    const removeOn = async (on: Device) => {
+      await on.engine.setTrashed(itemId, T);
+      await on.engine.deletePermanently(itemId);
+    };
+    const renameOn = async (on: Device) => {
+      const held = await on.items.get(itemId);
+      await on.engine.save({
+        itemId,
+        kind: SUBSCRIPTION_KIND,
+        name: SUBSCRIPTION_KIND,
+        body: changeSubscriptionRecord(held?.body ?? new Uint8Array(), { name: 'Work', color: 'red' }, 2),
+      });
+    };
+    return { shared, laptop, phone, itemId, removeOn, renameOn };
+  }
+
+  async function goneEverywhere(shared: Vault, itemId: string, ...devices: Device[]) {
+    expect(await shared.remote.getItem(itemId)).toBeNull();
+    for (const each of devices) {
+      expect(await each.items.all()).toEqual([]);
+      expect(await each.items.trashed()).toEqual([]);
+      expect(each.engine.state.pending).toBe(0);
+    }
+  }
+
+  it('given a subscription renamed on the phone and not synced, when the laptop’s removal reached the server first, then the phone drops it and its rename: nothing is kept as a new item', async () => {
+    // Arrange
+    const { shared, laptop, phone, itemId, removeOn, renameOn } = await subscribedOnBoth();
+    await renameOn(phone);
+    await removeOn(laptop);
+    await laptop.engine.sync();
+    const heard: RemoteChange[] = [];
+    phone.engine.onRemoteChange((change) => heard.push(change));
+
+    // Act
+    await phone.engine.sync();
+
+    // Assert
+    await goneEverywhere(shared, itemId, laptop, phone);
+    expect(heard.map((change) => [change.itemId, change.deleted, change.cameBack])).toEqual([[itemId, true, false]]);
+  });
+
+  it('given a subscription renamed on the phone, when its upload meets the removal (410), then the rename is dropped the same way', async () => {
+    // Arrange
+    const { shared, laptop, phone, itemId, removeOn, renameOn } = await subscribedOnBoth();
+    await renameOn(phone);
+    await removeOn(laptop);
+    await laptop.engine.sync();
+
+    // Act
+    await phone.engine.push();
+
+    // Assert
+    await goneEverywhere(shared, itemId, laptop, phone);
+  });
+
+  it('given the phone’s rename synced before the laptop pulled, when the laptop’s removal syncs, then the removal still wins: its Trash change goes on the rename, then the deletion', async () => {
+    // Arrange
+    const { shared, laptop, phone, itemId, removeOn, renameOn } = await subscribedOnBoth();
+    const refused: DeletionRefusal[] = [];
+    laptop.engine.onDeletionRefused((refusal) => refused.push(refusal));
+    await removeOn(laptop);
+    await renameOn(phone);
+    await phone.engine.sync();
+
+    // Act
+    const report = await laptop.engine.sync();
+    await phone.engine.sync();
+
+    // Assert
+    expect(report.state).toMatchObject({ status: 'synced', pending: 0 });
+    expect(refused).toEqual([]);
+    await goneEverywhere(shared, itemId, laptop, phone);
+  });
+
+  it('given the phone’s rename synced while the laptop pushed its removal, when the upload meets it (409), then the removal still wins', async () => {
+    // Arrange
+    const { shared, laptop, phone, itemId, removeOn, renameOn } = await subscribedOnBoth();
+    await removeOn(laptop);
+    await renameOn(phone);
+    await phone.engine.sync();
+
+    // Act: the push, before any pull, finds the rename on the server.
+    await laptop.engine.push();
+    await phone.engine.sync();
+
+    // Assert
+    expect(shared.remote.calls.filter((call) => call.method === 'deleteItem')).toEqual([
+      { method: 'deleteItem', args: [itemId] },
+    ]);
+    await goneEverywhere(shared, itemId, laptop, phone);
+  });
+
+  it('given the removal’s Trash change on the server and its deletion not yet, when the phone with a rename finds it in the Trash, then it takes it as removed, its rename dropped', async () => {
+    // Arrange
+    const { shared, laptop, phone, itemId, removeOn, renameOn } = await subscribedOnBoth();
+    await renameOn(phone);
+    await removeOn(laptop);
+    shared.remote.failNext('deleteItem', new RemoteUnavailableError());
+    await laptop.engine.sync();
+    expect(await shared.remote.getItem(itemId)).toMatchObject({ trashedAt: T });
+
+    // Act
+    const report = await phone.engine.sync();
+
+    // Assert
+    expect(report.state).toMatchObject({ status: 'synced', pending: 0 });
+    expect(await phone.items.get(itemId)).toMatchObject({ trashedAt: T, pending: false });
+    expect(readSubscriptionRecord((await phone.items.get(itemId))?.body ?? new Uint8Array())?.name).toBe('Team');
+    await laptop.engine.sync();
+    await phone.engine.sync();
+    await goneEverywhere(shared, itemId, laptop, phone);
   });
 });
