@@ -26,7 +26,17 @@ import { formatSignIn, signIn, type SignInOptions } from './commands/sign-in';
 import { formatSignOut, signOut, type SignOutOptions } from './commands/sign-out';
 import { addToToday, formatToday, formatTodayChanged, removeFromToday, today } from './commands/today';
 import { calendar, formatCalendar } from './commands/calendar';
-import { focus, focusStart, formatFocus, formatFocusStarted } from './commands/focus';
+import {
+  focus,
+  focusPause,
+  focusResume,
+  focusStart,
+  focusStop,
+  formatFocus,
+  formatFocusChanged,
+  formatFocusStarted,
+  type FocusChange,
+} from './commands/focus';
 import {
   formatSubscribed,
   formatSubscriptions,
@@ -549,7 +559,9 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
 
   const focusCommand = program
     .command('focus')
-    .description('the Pomodoro session on, after one sync, its time left counted from its end time (UC-45); start one')
+    .description(
+      'the Pomodoro session on, after one sync, its time left counted from its end time (UC-45); start, pause, resume or stop one (UC-46)',
+    )
     .addHelpText(
       'after',
       [
@@ -568,6 +580,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         '  mosaic focus',
         '  mosaic focus --json',
         '  mosaic focus start',
+        '  mosaic focus pause',
         '',
       ].join('\n'),
     )
@@ -610,6 +623,59 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         formatFocusStarted,
       );
     });
+
+  const focusChanges: { change: FocusChange; description: string; help: string[] }[] = [
+    {
+      change: 'pause',
+      description: 'pause the focus session running, then sync once (UC-46)',
+      help: [
+        'Its time left is kept from now: every device shows it paused, with the same time left, and cancels the',
+        'notification of its end. A session paused already is refused, exit 2 (pomodoro-session-already-paused).',
+      ],
+    },
+    {
+      change: 'resume',
+      description: 'resume the focus session paused, then sync once (UC-46)',
+      help: [
+        "It runs again until this computer's now plus the time left at its pause: every device counts down to that new",
+        'end and notifies it. A session running is refused, exit 2 (pomodoro-session-not-paused).',
+      ],
+    },
+    {
+      change: 'stop',
+      description: 'stop the focus session on, running or paused, then sync once (UC-46)',
+      help: [
+        'It is marked stopped, and never counts as focus done: every device shows no session on and cancels the',
+        'notification of its end. Nothing is asked: start another with `mosaic focus start`.',
+      ],
+    },
+  ];
+  for (const { change, description, help } of focusChanges) {
+    focusCommand
+      .command(change)
+      .description(description)
+      .addHelpText(
+        'after',
+        [
+          '',
+          ...help,
+          'With no session on, or its end passed, it is refused, exit 2 (pomodoro-session-not-on). Two devices changing',
+          'the session at once: the later change wins on every device. It syncs once first, then once more to upload the',
+          'change; unreachable, the change is made here and uploads at the next `mosaic sync`.',
+          'With --json: {session, synced}, the session as `mosaic focus` gives it. An agent device is refused, exit 8:',
+          "Pomodoro is a full device's.",
+          '',
+          'Examples:',
+          `  mosaic focus ${change}`,
+          `  mosaic focus ${change} --json`,
+          '',
+        ].join('\n'),
+      )
+      .action(async () => {
+        const run = { pause: focusPause, resume: focusResume, stop: focusStop }[change];
+        output.result(await run(services, warnOf), (report) => formatFocusChanged(change, report));
+      });
+  }
 
   const calendarCommand = program
     .command('calendar')

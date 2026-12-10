@@ -1217,6 +1217,36 @@ describe('createAppContext: managing devices (UC-14)', () => {
     expect(sessionAlarm.changed).toHaveBeenCalledOnce();
   });
 
+  it.each(['pause', 'resume', 'stop'] as const)(
+    'given a session shown, when %s is pressed, then the end’s notification is planned again (UC-46)',
+    async (action) => {
+      // Arrange
+      const sessionAlarm = {
+        start: vi.fn(() => Promise.resolve()),
+        changed: vi.fn(() => Promise.resolve()),
+        stop: vi.fn(),
+      };
+      const session = { id: 's', state: 'running' };
+      const pomodoro = {
+        current: vi.fn(() => Promise.resolve(session)),
+        settle: vi.fn(() => Promise.resolve([])),
+        superseded: vi.fn(() => Promise.resolve(null)),
+        [action]: vi.fn(() => Promise.resolve(session)),
+      } as unknown as PomodoroSessions;
+      const context = createAppContext(services({ sessionAlarm, pomodoro: () => pomodoro }), {
+        storage,
+        systemPrefersDark: false,
+      });
+      await context.stores.pomodoro.getState().load();
+
+      // Act
+      await context.stores.pomodoro.getState()[action]();
+
+      // Assert
+      expect(sessionAlarm.changed).toHaveBeenCalledOnce();
+    },
+  );
+
   it('given subscribed calendars, when the device is found signed in, then they are refreshed and the calendar read again; signed out, they stop and the list is forgotten (UC-43)', async () => {
     // Arrange
     const refresh = vi.fn(() => Promise.resolve([]));

@@ -1,5 +1,6 @@
 import {
   AgentDeviceRefusedError,
+  SessionNotOnError,
   SessionRunningError,
   TaskNotFoundError,
   VaultLockedError,
@@ -58,6 +59,33 @@ function fakeService(options: { current?: PomodoroSession | null; notice?: Super
     dismissSuperseded: vi.fn(() => {
       notice = null;
       return Promise.resolve();
+    }),
+    pause: vi.fn((sessionId?: string) => {
+      if (current === null || current.id !== sessionId) {
+        return Promise.reject(new SessionNotOnError(true));
+      }
+      current = { ...current, state: 'paused' as const, pausedAt: new Date(NOW.getTime() + 5 * 60_000) };
+      return Promise.resolve(current);
+    }),
+    resume: vi.fn((sessionId?: string) => {
+      if (current === null || current.id !== sessionId) {
+        return Promise.reject(new SessionNotOnError(true));
+      }
+      current = {
+        ...current,
+        state: 'running' as const,
+        pausedAt: null,
+        endsAt: new Date(NOW.getTime() + 35 * 60_000),
+      };
+      return Promise.resolve(current);
+    }),
+    stop: vi.fn((sessionId?: string) => {
+      if (current === null || current.id !== sessionId) {
+        return Promise.reject(new SessionNotOnError(true));
+      }
+      const stopped = { ...current, state: 'stopped' as const, pausedAt: null };
+      current = null;
+      return Promise.resolve(stopped);
     }),
   };
   return { service, starts, set: (next: PomodoroSession | null) => (current = next) };
@@ -301,5 +329,178 @@ describe('createPomodoroStore (UC-45)', () => {
     // Assert
     expect(store.getState().available).toBe(false);
     expect(started).toBe(false);
+  });
+});
+
+// UC-46 in the app: Pause, Resume and Stop on the session on, on the dashboard and the Pomodoro view, each acting on the
+// session shown; the end's notification is planned again after each (cancelled on a pause or a stop, the new end on a
+// resume). A change made on another device shows after the sync that brings it, and its notification follows (step 4,
+// AF-02).
+
+describe('createPomodoroStore: pause, resume and stop (UC-46)', () => {
+  it('given a session running, when Pause is pressed, then that session is paused, shows paused, and its end is planned again (step 1)', async () => {
+    // Arrange
+    const { service } = fakeService({ current: session('s') });
+    const onChanged = vi.fn();
+    const store = createPomodoroStore({ pomodoro: () => service, notifier: allowed(), sync: null, onChanged });
+    await store.getState().load();
+
+    // Act
+    const changed = await store.getState().pause();
+
+    // Assert
+    expect(changed).toBe(true);
+    expect(service.pause).toHaveBeenCalledWith('s');
+    expect(store.getState().session).toMatchObject({ id: 's', state: 'paused' });
+    expect(store.getState().changing).toBe(false);
+    expect(onChanged).toHaveBeenCalledOnce();
+  });
+
+  it('given a session paused, when Resume is pressed, then it runs again until its new end, which is planned (step 2)', async () => {
+    // Arrange
+    const { service } = fakeService({ current: session('s', { state: 'paused', pausedAt: NOW }) });
+    const onChanged = vi.fn();
+    const store = createPomodoroStore({ pomodoro: () => service, notifier: allowed(), sync: null, onChanged });
+    await store.getState().load();
+
+    // Act
+    await store.getState().resume();
+
+    // Assert
+    expect(service.resume).toHaveBeenCalledWith('s');
+    expect(store.getState().session).toMatchObject({
+      state: 'running',
+      pausedAt: null,
+      endsAt: new Date(NOW.getTime() + 35 * 60_000),
+    });
+    expect(onChanged).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['running', session('s')],
+    ['paused', session('s', { state: 'paused', pausedAt: NOW })],
+  ])(
+    'given a session %s, when Stop is pressed, then it is stopped, none shows, and its end is cancelled (step 3)',
+    async (_, on) => {
+      // Arrange
+      const { service } = fakeService({ current: on });
+      const onChanged = vi.fn();
+      const store = createPomodoroStore({ pomodoro: () => service, notifier: allowed(), sync: null, onChanged });
+      await store.getState().load();
+
+      // Act
+      await store.getState().stop();
+
+      // Assert
+      expect(service.stop).toHaveBeenCalledWith('s');
+      expect(store.getState().session).toBeNull();
+      expect(onChanged).toHaveBeenCalledOnce();
+    },
+  );
+
+  it('given the session shown was stopped on another device meanwhile, when Pause is pressed, then it says why and shows the session as it is', async () => {
+    // Arrange
+    const { service, set } = fakeService({ current: session('s') });
+    const onChanged = vi.fn();
+    const store = createPomodoroStore({ pomodoro: () => service, notifier: allowed(), sync: null, onChanged });
+    await store.getState().load();
+    set(null);
+
+    // Act
+    const changed = await store.getState().pause();
+
+    // Assert
+    expect(changed).toBe(false);
+    expect(store.getState().changeProblem).toBe('That focus session is not on any more: it was stopped or has ended.');
+    expect(store.getState().session).toBeNull();
+    expect(onChanged).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    [
+      'a locked vault',
+      new VaultLockedError(),
+      "The vault's keys are not on this device: unlock the vault to change the session.",
+    ],
+    ['something else', new Error('boom'), 'The session cannot be changed right now. Try again.'],
+  ])('given %s, when Stop is pressed, then it says why', async (_, error, said) => {
+    // Arrange
+    const { service } = fakeService({ current: session('s') });
+    service.stop = vi.fn(() => Promise.reject(error));
+    const store = createPomodoroStore({ pomodoro: () => service, notifier: allowed(), sync: null });
+    await store.getState().load();
+
+    // Act
+    await store.getState().stop();
+
+    // Assert
+    expect(store.getState().changeProblem).toBe(said);
+  });
+
+  it('given no session shown, when Pause, Resume or Stop is asked, then nothing is done', async () => {
+    // Arrange
+    const { service } = fakeService();
+    const store = createPomodoroStore({ pomodoro: () => service, notifier: allowed(), sync: null });
+    await store.getState().load();
+
+    // Act
+    const results = [await store.getState().pause(), await store.getState().resume(), await store.getState().stop()];
+
+    // Assert
+    expect(results).toEqual([false, false, false]);
+    expect(service.pause).not.toHaveBeenCalled();
+    expect(service.resume).not.toHaveBeenCalled();
+    expect(service.stop).not.toHaveBeenCalled();
+  });
+
+  it('given a change under way, when another is pressed, then it waits its turn: nothing more is done', async () => {
+    // Arrange
+    const { service } = fakeService({ current: session('s') });
+    const store = createPomodoroStore({ pomodoro: () => service, notifier: allowed(), sync: null });
+    await store.getState().load();
+
+    // Act
+    const first = store.getState().pause();
+    const second = await store.getState().stop();
+    await first;
+
+    // Assert
+    expect(second).toBe(false);
+    expect(service.stop).not.toHaveBeenCalled();
+    expect(store.getState().session?.state).toBe('paused');
+  });
+
+  it('given the phone paused the session, when the sync that brings it finishes, then it shows paused here and its end is planned again (step 4, AF-02)', async () => {
+    // Arrange
+    const sync = new FakeProjectsSync();
+    const { service, set } = fakeService({ current: session('s') });
+    const onChanged = vi.fn();
+    const store = createPomodoroStore({ pomodoro: () => service, notifier: allowed(), sync, onChanged });
+    await store.getState().load();
+    set(session('s', { state: 'paused', pausedAt: NOW }));
+
+    // Act
+    sync.synced(new Date());
+    await vi.waitFor(() => {
+      expect(store.getState().session?.state).toBe('paused');
+    });
+
+    // Assert
+    expect(onChanged).toHaveBeenCalled();
+  });
+
+  it('given a change refused, when the device signs out, then nothing of it stays', async () => {
+    // Arrange
+    const { service, set } = fakeService({ current: session('s') });
+    const store = createPomodoroStore({ pomodoro: () => service, notifier: allowed(), sync: null });
+    await store.getState().load();
+    set(null);
+    await store.getState().stop();
+
+    // Act
+    store.getState().forget();
+
+    // Assert
+    expect(store.getState().changeProblem).toBeNull();
   });
 });

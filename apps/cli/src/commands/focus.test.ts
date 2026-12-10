@@ -20,7 +20,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { exitCodeFor, UsageError } from '../output';
 import type { Terminal } from '../platform/terminal';
 import { createFakeServices } from '../testing';
-import { focus, focusStart, formatFocus, formatFocusStarted, FocusStartCancelledError } from './focus';
+import {
+  focus,
+  focusPause,
+  focusResume,
+  focusStart,
+  focusStop,
+  formatFocus,
+  formatFocusChanged,
+  formatFocusStarted,
+  FocusStartCancelledError,
+} from './focus';
 import { makeInbox } from './project';
 import { createTask } from './task';
 import { formatToday, today } from './today';
@@ -341,5 +351,111 @@ describe('mosaic today with a session on (UC-38 with UC-45)', () => {
 
     // Assert
     expect(report.focus).toBeNull();
+  });
+});
+
+// UC-46 in the CLI (FR-CL-02): `mosaic focus pause`, `resume` and `stop` change the session on, after one sync, then
+// upload the change; unreachable, the change is made here and uploads at the next sync (AF-02). With no session on, or
+// one already paused or running, each is refused, exit 2. An agent device is refused, exit 8 (§7).
+
+describe('mosaic focus pause, resume and stop (UC-46 main flow)', () => {
+  it('given a session running, when paused then resumed then stopped, then each changes it, uploads it and says so', async () => {
+    // Arrange
+    const vault = await unlockedVault();
+    const cli = await deviceOf(vault);
+    const other = await deviceOf(vault, { name: 'Desktop' });
+    const { session } = await focusStart(cli.services, quiet, { input: false });
+
+    // Act
+    const paused = await focusPause(cli.services, quiet);
+    const pausedThere = await focus(other.services, quiet);
+    await later();
+    const resumed = await focusResume(cli.services, quiet);
+    const resumedThere = await focus(other.services, quiet);
+    const stopped = await focusStop(cli.services, quiet);
+    const stoppedThere = await focus(other.services, quiet);
+
+    // Assert
+    expect(paused).toMatchObject({ session: { id: session.id, state: 'paused' }, synced: true });
+    expect(paused.session.pausedAt).not.toBeNull();
+    expect(Object.keys(paused).sort()).toEqual(['session', 'synced']);
+    expect(pausedThere.session).toMatchObject({ id: session.id, state: 'paused', pausedAt: paused.session.pausedAt });
+    expect(formatFocusChanged('pause', paused)).toMatch(
+      /^Paused the focus session: \d+:\d{2} left, and uploaded it\.$/u,
+    );
+    expect(formatFocus(pausedThere)).toMatch(/^Focus: paused, \d+:\d{2} left\.$/u);
+    expect(resumed).toMatchObject({ session: { id: session.id, state: 'running', pausedAt: null }, synced: true });
+    expect(Date.parse(resumed.session.endsAt)).toBeGreaterThan(Date.parse(session.endsAt));
+    expect(resumedThere.session).toMatchObject({ state: 'running', endsAt: resumed.session.endsAt });
+    expect(formatFocusChanged('resume', resumed)).toMatch(
+      /^Resumed the focus session: \d+:\d{2} left, until .+, and uploaded it\.$/u,
+    );
+    expect(stopped).toMatchObject({ session: { id: session.id, state: 'stopped', remainingSeconds: 0 }, synced: true });
+    expect(formatFocusChanged('stop', stopped)).toBe('Stopped the focus session, and uploaded it.');
+    expect(stoppedThere.session).toBeNull();
+  });
+
+  it('given the server cannot be reached, when paused, then it is paused here and uploads at the next sync (AF-02)', async () => {
+    // Arrange
+    const vault = await unlockedVault();
+    const cli = await deviceOf(vault);
+    await focusStart(cli.services, quiet, { input: false });
+    vault.remote.failNext('listChanges', new RemoteUnavailableError());
+    vault.remote.failNext('putItem', new RemoteUnavailableError());
+    const warnings: string[] = [];
+
+    // Act
+    const paused = await focusPause(cli.services, (code) => warnings.push(code));
+
+    // Assert
+    expect(paused.synced).toBe(false);
+    expect(warnings).toContain('sync-pending');
+    expect(formatFocusChanged('pause', paused)).toContain(': it uploads at the next sync.');
+    expect((await focus(cli.services, quiet)).session?.state).toBe('paused');
+  });
+
+  it.each([
+    ['pause with none on', [], 'pause', 'pomodoro-session-not-on', 'No focus session is on.'],
+    ['resume with none on', [], 'resume', 'pomodoro-session-not-on', 'No focus session is on.'],
+    ['stop with none on', [], 'stop', 'pomodoro-session-not-on', 'No focus session is on.'],
+    ['pause a paused one', ['start', 'pause'], 'pause', 'pomodoro-session-already-paused', 'paused already'],
+    ['resume a running one', ['start'], 'resume', 'pomodoro-session-not-paused', 'not paused'],
+  ] as const)('given %s, when run, then it is refused, exit 2', async (_, before, action, code, message) => {
+    // Arrange
+    const vault = await unlockedVault();
+    const cli = await deviceOf(vault);
+    for (const step of before) {
+      if (step === 'start') {
+        await focusStart(cli.services, quiet, { input: false });
+      } else {
+        await focusPause(cli.services, quiet);
+      }
+    }
+    const run = { pause: focusPause, resume: focusResume, stop: focusStop }[action];
+
+    // Act
+    const refused = await run(cli.services, quiet).catch((error: unknown) => error);
+
+    // Assert
+    expect(refused).toMatchObject({ code });
+    expect((refused as Error).message).toContain(message);
+    expect(exitCodeFor(code)).toBe(2);
+  });
+
+  it('given an agent device, when pause, resume or stop is run, then it is refused, exit 8 (§7)', async () => {
+    // Arrange
+    const vault = await unlockedVault();
+    const agent = await deviceOf(vault, { agent: true });
+
+    // Act
+    const results = await Promise.all(
+      [focusPause, focusResume, focusStop].map((run) => run(agent.services, quiet).catch((caught: unknown) => caught)),
+    );
+
+    // Assert
+    for (const error of results) {
+      expect(error).toMatchObject({ code: 'agent-device-refused' });
+      expect(exitCodeFor((error as { code: string }).code)).toBe(8);
+    }
   });
 });

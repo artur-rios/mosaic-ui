@@ -168,6 +168,10 @@ const CODE_EXIT: Readonly<Record<string, number>> = {
   'issue-cannot-repeat': EXIT_CODES.usage,
   'task-done': EXIT_CODES.usage,
   'task-already-due': EXIT_CODES.usage,
+  // No session on to pause, resume or stop, or not in the state the command needs (UC-46).
+  'pomodoro-session-not-on': EXIT_CODES.usage,
+  'pomodoro-session-already-paused': EXIT_CODES.usage,
+  'pomodoro-session-not-paused': EXIT_CODES.usage,
   'task-already-planned': EXIT_CODES.usage,
   'task-not-planned': EXIT_CODES.usage,
   'calendar-date-invalid': EXIT_CODES.usage,
