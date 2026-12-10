@@ -62,6 +62,12 @@ export function changeSessionRecord(previous: Uint8Array, changes: Partial<Sessi
   return writeFieldRecord({ format: record.format ?? SESSION_RECORD_FORMAT, fields });
 }
 
+/** When the record `body` was last changed: its latest field's time; 0 for a body that is no record. */
+export function lastChangedAt(body: Uint8Array): number {
+  const record = readFieldRecord(body);
+  return Math.max(0, ...Object.values(record?.fields ?? {}).map(({ t }) => t));
+}
+
 const isTime = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 
 const textOrNull = (value: unknown): string | null => (typeof value === 'string' && value !== '' ? value : null);

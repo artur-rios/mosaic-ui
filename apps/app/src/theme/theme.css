@@ -1319,6 +1319,19 @@ button:disabled {
   z-index: 20;
 }
 
+/* Pause or Resume, and Stop, on the session on (UC-46). */
+.focus-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.focus-actions button {
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+}
+
 .today-notes-list h3 {
   font-size: 1rem;
   margin: 0.75rem 0 0.25rem;

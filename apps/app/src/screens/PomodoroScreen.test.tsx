@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createStore } from 'zustand/vanilla';
 
 import { createPomodoroStore, type PomodoroService } from '../stores/pomodoro-store';
+import { sessionChanges } from '../stores/testing/pomodoro';
 import type { TodayState } from '../stores/today-store';
 import { PomodoroScreen } from './PomodoroScreen';
 
@@ -57,6 +58,10 @@ function show({ view = VIEW, available = true }: { view?: TodayView | null; avai
     settle: () => Promise.resolve([]),
     superseded: () => Promise.resolve(null),
     dismissSuperseded: () => Promise.resolve(),
+    ...sessionChanges(
+      () => current,
+      (next) => (current = next),
+    ),
   };
   const pomodoro = available
     ? createPomodoroStore({ pomodoro: () => service, notifier: {}, sync: null })
@@ -139,5 +144,26 @@ describe('PomodoroScreen (UC-45)', () => {
     // Assert
     expect(screen.getByText('Pomodoro needs the vault: sign in and unlock it first.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Focus' })).toBeNull();
+  });
+});
+
+describe('PomodoroScreen: Pause, Resume and Stop (UC-46)', () => {
+  it('given a session started from the view, when it is paused, resumed and stopped there, then each shows', async () => {
+    // Arrange
+    show();
+    await userEvent.click(screen.getByRole('button', { name: 'Focus' }));
+    await screen.findByRole('timer', { name: 'Time left' });
+
+    // Act
+    await userEvent.click(screen.getByRole('button', { name: 'Pause' }));
+    const paused = await screen.findByText(/^Paused,/u);
+    await userEvent.click(screen.getByRole('button', { name: 'Resume' }));
+    const resumed = await screen.findByText(/left, until/u);
+    await userEvent.click(screen.getByRole('button', { name: 'Stop' }));
+
+    // Assert
+    expect(paused).toBeTruthy();
+    expect(resumed).toBeTruthy();
+    expect(await screen.findByText('No focus session is on.')).toBeTruthy();
   });
 });

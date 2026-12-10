@@ -17,9 +17,11 @@ import type { PomodoroSession } from './sessions';
 //                            rings even while the device dozes (the owner's decision of 2026-12-10: USE_EXACT_ALARM, the
 //                            notification plugin's Schedule.at(end, false, true)), so it rings on time with the app
 //                            closed; planned again at start and after every change made here or synced in, which cancels
-//                            it once the session is stopped or another took its place
+//                            it once the session is paused or stopped (UC-46) or another took its place, and gives the
+//                            new end once it is resumed
 //   the desktop app and      InAppSessionAlarm: notified while the app runs, at the end; at start, an end missed in the
-//   the web version          last 15 minutes is notified too
+//   the web version          last 15 minutes is notified too; a session paused or stopped is not waited for, one resumed
+//                            is waited for until its new end
 //   the CLI                  no notification
 //
 // The notification says the work item's title and nothing else of the vault: it is shown on the device only, never logged

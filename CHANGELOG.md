@@ -746,6 +746,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `mosaic focus` and `mosaic focus start [<task>] [--yes]` (`--json`: `{"session"}` and
   `{"session","stopped","synced"}`; exit 2 without `--yes` when nobody can be asked; exit 8 on an agent device), and
   `mosaic today` reports the session on (`focus`). The CLI never notifies.
+- Pausing, resuming and stopping a Pomodoro session (UC-46): the session on has Pause, or Resume once paused, and Stop,
+  on the dashboard and the Pomodoro view. A pause keeps the time left, a resume counts down again from it to a new end,
+  and a stop ends the session without counting it as done. Every device shows the change after its next sync, live or
+  once back online, and cancels or plans its notification of the end to match; when two devices change the session at
+  once, the later change wins everywhere. The CLI gains `mosaic focus pause`, `mosaic focus resume` and
+  `mosaic focus stop` (`--json`: `{"session","synced"}`; exit 2 with no session on, a pause of a paused session or a
+  resume of a running one; exit 8 on an agent device).
 
 ### Changed
 
