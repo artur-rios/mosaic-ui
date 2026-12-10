@@ -12,6 +12,7 @@ import type { ChangePassphraseState } from '../stores/change-passphrase-store';
 import type { CloseAccountState } from '../stores/close-account-store';
 import type { DevicesState } from '../stores/devices-store';
 import type { CalendarState } from '../stores/calendar-store';
+import type { PomodoroState } from '../stores/pomodoro-store';
 import type { SubscriptionsState } from '../stores/subscriptions-store';
 import type { DrawingsState } from '../stores/drawings-store';
 import type { GoogleSignInState } from '../stores/google-sign-in-store';
@@ -85,6 +86,8 @@ export interface AppStores {
   subscriptions: StoreApi<SubscriptionsState>;
   /** The event's dialog (UC-41): a new event, or an event or occurrence opened from the calendar. */
   eventForm: StoreApi<EventFormState>;
+  /** Pomodoro (UC-45): the session on, Focus and ▶, on the dashboard and the Pomodoro view. */
+  pomodoro: StoreApi<PomodoroState>;
 }
 
 export interface AppContextValue {
