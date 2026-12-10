@@ -917,6 +917,35 @@ describe('the board store moving its tasks (UC-34)', () => {
     expect(results).toEqual([false, false, false]);
   });
 
+  it('given a board read starting while a move reads the board again, when the move ends, then it says where the task went', async () => {
+    // Arrange: Home's board, whose tasks' reading starts another read of the board (a sync coming in) once, during the
+    // move's own read.
+    await device.projects.create({ kind: 'Normal', name: 'Home' });
+    const id = (await device.workItems.createTask({ project: 'home', title: 'Paint' })).id;
+    let during: (() => void) | null = null;
+    const taskBoard = device.workItems.taskBoard.bind(device.workItems);
+    vi.spyOn(device.workItems, 'taskBoard').mockImplementation((projectId) => {
+      const run = during;
+      during = null;
+      run?.();
+      return taskBoard(projectId);
+    });
+    const store = createBoardStore({ projects: () => device.projects, workItems: () => device.workItems, sync });
+    await store.getState().open('home');
+    let refreshed: Promise<void> = Promise.resolve();
+    during = () => {
+      refreshed = store.getState().refresh();
+    };
+
+    // Act
+    const moved = await store.getState().moveTask(id, columnOf(store, 'Done'));
+    await refreshed;
+
+    // Assert
+    expect(moved).toBe(true);
+    expect(store.getState().taskMoved).toMatchObject({ columnName: 'Done', place: 1, of: 1, state: 'done' });
+  });
+
   it('given a move said, when the board is forgotten or another opened, then it is said no more', async () => {
     // Arrange
     const { store, ids } = await homeWith('Paint');

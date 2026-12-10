@@ -771,6 +771,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Moving or ticking a task while a sync comes in now says where it went: it could say "0 of 0", from the board as it
+  was before the move.
 - A task deleted from the Inbox now stays in the Trash: the next sync brought it back to the Inbox.
 - Exporting a drawing while what was just drawn is being saved now exports it as drawn, not as it was last saved.
 - A board's column changes made in quick succession, such as dragging a column right after renaming another, now each
