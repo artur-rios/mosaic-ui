@@ -112,7 +112,13 @@ export function createPomodoroStore({
     try {
       const { session } = await pomodoro().start(stopCurrent ? { workItemId, stopCurrent } : { workItemId });
       readings += 1;
-      store.setState({ session, notificationsOff: permission === undefined ? false : !(await permission) });
+      // The countdown shows at once; what is said of notifications waits on the answer, however long it takes (AF-03).
+      store.setState({ session, notificationsOff: false });
+      void permission?.then((allowed) => {
+        if (store.getState().session?.id === session.id) {
+          store.setState({ notificationsOff: !allowed });
+        }
+      });
       onChanged?.();
       return true;
     } catch (error) {

@@ -173,6 +173,26 @@ describe('createPomodoroStore (UC-45)', () => {
     expect(store.getState().notificationsOff).toBe(true);
   });
 
+  it('given the permission not answered yet, when Focus is pressed, then the session shows and counts down at once, and what is said of notifications follows the answer', async () => {
+    // Arrange
+    const { service } = fakeService();
+    let answer: (allowed: boolean) => void = () => undefined;
+    const notifier = { askPermission: vi.fn(() => new Promise<boolean>((resolve) => (answer = resolve))) };
+    const store = createPomodoroStore({ pomodoro: () => service, notifier, sync: null });
+
+    // Act
+    const started = await store.getState().start(null);
+    const shownBeforeTheAnswer = store.getState().session?.state;
+    answer(false);
+
+    // Assert
+    expect(started).toBe(true);
+    expect(shownBeforeTheAnswer).toBe('running');
+    await vi.waitFor(() => {
+      expect(store.getState().notificationsOff).toBe(true);
+    });
+  });
+
   it('given no way to ask (no notifier asking), when Focus is pressed, then the session starts and nothing is said of notifications', async () => {
     // Arrange
     const { service } = fakeService();
