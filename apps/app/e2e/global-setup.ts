@@ -1,8 +1,9 @@
 // The end-to-end suite's environment (IR-15), started once before the journeys and stopped after them: mosaic-api
 // built from source in a container, with PostgreSQL and a fake Heimdall, and the web app built for production and
 // served on a loopback origin that also forwards the server's paths to mosaic-api. The journeys reach the
-// mosaic-api container by its id (MOSAIC_E2E_API_CONTAINER), to stop it, and the fake Heimdall's mailbox by its
-// address (MOSAIC_E2E_HEIMDALL_URL), to open the links it mails.
+// mosaic-api container by its id (MOSAIC_E2E_API_CONTAINER), to stop it, the fake Heimdall's mailbox by its
+// address (MOSAIC_E2E_HEIMDALL_URL), to open the links it mails, and the fake calendar provider by its address
+// (MOSAIC_E2E_CALENDAR_URL), to publish the feeds they subscribe to (UC-43).
 import type { Server } from 'node:http';
 import { join } from 'node:path';
 
@@ -46,6 +47,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     });
     process.env.MOSAIC_E2E_API_CONTAINER = environment.api.getId();
     process.env.MOSAIC_E2E_HEIMDALL_URL = `http://${environment.heimdall.getHost()}:${environment.heimdall.getMappedPort(8080)}`;
+    process.env.MOSAIC_E2E_CALENDAR_URL = `http://${environment.calendar.getHost()}:${environment.calendar.getMappedPort(8080)}`;
     return async () => {
       await close(server);
       await stopServerEnvironment(environment);
