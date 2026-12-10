@@ -18,6 +18,7 @@ cd "$(dirname "$0")/.."
 CARGO_XWIN_VERSION=0.24.2
 
 apt_install nsis clang lld llvm
+rust_cache
 (cd apps/app/src-tauri && rustup target add x86_64-pc-windows-msvc >/dev/null)
 command -v cargo-xwin >/dev/null 2>&1 && [ "$(cargo-xwin --version)" = "cargo-xwin $CARGO_XWIN_VERSION" ] \
   || cargo install --locked --quiet "cargo-xwin@$CARGO_XWIN_VERSION"
