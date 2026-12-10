@@ -1,4 +1,9 @@
-import { CALENDAR_COLORS, type CalendarColor, type CalendarSubscribedEntry } from '@mosaic/core';
+import {
+  CALENDAR_COLORS,
+  type CalendarColor,
+  type CalendarSubscribedEntry,
+  type CalendarSubscription,
+} from '@mosaic/core';
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
@@ -53,11 +58,57 @@ function stateOf(subscription: { refreshedAt: Date | null; outOfDate: boolean })
   return subscription.outOfDate ? `Possibly out of date: last refreshed ${at}` : `Refreshed ${at}`;
 }
 
+/** What the confirmation of a removal says (UC-44): a removed subscription is deleted at once, never kept in the Trash. */
+export const REMOVE_NOTICE =
+  'Its events leave the calendar on every device. It is not kept in the Trash, and cannot be restored: subscribe again to get it back.';
+
+/**
+ * Asks whether to remove `subscription` (UC-44 step 1), naming it; Cancel, or Escape, answers no and changes nothing
+ * (AF-01), and has the focus first, as removing cannot be undone.
+ */
+function RemoveQuestion({
+  subscription,
+  onConfirm,
+  onCancel,
+}: {
+  subscription: CalendarSubscription;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const id = useId();
+  const cancel = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    cancel.current?.focus();
+  }, []);
+  return (
+    <div
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby={`${id}-title`}
+      aria-describedby={`${id}-description`}
+      className="shell-dialog calendar-subscription-question"
+      onKeyDown={onEscape(onCancel)}
+    >
+      <h3 id={`${id}-title`}>{`Remove the subscribed calendar “${subscription.name}”?`}</h3>
+      <p id={`${id}-description`}>{REMOVE_NOTICE}</p>
+      <div className="shell-dialog-actions">
+        <button ref={cancel} type="button" onClick={onCancel}>
+          Cancel
+        </button>
+        <button type="button" onClick={onConfirm}>
+          Remove the calendar
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /**
  * The subscribed calendars (UC-43): each with its color and when this device last refreshed it, Refresh, which fetches
  * them all again (step 5), and the form that subscribes to another (steps 1 to 4): its name, its address and its color,
  * the first unused preselected. The web version says first that its server sees the calendar on its way (FR-CA-12), and
- * without a server that it cannot fetch any (AF-06).
+ * without a server that it cannot fetch any (AF-06). Each is removed with its Remove, once the question naming it is
+ * answered (UC-44); its events leave the calendar at once.
  */
 export function SubscriptionsDialog({ store, onClose }: { store: StoreApi<SubscriptionsState>; onClose: () => void }) {
   const subscriptions = useStore(store, (state) => state.subscriptions);
@@ -69,6 +120,11 @@ export function SubscriptionsDialog({ store, onClose }: { store: StoreApi<Subscr
   const added = useStore(store, (state) => state.added);
   const refreshing = useStore(store, (state) => state.refreshing);
   const refreshResult = useStore(store, (state) => state.refreshResult);
+  const removing = useStore(store, (state) => state.removing);
+  const removed = useStore(store, (state) => state.removed);
+  const removeProblem = useStore(store, (state) => state.removeProblem);
+  const [confirming, setConfirming] = useState<CalendarSubscription | null>(null);
+  const removeButtons = useRef(new Map<string, HTMLButtonElement>());
   const [name, setName] = useState('');
   const [address, setAddress] = useState('');
   const [color, setColor] = useState<CalendarColor | null>(null);
@@ -116,6 +172,24 @@ export function SubscriptionsDialog({ store, onClose }: { store: StoreApi<Subscr
               <span className={each.outOfDate ? 'calendar-subscription-stale' : 'calendar-subscription-state'}>
                 {stateOf(each)}
               </span>
+              <button
+                ref={(button) => {
+                  if (button === null) {
+                    removeButtons.current.delete(each.id);
+                  } else {
+                    removeButtons.current.set(each.id, button);
+                  }
+                }}
+                type="button"
+                className="calendar-subscription-remove"
+                aria-label={`Remove “${each.name}”`}
+                disabled={removing !== null}
+                onClick={() => {
+                  setConfirming(each);
+                }}
+              >
+                {removing === each.id ? 'Removing…' : 'Remove'}
+              </button>
             </li>
           ))}
         </ul>
@@ -134,6 +208,22 @@ export function SubscriptionsDialog({ store, onClose }: { store: StoreApi<Subscr
         </div>
       )}
       {refreshResult === null ? null : <p role="status">{refreshResult}</p>}
+      {removed === null ? null : <p role="status">{`Removed “${removed}” and its events.`}</p>}
+      {removeProblem === null ? null : <p role="alert">{removeProblem}</p>}
+      {confirming === null ? null : (
+        <RemoveQuestion
+          subscription={confirming}
+          onConfirm={() => {
+            setConfirming(null);
+            heading.current?.focus();
+            void store.getState().remove(confirming.id);
+          }}
+          onCancel={() => {
+            setConfirming(null);
+            removeButtons.current.get(confirming.id)?.focus();
+          }}
+        />
+      )}
       <form
         aria-labelledby={`${noticeId}-form`}
         aria-describedby={cannot || feeds === 'server' ? noticeId : undefined}
