@@ -737,8 +737,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   subscription; exit 8 on an agent device), and `mosaic sync` deletes the copies of the feeds of subscriptions it
   removed.
 - Starting a Pomodoro session (UC-45): Focus beside the dashboard's heading starts a 25-minute focus session in one
-  press, and ▶ on each task due or planned for today starts one for it; the dashboard links to the Pomodoro view, which
-  does the same. The session is a synced, encrypted item, so every device shows it, counting down from its end time on
+  press, and ▶ on each task it lists, due or planned for today or suggested, starts one for it; the dashboard links to
+  the Pomodoro view, which does the same for the tasks due or planned. The session is a synced, encrypted item, so every device shows it, counting down from its end time on
   its own clock. With a session on, starting another asks first, and only a yes stops it. When two devices started one
   offline, the later start is kept everywhere and the device whose session was stopped says so, naming the other
   device. The end is notified as reminders are: scheduled with the system on Android, while Mosaic is open on the

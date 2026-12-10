@@ -168,8 +168,8 @@ export interface TodayScreenProps {
  *   action (FR-TD-04), which is what a clear day offers (AF-01);
  * - today's events (FR-TD-06) go after those, with UC-41 and UC-43;
  * - the notes, pinned and recent, and a new note (FR-TD-07);
- * - the session on (UC-45), with Focus beside the heading and ▶ on each work item due or planned (FR-TD-09), the
- *   suggestions left without, being not on today yet;
+ * - the session on (UC-45), with Focus beside the heading and ▶ on each work item listed (FR-TD-09): due, planned
+ *   and suggested;
  * - the links (FR-TD-08): the calendar (UC-40), the boards, the drawings and the Pomodoro view (UC-45);
  * - this device's version, server and data.
  *
@@ -278,6 +278,7 @@ export function TodayScreen({ store, home, version, onOpenNote, onNewNote, pomod
                     action="Add to today"
                     busy={planning !== null}
                     onAction={() => void setPlanned(suggested.task.id, true)}
+                    pomodoro={pomodoro}
                   />
                 ))}
               </ul>
