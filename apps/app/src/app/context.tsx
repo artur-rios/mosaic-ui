@@ -12,6 +12,7 @@ import type { ChangePassphraseState } from '../stores/change-passphrase-store';
 import type { CloseAccountState } from '../stores/close-account-store';
 import type { DevicesState } from '../stores/devices-store';
 import type { CalendarState } from '../stores/calendar-store';
+import type { SubscriptionsState } from '../stores/subscriptions-store';
 import type { DrawingsState } from '../stores/drawings-store';
 import type { GoogleSignInState } from '../stores/google-sign-in-store';
 import type { HomeState } from '../stores/home-store';
@@ -81,6 +82,7 @@ export interface AppStores {
   drawings: StoreApi<DrawingsState>;
   /** The calendar (UC-40): what is on the days shown, read again after each sync. */
   calendar: StoreApi<CalendarState>;
+  subscriptions: StoreApi<SubscriptionsState>;
   /** The event's dialog (UC-41): a new event, or an event or occurrence opened from the calendar. */
   eventForm: StoreApi<EventFormState>;
 }

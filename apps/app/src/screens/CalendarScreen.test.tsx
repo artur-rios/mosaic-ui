@@ -1,4 +1,4 @@
-import type { CalendarEntry, Project, Task } from '@mosaic/core';
+import type { CalendarEntry, CalendarSubscribedEntry, CalendarSubscription, Project, Task } from '@mosaic/core';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider, useSearchParams } from 'react-router';
@@ -8,6 +8,7 @@ import { createStore, type StoreApi } from 'zustand/vanilla';
 import { parseCalendarDate, parseCalendarView, type CalendarView } from '../calendar/periods';
 import type { CalendarProblem, CalendarState } from '../stores/calendar-store';
 import type { EventFormOpen, EventFormState } from '../stores/event-form-store';
+import type { SubscriptionsState } from '../stores/subscriptions-store';
 import { CalendarScreen, entryLabel } from './CalendarScreen';
 import { PROJECTS_PATH, projectTaskPathOf } from './paths';
 
@@ -95,12 +96,21 @@ function calendarStore({
 }
 
 /** The calendar's route as the app has it: the view and the day in the address, a move pushed onto the history. */
-function Route({ store, eventForm }: { store: StoreApi<CalendarState>; eventForm?: StoreApi<EventFormState> }) {
+function Route({
+  store,
+  eventForm,
+  subscriptions,
+}: {
+  store: StoreApi<CalendarState>;
+  eventForm?: StoreApi<EventFormState>;
+  subscriptions?: StoreApi<SubscriptionsState>;
+}) {
   const [params, setParams] = useSearchParams();
   return (
     <CalendarScreen
       store={store}
       {...(eventForm === undefined ? {} : { eventForm })}
+      {...(subscriptions === undefined ? {} : { subscriptions })}
       view={parseCalendarView(params.get('view'))}
       date={parseCalendarDate(params.get('date'))}
       onNavigate={(view: CalendarView, date: string | null) => {
@@ -114,13 +124,20 @@ function show(
   path = '/calendar',
   options: Parameters<typeof calendarStore>[0] = {},
   eventForm?: StoreApi<EventFormState>,
+  subscriptions?: StoreApi<SubscriptionsState>,
 ) {
   const fake = calendarStore(options);
   const router = createMemoryRouter(
     [
       {
         path: '/calendar',
-        element: <Route store={fake.store} {...(eventForm === undefined ? {} : { eventForm })} />,
+        element: (
+          <Route
+            store={fake.store}
+            {...(eventForm === undefined ? {} : { eventForm })}
+            {...(subscriptions === undefined ? {} : { subscriptions })}
+          />
+        ),
       },
       { path: `${PROJECTS_PATH}/:key`, element: <h1>Board</h1> },
     ],
@@ -951,5 +968,208 @@ describe('CalendarScreen, moving a work item to another day (UC-42, FR-CA-07)', 
 
     // Assert
     expect(screen.getByRole('alert').textContent).toBe('The task has no due date: set one to put it on the calendar.');
+  });
+});
+
+const TEAM = {
+  id: 's1',
+  name: 'Team',
+  color: 'green' as const,
+  outOfDate: false,
+  refreshedAt: new Date('2026-12-08T09:00:00Z'),
+};
+
+/** A subscribed calendar's event on `date`, at `time` or all day. */
+function subscribedEntry(
+  title: string,
+  date: string,
+  {
+    time = '15:00',
+    until = '16:30',
+    subscription = TEAM,
+  }: { time?: string | null; until?: string | null; subscription?: CalendarSubscribedEntry['subscription'] } = {},
+): CalendarSubscribedEntry {
+  const start = Date.parse(`${date}T${time ?? '00:00'}:00Z`);
+  return {
+    kind: 'subscribed-event',
+    id: `${subscription.id}:${title}:`,
+    title,
+    date,
+    time,
+    until: time === null ? null : until,
+    allDay: time === null,
+    place: 'Room 4',
+    description: 'Bring <b>notes</b>\nand coffee',
+    occurrence: null,
+    subscription,
+    event: {
+      uid: title,
+      occurrence: null,
+      title,
+      when: time === null ? { allDay: true, date } : { allDay: false, start, end: start + 90 * 60_000 },
+      lastDate: null,
+      place: 'Room 4',
+      description: 'Bring <b>notes</b>\nand coffee',
+      repeating: false,
+      subscription,
+    },
+  };
+}
+
+/** The subscribed calendars' store, fixed at `list`, its actions recorded. */
+function subscriptionsStore(list: CalendarSubscription[] = [], feeds: SubscriptionsState['feeds'] = 'direct') {
+  const actions = {
+    load: vi.fn<SubscriptionsState['load']>(() => Promise.resolve()),
+    subscribe: vi.fn<SubscriptionsState['subscribe']>(() => Promise.resolve(true)),
+    refresh: vi.fn<SubscriptionsState['refresh']>(() => Promise.resolve()),
+    forget: vi.fn(),
+  };
+  const store = createStore<SubscriptionsState>()(() => ({
+    available: true,
+    feeds,
+    subscriptions: list,
+    nextColor: 'gold',
+    loadProblem: null,
+    saving: false,
+    formProblem: null,
+    added: null,
+    refreshing: false,
+    refreshResult: null,
+    ...actions,
+  }));
+  return { store, ...actions };
+}
+
+describe('CalendarScreen and subscribed calendars (UC-43, FR-CA-09, FR-CA-10)', () => {
+  it('given a subscribed calendar’s events, when shown in the month, then each is on its day in its calendar’s color, named as a subscribed event of its calendar', () => {
+    // Act
+    show('/calendar', { entries: [subscribedEntry('Review', '2026-12-09')] }, undefined, subscriptionsStore().store);
+
+    // Assert
+    const review = within(day('2026-12-09')).getByRole('button', { name: /^Subscribed event, Team: Review/u });
+    expect(review.getAttribute('aria-label')).toBe('Subscribed event, Team: Review, Room 4, from 15:00 to 16:30');
+    expect(review.classList.contains('calendar-entry-subscribed-event')).toBe(true);
+    expect(review.style.getPropertyValue('--calendar-entry-color')).toBe('var(--calendar-color-green)');
+    expect(review.getAttribute('draggable')).toBeNull();
+    expect(entryLabel(subscribedEntry('Trip', '2026-12-09', { time: null }))).toBe(
+      'Subscribed event, Team: Trip, Room 4, all day',
+    );
+  });
+
+  it('given a subscribed event in the week, when shown, then it sits at its time and takes as long as it lasts', () => {
+    // Act
+    show(
+      '/calendar?view=week&date=2026-12-07',
+      { entries: [subscribedEntry('Review', '2026-12-09')] },
+      undefined,
+      subscriptionsStore().store,
+    );
+
+    // Assert
+    const timed = within(within(day('2026-12-09')).getByRole('list', { name: 'By time' })).getByRole('button');
+    expect(timed.closest('li')?.style.top).toBe(`${String((15 / 24) * 100)}%`);
+    expect(Number.parseFloat(timed.closest('li')?.style.height ?? '')).toBeCloseTo((90 / 1440) * 100, 5);
+  });
+
+  it('given a subscribed event, when chosen, then it opens read-only: its title, times, place, description as plain text and calendar, nothing to edit, delete or move; Escape closes it', async () => {
+    // Arrange
+    const form = eventFormStore();
+    show('/calendar', { entries: [subscribedEntry('Review', '2026-12-09')] }, form.store, subscriptionsStore().store);
+
+    // Act
+    await userEvent.click(within(day('2026-12-09')).getByRole('button', { name: /^Subscribed event/u }));
+
+    // Assert
+    const dialog = screen.getByRole('dialog', { name: 'Review' });
+    expect(form.openEvent).not.toHaveBeenCalled();
+    expect(within(dialog).getByText(/15:00 to 16:30/u)).toBeTruthy();
+    expect(within(dialog).getByText('Room 4')).toBeTruthy();
+    const description = dialog.querySelector('.subscribed-event-description');
+    expect(description?.textContent).toBe('Bring <b>notes</b>\nand coffee');
+    expect(description?.querySelector('b')).toBeNull();
+    expect(within(dialog).getByText(/read-only in Mosaic/u)).toBeTruthy();
+    expect(
+      within(dialog)
+        .getAllByRole('button')
+        .map((button) => button.textContent),
+    ).toEqual(['Close']);
+    expect(document.activeElement?.textContent).toBe('Close');
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: 'Review' })).toBeNull();
+  });
+
+  it('given a subscribed event, when dragged onto another day or moved by keyboard, then it does not move (AF-01 of UC-42)', async () => {
+    // Arrange
+    const fake = show(
+      '/calendar',
+      { entries: [subscribedEntry('Review', '2026-12-09')] },
+      undefined,
+      subscriptionsStore().store,
+    );
+    const review = within(day('2026-12-09')).getByRole('button', { name: /^Subscribed event/u });
+
+    // Act
+    const { accepted } = drag(review, day('2026-12-10'));
+    review.focus();
+    await userEvent.keyboard('{Alt>}{ArrowRight}{/Alt}');
+
+    // Assert
+    expect(accepted).toBe(false);
+    expect(fake.reschedule).not.toHaveBeenCalled();
+  });
+
+  it('given a calendar whose last refresh failed, when shown, then its events are marked and the calendar says it may be out of date, with its last refresh (AF-05)', () => {
+    // Arrange
+    const stale = { ...TEAM, outOfDate: true };
+    const subscriptions = subscriptionsStore([
+      {
+        id: 's1',
+        name: 'Team',
+        address: 'https://calendar.example/team.ics',
+        color: 'green',
+        createdAt: new Date('2026-12-08T09:00:00Z'),
+        fetched: true,
+        refreshedAt: new Date('2026-12-08T09:00:00Z'),
+        failedAt: new Date('2026-12-09T09:00:00Z'),
+        failure: 'calendar-feed-unreachable',
+        outOfDate: true,
+      },
+    ]);
+
+    // Act
+    show(
+      '/calendar',
+      { entries: [subscribedEntry('Review', '2026-12-09', { subscription: stale })] },
+      undefined,
+      subscriptions.store,
+    );
+
+    // Assert
+    const review = within(day('2026-12-09')).getByRole('button', { name: /^Subscribed event/u });
+    expect(review.getAttribute('aria-label')).toMatch(/, possibly out of date$/u);
+    expect(review.classList.contains('calendar-entry-out-of-date')).toBe(true);
+    expect(
+      screen.getByText(/^“Team” could not be refreshed: its events may be out of date\. Last refreshed /u),
+    ).toBeTruthy();
+    expect(subscriptions.load).toHaveBeenCalled();
+  });
+
+  it('given subscriptions here, when Subscribed calendars is chosen, then their dialog opens; without, there is no such button', async () => {
+    // Arrange
+    show('/calendar', {}, undefined, subscriptionsStore().store);
+
+    // Act
+    await userEvent.click(screen.getByRole('button', { name: 'Subscribed calendars' }));
+
+    // Assert
+    expect(screen.getByRole('dialog', { name: 'Subscribed calendars' })).toBeTruthy();
+  });
+
+  it('given no subscribed calendars here, when shown, then there is no Subscribed calendars button', () => {
+    // Act
+    show('/calendar');
+
+    // Assert
+    expect(screen.queryByRole('button', { name: 'Subscribed calendars' })).toBeNull();
   });
 });

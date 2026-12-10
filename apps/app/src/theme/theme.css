@@ -11,6 +11,16 @@
   --calendar-event: #2f7f77;
   --calendar-work-item: #8a4fb0;
   --calendar-done: #5b6478;
+  /* The subscribed calendars' palette (UC-43, FR-CA-10): each calendar takes one, by name; light and dark each stand
+     out from the surface. */
+  --calendar-color-blue: #2b6cb0;
+  --calendar-color-green: #2f855a;
+  --calendar-color-gold: #a16207;
+  --calendar-color-orange: #c05621;
+  --calendar-color-red: #c53030;
+  --calendar-color-pink: #b83280;
+  --calendar-color-brown: #8b5e34;
+  --calendar-color-indigo: #5a4fcf;
   font-family:
     system-ui,
     -apple-system,
@@ -30,6 +40,14 @@
   --calendar-event: #6cc9bf;
   --calendar-work-item: #c9a2e6;
   --calendar-done: #aab1c2;
+  --calendar-color-blue: #7fb2f0;
+  --calendar-color-green: #72c79a;
+  --calendar-color-gold: #e8c15a;
+  --calendar-color-orange: #f2a066;
+  --calendar-color-red: #f28b8b;
+  --calendar-color-pink: #f29ccf;
+  --calendar-color-brown: #d1a77f;
+  --calendar-color-indigo: #a9a3f5;
 }
 
 * {
@@ -1359,6 +1377,17 @@ button.calendar-entry {
   --calendar-entry-color: var(--calendar-event);
 }
 
+/* A subscribed calendar's event (UC-43): read-only, in its calendar's color, which the entry sets; dashed while its
+   calendar may be out of date (AF-05), which its name says too. */
+.calendar-entry-subscribed-event {
+  border-left-style: double;
+  border-left-width: 4px;
+}
+
+.calendar-entry-out-of-date {
+  border-left-style: dashed;
+}
+
 .calendar-entry-done {
   --calendar-entry-color: var(--calendar-done);
   color: var(--mosaic-muted);
@@ -1576,4 +1605,71 @@ button.calendar-entry {
 
 .calendar-agenda .calendar-entry-time {
   min-width: 3.5rem;
+}
+
+/* The subscribed calendars (UC-43): their dialog lists each with a swatch of its color, named in words beside it. */
+.calendar-swatch {
+  display: inline-block;
+  flex: none;
+  width: 0.8rem;
+  height: 0.8rem;
+  margin-right: 0.4rem;
+  border-radius: 50%;
+  vertical-align: middle;
+}
+
+.calendar-subscription-list {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0 0 0.75rem;
+  padding: 0;
+  list-style: none;
+}
+
+.calendar-subscription-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.calendar-subscription-name {
+  font-weight: 600;
+}
+
+.calendar-subscription-color,
+.calendar-subscription-state {
+  color: var(--mosaic-muted);
+}
+
+.calendar-subscription-stale,
+.calendar-out-of-date {
+  color: var(--mosaic-text);
+  font-style: italic;
+}
+
+.calendar-subscriptions-notice {
+  padding: 0.5rem 0.75rem;
+  border-left: 3px solid var(--mosaic-accent);
+  background: color-mix(in srgb, var(--mosaic-accent) 10%, var(--mosaic-surface));
+}
+
+.calendar-subscriptions fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+/* A subscribed event's description is plain text: its line breaks kept, nothing in it read as markup. */
+.subscribed-event-description {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.subscribed-event-dialog dt {
+  font-weight: 600;
+}
+
+.subscribed-event-dialog dd {
+  margin: 0 0 0.5rem;
 }

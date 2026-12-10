@@ -8,6 +8,7 @@ import {
   noteText,
   PendingChangesError,
   RecordStoreAccountCache,
+  RecordStoreCalendarFeeds,
   SERVER_MESSAGES,
   ServerRemote,
   passphraseBytes,
@@ -1621,6 +1622,125 @@ describe('createAppServices events and their reminders (UC-41)', () => {
     // Assert
     expect(services.events).toBeNull();
     expect(services.reminders).toBeNull();
+  });
+});
+
+describe('createAppServices subscribed calendars (UC-43)', () => {
+  const stored = {
+    accountId: 'account',
+    deviceId: 'c0ffee00-0000-4000-8000-000000000043',
+    accessToken: 'access-1',
+    accessTokenExpiresAt: '2999-01-01T00:00:00Z',
+    renewalToken: 'renewal-1',
+    renewalTokenExpiresAt: '2999-01-01T00:00:00Z',
+  };
+  const KEY_ID = 'c4343434-0000-4000-8000-000000000000';
+  const ADDRESS = 'https://calendar.example/private-0f3a/team.ics';
+  const FEED = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Example//EN',
+    'BEGIN:VEVENT',
+    'UID:review@example',
+    'DTSTAMP:20261201T000000Z',
+    'DTSTART:20261209T150000Z',
+    'DTEND:20261209T160000Z',
+    'SUMMARY:Review',
+    'END:VEVENT',
+    'END:VCALENDAR',
+    '',
+  ].join('\r\n');
+
+  async function unlocked(platform: ReturnType<typeof memoryPlatform>, serverUrl: string | null = BUILD.serverUrl) {
+    const services = createAppServices({ version: '0.1.0', buildConfig: { ...BUILD, serverUrl }, platform });
+    await (await services.deviceSessions()).save(stored);
+    await new VaultKeyStore(await services.secureStorage()).save({
+      vaultKey: await randomKey(),
+      personalKeyId: KEY_ID,
+      contentKeys: new Map([[KEY_ID, await randomKey()]]),
+      projectKeys: new Map(),
+    });
+    return services;
+  }
+
+  it('given the web version, when a calendar is subscribed, then its feed comes through the server with the access token, and its events are on the calendar', async () => {
+    // Arrange
+    const asked: { url: string; body: unknown; authorization: string | null }[] = [];
+    const fetch: FetchLike = (url, init) => {
+      if (!url.endsWith('/api/calendar-feed')) {
+        // The sync's own requests find the server offline here.
+        return Promise.reject(new TypeError('Failed to fetch'));
+      }
+      asked.push({
+        url,
+        body: JSON.parse(new TextDecoder().decode(init.body as Uint8Array)) as unknown,
+        authorization: new Headers(init.headers).get('Authorization'),
+      });
+      return Promise.resolve(new Response(FEED, { headers: { 'Content-Type': 'text/calendar; charset=utf-8' } }));
+    };
+    const services = await unlocked(memoryPlatform('web', { fetch }));
+
+    // Act
+    await services.subscriptions?.().subscribe({ name: 'Team', address: ADDRESS });
+    const entries = await services.calendar?.().entries('2026-12-07', '2026-12-13');
+
+    // Assert
+    expect(services.calendarFeeds).toBe('server');
+    expect(asked).toEqual([
+      {
+        url: 'https://mosaic-api.example.com/api/calendar-feed',
+        body: { address: ADDRESS },
+        authorization: 'Bearer access-1',
+      },
+    ]);
+    expect(entries?.map((entry) => [entry.kind, entry.title])).toEqual([['subscribed-event', 'Review']]);
+  });
+
+  it('given an installed app, when a calendar is subscribed, then its feed is fetched directly from its address, following no redirect itself', async () => {
+    // Arrange
+    const asked: { url: string; redirect: string | undefined }[] = [];
+    const fetch: FetchLike = (url, init) => {
+      asked.push({ url, redirect: init.redirect });
+      return Promise.resolve(new Response(FEED));
+    };
+    const services = await unlocked(memoryPlatform('desktop', { fetch }));
+
+    // Act
+    await services.subscriptions?.().subscribe({ name: 'Team', address: ADDRESS });
+
+    // Assert
+    expect(services.calendarFeeds).toBe('direct');
+    expect(asked).toEqual([{ url: ADDRESS, redirect: 'manual' }]);
+  });
+
+  it('given a subscribed calendar, when the device signs out, then its feed leaves the device', async () => {
+    // Arrange
+    const fetch: FetchLike = (url) =>
+      Promise.resolve(url === ADDRESS ? new Response(FEED) : new Response('{}', { status: 200 }));
+    const services = await unlocked(memoryPlatform('android', { fetch }));
+    await services.subscriptions?.().subscribe({ name: 'Team', address: ADDRESS });
+    const feeds = new RecordStoreCalendarFeeds(await services.recordStore());
+    const before = (await feeds.all()).length;
+
+    // Act
+    await (await services.signOut()).signOut({ discardPendingChanges: true });
+
+    // Assert
+    expect(before).toBe(1);
+    expect(await feeds.all()).toEqual([]);
+  });
+
+  it('given the web version without a server, when composed, then no feed can be fetched and there are no subscriptions (AF-06)', () => {
+    // Act
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: { ...BUILD, serverUrl: null },
+      platform: memoryPlatform('web'),
+    });
+
+    // Assert
+    expect(services.calendarFeeds).toBe('none');
+    expect(services.subscriptions).toBeNull();
   });
 });
 

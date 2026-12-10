@@ -33,6 +33,7 @@ import { createDrawingsStore } from '../stores/drawings-store';
 import { createTodayStore, type TodayState } from '../stores/today-store';
 import { createCalendarStore, type CalendarState } from '../stores/calendar-store';
 import { createEventFormStore } from '../stores/event-form-store';
+import { createSubscriptionsStore } from '../stores/subscriptions-store';
 import { createUpdateStore } from '../stores/update-store';
 import { createVaultSetupStore } from '../stores/vault-setup-store';
 import { createVaultUnlockStore } from '../stores/vault-unlock-store';
@@ -147,6 +148,7 @@ function renderApp(
           drawings: createDrawingsStore({ notes: null, sync: null }),
           calendar,
           eventForm: createEventFormStore({ events: null, notifier: {} }),
+          subscriptions: createSubscriptionsStore({ subscriptions: null, feeds: 'direct', sync: null }),
         },
       }}
     />,
