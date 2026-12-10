@@ -1670,6 +1670,68 @@ describe('mosaic focus (UC-45)', () => {
   });
 });
 
+describe('mosaic focus pause, resume and stop (UC-46)', () => {
+  it('given pause, resume and stop with --help, when run, then they say what each does, the JSON and the refusals', async () => {
+    // Act
+    const group = await mosaic(['focus', '--help']);
+    const helps = await Promise.all(['pause', 'resume', 'stop'].map((action) => mosaic(['focus', action, '--help'])));
+
+    // Assert
+    expect(group.stdout).toMatch(/pause\b/u);
+    expect(group.stdout).toMatch(/resume\b/u);
+    expect(group.stdout).toMatch(/stop\b/u);
+    for (const help of helps) {
+      expect(help.exitCode).toBe(0);
+      expect(help.stdout).toContain('{session, synced}');
+      expect(help.stdout).toContain('pomodoro-session-not-on');
+      expect(help.stdout).toContain('An agent device is refused, exit 8');
+    }
+    expect(helps[0]?.stdout).toContain('pomodoro-session-already-paused');
+    expect(helps[1]?.stdout).toContain('pomodoro-session-not-paused');
+    expect(helps[2]?.stdout).toContain('never counts');
+  });
+
+  it('given a session on, when paused, resumed and stopped with --json, then each answers the session, exit 0; once stopped, none is on', async () => {
+    // Arrange
+    const { services } = await projectServices();
+    const started = JSON.parse((await mosaic(['focus', 'start', '--json'], services)).stdout) as {
+      session: { id: string };
+    };
+
+    // Act
+    const paused = await mosaic(['focus', 'pause', '--json'], services);
+    const resumed = await mosaic(['focus', 'resume', '--json'], services);
+    const stopped = await mosaic(['focus', 'stop'], services);
+    const shown = await mosaic(['focus', '--json'], services);
+
+    // Assert
+    expect([paused.exitCode, resumed.exitCode, stopped.exitCode]).toEqual([0, 0, 0]);
+    expect(JSON.parse(paused.stdout)).toMatchObject({
+      session: { id: started.session.id, state: 'paused' },
+      synced: true,
+    });
+    expect(JSON.parse(resumed.stdout)).toMatchObject({ session: { state: 'running', pausedAt: null } });
+    expect(stopped.stdout).toBe('Stopped the focus session, and uploaded it.\n');
+    expect(JSON.parse(shown.stdout)).toEqual({ session: null });
+  });
+
+  it.each([
+    ['pause', 'pomodoro-session-not-on'],
+    ['resume', 'pomodoro-session-not-on'],
+    ['stop', 'pomodoro-session-not-on'],
+  ])('given no session on, when focus %s runs, then it fails, exit 2, saying none is on', async (action, code) => {
+    // Arrange
+    const { services } = await projectServices();
+
+    // Act
+    const result = await mosaic(['focus', action, '--json'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(EXIT_CODES.usage);
+    expect(JSON.parse(result.stderr)).toMatchObject({ error: { code, message: 'No focus session is on.' } });
+  });
+});
+
 describe('mosaic event (UC-41)', () => {
   it('given event and its subcommands with --help, when run, then they describe the form as flags, the occurrences and the refusals', async () => {
     // Act

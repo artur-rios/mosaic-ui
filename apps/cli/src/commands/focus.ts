@@ -195,6 +195,53 @@ export function focusStart(services: Services, warn: Warn, options: FocusStartOp
   });
 }
 
+/** `mosaic focus pause --json`, `resume --json` and `stop --json`'s shape (UC-46): kept within a major version (NFR-24). */
+export interface FocusChangedReport {
+  /** The session changed: paused, running again, or stopped. */
+  session: FocusSessionReport;
+  /** Whether the change was uploaded; false when it waits on this computer for the next sync (AF-02). */
+  synced: boolean;
+}
+
+/** What `mosaic focus pause`, `resume` and `stop` do to the session on (UC-46 steps 1 to 3). */
+export type FocusChange = 'pause' | 'resume' | 'stop';
+
+function focusChange(services: Services, warn: Warn, change: FocusChange): Promise<FocusChangedReport> {
+  return overSessions(services, warn, async (sessions, opened) => {
+    const session = await sessions[change]();
+    return {
+      session: focusSessionReport(session),
+      synced: await uploaded(opened.engine, warn, 'saved', 'session'),
+    };
+  });
+}
+
+/**
+ * `mosaic focus pause` (UC-46 step 1, FR-PO-06): the session on is paused after one sync, its time left kept from now,
+ * then one sync uploads it; unreachable, it is paused here and uploads at the next sync (AF-02). Refused, exit 2, when
+ * none is on (`pomodoro-session-not-on`) or it is paused already (`pomodoro-session-already-paused`); an agent device,
+ * exit 8.
+ */
+export function focusPause(services: Services, warn: Warn): Promise<FocusChangedReport> {
+  return focusChange(services, warn, 'pause');
+}
+
+/**
+ * `mosaic focus resume` (UC-46 step 2): the session paused runs again until now plus its time left, as `focusPause` is
+ * synced. Refused, exit 2, when none is on or it is running (`pomodoro-session-not-paused`); an agent device, exit 8.
+ */
+export function focusResume(services: Services, warn: Warn): Promise<FocusChangedReport> {
+  return focusChange(services, warn, 'resume');
+}
+
+/**
+ * `mosaic focus stop` (UC-46 step 3): the session on, running or paused, is stopped, never counted, as `focusPause` is
+ * synced. Refused, exit 2, when none is on; an agent device, exit 8.
+ */
+export function focusStop(services: Services, warn: Warn): Promise<FocusChangedReport> {
+  return focusChange(services, warn, 'stop');
+}
+
 const TIME = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 
 /** One line of a session: its time left and end, or that it ended, and its task. */
@@ -227,4 +274,16 @@ export function formatFocusStarted(report: FocusStartedReport): string {
       : `Started a ${String(minutes)}-minute focus session${task}, ending at ${end}: it uploads at the next sync.`,
   );
   return lines.join('\n');
+}
+
+export function formatFocusChanged(change: FocusChange, report: FocusChangedReport): string {
+  const { session, synced } = report;
+  const left = clockOf(session.remainingSeconds);
+  const said =
+    change === 'pause'
+      ? `Paused the focus session: ${left} left`
+      : change === 'resume'
+        ? `Resumed the focus session: ${left} left, until ${TIME.format(new Date(session.endsAt))}`
+        : 'Stopped the focus session';
+  return synced ? `${said}, and uploaded it.` : `${said}: it uploads at the next sync.`;
 }
