@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createStore } from 'zustand/vanilla';
 
 import { createPomodoroStore, type PomodoroService } from '../stores/pomodoro-store';
-import { sessionChanges } from '../stores/testing/pomodoro';
+import { noneFinished, sessionChanges } from '../stores/testing/pomodoro';
 import type { TodayState } from '../stores/today-store';
 import { PomodoroScreen } from './PomodoroScreen';
 
@@ -58,6 +58,7 @@ function show({ view = VIEW, available = true }: { view?: TodayView | null; avai
     settle: () => Promise.resolve([]),
     superseded: () => Promise.resolve(null),
     dismissSuperseded: () => Promise.resolve(),
+    ...noneFinished(),
     ...sessionChanges(
       () => current,
       (next) => (current = next),

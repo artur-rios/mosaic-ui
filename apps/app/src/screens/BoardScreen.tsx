@@ -440,6 +440,7 @@ function BoardColumnItem({
   const movingTask = useStore(store, (state) => state.movingTask);
   const setTaskPlanned = useStore(store, (state) => state.setTaskPlanned);
   const planningTask = useStore(store, (state) => state.planningTask);
+  const focusCounts = useStore(store, (state) => state.focusCounts);
   const [form, setForm] = useState<'rename' | 'remove' | null>(null);
   const close = () => {
     clearColumnProblem();
@@ -579,6 +580,7 @@ function BoardColumnItem({
                 onSetDone={(done) => void setTaskDone(task.id, done)}
                 today={today}
                 planBusy={planningTask}
+                focusDone={focusCounts === null ? null : (focusCounts.get(task.id) ?? 0)}
                 onSetPlanned={(planned) => void setTaskPlanned(task.id, planned)}
                 {...(focus?.taskId === task.id ? { focusKey: focus.count } : {})}
                 {...(moveHint === undefined ? {} : { moveHint })}

@@ -1,5 +1,5 @@
-// Pause, Resume and Stop (UC-46) over a test's session on, as PomodoroSessions does them: what the Pomodoro screens are
-// tested with. Imported by tests only.
+// Pause, Resume and Stop (UC-46) over a test's session on, as PomodoroSessions does them, and no session ending (UC-47):
+// what the Pomodoro screens are tested with. Imported by tests only.
 import { SessionNotOnError, type PomodoroSession } from '@mosaic/core';
 
 import type { PomodoroService } from '../pomodoro-store';
@@ -39,5 +39,14 @@ export function sessionChanges(
       }),
     stop: (sessionId) =>
       Promise.resolve().then(() => changed(null, { ...on(sessionId), state: 'stopped' as const, pausedAt: null })),
+  };
+}
+
+/** The completion and offer of a fake Pomodoro service where no session ends (UC-47): nothing completed, nothing offered. */
+export function noneFinished(): Pick<PomodoroService, 'complete' | 'offer' | 'skipOffer'> {
+  return {
+    complete: () => Promise.resolve([]),
+    offer: () => Promise.resolve(null),
+    skipOffer: () => Promise.resolve(),
   };
 }

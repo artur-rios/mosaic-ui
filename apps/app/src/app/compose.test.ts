@@ -1167,6 +1167,8 @@ describe('createAppContext: managing devices (UC-14)', () => {
       current: vi.fn(() => Promise.resolve(null)),
       start: vi.fn(),
       settle: vi.fn(() => Promise.resolve([])),
+      complete: vi.fn(() => Promise.resolve([])),
+      offer: vi.fn(() => Promise.resolve(null)),
       superseded: vi.fn(() => Promise.resolve(null)),
       dismissSuperseded: vi.fn(),
     } as unknown as PomodoroSessions;
@@ -1197,11 +1199,13 @@ describe('createAppContext: managing devices (UC-14)', () => {
       changed: vi.fn(() => Promise.resolve()),
       stop: vi.fn(),
     };
-    const session = { id: 's', state: 'running' };
+    const session = { id: 's', state: 'running', endsAt: new Date(0) };
     const pomodoro = {
       current: vi.fn(() => Promise.resolve(null)),
       start: vi.fn(() => Promise.resolve({ session, stopped: [] })),
       settle: vi.fn(() => Promise.resolve([])),
+      complete: vi.fn(() => Promise.resolve([])),
+      offer: vi.fn(() => Promise.resolve(null)),
       superseded: vi.fn(() => Promise.resolve(null)),
       dismissSuperseded: vi.fn(),
     } as unknown as PomodoroSessions;
@@ -1226,10 +1230,12 @@ describe('createAppContext: managing devices (UC-14)', () => {
         changed: vi.fn(() => Promise.resolve()),
         stop: vi.fn(),
       };
-      const session = { id: 's', state: 'running' };
+      const session = { id: 's', state: 'running', endsAt: new Date(0) };
       const pomodoro = {
         current: vi.fn(() => Promise.resolve(session)),
         settle: vi.fn(() => Promise.resolve([])),
+        complete: vi.fn(() => Promise.resolve([])),
+        offer: vi.fn(() => Promise.resolve(null)),
         superseded: vi.fn(() => Promise.resolve(null)),
         [action]: vi.fn(() => Promise.resolve(session)),
       } as unknown as PomodoroSessions;
@@ -1246,6 +1252,57 @@ describe('createAppContext: managing devices (UC-14)', () => {
       expect(sessionAlarm.changed).toHaveBeenCalledOnce();
     },
   );
+
+  it('given a board open and a session whose end passed, when the sessions are read, then it is completed, the end planned again, and the board counts the focus sessions again (UC-47)', async () => {
+    // Arrange
+    const device = await projectsDevice();
+    try {
+      await device.projects.create({ kind: 'Normal', name: 'Home' });
+      const task = await device.workItems.createTask({ project: 'home', title: 'Paint', estimate: 2 });
+      const sessionAlarm = {
+        start: vi.fn(() => Promise.resolve()),
+        changed: vi.fn(() => Promise.resolve()),
+        stop: vi.fn(),
+      };
+      const counts = new Map<string, number>();
+      const ended = { id: 's', kind: 'focus', state: 'completed', endsAt: new Date(0) };
+      const pomodoro = {
+        current: vi.fn(() => Promise.resolve(null)),
+        settle: vi.fn(() => Promise.resolve([])),
+        complete: vi.fn(() => {
+          counts.set(task.id, 1);
+          return Promise.resolve([ended]);
+        }),
+        offer: vi.fn(() => Promise.resolve(null)),
+        superseded: vi.fn(() => Promise.resolve(null)),
+        focusCounts: vi.fn(() => Promise.resolve(new Map(counts))),
+      } as unknown as PomodoroSessions;
+      const context = createAppContext(
+        services({
+          projects: () => device.projects,
+          workItems: () => device.workItems,
+          notes: () => device.notes,
+          sessionAlarm,
+          pomodoro: () => pomodoro,
+        }),
+        { storage, systemPrefersDark: false },
+      );
+      await context.stores.board.getState().open('home');
+      const before = context.stores.board.getState().focusCounts;
+
+      // Act
+      await context.stores.pomodoro.getState().load();
+
+      // Assert
+      expect(before).toEqual(new Map());
+      expect(sessionAlarm.changed).toHaveBeenCalledOnce();
+      await vi.waitFor(() => {
+        expect(context.stores.board.getState().focusCounts).toEqual(new Map([[task.id, 1]]));
+      });
+    } finally {
+      device.close();
+    }
+  });
 
   it('given subscribed calendars, when the device is found signed in, then they are refreshed and the calendar read again; signed out, they stop and the list is forgotten (UC-43)', async () => {
     // Arrange

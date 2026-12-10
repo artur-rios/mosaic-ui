@@ -79,6 +79,19 @@ function changesOf(base: Fields, now: Fields): EditTask {
   };
 }
 
+/**
+ * What the estimate is in, with the focus sessions completed for the task (UC-47 step 3, FR-PO-11): "Pomodoro sessions:
+ * 3 of 4 done.", above the estimate once past it (AF-03); the count alone without an estimate.
+ */
+function estimateHint(estimate: number | null, done: number | null): string {
+  if (done === null) {
+    return 'Pomodoro sessions.';
+  }
+  return estimate === null
+    ? `Pomodoro sessions: ${String(done)} done.`
+    : `Pomodoro sessions: ${String(done)} of ${String(estimate)} done.`;
+}
+
 /** A field's refusal, said under it; a field of the details only, the others saying their own. */
 function useErrors(store: StoreApi<TaskEditState>) {
   const problem = useStore(store, (state) => state.problem);
@@ -89,6 +102,7 @@ function useErrors(store: StoreApi<TaskEditState>) {
 function DetailsForm({ store, task }: { store: StoreApi<TaskEditState>; task: Task }) {
   const saving = useStore(store, (state) => state.saving);
   const choices = useStore(store, (state) => state.choices);
+  const focusCount = useStore(store, (state) => state.focusCount);
   const save = useStore(store, (state) => state.save);
   const clearProblem = useStore(store, (state) => state.clearProblem);
   const errorOf = useErrors(store);
@@ -177,7 +191,7 @@ function DetailsForm({ store, task }: { store: StoreApi<TaskEditState>; task: Ta
       />
       <TaskInput
         label="Estimate"
-        hint="Pomodoro sessions."
+        hint={estimateHint(task.estimate, focusCount)}
         value={form.now.estimate}
         error={errorOf('estimate')}
         onChange={change('estimate')}
