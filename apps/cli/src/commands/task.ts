@@ -32,6 +32,7 @@ import {
 
 import { UsageError } from '../output';
 import type { Services } from '../services';
+import { pomodoroOver, settledSessions } from './focus';
 import { findNote, notesOver, requireVault, uploaded } from './note';
 import { pulled, settled, vaultProjectsOver } from './project';
 import { openSync, type OpenedSync } from './sync';
@@ -109,6 +110,11 @@ export interface TasksReport {
 /** `mosaic task show --json`'s shape (UC-33 step 1): kept within a major version (NFR-24). */
 export interface TaskShownReport {
   task: TaskReport;
+  /**
+   * Its completed focus sessions (UC-47 step 3, FR-PO-11), counted against its estimate; null on an agent device, which
+   * holds no Pomodoro (§7).
+   */
+  focusSessions: number | null;
 }
 
 /** A project as a task's report names it. */
@@ -524,9 +530,23 @@ async function refuseAgent(opened: OpenedSync, refusal: string): Promise<void> {
  * usage errors.
  */
 export async function showTask(services: Services, warn: Warn, options: { task: string }): Promise<TaskShownReport> {
-  return overTasks(services, warn, async ({ projects, workItems }) => ({
-    task: await reported(projects, workItems, await workItems.findTask(options.task)),
-  }));
+  return overTasks(services, warn, async ({ opened, projects, workItems }) => {
+    const task = await workItems.findTask(options.task);
+    const sessions = pomodoroOver(opened);
+    // A session whose end has passed counts once completed (UC-47 AF-01); an agent device holds no Pomodoro (§7).
+    const counts = await settledSessions(opened, sessions, warn)
+      .then(() => sessions.focusCounts())
+      .catch((error: unknown) => {
+        if (error instanceof AgentDeviceRefusedError) {
+          return null;
+        }
+        throw error;
+      });
+    return {
+      task: await reported(projects, workItems, task),
+      focusSessions: counts === null ? null : (counts.get(task.id) ?? 0),
+    };
+  });
 }
 
 /** The changes `options` asks for, as WorkItems.editTask takes them; a usage error when it asks for none. */
@@ -1051,7 +1071,7 @@ function sessions(count: number): string {
   return `${String(count)} session${count === 1 ? '' : 's'}`;
 }
 
-export function formatTaskShown({ task }: TaskShownReport): string {
+export function formatTaskShown({ task, focusSessions }: TaskShownReport): string {
   const due = dueOf(task);
   const lines = [
     `${task.title}${task.done ? ' (done)' : ''}`,
@@ -1062,7 +1082,13 @@ export function formatTaskShown({ task }: TaskShownReport): string {
     ...(task.recurrence === null ? [] : [`Repeats ${ruleText(task.recurrence)}`]),
     ...(task.plannedFor === null ? [] : [`Planned for ${task.plannedFor}`]),
     ...(task.tags.length === 0 ? [] : [`Tags ${task.tags.join(', ')}`]),
-    ...(task.estimate === null ? [] : [`Estimate ${sessions(task.estimate)}`]),
+    ...(task.estimate === null
+      ? []
+      : [
+          focusSessions === null
+            ? `Estimate ${sessions(task.estimate)}`
+            : `Estimate ${String(focusSessions)} of ${sessions(task.estimate)}`,
+        ]),
     ...(task.links.length === 0
       ? []
       : [

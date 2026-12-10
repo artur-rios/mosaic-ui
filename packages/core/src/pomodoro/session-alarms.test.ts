@@ -69,9 +69,10 @@ function fakeTimer() {
   };
 }
 
+/** The sessions, the latest started being what `current` answers: running, paused, completed, stopped, or none. */
 function sessionsOf(current: () => PomodoroSession | null | Error) {
   return () => ({
-    current: () => {
+    latest: () => {
       const now = current();
       return now instanceof Error ? Promise.reject(now) : Promise.resolve(now);
     },
@@ -100,6 +101,20 @@ describe('the notification of a session’s end', () => {
     // Assert
     expect(notification).toEqual({ title: 'Focus session over', body: '“Write the report”: time for a break.' });
   });
+
+  it.each(['short-break', 'long-break'] as const)(
+    'given a %s, when it ends, then the notification says the break is over and it is time to focus (UC-47 AF-02)',
+    (kind) => {
+      // Arrange
+      const pause = session('s', { kind });
+
+      // Act
+      const notification = sessionEndNotification(pause);
+
+      // Assert
+      expect(notification).toEqual({ title: 'Break over', body: 'Time for the next focus session.' });
+    },
+  );
 
   it('given a session, when its notification id is made, then it is a positive 32-bit number, the same each time', () => {
     // Arrange
@@ -509,5 +524,154 @@ describe('InAppSessionAlarm as a session is paused, resumed or stopped (UC-46, t
     // Assert
     expect(waiting?.ms).toBe(20 * MINUTE);
     expect(notifier.notifications).toEqual([{ title: 'Focus session over', body: 'Time for a break.' }]);
+  });
+});
+
+describe('SystemSessionAlarm as a session is completed (UC-47 step 1, Android)', () => {
+  it('given a session scheduled, when another device whose clock is ahead marks it completed before its end here, then its end still rings here', async () => {
+    // Arrange
+    const scheduler = new FakeScheduler();
+    const memory = new MemoryMarks();
+    const clock = new FakeClock(NOW);
+    let latest = session('s');
+    const alarm = new SystemSessionAlarm({
+      sessions: sessionsOf(() => latest),
+      scheduler,
+      memory: () => Promise.resolve(memory),
+      clock,
+    });
+    await alarm.plan();
+    clock.set(new Date(latest.endsAt.getTime() - 30_000));
+    latest = { ...latest, state: 'completed' };
+
+    // Act
+    await alarm.plan();
+
+    // Assert
+    expect(scheduler.scheduled).toHaveLength(1);
+    expect(scheduler.cancelled).toEqual([]);
+  });
+
+  it('given a session whose end rang, when it is marked completed, then nothing is cancelled or scheduled again', async () => {
+    // Arrange
+    const scheduler = new FakeScheduler();
+    const memory = new MemoryMarks();
+    const clock = new FakeClock(NOW);
+    let latest = session('s');
+    const alarm = new SystemSessionAlarm({
+      sessions: sessionsOf(() => latest),
+      scheduler,
+      memory: () => Promise.resolve(memory),
+      clock,
+    });
+    await alarm.plan();
+    clock.set(latest.endsAt);
+    latest = { ...latest, state: 'completed' };
+
+    // Act
+    await alarm.plan();
+
+    // Assert
+    expect(scheduler.scheduled).toHaveLength(1);
+    expect(scheduler.cancelled).toEqual([]);
+  });
+
+  it('given a break started, when planned, then its end is given to the system, saying the break is over (AF-02)', async () => {
+    // Arrange
+    const scheduler = new FakeScheduler();
+    const pause = session('b', { kind: 'short-break', endsAt: new Date(NOW.getTime() + 5 * MINUTE) });
+    const alarm = new SystemSessionAlarm({
+      sessions: sessionsOf(() => pause),
+      scheduler,
+      memory: () => Promise.resolve(new MemoryMarks()),
+      clock: new FakeClock(NOW),
+    });
+
+    // Act
+    await alarm.plan();
+
+    // Assert
+    expect(scheduler.scheduled).toEqual([
+      {
+        id: sessionNotificationId('b'),
+        title: 'Break over',
+        body: 'Time for the next focus session.',
+        at: pause.endsAt,
+      },
+    ]);
+  });
+});
+
+describe('InAppSessionAlarm as a session is completed (UC-47 step 1, the desktop app and the web version)', () => {
+  it('given a session waited for, when it is marked completed as its end comes, then its end is notified once all the same', async () => {
+    // Arrange
+    const clock = new FakeClock(NOW);
+    const notifier = new RecordingNotifier();
+    const { timer, live } = fakeTimer();
+    const memory = new MemoryMarks();
+    let latest = session('s');
+    const alarm = new InAppSessionAlarm({
+      sessions: sessionsOf(() => latest),
+      notifier,
+      memory: () => Promise.resolve(memory),
+      clock,
+      timer,
+    });
+    await alarm.start();
+    const [waiting] = live();
+
+    // Act
+    clock.advance(25 * MINUTE);
+    latest = { ...latest, state: 'completed' };
+    await alarm.changed();
+    waiting?.run();
+    await alarm.idle();
+
+    // Assert
+    expect(notifier.notifications).toEqual([{ title: 'Focus session over', body: 'Time for a break.' }]);
+    expect(live()).toHaveLength(0);
+  });
+
+  it('given a session another device completed 10 minutes before the app started, when started, then its end is notified', async () => {
+    // Arrange
+    const notifier = new RecordingNotifier();
+    const alarm = new InAppSessionAlarm({
+      sessions: sessionsOf(() => session('s', { state: 'completed', endsAt: new Date(NOW.getTime() - 10 * MINUTE) })),
+      notifier,
+      memory: () => Promise.resolve(new MemoryMarks()),
+      clock: new FakeClock(NOW),
+      timer: fakeTimer().timer,
+    });
+
+    // Act
+    await alarm.start();
+
+    // Assert
+    expect(notifier.notifications).toHaveLength(1);
+  });
+
+  it('given a break waited for, when its end comes, then the break’s end is notified (AF-02)', async () => {
+    // Arrange
+    const clock = new FakeClock(NOW);
+    const notifier = new RecordingNotifier();
+    const { timer, live } = fakeTimer();
+    const alarm = new InAppSessionAlarm({
+      sessions: sessionsOf(() => session('b', { kind: 'long-break', endsAt: new Date(NOW.getTime() + 15 * MINUTE) })),
+      notifier,
+      memory: () => Promise.resolve(new MemoryMarks()),
+      clock,
+      timer,
+    });
+    await alarm.start();
+    const [waiting] = live();
+
+    // Act
+    clock.advance(15 * MINUTE);
+    waiting?.run();
+    await alarm.idle();
+
+    // Assert
+    expect(waiting?.ms).toBe(15 * MINUTE);
+    expect(notifier.notifications).toEqual([{ title: 'Break over', body: 'Time for the next focus session.' }]);
   });
 });

@@ -297,6 +297,15 @@ export function repeatText(rule: Recurrence): string {
   return `${said.charAt(0).toLowerCase()}${said.slice(1)}`;
 }
 
+/**
+ * A task's estimate as its card says it: "2 sessions", or with its completed focus sessions counted against it (UC-47
+ * step 3, FR-PO-11), "1 of 2 sessions", above it once past it (AF-03).
+ */
+export function estimateText(estimate: number, done: number | null): string {
+  const sessions = `${String(estimate)} session${estimate === 1 ? '' : 's'}`;
+  return done === null ? sessions : `${String(done)} of ${sessions}`;
+}
+
 /** A way a card moves by keyboard (UC-34, FR-TK-10): up or down its column, or to the column on either side. */
 export type CardMove = 'up' | 'down' | 'left' | 'right';
 
@@ -312,7 +321,7 @@ const CARD_MOVE_KEYS = 'Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight';
 
 /**
  * A task's card on its board (UC-32): its title, and what it has of its due date and time, a sign that it repeats named
- * by its rule (UC-35), tags, estimate, subtasks done, and linked notes, each opened by `onOpenNote` when given (FR-TK-06). Its title opens the task with `onOpen`,
+ * by its rule (UC-35), tags, estimate with the focus sessions done against it (UC-47), subtasks done, and linked notes, each opened by `onOpenNote` when given (FR-TK-06). Its title opens the task with `onOpen`,
  * when given (UC-33 step 1). A done task's card shows it, ticked, and a tick moves it with `onSetDone` (UC-34 AF-01,
  * AF-02). Given `dragType`, it is dragged carrying its id as that type; given `onMove`, Alt and an arrow key move it
  * from the focused card (FR-TK-10), which `moveHint`, the id of the board's one hint, says. Each new `focusKey` puts the
@@ -381,6 +390,7 @@ export function TaskCard({
   today,
   onSetPlanned,
   planBusy = false,
+  focusDone = null,
 }: {
   task: Task;
   onOpenNote?: (path: string) => void;
@@ -397,6 +407,8 @@ export function TaskCard({
   onSetPlanned?: (planned: boolean) => void;
   /** Whether a plan is being changed: the today action waits. */
   planBusy?: boolean;
+  /** Its completed focus sessions, said against its estimate (UC-47 step 3); null when unknown here. */
+  focusDone?: number | null;
 }) {
   const due = task.dueDate === null ? null : [task.dueDate, task.dueTime].filter((part) => part !== null).join(' ');
   const done = task.subtasks.filter((subtask) => subtask.done).length;
@@ -487,9 +499,7 @@ export function TaskCard({
           ))}
         </ul>
       )}
-      {task.estimate === null ? null : (
-        <p className="task-card-detail">{`${String(task.estimate)} session${task.estimate === 1 ? '' : 's'}`}</p>
-      )}
+      {task.estimate === null ? null : <p className="task-card-detail">{estimateText(task.estimate, focusDone)}</p>}
       {task.subtasks.length === 0 ? null : (
         <p className="task-card-detail">{`${String(done)}/${String(task.subtasks.length)} subtasks`}</p>
       )}

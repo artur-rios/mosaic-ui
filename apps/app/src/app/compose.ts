@@ -168,11 +168,15 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
   // The projects and the board open (UC-28): read again whenever a sync brought other devices' projects.
   const projects = createProjectsStore({ projects: services.projects, sync: services.sync });
   // A task added to today or removed from its card (UC-39) shows on the dashboard at once.
+  // A task's completed focus sessions are counted against its estimate on its card and in its detail (UC-47 step 3).
+  const pomodoroService = services.pomodoro;
+  const focusCounts = pomodoroService === null ? null : () => pomodoroService().focusCounts();
   const board = createBoardStore({
     projects: services.projects,
     workItems: services.workItems,
     sync: services.sync,
     onPlanned: () => void today.getState().refresh(),
+    focusCounts,
   });
   // Creating a task (UC-32) in the project picked among the normal ones: the board open shows its card, the projects
   // list counts it, and a note created for a link (AF-04) shows in the tree.
@@ -212,6 +216,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     notes: services.notes,
     projects: services.projects,
     sync: services.sync,
+    focusCounts,
     onChanged: () => {
       void board.getState().refresh();
       void projects.getState().load();
@@ -281,14 +286,18 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
       void trash.getState().load();
     },
   });
-  // Pomodoro (UC-45): the session on, read again after each sync, settled first; a session started or stopped here, or
-  // synced in, has its end's notification planned again.
+  // Pomodoro (UC-45): the session on, read again after each sync, settled first; a session started, stopped or
+  // completed here (UC-47), or synced in, has its end's notification planned again, and the board open counts the
+  // focus sessions completed again, even before the next sync.
   const sessionAlarm = services.sessionAlarm;
   const pomodoro = createPomodoroStore({
     pomodoro: services.pomodoro,
     notifier: services.notifier,
     sync: services.sync,
-    onChanged: () => void sessionAlarm?.changed(),
+    onChanged: () => {
+      void sessionAlarm?.changed();
+      void board.getState().refresh();
+    },
   });
   // The vault's search (UC-22): the web version's covers only the notes the browser has downloaded (AF-02).
   const search = createSearchStore({ notes: services.notes, web: services.platform === 'web' });

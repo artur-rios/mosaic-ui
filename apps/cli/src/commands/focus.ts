@@ -7,6 +7,7 @@ import {
   SessionRunningError,
   type PomodoroSession,
   type SessionKind,
+  type SessionOffer,
   type SessionState,
 } from '@mosaic/core';
 
@@ -24,11 +25,11 @@ type Warn = (code: string, message: string) => void;
  */
 export interface FocusSessionReport {
   id: string;
-  /** `focus`; `short-break` and `long-break` come with UC-47. */
+  /** `focus`, `short-break` or `long-break` (UC-47). */
   kind: SessionKind;
   /** The task it is for, its title null when this computer does not hold it; null for a session on its own. */
   workItem: { id: string; title: string | null } | null;
-  /** `running` or `paused` while on; `stopped` once stopped. */
+  /** `running` or `paused` while on; `stopped` once stopped; `completed` once run to its end (UC-47). */
   state: SessionState;
   /** ISO 8601 in UTC. */
   startedAt: string;
@@ -42,9 +43,31 @@ export interface FocusSessionReport {
   startedHere: boolean;
 }
 
-/** `mosaic focus --json`'s shape (UC-45): the session on, or the last one that ran to its end; null when none. */
+/** What comes next after the session completed last (UC-47 step 4), in `mosaic focus --json`. */
+export interface FocusOfferReport {
+  /** `short-break` or `long-break` after a focus session, `focus` after a break (AF-02). */
+  next: SessionKind;
+  /** How long it would run, in minutes, by the Pomodoro settings. */
+  minutes: number;
+  /** After a focus session, the focus sessions completed today since the last long break, that one included; else 0. */
+  focusSessions: number;
+  /** The session completed that it follows. */
+  after: FocusSessionReport;
+  /**
+   * After a focus session for a task, the task's completed focus sessions and its estimate, null without one (step 3,
+   * AF-03); null otherwise.
+   */
+  count: { done: number; estimate: number | null } | null;
+}
+
+/** `mosaic focus --json`'s shape (UC-45, UC-47): kept within a major version (NFR-24). */
 export interface FocusReport {
+  /** The session on, or the last one started, its end passed, waiting to be completed; null when none. */
   session: FocusSessionReport | null;
+  /** The sessions this command marked completed, their end passed (UC-47 step 2, AF-01); empty when none. */
+  completed: FocusSessionReport[];
+  /** What comes next, with no session on, after the session completed last; null when nothing is offered. */
+  offer: FocusOfferReport | null;
 }
 
 /** `mosaic focus start --json`'s shape (UC-45): kept within a major version (NFR-24). */
@@ -107,13 +130,19 @@ export function pomodoroOver(opened: OpenedSync): PomodoroSessions {
 }
 
 /**
- * Settles the sessions a sync brought together (the owner's decision of 2026-12-10), uploading the settlement, and says
- * once why a session this computer started was stopped by a later one: what every command reading the sessions does after
- * its sync.
+ * Settles the sessions a sync brought together (the owner's decision of 2026-12-10), marks completed those whose end has
+ * passed (UC-47 step 2, AF-01), uploading both, and says once why a session this computer started was stopped by a later
+ * one: what every command reading the sessions does after its sync. Answers the sessions it completed.
  */
-export async function settledSessions(opened: OpenedSync, sessions: PomodoroSessions, warn: Warn): Promise<void> {
-  if ((await sessions.settle()).length > 0) {
-    // A settlement that cannot go up now waits for the next sync: every device settles alike meanwhile.
+export async function settledSessions(
+  opened: OpenedSync,
+  sessions: PomodoroSessions,
+  warn: Warn,
+): Promise<PomodoroSession[]> {
+  const stopped = await sessions.settle();
+  const completed = await sessions.complete();
+  if (stopped.length > 0 || completed.length > 0) {
+    // What cannot go up now waits for the next sync: every device settles and completes alike meanwhile.
     await opened.engine.sync().catch(() => undefined);
   }
   const notice = await sessions.superseded();
@@ -124,30 +153,50 @@ export async function settledSessions(opened: OpenedSync, sessions: PomodoroSess
     );
     await sessions.dismissSuperseded(notice.session.id);
   }
+  return completed;
 }
 
 async function overSessions<T>(
   services: Services,
   warn: Warn,
-  work: (sessions: PomodoroSessions, opened: OpenedSync) => Promise<T>,
+  work: (sessions: PomodoroSessions, opened: OpenedSync, completed: PomodoroSession[]) => Promise<T>,
 ): Promise<T> {
   const opened = await openSync(services, warn, 'sync Pomodoro');
   try {
     await requireVault(opened.storage, 'use Pomodoro');
     await pulled(opened.engine, warn);
     const sessions = pomodoroOver(opened);
-    await settledSessions(opened, sessions, warn);
-    return await work(sessions, opened);
+    const completed = await settledSessions(opened, sessions, warn);
+    return await work(sessions, opened, completed);
   } finally {
     opened.close();
   }
 }
 
-/** `mosaic focus` (UC-45): the session on after one sync, its time left computed from its end time (FR-PO-03). */
+function offerReport(offer: SessionOffer): FocusOfferReport {
+  return {
+    next: offer.next,
+    minutes: offer.minutes,
+    focusSessions: offer.focusSessions,
+    after: focusSessionReport(offer.after),
+    count: offer.count,
+  };
+}
+
+/**
+ * `mosaic focus` (UC-45, UC-47): the session on after one sync, its time left computed from its end time (FR-PO-03); a
+ * session whose end has passed marked completed (AF-01) and uploaded, and what comes next offered after the session
+ * completed last (step 4). The CLI never notifies.
+ */
 export function focus(services: Services, warn: Warn): Promise<FocusReport> {
-  return overSessions(services, warn, async (sessions) => {
+  return overSessions(services, warn, async (sessions, _opened, completed) => {
     const session = await sessions.current();
-    return { session: session === null ? null : focusSessionReport(session) };
+    const offer = await sessions.offer();
+    return {
+      session: session === null ? null : focusSessionReport(session),
+      completed: completed.map((each) => focusSessionReport(each)),
+      offer: offer === null ? null : offerReport(offer),
+    };
   });
 }
 
@@ -155,12 +204,18 @@ export function focus(services: Services, warn: Warn): Promise<FocusReport> {
  * Asks whether to stop the session on at a terminal (AF-01, FR-CL-10). Without a terminal, or with --no-input, fails
  * naming --yes; an answer other than yes cancels.
  */
-async function confirmStop(services: Services, input: boolean, on: PomodoroSession): Promise<void> {
+async function confirmStop(
+  services: Services,
+  input: boolean,
+  on: PomodoroSession,
+  starting: 'this one' | 'the break' = 'this one',
+): Promise<void> {
+  const what = on.kind === 'focus' ? 'A focus session' : 'A break';
   if (!input || !services.terminal.interactive) {
-    throw new UsageError('A focus session is on. Pass --yes to stop it and start this one.');
+    throw new UsageError(`${what} is on. Pass --yes to stop it and start ${starting}.`);
   }
   const left = clockOf(Math.ceil(remainingMs(on, new Date()) / 1000));
-  const answer = await services.terminal.ask(`A focus session is on: ${left} left. Stop it and start this one? [y/N] `);
+  const answer = await services.terminal.ask(`${what} is on: ${left} left. Stop it and start ${starting}? [y/N] `);
   if (!/^y(es)?$/iu.test(answer.trim())) {
     throw new FocusStartCancelledError();
   }
@@ -186,6 +241,45 @@ export function focusStart(services: Services, warn: Warn, options: FocusStartOp
       }
       await confirmStop(services, options.input, error.session);
       started = await sessions.start({ workItemId, stopCurrent: true });
+    }
+    return {
+      session: focusSessionReport(started.session),
+      stopped: started.stopped.map((each) => focusSessionReport(each)),
+      synced: await uploaded(opened.engine, warn, 'saved', 'session'),
+    };
+  });
+}
+
+/** `mosaic focus break`'s options (UC-47 step 4). */
+export interface FocusBreakOptions {
+  /** The break --short or --long names; the one offered when absent, or a short one when none is. */
+  kind?: 'short-break' | 'long-break';
+  /** Stop the session on without asking (FR-PO-05, FR-CL-10). */
+  yes?: boolean;
+  /** False with --no-input: nobody is asked, so --yes is needed. */
+  input: boolean;
+}
+
+/**
+ * `mosaic focus break` (UC-47 step 4, FR-PO-08): starts the break offered after the focus session completed last, short or
+ * long, or the one `kind` names, or a short one when none is offered, running for its length in the Pomodoro settings,
+ * after one sync, then one sync to upload it; unreachable, it starts here and uploads at the next sync. A session on is
+ * stopped first once a person at a terminal said yes, or with --yes (FR-PO-05); answered no, nothing changes. An agent
+ * device is refused, exit 8.
+ */
+export function focusBreak(services: Services, warn: Warn, options: FocusBreakOptions): Promise<FocusStartedReport> {
+  return overSessions(services, warn, async (sessions, opened) => {
+    const offered = (await sessions.offer())?.next;
+    const kind = options.kind ?? (offered === 'long-break' ? 'long-break' : 'short-break');
+    let started;
+    try {
+      started = await sessions.start({ kind, stopCurrent: options.yes === true });
+    } catch (error) {
+      if (!(error instanceof SessionRunningError)) {
+        throw error;
+      }
+      await confirmStop(services, options.input, error.session, 'the break');
+      started = await sessions.start({ kind, stopCurrent: true });
     }
     return {
       session: focusSessionReport(started.session),
@@ -244,22 +338,64 @@ export function focusStop(services: Services, warn: Warn): Promise<FocusChangedR
 
 const TIME = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 
-/** One line of a session: its time left and end, or that it ended, and its task. */
+const KIND_NAMES: Readonly<Record<SessionKind, string>> = {
+  focus: 'focus session',
+  'short-break': 'short break',
+  'long-break': 'long break',
+};
+
+/** What a line of a session starts with: `Focus` and its task, or the break it is. */
+function labelOf(session: FocusSessionReport): string {
+  if (session.kind !== 'focus') {
+    return session.kind === 'short-break' ? 'Short break' : 'Long break';
+  }
+  return session.workItem === null ? 'Focus' : `Focus on “${session.workItem.title ?? 'a task not on this computer'}”`;
+}
+
+/** One line of a session: its time left and end, or that it ended or was completed, and its task. */
 export function focusLine(session: FocusSessionReport): string {
-  const task = session.workItem === null ? '' : ` on “${session.workItem.title ?? 'a task not on this computer'}”`;
+  const label = labelOf(session);
   const end = TIME.format(new Date(session.endsAt));
   if (session.state === 'paused') {
-    return `Focus${task}: paused, ${clockOf(session.remainingSeconds)} left.`;
+    return `${label}: paused, ${clockOf(session.remainingSeconds)} left.`;
+  }
+  if (session.state === 'completed') {
+    return `${label}: completed at ${end}.`;
   }
   return session.remainingSeconds > 0
-    ? `Focus${task}: ${clockOf(session.remainingSeconds)} left, until ${end}.`
-    : `Focus${task}: ended at ${end}.`;
+    ? `${label}: ${clockOf(session.remainingSeconds)} left, until ${end}.`
+    : `${label}: ended at ${end}.`;
+}
+
+/** The lines of what comes next (UC-47 step 4): the session it follows, its task's count, and the command to start it. */
+function offerLines(offer: FocusOfferReport): string[] {
+  const lines = [focusLine(offer.after)];
+  const task = offer.after.workItem;
+  if (offer.count !== null && task !== null) {
+    const { done, estimate } = offer.count;
+    const title = `“${task.title ?? 'a task not on this computer'}”`;
+    lines.push(
+      estimate === null
+        ? `${title}: ${String(done)} session${done === 1 ? '' : 's'} done.`
+        : `${title}: ${String(done)} of ${String(estimate)} session${estimate === 1 ? '' : 's'}.`,
+    );
+  }
+  const minutes = `a ${String(offer.minutes)}-minute ${KIND_NAMES[offer.next]}`;
+  lines.push(
+    offer.next === 'focus'
+      ? `Next: ${minutes}. Start it with \`mosaic focus start\`.`
+      : `Next: ${minutes}${offer.next === 'long-break' ? `, after ${String(offer.focusSessions)} focus sessions today` : ''}. Start it with \`mosaic focus break\`.`,
+  );
+  return lines;
 }
 
 export function formatFocus(report: FocusReport): string {
-  return report.session === null
+  if (report.session !== null) {
+    return focusLine(report.session);
+  }
+  return report.offer === null
     ? 'No focus session is on: start one with `mosaic focus start`.'
-    : focusLine(report.session);
+    : offerLines(report.offer).join('\n');
 }
 
 export function formatFocusStarted(report: FocusStartedReport): string {
@@ -267,11 +403,12 @@ export function formatFocusStarted(report: FocusStartedReport): string {
   const minutes = Math.round((Date.parse(session.endsAt) - Date.parse(session.startedAt)) / 60_000);
   const task = session.workItem === null ? '' : ` for “${session.workItem.title ?? 'a task'}”`;
   const end = TIME.format(new Date(session.endsAt));
+  const what = `${String(minutes)}-minute ${KIND_NAMES[session.kind]}${task}`;
   const lines = report.stopped.length === 0 ? [] : ['Stopped the session that was on.'];
   lines.push(
     report.synced
-      ? `Started a ${String(minutes)}-minute focus session${task}, ending at ${end}, and uploaded it.`
-      : `Started a ${String(minutes)}-minute focus session${task}, ending at ${end}: it uploads at the next sync.`,
+      ? `Started a ${what}, ending at ${end}, and uploaded it.`
+      : `Started a ${what}, ending at ${end}: it uploads at the next sync.`,
   );
   return lines.join('\n');
 }
@@ -281,9 +418,9 @@ export function formatFocusChanged(change: FocusChange, report: FocusChangedRepo
   const left = clockOf(session.remainingSeconds);
   const said =
     change === 'pause'
-      ? `Paused the focus session: ${left} left`
+      ? `Paused the ${KIND_NAMES[session.kind]}: ${left} left`
       : change === 'resume'
-        ? `Resumed the focus session: ${left} left, until ${TIME.format(new Date(session.endsAt))}`
-        : 'Stopped the focus session';
+        ? `Resumed the ${KIND_NAMES[session.kind]}: ${left} left, until ${TIME.format(new Date(session.endsAt))}`
+        : `Stopped the ${KIND_NAMES[session.kind]}`;
   return synced ? `${said}, and uploaded it.` : `${said}: it uploads at the next sync.`;
 }

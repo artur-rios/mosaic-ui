@@ -12,6 +12,9 @@ import type { PomodoroSession } from './sessions';
 
 // The notification of a session's end (UC-45 steps 2 and 3, FR-PO-04): every full device decides its own from the synced
 // session, as the events' reminders are decided (UC-41), and keeps in its own settings what it scheduled or notified.
+// What rings is the session of the latest start, running or marked completed at its end (UC-47 step 1), whichever device
+// marked it: a completion that reaches a device before the end on its own clock leaves the end to ring there. A break's
+// end rings as a focus session's does (UC-47 AF-02).
 //
 //   Android                  SystemSessionAlarm: the end of the session on is given to the system as an exact alarm that
 //                            rings even while the device dozes (the owner's decision of 2026-12-10: USE_EXACT_ALARM, the
@@ -36,8 +39,11 @@ export const NOTIFIED_SESSION_END_KEY = 'pomodoro.notified';
 /** How long an end notified or scheduled is remembered after it passed. */
 const REMEMBERED_MS = 2 * 86_400_000;
 
-/** What the notification of `session`'s end says. */
-export function sessionEndNotification(session: Pick<PomodoroSession, 'workItem'>): Notification {
+/** What the notification of `session`'s end says: a focus session's, naming its work item, or a break's (UC-47). */
+export function sessionEndNotification(session: Pick<PomodoroSession, 'kind' | 'workItem'>): Notification {
+  if (session.kind !== 'focus') {
+    return { title: 'Break over', body: 'Time for the next focus session.' };
+  }
   const title = session.workItem?.title ?? null;
   return {
     title: 'Focus session over',
@@ -56,16 +62,21 @@ function digest({ title, body }: Notification): string {
 }
 
 interface AlarmOptions {
-  /** The vault's sessions: the one on now. */
-  sessions: () => { current(): Promise<PomodoroSession | null> };
+  /** The vault's sessions: the one of the latest start, whatever its state. */
+  sessions: () => { latest(): Promise<PomodoroSession | null> };
   /** This device's marks (RecordStoreReminderMemory, under its own key). */
   memory: () => Promise<ReminderMemory>;
   clock?: Clock;
 }
 
-/** The session whose end is still to ring at `now`: running, before its end. */
+/** Whether `session` rings at its end: running, or completed there (UC-47), never paused or stopped. */
+function rings(session: PomodoroSession | null): session is PomodoroSession {
+  return session?.state === 'running' || session?.state === 'completed';
+}
+
+/** The session whose end is still to ring at `now`: running, or completed by a device ahead of this one, before its end. */
 function ringing(session: PomodoroSession | null, now: number): PomodoroSession | null {
-  return session?.state === 'running' && session.endsAt.getTime() > now ? session : null;
+  return rings(session) && session.endsAt.getTime() > now ? session : null;
 }
 
 function forgetOld(marks: Map<string, ReminderMark>, now: number): boolean {
@@ -124,7 +135,7 @@ export class SystemSessionAlarm {
     const now = this.clock.now().getTime();
     let current: PomodoroSession | null;
     try {
-      current = await this.options.sessions().current();
+      current = await this.options.sessions().latest();
     } catch {
       // The sessions cannot be read (the vault locked): what was scheduled stays until they can.
       return;
@@ -241,9 +252,9 @@ export class InAppSessionAlarm {
     const now = this.clock.now().getTime();
     let wait: number | null = RETRY_MS;
     try {
-      const session = await this.options.sessions().current();
+      const session = await this.options.sessions().latest();
       const end = session?.endsAt.getTime() ?? 0;
-      if (session?.state === 'running' && end <= now && end > now - MISSED_REMINDERS_MS) {
+      if (rings(session) && end <= now && end > now - MISSED_REMINDERS_MS) {
         const memory = await this.options.memory();
         const marks = await memory.load();
         forgetOld(marks, now);
