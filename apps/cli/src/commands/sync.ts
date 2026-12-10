@@ -1,9 +1,11 @@
 import {
   AgentDeviceRefusedError,
+  CalendarSubscriptions,
   DeviceSessionStore,
   MosaicError,
   NotSignedInError,
   ProjectContentKeys,
+  RecordStoreCalendarFeeds,
   RecordStoreContentKeyUploads,
   RecordStoreSyncItems,
   RemoteBadResponseError,
@@ -178,12 +180,20 @@ function reportOf(done: EngineReport, items: number): SyncReport {
 /**
  * `mosaic sync` (UC-15, FR-CL-02): one sync, then done. Downloads every change since the last one seen, checked,
  * decrypted and merged (AF-01, AF-03, AF-08), and uploads every change waiting, encrypted and signed. Unreachable, it
- * fails as such, exit 6, and the changes wait (AF-02); refused uploads fail with why (AF-04, AF-05, AF-09, AF-10).
+ * fails as such, exit 6, and the changes wait (AF-02); refused uploads fail with why (AF-04, AF-05, AF-09, AF-10). The
+ * copies of subscribed calendars' feeds whose subscriptions a sync removed are forgotten (UC-44 step 2).
  */
 export async function syncNow(services: Services, warn: Warn): Promise<SyncReport> {
-  const { engine, items, close } = await openSync(services, warn);
+  const { engine, items, contentKeys, folder, close } = await openSync(services, warn);
   try {
     const done = await engine.sync();
+    await new CalendarSubscriptions({
+      items: () => Promise.resolve(items),
+      sync: engine,
+      keys: contentKeys,
+      feeds: () => Promise.resolve(new RecordStoreCalendarFeeds(folder.store)),
+      source: services.feedSource,
+    }).forgetRemoved();
     const { status, failure } = done.state;
     if (status === 'locked') {
       throw new VaultLockedError();

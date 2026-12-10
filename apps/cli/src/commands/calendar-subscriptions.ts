@@ -7,6 +7,7 @@ import {
   type SubscriptionRefresh,
 } from '@mosaic/core';
 
+import { UsageError } from '../output';
 import type { Services } from '../services';
 import { requireVault, uploaded } from './note';
 import { pulled } from './project';
@@ -48,6 +49,30 @@ export interface SubscriptionsReport {
 export interface SubscriptionsRefreshedReport {
   /** How each refresh went, by name: the error null when it succeeded. */
   refreshed: { subscription: SubscriptionReport; error: { code: string; message: string } | null }[];
+}
+
+/** `mosaic calendar unsubscribe --json`'s shape (UC-44): kept within a major version (NFR-24). */
+export interface UnsubscribedReport {
+  /** The subscription removed, as it was. */
+  subscription: SubscriptionReport;
+  /** Whether the removal was sent: false when it waits for the next sync. */
+  synced: boolean;
+}
+
+export interface UnsubscribeOptions {
+  /** The subscribed calendar: its name, its id or the start of it. */
+  subscription: string;
+  /** Remove without asking (FR-CL-10). */
+  yes?: boolean;
+  /** False with --no-input: nobody is asked, so --yes is needed. */
+  input: boolean;
+}
+
+/** The person asked answered no: nothing was removed (UC-44 AF-01). */
+export class SubscriptionRemovalCancelledError extends MosaicError {
+  constructor() {
+    super('subscription-removal-cancelled', 'Nothing was removed.');
+  }
 }
 
 export interface SubscribeOptions {
@@ -178,6 +203,43 @@ export function refreshSubscriptions(
   });
 }
 
+/**
+ * Asks whether to remove `name` at a terminal (FR-CL-10): a removed subscription is deleted at once, not kept in the
+ * Trash. Without a terminal, or with --no-input, fails naming --yes; an answer other than yes cancels (AF-01).
+ */
+async function confirmRemoval(services: Services, input: boolean, name: string): Promise<void> {
+  if (!input || !services.terminal.interactive) {
+    throw new UsageError(`Removing “${name}” asks you to confirm. Pass --yes to remove it without asking.`);
+  }
+  const answer = await services.terminal.ask(
+    `Remove the subscribed calendar “${name}”? Its events leave the calendar on every device. It is not kept in the Trash, and cannot be restored: subscribe again to get it back. [y/N] `,
+  );
+  if (!/^y(es)?$/iu.test(answer.trim())) {
+    throw new SubscriptionRemovalCancelledError();
+  }
+}
+
+/**
+ * `mosaic calendar unsubscribe` (UC-44, FR-CA-13): the subscribed calendar given by name, id or the start of it, removed
+ * after one sync once a person at a terminal confirmed it, or with --yes; cancelled, nothing changes (AF-01). It is
+ * deleted at once, never kept in the Trash (the owner's decision of 2026-12-10), its events and this computer's copy of
+ * its feed with it; one sync then sends the deletion, and every other device removes it at its next sync. Unreachable,
+ * the removal waits on this computer. An unknown subscription is refused, exit 2; an agent device, exit 8.
+ */
+export function unsubscribe(services: Services, warn: Warn, options: UnsubscribeOptions): Promise<UnsubscribedReport> {
+  return overSubscriptions(services, warn, async (subscriptions, opened) => {
+    const found = await subscriptions.find(options.subscription);
+    if (options.yes !== true) {
+      await confirmRemoval(services, options.input, found.name);
+    }
+    const removed = await subscriptions.unsubscribe(found.id);
+    return {
+      subscription: subscriptionReport(removed),
+      synced: await uploaded(opened.engine, warn, 'removed', 'subscription'),
+    };
+  });
+}
+
 function stateOf(subscription: SubscriptionReport): string {
   if (subscription.refreshedAt === null) {
     return 'not fetched on this computer yet';
@@ -217,4 +279,11 @@ export function formatSubscriptionsRefreshed(report: SubscriptionsRefreshedRepor
         : `“${subscription.name}” could not be refreshed: ${error.message}`,
     )
     .join('\n');
+}
+
+export function formatUnsubscribed(report: UnsubscribedReport): string {
+  const { name } = report.subscription;
+  return report.synced
+    ? `Removed the subscribed calendar “${name}” and its events: the other devices remove them at their next sync.`
+    : `Removed the subscribed calendar “${name}” and its events here: the removal is sent at the next sync.`;
 }

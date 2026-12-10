@@ -1503,6 +1503,84 @@ describe('mosaic calendar subscribe, subscriptions and refresh (UC-43)', () => {
   });
 });
 
+describe('mosaic calendar unsubscribe (UC-44)', () => {
+  const ADDRESS = 'https://calendar.example/private-0f3a/team.ics';
+  const FEED = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'BEGIN:VEVENT',
+    'UID:review@example',
+    'DTSTAMP:20261201T000000Z',
+    'DTSTART:20261209T150000',
+    'SUMMARY:Review',
+    'END:VEVENT',
+    'END:VCALENDAR',
+    '',
+  ].join('\r\n');
+
+  async function subscribed() {
+    const { services: base } = await projectServices();
+    const services = {
+      ...base,
+      feedSource: () => ({ throughServer: false, fetch: () => Promise.resolve(FEED) }),
+    };
+    await makeInbox(services, () => undefined);
+    await mosaic(['calendar', 'subscribe', '--name', 'Team', '--address', ADDRESS], services);
+    return services;
+  }
+
+  it('given calendar unsubscribe --help, when run, then it says what goes, that nothing is kept in the Trash, how --yes answers and the refusals', async () => {
+    // Act
+    const top = await mosaic(['calendar', '--help']);
+    const help = await mosaic(['calendar', 'unsubscribe', '--help']);
+
+    // Assert
+    expect([top.exitCode, help.exitCode]).toEqual([0, 0]);
+    expect(top.stdout).toContain('unsubscribe [options] <subscription>');
+    expect(help.stdout).toContain('--yes');
+    expect(help.stdout).toContain('not kept in the Trash');
+    expect(help.stdout).toContain('mosaic calendar unsubscribe Team --yes --json --no-input');
+    expect(help.stdout).toContain('An agent device is refused, exit 8');
+  });
+
+  it('given a subscription, when unsubscribed with --yes --json, then it answers its report, exit 0, and it is gone from the list and the calendar', async () => {
+    // Arrange
+    const services = await subscribed();
+
+    // Act
+    const removed = await mosaic(['calendar', 'unsubscribe', 'team', '--yes', '--json'], services);
+    const listed = await mosaic(['calendar', 'subscriptions', '--json'], services);
+    const read = await mosaic(['calendar', '--from', '2026-12-07', '--to', '2026-12-13', '--json'], services);
+
+    // Assert
+    expect(removed.exitCode).toBe(0);
+    expect(JSON.parse(removed.stdout)).toMatchObject({ subscription: { name: 'Team' }, synced: true });
+    expect(removed.stdout).not.toContain('private-0f3a');
+    expect(JSON.parse(listed.stdout)).toEqual({ subscriptions: [] });
+    expect((JSON.parse(read.stdout) as { entries: unknown[] }).entries).toEqual([]);
+  });
+
+  it.each([
+    ['without --yes, with --no-input', ['Team', '--no-input'], EXIT_CODES.usage, 'usage'],
+    ['naming no subscription', ['Nope', '--yes'], EXIT_CODES.usage, 'subscription-not-found'],
+  ])(
+    'given a subscription, when unsubscribed %s, then it fails, saying why, and it stays',
+    async (_, given, exit, code) => {
+      // Arrange
+      const services = await subscribed();
+
+      // Act
+      const result = await mosaic(['calendar', 'unsubscribe', ...given, '--json'], services);
+      const listed = await mosaic(['calendar', 'subscriptions', '--json'], services);
+
+      // Assert
+      expect(result.exitCode).toBe(exit);
+      expect(JSON.parse(result.stderr)).toMatchObject({ error: { code } });
+      expect(JSON.parse(listed.stdout)).toMatchObject({ subscriptions: [{ name: 'Team' }] });
+    },
+  );
+});
+
 describe('mosaic event (UC-41)', () => {
   it('given event and its subcommands with --help, when run, then they describe the form as flags, the occurrences and the refusals', async () => {
     // Act

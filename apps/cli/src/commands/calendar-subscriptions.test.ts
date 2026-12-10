@@ -5,6 +5,8 @@ import {
   DeviceSessionStore,
   loadOrCreateDeviceKeys,
   localDate,
+  RecordStoreCalendarFeeds,
+  RemoteUnavailableError,
   SessionEndedError,
   VaultKeyStore,
   type AccountDevice,
@@ -18,18 +20,22 @@ import {
   unlockedVault,
   type UnlockedVault,
 } from '@mosaic/core/testing';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { exitCodeFor } from '../output';
+import type { Terminal } from '../platform/terminal';
 import { createFakeServices } from '../testing';
 import {
   formatSubscribed,
   formatSubscriptions,
   formatSubscriptionsRefreshed,
+  formatUnsubscribed,
   refreshSubscriptions,
   subscribe,
   subscriptions,
+  unsubscribe,
 } from './calendar-subscriptions';
+import { syncNow } from './sync';
 
 // UC-43 in the CLI: `mosaic calendar subscribe` adds a subscribed calendar once its feed was fetched and read, the CLI
 // fetching it directly (FR-CA-09); `mosaic calendar subscriptions` lists them, their private addresses hidden unless
@@ -262,6 +268,7 @@ describe('mosaic calendar subscribe (UC-43)', () => {
         () => subscribe(agent.services, quiet, { name: 'Team', address: ADDRESS }),
         () => subscriptions(agent.services, quiet, {}),
         () => refreshSubscriptions(agent.services, quiet, {}),
+        () => unsubscribe(agent.services, quiet, { subscription: 'Team', yes: true, input: false }),
       ].map((run) => run().catch((caught: unknown) => caught)),
     );
 
@@ -362,5 +369,147 @@ describe('mosaic calendar refresh (UC-43 step 5)', () => {
     expect((error as { code: string }).code).toBe('calendar-feed-unreachable');
     expect((missing as { code: string }).code).toBe('subscription-not-found');
     expect(exitCodeFor('subscription-not-found')).toBe(2);
+  });
+});
+
+/** A terminal where a person answers `answer` to every question. */
+function terminalAnswering(answer: string) {
+  const ask = vi.fn<Terminal['ask']>(() => Promise.resolve(answer));
+  const terminal: Terminal = { interactive: true, ask, readStdin: () => Promise.resolve('') };
+  return { terminal, ask };
+}
+
+describe('mosaic calendar unsubscribe (UC-44, FR-CA-13)', () => {
+  const cachedFeeds = async (on: Awaited<ReturnType<typeof deviceOf>>) =>
+    (await new RecordStoreCalendarFeeds(on.store).all()).map(({ subscriptionId }) => subscriptionId);
+
+  async function subscribedOnTwo() {
+    const vault = await unlockedVault();
+    const feeds = provider();
+    const laptop = await deviceOf(vault, feeds.source);
+    const desktop = await deviceOf(vault, feeds.source);
+    const { subscription } = await subscribe(laptop.services, quiet, { name: 'Team', address: ADDRESS });
+    await refreshSubscriptions(desktop.services, quiet, {});
+    return { vault, laptop, desktop, subscription };
+  }
+
+  it('given a subscription, when removed with --yes, then it and its feed are gone here, from the server, and from the other computer once it syncs (main flow)', async () => {
+    // Arrange
+    const { vault, laptop, desktop, subscription } = await subscribedOnTwo();
+    expect(await cachedFeeds(desktop)).toEqual([subscription.id]);
+
+    // Act
+    const report = await unsubscribe(laptop.services, quiet, { subscription: 'team', yes: true, input: false });
+    const synced = await syncNow(desktop.services, quiet);
+
+    // Assert
+    expect(report).toMatchObject({ subscription: { id: subscription.id, name: 'Team' }, synced: true });
+    expect(JSON.stringify(report)).not.toContain('private-0f3a');
+    expect(formatUnsubscribed(report)).toBe(
+      'Removed the subscribed calendar “Team” and its events: the other devices remove them at their next sync.',
+    );
+    expect((await subscriptions(laptop.services, quiet, {})).subscriptions).toEqual([]);
+    expect(await cachedFeeds(laptop)).toEqual([]);
+    expect(await vault.remote.getItem(subscription.id)).toBeNull();
+    expect(synced.status).toBe('synced');
+    expect(await cachedFeeds(desktop)).toEqual([]);
+    expect((await subscriptions(desktop.services, quiet, {})).subscriptions).toEqual([]);
+  });
+
+  it('given the server unreachable, when removed, then it is gone here and the removal waits for the next sync, a warning saying so', async () => {
+    // Arrange
+    const { vault, laptop, subscription } = await subscribedOnTwo();
+    const warnings: string[] = [];
+    vault.remote.failNext('listChanges', new RemoteUnavailableError());
+    vault.remote.failNext('listChanges', new RemoteUnavailableError());
+
+    // Act
+    const report = await unsubscribe(laptop.services, (code) => warnings.push(code), {
+      subscription: subscription.id,
+      yes: true,
+      input: false,
+    });
+
+    // Assert
+    expect(report.synced).toBe(false);
+    expect(formatUnsubscribed(report)).toBe(
+      'Removed the subscribed calendar “Team” and its events here: the removal is sent at the next sync.',
+    );
+    expect(warnings).toContain('sync-pending');
+    expect(await vault.remote.getItem(subscription.id)).not.toBeNull();
+  });
+
+  it('given a person at a terminal, when they answer yes, then it asks naming the calendar and removes it; when they answer no, nothing changes (AF-01)', async () => {
+    // Arrange
+    const { laptop, subscription } = await subscribedOnTwo();
+    const no = terminalAnswering('n');
+    const yes = terminalAnswering('yes');
+
+    // Act
+    const cancelled: unknown = await unsubscribe({ ...laptop.services, terminal: no.terminal }, quiet, {
+      subscription: 'Team',
+      input: true,
+    }).catch((caught: unknown) => caught);
+    const kept = await subscriptions(laptop.services, quiet, {});
+    const removed = await unsubscribe({ ...laptop.services, terminal: yes.terminal }, quiet, {
+      subscription: 'Team',
+      input: true,
+    });
+
+    // Assert
+    const question =
+      'Remove the subscribed calendar “Team”? Its events leave the calendar on every device. It is not kept in the Trash, and cannot be restored: subscribe again to get it back. [y/N] ';
+    expect(no.ask).toHaveBeenCalledExactlyOnceWith(question);
+    expect(cancelled).toMatchObject({ code: 'subscription-removal-cancelled', message: 'Nothing was removed.' });
+    expect(exitCodeFor('subscription-removal-cancelled')).toBe(1);
+    expect(kept.subscriptions.map(({ id }) => id)).toEqual([subscription.id]);
+    expect(kept.subscriptions[0]?.fetched).toBe(true);
+    expect(yes.ask).toHaveBeenCalledExactlyOnceWith(question);
+    expect(removed.subscription.id).toBe(subscription.id);
+  });
+
+  it.each([
+    ['without a terminal', true],
+    ['with --no-input', false],
+  ])(
+    'given no --yes %s, when removing, then it is refused, exit 2, naming --yes, and nothing changes',
+    async (_, input) => {
+      // Arrange
+      const { laptop, subscription } = await subscribedOnTwo();
+      const { terminal, ask } = terminalAnswering('y');
+      const services = input ? laptop.services : { ...laptop.services, terminal };
+
+      // Act
+      const error: unknown = await unsubscribe(services, quiet, { subscription: 'Team', input }).catch(
+        (caught: unknown) => caught,
+      );
+
+      // Assert
+      expect(error).toMatchObject({ code: 'usage' });
+      expect((error as Error).message).toBe(
+        'Removing “Team” asks you to confirm. Pass --yes to remove it without asking.',
+      );
+      expect(ask).not.toHaveBeenCalled();
+      expect((await subscriptions(laptop.services, quiet, {})).subscriptions.map(({ id }) => id)).toEqual([
+        subscription.id,
+      ]);
+    },
+  );
+
+  it('given a subscription no name or id matches, when removing, then it is not found, exit 2, without asking', async () => {
+    // Arrange
+    const { laptop } = await subscribedOnTwo();
+    const { terminal, ask } = terminalAnswering('y');
+
+    // Act
+    const error: unknown = await unsubscribe({ ...laptop.services, terminal }, quiet, {
+      subscription: 'nope',
+      input: true,
+    }).catch((caught: unknown) => caught);
+
+    // Assert
+    expect(error).toMatchObject({ code: 'subscription-not-found' });
+    expect(exitCodeFor('subscription-not-found')).toBe(2);
+    expect(ask).not.toHaveBeenCalled();
   });
 });
