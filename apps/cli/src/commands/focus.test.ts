@@ -170,7 +170,7 @@ describe('mosaic focus start (UC-45 main flow, FR-PO-01, FR-PO-02)', () => {
     // Assert
     expect(started.session.workItem).toEqual({ id: task.id, title: 'Write the report' });
     expect(formatFocusStarted(started)).toContain('for “Write the report”');
-    expect(formatFocus({ session: started.session })).toContain('“Write the report”');
+    expect(formatFocus({ session: started.session, completed: [], offer: null })).toContain('“Write the report”');
   });
 
   it('given no session, when `mosaic focus` is run, then it says none is on', async () => {
@@ -182,7 +182,7 @@ describe('mosaic focus start (UC-45 main flow, FR-PO-01, FR-PO-02)', () => {
     const shown = await focus(cli.services, quiet);
 
     // Assert
-    expect(shown).toEqual({ session: null });
+    expect(shown).toEqual({ session: null, completed: [], offer: null });
     expect(formatFocus(shown)).toBe('No focus session is on: start one with `mosaic focus start`.');
   });
 

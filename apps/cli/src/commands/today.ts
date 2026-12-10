@@ -88,8 +88,8 @@ export interface TodayReport {
   /** The pinned notes, by title; null on an agent device, which reads no notes. */
   pinnedNotes: TodayPinnedNoteReport[] | null;
   /**
-   * The Pomodoro session on (UC-45), as `mosaic focus` gives it, or the last one, ended; null when there is none, and on an
-   * agent device, which has no Pomodoro.
+   * The Pomodoro session on (UC-45), as `mosaic focus` gives it; null when there is none, a session whose end has passed
+   * being marked completed first (UC-47), and on an agent device, which has no Pomodoro.
    */
   focus: FocusSessionReport | null;
 }

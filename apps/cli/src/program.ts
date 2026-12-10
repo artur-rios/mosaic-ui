@@ -28,6 +28,7 @@ import { addToToday, formatToday, formatTodayChanged, removeFromToday, today } f
 import { calendar, formatCalendar } from './commands/calendar';
 import {
   focus,
+  focusBreak,
   focusPause,
   focusResume,
   focusStart,
@@ -560,32 +561,81 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
   const focusCommand = program
     .command('focus')
     .description(
-      'the Pomodoro session on, after one sync, its time left counted from its end time (UC-45); start, pause, resume or stop one (UC-46)',
+      'the Pomodoro session on, after one sync, its time left counted from its end time (UC-45), or what comes next once it ended (UC-47); start, pause, resume or stop one (UC-46), or take a break',
     )
     .addHelpText(
       'after',
       [
         '',
-        "It prints the focus session on, running or paused, with the task it is for, its time left by this computer's",
-        'clock and when it ends; or the last one started, once its end has passed. Every device of the vault shows the same',
-        'session: at most one is on. It syncs once first; unreachable, it shows it as this device last synced it, a',
-        'warning saying so. When a session this computer started was stopped by one started later on another device, it',
-        'says so once, naming that device.',
+        'It prints the session on, a focus session or a break, running or paused, with the task it is for, its time left',
+        "by this computer's clock and when it ends. Every device of the vault shows the same session: at most one is on.",
+        'It syncs once first; unreachable, it shows it as this device last synced it, a warning saying so. When a session',
+        'this computer started was stopped by one started later on another device, it says so once, naming that device.',
         '',
-        'With --json it answers {session}: null when there is none, else its id, kind ("focus"), workItem ({id, title},',
-        'null for a session on its own), state ("running", "paused" or "stopped"), startedAt, endsAt and pausedAt (ISO',
-        "8601), remainingSeconds and startedHere. An agent device is refused, exit 8: Pomodoro is a full device's.",
+        'A session whose end has passed is marked completed, here when no other device did it first, and uploaded; the',
+        'CLI never notifies the end. Once none is on, it says what comes next after the session completed last: a short',
+        'break, or a long one once the focus sessions completed today since the last long break reach the Pomodoro',
+        "settings' number (4 until they are changed), started with `mosaic focus break`; after a break, the next focus",
+        "session. After a focus session for a task, it gives the task's completed focus sessions against its estimate.",
+        'A stopped session never counts.',
+        '',
+        'With --json it answers {session, completed, offer}. session is null when none is on, else its id, kind ("focus",',
+        '"short-break" or "long-break"), workItem ({id, title}, null for a session on its own and a break), state',
+        '("running", "paused", "completed" or "stopped"), startedAt, endsAt and pausedAt (ISO 8601), remainingSeconds and',
+        'startedHere. completed lists the sessions this command marked completed. offer is null when nothing is offered,',
+        'else {next, minutes, focusSessions, after, count}: next is the kind offered, after the session completed it',
+        "follows, focusSessions those completed today since the last long break, and count {done, estimate} the task's",
+        "count, null for a session on its own or a break. An agent device is refused, exit 8: Pomodoro is a full device's.",
         '',
         'Examples:',
         '  mosaic focus',
         '  mosaic focus --json',
         '  mosaic focus start',
         '  mosaic focus pause',
+        '  mosaic focus break',
         '',
       ].join('\n'),
     )
     .action(async () => {
       output.result(await focus(services, warnOf), formatFocus);
+    });
+
+  focusCommand
+    .command('break')
+    .description('start the break offered after a focus session, or the one named, then sync once (UC-47)')
+    .option('--short', 'a short break, whatever is offered')
+    .option('--long', 'a long break, whatever is offered')
+    .option('--yes', 'stop the session on without asking; needed with --no-input or without a terminal')
+    .addHelpText(
+      'after',
+      [
+        '',
+        'Without --short or --long it starts the break `mosaic focus` offers: a short break after a focus session, or a',
+        "long one once the focus sessions completed today since the last long break reach the Pomodoro settings' number;",
+        'a short break when none is offered. It runs for its length in the settings (5 or 15 minutes until they are',
+        'changed), for no task: a break counts toward nothing. Every device counts down to the same end and notifies it;',
+        'the CLI never notifies the end itself. At most one session is on per vault: when one is running or paused, it',
+        'asks, at a terminal, whether to stop it and start the break; answered no, nothing changes. --yes stops it without',
+        'asking. It syncs once first, then once more to upload the break; unreachable, it starts here and uploads at the',
+        'next `mosaic sync`. With --json: {session, stopped, synced}, each session as `mosaic focus` gives it.',
+        "An agent device is refused, exit 8: Pomodoro is a full device's.",
+        '',
+        'Examples:',
+        '  mosaic focus break',
+        '  mosaic focus break --long --yes --json --no-input',
+        '',
+      ].join('\n'),
+    )
+    .action(async (options: { short?: boolean; long?: boolean; yes?: boolean }) => {
+      if (options.short === true && options.long === true) {
+        throw new UsageError('Pass --long or --short, not both.');
+      }
+      const { input } = program.opts<{ input: boolean }>();
+      const kind = options.long === true ? 'long-break' : options.short === true ? 'short-break' : undefined;
+      output.result(
+        await focusBreak(services, warnOf, { ...(kind === undefined ? {} : { kind }), yes: options.yes, input }),
+        formatFocusStarted,
+      );
     });
 
   focusCommand
@@ -2009,7 +2059,9 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
       [
         '',
         'It syncs once first; unreachable, it shows the task as this device last synced it, a warning saying so. Its',
-        'subtasks are numbered, as `mosaic task subtask` takes them.',
+        'subtasks are numbered, as `mosaic task subtask` takes them. Its estimate shows with the focus sessions completed',
+        'for it (UC-47), "3 of 4 sessions", above the estimate once past it. With --json: {task, focusSessions}, the task',
+        'as `mosaic task list` gives it, and focusSessions the count, null on an agent device, which has no Pomodoro.',
         '',
         'Examples:',
         '  mosaic task show 3f2a91c4',

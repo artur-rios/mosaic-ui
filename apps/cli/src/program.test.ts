@@ -1712,7 +1712,7 @@ describe('mosaic focus pause, resume and stop (UC-46)', () => {
     });
     expect(JSON.parse(resumed.stdout)).toMatchObject({ session: { state: 'running', pausedAt: null } });
     expect(stopped.stdout).toBe('Stopped the focus session, and uploaded it.\n');
-    expect(JSON.parse(shown.stdout)).toEqual({ session: null });
+    expect(JSON.parse(shown.stdout)).toEqual({ session: null, completed: [], offer: null });
   });
 
   it.each([
@@ -1729,6 +1729,88 @@ describe('mosaic focus pause, resume and stop (UC-46)', () => {
     // Assert
     expect(result.exitCode).toBe(EXIT_CODES.usage);
     expect(JSON.parse(result.stderr)).toMatchObject({ error: { code, message: 'No focus session is on.' } });
+  });
+});
+
+describe('mosaic focus once a session has ended, and focus break (UC-47)', () => {
+  it('given focus --help, focus break --help and task show --help, when run, then they say what is completed, offered and counted, the JSON and the refusals', async () => {
+    // Act
+    const group = await mosaic(['focus', '--help']);
+    const pause = await mosaic(['focus', 'break', '--help']);
+    const show = await mosaic(['task', 'show', '--help']);
+
+    // Assert
+    expect([group.exitCode, pause.exitCode, show.exitCode]).toEqual([0, 0, 0]);
+    expect(group.stdout).toContain('{session, completed, offer}');
+    expect(group.stdout).toContain('"completed"');
+    expect(group.stdout).toMatch(/break \[options\]/u);
+    expect(pause.stdout).toContain('--long');
+    expect(pause.stdout).toContain('--short');
+    expect(pause.stdout).toContain('--yes');
+    expect(pause.stdout).toContain('{session, stopped, synced}');
+    expect(pause.stdout).toContain('An agent device is refused, exit 8');
+    expect(pause.stdout).toContain('mosaic focus break --long --yes --json --no-input');
+    expect(show.stdout).toContain('focusSessions');
+  });
+
+  it('given a short break started with focus break --json, when run, then it runs for 5 minutes, exit 0, and focus shows it', async () => {
+    // Arrange
+    const { services } = await projectServices();
+
+    // Act
+    const started = await mosaic(['focus', 'break', '--json'], services);
+    const shown = await mosaic(['focus'], services);
+
+    // Assert
+    expect(started.exitCode).toBe(0);
+    const report = JSON.parse(started.stdout) as { session: { kind: string; startedAt: string; endsAt: string } };
+    expect(report).toMatchObject({ session: { kind: 'short-break', state: 'running' }, stopped: [], synced: true });
+    expect(Date.parse(report.session.endsAt) - Date.parse(report.session.startedAt)).toBe(5 * 60_000);
+    expect(shown.stdout).toMatch(/^Short break: \d+:\d{2} left, until /u);
+  });
+
+  it('given focus break --long, when run, then a 15-minute long break starts', async () => {
+    // Arrange
+    const { services } = await projectServices();
+
+    // Act
+    const started = await mosaic(['focus', 'break', '--long'], services);
+
+    // Assert
+    expect(started.exitCode).toBe(0);
+    expect(started.stdout).toMatch(/^Started a 15-minute long break, ending at \d{2}:\d{2}, and uploaded it\.\n$/u);
+  });
+
+  it('given both --long and --short, when focus break runs, then it fails, exit 2, and nothing starts', async () => {
+    // Arrange
+    const { services } = await projectServices();
+
+    // Act
+    const result = await mosaic(['focus', 'break', '--long', '--short', '--json'], services);
+    const shown = await mosaic(['focus', '--json'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(EXIT_CODES.usage);
+    expect(JSON.parse(result.stderr)).toMatchObject({
+      error: { code: 'usage', message: 'Pass --long or --short, not both.' },
+    });
+    expect(JSON.parse(shown.stdout)).toMatchObject({ session: null });
+  });
+
+  it('given a focus session on, when focus break runs without --yes and with --no-input, then it fails, exit 2; with --yes, the break starts', async () => {
+    // Arrange
+    const { services } = await projectServices();
+    await mosaic(['focus', 'start'], services);
+
+    // Act
+    const refused = await mosaic(['focus', 'break', '--no-input', '--json'], services);
+    const started = await mosaic(['focus', 'break', '--yes', '--no-input'], services);
+
+    // Assert
+    expect(refused.exitCode).toBe(EXIT_CODES.usage);
+    expect(JSON.parse(refused.stderr)).toMatchObject({ error: { code: 'usage' } });
+    expect(started.exitCode).toBe(0);
+    expect(started.stdout).toMatch(/^Stopped the session that was on\.\nStarted a 5-minute short break/u);
   });
 });
 
