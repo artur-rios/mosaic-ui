@@ -8,6 +8,7 @@ import { MemoryVaultStore } from '../testing/memory-vault-store';
 import { unlockedVault, type UnlockedVault } from '../testing/unlocked-vault';
 import { FakeClock } from '../testing/fake-clock';
 import { TaskNotFoundError } from '../projects/task-fields';
+import { readFieldRecord } from '../sync/field-merge';
 import { SyncEngine } from '../sync/sync-engine';
 import { storedKeyRing } from '../sync/sync-sources';
 import { RecordStoreSyncItems } from '../sync/sync-items';
@@ -19,6 +20,9 @@ import {
   PomodoroSessions,
   RecordStorePomodoroNotices,
   remainingMs,
+  SessionAlreadyPausedError,
+  SessionNotOnError,
+  SessionNotPausedError,
   SessionRunningError,
   type PomodoroSession,
 } from './sessions';
@@ -524,5 +528,460 @@ describe('two sessions started offline on two devices (the owner’s decision of
 
     // Assert
     expect(notice).toBeNull();
+  });
+});
+
+// UC-46 (FR-PO-06, FR-PO-07): the User pauses, resumes or stops the session on from any full device. A pause keeps the
+// time left from its pause time (step 1); a resume sets a new end, now plus the time left at the pause (step 2); a stop
+// marks it stopped, never counted (step 3). Every change syncs (step 4); two devices changing it at once, the later
+// change wins (AF-01), each change writing the state and the pause time together, so every device ends with one
+// consistent session: paused exactly while it has a pause time. A device offline applies the state once it syncs
+// (AF-02).
+
+/** Whether a session's record holds together: paused exactly while it has a pause time. */
+function consistent(record: { state?: string; pausedAt?: number | null }): boolean {
+  return (record.state === 'paused') === (record.pausedAt !== null && record.pausedAt !== undefined);
+}
+
+describe('PomodoroSessions.pause, resume and stop (UC-46 main flow, FR-PO-06)', () => {
+  it('given a session running, when it is paused, then it records the pause time and keeps the time left from it (step 1)', async () => {
+    // Arrange
+    const { laptop, clock } = await setUp();
+    const { session } = await laptop.sessions.start({});
+    clock.advance(5 * MINUTE);
+
+    // Act
+    const paused = await laptop.sessions.pause();
+    clock.advance(30 * MINUTE);
+
+    // Assert
+    expect(paused).toEqual({ ...session, state: 'paused', pausedAt: new Date(NOW.getTime() + 5 * MINUTE) });
+    const current = await laptop.sessions.current();
+    expect(current).toEqual(paused);
+    expect(current === null ? null : remainingMs(current, clock.now())).toBe(20 * MINUTE);
+    expect(current === null ? null : isActive(current, clock.now())).toBe(true);
+    const [item] = await laptop.items.ofKind(POMODORO_SESSION_KIND);
+    expect(item?.pending).toBe(true);
+  });
+
+  it('given a session paused, when it is resumed, then it runs again until now plus the time left at the pause (step 2)', async () => {
+    // Arrange
+    const { laptop, clock } = await setUp();
+    const { session } = await laptop.sessions.start({ workItemId: 'task-1' });
+    clock.advance(5 * MINUTE);
+    await laptop.sessions.pause();
+    clock.advance(10 * MINUTE);
+
+    // Act
+    const resumed = await laptop.sessions.resume();
+
+    // Assert
+    expect(resumed).toEqual({
+      ...session,
+      state: 'running',
+      pausedAt: null,
+      endsAt: new Date(NOW.getTime() + 35 * MINUTE),
+    });
+    expect(await laptop.sessions.current()).toEqual(resumed);
+    expect(remainingMs(resumed, clock.now())).toBe(20 * MINUTE);
+    const [record] = await records(laptop);
+    expect(record).toMatchObject({ state: 'running', pausedAt: null, endsAt: NOW.getTime() + 35 * MINUTE });
+  });
+
+  it.each([
+    ['running', false],
+    ['paused', true],
+  ])(
+    'given a session %s, when it is stopped, then it is stopped, never counted, and none is on (step 3)',
+    async (_, pause) => {
+      // Arrange
+      const { laptop, clock } = await setUp();
+      const { session } = await laptop.sessions.start({});
+      clock.advance(5 * MINUTE);
+      if (pause) {
+        await laptop.sessions.pause();
+        clock.advance(MINUTE);
+      }
+
+      // Act
+      const stopped = await laptop.sessions.stop();
+
+      // Assert
+      expect(stopped).toEqual({ ...session, state: 'stopped', pausedAt: null });
+      expect(isActive(stopped, clock.now())).toBe(false);
+      expect(await laptop.sessions.current()).toBeNull();
+      const [record] = await records(laptop);
+      expect(record).toMatchObject({ state: 'stopped', pausedAt: null, supersededBy: null });
+      expect(await laptop.sessions.superseded()).toBeNull();
+    },
+  );
+
+  it('given a session stopped, when another is started, then nothing is asked', async () => {
+    // Arrange
+    const { laptop, clock } = await setUp();
+    await laptop.sessions.start({});
+    await laptop.sessions.stop();
+    clock.advance(MINUTE);
+
+    // Act
+    const { stopped } = await laptop.sessions.start({});
+
+    // Assert
+    expect(stopped).toEqual([]);
+  });
+
+  it('given the session shown, when it is paused, resumed or stopped by its id, then that session changes', async () => {
+    // Arrange
+    const { laptop, clock } = await setUp();
+    const { session } = await laptop.sessions.start({});
+    clock.advance(MINUTE);
+
+    // Act
+    const paused = await laptop.sessions.pause(session.id);
+    const resumed = await laptop.sessions.resume(session.id);
+    const stopped = await laptop.sessions.stop(session.id);
+
+    // Assert
+    expect([paused.state, resumed.state, stopped.state]).toEqual(['paused', 'running', 'stopped']);
+  });
+});
+
+describe('PomodoroSessions.pause, resume and stop refused (UC-46 preconditions)', () => {
+  it.each(['pause', 'resume', 'stop'] as const)(
+    'given no session, when %s is asked, then it is refused: no focus session is on',
+    async (action) => {
+      // Arrange
+      const { laptop } = await setUp();
+
+      // Act
+      const refused = await laptop.sessions[action]().catch((error: unknown) => error);
+
+      // Assert
+      expect(refused).toBeInstanceOf(SessionNotOnError);
+      expect((refused as SessionNotOnError).code).toBe('pomodoro-session-not-on');
+      expect((refused as Error).message).toBe('No focus session is on.');
+      expect(await laptop.items.ofKind(POMODORO_SESSION_KIND)).toEqual([]);
+    },
+  );
+
+  it.each(['pause', 'stop'] as const)(
+    'given a session whose end has passed, when %s is asked, then it is refused and left for its completion (UC-47)',
+    async (action) => {
+      // Arrange
+      const { laptop, clock } = await setUp();
+      await laptop.sessions.start({});
+      clock.advance(30 * MINUTE);
+
+      // Act
+      const refused = await laptop.sessions[action]().catch((error: unknown) => error);
+
+      // Assert
+      expect(refused).toBeInstanceOf(SessionNotOnError);
+      expect(await records(laptop)).toMatchObject([{ state: 'running', pausedAt: null }]);
+    },
+  );
+
+  it.each(['pause', 'resume', 'stop'] as const)(
+    'given the session shown was stopped meanwhile, when %s is asked by its id, then it is refused: it is not on',
+    async (action) => {
+      // Arrange
+      const { laptop, clock } = await setUp();
+      const { session: shown } = await laptop.sessions.start({});
+      clock.advance(MINUTE);
+      await laptop.sessions.start({ stopCurrent: true });
+
+      // Act
+      const refused = await laptop.sessions[action](shown.id).catch((error: unknown) => error);
+
+      // Assert
+      expect(refused).toBeInstanceOf(SessionNotOnError);
+      expect((refused as Error).message).toBe('That focus session is not on any more: it was stopped or has ended.');
+    },
+  );
+
+  it('given a session paused, when it is paused again, then it is refused and its pause time kept', async () => {
+    // Arrange
+    const { laptop, clock } = await setUp();
+    await laptop.sessions.start({});
+    clock.advance(MINUTE);
+    const paused = await laptop.sessions.pause();
+    clock.advance(MINUTE);
+
+    // Act
+    const refused = await laptop.sessions.pause().catch((error: unknown) => error);
+
+    // Assert
+    expect(refused).toBeInstanceOf(SessionAlreadyPausedError);
+    expect((refused as SessionAlreadyPausedError).code).toBe('pomodoro-session-already-paused');
+    expect((refused as Error).message).toBe('The focus session is paused already.');
+    expect(await laptop.sessions.current()).toEqual(paused);
+  });
+
+  it('given a session running, when it is resumed, then it is refused and its end kept', async () => {
+    // Arrange
+    const { laptop } = await setUp();
+    const { session } = await laptop.sessions.start({});
+
+    // Act
+    const refused = await laptop.sessions.resume().catch((error: unknown) => error);
+
+    // Assert
+    expect(refused).toBeInstanceOf(SessionNotPausedError);
+    expect((refused as SessionNotPausedError).code).toBe('pomodoro-session-not-paused');
+    expect((refused as Error).message).toBe('The focus session is not paused: it is running.');
+    expect(await laptop.sessions.current()).toEqual(session);
+  });
+
+  it('given an agent device, when a session is paused, resumed or stopped, then it is refused: Pomodoro is a full device’s (§7)', async () => {
+    // Arrange
+    const { laptop } = await setUp();
+    await laptop.sessions.start({});
+    const before = await records(laptop);
+    const sessions = new PomodoroSessions({
+      items: () => Promise.resolve(laptop.items),
+      sync: laptop.engine,
+      keys: { requireFullDevice: (refusal: string) => Promise.reject(new AgentDeviceRefusedError(refusal)) },
+      deviceId: () => Promise.resolve(laptop.id),
+    });
+
+    // Act
+    const refused = await Promise.all([
+      sessions.pause().catch((error: unknown) => error),
+      sessions.resume().catch((error: unknown) => error),
+      sessions.stop().catch((error: unknown) => error),
+    ]);
+
+    // Assert
+    for (const each of refused) {
+      expect(each).toBeInstanceOf(AgentDeviceRefusedError);
+    }
+    expect(await records(laptop)).toEqual(before);
+  });
+});
+
+describe('a session stopped by a start keeps no pause time (UC-45 AF-01 and the settlement, with UC-46)', () => {
+  it('given a session paused, when the User stops it to start another, then the stopped one keeps no pause time', async () => {
+    // Arrange
+    const { laptop, clock } = await setUp();
+    const { session: first } = await laptop.sessions.start({});
+    clock.advance(MINUTE);
+    await laptop.sessions.pause();
+    clock.advance(MINUTE);
+
+    // Act
+    const { stopped } = await laptop.sessions.start({ stopCurrent: true });
+
+    // Assert
+    expect(stopped).toMatchObject([{ id: first.id, state: 'stopped', pausedAt: null }]);
+    const kept = await records(laptop);
+    expect(kept.find(({ id }) => id === first.id)).toMatchObject({ state: 'stopped', pausedAt: null });
+  });
+
+  it('given the laptop’s session paused and a later one started offline on the phone, when both sync, then the paused one is stopped with no pause time', async () => {
+    // Arrange
+    const { laptop, phone, clock } = await setUp();
+    const { session: earlier } = await laptop.sessions.start({});
+    clock.advance(MINUTE);
+    await laptop.sessions.pause();
+    clock.advance(MINUTE);
+    const { session: later } = await phone.sessions.start({});
+
+    // Act
+    await syncBoth(laptop, phone);
+
+    // Assert
+    for (const each of [laptop, phone]) {
+      expect((await each.sessions.current())?.id).toBe(later.id);
+      const kept = await records(each);
+      expect(kept.find(({ id }) => id === earlier.id)).toMatchObject({
+        state: 'stopped',
+        pausedAt: null,
+        supersededBy: later.id,
+      });
+    }
+  });
+});
+
+describe('a session changed across devices (UC-46 step 4, AF-01, AF-02, FR-PO-07)', () => {
+  it('given a session the phone shows, when the laptop pauses it and both sync, then the phone shows it paused with the same time left (step 4)', async () => {
+    // Arrange
+    const { laptop, phone, clock } = await setUp();
+    await laptop.sessions.start({});
+    await syncBoth(laptop, phone);
+    clock.advance(5 * MINUTE);
+    const paused = await laptop.sessions.pause();
+
+    // Act
+    await syncBoth(laptop, phone);
+    clock.advance(10 * MINUTE);
+    const shown = await phone.sessions.current();
+
+    // Assert
+    expect(shown).toEqual({ ...paused, startedHere: false });
+    expect(shown === null ? null : remainingMs(shown, clock.now())).toBe(20 * MINUTE);
+  });
+
+  it('given the phone offline while the laptop paused, resumed and stopped sessions, when it reconnects, then it applies the session’s state as it is (AF-02)', async () => {
+    // Arrange
+    const { laptop, phone, clock } = await setUp();
+    const { session: first } = await laptop.sessions.start({});
+    await syncBoth(laptop, phone);
+    clock.advance(MINUTE);
+    await laptop.sessions.pause();
+    await laptop.engine.sync();
+    clock.advance(MINUTE);
+    await laptop.sessions.resume();
+    await laptop.engine.sync();
+    const onPhoneBefore = await phone.sessions.current();
+
+    // Act
+    await syncBoth(phone);
+    const onPhone = await phone.sessions.current();
+
+    // Assert
+    expect(onPhoneBefore).toMatchObject({ id: first.id, state: 'running', endsAt: first.endsAt });
+    expect(onPhone).toEqual({ ...(await laptop.sessions.current()), startedHere: false });
+    expect(onPhone).toMatchObject({
+      state: 'running',
+      pausedAt: null,
+      endsAt: new Date(first.endsAt.getTime() + MINUTE),
+    });
+  });
+
+  it('given the phone paused it offline, when it reconnects, then the laptop shows it paused (AF-02)', async () => {
+    // Arrange
+    const { laptop, phone, clock } = await setUp();
+    await laptop.sessions.start({});
+    await syncBoth(laptop, phone);
+    clock.advance(MINUTE);
+    const paused = await phone.sessions.pause();
+    clock.advance(MINUTE);
+    const onLaptopBefore = await laptop.sessions.current();
+
+    // Act
+    await syncBoth(phone, laptop);
+
+    // Assert
+    expect(onLaptopBefore?.state).toBe('running');
+    expect(await laptop.sessions.current()).toEqual({ ...paused, startedHere: true });
+  });
+
+  type Change = 'pause' | 'resume' | 'stop';
+  it.each([
+    ['running', 'pause', 'stop', { state: 'stopped', pausedAt: null }],
+    ['running', 'stop', 'pause', { state: 'paused', pausedAt: 'later' }],
+    ['running', 'pause', 'pause', { state: 'paused', pausedAt: 'later' }],
+    ['paused', 'resume', 'stop', { state: 'stopped', pausedAt: null }],
+    ['paused', 'stop', 'resume', { state: 'running', pausedAt: null, endsAt: 'resumed' }],
+    ['paused', 'resume', 'resume', { state: 'running', pausedAt: null, endsAt: 'resumed' }],
+  ] as const)(
+    'given a session %s, when one device makes a %s and the other a %s a minute later, offline, then both sync to the later change, consistent everywhere (AF-01)',
+    async (start, earlier: Change, later: Change, expected) => {
+      for (const [first, second] of [
+        ['laptop', 'phone'],
+        ['phone', 'laptop'],
+      ] as const) {
+        // Arrange
+        const devices = await setUp();
+        const { clock } = devices;
+        const { session } = await devices.laptop.sessions.start({});
+        clock.advance(5 * MINUTE);
+        if (start === 'paused') {
+          await devices.laptop.sessions.pause();
+          clock.advance(5 * MINUTE);
+        }
+        await syncBoth(devices.laptop, devices.phone);
+        clock.advance(MINUTE);
+        await devices[first].sessions[earlier]();
+        clock.advance(MINUTE);
+        const laterAt = clock.now().getTime();
+        await devices[second].sessions[later]();
+
+        // Act
+        await syncBoth(devices[first], devices[second]);
+
+        // Assert
+        const want: Record<string, unknown> = { ...expected };
+        if (expected.pausedAt === 'later') {
+          want.pausedAt = laterAt;
+        }
+        if ('endsAt' in expected) {
+          // Paused with 20 minutes left: resumed at the later change, it ends 20 minutes after it.
+          want.endsAt = laterAt + 20 * MINUTE;
+        }
+        for (const each of [devices.laptop, devices.phone]) {
+          const [record] = await records(each);
+          expect(record).toMatchObject(want);
+          expect(consistent(record ?? {})).toBe(true);
+          expect((await each.sessions.current())?.id ?? null).toBe(expected.state === 'stopped' ? null : session.id);
+        }
+        expect(await records(devices.laptop)).toEqual(await records(devices.phone));
+      }
+    },
+  );
+
+  it.each([
+    ['running', 'pause', 'stop'],
+    ['paused', 'resume', 'stop'],
+    ['running', 'pause', 'pause'],
+  ] as const)(
+    'given a session %s, when one device makes a %s and the other a %s at the same instant, then both sync to one consistent session (AF-01)',
+    async (start, one: Change, other: Change) => {
+      // Arrange
+      const { laptop, phone, clock } = await setUp();
+      await laptop.sessions.start({});
+      clock.advance(5 * MINUTE);
+      if (start === 'paused') {
+        await laptop.sessions.pause();
+        clock.advance(5 * MINUTE);
+      }
+      await syncBoth(laptop, phone);
+      clock.advance(MINUTE);
+      await laptop.sessions[one]();
+      await phone.sessions[other]();
+
+      // Act
+      await syncBoth(laptop, phone);
+
+      // Assert
+      const [onLaptop] = await records(laptop);
+      expect(await records(phone)).toEqual(await records(laptop));
+      expect(consistent(onLaptop ?? {})).toBe(true);
+    },
+  );
+
+  it('given the phone’s clock behind the laptop’s, when the phone resumes the session the laptop paused, then its change is stamped after the pause, and wins on both', async () => {
+    // Arrange
+    const vault = await unlockedVault();
+    const clock = new FakeClock(NOW);
+    const behind = new FakeClock(new Date(NOW.getTime() - 2 * MINUTE));
+    const laptop = await device(vault, clock, 'Laptop');
+    const phone = await device(vault, behind, 'Phone');
+    await laptop.sessions.start({});
+    await syncBoth(laptop, phone);
+    clock.advance(5 * MINUTE);
+    behind.advance(5 * MINUTE);
+    await laptop.sessions.pause();
+    await syncBoth(laptop, phone);
+    clock.advance(MINUTE);
+    behind.advance(MINUTE);
+
+    // Act
+    const resumed = await phone.sessions.resume();
+    const [item] = await phone.items.ofKind(POMODORO_SESSION_KIND);
+    await syncBoth(phone, laptop);
+
+    // Assert
+    const stamps = readFieldRecord(item?.body ?? new Uint8Array())?.fields;
+    const pausedAt = NOW.getTime() + 5 * MINUTE;
+    expect([stamps?.state?.t, stamps?.pausedAt?.t, stamps?.endsAt?.t]).toEqual([
+      pausedAt + 1,
+      pausedAt + 1,
+      pausedAt + 1,
+    ]);
+    expect(resumed.endsAt).toEqual(new Date(behind.now().getTime() + 20 * MINUTE));
+    for (const each of [laptop, phone]) {
+      expect(await each.sessions.current()).toMatchObject({ state: 'running', pausedAt: null, endsAt: resumed.endsAt });
+    }
   });
 });

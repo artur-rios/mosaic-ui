@@ -2093,4 +2093,64 @@ describe('createAppServices Pomodoro sessions and their end (UC-45)', () => {
     expect(services.pomodoro).toBeNull();
     expect(services.sessionAlarm).toBeNull();
   });
+
+  it('given Android and a session scheduled, when it is paused, resumed and stopped, then its end is cancelled, scheduled at the new end, and cancelled (UC-46)', async () => {
+    // Arrange
+    const { scheduled, reminderScheduler } = systemScheduler();
+    const services = await unlocked(memoryPlatform('android', { reminderScheduler }));
+    const { session } = (await services.pomodoro?.().start({})) ?? { session: null };
+    await services.sessionAlarm?.start();
+    const before = [...scheduled.values()];
+
+    // Act
+    await services.pomodoro?.().pause();
+    await services.sessionAlarm?.changed();
+    const paused = [...scheduled.values()];
+    const resumed = await services.pomodoro?.().resume();
+    await services.sessionAlarm?.changed();
+    const running = [...scheduled.values()];
+    await services.pomodoro?.().stop();
+    await services.sessionAlarm?.changed();
+
+    // Assert
+    expect(before).toEqual([expect.objectContaining({ at: session?.endsAt })]);
+    expect(paused).toEqual([]);
+    expect(running).toEqual([expect.objectContaining({ title: 'Focus session over', at: resumed?.endsAt })]);
+    expect(scheduled.size).toBe(0);
+  });
+
+  it.each(['web', 'desktop'] as const)(
+    'given the %s app and a session paused, its first end a minute ago, when the alarm starts, then nothing is notified: its time left is kept (UC-46)',
+    async (kind) => {
+      // Arrange
+      const notifier = new RecordingNotifier();
+      const services = await unlocked(memoryPlatform(kind, { notifier }));
+      const now = Date.now();
+      await services.sync?.save({
+        kind: POMODORO_SESSION_KIND,
+        name: POMODORO_SESSION_KIND,
+        body: writeSessionRecord(
+          {
+            kind: 'focus',
+            workItemId: null,
+            startedAt: now - 26 * 60_000,
+            endsAt: now - 60_000,
+            pausedAt: now - 11 * 60_000,
+            state: 'paused',
+            deviceId: stored.deviceId,
+            supersededBy: null,
+          },
+          now,
+        ),
+      });
+
+      // Act
+      await services.sessionAlarm?.start();
+      services.sessionAlarm?.stop();
+
+      // Assert
+      expect(notifier.notifications).toEqual([]);
+      expect((await services.pomodoro?.().current())?.state).toBe('paused');
+    },
+  );
 });

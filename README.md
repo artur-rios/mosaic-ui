@@ -310,8 +310,21 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   app closed, and each device that shows the session schedules its own, cancelled when the session stops; the desktop
   and web notify it while Mosaic is open, one missed in the last 15 minutes when it starts ("Focus session over",
   "Time for a break."). The browser's permission is asked within the press that starts the session; without it, the
-  countdown shows anyway and says the end will not ring on this device (AF-03). Pausing, breaks, completion and
-  history come with UC-46 to UC-48.
+  countdown shows anyway and says the end will not ring on this device (AF-03). Breaks, completion and history come
+  with UC-47 to UC-48.
+- Pausing, resuming and stopping a Pomodoro session (UC-46, FR-PO-06, FR-PO-07): the session on has Pause, or Resume
+  once paused (one button, which keeps the focus), and Stop, on the dashboard and the Pomodoro view; a session whose
+  end has passed has neither. Pause records the pause time and shows "Paused, <time left> left.", the time left no
+  longer counting down; Resume sets the end to now plus the time left at the pause; Stop marks the session Stopped,
+  never counted as done, and none is on. Each acts on the session shown: one stopped meanwhile on another device is
+  refused, saying why. Every change is saved as the session's fields and syncs as they do (step 4): the other devices
+  show it after their next sync, live, or once back online (AF-02). Each change writes the state and the pause time
+  together, a resume the end with them, and every stop clears the pause time, so when two devices change the session
+  at once and the later change to each field wins (AF-01), every device ends with the same session, paused exactly
+  while it has a pause time; a change is stamped after the one it replaces when this device's clock is behind. The
+  notification of the end follows: a pause or a stop cancels Android's exact alarm, and a resume gives the system the
+  new end; the desktop and web stop waiting for the end, or wait for the new one; each other device does the same
+  when the change syncs in.
 - The Inbox (FR-PJ-03): every vault has one, a normal project named Inbox with the key `inbox`, the columns To do,
   Doing and Done and a Board view, listed first. It can be renamed and given another key, but no other project can
   take the name Inbox or the key `inbox`, even then, and the Inbox can take them back. The device that creates the
@@ -406,6 +419,9 @@ mosaic today add 3f2a
 mosaic today remove 3f2a --json
 mosaic focus
 mosaic focus start 3f2a --yes --json
+mosaic focus pause
+mosaic focus resume --json
+mosaic focus stop
 mosaic calendar
 mosaic calendar --from 2026-12-01 --to 2026-12-31 --json
 mosaic calendar subscribe --name Team --address https://calendar.example/private-3f2a/basic.ics --color green
@@ -805,6 +821,14 @@ exits 2. Unreachable, it starts the session here, which uploads at the next sync
 own session was stopped so says it once, with a `focus-session-stopped` warning naming the device. `mosaic today` adds
 the session on (`focus`, the same object, or null). An unknown task exits 2 (`task-not-found`); an agent device is
 refused (`agent-device-refused`, exit 8). The CLI never notifies a session's end: the app does.
+
+`mosaic focus pause`, `mosaic focus resume` and `mosaic focus stop` (UC-46) pause the session running, keeping its
+time left; resume the session paused, until this computer's now plus that time; or stop the session on, running or
+paused, never counted as done; nothing is asked. Each syncs once first and once after to upload the change (`--json`:
+`{"session","synced"}`, the session as `mosaic focus` gives it); unreachable, the change is made here and uploads at
+the next sync (`synced` false, AF-02). With no session on, or its end passed, each exits 2
+(`pomodoro-session-not-on`), as do a pause of a paused session (`pomodoro-session-already-paused`) and a resume of a
+running one (`pomodoro-session-not-paused`); an agent device is refused (`agent-device-refused`, exit 8).
 
 `mosaic calendar [--from <date>] [--to <date>]` prints what is on the calendar (UC-40) after one sync, from `--from` to
 `--to`, both included, today through the next 7 days by default, today being this computer's day: under each day that

@@ -405,3 +405,109 @@ describe('InAppSessionAlarm (the desktop app and the web version: notified while
     expect(live().map(({ ms }) => ms)).toEqual([5 * MINUTE]);
   });
 });
+
+// UC-46 (FR-PO-04, FR-PO-07): pausing or stopping a session, here or on another device as sync brings it, cancels this
+// device's notification of its end; resuming it plans the new end.
+
+describe('SystemSessionAlarm as a session is paused, resumed or stopped (UC-46, Android)', () => {
+  it('given a session scheduled, when it is paused, then its end is cancelled; resumed, the new end is given to the system', async () => {
+    // Arrange
+    const clock = new FakeClock(NOW);
+    const scheduler = new FakeScheduler();
+    const memory = new MemoryMarks();
+    let current = session('s');
+    const alarm = new SystemSessionAlarm({
+      sessions: sessionsOf(() => current),
+      scheduler,
+      memory: () => Promise.resolve(memory),
+      clock,
+    });
+    await alarm.plan();
+    clock.advance(5 * MINUTE);
+    current = session('s', { state: 'paused', pausedAt: clock.now() });
+
+    // Act: paused (step 1).
+    await alarm.plan();
+
+    // Assert
+    expect(scheduler.cancelled).toEqual([sessionNotificationId('s')]);
+    expect(memory.marks.size).toBe(0);
+
+    // Act: resumed ten minutes later, 20 minutes left (step 2).
+    clock.advance(10 * MINUTE);
+    const newEnd = new Date(clock.now().getTime() + 20 * MINUTE);
+    current = session('s', { endsAt: newEnd });
+    await alarm.plan();
+
+    // Assert
+    expect(scheduler.scheduled.map(({ id, at }) => ({ id, at }))).toEqual([
+      { id: sessionNotificationId('s'), at: new Date(NOW.getTime() + 25 * MINUTE) },
+      { id: sessionNotificationId('s'), at: newEnd },
+    ]);
+    expect(memory.marks.get('s')?.at).toBe(newEnd.getTime());
+  });
+
+  it('given a session scheduled, when it is stopped (its record stopped, none on), then its end is cancelled and nothing scheduled again', async () => {
+    // Arrange
+    const scheduler = new FakeScheduler();
+    const memory = new MemoryMarks();
+    let current: PomodoroSession | null = session('s');
+    const alarm = new SystemSessionAlarm({
+      sessions: sessionsOf(() => current),
+      scheduler,
+      memory: () => Promise.resolve(memory),
+      clock: new FakeClock(NOW),
+    });
+    await alarm.plan();
+    current = null;
+
+    // Act
+    await alarm.plan();
+    await alarm.plan();
+
+    // Assert
+    expect(scheduler.cancelled).toEqual([sessionNotificationId('s')]);
+    expect(scheduler.scheduled).toHaveLength(1);
+  });
+});
+
+describe('InAppSessionAlarm as a session is paused, resumed or stopped (UC-46, the desktop app and the web version)', () => {
+  it('given a session waited for, when it is paused, then nothing rings at its old end; resumed, it rings at the new end, once', async () => {
+    // Arrange
+    const clock = new FakeClock(NOW);
+    const notifier = new RecordingNotifier();
+    const { timer, live } = fakeTimer();
+    let current = session('s');
+    const alarm = new InAppSessionAlarm({
+      sessions: sessionsOf(() => current),
+      notifier,
+      memory: () => Promise.resolve(new MemoryMarks()),
+      clock,
+      timer,
+    });
+    await alarm.start();
+    clock.advance(5 * MINUTE);
+    current = session('s', { state: 'paused', pausedAt: clock.now() });
+
+    // Act: paused (step 1), past the old end.
+    await alarm.changed();
+    const whilePaused = live().length;
+    clock.advance(25 * MINUTE);
+
+    // Assert
+    expect(whilePaused).toBe(0);
+    expect(notifier.notifications).toEqual([]);
+
+    // Act: resumed, 20 minutes left (step 2), and the new end comes.
+    current = session('s', { endsAt: new Date(clock.now().getTime() + 20 * MINUTE) });
+    await alarm.changed();
+    const [waiting] = live();
+    clock.advance(20 * MINUTE);
+    waiting?.run();
+    await alarm.idle();
+
+    // Assert
+    expect(waiting?.ms).toBe(20 * MINUTE);
+    expect(notifier.notifications).toEqual([{ title: 'Focus session over', body: 'Time for a break.' }]);
+  });
+});

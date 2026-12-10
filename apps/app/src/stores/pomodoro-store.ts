@@ -14,7 +14,7 @@ import type { ProjectsSyncSource } from './projects-store';
 /** What the app asks of the vault's Pomodoro sessions. */
 export type PomodoroService = Pick<
   PomodoroSessions,
-  'current' | 'start' | 'settle' | 'superseded' | 'dismissSuperseded'
+  'current' | 'start' | 'settle' | 'superseded' | 'dismissSuperseded' | 'pause' | 'resume' | 'stop'
 >;
 
 export interface PomodoroState {
@@ -33,6 +33,10 @@ export interface PomodoroState {
   startProblem: string | null;
   /** Notifications are not allowed on this device (AF-03): the end will not ring here, the countdown shows anyway. */
   notificationsOff: boolean;
+  /** Whether a pause, a resume or a stop is under way (UC-46). */
+  changing: boolean;
+  /** Why the last pause, resume or stop did not happen. */
+  changeProblem: string | null;
   /** Reads the session on and what there is to say of this device's own. */
   load: () => Promise<void>;
   /**
@@ -45,6 +49,15 @@ export interface PomodoroState {
   confirmStop: () => Promise<boolean>;
   /** The User said no (AF-01): nothing changes. */
   cancelStop: () => void;
+  /**
+   * Pauses the session shown (UC-46 step 1): it shows paused and its end's notification is cancelled. Answers whether it
+   * was paused; nothing is done without a session shown or with a change under way.
+   */
+  pause: () => Promise<boolean>;
+  /** Resumes the session shown (step 2): it runs again until its new end, whose notification is planned. */
+  resume: () => Promise<boolean>;
+  /** Stops the session shown, running or paused (step 3): none shows and its end's notification is cancelled. */
+  stop: () => Promise<boolean>;
   /** The User read why this device's session was stopped. */
   dismissNotice: () => Promise<void>;
   /** The device signed out or its session ended: nothing of the vault stays on screen. */
@@ -67,6 +80,18 @@ const STARTING = {
   unavailable: 'The session cannot be started right now. Try again.',
 };
 
+const CHANGING = {
+  locked: "The vault's keys are not on this device: unlock the vault to change the session.",
+  unavailable: 'The session cannot be changed right now. Try again.',
+};
+
+function changeProblemOf(error: unknown): string {
+  if (error instanceof VaultLockedError) {
+    return CHANGING.locked;
+  }
+  return isMosaicError(error) ? error.message : CHANGING.unavailable;
+}
+
 function startProblemOf(error: unknown): string {
   if (error instanceof VaultLockedError) {
     return STARTING.locked;
@@ -77,7 +102,9 @@ function startProblemOf(error: unknown): string {
 /**
  * Pomodoro on screen (UC-45): the session on, read when shown, and after every sync that finished, the sessions settled
  * first (the owner's decision of 2026-12-10), so a session started on another device shows live with its countdown
- * (step 3). Focus and ▶ start one; with one on, the User is asked first (AF-01). Only the latest reading shows.
+ * (step 3). Focus and ▶ start one; with one on, the User is asked first (AF-01). Pause, Resume and Stop change the session
+ * shown (UC-46), and a change made on another device shows after the sync that brings it (step 4, AF-02); after each,
+ * the end's notification is planned again. Only the latest reading shows.
  */
 export function createPomodoroStore({
   pomodoro,
@@ -133,6 +160,32 @@ export function createPomodoroStore({
     }
   }
 
+  /**
+   * Pauses, resumes or stops the session shown (UC-46), then reads the sessions again, as the change left them or, refused,
+   * as another device left them, and plans the end's notification again.
+   */
+  async function change(action: 'pause' | 'resume' | 'stop'): Promise<boolean> {
+    const shown = store.getState().session;
+    if (pomodoro === null || shown === null || store.getState().changing) {
+      return false;
+    }
+    store.setState({ changing: true, changeProblem: null });
+    let changed = false;
+    try {
+      const session = await pomodoro()[action](shown.id);
+      readings += 1;
+      store.setState({ session: action === 'stop' ? null : session });
+      changed = true;
+    } catch (error) {
+      store.setState({ changeProblem: changeProblemOf(error) });
+    } finally {
+      store.setState({ changing: false });
+    }
+    await read(pomodoro);
+    onChanged?.();
+    return changed;
+  }
+
   const store = createStore<PomodoroState>()((set, get) => ({
     available: pomodoro !== null,
     session: null,
@@ -142,6 +195,8 @@ export function createPomodoroStore({
     confirm: null,
     startProblem: null,
     notificationsOff: false,
+    changing: false,
+    changeProblem: null,
 
     async load() {
       if (pomodoro !== null) {
@@ -162,6 +217,18 @@ export function createPomodoroStore({
       set({ confirm: null });
     },
 
+    pause() {
+      return change('pause');
+    },
+
+    resume() {
+      return change('resume');
+    },
+
+    stop() {
+      return change('stop');
+    },
+
     async dismissNotice() {
       const { notice } = get();
       if (pomodoro === null || notice === null) {
@@ -180,6 +247,7 @@ export function createPomodoroStore({
         confirm: null,
         startProblem: null,
         notificationsOff: false,
+        changeProblem: null,
       });
     },
   }));
