@@ -206,7 +206,8 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   which orders the recent notes alike on every device; a revision without one is ordered by when this device received
   it. Each section is a headed region of its own, so the sections of later use cases sit beside them: today's events
   (UC-41, UC-43) above the due tasks, the milestones' due issues (UC-61, UC-65) beside them, and the Pomodoro (UC-45)
-  among the links.
+  among the links. Pomodoro (UC-45) adds Focus beside the heading, ▶ on the tasks due and planned, the session on, and
+  the Pomodoro view among the links.
 - Planning a work item for today (UC-39, FR-TD-03 to FR-TD-05): an open task is added to today in one action from its
   dialog (its Today part), from its card (a compact "+ Today" button after its Done box and title, reached by
   keyboard) and from the dashboard's suggestions; a planned one says so ("Planned for today", or "Planned Dec 7" for an
@@ -249,8 +250,9 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   moved as the one open was, or goes to the Trash. Two devices changing different occurrences keep both changes; the
   same occurrence keeps the later one. Moving the whole series moves its changed and skipped occurrences with it;
   making it all day or timed, or changing its repeat, forgets those of the occurrences it no longer has. A deleted event is its own entry of the Trash, restored or deleted permanently as a task is. Reminders
-  appear on Android, scheduled with the system so they show while the app is closed (inexactly, up to a few minutes
-  late, without the exact-alarm permission; the next 30 days, at most 200), and on the desktop and web while Mosaic is
+  appear on Android, scheduled with the system so they show while the app is closed, on time, as exact alarms (the
+  app declares the exact-alarm permission for UC-45; the next 30 days, at most 200), and on the desktop and web while
+  Mosaic is
   open, those missed in the last 15 minutes when it starts; each device notifies each reminder once, keeps what it did
   on the device and forgets it at sign-out, and the notification says the title and time only. The browser's
   permission is asked when a first reminder is set.
@@ -291,6 +293,25 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   their copy of its feed; its removal wins over a rename or color change another device had not synced yet, which is
   dropped (FR-SY-27 and FR-SY-28 do not keep it), and a device that finds it in the Trash, removed elsewhere while the
   deletion was on its way, takes it as removed. A refresh in flight for it caches nothing of it.
+- Starting a Pomodoro session (UC-45, FR-PO-01 to FR-PO-04, FR-TD-08, FR-TD-09): Focus, beside the dashboard's heading,
+  starts a focus session on its own in one press, and ▶ on each task due today or planned for today starts one for it
+  (the suggestions have none, not being on today yet); the dashboard's links lead to the Pomodoro view (`/pomodoro`),
+  which has Focus and today's due and planned tasks, each with ▶. The session runs for the focus length of the Pomodoro
+  settings, 25 minutes until UC-49 lets them change (short and long breaks of 5 and 15 minutes, a long break every 4).
+  It is a synced, encrypted item, merged field by field (§4.14: its kind, work item, start, end, state, and the device
+  that started it), so every device shows it after its next sync; each shows the time left, counted down each second
+  from the stored end time on its own clock, the end time and the work item, or that it ended. A vault has at most one
+  session on: with one running or paused, Focus and ▶ ask first, naming it and its time left, Keep it (focused first)
+  or Escape changing nothing, Stop it and start stopping it (state Stopped, not done) and starting the new one (AF-01).
+  A session started offline syncs later (AF-02); when two devices each started one meanwhile, every device keeps the
+  later start, ties broken by id, stops the earlier (the owner's decision of 2026-12-10), and the device that started
+  the stopped one says "Your focus session was stopped: a session started later on <device>." until dismissed. Its end
+  is notified as reminders are: Android schedules it with the system as an exact alarm, so it rings on time with the
+  app closed, and each device that shows the session schedules its own, cancelled when the session stops; the desktop
+  and web notify it while Mosaic is open, one missed in the last 15 minutes when it starts ("Focus session over",
+  "Time for a break."). The browser's permission is asked within the press that starts the session; without it, the
+  countdown shows anyway and says the end will not ring on this device (AF-03). Pausing, breaks, completion and
+  history come with UC-46 to UC-48.
 - The Inbox (FR-PJ-03): every vault has one, a normal project named Inbox with the key `inbox`, the columns To do,
   Doing and Done and a Board view, listed first. It can be renamed and given another key, but no other project can
   take the name Inbox or the key `inbox`, even then, and the Inbox can take them back. The device that creates the
@@ -383,6 +404,8 @@ mosaic today
 mosaic today --json
 mosaic today add 3f2a
 mosaic today remove 3f2a --json
+mosaic focus
+mosaic focus start 3f2a --yes --json
 mosaic calendar
 mosaic calendar --from 2026-12-01 --to 2026-12-31 --json
 mosaic calendar subscribe --name Team --address https://calendar.example/private-3f2a/basic.ics --color green
@@ -757,7 +780,7 @@ pinned notes; and the 8 notes changed most recently on any device, the pinned on
 day. With nothing due or planned it says the day is clear (`--json`: `{"date","due":[{"id","title","project":{"id",
 "key","name"},"dueDate","dueTime","overdue"}],"planned":[{"id","title","project","plannedFor","earlier"}],
 "suggestions":[{"id","title","project","reason":"started"|"due","date"}],"recentNotes":[{"itemId","path","title",
-"changedAt"}],"pinnedNotes":[{"itemId","path","title"}]}`, a key per section, which later sections add to). An
+"changedAt"}],"pinnedNotes":[{"itemId","path","title"}],"focus"}`, a key per section, which later sections add to). An
 unreachable server lists them as this device last synced them, with a `projects-out-of-date` warning. An agent device
 lists its projects' tasks and no notes: `recentNotes` and `pinnedNotes` are null, and the text says notes are not
 available on an agent device. It exits 0.
@@ -768,6 +791,20 @@ task (`task-done`), one due today or overdue (`task-already-due`), one planned a
 to remove, one not planned (`task-not-planned`) exit 2, saying why. Each syncs once first and once after (`--json`:
 `{"task","action":"added"|"removed","synced"}`, the plan in the task's `plannedFor`, YYYY-MM-DD or null, which every
 task's JSON now has). `mosaic task show` says the plan. An agent device plans its projects' tasks.
+
+`mosaic focus` prints the Pomodoro session on (UC-45) after one sync, as the app shows it: its time left, computed from
+its stored end time on this computer's clock, its end time and its task, or that none is on (`--json`: `{"session":
+{"id","kind","workItem":{"id","title"},"state","startedAt","endsAt","pausedAt","remainingSeconds","startedHere"}}`, the
+session null when none is on and `workItem` null for one on its own). `mosaic focus start [<task>]` starts a focus
+session, on its own or for the task given as the `task` commands take it, for the Pomodoro settings' focus length (25
+minutes), after one sync and with one more to upload it (`--json`: `{"session","stopped","synced"}`, `stopped` the
+sessions it stopped). With a session on, it asks at a terminal whether to stop it first, and anything but yes changes
+nothing (`focus-start-cancelled`, exit 1); without a terminal, or with `--no-input`, it needs `--yes` and otherwise
+exits 2. Unreachable, it starts the session here, which uploads at the next sync (`synced` false, with a
+`sync-pending` warning, AF-02); when two devices each started one, the later start is kept everywhere, and a CLI whose
+own session was stopped so says it once, with a `focus-session-stopped` warning naming the device. `mosaic today` adds
+the session on (`focus`, the same object, or null). An unknown task exits 2 (`task-not-found`); an agent device is
+refused (`agent-device-refused`, exit 8). The CLI never notifies a session's end: the app does.
 
 `mosaic calendar [--from <date>] [--to <date>]` prints what is on the calendar (UC-40) after one sync, from `--from` to
 `--to`, both included, today through the next 7 days by default, today being this computer's day: under each day that
