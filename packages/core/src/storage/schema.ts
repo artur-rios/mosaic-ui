@@ -164,3 +164,22 @@ export const contentKeyUpload = sqliteTable('content_key_upload', {
   /** When it was made, in milliseconds: the keys are stored in that order. */
   createdAt: integer('created_at').notNull(),
 });
+
+/**
+ * The subscribed calendars' feeds as this device last fetched them (UC-43, the System Requirements Document's §4.13
+ * SubscribedEvent): a device-local cache, never synced, one row per subscription. The feed is kept as its iCalendar
+ * text, parsed when the calendar is read, so its events are read for each range, never stored one by one; after a
+ * failed refresh it stays, marked possibly out of date with the time of the last good refresh (AF-05). Signing out
+ * clears it; a subscription gone from the vault takes its row with it at the next refresh.
+ */
+export const calendarFeed = sqliteTable('calendar_feed', {
+  subscriptionId: text('subscription_id').primaryKey(),
+  /** The feed's text as last fetched; null while no fetch on this device has succeeded. */
+  feed: text('feed'),
+  /** When it was last fetched, in milliseconds; null while never. */
+  refreshedAt: integer('refreshed_at'),
+  /** When the last refresh failed, in milliseconds; null when the last one succeeded. */
+  failedAt: integer('failed_at'),
+  /** Why it failed: the error's code; null when the last one succeeded. */
+  failure: text('failure'),
+});

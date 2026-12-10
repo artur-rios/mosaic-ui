@@ -4,6 +4,7 @@ import type { Project } from '../projects/projects';
 import type { DatedTask, Task } from '../projects/work-items';
 import { FakeClock } from '../testing/fake-clock';
 import type { EventOccurrence } from './events';
+import type { SubscribedEventOccurrence } from './subscriptions';
 import {
   Calendar,
   CalendarDateInvalidError,
@@ -305,6 +306,104 @@ describe('Calendar (UC-40)', () => {
   });
 });
 
+describe('the subscribed calendars’ events (UC-43, FR-CA-09, FR-CA-10)', () => {
+  const TEAM = {
+    id: 's1',
+    name: 'Team',
+    color: 'green' as const,
+    outOfDate: false,
+    refreshedAt: new Date('2026-12-08T09:00:00.000Z'),
+  };
+
+  function subscribed(overrides: Partial<SubscribedEventOccurrence>): SubscribedEventOccurrence {
+    return {
+      uid: 'u1',
+      occurrence: null,
+      title: 'Review',
+      when: { allDay: false, start: Date.parse('2026-12-09T15:00:00Z'), end: Date.parse('2026-12-09T16:30:00Z') },
+      lastDate: null,
+      place: 'Room 4',
+      description: 'Bring <b>notes</b>',
+      repeating: false,
+      subscription: TEAM,
+      ...overrides,
+    };
+  }
+
+  it('given subscribed events beside work items, when a range is read, then each is a read-only entry on its day and time, with its calendar, in the calendar’s order', async () => {
+    // Arrange
+    const asked: string[] = [];
+    const { base } = options({
+      subscriptions: () => ({
+        between: (from: string, to: string) => {
+          asked.push(`${from}..${to}`);
+          return Promise.resolve([
+            subscribed({}),
+            subscribed({
+              uid: 'u2',
+              occurrence: '2026-12-08T23:00:00.000Z',
+              title: 'Late',
+              when: {
+                allDay: false,
+                start: Date.parse('2026-12-08T23:00:00Z'),
+                end: Date.parse('2026-12-09T01:00:00Z'),
+              },
+              repeating: true,
+            }),
+          ]);
+        },
+      }),
+    });
+
+    // Act
+    const entries = await new Calendar(base).entries('2026-12-07', '2026-12-13');
+
+    // Assert
+    expect(asked).toEqual(['2026-12-07..2026-12-13']);
+    expect(entries.map(({ kind, title, date, time }) => `${kind} ${date} ${String(time)} ${title}`)).toEqual([
+      'work-item 2026-12-08 18:00 Pay rent',
+      'subscribed-event 2026-12-08 23:00 Late',
+      'work-item 2026-12-09 null Fix the tap',
+      'subscribed-event 2026-12-09 15:00 Review',
+    ]);
+    expect(entries[1]).toMatchObject({ until: '24:00', occurrence: '2026-12-08T23:00:00.000Z', allDay: false });
+    expect(entries[3]).toMatchObject({
+      kind: 'subscribed-event',
+      id: 's1:u1:',
+      until: '16:30',
+      place: 'Room 4',
+      description: 'Bring <b>notes</b>',
+      subscription: TEAM,
+    });
+    expect(entries.filter((entry) => isReschedulable(entry)).map(({ title }) => title)).toEqual([
+      'Pay rent',
+      'Fix the tap',
+    ]);
+  });
+
+  it('given an all-day subscribed event of several days, when a range is read, then it is an entry on each of its days in the range', async () => {
+    // Arrange
+    const { base } = options({
+      subscriptions: () => ({
+        between: () =>
+          Promise.resolve([
+            subscribed({ title: 'Conference', when: { allDay: true, date: '2026-12-06' }, lastDate: '2026-12-08' }),
+          ]),
+      }),
+      workItems: () => ({ dueBetween: () => Promise.resolve([]), rescheduleTask: () => Promise.reject(new Error()) }),
+    });
+
+    // Act
+    const entries = await new Calendar(base).entries('2026-12-07', '2026-12-13');
+
+    // Assert
+    expect(entries.map(({ date, time, title }) => `${date} ${String(time)} ${title}`)).toEqual([
+      '2026-12-07 null Conference',
+      '2026-12-08 null Conference',
+    ]);
+  });
+});
+
 describe('an entry moved to another day on the calendar (UC-42, FR-CA-07)', () => {
   const standup: CalendarEntry = {
     kind: 'event',
@@ -347,7 +446,13 @@ describe('an entry moved to another day on the calendar (UC-42, FR-CA-07)', () =
     const { base, asked } = options();
     const calendar = new Calendar(base);
     // The subscribed events of UC-43, or any kind after them.
-    const subscribed = { ...standup, kind: 'subscribed-event' } as unknown as CalendarEntry;
+    const subscribed: CalendarEntry = {
+      ...standup,
+      kind: 'subscribed-event',
+      description: null,
+      subscription: { id: 's1', name: 'Team', color: 'green', outOfDate: false, refreshedAt: null },
+      event: {} as SubscribedEventOccurrence,
+    };
 
     // Act
     const refusals = await Promise.all(
@@ -366,9 +471,14 @@ describe('an entry moved to another day on the calendar (UC-42, FR-CA-07)', () =
     const [rent] = await new Calendar(options().base).entries('2026-12-08', '2026-12-08');
 
     // Act
-    const moves = [rent, standup, { ...standup, kind: 'subscribed-event' } as unknown as CalendarEntry].map((entry) =>
-      entry === undefined ? null : isReschedulable(entry),
-    );
+    const subscribed: CalendarEntry = {
+      ...standup,
+      kind: 'subscribed-event',
+      description: null,
+      subscription: { id: 's1', name: 'Team', color: 'green', outOfDate: false, refreshedAt: null },
+      event: {} as SubscribedEventOccurrence,
+    };
+    const moves = [rent, standup, subscribed].map((entry) => (entry === undefined ? null : isReschedulable(entry)));
 
     // Assert
     expect(moves).toEqual([true, false, false]);

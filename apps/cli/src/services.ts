@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import {
   AccountsClient,
   createRecordStore,
+  directFeedSource,
   MosaicError,
   RecordStoreSyncItems,
   noProjects,
@@ -11,6 +12,7 @@ import {
   ServerClient,
   ServerPairing,
   ServerRemote,
+  type CalendarFeedSource,
   type DevicePlatform,
   type DeviceProjects,
   type DeviceSession,
@@ -133,6 +135,11 @@ export interface Services {
   readonly drawingImages: DrawingImages;
   /** Where `mosaic drawing export` writes the image, on this computer. */
   readonly outputFiles: OutputFiles;
+  /**
+   * Where the subscribed calendars' feeds come from (UC-43): fetched directly from their providers, within the same
+   * bounds as the server's pass-through.
+   */
+  readonly feedSource: () => CalendarFeedSource;
   openDataFolder(): Promise<DataFolder>;
   chooseSecureStorage(warn: (code: string, message: string) => void): Promise<SecureStorageChoice>;
 }
@@ -244,6 +251,7 @@ export function createNodeServices(options: NodeServicesOptions): Services {
       },
     },
     outputFiles: createNodeOutputFiles({ cwd: options.cwd ?? (() => process.cwd()) }),
+    feedSource: () => directFeedSource({ fetch }),
 
     async openDataFolder() {
       const folder = dataDir();

@@ -1,6 +1,7 @@
 import {
   AccountEmailUnknownError,
   AgentDeviceRefusedError,
+  CalendarFeedError,
   CredentialsWrongError,
   GoogleEmailUnverifiedError,
   NotAvailableYetError,
@@ -1413,6 +1414,92 @@ describe('mosaic calendar (UC-40)', () => {
 
     expect(result.exitCode).toBe(EXIT_CODES.remoteRefused);
     expect(JSON.parse(result.stderr)).toMatchObject({ error: { code: 'vault-locked' } });
+  });
+});
+
+describe('mosaic calendar subscribe, subscriptions and refresh (UC-43)', () => {
+  const ADDRESS = 'https://calendar.example/private-0f3a/team.ics';
+  const FEED = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Example//EN',
+    'BEGIN:VEVENT',
+    'UID:review@example',
+    'DTSTAMP:20261201T000000Z',
+    'DTSTART:20261209T150000',
+    'DTEND:20261209T160000',
+    'SUMMARY:Review',
+    'END:VEVENT',
+    'END:VCALENDAR',
+    '',
+  ].join('\r\n');
+
+  it('given the subscription commands with --help, when run, then they describe the address as a secret, the colors, the refreshes and the refusals', async () => {
+    // Act
+    const top = await mosaic(['calendar', '--help']);
+    const add = await mosaic(['calendar', 'subscribe', '--help']);
+    const list = await mosaic(['calendar', 'subscriptions', '--help']);
+    const refresh = await mosaic(['calendar', 'refresh', '--help']);
+
+    // Assert
+    expect([top, add, list, refresh].map(({ exitCode }) => exitCode)).toEqual([0, 0, 0, 0]);
+    expect(top.stdout).toContain('subscribe [options]');
+    expect(top.stdout).toContain('"subscribed-event"');
+    expect(add.stdout).toContain('--name <name>');
+    expect(add.stdout).toContain('--address <url>');
+    expect(add.stdout).toContain('blue, green, gold, orange, red, pink, brown, indigo');
+    expect(add.stdout).toContain('mosaic calendar subscribe --name Team --address https://');
+    expect(list.stdout).toContain('--show-address');
+    expect(refresh.stdout).toContain('[subscription]');
+    expect(add.stdout).toContain('An agent device is refused, exit 8');
+  });
+
+  it('given a feed, when subscribed, listed, refreshed and read with --json, then each answers its report and the calendar lists its event, the address only shown when asked, exit 0', async () => {
+    // Arrange
+    const { services: base } = await projectServices();
+    const services = {
+      ...base,
+      feedSource: () => ({ throughServer: false, fetch: () => Promise.resolve(FEED) }),
+    };
+    await makeInbox(services, () => undefined);
+
+    // Act
+    const added = await mosaic(
+      ['calendar', 'subscribe', '--name', 'Team', '--address', ADDRESS, '--color', 'red', '--json'],
+      services,
+    );
+    const listed = await mosaic(['calendar', 'subscriptions', '--json'], services);
+    const shown = await mosaic(['calendar', 'subscriptions', '--show-address'], services);
+    const refreshed = await mosaic(['calendar', 'refresh', 'Team'], services);
+    const read = await mosaic(['calendar', '--from', '2026-12-07', '--to', '2026-12-13', '--json'], services);
+
+    // Assert
+    expect(added.exitCode).toBe(0);
+    expect(JSON.parse(added.stdout)).toMatchObject({ subscription: { name: 'Team', color: 'red' }, synced: true });
+    expect(added.stdout).not.toContain('private-0f3a');
+    expect(listed.exitCode).toBe(0);
+    expect(listed.stdout).not.toContain('private-0f3a');
+    expect(shown.stdout).toContain(ADDRESS);
+    expect(refreshed).toMatchObject({ exitCode: 0, stdout: 'Refreshed “Team”.\n' });
+    expect((JSON.parse(read.stdout) as { entries: unknown[] }).entries).toMatchObject([
+      { kind: 'subscribed-event', title: 'Review', date: '2026-12-09', time: '15:00', subscription: { name: 'Team' } },
+    ]);
+  });
+
+  it('given a feed that cannot be reached, when subscribed with --json, then it fails saying why, exit 6', async () => {
+    // Arrange
+    const { services: base } = await projectServices();
+    const services = {
+      ...base,
+      feedSource: () => ({ throughServer: false, fetch: () => Promise.reject(new CalendarFeedError('unreachable')) }),
+    };
+
+    // Act
+    const result = await mosaic(['calendar', 'subscribe', '--name', 'Team', '--address', ADDRESS, '--json'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(EXIT_CODES.remoteUnreachable);
+    expect(JSON.parse(result.stderr)).toMatchObject({ error: { code: 'calendar-feed-unreachable' } });
   });
 });
 

@@ -709,6 +709,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   before. Events do not move by dragging: they are changed in their dialog. `mosaic task reschedule <task> <date>`
   does the same as a drag (`--json`: `{"task","from","changed","synced"}`); a task without a due date exits 2
   (`task-not-due`).
+- Subscribing to a calendar (UC-43): Subscribed calendars, on the calendar, lists the account's subscribed calendars
+  with when this device last refreshed each, refreshes them, and subscribes to another by its name, its private
+  iCalendar address (https or http) and a color of a palette of 8, the first unused preselected. The calendar is
+  fetched and read before it is saved: an address that cannot be reached, answers an error, redirects more than 3
+  times, is larger than 10 MB, takes longer than 20 seconds or is not a calendar saves nothing, saying why. The
+  subscription syncs encrypted, so every device of the account shows it; each device fetches the feed itself and keeps
+  it in its own records, never synced, cleared at sign-out. Its events, repeating ones, exceptions, moved occurrences,
+  all-day ones and time zones included, show on the calendar read-only, in their calendar's color and named as a
+  subscribed event of it; opening one shows its title, times, place, description as plain text and calendar, and
+  nothing edits, deletes or moves it. Each device refreshes the feeds when the app starts, every 30 minutes while it is
+  open (not in the background on Android) and on Refresh; a refresh that fails keeps the events fetched before, marked,
+  and the calendar says they may be out of date since the last refresh. The installed apps fetch feeds directly; the
+  web version fetches them through the server (mosaic-api's `POST /api/calendar-feed`), and says first that the server
+  sees the calendar on its way. The CLI gains
+  `mosaic calendar subscribe --name <name> --address <url> [--color <color>]`,
+  `mosaic calendar subscriptions [--show-address]` (the address is printed only when asked) and
+  `mosaic calendar refresh [<subscription>]`, fetching directly; `mosaic calendar` refreshes the feeds older than 30
+  minutes first and lists the events (`kind` `subscribed-event`, with `subscription` `{"id","name"}`). An agent device
+  is refused (exit 8).
 
 ### Changed
 

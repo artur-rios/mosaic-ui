@@ -2,6 +2,7 @@ import {
   DeviceManagement,
   type Calendar,
   type CalendarEntry,
+  type CalendarSubscriptions,
   type Events,
   InvalidServerAddressError,
   ServerClient,
@@ -1151,6 +1152,40 @@ describe('createAppContext: managing devices (UC-14)', () => {
     expect(started).toBe(1);
     await vi.waitFor(() => {
       expect(reminders.stop).toHaveBeenCalledOnce();
+    });
+  });
+
+  it('given subscribed calendars, when the device is found signed in, then they are refreshed and the calendar read again; signed out, they stop and the list is forgotten (UC-43)', async () => {
+    // Arrange
+    const refresh = vi.fn(() => Promise.resolve([]));
+    const subscriptions = {
+      list: vi.fn(() => Promise.resolve([])),
+      nextColor: vi.fn(() => Promise.resolve('blue' as const)),
+      subscribe: vi.fn(),
+      refresh,
+      refreshNew: vi.fn(() => Promise.resolve([])),
+    } as unknown as CalendarSubscriptions;
+    const entries = vi.fn(() => Promise.resolve([]));
+    const calendar = { entries } as unknown as Calendar;
+    const context = createAppContext(
+      services({ subscriptions: () => subscriptions, calendar: () => calendar, calendarFeeds: 'direct' }),
+      { storage, systemPrefersDark: false },
+    );
+    await context.stores.calendar.getState().show('2026-12-07', '2026-12-13');
+    await context.stores.subscriptions.getState().load();
+
+    // Act
+    context.stores.session.getState().found(true);
+    await vi.waitFor(() => {
+      expect(entries).toHaveBeenCalledTimes(2);
+    });
+    await context.stores.signOut.getState().start();
+
+    // Assert
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(context.stores.subscriptions.getState().available).toBe(true);
+    await vi.waitFor(() => {
+      expect(context.stores.subscriptions.getState().subscriptions).toBeNull();
     });
   });
 

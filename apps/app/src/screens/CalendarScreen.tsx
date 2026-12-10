@@ -3,6 +3,7 @@ import {
   shiftDate,
   type CalendarEntry,
   type CalendarEventEntry,
+  type CalendarSubscribedEntry,
   type CalendarWorkItem,
 } from '@mosaic/core';
 import {
@@ -19,7 +20,7 @@ import {
 } from 'react';
 import { Link } from 'react-router';
 import { useStore } from 'zustand';
-import type { StoreApi } from 'zustand/vanilla';
+import { createStore, type StoreApi } from 'zustand/vanilla';
 
 import { lanesOf, minutesOf, WORK_ITEM_MINUTES } from '../calendar/layout';
 import {
@@ -35,8 +36,13 @@ import {
 } from '../calendar/periods';
 import type { CalendarState } from '../stores/calendar-store';
 import type { EventFormState } from '../stores/event-form-store';
+import type { SubscriptionsState } from '../stores/subscriptions-store';
+import { refreshedAtLabel, SubscribedEventDialog, SubscriptionsDialog } from './CalendarSubscriptions';
 import { EventDialog } from './EventDialog';
 import { projectTaskPathOf } from './paths';
+
+/** The subscribed calendars' store where there is none: nothing to list. */
+const NO_SUBSCRIPTIONS = createStore<Pick<SubscriptionsState, 'subscriptions'>>()(() => ({ subscriptions: null }));
 
 /** How many entries a day of the month shows before "+N more", which opens the day. */
 export const MONTH_DAY_ENTRIES = 3;
@@ -48,9 +54,13 @@ const STEP_NAMES: Record<CalendarView, string> = { month: 'month', week: 'week',
 
 /**
  * Each kind of entry in words, for every reader: the color says it too, never alone. A work item is a task (an issue's
- * comes with UC-61), an event of Mosaic's an event (UC-41); UC-43 names its own here.
+ * comes with UC-61), an event of Mosaic's an event (UC-41), a subscribed calendar's a subscribed event (UC-43).
  */
-const KIND_NAMES: Record<CalendarEntry['kind'], string> = { 'work-item': 'Task', event: 'Event' };
+const KIND_NAMES: Record<CalendarEntry['kind'], string> = {
+  'work-item': 'Task',
+  event: 'Event',
+  'subscribed-event': 'Subscribed event',
+};
 
 /** The kind of data a work item's entry carries while dragged to another day (UC-42): its key among the entries. */
 const DRAGGED_ENTRY = 'application/x-mosaic-calendar-entry';
@@ -99,15 +109,25 @@ function pathOf(entry: CalendarWorkItem): string {
 }
 
 /** An event's times on its day: from its start to its end, or all day. */
-function eventTimes(entry: CalendarEventEntry): string {
+function eventTimes(entry: CalendarEventEntry | CalendarSubscribedEntry): string {
   return entry.time === null ? 'all day' : `${entry.time}–${entry.until ?? ''}`;
 }
 
 /**
  * An entry's accessible name (never by color alone): a work item's kind, title, project, time and done state (UC-40); an
- * event's kind, title, place, times, and whether it repeats (UC-41).
+ * event's kind, title, place, times, and whether it repeats (UC-41); a subscribed calendar's event's, its calendar's
+ * name after its kind, and whether it may be out of date (UC-43, AF-05).
  */
 export function entryLabel(entry: CalendarEntry): string {
+  if (entry.kind === 'subscribed-event') {
+    return [
+      `${KIND_NAMES['subscribed-event']}, ${entry.subscription.name}: ${entry.title}`,
+      ...(entry.place === null ? [] : [entry.place]),
+      entry.time === null ? 'all day' : `from ${entry.time} to ${entry.until ?? ''}`,
+      ...(entry.occurrence === null ? [] : ['repeats']),
+      ...(entry.subscription.outOfDate ? ['possibly out of date'] : []),
+    ].join(', ');
+  }
   if (entry.kind === 'event') {
     return [
       `${KIND_NAMES.event}: ${entry.title}`,
@@ -124,13 +144,19 @@ export function entryLabel(entry: CalendarEntry): string {
   ].join(', ');
 }
 
-/** An entry's key among a day's: an event's occurrences share its id, so their original starts tell them apart. */
+/**
+ * An entry's key among a day's: an event's occurrences share its id, so their original starts tell them apart; a
+ * subscribed event's id holds its calendar, its UID and its original start already.
+ */
 function entryKey(entry: CalendarEntry): string {
   return entry.kind === 'event' ? `event:${entry.id}:${entry.occurrence ?? ''}` : `${entry.kind}:${entry.id}`;
 }
 
-/** What opening an event does: its dialog on that occurrence (UC-41 FR-CA-03); none without events here. */
-type OpenEvent = ((entry: CalendarEventEntry) => void) | null;
+/**
+ * What opening an event does: Mosaic's, its dialog on that occurrence (UC-41 FR-CA-03); a subscribed calendar's, its
+ * read-only dialog (UC-43); none without events here.
+ */
+type OpenEvent = ((entry: CalendarEventEntry | CalendarSubscribedEntry) => void) | null;
 
 /**
  * An entry of the calendar, in its kind's color: a work item's fixed color, muted and struck through when done, the
@@ -152,10 +178,23 @@ function EntryLink({
   if (isReschedulable(entry)) {
     return <WorkItemLink entry={entry} withTime={withTime} moves={moves} />;
   }
+  const subscribed = entry.kind === 'subscribed-event';
+  const classes = subscribed
+    ? [
+        'calendar-entry',
+        'calendar-entry-subscribed-event',
+        ...(entry.subscription.outOfDate ? ['calendar-entry-out-of-date'] : []),
+      ]
+    : ['calendar-entry', 'calendar-entry-event'];
   return (
     <button
       type="button"
-      className="calendar-entry calendar-entry-event"
+      className={classes.join(' ')}
+      style={
+        subscribed
+          ? ({ '--calendar-entry-color': `var(--calendar-color-${entry.subscription.color})` } as CSSProperties)
+          : undefined
+      }
       aria-label={entryLabel(entry)}
       disabled={onOpenEvent === null}
       onClick={() => {
@@ -362,7 +401,7 @@ function MonthView({
  */
 function timedOf(entry: CalendarEntry, time: string): { start: number; end: number } {
   const start = minutesOf(time);
-  const end = entry.kind === 'event' && entry.until !== null ? minutesOf(entry.until) : start + WORK_ITEM_MINUTES;
+  const end = entry.kind !== 'work-item' && entry.until !== null ? minutesOf(entry.until) : start + WORK_ITEM_MINUTES;
   return { start, end: Math.max(end, start + WORK_ITEM_MINUTES / 2) };
 }
 
@@ -612,6 +651,8 @@ export interface CalendarScreenProps {
   onNavigate: (view: CalendarView, date: string | null) => void;
   /** The event's dialog (UC-41): new events and opening one; absent without events here. */
   eventForm?: StoreApi<EventFormState>;
+  /** The subscribed calendars (UC-43): their list, the form that adds one, and Refresh; absent without any here. */
+  subscriptions?: StoreApi<SubscriptionsState>;
 }
 
 /**
@@ -620,7 +661,9 @@ export interface CalendarScreenProps {
  * accessible name: the work items with a due date on that date (FR-CA-06), opening in their dialog on their board
  * (AF-02); Mosaic's events, each occurrence of a repeating one on its day (UC-41, FR-CA-05), opening in their dialog,
  * which "New event", a day's empty space or a time slot also opens for a new one (UC-41 step 1). The subscribed
- * calendars' events (UC-43, AF-01) are added as a kind of entry beside them, in every view at once.
+ * calendars' events (UC-43, FR-CA-09) are a kind of entry beside them, in every view, each in its calendar's color and
+ * named with its calendar, opening read-only (FR-CA-10); "Subscribed calendars" lists them, subscribes to another and
+ * refreshes them, and a calendar that could not be refreshed is said over the grid, its events marked (AF-05).
  *
  * A work item moves to another day (UC-42, FR-CA-07): dragged onto any part of a day, its time slots and all-day row
  * included, or moved a day by Alt and the left and right arrow keys, a week by Alt and up and down, keeping the focus;
@@ -630,7 +673,7 @@ export interface CalendarScreenProps {
  * and Page Down to the period before and after, and Enter opens the day. The entries are read when the days are shown,
  * after each sync, and today follows the device's calendar as the dashboard does (UC-38 AF-03).
  */
-export function CalendarScreen({ store, view, date, onNavigate, eventForm }: CalendarScreenProps) {
+export function CalendarScreen({ store, view, date, onNavigate, eventForm, subscriptions }: CalendarScreenProps) {
   const available = useStore(store, (state) => state.available);
   const today = useStore(store, (state) => state.today);
   const entries = useStore(store, (state) => state.entries);
@@ -642,6 +685,9 @@ export function CalendarScreen({ store, view, date, onNavigate, eventForm }: Cal
   const moved = useStore(store, (state) => state.moved);
   const moveProblem = useStore(store, (state) => state.moveProblem);
   const moveHint = useId();
+  const subscribedList = useStore(subscriptions ?? NO_SUBSCRIPTIONS, (state) => state.subscriptions);
+  const [openSubscribed, setOpenSubscribed] = useState<CalendarSubscribedEntry | null>(null);
+  const [managing, setManaging] = useState(false);
   /** The work item moved by keyboard, which takes the focus once drawn on its new day (UC-42). */
   const [movedFocus, setMovedFocus] = useState<string | null>(null);
   const clearMovedFocus = useCallback(() => {
@@ -657,6 +703,10 @@ export function CalendarScreen({ store, view, date, onNavigate, eventForm }: Cal
   useEffect(() => {
     void show(from, to);
   }, [show, from, to]);
+
+  useEffect(() => {
+    void subscriptions?.getState().load();
+  }, [subscriptions]);
 
   useEffect(() => {
     checkDay();
@@ -772,10 +822,14 @@ export function CalendarScreen({ store, view, date, onNavigate, eventForm }: Cal
       onNavigate('day', day);
     },
     onOpenEvent:
-      events === null
+      events === null && subscriptions === undefined
         ? null
         : (entry) => {
-            void events.getState().openEvent(entry.id, entry.occurrence);
+            if (entry.kind === 'subscribed-event') {
+              setOpenSubscribed(entry);
+            } else {
+              void events?.getState().openEvent(entry.id, entry.occurrence);
+            }
           },
     onNewEvent:
       events === null
@@ -830,6 +884,18 @@ export function CalendarScreen({ store, view, date, onNavigate, eventForm }: Cal
         <h2 id="calendar-period" aria-live="polite">
           {periodTitle(view, shown)}
         </h2>
+        {subscriptions === undefined ? null : (
+          <button
+            type="button"
+            className="calendar-subscriptions-open"
+            aria-haspopup="dialog"
+            onClick={() => {
+              setManaging(true);
+            }}
+          >
+            Subscribed calendars
+          </button>
+        )}
         {events === null ? null : (
           <button
             type="button"
@@ -865,6 +931,15 @@ export function CalendarScreen({ store, view, date, onNavigate, eventForm }: Cal
       )}
       {entries === null && loadProblem === null ? <p role="status">Reading the calendar…</p> : null}
       {moveProblem === null ? null : <p role="alert">{moveProblem}</p>}
+      {(subscribedList ?? [])
+        .filter((each) => each.outOfDate)
+        .map((each) => (
+          <p key={each.id} role="status" className="calendar-out-of-date">
+            {each.refreshedAt === null
+              ? `“${each.name}” could not be fetched: its events are not on this device yet.`
+              : `“${each.name}” could not be refreshed: its events may be out of date. Last refreshed ${refreshedAtLabel(each.refreshedAt)}.`}
+          </p>
+        ))}
       {moved === null ? null : (
         <p role="status" className="calendar-moved">
           {`Moved “${moved.title}” to ${dayLabel(moved.date)}.`}
@@ -877,6 +952,22 @@ export function CalendarScreen({ store, view, date, onNavigate, eventForm }: Cal
         {content}
       </div>
       {events === null ? null : <EventDialog store={events} />}
+      {openSubscribed === null ? null : (
+        <SubscribedEventDialog
+          entry={openSubscribed}
+          onClose={() => {
+            setOpenSubscribed(null);
+          }}
+        />
+      )}
+      {subscriptions === undefined || !managing ? null : (
+        <SubscriptionsDialog
+          store={subscriptions}
+          onClose={() => {
+            setManaging(false);
+          }}
+        />
+      )}
     </section>
   );
 }

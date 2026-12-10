@@ -1,4 +1,4 @@
-import type { DeviceSession } from '@mosaic/core';
+import { SubscriptionRefresher, type DeviceSession } from '@mosaic/core';
 
 import { describeDevice } from '../platform/device';
 import type { AppServices } from '../platform/services';
@@ -12,6 +12,7 @@ import { createNotesStore } from '../stores/notes-store';
 import { createProjectsStore } from '../stores/projects-store';
 import { createBoardStore } from '../stores/board-store';
 import { createCalendarStore } from '../stores/calendar-store';
+import { createSubscriptionsStore } from '../stores/subscriptions-store';
 import { createEventFormStore } from '../stores/event-form-store';
 import { createTaskEditStore } from '../stores/task-edit-store';
 import { createTaskLinkStore } from '../stores/task-link-store';
@@ -244,6 +245,25 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
       void today.getState().refresh();
     },
   });
+  // The subscribed calendars (UC-43): listed again after every sync; a change here, or a refresh, shows on the calendar.
+  const subscriptions = createSubscriptionsStore({
+    subscriptions: services.subscriptions,
+    feeds: services.calendarFeeds,
+    sync: services.sync,
+    onChanged: () => void calendar.getState().refresh(),
+  });
+  // Their feeds are refreshed on each device while it is signed in and the app open: at once, every 30 minutes, and a
+  // subscription another device added once a sync brings it (step 5). Nothing refreshes them while the app is closed.
+  const subscriptionRefresher =
+    services.subscriptions === null
+      ? null
+      : new SubscriptionRefresher({
+          subscriptions: services.subscriptions,
+          onRefreshed: () => {
+            void calendar.getState().refresh();
+            void subscriptions.getState().load();
+          },
+        });
   // The events' reminders (UC-41): decided again whenever the events change here, or a sync brought other devices'.
   const reminders = services.reminders;
   function eventsChanged() {
@@ -285,6 +305,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     today.getState().forget();
     drawings.getState().forget();
     calendar.getState().forget();
+    subscriptions.getState().forget();
     eventForm.getState().forget();
   }
   // A renewal that finds the session ended (UC-05 AF-01, AF-02), or the server saying live that another device removed
@@ -310,6 +331,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
       engine?.start({ live: services.live?.() ?? null, onOnline: environment.onOnline });
       // The reminders missed in the last 15 minutes are notified, or Android's scheduled, and the next waited for.
       void reminders?.start();
+      void subscriptionRefresher?.start();
       if (services.account !== null) {
         void account.getState().load();
       }
@@ -317,6 +339,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
       void live?.().stop();
       void engine?.stop();
       reminders?.stop();
+      subscriptionRefresher?.stop();
     }
   });
   // A sync that finished may have brought other devices' events: their reminders are decided again.
@@ -326,6 +349,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     if (state.status === 'synced' && at !== remindedAfter) {
       remindedAfter = at;
       void reminders?.changed();
+      void subscriptionRefresher?.changed();
     }
   });
   // A forgotten password is reset through the server (UC-04); the vault and its passphrase stay as they are.
@@ -365,6 +389,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
       today,
       drawings,
       calendar,
+      subscriptions,
       eventForm,
     },
   };

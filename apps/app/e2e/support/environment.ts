@@ -15,6 +15,8 @@ export interface ServerEnvironment {
   network: StartedNetwork;
   postgres: StartedTestContainer;
   heimdall: StartedTestContainer;
+  /** A calendar provider (support/fake-calendar.mjs), whose feeds the subscribed-calendar journeys publish (UC-43). */
+  calendar: StartedTestContainer;
   api: StartedTestContainer;
 }
 
@@ -59,6 +61,16 @@ export async function startServerEnvironment(apiImage: string): Promise<ServerEn
     .withCommand(['node', '/fake-heimdall.mjs'])
     .withWaitStrategy(Wait.forLogMessage('fake Heimdall listening'))
     .start();
+  const calendar = await new GenericContainer(NODE_IMAGE)
+    .withNetwork(network)
+    .withNetworkAliases('calendar')
+    .withCopyContentToContainer([
+      { content: await readFile(join(import.meta.dirname, 'fake-calendar.mjs')), target: '/fake-calendar.mjs' },
+    ])
+    .withExposedPorts(8080)
+    .withCommand(['node', '/fake-calendar.mjs'])
+    .withWaitStrategy(Wait.forLogMessage('fake calendar listening'))
+    .start();
   const api = await new GenericContainer(apiImage)
     .withNetwork(network)
     .withExposedPorts(8080)
@@ -84,15 +96,25 @@ export async function startServerEnvironment(apiImage: string): Promise<ServerEn
       MOSAIC_RATE_LIMIT_ADDRESS_PERMIT_LIMIT: '1000',
       MOSAIC_RATE_LIMIT_RENEWAL_PERMIT_LIMIT: '1000',
       MOSAIC_RATE_LIMIT_PAIRING_PERMIT_LIMIT: '1000',
+      // The calendar pass-through (UC-43) fetches public addresses only; the fake provider is on this network, so the
+      // E2E environment, and it alone, lets its name through. The server refuses to start with it anywhere else.
+      ASPNETCORE_ENVIRONMENT: 'E2E',
+      MOSAIC_CALENDAR_FEED_TEST_HOSTS: 'calendar',
     })
     .withWaitStrategy(Wait.forHttp('/healthcheck', 8080).forStatusCode(200))
     .withStartupTimeout(180_000)
     .start();
-  return { network, postgres, heimdall, api };
+  return { network, postgres, heimdall, calendar, api };
 }
 
-export async function stopServerEnvironment({ network, postgres, heimdall, api }: ServerEnvironment): Promise<void> {
+export async function stopServerEnvironment({
+  network,
+  postgres,
+  heimdall,
+  calendar,
+  api,
+}: ServerEnvironment): Promise<void> {
   // The unreachable journey stops mosaic-api itself: stopping it again is not a failure.
-  await Promise.allSettled([api.stop(), heimdall.stop(), postgres.stop()]);
+  await Promise.allSettled([api.stop(), calendar.stop(), heimdall.stop(), postgres.stop()]);
   await network.stop();
 }

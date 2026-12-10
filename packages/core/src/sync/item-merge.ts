@@ -1,4 +1,5 @@
 import { EVENT_KIND } from '../calendar/event-records';
+import { SUBSCRIPTION_KIND } from '../calendar/subscription-records';
 import { sameBytes } from '../encoding';
 import { DRAWING_KIND } from '../notes/drawings';
 import { PIN_KIND } from '../notes/pins';
@@ -46,6 +47,8 @@ export const BUILT_IN_ITEM_KINDS: ItemKinds = itemKinds({
   [WORK_ITEM_KIND]: 'fields',
   // An event of the calendar (UC-41): a record, its reminders and its occurrences' exceptions each a field of their own.
   [EVENT_KIND]: 'fields',
+  // A calendar subscription (UC-43): a record; its events are each device's own cache, never synced.
+  [SUBSCRIPTION_KIND]: 'fields',
   folder: 'name',
   attachment: 'conflict-copy',
   // A drawing changed on both sides is kept twice (FR-SY-07): Excalidraw's JSON has no lines to merge.

@@ -1,6 +1,15 @@
-import { Calendar, checkCalendarRange, deviceTimeZone, localDate, shiftDate, type CalendarEntry } from '@mosaic/core';
+import {
+  Calendar,
+  checkCalendarRange,
+  deviceTimeZone,
+  localDate,
+  REFRESH_INTERVAL_MS,
+  shiftDate,
+  type CalendarEntry,
+} from '@mosaic/core';
 
 import type { Services } from '../services';
+import { subscriptionsOver, warnRefreshFailed } from './calendar-subscriptions';
 import { eventsOver, localIso } from './event';
 import { requireVault } from './note';
 import { pulled, settled, vaultProjectsOver } from './project';
@@ -51,8 +60,32 @@ export interface CalendarEventReport {
   occurrence?: string;
 }
 
+/**
+ * An occurrence of a subscribed calendar's event in `mosaic calendar --json` (UC-43, FR-CA-10): kept within a major
+ * version (NFR-24). Read-only: no command changes it. An all-day one of several days is an entry on each of them.
+ */
+export interface CalendarSubscribedEventReport {
+  kind: 'subscribed-event';
+  /** The event's UID in its calendar: its occurrences share it. */
+  id: string;
+  title: string;
+  date: string;
+  time: string | null;
+  /** Its start and end on this computer's clock, YYYY-MM-DDTHH:MM±HH:MM; an all-day one's first and last days. */
+  start: string;
+  end: string;
+  allDay: boolean;
+  place: string | null;
+  /** Its description, as plain text. */
+  description: string | null;
+  /** A repeating event's occurrence: its original start, as the calendar gives it. */
+  occurrence?: string;
+  /** The subscribed calendar it is of. */
+  subscription: { id: string; name: string };
+}
+
 /** An entry of `mosaic calendar --json`, of one of the calendar's kinds. */
-export type CalendarEntryReport = CalendarWorkItemReport | CalendarEventReport;
+export type CalendarEntryReport = CalendarWorkItemReport | CalendarEventReport | CalendarSubscribedEventReport;
 
 /** `mosaic calendar --json`'s shape (UC-40): kept within a major version (NFR-24). */
 export interface CalendarReport {
@@ -72,6 +105,23 @@ export interface CalendarOptions {
 }
 
 function entryReport(entry: CalendarEntry, zone: string): CalendarEntryReport {
+  if (entry.kind === 'subscribed-event') {
+    const { when, uid, lastDate } = entry.event;
+    return {
+      kind: 'subscribed-event',
+      id: uid,
+      title: entry.title,
+      date: entry.date,
+      time: entry.time,
+      start: when.allDay ? when.date : localIso(when.start, zone),
+      end: when.allDay ? (lastDate ?? when.date) : localIso(when.end, zone),
+      allDay: entry.allDay,
+      place: entry.place,
+      description: entry.description,
+      ...(entry.occurrence === null ? {} : { occurrence: entry.occurrence }),
+      subscription: { id: entry.subscription.id, name: entry.subscription.name },
+    };
+  }
   if (entry.kind === 'event') {
     const { when } = entry.event;
     return {
@@ -104,8 +154,11 @@ function entryReport(entry: CalendarEntry, zone: string): CalendarEntryReport {
  * this device last synced it, a warning saying so. The range is today through the next 7 days by default, today being
  * this computer's day; a day that is not one, or a range that ends before it starts, is refused before anything is
  * read. It lists the work items with a due date, from every project, the Inbox included, done ones too (FR-CA-06), and
- * the occurrences of Mosaic's events whose start is on those days on this computer's clock (UC-41, FR-CA-05). The
- * calendar is a full device's: an agent device is refused before anything is synced (§7).
+ * the occurrences of Mosaic's events whose start is on those days on this computer's clock (UC-41, FR-CA-05), and those
+ * of the subscribed calendars' events (UC-43, FR-CA-09): the feeds this computer never fetched, or last refreshed more
+ * than 30 minutes ago, as long as an open app waits between its refreshes, are fetched first; one that fails keeps the
+ * events fetched before, a warning saying they may be out of date (AF-05). The calendar is a full device's: an agent
+ * device is refused before anything is synced (§7).
  */
 export async function calendar(services: Services, warn: Warn, options: CalendarOptions): Promise<CalendarReport> {
   const from = options.from ?? localDate(new Date());
@@ -118,7 +171,15 @@ export async function calendar(services: Services, warn: Warn, options: Calendar
     const { projects, workItems } = vaultProjectsOver(opened);
     await settled(opened, projects);
     const events = eventsOver(opened);
-    const entries = await new Calendar({ workItems: () => workItems, events: () => events }).entries(from, to);
+    const subscriptions = subscriptionsOver(opened, services);
+    for (const result of await subscriptions.refreshDue(REFRESH_INTERVAL_MS)) {
+      warnRefreshFailed(warn, result);
+    }
+    const entries = await new Calendar({
+      workItems: () => workItems,
+      events: () => events,
+      subscriptions: () => subscriptions,
+    }).entries(from, to);
     const zone = deviceTimeZone();
     return { from, to, entries: entries.map((entry) => entryReport(entry, zone)) };
   } finally {
@@ -138,24 +199,25 @@ const SHORT_ID = 8;
 
 /**
  * Each entry's row: its id, its time or "all day", "done" when done, its project's key, then its title; an event's, its
- * time from start to end, "event" for its kind, and its place after its title.
+ * time from start to end, "event" for its kind, and its place after its title; a subscribed calendar's, its calendar's
+ * name for its kind.
  */
 function entryRows(entries: readonly CalendarEntryReport[]): string[] {
   const cells = entries.map((entry) =>
-    entry.kind === 'event'
-      ? [entry.id.slice(0, SHORT_ID), timesOf(entry), '', 'event']
-      : [entry.id.slice(0, SHORT_ID), entry.time ?? 'all day', entry.done ? 'done' : '', entry.project.key],
+    entry.kind === 'work-item'
+      ? [entry.id.slice(0, SHORT_ID), entry.time ?? 'all day', entry.done ? 'done' : '', entry.project.key]
+      : [entry.id.slice(0, SHORT_ID), timesOf(entry), '', entry.kind === 'event' ? 'event' : entry.subscription.name],
   );
   const widths = (cells[0] ?? []).map((_, column) => Math.max(...cells.map((row) => (row[column] ?? '').length)));
   return entries.map((entry, index) => {
     const row = (cells[index] ?? []).map((cell, column) => cell.padEnd(widths[column] ?? 0));
-    const place = entry.kind === 'event' && entry.place !== null ? ` (${entry.place})` : '';
+    const place = entry.kind !== 'work-item' && entry.place !== null ? ` (${entry.place})` : '';
     return `  ${row.join('  ')}  ${entry.title}${place}`;
   });
 }
 
 /** An event's time on its day: from its start to its end, the end's day too when it is another; or "all day". */
-function timesOf(entry: CalendarEventReport): string {
+function timesOf(entry: CalendarEventReport | CalendarSubscribedEventReport): string {
   if (entry.allDay) {
     return 'all day';
   }

@@ -40,6 +40,15 @@ export interface ExchangeOptions {
   headers?: Readonly<Record<string, string>>;
   /** How long this request may take, its answer included: an item's upload or download can be large. */
   timeoutMs?: number;
+  /** The body's type: `application/octet-stream` by default. */
+  contentType?: string;
+  /** What the answer may be: `application/json` by default. */
+  accept?: string;
+  /**
+   * `answer` gives a server error (5xx) to the caller as any other answer, for an endpoint whose 5xx says something of
+   * its own (the calendar pass-through's 502 and 504, UC-43); by default it fails as unavailable.
+   */
+  serverErrors?: 'answer' | 'unavailable';
 }
 
 /** An answer as it came, for the caller to read: its status, headers and body's bytes. */
@@ -149,18 +158,22 @@ export class ServerClient {
    * Sends an authenticated request whose body is bytes (an item's ciphertext) and answers what came back, whatever its
    * status below 500, for the caller to read: the item endpoints answer bytes, and their refusals carry data the caller
    * acts on (UC-15 AF-01, AF-04). A refused access token is renewed and the request sent once more (AF-06), and a
-   * server error or no answer fails it as for `request`.
+   * server error (unless `serverErrors` is `answer`) or no answer fails it as for `request`.
    */
   exchange(method: string, path: string, options: ExchangeOptions = {}): Promise<Exchange> {
     const body = options.body ?? null;
-    return this.authorized(true, (token) =>
-      this.send(
-        method,
-        path,
-        { body, contentType: body === null ? null : 'application/octet-stream', headers: options.headers },
-        token,
-        options.timeoutMs ?? this.timeoutMs,
-      ),
+    const headers = { ...(options.accept === undefined ? {} : { Accept: options.accept }), ...options.headers };
+    return this.authorized(
+      true,
+      (token) =>
+        this.send(
+          method,
+          path,
+          { body, contentType: body === null ? null : (options.contentType ?? 'application/octet-stream'), headers },
+          token,
+          options.timeoutMs ?? this.timeoutMs,
+        ),
+      options.serverErrors === 'answer',
     );
   }
 
@@ -180,6 +193,7 @@ export class ServerClient {
   private async authorized(
     authenticated: boolean,
     send: (token: string | null) => Promise<Exchange>,
+    answerServerErrors = false,
   ): Promise<Exchange> {
     let token: string | null = null;
     if (authenticated) {
@@ -202,7 +216,7 @@ export class ServerClient {
         throw new RemoteUnauthorizedError();
       }
     }
-    if (answer.status >= 500) {
+    if (answer.status >= 500 && !answerServerErrors) {
       throw new RemoteUnavailableError();
     }
     return answer;

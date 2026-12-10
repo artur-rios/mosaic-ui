@@ -432,4 +432,46 @@ describe('ServerClient, renewing the session (UC-05)', () => {
     await expect(act).rejects.toBeInstanceOf(RemoteRefusedError);
     expect(renewAccessToken).not.toHaveBeenCalled();
   });
+
+  it('given an exchange that takes server errors, when the server answers 502, then the answer is given with its type', async () => {
+    // Arrange
+    const { fetch, requests } = recordingFetch(
+      () => new Response('{"data":{"reason":"unreachable"}}', { status: 502 }),
+    );
+    const client = new ServerClient({
+      baseUrl: 'https://mosaic-api.example.net',
+      accessToken: () => Promise.resolve('token'),
+      fetch,
+    });
+
+    // Act
+    const answer = await client.exchange('POST', 'api/calendar-feed', {
+      body: new TextEncoder().encode('{"address":"https://calendar.example/a.ics"}'),
+      contentType: 'application/json',
+      accept: 'text/calendar, application/json',
+      serverErrors: 'answer',
+    });
+
+    // Assert
+    expect(answer.status).toBe(502);
+    const headers = new Headers(requests[0]?.init.headers);
+    expect(headers.get('Content-Type')).toBe('application/json');
+    expect(headers.get('Accept')).toBe('text/calendar, application/json');
+  });
+
+  it('given an exchange that does not take server errors, when the server answers 502, then it is unavailable', async () => {
+    // Arrange
+    const { fetch } = recordingFetch(() => new Response('', { status: 502 }));
+    const client = new ServerClient({
+      baseUrl: 'https://mosaic-api.example.net',
+      accessToken: () => Promise.resolve('token'),
+      fetch,
+    });
+
+    // Act
+    const act = client.exchange('GET', 'api/items/1');
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(RemoteUnavailableError);
+  });
 });

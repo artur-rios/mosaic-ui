@@ -4,12 +4,14 @@ import {
   AddDevice,
   AgentKeyStore,
   Calendar,
+  CalendarSubscriptions,
   CloseAccount,
   createRecordStore,
   createServerLiveConnection,
   DeviceManagement,
   DeviceSessions,
   DeviceSessionStore,
+  directFeedSource,
   Events,
   InAppReminders,
   JoinByPairing,
@@ -18,6 +20,8 @@ import {
   loadOrCreateDeviceKeys,
   Notes,
   noPendingUploads,
+  noServerFeedSource,
+  passThroughFeedSource,
   NOTIFIED_REMINDERS_KEY,
   ProjectContentKeys,
   Projects,
@@ -26,6 +30,7 @@ import {
   RecordStoreContentKeyUploads,
   RecordStoreSyncItems,
   RecordStoreAccountCache,
+  RecordStoreCalendarFeeds,
   RecordStoreReminderMemory,
   removeDeviceData,
   SCHEDULED_REMINDERS_KEY,
@@ -216,6 +221,17 @@ export interface AppServices {
    * subscribed calendars' with UC-43. None without a server, as the projects.
    */
   readonly calendar: (() => Calendar) | null;
+  /**
+   * The vault's subscribed calendars (UC-43), synced as items, and their feeds, cached on this device alone: none
+   * without a server, as the events.
+   */
+  readonly subscriptions: (() => CalendarSubscriptions) | null;
+  /**
+   * Where this device fetches the subscribed calendars' feeds (FR-CA-09, FR-CA-12): itself (`direct`, the installed
+   * apps), through the server's pass-through (`server`, the web version, which says so before subscribing), or
+   * nowhere (`none`, the web version without a server, AF-06).
+   */
+  readonly calendarFeeds: 'direct' | 'server' | 'none';
   /** Mosaic's events (UC-41): synced as items, so none without a server, as the projects. */
   readonly events: (() => Events) | null;
   /** The events' reminders on this device (UC-41); none without events. */
@@ -492,20 +508,42 @@ export function createAppServices({
         });
   // The calendar's events (UC-41), synced as records, their times on this device's clock.
   const vaultEvents: Events | null = sync === null ? null : new Events({ items: syncItems, sync, keys: projectKeys });
-  // The calendar (UC-40), its today on this device's calendar: the work items with a due date and the events.
+  // The subscribed calendars (UC-43): the installed apps fetch their feeds themselves, through the platform's fetch,
+  // which follows no redirect itself; the web version cannot reach other sites, so the server fetches them for it, and
+  // without a server none can be (AF-06). Each device caches the feeds in its own records, never synced.
+  const calendarFeeds = platform.kind !== 'web' ? 'direct' : serverUrl === null ? 'none' : 'server';
+  const feedSource =
+    calendarFeeds === 'direct'
+      ? directFeedSource({ fetch: platform.fetch ?? ((url, init) => globalThis.fetch(url, init)) })
+      : serverUrl === null
+        ? noServerFeedSource
+        : passThroughFeedSource(() => serverClient(serverUrl));
+  const vaultSubscriptions: CalendarSubscriptions | null =
+    sync === null
+      ? null
+      : new CalendarSubscriptions({
+          items: syncItems,
+          sync,
+          keys: projectKeys,
+          feeds: async () => new RecordStoreCalendarFeeds(await recordStore()),
+          source: () => feedSource,
+        });
+  // The calendar (UC-40), its today on this device's calendar: the work items with a due date, the events and the
+  // subscribed calendars' events.
   const vaultCalendar: Calendar | null =
     vaultWorkItems === null
       ? null
       : new Calendar({
           workItems: () => vaultWorkItems,
           ...(vaultEvents === null ? {} : { events: () => vaultEvents }),
+          ...(vaultSubscriptions === null ? {} : { subscriptions: () => vaultSubscriptions }),
         });
   // The events' reminders (UC-41): Android schedules them with the system, so they show while the app is closed; the
   // desktop apps and the web version notify them while they run. Each device keeps what it notified in its settings.
   const reminders: (EventReminders & { forget: () => Promise<void> }) | null =
     vaultEvents === null ? null : eventReminders(vaultEvents, platform, recordStore);
   // What signing out, closing the account or an ended session removes from the device's records: the account details
-  // kept for the account screen, and the vault's sync records.
+  // kept for the account screen, the vault's sync records, and the subscribed calendars' feeds.
   const localData = [
     () => accountCache.clear(),
     async () => {
@@ -515,6 +553,9 @@ export function createAppServices({
     async () => {
       // Records that cannot be opened kept nothing on this run.
       await sync?.clear().catch(() => undefined);
+    },
+    async () => {
+      await vaultSubscriptions?.clear().catch(() => undefined);
     },
     async () => {
       // The note index goes with them, the notes' text with it; the vault folder's files, where they stay, rebuild it
@@ -621,6 +662,8 @@ export function createAppServices({
     workItems: vaultWorkItems === null ? null : () => vaultWorkItems,
     today: vaultToday === null ? null : () => vaultToday,
     calendar: vaultCalendar === null ? null : () => vaultCalendar,
+    subscriptions: vaultSubscriptions === null ? null : () => vaultSubscriptions,
+    calendarFeeds,
     events: vaultEvents === null ? null : () => vaultEvents,
     reminders,
     openFile:
