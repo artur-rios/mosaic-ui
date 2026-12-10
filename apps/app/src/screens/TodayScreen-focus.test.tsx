@@ -7,6 +7,7 @@ import { createStore } from 'zustand/vanilla';
 
 import type { HomeState } from '../stores/home-store';
 import { createPomodoroStore, type PomodoroService } from '../stores/pomodoro-store';
+import { sessionChanges } from '../stores/testing/pomodoro';
 import type { TodayState } from '../stores/today-store';
 import { POMODORO_PATH, VAULT_HOME_PATH } from './paths';
 import { TodayScreen } from './TodayScreen';
@@ -63,6 +64,10 @@ function show() {
     settle: () => Promise.resolve([]),
     superseded: () => Promise.resolve(null),
     dismissSuperseded: () => Promise.resolve(),
+    ...sessionChanges(
+      () => current,
+      (next) => (current = next),
+    ),
   };
   const pomodoro = createPomodoroStore({ pomodoro: () => service, notifier: {}, sync: null });
   const today = createStore<TodayState>()(() => ({
@@ -164,5 +169,27 @@ describe('TodayScreen with Pomodoro (UC-45)', () => {
 
     // Assert
     expect(router.state.location.pathname).toBe(POMODORO_PATH);
+  });
+});
+
+describe('TodayScreen with Pomodoro: Pause, Resume and Stop (UC-46)', () => {
+  it('given a session started from the dashboard, when it is paused, resumed and stopped there, then each shows in its section', async () => {
+    // Arrange
+    show();
+    await userEvent.click(screen.getByRole('button', { name: 'Focus' }));
+    const focus = screen.getByRole('region', { name: 'Focus session' });
+    await within(focus).findByRole('timer', { name: 'Time left' });
+
+    // Act
+    await userEvent.click(within(focus).getByRole('button', { name: 'Pause' }));
+    const paused = await within(focus).findByText(/^Paused,/u);
+    await userEvent.click(within(focus).getByRole('button', { name: 'Resume' }));
+    const resumed = await within(focus).findByText(/left, until/u);
+    await userEvent.click(within(focus).getByRole('button', { name: 'Stop' }));
+
+    // Assert
+    expect(paused).toBeTruthy();
+    expect(resumed).toBeTruthy();
+    expect(await within(focus).findByText('No focus session is on.')).toBeTruthy();
   });
 });

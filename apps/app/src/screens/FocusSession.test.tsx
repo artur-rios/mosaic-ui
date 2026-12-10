@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createPomodoroStore, type PomodoroService } from '../stores/pomodoro-store';
+import { sessionChanges } from '../stores/testing/pomodoro';
 import { FocusButton, FocusOnButton, FocusPanel, formatLeft } from './FocusSession';
 
 // UC-45 on screen: Focus starts a session on its own, ▶ one for a work item (FR-TD-09: one action); the session on shows
@@ -56,13 +57,17 @@ function storeWith(
       notice = null;
       return Promise.resolve();
     },
+    ...sessionChanges(
+      () => current,
+      (next) => (current = next),
+    ),
   };
   const store = createPomodoroStore({
     pomodoro: () => service,
     notifier: { askPermission: () => Promise.resolve(options.permission ?? true) },
     sync: null,
   });
-  return { store, starts };
+  return { store, starts, set: (next: PomodoroSession | null) => (current = next) };
 }
 
 afterEach(() => {
@@ -290,5 +295,133 @@ describe('FocusPanel (UC-45)', () => {
 
     // Assert
     expect(screen.getByRole('alert').textContent).toBe('The session cannot be started right now. Try again.');
+  });
+});
+
+// UC-46 on screen: the session on has Pause, or Resume once paused, and Stop; a pause keeps the time left and stops the
+// countdown (step 1), a resume counts down again to the new end (step 2), a stop leaves none on (step 3). A change
+// refused says why. A session whose end has passed has neither: it waits for its completion (UC-47).
+
+describe('FocusPanel: Pause, Resume and Stop (UC-46)', () => {
+  it('given a session running, when Pause is pressed, then it shows paused with its time left, and Resume takes its place, keeping the focus (step 1)', async () => {
+    // Arrange
+    const { store } = storeWith({ current: session('s', { endsAt: new Date(Date.now() + 20 * 60_000) }) });
+    await store.getState().load();
+    render(<FocusPanel store={store} />);
+    const pause = screen.getByRole('button', { name: 'Pause' });
+
+    // Act
+    await userEvent.click(pause);
+
+    // Assert
+    expect(await screen.findByText(/^Paused,/u)).toBeTruthy();
+    expect(screen.getByRole('timer', { name: 'Time left' }).textContent).toMatch(/^(20:00|19:59)$/u);
+    const resume = screen.getByRole('button', { name: 'Resume' });
+    expect(resume).toBe(document.activeElement);
+    expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeTruthy();
+  });
+
+  it('given a session paused, when Resume is pressed, then it counts down again to its new end (step 2)', async () => {
+    // Arrange
+    const pausedAt = new Date(Date.now() - 60 * 60_000);
+    const { store } = storeWith({
+      current: session('s', { state: 'paused', pausedAt, endsAt: new Date(pausedAt.getTime() + 12 * 60_000) }),
+    });
+    await store.getState().load();
+    render(<FocusPanel store={store} />);
+
+    // Act
+    await userEvent.click(screen.getByRole('button', { name: 'Resume' }));
+
+    // Assert
+    expect(await screen.findByText(/left, until/u)).toBeTruthy();
+    expect(screen.getByRole('timer', { name: 'Time left' }).textContent).toMatch(/^(12:0[01]|11:59)$/u);
+    expect(screen.getByRole('button', { name: 'Pause' })).toBeTruthy();
+  });
+
+  it.each([
+    ['running', session('s', { endsAt: new Date(Date.now() + 20 * 60_000) })],
+    ['paused', session('s', { state: 'paused', pausedAt: new Date(), endsAt: new Date(Date.now() + 20 * 60_000) })],
+  ])('given a session %s, when Stop is pressed, then none is on any more (step 3)', async (_, on) => {
+    // Arrange
+    const { store } = storeWith({ current: on });
+    await store.getState().load();
+    render(<FocusPanel store={store} />);
+
+    // Act
+    await userEvent.click(screen.getByRole('button', { name: 'Stop' }));
+
+    // Assert
+    expect(await screen.findByText('No focus session is on.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull();
+  });
+
+  it('given the session stopped on another device meanwhile, when Pause is pressed, then it says why and shows none on', async () => {
+    // Arrange
+    const { store, set } = storeWith({ current: session('s', { endsAt: new Date(Date.now() + 20 * 60_000) }) });
+    await store.getState().load();
+    render(<FocusPanel store={store} />);
+    set(null);
+
+    // Act
+    await userEvent.click(screen.getByRole('button', { name: 'Pause' }));
+
+    // Assert
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'That focus session is not on any more: it was stopped or has ended.',
+    );
+    expect(screen.getByText('No focus session is on.')).toBeTruthy();
+  });
+
+  it('given a change under way, when shown, then Pause and Stop wait for it', async () => {
+    // Arrange
+    const { store } = storeWith({ current: session('s', { endsAt: new Date(Date.now() + 20 * 60_000) }) });
+    await store.getState().load();
+    store.setState({ changing: true });
+
+    // Act
+    render(<FocusPanel store={store} />);
+
+    // Assert
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Pause' }).disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Stop' }).disabled).toBe(true);
+  });
+
+  it.each([
+    ['whose end has passed', session('s', { endsAt: new Date(Date.now() - 60_000) })],
+    ['none', null],
+  ])('given a session %s, when shown, then there is nothing to pause or stop', async (_, current) => {
+    // Arrange
+    const { store } = storeWith({ current });
+    await store.getState().load();
+
+    // Act
+    render(<FocusPanel store={store} />);
+
+    // Assert
+    expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+  });
+
+  it('given a session running when its end comes, when shown, then Pause and Stop go as the end passes', async () => {
+    // Arrange
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    vi.setSystemTime(new Date(NOW.getTime() + 25 * 60_000 - 1_500));
+    const { store } = storeWith({ current: session('s') });
+    await store.getState().load();
+    render(<FocusPanel store={store} />);
+    expect(screen.getByRole('button', { name: 'Pause' })).toBeTruthy();
+
+    // Act
+    act(() => {
+      vi.advanceTimersByTime(2_000);
+    });
+
+    // Assert
+    expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
   });
 });
