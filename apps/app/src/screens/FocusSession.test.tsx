@@ -375,18 +375,24 @@ describe('FocusPanel: Pause, Resume and Stop (UC-46)', () => {
     expect(screen.getByText('No focus session is on.')).toBeTruthy();
   });
 
-  it('given a change under way, when shown, then Pause and Stop wait for it', async () => {
+  it('given a change under way, when Pause or Stop is pressed, then they are marked unavailable, keep the focus and do nothing', async () => {
     // Arrange
     const { store } = storeWith({ current: session('s', { endsAt: new Date(Date.now() + 20 * 60_000) }) });
     await store.getState().load();
     store.setState({ changing: true });
+    render(<FocusPanel store={store} />);
+    const pause = screen.getByRole('button', { name: 'Pause' });
+    const stop = screen.getByRole('button', { name: 'Stop' });
 
     // Act
-    render(<FocusPanel store={store} />);
+    await userEvent.click(stop);
+    await userEvent.click(pause);
 
     // Assert
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Pause' }).disabled).toBe(true);
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Stop' }).disabled).toBe(true);
+    expect(pause.getAttribute('aria-disabled')).toBe('true');
+    expect(stop.getAttribute('aria-disabled')).toBe('true');
+    expect(pause).toBe(document.activeElement);
+    expect(store.getState().session?.state).toBe('running');
   });
 
   it.each([

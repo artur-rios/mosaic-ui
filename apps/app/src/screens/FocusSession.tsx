@@ -76,7 +76,9 @@ function forWhat(session: PomodoroSession): string | null {
 
 /**
  * Pause, or Resume once paused, and Stop, on the session on (UC-46 steps 1 to 3); a session whose end has passed has
- * neither. Pause and Resume are one button whose name follows the session, so the focus stays on it.
+ * neither. Pause and Resume are one button whose name follows the session, so the focus stays on it: while a change is
+ * under way they are marked unavailable rather than disabled, which would take the focus away, and the store ignores
+ * them.
  */
 function SessionActions({ store, paused }: { store: StoreApi<PomodoroState>; paused: boolean }) {
   const changing = useStore(store, (state) => state.changing);
@@ -85,10 +87,10 @@ function SessionActions({ store, paused }: { store: StoreApi<PomodoroState>; pau
   const stop = useStore(store, (state) => state.stop);
   return (
     <div className="focus-actions">
-      <button type="button" disabled={changing} onClick={() => void (paused ? resume() : pause())}>
+      <button type="button" aria-disabled={changing} onClick={() => void (paused ? resume() : pause())}>
         {paused ? 'Resume' : 'Pause'}
       </button>
-      <button type="button" disabled={changing} onClick={() => void stop()}>
+      <button type="button" aria-disabled={changing} onClick={() => void stop()}>
         Stop
       </button>
     </div>
