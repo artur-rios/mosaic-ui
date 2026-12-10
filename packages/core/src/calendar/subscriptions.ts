@@ -1,6 +1,6 @@
 import { MosaicError } from '../errors';
 import { systemClock, type Clock } from '../platform/clock';
-import type { ItemChangeInput } from '../sync/sync-engine';
+import type { ItemChangeInput, PermanentDeletion } from '../sync/sync-engine';
 import type { LocalItem } from '../sync/sync-items';
 import { randomUuid } from '../vault/content-keys';
 import { AGENT_CANNOT_USE_CALENDAR } from '../vault/project-content-keys';
@@ -24,6 +24,11 @@ import {
 // fetches and parses its feed first, and saves nothing when either fails (AF-03); a later refresh that fails keeps the
 // feed fetched before, marked possibly out of date with the time of the last good refresh (AF-05). Its events are read
 // for the days the calendar shows and are never edited (FR-CA-10).
+//
+// Removing one (UC-44, FR-CA-13) deletes it at once, through the permanent deletion (UC-52), never kept in the Trash nor
+// restorable, and its feed with it (the owner's decision of 2026-12-10); sync removes it from the other devices, its
+// removal winning over a change one of them had not synced (REMOVED_AT_ONCE_KINDS), and each forgets its feed once that
+// sync is in. A refresh in flight for one removed meanwhile caches nothing of it.
 //
 // The calendar is a full device's (§7): an agent device, which holds no personal key, is refused.
 
@@ -111,9 +116,13 @@ export interface SubscriptionRefresh {
 }
 
 export interface CalendarSubscriptionsOptions {
-  items: () => Promise<{ ofKind(kind: string): Promise<LocalItem[]> }>;
-  /** What saves the subscriptions: the SyncEngine. */
-  sync: { save(change: ItemChangeInput): Promise<LocalItem> };
+  items: () => Promise<{ ofKind(kind: string): Promise<LocalItem[]>; get(itemId: string): Promise<LocalItem | null> }>;
+  /** What saves and removes the subscriptions: the SyncEngine. */
+  sync: {
+    save(change: ItemChangeInput): Promise<LocalItem>;
+    setTrashed(itemId: string, trashedAt: Date | null): Promise<LocalItem | null>;
+    deletePermanently(itemId: string): Promise<PermanentDeletion | null>;
+  };
   /** Refuses an agent device what it may not do (§7): ProjectContentKeys. */
   keys: { requireFullDevice(refusal: string): Promise<void> };
   /** This device's cache of the feeds. */
@@ -250,11 +259,8 @@ export class CalendarSubscriptions {
    */
   refresh(id?: string): Promise<SubscriptionRefresh[]> {
     return this.oneAtATime(async () => {
-      const held = await this.held();
+      const held = id === undefined ? await this.forgetGone() : await this.held();
       const cache = await this.options.feeds();
-      if (id === undefined) {
-        await cache.keepOnly(held.map(({ item }) => item.itemId));
-      }
       const chosen = id === undefined ? held : held.filter(({ item }) => item.itemId === id);
       if (id !== undefined && chosen.length === 0) {
         throw new SubscriptionNotFoundError();
@@ -263,9 +269,55 @@ export class CalendarSubscriptions {
     });
   }
 
-  /** Refreshes the subscriptions this device never fetched: those another device added, once sync brings them. */
+  /**
+   * Removes the subscription `id` (UC-44 steps 1 and 2, FR-CA-13), once the User confirmed: it is deleted at once, put in
+   * the Trash and deleted permanently from there (UC-52), so it is never listed in the Trash nor restorable, and the
+   * deletion is sent at the next sync, which removes it from every other device; its feed is forgotten here at once. It
+   * does not wait for a refresh in flight, which then caches nothing of it. Answers it as it was.
+   * SubscriptionNotFoundError for an `id` no subscription has; AgentDeviceRefusedError on an agent device (§7).
+   */
+  async unsubscribe(id: string): Promise<CalendarSubscription> {
+    await this.options.keys.requireFullDevice(AGENT_CANNOT_USE_CALENDAR);
+    const held = (await this.held()).find(({ item }) => item.itemId === id);
+    if (held === undefined) {
+      throw new SubscriptionNotFoundError();
+    }
+    const cache = await this.options.feeds();
+    const subscription = this.subscriptionOf(held, (await this.cached()).get(id));
+    await this.options.sync.setTrashed(id, this.clock.now());
+    await this.options.sync.deletePermanently(id);
+    this.parsed.delete(id);
+    await cache.forget(id);
+    return subscription;
+  }
+
+  /**
+   * Forgets the feeds of the subscriptions no longer in the vault (UC-44 step 2): removed here, or on another device and
+   * brought by a sync. The refreshes after a sync run it first.
+   */
+  async forgetRemoved(): Promise<void> {
+    await this.oneAtATime(() => this.forgetGone());
+  }
+
+  private async forgetGone(): Promise<Held[]> {
+    const held = await this.held();
+    const kept = new Set(held.map(({ item }) => item.itemId));
+    for (const id of this.parsed.keys()) {
+      if (!kept.has(id)) {
+        this.parsed.delete(id);
+      }
+    }
+    await (await this.options.feeds()).keepOnly([...kept]);
+    return held;
+  }
+
+  /**
+   * Refreshes the subscriptions this device never fetched: those another device added, once sync brings them. The feeds
+   * of those removed meanwhile are forgotten first.
+   */
   refreshNew(): Promise<SubscriptionRefresh[]> {
     return this.oneAtATime(async () => {
+      await this.forgetGone();
       const cache = await this.options.feeds();
       const known = new Set((await cache.all()).map(({ subscriptionId }) => subscriptionId));
       return this.refreshAll(
@@ -278,10 +330,11 @@ export class CalendarSubscriptions {
   /**
    * Refreshes the subscriptions this device never fetched, and those whose last refresh, good or failed, is older than
    * `maxAgeMs`: what a command that does not stay open (the CLI's `mosaic calendar`) runs before it reads them, so a
-   * feed is fetched at most as often as an open app fetches it.
+   * feed is fetched at most as often as an open app fetches it. The feeds of those removed are forgotten first.
    */
   refreshDue(maxAgeMs: number): Promise<SubscriptionRefresh[]> {
     return this.oneAtATime(async () => {
+      await this.forgetGone();
       const cache = await this.options.feeds();
       const since = this.clock.now().getTime() - maxAgeMs;
       const rows = new Map((await cache.all()).map((row) => [row.subscriptionId, row]));
@@ -293,25 +346,53 @@ export class CalendarSubscriptions {
     });
   }
 
+  /**
+   * Fetches each of `chosen` and caches how it went. One removed while it was fetched (UC-44), here or by a sync, caches
+   * nothing: it is checked again before its feed is written, and after, its feed forgotten when it went meanwhile, as
+   * `unsubscribe` forgets it only once it is out of the vault. Answers for those still subscribed.
+   */
   private async refreshAll(chosen: Held[], cache: CalendarFeedCache): Promise<SubscriptionRefresh[]> {
     const errors = new Map<string, Error>();
+    const removed = new Set<string>();
     for (const { item, record } of chosen) {
+      const id = item.itemId;
+      let write: () => Promise<void>;
       try {
         const text = await this.options.source().fetch(record.address);
         const feed = parseFeed(text);
         const now = this.clock.now().getTime();
-        await cache.fetched(item.itemId, text, now);
-        this.parsed.set(item.itemId, { refreshedAt: now, feed });
+        write = async () => {
+          await cache.fetched(id, text, now);
+          this.parsed.set(id, { refreshedAt: now, feed });
+        };
       } catch (error) {
-        errors.set(item.itemId, error instanceof Error ? error : new Error(String(error)));
-        await cache.failed(item.itemId, codeOf(error), this.clock.now().getTime());
+        errors.set(id, error instanceof Error ? error : new Error(String(error)));
+        write = () => cache.failed(id, codeOf(error), this.clock.now().getTime());
+      }
+      if (!(await this.stillHeld(id))) {
+        removed.add(id);
+        continue;
+      }
+      await write();
+      if (!(await this.stillHeld(id))) {
+        removed.add(id);
+        this.parsed.delete(id);
+        await cache.forget(id);
       }
     }
     const cached = await this.cached();
-    return chosen.map((each) => ({
-      subscription: this.subscriptionOf(each, cached.get(each.item.itemId)),
-      error: errors.get(each.item.itemId) ?? null,
-    }));
+    return chosen
+      .filter(({ item }) => !removed.has(item.itemId))
+      .map((each) => ({
+        subscription: this.subscriptionOf(each, cached.get(each.item.itemId)),
+        error: errors.get(each.item.itemId) ?? null,
+      }));
+  }
+
+  /** Whether the subscription `id` is still in the vault, not removed. */
+  private async stillHeld(id: string): Promise<boolean> {
+    const item = await (await this.options.items()).get(id);
+    return item !== null && item.trashedAt === null && item.deleting !== true;
   }
 
   /**

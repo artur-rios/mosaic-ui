@@ -5,7 +5,8 @@ import { calendarFeed } from '../storage/schema';
 
 // The subscribed calendars' feeds on this device (UC-43, §4.13 SubscribedEvent): its own cache, never synced, in the
 // device's records (the browser's SQLite on OPFS for the web version). Each row keeps a subscription's feed as last
-// fetched and how its last refresh went, so a failed refresh keeps the events, marked possibly out of date (AF-05).
+// fetched and how its last refresh went, so a failed refresh keeps the events, marked possibly out of date (AF-05). A
+// subscription removed takes its feed with it (UC-44).
 
 /** A subscription's feed as this device holds it. */
 export interface CachedFeed {
@@ -26,6 +27,8 @@ export interface CalendarFeedCache {
   fetched(subscriptionId: string, text: string, at: number): Promise<void>;
   /** A refresh failed at `at` for `failure`: the feed fetched before stays. */
   failed(subscriptionId: string, failure: string, at: number): Promise<void>;
+  /** Forgets the feed of `subscriptionId`: it was removed (UC-44). */
+  forget(subscriptionId: string): Promise<void>;
   /** Forgets the feeds of every subscription but `kept`. */
   keepOnly(kept: readonly string[]): Promise<void>;
   /** Forgets every feed: at sign-out. */
@@ -53,6 +56,10 @@ export class RecordStoreCalendarFeeds implements CalendarFeedCache {
       .insert(calendarFeed)
       .values({ subscriptionId, failedAt: at, failure })
       .onConflictDoUpdate({ target: calendarFeed.subscriptionId, set: { failedAt: at, failure } });
+  }
+
+  async forget(subscriptionId: string): Promise<void> {
+    await this.store.db.delete(calendarFeed).where(eq(calendarFeed.subscriptionId, subscriptionId));
   }
 
   async keepOnly(kept: readonly string[]): Promise<void> {
