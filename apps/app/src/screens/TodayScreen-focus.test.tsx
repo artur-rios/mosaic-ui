@@ -130,7 +130,7 @@ describe('TodayScreen with Pomodoro (UC-45)', () => {
     expect(await screen.findByRole('timer', { name: 'Time left' })).toBeTruthy();
   });
 
-  it('given work items due and planned, when ▶ is pressed on one, then a session for it starts; suggestions have none', async () => {
+  it('given work items due and planned, when ▶ is pressed on one, then a session for it starts', async () => {
     // Arrange
     const { starts } = show();
 
@@ -148,9 +148,21 @@ describe('TodayScreen with Pomodoro (UC-45)', () => {
         name: 'Focus on: Call mum',
       }),
     ).toBeTruthy();
-    expect(
-      within(screen.getByRole('region', { name: 'Suggestions' })).queryByRole('button', { name: /^Focus on/u }),
-    ).toBeNull();
+  });
+
+  it('given a suggested task, when ▶ is pressed on it, then a session for it starts (FR-TD-09)', async () => {
+    // Arrange
+    const { starts } = show();
+
+    // Act
+    await userEvent.click(
+      within(screen.getByRole('region', { name: 'Suggestions' })).getByRole('button', {
+        name: 'Focus on: Paint the hall',
+      }),
+    );
+
+    // Assert
+    expect(starts).toEqual([{ workItemId: 't3' }]);
   });
 
   it('given the links, when Pomodoro is followed, then the Pomodoro view opens (FR-TD-08)', async () => {

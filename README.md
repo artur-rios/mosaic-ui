@@ -294,8 +294,8 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   dropped (FR-SY-27 and FR-SY-28 do not keep it), and a device that finds it in the Trash, removed elsewhere while the
   deletion was on its way, takes it as removed. A refresh in flight for it caches nothing of it.
 - Starting a Pomodoro session (UC-45, FR-PO-01 to FR-PO-04, FR-TD-08, FR-TD-09): Focus, beside the dashboard's heading,
-  starts a focus session on its own in one press, and ▶ on each task due today or planned for today starts one for it
-  (the suggestions have none, not being on today yet); the dashboard's links lead to the Pomodoro view (`/pomodoro`),
+  starts a focus session on its own in one press, and ▶ on each task the dashboard lists, due today, planned for today
+  or suggested, starts one for it; the dashboard's links lead to the Pomodoro view (`/pomodoro`),
   which has Focus and today's due and planned tasks, each with ▶. The session runs for the focus length of the Pomodoro
   settings, 25 minutes until UC-49 lets them change (short and long breaks of 5 and 15 minutes, a long break every 4).
   It is a synced, encrypted item, merged field by field (§4.14: its kind, work item, start, end, state, and the device
