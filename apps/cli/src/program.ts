@@ -27,6 +27,14 @@ import { formatSignOut, signOut, type SignOutOptions } from './commands/sign-out
 import { addToToday, formatToday, formatTodayChanged, removeFromToday, today } from './commands/today';
 import { calendar, formatCalendar } from './commands/calendar';
 import {
+  formatSubscribed,
+  formatSubscriptions,
+  formatSubscriptionsRefreshed,
+  refreshSubscriptions,
+  subscribe,
+  subscriptions,
+} from './commands/calendar-subscriptions';
+import {
   addEvent,
   deleteEvent,
   editEvent,
@@ -534,10 +542,10 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
       output.result(await removeFromToday(services, warnOf, { task: given }), formatTodayChanged);
     });
 
-  program
+  const calendarCommand = program
     .command('calendar')
     .description(
-      "what is on the calendar, day by day, after one sync: the work items with a due date and the events' occurrences (UC-40, UC-41)",
+      "what is on the calendar, day by day, after one sync: the work items with a due date, the events' occurrences and the subscribed calendars' (UC-40, UC-41, UC-43)",
     )
     .option('--from <date>', "the first day, YYYY-MM-DD (default: today, by this computer's calendar)")
     .option('--to <date>', 'the last day, YYYY-MM-DD, included (default: 7 days after the first)')
@@ -548,15 +556,19 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         'It prints, under each day that has any, the work items due that day, from every project, the Inbox included,',
         'done ones marked "done": each with the first 8 characters of its id, its due time or "all day", and its project',
         "key; and the events starting that day, a repeating one's occurrences each on its day, with their times from start",
-        'to end and "event" for a kind: those taking the whole day first, then by time. The range is today through the next 7 days unless --from',
+        'to end and "event" for a kind; and the subscribed calendars\' events, read-only, their calendar\'s name for a kind:',
+        'those taking the whole day first, then by time. The range is today through the next 7 days unless --from',
         'and --to say otherwise. It syncs once first; unreachable, it lists them as this device last synced them, a',
-        'warning saying so. A day that is not one, or a range ending before it starts, is refused, exit 2.',
+        'warning saying so. A subscribed calendar not fetched on this computer, or last refreshed more than 30 minutes',
+        'ago, is fetched first; one that cannot be keeps the events fetched before, a warning saying they may be out of',
+        'date. A day that is not one, or a range ending before it starts, is refused, exit 2.',
         '',
         'With --json it answers {from, to, entries}: each entry with its kind, "work-item" for a work item, its id, title,',
         'project {id, key, name}, date, time (HH:MM or null) and done; "event" for an event, its id, title, date, time,',
         "start, end (YYYY-MM-DDTHH:MM±HH:MM, or the day all day), allDay and place, and for a repeating one's occurrence,",
-        'occurrence: its original start, which `mosaic event --occurrence` takes. An agent device is refused: the',
-        "calendar is a full device's.",
+        'occurrence: its original start, which `mosaic event --occurrence` takes; "subscribed-event" for a subscribed',
+        "calendar's, its id (the event's UID), title, date, time, start, end, allDay, place, description, occurrence for",
+        "a repeating one, and subscription {id, name}. An agent device is refused: the calendar is a full device's.",
         '',
         'Examples:',
         '  mosaic calendar',
@@ -565,6 +577,93 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     )
     .action(async (options: { from?: string; to?: string }) => {
       output.result(await calendar(services, warnOf, options), formatCalendar);
+    });
+
+  const subscriptionHelp = [
+    "A subscribed calendar is read-only: its events show on the calendar in its color, from this computer's copy of",
+    'it, which `mosaic calendar` and `mosaic calendar refresh` fetch again. The CLI fetches it directly from its',
+    'provider, as the installed apps do: at most 10 MB, within 20 seconds and 3 redirects. Its address is private: it',
+    "syncs to the account's devices encrypted, and is printed only with `mosaic calendar subscriptions --show-address`.",
+    "An agent device is refused, exit 8: the calendar is a full device's.",
+  ];
+
+  calendarCommand
+    .command('subscribe')
+    .description('subscribe to a calendar by its iCalendar address, read-only, then sync once to upload it (UC-43)')
+    .requiredOption('--name <name>', 'its name on the calendar: 1 to 100 characters')
+    .requiredOption('--address <url>', 'its private iCalendar address, https:// (or http://), as its provider gives it')
+    .option(
+      '--color <name>',
+      'its color: blue, green, gold, orange, red, pink, brown, indigo (default: the first unused)',
+    )
+    .addHelpText(
+      'after',
+      [
+        '',
+        ...subscriptionHelp,
+        'The calendar is fetched and read first: an address that cannot be reached, answers an error or is not a',
+        'calendar subscribes nothing, saying why: exit 6 when it cannot be reached or did not answer in time, 8 when it',
+        'answered something Mosaic does not take. An empty or long name, a color not of the palette or an address that',
+        'is not http(s) is refused, exit 2; a webcal:// address is its https:// one, written for other apps.',
+        '',
+        'The colors: blue, green, gold, orange, red, pink, brown, indigo.',
+        '',
+        'Examples:',
+        '  mosaic calendar subscribe --name Team --address https://calendar.example/private-3f2a/basic.ics',
+        '  mosaic calendar subscribe --name Holidays --address https://calendar.example/holidays.ics --color gold --json',
+        '',
+      ].join('\n'),
+    )
+    .action(async (options: { name: string; address: string; color?: string }) => {
+      output.result(await subscribe(services, warnOf, options), formatSubscribed);
+    });
+
+  calendarCommand
+    .command('subscriptions')
+    .description('list the subscribed calendars after one sync, and when this computer last fetched each (UC-43)')
+    .option('--show-address', 'print each private address too')
+    .addHelpText(
+      'after',
+      [
+        '',
+        ...subscriptionHelp,
+        'With --json: {subscriptions: [{id, name, color, fetched, refreshedAt, outOfDate, failure}]}, and address with',
+        '--show-address. outOfDate says its last refresh failed, and its events may be out of date.',
+        '',
+        'Examples:',
+        '  mosaic calendar subscriptions',
+        '  mosaic calendar subscriptions --show-address --json',
+        '',
+      ].join('\n'),
+    )
+    .action(async (options: { showAddress?: boolean }) => {
+      output.result(await subscriptions(services, warnOf, options), formatSubscriptions);
+    });
+
+  calendarCommand
+    .command('refresh')
+    .description('fetch the subscribed calendars again after one sync, or the one given (UC-43)')
+    .argument('[subscription]', 'the subscribed calendar: its name, its id or the start of it (default: all)')
+    .addHelpText(
+      'after',
+      [
+        '',
+        ...subscriptionHelp,
+        'A calendar that cannot be fetched keeps the events fetched before, marked possibly out of date, a warning',
+        'saying so; the one given that cannot be fails, saying why. With --json: {refreshed: [{subscription, error}]},',
+        'the error {code, message} or null.',
+        '',
+        'Examples:',
+        '  mosaic calendar refresh',
+        '  mosaic calendar refresh Team --json',
+        '',
+      ].join('\n'),
+    )
+    .action(async (given: string | undefined) => {
+      output.result(
+        await refreshSubscriptions(services, warnOf, given === undefined ? {} : { subscription: given }),
+        formatSubscriptionsRefreshed,
+      );
     });
 
   const event = program

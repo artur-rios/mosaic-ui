@@ -40,6 +40,10 @@ export function createFakeServices(overrides: Partial<Services> = {}): Services 
     },
     drawingImages: { render: () => Promise.reject(new Error('An image was drawn.')) },
     outputFiles: { write: () => Promise.reject(new Error('A file was written.')) },
+    feedSource: () => ({
+      throughServer: false,
+      fetch: () => Promise.reject(new Error('A calendar feed was fetched.')),
+    }),
     async openDataFolder() {
       const { store, close } = await createMemoryRecordStore();
       return {

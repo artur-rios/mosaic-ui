@@ -2,16 +2,19 @@ import {
   AgentDeviceRefusedError,
   AgentKeyStore,
   CalendarDateInvalidError,
+  CalendarFeedError,
   CalendarRangeInvalidError,
   DeviceSessionStore,
   loadOrCreateDeviceKeys,
   localDate,
+  RecordStoreCalendarFeeds,
   RemoteUnavailableError,
   SessionEndedError,
   shiftDate,
   VaultKeyStore,
   VaultLockedError,
   type AccountDevice,
+  type CalendarFeedSource,
 } from '@mosaic/core';
 import {
   createMemoryRecordStore,
@@ -27,6 +30,7 @@ import { exitCodeFor } from '../output';
 import type { Terminal } from '../platform/terminal';
 import { createFakeServices } from '../testing';
 import { calendar, formatCalendar, type CalendarReport } from './calendar';
+import { subscribe } from './calendar-subscriptions';
 import { createProject, makeInbox } from './project';
 import { completeTask, createTask, deleteTask } from './task';
 
@@ -62,7 +66,7 @@ function listed(id: string, signingPublicKey: Uint8Array, agent: boolean): Accou
 /** A device of `vault`: a session, the vault's keys (or an agent's), its records, vault folder and Trash area. */
 async function deviceOf(
   vault: UnlockedVault,
-  { agent = false, terminal }: { agent?: boolean; terminal?: Terminal } = {},
+  { agent = false, terminal, source }: { agent?: boolean; terminal?: Terminal; source?: CalendarFeedSource } = {},
 ) {
   const id = crypto.randomUUID();
   const storage = new MemorySecureStorage();
@@ -104,6 +108,7 @@ async function deviceOf(
     ...base,
     noteInput: { ...base.noteInput, readFile },
     ...(terminal === undefined ? {} : { terminal }),
+    ...(source === undefined ? {} : { feedSource: () => source }),
   };
   return { storage, services, folder };
 }
@@ -298,6 +303,92 @@ describe('mosaic calendar (UC-40)', () => {
     // Assert
     expect(error).toBeInstanceOf(VaultLockedError);
     expect(exitCodeFor((error as { code: string }).code)).toBe(8);
+  });
+});
+
+describe('mosaic calendar with subscribed calendars (UC-43, FR-CA-09)', () => {
+  const ADDRESS = 'https://calendar.example/team.ics';
+  const day = (date: string) => date.replaceAll('-', '');
+
+  function teamFeed(title: string): string {
+    return [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//Example//EN',
+      'BEGIN:VEVENT',
+      'UID:review@example',
+      'DTSTAMP:20261201T000000Z',
+      `DTSTART:${day(TOMORROW)}T150000`,
+      `DTEND:${day(TOMORROW)}T163000`,
+      `SUMMARY:${title}`,
+      'LOCATION:Room 4',
+      'DESCRIPTION:Bring <b>notes</b>',
+      'END:VEVENT',
+      'END:VCALENDAR',
+      '',
+    ].join('\r\n');
+  }
+
+  function provider() {
+    const state = { text: teamFeed('Review'), failure: null as Error | null, fetched: 0 };
+    const source: CalendarFeedSource = {
+      throughServer: false,
+      fetch: () => {
+        state.fetched += 1;
+        return state.failure === null ? Promise.resolve(state.text) : Promise.reject(state.failure);
+      },
+    };
+    return { state, source };
+  }
+
+  it('given a subscribed calendar, when run, then its events are entries of their own kind with their calendar, read without fetching again while fresh', async () => {
+    // Arrange
+    const vault = await unlockedVault();
+    const feeds = provider();
+    const cli = await deviceOf(vault, { source: feeds.source });
+    const { subscription } = await subscribe(cli.services, quiet, { name: 'Team', address: ADDRESS });
+
+    // Act
+    const report = await calendar(cli.services, quiet, {});
+
+    // Assert
+    expect(feeds.state.fetched).toBe(1);
+    expect(report.entries).toEqual([
+      {
+        kind: 'subscribed-event',
+        id: 'review@example',
+        title: 'Review',
+        date: TOMORROW,
+        time: '15:00',
+        start: expect.stringMatching(new RegExp(`^${TOMORROW}T15:00[+-]\\d{2}:\\d{2}$`, 'u')) as unknown,
+        end: expect.stringMatching(new RegExp(`^${TOMORROW}T16:30[+-]\\d{2}:\\d{2}$`, 'u')) as unknown,
+        allDay: false,
+        place: 'Room 4',
+        description: 'Bring <b>notes</b>',
+        subscription: { id: subscription.id, name: 'Team' },
+      },
+    ]);
+    expect(formatCalendar(report)).toMatch(/15:00–16:30\s+Team\s+Review \(Room 4\)$/u);
+  });
+
+  it('given a subscription fetched long ago whose refresh fails, when run, then its events show as fetched, a warning saying they may be out of date', async () => {
+    // Arrange
+    const vault = await unlockedVault();
+    const feeds = provider();
+    const cli = await deviceOf(vault, { source: feeds.source });
+    const { subscription } = await subscribe(cli.services, quiet, { name: 'Team', address: ADDRESS });
+    const { store } = await cli.services.openDataFolder();
+    await new RecordStoreCalendarFeeds(store).fetched(subscription.id, teamFeed('Review'), Date.now() - 3_600_000);
+    feeds.state.failure = new CalendarFeedError('unreachable');
+    const warnings: string[] = [];
+
+    // Act
+    const report = await calendar(cli.services, (code) => warnings.push(code), {});
+
+    // Assert
+    expect(feeds.state.fetched).toBe(2);
+    expect(report.entries.map(({ title }) => title)).toEqual(['Review']);
+    expect(warnings).toEqual(['calendar-subscription-out-of-date']);
   });
 });
 

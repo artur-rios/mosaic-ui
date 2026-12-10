@@ -188,6 +188,23 @@ const CODE_EXIT: Readonly<Record<string, number>> = {
   'event-not-found': EXIT_CODES.usage,
   'event-ambiguous': EXIT_CODES.usage,
   'event-occurrence-not-found': EXIT_CODES.usage,
+  // The subscribed calendars (UC-43): what the User gave is wrong, exit 2; the calendar's server could not be reached or
+  // did not answer in time, exit 6; it answered something Mosaic does not take, exit 8.
+  'subscription-name-required': EXIT_CODES.usage,
+  'subscription-name-too-long': EXIT_CODES.usage,
+  'calendar-color-invalid': EXIT_CODES.usage,
+  'subscription-not-found': EXIT_CODES.usage,
+  'subscription-ambiguous': EXIT_CODES.usage,
+  'calendar-feed-address-invalid': EXIT_CODES.usage,
+  'calendar-feed-unreachable': EXIT_CODES.remoteUnreachable,
+  'calendar-feed-too-slow': EXIT_CODES.remoteUnreachable,
+  'calendar-feed-address-not-public': EXIT_CODES.remoteRefused,
+  'calendar-feed-error-status': EXIT_CODES.remoteRefused,
+  'calendar-feed-too-many-redirects': EXIT_CODES.remoteRefused,
+  'calendar-feed-too-large': EXIT_CODES.remoteRefused,
+  'calendar-feed-rate-limited': EXIT_CODES.remoteRefused,
+  'calendar-feed-not-calendar': EXIT_CODES.remoteRefused,
+  'calendar-feed-too-many-events': EXIT_CODES.remoteRefused,
   'remote-content-key-taken': EXIT_CODES.remoteRefused,
 };
 

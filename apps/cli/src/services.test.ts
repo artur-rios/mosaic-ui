@@ -233,6 +233,31 @@ describe('createNodeServices', () => {
     expect(urls).toEqual(['http://localhost:8080/api/auth/2fa/challenge/resend']);
   });
 
+  it('given a subscribed calendar, when its feed is fetched, then it comes straight from its provider, not through the server (UC-43)', async () => {
+    // Arrange
+    const asked: { url: string; redirect: string | undefined }[] = [];
+    const fetch: FetchLike = (url, init) => {
+      asked.push({ url, redirect: init.redirect });
+      return Promise.resolve(new Response('BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n'));
+    };
+    const { services: node } = await services({
+      env: {
+        MOSAIC_CLI_DATA_DIR: join(await temporaryFolder(), 'data'),
+        MOSAIC_CLI_SERVER_URL: 'http://localhost:8080',
+      },
+      fetch,
+    });
+
+    // Act
+    const source = node.feedSource();
+    const text = await source.fetch('https://calendar.example/team.ics');
+
+    // Assert
+    expect(source.throughServer).toBe(false);
+    expect(text).toContain('BEGIN:VCALENDAR');
+    expect(asked).toEqual([{ url: 'https://calendar.example/team.ics', redirect: 'manual' }]);
+  });
+
   it('given MOSAIC_CLI_SERVER_URL, when a password reset is asked for, then it goes to that server (UC-04)', async () => {
     // Arrange
     const urls: string[] = [];

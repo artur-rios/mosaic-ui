@@ -1,4 +1,4 @@
-import { RecordStoreSyncItems, type RecordStore } from '@mosaic/core';
+import { RecordStoreCalendarFeeds, RecordStoreSyncItems, type RecordStore } from '@mosaic/core';
 import { createMemoryRecordStore, MemoryVaultStore } from '@mosaic/core/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -62,6 +62,19 @@ describe('forgetAccount', () => {
     // Assert
     expect(await items.all()).toEqual([]);
     expect(await items.cursor()).toBeNull();
+  });
+
+  it('given subscribed calendars fetched on this computer, when the account is forgotten, then their feeds go with it (UC-43)', async () => {
+    // Arrange
+    const { store, services } = await servicesOver();
+    const feeds = new RecordStoreCalendarFeeds(store);
+    await feeds.fetched('subscription', 'BEGIN:VCALENDAR', 1);
+
+    // Act
+    await forgetAccount(services);
+
+    // Assert
+    expect(await feeds.all()).toEqual([]);
   });
 
   it('given files in the Trash area, when the account is forgotten, then they go with the sync records (UC-50)', async () => {
