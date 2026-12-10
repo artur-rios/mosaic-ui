@@ -283,6 +283,14 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   reach other sites, so it fetches them through the server's pass-through (mosaic-api's `POST /api/calendar-feed`,
   which fetches public addresses only, 60 times an hour per account), and its form says first that the server sees the
   calendar on its way and keeps neither. Without a server, the web version cannot fetch any (AF-06).
+- Removing a subscription (UC-44, FR-CA-13): each subscribed calendar in Subscribed calendars has a Remove, which asks
+  first, naming it and saying it is not kept in the Trash; Cancel or Escape changes nothing (AF-01). Removing it
+  deletes it at once (the owner's decision of 2026-12-10): it goes through the Trash straight to its permanent deletion
+  (UC-52), so it is never listed there and cannot be restored, and its events leave the calendar in every view at once,
+  this device's copy of its feed deleted with them. Sync deletes it on the other devices, which drop it and delete
+  their copy of its feed; its removal wins over a rename or color change another device had not synced yet, which is
+  dropped (FR-SY-27 and FR-SY-28 do not keep it), and a device that finds it in the Trash, removed elsewhere while the
+  deletion was on its way, takes it as removed. A refresh in flight for it caches nothing of it.
 - The Inbox (FR-PJ-03): every vault has one, a normal project named Inbox with the key `inbox`, the columns To do,
   Doing and Done and a Board view, listed first. It can be renamed and given another key, but no other project can
   take the name Inbox or the key `inbox`, even then, and the Inbox can take them back. The device that creates the
@@ -380,6 +388,7 @@ mosaic calendar --from 2026-12-01 --to 2026-12-31 --json
 mosaic calendar subscribe --name Team --address https://calendar.example/private-3f2a/basic.ics --color green
 mosaic calendar subscriptions --show-address
 mosaic calendar refresh Team --json
+mosaic calendar unsubscribe Team --yes --json
 mosaic event add Standup --start 2027-01-04T09:00 --end 2027-01-04T09:15 --remind 10m
 mosaic event add Gym --start 2027-01-04T18:00 --repeat weekly --on mon,wed --until 2027-03-01
 mosaic event edit 3f2a --occurrence 2027-01-11T09:00 --this --start 2027-01-11T10:00 --end 2027-01-11T10:15
@@ -497,6 +506,7 @@ decrypts and merges it, and uploads this device's waiting changes, encrypted and
 reached it exits 6 and the changes wait for the next sync; a full quota (`quota-exceeded`), an item past the item
 limit (`item-too-large`), a server that needs a subscription (`subscription-required`: a hosted server with payments
 on refuses every upload until billing exists) or a locked vault (`vault-locked`) exit 8, and an ended session 7.
+It deletes this computer's copy of the feeds of subscribed calendars the sync removed (UC-44).
 `mosaic sync status` reports, from the data folder alone, how many
 items it holds, how many changes wait and which uploads were refused, and why (`--json`:
 `{"items","pending","rejected","failures":[{"itemId","name","reason"}]}`).
@@ -792,6 +802,15 @@ time exits 6 (`calendar-feed-unreachable`, `calendar-feed-too-slow`), one that a
 is too large or is not a calendar exits 8 (`calendar-feed-error-status`, `calendar-feed-too-many-redirects`,
 `calendar-feed-too-large`, `calendar-feed-not-calendar`); nothing is saved then. An agent device is refused
 (`agent-device-refused`, exit 8).
+
+`mosaic calendar unsubscribe <subscription>` removes a subscribed calendar (UC-44), given by name, id or the start of
+it, after one sync: at a terminal it asks first, and anything but yes changes nothing (`subscription-removal-cancelled`,
+exit 1); without a terminal, or with `--no-input`, it needs `--yes` and otherwise exits 2. It is deleted at once, not
+kept in the Trash and not restorable, its events and this computer's copy of its feed with it, and one sync sends the
+deletion (`--json`: `{"subscription":{"id","name","color","fetched","refreshedAt","outOfDate","failure"},"synced"}`,
+`synced` false, with a `sync-pending` warning, when the removal waits for the next sync). Every other device removes
+it at its next sync, even one that renamed it meanwhile. An unknown subscription exits 2 (`subscription-not-found`); an
+agent device is refused (`agent-device-refused`, exit 8).
 
 `mosaic event add <title>` adds an event (UC-41) with the app form's options as flags: `--start` and `--end`
 (YYYY-MM-DDTHH:MM on this computer's clock; without `--end`, an hour) or `--date` for an all-day one, `--place`,
