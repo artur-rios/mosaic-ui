@@ -33,8 +33,9 @@ export class TauriNotifier implements Notifier {
 }
 
 /**
- * Android's reminders (UC-41 step 2): each scheduled with the system at its time, once, even while the device is idle,
- * so it shows while the app is closed. Without the exact-alarm permission Android may show it a few minutes late.
+ * Android's scheduled notifications: an event's reminders (UC-41 step 2) and a Pomodoro session's end (UC-45), each
+ * scheduled with the system at its time, once, even while the device is idle, so it shows while the app is closed. The
+ * manifest declares the exact-alarm permission (the owner's decision of 2026-12-10), so each rings on time.
  */
 export class TauriReminderScheduler implements ReminderScheduler {
   constructor(private readonly plugin: NotificationPlugin) {}

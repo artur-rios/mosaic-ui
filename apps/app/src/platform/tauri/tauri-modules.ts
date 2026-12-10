@@ -38,7 +38,10 @@ export function loadTauriModules(preferences: PreferenceStorage): TauriModules {
       requestPermission,
       sendNotification,
       cancel,
-      // Once, and even while the device is idle: Android otherwise holds it until the device wakes.
+      // Once, and even while the device is idle: Android otherwise holds it until the device wakes. With the exact-alarm
+      // permission the manifest declares (UC-45: a session's end rings on time), the plugin makes it an exact alarm,
+      // setExactAndAllowWhileIdle: the end of a Pomodoro session and, since the plugin offers no other, an event's
+      // reminders (the owner's decision of 2026-12-10).
       scheduleAt: (at) => Schedule.at(at, false, true),
     },
     fetch: (url, init) => fetch(url, init),
