@@ -1,10 +1,19 @@
-import { shiftDate, type CalendarEntry, type CalendarEventEntry, type CalendarWorkItem } from '@mosaic/core';
 import {
+  isReschedulable,
+  shiftDate,
+  type CalendarEntry,
+  type CalendarEventEntry,
+  type CalendarWorkItem,
+} from '@mosaic/core';
+import {
+  useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
+  type DragEvent,
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
@@ -42,6 +51,47 @@ const STEP_NAMES: Record<CalendarView, string> = { month: 'month', week: 'week',
  * comes with UC-61), an event of Mosaic's an event (UC-41); UC-43 names its own here.
  */
 const KIND_NAMES: Record<CalendarEntry['kind'], string> = { 'work-item': 'Task', event: 'Event' };
+
+/** The kind of data a work item's entry carries while dragged to another day (UC-42): its key among the entries. */
+const DRAGGED_ENTRY = 'application/x-mosaic-calendar-entry';
+
+/** How many days Alt and each arrow key move a focused work item (UC-42): a day left and right, a week up and down. */
+const ENTRY_MOVES: Readonly<Record<string, number>> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 };
+
+/** The keys that move a focused work item, as `aria-keyshortcuts` names them. */
+const ENTRY_MOVE_KEYS = 'Alt+ArrowLeft Alt+ArrowRight Alt+ArrowUp Alt+ArrowDown';
+
+/**
+ * Moving work items to another day (UC-42, FR-CA-07): by dragging an entry onto a day, or by Alt and the arrow keys on a
+ * focused one, which `hint`, the id of the calendar's one hint, says; `focus` names the entry that takes the focus back
+ * once moved, until `onFocused`.
+ */
+interface EntryMoves {
+  hint: string;
+  onMove: (entry: CalendarWorkItem, days: number) => void;
+  onDrop: (key: string, date: string) => void;
+  focus: string | null;
+  onFocused: () => void;
+}
+
+/** What makes a day of a view a place to drop a work item on (UC-42): any part of it, its time slots and all-day row too. */
+function dropTarget(day: string, moves: EntryMoves) {
+  return {
+    onDragOver: (event: DragEvent) => {
+      if (event.dataTransfer.types.includes(DRAGGED_ENTRY)) {
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+      }
+    },
+    onDrop: (event: DragEvent) => {
+      const key = event.dataTransfer.getData(DRAGGED_ENTRY);
+      if (key !== '') {
+        event.preventDefault();
+        moves.onDrop(key, day);
+      }
+    },
+  };
+}
 
 /** Where following an entry goes (AF-02): a work item opens in its dialog on its board (UC-33; an issue's, UC-62). */
 function pathOf(entry: CalendarWorkItem): string {
@@ -84,40 +134,81 @@ type OpenEvent = ((entry: CalendarEventEntry) => void) | null;
 
 /**
  * An entry of the calendar, in its kind's color: a work item's fixed color, muted and struck through when done, the
- * whole a link to it, its time when `withTime`, its title and its project; an event in the event color, a button that
- * opens it, its times when `withTime`, its title and its place (UC-41).
+ * whole a link to it, its time when `withTime`, its title and its project, moved to another day by `moves` (UC-42); an
+ * event in the event color, a button that opens it, its times when `withTime`, its title and its place (UC-41), which
+ * does not move. Every other kind is added here, not moving either: only a work item does (AF-01).
  */
 function EntryLink({
   entry,
   withTime,
   onOpenEvent,
+  moves,
 }: {
   entry: CalendarEntry;
   withTime: boolean;
   onOpenEvent: OpenEvent;
+  moves: EntryMoves;
 }) {
-  if (entry.kind === 'event') {
-    return (
-      <button
-        type="button"
-        className="calendar-entry calendar-entry-event"
-        aria-label={entryLabel(entry)}
-        disabled={onOpenEvent === null}
-        onClick={() => {
-          onOpenEvent?.(entry);
-        }}
-      >
-        {withTime ? (
-          <span className="calendar-entry-time">{entry.time === null ? 'All day' : eventTimes(entry)}</span>
-        ) : null}
-        <span className="calendar-entry-title">{entry.title}</span>
-        {entry.place === null ? null : <span className="calendar-entry-project">{entry.place}</span>}
-      </button>
-    );
+  if (isReschedulable(entry)) {
+    return <WorkItemLink entry={entry} withTime={withTime} moves={moves} />;
   }
+  return (
+    <button
+      type="button"
+      className="calendar-entry calendar-entry-event"
+      aria-label={entryLabel(entry)}
+      disabled={onOpenEvent === null}
+      onClick={() => {
+        onOpenEvent?.(entry);
+      }}
+    >
+      {withTime ? (
+        <span className="calendar-entry-time">{entry.time === null ? 'All day' : eventTimes(entry)}</span>
+      ) : null}
+      <span className="calendar-entry-title">{entry.title}</span>
+      {entry.place === null ? null : <span className="calendar-entry-project">{entry.place}</span>}
+    </button>
+  );
+}
+
+/**
+ * A work item's entry (UC-40): a link to it, dragged onto another day carrying its key, or moved by Alt and an arrow key
+ * while focused (UC-42); it takes the focus back when `moves.focus` names it, after a move took it to another day.
+ */
+function WorkItemLink({ entry, withTime, moves }: { entry: CalendarWorkItem; withTime: boolean; moves: EntryMoves }) {
+  const link = useRef<HTMLAnchorElement>(null);
+  const key = entryKey(entry);
+  const focused = moves.focus === key;
+  const { onFocused } = moves;
+  useEffect(() => {
+    if (focused) {
+      link.current?.focus();
+      onFocused();
+    }
+  }, [focused, onFocused]);
   const classes = ['calendar-entry', `calendar-entry-${entry.kind}`, ...(entry.done ? ['calendar-entry-done'] : [])];
   return (
-    <Link to={pathOf(entry)} className={classes.join(' ')} aria-label={entryLabel(entry)}>
+    <Link
+      ref={link}
+      to={pathOf(entry)}
+      className={classes.join(' ')}
+      aria-label={entryLabel(entry)}
+      aria-keyshortcuts={ENTRY_MOVE_KEYS}
+      aria-describedby={moves.hint}
+      draggable
+      onDragStart={(event) => {
+        event.dataTransfer.setData(DRAGGED_ENTRY, key);
+        event.dataTransfer.effectAllowed = 'move';
+      }}
+      onKeyDown={(event) => {
+        const days = ENTRY_MOVES[event.key];
+        if (days === undefined || !event.altKey || event.ctrlKey || event.metaKey) {
+          return;
+        }
+        event.preventDefault();
+        moves.onMove(entry, days);
+      }}
+    >
       {withTime ? <span className="calendar-entry-time">{entry.time ?? 'All day'}</span> : null}
       {entry.done ? (
         <span className="calendar-entry-mark" aria-hidden="true">
@@ -161,6 +252,8 @@ interface ViewProps {
   onOpenEvent: OpenEvent;
   /** Starts a new event on a day, at a time or all day (UC-41 step 1); null without events here. */
   onNewEvent: ((date: string, time: string | null) => void) | null;
+  /** Moving work items to another day (UC-42). */
+  moves: EntryMoves;
 }
 
 /**
@@ -177,6 +270,7 @@ function MonthView({
   onOpenDay,
   onOpenEvent,
   onNewEvent,
+  moves,
 }: ViewProps) {
   const weeks = monthWeeks(date);
   const month = date.slice(0, 7);
@@ -226,6 +320,7 @@ function MonthView({
                       onNewEvent?.(day, null);
                     }
                   }}
+                  {...dropTarget(day, moves)}
                 >
                   <span className="calendar-day-number" aria-hidden="true">
                     {Number(day.slice(8))}
@@ -234,7 +329,7 @@ function MonthView({
                     <ul className="calendar-entries">
                       {shown.map((entry) => (
                         <li key={entryKey(entry)}>
-                          <EntryLink entry={entry} withTime={false} onOpenEvent={onOpenEvent} />
+                          <EntryLink entry={entry} withTime={false} onOpenEvent={onOpenEvent} moves={moves} />
                         </li>
                       ))}
                     </ul>
@@ -311,6 +406,7 @@ function TimeGridView({
   onOpenDay,
   onOpenEvent,
   onNewEvent,
+  moves,
 }: ViewProps & { days: string[] }) {
   const scroller = useRef<HTMLDivElement>(null);
   const allDayRows = Math.max(1, ...days.map((day) => (entries.get(day) ?? []).filter((e) => e.time === null).length));
@@ -354,6 +450,7 @@ function TimeGridView({
                     onFocusDay(day);
                   }
                 }}
+                {...dropTarget(day, moves)}
               >
                 <button
                   type="button"
@@ -377,7 +474,7 @@ function TimeGridView({
                 >
                   {allDay.map((entry) => (
                     <li key={entryKey(entry)}>
-                      <EntryLink entry={entry} withTime={false} onOpenEvent={onOpenEvent} />
+                      <EntryLink entry={entry} withTime={false} onOpenEvent={onOpenEvent} moves={moves} />
                     </li>
                   ))}
                 </ul>
@@ -402,7 +499,7 @@ function TimeGridView({
                         width: `${String(100 / lanes)}%`,
                       }}
                     >
-                      <EntryLink entry={item.entry} withTime onOpenEvent={onOpenEvent} />
+                      <EntryLink entry={item.entry} withTime onOpenEvent={onOpenEvent} moves={moves} />
                     </li>
                   ))}
                 </ol>
@@ -427,6 +524,7 @@ function AgendaView({
   onDayKey,
   onFocusDay,
   onOpenEvent,
+  moves,
 }: ViewProps & { days: string[] }) {
   const listed = days.filter((day) => (entries.get(day) ?? []).length > 0);
   if (listed.length === 0) {
@@ -452,6 +550,7 @@ function AgendaView({
                 onFocusDay(day);
               }
             }}
+            {...dropTarget(day, moves)}
           >
             <h3>
               {dayLabel(day)}
@@ -460,7 +559,7 @@ function AgendaView({
             <ul className="calendar-entries">
               {items.map((entry) => (
                 <li key={entryKey(entry)}>
-                  <EntryLink entry={entry} withTime onOpenEvent={onOpenEvent} />
+                  <EntryLink entry={entry} withTime onOpenEvent={onOpenEvent} moves={moves} />
                 </li>
               ))}
             </ul>
@@ -523,6 +622,10 @@ export interface CalendarScreenProps {
  * which "New event", a day's empty space or a time slot also opens for a new one (UC-41 step 1). The subscribed
  * calendars' events (UC-43, AF-01) are added as a kind of entry beside them, in every view at once.
  *
+ * A work item moves to another day (UC-42, FR-CA-07): dragged onto any part of a day, its time slots and all-day row
+ * included, or moved a day by Alt and the left and right arrow keys, a week by Alt and up and down, keeping the focus;
+ * its due time stays, and the calendar says where it went. Only work items move: events do not (AF-01).
+ *
  * The days are a grid (a list in the agenda) that the arrow keys move through, Home and End to the week's ends, Page Up
  * and Page Down to the period before and after, and Enter opens the day. The entries are read when the days are shown,
  * after each sync, and today follows the device's calendar as the dashboard does (UC-38 AF-03).
@@ -535,6 +638,15 @@ export function CalendarScreen({ store, view, date, onNavigate, eventForm }: Cal
   const show = useStore(store, (state) => state.show);
   const checkDay = useStore(store, (state) => state.checkDay);
   const watchDay = useStore(store, (state) => state.watchDay);
+  const reschedule = useStore(store, (state) => state.reschedule);
+  const moved = useStore(store, (state) => state.moved);
+  const moveProblem = useStore(store, (state) => state.moveProblem);
+  const moveHint = useId();
+  /** The work item moved by keyboard, which takes the focus once drawn on its new day (UC-42). */
+  const [movedFocus, setMovedFocus] = useState<string | null>(null);
+  const clearMovedFocus = useCallback(() => {
+    setMovedFocus(null);
+  }, []);
   const shown = date ?? today;
   const { from, to } = periodOf(view, shown);
   const [focused, setFocused] = useState<string | null>(null);
@@ -625,6 +737,30 @@ export function CalendarScreen({ store, view, date, onNavigate, eventForm }: Cal
   }
 
   const events = eventForm?.getState().available === true ? eventForm : null;
+  const moves: EntryMoves = {
+    hint: moveHint,
+    // By keyboard, the work item keeps the focus, on its new day, in the period that shows it.
+    onMove: (entry, by) => {
+      const target = shiftDate(entry.date, by);
+      void reschedule(entry, target).then((done) => {
+        if (!done) {
+          return;
+        }
+        setMovedFocus(entryKey(entry));
+        if (!days.includes(target)) {
+          onNavigate(view, target);
+        }
+      });
+    },
+    onDrop: (key, day) => {
+      const entry = (entries ?? []).find((each) => entryKey(each) === key);
+      if (entry !== undefined && entry.date !== day) {
+        void reschedule(entry, day);
+      }
+    },
+    focus: movedFocus,
+    onFocused: clearMovedFocus,
+  };
   const viewProps: ViewProps = {
     date: shown,
     today,
@@ -647,6 +783,7 @@ export function CalendarScreen({ store, view, date, onNavigate, eventForm }: Cal
         : (day, time) => {
             events.getState().startNew({ date: day, time });
           },
+    moves,
   };
   let content: ReactNode;
   if (view === 'month') {
@@ -727,6 +864,15 @@ export function CalendarScreen({ store, view, date, onNavigate, eventForm }: Cal
         </p>
       )}
       {entries === null && loadProblem === null ? <p role="status">Reading the calendar…</p> : null}
+      {moveProblem === null ? null : <p role="alert">{moveProblem}</p>}
+      {moved === null ? null : (
+        <p role="status" className="calendar-moved">
+          {`Moved “${moved.title}” to ${dayLabel(moved.date)}.`}
+        </p>
+      )}
+      <p id={moveHint} className="visually-hidden">
+        Alt and the arrow keys move a focused task to another day: left and right a day, up and down a week.
+      </p>
       <div ref={body} className={`calendar-body calendar-body-${view}`}>
         {content}
       </div>

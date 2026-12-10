@@ -25,6 +25,11 @@ import { readRecurrence, type Recurrence } from './recurrence';
 //                 planned it, it was added to today for; null, or absent in a record written before work items were
 //                 planned, for none. One field, so two devices planning and unplanning it before they sync keep the
 //                 later change, as with any other field
+//   scheduledFor  a repeating task's occurrence: the day, YYYY-MM-DD, its rule gave it (UC-42 AF-02), set when the
+//                 occurrence is made (UC-36) and kept when it is moved on the calendar to another day, so its next
+//                 occurrence keeps to the schedule; a change of the due date in its form, or of the rule, makes the due
+//                 date the rule's day again. Null, or absent in a record written before occurrences remembered it, when
+//                 the due date is that day. Written with the due date, so a merge keeps them together
 //
 // What a device adds or takes away of a list, on two devices at once, must survive the merge, so each entry of its lists
 // is a field of its own rather than one field holding the list:
@@ -80,6 +85,8 @@ export interface WorkItemRecord {
   recurrence: Recurrence | null;
   /** The day it was added to today for, YYYY-MM-DD; null when it is not planned (§4.11 TodayPlan, UC-39). */
   plannedFor: string | null;
+  /** A repeating task's occurrence: the day its rule gave it, YYYY-MM-DD; null when its due date is that day (UC-42). */
+  scheduledFor: string | null;
 }
 
 const TAG = 'tag:';
@@ -133,6 +140,7 @@ export function workItemValues(record: WorkItemRecord): Record<string, unknown> 
     createdAt: record.createdAt,
     recurrence: record.recurrence,
     plannedFor: record.plannedFor,
+    scheduledFor: record.scheduledFor,
   };
   for (const tag of record.tags) {
     values[tagField(tag)] = tag;
@@ -233,5 +241,6 @@ export function readWorkItemRecord(body: Uint8Array): WorkItemRecord | null {
     subtasks,
     recurrence: kind === 'Task' ? readRecurrence(values.recurrence) : null,
     plannedFor: textOrNull(values.plannedFor),
+    scheduledFor: textOrNull(values.scheduledFor),
   };
 }

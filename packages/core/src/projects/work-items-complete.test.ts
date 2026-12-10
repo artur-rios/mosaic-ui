@@ -437,8 +437,9 @@ describe('the day every N months keeps (UC-35 for UC-36)', () => {
 
     // Assert
     expect(moved.recurrence).toEqual({ ...every(1, 'months'), anchorDay: 31 });
-    expect(await writtenSince(laptop, monthly.id, before.monthly)).toEqual(['dueDate', 'recurrence']);
-    expect(await writtenSince(laptop, weekly.id, before.weekly)).toEqual(['dueDate']);
+    // The day the rule gives the occurrence is its new due date (UC-42 AF-02): the series moved.
+    expect(await writtenSince(laptop, monthly.id, before.monthly)).toEqual(['dueDate', 'recurrence', 'scheduledFor']);
+    expect(await writtenSince(laptop, weekly.id, before.weekly)).toEqual(['dueDate', 'scheduledFor']);
   });
 
   it('given every N months saved without the day it keeps (UC-35), when ticked, then the next keeps the due date’s day from then on', async () => {

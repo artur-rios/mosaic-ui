@@ -307,6 +307,11 @@ export function daysBetween(from: string, to: string): number {
 export interface CompletedOccurrence {
   /** Its due date; null when it has none. */
   dueDate: string | null;
+  /**
+   * The day its rule gave it (UC-42 AF-02), when it was moved on the calendar to another day since; null or absent when
+   * its due date is that day, or in a record written before occurrences remembered it.
+   */
+  scheduledFor?: string | null;
   /** The day it was completed on the device's calendar. */
   completedOn: string;
   /** Today on the device's calendar. */
@@ -314,34 +319,48 @@ export interface CompletedOccurrence {
 }
 
 /**
+ * The first day of `rule`'s schedule on or after `atLeast`, stepping on from `next`, a day of the schedule before it:
+ * days of the week and a day of the month fall on the same days whatever they step from; every N days or weeks steps
+ * whole intervals; every N months steps month by month from the last, so the day it keeps holds, the rule `kept` keeping
+ * it.
+ */
+function onScheduleFrom(rule: Recurrence, next: string, atLeast: string, kept: Recurrence): string {
+  if (!('interval' in rule)) {
+    return firstOccurrence(rule, atLeast);
+  }
+  if (rule.intervalUnit !== 'months') {
+    const step = rule.interval * (rule.intervalUnit === 'weeks' ? 7 : 1);
+    return shiftDate(next, Math.ceil(daysBetween(next, atLeast) / step) * step);
+  }
+  // At most twelve steps a year on.
+  let on = next;
+  while (on < atLeast) {
+    on = nextOccurrence(kept, on);
+  }
+  return on;
+}
+
+/**
  * The due date of the occurrence that follows `done` by `rule` (UC-36 step 3, FR-TK-15). After completion, the day it
  * was completed plus the days (FR-TK-14). On a schedule, the first day the rule allows after its due date, or after the
  * day it was completed when it has none; and when that is before today, an overdue occurrence's, the rule steps on to
- * today or the first day it allows after, so the next occurrence is not born overdue.
+ * today or the first day it allows after, so the next occurrence is not born overdue. An occurrence moved on the
+ * calendar (UC-42 AF-02) keeps to its schedule: the next is the first day the rule allows after both the day it was
+ * scheduled for and its due date, so every 3 days moved a day later stays on its 3-day grid, and a Monday task moved to
+ * Wednesday comes back the next Monday.
  */
 export function followingDueDate(rule: Recurrence, done: CompletedOccurrence): string {
   if ('daysAfterCompletion' in rule) {
     return nextOccurrence(rule, done.completedOn);
   }
-  const next = nextOccurrence(rule, done.dueDate ?? done.completedOn);
-  if (next >= done.today) {
-    return next;
+  const from = done.scheduledFor ?? done.dueDate ?? done.completedOn;
+  // Every N months counts on from the day it keeps, or the day counted from in a rule saved before it kept one.
+  const kept = 'anchorDay' in rule ? rule : anchoredOn(rule, from);
+  let next = nextOccurrence(rule, from);
+  if (done.dueDate !== null && next <= done.dueDate) {
+    next = onScheduleFrom(rule, next, shiftDate(done.dueDate, 1), kept);
   }
-  if (!('interval' in rule)) {
-    // Days of the week and a day of the month fall on the same days whatever they step from.
-    return firstOccurrence(rule, done.today);
-  }
-  if (rule.intervalUnit !== 'months') {
-    const step = rule.interval * (rule.intervalUnit === 'weeks' ? 7 : 1);
-    return shiftDate(next, Math.ceil(daysBetween(next, done.today) / step) * step);
-  }
-  // Month by month, each from the last, so the day kept holds; at most twelve steps a year overdue.
-  const kept = 'anchorDay' in rule ? rule : anchoredOn(rule, done.dueDate ?? done.completedOn);
-  let on = next;
-  while (on < done.today) {
-    on = nextOccurrence(kept, on);
-  }
-  return on;
+  return next >= done.today ? next : onScheduleFrom(rule, next, done.today, kept);
 }
 
 const WEEKDAY_NAMES: Readonly<Record<Weekday, string>> = {

@@ -419,6 +419,61 @@ describe('followingDueDate (UC-36 step 3, FR-TK-15): the due date of the next oc
   });
 });
 
+describe('followingDueDate of an occurrence moved on the calendar (UC-42 AF-02): the rule’s, after both its days', () => {
+  // 2026-12-07 is a Monday.
+  const today = '2026-12-08';
+  const moved = (rule: Recurrence, scheduledFor: string, dueDate: string, on = today) =>
+    followingDueDate(rule, { dueDate, scheduledFor, completedOn: on, today: on });
+
+  it('given every 3 days moved a day later, when completed, then the next is on the original 3-day grid', () => {
+    expect(moved(every(3, 'days'), '2026-12-08', '2026-12-09')).toBe('2026-12-11');
+  });
+
+  it('given every 3 days moved past its next day on the grid, when completed, then the next is the grid’s first day after the move', () => {
+    expect(moved(every(3, 'days'), '2026-12-08', '2026-12-12')).toBe('2026-12-14');
+    expect(moved(every(3, 'days'), '2026-12-08', '2026-12-11')).toBe('2026-12-14');
+  });
+
+  it('given an occurrence moved earlier, when completed, then the next is the rule’s first day after the day it was scheduled for', () => {
+    expect(moved(every(3, 'days'), '2026-12-11', '2026-12-09')).toBe('2026-12-14');
+    expect(moved(weekly('mon'), '2026-12-14', '2026-12-10')).toBe('2026-12-21');
+  });
+
+  it('given a Monday task moved to Wednesday, when completed, then it comes back the next Monday', () => {
+    expect(moved(weekly('mon'), '2026-12-07', '2026-12-09')).toBe('2026-12-14');
+    expect(moved(weekly('mon'), '2026-12-07', '2026-12-14')).toBe('2026-12-21');
+  });
+
+  it('given every 2 weeks or a day of the month moved, when completed, then the next keeps the schedule', () => {
+    expect(moved(every(2, 'weeks'), '2026-12-10', '2026-12-11')).toBe('2026-12-24');
+    expect(moved(monthly(15), '2026-12-15', '2026-12-20')).toBe('2027-01-15');
+  });
+
+  it('given every month keeping the 31st moved into the next month, when completed, then the next keeps the 31st, its last day in a shorter month', () => {
+    expect(moved(anchored(1, 31), '2027-01-31', '2027-02-02', '2027-01-30')).toBe('2027-02-28');
+    expect(moved(anchored(1, 31), '2027-01-31', '2027-03-01', '2027-01-30')).toBe('2027-03-31');
+  });
+
+  it('given every month without the day it keeps (a rule of UC-35) moved, when completed, then it keeps the day it was scheduled for', () => {
+    expect(moved(every(1, 'months'), '2027-01-31', '2027-02-03', '2027-01-30')).toBe('2027-02-28');
+  });
+
+  it('given a moved occurrence overdue, when completed, then the next steps on along the schedule until today or later', () => {
+    expect(moved(every(3, 'days'), '2026-12-01', '2026-12-02')).toBe('2026-12-10');
+    expect(moved(weekly('tue'), '2026-11-03', '2026-11-05')).toBe('2026-12-08');
+  });
+
+  it('given after completion, when a moved occurrence is completed, then the day it was scheduled for changes nothing', () => {
+    expect(moved(after(3), '2026-12-01', '2026-12-05')).toBe('2026-12-11');
+  });
+
+  it('given no day it was scheduled for (an older record), when completed, then the next counts from its due date, as before', () => {
+    expect(
+      followingDueDate(every(3, 'days'), { dueDate: '2026-12-09', scheduledFor: null, completedOn: today, today }),
+    ).toBe('2026-12-12');
+  });
+});
+
 describe('shiftDate and daysBetween (the start date moves with the due date)', () => {
   it('given a date, when shifted by days, then it is that many days on or back, across months and years', () => {
     expect(shiftDate('2026-12-30', 3)).toBe('2027-01-02');

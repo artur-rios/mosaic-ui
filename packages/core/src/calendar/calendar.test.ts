@@ -7,8 +7,11 @@ import type { EventOccurrence } from './events';
 import {
   Calendar,
   CalendarDateInvalidError,
+  CalendarEntryNotMovableError,
   CalendarRangeInvalidError,
   checkCalendarRange,
+  isReschedulable,
+  type CalendarEntry,
   type CalendarOptions,
 } from './calendar';
 
@@ -41,6 +44,10 @@ function options(overrides: Partial<CalendarOptions> = {}) {
           dated('Pay rent', '2026-12-08', '18:00'),
           dated('Fix the tap', '2026-12-09', null, true),
         ]);
+      },
+      rescheduleTask: (id: string, date: string) => {
+        asked.push(`move ${id} to ${date}`);
+        return Promise.resolve({ id, title: 'Pay rent', dueDate: date, dueTime: '18:00', done: false } as Task);
       },
     }),
     clock: new FakeClock(new Date('2026-12-08T23:30:00.000Z')),
@@ -98,6 +105,7 @@ describe('Calendar (UC-40)', () => {
             dated('a late', '2026-12-08', '19:00'),
             dated('early', '2026-12-08', '07:15'),
           ]),
+        rescheduleTask: () => Promise.reject(new Error('no')),
       }),
     });
 
@@ -281,7 +289,10 @@ describe('Calendar (UC-40)', () => {
     };
     const { base } = options({
       timeZone: 'Pacific/Auckland',
-      workItems: () => ({ dueBetween: () => Promise.resolve([]) }),
+      workItems: () => ({
+        dueBetween: () => Promise.resolve([]),
+        rescheduleTask: () => Promise.reject(new Error('no')),
+      }),
       events: () => ({ between: () => Promise.resolve([call]) }),
     });
 
@@ -291,5 +302,75 @@ describe('Calendar (UC-40)', () => {
     // Assert
     expect(entries.map(({ date, time }) => `${date} ${String(time)}`)).toEqual(['2026-12-09 12:30']);
     expect(entries[0]).toMatchObject({ until: '13:00' });
+  });
+});
+
+describe('an entry moved to another day on the calendar (UC-42, FR-CA-07)', () => {
+  const standup: CalendarEntry = {
+    kind: 'event',
+    id: 'e1',
+    title: 'Standup',
+    date: '2026-12-08',
+    time: '09:00',
+    until: '09:30',
+    allDay: false,
+    place: null,
+    occurrence: null,
+    event: {} as EventOccurrence,
+  };
+
+  it('given a work item’s entry, when moved to another day, then its work item moves there and its entry is on that day at its time', async () => {
+    // Arrange
+    const { base, asked } = options();
+    const calendar = new Calendar(base);
+    const [rent] = await calendar.entries('2026-12-08', '2026-12-08');
+    if (rent === undefined) {
+      throw new Error('no entry');
+    }
+
+    // Act
+    const moved = await calendar.reschedule(rent, '2026-12-10');
+
+    // Assert
+    expect(asked).toContain('move id-Pay rent to 2026-12-10');
+    expect(moved).toMatchObject({
+      kind: 'work-item',
+      id: 'id-Pay rent',
+      date: '2026-12-10',
+      time: '18:00',
+      project: HOME,
+    });
+  });
+
+  it('given an event, or an entry of any other kind, when moved, then it is refused and nothing moves (AF-01)', async () => {
+    // Arrange
+    const { base, asked } = options();
+    const calendar = new Calendar(base);
+    // The subscribed events of UC-43, or any kind after them.
+    const subscribed = { ...standup, kind: 'subscribed-event' } as unknown as CalendarEntry;
+
+    // Act
+    const refusals = await Promise.all(
+      [standup, subscribed].map((entry) => calendar.reschedule(entry, '2026-12-10').catch((error: unknown) => error)),
+    );
+
+    // Assert
+    for (const refusal of refusals) {
+      expect(refusal).toBeInstanceOf(CalendarEntryNotMovableError);
+    }
+    expect(asked).toEqual([]);
+  });
+
+  it('given each kind of entry, when asked whether it moves to another day, then only a work item does', async () => {
+    // Arrange
+    const [rent] = await new Calendar(options().base).entries('2026-12-08', '2026-12-08');
+
+    // Act
+    const moves = [rent, standup, { ...standup, kind: 'subscribed-event' } as unknown as CalendarEntry].map((entry) =>
+      entry === undefined ? null : isReschedulable(entry),
+    );
+
+    // Assert
+    expect(moves).toEqual([true, false, false]);
   });
 });

@@ -67,6 +67,14 @@ function calendarStore({
   const checkDay = vi.fn();
   const stopWatching = vi.fn();
   const watchDay = vi.fn(() => stopWatching);
+  // A move puts the entry on its new day and says so, as the store does once the calendar moved it (UC-42).
+  const reschedule = vi.fn<CalendarState['reschedule']>((moved, date) => {
+    store.setState((state) => ({
+      entries: (state.entries ?? []).map((each) => (each === moved ? { ...each, date } : each)),
+      moved: { id: moved.id, title: moved.title, date },
+    }));
+    return Promise.resolve(true);
+  });
   const store = createStore<CalendarState>()(() => ({
     available,
     today,
@@ -78,8 +86,12 @@ function calendarStore({
     watchDay,
     refresh: vi.fn(() => Promise.resolve()),
     forget: vi.fn(),
+    moving: false,
+    moved: null,
+    moveProblem: null,
+    reschedule,
   }));
-  return { store, show, checkDay, watchDay, stopWatching };
+  return { store, show, checkDay, watchDay, stopWatching, reschedule };
 }
 
 /** The calendar's route as the app has it: the view and the day in the address, a move pushed onto the history. */
@@ -771,5 +783,173 @@ describe('CalendarScreen and events (UC-41, FR-CA-02, FR-CA-05)', () => {
 
     // Assert
     expect(screen.queryByRole('button', { name: 'New event' })).toBeNull();
+  });
+});
+
+/** A drag's data, as the browser carries it from dragstart to drop. */
+function dragData() {
+  const data = new Map<string, string>();
+  return {
+    get types() {
+      return [...data.keys()];
+    },
+    setData: (type: string, value: string) => data.set(type, value),
+    getData: (type: string) => data.get(type) ?? '',
+    effectAllowed: 'all',
+    dropEffect: 'none',
+  };
+}
+
+/** Drags `source` onto `target`, as the browser does: dragstart, then dragover and drop on the target. */
+function drag(source: HTMLElement, target: HTMLElement): { accepted: boolean } {
+  const dataTransfer = dragData();
+  fireEvent.dragStart(source, { dataTransfer });
+  const accepted = !fireEvent.dragOver(target, { dataTransfer });
+  fireEvent.drop(target, { dataTransfer });
+  return { accepted };
+}
+
+describe('CalendarScreen, moving a work item to another day (UC-42, FR-CA-07)', () => {
+  it('given a work item in the month, when dragged onto another day, then it moves to that day, said', async () => {
+    // Arrange
+    const { reschedule } = show();
+    const rent = within(day('2026-12-09')).getByRole('link', { name: /^Task: Pay rent/u });
+
+    // Act
+    const { accepted } = drag(rent, day('2026-12-17'));
+
+    // Assert
+    expect(accepted).toBe(true);
+    expect(rent.getAttribute('draggable')).toBe('true');
+    expect(reschedule).toHaveBeenCalledWith(ENTRIES[0], '2026-12-17');
+    expect(await screen.findByRole('status')).toHaveProperty(
+      'textContent',
+      'Moved “Pay rent” to Thursday, December 17, 2026.',
+    );
+    expect(within(day('2026-12-17')).getByRole('link', { name: /^Task: Pay rent/u })).toBeTruthy();
+  });
+
+  it('given a done work item, when dragged onto another day, then it moves too', () => {
+    // Arrange
+    const { reschedule } = show();
+
+    // Act
+    drag(within(day('2026-12-10')).getByRole('link', { name: /^Task: Fix the tap/u }), day('2026-12-11'));
+
+    // Assert
+    expect(reschedule).toHaveBeenCalledWith(ENTRIES[1], '2026-12-11');
+  });
+
+  it('given the week, when a work item is dropped on another day’s time slot or all-day row, then it moves to that day, its time kept', () => {
+    // Arrange
+    const { reschedule } = show('/calendar?view=week&date=2026-12-09');
+    const rent = within(day('2026-12-09')).getByRole('link', { name: /^Task: Pay rent/u });
+    const tap = within(day('2026-12-10')).getByRole('link', { name: /^Task: Fix the tap/u });
+
+    // Act
+    drag(rent, within(day('2026-12-11')).getByRole('list', { name: 'By time' }));
+    drag(tap, within(day('2026-12-12')).getByRole('list', { name: 'All day' }));
+
+    // Assert
+    expect(reschedule.mock.calls).toEqual([
+      [ENTRIES[0], '2026-12-11'],
+      [ENTRIES[1], '2026-12-12'],
+    ]);
+  });
+
+  it('given a work item dropped on its own day, or something else dropped on a day, when dropped, then nothing moves', () => {
+    // Arrange
+    const { reschedule } = show();
+    const foreign = { types: ['text/plain'], getData: () => 'hello', dropEffect: 'none' };
+
+    // Act
+    drag(within(day('2026-12-09')).getByRole('link', { name: /^Task: Pay rent/u }), day('2026-12-09'));
+    const refused = fireEvent.dragOver(day('2026-12-11'), { dataTransfer: foreign });
+    fireEvent.drop(day('2026-12-11'), { dataTransfer: foreign });
+
+    // Assert
+    expect(refused).toBe(true);
+    expect(reschedule).not.toHaveBeenCalled();
+  });
+
+  it('given an event of Mosaic’s calendar, when dragged or moved by keyboard, then it does not move: only work items do (AF-01)', async () => {
+    // Arrange
+    const { reschedule } = show('/calendar', { entries: STANDUPS }, eventFormStore().store);
+    const standup = within(day('2026-12-07')).getByRole('button', { name: /^Event: Standup/u });
+
+    // Act
+    drag(standup, day('2026-12-08'));
+    standup.focus();
+    await userEvent.keyboard('{Alt>}{ArrowRight}{/Alt}');
+
+    // Assert
+    expect(standup.getAttribute('draggable')).toBeNull();
+    expect(standup.getAttribute('aria-keyshortcuts')).toBeNull();
+    expect(reschedule).not.toHaveBeenCalled();
+  });
+
+  it('given a work item focused, when Alt and the arrow keys are pressed, then it moves a day either way, or a week, and keeps the focus', async () => {
+    // Arrange
+    const { reschedule } = show();
+    const rent = () => screen.getByRole('link', { name: /^Task: Pay rent/u });
+    rent().focus();
+
+    // Act
+    await userEvent.keyboard('{Alt>}{ArrowRight}{/Alt}');
+    await vi.waitFor(() => {
+      expect(document.activeElement).toBe(rent());
+    });
+    await userEvent.keyboard('{Alt>}{ArrowDown}{/Alt}');
+    await vi.waitFor(() => {
+      expect(rent().closest('[data-date]')?.getAttribute('data-date')).toBe('2026-12-17');
+    });
+    await userEvent.keyboard('{Alt>}{ArrowLeft}{/Alt}');
+    await userEvent.keyboard('{Alt>}{ArrowUp}{/Alt}');
+
+    // Assert
+    expect(reschedule.mock.calls.map(([, date]) => date)).toEqual([
+      '2026-12-10',
+      '2026-12-17',
+      '2026-12-16',
+      '2026-12-09',
+    ]);
+    expect(document.activeElement).toBe(rent());
+    expect(rent().getAttribute('aria-keyshortcuts')).toBe('Alt+ArrowLeft Alt+ArrowRight Alt+ArrowUp Alt+ArrowDown');
+    const hint = document.getElementById(rent().getAttribute('aria-describedby') ?? '');
+    expect(hint?.textContent).toBe(
+      'Alt and the arrow keys move a focused task to another day: left and right a day, up and down a week.',
+    );
+    expect(screen.getByRole('status').textContent).toBe('Moved “Pay rent” to Wednesday, December 9, 2026.');
+  });
+
+  it('given the day view, when a work item is moved by keyboard to the next day, then that day shows with it focused', async () => {
+    // Arrange
+    const { reschedule, address } = show('/calendar?view=day&date=2026-12-09');
+    screen.getByRole('link', { name: /^Task: Pay rent/u }).focus();
+
+    // Act
+    await userEvent.keyboard('{Alt>}{ArrowRight}{/Alt}');
+
+    // Assert
+    expect(reschedule).toHaveBeenCalledWith(ENTRIES[0], '2026-12-10');
+    await vi.waitFor(() => {
+      expect(address()).toBe('/calendar?view=day&date=2026-12-10');
+    });
+    await vi.waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByRole('link', { name: /^Task: Pay rent/u }));
+    });
+  });
+
+  it('given a move refused, when shown, then it says why', () => {
+    // Arrange
+    const { store } = show();
+
+    // Act
+    act(() => {
+      store.setState({ moveProblem: 'The task has no due date: set one to put it on the calendar.' });
+    });
+
+    // Assert
+    expect(screen.getByRole('alert').textContent).toBe('The task has no due date: set one to put it on the calendar.');
   });
 });
