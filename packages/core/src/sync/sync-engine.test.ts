@@ -1698,3 +1698,57 @@ describe('SyncEngine putting items in the Trash (UC-50)', () => {
     }
   });
 });
+
+describe('SyncEngine naming a device (UC-45)', () => {
+  it("given another device of the vault, when its name is asked by its id in any case, then it is the device list's", async () => {
+    // Arrange
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const phone = await device(shared, 'Phone');
+
+    // Act
+    const name = await laptop.engine.deviceName(phone.listed.id.toUpperCase());
+
+    // Assert
+    expect(name).toBe('Phone');
+  });
+
+  it('given an id no device of the vault has, when its name is asked, then it is "another device"', async () => {
+    // Arrange
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+
+    // Act
+    const name = await laptop.engine.deviceName(crypto.randomUUID());
+
+    // Assert
+    expect(name).toBe('another device');
+  });
+
+  it('given the remote cannot be reached, when a name is asked, then it is "another device"', async () => {
+    // Arrange
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    vi.spyOn(shared.remote, 'listDevices').mockRejectedValue(new Error('offline'));
+
+    // Act
+    const name = await laptop.engine.deviceName(laptop.listed.id);
+
+    // Assert
+    expect(name).toBe('another device');
+  });
+
+  it('given the device list read once, when a device joined since is asked for, then the list is read again', async () => {
+    // Arrange
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    await laptop.engine.deviceName(laptop.listed.id);
+    const phone = await device(shared, 'Phone');
+
+    // Act
+    const name = await laptop.engine.deviceName(phone.listed.id);
+
+    // Assert
+    expect(name).toBe('Phone');
+  });
+});
