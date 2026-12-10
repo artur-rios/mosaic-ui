@@ -4,6 +4,7 @@ import { readFieldRecord } from '../sync/field-merge';
 import { BUILT_IN_ITEM_KINDS, mergeItems } from '../sync/item-merge';
 import {
   changeSessionRecord,
+  lastChangedAt,
   POMODORO_SESSION_KIND,
   readSessionRecord,
   writeSessionRecord,
@@ -100,5 +101,29 @@ describe('a session record', () => {
       state: 'stopped',
       supersededBy: 'session-2',
     });
+  });
+});
+
+describe('when a session record was last changed (UC-46)', () => {
+  it('given a record changed at two times, when read, then it is the later of them', () => {
+    // Arrange
+    const body = changeSessionRecord(writeSessionRecord(RECORD, 2_000), { state: 'paused', pausedAt: 3_000 }, 3_500);
+
+    // Act
+    const at = lastChangedAt(body);
+
+    // Assert
+    expect(at).toBe(3_500);
+  });
+
+  it('given a body that is no record, when read, then it is 0', () => {
+    // Arrange
+    const body = new TextEncoder().encode('not a record');
+
+    // Act
+    const at = lastChangedAt(body);
+
+    // Assert
+    expect(at).toBe(0);
   });
 });

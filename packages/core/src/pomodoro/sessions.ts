@@ -12,6 +12,7 @@ import { AGENT_CANNOT_USE_POMODORO } from '../vault/project-content-keys';
 import { defaultPomodoroSettings, type PomodoroSettingsSource } from './pomodoro-settings';
 import {
   changeSessionRecord,
+  lastChangedAt,
   POMODORO_SESSION_KIND,
   readSessionRecord,
   writeSessionRecord,
@@ -35,12 +36,45 @@ import {
 // sync; two devices writing it write the same values. The device that started the stopped session says why
 // (`superseded`), naming the device that started the later one, until the User dismisses it.
 //
+// The User pauses, resumes or stops the session on from any full device (UC-46, FR-PO-06): a pause records its time,
+// from which the time left is kept; a resume sets a new end, now plus the time left at the pause; a stop marks it
+// stopped, never completed. Each change writes the state and the pause time together, and a resume the end with them, so
+// when two devices change the session at once and the later change to each field wins (AF-01, FR-SY-06), every device
+// ends with one session that holds together: paused exactly while it has a pause time. A change is stamped just after
+// the one it replaces when this device's clock is behind the one that made it, so a resume made after a pause on
+// another device wins over it everywhere. A stop of any kind, by the User, by a start (AF-01 of UC-45) or by the
+// settlement, clears the pause time too.
+//
 // Pomodoro is a full device's (§7): an agent device, which holds no personal key, is refused.
 
 /** A session is running or paused already: the User is asked whether to stop it before another starts (AF-01). */
 export class SessionRunningError extends MosaicError {
   constructor(readonly session: PomodoroSession) {
     super('pomodoro-session-running', 'A session is on already: stop it to start another.');
+  }
+}
+
+/** No session is on to pause, resume or stop (UC-46): none, or the one named was stopped or has ended. */
+export class SessionNotOnError extends MosaicError {
+  constructor(named = false) {
+    super(
+      'pomodoro-session-not-on',
+      named ? 'That focus session is not on any more: it was stopped or has ended.' : 'No focus session is on.',
+    );
+  }
+}
+
+/** The session to pause is paused already (UC-46 step 1). */
+export class SessionAlreadyPausedError extends MosaicError {
+  constructor(readonly session: PomodoroSession) {
+    super('pomodoro-session-already-paused', 'The focus session is paused already.');
+  }
+}
+
+/** The session to resume is running, not paused (UC-46 step 2). */
+export class SessionNotPausedError extends MosaicError {
+  constructor(readonly session: PomodoroSession) {
+    super('pomodoro-session-not-paused', 'The focus session is not paused: it is running.');
   }
 }
 
@@ -240,7 +274,7 @@ export class PomodoroSessions {
       }
       const stopped: PomodoroSession[] = [];
       for (const each of on) {
-        stopped.push(await this.change(each, { state: 'stopped' }, now, me));
+        stopped.push(await this.change(each, { state: 'stopped', pausedAt: null }, now, me));
       }
       const { focusMinutes } = await (this.options.settings?.() ?? defaultPomodoroSettings).read();
       const record: SessionRecord = {
@@ -282,10 +316,68 @@ export class PomodoroSessions {
       for (const [id, later] of supersessions(held)) {
         const each = held.find((one) => one.id === id);
         if (each !== undefined) {
-          stopped.push(await this.change(each, { state: 'stopped', supersededBy: later.id }, now, me));
+          stopped.push(await this.change(each, { state: 'stopped', pausedAt: null, supersededBy: later.id }, now, me));
         }
       }
       return stopped;
+    });
+  }
+
+  /**
+   * Pauses the session on (UC-46 step 1): its pause time recorded, from which its time left is kept, saved to sync (step
+   * 4, AF-02). `sessionId`, the session shown, when given: SessionNotOnError when it is not the one on any more.
+   * SessionNotOnError when none is on; SessionAlreadyPausedError when it is paused; AgentDeviceRefusedError on an agent
+   * device (§7).
+   */
+  pause(sessionId?: string): Promise<PomodoroSession> {
+    return this.changeOn(sessionId, async (on, now, me) => {
+      if (on.record.state === 'paused') {
+        throw new SessionAlreadyPausedError(await this.sessionOf(on, me));
+      }
+      return { state: 'paused', pausedAt: now };
+    });
+  }
+
+  /**
+   * Resumes the session paused (UC-46 step 2): running again until now plus the time left at its pause, saved to sync.
+   * SessionNotPausedError when it is running; otherwise refused as `pause` is.
+   */
+  resume(sessionId?: string): Promise<PomodoroSession> {
+    return this.changeOn(sessionId, async (on, now, me) => {
+      const { state, endsAt, pausedAt } = on.record;
+      if (state !== 'paused') {
+        throw new SessionNotPausedError(await this.sessionOf(on, me));
+      }
+      return { state: 'running', pausedAt: null, endsAt: now + Math.max(0, endsAt - (pausedAt ?? now)) };
+    });
+  }
+
+  /**
+   * Stops the session on, running or paused (UC-46 step 3): marked stopped, never completed, so it never counts (UC-47),
+   * saved to sync. Refused as `pause` is when none is on.
+   */
+  stop(sessionId?: string): Promise<PomodoroSession> {
+    return this.changeOn(sessionId, () => Promise.resolve({ state: 'stopped', pausedAt: null }));
+  }
+
+  /**
+   * Changes the session on, or the one of `sessionId` while it is on, with what `changes` answers for it, once every
+   * change before it ended.
+   */
+  private changeOn(
+    sessionId: string | undefined,
+    changes: (on: Held, now: number, me: string | null) => Promise<Partial<SessionRecord>>,
+  ): Promise<PomodoroSession> {
+    return this.oneAtATime(async () => {
+      await this.options.keys.requireFullDevice(AGENT_CANNOT_USE_POMODORO);
+      const me = await this.options.deviceId();
+      const now = this.clock.now().getTime();
+      const on = (await this.held()).filter(({ record }) => isOn(record, now));
+      const target = sessionId === undefined ? on.at(-1) : on.find(({ id }) => id === sessionId);
+      if (target === undefined) {
+        throw new SessionNotOnError(sessionId !== undefined);
+      }
+      return this.change(target, await changes(target, now, me), now, me);
     });
   }
 
@@ -333,7 +425,9 @@ export class PomodoroSessions {
   ): Promise<PomodoroSession> {
     const items = await this.options.items();
     const item = (await items.ofKind(POMODORO_SESSION_KIND)).find(({ itemId }) => itemId === each.id);
-    const body = changeSessionRecord(item?.body ?? writeSessionRecord(each.record, now), changes, now);
+    const previous = item?.body ?? writeSessionRecord(each.record, now);
+    // Just after the change it replaces when this device's clock is behind the one that made it (FR-SY-06).
+    const body = changeSessionRecord(previous, changes, Math.max(now, lastChangedAt(previous) + 1));
     await this.options.sync.save({ itemId: each.id, kind: POMODORO_SESSION_KIND, name: POMODORO_SESSION_KIND, body });
     return this.sessionOf({ id: each.id, record: { ...each.record, ...changes } }, me);
   }
