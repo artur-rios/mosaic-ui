@@ -234,7 +234,7 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   done state in its accessible name, never by color alone. The days are a grid (the agenda a list): the arrow keys move
   a day or a week, Home and End to the week's ends, Page Up and Page Down a period, and Enter opens the day. The entries
   are read again after each sync and the day moves at the local midnight, as on the dashboard. Mosaic's events are on it
-  too (UC-41), and the subscribed calendars' events (AF-01) come with UC-43, as a kind of entry beside them.
+  too (UC-41), and the subscribed calendars' events (UC-43), as a kind of entry beside them.
 - Events (UC-41, FR-CA-02 to FR-CA-05): New event on the calendar, a day's empty space in the month or a time slot in
   the week and day views opens the event's dialog: a title, a start and an end (or All day and its date), a place,
   notes, reminders before the start and a repeat (every N days, weeks on chosen days, months on the start's day of the
@@ -263,6 +263,26 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   its record), so its next occurrence is the rule's first day after both that day and the day it moved to; a due date
   changed in the task's form moves the whole series instead, as before. Events are not dragged: they change in their
   dialog, and a subscribed event (UC-43) never moves.
+- Subscribed calendars (UC-43, FR-CA-08 to FR-CA-12): Subscribed calendars, on the calendar, lists them, each with its
+  color, named in words too, and when this device last refreshed it; Refresh fetches them all again, and the form
+  subscribes to another by its name (1 to 100 characters), its private iCalendar address (`https://` or `http://`; a
+  `webcal://` address is refused, pointing to its `https://` one) and a color of a palette of 8 (blue, green, gold,
+  orange, red, pink, brown, indigo, each with a light and a dark value), the first unused preselected. The feed is
+  fetched and read before anything is saved: at most 10 MB, within 20 seconds and 3 redirects, and up to 20,000 events;
+  each failure is said under the address. The subscription is a synced, encrypted item, merged field by field, so every
+  device of the account has it; the feed is cached on each device alone (in its SQLite records, on the Origin Private
+  File System on the web), never synced, and cleared at sign-out. Its events (read with ical.js: repeats, exceptions,
+  moved and cancelled occurrences, all-day events of several days, time zones by VTIMEZONE or IANA name, floating
+  times on the device's clock) are on the calendar in every view, read-only, in their calendar's color, each named
+  "Subscribed event" with its calendar's name; opening one shows its title, times, place, description as plain text,
+  never as markup, and calendar, and nothing edits, deletes or moves it. Each device refreshes the feeds when the app
+  starts, every 30 minutes while it is open, once a sync brings a subscription it never fetched, and on Refresh;
+  nothing runs in the background, on Android either. A refresh that fails keeps the events fetched before, marked
+  (dashed, and "possibly out of date" in their names), and the calendar says the calendar may be out of date and when it
+  was last refreshed. The installed apps fetch feeds directly, through Tauri's HTTP plugin; the web version cannot
+  reach other sites, so it fetches them through the server's pass-through (mosaic-api's `POST /api/calendar-feed`,
+  which fetches public addresses only, 60 times an hour per account), and its form says first that the server sees the
+  calendar on its way and keeps neither. Without a server, the web version cannot fetch any (AF-06).
 - The Inbox (FR-PJ-03): every vault has one, a normal project named Inbox with the key `inbox`, the columns To do,
   Doing and Done and a Board view, listed first. It can be renamed and given another key, but no other project can
   take the name Inbox or the key `inbox`, even then, and the Inbox can take them back. The device that creates the
@@ -357,6 +377,9 @@ mosaic today add 3f2a
 mosaic today remove 3f2a --json
 mosaic calendar
 mosaic calendar --from 2026-12-01 --to 2026-12-31 --json
+mosaic calendar subscribe --name Team --address https://calendar.example/private-3f2a/basic.ics --color green
+mosaic calendar subscriptions --show-address
+mosaic calendar refresh Team --json
 mosaic event add Standup --start 2027-01-04T09:00 --end 2027-01-04T09:15 --remind 10m
 mosaic event add Gym --start 2027-01-04T18:00 --repeat weekly --on mon,wed --until 2027-03-01
 mosaic event edit 3f2a --occurrence 2027-01-11T09:00 --this --start 2027-01-11T10:00 --end 2027-01-11T10:15
@@ -741,15 +764,34 @@ task's JSON now has). `mosaic task show` says the plan. An agent device plans it
 has any, the tasks due that day from every project, the Inbox included, each with the first 8 characters of its id, its
 due time or `all day`, `done` when done, and its project key, those without a time first, then by time, then by title.
 The events starting that day are listed too (UC-41), a repeating one's occurrences each on its day, with their times from
-start to end, `event` for a kind and their place after their title.
+start to end, `event` for a kind and their place after their title; and the subscribed calendars' events (UC-43),
+their calendar's name for a kind. A subscribed calendar this computer never fetched, or last refreshed more than 30
+minutes ago, is fetched first; one that cannot be keeps the events fetched before, with a
+`calendar-subscription-out-of-date` warning.
 A day that is not one written YYYY-MM-DD (`calendar-date-invalid`) and a range that ends before it starts
 (`calendar-range-invalid`) exit 2 (`--json`: `{"from","to","entries":[{"kind":"work-item","id","title","project":{"id",
 "key","name"},"date","time","done"}]}`, `time` HH:MM or null; an event's entry is
 `{"kind":"event","id","title","date","time","start","end","allDay","place","occurrence"}`, `start` and `end`
 YYYY-MM-DDTHH:MM±HH:MM on this computer's clock or the day all day, `occurrence`, set for a repeating event's, its
-original start; the subscribed calendars' (UC-43) are added as entries of their own kind). An unreachable server lists
-them as this device last synced them, with a `projects-out-of-date` warning. It exits 0. An agent device is refused
-(`agent-device-refused`, exit 8): the calendar is a full device's.
+original start; a subscribed calendar's event's is `{"kind":"subscribed-event","id","title","date","time","start","end",
+"allDay","place","description","occurrence","subscription":{"id","name"}}`, its `id` the event's UID in its calendar).
+An unreachable server lists them as this device last synced them, with a `projects-out-of-date` warning. It exits 0.
+An agent device is refused (`agent-device-refused`, exit 8): the calendar is a full device's.
+
+`mosaic calendar subscribe --name <name> --address <url> [--color <color>]` subscribes to a calendar (UC-43) after one
+sync: the CLI fetches its feed directly, as the installed apps do (at most 10 MB, within 20 seconds and 3 redirects),
+reads it, then saves the subscription, the first unused color by default, and syncs once more to upload it (`--json`:
+`{"subscription":{"id","name","color","fetched","refreshedAt","outOfDate","failure"},"synced"}`). `mosaic calendar
+subscriptions [--show-address]` lists them after one sync (`--json`: `{"subscriptions":[…]}`); the private address is
+printed only with `--show-address`, never in a warning or an error. `mosaic calendar refresh [<subscription>]` fetches
+them all again, or the one given by name, id or the start of it (`--json`: `{"refreshed":[{"subscription","error"}]}`,
+the error `{"code","message"}` or null); one that fails keeps its events, with a `calendar-subscription-out-of-date`
+warning, and the one given that fails exits with its error. An empty or long name, a color not of the palette, an
+address that is not http(s) and an unknown subscription exit 2; an address that cannot be reached or does not answer in
+time exits 6 (`calendar-feed-unreachable`, `calendar-feed-too-slow`), one that answers an error, redirects too often,
+is too large or is not a calendar exits 8 (`calendar-feed-error-status`, `calendar-feed-too-many-redirects`,
+`calendar-feed-too-large`, `calendar-feed-not-calendar`); nothing is saved then. An agent device is refused
+(`agent-device-refused`, exit 8).
 
 `mosaic event add <title>` adds an event (UC-41) with the app form's options as flags: `--start` and `--end`
 (YYYY-MM-DDTHH:MM on this computer's clock; without `--end`, an hour) or `--date` for an all-day one, `--place`,
