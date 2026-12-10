@@ -728,6 +728,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `mosaic calendar refresh [<subscription>]`, fetching directly; `mosaic calendar` refreshes the feeds older than 30
   minutes first and lists the events (`kind` `subscribed-event`, with `subscription` `{"id","name"}`). An agent device
   is refused (exit 8).
+- Removing a subscription (UC-44): Subscribed calendars has a Remove for each calendar, which asks first, naming it;
+  cancelling changes nothing. A removed subscription is deleted at once, never kept in the Trash nor restorable, and
+  its events leave the calendar at once, with this device's copy of its feed. Every other device drops it and its
+  copy of the feed once sync brings the removal, which wins over a rename or color change it had not synced yet; a
+  refresh in flight for it caches nothing. The CLI gains `mosaic calendar unsubscribe <subscription> [--yes]`
+  (`--json`: `{"subscription","synced"}`; exit 2 without `--yes` when nobody can be asked, or for an unknown
+  subscription; exit 8 on an agent device), and `mosaic sync` deletes the copies of the feeds of subscriptions it
+  removed.
 
 ### Changed
 

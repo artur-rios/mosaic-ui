@@ -1022,6 +1022,7 @@ function subscriptionsStore(list: CalendarSubscription[] = [], feeds: Subscripti
     load: vi.fn<SubscriptionsState['load']>(() => Promise.resolve()),
     subscribe: vi.fn<SubscriptionsState['subscribe']>(() => Promise.resolve(true)),
     refresh: vi.fn<SubscriptionsState['refresh']>(() => Promise.resolve()),
+    remove: vi.fn<SubscriptionsState['remove']>(() => Promise.resolve(true)),
     forget: vi.fn(),
   };
   const store = createStore<SubscriptionsState>()(() => ({
@@ -1033,6 +1034,9 @@ function subscriptionsStore(list: CalendarSubscription[] = [], feeds: Subscripti
     saving: false,
     formProblem: null,
     added: null,
+    removing: null,
+    removed: null,
+    removeProblem: null,
     refreshing: false,
     refreshResult: null,
     ...actions,

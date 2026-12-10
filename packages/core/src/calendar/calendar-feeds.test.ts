@@ -76,6 +76,21 @@ describe('the device’s feeds', () => {
     expect((await cache.all()).map(({ subscriptionId }) => subscriptionId)).toEqual(['b']);
   });
 
+  it('given feeds of two subscriptions, when one is forgotten, then only its feed goes (UC-44)', async () => {
+    // Arrange
+    const cache = await feeds();
+    for (const id of ['a', 'b']) {
+      await cache.fetched(id, id, 1_000);
+    }
+
+    // Act
+    await cache.forget('a');
+    await cache.forget('none');
+
+    // Assert
+    expect((await cache.all()).map(({ subscriptionId }) => subscriptionId)).toEqual(['b']);
+  });
+
   it.each([
     ['none is kept', (cache: RecordStoreCalendarFeeds) => cache.keepOnly([])],
     ['the device signs out', (cache: RecordStoreCalendarFeeds) => cache.clear()],

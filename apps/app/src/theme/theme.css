@@ -1648,6 +1648,15 @@ button.calendar-entry {
   font-style: italic;
 }
 
+/* The question a removal asks (UC-44): over the subscribed calendars' dialog. */
+.calendar-subscription-question {
+  z-index: 25;
+}
+
+.calendar-subscription-remove {
+  margin-left: auto;
+}
+
 .calendar-subscriptions-notice {
   padding: 0.5rem 0.75rem;
   border-left: 3px solid var(--mosaic-accent);

@@ -15,7 +15,7 @@ import { VaultKeyStore } from '../vault/vault-keys';
 import { FeedNotCalendarError, FeedTooManyEventsError } from './calendar-feed';
 import { RecordStoreCalendarFeeds } from './calendar-feeds';
 import { CalendarFeedError, type CalendarFeedSource } from './feed-sources';
-import { readSubscriptionRecord, SUBSCRIPTION_KIND } from './subscription-records';
+import { changeSubscriptionRecord, readSubscriptionRecord, SUBSCRIPTION_KIND } from './subscription-records';
 import {
   CalendarColorInvalidError,
   CalendarSubscriptions,
@@ -518,5 +518,238 @@ describe('CalendarSubscriptions.find', () => {
     // Assert
     expect(found.map(({ id }) => id)).toEqual([team.id, team.id, team.id]);
     await expect(laptop.subscriptions.find('nothing')).rejects.toBeInstanceOf(SubscriptionNotFoundError);
+  });
+});
+
+describe('CalendarSubscriptions.unsubscribe (UC-44, FR-CA-13)', () => {
+  /** A provider whose next fetch waits until `release` is called: a refresh in flight. */
+  function held(provider: FakeProvider) {
+    let release: (failure?: Error) => void = () => undefined;
+    const fetch = provider.fetch.bind(provider);
+    provider.fetch = (address: string) =>
+      new Promise<string>((resolve, reject) => {
+        release = (failure?: Error) => {
+          provider.fetch = fetch;
+          if (failure === undefined) {
+            void fetch(address).then(resolve, reject);
+          } else {
+            reject(failure);
+          }
+        };
+      });
+    return {
+      release: (failure?: Error) => {
+        release(failure);
+      },
+    };
+  }
+
+  const cachedIds = async (on: Device) => (await on.feeds.all()).map(({ subscriptionId }) => subscriptionId);
+
+  it('given a subscription with its events, when removed, then it and its cached events are gone at once, never in the Trash, and the sync deletes it from the server', async () => {
+    // Arrange
+    const { vault, laptop } = await setUp();
+    const team = await laptop.subscriptions.subscribe({ name: 'Team', address: ADDRESS });
+    await laptop.engine.sync();
+
+    // Act
+    const removed = await laptop.subscriptions.unsubscribe(team.id);
+
+    // Assert
+    expect(removed).toMatchObject({ id: team.id, name: 'Team' });
+    expect(await laptop.subscriptions.list()).toEqual([]);
+    expect(await titles(laptop)).toEqual([]);
+    expect(await laptop.feeds.all()).toEqual([]);
+    expect(await laptop.items.trashed()).toEqual([]);
+    await laptop.engine.sync();
+    expect(await vault.remote.getItem(team.id)).toBeNull();
+    expect(await laptop.items.get(team.id)).toBeNull();
+  });
+
+  it('given a subscription never uploaded, when removed, then nothing of it is left to send', async () => {
+    // Arrange
+    const { vault, laptop } = await setUp();
+    const team = await laptop.subscriptions.subscribe({ name: 'Team', address: ADDRESS });
+
+    // Act
+    await laptop.subscriptions.unsubscribe(team.id);
+    await laptop.engine.sync();
+
+    // Assert
+    expect(await laptop.items.all()).toEqual([]);
+    expect(await vault.remote.getItem(team.id)).toBeNull();
+  });
+
+  it.each([
+    ['refreshes the ones it never fetched, after a sync (the app)', (on: Device) => on.subscriptions.refreshNew()],
+    ['refreshes those due (the CLI’s `mosaic calendar`)', (on: Device) => on.subscriptions.refreshDue(30 * 60_000)],
+    ['forgets the feeds of those removed (the CLI’s `mosaic sync`)', (on: Device) => on.subscriptions.forgetRemoved()],
+  ])(
+    'given another device holding the subscription and its feed, when it syncs the removal and %s, then it drops both',
+    async (_, after) => {
+      // Arrange
+      const { vault, clock, provider, laptop } = await setUp();
+      const team = await laptop.subscriptions.subscribe({ name: 'Team', address: ADDRESS });
+      const other = 'https://calendar.example/other.ics';
+      provider.feeds.set(other, feed(['x', '20261212T090000Z', 'Other']));
+      const kept = await laptop.subscriptions.subscribe({ name: 'Other', address: other });
+      await laptop.engine.sync();
+      const phone = await device(vault, clock, provider);
+      await phone.engine.sync();
+      await phone.subscriptions.refresh();
+      await laptop.subscriptions.unsubscribe(team.id);
+      await laptop.engine.sync();
+
+      // Act
+      await phone.engine.sync();
+      const shown = await phone.subscriptions.list();
+      await after(phone);
+
+      // Assert
+      expect(shown.map(({ id }) => id)).toEqual([kept.id]);
+      expect(await titles(phone)).toEqual(['Other']);
+      expect(await cachedIds(phone)).toEqual([kept.id]);
+      expect(await phone.items.get(team.id)).toBeNull();
+    },
+  );
+
+  it('given another device renamed it and changed its color without syncing, when both sync after the removal, then the removal wins: it is gone from both, nothing kept as a new subscription', async () => {
+    // Arrange
+    const { vault, clock, provider, laptop } = await setUp();
+    const team = await laptop.subscriptions.subscribe({ name: 'Team', address: ADDRESS });
+    await laptop.engine.sync();
+    const phone = await device(vault, clock, provider);
+    await phone.engine.sync();
+    const item = await phone.items.get(team.id);
+    await phone.engine.save({
+      itemId: team.id,
+      kind: SUBSCRIPTION_KIND,
+      name: SUBSCRIPTION_KIND,
+      body: changeSubscriptionRecord(item?.body ?? new Uint8Array(), { name: 'Work', color: 'red' }, 2),
+    });
+
+    // Act
+    await laptop.subscriptions.unsubscribe(team.id);
+    await laptop.engine.sync();
+    await phone.engine.sync();
+    await laptop.engine.sync();
+
+    // Assert
+    expect(await phone.subscriptions.list()).toEqual([]);
+    expect(await laptop.subscriptions.list()).toEqual([]);
+    expect(await phone.items.all()).toEqual([]);
+    expect(await vault.remote.getItem(team.id)).toBeNull();
+  });
+
+  it('given a refresh in flight, when the subscription is removed meanwhile, then the refresh does not cache its feed again', async () => {
+    // Arrange
+    const { laptop, provider } = await setUp();
+    const team = await laptop.subscriptions.subscribe({ name: 'Team', address: ADDRESS });
+    const fetching = held(provider);
+    const refreshing = laptop.subscriptions.refresh();
+
+    // Act
+    await laptop.subscriptions.unsubscribe(team.id);
+    fetching.release();
+    const results = await refreshing;
+
+    // Assert
+    expect(results).toEqual([]);
+    expect(await laptop.feeds.all()).toEqual([]);
+    expect(await titles(laptop)).toEqual([]);
+  });
+
+  it('given a refresh in flight that fails, when the subscription is removed meanwhile, then nothing of it is cached', async () => {
+    // Arrange
+    const { laptop, provider } = await setUp();
+    const team = await laptop.subscriptions.subscribe({ name: 'Team', address: ADDRESS });
+    const fetching = held(provider);
+    const refreshing = laptop.subscriptions.refresh();
+
+    // Act
+    await laptop.subscriptions.unsubscribe(team.id);
+    fetching.release(new CalendarFeedError('too-slow'));
+    await refreshing;
+
+    // Assert
+    expect(await laptop.feeds.all()).toEqual([]);
+  });
+
+  it('given a refresh writing the feed, when the removal lands as it is written, then the feed is forgotten right after', async () => {
+    // Arrange
+    const { laptop } = await setUp();
+    const team = await laptop.subscriptions.subscribe({ name: 'Team', address: ADDRESS });
+    const write = laptop.feeds.fetched.bind(laptop.feeds);
+    laptop.feeds.fetched = async (...args) => {
+      await laptop.engine.setTrashed(team.id, NOW);
+      await laptop.engine.deletePermanently(team.id);
+      await write(...args);
+    };
+
+    // Act
+    const results = await laptop.subscriptions.refresh();
+
+    // Assert
+    expect(results).toEqual([]);
+    expect(await laptop.feeds.all()).toEqual([]);
+  });
+
+  it('given a refresh in flight on another device, when the removal syncs to it meanwhile, then the refresh does not cache the feed again', async () => {
+    // Arrange
+    const { vault, clock, provider, laptop } = await setUp();
+    const team = await laptop.subscriptions.subscribe({ name: 'Team', address: ADDRESS });
+    await laptop.engine.sync();
+    const phone = await device(vault, clock, provider);
+    await phone.engine.sync();
+    const fetching = held(provider);
+    const refreshing = phone.subscriptions.refreshNew();
+
+    // Act
+    await laptop.subscriptions.unsubscribe(team.id);
+    await laptop.engine.sync();
+    await phone.engine.sync();
+    fetching.release();
+    await refreshing;
+
+    // Assert
+    expect(await phone.feeds.all()).toEqual([]);
+    expect(await titles(phone)).toEqual([]);
+  });
+
+  it('given an id no subscription has, or one removed already, when removed, then it is not found', async () => {
+    // Arrange
+    const { laptop } = await setUp();
+    const team = await laptop.subscriptions.subscribe({ name: 'Team', address: ADDRESS });
+    await laptop.subscriptions.unsubscribe(team.id);
+
+    // Act
+    const unknown = laptop.subscriptions.unsubscribe('nope');
+    const again = laptop.subscriptions.unsubscribe(team.id);
+
+    // Assert
+    await expect(unknown).rejects.toBeInstanceOf(SubscriptionNotFoundError);
+    await expect(again).rejects.toBeInstanceOf(SubscriptionNotFoundError);
+  });
+
+  it('given an agent device, when it removes a subscription, then it is refused and nothing changes (§7)', async () => {
+    // Arrange
+    const { laptop, provider } = await setUp();
+    const team = await laptop.subscriptions.subscribe({ name: 'Team', address: ADDRESS });
+    const subscriptions = new CalendarSubscriptions({
+      items: () => Promise.resolve(laptop.items),
+      sync: laptop.engine,
+      keys: { requireFullDevice: (refusal: string) => Promise.reject(new AgentDeviceRefusedError(refusal)) },
+      feeds: () => Promise.resolve(laptop.feeds),
+      source: () => provider,
+      timeZone: ZONE,
+    });
+
+    // Act
+    const refused = await subscriptions.unsubscribe(team.id).catch((error: unknown) => error);
+
+    // Assert
+    expect(refused).toBeInstanceOf(AgentDeviceRefusedError);
+    expect((await laptop.subscriptions.list()).map(({ id }) => id)).toEqual([team.id]);
+    expect(await cachedIds(laptop)).toEqual([team.id]);
   });
 });

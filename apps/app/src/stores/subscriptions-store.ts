@@ -1,6 +1,7 @@
 import {
   CalendarFeedError,
   isMosaicError,
+  SubscriptionNotFoundError,
   VaultLockedError,
   type CalendarColor,
   type CalendarSubscription,
@@ -12,7 +13,10 @@ import { createStore, type StoreApi } from 'zustand/vanilla';
 import type { ProjectsSyncSource } from './projects-store';
 
 /** What the store needs of the vault's subscribed calendars. */
-export type SubscriptionsService = Pick<CalendarSubscriptions, 'list' | 'nextColor' | 'subscribe' | 'refresh'>;
+export type SubscriptionsService = Pick<
+  CalendarSubscriptions,
+  'list' | 'nextColor' | 'subscribe' | 'refresh' | 'unsubscribe'
+>;
 
 /** Where a refusal of the form is said: under its field, or over the form. */
 export interface SubscriptionProblem {
@@ -49,6 +53,17 @@ function problemOf(error: unknown): SubscriptionProblem {
   return { field: 'form', message: UNAVAILABLE };
 }
 
+/** Why a removal did not happen (UC-44), in words. */
+function removeProblemOf(error: unknown): string {
+  if (error instanceof VaultLockedError) {
+    return "The vault's keys are not on this device: unlock the vault to remove a subscribed calendar.";
+  }
+  if (error instanceof SubscriptionNotFoundError) {
+    return 'That calendar is no longer subscribed.';
+  }
+  return 'The calendar cannot be removed right now. Try again.';
+}
+
 export interface SubscriptionsState {
   /** Whether there are subscribed calendars here: not without a vault to sync (no server, until UC-54). */
   available: boolean;
@@ -72,11 +87,22 @@ export interface SubscriptionsState {
   refreshing: boolean;
   /** How the last Refresh went, in words; null before. */
   refreshResult: string | null;
+  /** The id of the subscription being removed (UC-44); null when none is. */
+  removing: string | null;
+  /** The name of the calendar last removed, which the dialog says; null before, or after a refusal. */
+  removed: string | null;
+  /** Why the last removal did not happen; null when it did. */
+  removeProblem: string | null;
   load: () => Promise<void>;
   /** Subscribes to a calendar (UC-43 steps 1 to 4): answers whether it was. */
   subscribe: (input: SubscribeInput) => Promise<boolean>;
   /** Fetches every subscribed calendar again (step 5): one that fails keeps its events, marked (AF-05). */
   refresh: () => Promise<void>;
+  /**
+   * Removes the subscription `id` once the User confirmed (UC-44): deleted at once, its events gone from the calendar;
+   * answers whether it was. One removal at a time.
+   */
+  remove: (id: string) => Promise<boolean>;
   /** The device signed out: nothing of the vault stays on screen. */
   forget: () => void;
 }
@@ -102,7 +128,7 @@ function refreshResultOf(results: Awaited<ReturnType<SubscriptionsService['refre
     : `Refreshed ${String(count - failed.length)} of ${String(count)} calendars: ${which}`;
 }
 
-/** The subscribed calendars on screen (UC-43): their list, the form that adds one, and Refresh. */
+/** The subscribed calendars on screen (UC-43): their list, the form that adds one, Refresh, and Remove (UC-44). */
 export function createSubscriptionsStore({
   subscriptions,
   feeds,
@@ -122,6 +148,9 @@ export function createSubscriptionsStore({
     added: null,
     refreshing: false,
     refreshResult: null,
+    removing: null,
+    removed: null,
+    removeProblem: null,
 
     async load() {
       if (subscriptions === null) {
@@ -182,9 +211,36 @@ export function createSubscriptionsStore({
       }
     },
 
+    async remove(id) {
+      if (subscriptions === null || get().removing !== null) {
+        return false;
+      }
+      set({ removing: id, removed: null, removeProblem: null });
+      try {
+        const removed = await subscriptions().unsubscribe(id);
+        set({ removed: removed.name });
+        onChanged?.();
+        return true;
+      } catch (error) {
+        set({ removeProblem: removeProblemOf(error) });
+        return false;
+      } finally {
+        set({ removing: null });
+        await get().load();
+      }
+    },
+
     forget() {
       readings += 1;
-      set({ subscriptions: null, loadProblem: null, formProblem: null, added: null, refreshResult: null });
+      set({
+        subscriptions: null,
+        loadProblem: null,
+        formProblem: null,
+        added: null,
+        refreshResult: null,
+        removed: null,
+        removeProblem: null,
+      });
     },
   }));
 

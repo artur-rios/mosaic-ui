@@ -23,7 +23,14 @@ import { conflictCopyDate, conflictCopyPath } from '../notes/conflict-copies';
 import { deletedWithProject, holdingProject, readRecordProject, WORK_ITEM_KIND } from '../projects/project-records';
 import { freeEntryName } from '../notes/entry-names';
 import { decryptItem, encryptItem, encryptedItemSize, ItemUnreadableError, type ItemPlaintext } from './item-envelope';
-import { BUILT_IN_ITEM_KINDS, mergeItems, mergeTrashedAt, overruledDeletion, type ItemKinds } from './item-merge';
+import {
+  BUILT_IN_ITEM_KINDS,
+  mergeItems,
+  mergeTrashedAt,
+  overruledDeletion,
+  REMOVED_AT_ONCE_KINDS,
+  type ItemKinds,
+} from './item-merge';
 import { checkProjectChange, checkRevision, checkWorkItemLinks, checkWorkItemProject } from './revision-check';
 import { signRevision } from './revision-signature';
 import {
@@ -1056,7 +1063,9 @@ export class SyncEngine {
       const now = await items.get(revision.itemId);
       let overruled: 'ours' | 'theirs' | null = null;
       let restored = false;
-      if (now?.deleting === true) {
+      if (now !== null && removedHereOrThere(now, revision)) {
+        await this.keepRemoved(now, revision, theirs.plaintext);
+      } else if (now?.deleting === true) {
         // A permanent deletion waits here (UC-52): another device's change to an item still in the Trash keeps it
         // waiting, on the new revision; a restoring wins over it, and the item comes back.
         await this.apply(revision, theirs.plaintext);
@@ -1263,6 +1272,10 @@ export class SyncEngine {
     signer: string,
     work: Work,
   ): Promise<'ours' | 'theirs' | null> {
+    if (removedHereOrThere(local, revision)) {
+      await this.keepRemoved(local, revision, theirs);
+      return null;
+    }
     const items = await this.options.items();
     const base = local.base === null ? null : { kind: local.kind, name: local.base.name, body: local.base.body };
     const strategy = this.kinds.strategyOf(local.kind);
@@ -1347,6 +1360,23 @@ export class SyncEngine {
     const kept = revised(copy, revisedAtOf(theirs));
     await this.locked(kept.itemId, () => items.put(kept));
     return overruled;
+  }
+
+  /**
+   * Takes another device's `revision` of an item removed at once (REMOVED_AT_ONCE_KINDS, UC-44), removed here or there:
+   * the removal wins. Removed here (`local` in the Trash, its deletion waiting), it stays so on the new revision, its
+   * Trash change sent first when the revision is out of the Trash, then its deletion; removed there (the revision in the
+   * Trash), the revision is taken as it is, any change waiting here dropped, until the deletion comes.
+   */
+  private async keepRemoved(local: LocalItem, revision: ItemRevision, theirs: ItemPlaintext): Promise<void> {
+    const items = await this.options.items();
+    await this.apply(revision, theirs, local.trashedAt ?? revision.trashedAt);
+    if (local.deleting === true) {
+      const applied = await items.get(revision.itemId);
+      if (applied !== null) {
+        await items.put({ ...applied, deleting: true, pending: true });
+      }
+    }
   }
 
   // Pushing ---------------------------------------------------------------------------------------------------------
@@ -1742,6 +1772,14 @@ function uploadRank(item: LocalItem): number {
 /** The project holding `item`, whose deletion and changes go with that project's (holdingProject); null for others. */
 function heldBy(item: LocalItem): string | null {
   return holdingProject(item.kind, item.body);
+}
+
+/**
+ * Whether `local`, of a kind removed at once (REMOVED_AT_ONCE_KINDS, UC-44), was removed here (in the Trash here, on its
+ * way to its deletion) or there (`revision` in the Trash): then the removal wins over any change (`keepRemoved`).
+ */
+function removedHereOrThere(local: LocalItem, revision: ItemRevision): boolean {
+  return REMOVED_AT_ONCE_KINDS.has(local.kind) && (local.trashedAt !== null || revision.trashedAt !== null);
 }
 
 /**

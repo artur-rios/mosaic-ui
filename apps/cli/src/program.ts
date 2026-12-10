@@ -30,9 +30,11 @@ import {
   formatSubscribed,
   formatSubscriptions,
   formatSubscriptionsRefreshed,
+  formatUnsubscribed,
   refreshSubscriptions,
   subscribe,
   subscriptions,
+  unsubscribe,
 } from './commands/calendar-subscriptions';
 import {
   addEvent,
@@ -663,6 +665,36 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
       output.result(
         await refreshSubscriptions(services, warnOf, given === undefined ? {} : { subscription: given }),
         formatSubscriptionsRefreshed,
+      );
+    });
+
+  calendarCommand
+    .command('unsubscribe')
+    .description('remove a subscribed calendar and its events, on every device, then sync once (UC-44)')
+    .argument('<subscription>', 'the subscribed calendar: its name, its id or the start of it')
+    .option('--yes', 'remove it without asking; needed with --no-input or without a terminal')
+    .addHelpText(
+      'after',
+      [
+        '',
+        'It asks first, at a terminal: a removed subscription is deleted at once, not kept in the Trash, and cannot be',
+        'restored; subscribing again brings it back. Its events leave the calendar, and this computer forgets its copy',
+        'of them. One sync then sends the removal, and every other device removes it at its next sync, even one that',
+        'renamed it meanwhile. Unreachable, the removal waits on this computer and is sent at the next `mosaic sync`. A',
+        'subscription no name or id matches is refused, exit 2. With --json: {subscription, synced}.',
+        "An agent device is refused, exit 8: the calendar is a full device's.",
+        '',
+        'Examples:',
+        '  mosaic calendar unsubscribe Team',
+        '  mosaic calendar unsubscribe Team --yes --json --no-input',
+        '',
+      ].join('\n'),
+    )
+    .action(async (given: string, options: { yes?: boolean }) => {
+      const { input } = program.opts<{ input: boolean }>();
+      output.result(
+        await unsubscribe(services, warnOf, { subscription: given, yes: options.yes, input }),
+        formatUnsubscribed,
       );
     });
 

@@ -1,6 +1,7 @@
 import {
   CalendarFeedError,
   SubscriptionNameRequiredError,
+  SubscriptionNotFoundError,
   VaultLockedError,
   type CalendarSubscription,
   type SubscribeInput,
@@ -12,7 +13,8 @@ import { FakeProjectsSync } from './testing/projects';
 
 // UC-43 in the app: the subscribed calendars listed with when each was last refreshed, a new one subscribed from the
 // form (its color preselected: the first unused), each refusal said by its field, and Refresh, which fetches them all
-// again; the calendar reads its entries again after each change.
+// again; the calendar reads its entries again after each change. UC-44: a subscription removed, once confirmed, leaves
+// the list and the calendar at once.
 
 function subscription(overrides: Partial<CalendarSubscription> = {}): CalendarSubscription {
   return {
@@ -42,6 +44,14 @@ function fakeService(held: CalendarSubscription[] = []) {
       return Promise.resolve(added);
     }),
     refresh: vi.fn(() => Promise.resolve(held.map((each) => ({ subscription: each, error: null })))),
+    unsubscribe: vi.fn((id: string) => {
+      const index = held.findIndex((each) => each.id === id);
+      if (index < 0) {
+        return Promise.reject(new SubscriptionNotFoundError());
+      }
+      const [removed] = held.splice(index, 1);
+      return Promise.resolve(removed ?? subscription());
+    }),
   };
   return { service, subscribed, held };
 }
@@ -178,5 +188,75 @@ describe('createSubscriptionsStore', () => {
     // Assert
     expect(none.getState()).toMatchObject({ available: false, feeds: 'none', subscriptions: null });
     expect(store.getState().subscriptions).toBeNull();
+  });
+
+  it('given a subscription, when removed, then it leaves the list, the calendar reads again and the dialog says so (UC-44)', async () => {
+    // Arrange
+    const { service } = fakeService([subscription(), subscription({ id: 's2', name: 'Holidays' })]);
+    const changed = vi.fn();
+    const store = createSubscriptionsStore({
+      subscriptions: () => service,
+      feeds: 'direct',
+      sync: null,
+      onChanged: changed,
+    });
+    await store.getState().load();
+
+    // Act
+    const done = await store.getState().remove('s1');
+
+    // Assert
+    expect(done).toBe(true);
+    expect(service.unsubscribe).toHaveBeenCalledExactlyOnceWith('s1');
+    expect(store.getState()).toMatchObject({ removing: null, removed: 'Team', removeProblem: null });
+    expect(store.getState().subscriptions?.map(({ name }) => name)).toEqual(['Holidays']);
+    expect(changed).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [
+      'the vault locked',
+      new VaultLockedError(),
+      "The vault's keys are not on this device: unlock the vault to remove a subscribed calendar.",
+    ],
+    ['it gone already', new SubscriptionNotFoundError(), 'That calendar is no longer subscribed.'],
+    ['anything else', new Error('boom'), 'The calendar cannot be removed right now. Try again.'],
+  ])('given %s, when removed, then the dialog says why and the list is read again (UC-44)', async (_, error, said) => {
+    // Arrange
+    const { service } = fakeService([subscription()]);
+    service.unsubscribe = () => Promise.reject(error);
+    const changed = vi.fn();
+    const store = createSubscriptionsStore({
+      subscriptions: () => service,
+      feeds: 'direct',
+      sync: null,
+      onChanged: changed,
+    });
+
+    // Act
+    const done = await store.getState().remove('s1');
+
+    // Assert
+    expect(done).toBe(false);
+    expect(store.getState()).toMatchObject({ removing: null, removed: null, removeProblem: said });
+    expect(store.getState().subscriptions).toHaveLength(1);
+    expect(changed).not.toHaveBeenCalled();
+  });
+
+  it('given a removal under way, when another is asked, then it is not taken: one removal at a time (UC-44)', async () => {
+    // Arrange
+    const { service } = fakeService([subscription(), subscription({ id: 's2', name: 'Holidays' })]);
+    const store = createSubscriptionsStore({ subscriptions: () => service, feeds: 'direct', sync: null });
+
+    // Act
+    const first = store.getState().remove('s1');
+    const busy = store.getState().removing;
+    const second = await store.getState().remove('s2');
+    await first;
+
+    // Assert
+    expect(busy).toBe('s1');
+    expect(second).toBe(false);
+    expect(service.unsubscribe).toHaveBeenCalledExactlyOnceWith('s1');
   });
 });
