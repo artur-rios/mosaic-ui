@@ -17,6 +17,10 @@ export default defineConfig({
   // timeout below.
   globalTimeout: 60 * 60_000,
   timeout: 60_000,
+  // Each check of a journey waits up to this long. On a CI host shared by several checks the app answers far slower
+  // than alone: the 5 s default failed journeys whose step only took longer (organize-the-vault, create-a-note). A
+  // wrong answer still fails as soon as the wait ends; a right one passes as soon as it shows.
+  expect: { timeout: 15_000 },
   fullyParallel: false,
   workers: 1,
   forbidOnly: true,
