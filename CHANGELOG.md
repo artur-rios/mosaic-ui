@@ -753,6 +753,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   once, the later change wins everywhere. The CLI gains `mosaic focus pause`, `mosaic focus resume` and
   `mosaic focus stop` (`--json`: `{"session","synced"}`; exit 2 with no session on, a pause of a paused session or a
   resume of a running one; exit 8 on an agent device).
+- Finishing a Pomodoro session (UC-47): at a session's end, the first device to see it marks it completed, and one
+  opened later completes a session whose end passed while none ran; two devices completing it at once agree. A
+  completed focus session for a task counts toward its estimate: the task's card and detail show "1 of 2 sessions",
+  above the estimate once past it. Then the dashboard and the Pomodoro view offer a short break, or a long one after 4
+  focus sessions completed the same day since the last long break, and after a break the next focus session, to start
+  or skip on that device; a break's end rings as a session's does. The CLI marks completed a session whose end has
+  passed when it syncs, `mosaic focus` reports it, what comes next and the task's count (`--json`:
+  `{"session","completed","offer"}`), `mosaic focus break [--short|--long] [--yes]` starts a break (`--json`:
+  `{"session","stopped","synced"}`; exit 2 with a session on and nobody to ask, or both flags; exit 8 on an agent
+  device), and `mosaic task show` gives the count beside the estimate (`focusSessions`).
 
 ### Changed
 
