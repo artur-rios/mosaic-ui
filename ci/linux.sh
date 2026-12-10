@@ -14,6 +14,7 @@ cd "$(dirname "$0")/.."
 
 # shellcheck disable=SC2086 # one word per package
 apt_install $TAURI_LINUX_PACKAGES
+rust_cache
 
 npm ci --no-audit --no-fund
 # The shell's crate embeds the web build (tauri.conf.json's frontendDist), so it is built first.

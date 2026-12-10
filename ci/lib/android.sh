@@ -15,7 +15,9 @@ NDK_HOME=$ANDROID_HOME/ndk/$ANDROID_NDK_PACKAGE_VERSION
 export NDK_HOME
 
 CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}
-RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}
+# In yggdrasil's package cache when the check has one (YGG_RUSTUP_CACHE): the toolchain and its Android targets are
+# installed once, not in every check.
+RUSTUP_HOME=${YGG_RUSTUP_CACHE:-${RUSTUP_HOME:-$HOME/.rustup}}
 export CARGO_HOME RUSTUP_HOME
 if ! command -v rustup >/dev/null 2>&1 && [ ! -x "$CARGO_HOME/bin/rustup" ]; then
   # rustup-init acts on the name it is run by: it keeps its own.

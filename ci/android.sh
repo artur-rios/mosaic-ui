@@ -9,6 +9,9 @@ set -eu
 cd "$(dirname "$0")/.."
 . ci/lib/node.sh
 . ci/lib/android.sh
+. ci/lib/rust.sh
+
+rust_cache
 
 npm ci --no-audit --no-fund
 cd apps/app
