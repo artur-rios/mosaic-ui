@@ -34,6 +34,10 @@ export default defineConfig({
           include: ['src/**/*.test.{ts,tsx}', 'scripts/**/*.test.ts'],
           environment: 'jsdom',
           setupFiles: ['src/test-setup.ts'],
+          // A screen's test renders it in jsdom and loads its modules on first use: about 0.1 s alone, but more than the
+          // 5 s default on a CI host whose CPUs are shared by several checks at once (unrelated tests timed out there).
+          // A failing assertion still fails at once; only a test that hangs waits this long.
+          testTimeout: 20_000,
         },
       },
     ],
