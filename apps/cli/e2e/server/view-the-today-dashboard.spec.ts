@@ -109,7 +109,15 @@ test('given two CLIs of a vault, when one adds due tasks and changes notes, then
   expect(text.stderr).not.toMatch(/Pay rent|Fix the tap|Shopping|Journal/u);
   expect(json.exitCode).toBe(0);
   const report = JSON.parse(json.stdout) as TodayJson;
-  expect(Object.keys(report).sort()).toEqual(['date', 'due', 'pinnedNotes', 'planned', 'recentNotes', 'suggestions']);
+  expect(Object.keys(report).sort()).toEqual([
+    'date',
+    'due',
+    'focus',
+    'pinnedNotes',
+    'planned',
+    'recentNotes',
+    'suggestions',
+  ]);
   expect(report.date).toBe(today);
   expect(report.due.map((task) => [task.title, task.project.key, task.dueDate, task.dueTime, task.overdue])).toEqual([
     ['Fix the tap', 'home', yesterday, null, true],
@@ -150,5 +158,6 @@ test('given a CLI holding an agent device keys, when it prints today’s dashboa
     suggestions: [],
     recentNotes: null,
     pinnedNotes: null,
+    focus: null,
   });
 });
