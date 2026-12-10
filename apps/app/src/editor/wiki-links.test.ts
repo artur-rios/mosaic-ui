@@ -1,6 +1,6 @@
 import { CompletionContext, type Completion, type CompletionResult } from '@codemirror/autocomplete';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
-import { syntaxTree } from '@codemirror/language';
+import { forceParsing, syntaxTree } from '@codemirror/language';
 import { EditorSelection, EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { LinkTargets, type NoteHeading } from '@mosaic/core';
@@ -78,6 +78,9 @@ function editor(doc: string, cursor: number, links = config(), extra: unknown[] 
     }),
   });
   views.push(view);
+  // The parser works in time slices: on a busy host the first render may come before it reached the end, and the
+  // live preview then shows Markdown as typed until it does. Parse it all now, so what a test reads is settled.
+  forceParsing(view, view.state.doc.length, 5000);
   return view;
 }
 
