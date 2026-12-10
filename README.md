@@ -254,6 +254,15 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   open, those missed in the last 15 minutes when it starts; each device notifies each reminder once, keeps what it did
   on the device and forgets it at sign-out, and the notification says the title and time only. The browser's
   permission is asked when a first reminder is set.
+- Rescheduling on the calendar (UC-42, FR-CA-07): a work item is dragged onto another day (a day of the month, a column
+  of the week or the day, its time slots and all-day row included, or a day of the agenda), or moved by Alt and the
+  arrow keys while focused, a day left and right and a week up and down; its due date becomes that day, its due time
+  stays and its start date moves by as many days, and the calendar says "Moved “Pay rent” to Thursday, December 10,
+  2026." Done ones move too. It saves and syncs as any edit, merged field by field. A repeating task's occurrence moves
+  alone: its rule and the day every N months keeps stay, and it remembers the day its rule gave it (`scheduledFor` in
+  its record), so its next occurrence is the rule's first day after both that day and the day it moved to; a due date
+  changed in the task's form moves the whole series instead, as before. Events are not dragged: they change in their
+  dialog, and a subscribed event (UC-43) never moves.
 - The Inbox (FR-PJ-03): every vault has one, a normal project named Inbox with the key `inbox`, the columns To do,
   Doing and Done and a Board view, listed first. It can be renamed and given another key, but no other project can
   take the name Inbox or the key `inbox`, even then, and the Inbox can take them back. The device that creates the
@@ -339,6 +348,7 @@ mosaic task done 3f2a
 mosaic task reopen 3f2a --json
 mosaic task repeat 3f2a --weekdays mon,wed
 mosaic task repeat 3f2a --stop
+mosaic task reschedule 3f2a 2026-12-10
 mosaic task from-line House/Plans 4 --project home
 mosaic task delete 3f2a
 mosaic today
@@ -685,6 +695,13 @@ gets the first day the rule allows from today, by this computer's calendar. It s
 every N months with `"anchorDay"`, the day of the month it keeps (UC-36), `{"kind":"AfterCompletion",
 "daysAfterCompletion"}` or null, in every task's JSON). `mosaic task show` says the rule. An
 agent device makes its projects' tasks repeat.
+
+`mosaic task reschedule <task> <date>` moves a task to another day as a drag on the calendar does (UC-42): its due date
+becomes `<date>`, YYYY-MM-DD, its due time stays and its start date moves by as many days; a repeating task's
+occurrence moves alone, its rule unchanged, and its next occurrence keeps to the schedule, while
+`mosaic task edit --due` moves the whole series. A task without a due date (`task-not-due`) and a day that is not one
+(`task-date-invalid`) exit 2. It syncs once first and once after (`--json`: `{"task","from","changed","synced"}`,
+`from` the due date it had). An agent device moves its projects' tasks.
 
 `mosaic task from-line <note> <line> [--project <key>]` turns a checklist line of a note into a task as the app does
 (UC-37): `<note>` is the note's path in the vault, with or without `.md`, and `<line>` its line number, 1 for the first.

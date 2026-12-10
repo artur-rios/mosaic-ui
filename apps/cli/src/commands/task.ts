@@ -178,6 +178,17 @@ export interface TaskRepeatedReport {
   synced: boolean;
 }
 
+/** `mosaic task reschedule --json`'s shape (UC-42): kept within a major version (NFR-24). */
+export interface TaskRescheduledReport {
+  /** The task as it is now: its due date the day given, its due time kept, its start date moved as far. */
+  task: TaskReport;
+  /** The due date it had, YYYY-MM-DD. */
+  from: string;
+  /** Whether it moved; false when it was due that day already. */
+  changed: boolean;
+  synced: boolean;
+}
+
 /** `mosaic task delete --json`'s shape (UC-33 with UC-50): kept within a major version (NFR-24). */
 export interface TaskDeletedReport {
   /** The task as it was. */
@@ -919,6 +930,30 @@ export async function repeatTask(
   });
 }
 
+/**
+ * `mosaic task reschedule` (UC-42, FR-CA-07, FR-CL-02): the task `<task>` names moved to the day `<date>`, as a drag on
+ * the calendar moves it, after one sync, then one sync to upload it: its due date that day, its due time kept, its start
+ * date moved by as many days. A repeating task's occurrence moves alone, its rule unchanged, and its next occurrence
+ * keeps to the schedule (AF-02); `mosaic task edit --due` moves the whole series instead. A day that is not one, and a
+ * task without a due date, are usage errors. An agent device moves its projects' tasks, as it edits them (§7).
+ */
+export async function rescheduleTask(
+  services: Services,
+  warn: Warn,
+  options: { task: string; date: string },
+): Promise<TaskRescheduledReport> {
+  return overTasks(services, warn, async ({ opened, projects, workItems }) => {
+    const before = await workItems.findTask(options.task);
+    const task = await workItems.rescheduleTask(before.id, options.date.trim());
+    return {
+      task: await reported(projects, workItems, task),
+      from: before.dueDate ?? '',
+      changed: task.dueDate !== before.dueDate,
+      synced: await uploaded(opened.engine, warn, 'moved', 'task'),
+    };
+  });
+}
+
 /** The estimate as given: a whole number, or NaN, which the task refuses saying why (AF-03). */
 function estimateOf(given: string): number {
   return /^\s*-?\d+\s*$/u.test(given) ? Number(given) : Number.NaN;
@@ -1112,6 +1147,18 @@ export function formatTaskRepeated(report: TaskRepeatedReport): string {
   }
   const due = report.dueDateSet === null ? '' : ` It is due ${report.dueDateSet}.`;
   return `Made the task repeat ${ruleText(rule)}${upload}${due}`;
+}
+
+export function formatTaskRescheduled(report: TaskRescheduledReport): string {
+  const { task } = report;
+  const day = `${task.dueDate ?? ''}${task.dueTime === null ? '' : ` at ${task.dueTime}`}`;
+  if (!report.changed) {
+    return `The task is due ${task.dueDate ?? ''} already.`;
+  }
+  const start = task.startDate === null ? '' : ` Its start date moved with it, to ${task.startDate}.`;
+  const rule =
+    task.recurrence === null ? '' : ` Only this occurrence moved: the task still repeats ${ruleText(task.recurrence)}.`;
+  return `Moved the task to ${day}${report.synced ? ', and uploaded it.' : '.'}${start}${rule}`;
 }
 
 export function formatTaskDeleted(report: TaskDeletedReport): string {

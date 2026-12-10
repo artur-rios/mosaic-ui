@@ -2869,6 +2869,50 @@ describe('mosaic task (UC-32)', () => {
     expect(JSON.parse(zero.stderr)).toMatchObject({ error: { code: 'recurrence-days-invalid' } });
   });
 
+  it('given task reschedule --help, when run, then it says what it does and gives examples (UC-42)', async () => {
+    // Act
+    const group = await mosaic(['task', '--help']);
+    const help = await mosaic(['task', 'reschedule', '--help']);
+
+    // Assert
+    expect([group, help].map((result) => result.exitCode)).toEqual([0, 0]);
+    expect(group.stdout).toContain('reschedule');
+    expect(help.stdout).toContain('<date>');
+    expect(help.stdout).toContain('mosaic task reschedule 3f2a 2026-12-10');
+    expect(help.stdout).toContain('mosaic task edit --due');
+  });
+
+  it('given a task due at a time, when rescheduled, then it says where it went, keeps its time and exits 0; a task without a due date is a usage error (UC-42)', async () => {
+    // Arrange
+    const { services } = await projectServices();
+    await makeInbox(services, () => undefined);
+    await mosaic(['project', 'create', '--kind', 'normal', 'Home'], services);
+    const created = await mosaic(
+      ['task', 'create', 'Pay rent', '--project', 'home', '--due', '2026-12-09', '--due-time', '18:30', '--json'],
+      services,
+    );
+    const undated = await mosaic(['task', 'create', 'Someday', '--project', 'home', '--json'], services);
+    const short = (JSON.parse(created.stdout) as { task: TaskReport }).task.id.slice(0, 8);
+    const none = (JSON.parse(undated.stdout) as { task: TaskReport }).task.id.slice(0, 8);
+
+    // Act
+    const moved = await mosaic(['task', 'reschedule', short, '2026-12-10'], services);
+    const again = await mosaic(['task', 'reschedule', short, '2026-12-11', '--json'], services);
+    const refused = await mosaic(['task', 'reschedule', none, '2026-12-11', '--json'], services);
+
+    // Assert
+    expect([moved.exitCode, again.exitCode]).toEqual([0, 0]);
+    expect(moved.stdout).toBe('Moved the task to 2026-12-10 at 18:30, and uploaded it.\n');
+    expect(JSON.parse(again.stdout)).toMatchObject({
+      task: { dueDate: '2026-12-11', dueTime: '18:30' },
+      from: '2026-12-10',
+      changed: true,
+      synced: true,
+    });
+    expect(refused.exitCode).toBe(EXIT_CODES.usage);
+    expect(JSON.parse(refused.stderr)).toMatchObject({ error: { code: 'task-not-due' } });
+  });
+
   it('given an estimate of 0, when created with --json, then it fails as a usage error saying why (AF-03)', async () => {
     // Arrange
     const { services } = await projectServices();

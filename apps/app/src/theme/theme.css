@@ -1338,6 +1338,11 @@ button:disabled {
   --calendar-entry-color: var(--calendar-work-item);
 }
 
+/* A work item moves to another day by a drag onto it (UC-42). */
+.calendar-entry-work-item[draggable='true'] {
+  cursor: grab;
+}
+
 /* An event (UC-41) is a button that opens its dialog: an entry like the others, in the event color. */
 button.calendar-entry {
   width: 100%;

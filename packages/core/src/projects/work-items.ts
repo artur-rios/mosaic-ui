@@ -39,12 +39,15 @@ import { changeRecord, deletedWithProject, DELETION_MARK, readProjectRecord, WOR
 import type { BoardColumn, Project, ProjectBoard } from './projects';
 import {
   checkTaskFields,
+  isCalendarDate,
   LinkedNoteNotFoundError,
   SubtaskNotFoundError,
   SubtaskTextRequiredError,
   TaskAmbiguousError,
+  TaskDateInvalidError,
   TaskInboxNotFoundError,
   TaskLinkNotFoundError,
+  TaskNotDueError,
   TaskNotFoundError,
   TaskProjectNotNormalError,
   type TaskFieldsInput,
@@ -461,6 +464,7 @@ export class WorkItems {
       subtasks: fields.subtasks.map((text, position) => ({ id: this.newId(), text, done: false, position })),
       recurrence: null,
       plannedFor: null,
+      scheduledFor: null,
     };
     const item = await this.options.sync.save({
       itemId: this.newId(),
@@ -709,10 +713,15 @@ export class WorkItems {
             written[name] = fields[name];
           }
         }
-        // Every N months keeps the day of the due date the User gives it (UC-36).
+        // Every N months keeps the day of the due date the User gives it (UC-36): a change of a repeating task's due date
+        // here moves its series, which counts from that day from now on, unlike a move on the calendar (UC-42 AF-02).
+        // Written with the due date, so a merge keeps them together.
         const rule = record.recurrence === null ? null : anchoredOn(record.recurrence, fields.dueDate);
         if ('dueDate' in written && JSON.stringify(rule) !== JSON.stringify(record.recurrence)) {
           written.recurrence = rule;
+        }
+        if ('dueDate' in written && record.recurrence !== null) {
+          written.scheduledFor = fields.dueDate;
         }
         Object.assign(written, this.tagChanges(record, changes), await this.linkChanges(record, changes));
         const move = changes.project === undefined ? null : await this.moveFor(held, changes.project);
@@ -754,9 +763,48 @@ export class WorkItems {
         if (JSON.stringify(record.recurrence) === JSON.stringify(rule)) {
           return Promise.resolve({ changes: {} });
         }
+        // Another rule counts from the due date, not the day the one before gave an occurrence moved since (UC-42).
+        if (record.scheduledFor !== null) {
+          changes.scheduledFor = null;
+        }
         return Promise.resolve({ changes: { recurrence: rule, ...changes } });
       });
     });
+  }
+
+  /**
+   * Moves the work item `id` to the day `date` on the calendar (UC-42 step 2, FR-CA-07, BR-24): its due date becomes
+   * `date`, its due time kept, and its start date moves by as many days, keeping the span between them (the owner's
+   * decision of 2026-12-09, as a next occurrence's does, UC-36); done or open, it stays so. A repeating task's occurrence
+   * moves alone (AF-02): its rule is unchanged, every N months keeping its day of the month, and it remembers the day its
+   * rule gave it, `scheduledFor`, the day it was due before its first move, so its next occurrence keeps to the schedule
+   * (followingDueDate). The fields are written together at this device's time, so a merge keeps the later move whole and
+   * another device's change to another field (FR-SY-06); the day it is due already saves nothing. TaskDateInvalidError
+   * for a day that is not one written YYYY-MM-DD; TaskNotDueError without a due date; TaskNotFoundError without it. An
+   * agent device moves its projects' tasks, as it edits them (§7), though the calendar is not its.
+   */
+  rescheduleTask(id: string, date: string): Promise<Task> {
+    return this.oneAtATime(() =>
+      this.changeTask(id, ({ record }) => {
+        if (!isCalendarDate(date)) {
+          throw new TaskDateInvalidError('dueDate');
+        }
+        if (record.dueDate === null) {
+          throw new TaskNotDueError();
+        }
+        if (date === record.dueDate) {
+          return Promise.resolve({ changes: {} });
+        }
+        const changes: Record<string, unknown> = { dueDate: date };
+        if (record.startDate !== null) {
+          changes.startDate = shiftDate(record.startDate, daysBetween(record.dueDate, date));
+        }
+        if (record.recurrence !== null) {
+          changes.scheduledFor = record.scheduledFor ?? record.dueDate;
+        }
+        return Promise.resolve({ changes });
+      }),
+    );
   }
 
   /**
@@ -1140,9 +1188,11 @@ export class WorkItems {
     }
     const completedOn = localDate(new Date(completedAt), this.options.timeZone);
     const from = record.dueDate ?? completedOn;
-    const rule = 'anchorDay' in recurrence ? recurrence : anchoredOn(recurrence, from);
+    // Every N months keeps the day of the date its rule gave the occurrence, wherever it was moved since (UC-42 AF-02).
+    const rule = 'anchorDay' in recurrence ? recurrence : anchoredOn(recurrence, record.scheduledFor ?? from);
     const dueDate = followingDueDate(rule, {
       dueDate: record.dueDate,
+      scheduledFor: record.scheduledFor,
       completedOn,
       today: localDate(this.clock.now(), this.options.timeZone),
     });
@@ -1160,6 +1210,8 @@ export class WorkItems {
       recurrence: rule,
       // The plan stays with the occurrence completed (UC-39).
       plannedFor: null,
+      // The day the rule gives it, which a move on the calendar keeps (UC-42 AF-02).
+      scheduledFor: dueDate,
     };
     await this.options.sync.save({
       itemId: nextId,

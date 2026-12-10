@@ -1,6 +1,7 @@
 import {
   DeviceManagement,
   type Calendar,
+  type CalendarEntry,
   type Events,
   InvalidServerAddressError,
   ServerClient,
@@ -1177,6 +1178,25 @@ describe('createAppContext: managing devices (UC-14)', () => {
       expect(entries).toHaveBeenCalledTimes(2);
       expect(reminders.changed).toHaveBeenCalledOnce();
     });
+  });
+
+  it('given a work item moved to another day on the calendar, when moved, then the board open and the dashboard are read again (UC-42)', async () => {
+    // Arrange
+    const reschedule = vi.fn((entry: CalendarEntry, date: string) => Promise.resolve({ ...entry, date }));
+    const calendar = { entries: () => Promise.resolve([]), reschedule } as unknown as Calendar;
+    const context = createAppContext(services({ calendar: () => calendar }), { storage, systemPrefersDark: false });
+    const board = vi.spyOn(context.stores.board.getState(), 'refresh');
+    const today = vi.spyOn(context.stores.today.getState(), 'refresh');
+    const rent = { kind: 'work-item', id: 't1', title: 'Pay rent', date: '2026-12-09', time: null } as CalendarEntry;
+
+    // Act
+    const moved = await context.stores.calendar.getState().reschedule(rent, '2026-12-10');
+
+    // Assert
+    expect(moved).toBe(true);
+    expect(reschedule).toHaveBeenCalledWith(rent, '2026-12-10');
+    expect(board).toHaveBeenCalledOnce();
+    expect(today).toHaveBeenCalledOnce();
   });
 
   it('given no vault, when composed, then there are no events to make (UC-41)', () => {

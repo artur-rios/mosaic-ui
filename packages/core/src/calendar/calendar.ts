@@ -17,6 +17,10 @@ import type { EventOccurrence } from './events';
 //
 // to come: `subscribed-event`, the events of the subscribed calendars, from each device's cache, read-only and in the
 // color chosen for each (UC-43, FR-CA-09, FR-CA-10, BR-25).
+//
+// Only a work item moves to another day on the calendar (UC-42, FR-CA-07): `isReschedulable` says so of an entry, and
+// `Calendar.reschedule` refuses any other kind, so a kind added later, a subscribed event above all (AF-01), does not
+// move. An event of Mosaic's is changed in its dialog (UC-41).
 
 /** What every entry of the calendar has, whatever its kind. */
 interface CalendarEntryBase {
@@ -71,6 +75,21 @@ export class CalendarDateInvalidError extends MosaicError {
   }
 }
 
+/** UC-42 AF-01: only a work item moves to another day on the calendar; an event, and a subscribed one above all, does not. */
+export class CalendarEntryNotMovableError extends MosaicError {
+  constructor() {
+    super(
+      'calendar-entry-not-movable',
+      'Only a work item moves to another day on the calendar: an event is changed in its dialog, and a subscribed one not at all.',
+    );
+  }
+}
+
+/** Whether `entry` moves to another day on the calendar (UC-42): a work item does; no other kind of entry. */
+export function isReschedulable(entry: CalendarEntry): entry is CalendarWorkItem {
+  return entry.kind === 'work-item';
+}
+
 /** A range ends before it starts. */
 export class CalendarRangeInvalidError extends MosaicError {
   constructor() {
@@ -108,8 +127,11 @@ export function byCalendarEntry(a: CalendarEntry, b: CalendarEntry): number {
 }
 
 export interface CalendarOptions {
-  /** The vault's work items: those due in a range (WorkItems.dueBetween). */
-  workItems: () => { dueBetween(from: string, to: string): Promise<DatedTask[]> };
+  /** The vault's work items: those due in a range (WorkItems.dueBetween), and moving one to a day (rescheduleTask). */
+  workItems: () => {
+    dueBetween(from: string, to: string): Promise<DatedTask[]>;
+    rescheduleTask(id: string, date: string): Promise<Task>;
+  };
   /** The vault's events: the occurrences of a range (Events.between); none when absent. */
   events?: () => { between(from: string, to: string): Promise<EventOccurrence[]> };
   clock?: Clock;
@@ -180,5 +202,18 @@ export class Calendar {
     const events = (await this.options.events?.().between(from, to)) ?? [];
     const zone = this.options.timeZone ?? deviceTimeZone();
     return [...workItems.map(workItemEntry), ...events.map((event) => eventEntry(event, zone))].sort(byCalendarEntry);
+  }
+
+  /**
+   * Moves `entry` to the day `date` (UC-42 step 2, FR-CA-07): a work item's due date becomes that day, its time kept, as
+   * WorkItems.rescheduleTask says, a repeating task's occurrence alone (AF-02); answers its entry as it is now, in its
+   * project. CalendarEntryNotMovableError for any other kind of entry, before anything is changed (AF-01).
+   */
+  async reschedule(entry: CalendarEntry, date: string): Promise<CalendarWorkItem> {
+    if (!isReschedulable(entry)) {
+      throw new CalendarEntryNotMovableError();
+    }
+    const task = await this.options.workItems().rescheduleTask(entry.id, date);
+    return workItemEntry({ task, project: entry.project });
   }
 }
