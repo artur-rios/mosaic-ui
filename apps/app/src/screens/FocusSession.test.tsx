@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createPomodoroStore, type PomodoroService } from '../stores/pomodoro-store';
-import { sessionChanges } from '../stores/testing/pomodoro';
+import { noneFinished, sessionChanges } from '../stores/testing/pomodoro';
 import { FocusButton, FocusOnButton, FocusPanel, formatLeft } from './FocusSession';
 
 // UC-45 on screen: Focus starts a session on its own, ▶ one for a work item (FR-TD-09: one action); the session on shows
@@ -57,6 +57,7 @@ function storeWith(
       notice = null;
       return Promise.resolve();
     },
+    ...noneFinished(),
     ...sessionChanges(
       () => current,
       (next) => (current = next),

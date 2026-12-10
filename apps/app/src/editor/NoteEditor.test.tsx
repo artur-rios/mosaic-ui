@@ -1,6 +1,7 @@
 import { acceptCompletion, currentCompletions, startCompletion } from '@codemirror/autocomplete';
 import { EditorSelection } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
+import { forceParsing } from '@codemirror/language';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
@@ -27,6 +28,9 @@ function show(overrides: Partial<NoteEditorProps> = {}) {
   if (view === null) {
     throw new Error('no editor');
   }
+  // The parser works in time slices: on a busy host the first render may come before it reached the end, and the
+  // live preview then shows Markdown as typed until it does. Parse it all now, so what a test reads is settled.
+  forceParsing(view, view.state.doc.length, 5000);
   return {
     props,
     view,

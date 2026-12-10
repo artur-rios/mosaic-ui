@@ -5,6 +5,7 @@ import {
   TaskNotFoundError,
   VaultLockedError,
   type PomodoroSession,
+  type SessionOffer,
   type StartSession,
   type SupersededNotice,
 } from '@mosaic/core';
@@ -37,9 +38,19 @@ function session(id: string, changes: Partial<PomodoroSession> = {}): PomodoroSe
   };
 }
 
-function fakeService(options: { current?: PomodoroSession | null; notice?: SupersededNotice | null } = {}) {
+function fakeService(
+  options: {
+    current?: PomodoroSession | null;
+    notice?: SupersededNotice | null;
+    /** The sessions the next completion marks completed, leaving none on. */
+    completes?: PomodoroSession[];
+    offer?: SessionOffer | null;
+  } = {},
+) {
   let current = options.current ?? null;
   let notice = options.notice ?? null;
+  let completes = options.completes ?? [];
+  let offer = options.offer ?? null;
   const starts: StartSession[] = [];
   const service: PomodoroService = {
     current: vi.fn(() => Promise.resolve(current)),
@@ -50,9 +61,24 @@ function fakeService(options: { current?: PomodoroSession | null; notice?: Super
       }
       const stopped = current === null ? [] : [{ ...current, state: 'stopped' as const }];
       current = session(`s${String(starts.length)}`, {
+        kind: input.kind ?? 'focus',
         workItem: input.workItemId == null ? null : { id: input.workItemId, title: 'Write the report' },
       });
+      offer = null;
       return Promise.resolve({ session: current, stopped });
+    }),
+    complete: vi.fn(() => {
+      const done = completes.map((each) => ({ ...each, state: 'completed' as const }));
+      if (done.length > 0) {
+        current = null;
+      }
+      completes = [];
+      return Promise.resolve(done);
+    }),
+    offer: vi.fn(() => Promise.resolve(offer)),
+    skipOffer: vi.fn(() => {
+      offer = null;
+      return Promise.resolve();
     }),
     settle: vi.fn(() => Promise.resolve([])),
     superseded: vi.fn(() => Promise.resolve(notice)),
@@ -88,7 +114,55 @@ function fakeService(options: { current?: PomodoroSession | null; notice?: Super
       return Promise.resolve(stopped);
     }),
   };
-  return { service, starts, set: (next: PomodoroSession | null) => (current = next) };
+  return {
+    service,
+    starts,
+    set: (next: PomodoroSession | null) => (current = next),
+    /** The session `ending` ends: the next completion marks it completed, and `next` is offered. */
+    ends: (ending: PomodoroSession, next: SessionOffer) => {
+      completes = [ending];
+      offer = next;
+    },
+  };
+}
+
+/** What comes next after `after`, completed: `next`, with what the offer says of it. */
+function offerAfter(
+  after: PomodoroSession,
+  next: SessionOffer['next'],
+  changes: Partial<SessionOffer> = {},
+): SessionOffer {
+  return {
+    after: { ...after, state: 'completed' },
+    next,
+    minutes: { focus: 25, 'short-break': 5, 'long-break': 15 }[next],
+    focusSessions: next === 'focus' ? 0 : 1,
+    count: null,
+    ...changes,
+  };
+}
+
+/** A timer the test runs: the end of the session shown is waited for with it. */
+function fakeTimer() {
+  const timers: { run: () => void; ms: number; done: boolean }[] = [];
+  return {
+    timer: (run: () => void, ms: number) => {
+      const timer = {
+        run: () => {
+          timer.done = true;
+          run();
+        },
+        ms,
+        done: false,
+      };
+      timers.push(timer);
+      return () => {
+        timer.done = true;
+      };
+    },
+    /** The timers still waiting: neither run nor cancelled. */
+    live: () => timers.filter((each) => !each.done),
+  };
 }
 
 const allowed = () => ({ askPermission: vi.fn(() => Promise.resolve(true)) });
@@ -140,7 +214,7 @@ describe('createPomodoroStore (UC-45)', () => {
 
     // Assert
     expect(started).toBe(false);
-    expect(store.getState().confirm).toEqual({ session: running, workItemId: 'task-1' });
+    expect(store.getState().confirm).toEqual({ session: running, workItemId: 'task-1', kind: 'focus' });
     expect(store.getState().session?.id).toBe('on');
     expect(starts).toEqual([{ workItemId: 'task-1' }]);
     expect(onChanged).not.toHaveBeenCalled();
@@ -502,5 +576,218 @@ describe('createPomodoroStore: pause, resume and stop (UC-46)', () => {
 
     // Assert
     expect(store.getState().changeProblem).toBeNull();
+  });
+});
+
+// UC-47 in the app: a session whose end has passed is marked completed when the sessions are read, at load, after each
+// sync, and when the end of the session shown comes on this device (step 2, AF-01); the end's notification is planned
+// again then. With none on, what comes next shows: a break after a focus session, the next focus session after a break
+// (step 4, AF-02); the User starts it, as a start is, asking first when a session is on (FR-PO-05), or skips it.
+
+describe('createPomodoroStore: finishing a session (UC-47)', () => {
+  it('given a session whose end passed while the app was closed, when loaded, then it is marked completed first, the break offered, and the end planned again (AF-01)', async () => {
+    // Arrange
+    const ended = session('s', { endsAt: new Date(Date.now() - 60_000) });
+    const { service, ends } = fakeService({ current: ended });
+    ends(ended, offerAfter(ended, 'short-break'));
+    const onChanged = vi.fn();
+    const store = createPomodoroStore({ pomodoro: () => service, notifier: allowed(), sync: null, onChanged });
+
+    // Act
+    await store.getState().load();
+
+    // Assert
+    expect(service.complete).toHaveBeenCalledBefore(service.current as never);
+    expect(store.getState().session).toBeNull();
+    expect(store.getState().offer).toMatchObject({ next: 'short-break', after: { id: 's', state: 'completed' } });
+    expect(onChanged).toHaveBeenCalledOnce();
+  });
+
+  it('given nothing to complete, when loaded, then the end is not planned again', async () => {
+    // Arrange
+    const { service } = fakeService({ current: session('s', { endsAt: new Date(Date.now() + 60_000) }) });
+    const onChanged = vi.fn();
+    const store = createPomodoroStore({ pomodoro: () => service, notifier: allowed(), sync: null, onChanged });
+
+    // Act
+    await store.getState().load();
+
+    // Assert
+    expect(onChanged).not.toHaveBeenCalled();
+    expect(store.getState().offer).toBeNull();
+  });
+
+  it('given a session shown running, when its end comes on this device, then it is marked completed and the break offered (step 2)', async () => {
+    // Arrange
+    const running = session('s', { endsAt: new Date(Date.now() + 25 * 60_000) });
+    const { service, ends } = fakeService({ current: running });
+    const { timer, live } = fakeTimer();
+    const onChanged = vi.fn();
+    const store = createPomodoroStore({ pomodoro: () => service, notifier: allowed(), sync: null, onChanged, timer });
+    await store.getState().load();
+    const [waiting] = live();
+    ends(running, offerAfter(running, 'long-break', { focusSessions: 4 }));
+
+    // Act
+    waiting?.run();
+    await vi.waitFor(() => {
+      expect(store.getState().offer).not.toBeNull();
+    });
+
+    // Assert
+    expect(waiting?.ms).toBeGreaterThan(24 * 60_000);
+    expect(waiting?.ms).toBeLessThanOrEqual(25 * 60_000);
+    expect(store.getState().session).toBeNull();
+    expect(store.getState().offer).toMatchObject({ next: 'long-break', focusSessions: 4 });
+    expect(onChanged).toHaveBeenCalledOnce();
+    expect(live()).toHaveLength(0);
+  });
+
+  it('given a session shown, when it is paused, stopped, or the device forgets it, then its end is no longer waited for', async () => {
+    // Arrange
+    const running = () => session('s', { endsAt: new Date(Date.now() + 25 * 60_000) });
+    const { service, set } = fakeService({ current: running() });
+    const { timer, live } = fakeTimer();
+    const store = createPomodoroStore({ pomodoro: () => service, notifier: allowed(), sync: null, timer });
+    await store.getState().load();
+    const waiting = live().length;
+
+    // Act
+    await store.getState().pause();
+    const whilePaused = live().length;
+    set(running());
+    await store.getState().load();
+    const runningAgain = live().length;
+    await store.getState().stop();
+    const whileStopped = live().length;
+    set(running());
+    await store.getState().load();
+    store.getState().forget();
+
+    // Assert
+    expect([waiting, whilePaused, runningAgain, whileStopped]).toEqual([1, 0, 1, 0]);
+    expect(live()).toHaveLength(0);
+  });
+
+  it('given a short break offered, when the User starts it, then the break starts, shows, the offer goes and the end is planned (step 4)', async () => {
+    // Arrange
+    const done = session('f', { state: 'completed' });
+    const { service, starts } = fakeService({ offer: offerAfter(done, 'short-break') });
+    const onChanged = vi.fn();
+    const store = createPomodoroStore({ pomodoro: () => service, notifier: allowed(), sync: null, onChanged });
+    await store.getState().load();
+
+    // Act
+    const started = await store.getState().startNext();
+
+    // Assert
+    expect(started).toBe(true);
+    expect(starts).toEqual([{ kind: 'short-break' }]);
+    expect(store.getState().session?.kind).toBe('short-break');
+    expect(store.getState().offer).toBeNull();
+    expect(onChanged).toHaveBeenCalledOnce();
+  });
+
+  it('given the next focus session offered after a break, when the User starts it, then a focus session on its own starts (AF-02)', async () => {
+    // Arrange
+    const pause = session('b', { kind: 'short-break', state: 'completed' });
+    const { service, starts } = fakeService({ offer: offerAfter(pause, 'focus') });
+    const store = createPomodoroStore({ pomodoro: () => service, notifier: allowed(), sync: null });
+    await store.getState().load();
+
+    // Act
+    await store.getState().startNext();
+
+    // Assert
+    expect(starts).toEqual([{ workItemId: null }]);
+    expect(store.getState().session?.kind).toBe('focus');
+  });
+
+  it('given a break offered and a session started meanwhile on another device, when the User starts the break, then the app asks first; yes stops it and starts the break (FR-PO-05)', async () => {
+    // Arrange
+    const done = session('f', { state: 'completed' });
+    const { service, starts, set } = fakeService({ offer: offerAfter(done, 'long-break') });
+    const store = createPomodoroStore({ pomodoro: () => service, notifier: allowed(), sync: null });
+    await store.getState().load();
+    const theirs = session('theirs', { startedHere: false });
+    set(theirs);
+
+    // Act
+    const asked = await store.getState().startNext();
+    const confirm = store.getState().confirm;
+    await store.getState().confirmStop();
+
+    // Assert
+    expect(asked).toBe(false);
+    expect(confirm).toEqual({ session: theirs, workItemId: null, kind: 'long-break' });
+    expect(starts.at(-1)).toEqual({ kind: 'long-break', stopCurrent: true });
+    expect(store.getState().session?.kind).toBe('long-break');
+  });
+
+  it('given a break offered, when the User skips it, then the offer goes, here only, and nothing starts', async () => {
+    // Arrange
+    const done = session('f', { state: 'completed' });
+    const { service, starts } = fakeService({ offer: offerAfter(done, 'short-break') });
+    const store = createPomodoroStore({ pomodoro: () => service, notifier: allowed(), sync: null });
+    await store.getState().load();
+
+    // Act
+    await store.getState().skipOffer();
+    await store.getState().load();
+
+    // Assert
+    expect(service.skipOffer).toHaveBeenCalledWith('f');
+    expect(store.getState().offer).toBeNull();
+    expect(starts).toEqual([]);
+  });
+
+  it('given nothing offered, when the User starts or skips what comes next, then nothing is done', async () => {
+    // Arrange
+    const { service, starts } = fakeService();
+    const store = createPomodoroStore({ pomodoro: () => service, notifier: allowed(), sync: null });
+    await store.getState().load();
+
+    // Act
+    const started = await store.getState().startNext();
+    await store.getState().skipOffer();
+
+    // Assert
+    expect(started).toBe(false);
+    expect(starts).toEqual([]);
+    expect(service.skipOffer).not.toHaveBeenCalled();
+  });
+
+  it('given a session completed on another device, when the sync that brings it finishes, then the offer shows here too', async () => {
+    // Arrange
+    const sync = new FakeProjectsSync();
+    const running = session('s', { startedHere: false });
+    const { service, set } = fakeService({ current: running });
+    const store = createPomodoroStore({ pomodoro: () => service, notifier: allowed(), sync });
+    await store.getState().load();
+    set(null);
+    service.offer = vi.fn(() => Promise.resolve(offerAfter(running, 'short-break')));
+
+    // Act
+    sync.synced(new Date());
+    await vi.waitFor(() => {
+      expect(store.getState().offer).not.toBeNull();
+    });
+
+    // Assert
+    expect(store.getState().session).toBeNull();
+  });
+
+  it('given an offer shown, when the device signs out, then it is forgotten', async () => {
+    // Arrange
+    const done = session('f', { state: 'completed' });
+    const { service } = fakeService({ offer: offerAfter(done, 'short-break') });
+    const store = createPomodoroStore({ pomodoro: () => service, notifier: allowed(), sync: null });
+    await store.getState().load();
+
+    // Act
+    store.getState().forget();
+
+    // Assert
+    expect(store.getState().offer).toBeNull();
   });
 });

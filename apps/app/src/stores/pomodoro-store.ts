@@ -5,6 +5,9 @@ import {
   type Notifier,
   type PomodoroSession,
   type PomodoroSessions,
+  type SessionKind,
+  type SessionOffer,
+  type StartSession,
   type SupersededNotice,
 } from '@mosaic/core';
 import { createStore, type StoreApi } from 'zustand/vanilla';
@@ -14,7 +17,17 @@ import type { ProjectsSyncSource } from './projects-store';
 /** What the app asks of the vault's Pomodoro sessions. */
 export type PomodoroService = Pick<
   PomodoroSessions,
-  'current' | 'start' | 'settle' | 'superseded' | 'dismissSuperseded' | 'pause' | 'resume' | 'stop'
+  | 'current'
+  | 'start'
+  | 'settle'
+  | 'superseded'
+  | 'dismissSuperseded'
+  | 'pause'
+  | 'resume'
+  | 'stop'
+  | 'complete'
+  | 'offer'
+  | 'skipOffer'
 >;
 
 export interface PomodoroState {
@@ -22,13 +35,15 @@ export interface PomodoroState {
   available: boolean;
   /** The session on, or the last one, ended, waiting for its completion; null when none. */
   session: PomodoroSession | null;
+  /** What comes next, with none on, after the session completed last (UC-47 step 4); null when nothing is offered. */
+  offer: SessionOffer | null;
   /** Why this device's session was stopped by a later start on another device; null when there is nothing to say. */
   notice: SupersededNotice | null;
   loadProblem: 'locked' | 'unavailable' | null;
   /** Whether a start is under way. */
   starting: boolean;
-  /** A session is on: the start waits for the User's answer (AF-01); null when nothing is asked. */
-  confirm: { session: PomodoroSession; workItemId: string | null } | null;
+  /** A session is on: the start of a session of `kind` waits for the User's answer (AF-01); null when nothing is asked. */
+  confirm: { session: PomodoroSession; workItemId: string | null; kind: SessionKind } | null;
   /** Why the last start did not happen. */
   startProblem: string | null;
   /** Notifications are not allowed on this device (AF-03): the end will not ring here, the countdown shows anyway. */
@@ -45,6 +60,13 @@ export interface PomodoroState {
    * Answers whether it started.
    */
   start: (workItemId: string | null) => Promise<boolean>;
+  /**
+   * Starts what is offered (UC-47 step 4): the break after a focus session, or the next focus session, on its own, after
+   * a break (AF-02); asking first when a session is on (FR-PO-05). Answers whether it started.
+   */
+  startNext: () => Promise<boolean>;
+  /** The User skipped what is offered: this device offers it no more. */
+  skipOffer: () => Promise<void>;
   /** The User said yes (AF-01): the session on is stopped and the new one starts. */
   confirmStop: () => Promise<boolean>;
   /** The User said no (AF-01): nothing changes. */
@@ -73,6 +95,18 @@ export interface PomodoroStoreOptions {
   sync: ProjectsSyncSource | null;
   /** The sessions changed, here or synced in: the end's notification is planned again. */
   onChanged?: () => void;
+  /** Runs `run` in `ms` milliseconds; answers what cancels it. A timeout by default: the end of the session shown. */
+  timer?: (run: () => void, ms: number) => () => void;
+}
+
+/** The longest a timeout waits: past it, a browser runs it at once. */
+const MAX_TIMEOUT_MS = 2 ** 31 - 1;
+
+function timeout(run: () => void, ms: number): () => void {
+  const handle = setTimeout(run, Math.min(ms, MAX_TIMEOUT_MS));
+  return () => {
+    clearTimeout(handle);
+  };
 }
 
 const STARTING = {
@@ -104,23 +138,33 @@ function startProblemOf(error: unknown): string {
  * first (the owner's decision of 2026-12-10), so a session started on another device shows live with its countdown
  * (step 3). Focus and ▶ start one; with one on, the User is asked first (AF-01). Pause, Resume and Stop change the session
  * shown (UC-46), and a change made on another device shows after the sync that brings it (step 4, AF-02); after each,
- * the end's notification is planned again. Only the latest reading shows.
+ * the end's notification is planned again. Every reading marks completed first a session whose end has passed (UC-47
+ * step 2, AF-01), and the end of the session shown running is waited for, so the first device to see it completes it;
+ * the end's notification is planned again then. With none on, what comes next shows, to start or skip (step 4). Only the
+ * latest reading shows.
  */
 export function createPomodoroStore({
   pomodoro,
   notifier,
   sync,
   onChanged,
+  timer = timeout,
 }: PomodoroStoreOptions): StoreApi<PomodoroState> {
   let readings = 0;
 
   async function read(service: () => PomodoroService): Promise<void> {
     const reading = ++readings;
     try {
+      // A session whose end has passed is completed before it shows (UC-47 step 2, AF-01).
+      const completed = await service().complete();
       const session = await service().current();
+      const offer = await service().offer();
       const notice = await service().superseded();
       if (reading === readings) {
-        store.setState({ session, notice, loadProblem: null });
+        store.setState({ session, offer, notice, loadProblem: null });
+      }
+      if (completed.length > 0) {
+        onChanged?.();
       }
     } catch (error) {
       if (reading === readings) {
@@ -129,7 +173,7 @@ export function createPomodoroStore({
     }
   }
 
-  async function begin(workItemId: string | null, stopCurrent: boolean): Promise<boolean> {
+  async function begin(kind: SessionKind, workItemId: string | null, stopCurrent: boolean): Promise<boolean> {
     if (pomodoro === null || store.getState().starting) {
       return false;
     }
@@ -137,10 +181,11 @@ export function createPomodoroStore({
     const permission = notifier.askPermission?.().catch(() => false);
     store.setState({ starting: true, startProblem: null, confirm: null });
     try {
-      const { session } = await pomodoro().start(stopCurrent ? { workItemId, stopCurrent } : { workItemId });
+      const input: StartSession = kind === 'focus' ? { workItemId } : { kind };
+      const { session } = await pomodoro().start(stopCurrent ? { ...input, stopCurrent } : input);
       readings += 1;
       // The countdown shows at once; what is said of notifications waits on the answer, however long it takes (AF-03).
-      store.setState({ session, notificationsOff: false });
+      store.setState({ session, offer: null, notificationsOff: false });
       void permission?.then((allowed) => {
         if (store.getState().session?.id === session.id) {
           store.setState({ notificationsOff: !allowed });
@@ -150,7 +195,7 @@ export function createPomodoroStore({
       return true;
     } catch (error) {
       if (error instanceof SessionRunningError) {
-        store.setState({ confirm: { session: error.session, workItemId } });
+        store.setState({ confirm: { session: error.session, workItemId, kind } });
       } else {
         store.setState({ startProblem: startProblemOf(error) });
       }
@@ -189,6 +234,7 @@ export function createPomodoroStore({
   const store = createStore<PomodoroState>()((set, get) => ({
     available: pomodoro !== null,
     session: null,
+    offer: null,
     notice: null,
     loadProblem: null,
     starting: false,
@@ -205,12 +251,28 @@ export function createPomodoroStore({
     },
 
     start(workItemId) {
-      return begin(workItemId, false);
+      return begin('focus', workItemId, false);
+    },
+
+    async startNext() {
+      const { offer } = get();
+      return offer === null ? false : begin(offer.next, null, false);
+    },
+
+    async skipOffer() {
+      const { offer } = get();
+      if (pomodoro === null || offer === null) {
+        return;
+      }
+      set({ offer: null });
+      await pomodoro()
+        .skipOffer(offer.after.id)
+        .catch(() => undefined);
     },
 
     async confirmStop() {
       const { confirm } = get();
-      return confirm === null ? false : begin(confirm.workItemId, true);
+      return confirm === null ? false : begin(confirm.kind, confirm.workItemId, true);
     },
 
     cancelStop() {
@@ -242,6 +304,7 @@ export function createPomodoroStore({
       readings += 1;
       set({
         session: null,
+        offer: null,
         notice: null,
         loadProblem: null,
         confirm: null,
@@ -251,6 +314,25 @@ export function createPomodoroStore({
       });
     },
   }));
+
+  // The end of the session shown running is waited for: then the sessions are read again, which completes it (UC-47 step
+  // 2). An end already passed waits for the next reading.
+  let cancelEnd: (() => void) | null = null;
+  store.subscribe((state, previous) => {
+    if (state.session === previous.session) {
+      return;
+    }
+    cancelEnd?.();
+    cancelEnd = null;
+    const { session } = state;
+    const left = session?.state === 'running' ? session.endsAt.getTime() - Date.now() : 0;
+    if (pomodoro !== null && left > 0) {
+      cancelEnd = timer(() => {
+        cancelEnd = null;
+        void read(pomodoro);
+      }, left);
+    }
+  });
 
   let lastSynced: number | null = null;
   sync?.subscribe((state) => {

@@ -25,6 +25,11 @@ export interface TaskEditState {
   task: Task | null;
   /** Where the task open is: its project and column; null when unread. */
   place: PlacedTask | null;
+  /**
+   * The task open's completed focus sessions, counted against its estimate (UC-47 step 3, FR-PO-11); null when unread or
+   * when this device cannot count them (no Pomodoro).
+   */
+  focusCount: number | null;
   /** Whether the task opened is gone: deleted on another device, or never there. */
   gone: boolean;
   /** The task deleted here last, to the Trash: its title; null until one is, and once another is opened. */
@@ -89,6 +94,8 @@ export interface TaskEditStoreOptions {
   onDeleted?: (task: Task) => void;
   /** A note was created for a link: the notes' tree shows it. */
   onNoteCreated?: () => void;
+  /** The completed focus sessions of each work item (UC-47): PomodoroSessions.focusCounts; none without Pomodoro. */
+  focusCounts?: (() => Promise<ReadonlyMap<string, number>>) | null;
 }
 
 const EDITING = {
@@ -123,6 +130,7 @@ export function createTaskEditStore({
   onChanged,
   onDeleted,
   onNoteCreated,
+  focusCounts = null,
 }: TaskEditStoreOptions): StoreApi<TaskEditState> {
   // Readings overlap a change being saved: only the latest one started may show, and closing outdates them all.
   let readings = 0;
@@ -151,8 +159,14 @@ export function createTaskEditStore({
     try {
       const task = await workItems().task(id);
       const place = task === null ? null : await placeOf(task);
+      // A device that cannot count them shows the estimate alone.
+      const counts = task === null || focusCounts === null ? null : await focusCounts().catch(() => null);
       if (reading === readings) {
-        store.setState(task === null ? { task: null, place: null, gone: true } : { task, place, gone: false });
+        store.setState(
+          task === null
+            ? { task: null, place: null, focusCount: null, gone: true }
+            : { task, place, focusCount: counts === null ? null : (counts.get(task.id) ?? 0), gone: false },
+        );
       }
     } catch (error) {
       if (reading === readings) {
@@ -190,6 +204,7 @@ export function createTaskEditStore({
       available: workItems !== null,
       task: null,
       place: null,
+      focusCount: null,
       gone: false,
       deleted: null,
       saving: false,
@@ -198,7 +213,15 @@ export function createTaskEditStore({
       choices: null,
 
       async open(id) {
-        set({ task: null, place: null, gone: false, deleted: null, problem: null, missingNote: null });
+        set({
+          task: null,
+          place: null,
+          focusCount: null,
+          gone: false,
+          deleted: null,
+          problem: null,
+          missingNote: null,
+        });
         if (projects !== null) {
           // The list holds no project in the Trash, and puts the Inbox first, then the others by name.
           void projects()
@@ -287,7 +310,15 @@ export function createTaskEditStore({
 
       close() {
         readings += 1;
-        set({ task: null, place: null, gone: false, deleted: null, problem: null, missingNote: null });
+        set({
+          task: null,
+          place: null,
+          focusCount: null,
+          gone: false,
+          deleted: null,
+          problem: null,
+          missingNote: null,
+        });
       },
     };
   });

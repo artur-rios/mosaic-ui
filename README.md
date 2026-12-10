@@ -310,8 +310,8 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   app closed, and each device that shows the session schedules its own, cancelled when the session stops; the desktop
   and web notify it while Mosaic is open, one missed in the last 15 minutes when it starts ("Focus session over",
   "Time for a break."). The browser's permission is asked within the press that starts the session; without it, the
-  countdown shows anyway and says the end will not ring on this device (AF-03). Breaks, completion and history come
-  with UC-47 to UC-48.
+  countdown shows anyway and says the end will not ring on this device (AF-03). History and settings come with UC-48
+  and UC-49.
 - Pausing, resuming and stopping a Pomodoro session (UC-46, FR-PO-06, FR-PO-07): the session on has Pause, or Resume
   once paused (one button, which keeps the focus), and Stop, on the dashboard and the Pomodoro view; a session whose
   end has passed has neither. Pause records the pause time and shows "Paused, <time left> left.", the time left no
@@ -325,6 +325,23 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   notification of the end follows: a pause or a stop cancels Android's exact alarm, and a resume gives the system the
   new end; the desktop and web stop waiting for the end, or wait for the new one; each other device does the same
   when the change syncs in.
+- Finishing a Pomodoro session (UC-47, FR-PO-04, FR-PO-08, FR-PO-11): a session's end rings on every full device as
+  UC-45 schedules it, a break's saying "Break over", "Time for the next focus session."; it keeps ringing when another
+  device marked the session completed first, even on a clock ahead of this one's. The first device to see the end marks
+  the session Completed: the app at the end of the session shown, and every device at load and after each sync, so
+  one opened later completes a session whose end passed while none was running (AF-01). The completion writes the
+  state and the pause time together, so two devices completing it at once write the same record; a session a later
+  start stopped is never completed. With none on, the dashboard and the Pomodoro view say when the session ended and
+  offer what comes next (step 4): after a focus session a short break, or a long one once the focus sessions completed
+  since the last long break, on the same day by the device's calendar, reach the settings' number (4) (the owner's
+  decision of 2026-12-10: a stopped session never counts, a skipped break does not reset the count, a new day starts it
+  again); after a break, the next focus session, on its own (AF-02). Start the break, or Start focusing, starts it as
+  Focus does, asking first when a session is on; Skip stops offering it on this device only: the offer is each
+  device's own, never synced. A break is a session of its kind, for no work item, as long as the settings say (5 and 15
+  minutes until UC-49), with Pause and Stop, shown as "Short break" or "Long break". A completed focus session for a
+  task counts toward it (step 3): the offer says "“<title>”: 1 of 2 sessions.", and the task's card and detail show
+  its completed focus sessions beside the estimate, "1 of 2 sessions", above it once past it (AF-03), counted from the
+  completed sessions, never stored, so two devices completing one count it once.
 - The Inbox (FR-PJ-03): every vault has one, a normal project named Inbox with the key `inbox`, the columns To do,
   Doing and Done and a Board view, listed first. It can be renamed and given another key, but no other project can
   take the name Inbox or the key `inbox`, even then, and the Inbox can take them back. The device that creates the
@@ -422,6 +439,7 @@ mosaic focus start 3f2a --yes --json
 mosaic focus pause
 mosaic focus resume --json
 mosaic focus stop
+mosaic focus break --long --json
 mosaic calendar
 mosaic calendar --from 2026-12-01 --to 2026-12-31 --json
 mosaic calendar subscribe --name Team --address https://calendar.example/private-3f2a/basic.ics --color green
@@ -829,6 +847,21 @@ paused, never counted as done; nothing is asked. Each syncs once first and once 
 the next sync (`synced` false, AF-02). With no session on, or its end passed, each exits 2
 (`pomodoro-session-not-on`), as do a pause of a paused session (`pomodoro-session-already-paused`) and a resume of a
 running one (`pomodoro-session-not-paused`); an agent device is refused (`agent-device-refused`, exit 8).
+
+Every command that reads the sessions after its sync, `mosaic focus`, its subcommands, `mosaic today` and
+`mosaic task show`, marks completed a session whose end has passed (UC-47 AF-01) and uploads it; the CLI never
+notifies. `mosaic focus` then answers `{"session","completed","offer"}`: `completed` the sessions it marked completed,
+and, with none on, `offer` what comes next after the session completed last, `{"next","minutes","focusSessions",
+"after","count"}`: `next` `short-break` or `long-break` after a focus session, `focus` after a break, `focusSessions`
+the focus sessions completed today since the last long break, `after` the session completed, and `count`
+`{"done","estimate"}` for a focus session's task (null otherwise); sessions now have the kinds `short-break` and
+`long-break` and the state `completed`. It prints "Focus on “<title>”: completed at <time>.", the task's count, "1 of 2
+sessions.", and the command for what comes next. `mosaic focus break [--short|--long] [--yes]` starts the break
+offered, or the one named, a short one when none is offered, for its length in the Pomodoro settings, as `mosaic focus
+start` starts a session (`--json`: `{"session","stopped","synced"}`; with a session on, exit 2 without `--yes` when
+nobody can be asked; `--short` with `--long` exits 2; an agent device exits 8). `mosaic task show` gives the task's
+completed focus sessions beside its estimate, "Estimate 1 of 2 sessions" (`--json`: `focusSessions`, null on an agent
+device, which has no Pomodoro).
 
 `mosaic calendar [--from <date>] [--to <date>]` prints what is on the calendar (UC-40) after one sync, from `--from` to
 `--to`, both included, today through the next 7 days by default, today being this computer's day: under each day that

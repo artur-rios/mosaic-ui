@@ -7,7 +7,7 @@ import { createStore } from 'zustand/vanilla';
 
 import type { HomeState } from '../stores/home-store';
 import { createPomodoroStore, type PomodoroService } from '../stores/pomodoro-store';
-import { sessionChanges } from '../stores/testing/pomodoro';
+import { noneFinished, sessionChanges } from '../stores/testing/pomodoro';
 import type { TodayState } from '../stores/today-store';
 import { POMODORO_PATH, VAULT_HOME_PATH } from './paths';
 import { TodayScreen } from './TodayScreen';
@@ -64,6 +64,7 @@ function show() {
     settle: () => Promise.resolve([]),
     superseded: () => Promise.resolve(null),
     dismissSuperseded: () => Promise.resolve(),
+    ...noneFinished(),
     ...sessionChanges(
       () => current,
       (next) => (current = next),

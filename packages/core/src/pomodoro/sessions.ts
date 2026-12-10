@@ -1,7 +1,8 @@
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 
 import { MosaicError } from '../errors';
 import { systemClock, type Clock } from '../platform/clock';
+import { localDate } from '../projects/recurrence';
 import { TaskNotFoundError } from '../projects/task-fields';
 import type { RecordStore } from '../storage/record-store';
 import { appSetting } from '../storage/schema';
@@ -9,7 +10,7 @@ import { ANOTHER_DEVICE, type ItemChangeInput } from '../sync/sync-engine';
 import type { LocalItem } from '../sync/sync-items';
 import { randomUuid } from '../vault/content-keys';
 import { AGENT_CANNOT_USE_POMODORO } from '../vault/project-content-keys';
-import { defaultPomodoroSettings, type PomodoroSettingsSource } from './pomodoro-settings';
+import { defaultPomodoroSettings, type PomodoroSettings, type PomodoroSettingsSource } from './pomodoro-settings';
 import {
   changeSessionRecord,
   lastChangedAt,
@@ -44,6 +45,18 @@ import {
 // the one it replaces when this device's clock is behind the one that made it, so a resume made after a pause on
 // another device wins over it everywhere. A stop of any kind, by the User, by a start (AF-01 of UC-45) or by the
 // settlement, clears the pause time too.
+//
+// A session reaches its end (UC-47): the first device to see it marks it completed (`complete`), and a device opened later
+// marks one whose end passed while none was running (AF-01). Each writes the state and the pause time together, as a
+// change of the session does, so two devices completing it at once write the same values. A session a later start
+// stopped is never completed: the settlement stops it. A completed focus session tied to a work item counts toward it
+// (FR-PO-11): the count is derived from the completed sessions (`focusCounts`), never stored, so two completions never
+// count twice. Once a session is completed, the device offers what comes next (`offer`, FR-PO-08): after a focus session
+// a short break, or a long one once the focus sessions completed since the last long break completed, on the same local
+// day, reach the settings' number (the owner's decision of 2026-12-10: stopped sessions never count, a skipped break
+// does not reset the count, a new day starts it again); after a break, the next focus session (AF-02). A break is a
+// session of its own kind, for no work item, as long as the settings say. The offer is the device's own, never synced:
+// the User starts it or skips it (`skipOffer`), which this device keeps in its settings.
 //
 // Pomodoro is a full device's (§7): an agent device, which holds no personal key, is refused.
 
@@ -124,46 +137,93 @@ export function isActive(session: Pick<PomodoroSession, 'state' | 'endsAt' | 'pa
   return session.state === 'paused' || (session.state === 'running' && session.endsAt.getTime() > now.getTime());
 }
 
-/** Where a device keeps which session's stop it was told of: its own settings, never synced. */
+/**
+ * What comes after a session completed (UC-47 step 4, AF-02, FR-PO-08): a short or a long break after a focus session,
+ * the next focus session after a break.
+ */
+export interface SessionOffer {
+  /** The session completed that it follows: the one of the latest start. */
+  after: PomodoroSession;
+  /** What is offered. */
+  next: SessionKind;
+  /** How long it would run, in minutes, by the settings. */
+  minutes: number;
+  /**
+   * After a focus session, the focus sessions completed since the last long break on the same local day, that one
+   * included: a long break is offered once they reach the settings' number. 0 after a break.
+   */
+  focusSessions: number;
+  /**
+   * After a focus session tied to a work item, its completed focus sessions and its estimate, null without one or when
+   * this device does not hold it (step 3, AF-03); null otherwise.
+   */
+  count: { done: number; estimate: number | null } | null;
+}
+
+/** Where a device keeps which session's stop it was told of, and which offer it skipped: its own settings, never synced. */
 export interface PomodoroNotices {
   /** The session whose stop the User dismissed last; null before any. */
   seen(): Promise<string | null>;
   see(sessionId: string): Promise<void>;
-  /** Forgets it: at sign-out. */
+  /** The session whose offer the User skipped last (UC-47 step 4); null before any. */
+  skipped(): Promise<string | null>;
+  skip(sessionId: string): Promise<void>;
+  /** Forgets them: at sign-out. */
   clear(): Promise<void>;
 }
 
 /** The settings key of the session whose stop the User dismissed. */
 export const SUPERSEDED_SEEN_KEY = 'pomodoro.superseded-seen';
 
+/** The settings key of the session whose offer the User skipped. */
+export const OFFER_SKIPPED_KEY = 'pomodoro.offer-skipped';
+
 /** The notices in the device's settings. */
 export class RecordStorePomodoroNotices implements PomodoroNotices {
   constructor(private readonly store: RecordStore) {}
 
-  async seen(): Promise<string | null> {
+  seen(): Promise<string | null> {
+    return this.read(SUPERSEDED_SEEN_KEY);
+  }
+
+  see(sessionId: string): Promise<void> {
+    return this.write(SUPERSEDED_SEEN_KEY, sessionId);
+  }
+
+  skipped(): Promise<string | null> {
+    return this.read(OFFER_SKIPPED_KEY);
+  }
+
+  skip(sessionId: string): Promise<void> {
+    return this.write(OFFER_SKIPPED_KEY, sessionId);
+  }
+
+  async clear(): Promise<void> {
+    await this.store.db.delete(appSetting).where(inArray(appSetting.key, [SUPERSEDED_SEEN_KEY, OFFER_SKIPPED_KEY]));
+  }
+
+  private async read(key: string): Promise<string | null> {
     const rows = await this.store.db
       .select({ value: appSetting.value })
       .from(appSetting)
-      .where(eq(appSetting.key, SUPERSEDED_SEEN_KEY))
+      .where(eq(appSetting.key, key))
       .limit(1);
     return rows[0]?.value ?? null;
   }
 
-  async see(sessionId: string): Promise<void> {
+  private async write(key: string, value: string): Promise<void> {
     await this.store.db
       .insert(appSetting)
-      .values({ key: SUPERSEDED_SEEN_KEY, value: sessionId })
-      .onConflictDoUpdate({ target: appSetting.key, set: { value: sessionId } });
-  }
-
-  async clear(): Promise<void> {
-    await this.store.db.delete(appSetting).where(eq(appSetting.key, SUPERSEDED_SEEN_KEY));
+      .values({ key, value })
+      .onConflictDoUpdate({ target: appSetting.key, set: { value } });
   }
 }
 
-/** A session to start (UC-45 step 1). */
+/** A session to start (UC-45 step 1, UC-47 step 4). */
 export interface StartSession {
-  /** The work item it is for (▶ on it); absent or null for a session on its own (Focus). */
+  /** What it is: a focus session when absent, or a break (UC-47). */
+  kind?: SessionKind;
+  /** The work item a focus session is for (▶ on it); absent or null for one on its own (Focus). A break is for none. */
   workItemId?: string | null;
   /** The User said yes to stopping the session on (AF-01); without it, one on is refused with SessionRunningError. */
   stopCurrent?: boolean;
@@ -177,8 +237,8 @@ export interface PomodoroSessionsOptions {
   keys: { requireFullDevice(refusal: string): Promise<void> };
   /** The vault's Pomodoro settings: the defaults until UC-49 adds their record. */
   settings?: () => PomodoroSettingsSource;
-  /** The work items a session is for: their titles, and whether one is there to start for. */
-  workItems?: () => { task(id: string): Promise<{ id: string; title: string } | null> };
+  /** The work items a session is for: their titles and estimates, and whether one is there to start for. */
+  workItems?: () => { task(id: string): Promise<{ id: string; title: string; estimate?: number | null } | null> };
   /** This device's id, as the vault's device list has it; null when unknown. */
   deviceId: () => Promise<string | null>;
   /** The name of the vault's device of that id: the SyncEngine's device list. */
@@ -186,6 +246,8 @@ export interface PomodoroSessionsOptions {
   /** Which stop this device's User dismissed. */
   notices?: () => Promise<PomodoroNotices>;
   clock?: Clock;
+  /** The time zone whose days count the focus sessions before a long break (UC-47); the device's when absent. */
+  timeZone?: string;
   newId?: () => string;
 }
 
@@ -205,17 +267,35 @@ const isOpen = ({ record }: Held) => record.state === 'running' || record.state 
 const isOn = (record: SessionRecord, now: number) =>
   record.state === 'paused' || (record.state === 'running' && record.endsAt > now);
 
+/** Whether a session's record ran to its end at `now` and waits to be marked completed (UC-47 step 2). */
+const hasEnded = (record: SessionRecord, now: number) => record.state === 'running' && record.endsAt <= now;
+
+/** How long a session of `kind` runs by `settings`, in minutes. */
+function minutesOf(kind: SessionKind, settings: PomodoroSettings): number {
+  return {
+    focus: settings.focusMinutes,
+    'short-break': settings.shortBreakMinutes,
+    'long-break': settings.longBreakMinutes,
+  }[kind];
+}
+
 /**
- * The open sessions a later one stopped, each with the first later one that stopped it: a later open session started
- * while it was still on, paused, or running before its end. `held` is ordered by start.
+ * The open sessions a later one stopped, each with the first later one that stopped it: a later session, open or
+ * completed since (UC-47), started while it was still on, paused, or running before its end. `held` is ordered by start.
  */
 function supersessions(held: readonly Held[]): Map<string, Held> {
-  const open = held.filter(isOpen);
   const found = new Map<string, Held>();
-  open.forEach((each, index) => {
-    const later = open
+  held.forEach((each, index) => {
+    if (!isOpen(each)) {
+      return;
+    }
+    const later = held
       .slice(index + 1)
-      .find((other) => each.record.state === 'paused' || each.record.endsAt > other.record.startedAt);
+      .find(
+        (other) =>
+          (isOpen(other) || other.record.state === 'completed') &&
+          (each.record.state === 'paused' || each.record.endsAt > other.record.startedAt),
+      );
     if (later !== undefined) {
       found.set(each.id, later);
     }
@@ -254,14 +334,16 @@ export class PomodoroSessions {
 
   /**
    * Starts a focus session (UC-45 steps 1 and 2, FR-PO-01, FR-PO-02): running from now until now plus the focus length
-   * of the settings, for the work item given or on its own, saved to sync (step 3, AF-02). A session on already, running
+   * of the settings, for the work item given or on its own, saved to sync (step 3, AF-02); or a break of `kind` (UC-47
+   * step 4), as long as the settings say, for no work item. A session on already, running
    * or paused, is refused with SessionRunningError (AF-01), unless `stopCurrent` says the User agreed to stop it: then it
    * is stopped first. TaskNotFoundError for a work item no task has; AgentDeviceRefusedError on an agent device (§7).
    */
   start(input: StartSession): Promise<StartedSession> {
     return this.oneAtATime(async () => {
       await this.options.keys.requireFullDevice(AGENT_CANNOT_USE_POMODORO);
-      const workItemId = input.workItemId ?? null;
+      const kind = input.kind ?? 'focus';
+      const workItemId = kind === 'focus' ? (input.workItemId ?? null) : null;
       if (workItemId !== null && (await this.options.workItems?.().task(workItemId)) === null) {
         throw new TaskNotFoundError();
       }
@@ -276,12 +358,12 @@ export class PomodoroSessions {
       for (const each of on) {
         stopped.push(await this.change(each, { state: 'stopped', pausedAt: null }, now, me));
       }
-      const { focusMinutes } = await (this.options.settings?.() ?? defaultPomodoroSettings).read();
+      const minutes = minutesOf(kind, await this.settings());
       const record: SessionRecord = {
-        kind: 'focus',
+        kind,
         workItemId,
         startedAt: now,
-        endsAt: now + focusMinutes * 60_000,
+        endsAt: now + minutes * 60_000,
         pausedAt: null,
         state: 'running',
         deviceId: me,
@@ -321,6 +403,122 @@ export class PomodoroSessions {
       }
       return stopped;
     });
+  }
+
+  /**
+   * Marks completed every session that ran to its end (UC-47 step 2, AF-01): running, its end come, and stopped by no
+   * later start, which the settlement stops instead. Each is changed as any change of the session is, its state and pause
+   * time together, saved to sync: two devices completing it at once write the same values. Answers those it completed
+   * now; none on a device that holds no Pomodoro (an agent device, a locked vault).
+   */
+  complete(): Promise<PomodoroSession[]> {
+    return this.oneAtATime(async () => {
+      try {
+        await this.options.keys.requireFullDevice(AGENT_CANNOT_USE_POMODORO);
+      } catch {
+        return [];
+      }
+      const me = await this.options.deviceId();
+      const now = this.clock.now().getTime();
+      const held = await this.held();
+      const superseded = supersessions(held);
+      const completed: PomodoroSession[] = [];
+      for (const each of held) {
+        if (hasEnded(each.record, now) && !superseded.has(each.id)) {
+          completed.push(await this.change(each, { state: 'completed', pausedAt: null }, now, me));
+        }
+      }
+      return completed;
+    });
+  }
+
+  /**
+   * The session of the latest start, whatever its state: what rings at its end (UC-47 step 1), completed or not; null
+   * when there is none. AgentDeviceRefusedError on an agent device (§7).
+   */
+  async latest(): Promise<PomodoroSession | null> {
+    await this.options.keys.requireFullDevice(AGENT_CANNOT_USE_POMODORO);
+    const latest = (await this.held()).at(-1);
+    return latest === undefined ? null : this.sessionOf(latest, await this.options.deviceId());
+  }
+
+  /**
+   * The completed focus sessions of each work item (UC-47 step 3, FR-PO-11), by its id: counted from the sessions, never
+   * kept, so a session two devices completed counts once. Stopped sessions, breaks and sessions on their own count
+   * toward nothing. AgentDeviceRefusedError on an agent device (§7).
+   */
+  async focusCounts(): Promise<ReadonlyMap<string, number>> {
+    await this.options.keys.requireFullDevice(AGENT_CANNOT_USE_POMODORO);
+    const counts = new Map<string, number>();
+    for (const { record } of await this.held()) {
+      if (record.kind === 'focus' && record.state === 'completed' && record.workItemId !== null) {
+        counts.set(record.workItemId, (counts.get(record.workItemId) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }
+
+  /**
+   * What this device offers after the session completed last (UC-47 step 4, AF-02, FR-PO-08): with no session on, when
+   * the session of the latest start is completed and its offer was not skipped here, a short break after a focus session,
+   * a long one once the focus sessions completed since the last long break completed, on the same local day, reach the
+   * settings' number, and the next focus session after a break; null otherwise. AgentDeviceRefusedError on an agent device
+   * (§7).
+   */
+  async offer(): Promise<SessionOffer | null> {
+    await this.options.keys.requireFullDevice(AGENT_CANNOT_USE_POMODORO);
+    const now = this.clock.now().getTime();
+    const held = await this.held();
+    const last = held.at(-1);
+    if (last?.record.state !== 'completed' || held.some(({ record }) => isOn(record, now))) {
+      return null;
+    }
+    if ((await (await this.options.notices?.())?.skipped()) === last.id) {
+      return null;
+    }
+    const settings = await this.settings();
+    const after = await this.sessionOf(last, await this.options.deviceId());
+    if (last.record.kind !== 'focus') {
+      return { after, next: 'focus', minutes: settings.focusMinutes, focusSessions: 0, count: null };
+    }
+    const focusSessions = this.focusSince(held, last);
+    const next = focusSessions >= settings.sessionsBeforeLongBreak ? 'long-break' : 'short-break';
+    return { after, next, minutes: minutesOf(next, settings), focusSessions, count: await this.countOf(held, last) };
+  }
+
+  /** The User skipped the offer after the session `sessionId` (UC-47 step 4): this device offers it no more. */
+  async skipOffer(sessionId: string): Promise<void> {
+    await this.options.keys.requireFullDevice(AGENT_CANNOT_USE_POMODORO);
+    await (await this.options.notices?.())?.skip(sessionId);
+  }
+
+  /**
+   * The focus sessions completed up to `last`, a completed focus session, on the local day it ended, since the last long
+   * break completed before it (the owner's decision of 2026-12-10).
+   */
+  private focusSince(held: readonly Held[], last: Held): number {
+    const day = (each: Held) => localDate(new Date(each.record.endsAt), this.options.timeZone);
+    const today = day(last);
+    const upTo = held.slice(0, held.indexOf(last) + 1).filter((each) => each.record.state === 'completed');
+    const longBreak = upTo.findLastIndex((each) => each.record.kind === 'long-break');
+    return upTo.slice(longBreak + 1).filter((each) => each.record.kind === 'focus' && day(each) === today).length;
+  }
+
+  /** The count of `last`'s work item against its estimate (step 3, AF-03); null for a session on its own. */
+  private async countOf(held: readonly Held[], last: Held): Promise<SessionOffer['count']> {
+    const { workItemId } = last.record;
+    if (workItemId === null) {
+      return null;
+    }
+    const done = held.filter(
+      ({ record }) => record.kind === 'focus' && record.state === 'completed' && record.workItemId === workItemId,
+    ).length;
+    const task = await this.options.workItems?.().task(workItemId);
+    return { done, estimate: task?.estimate ?? null };
+  }
+
+  private settings(): Promise<PomodoroSettings> {
+    return (this.options.settings?.() ?? defaultPomodoroSettings).read();
   }
 
   /**

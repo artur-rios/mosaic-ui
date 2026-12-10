@@ -201,7 +201,7 @@ describe('mosaic task show (UC-33 step 1)', () => {
     };
 
     // Act & Assert
-    expect(formatTaskShown({ task })).toBe(
+    expect(formatTaskShown({ task, focusSessions: null })).toBe(
       [
         'Paint (done)',
         'Id a1',

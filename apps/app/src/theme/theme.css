@@ -1319,7 +1319,7 @@ button:disabled {
   z-index: 20;
 }
 
-/* Pause or Resume, and Stop, on the session on (UC-46). */
+/* Pause or Resume, and Stop, on the session on (UC-46); starting or skipping what comes next (UC-47). */
 .focus-actions {
   display: flex;
   flex-wrap: wrap;

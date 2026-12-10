@@ -71,6 +71,11 @@ export interface BoardState {
   board: ProjectBoard | null;
   /** The board's tasks by the column they show in, each column's in their places (UC-32); none before it is read. */
   tasks: ReadonlyMap<string, readonly Task[]>;
+  /**
+   * The completed focus sessions of each task, by its id, counted against its estimate (UC-47 step 3, FR-PO-11); null
+   * when this device cannot count them (no Pomodoro).
+   */
+  focusCounts: ReadonlyMap<string, number> | null;
   problem: BoardProblem | null;
   /** Whether the open project is being renamed. */
   renaming: boolean;
@@ -160,6 +165,8 @@ export interface BoardStoreOptions {
   sync: ProjectsSyncSource | null;
   /** A task was added to today or removed from it here (UC-39): the dashboard reads its lists again. */
   onPlanned?: () => void;
+  /** The completed focus sessions of each work item (UC-47): PomodoroSessions.focusCounts; none without Pomodoro. */
+  focusCounts?: (() => Promise<ReadonlyMap<string, number>>) | null;
 }
 
 const RENAMING = {
@@ -244,6 +251,7 @@ export function createBoardStore({
   workItems = null,
   sync,
   onPlanned,
+  focusCounts = null,
 }: BoardStoreOptions): StoreApi<BoardState> {
   let readings = 0;
   let projectId: string | null = null;
@@ -297,6 +305,8 @@ export function createBoardStore({
     try {
       const board = await projects().board(keyOrId);
       const tasks = board === null || workItems === null ? null : await workItems().taskBoard(board.project.id);
+      // A device that cannot count them shows the estimates alone.
+      const counts = focusCounts === null ? null : await focusCounts().catch(() => null);
       const read = board === null ? null : { board, tasks: tasksByColumn(tasks) };
       if (reading !== readings) {
         return read;
@@ -304,8 +314,8 @@ export function createBoardStore({
       projectId = board?.project.id ?? null;
       store.setState(
         read === null
-          ? { board: null, tasks: NO_TASKS, problem: { kind: 'not-found' } }
-          : { board: read.board, tasks: read.tasks, problem: null },
+          ? { board: null, tasks: NO_TASKS, focusCounts: null, problem: { kind: 'not-found' } }
+          : { board: read.board, tasks: read.tasks, focusCounts: counts, problem: null },
       );
       return read;
     } catch (error) {
@@ -408,6 +418,7 @@ export function createBoardStore({
     opened: null,
     board: null,
     tasks: NO_TASKS,
+    focusCounts: null,
     problem: null,
     renaming: false,
     renameProblem: null,
@@ -538,6 +549,7 @@ export function createBoardStore({
         opened: null,
         board: null,
         tasks: NO_TASKS,
+        focusCounts: null,
         problem: null,
         renaming: false,
         renameProblem: null,
