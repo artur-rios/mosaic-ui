@@ -1,0 +1,230 @@
+import {
+  DeviceSessionStore,
+  MosaicError,
+  PomodoroSessions,
+  RecordStorePomodoroNotices,
+  remainingMs,
+  SessionRunningError,
+  type PomodoroSession,
+  type SessionKind,
+  type SessionState,
+} from '@mosaic/core';
+
+import { UsageError } from '../output';
+import type { Services } from '../services';
+import { requireVault, uploaded } from './note';
+import { pulled, vaultProjectsOver } from './project';
+import { openSync, type OpenedSync } from './sync';
+
+type Warn = (code: string, message: string) => void;
+
+/**
+ * A Pomodoro session in `mosaic focus --json`, `mosaic focus start --json` and `mosaic today --json` (UC-45): kept within
+ * a major version (NFR-24).
+ */
+export interface FocusSessionReport {
+  id: string;
+  /** `focus`; `short-break` and `long-break` come with UC-47. */
+  kind: SessionKind;
+  /** The task it is for, its title null when this computer does not hold it; null for a session on its own. */
+  workItem: { id: string; title: string | null } | null;
+  /** `running` or `paused` while on; `stopped` once stopped. */
+  state: SessionState;
+  /** ISO 8601 in UTC. */
+  startedAt: string;
+  /** When it ends, ISO 8601 in UTC: the time left is counted from it. */
+  endsAt: string;
+  /** When it was paused (UC-46), ISO 8601; null while it is not. */
+  pausedAt: string | null;
+  /** The time left when the command answered, in whole seconds, rounded up; 0 once its end has passed. */
+  remainingSeconds: number;
+  /** Whether this computer started it. */
+  startedHere: boolean;
+}
+
+/** `mosaic focus --json`'s shape (UC-45): the session on, or the last one that ran to its end; null when none. */
+export interface FocusReport {
+  session: FocusSessionReport | null;
+}
+
+/** `mosaic focus start --json`'s shape (UC-45): kept within a major version (NFR-24). */
+export interface FocusStartedReport {
+  /** The session started, running. */
+  session: FocusSessionReport;
+  /** The session that was on and was stopped first, with --yes or a yes at the terminal (AF-01); empty when none. */
+  stopped: FocusSessionReport[];
+  /** Whether it was uploaded; false when it waits on this computer for the next sync (AF-02). */
+  synced: boolean;
+}
+
+export interface FocusStartOptions {
+  /** The task it is for: its id, or the start of it; a session on its own when absent. */
+  task?: string;
+  /** Stop the session on without asking (AF-01, FR-CL-10). */
+  yes?: boolean;
+  /** False with --no-input: nobody is asked, so --yes is needed. */
+  input: boolean;
+}
+
+/** The person asked answered no: the session on keeps running, nothing started (AF-01). */
+export class FocusStartCancelledError extends MosaicError {
+  constructor() {
+    super('focus-start-cancelled', 'Nothing changed: the session on keeps running.');
+  }
+}
+
+/** The time left at `now` as minutes and seconds, `m:ss`. */
+function clockOf(seconds: number): string {
+  return `${String(Math.floor(seconds / 60))}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+export function focusSessionReport(session: PomodoroSession, now = new Date()): FocusSessionReport {
+  return {
+    id: session.id,
+    kind: session.kind,
+    workItem: session.workItem,
+    state: session.state,
+    startedAt: session.startedAt.toISOString(),
+    endsAt: session.endsAt.toISOString(),
+    pausedAt: session.pausedAt?.toISOString() ?? null,
+    remainingSeconds: Math.ceil(remainingMs(session, now) / 1000),
+    startedHere: session.startedHere,
+  };
+}
+
+/** The vault's Pomodoro sessions over a command's sync, its tasks named by the vault's work items. */
+export function pomodoroOver(opened: OpenedSync): PomodoroSessions {
+  const { workItems } = vaultProjectsOver(opened);
+  return new PomodoroSessions({
+    items: () => Promise.resolve(opened.items),
+    sync: opened.engine,
+    keys: opened.contentKeys,
+    workItems: () => workItems,
+    deviceId: async () => (await new DeviceSessionStore(opened.storage).load())?.deviceId ?? null,
+    deviceName: (deviceId) => opened.engine.deviceName(deviceId),
+    notices: () => Promise.resolve(new RecordStorePomodoroNotices(opened.folder.store)),
+  });
+}
+
+/**
+ * Settles the sessions a sync brought together (the owner's decision of 2026-12-10), uploading the settlement, and says
+ * once why a session this computer started was stopped by a later one: what every command reading the sessions does after
+ * its sync.
+ */
+export async function settledSessions(opened: OpenedSync, sessions: PomodoroSessions, warn: Warn): Promise<void> {
+  if ((await sessions.settle()).length > 0) {
+    // A settlement that cannot go up now waits for the next sync: every device settles alike meanwhile.
+    await opened.engine.sync().catch(() => undefined);
+  }
+  const notice = await sessions.superseded();
+  if (notice !== null) {
+    warn(
+      'focus-session-stopped',
+      `The focus session started here at ${notice.session.startedAt.toISOString()} was stopped: a session started later on ${notice.by.deviceName}.`,
+    );
+    await sessions.dismissSuperseded(notice.session.id);
+  }
+}
+
+async function overSessions<T>(
+  services: Services,
+  warn: Warn,
+  work: (sessions: PomodoroSessions, opened: OpenedSync) => Promise<T>,
+): Promise<T> {
+  const opened = await openSync(services, warn, 'sync Pomodoro');
+  try {
+    await requireVault(opened.storage, 'use Pomodoro');
+    await pulled(opened.engine, warn);
+    const sessions = pomodoroOver(opened);
+    await settledSessions(opened, sessions, warn);
+    return await work(sessions, opened);
+  } finally {
+    opened.close();
+  }
+}
+
+/** `mosaic focus` (UC-45): the session on after one sync, its time left computed from its end time (FR-PO-03). */
+export function focus(services: Services, warn: Warn): Promise<FocusReport> {
+  return overSessions(services, warn, async (sessions) => {
+    const session = await sessions.current();
+    return { session: session === null ? null : focusSessionReport(session) };
+  });
+}
+
+/**
+ * Asks whether to stop the session on at a terminal (AF-01, FR-CL-10). Without a terminal, or with --no-input, fails
+ * naming --yes; an answer other than yes cancels.
+ */
+async function confirmStop(services: Services, input: boolean, on: PomodoroSession): Promise<void> {
+  if (!input || !services.terminal.interactive) {
+    throw new UsageError('A focus session is on. Pass --yes to stop it and start this one.');
+  }
+  const left = clockOf(Math.ceil(remainingMs(on, new Date()) / 1000));
+  const answer = await services.terminal.ask(`A focus session is on: ${left} left. Stop it and start this one? [y/N] `);
+  if (!/^y(es)?$/iu.test(answer.trim())) {
+    throw new FocusStartCancelledError();
+  }
+}
+
+/**
+ * `mosaic focus start` (UC-45 steps 1 and 2, FR-PO-01, FR-PO-02): a focus session, alone or for the task given by its id
+ * or the start of it, running for the focus length of the Pomodoro settings, after one sync, then one sync to upload it;
+ * unreachable, it starts here and uploads at the next sync (AF-02). A session on is stopped first once a person at a
+ * terminal said yes, or with --yes (AF-01); answered no, nothing changes. The CLI never notifies the end. An unknown task
+ * is refused, exit 2; an agent device, exit 8.
+ */
+export function focusStart(services: Services, warn: Warn, options: FocusStartOptions): Promise<FocusStartedReport> {
+  return overSessions(services, warn, async (sessions, opened) => {
+    const workItemId =
+      options.task === undefined ? null : (await vaultProjectsOver(opened).workItems.findTask(options.task)).id;
+    let started;
+    try {
+      started = await sessions.start({ workItemId, stopCurrent: options.yes === true });
+    } catch (error) {
+      if (!(error instanceof SessionRunningError)) {
+        throw error;
+      }
+      await confirmStop(services, options.input, error.session);
+      started = await sessions.start({ workItemId, stopCurrent: true });
+    }
+    return {
+      session: focusSessionReport(started.session),
+      stopped: started.stopped.map((each) => focusSessionReport(each)),
+      synced: await uploaded(opened.engine, warn, 'saved', 'session'),
+    };
+  });
+}
+
+const TIME = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+
+/** One line of a session: its time left and end, or that it ended, and its task. */
+export function focusLine(session: FocusSessionReport): string {
+  const task = session.workItem === null ? '' : ` on “${session.workItem.title ?? 'a task not on this computer'}”`;
+  const end = TIME.format(new Date(session.endsAt));
+  if (session.state === 'paused') {
+    return `Focus${task}: paused, ${clockOf(session.remainingSeconds)} left.`;
+  }
+  return session.remainingSeconds > 0
+    ? `Focus${task}: ${clockOf(session.remainingSeconds)} left, until ${end}.`
+    : `Focus${task}: ended at ${end}.`;
+}
+
+export function formatFocus(report: FocusReport): string {
+  return report.session === null
+    ? 'No focus session is on: start one with `mosaic focus start`.'
+    : focusLine(report.session);
+}
+
+export function formatFocusStarted(report: FocusStartedReport): string {
+  const { session } = report;
+  const minutes = Math.round((Date.parse(session.endsAt) - Date.parse(session.startedAt)) / 60_000);
+  const task = session.workItem === null ? '' : ` for “${session.workItem.title ?? 'a task'}”`;
+  const end = TIME.format(new Date(session.endsAt));
+  const lines = report.stopped.length === 0 ? [] : ['Stopped the session that was on.'];
+  lines.push(
+    report.synced
+      ? `Started a ${String(minutes)}-minute focus session${task}, ending at ${end}, and uploaded it.`
+      : `Started a ${String(minutes)}-minute focus session${task}, ending at ${end}: it uploads at the next sync.`,
+  );
+  return lines.join('\n');
+}

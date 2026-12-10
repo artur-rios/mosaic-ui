@@ -623,7 +623,17 @@ export async function uploaded(
   warn: Warn,
   done: 'created' | 'saved' | 'renamed' | 'moved' | 'deleted' | 'restored' | 'added' | 'removed',
   subject:
-    'note' | 'folder' | 'pin' | 'drawing' | 'file' | 'project' | 'column' | 'task' | 'event' | 'subscription' = 'note',
+    | 'note'
+    | 'folder'
+    | 'pin'
+    | 'drawing'
+    | 'file'
+    | 'project'
+    | 'column'
+    | 'task'
+    | 'event'
+    | 'subscription'
+    | 'session' = 'note',
 ): Promise<boolean> {
   const waiting =
     done === 'deleted'

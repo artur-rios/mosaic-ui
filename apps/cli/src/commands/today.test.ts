@@ -184,7 +184,7 @@ describe('mosaic today (UC-38 AF-04)', () => {
     expect(report.pinnedNotes).toEqual([{ itemId: expect.any(String) as string, path: 'Plan.md', title: 'Plan' }]);
   });
 
-  it('given an agent device, when run, then every key is there, its notes sections null', async () => {
+  it('given an agent device, when run, then every key is there, its notes sections and focus null', async () => {
     // Arrange
     const vault = await unlockedVault();
     const agent = await deviceOf(vault, { agent: true });
@@ -200,6 +200,7 @@ describe('mosaic today (UC-38 AF-04)', () => {
       suggestions: [],
       recentNotes: null,
       pinnedNotes: null,
+      focus: null,
     });
     expect(formatToday(report)).toContain('Notes are not available on an agent device.');
   });
@@ -443,6 +444,7 @@ describe('formatToday (UC-38 AF-04)', () => {
     ],
     recentNotes: [{ itemId: 'n1', path: 'Work/Idea.md', title: 'Idea', changedAt: '2026-12-08T09:00:00.000Z' }],
     pinnedNotes: [{ itemId: 'n2', path: 'Plan.md', title: 'Plan' }],
+    focus: null,
   };
 
   it('given every section, when printed, then each is headed, the overdue marked in words', () => {

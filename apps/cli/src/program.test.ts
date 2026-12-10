@@ -1293,7 +1293,15 @@ describe('mosaic today (UC-38 AF-04)', () => {
 
     expect(result.exitCode).toBe(0);
     const report = JSON.parse(result.stdout) as Record<string, unknown>;
-    expect(Object.keys(report).sort()).toEqual(['date', 'due', 'pinnedNotes', 'planned', 'recentNotes', 'suggestions']);
+    expect(Object.keys(report).sort()).toEqual([
+      'date',
+      'due',
+      'focus',
+      'pinnedNotes',
+      'planned',
+      'recentNotes',
+      'suggestions',
+    ]);
     expect(report).toMatchObject({ due: [], planned: [], suggestions: [], recentNotes: [], pinnedNotes: [] });
     expect(report.date).toMatch(/^\d{4}-\d{2}-\d{2}$/u);
   });
@@ -1579,6 +1587,87 @@ describe('mosaic calendar unsubscribe (UC-44)', () => {
       expect(JSON.parse(listed.stdout)).toMatchObject({ subscriptions: [{ name: 'Team' }] });
     },
   );
+});
+
+describe('mosaic focus (UC-45)', () => {
+  it('given focus --help and focus start --help, when run, then they say what a session is, how --yes answers, the JSON and the refusals', async () => {
+    // Act
+    const top = await mosaic(['--help']);
+    const group = await mosaic(['focus', '--help']);
+    const start = await mosaic(['focus', 'start', '--help']);
+
+    // Assert
+    expect([top.exitCode, group.exitCode, start.exitCode]).toEqual([0, 0, 0]);
+    expect(top.stdout).toContain('focus');
+    expect(group.stdout).toContain('start [options] [task]');
+    expect(group.stdout).toContain('remainingSeconds');
+    expect(group.stdout).toContain('An agent device is refused, exit 8');
+    expect(start.stdout).toContain('--yes');
+    expect(start.stdout).toContain('never notifies');
+    expect(start.stdout).toContain('mosaic focus start 3f2a --yes --json --no-input');
+  });
+
+  it('given no session, when focus start then focus run with --json, then the session runs, exit 0, and shows', async () => {
+    // Arrange
+    const { services } = await projectServices();
+
+    // Act
+    const started = await mosaic(['focus', 'start', '--json'], services);
+    const shown = await mosaic(['focus', '--json'], services);
+    const text = await mosaic(['focus'], services);
+
+    // Assert
+    expect(started.exitCode).toBe(0);
+    const report = JSON.parse(started.stdout) as {
+      session: { id: string; state: string };
+      stopped: [];
+      synced: boolean;
+    };
+    expect(report).toMatchObject({ session: { state: 'running', kind: 'focus' }, stopped: [], synced: true });
+    expect(JSON.parse(shown.stdout)).toMatchObject({ session: { id: report.session.id } });
+    expect(text.stdout).toMatch(/^Focus: \d+:\d{2} left, until /u);
+  });
+
+  it.each([
+    ['without --yes, with --no-input', ['--no-input'], EXIT_CODES.usage, 'usage'],
+    ['for a task no id matches', ['f00d', '--yes'], EXIT_CODES.usage, 'task-not-found'],
+  ])(
+    'given a session on, when focus start runs %s, then it fails, saying why, and the session stays',
+    async (_, given, exit, code) => {
+      // Arrange
+      const { services } = await projectServices();
+      await makeInbox(services, () => undefined);
+      const first = JSON.parse((await mosaic(['focus', 'start', '--json'], services)).stdout) as {
+        session: { id: string };
+      };
+
+      // Act
+      const result = await mosaic(['focus', 'start', ...given, '--json'], services);
+      const shown = await mosaic(['focus', '--json'], services);
+
+      // Assert
+      expect(result.exitCode).toBe(exit);
+      expect(JSON.parse(result.stderr)).toMatchObject({ error: { code } });
+      expect(JSON.parse(shown.stdout)).toMatchObject({ session: { id: first.session.id } });
+    },
+  );
+
+  it('given a session on, when focus start runs with --yes, then the session on is stopped and the new one runs', async () => {
+    // Arrange
+    const { services } = await projectServices();
+    const first = JSON.parse((await mosaic(['focus', 'start', '--json'], services)).stdout) as {
+      session: { id: string };
+    };
+
+    // Act
+    const result = await mosaic(['focus', 'start', '--yes', '--no-input'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toMatch(/^Stopped the session that was on\.\nStarted a 25-minute focus session/u);
+    const shown = JSON.parse((await mosaic(['focus', '--json'], services)).stdout) as { session: { id: string } };
+    expect(shown.session.id).not.toBe(first.session.id);
+  });
 });
 
 describe('mosaic event (UC-41)', () => {

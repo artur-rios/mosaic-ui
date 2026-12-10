@@ -26,6 +26,7 @@ import { formatSignIn, signIn, type SignInOptions } from './commands/sign-in';
 import { formatSignOut, signOut, type SignOutOptions } from './commands/sign-out';
 import { addToToday, formatToday, formatTodayChanged, removeFromToday, today } from './commands/today';
 import { calendar, formatCalendar } from './commands/calendar';
+import { focus, focusStart, formatFocus, formatFocusStarted } from './commands/focus';
 import {
   formatSubscribed,
   formatSubscriptions,
@@ -475,15 +476,17 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         '',
         'It prints the open tasks due today or overdue, from every project, the Inbox included, overdue first and marked',
         '"overdue"; the open tasks planned for today or an earlier day, the oldest plan first, an earlier day said; up to',
-        '8 suggestions to add, the tasks started first, then those due within 7 days; the pinned notes; and the 8 notes',
-        "changed most recently on any device, the pinned ones left out. Today is this computer's day. It syncs once first;",
-        'unreachable, it lists them as this device last synced them, a warning saying so.',
+        '8 suggestions to add, the tasks started first, then those due within 7 days; the pinned notes; the 8 notes',
+        'changed most recently on any device, the pinned ones left out; and the focus session on, if any (UC-45). Today',
+        "is this computer's day. It syncs once first; unreachable, it lists them as this device last synced them, a",
+        'warning saying so.',
         '',
-        'With --json it answers {date, due, planned, suggestions, recentNotes, pinnedNotes}: each due task with its id,',
-        'title, project {id, key, name}, dueDate, dueTime and overdue; each planned one with its id, title, project,',
+        'With --json it answers {date, due, planned, suggestions, recentNotes, pinnedNotes, focus}: each due task with its',
+        'id, title, project {id, key, name}, dueDate, dueTime and overdue; each planned one with its id, title, project,',
         'plannedFor and earlier; each suggestion with its id, title, project, reason ("started" or "due") and date; each',
         "note with its itemId, path and title, a recent one with changedAt too. An agent device lists its projects' tasks,",
-        'and no notes: recentNotes and pinnedNotes are null.',
+        'and no notes: recentNotes and pinnedNotes are null. focus is the session as `mosaic focus` gives it, null when',
+        'none is on, and on an agent device.',
         '',
         'Examples:',
         '  mosaic today',
@@ -542,6 +545,70 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     )
     .action(async (given: string) => {
       output.result(await removeFromToday(services, warnOf, { task: given }), formatTodayChanged);
+    });
+
+  const focusCommand = program
+    .command('focus')
+    .description('the Pomodoro session on, after one sync, its time left counted from its end time (UC-45); start one')
+    .addHelpText(
+      'after',
+      [
+        '',
+        "It prints the focus session on, running or paused, with the task it is for, its time left by this computer's",
+        'clock and when it ends; or the last one started, once its end has passed. Every device of the vault shows the same',
+        'session: at most one is on. It syncs once first; unreachable, it shows it as this device last synced it, a',
+        'warning saying so. When a session this computer started was stopped by one started later on another device, it',
+        'says so once, naming that device.',
+        '',
+        'With --json it answers {session}: null when there is none, else its id, kind ("focus"), workItem ({id, title},',
+        'null for a session on its own), state ("running", "paused" or "stopped"), startedAt, endsAt and pausedAt (ISO',
+        "8601), remainingSeconds and startedHere. An agent device is refused, exit 8: Pomodoro is a full device's.",
+        '',
+        'Examples:',
+        '  mosaic focus',
+        '  mosaic focus --json',
+        '  mosaic focus start',
+        '',
+      ].join('\n'),
+    )
+    .action(async () => {
+      output.result(await focus(services, warnOf), formatFocus);
+    });
+
+  focusCommand
+    .command('start')
+    .description('start a focus session, alone or for a task, then sync once (UC-45)')
+    .argument('[task]', 'the task it is for: its id, or the start of it, as `mosaic task list` shows it')
+    .option('--yes', 'stop the session on without asking; needed with --no-input or without a terminal')
+    .addHelpText(
+      'after',
+      [
+        '',
+        "It runs for the focus length of the Pomodoro settings (25 minutes until they are changed), from this computer's",
+        'clock, and every device counts down to the same end and notifies it. The CLI never notifies the end itself. At',
+        'most one session is on per vault: when one is running or paused, it asks, at a terminal, whether to stop it and',
+        'start this one; answered no, nothing changes. --yes stops it without asking. It syncs once first, then once more',
+        'to upload the session; unreachable, the session starts here and uploads at the next `mosaic sync`. A task no id',
+        'matches is refused, exit 2. With --json: {session, stopped, synced}, each session as `mosaic focus` gives it.',
+        "An agent device is refused, exit 8: Pomodoro is a full device's.",
+        '',
+        'Examples:',
+        '  mosaic focus start',
+        '  mosaic focus start 3f2a',
+        '  mosaic focus start 3f2a --yes --json --no-input',
+        '',
+      ].join('\n'),
+    )
+    .action(async (given: string | undefined, options: { yes?: boolean }) => {
+      const { input } = program.opts<{ input: boolean }>();
+      output.result(
+        await focusStart(services, warnOf, {
+          ...(given === undefined ? {} : { task: given }),
+          yes: options.yes,
+          input,
+        }),
+        formatFocusStarted,
+      );
     });
 
   const calendarCommand = program
