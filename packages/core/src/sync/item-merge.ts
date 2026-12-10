@@ -3,6 +3,7 @@ import { SUBSCRIPTION_KIND } from '../calendar/subscription-records';
 import { sameBytes } from '../encoding';
 import { DRAWING_KIND } from '../notes/drawings';
 import { PIN_KIND } from '../notes/pins';
+import { POMODORO_SESSION_KIND } from '../pomodoro/session-records';
 import {
   BOARD_COLUMN_KIND,
   ISSUE_COUNTER_KIND,
@@ -49,6 +50,8 @@ export const BUILT_IN_ITEM_KINDS: ItemKinds = itemKinds({
   [EVENT_KIND]: 'fields',
   // A calendar subscription (UC-43): a record; its events are each device's own cache, never synced.
   [SUBSCRIPTION_KIND]: 'fields',
+  // A Pomodoro session (UC-45): a record; two running at once after an offline start are settled by PomodoroSessions.
+  [POMODORO_SESSION_KIND]: 'fields',
   folder: 'name',
   attachment: 'conflict-copy',
   // A drawing changed on both sides is kept twice (FR-SY-07): Excalidraw's JSON has no lines to merge.

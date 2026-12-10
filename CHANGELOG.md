@@ -736,8 +736,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   (`--json`: `{"subscription","synced"}`; exit 2 without `--yes` when nobody can be asked, or for an unknown
   subscription; exit 8 on an agent device), and `mosaic sync` deletes the copies of the feeds of subscriptions it
   removed.
+- Starting a Pomodoro session (UC-45): Focus beside the dashboard's heading starts a 25-minute focus session in one
+  press, and ▶ on each task due or planned for today starts one for it; the dashboard links to the Pomodoro view, which
+  does the same. The session is a synced, encrypted item, so every device shows it, counting down from its end time on
+  its own clock. With a session on, starting another asks first, and only a yes stops it. When two devices started one
+  offline, the later start is kept everywhere and the device whose session was stopped says so, naming the other
+  device. The end is notified as reminders are: scheduled with the system on Android, while Mosaic is open on the
+  desktop and web, where the permission is asked within the press and the countdown shows without it. The CLI gains
+  `mosaic focus` and `mosaic focus start [<task>] [--yes]` (`--json`: `{"session"}` and
+  `{"session","stopped","synced"}`; exit 2 without `--yes` when nobody can be asked; exit 8 on an agent device), and
+  `mosaic today` reports the session on (`focus`). The CLI never notifies.
 
 ### Changed
+
+- Reminders on Android are now exact: the app declares the exact-alarm permission (`USE_EXACT_ALARM`, and
+  `SCHEDULE_EXACT_ALARM` up to Android 12L) so a Pomodoro session's end rings on time (UC-45), and the system then
+  rings an event's reminders on time too, even while the device dozes, where they could come a few minutes late.
 
 - A done task stays done when it lands in the Inbox because its project was deleted, or was in the Trash or gone
   when the task was restored: it goes to the end of the Inbox's last column instead of reopening in its first.

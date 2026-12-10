@@ -5,9 +5,11 @@ import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
 import type { HomeState } from '../stores/home-store';
+import type { PomodoroState } from '../stores/pomodoro-store';
 import type { TodayState } from '../stores/today-store';
+import { FocusButton, FocusOnButton, FocusPanel } from './FocusSession';
 import { DeviceStatus, HomeScreen } from './HomeScreen';
-import { CALENDAR_PATH, DRAWINGS_PATH, PROJECTS_PATH, projectTaskPathOf } from './paths';
+import { CALENDAR_PATH, DRAWINGS_PATH, POMODORO_PATH, PROJECTS_PATH, projectTaskPathOf } from './paths';
 import { shortDay } from './TaskForm';
 
 // The app speaks English: its dates read the same on every device. Today's date is a day of the calendar, in no time
@@ -27,7 +29,7 @@ function dueOf({ task }: DueTask): string {
  * A task due today or overdue (UC-38 step 2): its title, its project and when it is due, the overdue marked in words for
  * every reader, the whole a link to its board with it open.
  */
-function DueItem({ due }: { due: DueTask }) {
+function DueItem({ due, pomodoro }: { due: DueTask; pomodoro: StoreApi<PomodoroState> | undefined }) {
   const { task, project, overdue } = due;
   const when = `due ${dueOf(due)}`;
   return (
@@ -39,6 +41,7 @@ function DueItem({ due }: { due: DueTask }) {
         <span className="today-task-title">{task.title}</span>
         <span className="today-task-meta">{[project.name, ...(overdue ? ['Overdue'] : []), when].join(' · ')}</span>
       </Link>
+      {pomodoro === undefined ? null : <FocusOnButton store={pomodoro} task={task} />}
     </li>
   );
 }
@@ -54,6 +57,7 @@ function PlanItem({
   action,
   busy,
   onAction,
+  pomodoro,
 }: {
   task: PlannedTask['task'];
   project: PlannedTask['project'];
@@ -61,6 +65,8 @@ function PlanItem({
   action: 'Add to today' | 'Remove from today';
   busy: boolean;
   onAction: () => void;
+  /** Where ▶ starts a session for it (UC-45); absent where it has none. */
+  pomodoro?: StoreApi<PomodoroState> | undefined;
 }) {
   const parts = [project.name, ...(said === null ? [] : [said])];
   return (
@@ -78,6 +84,7 @@ function PlanItem({
       >
         {action}
       </button>
+      {pomodoro === undefined ? null : <FocusOnButton store={pomodoro} task={task} />}
     </li>
   );
 }
@@ -146,6 +153,8 @@ export interface TodayScreenProps {
   onOpenNote: (path: string) => void;
   /** Starts a new note in the notes area (FR-TD-07). */
   onNewNote: () => void;
+  /** Pomodoro (UC-45): Focus, ▶ on the work items due and planned, and the session on; absent where there is none. */
+  pomodoro?: StoreApi<PomodoroState>;
 }
 
 /**
@@ -159,14 +168,15 @@ export interface TodayScreenProps {
  *   action (FR-TD-04), which is what a clear day offers (AF-01);
  * - today's events (FR-TD-06) go after those, with UC-41 and UC-43;
  * - the notes, pinned and recent, and a new note (FR-TD-07);
- * - the links (FR-TD-08): the calendar (UC-40), the boards and the drawings, where UC-45 adds the Pomodoro view, and
- *   the Focus button goes beside the heading (FR-TD-09);
+ * - the session on (UC-45), with Focus beside the heading and ▶ on each work item due or planned (FR-TD-09), the
+ *   suggestions left without, being not on today yet;
+ * - the links (FR-TD-08): the calendar (UC-40), the boards, the drawings and the Pomodoro view (UC-45);
  * - this device's version, server and data.
  *
  * The lists are read when it opens, after each sync, and again when the day changes while it is open (AF-03): at the
  * local midnight, and whenever the page shows again or takes the focus. A locked vault shows the home screen as before.
  */
-export function TodayScreen({ store, home, version, onOpenNote, onNewNote }: TodayScreenProps) {
+export function TodayScreen({ store, home, version, onOpenNote, onNewNote, pomodoro }: TodayScreenProps) {
   const available = useStore(store, (state) => state.available);
   const view = useStore(store, (state) => state.view);
   const loadProblem = useStore(store, (state) => state.loadProblem);
@@ -193,13 +203,19 @@ export function TodayScreen({ store, home, version, onOpenNote, onNewNote }: Tod
       window.removeEventListener('focus', check);
     };
   }, [load, watchDay, checkDay]);
+  useEffect(() => {
+    void pomodoro?.getState().load();
+  }, [pomodoro]);
 
   if (!available || loadProblem?.kind === 'locked') {
     return <HomeScreen version={version} store={home} />;
   }
   return (
     <section className="today" aria-labelledby="today-heading">
-      <h1 id="today-heading">Today</h1>
+      <div className="today-heading">
+        <h1 id="today-heading">Today</h1>
+        {pomodoro === undefined || view === null ? null : <FocusButton store={pomodoro} />}
+      </div>
       {view === null ? (
         loadProblem === null ? (
           <p role="status" aria-label="Today">
@@ -211,6 +227,12 @@ export function TodayScreen({ store, home, version, onOpenNote, onNewNote }: Tod
       ) : (
         <>
           <p className="today-date">{formatDay(view.date)}</p>
+          {pomodoro === undefined ? null : (
+            <section aria-labelledby="today-focus-heading" className="today-section">
+              <h2 id="today-focus-heading">Focus session</h2>
+              <FocusPanel store={pomodoro} />
+            </section>
+          )}
           <section aria-labelledby="today-due-heading" className="today-section">
             <h2 id="today-due-heading">Due today and overdue</h2>
             {view.due.length === 0 ? (
@@ -218,7 +240,7 @@ export function TodayScreen({ store, home, version, onOpenNote, onNewNote }: Tod
             ) : (
               <ul className="today-tasks">
                 {view.due.map((due) => (
-                  <DueItem key={due.task.id} due={due} />
+                  <DueItem key={due.task.id} due={due} pomodoro={pomodoro} />
                 ))}
               </ul>
             )}
@@ -237,6 +259,7 @@ export function TodayScreen({ store, home, version, onOpenNote, onNewNote }: Tod
                     action="Remove from today"
                     busy={planning !== null}
                     onAction={() => void setPlanned(planned.task.id, false)}
+                    pomodoro={pomodoro}
                   />
                 ))}
               </ul>
@@ -286,6 +309,7 @@ export function TodayScreen({ store, home, version, onOpenNote, onNewNote }: Tod
             <Link to={CALENDAR_PATH}>Calendar</Link>
             <Link to={PROJECTS_PATH}>Boards</Link>
             <Link to={DRAWINGS_PATH}>Drawings</Link>
+            {pomodoro === undefined ? null : <Link to={POMODORO_PATH}>Pomodoro</Link>}
           </nav>
         </>
       )}

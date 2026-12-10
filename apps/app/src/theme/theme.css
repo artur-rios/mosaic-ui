@@ -1262,6 +1262,63 @@ button:disabled {
   flex: none;
 }
 
+/* Pomodoro (UC-45): Focus beside the heading, ▶ beside each task due or planned, the session's countdown. */
+.today-heading,
+.pomodoro-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.today-task:has(.focus-on) {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.today-task:has(.focus-on) > a {
+  flex: 1;
+}
+
+.focus-on {
+  flex: none;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+}
+
+.pomodoro {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  max-width: 48rem;
+}
+
+.pomodoro .today-task > span {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+
+.focus-panel p {
+  margin: 0.25rem 0;
+}
+
+.focus-left {
+  font-size: 1.75rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.focus-for,
+.focus-notifications-off {
+  color: var(--mosaic-muted);
+}
+
+.focus-question {
+  z-index: 20;
+}
+
 .today-notes-list h3 {
   font-size: 1rem;
   margin: 0.75rem 0 0.25rem;

@@ -30,6 +30,7 @@ import { createTaskEditStore } from '../stores/task-edit-store';
 import { createTaskLinkStore, type TaskLinkState } from '../stores/task-link-store';
 import { createTaskStore } from '../stores/task-store';
 import { createDrawingsStore } from '../stores/drawings-store';
+import { createPomodoroStore } from '../stores/pomodoro-store';
 import { createTodayStore, type TodayState } from '../stores/today-store';
 import { createCalendarStore, type CalendarState } from '../stores/calendar-store';
 import { createEventFormStore } from '../stores/event-form-store';
@@ -149,6 +150,7 @@ function renderApp(
           calendar,
           eventForm: createEventFormStore({ events: null, notifier: {} }),
           subscriptions: createSubscriptionsStore({ subscriptions: null, feeds: 'direct', sync: null }),
+          pomodoro: createPomodoroStore({ pomodoro: null, notifier: {}, sync: null }),
         },
       }}
     />,
@@ -843,6 +845,18 @@ describe('The Today dashboard (UC-38)', () => {
     // Assert
     expect(router.state.location.pathname).toBe('/notes');
     expect(openNote).toHaveBeenCalledWith('Idea.md');
+  });
+
+  it('given the Pomodoro link, when followed, then the Pomodoro view opens (UC-45, FR-TD-08)', async () => {
+    // Arrange
+    const { router } = signedIn('/');
+
+    // Act
+    await userEvent.click(await screen.findByRole('link', { name: 'Pomodoro' }));
+
+    // Assert
+    expect(router.state.location.pathname).toBe('/pomodoro');
+    expect(await screen.findByRole('heading', { name: 'Pomodoro', level: 1 })).toBeTruthy();
   });
 
   it('given the calendar link, when followed, then the calendar shows today’s month (UC-40)', async () => {

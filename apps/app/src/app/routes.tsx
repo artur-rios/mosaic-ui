@@ -28,6 +28,7 @@ import {
   DRAWINGS_PATH,
   NOTES_PATH,
   PAIR_DEVICE_PATH,
+  POMODORO_PATH,
   PRIVACY_PATH,
   projectPathOf,
   PROJECTS_PATH,
@@ -46,6 +47,7 @@ import { UnlockVaultScreen } from '../screens/UnlockVaultScreen';
 import { ChangePassphraseScreen } from '../screens/ChangePassphraseScreen';
 import { SettingsScreen } from '../screens/SettingsScreen';
 import { TaskLinkScreen } from '../screens/TaskLinkScreen';
+import { PomodoroScreen } from '../screens/PomodoroScreen';
 import { TodayScreen } from '../screens/TodayScreen';
 import { TrashScreen } from '../screens/TrashScreen';
 import { RecoverVaultScreen } from '../screens/RecoverVaultScreen';
@@ -85,11 +87,18 @@ function HomeRoute() {
     <TodayScreen
       store={stores.today}
       home={stores.home}
+      pomodoro={stores.pomodoro}
       version={version}
       onOpenNote={onOpenNote}
       onNewNote={onNewNote}
     />
   );
+}
+
+/** The Pomodoro view (UC-45), which the dashboard links to. */
+function PomodoroRoute() {
+  const { stores } = useAppContext();
+  return <PomodoroScreen pomodoro={stores.pomodoro} today={stores.today} />;
 }
 
 function InvitationRoute() {
@@ -328,6 +337,7 @@ export const appRoutes: RouteObject[] = [
       { path: DRAWING_PATH, element: <DrawingRoute /> },
       { path: DRAWINGS_PATH, element: <DrawingsRoute /> },
       { path: CALENDAR_PATH, element: <CalendarRoute /> },
+      { path: POMODORO_PATH, element: <PomodoroRoute /> },
       { path: PROJECTS_PATH, element: <ProjectsRoute /> },
       { path: `${PROJECTS_PATH}/:key`, element: <BoardRoute /> },
       { path: `${TASKS_PATH}/:id`, element: <TaskLinkRoute /> },

@@ -25,6 +25,8 @@ import {
   generateRecoveryKey,
   deviceTimeZone,
   wallClock,
+  POMODORO_SESSION_KIND,
+  writeSessionRecord,
   type FetchLike,
   type ScheduledReminder,
 } from '@mosaic/core';
@@ -1960,5 +1962,135 @@ describe('createAppServices notes (UC-18)', () => {
 
     // Assert
     expect(services.notes).toBeNull();
+  });
+});
+
+describe('createAppServices Pomodoro sessions and their end (UC-45)', () => {
+  const stored = {
+    accountId: 'account',
+    deviceId: 'c0ffee00-0000-4000-8000-000000000045',
+    accessToken: 'access-1',
+    accessTokenExpiresAt: '2999-01-01T00:00:00Z',
+    renewalToken: 'renewal-1',
+    renewalTokenExpiresAt: '2999-01-01T00:00:00Z',
+  };
+  const KEY_ID = 'c4545454-0000-4000-8000-000000000000';
+
+  async function unlocked(platform: ReturnType<typeof memoryPlatform>) {
+    const services = createAppServices({ version: '0.1.0', buildConfig: BUILD, platform });
+    await (await services.deviceSessions()).save(stored);
+    await new VaultKeyStore(await services.secureStorage()).save({
+      vaultKey: await randomKey(),
+      personalKeyId: KEY_ID,
+      contentKeys: new Map([[KEY_ID, await randomKey()]]),
+      projectKeys: new Map(),
+    });
+    return services;
+  }
+
+  function systemScheduler() {
+    const scheduled = new Map<number, ScheduledReminder>();
+    return {
+      scheduled,
+      reminderScheduler: {
+        schedule: (reminders: ScheduledReminder[]) => {
+          for (const each of reminders) {
+            scheduled.set(each.id, each);
+          }
+          return Promise.resolve();
+        },
+        cancel: (ids: number[]) => {
+          for (const id of ids) {
+            scheduled.delete(id);
+          }
+          return Promise.resolve();
+        },
+      },
+    };
+  }
+
+  it('given a session started, when read, then it is this device’s, running for 25 minutes', async () => {
+    // Arrange
+    const services = await unlocked(memoryPlatform('web'));
+
+    // Act
+    const { session } = (await services.pomodoro?.().start({})) ?? { session: null };
+    const current = await services.pomodoro?.().current();
+
+    // Assert
+    expect(session).toMatchObject({ state: 'running', deviceId: stored.deviceId, startedHere: true });
+    expect((session?.endsAt.getTime() ?? 0) - (session?.startedAt.getTime() ?? 0)).toBe(25 * 60_000);
+    expect(current?.id).toBe(session?.id);
+  });
+
+  it('given Android, when a session starts and the alarm plans, then its end is scheduled with the system at its end time; stopping it for another cancels it, and signing out cancels the rest', async () => {
+    // Arrange
+    const { scheduled, reminderScheduler } = systemScheduler();
+    const fetch = vi.fn<FetchLike>(() => Promise.resolve(new Response('{}')));
+    const services = await unlocked(memoryPlatform('android', { reminderScheduler, fetch }));
+    const first = await services.pomodoro?.().start({});
+
+    // Act
+    await services.sessionAlarm?.start();
+    const before = [...scheduled.values()];
+    const second = await services.pomodoro?.().start({ stopCurrent: true });
+    await services.sessionAlarm?.changed();
+    const after = [...scheduled.values()];
+    await (await services.signOut()).signOut({ discardPendingChanges: true });
+
+    // Assert
+    expect(before).toEqual([expect.objectContaining({ title: 'Focus session over', at: first?.session.endsAt })]);
+    expect(after).toEqual([expect.objectContaining({ at: second?.session.endsAt })]);
+    expect(after[0]?.id).not.toBe(before[0]?.id);
+    expect(scheduled.size).toBe(0);
+  });
+
+  it.each(['web', 'desktop'] as const)(
+    'given the %s app and a session that ended a minute ago, when the alarm starts, then its end is notified while the app runs, once',
+    async (kind) => {
+      // Arrange
+      const notifier = new RecordingNotifier();
+      const services = await unlocked(memoryPlatform(kind, { notifier }));
+      const now = Date.now();
+      await services.sync?.save({
+        kind: POMODORO_SESSION_KIND,
+        name: POMODORO_SESSION_KIND,
+        body: writeSessionRecord(
+          {
+            kind: 'focus',
+            workItemId: null,
+            startedAt: now - 26 * 60_000,
+            endsAt: now - 60_000,
+            pausedAt: null,
+            state: 'running',
+            deviceId: stored.deviceId,
+            supersededBy: null,
+          },
+          now,
+        ),
+      });
+
+      // Act
+      await services.sessionAlarm?.start();
+      services.sessionAlarm?.stop();
+      await services.sessionAlarm?.start();
+      services.sessionAlarm?.stop();
+
+      // Assert
+      expect(notifier.notifications).toEqual([{ title: 'Focus session over', body: 'Time for a break.' }]);
+    },
+  );
+
+  it('given no configured server, when composed, then there is no Pomodoro and no alarm', () => {
+    // Act
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: { ...BUILD, serverUrl: null },
+      platform: memoryPlatform(),
+    });
+
+    // Assert
+    expect(services.pomodoro).toBeNull();
+    expect(services.sessionAlarm).toBeNull();
   });
 });

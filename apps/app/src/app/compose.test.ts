@@ -15,6 +15,7 @@ import {
   type DeviceSession,
   type FetchLike,
   type Notes,
+  type PomodoroSessions,
   type Projects,
 } from '@mosaic/core';
 import { FakeLiveConnection, MemoryRemote, MemorySecureStorage } from '@mosaic/core/testing';
@@ -1153,6 +1154,67 @@ describe('createAppContext: managing devices (UC-14)', () => {
     await vi.waitFor(() => {
       expect(reminders.stop).toHaveBeenCalledOnce();
     });
+  });
+
+  it('given a session alarm, when the device is found signed in and then signs out, then it starts and stops, and the session shown is forgotten (UC-45)', async () => {
+    // Arrange
+    const sessionAlarm = {
+      start: vi.fn(() => Promise.resolve()),
+      changed: vi.fn(() => Promise.resolve()),
+      stop: vi.fn(),
+    };
+    const pomodoro = {
+      current: vi.fn(() => Promise.resolve(null)),
+      start: vi.fn(),
+      settle: vi.fn(() => Promise.resolve([])),
+      superseded: vi.fn(() => Promise.resolve(null)),
+      dismissSuperseded: vi.fn(),
+    } as unknown as PomodoroSessions;
+    const context = createAppContext(services({ sessionAlarm, pomodoro: () => pomodoro }), {
+      storage,
+      systemPrefersDark: false,
+    });
+    context.stores.pomodoro.setState({ notificationsOff: true });
+
+    // Act
+    context.stores.session.getState().found(true);
+    const started = sessionAlarm.start.mock.calls.length;
+    await context.stores.signOut.getState().start();
+
+    // Assert
+    expect(context.stores.pomodoro.getState().available).toBe(true);
+    expect(started).toBe(1);
+    await vi.waitFor(() => {
+      expect(sessionAlarm.stop).toHaveBeenCalledOnce();
+    });
+    expect(context.stores.pomodoro.getState().notificationsOff).toBe(false);
+  });
+
+  it('given a session started from the dashboard, when it starts, then the end’s notification is planned again (UC-45)', async () => {
+    // Arrange
+    const sessionAlarm = {
+      start: vi.fn(() => Promise.resolve()),
+      changed: vi.fn(() => Promise.resolve()),
+      stop: vi.fn(),
+    };
+    const session = { id: 's', state: 'running' };
+    const pomodoro = {
+      current: vi.fn(() => Promise.resolve(null)),
+      start: vi.fn(() => Promise.resolve({ session, stopped: [] })),
+      settle: vi.fn(() => Promise.resolve([])),
+      superseded: vi.fn(() => Promise.resolve(null)),
+      dismissSuperseded: vi.fn(),
+    } as unknown as PomodoroSessions;
+    const context = createAppContext(services({ sessionAlarm, pomodoro: () => pomodoro }), {
+      storage,
+      systemPrefersDark: false,
+    });
+
+    // Act
+    await context.stores.pomodoro.getState().start(null);
+
+    // Assert
+    expect(sessionAlarm.changed).toHaveBeenCalledOnce();
   });
 
   it('given subscribed calendars, when the device is found signed in, then they are refreshed and the calendar read again; signed out, they stop and the list is forgotten (UC-43)', async () => {

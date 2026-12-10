@@ -1,9 +1,10 @@
-import { Today, type Project } from '@mosaic/core';
+import { Today, VaultKeyStore, type Project } from '@mosaic/core';
 
 import type { Services } from '../services';
+import { focusLine, focusSessionReport, pomodoroOver, settledSessions, type FocusSessionReport } from './focus';
 import { notesOver, uploaded } from './note';
 import { pulled, settled, vaultProjectsOver } from './project';
-import { openSync } from './sync';
+import { openSync, type OpenedSync } from './sync';
 import { overTasks, reported, requireKeys, type TaskReport } from './task';
 
 type Warn = (code: string, message: string) => void;
@@ -64,7 +65,8 @@ export interface TodayPinnedNoteReport {
 
 /**
  * `mosaic today --json`'s shape (UC-38 AF-04): kept within a major version (NFR-24). A key per section of the
- * dashboard, so the use cases after it add theirs: `events` (UC-41, UC-43), the issues of milestones due (UC-61, UC-65).
+ * dashboard, so the use cases after it add theirs: `focus` (UC-45), `events` (UC-41, UC-43), the issues of milestones due
+ * (UC-61, UC-65).
  */
 export interface TodayReport {
   /** Today, YYYY-MM-DD, on this computer's calendar: the day the lists are for. */
@@ -85,11 +87,27 @@ export interface TodayReport {
   recentNotes: TodayRecentNoteReport[] | null;
   /** The pinned notes, by title; null on an agent device, which reads no notes. */
   pinnedNotes: TodayPinnedNoteReport[] | null;
+  /**
+   * The Pomodoro session on (UC-45), as `mosaic focus` gives it, or the last one, ended; null when there is none, and on an
+   * agent device, which has no Pomodoro.
+   */
+  focus: FocusSessionReport | null;
 }
 
 /** A project as the dashboard's lists name it. */
 function projectOf(project: Project): { id: string; key: string; name: string } {
   return { id: project.id, key: project.key, name: project.name };
+}
+
+/** The session on for the dashboard (UC-45), settled first; null on an agent device, which has no Pomodoro (§7). */
+async function focusOf(opened: OpenedSync, warn: Warn): Promise<FocusSessionReport | null> {
+  if ((await new VaultKeyStore(opened.storage).load()) === null) {
+    return null;
+  }
+  const sessions = pomodoroOver(opened);
+  await settledSessions(opened, sessions, warn);
+  const session = await sessions.current();
+  return session === null ? null : focusSessionReport(session);
 }
 
 /**
@@ -106,6 +124,7 @@ export async function today(services: Services, warn: Warn): Promise<TodayReport
     await settled(opened, projects);
     const notes = notesOver(opened.folder, opened.engine, opened.items);
     const view = await new Today({ workItems: () => workItems, notes: () => notes, keys: opened.contentKeys }).read();
+    const focus = await focusOf(opened, warn);
     return {
       date: view.date,
       due: view.due.map(({ task, project, overdue }) => ({
@@ -138,6 +157,7 @@ export async function today(services: Services, warn: Warn): Promise<TodayReport
           changedAt: changedAt.toISOString(),
         })) ?? null,
       pinnedNotes: view.pinnedNotes?.map(({ itemId, path, title }) => ({ itemId, path, title })) ?? null,
+      focus,
     };
   } finally {
     opened.close();
@@ -234,6 +254,7 @@ function noteRows(notes: readonly { path: string }[]): string[] {
 export function formatToday(report: TodayReport): string {
   const lines = [
     `Today: ${DAY.format(new Date(`${report.date}T12:00:00.000Z`))}`,
+    ...(report.focus === null ? [] : [focusLine(report.focus)]),
     '',
     'Due today and overdue:',
     ...dueRows(report),

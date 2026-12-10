@@ -9,6 +9,7 @@ import { createHomeStore } from '../stores/home-store';
 import { createDrawingStore } from '../stores/drawing-store';
 import { createImageExportStore } from '../stores/image-export-store';
 import { createNotesStore } from '../stores/notes-store';
+import { createPomodoroStore } from '../stores/pomodoro-store';
 import { createProjectsStore } from '../stores/projects-store';
 import { createBoardStore } from '../stores/board-store';
 import { createCalendarStore } from '../stores/calendar-store';
@@ -280,6 +281,15 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
       void trash.getState().load();
     },
   });
+  // Pomodoro (UC-45): the session on, read again after each sync, settled first; a session started or stopped here, or
+  // synced in, has its end's notification planned again.
+  const sessionAlarm = services.sessionAlarm;
+  const pomodoro = createPomodoroStore({
+    pomodoro: services.pomodoro,
+    notifier: services.notifier,
+    sync: services.sync,
+    onChanged: () => void sessionAlarm?.changed(),
+  });
   // The vault's search (UC-22): the web version's covers only the notes the browser has downloaded (AF-02).
   const search = createSearchStore({ notes: services.notes, web: services.platform === 'web' });
   // Once the device holds no session, the sign-in screens start over rather than lead on to the vault as they did.
@@ -307,6 +317,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     calendar.getState().forget();
     subscriptions.getState().forget();
     eventForm.getState().forget();
+    pomodoro.getState().forget();
   }
   // A renewal that finds the session ended (UC-05 AF-01, AF-02), or the server saying live that another device removed
   // this one (UC-14 step 5) or closed the account (UC-08 step 5), asks to sign in again, saying why.
@@ -331,6 +342,8 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
       engine?.start({ live: services.live?.() ?? null, onOnline: environment.onOnline });
       // The reminders missed in the last 15 minutes are notified, or Android's scheduled, and the next waited for.
       void reminders?.start();
+      // A session's end missed in the last 15 minutes is notified, or Android's scheduled, and the end waited for.
+      void sessionAlarm?.start();
       void subscriptionRefresher?.start();
       if (services.account !== null) {
         void account.getState().load();
@@ -339,6 +352,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
       void live?.().stop();
       void engine?.stop();
       reminders?.stop();
+      sessionAlarm?.stop();
       subscriptionRefresher?.stop();
     }
   });
@@ -391,6 +405,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
       calendar,
       subscriptions,
       eventForm,
+      pomodoro,
     },
   };
 }

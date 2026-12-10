@@ -55,6 +55,9 @@ export const DRAWINGS_PATH = '/drawings';
  */
 export const CALENDAR_PATH = '/calendar';
 
+/** The Pomodoro view (UC-45; FR-TD-08: the dashboard links to it): the session on, and starting one. */
+export const POMODORO_PATH = '/pomodoro';
+
 /** The canvas route of the drawing at a vault path. */
 export function drawingPathOf(path: string): string {
   return `${DRAWING_PATH}?${new URLSearchParams({ path }).toString()}`;

@@ -14,6 +14,7 @@ import {
   directFeedSource,
   Events,
   InAppReminders,
+  InAppSessionAlarm,
   JoinByPairing,
   NoteIndex,
   LiveSignOut,
@@ -23,6 +24,8 @@ import {
   noServerFeedSource,
   passThroughFeedSource,
   NOTIFIED_REMINDERS_KEY,
+  NOTIFIED_SESSION_END_KEY,
+  PomodoroSessions,
   ProjectContentKeys,
   Projects,
   Today,
@@ -31,9 +34,11 @@ import {
   RecordStoreSyncItems,
   RecordStoreAccountCache,
   RecordStoreCalendarFeeds,
+  RecordStorePomodoroNotices,
   RecordStoreReminderMemory,
   removeDeviceData,
   SCHEDULED_REMINDERS_KEY,
+  SCHEDULED_SESSION_END_KEY,
   ServerClient,
   ServerPairing,
   ServerRemote,
@@ -42,6 +47,7 @@ import {
   storedSigningDevice,
   SyncEngine,
   SystemReminders,
+  SystemSessionAlarm,
   syncHandOff,
   VaultInbox,
   VaultCreation,
@@ -134,6 +140,12 @@ export interface EventReminders {
   /** The device is signed out: nothing more is notified. */
   stop(): void;
 }
+
+/**
+ * The notification of a Pomodoro session's end on this device (UC-45, FR-PO-04): an exact alarm with the system on
+ * Android, notified while the app runs elsewhere.
+ */
+export type SessionAlarm = EventReminders;
 
 /** Everything the screens and stores reach the platform and the remotes through, made once at start. */
 export interface AppServices {
@@ -236,6 +248,10 @@ export interface AppServices {
   readonly events: (() => Events) | null;
   /** The events' reminders on this device (UC-41); none without events. */
   readonly reminders: EventReminders | null;
+  /** The vault's Pomodoro sessions (UC-45); none without a vault to sync. */
+  readonly pomodoro: (() => PomodoroSessions) | null;
+  /** The notification of a session's end on this device (UC-45); none without Pomodoro. */
+  readonly sessionAlarm: SessionAlarm | null;
   /** Opens the vault's file at `path` with the system (UC-23 AF-03); null where the platform cannot. */
   readonly openFile: ((path: string) => Promise<void>) | null;
   /**
@@ -542,6 +558,25 @@ export function createAppServices({
   // desktop apps and the web version notify them while they run. Each device keeps what it notified in its settings.
   const reminders: (EventReminders & { forget: () => Promise<void> }) | null =
     vaultEvents === null ? null : eventReminders(vaultEvents, platform, recordStore);
+  // The vault's Pomodoro sessions (UC-45), synced as records: this device is the one the device session names, and the
+  // device whose later start stopped one of its sessions is named from the device list sync reads.
+  const vaultPomodoro: PomodoroSessions | null =
+    sync === null || vaultWorkItems === null
+      ? null
+      : new PomodoroSessions({
+          items: syncItems,
+          sync,
+          keys: projectKeys,
+          workItems: () => vaultWorkItems,
+          deviceId: async () => (await (await deviceSessions()).load())?.deviceId ?? null,
+          deviceName: (deviceId) => sync.deviceName(deviceId),
+          notices: async () => new RecordStorePomodoroNotices(await recordStore()),
+        });
+  // The notification of a session's end (UC-45, FR-PO-04): Android gives it to the system as an exact alarm (the owner's
+  // decision of 2026-12-10), so it rings on time with the app closed; the desktop apps and the web version notify it
+  // while they run.
+  const sessionAlarm: (SessionAlarm & { forget: () => Promise<void> }) | null =
+    vaultPomodoro === null ? null : sessionAlarmOf(vaultPomodoro, platform, recordStore);
   // What signing out, closing the account or an ended session removes from the device's records: the account details
   // kept for the account screen, the vault's sync records, and the subscribed calendars' feeds.
   const localData = [
@@ -549,6 +584,11 @@ export function createAppServices({
     async () => {
       // Android's reminders still to come are cancelled, so no title of the account's shows after it.
       await reminders?.forget().catch(() => undefined);
+      // So is the end of a session still to ring, and what this device was told of its sessions.
+      await sessionAlarm?.forget().catch(() => undefined);
+      await recordStore()
+        .then((store) => new RecordStorePomodoroNotices(store).clear())
+        .catch(() => undefined);
     },
     async () => {
       // Records that cannot be opened kept nothing on this run.
@@ -666,6 +706,8 @@ export function createAppServices({
     calendarFeeds,
     events: vaultEvents === null ? null : () => vaultEvents,
     reminders,
+    pomodoro: vaultPomodoro === null ? null : () => vaultPomodoro,
+    sessionAlarm,
     openFile:
       platform.openVaultFile === undefined
         ? null
@@ -803,6 +845,37 @@ function eventReminders(
     events: () => events,
     notifier: platform.notifier,
     memory: async () => new RecordStoreReminderMemory(await recordStore(), NOTIFIED_REMINDERS_KEY),
+  });
+  return {
+    start: () => inApp.start(),
+    changed: () => inApp.changed(),
+    stop: () => {
+      inApp.stop();
+    },
+    forget: () => inApp.forget(),
+  };
+}
+
+/** The notification of a session's end on `platform`: with its scheduler where it has one (Android), else in the app. */
+function sessionAlarmOf(
+  sessions: PomodoroSessions,
+  platform: PlatformAdapters,
+  recordStore: () => Promise<RecordStore>,
+): SessionAlarm & { forget: () => Promise<void> } {
+  const { reminderScheduler } = platform;
+  if (reminderScheduler !== undefined) {
+    const system = new SystemSessionAlarm({
+      sessions: () => sessions,
+      scheduler: reminderScheduler,
+      memory: async () => new RecordStoreReminderMemory(await recordStore(), SCHEDULED_SESSION_END_KEY),
+    });
+    const plan = () => system.plan().catch(() => undefined);
+    return { start: plan, changed: plan, stop: () => undefined, forget: () => system.forget() };
+  }
+  const inApp = new InAppSessionAlarm({
+    sessions: () => sessions,
+    notifier: platform.notifier,
+    memory: async () => new RecordStoreReminderMemory(await recordStore(), NOTIFIED_SESSION_END_KEY),
   });
   return {
     start: () => inApp.start(),

@@ -1,0 +1,198 @@
+import { isActive, remainingMs, type PomodoroSession } from '@mosaic/core';
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { useStore } from 'zustand';
+import type { StoreApi } from 'zustand/vanilla';
+
+import type { PomodoroState } from '../stores/pomodoro-store';
+
+// A Pomodoro session on screen (UC-45), shared by the Today dashboard and the Pomodoro view: Focus and ▶, which start one
+// in one press (FR-TD-09); the session on with its countdown, computed from its end time on this device's clock each
+// second (FR-PO-03); the question asked when one is on already (AF-01); and what this device is told of its own session
+// stopped by a later start on another device (the owner's decision of 2026-12-10).
+
+/** The time left, `m:ss`, the seconds rounded up, so it reads 0:00 only once the end has come. */
+export function formatLeft(ms: number): string {
+  const seconds = Math.ceil(Math.max(0, ms) / 1000);
+  return `${String(Math.floor(seconds / 60))}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+// The app speaks English; a time of day reads the same way on every device, in its own time zone.
+const TIME = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+
+/** The time now, again every second while shown. */
+function useNow(): Date {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setNow(new Date());
+    }, 1000);
+    return () => {
+      clearInterval(timer);
+    };
+  }, []);
+  return now;
+}
+
+/** Focus (UC-45 step 1, FR-PO-01): a session on its own, in one press. */
+export function FocusButton({ store }: { store: StoreApi<PomodoroState> }) {
+  const starting = useStore(store, (state) => state.starting);
+  const start = useStore(store, (state) => state.start);
+  return (
+    <button type="button" className="focus-start" disabled={starting} onClick={() => void start(null)}>
+      Focus
+    </button>
+  );
+}
+
+/** ▶ on a work item (UC-45 step 1, FR-PO-02): a session for it, in one press. */
+export function FocusOnButton({
+  store,
+  task,
+}: {
+  store: StoreApi<PomodoroState>;
+  task: { id: string; title: string };
+}) {
+  const starting = useStore(store, (state) => state.starting);
+  const start = useStore(store, (state) => state.start);
+  return (
+    <button
+      type="button"
+      className="focus-on"
+      aria-label={`Focus on: ${task.title}`}
+      title={`Focus on “${task.title}”`}
+      disabled={starting}
+      onClick={() => void start(task.id)}
+    >
+      ▶
+    </button>
+  );
+}
+
+/** What a session is for: its work item, or nothing for a session on its own. */
+function forWhat(session: PomodoroSession): string | null {
+  return session.workItem === null ? null : `On “${session.workItem.title ?? 'a task not on this device'}”`;
+}
+
+/** The session on: its countdown and end, or when it ended, and the work item it is for. */
+function SessionShown({ session }: { session: PomodoroSession }) {
+  const now = useNow();
+  const left = remainingMs(session, now);
+  const what = forWhat(session);
+  let status;
+  if (session.state === 'paused') {
+    status = (
+      <p>
+        Paused,{' '}
+        <span role="timer" aria-label="Time left">
+          {formatLeft(left)}
+        </span>{' '}
+        left.
+      </p>
+    );
+  } else if (isActive(session, now)) {
+    status = (
+      <p>
+        <span role="timer" aria-label="Time left" className="focus-left">
+          {formatLeft(left)}
+        </span>{' '}
+        left, until {TIME.format(session.endsAt)}
+      </p>
+    );
+  } else {
+    status = <p>{`The focus session ended at ${TIME.format(session.endsAt)}.`}</p>;
+  }
+  return (
+    <div className="focus-session">
+      {status}
+      {what === null ? null : <p className="focus-for">{what}</p>}
+    </div>
+  );
+}
+
+/**
+ * Asks whether to stop the session on before another starts (AF-01), naming it and its time left; Keep it, or Escape,
+ * answers no and changes nothing, and has the focus first, as stopping a session cannot be undone.
+ */
+function StopQuestion({
+  session,
+  onConfirm,
+  onCancel,
+}: {
+  session: PomodoroSession;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const id = useId();
+  const keep = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    keep.current?.focus();
+  }, []);
+  const what = session.workItem === null ? '' : ` on “${session.workItem.title ?? 'a task'}”`;
+  const left = session.state === 'paused' ? 'paused' : `${formatLeft(remainingMs(session, new Date()))} left`;
+  return (
+    <div
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby={`${id}-title`}
+      aria-describedby={`${id}-description`}
+      className="shell-dialog focus-question"
+      onKeyDown={(event: KeyboardEvent) => {
+        if (event.key === 'Escape') {
+          event.stopPropagation();
+          onCancel();
+        }
+      }}
+    >
+      <h3 id={`${id}-title`}>Stop the focus session on?</h3>
+      <p id={`${id}-description`}>
+        {`A focus session is on${what}, ${left}. Stopping it ends it here and on every device; it does not count as done.`}
+      </p>
+      <div className="shell-dialog-actions">
+        <button ref={keep} type="button" onClick={onCancel}>
+          Keep it
+        </button>
+        <button type="button" onClick={onConfirm}>
+          Stop it and start
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The Pomodoro session on this device (UC-45): what this device is told of its own session stopped by a later start
+ * elsewhere, until dismissed; the session on, or none; why a start did not happen; that the end will not ring here when
+ * notifications are not allowed (AF-03); and the question asked when one is on already (AF-01).
+ */
+export function FocusPanel({ store }: { store: StoreApi<PomodoroState> }) {
+  const session = useStore(store, (state) => state.session);
+  const notice = useStore(store, (state) => state.notice);
+  const confirm = useStore(store, (state) => state.confirm);
+  const startProblem = useStore(store, (state) => state.startProblem);
+  const notificationsOff = useStore(store, (state) => state.notificationsOff);
+  const confirmStop = useStore(store, (state) => state.confirmStop);
+  const cancelStop = useStore(store, (state) => state.cancelStop);
+  const dismissNotice = useStore(store, (state) => state.dismissNotice);
+  return (
+    <div className="focus-panel">
+      {notice === null ? null : (
+        <p role="status" className="focus-notice">
+          {`Your focus session was stopped: a session started later on ${notice.by.deviceName}.`}{' '}
+          <button type="button" onClick={() => void dismissNotice()}>
+            Dismiss
+          </button>
+        </p>
+      )}
+      {session === null ? <p>No focus session is on.</p> : <SessionShown session={session} />}
+      {startProblem === null ? null : <p role="alert">{startProblem}</p>}
+      {notificationsOff && session !== null ? (
+        <p className="focus-notifications-off">
+          Notifications are not allowed on this device: its end will not ring here. The countdown shows anyway.
+        </p>
+      ) : null}
+      {confirm === null ? null : (
+        <StopQuestion session={confirm.session} onConfirm={() => void confirmStop()} onCancel={cancelStop} />
+      )}
+    </div>
+  );
+}

@@ -1212,6 +1212,21 @@ export class SyncEngine {
     });
   }
 
+  /**
+   * The name of the vault's device `deviceId` (UC-45: the device whose later session stopped this one's), from the device
+   * list sync reads, read again when it does not name it; "another device" when no device of the list has that id, or the
+   * list cannot be read.
+   */
+  async deviceName(deviceId: string): Promise<string> {
+    const wanted = deviceId.toLowerCase();
+    const named = (list: Signers) => list.devices.find((device) => device.id.toLowerCase() === wanted)?.name;
+    try {
+      return named(await this.devices(false)) ?? named(await this.devices(true)) ?? ANOTHER_DEVICE;
+    } catch {
+      return ANOTHER_DEVICE;
+    }
+  }
+
   private async devices(fresh: boolean): Promise<Signers> {
     const now = this.clock.now().getTime();
     if (!fresh && this.deviceList !== null && now - this.deviceList.at < DEVICE_LIST_MAX_AGE_MS) {
