@@ -290,9 +290,16 @@ export function createBoardStore({
     }
   }
 
-  async function read(keyOrId: string): Promise<void> {
+  /**
+   * Reads the board `keyOrId` and shows it, unless a later read started meanwhile, which shows its own. Answers what it
+   * read either way, so a move says where its task went from the board read after it (UC-34), not from one a later read
+   * has yet to replace; null when it read nothing.
+   */
+  async function read(
+    keyOrId: string,
+  ): Promise<{ board: ProjectBoard; tasks: ReadonlyMap<string, readonly Task[]> } | null> {
     if (projects === null) {
-      return;
+      return null;
     }
     const reading = ++readings;
     try {
@@ -300,15 +307,17 @@ export function createBoardStore({
       const tasks = board === null || workItems === null ? null : await workItems().taskBoard(board.project.id);
       // A device that cannot count them shows the estimates alone.
       const counts = focusCounts === null ? null : await focusCounts().catch(() => null);
+      const read = board === null ? null : { board, tasks: tasksByColumn(tasks) };
       if (reading !== readings) {
-        return;
+        return read;
       }
       projectId = board?.project.id ?? null;
       store.setState(
-        board === null
+        read === null
           ? { board: null, tasks: NO_TASKS, focusCounts: null, problem: { kind: 'not-found' } }
-          : { board, tasks: tasksByColumn(tasks), focusCounts: counts, problem: null },
+          : { board: read.board, tasks: read.tasks, focusCounts: counts, problem: null },
       );
+      return read;
     } catch (error) {
       if (reading === readings) {
         store.setState({
@@ -317,6 +326,7 @@ export function createBoardStore({
           problem: error instanceof VaultLockedError ? { kind: 'locked' } : { kind: 'unavailable' },
         });
       }
+      return null;
     }
   }
 
@@ -378,8 +388,9 @@ export function createBoardStore({
       const before = await workItems().task(taskId);
       const task = await work(workItems());
       const next = task.done && before?.done === false ? await workItems().nextOccurrenceOf(taskId) : null;
-      await read(id);
-      const { board, tasks } = store.getState();
+      // What this read found, not the store's state: a later read (a sync coming in) may have started meanwhile, and
+      // until it ends the store still shows the board from before the move.
+      const { board, tasks } = (await read(id)) ?? store.getState();
       const column = tasks.get(task.columnId) ?? [];
       store.setState({
         taskMoved: {

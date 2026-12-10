@@ -1,5 +1,5 @@
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
-import { syntaxTreeAvailable } from '@codemirror/language';
+import { forceParsing, syntaxTreeAvailable } from '@codemirror/language';
 import { Compartment, EditorSelection, EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -59,6 +59,9 @@ function editor(
     }),
   });
   views.push(view);
+  // The parser works in time slices: on a busy host the first render may come before it reached the end, and the
+  // live preview then shows Markdown as typed until it does. Parse it all now, so what a test reads is settled.
+  forceParsing(view, view.state.doc.length, 5000);
   return view;
 }
 
