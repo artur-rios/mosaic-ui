@@ -26,6 +26,19 @@ checks:
   cli: # the mosaic executables build, and pass the CLI's end-to-end suite (ci/cli.sh)
     image: node:26.14.0-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389
     run: ci/cli.sh
+    # Skipped when no file it builds from changed: the CLI, the core it bundles, the manifests npm ci installs from (every
+    # workspace's package.json, and the app's stub package it installs) and ci/. A change to the app alone is not.
+    paths:
+      - 'apps/cli/**'
+      - 'packages/**'
+      - 'apps/app/package.json'
+      - 'apps/app/stubs/**'
+      - 'ci/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.npmrc'
+      - 'tsconfig.base.json'
+      - '.gitattributes'
   e2e: # the app's Playwright journeys against mosaic-api built from source, and the CLI's end-to-end suite (ci/e2e.sh)
     image: node:26.14.0-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389
     # mosaic-api is cloned from its public, read-only GitHub mirror: the check has no Forgejo credential.
@@ -38,12 +51,27 @@ checks:
   linux: # the Rust workspace's checks, and the Linux app's AppImage and .deb (ci/linux.sh)
     image: rust:1.100.1-trixie@sha256:6dcfb310c01d394058c01a3ab1ce8aea6a6c2b837ec4a8d0ce388251d7abcfc5
     run: ci/linux.sh
+    # Skipped when no file it builds from changed: the app, its Tauri shell and the core it bundles, the manifests npm ci
+    # installs from (every workspace's package.json) and ci/. A change to the CLI alone, the docs or a lint config is not.
+    paths: &app-paths
+      - 'apps/app/**'
+      - 'packages/**'
+      - 'apps/cli/package.json'
+      - 'ci/**'
+      - '.cargo/**' # Cargo reads a config.toml from the parent folders too
+      - 'package.json'
+      - 'package-lock.json'
+      - '.npmrc'
+      - 'tsconfig.base.json'
+      - '.gitattributes'
   windows: # the Windows app's NSIS installer, cross-compiled with cargo-xwin (ci/windows.sh)
     image: rust:1.100.1-trixie@sha256:6dcfb310c01d394058c01a3ab1ce8aea6a6c2b837ec4a8d0ce388251d7abcfc5
     run: ci/windows.sh
+    paths: *app-paths
   android: # the Kotlin plugin's tests and the Android app's APK, unsigned (ci/android.sh)
     image: ghcr.io/cirruslabs/android-sdk:36-ndk@sha256:dea0b3ff418657460823682cdc0e1b8af63596645f13f816be2838f7ba41b3cd
     run: ci/android.sh
+    paths: *app-paths
   drives: # optional: the drive suites on release branches only; elsewhere it passes, skipped (ci/drives.sh)
     image: node:26.14.0-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389
     run: ci/drives.sh

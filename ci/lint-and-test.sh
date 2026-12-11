@@ -31,4 +31,5 @@ if ! printf '%s\n' "$generated" | grep -q 'No schema changes' \
   exit 1
 fi
 
-npm run coverage
+# Vitest runs as many workers as the host has processors; yggdrasil's YGG_CPUS, when set, is the check's own share.
+npm run coverage -- ${YGG_CPUS:+"--maxWorkers=$YGG_CPUS"}
