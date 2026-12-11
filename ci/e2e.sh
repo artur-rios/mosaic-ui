@@ -24,5 +24,7 @@ else
 fi
 
 npm run build:cli
-npm run test:cli-e2e
+# Vitest runs as many workers as the host has processors; yggdrasil's YGG_CPUS, when set, is the check's own share.
+# Playwright needs no such limit: playwright.config.ts runs one worker.
+npm run test:cli-e2e -- ${YGG_CPUS:+"--maxWorkers=$YGG_CPUS"}
 npx playwright test

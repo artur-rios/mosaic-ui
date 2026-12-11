@@ -13,4 +13,5 @@ cd "$(dirname "$0")/.."
 npm ci --no-audit --no-fund
 
 npm run build:cli
-npm run test:cli-e2e
+# Vitest runs as many workers as the host has processors; yggdrasil's YGG_CPUS, when set, is the check's own share.
+npm run test:cli-e2e -- ${YGG_CPUS:+"--maxWorkers=$YGG_CPUS"}
