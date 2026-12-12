@@ -6,7 +6,8 @@ import { anyHolds, syncStatus, twoDevices, uploadsOf } from './support/notes';
 // table view of Home gets Estimate among its columns, moved left of Tags (step 1); its cells are reached with Tab and
 // the arrow keys, and edited with Enter, saved with Enter or Tab: a title, an estimate first refused at 0, the cell
 // keeping its old value and saying why (AF-01), then 3, and the tags (steps 2 and 3). The Due header sorts the view
-// and the Tags header filters it (AF-02), and the column cell moves the task to Done, which completes it (UC-34). The
+// and the Tags header filters it (AF-02), and the column cell moves the task to Done, which completes it (UC-34); its
+// Done box, unticked with Space, reopens it in the first column, and ticked again completes it (UC-34 AF-01, AF-02). The
 // other device opens the table as the first left it, its columns, sorting and filter kept on the view. While it types
 // a title there, the first changes the row's estimate: the second shows the new estimate and keeps what it typed, then
 // saves it, which the first shows. Nothing depends on the day or the hour: dates are fixed days in 2030, never
@@ -242,6 +243,30 @@ test('given a table view, when its columns are picked and its cells edited, sort
   await expect(paint.getByRole('gridcell').nth(0)).toHaveText('Done');
   await expect(columnCell).toHaveText('Done');
   await expect(a.getByText('Moved “Paint the hall” to Done', { exact: false })).toBeVisible();
+  await expect(columnCell).toBeFocused();
+
+  // Act: its Done box, reached by keyboard, unticked with Space (UC-34 AF-02).
+  await a.keyboard.press('ArrowLeft');
+  const doneBox = paint.getByRole('checkbox', { name: 'Done: Paint the hall', exact: true });
+  await expect(doneBox).toBeFocused();
+  await expect(doneBox).toBeChecked();
+  await a.keyboard.press('Space');
+
+  // Assert: open again in the first column, said, the box keeping the focus.
+  await expect(columnCell).toHaveText('To do');
+  await expect(a.getByText(/^Moved “Paint the hall” to To do, \d of \d\. It is open again\.$/u)).toBeVisible();
+  await expect(doneBox).not.toBeChecked();
+  await expect(doneBox).toBeFocused();
+
+  // Act: ticked again with Space (UC-34 AF-01).
+  await a.keyboard.press('Space');
+
+  // Assert: done in the last column again.
+  await expect(columnCell).toHaveText('Done');
+  await expect(a.getByText('Moved “Paint the hall” to Done, 1 of 1. It is done.', { exact: true })).toBeVisible();
+  await expect(doneBox).toBeChecked();
+  await expect(doneBox).toBeFocused();
+  await a.keyboard.press('ArrowRight');
   await expect(columnCell).toBeFocused();
 
   // Act: the other device opens the table.
