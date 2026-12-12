@@ -77,6 +77,7 @@ import {
   subtaskFields,
   tagField,
   writeWorkItemRecord,
+  type CloseReason,
   type Subtask,
   type WorkItemKind,
   type WorkItemRecord,
@@ -185,7 +186,7 @@ export interface Task {
   dueTime: string | null;
   tags: string[];
   estimate: number | null;
-  /** Whether it is done: in its board's last column (FR-TK-11). */
+  /** Whether it is done, a task, or closed, an issue: in its board's last column (FR-TK-11, FR-IS-04). */
   done: boolean;
   completedAt: number | null;
   createdAt: number;
@@ -200,6 +201,8 @@ export interface Task {
   kind: WorkItemKind;
   /** An issue's number in its project (FR-IS-03): null while it is a draft, not synced yet, and for a task. */
   number: number | null;
+  /** Why an issue is closed (UC-63, FR-IS-04): set while it is closed, in the last column; null while open, and for a task. */
+  closeReason: CloseReason | null;
 }
 
 /**
@@ -415,6 +418,14 @@ function placeAt(lines: readonly Subtask[], index: number): number {
   return after === undefined ? 0 : after.position - 1;
 }
 
+/**
+ * The reason an issue in the last column is closed with (UC-63): its own while it is closed with one, *completed* when it
+ * enters the column open (AF-01), or was closed without one, as a record closed before issues had reasons was.
+ */
+function closingReason(record: WorkItemRecord): CloseReason {
+  return record.completedAt !== null && record.closeReason !== null ? record.closeReason : 'Completed';
+}
+
 /** The path of the note a link names: without a leading slash, with `.md` when it has none. */
 export function linkedNotePath(given: string): string {
   const path = given.trim().replace(/^\/+/u, '');
@@ -569,6 +580,7 @@ export class WorkItems {
       plannedFor: null,
       scheduledFor: null,
       number: null,
+      closeReason: null,
     };
     const item = await this.options.sync.save({
       itemId: this.newId(),
@@ -1083,6 +1095,10 @@ export class WorkItems {
     }
     if (issue) {
       changes.number = null;
+      // Open there, out of the last column (FR-IS-05).
+      if (held.record.closeReason !== null) {
+        changes.closeReason = null;
+      }
     }
     return { changes, to: project.contentKeyId };
   }
@@ -1259,7 +1275,8 @@ export class WorkItems {
   /**
    * Ticks the task `id` (UC-34 AF-01, UC-36 steps 1 and 2, FR-TK-11), from a list, a table, a card or the dashboard: to
    * the end of its board's last column, done from now; a repeating task gets its next occurrence (`completed`, step 3),
-   * which nextOccurrenceOf answers. Done already, in the last column, nothing changes.
+   * which nextOccurrenceOf answers. Done already, in the last column, nothing changes. An issue so moved closes as
+   * *completed*, as any move into the last column closes it (UC-63 AF-01); closed already, it keeps its reason.
    */
   completeTask(id: string): Promise<Task> {
     return this.oneAtATime(() =>
@@ -1279,7 +1296,7 @@ export class WorkItems {
 
   /**
    * Unticks the task `id` (UC-34 AF-02, FR-TK-12): out of its board's last column, to the end of the first, open. Open
-   * already, out of the last column, nothing changes.
+   * already, out of the last column, nothing changes. An issue so moved reopens, its close reason cleared (UC-63 step 3).
    */
   reopenTask(id: string): Promise<Task> {
     return this.oneAtATime(() =>
@@ -1292,9 +1309,59 @@ export class WorkItems {
         if (settled.columnOf(held.record.column) === settled.columns.at(-1)?.id) {
           return { changes: await this.placeChanges(held, settled, first.id) };
         }
-        return { changes: held.record.completedAt === null ? {} : this.doneChanges(held, false) };
+        const closed = held.record.completedAt !== null || held.record.closeReason !== null;
+        return { changes: closed ? this.doneChanges(held, false) : {} };
       }),
     );
+  }
+
+  /**
+   * Closes the issue `id` as `reason` (UC-63 steps 1 and 2, FR-IS-04), from its detail, its card or the CLI: an open one
+   * moves to the end of its board's last column, closed from now with the reason, as a task completed goes (UC-36); a
+   * closed one, in the last column, stays where it is and takes the reason, its time kept (AF-01: its reason changed
+   * without a move). The reason it has already saves nothing. Each change records its history entry (FR-HI-01), through
+   * `change`. IssueNotFoundError for a task, or without it. An agent device closes its projects' issues (§7), the only
+   * ones it holds.
+   */
+  closeIssue(id: string, reason: CloseReason): Promise<Task> {
+    return this.oneAtATime(() =>
+      this.changeTask(id, async (held) => {
+        if (held.record.kind !== 'Issue') {
+          throw new IssueNotFoundError();
+        }
+        const settled = await this.options.projects().settledColumns(held.record.project);
+        const last = settled.columns.at(-1);
+        if (last === undefined) {
+          throw new ColumnNotFoundError();
+        }
+        if (settled.columnOf(held.record.column) !== last.id) {
+          return { changes: { ...(await this.placeChanges(held, settled, last.id)), closeReason: reason } };
+        }
+        const changes: Record<string, unknown> = {};
+        if (held.record.completedAt === null) {
+          changes.completedAt = this.clock.now().getTime();
+        }
+        if (held.record.closeReason !== reason) {
+          changes.closeReason = reason;
+        }
+        return { changes };
+      }),
+    ).catch((error: unknown) => {
+      throw error instanceof TaskNotFoundError ? new IssueNotFoundError() : error;
+    });
+  }
+
+  /**
+   * Reopens the issue `id` on request (UC-63 step 3, FR-IS-05): out of the last column to the end of its board's first,
+   * its close time and reason cleared, its number kept; open already, nothing changes. As reopenTask moves a task, so a
+   * history entry is recorded. IssueNotFoundError for a task, or without it.
+   */
+  async reopenIssue(id: string): Promise<Task> {
+    const held = (await this.held()).find(({ item }) => item.itemId === id);
+    if (held?.record.kind !== 'Issue') {
+      throw new IssueNotFoundError();
+    }
+    return this.reopenTask(id);
   }
 
   /**
@@ -1335,11 +1402,16 @@ export class WorkItems {
   /**
    * What makes `held` done, in the last column, or open out of it (FR-TK-11, FR-TK-12, §4.11 CompletedAt): when it was
    * done kept while it stays done, now when it becomes done. The one place a work item's done or closed state is decided
-   * on a move: an issue's close reason, *completed* on entering and cleared on leaving, comes here with UC-63 (FR-IS-04,
-   * FR-IS-05).
+   * on a move. An issue's close reason goes with it (UC-63, FR-IS-04, FR-IS-05): *completed* when it enters the last
+   * column open (AF-01), kept while it stays closed, and cleared when it leaves (AF-02); always written, as its done
+   * state is, so a merge keeps the two with the column.
    */
   private doneChanges({ record }: Held, inLast: boolean): Record<string, unknown> {
-    return { completedAt: inLast ? (record.completedAt ?? this.clock.now().getTime()) : null };
+    const completedAt = inLast ? (record.completedAt ?? this.clock.now().getTime()) : null;
+    if (record.kind !== 'Issue') {
+      return { completedAt };
+    }
+    return { completedAt, closeReason: inLast ? closingReason(record) : null };
   }
 
   /**
@@ -1567,6 +1639,11 @@ export class WorkItems {
       if (completedAt !== record.completedAt) {
         changes.completedAt = completedAt;
       }
+      // An issue is closed with its reason exactly while in the last column (UC-63).
+      const reason = completedAt === null ? null : closingReason(record);
+      if (issue && reason !== record.closeReason) {
+        changes.closeReason = reason;
+      }
       await this.options.sync.save({
         itemId: item.itemId,
         kind: item.kind,
@@ -1765,6 +1842,7 @@ export class WorkItems {
       plannedFor: record.plannedFor,
       kind: record.kind,
       number: record.number,
+      closeReason: record.closeReason,
     };
   }
 
@@ -1807,6 +1885,8 @@ export class WorkItems {
       id: item.itemId,
       columnId: record.column,
       done: record.completedAt !== null,
+      // An issue closed without a reason, or open with one, which a merge can leave (UC-63): settling mends it.
+      reasonApart: record.kind === 'Issue' && (record.completedAt !== null) !== (record.closeReason !== null),
     }));
   }
 
@@ -1820,7 +1900,8 @@ export class WorkItems {
   /**
    * Moves the work items `ids` of the project to the end of the column `columnId`, keeping their order (UC-30 step 3,
    * settling a removed column): a task entering the last column `lastColumnId` is done from now, and one out of it is
-   * open again (FR-TK-11, FR-TK-12, §4.11 CompletedAt), as UC-34 will move a card.
+   * open again (FR-TK-11, FR-TK-12, §4.11 CompletedAt), as UC-34 moves a card; an issue closes as *completed*, or keeps
+   * its reason when closed already, and reopens out of it (UC-63).
    */
   private async moveInBoard(projectId: string, ids: readonly string[], columnId: string, lastColumnId: string) {
     const held = await this.heldIn(projectId);
@@ -1834,7 +1915,14 @@ export class WorkItems {
       settled,
     )) {
       const completedAt = columnId === lastColumnId ? (each.record.completedAt ?? now) : null;
-      await this.change(each, { column: columnId, position, completedAt });
+      await this.change(each, {
+        column: columnId,
+        position,
+        completedAt,
+        ...(each.record.kind === 'Issue'
+          ? { closeReason: completedAt === null ? null : closingReason(each.record) }
+          : {}),
+      });
       if (each.record.completedAt === null && completedAt !== null) {
         completed.push(each.item.itemId);
       }
@@ -1845,8 +1933,9 @@ export class WorkItems {
 
   /**
    * Which column is last changed here (UC-30 AF-04), the board's change saved: the tasks showing in the new last column
-   * `change.to` are done from now, and those in the old one `change.from` open again, each kept as it is when it is so
-   * already (FR-TK-11, FR-TK-12). Only their done state is written; each is made again when a sync changed it meanwhile.
+   * `change.to` are done from now and its issues close as *completed*, and those in the old one `change.from` open
+   * again, each kept as it is when it is so already (FR-TK-11, FR-TK-12, UC-63 AF-01, AF-02). Only their done state, and
+   * an issue's reason, is written; each is made again when a sync changed it meanwhile. Each records its history entry.
    */
   private async lastColumnChangedNow(projectId: string, change: LastColumnChange): Promise<void> {
     const settled = await this.options.projects().settledColumns(projectId);
@@ -1869,15 +1958,26 @@ export class WorkItems {
     const settled = await this.options.projects().settledColumns(projectId);
     let saved = 0;
     for (const held of (await this.heldIn(projectId)).filter(({ item }) => ids.includes(item.itemId))) {
-      const inLast = settled.columnOf(held.record.column) === lastColumnId;
-      if (inLast === (held.record.completedAt !== null)) {
+      const { record } = held;
+      const inLast = settled.columnOf(record.column) === lastColumnId;
+      const changes: Record<string, unknown> = {};
+      if (inLast !== (record.completedAt !== null)) {
+        // Done from when it entered its column, or from when its column became last, whichever came later: what every
+        // device reads from the same records, so two settling at once write one time.
+        const entered = readFieldRecord(held.item.body)?.fields.column?.t ?? record.createdAt;
+        changes.completedAt = inLast ? Math.max(entered, orderedAt) : null;
+      }
+      // An issue is closed with a reason exactly while it is in the last column (UC-63, §4.11 CloseReason): one there
+      // without a reason is closed as *completed*, the reason a move into it gives; one out of it loses its reason.
+      const reason = inLast ? (record.closeReason ?? 'Completed') : null;
+      if (record.kind === 'Issue' && reason !== record.closeReason) {
+        changes.closeReason = reason;
+      }
+      if (Object.keys(changes).length === 0) {
         continue;
       }
-      // Done from when it entered its column, or from when its column became last, whichever came later: what every
-      // device reads from the same records, so two settling at once write one time.
-      const entered = readFieldRecord(held.item.body)?.fields.column?.t ?? held.record.createdAt;
       try {
-        await this.change(held, { completedAt: inLast ? Math.max(entered, orderedAt) : null }, {}, { settling: true });
+        await this.change(held, changes, {}, { settling: true });
         saved += 1;
       } catch (error) {
         // Changed meanwhile, on this device or by a sync: the next settling reads it as it is now.
@@ -1951,8 +2051,11 @@ export class WorkItems {
           column,
           position,
           completedAt: column === to.lastColumnId ? each.record.completedAt : null,
-          // An issue moved to another issue project is a draft there, numbered on its next sync (FR-IS-06).
-          ...(each.record.kind === 'Issue' ? { number: null } : {}),
+          // An issue moved to another issue project is a draft there, numbered on its next sync (FR-IS-06), closed there
+          // with its reason when it was closed (UC-63).
+          ...(each.record.kind === 'Issue'
+            ? { number: null, closeReason: column === to.lastColumnId ? closingReason(each.record) : null }
+            : {}),
         },
         { contentKeyId: to.contentKeyId },
       );
