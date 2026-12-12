@@ -1,6 +1,9 @@
 import {
   EVENT_KIND,
+  IssueProjectNotIssueError,
+  NoIssueProjectError,
   PROJECT_KIND,
+  ProjectNotFoundError,
   TRASH_LISTED_KINDS,
   TrashEntryNotFoundError,
   VaultLockedError,
@@ -11,6 +14,7 @@ import {
   type Notes,
   type ProjectKind,
   type Projects,
+  type RestoredFromTrash,
   type SyncState,
   type TrashedEvent,
   type TrashEntry,
@@ -24,6 +28,10 @@ export type TrashProblem =
   | { kind: 'not-found' }
   /** The vault's keys are not on this device: it was locked or signed out meanwhile. */
   | { kind: 'locked' }
+  /** An issue's issue project is gone for good, and there is no issue project to restore it into (UC-51 AF-05). */
+  | { kind: 'no-issue-project' }
+  /** The issue project picked for it is no longer there, or no longer an issue project (UC-51 AF-05). */
+  | { kind: 'project-not-found' }
   /** The vault folder or the database failed. */
   | { kind: 'unavailable' };
 
@@ -44,12 +52,23 @@ export interface TrashRestored {
    */
   project?: { kind: ProjectKind; key: string; fromKey: string };
   /**
-   * Set for a task (UC-33): the project and column it is in now, and whether that is the Inbox because its own project
-   * is gone (UC-51 AF-02); `from` and `path` are its title.
+   * Set for a task or an issue (UC-33, UC-62): the project and column it is in now, whether that is the Inbox because a
+   * task's own project is gone (UC-51 AF-02), and for an issue whether its issue project came back with it (AF-04) or it
+   * went into the one picked (AF-05); `from` and `path` are its title.
    */
-  task?: { project: { id: string; key: string; name: string }; column: string; inbox: boolean };
+  task?: RestoredFromTrash['task'];
   /** Set for an event (UC-41): its first day and time, and whether it repeats; `from` and `path` are its title. */
   event?: TrashedEvent;
+}
+
+/**
+ * An issue whose issue project is gone for good, being restored (UC-51 AF-05): the issue projects it can go into, one
+ * of which the User picks.
+ */
+export interface TrashPicking {
+  id: string;
+  path: string;
+  choices: { id: string; key: string; name: string }[];
 }
 
 /** What the last permanent deletion of an entry took (UC-52 step 2): the entry, and how many files and folders. */
@@ -78,6 +97,8 @@ export interface TrashState {
   restored: TrashRestored | null;
   /** Why the last restoring did nothing. */
   restoreProblem: TrashProblem | null;
+  /** The issue whose issue project is gone for good, waiting for the User to pick one to restore it into (AF-05). */
+  picking: TrashPicking | null;
   /** The entry being deleted permanently, by its identifier, or `all` while the Trash is emptied; null when none is. */
   deleting: string | null;
   /** What the last permanent deletion took. */
@@ -93,8 +114,14 @@ export interface TrashState {
   restoredElsewhere: string[];
   /** Reads the Trash (step 1). */
   load: () => Promise<void>;
-  /** Restores the entry `id` (steps 2 and 3), then reads the Trash again; answers whether it did. */
-  restore: (id: string) => Promise<boolean>;
+  /**
+   * Restores the entry `id` (steps 2 and 3), then reads the Trash again; answers whether it did. An issue whose issue
+   * project is gone for good goes into the issue project `project` names: without it, the issue projects are offered
+   * (`picking`), or, when there are none, the Trash says so, and nothing is restored (UC-51 AF-05).
+   */
+  restore: (id: string, project?: string) => Promise<boolean>;
+  /** The User cancelled picking an issue project: nothing is restored. */
+  cancelPicking: () => void;
   /**
    * Deletes the entry `id` permanently, once the User confirmed (UC-52 step 2), then reads the Trash again; answers
    * whether it did. Offline, the deletion waits for the connection, the entry gone from the list meanwhile (AF-01).
@@ -136,6 +163,12 @@ export interface TrashStoreOptions {
 function problemOf(error: unknown): TrashProblem {
   if (error instanceof TrashEntryNotFoundError) {
     return { kind: 'not-found' };
+  }
+  if (error instanceof NoIssueProjectError) {
+    return { kind: 'no-issue-project' };
+  }
+  if (error instanceof ProjectNotFoundError || error instanceof IssueProjectNotIssueError) {
+    return { kind: 'project-not-found' };
   }
   if (error instanceof VaultLockedError) {
     return { kind: 'locked' };
@@ -192,6 +225,7 @@ export function createTrashStore({
     restoring: null,
     restored: null,
     restoreProblem: null,
+    picking: null,
     deleting: null,
     deleted: null,
     emptied: null,
@@ -215,13 +249,26 @@ export function createTrashStore({
       }
     },
 
-    async restore(id) {
+    async restore(id, project) {
       if (notes === null || get().restoring !== null) {
         return false;
       }
-      set({ restoring: id, restored: null, restoreProblem: null });
+      set({ restoring: id, restored: null, restoreProblem: null, picking: null });
       try {
-        const result = await vaultTrash(notes).restore(id);
+        const entry = get().entries?.find((each) => each.id === id);
+        if (project === undefined && entry?.task?.needsProject === true) {
+          // Its issue project is gone for good: the User picks the one it goes into (AF-05).
+          const choices = ((await projects?.().list()) ?? [])
+            .filter((each) => each.kind === 'Issue')
+            .map((each) => ({ id: each.id, key: each.key, name: each.name }));
+          if (choices.length === 0) {
+            set({ restoreProblem: { kind: 'no-issue-project' } });
+          } else {
+            set({ picking: { id, path: entry.path, choices } });
+          }
+          return false;
+        }
+        const result = await vaultTrash(notes).restore(id, project === undefined ? {} : { project });
         set({
           restored: {
             kind: result.kind,
@@ -238,6 +285,10 @@ export function createTrashStore({
         if (result.project !== undefined) {
           onProjectsChanged?.();
         } else if (result.task !== undefined) {
+          // An issue's project came back from the Trash with it (AF-04).
+          if (result.task.projectRestored) {
+            onProjectsChanged?.();
+          }
           onTasksChanged?.();
         } else if (result.event !== undefined) {
           onEventsChanged?.();
@@ -252,6 +303,10 @@ export function createTrashStore({
         set({ restoring: null });
         await get().load();
       }
+    },
+
+    cancelPicking() {
+      set({ picking: null });
     },
 
     async deletePermanently(id) {
@@ -305,6 +360,7 @@ export function createTrashStore({
         restoring: null,
         restored: null,
         restoreProblem: null,
+        picking: null,
         deleting: null,
         deleted: null,
         emptied: null,

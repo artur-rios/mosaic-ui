@@ -3,7 +3,14 @@ import { useEffect, useState } from 'react';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
-import type { TrashDeleted, TrashEmptied, TrashProblem, TrashRestored, TrashState } from '../stores/trash-store';
+import type {
+  TrashDeleted,
+  TrashEmptied,
+  TrashPicking,
+  TrashProblem,
+  TrashRestored,
+  TrashState,
+} from '../stores/trash-store';
 
 function plural(count: number, word: string): string {
   return `${String(count)} ${word}${count === 1 ? '' : 's'}`;
@@ -33,8 +40,15 @@ function describeKind(entry: TrashEntry): string {
     return time === null ? `Event on ${date}, all day` : `Event on ${date} at ${time}`;
   }
   if (entry.task !== undefined) {
-    const { project, inbox } = entry.task;
-    const task = project === null ? 'Task' : `Task in ${project.name} (${project.key})`;
+    const { project, inbox, issue, withProject, needsProject } = entry.task;
+    const noun = issue ? 'Issue' : 'Task';
+    const task = project === null ? noun : `${noun} in ${project.name} (${project.key})`;
+    if (needsProject) {
+      return `${task}, its issue project gone: restored into an issue project you pick`;
+    }
+    if (withProject) {
+      return `${task}, restored with its project`;
+    }
     return inbox ? `${task}, restored to the Inbox` : task;
   }
   if (entry.project !== undefined) {
@@ -63,6 +77,14 @@ function describeTimeLeft(entry: TrashEntry, now: Date, timeZone: string | undef
 export function describeRestored(restored: TrashRestored): string {
   if (restored.event !== undefined) {
     return `Restored the event “${restored.from}”: it is back on the calendar, with its reminders.`;
+  }
+  if (restored.task?.issue === true) {
+    const { project, column, projectRestored, moved } = restored.task;
+    const done = `Restored the issue “${restored.from}” to ${project.name}, column ${column}`;
+    if (moved) {
+      return `${done}: its issue project is gone, so it is a draft there until the next sync numbers it.`;
+    }
+    return projectRestored ? `${done}, with its project from the Trash.` : `${done}.`;
   }
   if (restored.task !== undefined) {
     const { project, column, inbox } = restored.task;
@@ -127,6 +149,9 @@ export function describeRestoredElsewhere(names: readonly string[]): string {
 const PROBLEMS: Readonly<Record<TrashProblem['kind'], string>> = {
   'not-found': 'That item is no longer in the Trash: it was restored or deleted for good meanwhile.',
   locked: "The vault's keys are not on this device: unlock the vault to restore.",
+  'no-issue-project':
+    'Its issue project is gone for good, and there is no issue project to restore it into: create one first.',
+  'project-not-found': 'That issue project is no longer there: pick another.',
   unavailable: 'The Trash cannot be used right now.',
 };
 
@@ -199,6 +224,62 @@ function DeleteDialog({
   );
 }
 
+/**
+ * The question asked before restoring an issue whose issue project is gone for good (UC-51 AF-05): the issue project it
+ * goes into, among those there are; it goes to the end of its first column, numbered there at the next sync.
+ */
+function PickDialog({
+  picking,
+  onRestore,
+  onCancel,
+}: {
+  picking: TrashPicking;
+  onRestore: (project: string) => void;
+  onCancel: () => void;
+}) {
+  const [project, setProject] = useState(picking.choices[0]?.key ?? '');
+  return (
+    <form
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Restore “${picking.path}” into an issue project`}
+      aria-describedby="trash-pick-description"
+      className="shell-dialog"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onRestore(project);
+      }}
+    >
+      <h2>Restore “{picking.path}” into an issue project</h2>
+      <p id="trash-pick-description">
+        Its issue project is gone for good: pick the issue project it goes into. It goes to the end of that board’s
+        first column, and is numbered there at the next sync.
+      </p>
+      <label className="field">
+        Issue project
+        <select
+          value={project}
+          onChange={(event) => {
+            setProject(event.target.value);
+          }}
+        >
+          {picking.choices.map((choice) => (
+            <option key={choice.id} value={choice.key}>
+              {choice.name} ({choice.key})
+            </option>
+          ))}
+        </select>
+      </label>
+      <div className="shell-dialog-actions">
+        <button type="button" onClick={onCancel}>
+          Cancel
+        </button>
+        <button type="submit">Restore</button>
+      </div>
+    </form>
+  );
+}
+
 function TrashItem({
   entry,
   now,
@@ -239,7 +320,8 @@ function TrashItem({
  * a project with its board (UC-31), the
  * latest first, each with when it was deleted and the days left before it is purged, by the User's calendar (step 1,
  * FR-TR-02); restoring one puts it back where it was, with no confirmation (steps 2 and 3, FR-TR-03), and says what came
- * back, a file numbered when its name was taken since (AF-01). Deleting one permanently, a folder with its whole group,
+ * back, a file numbered when its name was taken since (AF-01); an issue with its issue project when that is in the Trash
+ * (AF-04), or into one the User picks when it is gone for good (AF-05). Deleting one permanently, a folder with its whole group,
  * or emptying the Trash, asks first (UC-52, FR-TR-04); offline, the entry leaves the list at once and the deletion waits
  * among the changes the sync status counts (AF-01). A deletion another device's restoring won over says the item is back.
  */
@@ -260,6 +342,8 @@ export function TrashScreen({
   const restoring = useStore(store, (state) => state.restoring);
   const restored = useStore(store, (state) => state.restored);
   const restoreProblem = useStore(store, (state) => state.restoreProblem);
+  const picking = useStore(store, (state) => state.picking);
+  const cancelPicking = useStore(store, (state) => state.cancelPicking);
   const deleting = useStore(store, (state) => state.deleting);
   const deleted = useStore(store, (state) => state.deleted);
   const emptied = useStore(store, (state) => state.emptied);
@@ -342,6 +426,14 @@ export function TrashScreen({
             />
           ))}
         </ul>
+      )}
+      {picking === null ? null : (
+        <PickDialog
+          key={picking.id}
+          picking={picking}
+          onCancel={cancelPicking}
+          onRestore={(project) => void restore(picking.id, project)}
+        />
       )}
       {confirming === null ? null : (
         <DeleteDialog
