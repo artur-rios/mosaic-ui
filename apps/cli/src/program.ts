@@ -29,12 +29,14 @@ import { calendar, formatCalendar } from './commands/calendar';
 import {
   focus,
   focusBreak,
+  focusHistory,
   focusPause,
   focusResume,
   focusStart,
   focusStop,
   formatFocus,
   formatFocusChanged,
+  formatFocusHistory,
   formatFocusStarted,
   type FocusChange,
 } from './commands/focus';
@@ -593,6 +595,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         '  mosaic focus start',
         '  mosaic focus pause',
         '  mosaic focus break',
+        '  mosaic focus history',
         '',
       ].join('\n'),
     )
@@ -726,6 +729,47 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         output.result(await run(services, warnOf), (report) => formatFocusChanged(change, report));
       });
   }
+
+  focusCommand
+    .command('history')
+    .description(
+      'the focus time of this week, or another period, per day, per project and per task, after one sync (UC-48)',
+    )
+    .option('--today', 'today only')
+    .option('--week', 'this week, from Monday to Sunday (the default)')
+    .option('--month', 'this month')
+    .option('--from <date>', 'the first day of a range, YYYY-MM-DD, with --to')
+    .option('--to <date>', 'the last day of a range, YYYY-MM-DD, included, with --from')
+    .addHelpText(
+      'after',
+      [
+        '',
+        "It sums the completed focus sessions of the period, by this computer's calendar: this week unless --today,",
+        '--month, or --from with --to say another. Each counts on the day it ended, for the length it started with, its',
+        'pauses never counted; a stopped session and a break never count. It prints the total, then the time per day,',
+        'per project and per task, the most first: a task in the Trash keeps its title and project, marked "in the',
+        'Trash"; the tasks deleted permanently or purged are one "deleted work item", and the sessions for no task "No',
+        'work item", of no project. A period without any says so. It syncs once first, and completes a session whose',
+        'end has passed, as `mosaic focus` does; unreachable, it sums them as this device last synced them, a warning',
+        'saying so. Two periods at once, --from without --to, a day that is not one or a range ending before it starts',
+        'are refused, exit 2.',
+        '',
+        'With --json it answers {period, totalSeconds, sessions, days, projects, workItems}: period {kind, from, to},',
+        'kind "day", "week", "month" or "range"; totalSeconds and sessions the total; days each {date, focusSeconds,',
+        'sessions}; projects each {project, focusSeconds, sessions}, project {id, key, name} or null; workItems each',
+        '{kind, id, title, inTrash, project, focusSeconds, sessions}, kind "task", or "deleted" and "none" with id,',
+        "title and project null. An agent device is refused, exit 8: Pomodoro is a full device's.",
+        '',
+        'Examples:',
+        '  mosaic focus history',
+        '  mosaic focus history --today',
+        '  mosaic focus history --from 2026-11-01 --to 2026-11-30 --json',
+        '',
+      ].join('\n'),
+    )
+    .action(async (options: { today?: boolean; week?: boolean; month?: boolean; from?: string; to?: string }) => {
+      output.result(await focusHistory(services, warnOf, options), formatFocusHistory);
+    });
 
   const calendarCommand = program
     .command('calendar')

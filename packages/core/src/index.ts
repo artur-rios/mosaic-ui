@@ -54,6 +54,7 @@ export * from './pairing/pairing-code';
 export type * from './pairing/pairing-remote';
 export * from './pairing/server-pairing';
 export * from './platform/clock';
+export * from './pomodoro/focus-history';
 export * from './pomodoro/pomodoro-settings';
 export * from './pomodoro/session-alarms';
 export * from './pomodoro/session-records';

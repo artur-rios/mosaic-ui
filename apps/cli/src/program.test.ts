@@ -1670,6 +1670,64 @@ describe('mosaic focus (UC-45)', () => {
   });
 });
 
+describe('mosaic focus history (UC-48)', () => {
+  it('given focus history --help, when run, then it says the periods, what counts, the JSON and the refusals', async () => {
+    // Act
+    const group = await mosaic(['focus', '--help']);
+    const help = await mosaic(['focus', 'history', '--help']);
+
+    // Assert
+    expect([group.exitCode, help.exitCode]).toEqual([0, 0]);
+    expect(group.stdout).toMatch(/history \[options\]/u);
+    for (const option of ['--today', '--week', '--month', '--from <date>', '--to <date>']) {
+      expect(help.stdout).toContain(option);
+    }
+    expect(help.stdout).toContain('{period, totalSeconds, sessions, days, projects, workItems}');
+    expect(help.stdout).toContain('deleted work item');
+    expect(help.stdout).toContain('An agent device is refused, exit 8');
+    expect(help.stdout).toContain('mosaic focus history --from 2026-11-01 --to 2026-11-30 --json');
+  });
+
+  it('given a session stopped only, when focus history runs with and without --json, then it answers this week with nothing in it, exit 0', async () => {
+    // Arrange
+    const { services } = await projectServices();
+    await mosaic(['focus', 'start'], services);
+    await mosaic(['focus', 'stop'], services);
+
+    // Act
+    const json = await mosaic(['focus', 'history', '--json'], services);
+    const text = await mosaic(['focus', 'history', '--month'], services);
+
+    // Assert
+    expect([json.exitCode, text.exitCode]).toEqual([0, 0]);
+    expect(JSON.parse(json.stdout)).toMatchObject({
+      period: { kind: 'week' },
+      totalSeconds: 0,
+      sessions: 0,
+      days: [],
+      projects: [],
+      workItems: [],
+    });
+    expect(text.stdout).toMatch(/^No completed focus sessions from \w+, \w+ 1, \d{4} to /u);
+  });
+
+  it.each([
+    [['--today', '--month'], 'usage'],
+    [['--from', '2026-12-02'], 'usage'],
+    [['--from', '2026-12-02', '--to', '2026-12-01'], 'calendar-range-invalid'],
+  ])('given %j, when focus history runs, then it is refused, exit 2', async (given, code) => {
+    // Arrange
+    const { services } = await projectServices();
+
+    // Act
+    const result = await mosaic(['focus', 'history', ...given, '--json'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(EXIT_CODES.usage);
+    expect(JSON.parse(result.stderr)).toMatchObject({ error: { code } });
+  });
+});
+
 describe('mosaic focus pause, resume and stop (UC-46)', () => {
   it('given pause, resume and stop with --help, when run, then they say what each does, the JSON and the refusals', async () => {
     // Act

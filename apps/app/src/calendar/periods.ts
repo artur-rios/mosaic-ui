@@ -1,4 +1,4 @@
-import { daysBetween, isCalendarDate, shiftDate } from '@mosaic/core';
+import { daysBetween, isCalendarDate, monthEndOf, monthStartOf, shiftDate, weekStartOf } from '@mosaic/core';
 
 // The calendar's periods (UC-40, FR-CA-01), by view: a month in whole weeks from Monday, a week from Monday, a day, and
 // the agenda, from its first day through the next 30. A day is a day of the calendar written YYYY-MM-DD, in no time
@@ -30,21 +30,6 @@ function noonOf(date: string): Date {
 /** The day of the week of `date`, Monday 0 to Sunday 6: the calendar's weeks start on Monday. */
 export function weekdayOf(date: string): number {
   return (noonOf(date).getUTCDay() + 6) % 7;
-}
-
-/** The Monday on or before `date`. */
-function weekStartOf(date: string): string {
-  return shiftDate(date, -weekdayOf(date));
-}
-
-/** The first day of the month of `date`. */
-function monthStartOf(date: string): string {
-  return `${date.slice(0, 7)}-01`;
-}
-
-/** The last day of the month of `date`. */
-function monthEndOf(date: string): string {
-  return shiftDate(monthStartOf(shiftDate(monthStartOf(date), 31)), -1);
 }
 
 /** Every day from `from` to `to`, both included, in order. */
@@ -120,8 +105,13 @@ export function periodTitle(view: CalendarView, date: string): string {
   if (view === 'day') {
     return dayLabel(date);
   }
-  // Written by hand rather than by formatRange, whose spaces differ between engines.
   const { from, to } = periodOf(view, date);
+  return rangeTitle(from, to);
+}
+
+/** The days from `from` to `to` in words: "Dec 7 – Dec 13, 2026", or "Dec 28, 2026 – Jan 3, 2027" across years. */
+export function rangeTitle(from: string, to: string): string {
+  // Written by hand rather than by formatRange, whose spaces differ between engines.
   const year = (day: string) => day.slice(0, 4);
   const start = SHORT.format(noonOf(from));
   const end = `${SHORT.format(noonOf(to))}, ${year(to)}`;

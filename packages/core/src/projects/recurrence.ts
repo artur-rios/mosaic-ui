@@ -298,6 +298,24 @@ export function shiftDate(date: string, days: number): string {
   return fromDayNumber(dayNumber(parse(date)) + days);
 }
 
+/** The Monday on or before `date`: weeks start on Monday, as the calendar's do (UC-40). */
+export function weekStartOf(date: string): string {
+  const days = dayNumber(parse(date));
+  return fromDayNumber(days - WEEKDAYS.indexOf(weekdayOf(days)));
+}
+
+/** The first day of the month of `date`. */
+export function monthStartOf(date: string): string {
+  const { year, month } = parse(date);
+  return format({ year, month, day: 1 });
+}
+
+/** The last day of the month of `date`. */
+export function monthEndOf(date: string): string {
+  const { year, month } = parse(date);
+  return format({ year, month, day: daysIn(year, month) });
+}
+
 /** How many days `to` is after `from` (negative when before). */
 export function daysBetween(from: string, to: string): number {
   return dayNumber(parse(to)) - dayNumber(parse(from));

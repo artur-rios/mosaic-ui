@@ -10,6 +10,7 @@ import { ANOTHER_DEVICE, type ItemChangeInput } from '../sync/sync-engine';
 import type { LocalItem } from '../sync/sync-items';
 import { randomUuid } from '../vault/content-keys';
 import { AGENT_CANNOT_USE_POMODORO } from '../vault/project-content-keys';
+import { sumFocus, type FocusHistory, type FocusItem, type FocusPeriod } from './focus-history';
 import { defaultPomodoroSettings, type PomodoroSettings, type PomodoroSettingsSource } from './pomodoro-settings';
 import {
   changeSessionRecord,
@@ -237,8 +238,15 @@ export interface PomodoroSessionsOptions {
   keys: { requireFullDevice(refusal: string): Promise<void> };
   /** The vault's Pomodoro settings: the defaults until UC-49 adds their record. */
   settings?: () => PomodoroSettingsSource;
-  /** The work items a session is for: their titles and estimates, and whether one is there to start for. */
-  workItems?: () => { task(id: string): Promise<{ id: string; title: string; estimate?: number | null } | null> };
+  /**
+   * The work items a session is for: their titles and estimates, and whether one is there to start for; and, for the
+   * focus history (UC-48), each one this device holds, in the Trash or not, with its project. Without `focusItem`, the
+   * history names a work item by its task alone.
+   */
+  workItems?: () => {
+    task(id: string): Promise<{ id: string; title: string; estimate?: number | null } | null>;
+    focusItem?(id: string): Promise<FocusItem | null>;
+  };
   /** This device's id, as the vault's device list has it; null when unknown. */
   deviceId: () => Promise<string | null>;
   /** The name of the vault's device of that id: the SyncEngine's device list. */
@@ -368,6 +376,8 @@ export class PomodoroSessions {
         state: 'running',
         deviceId: me,
         supersededBy: null,
+        // Kept once, never changed: the focus history counts it, whatever pauses moved the end (UC-48).
+        lengthMs: minutes * 60_000,
       };
       const item = await this.options.sync.save({
         itemId: this.newId(),
@@ -484,6 +494,26 @@ export class PomodoroSessions {
     const focusSessions = this.focusSince(held, last);
     const next = focusSessions >= settings.sessionsBeforeLongBreak ? 'long-break' : 'short-break';
     return { after, next, minutes: minutesOf(next, settings), focusSessions, count: await this.countOf(held, last) };
+  }
+
+  /**
+   * The focus history of `period` (UC-48, FR-PO-10): the completed focus sessions that ended on its days, on this device's
+   * calendar, summed per day, per project and per work item, with their total; each counts the length its start kept.
+   * Nothing to list when it has none (AF-01). A work item this device holds no more is "deleted work item" (AF-02).
+   * AgentDeviceRefusedError on an agent device (§7).
+   */
+  async history(period: FocusPeriod): Promise<FocusHistory> {
+    await this.options.keys.requireFullDevice(AGENT_CANNOT_USE_POMODORO);
+    const workItems = this.options.workItems?.();
+    const item = async (id: string): Promise<FocusItem | null> => {
+      if (workItems?.focusItem !== undefined) {
+        return workItems.focusItem(id);
+      }
+      const task = await workItems?.task(id);
+      return task == null ? null : { id: task.id, title: task.title, trashed: false, project: null };
+    };
+    const records = (await this.held()).map(({ record }) => record);
+    return sumFocus(records, period, item, this.options.timeZone);
   }
 
   /** The User skipped the offer after the session `sessionId` (UC-47 step 4): this device offers it no more. */

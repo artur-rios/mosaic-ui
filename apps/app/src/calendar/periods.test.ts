@@ -9,6 +9,7 @@ import {
   parseCalendarView,
   periodOf,
   periodTitle,
+  rangeTitle,
   stepPeriod,
   weekdayOf,
 } from './periods';
@@ -160,6 +161,16 @@ describe('monthWeeks', () => {
     expect(weeks).toHaveLength(6);
     expect(weeks[0]?.[0]).toBe('2026-07-27');
     expect(weeks[5]?.[6]).toBe('2026-09-06');
+  });
+});
+
+describe('rangeTitle (the focus history’s range of days, UC-48)', () => {
+  it.each([
+    ['2026-11-20', '2026-12-05', 'Nov 20 – Dec 5, 2026'],
+    ['2026-12-20', '2027-01-05', 'Dec 20, 2026 – Jan 5, 2027'],
+    ['2026-12-09', '2026-12-09', 'Dec 9 – Dec 9, 2026'],
+  ])('given %s to %s, when titled, then it reads %j', (from, to, expected) => {
+    expect(rangeTitle(from, to)).toBe(expected);
   });
 });
 

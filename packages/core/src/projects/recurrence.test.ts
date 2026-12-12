@@ -8,9 +8,12 @@ import {
   firstOccurrence,
   followingDueDate,
   localDate,
+  monthEndOf,
+  monthStartOf,
   MAX_RECURRENCE_COUNT,
   nextOccurrence,
   shiftDate,
+  weekStartOf,
   readRecurrence,
   RecurrenceDayOfMonthInvalidError,
   RecurrenceDaysInvalidError,
@@ -527,5 +530,26 @@ describe('localDate (the device’s calendar)', () => {
 
     // Act & Assert
     expect(localDate(at)).toBe(localDate(at, Intl.DateTimeFormat().resolvedOptions().timeZone));
+  });
+});
+
+describe('weekStartOf, monthStartOf and monthEndOf (the calendar’s weeks from Monday, UC-40; the focus history, UC-48)', () => {
+  it.each([
+    ['2026-12-07', '2026-12-07'],
+    ['2026-12-09', '2026-12-07'],
+    ['2026-12-13', '2026-12-07'],
+    ['2027-01-01', '2026-12-28'],
+  ])('given %s, when its week is read, then it starts on the Monday %s', (date, monday) => {
+    expect(weekStartOf(date)).toBe(monday);
+  });
+
+  it.each([
+    ['2026-12-12', '2026-12-01', '2026-12-31'],
+    ['2028-02-10', '2028-02-01', '2028-02-29'],
+    ['2027-02-28', '2027-02-01', '2027-02-28'],
+    ['2026-04-30', '2026-04-01', '2026-04-30'],
+  ])('given %s, when its month is read, then it runs from %s to %s', (date, first, last) => {
+    expect(monthStartOf(date)).toBe(first);
+    expect(monthEndOf(date)).toBe(last);
   });
 });

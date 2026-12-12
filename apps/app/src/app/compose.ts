@@ -9,6 +9,7 @@ import { createHomeStore } from '../stores/home-store';
 import { createDrawingStore } from '../stores/drawing-store';
 import { createImageExportStore } from '../stores/image-export-store';
 import { createNotesStore } from '../stores/notes-store';
+import { createFocusHistoryStore } from '../stores/focus-history-store';
 import { createPomodoroStore } from '../stores/pomodoro-store';
 import { createProjectsStore } from '../stores/projects-store';
 import { createBoardStore } from '../stores/board-store';
@@ -299,6 +300,8 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
       void board.getState().refresh();
     },
   });
+  // The focus history (UC-48), from the Pomodoro view: the period shown read again after each sync.
+  const focusHistory = createFocusHistoryStore({ pomodoro: services.pomodoro, sync: services.sync });
   // The vault's search (UC-22): the web version's covers only the notes the browser has downloaded (AF-02).
   const search = createSearchStore({ notes: services.notes, web: services.platform === 'web' });
   // Once the device holds no session, the sign-in screens start over rather than lead on to the vault as they did.
@@ -327,6 +330,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     subscriptions.getState().forget();
     eventForm.getState().forget();
     pomodoro.getState().forget();
+    focusHistory.getState().forget();
   }
   // A renewal that finds the session ended (UC-05 AF-01, AF-02), or the server saying live that another device removed
   // this one (UC-14 step 5) or closed the account (UC-08 step 5), asks to sign in again, saying why.
@@ -415,6 +419,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
       subscriptions,
       eventForm,
       pomodoro,
+      focusHistory,
     },
   };
 }

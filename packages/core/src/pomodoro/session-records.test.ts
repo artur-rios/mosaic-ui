@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import { readFieldRecord } from '../sync/field-merge';
+import { readFieldRecord, writeFieldRecord, type FieldRecord } from '../sync/field-merge';
 import { BUILT_IN_ITEM_KINDS, mergeItems } from '../sync/item-merge';
 import {
   changeSessionRecord,
   lastChangedAt,
   POMODORO_SESSION_KIND,
   readSessionRecord,
+  SESSION_RECORD_FORMAT,
   writeSessionRecord,
   type SessionRecord,
 } from './session-records';
@@ -23,6 +24,7 @@ const RECORD: SessionRecord = {
   state: 'running',
   deviceId: 'device-1',
   supersededBy: null,
+  lengthMs: 1_499_000,
 };
 
 describe('a session record', () => {
@@ -101,6 +103,73 @@ describe('a session record', () => {
       state: 'stopped',
       supersededBy: 'session-2',
     });
+  });
+});
+
+/** The fields of `record` changed at 2 000, those `kept` keeps. */
+function fieldsOf(record: SessionRecord, kept: (name: string) => boolean = () => true): FieldRecord['fields'] {
+  return Object.fromEntries(
+    Object.entries(record)
+      .filter(([name]) => kept(name))
+      .map(([name, v]): [string, { v: unknown; t: number }] => [name, { v, t: 2_000 }]),
+  );
+}
+
+describe("a session record's planned length (UC-48, the owner's decision of 2026-12-12)", () => {
+  it('given a record written before sessions kept their length, when read, then its length is null', () => {
+    // Arrange
+    const body = writeFieldRecord({
+      format: SESSION_RECORD_FORMAT,
+      fields: fieldsOf(RECORD, (name) => name !== 'lengthMs'),
+    });
+
+    // Act
+    const read = readSessionRecord(body);
+
+    // Assert
+    expect(read).toEqual({ ...RECORD, lengthMs: null });
+  });
+
+  it.each([
+    ['of no time', 0],
+    ['below none', -60_000],
+    ['that is no number', '25'],
+  ])('given a length %s, when read, then it is null', (_, lengthMs) => {
+    // Arrange
+    const body = writeSessionRecord({ ...RECORD, lengthMs: lengthMs as number }, 2_000);
+
+    // Act
+    const read = readSessionRecord(body);
+
+    // Assert
+    expect(read?.lengthMs).toBeNull();
+  });
+
+  it('given a session with its length, when paused, resumed and completed, then its length is kept as written', () => {
+    // Arrange
+    const body = writeSessionRecord(RECORD, 2_000);
+
+    // Act
+    const paused = changeSessionRecord(body, { state: 'paused', pausedAt: 3_000 }, 3_000);
+    const resumed = changeSessionRecord(paused, { state: 'running', pausedAt: null, endsAt: 1_600_000 }, 103_000);
+    const completed = changeSessionRecord(resumed, { state: 'completed', pausedAt: null }, 1_600_000);
+
+    // Assert
+    expect(readSessionRecord(completed)).toMatchObject({ state: 'completed', endsAt: 1_600_000, lengthMs: 1_499_000 });
+    expect(readFieldRecord(completed)?.fields.lengthMs).toEqual({ v: 1_499_000, t: 2_000 });
+  });
+
+  it('given a record holding a field this version does not know, when changed, then the field is kept', () => {
+    // Arrange: a record a later version wrote, as an older device holding this version reads it.
+    const fields = fieldsOf(RECORD);
+    const body = writeFieldRecord({ format: SESSION_RECORD_FORMAT, fields: { ...fields, later: { v: 7, t: 2_000 } } });
+
+    // Act
+    const changed = changeSessionRecord(body, { state: 'stopped' }, 3_000);
+
+    // Assert
+    expect(readFieldRecord(changed)?.fields.later).toEqual({ v: 7, t: 2_000 });
+    expect(readSessionRecord(changed)).toEqual({ ...RECORD, state: 'stopped' });
   });
 });
 

@@ -3,6 +3,7 @@ import { isNotePath } from '../notes/entry-names';
 import type { DeletedPermanently } from '../notes/notes';
 import { systemClock, type Clock } from '../platform/clock';
 import type { VaultStore } from '../storage/vault-store';
+import type { FocusItem } from '../pomodoro/focus-history';
 import { readFieldRecord } from '../sync/field-merge';
 import { ItemChangedError, type ItemChangeInput, type PermanentDeletion } from '../sync/sync-engine';
 import type { LocalItem } from '../sync/sync-items';
@@ -640,6 +641,28 @@ export class WorkItems {
   async task(id: string): Promise<Task | null> {
     const held = (await this.held()).find(({ item }) => item.itemId === id);
     return held === undefined ? null : this.shown(held);
+  }
+
+  /**
+   * The work item `id` as the focus history names it (UC-48 AF-02): while this device holds it, in the Trash or not, its
+   * title, whether it is in the Trash, and its project, held too, in the Trash or not; null once it is deleted
+   * permanently or purged, or being deleted so.
+   */
+  async focusItem(id: string): Promise<FocusItem | null> {
+    const items = await this.options.items();
+    const item = await items.get(id);
+    const record = item?.kind === WORK_ITEM_KIND && item.deleting !== true ? readWorkItemRecord(item.body) : null;
+    if (item === null || record === null) {
+      return null;
+    }
+    const projectItem = await items.get(record.project);
+    const project = projectItem === null || projectItem.deleting === true ? null : readProjectRecord(projectItem.body);
+    return {
+      id: item.itemId,
+      title: record.title,
+      trashed: item.trashedAt !== null,
+      project: project === null ? null : { id: record.project, key: project.key, name: project.name },
+    };
   }
 
   /**

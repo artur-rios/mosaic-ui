@@ -1,6 +1,7 @@
 import { type PomodoroSession, type StartSession, type Task, type TodayView } from '@mosaic/core';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import { createStore } from 'zustand/vanilla';
 
@@ -81,7 +82,11 @@ function show({ view = VIEW, available = true }: { view?: TodayView | null; avai
     setPlanned: vi.fn(() => Promise.resolve(true)),
     forget: vi.fn(),
   }));
-  render(<PomodoroScreen pomodoro={pomodoro} today={today} />);
+  render(
+    <MemoryRouter>
+      <PomodoroScreen pomodoro={pomodoro} today={today} />
+    </MemoryRouter>,
+  );
   return { service, starts, load };
 }
 
@@ -136,6 +141,14 @@ describe('PomodoroScreen (UC-45)', () => {
 
     // Assert
     expect(screen.getByText('Nothing is due or planned today.')).toBeTruthy();
+  });
+
+  it('given the view, when shown, then it links to the focus history (UC-48)', () => {
+    // Act
+    show();
+
+    // Assert
+    expect(screen.getByRole('link', { name: 'Focus history' }).getAttribute('href')).toBe('/pomodoro/history');
   });
 
   it('given no vault, when shown, then it says Pomodoro needs the vault, with no Focus', () => {

@@ -14,6 +14,10 @@ import { readFieldRecord, writeFieldRecord, type FieldRecord } from '../sync/fie
 //                 decision of 2026-12-10); null when unknown
 //   supersededBy  the session started later whose start stopped it, after an offline start on two devices; null when
 //                 it was not stopped so
+//   lengthMs      how long it was to run, in milliseconds, by the settings in force at its start: written once by the
+//                 start and never changed (UC-48, the owner's decision of 2026-12-12), so a pause, which moves its end,
+//                 never counts as focus, nor a change of the settings since. Absent from a record written before: the
+//                 focus history counts that one from its start to its end
 
 /** The kind of a session's item (§4.14), merged field by field. */
 export const POMODORO_SESSION_KIND = 'pomodoro-session';
@@ -41,6 +45,8 @@ export interface SessionRecord {
   state: SessionState;
   deviceId: string | null;
   supersededBy: string | null;
+  /** How long it was to run, in milliseconds, by the settings at its start; null in a record written before it was kept. */
+  lengthMs: number | null;
 }
 
 /** A new session's record holding `record`, each field changed at `at`. */
@@ -82,7 +88,7 @@ export function readSessionRecord(body: Uint8Array): SessionRecord | null {
   if (record?.format !== SESSION_RECORD_FORMAT) {
     return null;
   }
-  const { kind, workItemId, startedAt, endsAt, pausedAt, state, deviceId, supersededBy } = Object.fromEntries(
+  const { kind, workItemId, startedAt, endsAt, pausedAt, state, deviceId, supersededBy, lengthMs } = Object.fromEntries(
     Object.entries(record.fields).map(([field, value]) => [field, value.v]),
   );
   if (!isOneOf(SESSION_KINDS, kind) || !isOneOf(SESSION_STATES, state) || !isTime(startedAt) || !isTime(endsAt)) {
@@ -97,5 +103,6 @@ export function readSessionRecord(body: Uint8Array): SessionRecord | null {
     state,
     deviceId: textOrNull(deviceId),
     supersededBy: textOrNull(supersededBy),
+    lengthMs: isTime(lengthMs) && lengthMs > 0 ? lengthMs : null,
   };
 }
