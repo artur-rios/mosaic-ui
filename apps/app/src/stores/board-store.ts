@@ -1,18 +1,26 @@
 import {
   AgentDeviceRefusedError,
+  arrangeView,
   ColumnNameRequiredError,
   ColumnNameTakenError,
   isMosaicError,
   VaultLockedError,
+  ViewFieldError,
+  type ArrangedView,
   type CloseReason,
   type DeleteProject,
+  type EditView,
+  type Milestones,
   type Project,
   type ProjectBoard,
   type ProjectDeletion,
   type Projects,
+  type ProjectView,
+  type ProjectViews,
   type RenameProject,
   type Task,
   type TaskBoard,
+  type ViewField,
   type WorkItems,
   WORK_ITEM_KIND,
 } from '@mosaic/core';
@@ -64,6 +72,20 @@ export interface ColumnProblem {
   action: ColumnAction;
   columnId: string | null;
   field: 'name' | null;
+  message: string;
+}
+
+/** A change of a project's views (UC-66). */
+export type ViewAction = 'add' | 'rename' | 'type' | 'edit' | 'delete';
+
+/**
+ * Why a change of the project's views was refused (UC-66 AF-01 to AF-03): the change, the view it was of (null for
+ * adding one), and what to say, by the field it is about, or of the views.
+ */
+export interface ViewProblem {
+  action: ViewAction;
+  viewId: string | null;
+  field: ViewField | null;
   message: string;
 }
 
@@ -162,6 +184,35 @@ export interface BoardState {
   tasksCameBack: TaskCameBack[];
   /** The notice of the tasks that came back was dismissed. */
   clearTasksCameBack: () => void;
+  /** The project's views, first to last (UC-66 step 1); none before the board is read, or without views here. */
+  views: readonly ProjectView[];
+  /**
+   * The view shown (UC-66 steps 1 and 3): the one picked here, or the one the project opens on, the one last shown on
+   * this device or its first (FR-VW-08); null before it is read, or without views here, the board then shown whole.
+   */
+  activeView: ProjectView | null;
+  /** The board's work items as the view shown arranges them (step 3, FR-TK-09); null without a view. */
+  arranged: ArrangedView<Task> | null;
+  /** An issue project's milestones, by title, which a view's filter offers (FR-VW-05); none for a normal project. */
+  milestoneOptions: readonly { id: string; title: string }[];
+  /** Whether a change of the project's views is being saved. */
+  changingView: boolean;
+  /** Why the last change of the project's views was refused. */
+  viewProblem: ViewProblem | null;
+  /** Shows the view `viewId`, the one the project opens on here next (FR-VW-08). */
+  showView: (viewId: string) => Promise<void>;
+  /** Adds a view named `name` of `type` and shows it (step 2); answers whether it was added, saying why not (AF-01, AF-03). */
+  addView: (name: string, type: string) => Promise<boolean>;
+  /** Renames the view `viewId` (step 4, AF-03); answers whether it was renamed. */
+  renameView: (viewId: string, name: string) => Promise<boolean>;
+  /** Gives the view `viewId` another type, its filters, sorting and grouping kept (step 4, FR-VW-04). */
+  setViewType: (viewId: string, type: string) => Promise<boolean>;
+  /** Sets the view `viewId`'s filters, sorting, grouping or table fields (step 3, FR-VW-05); answers whether it saved them. */
+  editView: (viewId: string, changes: EditView) => Promise<boolean>;
+  /** Deletes the view `viewId` (step 4), the project showing the one it opens on next; refused at its last (AF-02). */
+  deleteView: (viewId: string) => Promise<boolean>;
+  /** The change was given up: its refusal is no longer said. */
+  clearViewProblem: () => void;
   /** The device signed out or its session ended: nothing of the vault stays on screen. */
   forget: () => void;
 }
@@ -175,6 +226,10 @@ export interface BoardStoreOptions {
   onPlanned?: () => void;
   /** The completed focus sessions of each work item (UC-47): PomodoroSessions.focusCounts; none without Pomodoro. */
   focusCounts?: (() => Promise<ReadonlyMap<string, number>>) | null;
+  /** The projects' views (UC-66): without them, a board is shown whole, as its Board view. */
+  views?: (() => ProjectViews) | null;
+  /** The issue projects' milestones (UC-65), which a view's filter offers by title. */
+  milestones?: (() => Milestones) | null;
 }
 
 const RENAMING = {
@@ -241,7 +296,34 @@ function planProblemOf(error: unknown): string {
   return isMosaicError(error) ? error.message : PLANNING.unavailable;
 }
 
+const CHANGING_VIEWS = {
+  locked: "The vault's keys are not on this device: unlock the vault to change the project's views.",
+  unavailable: "The project's views cannot be changed right now. Try again.",
+};
+
+/** What to say of `error`, a refusal of a change of `action` to the view `viewId` (null when adding one). */
+function viewProblemOf(error: unknown, action: ViewAction, viewId: string | null): ViewProblem {
+  const at = { action, viewId };
+  if (error instanceof ViewFieldError) {
+    return { ...at, field: error.field, message: error.message };
+  }
+  if (error instanceof VaultLockedError) {
+    return { ...at, field: null, message: CHANGING_VIEWS.locked };
+  }
+  return { ...at, field: null, message: isMosaicError(error) ? error.message : CHANGING_VIEWS.unavailable };
+}
+
 const NO_TASKS: ReadonlyMap<string, readonly Task[]> = new Map();
+
+/** What a board shows of its views before they are read, or without them. */
+const NO_VIEWS = { views: [], activeView: null, arranged: null, milestoneOptions: [] } as const;
+
+interface ViewsRead {
+  views: readonly ProjectView[];
+  activeView: ProjectView | null;
+  arranged: ArrangedView<Task> | null;
+  milestoneOptions: readonly { id: string; title: string }[];
+}
 
 /** The tasks of `board` by the column they show in. */
 function tasksByColumn(board: TaskBoard | null): ReadonlyMap<string, readonly Task[]> {
@@ -260,9 +342,40 @@ export function createBoardStore({
   sync,
   onPlanned,
   focusCounts = null,
+  views = null,
+  milestones = null,
 }: BoardStoreOptions): StoreApi<BoardState> {
   let readings = 0;
   let projectId: string | null = null;
+  // The view picked on this board; null until one is, the project then showing the one it opens on here (FR-VW-08).
+  let viewId: string | null = null;
+
+  /**
+   * The views of `project`, the one shown (the one picked while it is still there, else the one the project opens on),
+   * the work items of `tasks` as it arranges them, and the milestones its filter offers; none without views here, or
+   * when they cannot be read, the board then shown whole.
+   */
+  async function readViews(project: Project, tasks: TaskBoard | null): Promise<ViewsRead> {
+    if (views === null) {
+      return NO_VIEWS;
+    }
+    try {
+      const listed = await views().list(project.id);
+      const activeView = listed.find((view) => view.id === viewId) ?? (await views().opening(project.id));
+      const milestoneOptions =
+        project.kind === 'Issue' && milestones !== null
+          ? (await milestones().list(project.id)).map(({ id, title }) => ({ id, title }))
+          : [];
+      return {
+        views: listed,
+        activeView,
+        arranged: activeView === null || tasks === null ? null : arrangeView(activeView, tasks, project.kind),
+        milestoneOptions,
+      };
+    } catch {
+      return NO_VIEWS;
+    }
+  }
   // The tasks heard coming back on their own, by the device that changed them, until the sync that brought them finished.
   const heard = new Map<string, string>();
 
@@ -315,15 +428,17 @@ export function createBoardStore({
       const tasks = board === null || workItems === null ? null : await workItems().taskBoard(board.project.id);
       // A device that cannot count them shows the estimates alone.
       const counts = focusCounts === null ? null : await focusCounts().catch(() => null);
+      const shown = board === null ? NO_VIEWS : await readViews(board.project, tasks);
       const read = board === null ? null : { board, tasks: tasksByColumn(tasks) };
       if (reading !== readings) {
         return read;
       }
       projectId = board?.project.id ?? null;
+      viewId = shown.activeView?.id ?? null;
       store.setState(
         read === null
-          ? { board: null, tasks: NO_TASKS, focusCounts: null, problem: { kind: 'not-found' } }
-          : { board: read.board, tasks: read.tasks, focusCounts: counts, problem: null },
+          ? { board: null, tasks: NO_TASKS, focusCounts: null, problem: { kind: 'not-found' }, ...NO_VIEWS }
+          : { board: read.board, tasks: read.tasks, focusCounts: counts, problem: null, ...shown },
       );
       return read;
     } catch (error) {
@@ -331,6 +446,7 @@ export function createBoardStore({
         store.setState({
           board: null,
           tasks: NO_TASKS,
+          ...NO_VIEWS,
           problem: error instanceof VaultLockedError ? { kind: 'locked' } : { kind: 'unavailable' },
         });
       }
@@ -380,6 +496,39 @@ export function createBoardStore({
       }
     });
     return change;
+  }
+
+  /**
+   * Makes the change `work` of `action` to the view `id` of the board open (null when adding one), then reads the board
+   * again, showing the view `work` answers, or the one the project opens on when it answers null; refused, says why.
+   */
+  async function changeView(
+    action: ViewAction,
+    id: string | null,
+    work: (service: ProjectViews, project: string) => Promise<string | null>,
+  ): Promise<boolean> {
+    const project = projectId;
+    if (views === null || project === null || store.getState().changingView) {
+      return false;
+    }
+    store.setState({ changingView: true, viewProblem: null });
+    try {
+      const shown = await work(views(), project);
+      if (projectId === project) {
+        viewId = shown;
+      }
+      return true;
+    } catch (error) {
+      if (projectId === project) {
+        store.setState({ viewProblem: viewProblemOf(error, action, id) });
+      }
+      return false;
+    } finally {
+      store.setState({ changingView: false });
+      if (projectId === project) {
+        await read(project);
+      }
+    }
   }
 
   /**
@@ -440,10 +589,13 @@ export function createBoardStore({
         return;
       }
       projectId = null;
+      viewId = null;
       set({
         opened: key,
         board: null,
         tasks: NO_TASKS,
+        ...NO_VIEWS,
+        viewProblem: null,
         problem: null,
         renameProblem: null,
         columnProblem: null,
@@ -554,10 +706,14 @@ export function createBoardStore({
     forget() {
       readings += 1;
       projectId = null;
+      viewId = null;
       set({
         opened: null,
         board: null,
         tasks: NO_TASKS,
+        ...NO_VIEWS,
+        changingView: false,
+        viewProblem: null,
         focusCounts: null,
         problem: null,
         renaming: false,
@@ -619,6 +775,57 @@ export function createBoardStore({
 
     clearTasksCameBack() {
       set({ tasksCameBack: [] });
+    },
+
+    ...NO_VIEWS,
+    changingView: false,
+    viewProblem: null,
+
+    async showView(id) {
+      const project = projectId;
+      if (views === null || project === null) {
+        return;
+      }
+      viewId = id;
+      set({ viewProblem: null });
+      // Which view was shown last is this device's own setting: one it cannot keep is shown all the same.
+      await views()
+        .use(id)
+        .catch(() => undefined);
+      if (projectId === project) {
+        await read(project);
+      }
+    },
+
+    addView(name, type) {
+      return changeView('add', null, async (service, project) => {
+        const added = await service.add(project, { name, type });
+        await service.use(added.id).catch(() => undefined);
+        return added.id;
+      });
+    },
+
+    renameView(id, name) {
+      return changeView('rename', id, async (service) => (await service.rename(id, name)).id);
+    },
+
+    setViewType(id, type) {
+      return changeView('type', id, async (service) => (await service.setType(id, type)).id);
+    },
+
+    editView(id, changes) {
+      return changeView('edit', id, async (service) => (await service.edit(id, changes)).id);
+    },
+
+    deleteView(id) {
+      return changeView('delete', id, async (service) => {
+        await service.delete(id);
+        return viewId === id ? null : viewId;
+      });
+    },
+
+    clearViewProblem() {
+      set({ viewProblem: null });
     },
   }));
   let lastSynced: number | null = null;

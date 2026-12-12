@@ -175,9 +175,13 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
   // A task's completed focus sessions are counted against its estimate on its card and in its detail (UC-47 step 3).
   const pomodoroService = services.pomodoro;
   const focusCounts = pomodoroService === null ? null : () => pomodoroService().focusCounts();
+  // A project opens on its view last shown here, or its first (UC-66, FR-VW-08); an issue project's filter offers its
+  // milestones.
   const board = createBoardStore({
     projects: services.projects,
     workItems: services.workItems,
+    views: services.views,
+    milestones: services.milestones,
     sync: services.sync,
     onPlanned: () => void today.getState().refresh(),
     focusCounts,

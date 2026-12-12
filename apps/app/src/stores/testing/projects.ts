@@ -9,6 +9,8 @@ import {
   Milestones,
   ProjectContentKeys,
   Projects,
+  ProjectViews,
+  recordStoreLastViews,
   RecordStoreContentKeyUploads,
   RecordStoreSyncItems,
   storedKeyRing,
@@ -69,6 +71,8 @@ export interface ProjectsDevice {
   events: Events;
   /** The issue projects' milestones (UC-65), which the work items name and the projects move and trash with theirs. */
   milestones: Milestones;
+  /** The projects' views (UC-66), the one each project was last shown in kept in this device's records. */
+  views: ProjectViews;
   /**
    * The issues' threads (UC-64), written as this device, `This laptop`, a full one or an agent per `agent`; the devices
    * `devices` names are the account's others.
@@ -136,6 +140,14 @@ export async function projectsDevice({
     projects: () => projects,
     workItems: () => tasks,
   });
+  const views: ProjectViews = new ProjectViews({
+    items: () => Promise.resolve(items),
+    sync: engine,
+    keys,
+    projects: () => projects,
+    workItems: () => tasks,
+    lastViews: recordStoreLastViews(() => Promise.resolve(store)),
+  });
   const fakes = workItems !== undefined || projectWorkItems !== undefined;
   const projects: Projects = new Projects({
     items: () => Promise.resolve(items),
@@ -143,6 +155,7 @@ export async function projectsDevice({
     keys,
     workItems: workItems ?? (fakes ? undefined : tasks.board),
     projectWorkItems: projectWorkItems ?? (fakes ? undefined : joinProjectWorkItems(tasks.project, milestones.project)),
+    views,
   });
   const deviceKeys = await loadOrCreateDeviceKeys(storage);
   const signing = { id: crypto.randomUUID(), signingPrivateKey: deviceKeys.signingPrivateKey };
@@ -178,6 +191,7 @@ export async function projectsDevice({
     }),
     events: new Events({ items: () => Promise.resolve(items), sync: engine, keys }),
     milestones,
+    views,
     engine,
     storage,
     makeInbox: () =>
