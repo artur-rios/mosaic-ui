@@ -391,6 +391,7 @@ describe('mosaic task list (UC-32)', () => {
       number: null,
       reference: null,
       closeReason: null,
+      milestone: null,
     };
 
     // Act & Assert

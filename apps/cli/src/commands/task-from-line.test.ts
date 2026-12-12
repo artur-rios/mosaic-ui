@@ -337,6 +337,7 @@ describe('formatTaskFromLine (UC-37)', () => {
       number: null,
       reference: null,
       closeReason: null,
+      milestone: null,
     },
     note: { path: 'House/Plans.md', line: 2 },
     rewritten: true,

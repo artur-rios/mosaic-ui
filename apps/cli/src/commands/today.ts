@@ -1,6 +1,7 @@
 import { Today, VaultKeyStore, type Project } from '@mosaic/core';
 
 import type { Services } from '../services';
+import { progressText } from './milestone';
 import { focusLine, focusSessionReport, pomodoroOver, settledSessions, type FocusSessionReport } from './focus';
 import { notesOver, uploaded } from './note';
 import { pulled, settled, vaultProjectsOver } from './project';
@@ -45,6 +46,25 @@ export interface TodaySuggestionReport {
   date: string;
 }
 
+/**
+ * An open milestone due today or overdue in `mosaic today --json` (UC-65, FR-TD-02), with its open issues not due by
+ * their own date, those being in `due` already: kept within a major version (NFR-24).
+ */
+export interface TodayMilestoneReport {
+  id: string;
+  title: string;
+  /** The issue project it belongs to. */
+  project: { id: string; key: string; name: string };
+  /** YYYY-MM-DD: today or before. */
+  dueDate: string;
+  /** Whether its due date is before today. */
+  overdue: boolean;
+  /** Its issues out of the Trash: how many are closed, of how many. */
+  progress: { closed: number; total: number };
+  /** Its open issues not due by their own date: `reference` is `app#12`, null for a draft. */
+  issues: { id: string; title: string; reference: string | null }[];
+}
+
 /** A note among the recent ones in `mosaic today --json`. */
 export interface TodayRecentNoteReport {
   itemId: string;
@@ -65,8 +85,7 @@ export interface TodayPinnedNoteReport {
 
 /**
  * `mosaic today --json`'s shape (UC-38 AF-04): kept within a major version (NFR-24). A key per section of the
- * dashboard, so the use cases after it add theirs: `focus` (UC-45), `events` (UC-41, UC-43), the issues of milestones due
- * (UC-61, UC-65).
+ * dashboard, so the use cases after it add theirs: `focus` (UC-45), `events` (UC-41, UC-43), `milestones` (UC-65).
  */
 export interface TodayReport {
   /** Today, YYYY-MM-DD, on this computer's calendar: the day the lists are for. */
@@ -92,6 +111,12 @@ export interface TodayReport {
    * being marked completed first (UC-47), and on an agent device, which has no Pomodoro.
    */
   focus: FocusSessionReport | null;
+  /**
+   * The open milestones due today or overdue (UC-65, FR-TD-02), the oldest due date first, then by project name and
+   * title, each with its open issues; a milestone with none left is not listed, nor a closed one. An agent device lists
+   * its projects'.
+   */
+  milestones: TodayMilestoneReport[];
 }
 
 /** A project as the dashboard's lists name it. */
@@ -120,10 +145,15 @@ export async function today(services: Services, warn: Warn): Promise<TodayReport
   try {
     await requireKeys(opened);
     await pulled(opened.engine, warn);
-    const { projects, workItems } = vaultProjectsOver(opened);
+    const { projects, workItems, milestones } = vaultProjectsOver(opened);
     await settled(opened, projects);
     const notes = notesOver(opened.folder, opened.engine, opened.items);
-    const view = await new Today({ workItems: () => workItems, notes: () => notes, keys: opened.contentKeys }).read();
+    const view = await new Today({
+      workItems: () => workItems,
+      notes: () => notes,
+      keys: opened.contentKeys,
+      milestones: () => milestones,
+    }).read();
     const focus = await focusOf(opened, warn);
     return {
       date: view.date,
@@ -158,6 +188,19 @@ export async function today(services: Services, warn: Warn): Promise<TodayReport
         })) ?? null,
       pinnedNotes: view.pinnedNotes?.map(({ itemId, path, title }) => ({ itemId, path, title })) ?? null,
       focus,
+      milestones: view.milestones.map(({ milestone, project, overdue, issues }) => ({
+        id: milestone.id,
+        title: milestone.title,
+        project: projectOf(project),
+        dueDate: milestone.dueDate ?? view.date,
+        overdue,
+        progress: { ...milestone.progress },
+        issues: issues.map((issue) => ({
+          id: issue.id,
+          title: issue.title,
+          reference: issue.number === null ? null : `${project.key}#${String(issue.number)}`,
+        })),
+      })),
     };
   } finally {
     opened.close();
@@ -286,6 +329,16 @@ export function formatToday(report: TodayReport): string {
         ]),
       ),
     );
+  }
+  if (report.milestones.length > 0) {
+    lines.push('', 'Milestones due today and overdue:');
+    for (const milestone of report.milestones) {
+      const due = `${milestone.overdue ? 'overdue, ' : ''}due ${milestone.dueDate}`;
+      lines.push(
+        `  ${milestone.title} (${milestone.project.key}, ${due}, ${progressText(milestone.progress)})`,
+        ...milestone.issues.map((issue) => `    ${issue.reference ?? issue.id.slice(0, SHORT_ID)}  ${issue.title}`),
+      );
+    }
   }
   if (report.recentNotes === null || report.pinnedNotes === null) {
     lines.push('', 'Notes are not available on an agent device.');

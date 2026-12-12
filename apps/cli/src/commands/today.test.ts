@@ -201,6 +201,7 @@ describe('mosaic today (UC-38 AF-04)', () => {
       recentNotes: null,
       pinnedNotes: null,
       focus: null,
+      milestones: [],
     });
     expect(formatToday(report)).toContain('Notes are not available on an agent device.');
   });
@@ -445,6 +446,7 @@ describe('formatToday (UC-38 AF-04)', () => {
     recentNotes: [{ itemId: 'n1', path: 'Work/Idea.md', title: 'Idea', changedAt: '2026-12-08T09:00:00.000Z' }],
     pinnedNotes: [{ itemId: 'n2', path: 'Plan.md', title: 'Plan' }],
     focus: null,
+    milestones: [],
   };
 
   it('given every section, when printed, then each is headed, the overdue marked in words', () => {
@@ -475,6 +477,52 @@ describe('formatToday (UC-38 AF-04)', () => {
         '  Work/Idea.md',
       ].join('\n'),
     );
+  });
+
+  it('given milestones due today and overdue, when printed, then each follows the suggestions with its project, due date, progress and open issues, the overdue marked (UC-65)', () => {
+    // Act
+    const text = formatToday({
+      ...REPORT,
+      milestones: [
+        {
+          id: 'm1',
+          title: 'Beta',
+          project: { id: 'p3', key: 'app', name: 'Mosaic app' },
+          dueDate: '2026-12-01',
+          overdue: true,
+          progress: { closed: 1, total: 3 },
+          issues: [
+            { id: 'i1', title: 'Fix the login', reference: 'app#1' },
+            { id: '6a7b8c9d-0000-4000-8000-000000000001', title: 'Dark mode', reference: null },
+          ],
+        },
+        {
+          id: 'm2',
+          title: 'Launch',
+          project: { id: 'p3', key: 'app', name: 'Mosaic app' },
+          dueDate: '2026-12-08',
+          overdue: false,
+          progress: { closed: 0, total: 1 },
+          issues: [{ id: 'i3', title: 'Write the notes', reference: 'app#3' }],
+        },
+      ],
+    });
+
+    // Assert
+    const lines = text.split('\n');
+    const at = lines.indexOf('Milestones due today and overdue:');
+    expect(lines[at - 2]).toBe('  5f607182  due 2026-12-10      inbox  Book flights');
+    expect(lines.slice(at - 1, at + 8)).toEqual([
+      '',
+      'Milestones due today and overdue:',
+      '  Beta (app, overdue, due 2026-12-01, 1 of 3 issues closed)',
+      '    app#1  Fix the login',
+      '    6a7b8c9d  Dark mode',
+      '  Launch (app, due 2026-12-08, 0 of 1 issue closed)',
+      '    app#3  Write the notes',
+      '',
+      'Pinned notes:',
+    ]);
   });
 
   it('given nothing due or planned, nothing to suggest and no notes, when printed, then it says the day is clear and the notes lists are empty', () => {

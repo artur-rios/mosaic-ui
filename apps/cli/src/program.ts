@@ -162,6 +162,17 @@ import {
   listComments,
 } from './commands/issue-comment';
 import {
+  closeMilestone,
+  createMilestone,
+  deleteMilestone,
+  editMilestone,
+  formatMilestoneChanged,
+  formatMilestoneDeleted,
+  formatMilestones,
+  listMilestones,
+  reopenMilestone,
+} from './commands/milestone';
+import {
   addSubtask,
   completeTask,
   createTask,
@@ -519,16 +530,18 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         'It prints the open tasks due today or overdue, from every project, the Inbox included, overdue first and marked',
         '"overdue"; the open tasks planned for today or an earlier day, the oldest plan first, an earlier day said; up to',
         '8 suggestions to add, the tasks started first, then those due within 7 days; the pinned notes; the 8 notes',
-        'changed most recently on any device, the pinned ones left out; and the focus session on, if any (UC-45). Today',
-        "is this computer's day. It syncs once first; unreachable, it lists them as this device last synced them, a",
+        'changed most recently on any device, the pinned ones left out; the focus session on, if any (UC-45); and the',
+        'open milestones due today or overdue, each with its open issues not due by their own date (UC-65). Today is',
+        "this computer's day. It syncs once first; unreachable, it lists them as this device last synced them, a",
         'warning saying so.',
         '',
-        'With --json it answers {date, due, planned, suggestions, recentNotes, pinnedNotes, focus}: each due task with its',
-        'id, title, project {id, key, name}, dueDate, dueTime and overdue; each planned one with its id, title, project,',
-        'plannedFor and earlier; each suggestion with its id, title, project, reason ("started" or "due") and date; each',
+        'With --json it answers {date, due, planned, suggestions, recentNotes, pinnedNotes, focus, milestones}: each due',
+        'task with its id, title, project {id, key, name}, dueDate, dueTime and overdue; each planned one with its id,',
+        'title, project, plannedFor and earlier; each suggestion with its id, title, project, reason ("started" or "due") and date; each',
         "note with its itemId, path and title, a recent one with changedAt too. An agent device lists its projects' tasks,",
         'and no notes: recentNotes and pinnedNotes are null. focus is the session as `mosaic focus` gives it, null when',
-        'none is on, and on an agent device.',
+        'none is on, and on an agent device. Each milestone has its id, title, project, dueDate, overdue, progress',
+        '{closed, total} and issues, each {id, title, reference}.',
         '',
         'Examples:',
         '  mosaic today',
@@ -2047,6 +2060,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
       [] as string[],
     )
     .option('--subtask <text>', 'a line of its checklist, repeated for each, in order', collected, [] as string[])
+    .option('--milestone <milestone>', "one of the project's open milestones: its title, ignoring case, or its id")
     .option('--draft', 'when it cannot be numbered now, offline, keep it as a draft, numbered at the next sync')
     .addHelpText(
       'after',
@@ -2058,13 +2072,14 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         'uploaded at the next `mosaic sync`. Dates are days of the calendar, in no time zone; the start date cannot be',
         'after the due date, nor a due time be without a due date. In a normal project, it creates a task instead, and',
         'says so. A linked note that does not',
-        'exist is offered for creation at a terminal; otherwise, or with --no-input, it is refused. An agent device',
-        'creates issues in its projects only, and links no notes.',
+        'exist is offered for creation at a terminal; otherwise, or with --no-input, it is refused. Its milestone is one',
+        "of its project's open milestones (UC-65), as `mosaic milestone list` lists them. An agent device creates issues",
+        'in its projects only, and links no notes.',
         '',
         'Examples:',
         '  mosaic issue create app --title "Fix the login"',
         '  mosaic issue create app --title "Dark mode" --label ui --due 2026-12-20 --subtask "Pick colours" --json',
-        '  mosaic issue create app --title "Release 1.0" --due 2026-12-20 --due-time 18:00',
+        '  mosaic issue create app --title "Release 1.0" --due 2026-12-20 --due-time 18:00 --milestone "Beta"',
         '  mosaic issue create app --title "Sync conflicts" --draft',
       ].join('\n'),
     )
@@ -2082,6 +2097,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
           estimate?: string;
           note: string[];
           subtask: string[];
+          milestone?: string;
           draft?: boolean;
         },
       ) => {
@@ -2099,6 +2115,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
             labels: options.label,
             notes: options.note,
             subtasks: options.subtask,
+            ...(options.milestone === undefined ? {} : { milestone: options.milestone }),
             draft: options.draft === true,
             input,
           }),
@@ -2166,6 +2183,8 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     )
     .option('--unlink <note>', 'a linked note to unlink: its path or its id, repeated', collected, [] as string[])
     .option('--project <key>', 'the key of the issue project it moves to, at the end of its first column')
+    .option('--milestone <milestone>', "one of its project's milestones: its title, ignoring case, or its id")
+    .option('--no-milestone', 'no milestone')
     .addHelpText(
       'after',
       issueHelp([
@@ -2175,13 +2194,16 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         'column, open, as a draft: the sync after the change gives it the next number there, and it is reported with',
         'its new reference; its old one is never given again. Unreachable, it stays a draft until the next sync. A',
         'linked note that does not exist is offered for creation at a terminal; otherwise, or with --no-input, it is',
-        "refused. An agent device edits its projects' issues, moves them between its projects only, and links and",
-        'unlinks no notes. The milestone comes with milestones (UC-65).',
+        "refused. Its milestone is one of its project's open milestones (UC-65); a closed one it has already stays. Moved",
+        "to another project, it leaves its milestone behind, unless --milestone gives one of that project's. An agent",
+        "device edits its projects' issues, moves them between its projects only, and links and unlinks no notes.",
         '',
         'Examples:',
         '  mosaic issue edit app#12 --due 2026-12-20 --due-time 18:00 --add-label ui',
         '  mosaic issue edit app#12 --title "Fix the login page" --remove-label bug --json',
         '  mosaic issue edit app#12 --project web',
+        '  mosaic issue edit app#12 --milestone "Beta"',
+        '  mosaic issue edit app#12 --no-milestone',
         '',
       ]),
     )
@@ -2201,6 +2223,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
           link: string[];
           unlink: string[];
           project?: string;
+          milestone?: string | false;
         },
       ) => {
         const { input } = program.opts<{ input: boolean }>();
@@ -2209,6 +2232,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         const due = cleared(options.due);
         const dueTime = cleared(options.dueTime);
         const estimate = cleared(options.estimate);
+        const milestone = cleared(options.milestone);
         output.result(
           await editIssue(services, warnOf, {
             issue: given,
@@ -2224,6 +2248,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
             links: options.link,
             unlinks: options.unlink,
             ...(options.project === undefined ? {} : { project: options.project }),
+            ...(milestone === undefined ? {} : { milestone }),
             input,
           }),
           formatIssueChanged,
@@ -2497,6 +2522,206 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     )
     .action(async (given: string) => {
       output.result(await listComments(services, warnOf, { issue: given }), formatComments);
+    });
+
+  const milestone = program
+    .command('milestone')
+    .description(
+      "an issue project's milestones: listed with their progress, created, edited, closed, reopened and deleted (UC-65)",
+    );
+  const projectKeyArgument = ['<project-key>', 'the key of the issue project it belongs to'] as const;
+  const milestoneArgument = [
+    '<milestone>',
+    'the milestone: its title, ignoring case, or its id or the start of it, as `mosaic milestone list` shows it',
+  ] as const;
+  const milestoneHelp = (lines: string[]) =>
+    [
+      '',
+      ...lines,
+      'The milestone is given by its project and its title, in any case, or its id or the start of it. It syncs once',
+      'first, so the milestones are the ones every device left, then once more to upload the change; unreachable, the',
+      'change is made here and uploads at the next `mosaic sync`, a warning saying so. With --json: {milestone, action,',
+      'changed, synced}, the milestone as `mosaic milestone list` gives each.',
+    ].join('\n');
+
+  milestone
+    .command('list')
+    .description("list an issue project's milestones with their state, due date and progress, after one sync (UC-65)")
+    .argument(...projectKeyArgument)
+    .addHelpText(
+      'after',
+      [
+        '',
+        'The open ones come first, by due date, those without one last, then by title; then the closed ones. Each shows',
+        'the first 8 characters of its id, its state, its due date and its progress: how many of its issues are closed,',
+        'counting none in the Trash, or "No issues". With --json: {project, milestones}, each milestone {id, project',
+        '{id, key, name}, title, description, dueDate, closed, closedAt, progress {closed, total}}, closedAt in ISO 8601,',
+        "null while open. An agent device lists its projects' milestones.",
+        '',
+        'Examples:',
+        '  mosaic milestone list app',
+        '  mosaic milestone list app --json',
+      ].join('\n'),
+    )
+    .action(async (projectKey: string) => {
+      output.result(await listMilestones(services, warnOf, { project: projectKey }), formatMilestones);
+    });
+
+  milestone
+    .command('create')
+    .description('create a milestone in an issue project, open, then sync once (UC-65)')
+    .argument(...projectKeyArgument)
+    .requiredOption('--title <title>', "its title: 1 to 200 characters, none of the project's other milestones'")
+    .option('--description <markdown>', 'its description, in Markdown')
+    .option('--description-file <path>', 'a file holding its description, in Markdown')
+    .option('--due <date>', 'its due date, YYYY-MM-DD')
+    .addHelpText(
+      'after',
+      [
+        '',
+        'Titles are compared ignoring case: one another milestone of the project has is refused. Dates are days of the',
+        'calendar, in no time zone. It syncs once first, then once more to upload it; unreachable, it waits here for the',
+        'next `mosaic sync`. With --json: {milestone, action, changed, synced}, the milestone as `mosaic milestone list`',
+        'gives each. An agent device creates milestones in its projects.',
+        '',
+        'Examples:',
+        '  mosaic milestone create app --title "Beta" --due 2027-01-15',
+        '  mosaic milestone create app --title "1.0" --description-file release.md --json',
+      ].join('\n'),
+    )
+    .action(
+      async (
+        projectKey: string,
+        options: { title: string; description?: string; descriptionFile?: string; due?: string },
+      ) => {
+        output.result(
+          await createMilestone(services, warnOf, {
+            project: projectKey,
+            title: options.title,
+            ...(options.description === undefined ? {} : { description: options.description }),
+            ...(options.descriptionFile === undefined ? {} : { descriptionFile: options.descriptionFile }),
+            ...(options.due === undefined ? {} : { due: options.due }),
+          }),
+          formatMilestoneChanged,
+        );
+      },
+    );
+
+  milestone
+    .command('edit')
+    .description("change a milestone's title, description or due date, then sync once (UC-65)")
+    .argument(...projectKeyArgument)
+    .argument(...milestoneArgument)
+    .option('--title <title>', "its title: 1 to 200 characters, none of the project's other milestones'")
+    .option('--description <markdown>', 'its description, in Markdown; "" for none')
+    .option('--description-file <path>', 'a file holding its description, in Markdown')
+    .option('--due <date>', 'its due date, YYYY-MM-DD')
+    .option('--no-due', 'no due date')
+    .addHelpText(
+      'after',
+      milestoneHelp([
+        'Only what is given changes, so what another device changed meanwhile in other fields stays. Its issues keep it',
+        'under its new title.',
+        '',
+        'Examples:',
+        '  mosaic milestone edit app beta --title "Beta 1"',
+        '  mosaic milestone edit app Beta --due 2027-02-01 --json',
+        '  mosaic milestone edit app 3f2a91c4 --no-due',
+        '',
+      ]),
+    )
+    .action(
+      async (
+        projectKey: string,
+        given: string,
+        options: { title?: string; description?: string; descriptionFile?: string; due?: string | false },
+      ) => {
+        output.result(
+          await editMilestone(services, warnOf, {
+            project: projectKey,
+            milestone: given,
+            ...(options.title === undefined ? {} : { title: options.title }),
+            ...(options.description === undefined ? {} : { description: options.description }),
+            ...(options.descriptionFile === undefined ? {} : { descriptionFile: options.descriptionFile }),
+            ...(options.due === undefined ? {} : { due: options.due === false ? null : options.due }),
+          }),
+          formatMilestoneChanged,
+        );
+      },
+    );
+
+  milestone
+    .command('close')
+    .description('close a milestone, whether or not it has open issues, then sync once (UC-65)')
+    .argument(...projectKeyArgument)
+    .argument(...milestoneArgument)
+    .addHelpText(
+      'after',
+      milestoneHelp([
+        'Its issues stay as they are, open or closed, and keep it; a closed milestone is not offered to other issues.',
+        'Closed already, nothing changes.',
+        '',
+        'Examples:',
+        '  mosaic milestone close app Beta',
+        '  mosaic milestone close app beta --json',
+        '',
+      ]),
+    )
+    .action(async (projectKey: string, given: string) => {
+      output.result(
+        await closeMilestone(services, warnOf, { project: projectKey, milestone: given }),
+        formatMilestoneChanged,
+      );
+    });
+
+  milestone
+    .command('reopen')
+    .description('reopen a closed milestone, then sync once (UC-65)')
+    .argument(...projectKeyArgument)
+    .argument(...milestoneArgument)
+    .addHelpText(
+      'after',
+      milestoneHelp([
+        'Its issues are unchanged. Open already, nothing changes.',
+        '',
+        'Examples:',
+        '  mosaic milestone reopen app Beta',
+        '  mosaic milestone reopen app Beta --json',
+        '',
+      ]),
+    )
+    .action(async (projectKey: string, given: string) => {
+      output.result(
+        await reopenMilestone(services, warnOf, { project: projectKey, milestone: given }),
+        formatMilestoneChanged,
+      );
+    });
+
+  milestone
+    .command('delete')
+    .description('move a milestone to the Trash and clear it from its issues, then sync once (UC-65)')
+    .argument(...projectKeyArgument)
+    .argument(...milestoneArgument)
+    .addHelpText(
+      'after',
+      [
+        '',
+        'It goes to the Trash for 30 days, and every issue that had it has none now, a change in its history.',
+        '`mosaic trash restore <id>` brings it back, to none of those issues. The milestone is given by its project and',
+        'its title, in any case, or its id or the start of it. It syncs once first, then once more to upload the',
+        'deletion. With --json: {milestone, trashedAt, issues, synced}, issues the number it was cleared from. An agent',
+        'device is refused, exit 8: it deletes no milestones.',
+        '',
+        'Examples:',
+        '  mosaic milestone delete app Beta',
+        '  mosaic milestone delete app 3f2a91c4 --json',
+      ].join('\n'),
+    )
+    .action(async (projectKey: string, given: string) => {
+      output.result(
+        await deleteMilestone(services, warnOf, { project: projectKey, milestone: given }),
+        formatMilestoneDeleted,
+      );
     });
 
   const task = program

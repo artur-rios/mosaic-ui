@@ -91,6 +91,11 @@ export interface TaskReport {
    * while it is open, and for a task.
    */
   closeReason: CloseReason | null;
+  /**
+   * An issue's milestone (UC-65, FR-IS-08): its id, its title, and whether it is closed; null without one, and for a
+   * task. A milestone deleted, or of another project, is none.
+   */
+  milestone: { id: string; title: string; closed: boolean } | null;
 }
 
 /** `mosaic task create --json`'s shape: kept within a major version (NFR-24). */
@@ -285,6 +290,8 @@ export interface EditTaskOptions {
   unlinks?: string[];
   /** --project: the key of the project it moves to: a normal project for a task, an issue project for an issue. */
   project?: string;
+  /** --milestone, an issue's milestone by its title or id (UC-65, FR-IS-08); null with --no-milestone. */
+  milestone?: string | null;
   /** False with --no-input: nobody is asked to create a missing note. */
   input: boolean;
 }
@@ -374,6 +381,7 @@ function reportOf(task: Task, project: Project, board: TaskBoard | null): TaskRe
     number: task.number,
     reference: task.number === null ? null : issueReference(project.key, task.number),
     closeReason: task.closeReason,
+    milestone: task.milestone === null ? null : { ...task.milestone },
   };
 }
 
@@ -553,7 +561,7 @@ export async function overTasks<T>(
 }
 
 /** Refuses an agent device `refusal` before anything is read: it holds no vault key (§7). */
-async function refuseAgent(opened: OpenedSync, refusal: string): Promise<void> {
+export async function refuseAgent(opened: OpenedSync, refusal: string): Promise<void> {
   if ((await new VaultKeyStore(opened.storage).load()) === null) {
     throw new AgentDeviceRefusedError(refusal);
   }
@@ -606,6 +614,7 @@ async function changesOf(services: Services, options: EditTaskOptions): Promise<
     ...((options.links ?? []).length === 0 ? {} : { addLinks: options.links }),
     ...((options.unlinks ?? []).length === 0 ? {} : { removeLinks: options.unlinks }),
     ...(options.project === undefined ? {} : { project: options.project }),
+    ...(options.milestone === undefined ? {} : { milestone: options.milestone }),
   };
   if (Object.keys(changes).length === 0) {
     throw new UsageError('Nothing to change: give what changes, such as --title, --due or --project.');
@@ -1236,6 +1245,9 @@ export function formatTaskShown({ task, focusSessions }: TaskShownReport): strin
     ...(task.recurrence === null ? [] : [`Repeats ${ruleText(task.recurrence)}`]),
     ...(task.plannedFor === null ? [] : [`Planned for ${task.plannedFor}`]),
     ...(task.tags.length === 0 ? [] : [`${task.kind === 'Issue' ? 'Labels' : 'Tags'} ${task.tags.join(', ')}`]),
+    ...(task.milestone === null
+      ? []
+      : [`Milestone ${task.milestone.title}${task.milestone.closed ? ' (closed)' : ''}`]),
     ...(task.estimate === null
       ? []
       : [

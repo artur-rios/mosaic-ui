@@ -69,6 +69,8 @@ export interface CreateIssueOptions {
   notes?: string[];
   /** --subtask, repeated, in order. */
   subtasks?: string[];
+  /** --milestone: one of the project's open milestones, by its title, ignoring case, or its id (UC-65, FR-IS-08). */
+  milestone?: string;
   /** --draft: offline, or when it cannot be numbered now, the draft is kept without its number. */
   draft: boolean;
   /** False with --no-input: nobody is asked to create a missing note. */
@@ -125,6 +127,7 @@ export async function createIssue(
       tags: options.labels ?? [],
       links: options.notes ?? [],
       subtasks: options.subtasks ?? [],
+      ...(options.milestone === undefined ? {} : { milestone: options.milestone }),
     };
     let made: Task | null = null;
     while (made === null) {

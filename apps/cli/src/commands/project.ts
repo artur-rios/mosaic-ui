@@ -4,6 +4,8 @@ import {
   heldInWords,
   inboxIdentity,
   ItemHistory,
+  joinProjectWorkItems,
+  Milestones,
   MosaicError,
   ProjectNotFoundError,
   Projects,
@@ -144,6 +146,7 @@ export function vaultProjectsOver({ engine, items, contentKeys, folder, storage 
   projects: Projects;
   workItems: WorkItems;
   comments: Comments;
+  milestones: Milestones;
 } {
   // Every change made here is an entry of its item's history, signed by this device (FR-HI-01).
   const history = new ItemHistory({
@@ -158,13 +161,23 @@ export function vaultProjectsOver({ engine, items, contentKeys, folder, storage 
     projects: () => projects,
     vault: () => Promise.resolve(folder.vault),
     history,
+    milestones: () => milestones,
+  });
+  // The issue projects' milestones (UC-65): moved and trashed with their project's issues when it is deleted (FR-PJ-10).
+  const milestones: Milestones = new Milestones({
+    items: () => Promise.resolve(items),
+    sync: engine,
+    keys: contentKeys,
+    projects: () => projects,
+    workItems: () => workItems,
+    history,
   });
   const projects = new Projects({
     items: () => Promise.resolve(items),
     sync: engine,
     keys: contentKeys,
     workItems: workItems.board,
-    projectWorkItems: workItems.project,
+    projectWorkItems: joinProjectWorkItems(workItems.project, milestones.project),
     history,
   });
   // The issues' threads (UC-64): each comment this device's, its writer named from the device list.
@@ -176,7 +189,7 @@ export function vaultProjectsOver({ engine, items, contentKeys, folder, storage 
     devices: (deviceId) => engine.deviceOf(deviceId),
     history,
   });
-  return { projects, workItems, comments };
+  return { projects, workItems, comments, milestones };
 }
 
 /** The vault's projects over the CLI's records and sync, with their work items. */
