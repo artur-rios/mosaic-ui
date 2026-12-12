@@ -201,8 +201,10 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   edits and deletes any comment; an agent device comments on its projects' issues and edits and deletes only its own
   comments (AF-02). A device rejects, and reports among the rejected changes, a downloaded comment whose writer is not
   the device that signed its first revision or was changed after, and an agent device's revision or history entry
-  changing another device's comment. A comment of an issue moved to another project stays under the key it was written
-  with. Offline, a comment's device is named "another device" until the device list can be read.
+  changing another device's comment. An issue moved to another project takes its comments and their history with it:
+  the first full device to sync after the move, the moving one when it is a full device, encrypts them again with the
+  new project's key, as it does the issue's own history, their content unchanged and no history entry added; an agent
+  device never does. Offline, a comment's device is named "another device" until the device list can be read.
 - Item history (FR-HI-01, the owner's decision of 2026-12-12): every change made on a device to a task, an issue, a
   project or a view, its creation included, is a history entry of its own: the item, the device, the time and each
   changed field's old and new values (a tag, link or subtask line being a field of its own), signed by the device with
