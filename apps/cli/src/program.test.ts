@@ -1728,6 +1728,76 @@ describe('mosaic focus history (UC-48)', () => {
   });
 });
 
+describe('mosaic focus settings (UC-49)', () => {
+  it('given focus settings --help, when run, then it says the options, their ranges, the JSON and the refusals', async () => {
+    // Act
+    const group = await mosaic(['focus', '--help']);
+    const help = await mosaic(['focus', 'settings', '--help']);
+
+    // Assert
+    expect([group.exitCode, help.exitCode]).toEqual([0, 0]);
+    expect(group.stdout).toMatch(/settings \[options\]/u);
+    for (const option of [
+      '--focus <minutes>',
+      '--short-break <minutes>',
+      '--long-break <minutes>',
+      '--sessions <count>',
+    ]) {
+      expect(help.stdout).toContain(option);
+    }
+    expect(help.stdout).toContain('1 to 240');
+    expect(help.stdout).toContain('1 to 12');
+    expect(help.stdout).toContain('{settings, changed, synced}');
+    expect(help.stdout).toContain('pomodoro-settings-invalid');
+    expect(help.stdout).toContain('An agent device is refused, exit');
+    expect(help.stdout).toContain('mosaic focus settings --focus 50 --short-break 10');
+  });
+
+  it('given a vault, when focus settings changes the focus length, then it answers the settings and a session started next lasts that long', async () => {
+    // Arrange
+    const { services } = await projectServices();
+
+    // Act
+    const shown = await mosaic(['focus', 'settings'], services);
+    const changed = await mosaic(['focus', 'settings', '--focus', '50', '--json'], services);
+    const started = await mosaic(['focus', 'start'], services);
+
+    // Assert
+    expect([shown.exitCode, changed.exitCode, started.exitCode]).toEqual([0, 0, 0]);
+    expect(shown.stdout).toBe(
+      'Focus: 25 minutes.\nShort break: 5 minutes.\nLong break: 15 minutes, after 4 focus sessions.\n',
+    );
+    expect(JSON.parse(changed.stdout)).toEqual({
+      settings: { focusMinutes: 50, shortBreakMinutes: 5, longBreakMinutes: 15, sessionsBeforeLongBreak: 4 },
+      changed: ['focusMinutes'],
+      synced: true,
+    });
+    expect(started.stdout).toMatch(/^Started a 50-minute focus session/u);
+  });
+
+  it.each([
+    ['--focus', '0'],
+    ['--short-break', '121'],
+    ['--sessions', '2.5'],
+    ['--long-break', 'ten'],
+  ])('given %s %s, when focus settings runs, then it is refused, exit 2, saying why', async (option, value) => {
+    // Arrange
+    const { services } = await projectServices();
+
+    // Act
+    const result = await mosaic(['focus', 'settings', option, value, '--json'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(EXIT_CODES.usage);
+    expect(JSON.parse(result.stderr)).toMatchObject({
+      error: {
+        code: 'pomodoro-settings-invalid',
+        message: expect.stringMatching(/must be a whole number/u) as unknown,
+      },
+    });
+  });
+});
+
 describe('mosaic focus pause, resume and stop (UC-46)', () => {
   it('given pause, resume and stop with --help, when run, then they say what each does, the JSON and the refusals', async () => {
     // Act
