@@ -17,8 +17,12 @@ import { readFieldRecord, writeFieldRecord, type FieldRecord } from '../sync/fie
 //                  removedInto (UC-30: the column its work items went to when it was removed; absent or null while it is
 //                  on the board, its time when it was removed). A removed column is not trashed (§8): its record stays,
 //                  so a work item another device moved into it offline still finds where to go.
-//   view           project, name, type ('List' | 'Table' | 'Board' | 'Roadmap'), position, filters, sorting, grouping,
-//                  columns (null until a view has them, UC-66)
+//   view           project (written once: its time is when the view was made), name, type ('List' | 'Table' | 'Board' |
+//                  'Roadmap'), position (a real number, the first lowest; ties by item id), filters, sorting, grouping,
+//                  columns (a table's fields, in order; null until a view has them), and removedAt (UC-66: when it was
+//                  deleted, in ms; absent or null while it is one of the project's views). A deleted view is not trashed:
+//                  its record stays, so a project left with none by two devices' deletions gets back the one deleted last
+//                  (views.ts).
 //   issue-counter  project, nextNumber (from 1; changed only by conditional upload, FR-SY-23, UC-61)
 //   work-item      a task (UC-32) or an issue (UC-61) of the project it names: work-item-records.ts
 //   milestone      a milestone of the issue project it names (UC-65): milestone-records.ts
@@ -100,7 +104,7 @@ export interface BoardColumnTimes {
   removedAt: number | null;
 }
 
-/** What a view's record says (§4.10 View): its filters, sorting, grouping and table columns are UC-66's. */
+/** What a view's record says (§4.10 View): its filters, sorting, grouping and table columns (UC-66, views.ts). */
 export interface ViewRecord {
   project: string;
   name: string;
@@ -110,6 +114,8 @@ export interface ViewRecord {
   sorting: unknown;
   grouping: unknown;
   columns: unknown;
+  /** When it was deleted, in milliseconds (UC-66 step 4); null, or absent when written, while it is a view of the project. */
+  removedAt?: number | null;
 }
 
 /** What an issue counter's record says (§4.10 IssueCounter). */
@@ -219,14 +225,24 @@ export function writeViewRecord(record: ViewRecord, at: number): Uint8Array {
   return write({ ...record }, at);
 }
 
-/** What a view's record says; null when it is none. Filters, sorting, grouping and columns not set are null. */
+/**
+ * What a view's record says; null when it is none. Filters, sorting, grouping and columns not set are null, and so is
+ * `removedAt` while the view was not deleted.
+ */
 export function readViewRecord(body: Uint8Array): ViewRecord | null {
   const values = read(body);
   if (values === null) {
     return null;
   }
   const { project, name, type, position } = values;
-  if (!isText(project) || !isText(name) || !VIEW_TYPES.includes(type as ViewType) || !isNumber(position)) {
+  const removedAt = values.removedAt ?? null;
+  if (
+    !isText(project) ||
+    !isText(name) ||
+    !VIEW_TYPES.includes(type as ViewType) ||
+    !isNumber(position) ||
+    (removedAt !== null && !isNumber(removedAt))
+  ) {
     return null;
   }
   return {
@@ -238,7 +254,13 @@ export function readViewRecord(body: Uint8Array): ViewRecord | null {
     sorting: values.sorting ?? null,
     grouping: values.grouping ?? null,
     columns: values.columns ?? null,
+    removedAt,
   };
+}
+
+/** When a view's record was made: the time of its `project` field, which no change rewrites (UC-66). Null for no record. */
+export function readViewMadeAt(body: Uint8Array): number | null {
+  return readFieldRecord(body)?.fields.project?.t ?? null;
 }
 
 export function writeIssueCounterRecord(record: IssueCounterRecord, at: number): Uint8Array {

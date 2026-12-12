@@ -12,6 +12,7 @@ import {
   readBoardColumnTimes,
   readIssueCounterRecord,
   readProjectRecord,
+  readViewMadeAt,
   readViewRecord,
   VIEW_KIND,
   writeBoardColumnRecord,
@@ -82,6 +83,7 @@ describe('project records (UC-28, the System Requirements Document §4.10)', () 
       sorting: null,
       grouping: null,
       columns: null,
+      removedAt: null,
     });
     expect(readIssueCounterRecord(counter)).toEqual({ project: PROJECT, nextNumber: 1 });
   });
@@ -167,6 +169,10 @@ describe('project records (UC-28, the System Requirements Document §4.10)', () 
       () => readBoardColumnRecord(fields({ project: PROJECT, name: 'To do', position: 0, removedInto: 7 })),
     ],
     ['a view without a name', () => readViewRecord(fields({ project: PROJECT, name: '', type: 'Board', position: 0 }))],
+    [
+      'a view removed at no time',
+      () => readViewRecord(fields({ project: PROJECT, name: 'Board', type: 'Board', position: 0, removedAt: 'now' })),
+    ],
     ['a counter below 1', () => readIssueCounterRecord(fields({ project: PROJECT, nextNumber: 0 }))],
     ['a counter that is no whole number', () => readIssueCounterRecord(fields({ project: PROJECT, nextNumber: 1.5 }))],
   ])('given %s, when read, then it is none', (_case, read) => {
@@ -183,7 +189,33 @@ describe('project records (UC-28, the System Requirements Document §4.10)', () 
       sorting: null,
       grouping: null,
       columns: null,
+      removedAt: null,
     });
+  });
+
+  it('given a view deleted, when read, then it says when, and its record keeps when it was made (UC-66 step 4)', () => {
+    // Arrange
+    const made = writeViewRecord(
+      {
+        project: PROJECT,
+        name: 'Due soon',
+        type: 'List',
+        position: 1,
+        filters: { state: 'open' },
+        sorting: null,
+        grouping: null,
+        columns: null,
+      },
+      5,
+    );
+
+    // Act
+    const removed = changeRecord(made, { removedAt: 9 }, 9);
+
+    // Assert
+    expect(readViewRecord(removed)).toMatchObject({ name: 'Due soon', filters: { state: 'open' }, removedAt: 9 });
+    expect(readViewMadeAt(removed)).toBe(5);
+    expect(readViewMadeAt(new Uint8Array())).toBeNull();
   });
 
   it('given a column removed into another, when read, then it names that column (UC-30 step 3)', () => {

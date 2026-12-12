@@ -44,6 +44,9 @@ export const AGENT_CANNOT_DELETE_WORK_ITEMS = 'An agent device cannot delete wor
 /** What refuses an agent device the deletion of a milestone (UC-65 AF-03, FR-IS-11, §7, FR-CL-12). */
 export const AGENT_CANNOT_DELETE_MILESTONES = 'An agent device cannot delete milestones. Use a full device.';
 
+/** What refuses an agent device the deletion of a view (UC-66 AF-04, FR-VW-03, §7, FR-CL-12). */
+export const AGENT_CANNOT_DELETE_VIEWS = 'An agent device cannot delete views. Use a full device.';
+
 /** What refuses an agent device a task outside its projects (UC-32, §7): the Inbox too, unless it was given it. */
 export const AGENT_TASKS_IN_ITS_PROJECTS = 'An agent device creates tasks in its own projects only: pick one of them.';
 

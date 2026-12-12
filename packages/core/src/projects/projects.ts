@@ -207,6 +207,11 @@ export interface ProjectsOptions {
    * not name: they keep none.
    */
   history?: HistoryRecorder;
+  /**
+   * The projects' views (UC-66): what several devices' changes to them merged into is settled with the projects, after
+   * them (ProjectViews.settle); none when absent.
+   */
+  views?: { settle(): Promise<number> };
 }
 
 interface Held {
@@ -531,7 +536,13 @@ export class Projects {
     let viewPosition = Infinity;
     for (const item of await items.ofKind(VIEW_KIND)) {
       const record = item.trashedAt === null ? readViewRecord(item.body) : null;
-      if (record?.project === project.id && record.type === 'Board' && record.position < viewPosition) {
+      // A deleted view (UC-66) is no longer the project's.
+      if (
+        record?.project === project.id &&
+        record.type === 'Board' &&
+        (record.removedAt ?? null) === null &&
+        record.position < viewPosition
+      ) {
         view = { id: item.itemId, name: record.name, type: record.type };
         viewPosition = record.position;
       }
@@ -691,8 +702,10 @@ export class Projects {
   settle(): Promise<number> {
     return this.oneAtATime(async () => {
       const changed = await this.settleNow();
-      // Then the titles two devices gave the milestones of a project (UC-65), once the projects are as they settle.
-      return changed + ((await this.projectWorkItems.settle?.()) ?? 0);
+      // Then the titles two devices gave the milestones of a project (UC-65), once the projects are as they settle, and
+      // the views their changes merged into (UC-66).
+      const milestones = (await this.projectWorkItems.settle?.()) ?? 0;
+      return changed + milestones + ((await this.options.views?.settle()) ?? 0);
     });
   }
 

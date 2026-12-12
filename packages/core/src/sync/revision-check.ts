@@ -1,7 +1,14 @@
 import type { AccountDevice, DeviceKind, RemovedSigner } from '../devices/devices';
 import { HISTORY_ENTRY_KIND, readHistoryEntry, verifyHistoryEntry } from '../history/history-records';
 import { COMMENT_KIND, commentWriter } from '../projects/comment-records';
-import { BOARD_COLUMN_KIND, MILESTONE_KIND, PROJECT_KIND, WORK_ITEM_KIND } from '../projects/project-records';
+import {
+  BOARD_COLUMN_KIND,
+  MILESTONE_KIND,
+  PROJECT_KIND,
+  readViewRecord,
+  VIEW_KIND,
+  WORK_ITEM_KIND,
+} from '../projects/project-records';
 import { readFieldRecord } from './field-merge';
 import type { ItemRevision } from '../remotes/remote';
 import { verifyRevision } from './revision-signature';
@@ -10,7 +17,8 @@ import { verifyRevision } from './revision-signature';
  * Why a downloaded revision is rejected (UC-15 AF-08, FR-SY-21): its signer is not a device of the vault, its
  * signature is missing or not its signer's, its signer left the vault (removed, signed out) before the revision was
  * numbered, or its signer is an agent device that changed an item outside its projects, deleted one (FR-SY-22, System
- * Requirements Document §7), created or changed a project or a column of its board (UC-28 AF-04, UC-29, UC-30), or
+ * Requirements Document §7) or deleted a view (UC-66 AF-04), created or changed a project or a column of its board (UC-28
+ * AF-04, UC-29, UC-30), or
  * linked a work item to a note or unlinked one (UC-32 AF-06, UC-33), or changed a comment another device wrote (UC-64 AF-02),
  * or uploaded a history entry another device made, such as one re-encrypted for a moved work item, which only a full
  * device does (moved-work-item-records.ts); or a comment names as its writer another device than the one that signed its
@@ -112,8 +120,9 @@ export function checkProjectChange(
 }
 
 /**
- * Checks a work item or a milestone (UC-65), once decrypted, against the project it names (UC-32, the System Requirements
- * Document §7): an agent device creates and changes work items and milestones in its projects only, so its record must
+ * Checks a work item, a milestone (UC-65) or a view (UC-66), once decrypted, against the project it names (UC-32, the
+ * System Requirements Document §7): an agent device creates and changes work items, milestones and views in its projects
+ * only, so its record must
  * name a project whose record this device holds under the revision's content key, `projectKeyId` (null when it holds no
  * such project). The server and
  * checkRevision hold the content key to the agent device's projects; this holds the project the work item names to that
@@ -128,12 +137,40 @@ export function checkWorkItemProject(
   removed: readonly RemovedSigner[] = [],
 ): RevisionRejection | null {
   if (
-    (kind !== WORK_ITEM_KIND && kind !== MILESTONE_KIND) ||
+    (kind !== WORK_ITEM_KIND && kind !== MILESTONE_KIND && kind !== VIEW_KIND) ||
     signerOf(revision.deviceId, devices, removed)?.kind !== 'Agent'
   ) {
     return null;
   }
   return projectKeyId?.toLowerCase() === revision.contentKeyId.toLowerCase() ? null : 'agent-outside-projects';
+}
+
+/** When the view whose record is `body` was deleted (UC-66); null while it is not, or for no view record. */
+function viewRemovedAt(body: Uint8Array): number | null {
+  return readViewRecord(body)?.removedAt ?? null;
+}
+
+/**
+ * Checks a view, once decrypted (`body`), for its deletion (UC-66 AF-04, FR-VW-03, §7): an agent device adds, renames
+ * and changes views in its projects, but deletes none, nor brings a deleted one back, which only a full device's settling
+ * does. A view's deletion is a field of its record, not the Trash, which checkRevision sees: its revision must leave the
+ * view deleted or not as the revision it was based on, `base`, had it, as this device holds it (null for a new view,
+ * which is not deleted; undefined when this device does not hold that revision, which it then cannot tell). 'agent-deletion'
+ * when it does not; null otherwise, and for any other kind or signer.
+ */
+export function checkViewChange(
+  revision: ItemRevision,
+  kind: string,
+  body: Uint8Array,
+  base: Uint8Array | null | undefined,
+  devices: readonly AccountDevice[],
+  removed: readonly RemovedSigner[] = [],
+): RevisionRejection | null {
+  if (kind !== VIEW_KIND || base === undefined || signerOf(revision.deviceId, devices, removed)?.kind !== 'Agent') {
+    return null;
+  }
+  const before = base === null ? null : viewRemovedAt(base);
+  return (viewRemovedAt(body) === null) === (before === null) ? null : 'agent-deletion';
 }
 
 /** The notes a work item's record `body` links to: its `link:` fields set (work-item-records.ts). */
