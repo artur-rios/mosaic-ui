@@ -51,6 +51,13 @@ export const AGENT_TASKS_IN_ITS_PROJECTS = 'An agent device creates tasks in its
 export const AGENT_ISSUES_IN_ITS_PROJECTS =
   'An agent device moves issues between its own projects only: it was not given that one. Pick one of its projects.';
 
+/**
+ * What refuses an agent device a move of a task to a project it was not given (UC-33, §7, FR-CL-12): it holds none of
+ * those, so any project it does not hold is one.
+ */
+export const AGENT_TASKS_MOVE_IN_ITS_PROJECTS =
+  'An agent device moves tasks between its own projects only: it was not given that one. Pick one of its projects.';
+
 /** What refuses an agent device a link to a note (UC-32, §7): it holds no notes, so it cannot read or name one. */
 export const AGENT_CANNOT_LINK_NOTES = 'An agent device cannot link notes: it cannot read them. Use a full device.';
 

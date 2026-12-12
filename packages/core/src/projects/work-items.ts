@@ -16,6 +16,7 @@ import {
   AGENT_CANNOT_USE_TRASH,
   AGENT_ISSUES_IN_ITS_PROJECTS,
   AGENT_TASKS_IN_ITS_PROJECTS,
+  AGENT_TASKS_MOVE_IN_ITS_PROJECTS,
 } from '../vault/project-content-keys';
 import {
   ColumnNotFoundError,
@@ -1045,11 +1046,12 @@ export class WorkItems {
    * (IssueProjectNotIssueError), where it is a draft without a number (FR-IS-06): it is not uploaded until its next sync
    * numbers it there (issue-numbers.ts), so the other devices show it in its old project, with its old number, meanwhile;
    * its old project's counter is left as it is, so that number is never given again. On an agent device, a project it does
-   * not hold is one it was not given (AF-04): AgentDeviceRefusedError, naming the rule.
+   * not hold is one it was not given (AF-04): AgentDeviceRefusedError, naming the rule (FR-CL-12), for a task as for an
+   * issue.
    */
   private async moveFor(held: Held, given: string): Promise<{ changes: Record<string, unknown>; to: string } | null> {
     const issue = held.record.kind === 'Issue';
-    const project = issue ? await this.issueProject(given) : await this.normalProject(given);
+    const project = issue ? await this.issueProject(given) : await this.normalProject(given, true);
     if (project.id === held.record.project) {
       return null;
     }
@@ -1099,10 +1101,17 @@ export class WorkItems {
     return project;
   }
 
-  /** The normal project with the key or identifier `given`: ProjectNotFoundError without it, TaskProjectNotNormalError for an issue project. */
-  private async normalProject(given: string): Promise<Project> {
+  /**
+   * The normal project with the key or identifier `given`: ProjectNotFoundError without it, TaskProjectNotNormalError for
+   * an issue project. `moving` a task there, a project an agent device does not hold is one it was not given:
+   * AgentDeviceRefusedError, naming the rule (FR-CL-12).
+   */
+  private async normalProject(given: string, moving = false): Promise<Project> {
     const project = await this.options.projects().get(given);
     if (project === null) {
+      if (moving && !(await this.onFullDevice())) {
+        throw new AgentDeviceRefusedError(AGENT_TASKS_MOVE_IN_ITS_PROJECTS);
+      }
       throw new ProjectNotFoundError();
     }
     if (project.kind !== 'Normal') {

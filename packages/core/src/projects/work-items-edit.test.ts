@@ -1162,12 +1162,14 @@ describe('tasks edited on an agent device (UC-33 actors, the System Requirements
     expect(laptop.engine.state.rejected).toBe(0);
   });
 
-  it('given an agent device, when it moves a task outside its projects, links, deletes or uses the Trash, then it is refused', async () => {
+  it('given an agent device, when it moves a task outside its projects, links, deletes or uses the Trash, then it is refused naming the rule', async () => {
     // Arrange
     const { agent, task } = await withAgent();
 
     // Act & Assert
-    await expect(agent.workItems.editTask(task.id, { project: 'home' })).rejects.toBeInstanceOf(ProjectNotFoundError);
+    const moving = agent.workItems.editTask(task.id, { project: 'home' });
+    await expect(moving).rejects.toBeInstanceOf(AgentDeviceRefusedError);
+    await expect(moving).rejects.toThrow('An agent device moves tasks between its own projects only');
     for (const changes of [{ addLinks: ['Plan'] }, { removeLinks: ['Plan'] }]) {
       const linking = agent.workItems.editTask(task.id, changes);
       await expect(linking).rejects.toBeInstanceOf(AgentDeviceRefusedError);
