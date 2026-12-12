@@ -836,10 +836,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   showing the same work items. The project screen picks them from a group of buttons and adds (not at 20), renames,
   retypes, keeping the settings, and deletes them once confirmed (not the last one); View settings sets the filters,
   sorting and grouping. A board view keeps its columns and sorts the cards in each, moves landing beside the card shown
-  next to them; a table shows a row of its fields per work item, and a roadmap lists the work items by their dates until its timeline
-  comes. Each device opens a project on the view it showed last, never synced. Views are the project's records, with
-  their history; offline changes are settled as board columns are, the newer of two names numbered. An agent device
-  manages its projects' views but cannot delete one, and other devices reject an agent device's deletion. The CLI gains
+  next to them; a table shows a row of its fields per work item, and a roadmap draws them on a timeline (UC-68). Each
+  device opens a project on the view it showed last, never synced. Views are the project's records, with their history;
+  offline changes are settled as board columns are, the newer of two names numbered. An agent device manages its
+  projects' views but cannot delete one, and other devices reject an agent device's deletion. The CLI gains
   `mosaic view list|add|rename|type|edit|show|delete <project>`, with `--json` and a `--filter` syntax.
 - Working in a table (UC-67): a table view's Table columns picks its fields and their order, kept on the view and
   synced. The table is a grid worked by keyboard alone (arrow keys, Home, End, Enter or F2 to edit, Enter or Tab to
@@ -851,6 +851,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   reason or reopens it, each change said as the board says a move. A column's header sorts or filters the view by it,
   the view keeping it. A row being edited stays put and keeps what is typed when a sync arrives; once saved, the focus
   follows the row, or goes to the next one when it leaves the view.
+- Planning on a roadmap (UC-68): a roadmap view is a timeline of days with a line at today, a work item with a start and
+  a due date a bar, one due only a point (one with a start only a point at its start), and an issue project's
+  milestones markers with their issues under them, then those of no milestone; the undated ones are listed beside it.
+  A bar is dragged to move it, its ends to change one date, a point's start handle to give it a start, a marker to
+  change its milestone's due date, and an undated item onto a day to start there, due one zoom unit later less a day;
+  an end stops at the other. Each change keeps the due time and is the work item's, or milestone's, own edit, with its
+  history, a repeating task's rule following; a refusal puts the shape back and says why. The timeline zooms in weeks,
+  months or quarters by buttons, keys and Ctrl with the wheel, each device keeping a roadmap's zoom and place, and all
+  of it works by keyboard alone, as a grid whose shapes a screen reader names.
 - Restoring an issue from the Trash (UC-51 AF-04, AF-05): it goes back to its issue project, never to the Inbox. Its
   issue project in the Trash comes back with it, and the issue keeps its number; its project gone for good, the Trash
   asks for the issue project it goes into, where the next sync numbers it, and with no issue project left it says so
@@ -865,6 +874,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- A roadmap view ignores its grouping, as it does its sorting, in the app and in `mosaic view show`, keeping it for the
+  view given another type: an issue project's roadmap groups its issues by milestone (UC-68).
 - The task form and `mosaic task from-line` offer issue projects, where they make issues.
 - An agent device moving a task to a project it was not given is now refused naming the rule, exit 8
   (`agent-device-refused`), as moving an issue is: it said only that the project was not found (FR-CL-12).
