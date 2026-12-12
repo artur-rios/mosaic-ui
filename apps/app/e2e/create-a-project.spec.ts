@@ -46,7 +46,11 @@ async function fillProject(page: Page, kind: 'Normal project' | 'Issue project',
   await form.getByRole('radio', { name: kind, exact: true }).check();
   await form.getByLabel('Name', { exact: true }).fill(name);
   if (key !== undefined) {
-    await form.getByLabel('Key', { exact: true }).fill(key);
+    // The key suggested from the name comes a moment later: typed before it lands, the User's key would be written
+    // into it. Every name here has a letter, so a key is always suggested (or was typed in this form before).
+    const field = form.getByLabel('Key', { exact: true });
+    await expect(field).not.toHaveValue('');
+    await field.fill(key);
   }
 }
 
