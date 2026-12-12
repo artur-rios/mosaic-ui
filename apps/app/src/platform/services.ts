@@ -32,6 +32,8 @@ import {
   PomodoroSessions,
   ProjectContentKeys,
   Projects,
+  ProjectViews,
+  recordStoreLastViews,
   Today,
   WorkItems,
   RecordStoreContentKeyUploads,
@@ -237,6 +239,11 @@ export interface AppServices {
    * None without a server, as the work items.
    */
   readonly milestones: (() => Milestones) | null;
+  /**
+   * The projects' views (UC-66): listed, added, renamed, given another type, filtered, sorted, grouped and deleted, the
+   * one each project was last shown in kept on this device. None without a server, as the work items.
+   */
+  readonly views: (() => ProjectViews) | null;
   /**
    * The Today dashboard's lists (UC-38): the work items due today or overdue, those planned for today and the
    * suggestions (UC-39), and the recent and pinned notes. None without a server, as the projects and the notes.
@@ -551,6 +558,25 @@ export function createAppServices({
           workItems: () => vaultWorkItems,
           ...(vaultHistory === null ? {} : { history: vaultHistory }),
         });
+  // The projects' views (UC-66): synced as their project's records, each project opening here on the view last shown
+  // here, which this device keeps in its own records, never synced (FR-VW-08).
+  const vaultViews: ProjectViews | null =
+    sync === null || vaultWorkItems === null
+      ? null
+      : new ProjectViews({
+          items: syncItems,
+          sync,
+          keys: projectKeys,
+          projects: (): Projects => {
+            if (vaultProjects === null) {
+              throw new Error('The projects are not available here.');
+            }
+            return vaultProjects;
+          },
+          workItems: () => vaultWorkItems,
+          lastViews: recordStoreLastViews(recordStore),
+          ...(vaultHistory === null ? {} : { history: vaultHistory }),
+        });
   const vaultProjects: Projects | null =
     sync === null || vaultWorkItems === null || vaultMilestones === null
       ? null
@@ -560,6 +586,7 @@ export function createAppServices({
           keys: projectKeys,
           workItems: vaultWorkItems.board,
           projectWorkItems: joinProjectWorkItems(vaultWorkItems.project, vaultMilestones.project),
+          ...(vaultViews === null ? {} : { views: vaultViews }),
           ...(vaultHistory === null ? {} : { history: vaultHistory }),
         });
   // The issues' threads (UC-64): each comment this device writes is its own, signed and recorded in its history; the
@@ -765,6 +792,7 @@ export function createAppServices({
     workItems: vaultWorkItems === null ? null : () => vaultWorkItems,
     comments: vaultComments === null ? null : () => vaultComments,
     milestones: vaultMilestones === null ? null : () => vaultMilestones,
+    views: vaultViews === null ? null : () => vaultViews,
     today: vaultToday === null ? null : () => vaultToday,
     calendar: vaultCalendar === null ? null : () => vaultCalendar,
     subscriptions: vaultSubscriptions === null ? null : () => vaultSubscriptions,

@@ -3727,6 +3727,106 @@ describe('mosaic task (UC-32)', () => {
     },
   );
 
+  it('given view and its commands --help, when run, then they list their options, the filter syntax and examples (UC-66)', async () => {
+    // Act
+    const commands = ['list', 'add', 'rename', 'type', 'edit', 'show', 'delete'];
+    const group = await mosaic(['view', '--help']);
+    const helps = await Promise.all(commands.map((command) => mosaic(['view', command, '--help'])));
+
+    // Assert
+    expect([group, ...helps].map((result) => result.exitCode)).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
+    for (const command of commands) {
+      expect(group.stdout).toContain(command);
+    }
+    const [list, add, rename, type, edit, show, remove] = helps.map((result) => result.stdout);
+    expect(list).toContain('mosaic view list home');
+    expect(add).toContain('mosaic view add home --name "Due soon" --type list');
+    expect(rename).toContain('mosaic view rename home "Due soon" "This week"');
+    expect(type).toContain('mosaic view type home "Due soon" table');
+    expect(edit).toContain('--no-filter');
+    expect(edit).toContain('start:FROM..TO');
+    expect(edit).toContain('milestone:<m>,...|none');
+    expect(edit).toContain('mosaic view edit home "Due soon" --filter "state:open due:..2026-12-31" --sort due');
+    expect(show).toContain('mosaic view show app Sheet --json');
+    expect(remove).toContain('device is refused, exit 8');
+  });
+
+  it('given a project, when a view is added, edited, shown, renamed, retyped and deleted, then each says what it did and exits 0 (UC-66)', async () => {
+    // Arrange
+    const { services } = await projectServices();
+    await makeInbox(services, () => undefined);
+    await mosaic(['project', 'create', '--kind', 'normal', 'Home', '--key', 'home'], services);
+    await mosaic(['task', 'create', 'Paint', '--project', 'home', '--due', '2026-12-20', '--tag', 'home'], services);
+    await mosaic(['task', 'create', 'Shop', '--project', 'home'], services);
+
+    // Act
+    const added = await mosaic(['view', 'add', 'home', '--name', 'Due soon', '--type', 'list'], services);
+    const edited = await mosaic(
+      ['view', 'edit', 'home', 'due soon', '--filter', 'tag:home due:..2026-12-31', '--sort', 'due:desc', '--json'],
+      services,
+    );
+    const shown = await mosaic(['view', 'show', 'home', 'Due soon', '--json'], services);
+    const renamed = await mosaic(['view', 'rename', 'home', 'Due soon', 'This week'], services);
+    const retyped = await mosaic(['view', 'type', 'home', 'this week', 'table'], services);
+    const table = await mosaic(['view', 'show', 'home'], services);
+    const listed = await mosaic(['view', 'list', 'home'], services);
+    const deleted = await mosaic(['view', 'delete', 'home', 'This week'], services);
+    const left = await mosaic(['view', 'list', 'home', '--json'], services);
+
+    // Assert
+    expect(
+      [added, edited, shown, renamed, retyped, table, listed, deleted, left].map((result) => result.exitCode),
+    ).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    expect(added.stdout).toBe('Added the list view Due soon to Home (key home), and uploaded it.\n');
+    expect(JSON.parse(edited.stdout)).toMatchObject({
+      action: 'edited',
+      changed: true,
+      view: { filter: 'tag:home due:..2026-12-31', sorting: { field: 'due', direction: 'desc' } },
+    });
+    expect(JSON.parse(shown.stdout)).toMatchObject({
+      view: { name: 'Due soon', type: 'List' },
+      groups: [{ name: null, workItems: [{ title: 'Paint', dueDate: '2026-12-20' }] }],
+      undated: null,
+      fields: null,
+      count: 1,
+    });
+    expect(renamed.stdout).toBe('Renamed the view Due soon of Home (key home) to This week, and uploaded it.\n');
+    expect(retyped.stdout).toContain('is a table now, its filters, sorting and grouping kept');
+    expect(table.stdout).toContain('This week, a table of Home (key home): 1 work item');
+    expect(table.stdout).toContain(
+      '  Title  State  Column  Start  Due         Tags\n  Paint  open   To do   -      2026-12-20  home',
+    );
+    expect(listed.stdout).toMatch(
+      /This week \(filter tag:home due:\.\.2026-12-31; sorted by due desc\) {2}\(opens here\)\n$/u,
+    );
+    expect(deleted.stdout).toBe('Deleted the view This week of Home (key home), and uploaded it.\n');
+    expect(JSON.parse(left.stdout)).toMatchObject({ views: [{ name: 'Board', type: 'Board' }] });
+  });
+
+  it.each<[string, string[], string]>([
+    ['a name taken, ignoring case', ['view', 'add', 'home', '--name', 'BOARD', '--type', 'list'], 'view-name-taken'],
+    ['a type there is not', ['view', 'add', 'home', '--name', 'Kanban', '--type', 'kanban'], 'view-type-invalid'],
+    ['the last view deleted', ['view', 'delete', 'home', 'Board'], 'view-minimum-reached'],
+    ['a view no name names', ['view', 'show', 'home', 'Nope'], 'view-not-found'],
+    ['a filter key there is not', ['view', 'edit', 'home', 'Board', '--filter', 'colour:red'], 'usage'],
+    ['nothing to change', ['view', 'edit', 'home', 'Board'], 'usage'],
+  ])(
+    'given %s, when a view command runs with --json, then it fails as a usage error saying why (UC-66 AF-01 to AF-03)',
+    async (_case, argv, code) => {
+      // Arrange
+      const { services } = await projectServices();
+      await makeInbox(services, () => undefined);
+      await mosaic(['project', 'create', '--kind', 'normal', 'Home', '--key', 'home'], services);
+
+      // Act
+      const result = await mosaic([...argv, '--json'], services);
+
+      // Assert
+      expect(result.exitCode).toBe(EXIT_CODES.usage);
+      expect(JSON.parse(result.stderr)).toMatchObject({ error: { code } });
+    },
+  );
+
   it('given task move, done and reopen --help, when run, then they list their options and examples (UC-34)', async () => {
     // Act
     const group = await mosaic(['task', '--help']);

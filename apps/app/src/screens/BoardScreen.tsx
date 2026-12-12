@@ -19,6 +19,7 @@ import type { CommentsState } from '../stores/comments-store';
 import { createTaskEditStore, type TaskEditState } from '../stores/task-edit-store';
 import { createTaskStore, type TaskState } from '../stores/task-store';
 import { ProjectFormField } from './ProjectFormField';
+import { ArrangedItems, placeOfViewMove, ViewBar } from './ProjectViews';
 import { TaskDetail } from './TaskDetail';
 import { TaskCard, TaskForm, type CardMove } from './TaskForm';
 
@@ -51,40 +52,6 @@ function movedText(moved: TaskMoved): string {
     : moved.state === 'reopened'
       ? `${where} It is open again.`
       : where;
-}
-
-/** The place of a task moved by keyboard (UC-34, FR-TK-10): its column and its index among that column's other tasks. */
-export interface CardPlace {
-  columnId: string;
-  index: number;
-}
-
-/**
- * Where `move` takes the task `taskId`, from the board's `columns` and the tasks of each: up or down its column, or to
- * the same place in the column on either side, the last there when it holds fewer; null at an edge.
- */
-export function placeOfMove(
-  columns: readonly { id: string }[],
-  tasks: ReadonlyMap<string, readonly Task[]>,
-  taskId: string,
-  move: CardMove,
-): CardPlace | null {
-  const columnIndex = columns.findIndex((column) => (tasks.get(column.id) ?? []).some((task) => task.id === taskId));
-  const column = columns[columnIndex];
-  if (column === undefined) {
-    return null;
-  }
-  const inColumn = tasks.get(column.id) ?? [];
-  const at = inColumn.findIndex((task) => task.id === taskId);
-  if (move === 'up' || move === 'down') {
-    const index = move === 'up' ? at - 1 : at + 1;
-    return index < 0 || index >= inColumn.length ? null : { columnId: column.id, index };
-  }
-  const beside = columns[move === 'left' ? columnIndex - 1 : columnIndex + 1];
-  if (beside === undefined) {
-    return null;
-  }
-  return { columnId: beside.id, index: Math.min(at, (tasks.get(beside.id) ?? []).length) };
 }
 
 function workItemsText(count: number): string {
@@ -413,6 +380,10 @@ function BoardColumnItem({
   column,
   columns,
   index,
+  before,
+  after,
+  shown,
+  sorted,
   onOpenNote,
   onOpenTask,
   onMoveTask,
@@ -423,7 +394,16 @@ function BoardColumnItem({
   store: StoreApi<BoardState>;
   column: BoardColumn;
   columns: readonly BoardColumn[];
+  /** Its place among the board's columns, 0 for the first: where a column dropped on it goes. */
   index: number;
+  /** The place of the column shown before it, which Move left takes it to; null for the first shown. */
+  before: number | null;
+  /** The place of the column shown after it, which Move right takes it to; null for the last shown. */
+  after: number | null;
+  /** The cards the view shows in it (UC-66), filtered and sorted; all of them, in their places, when absent. */
+  shown?: readonly Task[];
+  /** Whether the view sorts the cards: one dropped on a card then goes to the column's end. */
+  sorted: boolean;
   onOpenNote?: (path: string) => void;
   onOpenTask?: (task: Task) => void;
   /** Moves a task by keyboard (UC-34); without it, its cards move by dragging and ticking only. */
@@ -440,7 +420,8 @@ function BoardColumnItem({
   const moveColumn = useStore(store, (state) => state.moveColumn);
   const removeColumn = useStore(store, (state) => state.removeColumn);
   const clearColumnProblem = useStore(store, (state) => state.clearColumnProblem);
-  const tasks = useStore(store, (state) => state.tasks.get(column.id));
+  const all = useStore(store, (state) => state.tasks.get(column.id));
+  const tasks = shown ?? all;
   const moveTask = useStore(store, (state) => state.moveTask);
   const setTaskDone = useStore(store, (state) => state.setTaskDone);
   const movingTask = useStore(store, (state) => state.movingTask);
@@ -516,16 +497,24 @@ function BoardColumnItem({
         <button
           type="button"
           aria-label={`Move ${column.name} left`}
-          disabled={changing || index === 0}
-          onClick={() => void moveColumn(column.id, index - 1)}
+          disabled={changing || before === null}
+          onClick={() => {
+            if (before !== null) {
+              void moveColumn(column.id, before);
+            }
+          }}
         >
           ←
         </button>
         <button
           type="button"
           aria-label={`Move ${column.name} right`}
-          disabled={changing || index === columns.length - 1}
-          onClick={() => void moveColumn(column.id, index + 1)}
+          disabled={changing || after === null}
+          onClick={() => {
+            if (after !== null) {
+              void moveColumn(column.id, after);
+            }
+          }}
         >
           →
         </button>
@@ -549,7 +538,11 @@ function BoardColumnItem({
       </div>
       {form === 'remove' ? <RemoveColumnForm store={store} column={column} columns={columns} onDone={close} /> : null}
       {tasks === undefined || tasks.length === 0 ? (
-        <p className="board-empty">{workItemsText(column.workItems)}</p>
+        <p className="board-empty">
+          {shown !== undefined && column.workItems > 0
+            ? 'No work items in this view.'
+            : workItemsText(column.workItems)}
+        </p>
       ) : (
         <ul aria-label={`Tasks in ${column.name}`} className="board-cards">
           {tasks.map((task) => (
@@ -572,11 +565,17 @@ function BoardColumnItem({
                 if (dragged === task.id) {
                   return;
                 }
-                // Before the card dropped on, or after it when dropped on its lower half.
+                // A view sorting the cards keeps its order: the card goes to the column's end (UC-66).
+                if (sorted) {
+                  void moveTask(dragged, column.id);
+                  return;
+                }
+                // Before the card dropped on, or after it when dropped on its lower half, among all the column's
+                // cards, a view's filter hiding some.
                 const box = event.currentTarget.getBoundingClientRect();
-                const after = event.clientY > box.top + box.height / 2;
-                const others = tasks.filter((each) => each.id !== dragged);
-                void moveTask(dragged, column.id, others.findIndex((each) => each.id === task.id) + (after ? 1 : 0));
+                const below = event.clientY > box.top + box.height / 2;
+                const others = (all ?? []).filter((each) => each.id !== dragged);
+                void moveTask(dragged, column.id, others.findIndex((each) => each.id === task.id) + (below ? 1 : 0));
               }}
             >
               <TaskCard
@@ -674,15 +673,28 @@ export function BoardScreen({
   const taskMoved = useStore(store, (state) => state.taskMoved);
   const moveProblem = useStore(store, (state) => state.moveProblem);
   const planProblem = useStore(store, (state) => state.planProblem);
+  const activeView = useStore(store, (state) => state.activeView);
+  const arranged = useStore(store, (state) => state.arranged);
+  const movingTask = useStore(store, (state) => state.movingTask);
+  const planningTask = useStore(store, (state) => state.planningTask);
+  const focusCounts = useStore(store, (state) => state.focusCounts);
+  const setTaskDone = useStore(store, (state) => state.setTaskDone);
+  const setTaskPlanned = useStore(store, (state) => state.setTaskPlanned);
   // What each card offers for today (UC-39) goes by today on the device's calendar, read at each showing.
   const today = localDate(new Date());
   const [focus, setFocus] = useState<{ taskId: string; count: number } | null>(null);
   const moveHint = useId();
 
+  // A board view's columns and cards as it shows them (UC-66 step 3): those its filter names, each card it matches, in
+  // its order; the board whole without a view.
+  const boardView = arranged?.type === 'Board' ? arranged : null;
+  const shownTasks =
+    boardView === null ? null : new Map(boardView.groups.map((group) => [group.key, group.tasks as readonly Task[]]));
+
   /** Moves `task` by keyboard (UC-34, FR-TK-10), then gives its card the focus back, wherever it went. */
-  async function moveByKey(task: Task, move: CardMove) {
-    const { board: shown, tasks, moveTask } = store.getState();
-    const place = placeOfMove(shown?.columns ?? [], tasks, task.id, move);
+  async function moveByKey(task: Task, move: CardMove, columns: readonly { id: string }[]) {
+    const { tasks: all, moveTask } = store.getState();
+    const place = placeOfViewMove(columns, shownTasks ?? all, all, task.id, move, boardView?.sorted ?? false);
     if (place !== null && (await moveTask(task.id, place.columnId, place.index))) {
       setFocus((before) => ({ taskId: task.id, count: (before?.count ?? 0) + 1 }));
     }
@@ -739,6 +751,14 @@ export function BoardScreen({
     return <p role="status">Reading the board…</p>;
   }
   const { project, view, columns } = board;
+  const shownColumns =
+    boardView === null
+      ? columns
+      : columns.filter((column) => boardView.groups.some((group) => group.key === column.id));
+  const placeOf = (columnId: string | undefined) =>
+    columnId === undefined ? null : columns.findIndex((column) => column.id === columnId);
+  const onOpenTask =
+    taskEditStore === undefined ? undefined : (task: Task) => void taskEditStore.getState().open(task.id);
   return (
     <section aria-labelledby="board-heading" className="board">
       <h1 id="board-heading">{project.name}</h1>
@@ -839,7 +859,8 @@ export function BoardScreen({
           </button>
         </div>
       )}
-      {columns.length < MAX_BOARD_COLUMNS ? (
+      <ViewBar store={store} project={project} columns={columns} />
+      {activeView !== null && activeView.type !== 'Board' ? null : columns.length < MAX_BOARD_COLUMNS ? (
         adding ? (
           <ColumnNameForm
             store={store}
@@ -876,28 +897,53 @@ export function BoardScreen({
           {movedText(taskMoved)}
         </p>
       )}
-      <p id={moveHint} className="visually-hidden">
-        Alt and the arrow keys move a focused card: up and down its column, left and right to the columns beside.
-      </p>
-      <ol aria-label={view?.name ?? 'Board'} className="board-columns">
-        {columns.map((column, index) => (
-          <BoardColumnItem
-            key={column.id}
-            store={store}
-            column={column}
-            columns={columns}
-            index={index}
-            focus={focus}
-            today={today}
-            moveHint={moveHint}
-            onMoveTask={(task, move) => void moveByKey(task, move)}
-            {...(onOpenNote === undefined ? {} : { onOpenNote })}
-            {...(taskEditStore === undefined
-              ? {}
-              : { onOpenTask: (task: Task) => void taskEditStore.getState().open(task.id) })}
-          />
-        ))}
-      </ol>
+      {activeView !== null && arranged !== null && arranged.type !== 'Board' ? (
+        <ArrangedItems
+          view={activeView}
+          arranged={arranged}
+          project={project}
+          columns={columns}
+          actions={{
+            onSetDone: (task, done) => void setTaskDone(task.id, done),
+            onSetPlanned: (task, planned) => void setTaskPlanned(task.id, planned),
+            busy: movingTask,
+            planBusy: planningTask,
+            focusCounts,
+            today,
+            ...(onOpenTask === undefined ? {} : { onOpenTask }),
+            ...(onOpenNote === undefined ? {} : { onOpenNote }),
+          }}
+        />
+      ) : (
+        <>
+          <p id={moveHint} className="visually-hidden">
+            {boardView?.sorted === true
+              ? 'Alt and the left and right arrow keys move a focused card to the columns beside: this view sorts the cards.'
+              : 'Alt and the arrow keys move a focused card: up and down its column, left and right to the columns beside.'}
+          </p>
+          <ol aria-label={activeView?.name ?? view?.name ?? 'Board'} className="board-columns">
+            {shownColumns.map((column, at) => (
+              <BoardColumnItem
+                key={column.id}
+                store={store}
+                column={column}
+                columns={columns}
+                index={placeOf(column.id) ?? at}
+                before={placeOf(shownColumns[at - 1]?.id)}
+                after={placeOf(shownColumns[at + 1]?.id)}
+                sorted={boardView?.sorted ?? false}
+                focus={focus}
+                today={today}
+                moveHint={moveHint}
+                onMoveTask={(task, move) => void moveByKey(task, move, shownColumns)}
+                {...(shownTasks === null ? {} : { shown: shownTasks.get(column.id) ?? [] })}
+                {...(onOpenNote === undefined ? {} : { onOpenNote })}
+                {...(onOpenTask === undefined ? {} : { onOpenTask })}
+              />
+            ))}
+          </ol>
+        </>
+      )}
       {taskEditStore === undefined || !editing ? null : (
         <TaskDetail
           store={taskEditStore}

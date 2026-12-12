@@ -225,6 +225,27 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   the due tasks; a milestone without open issues is left out (the owner's decision of 2026-12-12). An agent device
   creates, edits, closes and reopens its projects' milestones, never deletes one, and other devices reject, and report
   among the rejected changes, an agent device's deletion.
+- Views (UC-66, FR-VW-01 to FR-VW-09, FR-TK-09): a project has 1 to 20 views, its Board first, picked from the Views
+  buttons above its work items, the one shown pressed. Each is a list, a table, a board or a roadmap with a name (1 to
+  50 characters, none of the project's other views' ignoring case, refused under the field otherwise, AF-03), filters,
+  a sorting and a grouping; every view shows the same work items. New view adds one after the others (not offered at 20,
+  AF-01), Rename view and Change view type keep its settings (FR-VW-04), and Delete view deletes it once confirmed, its
+  work items staying (not offered at the last one, AF-02). View settings set its filters, by state (open, done or
+  closed), column, tag (an issue's labels), milestone (an issue project's, or none), start and due date ranges and text
+  in the title or description, any value of a filter matching and every filter set required; its sorting, by title,
+  start date, due date or creation, ascending or descending, work items without the date last; and its grouping, by
+  column, state or milestone. A board keeps its columns, those its filter names only, and sorts the cards in each: a card
+  dragged onto another or moved by keyboard lands next to the card it was shown beside, and a sorted board takes cards
+  only to a column's end. A list shows the cards in order, under each group when grouped; a table shows a row per work
+  item of its fields (title, state, column, start, due and tags, an issue project's number and milestone too; read only,
+  UC-67 edits them); a roadmap lists the dated work items by their dates, the others apart, until its timeline comes. A
+  project opens on the view last shown on this device, or its first: which one is this device's own setting, never
+  synced (FR-VW-08). Views come in the order they were added: they cannot be reordered yet. A view is a record of the
+  project, encrypted with its key, each field merged on its own, with its history; offline changes are settled by a full
+  device at the next sync as board columns are (UC-30): two views of one name keep both, the newer numbered
+  (`Due soon 2`), a project left with none gets back the one deleted last, and one with more than 20 keeps them all,
+  New view not offered until it has fewer. An agent device adds, renames, retypes and edits its projects' views but deletes none, and
+  other devices reject, and report among the rejected changes, an agent device's deletion of a view.
 - Item history (FR-HI-01, the owner's decision of 2026-12-12): every change made on a device to a task, an issue, a
   project or a view, its creation included, is a history entry of its own: the item, the device, the time and each
   changed field's old and new values (a tag, link or subtask line being a field of its own), signed by the device with
@@ -560,6 +581,13 @@ mosaic milestone close app "Beta 1"
 mosaic milestone reopen app "Beta 1"
 mosaic milestone delete app "Beta 1"
 mosaic issue edit app#12 --milestone "Beta 1"
+mosaic view list home
+mosaic view add home --name "Due soon" --type list
+mosaic view edit home "Due soon" --filter "state:open due:..2026-12-31" --sort due
+mosaic view show home "Due soon" --json
+mosaic view type home "Due soon" table
+mosaic view rename home "Due soon" "This week"
+mosaic view delete home "This week"
 mosaic trash restore "Fix the login" --project web
 mosaic task delete 3f2a
 mosaic today
@@ -964,6 +992,36 @@ issues, the Trash's included (`--json`: `{"milestone","trashedAt","issues","sync
 cleared from); restored, it is on none of them. Unreachable, a change waits on this device with a `sync-pending`
 warning. An agent device lists, creates, edits, closes and reopens its projects' milestones, and its `delete` is refused
 naming the rule (exit 8, `agent-device-refused`).
+
+`mosaic view list <project>` lists a project's views after one sync, as the app does (UC-66): each with the first 8
+characters of its id, its type, its name, its filter, sorting and grouping, and `(opens here)` on the one the project
+opens on on this device, the one last shown here with `mosaic view show`, or the first (`--json`: `{"project","views":
+[{"id","project","name","type","position","filter","filters","sorting","grouping","columns"}],"opening"}`). `mosaic view
+add <project> --name <name> --type list|table|board|roadmap` adds one after the others, with no filter, sorting or
+grouping. `mosaic view rename <project> <view> <new-name>` and `mosaic view type <project> <view> <type>` keep its
+settings. `mosaic view edit <project> <view>` sets its `--filter <expression>` (replacing its filters) or `--no-filter`,
+`--sort <field>[:asc|desc]` (`title`, `start`, `due` or `created`; `none` for the board's order), `--group column|state|
+milestone|none`, and a table's `--columns <fields>` (of `title`, `number`, `state`, `column`, `start`, `due`, `tags`,
+`milestone` and `estimate`, in order; `default` for its kind's); nothing given exits 2. Each syncs once first and once
+after (`--json`: `{"view","action":"added"|"renamed"|"retyped"|"edited","changed","previous","synced"}`). The filter is
+terms separated by spaces, each `key:value`, values separated by commas and quoted when they hold a space or a comma,
+words without a key being text: `state:open` or `state:done` (`closed` too), `column:<name>,...` (names ignoring case),
+`tag:<tag>,...` (`label:` too, ignoring case), `milestone:<title or id>,...` or `milestone:none` (issue projects),
+`start:FROM..TO` and `due:FROM..TO` (`YYYY-MM-DD`, either end left out, or one day), and `text:<words>` (in the title or
+description, ignoring case): any value of a key matches, and every key given must (`--filter 'state:open column:"In
+progress",Review tag:urgent due:..2026-12-31 login'`). `mosaic view show <project> [<view>]` prints the project's work
+items as the view shows them, the one it opens on here when none is named, which it opens on next: a list's in order,
+a board's under each of its columns, a table's as a table of its fields, a roadmap's dated ones by their dates and the
+others apart, each under its group when grouped (`--json`: `{"view","groups":[{"name","workItems"}],"undated","fields",
+"count"}`, each work item as `mosaic task list --json` gives it). `mosaic view delete <project> <view>` deletes it, its
+work items staying (`--json`: `{"view","deletedAt","synced"}`). `<view>` is its name, in any case, or its id or the
+start of it (`view-not-found`, `view-ambiguous`: exit 2). A name empty, over 50 characters or another view's of the
+project ignoring case exits 2 (`view-name-required`, `view-name-too-long`, `view-name-taken`), and so do a type there is
+not (`view-type-invalid`), a 21st view (`view-limit-reached`), deleting the last one (`view-minimum-reached`), a filter
+the syntax does not take, a column the board has not (`column-not-found`), a milestone the project has not
+(`milestone-not-found`), and a date that is no day (`view-setting-invalid`). Unreachable, a change waits on this device
+with a `sync-pending` warning. An agent device lists, shows, adds, renames, retypes and edits its projects' views, and
+its `delete` is refused naming the rule (exit 8, `agent-device-refused`).
 
 `mosaic task show <task>`, `mosaic task edit <task>`, `mosaic task subtask ...` and `mosaic task delete <task>` change a
 task as the app does (UC-33). `<task>` is its id, or the start of it that no other task shares, in any case: `mosaic

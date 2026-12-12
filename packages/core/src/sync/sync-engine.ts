@@ -33,6 +33,7 @@ import {
   readRecordProject,
   WORK_ITEM_KIND,
   MILESTONE_KIND,
+  VIEW_KIND,
 } from '../projects/project-records';
 import { freeEntryName } from '../notes/entry-names';
 import { decryptItem, encryptItem, encryptedItemSize, ItemUnreadableError, type ItemPlaintext } from './item-envelope';
@@ -48,6 +49,7 @@ import {
   checkComment,
   checkHistoryEntry,
   checkProjectChange,
+  checkViewChange,
   checkRevision,
   checkWorkItemLinks,
   checkWorkItemProject,
@@ -1184,6 +1186,14 @@ export class SyncEngine {
           devices.devices,
           devices.removedSigners,
         ) ??
+        checkViewChange(
+          revision,
+          plaintext.kind,
+          plaintext.body,
+          baseBodyOf(revision, local),
+          devices.devices,
+          devices.removedSigners,
+        ) ??
         (await checkHistoryEntry(
           revision,
           plaintext.kind,
@@ -1211,7 +1221,7 @@ export class SyncEngine {
    */
   private async projectKeyOf(plaintext: ItemPlaintext): Promise<string | null> {
     const projectId =
-      plaintext.kind === WORK_ITEM_KIND || plaintext.kind === MILESTONE_KIND
+      plaintext.kind === WORK_ITEM_KIND || plaintext.kind === MILESTONE_KIND || plaintext.kind === VIEW_KIND
         ? holdingProject(plaintext.kind, plaintext.body)
         : null;
     if (projectId === null) {

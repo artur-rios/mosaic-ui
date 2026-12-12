@@ -10,6 +10,7 @@ import {
   checkHistoryEntry,
   checkProjectChange,
   checkRevision,
+  checkViewChange,
   checkWorkItemLinks,
   checkWorkItemProject,
 } from './revision-check';
@@ -253,13 +254,31 @@ describe('checkWorkItemProject (UC-32, the System Requirements Document §7)', (
 
   it.each<[string, 'Full' | 'Agent', string]>([
     ["a full device's work item naming a project under another key", 'Full', 'work-item'],
-    ["an agent device's other record", 'Agent', 'view'],
+    ["an agent device's other record", 'Agent', 'comment'],
   ])("given %s, when checked, then it is not this check's to refuse", async (_case, kind, itemKind) => {
     const signer = await device(kind, kind === 'Agent' ? [PROJECT_KEY] : null);
     const signed = await revision(signer, { contentKeyId: PROJECT_KEY });
 
     expect(checkWorkItemProject(signed, itemKind, PERSONAL_KEY, [signer.listed])).toBeNull();
   });
+
+  it.each([
+    ['naming a project under the revision’s key', PROJECT_KEY, null],
+    [
+      'naming a project under another key, such as the Inbox it was not given',
+      OTHER_PROJECT_KEY,
+      'agent-outside-projects',
+    ],
+    ['naming a project this device does not hold', null, 'agent-outside-projects'],
+  ])(
+    "given an agent device's view %s, when checked, then it is held to its projects as a work item is (UC-66, §7)",
+    async (_case, projectKey, rejection) => {
+      const agent = await device('Agent', [PROJECT_KEY]);
+      const created = await revision(agent, { contentKeyId: PROJECT_KEY, baseRevision: null });
+
+      expect(checkWorkItemProject(created, 'view', projectKey, [agent.listed])).toBe(rejection);
+    },
+  );
   it.each([
     ['naming a project under the revision’s key', PROJECT_KEY, null],
     ['naming a project under another key', OTHER_PROJECT_KEY, 'agent-outside-projects'],
@@ -335,6 +354,51 @@ describe('checkWorkItemLinks (UC-32 AF-06, UC-33, the System Requirements Docume
     const base = kind === 'Agent' && itemKind === 'work-item' ? undefined : body({});
 
     expect(checkWorkItemLinks(changed, itemKind, body({ [`link:${NOTE}`]: true }), base, [signer.listed])).toBeNull();
+  });
+});
+
+describe('checkViewChange (UC-66 AF-04, the System Requirements Document §7)', () => {
+  const body = (fields: Record<string, unknown>) =>
+    new TextEncoder().encode(
+      JSON.stringify({
+        format: 1,
+        fields: Object.fromEntries(Object.entries(fields).map(([name, v]) => [name, { v, t: 1 }])),
+      }),
+    );
+  const view = (removedAt: number | null) =>
+    body({ project: 'p', name: 'Due soon', type: 'List', position: 1, removedAt });
+
+  it("given an agent device's change keeping a view as its base had it, when checked, then it is accepted", async () => {
+    const agent = await device('Agent', [PROJECT_KEY]);
+    const changed = await revision(agent, { contentKeyId: PROJECT_KEY });
+
+    expect(checkViewChange(changed, 'view', view(null), view(null), [agent.listed])).toBeNull();
+    expect(checkViewChange(changed, 'view', view(5), view(5), [agent.listed])).toBeNull();
+  });
+
+  it.each([
+    ['deleting a view', view(null), view(9)],
+    ['bringing a deleted view back', view(9), view(null)],
+    ['making a view deleted', null, view(9)],
+  ])("given an agent device's change %s, when checked, then it is rejected as a deletion", async (_case, base, now) => {
+    const agent = await device('Agent', [PROJECT_KEY]);
+    const changed = await revision(agent, {
+      contentKeyId: PROJECT_KEY,
+      ...(base === null ? { baseRevision: null } : {}),
+    });
+
+    expect(checkViewChange(changed, 'view', now, base, [agent.listed])).toBe('agent-deletion');
+  });
+
+  it.each<[string, 'Full' | 'Agent', string, Uint8Array | null | undefined]>([
+    ["a full device's deletion of a view", 'Full', 'view', view(null)],
+    ["an agent device's change whose base this device does not hold", 'Agent', 'view', undefined],
+    ["an agent device's other record", 'Agent', 'work-item', view(null)],
+  ])("given %s, when checked, then it is not this check's to refuse", async (_case, kind, itemKind, base) => {
+    const signer = await device(kind, kind === 'Agent' ? [PROJECT_KEY] : null);
+    const changed = await revision(signer, { contentKeyId: PROJECT_KEY });
+
+    expect(checkViewChange(changed, itemKind, view(9), base, [signer.listed])).toBeNull();
   });
 });
 
