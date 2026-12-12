@@ -12,7 +12,9 @@ import { assertBuilt, mosaic, temporaryFolders } from '../mosaic';
 // CLI lists them with `mosaic trash list`, each with its deletion date and days left, and restores both with `mosaic
 // trash restore`, one by its path and one by its id, each syncing once; the first CLI finds them back in its vault
 // folder after its sync, found by search again, its Trash area empty. A name taken since comes back numbered (AF-01). A
-// CLI holding an agent device's keys is refused. Neither prints a note's text.
+// CLI holding an agent device's keys is refused. Neither prints a note's text. An issue whose issue project is in the
+// Trash brings it back with it, keeping its number (AF-04); one whose project is gone for good needs --project, without
+// which it fails naming it (FR-CL-10), and is numbered in the issue project it goes into (AF-05).
 
 const PASSPHRASE = 'a long and quiet river at night';
 const PASSWORD = 'correct horse battery';
@@ -148,6 +150,73 @@ test('given a note deleted and another made at its path since, when restored, th
     expect(await filesIn(cli.vault)).toEqual(['Plan 1.md', 'Plan.md']);
     expect(await readFile(join(cli.vault, 'Plan 1.md'), 'utf8')).toBe('the old plan\n');
   }
+});
+
+test('given an issue deleted on one CLI, then its project, when the other restores it, then the project comes back with it; its project gone for good, it needs --project and is numbered there (AF-04, AF-05)', async () => {
+  // Arrange
+  const email = `known.${randomUUID()}@example.com`;
+  await syncingDevice(email, PASSPHRASE, 'create');
+  const one = await cliOf(email);
+  const two = await cliOf(email);
+  for (const [name, key] of [
+    ['Mosaic app', 'app'],
+    ['Mosaic web', 'web'],
+  ] as const) {
+    expect((await one.run(['project', 'create', '--kind', 'issue', name, '--key', key])).exitCode).toBe(0);
+  }
+  const created = await one.run(['issue', 'create', 'app', '--title', 'Fix the login']);
+  const { id, reference } = (JSON.parse(created.stdout) as { workItem: { id: string; reference: string } }).workItem;
+  expect(reference).toBe('app#1');
+  const deleteIssueAndProject = async () => {
+    expect((await one.run(['task', 'delete', id])).exitCode).toBe(0);
+    expect((await one.run(['project', 'delete', 'app', '--yes'])).exitCode).toBe(0);
+  };
+  const entryOf = async () =>
+    (
+      JSON.parse((await two.run(['trash', 'list'])).stdout) as {
+        entries: { id: string; task?: { issue: boolean; withProject: boolean; needsProject: boolean } }[];
+      }
+    ).entries.find((entry) => entry.id === id);
+  await deleteIssueAndProject();
+
+  // Act: its project in the Trash (AF-04).
+  const withProject = await entryOf();
+  const restored = await two.run(['trash', 'restore', id]);
+
+  // Assert
+  expect(withProject?.task).toMatchObject({ issue: true, withProject: true, needsProject: false });
+  expect(restored.exitCode).toBe(0);
+  expect(JSON.parse(restored.stdout)).toMatchObject({
+    task: { project: { key: 'app' }, issue: true, projectRestored: true, moved: false, reference: 'app#1' },
+    synced: true,
+  });
+  expect(JSON.parse((await one.run(['issue', 'show', 'app#1'])).stdout)).toMatchObject({
+    issue: { id, title: 'Fix the login' },
+  });
+
+  // Act: its project gone for good (AF-05).
+  await deleteIssueAndProject();
+  expect((await one.run(['trash', 'delete', 'Mosaic app', '--yes'])).exitCode).toBe(0);
+  const needsProject = await entryOf();
+  const without = await two.run(['trash', 'restore', id]);
+  const into = await two.run(['trash', 'restore', id, '--project', 'web']);
+
+  // Assert
+  expect(needsProject?.task).toMatchObject({ issue: true, withProject: false, needsProject: true });
+  expect(without.exitCode).toBe(2);
+  const refusal = JSON.parse(without.stderr.trim().split('\n').at(-1) ?? '{}') as {
+    error: { code: string; message: string };
+  };
+  expect(refusal.error.code).toBe('issue-project-needed');
+  expect(refusal.error.message).toContain('--project <issue-project-key>');
+  expect(into.exitCode).toBe(0);
+  expect(JSON.parse(into.stdout)).toMatchObject({
+    task: { project: { key: 'web' }, issue: true, projectRestored: false, moved: true, reference: 'web#1' },
+    synced: true,
+  });
+  expect(JSON.parse((await one.run(['issue', 'show', 'web#1'])).stdout)).toMatchObject({
+    issue: { id, title: 'Fix the login' },
+  });
 });
 
 test('given a CLI holding an agent device keys, when it lists or restores the Trash, then it is refused and exits 8', async () => {
