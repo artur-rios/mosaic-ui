@@ -836,11 +836,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   showing the same work items. The project screen picks them from a group of buttons and adds (not at 20), renames,
   retypes, keeping the settings, and deletes them once confirmed (not the last one); View settings sets the filters,
   sorting and grouping. A board view keeps its columns and sorts the cards in each, moves landing beside the card shown
-  next to them; a table is read only until UC-67, and a roadmap lists the work items by their dates until its timeline
+  next to them; a table shows a row of its fields per work item, and a roadmap lists the work items by their dates until its timeline
   comes. Each device opens a project on the view it showed last, never synced. Views are the project's records, with
   their history; offline changes are settled as board columns are, the newer of two names numbered. An agent device
   manages its projects' views but cannot delete one, and other devices reject an agent device's deletion. The CLI gains
   `mosaic view list|add|rename|type|edit|show|delete <project>`, with `--json` and a `--filter` syntax.
+- Working in a table (UC-67): a table view's Table columns picks its fields and their order, kept on the view and
+  synced. The table is a grid worked by keyboard alone (arrow keys, Home, End, Enter or F2 to edit, Enter or Tab to
+  save, Escape to give up), its column and row headers named to screen readers. The title, dates and due time, column,
+  tags or labels, an issue's milestone and the estimate are edited in their cells, each save the same edit as the work
+  item's detail, or the board's move for the column, so a task moved to the last column is done and an issue closed; a
+  refused value keeps the old one and says why, linked to the cell. A column's header sorts or filters the view by it,
+  the view keeping it. A row being edited stays put and keeps what is typed when a sync arrives; once saved, the focus
+  follows the row, or goes to the next one when it leaves the view.
 - Restoring an issue from the Trash (UC-51 AF-04, AF-05): it goes back to its issue project, never to the Inbox. Its
   issue project in the Trash comes back with it, and the issue keeps its number; its project gone for good, the Trash
   asks for the issue project it goes into, where the next sync numbers it, and with no issue project left it says so

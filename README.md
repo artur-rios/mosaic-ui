@@ -237,15 +237,39 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   column, state or milestone. A board keeps its columns, those its filter names only, and sorts the cards in each: a card
   dragged onto another or moved by keyboard lands next to the card it was shown beside, and a sorted board takes cards
   only to a column's end. A list shows the cards in order, under each group when grouped; a table shows a row per work
-  item of its fields (title, state, column, start, due and tags, an issue project's number and milestone too; read only,
-  UC-67 edits them); a roadmap lists the dated work items by their dates, the others apart, until its timeline comes. A
-  project opens on the view last shown on this device, or its first: which one is this device's own setting, never
-  synced (FR-VW-08). Views come in the order they were added: they cannot be reordered yet. A view is a record of the
-  project, encrypted with its key, each field merged on its own, with its history; offline changes are settled by a full
-  device at the next sync as board columns are (UC-30): two views of one name keep both, the newer numbered
+  item of its fields (title, state, column, start, due and tags, an issue project's number and milestone too; edited in
+  place, as the next item says); a roadmap lists the dated work items by their dates, the others apart, until its
+  timeline comes. A project opens on the view last shown on this device, or its first: which one is this device's own
+  setting, never synced (FR-VW-08). Views come in the order they were added: they cannot be reordered yet. A view is a
+  record of the project, encrypted with its key, each field merged on its own, with its history; offline changes are
+  settled by a full device at the next sync as board columns are (UC-30): two views of one name keep both, the newer numbered
   (`Due soon 2`), a project left with none gets back the one deleted last, and one with more than 20 keeps them all,
   New view not offered until it has fewer. An agent device adds, renames, retypes and edits its projects' views but deletes none, and
   other devices reject, and report among the rejected changes, an agent device's deletion of a view.
+- Working in a table (UC-67, FR-VW-05, FR-VW-06): a table view's Table columns lists its fields in order, each moved
+  left or right or removed (the last one stays), adds any field it does not show at its end (title, number, state,
+  column, start, due, tags, milestone, estimate: those `mosaic view edit --columns` takes), and Default columns takes
+  back its project kind's; each change is one of the view, with its history, synced. The table is a grid, as WAI-ARIA's
+  grid practice has it, worked by keyboard alone (AF-03): Tab enters it at the cell focused last, the arrow keys move
+  between the cells, Home and End along a row, Ctrl+Home and Ctrl+End to the first and last cell; Enter or F2 edits the
+  cell focused, Enter saves (Tab and Shift+Tab save and go to the cell after or before), Escape gives the edit up, and
+  leaving the cell saves it. Each column and row has its header, so a screen reader names them. The title, the start
+  date, the due date and time, the column, the tags (an issue's labels), an issue's milestone (its project's open ones,
+  or the closed one it has) and the estimate are edited in their cells; the number and the state are read only, the
+  state following the column. A cell saves the very edit the work item's detail makes, only its field written, checked
+  and recorded in the item's history as there; its column moves the work item to the end of that column as the board
+  does, so a task moved into the last column is done (UC-34) and an issue closed as completed (UC-63), the move said.
+  A value refused keeps the old one, and the reason, the detail's own words, is announced and linked to the cell
+  (AF-01).
+  A column's header (Title, State, Column, Start, Due, Tags, an issue project's Milestone) opens its menu: sorting by it
+  ascending or descending, or not at all (title, start and due), and its filter set or cleared, both the view's own
+  sorting and filters, kept on it and synced (AF-02); the header says it is sorted (`aria-sort`) or filtered. While a
+  cell is edited its rows stay where they were, and a sync arriving meanwhile changes the other cells but keeps what is
+  typed, as the detail does (an untouched cell shows the new value); once saved, the row takes its place in the view's
+  order, the focus following it, or, when it no longer matches the view's filters, which is said, going to the row that
+  took its place. Each row's Open opens the work item's detail. The CLI needs no command of its own: its
+  `mosaic view edit --columns` sets a table's columns, and its `mosaic task edit`, `mosaic issue edit` and
+  `mosaic task move` edit what a cell does.
 - Item history (FR-HI-01, the owner's decision of 2026-12-12): every change made on a device to a task, an issue, a
   project or a view, its creation included, is a history entry of its own: the item, the device, the time and each
   changed field's old and new values (a tag, link or subtask line being a field of its own), signed by the device with
