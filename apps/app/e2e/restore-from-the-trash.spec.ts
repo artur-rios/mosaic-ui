@@ -209,7 +209,8 @@ test('given an issue deleted, then its issue project, when it is restored, then 
   await expect(entry).toContainText('its issue project gone: restored into an issue project you pick');
   await entry.getByRole('button', { name: 'Restore Fix the login', exact: true }).click();
   const pick = page.getByRole('dialog', { name: 'Restore “Fix the login” into an issue project', exact: true });
-  await expect(pick.getByLabel('Issue project', { exact: true }).getByRole('option')).toHaveText(['Mosaic web (web)']);
+  const choice = pick.getByRole('combobox', { name: 'Issue project', exact: true });
+  await expect(choice.getByRole('option')).toHaveText(['Mosaic web (web)']);
   await pick.getByRole('button', { name: 'Restore', exact: true }).click();
 
   // Assert: it is at the end of Mosaic web's first column, numbered there by its sync.
