@@ -5,6 +5,7 @@ import { writeFieldRecord } from '../sync/field-merge';
 import {
   canonicalJson,
   fieldChanges,
+  historyCutoff,
   historySigningInput,
   readHistoryEntry,
   signHistoryEntry,
@@ -168,6 +169,36 @@ describe('history entry signature', () => {
     expect(await verifyHistoryEntry(device.publicKey, { ...ENTRY, signature: new Uint8Array(3) })).toBe(false);
   });
 
+  it('given an undo naming the entry it undoes, when its signing input is made, then it names that entry last, marked', () => {
+    // Arrange
+    const comment = { ...ENTRY, workItem: '7a1e0c3b-2d4f-4e6a-8b9c-0d1e2f3a4b5c' };
+    const undoes = '9f8e7d6c-5b4a-4321-8fed-cba987654321';
+
+    // Act
+    const plain = new TextDecoder().decode(historySigningInput({ ...ENTRY, undoes }));
+    const onComment = new TextDecoder().decode(historySigningInput({ ...comment, undoes }));
+
+    // Assert
+    expect(plain).toBe(`${new TextDecoder().decode(historySigningInput(ENTRY))}\nundoes:${undoes}`);
+    expect(onComment).toBe(`${new TextDecoder().decode(historySigningInput(comment))}\nundoes:${undoes}`);
+  });
+
+  it('given an undo, when it is written, read back and changed, then it keeps the entry it undoes under the signature', async () => {
+    // Arrange
+    const device = await signingKeys();
+    const entry = { ...ENTRY, undoes: '9f8e7d6c-5b4a-4321-8fed-cba987654321' };
+    const signature = await signHistoryEntry(device.privateKey, entry);
+
+    // Act
+    const read = readHistoryEntry(entry.id, writeHistoryEntry({ ...entry, signature }));
+
+    // Assert
+    expect(read).toEqual({ ...entry, signature });
+    expect(read === null ? false : await verifyHistoryEntry(device.publicKey, read)).toBe(true);
+    expect(await verifyHistoryEntry(device.publicKey, { ...entry, undoes: 'another', signature })).toBe(false);
+    expect(await verifyHistoryEntry(device.publicKey, { ...ENTRY, signature })).toBe(false);
+  });
+
   it.each([
     ['a body that is no record', new TextEncoder().encode('not json')],
     ['another format', writeFieldRecord({ format: 2, fields: { item: { v: 'i', t: 1 } } })],
@@ -181,7 +212,27 @@ describe('history entry signature', () => {
       'a work item that is no text',
       record({ item: 'i', device: 'd', at: 1, changes: {}, signature: 'AA==', workItem: 3 }),
     ],
+    [
+      'an undone entry that is no text',
+      record({ item: 'i', device: 'd', at: 1, changes: {}, signature: 'AA==', undoes: '' }),
+    ],
   ])('given %s, when read as a history entry, then it is none', (_case, body) => {
     expect(readHistoryEntry('e', body)).toBeNull();
+  });
+});
+
+describe('history entry age (FR-HI-05, AF-03)', () => {
+  it('given a time, when the cutoff is asked, then it is the same instant a year earlier, so 364 days are kept and a year and a day are not', () => {
+    // Arrange
+    const now = new Date('2027-03-01T09:30:00.000Z');
+    const day = 86_400_000;
+
+    // Act
+    const cutoff = historyCutoff(now);
+
+    // Assert
+    expect(cutoff).toBe(new Date('2026-03-01T09:30:00.000Z').getTime());
+    expect(now.getTime() - 364 * day >= cutoff).toBe(true);
+    expect(now.getTime() - 366 * day >= cutoff).toBe(false);
   });
 });

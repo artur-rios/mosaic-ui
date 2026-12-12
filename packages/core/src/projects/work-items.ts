@@ -4,6 +4,8 @@ import type { DeletedPermanently } from '../notes/notes';
 import { systemClock, type Clock } from '../platform/clock';
 import type { VaultStore } from '../storage/vault-store';
 import type { FocusItem } from '../pomodoro/focus-history';
+import { HistoryNothingToUndoError, HistoryProjectGoneError } from '../history/history-errors';
+import { canonicalJson, TRASHED_AT_CHANGE } from '../history/history-records';
 import { NO_HISTORY, type HistoryRecorder } from '../history/item-history';
 import { readFieldRecord } from '../sync/field-merge';
 import { ItemChangedError, type ItemChangeInput, type PermanentDeletion } from '../sync/sync-engine';
@@ -79,10 +81,12 @@ import {
   foldTag,
   linkField,
   readWorkItemRecord,
+  CLOSE_REASONS,
   removeSubtask,
   subtaskChanges,
   subtaskFields,
   tagField,
+  workItemValues,
   writeWorkItemRecord,
   type CloseReason,
   type Subtask,
@@ -422,6 +426,23 @@ const NEXT_OCCURRENCE_WRITTEN_AT = 0;
 
 /** How many times a change of a task is made again when a sync changed the task meanwhile. */
 const CHANGE_TRIES = 3;
+
+/** An undo's change (UC-69): the history entry it undoes, which its own entry names. */
+export interface UndoMark {
+  undoes?: string;
+}
+
+/** The fields an undo never gives back (UC-69): what the item is, when it was made, and the number the sync gave it. */
+const UNDONE_NEVER: ReadonlySet<string> = new Set(['kind', 'createdAt', 'number', 'numberedIn']);
+
+/** A work item's details, which an undo checks together as an edit does. */
+const DETAIL_FIELDS = ['title', 'description', 'startDate', 'dueDate', 'dueTime', 'estimate'] as const;
+
+/** A task's own fields, given back as they were: an issue never repeats (FR-IS-02). */
+const OWN_FIELDS: ReadonlySet<string> = new Set(['recurrence', 'scheduledFor']);
+
+/** The fields of a work item's lists: a tag, a link or a checklist line's part (work-item-records.ts). */
+const LIST_FIELD = /^(tag|link|subtask):/u;
 
 /** A subtask's text as kept: trimmed; SubtaskTextRequiredError when none is left (§4.11 Subtask.Text). */
 function subtaskText(text: string): string {
@@ -1278,6 +1299,7 @@ export class WorkItems {
   private async changeTask(
     id: string,
     make: (held: Held) => Promise<{ changes: Record<string, unknown>; contentKeyId?: string }>,
+    { undoes }: UndoMark = {},
   ): Promise<Task> {
     for (let tries = 1; ; tries++) {
       const held = (await this.held()).find(({ item }) => item.itemId === id);
@@ -1289,7 +1311,12 @@ export class WorkItems {
         return this.shown(held);
       }
       try {
-        await this.change(held, changes, contentKeyId === undefined ? {} : { contentKeyId });
+        await this.change(
+          held,
+          changes,
+          contentKeyId === undefined ? {} : { contentKeyId },
+          undoes === undefined ? {} : { undoes },
+        );
       } catch (error) {
         if (error instanceof ItemChangedError && tries < CHANGE_TRIES) {
           continue;
@@ -1574,12 +1601,138 @@ export class WorkItems {
   }
 
   /**
+   * Undoes a change of the work item `id` (UC-69 steps 2 and 3, FR-HI-04): gives back to each field in `values` the value
+   * it had before the entry `undoes`, as its detail, its table and its roadmap change it, and records the change as a new
+   * entry naming the one it undoes. The details are checked as an edit's are (TaskFieldError); a column no longer on its
+   * board is refused (ColumnNotFoundError), and its done or closed state follows the column it ends in (FR-TK-11,
+   * FR-TK-12, UC-63); a milestone is one its project allows (MilestoneNotFoundError, MilestoneClosedError). A move
+   * between projects (UC-62) goes back through the move: re-encrypted under the project's key, an issue a draft there
+   * until numbered, its milestone left behind unless the entry gives it back; HistoryProjectGoneError when that project
+   * is no longer here. The number and the creation time are the sync's and the item's own, never restored. Nothing saved
+   * when a value is refused; HistoryNothingToUndoError when it is as it was already. TaskNotFoundError without it, in
+   * the Trash included.
+   */
+  undoChanges(id: string, values: Readonly<Record<string, unknown>>, undoes: string): Promise<Task> {
+    return this.oneAtATime(async () => {
+      const outcome = { changed: false };
+      const task = await this.changeTask(
+        id,
+        async (held) => {
+          const changes = await this.undoneChanges(held, values);
+          outcome.changed = Object.keys(changes.changes).length > 0;
+          return changes;
+        },
+        { undoes },
+      );
+      if (!outcome.changed) {
+        throw new HistoryNothingToUndoError();
+      }
+      return task;
+    });
+  }
+
+  /** What undoing gives back of `values` to `held` (undoChanges): only the fields whose value it changes. */
+  private async undoneChanges(
+    held: Held,
+    values: Readonly<Record<string, unknown>>,
+  ): Promise<{ changes: Record<string, unknown>; contentKeyId?: string }> {
+    const { record } = held;
+    const wanted = new Map(Object.entries(values).filter(([name]) => !UNDONE_NEVER.has(name)));
+    const projects = this.options.projects();
+    const changes: Record<string, unknown> = {};
+    let projectId = record.project;
+    let contentKeyId: string | undefined;
+    const goingTo = wanted.get('project');
+    if (typeof goingTo === 'string' && goingTo !== record.project) {
+      if ((await projects.get(goingTo)) === null) {
+        throw new HistoryProjectGoneError();
+      }
+      const move = await this.moveFor(held, goingTo);
+      if (move !== null) {
+        Object.assign(changes, move.changes);
+        projectId = goingTo;
+        contentKeyId = move.to;
+      }
+    }
+    // Its details, checked together as an edit checks them.
+    const detail = (name: (typeof DETAIL_FIELDS)[number]) =>
+      wanted.has(name) ? (wanted.get(name) as string | number | null) : record[name];
+    if (DETAIL_FIELDS.some((name) => wanted.has(name))) {
+      const fields = checkTaskFields({
+        title: typeof detail('title') === 'string' ? (detail('title') as string) : '',
+        description: detail('description') as string | null,
+        startDate: detail('startDate') as string | null,
+        dueDate: detail('dueDate') as string | null,
+        dueTime: detail('dueTime') as string | null,
+        estimate: detail('estimate') as number | null,
+      });
+      for (const name of DETAIL_FIELDS) {
+        if (wanted.has(name)) {
+          changes[name] = fields[name];
+        }
+      }
+    }
+    for (const [name, value] of wanted) {
+      if (LIST_FIELD.test(name) || (OWN_FIELDS.has(name) && record.kind === 'Task') || name === 'plannedFor') {
+        changes[name] = value;
+      }
+    }
+    // Its column on its board, and its done or closed state with it.
+    const settled = await projects.settledColumns(projectId);
+    const last = settled.columns.at(-1)?.id;
+    let column = settled.columnOf(typeof changes.column === 'string' ? changes.column : record.column);
+    const givenColumn = wanted.get('column');
+    if (typeof givenColumn === 'string' && (projectId !== record.project || givenColumn !== record.column)) {
+      if (!settled.columns.some((each) => each.id === givenColumn)) {
+        if (projectId === record.project) {
+          throw new ColumnNotFoundError();
+        }
+      } else {
+        column = givenColumn;
+        changes.column = givenColumn;
+        const position = wanted.get('position');
+        changes.position =
+          typeof position === 'number' && projectId === record.project
+            ? position
+            : this.endOf(await this.heldIn(projectId), settled, givenColumn);
+      }
+    } else if (typeof wanted.get('position') === 'number' && projectId === record.project) {
+      changes.position = wanted.get('position');
+    }
+    const inLast = column !== null && column === last;
+    const wantedDone = wanted.get('completedAt');
+    changes.completedAt = inLast
+      ? typeof wantedDone === 'number'
+        ? wantedDone
+        : (record.completedAt ?? this.clock.now().getTime())
+      : null;
+    if (record.kind === 'Issue') {
+      const wantedReason = CLOSE_REASONS.find((reason) => reason === wanted.get('closeReason'));
+      changes.closeReason = !inLast ? null : (wantedReason ?? closingReason(record));
+      if (wanted.has('milestone')) {
+        const given = wanted.get('milestone');
+        const current = projectId === record.project ? record.milestone : null;
+        changes.milestone =
+          typeof given === 'string' ? await this.milestoneFor('Issue', projectId, given, current) : null;
+      }
+    }
+    // Only what it changes, so nothing else of a merge is overwritten.
+    const now = workItemValues(record);
+    const kept = Object.fromEntries(
+      Object.entries(changes).filter(
+        ([name, value]) => name === 'project' || canonicalJson(now[name] ?? null) !== canonicalJson(value ?? null),
+      ),
+    );
+    return contentKeyId === undefined ? { changes: kept } : { changes: kept, contentKeyId };
+  }
+
+  /**
    * Deletes the task `id` to the Trash (UC-50 for a task, FR-TR-01): on its own, an entry of its own, not marked as its
    * project's deletion marks what it takes (UC-31), so it is restored and deleted permanently on its own. Only its trashed
    * time changes; a change another device made to it before the deletion reached it brings it back (FR-SY-27).
    * TaskNotFoundError without it; AgentDeviceRefusedError on an agent device, which deletes nothing (§7).
    */
-  deleteTask(id: string): Promise<DeletedTask> {
+  deleteTask(id: string, { undoes }: UndoMark = {}): Promise<DeletedTask> {
     return this.oneAtATime(async () => {
       await this.options.keys.requireFullDevice(AGENT_CANNOT_DELETE_WORK_ITEMS);
       const held = (await this.held()).find(({ item }) => item.itemId === id);
@@ -1588,7 +1741,16 @@ export class WorkItems {
       }
       const task = await this.shown(held);
       const trashedAt = this.clock.now();
-      await this.options.sync.setTrashed(id, trashedAt);
+      const trashed = await this.options.sync.setTrashed(id, trashedAt);
+      // Its deletion is an entry of its history (UC-69), so it can be undone: no field changes, its deletion time does.
+      await this.history.record({
+        itemId: id,
+        contentKeyId: trashed?.contentKeyId ?? held.item.contentKeyId,
+        before: held.item.body,
+        after: held.item.body,
+        extra: { [TRASHED_AT_CHANGE]: { old: null, new: trashedAt.getTime() } },
+        ...(undoes === undefined ? {} : { undoes }),
+      });
       return { task, trashedAt };
     });
   }
@@ -1650,7 +1812,7 @@ export class WorkItems {
    * whole; TaskInboxNotFoundError when it needs the Inbox and this device has none yet; AgentDeviceRefusedError on an
    * agent device.
    */
-  restoreFromTrash(id: string, into?: string): Promise<RestoredTask> {
+  restoreFromTrash(id: string, into?: string, { undoes }: UndoMark = {}): Promise<RestoredTask> {
     return this.oneAtATime(async () => {
       await this.options.keys.requireFullDevice(AGENT_CANNOT_USE_TRASH);
       const items = await this.options.items();
@@ -1714,12 +1876,15 @@ export class WorkItems {
         trashedAt: null,
         expectedBody: item.body,
       });
-      // What restoring changed of its fields, its project and milestone among them (UC-65), is in its history (FR-HI-01).
+      // What restoring changed of its fields, its project and milestone among them (UC-65), is in its history (FR-HI-01),
+      // with its coming out of the Trash (UC-69).
       await this.history.record({
         itemId: item.itemId,
         contentKeyId: saved.contentKeyId,
         before: item.body,
         after: saved.body,
+        extra: { [TRASHED_AT_CHANGE]: { old: trashedAt.getTime(), new: null } },
+        ...(undoes === undefined ? {} : { undoes }),
       });
       const task = await this.task(id);
       if (task === null) {
@@ -1954,7 +2119,7 @@ export class WorkItems {
     held: Held,
     changes: Record<string, unknown>,
     extra: Partial<ItemChangeInput> = {},
-    { settling = false }: { settling?: boolean } = {},
+    { settling = false, undoes }: { settling?: boolean; undoes?: string } = {},
   ) {
     const { item } = held;
     const saved = await this.options.sync.save({
@@ -1972,6 +2137,7 @@ export class WorkItems {
         contentKeyId: saved.contentKeyId,
         before: item.body,
         after: saved.body,
+        ...(undoes === undefined ? {} : { undoes }),
       });
     }
   }

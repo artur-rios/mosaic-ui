@@ -1,6 +1,7 @@
 import { AgentDeviceRefusedError, NotSignedInError } from '../accounts/errors';
 import type { DeviceKind } from '../devices/devices';
 import { MosaicError } from '../errors';
+import { HistoryNothingToUndoError } from '../history/history-errors';
 import { NO_HISTORY, type HistoryRecorder } from '../history/item-history';
 import { systemClock, type Clock } from '../platform/clock';
 import { ANOTHER_DEVICE, ItemChangedError, type ItemChangeInput, type SigningDevice } from '../sync/sync-engine';
@@ -13,12 +14,14 @@ import {
   editCommentRecord,
   MAX_COMMENT_LENGTH,
   readCommentRecord,
+  restoreCommentRecord,
   writeCommentRecord,
   type CommentRecord,
 } from './comment-records';
 import { WORK_ITEM_KIND } from './project-records';
 import { IssueNotFoundError } from './task-fields';
 import { readWorkItemRecord } from './work-item-records';
+import type { UndoMark } from './work-items';
 
 /** AF-01: the comment is empty, or only blanks. */
 export class CommentBodyRequiredError extends MosaicError {
@@ -214,12 +217,17 @@ export class Comments {
    * a deletion any. CommentNotFoundError for a deleted comment; an agent device's edit of another device's comment is
    * refused, naming the rule (AF-02, FR-IS-14).
    */
-  edit(id: string, body: string): Promise<Comment> {
+  edit(id: string, body: string, { undoes }: UndoMark = {}): Promise<Comment> {
     return this.oneAtATime(async () => {
       const text = checkedBody(body);
-      const { held, saved } = await this.change(id, (now) =>
-        now.record.body === text ? null : editCommentRecord(now.item.body, text, this.clock.now().getTime()),
+      const { held, saved } = await this.change(
+        id,
+        (now) => (now.record.body === text ? null : editCommentRecord(now.item.body, text, this.clock.now().getTime())),
+        undoes,
       );
+      if (saved === null && undoes !== undefined) {
+        throw new HistoryNothingToUndoError();
+      }
       return this.one(saved ?? held.item);
     });
   }
@@ -230,14 +238,63 @@ export class Comments {
    * so it stays in the issue's history. Answers the comment as it was. CommentNotFoundError when it is deleted already;
    * an agent device's deletion of another device's comment is refused, naming the rule (AF-02).
    */
-  delete(id: string): Promise<Comment> {
+  delete(id: string, { undoes }: UndoMark = {}): Promise<Comment> {
     return this.oneAtATime(async () => {
-      const { held } = await this.change(id, (now) => deleteCommentRecord(now.item.body, this.clock.now().getTime()));
+      const { held } = await this.change(
+        id,
+        (now) => deleteCommentRecord(now.item.body, this.clock.now().getTime()),
+        undoes,
+      );
       const [was] = await this.shown([held]);
       if (was === undefined) {
         throw new CommentNotFoundError();
       }
       return was;
+    });
+  }
+
+  /**
+   * Writes the deleted comment `id` back with the text `body` (UC-69 AF-02, FR-HI-04), the text its deletion's history
+   * entry kept: a new revision of it, in its thread again with its device and time, the deletion's mark cleared, checked
+   * as a new comment's text is (AF-01), recorded as an entry naming the entry `undoes`, the deletion. Its issue must be
+   * here, out of the Trash (IssueNotFoundError). CommentNotFoundError when no deleted comment has the id; a full device's
+   * only: an agent device never undoes (§7).
+   */
+  restoreDeleted(id: string, body: string, undoes: string): Promise<Comment> {
+    return this.oneAtATime(async () => {
+      const text = checkedBody(body);
+      for (let tries = 1; ; tries++) {
+        const item = await (await this.options.items()).get(id);
+        const record = item === null || item.deleting === true ? null : readCommentRecord(item.body);
+        if (item === null || record?.deletedAt == null) {
+          throw new CommentNotFoundError();
+        }
+        await this.issue(record.workItem);
+        try {
+          const saved = await this.options.sync.save({
+            itemId: item.itemId,
+            kind: item.kind,
+            name: item.name,
+            contentKeyId: item.contentKeyId,
+            body: restoreCommentRecord(item.body, text, this.clock.now().getTime()),
+            expectedBody: item.body,
+          });
+          await this.history.record({
+            itemId: saved.itemId,
+            contentKeyId: saved.contentKeyId,
+            before: item.body,
+            after: saved.body,
+            workItem: record.workItem,
+            undoes,
+          });
+          return await this.one(saved);
+        } catch (error) {
+          if (error instanceof ItemChangedError && tries < CHANGE_TRIES) {
+            continue;
+          }
+          throw error;
+        }
+      }
     });
   }
 
@@ -250,6 +307,7 @@ export class Comments {
   private async change(
     id: string,
     make: (held: Held) => Uint8Array | null,
+    undoes?: string,
   ): Promise<{ held: Held; saved: LocalItem | null }> {
     for (let tries = 1; ; tries++) {
       const held = (await this.held()).find(({ item }) => item.itemId === id);
@@ -276,6 +334,7 @@ export class Comments {
           before: held.item.body,
           after: saved.body,
           workItem: held.record.workItem,
+          ...(undoes === undefined ? {} : { undoes }),
         });
         return { held, saved };
       } catch (error) {

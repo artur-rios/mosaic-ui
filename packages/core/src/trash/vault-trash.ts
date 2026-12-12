@@ -27,6 +27,11 @@ export interface VaultTrashOptions {
   milestones?: Pick<Milestones, 'trashEntries' | 'restoreFromTrash' | 'deleteFromTrash'> | null;
 }
 
+/** The undo mark of a restoring `options` asks for (UC-69): none for one the User asked for in the Trash. */
+function undoneBy({ undoes }: RestoreOptions): { undoes?: string } {
+  return undoes === undefined ? {} : { undoes };
+}
+
 function byLatest(a: TrashEntry, b: TrashEntry): number {
   return b.trashedAt.getTime() - a.trashedAt.getTime() || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
 }
@@ -37,6 +42,8 @@ function byLatest(a: TrashEntry, b: TrashEntry): number {
  */
 export interface RestoreOptions {
   project?: string;
+  /** An undo's restoring (UC-69): the history entry it undoes, the deletion, which the item's restoring entry names. */
+  undoes?: string;
 }
 
 /** The Trash of the vault, its notes' and its projects' entries together (UC-51 step 1). */
@@ -72,7 +79,7 @@ export class VaultTrash {
       if (projectRestored) {
         await this.options.projects?.restoreFromTrash(own.id);
       }
-      const restored = await milestones.restoreFromTrash(entry.id, options.project);
+      const restored = await milestones.restoreFromTrash(entry.id, options.project, undoneBy(options));
       const { project } = restored;
       return {
         id: entry.id,
@@ -112,7 +119,7 @@ export class VaultTrash {
       if (projectRestored) {
         await this.options.projects?.restoreFromTrash(own.id);
       }
-      const restored = await workItems.restoreFromTrash(entry.id, options.project);
+      const restored = await workItems.restoreFromTrash(entry.id, options.project, undoneBy(options));
       const { project } = restored;
       return {
         id: entry.id,
@@ -136,7 +143,7 @@ export class VaultTrash {
     if (entry.project === undefined || this.options.projects === null) {
       return this.options.notes.restore(entry.id);
     }
-    const { project, from, trashedAt } = await this.options.projects.restoreFromTrash(entry.id);
+    const { project, from, trashedAt } = await this.options.projects.restoreFromTrash(entry.id, undoneBy(options));
     return {
       id: entry.id,
       kind: entry.kind,

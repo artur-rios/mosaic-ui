@@ -1,5 +1,7 @@
 import { AgentDeviceRefusedError } from '../accounts/errors';
 import { MosaicError } from '../errors';
+import { HistoryNothingToUndoError, HistoryProjectGoneError } from '../history/history-errors';
+import { canonicalJson } from '../history/history-records';
 import { NO_HISTORY, type HistoryRecorder } from '../history/item-history';
 import type { DeletedPermanently } from '../notes/notes';
 import { systemClock, type Clock } from '../platform/clock';
@@ -42,7 +44,7 @@ import {
   TaskFieldError,
 } from './task-fields';
 import { readWorkItemRecord } from './work-item-records';
-import type { Task } from './work-items';
+import type { Task, UndoMark } from './work-items';
 
 // A project's milestones (UC-65, FR-IS-07 to FR-IS-11, BR-54): each a record of its issue project (milestone-records.ts),
 // listed with its state, due date and progress; created, edited, closed and reopened by a full device or by an agent
@@ -576,12 +578,73 @@ export class Milestones {
   }
 
   /**
+   * Undoes a change of the milestone `id` (UC-69 steps 2 and 3, FR-HI-04): gives back to each field in `values` the value
+   * it had before the entry `undoes`, as its edit, closing and reopening change it, recorded as a new entry naming that
+   * one. A title is checked as an edit checks it, one another milestone of the project has now refused
+   * (MilestoneTitleTakenError); a due date likewise. Moved with its project's deletion (UC-31), it goes back to that
+   * project while it is here, under its key and a free title (HistoryProjectGoneError otherwise). Nothing saved when a
+   * value is refused; HistoryNothingToUndoError when it is as it was already. MilestoneNotFoundError without it.
+   */
+  undoChanges(id: string, values: Readonly<Record<string, unknown>>, undoes: string): Promise<Milestone> {
+    return this.oneAtATime(async () => {
+      const current = await this.one(id);
+      let projectId = current.projectId;
+      const extra: Partial<ItemChangeInput> = {};
+      const goingTo = values.project;
+      if (typeof goingTo === 'string' && goingTo !== current.projectId) {
+        const project = await this.options.projects().get(goingTo);
+        if (project?.kind !== 'Issue') {
+          throw new HistoryProjectGoneError();
+        }
+        projectId = project.id;
+        extra.contentKeyId = project.contentKeyId;
+      }
+      const changed = await this.saveChange(
+        id,
+        (held, all) => {
+          const { record } = held;
+          const moving = projectId !== record.project;
+          const written: Record<string, unknown> = moving ? { project: projectId } : {};
+          const title = 'title' in values ? checkedTitle(typeof values.title === 'string' ? values.title : '') : null;
+          if (moving) {
+            written.title = freeTitle(title ?? record.title, this.titlesOf(all, projectId));
+          } else if (title !== null) {
+            this.checkFree(all, projectId, held.item.itemId, title);
+            written.title = title;
+          }
+          if ('description' in values) {
+            written.description = checkedDescription(values.description as string | null);
+          }
+          if ('dueDate' in values) {
+            written.dueDate = checkedDueDate(values.dueDate as string | null);
+          }
+          if ('closedAt' in values) {
+            written.closedAt = typeof values.closedAt === 'number' ? values.closedAt : null;
+          }
+          const now: Record<string, unknown> = { ...record };
+          return Object.fromEntries(
+            Object.entries(written).filter(
+              ([name, value]) => canonicalJson(now[name] ?? null) !== canonicalJson(value),
+            ),
+          );
+        },
+        extra,
+        undoes,
+      );
+      if (!changed) {
+        throw new HistoryNothingToUndoError();
+      }
+      return this.one(id);
+    });
+  }
+
+  /**
    * Deletes the milestone `id` to the Trash (AF-02, FR-IS-11, UC-50 AF-04): its deletion time is written and its history
    * entry recorded, and it is cleared from each issue naming it, in the Trash or not, each a change with its own history
    * entry, so restoring it later does not put it back on them. AgentDeviceRefusedError on an agent device, naming the
    * rule (AF-03, FR-CL-12); MilestoneNotFoundError without it.
    */
-  delete(id: string): Promise<DeletedMilestone> {
+  delete(id: string, { undoes }: UndoMark = {}): Promise<DeletedMilestone> {
     return this.oneAtATime(async () => {
       await this.options.keys.requireFullDevice(AGENT_CANNOT_DELETE_MILESTONES);
       const milestone = await this.get(id);
@@ -589,7 +652,7 @@ export class Milestones {
         throw new MilestoneNotFoundError();
       }
       const trashedAt = this.clock.now();
-      await this.saveChange(id, () => ({ trashedAt: trashedAt.getTime() }), { trashedAt });
+      await this.saveChange(id, () => ({ trashedAt: trashedAt.getTime() }), { trashedAt }, undoes);
       const issues = await this.clearFromIssues(id);
       return { milestone, trashedAt, issues };
     });
@@ -722,7 +785,7 @@ export class Milestones {
    * TrashEntryInProjectError when it went with its project; AgentDeviceRefusedError on an agent device. Its restoring is
    * an entry of its history.
    */
-  restoreFromTrash(id: string, into?: string): Promise<RestoredMilestone> {
+  restoreFromTrash(id: string, into?: string, { undoes }: UndoMark = {}): Promise<RestoredMilestone> {
     return this.oneAtATime(async () => {
       await this.options.keys.requireFullDevice(AGENT_CANNOT_USE_TRASH);
       const items = await this.options.items();
@@ -765,6 +828,7 @@ export class Milestones {
         contentKeyId: saved.contentKeyId,
         before: item.body,
         after: saved.body,
+        ...(undoes === undefined ? {} : { undoes }),
       });
       return { milestone: await this.one(id), project, from: record.title, moved, trashedAt };
     });
@@ -990,22 +1054,23 @@ export class Milestones {
 
   private async saveChange(
     id: string,
-    make: (held: Held, all: readonly Held[]) => Record<string, unknown>,
+    make: (held: Held, all: readonly Held[]) => Record<string, unknown> | Promise<Record<string, unknown>>,
     extra: Partial<ItemChangeInput> = {},
-  ): Promise<void> {
+    undoes?: string,
+  ): Promise<boolean> {
     for (let tries = 1; ; tries++) {
       const all = await this.held();
       const held = all.find(({ item }) => item.itemId === id);
       if (held === undefined) {
         throw new MilestoneNotFoundError();
       }
-      const changes = make(held, all);
+      const changes = await make(held, all);
       if (Object.keys(changes).length === 0) {
-        return;
+        return false;
       }
       try {
-        await this.save(held, changes, extra);
-        return;
+        await this.save(held, changes, extra, undoes);
+        return true;
       } catch (error) {
         if (error instanceof ItemChangedError && tries < CHANGE_TRIES) {
           continue;
@@ -1020,6 +1085,7 @@ export class Milestones {
     held: Held,
     changes: Record<string, unknown>,
     extra: Partial<ItemChangeInput> = {},
+    undoes?: string,
   ): Promise<void> {
     const { item } = held;
     const saved = await this.options.sync.save({
@@ -1036,6 +1102,7 @@ export class Milestones {
       contentKeyId: saved.contentKeyId,
       before: item.body,
       after: saved.body,
+      ...(undoes === undefined ? {} : { undoes }),
     });
   }
 

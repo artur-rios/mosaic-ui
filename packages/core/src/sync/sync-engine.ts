@@ -22,9 +22,9 @@ import { randomUuid } from '../vault/content-keys';
 import { conflictCopyDate, conflictCopyPath } from '../notes/conflict-copies';
 import { isDraftIssue, issueCounterOf, takeIssueNumber, withNextNumber } from '../projects/issue-numbers';
 import { readWorkItemRecord } from '../projects/work-item-records';
-import { COMMENT_KIND } from '../projects/comment-records';
+import { COMMENT_KIND, readCommentRecord } from '../projects/comment-records';
 import { movedWorkItemRecords } from '../projects/moved-work-item-records';
-import { HISTORY_ENTRY_KIND, readHistoryEntry } from '../history/history-records';
+import { HISTORY_ENTRY_KIND, historyCutoff, readHistoryEntry } from '../history/history-records';
 import {
   changeRecord,
   deletedWithProject,
@@ -1278,17 +1278,19 @@ export class SyncEngine {
   /**
    * The name and kind of the vault's device `deviceId` (UC-64: the device that wrote a comment, its thread marking agent
    * devices, FR-IS-13), from the device list sync reads, read again when it does not name it. A device removed since is
-   * "another device" of the kind it had; one no list knows, or when the list cannot be read, "another device" of no kind.
+   * "another device" of the kind it had, marked removed; one no list knows, or when the list cannot be read, "another
+   * device" of no kind.
    */
-  async deviceOf(deviceId: string): Promise<{ name: string; kind: DeviceKind | null }> {
+  async deviceOf(deviceId: string): Promise<{ name: string; kind: DeviceKind | null; removed?: boolean }> {
     const wanted = deviceId.toLowerCase();
     const found = (list: Signers) => {
       const listed = list.devices.find((device) => device.id.toLowerCase() === wanted);
       if (listed !== undefined) {
         return { name: listed.name, kind: listed.kind };
       }
+      // Removed since (UC-69 names it so): its signatures still vouch for what it uploaded before.
       const left = list.removedSigners.find((signer) => signer.id.toLowerCase() === wanted);
-      return left === undefined ? undefined : { name: ANOTHER_DEVICE, kind: left.kind };
+      return left === undefined ? undefined : { name: ANOTHER_DEVICE, kind: left.kind, removed: true };
     };
     try {
       return (
@@ -1477,6 +1479,7 @@ export class SyncEngine {
     // The projects' keys made here first (UC-28): the remote refuses an item under a key it does not hold.
     await this.options.contentKeys?.push(this.options.remote());
     await this.followMovedWorkItems(ring);
+    await this.pruneHistory(ring);
     const items = await this.options.items();
     const tried = new Set<string>();
     for (;;) {
@@ -1532,6 +1535,82 @@ export class SyncEngine {
         }
       });
     }
+  }
+
+  /**
+   * Removes, on a full device, the history entries older than 1 year (UC-69 AF-03, FR-HI-05): each goes through the Trash
+   * to its permanent deletion, as a draft's entries do (ItemHistory.forget), sent with this push. Another full device
+   * doing the same meanwhile finds it gone, which is what it wanted; another device still holding it takes the removal
+   * (REMOVED_AT_ONCE_KINDS). An agent device never deletes (FR-SY-22): it only stops listing them (HistoryReview).
+   */
+  private async pruneHistory(ring: ContentKeyRing): Promise<void> {
+    if (ring.personalKeyId === null) {
+      return;
+    }
+    const items = await this.options.items();
+    const cutoff = historyCutoff(this.clock.now());
+    for (const item of await items.ofKind(HISTORY_ENTRY_KIND)) {
+      const entry = item.deleting === true ? null : readHistoryEntry(item.itemId, item.body);
+      if (entry !== null && entry.at < cutoff) {
+        await this.removeRecord(item.itemId);
+      }
+    }
+  }
+
+  /**
+   * Removes, on a full device, what an item deleted permanently leaves (FR-HI-05, FR-TR-04): its history entries and, for
+   * an issue, its comments and theirs (UC-64), each deleted from the remote as `pruneHistory` deletes an old entry. Run
+   * when this device's deletion went through and when another device's, or the purge's, reaches it (UC-52, UC-53), so
+   * the first full device to learn of it removes them, and the others find them gone.
+   */
+  private async forgetHistoryOf(deleted: Pick<LocalItem, 'itemId' | 'kind'>): Promise<void> {
+    if (deleted.kind === HISTORY_ENTRY_KIND || deleted.kind === COMMENT_KIND) {
+      return;
+    }
+    const ring = await this.options.keys();
+    if (ring?.personalKeyId == null) {
+      return;
+    }
+    const items = await this.options.items();
+    const wanted = deleted.itemId.toLowerCase();
+    for (const item of await items.ofKind(HISTORY_ENTRY_KIND)) {
+      const entry = item.deleting === true ? null : readHistoryEntry(item.itemId, item.body);
+      if (entry !== null && (entry.item.toLowerCase() === wanted || entry.workItem?.toLowerCase() === wanted)) {
+        await this.removeRecord(item.itemId);
+      }
+    }
+    for (const item of await items.ofKind(COMMENT_KIND)) {
+      const record = item.deleting === true ? null : readCommentRecord(item.body);
+      if (record?.workItem.toLowerCase() === wanted) {
+        await this.removeRecord(item.itemId);
+      }
+    }
+  }
+
+  /**
+   * Puts the record `itemId` on its way to its permanent deletion: in the Trash, its deletion waiting to be sent after its
+   * Trash change; one never uploaded goes at once.
+   */
+  private async removeRecord(itemId: string): Promise<void> {
+    const items = await this.options.items();
+    await this.locked(itemId, async () => {
+      const now = await items.get(itemId);
+      if (now === null || now.deleting === true) {
+        return;
+      }
+      if (now.revision === null && this.uploading !== itemId) {
+        await items.remove(itemId);
+        return;
+      }
+      await items.put({
+        ...now,
+        trashedAt: now.trashedAt ?? this.clock.now(),
+        deleting: true,
+        pending: true,
+        changedAt: this.clock.now(),
+        failure: null,
+      });
+    });
   }
 
   /** Uploads one queued item; 'stop' when no other upload can succeed now (the account's quota or subscription). */
@@ -1841,6 +1920,7 @@ export class SyncEngine {
     await this.locked(local.itemId, () => items.remove(local.itemId));
     this.failureDetails.delete(local.itemId);
     work.pushed += 1;
+    await this.forgetHistoryOf(local);
     return 'next';
   }
 
@@ -1879,6 +1959,7 @@ export class SyncEngine {
     this.failureDetails.delete(itemId);
     if (removed !== null) {
       this.deletedKeys.set(itemId, removed.contentKeyId);
+      await this.forgetHistoryOf(removed);
     }
     if (kept !== null) {
       await this.publish({ pending: await items.countPending() });

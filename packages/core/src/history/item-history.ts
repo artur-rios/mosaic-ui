@@ -5,6 +5,7 @@ import { randomUuid } from '../vault/content-keys';
 import {
   fieldChanges,
   HISTORY_ENTRY_KIND,
+  type FieldChange,
   readHistoryEntry,
   signHistoryEntry,
   writeHistoryEntry,
@@ -22,6 +23,10 @@ export interface RecordedChange {
   after: Uint8Array;
   /** A comment's change only (UC-64): the issue the comment is on, which its entry names (history-records.ts). */
   workItem?: string;
+  /** Changes that are no field of the record (history-records.ts): a move to the Trash or out of it, `trashedAt`. */
+  extra?: Record<string, FieldChange>;
+  /** An undo's change only (UC-69, FR-HI-04): the entry it undoes, which its entry names. */
+  undoes?: string;
 }
 
 /** What records the changes of the work items, comments, projects and views (FR-HI-01): ItemHistory. */
@@ -72,8 +77,8 @@ export class ItemHistory implements HistoryRecorder {
     this.newId = options.newId ?? randomUuid;
   }
 
-  async record({ itemId, contentKeyId, before, after, workItem }: RecordedChange): Promise<void> {
-    const changes = fieldChanges(before, after);
+  async record({ itemId, contentKeyId, before, after, workItem, extra, undoes }: RecordedChange): Promise<void> {
+    const changes = { ...fieldChanges(before, after), ...extra };
     if (Object.keys(changes).length === 0) {
       return;
     }
@@ -89,6 +94,7 @@ export class ItemHistory implements HistoryRecorder {
       at: this.clock.now().getTime(),
       changes,
       ...(workItem === undefined ? {} : { workItem }),
+      ...(undoes === undefined ? {} : { undoes }),
     };
     const signature = await signHistoryEntry(device.signingPrivateKey, unsigned);
     await this.options.sync.save({
@@ -98,6 +104,13 @@ export class ItemHistory implements HistoryRecorder {
       contentKeyId,
       body: writeHistoryEntry({ ...unsigned, signature }),
     });
+  }
+
+  /** Every entry this device holds out of the Trash, of every item, oldest first; ties by entry id (UC-69). */
+  async all(): Promise<HistoryEntry[]> {
+    return (await this.held())
+      .map(({ entry }) => entry)
+      .sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   }
 
   /** The entries of the item `itemId` this device holds out of the Trash, oldest first; ties by entry id. */

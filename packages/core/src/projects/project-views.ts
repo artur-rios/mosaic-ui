@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm';
 
 import { AgentDeviceRefusedError } from '../accounts/errors';
+import { HistoryNothingToUndoError } from '../history/history-errors';
 import { canonicalJson } from '../history/history-records';
 import { NO_HISTORY, type HistoryRecorder } from '../history/item-history';
 import { systemClock, type Clock } from '../platform/clock';
@@ -47,12 +48,13 @@ import {
   type ArrangedView,
   type SettledViews,
   type TableField,
+  type ViewField,
   type ViewFilters,
   type ViewGrouping,
   type ViewSettings,
   type ViewSorting,
 } from './views';
-import type { Task, TaskBoard } from './work-items';
+import type { Task, TaskBoard, UndoMark } from './work-items';
 
 // A project's views as records (UC-66, FR-VW-01 to FR-VW-09): listed, added, renamed, given another type, their
 // filters, sorting, grouping and table fields set, deleted, and shown over the project's work items (views.ts). A full
@@ -244,6 +246,15 @@ interface HeldViews {
 const CHANGE_TRIES = 3;
 
 /** The values a view's settings are written with: none set is null. */
+/** A setting `read` as this version reads it: ViewSettingInvalidError for one it cannot (an undo's value, UC-69). */
+function readSetting<T>(value: unknown, read: (value: unknown) => T | null, field: ViewField): T {
+  const setting = read(value);
+  if (setting === null) {
+    throw new ViewSettingInvalidError('This setting is not one this version knows.', field);
+  }
+  return setting;
+}
+
 function written(settings: ViewSettings): Record<string, unknown> {
   return {
     filters: Object.keys(settings.filters).length === 0 ? null : settings.filters,
@@ -489,7 +500,7 @@ export class ProjectViews {
    * naming the rule (AF-04, §7, FR-CL-12); ViewMinimumReachedError when it is the project's only view (AF-02);
    * ViewNotFoundError without it.
    */
-  delete(id: string): Promise<DeletedView> {
+  delete(id: string, { undoes }: UndoMark = {}): Promise<DeletedView> {
     return this.oneAtATime(async () => {
       await this.options.keys.requireFullDevice(AGENT_CANNOT_DELETE_VIEWS);
       const view = await this.get(id);
@@ -497,13 +508,136 @@ export class ProjectViews {
         throw new ViewNotFoundError();
       }
       const removedAt = this.clock.now().getTime();
-      await this.changeNow(id, (_held, views) => {
-        if (views.length <= MIN_VIEWS) {
-          throw new ViewMinimumReachedError();
-        }
-        return { removedAt };
-      });
+      await this.changeNow(
+        id,
+        (_held, views) => {
+          if (views.length <= MIN_VIEWS) {
+            throw new ViewMinimumReachedError();
+          }
+          return { removedAt };
+        },
+        undoes,
+      );
       return { view, removedAt };
+    });
+  }
+
+  /**
+   * Undoes a change of the view `id` (UC-69 steps 2 and 3, FR-HI-04): gives back to each field in `values` the value it
+   * had before the entry `undoes`, as renaming it, changing its type and its settings do, each checked as there (a name
+   * another view has now: ViewNameTakenError; a setting this version refuses: ViewSettingInvalidError), recorded as a
+   * new entry naming that one. A deleted view comes back while its project has fewer than 20 (ViewLimitReachedError) and
+   * no other view has its name; one brought back is deleted again as `delete` deletes it, a full device's only, leaving
+   * the project one view at least (ViewMinimumReachedError). HistoryNothingToUndoError when it is as it was already;
+   * ViewNotFoundError without it.
+   */
+  undoChanges(id: string, values: Readonly<Record<string, unknown>>, undoes: string): Promise<ProjectView | null> {
+    return this.oneAtATime(async () => {
+      if (typeof values.removedAt === 'number') {
+        await this.options.keys.requireFullDevice(AGENT_CANNOT_DELETE_VIEWS);
+      }
+      for (let tries = 1; ; tries++) {
+        const projectViews = [...(await this.byProject()).values()].find((views) => views.records.has(id));
+        const held = projectViews?.records.get(id);
+        if (projectViews === undefined || held === undefined) {
+          throw new ViewNotFoundError();
+        }
+        const views = this.shown(projectViews);
+        const others = views.filter((view) => view.id !== id);
+        const removed = held.record.removedAt != null;
+        const restoring: Record<string, unknown> = {};
+        if ('removedAt' in values) {
+          const at = values.removedAt;
+          if (at === null && removed) {
+            if (others.length >= MAX_VIEWS) {
+              throw new ViewLimitReachedError();
+            }
+            restoring.removedAt = null;
+          } else if (typeof at === 'number' && !removed) {
+            if (views.length <= MIN_VIEWS) {
+              throw new ViewMinimumReachedError();
+            }
+            restoring.removedAt = at;
+          }
+        } else if (removed) {
+          throw new ViewNotFoundError();
+        }
+        const name = 'name' in values ? checkViewName(typeof values.name === 'string' ? values.name : '') : null;
+        if (name !== null) {
+          restoring.name = name;
+        }
+        // Its name is checked when it is given back, or when the view comes back: no other view of the project has it.
+        const named = name !== null || restoring.removedAt === null;
+        if (named && others.some((view) => sameViewName(view.name, name ?? held.record.name))) {
+          throw new ViewNameTakenError();
+        }
+        if ('type' in values) {
+          restoring.type = checkViewType(typeof values.type === 'string' ? values.type : '');
+        }
+        const settings = this.settingsOf(held.record);
+        const next: ViewSettings = {
+          ...settings,
+          ...('filters' in values ? { filters: checkFilters(readFilters(values.filters)) } : {}),
+          ...('sorting' in values
+            ? {
+                sorting:
+                  values.sorting === null ? null : checkSorting(readSetting(values.sorting, readSorting, 'sorting')),
+              }
+            : {}),
+          ...('grouping' in values
+            ? {
+                grouping:
+                  values.grouping === null
+                    ? null
+                    : checkGrouping(readSetting(values.grouping, readGrouping, 'grouping')),
+              }
+            : {}),
+          ...('columns' in values
+            ? {
+                columns:
+                  values.columns === null ? null : checkColumns(readSetting(values.columns, readColumns, 'columns')),
+              }
+            : {}),
+        };
+        const after = written(next);
+        for (const field of ['filters', 'sorting', 'grouping', 'columns'] as const) {
+          if (field in values) {
+            restoring[field] = after[field];
+          }
+        }
+        const now: Record<string, unknown> = { ...held.record, removedAt: held.record.removedAt ?? null };
+        const changes = Object.fromEntries(
+          Object.entries(restoring).filter(
+            ([field, value]) => canonicalJson(now[field] ?? null) !== canonicalJson(value),
+          ),
+        );
+        if (Object.keys(changes).length === 0) {
+          throw new HistoryNothingToUndoError();
+        }
+        try {
+          const saved = await this.options.sync.save({
+            itemId: id,
+            kind: VIEW_KIND,
+            name: VIEW_KIND,
+            contentKeyId: held.item.contentKeyId,
+            body: changeRecord(held.item.body, changes, this.clock.now().getTime()),
+            expectedBody: held.item.body,
+          });
+          await this.history.record({
+            itemId: id,
+            contentKeyId: saved.contentKeyId,
+            before: held.item.body,
+            after: saved.body,
+            undoes,
+          });
+        } catch (error) {
+          if (error instanceof ItemChangedError && tries < CHANGE_TRIES) {
+            continue;
+          }
+          throw error;
+        }
+        return this.get(id);
+      }
     });
   }
 
@@ -634,6 +768,7 @@ export class ProjectViews {
   private async changeNow(
     id: string,
     compute: (held: Held, views: ProjectView[], project: Project) => Record<string, unknown>,
+    undoes?: string,
   ): Promise<ProjectView> {
     for (let tries = 1; ; tries++) {
       const view = await this.get(id);
@@ -661,6 +796,7 @@ export class ProjectViews {
           contentKeyId: saved.contentKeyId,
           before: held.item.body,
           after: saved.body,
+          ...(undoes === undefined ? {} : { undoes }),
         });
       } catch (error) {
         // Changed by a sync since it was read: checked and made again over the view as it is now.

@@ -1738,7 +1738,7 @@ describe('SyncEngine naming a device (UC-45)', () => {
     expect(name).toBe('another device');
   });
 
-  it("given devices of the vault, when one is asked for with its kind (UC-64), then it is the list's name and kind; a removed one's kind without its name", async () => {
+  it("given devices of the vault, when one is asked for with its kind (UC-64), then it is the list's name and kind; a removed one's kind without its name, marked removed (UC-69)", async () => {
     // Arrange
     const shared = await vault();
     const laptop = await device(shared, 'Laptop');
@@ -1752,7 +1752,7 @@ describe('SyncEngine naming a device (UC-45)', () => {
 
     // Assert
     expect(known).toEqual({ name: 'Laptop', kind: 'Full' });
-    expect(removed).toEqual({ name: 'another device', kind: 'Full' });
+    expect(removed).toEqual({ name: 'another device', kind: 'Full', removed: true });
     expect(unknown).toEqual({ name: 'another device', kind: null });
   });
 
