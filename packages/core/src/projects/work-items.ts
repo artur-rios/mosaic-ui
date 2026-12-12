@@ -1,4 +1,5 @@
 import { AgentDeviceRefusedError } from '../accounts/errors';
+import { NotAvailableYetError } from '../errors';
 import { isNotePath } from '../notes/entry-names';
 import type { DeletedPermanently } from '../notes/notes';
 import { systemClock, type Clock } from '../platform/clock';
@@ -798,7 +799,8 @@ export class WorkItems {
    * merges them with another device's changes field by field, the later change to each winning (AF-02); nothing changed
    * saves nothing. TaskNotFoundError without the task; LinkedNoteNotFoundError for a note to link that is not in the
    * vault (UC-32 AF-04); TaskLinkNotFoundError for a link to remove it does not have. An agent device edits its projects'
-   * tasks, which are all it holds, moves them only between its projects, and links and unlinks no note.
+   * tasks, which are all it holds, moves them only between its projects, and links and unlinks no note. An issue has no
+   * due time (IssueDueTimeError), and moves to another project with UC-62 (NotAvailableYetError).
    */
   editTask(id: string, changes: EditTask): Promise<Task> {
     return this.oneAtATime(async () => {
@@ -833,8 +835,14 @@ export class WorkItems {
         if ('dueDate' in written && record.recurrence !== null) {
           written.scheduledFor = fields.dueDate;
         }
+        if (record.kind === 'Issue' && fields.dueTime !== null) {
+          throw new IssueDueTimeError();
+        }
         Object.assign(written, this.tagChanges(record, changes), await this.linkChanges(record, changes));
         const move = changes.project === undefined ? null : await this.moveFor(held, changes.project);
+        if (move !== null && record.kind === 'Issue') {
+          throw new NotAvailableYetError('Moving an issue to another project', 'UC-62');
+        }
         return move === null
           ? { changes: written }
           : { changes: { ...written, ...move.changes }, contentKeyId: move.to };

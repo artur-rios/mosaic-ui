@@ -329,6 +329,41 @@ describe('WorkItems.createIssue (UC-61 steps 1 and 2, FR-IS-01, FR-IS-02)', () =
   });
 });
 
+describe('editing an issue (UC-61 with UC-33)', () => {
+  it('given an issue, when its details are edited, then they change, and its history has the change', async () => {
+    // Arrange
+    const { laptop, clock } = await setUp();
+    const issue = await laptop.workItems.createIssue({ project: 'app', title: 'Fix the login' });
+    clock.advance(1_000);
+
+    // Act
+    const edited = await laptop.workItems.editTask(issue.id, { title: 'Fix the login page', dueDate: '2026-12-20' });
+
+    // Assert
+    expect(edited).toMatchObject({ kind: 'Issue', title: 'Fix the login page', dueDate: '2026-12-20' });
+    expect((await laptop.history.entriesOf(issue.id)).at(-1)?.changes).toEqual({
+      title: { old: 'Fix the login', new: 'Fix the login page' },
+      dueDate: { old: null, new: '2026-12-20' },
+    });
+  });
+
+  it.each([
+    ['a due time', { dueDate: '2026-12-20', dueTime: '18:00' }, 'issue-due-time'],
+    ['another project', { project: 'home' }, 'not-available-yet'],
+  ])('given an issue, when it is given %s, then it is refused and unchanged', async (_case, changes, code) => {
+    // Arrange
+    const { laptop, app } = await setUp();
+    const issue = await laptop.workItems.createIssue({ project: 'app', title: 'Fix the login' });
+
+    // Act
+    const editing = laptop.workItems.editTask(issue.id, changes);
+
+    // Assert
+    await expect(editing).rejects.toMatchObject({ code });
+    expect(await issueOn(laptop, issue.id)).toMatchObject({ projectId: app.id, dueDate: null, dueTime: null });
+  });
+});
+
 describe('numbering an issue on its first sync (UC-61 step 3, FR-SY-23, BR-52)', () => {
   it('given drafts, when the device syncs, then each takes the next number, the counter goes up and another device shows them numbered', async () => {
     // Arrange
