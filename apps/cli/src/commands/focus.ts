@@ -1,10 +1,17 @@
 import {
   DeviceSessionStore,
+  focusPeriodOf,
+  focusRange,
+  formatFocusTime,
+  localDate,
   MosaicError,
   PomodoroSessions,
   RecordStorePomodoroNotices,
   remainingMs,
   SessionRunningError,
+  type FocusHistory,
+  type FocusPeriod,
+  type FocusProject,
   type PomodoroSession,
   type SessionKind,
   type SessionOffer,
@@ -334,6 +341,159 @@ export function focusResume(services: Services, warn: Warn): Promise<FocusChange
  */
 export function focusStop(services: Services, warn: Warn): Promise<FocusChangedReport> {
   return focusChange(services, warn, 'stop');
+}
+
+/** `mosaic focus history`'s options (UC-48 step 1): one period, this week when none is given. */
+export interface FocusHistoryOptions {
+  today?: boolean;
+  week?: boolean;
+  month?: boolean;
+  /** --from: the range's first day, YYYY-MM-DD, with --to. */
+  from?: string;
+  /** --to: the range's last day, included, with --from. */
+  to?: string;
+}
+
+/** A sum of focus in `mosaic focus history --json`: its time in whole seconds, and the completed focus sessions. */
+interface FocusSumReport {
+  focusSeconds: number;
+  sessions: number;
+}
+
+/** `mosaic focus history --json`'s shape (UC-48): kept within a major version (NFR-24). */
+export interface FocusHistoryReport {
+  /** `day` (--today), `week`, `month` or `range` (--from and --to), and its first and last days, both included. */
+  period: FocusPeriod;
+  /** The focus time of the period, in whole seconds: 0 when it has none (AF-01). */
+  totalSeconds: number;
+  /** The completed focus sessions it adds up. */
+  sessions: number;
+  /** Each day with focus, YYYY-MM-DD on this computer's calendar, in order. */
+  days: (FocusSumReport & { date: string })[];
+  /** Each project with focus, the most first; null for the sessions of no project, last. */
+  projects: (FocusSumReport & { project: FocusProject | null })[];
+  /**
+   * Each task with focus, the most first (`task`: its id, title, project, and whether it is in the Trash); then the
+   * tasks deleted permanently or purged together (`deleted`), then the sessions for no task (`none`).
+   */
+  workItems: (FocusSumReport & {
+    kind: 'task' | 'deleted' | 'none';
+    id: string | null;
+    title: string | null;
+    inTrash: boolean;
+    project: FocusProject | null;
+  })[];
+}
+
+/** The period the options name (UC-48 step 1): this week on this computer's calendar when none is. */
+function focusPeriodFrom(options: FocusHistoryOptions): FocusPeriod {
+  const presets = (['today', 'week', 'month'] as const).filter((each) => options[each] === true);
+  const range = options.from !== undefined || options.to !== undefined;
+  if (presets.length + (range ? 1 : 0) > 1) {
+    throw new UsageError('Pass one of --today, --week, --month, or --from with --to.');
+  }
+  if (range) {
+    if (options.to === undefined) {
+      throw new UsageError('Pass --to with --from: the last day of the range.');
+    }
+    if (options.from === undefined) {
+      throw new UsageError('Pass --from with --to: the first day of the range.');
+    }
+    return focusRange(options.from, options.to);
+  }
+  const today = localDate(new Date());
+  return focusPeriodOf(presets[0] === 'today' ? 'day' : (presets[0] ?? 'week'), today);
+}
+
+const seconds = (ms: number) => Math.round(ms / 1000);
+
+function historyReport(history: FocusHistory): FocusHistoryReport {
+  return {
+    period: history.period,
+    totalSeconds: seconds(history.total.focusMs),
+    sessions: history.total.sessions,
+    days: history.days.map(({ date, focusMs, sessions }) => ({ date, focusSeconds: seconds(focusMs), sessions })),
+    projects: history.projects.map(({ project, focusMs, sessions }) => ({
+      project,
+      focusSeconds: seconds(focusMs),
+      sessions,
+    })),
+    workItems: history.workItems.map(({ workItem, focusMs, sessions }) => ({
+      kind: workItem.kind,
+      id: workItem.kind === 'task' ? workItem.id : null,
+      title: workItem.kind === 'task' ? workItem.title : null,
+      inTrash: workItem.kind === 'task' && workItem.trashed,
+      project: workItem.kind === 'task' ? workItem.project : null,
+      focusSeconds: seconds(focusMs),
+      sessions,
+    })),
+  };
+}
+
+/**
+ * `mosaic focus history` (UC-48, FR-PO-10): the completed focus sessions of this week, or of today, this month or the
+ * days --from and --to give, on this computer's calendar, summed per day, per project and per task, with their total,
+ * after one sync; unreachable, as this device last synced them. A session whose end has passed is completed first, as
+ * `mosaic focus` does. Options that do not go together, a day that is not one or a range ending before it starts are
+ * refused, exit 2, before anything is read; an agent device, exit 8.
+ */
+export async function focusHistory(
+  services: Services,
+  warn: Warn,
+  options: FocusHistoryOptions,
+): Promise<FocusHistoryReport> {
+  const period = focusPeriodFrom(options);
+  return await overSessions(services, warn, async (sessions) => historyReport(await sessions.history(period)));
+}
+
+// The CLI speaks English: its dates read the same on every computer. A day of the calendar is in no time zone.
+const DAY = new Intl.DateTimeFormat('en-US', { dateStyle: 'full', timeZone: 'UTC' });
+const SHORT_DAY = new Intl.DateTimeFormat('en-US', {
+  weekday: 'short',
+  month: 'short',
+  day: 'numeric',
+  timeZone: 'UTC',
+});
+
+const noonOf = (date: string) => new Date(`${date}T12:00:00.000Z`);
+
+/** How many sessions, "1 session" or "3 sessions". */
+const sessionsOf = (count: number) => `${String(count)} session${count === 1 ? '' : 's'}`;
+
+/** A row of a sum: what it is, its focus time and its sessions. */
+const row = (label: string, { focusSeconds, sessions }: FocusSumReport) =>
+  `  ${label}: ${formatFocusTime(focusSeconds * 1000)}, ${sessionsOf(sessions)}`;
+
+/** What a task's row is named: its title, its project and whether it is in the Trash, or what stands for it. */
+function workItemLabel(each: FocusHistoryReport['workItems'][number]): string {
+  if (each.kind !== 'task') {
+    return each.kind === 'deleted' ? 'Deleted work item' : 'No work item';
+  }
+  const where = [...(each.project === null ? [] : [each.project.name]), ...(each.inTrash ? ['in the Trash'] : [])];
+  return `“${each.title ?? ''}”${where.length === 0 ? '' : ` (${where.join(', ')})`}`;
+}
+
+export function formatFocusHistory(report: FocusHistoryReport): string {
+  const { from, to } = report.period;
+  const when =
+    report.period.kind === 'day'
+      ? `on ${DAY.format(noonOf(from))}`
+      : `from ${DAY.format(noonOf(from))} to ${DAY.format(noonOf(to))}`;
+  if (report.sessions === 0) {
+    return `No completed focus sessions ${when}.`;
+  }
+  return [
+    `Focus ${when}: ${formatFocusTime(report.totalSeconds * 1000)} in ${sessionsOf(report.sessions)}.`,
+    '',
+    'By day:',
+    ...report.days.map((day) => row(SHORT_DAY.format(noonOf(day.date)), day)),
+    '',
+    'By project:',
+    ...report.projects.map((each) => row(each.project?.name ?? 'No project', each)),
+    '',
+    'By work item:',
+    ...report.workItems.map((each) => row(workItemLabel(each), each)),
+  ].join('\n');
 }
 
 const TIME = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
