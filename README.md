@@ -137,17 +137,38 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   than 2 gets back, empty, the column removed last; two columns given one name offline leave it to the one made first,
   the newer numbered (`Review 2`). An agent device cannot change a board's columns, and the other devices reject any
   change it makes to one.
-- Tasks (UC-32): New task on a normal project's board, or the Inbox's, opens the task form: a title (1 to 200
-  characters), the project it goes to, the board's at first, picked among the normal projects (the Inbox first) and,
+- Tasks (UC-32): New task on a normal project's board, or the Inbox's, or on the Today dashboard, opens the task form: a
+  title (1 to 200 characters), the project it goes to, the board's at first, the Inbox's from the dashboard, picked
+  among the projects (the Inbox first) and,
   optionally, a Markdown description, start and due dates, a due time on the due date, tags, an
   estimate in Pomodoro sessions, notes to link, by their path in the vault, and subtasks, one on each line. The task
   shows as a card at the end of the board's first column, with its due date, tags, estimate, subtasks done and linked
   notes; one created in another project goes to that board's first column, and the board says where, offering to open
   it. The projects list counts each project's open tasks. Each refusal is said under its field, and a linked note
-  that does not exist is offered for creation, then linked. An issue project's board offers no New task. A task is an
-  encrypted record of its project: each tag, link and subtask is a field of its own, so what two devices change
-  offline is all kept, and a link names the note's item, following it when it is renamed or moved. The task form
-  creates a task in the Inbox when it is for no project, as the Today dashboard's will (UC-41).
+  that does not exist is offered for creation, then linked. An issue project's board offers New issue instead. A task
+  is an encrypted record of its project: each tag, link and subtask is a field of its own, so what two devices change
+  offline is all kept, and a link names the note's item, following it when it is renamed or moved.
+- Issues (UC-61, FR-IS-01 to FR-IS-03): New issue on an issue project's board, or an issue project picked in any task
+  form, the dashboard's included, opens the issue form: a task's details, its tags called labels and compared ignoring
+  case, without a due time, which an issue has none of; an issue never repeats, and its milestone comes with UC-65. In
+  a normal project the form makes a task (AF-06). The issue is saved at the end of the first column as a draft without
+  a number, which is never uploaded so: its first sync reads the project's issue counter from the server, takes its
+  next number and uploads the counter with the one after it, on condition that it is still the revision read; when
+  another device took the number first, the upload is refused, and it reads the counter again and takes the next
+  (AF-03). Then the issue goes up with its number. Numbers only grow and are never given twice, even when two devices
+  made issues offline (FR-IS-06); one taken by a device that stopped before its issue went up is skipped. Offline, the
+  issue stays a draft until the next sync (AF-04). Its card and detail show `#12`, or "Draft — no number yet", and the
+  dashboard `app#12`; the detail offers no project to move it to (UC-62) and no repeat. An issue moved with its project's
+  deletion to another issue project is numbered there again. Refusals are a task's (AF-01, AF-02). A checklist line
+  turned into a work item in an issue project makes an issue (UC-37). An agent device creates issues in its projects.
+- Item history (FR-HI-01, the owner's decision of 2026-12-12): every change made on a device to a task, an issue, a
+  project or a view, its creation included, is a history entry of its own: the item, the device, the time and each
+  changed field's old and new values (a tag, link or subtask line being a field of its own), signed by the device with
+  its Ed25519 key, encrypted with the item's content key and synced like any record, never changed. A device rejects,
+  and reports among the rejected changes, a downloaded entry signed by a device the vault does not list, or not by the
+  device it names, or changed after it was signed, and an agent device's entry about a project or a board column. A
+  board's columns and an issue counter keep none, and neither does a done state settled after a sync, a move to the
+  Trash or the number the sync gives an issue. Showing the history, undoing from it and removing it come with UC-69.
 - Moving tasks (UC-34): a task's card is dragged onto another column, to its end, or onto another card, before or after
   it; from its focused title, Alt and the arrow keys move it up or down its column or to the same place in the column on
   either side, the focus staying on it; each move is said on the board. A task in the board's last column is done, its
@@ -181,8 +202,8 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   marker `-`, `*`, `+`, `1.` or `1)`), offers Make a task beside it in live preview and in read mode, and
   Ctrl+Shift+Enter (Cmd+Shift+Enter on a Mac) makes one of the line at the cursor in either writing mode. Lines in
   fenced or indented code, `%%` comments, inline code and front matter are not checklist lines. The task form opens
-  with the line's text, trimmed, as the title, the note linked and the Inbox picked; another normal project can be
-  picked (issue projects come with UC-61). A text over 200 characters puts its first 200 in the title and the rest in
+  with the line's text, trimmed, as the title, the note linked and the Inbox picked; another project can be picked, an
+  issue project making it an issue (UC-61). A text over 200 characters puts its first 200 in the title and the rest in
   the description, both editable, which the form says (AF-01). The task is created at the end of the project's first
   column, linked to the note, and the line becomes `- [Buy paint](mosaic://task/<id>)`: its indentation and marker
   kept, its checkbox dropped, `[` and `]` in its text escaped. The note is saved then; when it changed meanwhile, the
@@ -452,6 +473,8 @@ mosaic task repeat 3f2a --weekdays mon,wed
 mosaic task repeat 3f2a --stop
 mosaic task reschedule 3f2a 2026-12-10
 mosaic task from-line House/Plans 4 --project home
+mosaic issue create app --title "Fix the login" --label bug --due 2026-12-20
+mosaic issue create app --title "Sync conflicts" --draft --json
 mosaic task delete 3f2a
 mosaic today
 mosaic today --json
@@ -760,15 +783,29 @@ syncs once more to upload it (`--json`: `{"task":{"id","project":{"id","key","na
 A title empty or over 200 characters (`task-title-required`, `task-title-too-long`), a date or time not written so
 (`task-date-invalid`, `task-time-invalid`), a time without a date (`task-due-date-required`), a start date after the due
 date (`task-start-after-due`), an estimate that is not a whole number of 1 or more (`task-estimate-invalid`), an issue
-project (`task-project-not-normal`) and both description options are refused: each exits 2 saying why. A linked note
+project (`task-project-not-normal`: `mosaic issue create` makes issues) and both description options are refused: each
+exits 2 saying why. A linked note
 that does not exist is offered for creation at a terminal (`[y/N]`; no creates nothing, `task-creation-cancelled`), and
 exits 2 with `--no-input` or without a terminal (`linked-note-not-found`). `mosaic task list [--project <key>]` lists
 the tasks of a project, or of every project, the Inbox first, column by column, each in its place, after one sync
 (`--json`: `{"tasks":[...]}`, each as above). An unreachable server leaves the task waiting on this device with
 `projects-out-of-date` and `sync-pending` warnings, which name no task. An agent device creates and lists tasks in its
-projects only, and links no notes (exit 8, `agent-device-refused`).
+projects only, and links no notes (exit 8, `agent-device-refused`). Every task's JSON has `"kind":"Task"|"Issue"`,
+`"number"` and `"reference"`, an issue's number and `app#12`, both null for a task and a draft; `task list` and
+`task show` show an issue's reference, or "Draft — no number yet".
 
-`mosaic task show <task>`, `mosaic task edit <task>`, `mosaic task subtask ...` and `mosaic task delete <task>` change a
+`mosaic issue create <project-key> --title <title> [--description <markdown>|--description-file <path>] [--start <date>]
+[--due <date>] [--label <label>]... [--estimate <sessions>] [--note <note>]... [--subtask <text>]... [--draft]` creates
+an issue as the app does (UC-61, FR-CL-08) in the issue project `<project-key>` names: it syncs once first, puts the
+draft at the end of the board's first column, and syncs once more, which numbers it and uploads it, and reports it as
+`app#12` (`--json`: `{"created":"issue","workItem":{...,"kind":"Issue","number":12,"reference":"app#12"},"draft":false,
+"synced":true}`, the work item as `task create` reports a task). `--label` (compared ignoring case), `--note` (a note it
+links to, by its path) and `--subtask` repeat. Unreachable, it fails before creating anything (exit 6,
+`remote-unavailable`), unless `--draft`, which creates the draft, with no number yet, numbered and uploaded at the next
+`mosaic sync`, an `issue-draft` warning saying so (`"draft":true`, `"reference":null`). An issue the sync could not
+number, its project's counter not readable, is not kept without `--draft` (exit 8, `issue-not-numbered`). In a normal
+project it creates a task instead and says so (AF-06, `"created":"task"`). Refusals are `task create`'s (exit 2), and
+so is a project not there (`project-not-found`). An agent device creates issues in its projects, and links no notes., `mosaic task edit <task>`, `mosaic task subtask ...` and `mosaic task delete <task>` change a
 task as the app does (UC-33). `<task>` is its id, or the start of it that no other task shares, in any case: `mosaic
 task list` shows the first 8 characters of each first on its line, and `--json` the whole id. A start no task has
 exits 2 (`task-not-found`), and so does one several share (`task-ambiguous`). Each syncs once first, so the task is
@@ -824,10 +861,11 @@ occurrence moves alone, its rule unchanged, and its next occurrence keeps to the
 (UC-37): `<note>` is the note's path in the vault, with or without `.md`, and `<line>` its line number, 1 for the first.
 A line that is not an unticked checklist line with text, as the note is on this computer, exits 2
 (`checklist-line-not-found`), and so does a line number that is not a whole number of 1 or more (`usage`). It syncs once,
-creates the task titled with the line's text at the end of the first column of the normal project `--project` names,
+creates the task titled with the line's text at the end of the first column of the project `--project` names,
 or the Inbox, linked to the note, then rewrites the line as a link to it, `- [Buy paint](mosaic://task/<id>)`, and syncs
-once more. A text over 200 characters puts its first 200 in the title and the rest in the description, which the
-command says (AF-01). When the sync changed the note, the line is found again by its text; when it is gone or several
+once more; in an issue project, `--project` makes it an issue, numbered by that sync (UC-61), a draft until the next sync
+when the server cannot be reached. A text over 200 characters puts its first 200 in the title and the rest in the
+description, which the command says (AF-01). When the sync changed the note, the line is found again by its text; when it is gone or several
 lines have it, the note is left as it is and the command says so (`--json`: `{"task","note":{"path","line"},
 "rewritten","split","synced"}`). An unreachable server leaves the change waiting with `projects-out-of-date` and
 `sync-pending` warnings, which name no task or note. An agent device cannot read notes (exit 8,
