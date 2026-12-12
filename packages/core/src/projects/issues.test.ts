@@ -549,6 +549,31 @@ describe('numbering an issue on its first sync (UC-61 step 3, FR-SY-23, BR-52)',
     expect((await laptop.workItems.tasks('app')).map((issue) => issue.id)).toEqual([draft.id, numbered.id]);
   });
 
+  it('given a draft whose history went up while it could not be numbered, when it is discarded and synced, then its history is deleted on the remote too', async () => {
+    // Arrange
+    const { vault, laptop, app } = await setUp();
+    const counterId = await counterIdOf(laptop, app.id);
+    const getItem = vault.remote.getItem.bind(vault.remote);
+    const counterGone = vi
+      .spyOn(vault.remote, 'getItem')
+      .mockImplementation((itemId) => (itemId === counterId ? Promise.resolve(null) : getItem(itemId)));
+    const draft = await laptop.workItems.createIssue({ project: 'app', title: 'Fix the login' });
+    await laptop.engine.sync();
+    counterGone.mockRestore();
+    const [entry] = await laptop.history.entriesOf(draft.id);
+    const uploaded = await vault.remote.getItem(entry?.id ?? '');
+
+    // Act
+    await laptop.workItems.discardDraft(draft.id);
+    await laptop.engine.sync();
+
+    // Assert
+    expect(uploaded).not.toBeNull();
+    expect(await vault.remote.getItem(entry?.id ?? '')).toBeNull();
+    expect(await vault.remote.getItem(draft.id)).toBeNull();
+    expect(laptop.engine.state.pending).toBe(0);
+  });
+
   it('given work items, when asked which are drafts, then only an issue without its number, not being deleted, is', async () => {
     // Arrange
     const { laptop } = await setUp();

@@ -26,7 +26,10 @@ export interface RecordedChange {
 export interface HistoryRecorder {
   /** Records `change` as an entry of its item's history, when a field's value changed. */
   record(change: RecordedChange): Promise<void>;
-  /** Drops the entries of the item `itemId` never uploaded: what a draft discarded before it synced leaves (UC-61 AF-05). */
+  /**
+   * Deletes the entries of the item `itemId` for good, on this device and, for one uploaded already, on the remote: what
+   * a draft discarded before it was numbered leaves (UC-61 AF-05).
+   */
   forget(itemId: string): Promise<void>;
 }
 
@@ -97,7 +100,7 @@ export class ItemHistory implements HistoryRecorder {
 
   async forget(itemId: string): Promise<void> {
     for (const { item, entry } of await this.held()) {
-      if (item.revision === null && entry.item === itemId) {
+      if (entry.item === itemId) {
         await this.options.sync.setTrashed(item.itemId, this.clock.now());
         await this.options.sync.deletePermanently(item.itemId);
       }

@@ -154,6 +154,8 @@ const CODE_EXIT: Readonly<Record<string, number>> = {
   'subtask-text-required': EXIT_CODES.usage,
   'linked-note-not-found': EXIT_CODES.usage,
   'task-project-not-normal': EXIT_CODES.usage,
+  'issue-due-time': EXIT_CODES.usage,
+  'issue-not-numbered': EXIT_CODES.remoteRefused,
   'task-inbox-not-found': EXIT_CODES.usage,
   'task-not-found': EXIT_CODES.usage,
   'task-ambiguous': EXIT_CODES.usage,

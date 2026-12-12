@@ -387,6 +387,9 @@ describe('mosaic task list (UC-32)', () => {
       subtasks: [],
       recurrence: null,
       plannedFor: null,
+      kind: 'Task',
+      number: null,
+      reference: null,
     };
 
     // Act & Assert

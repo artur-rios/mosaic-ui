@@ -134,6 +134,7 @@ import {
   renameColumn,
 } from './commands/project-column';
 import { formatSync, formatSyncStatus, syncNow, syncStatus } from './commands/sync';
+import { createIssue, formatIssueCreated } from './commands/issue';
 import {
   addSubtask,
   completeTask,
@@ -1986,6 +1987,88 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     .action(async (given: string) => {
       output.result(await listColumns(services, warnOf, { project: given }), formatColumns);
     });
+
+  const issue = program.command('issue').description("the issue projects' issues: created (UC-61)");
+  const collected = (value: string, previous: string[]) => [...previous, value];
+
+  issue
+    .command('create')
+    .description("create an issue at the end of its board's first column, then sync once to number it (UC-61)")
+    .argument('<project-key>', 'the key of the issue project it goes in')
+    .requiredOption('--title <title>', 'its title: 1 to 200 characters')
+    .option('--description <markdown>', 'its description, in Markdown')
+    .option('--description-file <path>', 'a file holding its description, in Markdown')
+    .option('--start <date>', 'its start date, YYYY-MM-DD')
+    .option('--due <date>', 'its due date, YYYY-MM-DD')
+    .option(
+      '--label <label>',
+      'a label, repeated for each; labels are compared ignoring case',
+      collected,
+      [] as string[],
+    )
+    .option('--estimate <sessions>', 'its estimate in Pomodoro sessions: a whole number of 1 or more')
+    .option(
+      '--note <note>',
+      'a note it links to, by its path in the vault, with or without .md, repeated for each',
+      collected,
+      [] as string[],
+    )
+    .option('--subtask <text>', 'a line of its checklist, repeated for each, in order', collected, [] as string[])
+    .option('--draft', 'when it cannot be numbered now, offline, keep it as a draft, numbered at the next sync')
+    .addHelpText(
+      'after',
+      [
+        '',
+        'It syncs once first, so the board is the one every device left, then once more, which gives the issue the next',
+        'number of its project and uploads it: it is reported as <project-key>#<number>, app#12. Unreachable, it fails',
+        'and creates nothing, exit 6, unless --draft, which creates it as a draft with no number yet; it is numbered and',
+        'uploaded at the next `mosaic sync`. Dates are days of the calendar, in no time zone; the start date cannot be',
+        'after the due date. In a normal project, it creates a task instead, and says so. A linked note that does not',
+        'exist is offered for creation at a terminal; otherwise, or with --no-input, it is refused. An agent device',
+        'creates issues in its projects only, and links no notes.',
+        '',
+        'Examples:',
+        '  mosaic issue create app --title "Fix the login"',
+        '  mosaic issue create app --title "Dark mode" --label ui --due 2026-12-20 --subtask "Pick colours" --json',
+        '  mosaic issue create app --title "Sync conflicts" --draft',
+      ].join('\n'),
+    )
+    .action(
+      async (
+        projectKey: string,
+        options: {
+          title: string;
+          description?: string;
+          descriptionFile?: string;
+          start?: string;
+          due?: string;
+          label: string[];
+          estimate?: string;
+          note: string[];
+          subtask: string[];
+          draft?: boolean;
+        },
+      ) => {
+        const { input } = program.opts<{ input: boolean }>();
+        output.result(
+          await createIssue(services, warnOf, {
+            project: projectKey,
+            title: options.title,
+            ...(options.description === undefined ? {} : { description: options.description }),
+            ...(options.descriptionFile === undefined ? {} : { descriptionFile: options.descriptionFile }),
+            ...(options.start === undefined ? {} : { start: options.start }),
+            ...(options.due === undefined ? {} : { due: options.due }),
+            ...(options.estimate === undefined ? {} : { estimate: options.estimate }),
+            labels: options.label,
+            notes: options.note,
+            subtasks: options.subtask,
+            draft: options.draft === true,
+            input,
+          }),
+          formatIssueCreated,
+        );
+      },
+    );
 
   const task = program
     .command('task')
