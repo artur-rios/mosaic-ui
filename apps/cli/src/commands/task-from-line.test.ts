@@ -171,6 +171,23 @@ describe('mosaic task from-line (UC-37 main flow)', () => {
     expect([report.task.project.key, report.task.column.name]).toEqual(['home', 'To do']);
   });
 
+  it('given an issue project, when the line becomes a work item there, then it is an issue, numbered as it uploads (UC-61)', async () => {
+    // Arrange
+    const vault = await unlockedVault();
+    const cli = await withNote(vault);
+    await createProject(cli.services, quiet, { kind: 'issue', name: 'Mosaic app', key: 'app' });
+
+    // Act
+    const report = await taskFromLine(cli.services, quiet, { note: 'Plans.md', line: '2', project: 'app' });
+
+    // Assert
+    expect(report.task).toMatchObject({ kind: 'Issue', reference: 'app#1', title: 'Buy paint' });
+    expect(report.rewritten).toBe(true);
+    expect(formatTaskFromLine(report)).toMatch(
+      /^Created issue app#1 in Mosaic app \(key app\), column To do, and uploaded it\./u,
+    );
+  });
+
   it('given a line longer than 200 characters, when it becomes a task, then the title is its first 200 and the rest the description (AF-01)', async () => {
     // Arrange
     const vault = await unlockedVault();

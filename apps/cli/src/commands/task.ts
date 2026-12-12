@@ -485,19 +485,22 @@ export async function taskFromLine(
     const { projects, workItems } = vaultProjectsOver(opened);
     await settled(opened, projects);
     const proposed = taskOfChecklistLine(line.text);
-    const task = await workItems.createTask({
+    // In an issue project, an issue (UC-37 step 3, UC-61), numbered by the sync that uploads it.
+    const task = await workItems.createWorkItem({
       title: proposed.title,
       description: proposed.description,
       ...(options.project === undefined ? {} : { project: options.project }),
       links: [path],
     });
     const rewritten = await linkChecklistLineInNote(notes, path, line, task.id);
+    const synced = await uploaded(opened.engine, warn, 'created', task.kind === 'Issue' ? 'issue' : 'task');
     return {
-      task: await reported(projects, workItems, task),
+      // As the sync left it: an issue numbered.
+      task: await reported(projects, workItems, (await workItems.task(task.id)) ?? task),
       note: { path, line: number },
       rewritten,
       split: proposed.split,
-      synced: await uploaded(opened.engine, warn, 'created', 'task'),
+      synced,
     };
   } finally {
     opened.close();
@@ -1036,8 +1039,10 @@ export function formatTaskCreated(report: TaskCreatedReport): string {
 }
 
 export function formatTaskFromLine(report: TaskFromLineReport): string {
-  const { project, column } = report.task;
-  const done = `Created the task in ${project.name} (key ${project.key}), column ${column.name}`;
+  const { project, column, kind, reference } = report.task;
+  const made =
+    kind === 'Issue' ? (reference === null ? `the issue (${DRAFT_ISSUE})` : `issue ${reference}`) : 'the task';
+  const done = `Created ${made} in ${project.name} (key ${project.key}), column ${column.name}`;
   const line = `Line ${String(report.note.line)} of ${report.note.path}`;
   return [
     report.synced ? `${done}, and uploaded it.` : `${done}.`,

@@ -2151,10 +2151,15 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
 
   task
     .command('from-line')
-    .description("turn a note's unticked checklist line into a task, link the line to it, then sync once (UC-37)")
+    .description(
+      "turn a note's unticked checklist line into a task, or an issue, link the line to it, then sync once (UC-37)",
+    )
     .argument('<note>', "the note's path in the vault, with or without .md")
     .argument('<line>', "the line's number in the note, 1 for the first: an unticked checklist line, - [ ] text")
-    .option('--project <key>', 'the key of the normal project it goes in; the Inbox when absent')
+    .option(
+      '--project <key>',
+      'the key of the project it goes in: an issue in an issue project, a task otherwise; the Inbox when absent',
+    )
     .addHelpText(
       'after',
       [
@@ -2164,7 +2169,8 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         'becomes a link to the task, - [text](mosaic://task/<id>), its checkbox dropped. The line is read as this device',
         'holds the note; when the sync that follows brings a change to it, the line is found again by its text, and when',
         'it is gone or on more than one line, the note is left as it is and the task made all the same. A ticked line, or',
-        'any other, is refused. It syncs once more to upload both. An agent device keeps no notes: it is refused.',
+        'any other, is refused. It syncs once more to upload both, which numbers an issue; unreachable, the issue is a',
+        'draft with no number yet until the next sync. An agent device keeps no notes: it is refused.',
         '',
         'Examples:',
         '  mosaic task from-line House/Plans 4',
