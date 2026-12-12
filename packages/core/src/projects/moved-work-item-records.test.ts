@@ -276,23 +276,23 @@ async function recordsOf(on: Device, issueId: string): Promise<string[]> {
   return ids.sort();
 }
 
-/** The content keys the remote holds the items `ids` under, each once. */
+/** The content keys the remote holds the items `ids` under, each once, sorted. */
 async function remoteKeys(vault: UnlockedVault, ids: readonly string[]): Promise<string[]> {
   const keys = new Set<string>();
   for (const id of ids) {
     const item = await vault.remote.getItem(id);
     keys.add(item?.contentKeyId ?? 'none');
   }
-  return [...keys];
+  return [...keys].sort();
 }
 
-/** The content keys `on` holds the items `ids` under, each once. */
+/** The content keys `on` holds the items `ids` under, each once, sorted. */
 async function localKeys(on: Device, ids: readonly string[]): Promise<string[]> {
   const keys = new Set<string>();
   for (const id of ids) {
     keys.add((await on.items.get(id))?.contentKeyId ?? 'none');
   }
-  return [...keys];
+  return [...keys].sort();
 }
 
 /**
