@@ -1,7 +1,7 @@
 import type { Task } from '@mosaic/core';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createBoardStore } from '../stores/board-store';
 import { projectsDevice, type ProjectsDevice } from '../stores/testing/projects';
@@ -358,6 +358,38 @@ describe('BoardScreen view types (UC-66 steps 3 and 4, FR-VW-04)', () => {
     // Assert
     const table = await screen.findByRole('table', { name: 'Chores' });
     expect(within(table).getAllByRole('row')).toHaveLength(3);
+  });
+});
+
+describe('BoardScreen view forms one after another (UC-66 step 4)', () => {
+  it('given a type change still saving, when Rename view is opened meanwhile, then the type saved closes its own form only', async () => {
+    // Arrange
+    await home();
+    show();
+    await screen.findByRole('list', { name: 'Board' });
+    await addView('Home jobs', 'List');
+    await screen.findByRole('list', { name: 'Work items' });
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const setType = device.views.setType.bind(device.views);
+    vi.spyOn(device.views, 'setType').mockImplementation(async (id, type) => {
+      await held;
+      return setType(id, type);
+    });
+    await userEvent.click(screen.getByRole('button', { name: 'Change view type' }));
+    const retype = screen.getByRole('form', { name: 'Change view type' });
+    await userEvent.selectOptions(within(retype).getByLabelText('Type'), 'Table');
+    await userEvent.click(within(retype).getByRole('button', { name: 'Save' }));
+
+    // Act
+    await userEvent.click(screen.getByRole('button', { name: 'Rename view' }));
+    release();
+
+    // Assert
+    expect(await screen.findByRole('table', { name: 'Home jobs' })).toBeTruthy();
+    expect(screen.getByRole('form', { name: 'Rename view' })).toBeTruthy();
   });
 });
 

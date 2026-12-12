@@ -597,6 +597,10 @@ export function ViewBar({
     clearViewProblem();
     setForm(null);
   };
+  // A form done once its change is saved closes itself only: another one opened while it saved stays open.
+  const done = (which: NonNullable<typeof form>) => () => {
+    setForm((current) => (current === which ? null : current));
+  };
   const open = (opened: typeof form) => {
     clearViewProblem();
     setForm(opened);
@@ -670,7 +674,7 @@ export function ViewBar({
         ) : null}
       </div>
       {form === 'add' ? (
-        <ViewNameForm store={store} label="New view" submit="Add view" view={null} onDone={close} />
+        <ViewNameForm store={store} label="New view" submit="Add view" view={null} onDone={done('add')} />
       ) : null}
       {form === 'rename' ? (
         <ViewNameForm
@@ -679,10 +683,12 @@ export function ViewBar({
           label="Rename view"
           submit="Save"
           view={activeView}
-          onDone={close}
+          onDone={done('rename')}
         />
       ) : null}
-      {form === 'type' ? <ViewTypeForm key={activeView.id} store={store} view={activeView} onDone={close} /> : null}
+      {form === 'type' ? (
+        <ViewTypeForm key={activeView.id} store={store} view={activeView} onDone={done('type')} />
+      ) : null}
       {form === 'settings' ? (
         <ViewSettingsForm
           key={activeView.id}
@@ -690,10 +696,10 @@ export function ViewBar({
           project={project}
           view={activeView}
           columns={columns}
-          onDone={close}
+          onDone={done('settings')}
         />
       ) : null}
-      {form === 'delete' ? <DeleteViewDialog store={store} view={activeView} onDone={close} /> : null}
+      {form === 'delete' ? <DeleteViewDialog store={store} view={activeView} onDone={done('delete')} /> : null}
     </div>
   );
 }
