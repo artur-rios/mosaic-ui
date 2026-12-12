@@ -81,17 +81,17 @@ async function comment(thread: Locator, body: string) {
   await expect(box).toHaveValue('');
 }
 
-/** Gives the comment holding `text` in `thread` the text `body`, from its Edit. */
+/** Gives the comment holding `text` in `thread` the text `body`, from its Edit: its text gives way to the edit form. */
 async function editComment(thread: Locator, text: string, body: string) {
-  const item = commentWith(thread, text);
-  await item.getByRole('button', { name: 'Edit', exact: true }).click();
-  const box = item.getByRole('textbox', { name: 'Comment', exact: true });
+  await commentWith(thread, text).getByRole('button', { name: 'Edit', exact: true }).click();
+  const form = thread.getByRole('form', { name: 'Edit the comment', exact: true });
+  const box = form.getByRole('textbox', { name: 'Comment', exact: true });
   // Its text is put in the box as it opens: filled before, it would be written over.
   await expect(box).not.toHaveValue('');
   await box.fill(body);
   await expect(box).toHaveValue(body);
-  await item.getByRole('button', { name: 'Save the comment', exact: true }).click();
-  await expect(box).toHaveCount(0);
+  await form.getByRole('button', { name: 'Save the comment', exact: true }).click();
+  await expect(form).toHaveCount(0);
 }
 
 /** Deletes the comment holding `text` in `thread`, answering the question its Delete asks. */

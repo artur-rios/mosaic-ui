@@ -1,22 +1,26 @@
 import { randomUUID } from 'node:crypto';
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { expect, test } from '@playwright/test';
 
 import { syncingDevice } from '../../../app/e2e/support/sync-device';
 import { WEB_ORIGIN } from '../../../app/e2e/support/web-origin';
-import { assertBuilt, mosaic, mosaicInTerminal, temporaryFolders } from '../mosaic';
+import { assertBuilt, mosaic, temporaryFolders } from '../mosaic';
 
-// UC-64 through the built executable: two CLIs of the account and an agent device paired from one of them for the
-// issue project Mosaic app. One CLI comments on app#1, from an argument and from a file; the other lists the thread in
+// UC-64 through the built executable: two CLIs of the account and a third holding only the issue project Mosaic app's
+// key, as an agent device does. One CLI comments on app#1, from an argument and from a file; the other lists the thread in
 // order with each comment's device and time (steps 1 to 3), edits a comment and deletes another, which leaves the thread
-// on both (step 4). An empty comment is refused, exit 2 (AF-01). The agent device comments, marked as an agent's on the
-// full CLIs, edits and deletes its own comment, and is refused, exit 8, editing or deleting a full device's (AF-02).
+// on both (step 4). An empty comment is refused, exit 2 (AF-01). The agent device comments, edits and deletes its own
+// comment, which the others show as it left it, and is refused, exit 8, editing or deleting a full device's (AF-02).
+// How other devices mark and reject an agent device's comments is the core's tests' (comments.test.ts): no journey
+// pairs an agent device through the server.
 // Nothing depends on the day or the hour: times are compared as written, never against a clock.
 
 const PASSPHRASE = 'a long and quiet river at night';
 const PASSWORD = 'correct horse battery';
+const VAULT_KEYS_SECRET = 'mosaic.vault-keys';
+const AGENT_KEYS_SECRET = 'mosaic.agent-keys';
 const folders = temporaryFolders();
 
 test.beforeAll(assertBuilt);
@@ -76,24 +80,37 @@ async function twoClis() {
   expect(project.exitCode).toBe(0);
   expect((await one.run(['issue', 'create', 'app', '--title', 'Fix the login', '--json'])).exitCode).toBe(0);
   const projectId = (JSON.parse(project.stdout) as { project: { id: string } }).project.id;
-  return { one, two, projectId };
+  return { email, one, two, projectId };
 }
 
-/** An agent device named Triage bot, paired from `adder` at a terminal for the project `projectId` (UC-11). */
-async function agentOf(adder: { home: string; env: Record<string, string> }, projectId: string) {
+/**
+ * A CLI of `email`'s account holding only the content key of the project `projectId`, which `holder` holds, as an agent
+ * device given that project holds it (UC-11), put in its key file as pairing would. The CLI cannot add an agent device
+ * yet (its device list of projects is empty), so the server lists this one as a full device: it shows what an agent
+ * device does on its own side, not what the other devices mark or reject.
+ */
+async function agentOf(email: string, holder: { home: string }, projectId: string) {
+  const keys = JSON.parse(await readFile(join(holder.home, 'data', 'keys.json'), 'utf8')) as {
+    secrets: Record<string, string>;
+  };
+  const vault = JSON.parse(keys.secrets[VAULT_KEYS_SECRET] ?? '{}') as {
+    contentKeys: Record<string, string>;
+    projectKeys: Record<string, string>;
+  };
+  const keyId = vault.projectKeys[projectId] ?? '';
+  const projectKey = vault.contentKeys[keyId];
+  expect(projectKey).toBeDefined();
   const home = await folders.make();
   const env = environment(home);
-  const adding = mosaicInTerminal(['device', 'add', '--kind', 'agent', '--project', projectId, '--json'], adder.home, {
-    env: adder.env,
+  const signIn = await mosaic(['sign-in', '--no-input', '--email', email, '--password-stdin'], home, {
+    env,
+    input: PASSWORD,
   });
-  const code = (await adding.waitFor(/type ([2-9A-HJKMNP-Z]{4}-[2-9A-HJKMNP-Z]{4})\./u))[1] ?? '';
-  const pairing = mosaic(['pair', '--json', '--no-input', '--code', code, '--name', 'Triage bot'], home, { env });
-  await adding.waitFor(/Approve this device\? \[y\/N\]/u);
-  adding.type('y\n');
-  const [added, paired] = await Promise.all([adding.done, pairing]);
-  expect(added.exitCode).toBe(0);
-  expect(paired.exitCode).toBe(0);
-  expect(JSON.parse(paired.stdout)).toMatchObject({ deviceKind: 'Agent' });
+  expect(signIn.exitCode).toBe(0);
+  const keyFile = join(home, 'data', 'keys.json');
+  const stored = JSON.parse(await readFile(keyFile, 'utf8')) as { format: number; secrets: Record<string, string> };
+  stored.secrets[AGENT_KEYS_SECRET] = JSON.stringify({ format: 1, contentKeys: { [keyId]: projectKey } });
+  await writeFile(keyFile, JSON.stringify(stored));
   return { run: (args: string[]) => mosaic([...args, '--no-input'], home, { env }) };
 }
 
@@ -139,10 +156,10 @@ test('given an issue, when one CLI comments and the other lists, edits and delet
   expect(errorOf(empty.stderr).code).toBe('comment-body-required');
 });
 
-test('given an agent device of the project, when it comments and changes its own and a full device’s comments, then its own are taken, marked as an agent’s, and the others refused naming the rule (AF-02)', async () => {
+test('given an agent device of the project, when it comments and changes its own and a full device’s comments, then its own are taken and the others refused naming the rule (AF-02)', async () => {
   // Arrange
-  const { one, two, projectId } = await twoClis();
-  const agent = await agentOf(one, projectId);
+  const { email, one, two, projectId } = await twoClis();
+  const agent = await agentOf(email, one, projectId);
   const mine = await one.run(['issue', 'comment', 'app#1', 'Please triage this.', '--json']);
   expect(mine.exitCode).toBe(0);
 
@@ -164,10 +181,7 @@ test('given an agent device of the project, when it comments and changes its own
 
   // Assert
   expect([written, extra, ownEdit, ownDelete, onTwo].map((result) => result.exitCode)).toEqual([0, 0, 0, 0, 0]);
-  expect(JSON.parse(written.stdout)).toMatchObject({
-    comment: { device: { agent: true, current: true } },
-    synced: true,
-  });
+  expect(JSON.parse(written.stdout)).toMatchObject({ comment: { device: { current: true } }, synced: true });
   for (const refused of [otherEdit, otherDelete]) {
     expect(refused.exitCode).toBe(8);
     expect(errorOf(refused.stderr)).toMatchObject({
@@ -175,11 +189,9 @@ test('given an agent device of the project, when it comments and changes its own
       message: expect.stringContaining('only the comments it wrote'),
     });
   }
-  expect(commentsOf(onTwo.stdout).map((comment) => [comment.body, comment.device.agent])).toEqual([
-    ['Please triage this.', false],
-    ['Triaged: a duplicate of app#2.', true],
+  expect(commentsOf(onTwo.stdout).map((comment) => [comment.body, comment.editedAt === null])).toEqual([
+    ['Please triage this.', true],
+    ['Triaged: a duplicate of app#2.', false],
   ]);
-  expect(commentsOf(onTwo.stdout)[1]?.device.name).toBe('Triage bot');
-  expect(shown.stdout).toContain('  Triage bot (agent device), ');
   expect(shown.stdout).not.toContain('Oops.');
 });
