@@ -3,9 +3,11 @@ import { describe, expect, it } from 'vitest';
 import { loadSodium } from '../crypto/sodium';
 import type { AccountDevice, RemovedSigner } from '../devices/devices';
 import type { ItemRevision } from '../remotes/remote';
+import { signHistoryEntry, writeHistoryEntry, type UnsignedHistoryEntry } from '../history/history-records';
 import { deleteCommentRecord, editCommentRecord, writeCommentRecord } from '../projects/comment-records';
 import {
   checkComment,
+  checkHistoryEntry,
   checkProjectChange,
   checkRevision,
   checkWorkItemLinks,
@@ -15,6 +17,7 @@ import { signRevision } from './revision-signature';
 
 const PROJECT_KEY = 'a1111111-0000-4000-8000-000000000000';
 const PERSONAL_KEY = 'b2222222-0000-4000-8000-000000000000';
+const OTHER_PROJECT_KEY = 'c3333333-0000-4000-8000-000000000000';
 
 async function device(kind: 'Full' | 'Agent', projects: string[] | null = null) {
   const sodium = await loadSodium();
@@ -405,5 +408,81 @@ describe('checkComment (UC-64 AF-02, FR-IS-12, FR-IS-14, the System Requirements
 
     expect(checkComment(created, 'work-item', comment(crypto.randomUUID()), null, [agent.listed])).toBeNull();
     expect(checkComment(created, 'comment', newer, null, [agent.listed])).toBeNull();
+  });
+});
+
+describe('re-encrypted records of a moved issue (the owner’s decision of 2026-12-12, FR-SY-20, FR-SY-21)', () => {
+  const ISSUE = 'f0000000-0000-4000-8000-000000000000';
+  const COMMENT = 'e0000000-0000-4000-8000-000000000000';
+
+  /** A history entry `writer` signed over its content: the issue's, or its comment's when `comment` is given. */
+  async function entry(writer: { listed: AccountDevice; privateKey: Uint8Array }, comment?: string) {
+    const unsigned: UnsignedHistoryEntry = {
+      id: '0b6f8c55-4a3e-4f0e-9a51-6f3c2b1d7e90',
+      item: comment ?? ISSUE,
+      device: writer.listed.id,
+      at: 1,
+      changes: { title: { old: null, new: 'Rotate the keys' } },
+      ...(comment === undefined ? {} : { workItem: ISSUE }),
+    };
+    return writeHistoryEntry({ ...unsigned, signature: await signHistoryEntry(writer.privateKey, unsigned) });
+  }
+
+  it("given a full device's re-encrypted revision of a comment another device wrote, when checked, then it is accepted, an agent's comment or a full device's", async () => {
+    const laptop = await device('Full');
+    const phone = await device('Full');
+    const agent = await device('Agent', [PROJECT_KEY]);
+    const devices = [laptop.listed, phone.listed, agent.listed];
+
+    for (const writer of [phone, agent]) {
+      const body = writeCommentRecord({ workItem: ISSUE, body: 'Looks good', device: writer.listed.id, createdAt: 1 });
+      const rekeyed = await revision(laptop, { contentKeyId: OTHER_PROJECT_KEY });
+      expect(checkComment(rekeyed, 'comment', body, body, devices)).toBeNull();
+      expect(checkComment(rekeyed, 'comment', body, undefined, devices)).toBeNull();
+    }
+  });
+
+  it("given an agent device's re-encrypted revision of a comment another device wrote, when checked, then it is still rejected", async () => {
+    const laptop = await device('Full');
+    const agent = await device('Agent', [PROJECT_KEY, OTHER_PROJECT_KEY]);
+    const body = writeCommentRecord({ workItem: ISSUE, body: 'Looks good', device: laptop.listed.id, createdAt: 1 });
+    const rekeyed = await revision(agent, { contentKeyId: OTHER_PROJECT_KEY });
+
+    expect(checkComment(rekeyed, 'comment', body, body, [laptop.listed, agent.listed])).toBe('agent-comment');
+  });
+
+  it("given a full device's re-encrypted revision of another device's history entry, when checked, then the entry's own signature still holds and it is accepted", async () => {
+    const laptop = await device('Full');
+    const phone = await device('Full');
+    const agent = await device('Agent', [PROJECT_KEY]);
+    const devices = [laptop.listed, phone.listed, agent.listed];
+    const agentComment = writeCommentRecord({ workItem: ISSUE, body: 'Hi', device: agent.listed.id, createdAt: 1 });
+    const held = (itemId: string) =>
+      Promise.resolve(itemId === COMMENT ? { kind: 'comment', body: agentComment } : null);
+    const rekeyed = await revision(laptop, { contentKeyId: OTHER_PROJECT_KEY });
+
+    expect(await checkHistoryEntry(rekeyed, 'history-entry', await entry(phone), devices, [], held)).toBeNull();
+    expect(await checkHistoryEntry(rekeyed, 'history-entry', await entry(agent), devices, [], held)).toBeNull();
+    expect(
+      await checkHistoryEntry(rekeyed, 'history-entry', await entry(agent, COMMENT), devices, [], held),
+    ).toBeNull();
+  });
+
+  it("given a re-encrypted history entry whose content was changed, or an agent's entry about another device's comment, when checked, then it is still rejected", async () => {
+    const laptop = await device('Full');
+    const agent = await device('Agent', [PROJECT_KEY]);
+    const devices = [laptop.listed, agent.listed];
+    const laptopComment = writeCommentRecord({ workItem: ISSUE, body: 'Hi', device: laptop.listed.id, createdAt: 1 });
+    const held = (itemId: string) =>
+      Promise.resolve(itemId === COMMENT ? { kind: 'comment', body: laptopComment } : null);
+    const rekeyed = await revision(laptop, { contentKeyId: OTHER_PROJECT_KEY });
+    const changed = new TextDecoder().decode(await entry(laptop)).replace('Rotate the keys', 'Something else');
+
+    expect(
+      await checkHistoryEntry(rekeyed, 'history-entry', new TextEncoder().encode(changed), devices, [], held),
+    ).toBe('bad-signature');
+    expect(await checkHistoryEntry(rekeyed, 'history-entry', await entry(agent, COMMENT), devices, [], held)).toBe(
+      'agent-comment',
+    );
   });
 });
