@@ -26,10 +26,15 @@ export function todayOffer(
   return task.dueDate !== null && task.dueDate <= today ? null : 'add';
 }
 
-/** UC-39 AF-02: a done work item is not added to today. */
+/** UC-39 AF-02: a done work item is not added to today; a closed issue is said so, not done (UC-63), its code the same. */
 export class TaskDoneError extends MosaicError {
-  constructor() {
-    super('task-done', 'The task is done: only an open task can be added to today.');
+  constructor(kind: 'Task' | 'Issue' = 'Task') {
+    super(
+      'task-done',
+      kind === 'Issue'
+        ? 'The issue is closed: only an open issue can be added to today.'
+        : 'The task is done: only an open task can be added to today.',
+    );
   }
 }
 

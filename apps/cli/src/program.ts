@@ -136,15 +136,18 @@ import {
 import { formatSync, formatSyncStatus, syncNow, syncStatus } from './commands/sync';
 import {
   addIssueSubtask,
+  closeIssue,
   createIssue,
   editIssue,
   formatIssueChanged,
   formatIssueCreated,
   formatIssueShown,
+  formatIssueState,
   formatIssueSubtaskChanged,
   moveIssueSubtask,
   removeIssueSubtask,
   renameIssueSubtask,
+  reopenIssue,
   setIssueSubtaskDone,
   showIssue,
 } from './commands/issue';
@@ -836,7 +839,8 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
       [
         '',
         'It prints, under each day that has any, the work items due that day, from every project, the Inbox included,',
-        'done ones marked "done": each with the first 8 characters of its id, its due time or "all day", and its project',
+        'done ones marked "done", a closed issue "closed — completed" or "closed — not planned": each with the first 8',
+        'characters of its id, its due time or "all day", and its project',
         "key; and the events starting that day, a repeating one's occurrences each on its day, with their times from start",
         'to end and "event" for a kind; and the subscribed calendars\' events, read-only, their calendar\'s name for a kind:',
         'those taking the whole day first, then by time. The range is today through the next 7 days unless --from',
@@ -846,7 +850,8 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         'date. A day that is not one, or a range ending before it starts, is refused, exit 2.',
         '',
         'With --json it answers {from, to, entries}: each entry with its kind, "work-item" for a work item, its id, title,',
-        'project {id, key, name}, date, time (HH:MM or null) and done; "event" for an event, its id, title, date, time,',
+        "project {id, key, name}, date, time (HH:MM or null), done and closeReason (a closed issue's Completed or",
+        'NotPlanned, else null); "event" for an event, its id, title, date, time,',
         "start, end (YYYY-MM-DDTHH:MM±HH:MM, or the day all day), allDay and place, and for a repeating one's occurrence,",
         'occurrence: its original start, which `mosaic event --occurrence` takes; "subscribed-event" for a subscribed',
         "calendar's, its id (the event's UID), title, date, time, start, end, allDay, place, description, occurrence for",
@@ -2004,7 +2009,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
   const issue = program
     .command('issue')
     .description(
-      "the issue projects' issues: created, shown, edited and moved to another issue project (UC-61, UC-62)",
+      "the issue projects' issues: created, shown, edited, moved to another issue project, closed and reopened (UC-61 to UC-63)",
     );
   const collected = (value: string, previous: string[]) => [...previous, value];
 
@@ -2215,6 +2220,56 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         );
       },
     );
+
+  issue
+    .command('close')
+    .description(
+      "close an issue as completed, or not planned: to the end of its board's last column, then sync once (UC-63)",
+    )
+    .argument(...issueArgument)
+    .option('--not-planned', 'closed as not planned; as completed when absent')
+    .addHelpText(
+      'after',
+      issueHelp([
+        'An open issue goes to the end of its board’s last column, closed from now with its reason. A closed one stays',
+        'where it is and takes the reason given: this is how its reason is changed. Closed with that reason already,',
+        'nothing changes. Moving an issue into the last column any other way, as `mosaic task move` does, closes it as',
+        'completed. With --json: {issue, action, changed, from, synced}, the issue as `mosaic task list` gives a work',
+        'item, its closeReason Completed or NotPlanned, and from its column and reason before. An agent device closes its',
+        "projects' issues.",
+        '',
+        'Examples:',
+        '  mosaic issue close app#12',
+        '  mosaic issue close app#12 --not-planned --json',
+        '',
+      ]),
+    )
+    .action(async (given: string, options: { notPlanned?: boolean }) => {
+      output.result(
+        await closeIssue(services, warnOf, { issue: given, notPlanned: options.notPlanned === true }),
+        formatIssueState,
+      );
+    });
+
+  issue
+    .command('reopen')
+    .description("reopen a closed issue: to the end of its board's first column, then sync once (UC-63)")
+    .argument(...issueArgument)
+    .addHelpText(
+      'after',
+      issueHelp([
+        'Its reason is cleared and its reference kept. An issue open already stays where it is. Moving a closed issue',
+        "out of the last column any other way reopens it in the column it goes to. An agent device reopens its projects'",
+        'issues.',
+        '',
+        'Examples:',
+        '  mosaic issue reopen app#12 --json',
+        '',
+      ]),
+    )
+    .action(async (given: string) => {
+      output.result(await reopenIssue(services, warnOf, { issue: given }), formatIssueState);
+    });
 
   const issueSubtask = issue
     .command('subtask')
@@ -2661,7 +2716,8 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
       taskHelp([
         "A task in the board's last column is done, and one moved out of it is open again. Only its column, place and",
         'done state are written. A repeating task moved into the last column gets its next occurrence in the first',
-        "column, which --json gives as `next`. An agent device moves its projects' tasks.",
+        'column, which --json gives as `next`. An issue, given by its id, moved into the last column is closed as',
+        "completed, and moved out of it reopens (UC-63). An agent device moves its projects' tasks.",
         '',
         'Examples:',
         '  mosaic task move 3f2a --column Doing --to 1',
@@ -2689,7 +2745,8 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
       taskHelp([
         'A repeating task gets its next occurrence in the first column, due on the next date its rule gives, once: a',
         'done occurrence reopened and done again makes no second one. --json gives it as `next`. A task done already, in',
-        "the last column, stays where it is. An agent device marks its projects' tasks done.",
+        'the last column, stays where it is. An issue given by its id is closed as completed, as `mosaic issue close`',
+        "does; closed already, it keeps its reason. An agent device marks its projects' tasks done.",
         '',
         'Examples:',
         '  mosaic task done 3f2a',
@@ -2707,7 +2764,8 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     .addHelpText(
       'after',
       taskHelp([
-        "A task open already, out of the last column, stays where it is. An agent device reopens its projects' tasks.",
+        'A task open already, out of the last column, stays where it is. An issue given by its id is reopened, as',
+        "`mosaic issue reopen` does. An agent device reopens its projects' tasks.",
         '',
         'Examples:',
         '  mosaic task reopen 3f2a --json',

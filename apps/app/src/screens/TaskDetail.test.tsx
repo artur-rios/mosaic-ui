@@ -686,3 +686,82 @@ describe('the task detail: an issue (UC-61, UC-62)', () => {
     expect(await device.workItems.task(issue.id)).toMatchObject({ dueDate: null, dueTime: null });
   });
 });
+
+describe('the task detail: closing and reopening an issue (UC-63)', () => {
+  /** The issue project Mosaic app (`app`) with app#1, Fix the login, numbered as a sync would, and its board shown. */
+  async function issueShown() {
+    await device.projects.create({ kind: 'Issue', name: 'Mosaic app', key: 'app' });
+    const issue = await device.workItems.createIssue({ project: 'app', title: 'Fix the login' });
+    const item = await device.engine.item(issue.id);
+    if (item === null) {
+      throw new Error('no issue');
+    }
+    await device.engine.save({ ...item, body: changeRecord(item.body, { number: 1 }, Date.now()) });
+    showBoard('app');
+    return issue;
+  }
+
+  function stateOf(dialog: HTMLElement): HTMLElement {
+    return within(dialog).getByRole('region', { name: 'State' });
+  }
+
+  it('given an open issue, when it is closed as not planned, its reason changed and reopened from its detail, then each shows, the board follows, and its number stays', async () => {
+    // Arrange
+    const issue = await issueShown();
+    const dialog = await openTask('Fix the login');
+    expect(within(stateOf(dialog)).getByText('Open')).toBeTruthy();
+    expect(within(stateOf(dialog)).queryByRole('button', { name: 'Reopen' })).toBeNull();
+
+    // Act: closed as not planned (steps 1 and 2).
+    await userEvent.click(within(stateOf(dialog)).getByRole('button', { name: 'Close as not planned' }));
+
+    // Assert
+    await expect.poll(() => within(stateOf(dialog)).queryByText('Closed — not planned')).not.toBeNull();
+    expect(within(dialog).getByText('In Mosaic app, column Closed.')).toBeTruthy();
+    await expect.poll(() => cardsIn('Closed')).toEqual(['Fix the login']);
+    expect(await device.workItems.task(issue.id)).toMatchObject({ done: true, closeReason: 'NotPlanned', number: 1 });
+
+    // Act: its reason changed, in its place (AF-01).
+    await userEvent.click(within(stateOf(dialog)).getByRole('button', { name: 'Change the reason to completed' }));
+
+    // Assert
+    await expect.poll(() => within(stateOf(dialog)).queryByText('Closed — completed')).not.toBeNull();
+    expect(within(dialog).getByText('In Mosaic app, column Closed.')).toBeTruthy();
+
+    // Act: reopened (step 3).
+    await userEvent.click(within(stateOf(dialog)).getByRole('button', { name: 'Reopen' }));
+
+    // Assert
+    await expect.poll(() => within(stateOf(dialog)).queryByText('Open')).not.toBeNull();
+    expect(within(dialog).getByText('In Mosaic app, column To do.')).toBeTruthy();
+    await expect.poll(() => cardsIn('To do')).toEqual(['Fix the login']);
+    expect(await device.workItems.task(issue.id)).toMatchObject({ done: false, closeReason: null, number: 1 });
+  });
+
+  it('given an open issue, when it is closed as completed from its detail, then it is in the last column so, and the today part is gone', async () => {
+    // Arrange
+    await issueShown();
+    const dialog = await openTask('Fix the login');
+    expect(within(dialog).getByRole('region', { name: 'Today' })).toBeTruthy();
+
+    // Act
+    await userEvent.click(within(stateOf(dialog)).getByRole('button', { name: 'Close as completed' }));
+
+    // Assert
+    await expect.poll(() => within(stateOf(dialog)).queryByText('Closed — completed')).not.toBeNull();
+    expect(within(stateOf(dialog)).getByRole('button', { name: 'Change the reason to not planned' })).toBeTruthy();
+    expect(within(dialog).queryByRole('region', { name: 'Today' })).toBeNull();
+  });
+
+  it('given a task, when it is opened, then it has no state to close or reopen: its Done box is on its card', async () => {
+    // Arrange
+    await paint();
+    showBoard('home');
+
+    // Act
+    const dialog = await openTask('Paint the hall');
+
+    // Assert
+    expect(within(dialog).queryByRole('region', { name: 'State' })).toBeNull();
+  });
+});

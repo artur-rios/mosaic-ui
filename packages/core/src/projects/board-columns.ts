@@ -280,6 +280,11 @@ export interface ColumnWorkItem {
   /** The column it names: one of the board's, or one removed since, as when another device moved it there offline. */
   columnId: string;
   done: boolean;
+  /**
+   * Whether it is an issue whose close reason disagrees with its done state (UC-63, §4.11 CloseReason): closed without a
+   * reason, or open with one, as two devices' changes can merge it; settling mends it, as it does a done state.
+   */
+  reasonApart?: boolean;
 }
 
 /**
@@ -305,8 +310,9 @@ export interface BoardWorkItems {
    * Settles the done state of the work items `ids` of the project back to their column (UC-34's postcondition), once two
    * devices' changes merged into a done item out of the last column `lastColumnId` or an open one in it: one in it is
    * done, from a time every device reaches from the same records (the later of its move into its column and
-   * `orderedAt`, the board's latest reorder or removal); one out of it reopens. Run by Projects.settle, on a full device
-   * only: how many it saved.
+   * `orderedAt`, the board's latest reorder or removal); one out of it reopens. An issue's close reason follows (UC-63):
+   * one in the last column without a reason is closed as *completed*, and one out of it loses its reason. Run by
+   * Projects.settle, on a full device only, recording no history, as nobody made the change: how many it saved.
    */
   settleDone(
     projectId: string,

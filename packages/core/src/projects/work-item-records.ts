@@ -39,6 +39,13 @@ import { readRecurrence, type Recurrence } from './recurrence';
 //                 before syncing can leave the merge one's project and the other's number, a number of another project:
 //                 the issue is then read as a draft, and numbered again in its project before it is uploaded. Absent, or
 //                 null, in a record numbered before issues moved: its number is its project's
+//   closeReason   an issue's close reason (UC-63, FR-IS-04): 'Completed' or 'NotPlanned' while it is closed, in its
+//                 board's last column, null while it is open. Written with the column and completedAt by every move, so
+//                 a merge keeps them together; only a change of the reason of a closed issue writes it alone (AF-01).
+//                 Two devices, one reopening it and the other changing its reason, can merge into an open issue with a
+//                 reason, or a closed one without: settling puts it back (WorkItems.settleDone). Absent, or null, in a
+//                 record closed before issues had reasons: read as null, and settled to 'Completed'. Only an issue has
+//                 the field; a task's record never holds it
 //
 // What a device adds or takes away of a list, on two devices at once, must survive the merge, so each entry of its lists
 // is a field of its own rather than one field holding the list:
@@ -55,11 +62,16 @@ import { readRecurrence, type Recurrence } from './recurrence';
 // Two devices adding lines, ticking one and rewording another, or linking two notes, keep every change; a line removed on
 // one device and changed later on another comes back, as a change wins over a deletion (FR-SY-27).
 //
-// The fields of later use cases go in the same record: an issue's close reason and its milestone (UC-63, UC-65). A project's deletion writes its mark, `deletedAt` (project-records.ts).
+// The fields of later use cases go in the same record: an issue's milestone (UC-65). A project's deletion writes its mark, `deletedAt` (project-records.ts).
 
 export type WorkItemKind = 'Task' | 'Issue';
 
 export const WORK_ITEM_KINDS: readonly WorkItemKind[] = ['Task', 'Issue'];
+
+/** Why an issue was closed (UC-63, FR-IS-04, §4.11 WorkItem.CloseReason): done, or given up. */
+export type CloseReason = 'Completed' | 'NotPlanned';
+
+export const CLOSE_REASONS: readonly CloseReason[] = ['Completed', 'NotPlanned'];
 
 /** A line of a work item's checklist (§4.11 Subtask). */
 export interface Subtask {
@@ -97,6 +109,8 @@ export interface WorkItemRecord {
   scheduledFor: string | null;
   /** An issue's number in its project, from 1; null for a draft not numbered yet, and for a task (UC-61). */
   number: number | null;
+  /** Why an issue was closed, set while it is closed (UC-63); null while it is open, and for a task. */
+  closeReason: CloseReason | null;
 }
 
 const TAG = 'tag:';
@@ -154,6 +168,7 @@ export function workItemValues(record: WorkItemRecord): Record<string, unknown> 
   };
   if (record.kind === 'Issue') {
     values.number = record.number;
+    values.closeReason = record.closeReason;
   }
   for (const tag of record.tags) {
     values[tagField(tag)] = tag;
@@ -235,7 +250,7 @@ export function readWorkItemRecord(body: Uint8Array): WorkItemRecord | null {
     }
   }
   subtasks.sort((a, b) => a.position - b.position || byText(a.id, b.id));
-  const { estimate, completedAt, number, numberedIn } = values;
+  const { estimate, completedAt, number, numberedIn, closeReason } = values;
   const numbered =
     kind === 'Issue' &&
     Number.isSafeInteger(number) &&
@@ -261,5 +276,7 @@ export function readWorkItemRecord(body: Uint8Array): WorkItemRecord | null {
     plannedFor: textOrNull(values.plannedFor),
     scheduledFor: textOrNull(values.scheduledFor),
     number: numbered ? (number as number) : null,
+    closeReason:
+      kind === 'Issue' && CLOSE_REASONS.includes(closeReason as CloseReason) ? (closeReason as CloseReason) : null,
   };
 }

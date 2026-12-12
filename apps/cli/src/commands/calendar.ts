@@ -6,6 +6,7 @@ import {
   REFRESH_INTERVAL_MS,
   shiftDate,
   type CalendarEntry,
+  type CloseReason,
 } from '@mosaic/core';
 
 import type { Services } from '../services';
@@ -14,6 +15,7 @@ import { eventsOver, localIso } from './event';
 import { requireVault } from './note';
 import { pulled, settled, vaultProjectsOver } from './project';
 import { openSync } from './sync';
+import { reasonText } from './task';
 
 type Warn = (code: string, message: string) => void;
 
@@ -35,8 +37,10 @@ export interface CalendarWorkItemReport {
   date: string;
   /** Its due time, HH:MM; null when it has none, and shows in the all-day row. */
   time: string | null;
-  /** Whether it is done. */
+  /** Whether it is done, a task, or closed, an issue (UC-63). */
   done: boolean;
+  /** Why a closed issue is closed, `Completed` or `NotPlanned` (UC-63); null for an open one, and for a task. */
+  closeReason: CloseReason | null;
 }
 
 /**
@@ -146,6 +150,7 @@ function entryReport(entry: CalendarEntry, zone: string): CalendarEntryReport {
     date: entry.date,
     time: entry.time,
     done: entry.done,
+    closeReason: entry.task.kind === 'Issue' && entry.done ? (entry.task.closeReason ?? 'Completed') : null,
   };
 }
 
@@ -198,14 +203,15 @@ function dayOf(date: string): string {
 const SHORT_ID = 8;
 
 /**
- * Each entry's row: its id, its time or "all day", "done" when done, its project's key, then its title; an event's, its
+ * Each entry's row: its id, its time or "all day", "done" when done, a closed issue "closed — completed" or "closed — not
+ * planned" (UC-63), its project's key, then its title; an event's, its
  * time from start to end, "event" for its kind, and its place after its title; a subscribed calendar's, its calendar's
  * name for its kind.
  */
 function entryRows(entries: readonly CalendarEntryReport[]): string[] {
   const cells = entries.map((entry) =>
     entry.kind === 'work-item'
-      ? [entry.id.slice(0, SHORT_ID), entry.time ?? 'all day', entry.done ? 'done' : '', entry.project.key]
+      ? [entry.id.slice(0, SHORT_ID), entry.time ?? 'all day', stateOf(entry), entry.project.key]
       : [entry.id.slice(0, SHORT_ID), timesOf(entry), '', entry.kind === 'event' ? 'event' : entry.subscription.name],
   );
   const widths = (cells[0] ?? []).map((_, column) => Math.max(...cells.map((row) => (row[column] ?? '').length)));
@@ -214,6 +220,14 @@ function entryRows(entries: readonly CalendarEntryReport[]): string[] {
     const place = entry.kind !== 'work-item' && entry.place !== null ? ` (${entry.place})` : '';
     return `  ${row.join('  ')}  ${entry.title}${place}`;
   });
+}
+
+/** A work item's state in its row: "done", a closed issue's "closed — " and its reason (UC-63); nothing while open. */
+function stateOf(entry: CalendarWorkItemReport): string {
+  if (!entry.done) {
+    return '';
+  }
+  return entry.closeReason === null ? 'done' : `closed — ${reasonText(entry.closeReason)}`;
 }
 
 /** An event's time on its day: from its start to its end, the end's day too when it is another; or "all day". */

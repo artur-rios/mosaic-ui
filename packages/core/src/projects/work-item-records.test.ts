@@ -42,6 +42,7 @@ const task: WorkItemRecord = {
   plannedFor: '2026-12-08',
   scheduledFor: '2026-12-11',
   number: null,
+  closeReason: null,
 };
 
 const strategy = BUILT_IN_ITEM_KINDS.strategyOf(WORK_ITEM_KIND);
@@ -252,6 +253,66 @@ describe("an issue's number in its record (UC-61, FR-IS-01)", () => {
 
   it.each([0, -1, 1.5, '12'])('given an issue whose number is %j, when read, then it is a draft', (number) => {
     expect(readWorkItemRecord(changeRecord(writeWorkItemRecord(issue, 1), { number }, 2))?.number).toBeNull();
+  });
+});
+
+describe("an issue's close reason in its record (UC-63, FR-IS-04, §4.11 CloseReason)", () => {
+  const issue: WorkItemRecord = { ...task, kind: 'Issue', dueTime: null, plannedFor: null, scheduledFor: null };
+
+  it('given an open issue, when its record is written and read, then it has no reason, held as a field of its own', () => {
+    // Act
+    const body = writeWorkItemRecord(issue, 1_000);
+
+    // Assert
+    expect(readWorkItemRecord(body)?.closeReason).toBeNull();
+    expect(readFieldRecord(body)?.fields.closeReason).toEqual({ v: null, t: 1_000 });
+  });
+
+  it.each(['Completed', 'NotPlanned'] as const)(
+    'given an issue closed as %s, when its record is written and read, then it has that reason',
+    (reason) => {
+      // Arrange
+      const closed: WorkItemRecord = { ...issue, completedAt: 2_000, closeReason: reason };
+
+      // Act
+      const read = readWorkItemRecord(writeWorkItemRecord(closed, 2_000));
+
+      // Assert
+      expect(read).toEqual(closed);
+    },
+  );
+
+  it.each(['completed', 'Done', 1, true])(
+    'given an issue whose reason is %j, when read, then it has none: a reason this version does not read',
+    (reason) => {
+      expect(
+        readWorkItemRecord(changeRecord(writeWorkItemRecord(issue, 1), { closeReason: reason }, 2))?.closeReason,
+      ).toBeNull();
+    },
+  );
+
+  it('given a task, when its record is written, then it holds no reason, and one written to it is not read', () => {
+    // Arrange
+    const body = writeWorkItemRecord({ ...task, completedAt: 2_000 }, 1_000);
+
+    // Act & Assert
+    expect(readFieldRecord(body)?.fields.closeReason).toBeUndefined();
+    expect(readWorkItemRecord(changeRecord(body, { closeReason: 'Completed' }, 3_000))?.closeReason).toBeNull();
+  });
+
+  it('given one device reopening an issue and another changing its reason later, when merged either way, then the merge holds the later reason on an open issue, for settling to mend', () => {
+    // Arrange
+    const closed = writeWorkItemRecord({ ...issue, completedAt: 1_000, closeReason: 'NotPlanned' }, 1_000);
+    const reopened = changeRecord(closed, { column: 'first', completedAt: null, closeReason: null }, 2_000);
+    const changed = changeRecord(closed, { closeReason: 'Completed' }, 3_000);
+
+    // Act & Assert
+    for (const [ours, theirs] of [
+      [reopened, changed],
+      [changed, reopened],
+    ] as const) {
+      expect(merged(ours, theirs)).toMatchObject({ column: 'first', completedAt: null, closeReason: 'Completed' });
+    }
   });
 });
 

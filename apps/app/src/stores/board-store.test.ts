@@ -791,6 +791,7 @@ describe('the board store moving its tasks (UC-34)', () => {
       place: 1,
       of: 2,
       state: null,
+      closeReason: null,
       next: null,
     });
     expect(store.getState().movingTask).toBe(false);
@@ -960,6 +961,40 @@ describe('the board store moving its tasks (UC-34)', () => {
     // Assert
     expect(opened).toBeNull();
     expect(store.getState()).toMatchObject({ taskMoved: null, moveProblem: null });
+  });
+});
+
+describe('the board store closing and reopening issues (UC-63)', () => {
+  it('given an open issue, when it is ticked done and unticked from its card, then it is said closed as completed in the last column, then reopened in the first', async () => {
+    // Arrange
+    await device.projects.create({ kind: 'Issue', name: 'Mosaic app', key: 'app' });
+    const issue = await device.workItems.createIssue({ project: 'app', title: 'Fix the login' });
+    const store = createBoardStore({ projects: () => device.projects, workItems: () => device.workItems, sync });
+    await store.getState().open('app');
+
+    // Act
+    await store.getState().setTaskDone(issue.id, true);
+    const closed = store.getState().taskMoved;
+    await store.getState().setTaskDone(issue.id, false);
+
+    // Assert
+    expect(closed).toMatchObject({ columnName: 'Closed', state: 'done', closeReason: 'Completed' });
+    expect(store.getState().taskMoved).toMatchObject({ columnName: 'To do', state: 'reopened', closeReason: null });
+  });
+
+  it('given an issue, when it is moved into the last column, then it is said closed as completed', async () => {
+    // Arrange
+    await device.projects.create({ kind: 'Issue', name: 'Mosaic app', key: 'app' });
+    const issue = await device.workItems.createIssue({ project: 'app', title: 'Fix the login' });
+    const store = createBoardStore({ projects: () => device.projects, workItems: () => device.workItems, sync });
+    await store.getState().open('app');
+
+    // Act
+    await store.getState().moveTask(issue.id, columnOf(store, 'Closed'));
+
+    // Assert
+    expect(store.getState().taskMoved).toMatchObject({ state: 'done', closeReason: 'Completed' });
+    expect(store.getState().tasks.get(columnOf(store, 'Closed'))?.[0]).toMatchObject({ closeReason: 'Completed' });
   });
 });
 

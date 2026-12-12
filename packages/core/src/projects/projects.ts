@@ -823,7 +823,7 @@ export class Projects {
 
   /**
    * The boards of the projects `held` with a column to restore or number, work items naming a removed column, or work
-   * items whose done state does not match their column.
+   * items whose done state, or an issue's close reason, does not match their column.
    */
   private async unsettledBoards(held: readonly Held[]): Promise<UnsettledBoard[]> {
     const byProject = await this.columnsByProject();
@@ -835,7 +835,8 @@ export class Projects {
       }
       const settled = settleBoard(columns.held);
       // The work items naming a column that is not on the board, by the column they show in; moving them settles their
-      // done state too. Of the others, those done out of the last column or open in it (UC-34).
+      // done state too. Of the others, those done out of the last column or open in it (UC-34), and the issues whose close
+      // reason disagrees with their closed state (UC-63).
       const strays = new Map<string, string[]>();
       const undone: string[] = [];
       const last = settled.columns.at(-1)?.id;
@@ -843,7 +844,7 @@ export class Projects {
         const shown = settled.columnOf(workItem.columnId);
         if (shown !== null && shown !== workItem.columnId) {
           strays.set(shown, [...(strays.get(shown) ?? []), workItem.id]);
-        } else if (shown !== null && (shown === last) !== workItem.done) {
+        } else if (shown !== null && ((shown === last) !== workItem.done || workItem.reasonApart === true)) {
           undone.push(workItem.id);
         }
       }

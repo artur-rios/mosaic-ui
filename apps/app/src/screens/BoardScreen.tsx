@@ -34,14 +34,19 @@ const DRAGGED_COLUMN = 'application/x-mosaic-column';
 const DRAGGED_TASK = 'application/x-mosaic-task';
 
 /**
- * What the board says of a task moved (UC-34): where it is, whether that made it done or open again, and when a
- * repeating task made done is next due, its next occurrence in the first column (UC-36).
+ * What the board says of a task moved (UC-34): where it is, whether that made it done or open again, an issue closed and
+ * why (UC-63), and when a repeating task made done is next due, its next occurrence in the first column (UC-36).
  */
 function movedText(moved: TaskMoved): string {
   const where = `Moved “${moved.title}” to ${moved.columnName}, ${String(moved.place)} of ${String(moved.of)}.`;
   const next = moved.next === null ? '' : ` Next on ${moved.next.dueDate}.`;
+  // An issue closes with its reason (UC-63).
+  const done =
+    moved.closeReason === null
+      ? 'It is done.'
+      : `It is closed as ${moved.closeReason === 'NotPlanned' ? 'not planned' : 'completed'}.`;
   return moved.state === 'done'
-    ? `${where} It is done.${next}`
+    ? `${where} ${done}${next}`
     : moved.state === 'reopened'
       ? `${where} It is open again.`
       : where;

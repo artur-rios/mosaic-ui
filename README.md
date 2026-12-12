@@ -179,6 +179,16 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   project it was given in, so two devices moving one issue to two projects at once never leave it with the other
   project's number: it is numbered again in the project that won. Refusals are UC-61's (AF-01). An agent device edits
   its projects' issues and moves them between its projects only. Setting a milestone comes with UC-65.
+- Closing and reopening issues (UC-63, FR-IS-04, FR-IS-05): an issue has no Done box. Its card says "Open", "Closed —
+  completed" or "Closed — not planned", with Close (as completed) or Reopen; its detail's State closes it as completed
+  or as not planned, reopens it, or changes a closed one's reason in place. Closing moves it to the end of its board's
+  last column and sets when and why it was closed; reopening moves it to the end of the first column and clears both,
+  its number unchanged. Any way into the last column closes it as completed (a drag, the keys, `task move`, a column
+  moved to the end or the last one removed), and any way out of it reopens it where it lands (AF-01, AF-02). An issue is
+  closed exactly while it is in the last column, and has a reason exactly while closed: what two devices did at once is
+  settled so after a sync, without a history entry; each close, reopen and reason change is one. An agent device closes
+  and reopens its projects' issues. A milestone's progress comes with UC-65 (AF-03). The calendar names an issue an
+  issue, open or closed with its reason, never done, and adding a closed issue to today is refused as closed.
 - Item history (FR-HI-01, the owner's decision of 2026-12-12): every change made on a device to a task, an issue, a
   project or a view, its creation included, is a history entry of its own: the item, the device, the time and each
   changed field's old and new values (a tag, link or subtask line being a field of its own), signed by the device with
@@ -497,6 +507,8 @@ mosaic issue show app#12
 mosaic issue edit app#12 --due 2026-12-20 --due-time 18:00 --add-label ui
 mosaic issue edit app#12 --project web --json
 mosaic issue subtask check app#12 1
+mosaic issue close app#12 --not-planned
+mosaic issue reopen app#12 --json
 mosaic trash restore "Fix the login" --project web
 mosaic task delete 3f2a
 mosaic today
@@ -849,6 +861,18 @@ project it left, never given again, and `issue.reference` the new one, null whil
 them between its projects only: a project it was not given is refused, naming the rule, and so is linking a note (exit 8,
 `agent-device-refused`). The milestone comes with UC-65.
 
+`mosaic issue close <issue> [--not-planned]` closes an issue, as completed or as not planned, at the end of its board's
+last column; on a closed issue it changes the reason, where it is (UC-63). `mosaic issue reopen <issue>` reopens it, at
+the end of the first column, its number unchanged; an issue closed with that reason, or open, already is left as it is.
+Each syncs once first and once after (`--json`: `{"issue","action":"closed"|"reopened","changed","from":{"column":
+{"id","name"},"closeReason"},"synced"}`, `issue.closeReason` `Completed`, `NotPlanned` or null while open). `mosaic
+issue show` prints `Open`, `Closed — completed` or `Closed — not planned`, and `mosaic task list` marks a closed issue
+`(closed — completed)` or `(closed — not planned)`. `mosaic task done` on an issue closes it as completed (a closed one keeps its reason), `task reopen`
+reopens it, and `task move` into or out of the last column closes or reopens it, each saying so of the issue. Every
+task's JSON gains `closeReason`, null for a task, and so does each work item of `mosaic calendar --json`, whose rows
+mark a closed issue `closed — completed` or `closed — not planned` instead of `done`. `mosaic today add` on a closed
+issue says it is closed (`task-done`, exit 2). An agent device closes and reopens its projects' issues.
+
 `mosaic task show <task>`, `mosaic task edit <task>`, `mosaic task subtask ...` and `mosaic task delete <task>` change a
 task as the app does (UC-33). `<task>` is its id, or the start of it that no other task shares, in any case: `mosaic
 task list` shows the first 8 characters of each first on its line, and `--json` the whole id. A start no task has
@@ -985,7 +1009,8 @@ end. An agent device is refused (`agent-device-refused`, exit 8).
 `mosaic calendar [--from <date>] [--to <date>]` prints what is on the calendar (UC-40) after one sync, from `--from` to
 `--to`, both included, today through the next 7 days by default, today being this computer's day: under each day that
 has any, the tasks due that day from every project, the Inbox included, each with the first 8 characters of its id, its
-due time or `all day`, `done` when done, and its project key, those without a time first, then by time, then by title.
+due time or `all day`, `done` when done, a closed issue `closed — completed` or `closed — not planned` (UC-63), and its
+project key, those without a time first, then by time, then by title.
 The events starting that day are listed too (UC-41), a repeating one's occurrences each on its day, with their times from
 start to end, `event` for a kind and their place after their title; and the subscribed calendars' events (UC-43),
 their calendar's name for a kind. A subscribed calendar this computer never fetched, or last refreshed more than 30
@@ -993,7 +1018,8 @@ minutes ago, is fetched first; one that cannot be keeps the events fetched befor
 `calendar-subscription-out-of-date` warning.
 A day that is not one written YYYY-MM-DD (`calendar-date-invalid`) and a range that ends before it starts
 (`calendar-range-invalid`) exit 2 (`--json`: `{"from","to","entries":[{"kind":"work-item","id","title","project":{"id",
-"key","name"},"date","time","done"}]}`, `time` HH:MM or null; an event's entry is
+"key","name"},"date","time","done","closeReason"}]}`, `time` HH:MM or null, `closeReason` a closed issue's `Completed`
+or `NotPlanned`, else null; an event's entry is
 `{"kind":"event","id","title","date","time","start","end","allDay","place","occurrence"}`, `start` and `end`
 YYYY-MM-DDTHH:MM±HH:MM on this computer's clock or the day all day, `occurrence`, set for a repeating event's, its
 original start; a subscribed calendar's event's is `{"kind":"subscribed-event","id","title","date","time","start","end",

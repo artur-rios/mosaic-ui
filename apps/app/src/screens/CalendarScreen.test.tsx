@@ -196,6 +196,38 @@ describe('CalendarScreen, the month (UC-40, FR-CA-01)', () => {
     expect(day('2026-11-30').className).toContain('calendar-day-outside');
   });
 
+  it('given issues on the calendar, when named, then each is an issue, open or closed with its reason, never done (UC-63)', () => {
+    // Arrange
+    const APP: Project = { ...INBOX, id: 'p3', kind: 'Issue', name: 'Mosaic app', key: 'app', inbox: false };
+    const issueOf = (id: string, title: string, closeReason: 'Completed' | 'NotPlanned' | null): CalendarEntry => {
+      const done = closeReason !== null;
+      return {
+        kind: 'work-item',
+        id,
+        title,
+        date: '2026-12-09',
+        time: null,
+        done,
+        task: { id, kind: 'Issue', title, dueDate: '2026-12-09', dueTime: null, done, closeReason } as Task,
+        project: APP,
+      };
+    };
+
+    // Act
+    const names = [
+      issueOf('i1', 'Fix the login', null),
+      issueOf('i2', 'Add dark mode', 'Completed'),
+      issueOf('i3', 'Sync conflicts', 'NotPlanned'),
+    ].map((each) => entryLabel(each));
+
+    // Assert
+    expect(names).toEqual([
+      'Issue: Fix the login, Mosaic app, all day, open',
+      'Issue: Add dark mode, Mosaic app, all day, closed — completed',
+      'Issue: Sync conflicts, Mosaic app, all day, closed — not planned',
+    ]);
+  });
+
   it('given work items due in the month, when shown, then each is on its due date with its title and project, its kind, time and done state in its name', () => {
     // Act
     show();

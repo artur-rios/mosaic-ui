@@ -422,6 +422,7 @@ describe('mosaic task show with focus sessions done (UC-47 step 3, AF-03, FR-PO-
         kind: 'Task' as const,
         number: null,
         reference: null,
+        closeReason: null,
       },
       focusSessions: null,
     };

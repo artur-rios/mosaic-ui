@@ -15,7 +15,16 @@ import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
 import type { TaskEditState } from '../stores/task-edit-store';
-import { estimateOf, issueNumberText, linkText, plannedText, ProjectPicker, repeatText, TaskInput } from './TaskForm';
+import {
+  estimateOf,
+  issueNumberText,
+  issueStateText,
+  linkText,
+  plannedText,
+  ProjectPicker,
+  repeatText,
+  TaskInput,
+} from './TaskForm';
 
 /** The task's fields as the form holds them: text, as typed. */
 interface Fields {
@@ -715,6 +724,44 @@ function Links({
 }
 
 /**
+ * An issue's state (UC-63): open, or closed and why. An open issue is closed as completed or as not planned (steps 1
+ * and 2, FR-IS-04), to the end of its board's last column; a closed one is reopened (step 3, FR-IS-05), to the end of
+ * the first, or its reason changed in its place (AF-01).
+ */
+function IssueState({ store, task }: { store: StoreApi<TaskEditState>; task: Task }) {
+  const saving = useStore(store, (state) => state.saving);
+  const setClosed = useStore(store, (state) => state.setClosed);
+  const other = task.closeReason === 'NotPlanned' ? 'Completed' : 'NotPlanned';
+  return (
+    <section aria-label="State" className="task-detail-section">
+      <h3>State</h3>
+      <p>{issueStateText(task)}</p>
+      <div className="task-detail-actions">
+        {task.done ? (
+          <>
+            <button type="button" disabled={saving} onClick={() => void setClosed(null)}>
+              Reopen
+            </button>
+            <button type="button" disabled={saving} onClick={() => void setClosed(other)}>
+              {other === 'NotPlanned' ? 'Change the reason to not planned' : 'Change the reason to completed'}
+            </button>
+          </>
+        ) : (
+          <>
+            <button type="button" disabled={saving} onClick={() => void setClosed('Completed')}>
+              Close as completed
+            </button>
+            <button type="button" disabled={saving} onClick={() => void setClosed('NotPlanned')}>
+              Close as not planned
+            </button>
+          </>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/**
  * The task's Today part (UC-39): an open task neither planned nor due today or overdue is added to today in one action
  * (FR-TD-04); a planned one says the day and is removed (FR-TD-05); one due today or overdue says it is on today
  * already, offering nothing (AF-01). A done task has none (AF-02).
@@ -750,7 +797,8 @@ function TodayPart({ store, task }: { store: StoreApi<TaskEditState>; task: Task
 
 /**
  * A task open from its card (UC-33 step 1): where it is, its details, saved together (step 2), its project picked to
- * move it to the end of that board's first column (step 3), its Repeat setting (UC-35), its checklist and its linked
+ * move it to the end of that board's first column (step 3), an issue's state, closed and reopened (UC-63), its Repeat
+ * setting (UC-35), its checklist and its linked
  * notes, each change saved at once, and Delete, which puts it in the Trash on its own. Each refusal is said under its field (AF-01); what another
  * device changed shows once a sync brought it (AF-02), and so does the task's being deleted there.
  */
@@ -788,6 +836,7 @@ export function TaskDetail({
             <p className="task-detail-place">{`In ${place.projectName}, column ${place.columnName}.`}</p>
           )}
           {problem?.field === null ? <p role="alert">{problem.message}</p> : null}
+          {task.kind === 'Issue' ? <IssueState store={store} task={task} /> : null}
           <TodayPart store={store} task={task} />
           <DetailsForm key={task.id} store={store} task={task} />
           {/* An issue never repeats (FR-IS-02). */}

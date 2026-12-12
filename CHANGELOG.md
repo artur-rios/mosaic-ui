@@ -797,6 +797,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   with `add`, `check`, `uncheck`, `rename`, `move` and `remove`, an issue named `app#12` or by its id
   (`issue-not-found`, `issue-project-not-issue`: exit 2). An agent device moving an issue to a project it was not
   given is refused, naming the rule (exit 8). Setting a milestone comes with UC-65.
+- Closing and reopening an issue (UC-63): its card says whether it is open or closed, as completed or as not planned,
+  with Close or Reopen, instead of a Done box, and its detail closes it either way, reopens it or changes the reason.
+  Closing moves it to the end of the last column, reopening to the end of the first, its number kept; any move into
+  the last column closes it as completed and any move out reopens it. A sync settles what two devices did at once so
+  that an issue is closed, with a reason, exactly while in the last column. The CLI gains `mosaic issue close <issue>
+[--not-planned]` and `mosaic issue reopen <issue>` (`--json`: `{"issue","action","changed","from","synced"}`);
+  `issue show` and `task list` show its state, `task done` closes an issue as completed, and every task's JSON gains
+  `closeReason`. The calendar, in the app and in `mosaic calendar` (whose JSON gains `closeReason`), shows a closed
+  issue as closed with its reason, never done, and adding a closed issue to today says it is closed. A milestone's
+  progress comes with UC-65.
 - Restoring an issue from the Trash (UC-51 AF-04, AF-05): it goes back to its issue project, never to the Inbox. Its
   issue project in the Trash comes back with it, and the issue keeps its number; its project gone for good, the Trash
   asks for the issue project it goes into, where the next sync numbers it, and with no issue project left it says so

@@ -233,6 +233,40 @@ describe('WorkItems.planForToday and removeFromToday (UC-39 steps 1 to 3, FR-TD-
     await expect(adding).rejects.toBeInstanceOf(TaskDoneError);
   });
 
+  it('given a closed issue, when it is added to today, then it is refused, said of a closed issue, not a done task (AF-02, UC-63)', async () => {
+    // Arrange
+    const { laptop } = await setUp();
+    await laptop.projects.create({ kind: 'Issue', name: 'Mosaic app', key: 'app' });
+    const issue = await laptop.workItems.createIssue({ project: 'app', title: 'Fix the login' });
+    await laptop.workItems.closeIssue(issue.id, 'NotPlanned');
+
+    // Act
+    const adding = laptop.workItems.planForToday(issue.id);
+
+    // Assert
+    await expect(adding).rejects.toBeInstanceOf(TaskDoneError);
+    await expect(adding).rejects.toMatchObject({
+      code: 'task-done',
+      message: 'The issue is closed: only an open issue can be added to today.',
+    });
+  });
+
+  it('given a done task, when it is added to today, then it is said of a done task', async () => {
+    // Arrange
+    const { laptop } = await setUp();
+    const task = await laptop.workItems.createTask({ title: 'Done already' });
+    await laptop.workItems.completeTask(task.id);
+
+    // Act
+    const adding = laptop.workItems.planForToday(task.id);
+
+    // Assert
+    await expect(adding).rejects.toMatchObject({
+      code: 'task-done',
+      message: 'The task is done: only an open task can be added to today.',
+    });
+  });
+
   it('given a task planned already, today or on an earlier day, when it is added to today, then it is refused', async () => {
     // Arrange
     const { clock, laptop } = await setUp();
