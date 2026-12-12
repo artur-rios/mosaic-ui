@@ -8,8 +8,8 @@ import { anyHolds, createNote, editorOf, oneDevice, syncStatus, twoDevices, uplo
 // from the card. The server holds only ciphertext: the task's title is in none of what the device uploads. Deleting the
 // project with its tasks moved puts them in the Inbox's first column on both devices. Each refusal is said under its
 // field (AF-01 to AF-03, AF-05), and a link to a note that does not exist offers to create the note, then links it
-// (AF-04). An issue project offers no New task. The form picks among the normal projects, the board's first; a task
-// created in another one goes to its first column, and the board says where, offering to open it.
+// (AF-04). An issue project offers New issue, not New task (UC-61). The form picks among the projects, the board's
+// first; a task created in another one goes to its first column, and the board says where, offering to open it.
 
 test.use({ serviceWorkers: 'block' });
 
@@ -183,16 +183,17 @@ test('given a board, when a task is created with each refused detail, then the f
   await expect(card.getByRole('list', { name: 'Linked notes' })).toHaveText('House/Plumbers');
   await expect(card).toContainText('Due 2026-12-12 09:00');
 
-  // An issue project's board offers no New task.
+  // An issue project's board offers New issue, not New task (UC-61).
   await createProject(page, 'Mosaic app', 'mosaic-app', 'Issue');
+  await expect(page.getByRole('button', { name: 'New issue', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'New task', exact: true })).toHaveCount(0);
 
-  // Another project picked (step 2, FR-TK-01): the normal ones are offered, the board's picked; the task goes to the
-  // Inbox's first column, and the board says so, offering to open it.
+  // Another project picked (step 2, FR-TK-01): every project is offered, an issue one for an issue (UC-61), the board's
+  // picked; the task goes to the Inbox's first column, and the board says so, offering to open it.
   await openBoard(page, 'Home');
   const other = await openTaskForm(page);
   const project = other.getByLabel('Project', { exact: true });
-  await expect(project.getByRole('option')).toHaveText(['Inbox (inbox)', 'Home (home)']);
+  await expect(project.getByRole('option')).toHaveText(['Inbox (inbox)', 'Home (home)', 'Mosaic app (mosaic-app)']);
   await expect(project.locator('option:checked')).toHaveText('Home (home)');
   await project.selectOption({ label: 'Inbox (inbox)' });
   await other.getByLabel('Title', { exact: true }).fill('Call the bank');
