@@ -15,6 +15,7 @@ import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
 import type { BoardProblem, BoardState, TaskMoved } from '../stores/board-store';
+import type { CommentsState } from '../stores/comments-store';
 import { createTaskEditStore, type TaskEditState } from '../stores/task-edit-store';
 import { createTaskStore, type TaskState } from '../stores/task-store';
 import { ProjectFormField } from './ProjectFormField';
@@ -623,6 +624,7 @@ export function BoardScreen({
   store,
   taskStore,
   taskEditStore,
+  commentsStore,
   projectKey,
   onKeyChanged,
   onDeleted,
@@ -637,6 +639,8 @@ export function BoardScreen({
   taskStore?: StoreApi<TaskState>;
   /** Editing tasks (UC-33): without it, a task's card opens nothing. */
   taskEditStore?: StoreApi<TaskEditState>;
+  /** An issue's thread (UC-64), in its detail: without it, an issue shows no comments. */
+  commentsStore?: StoreApi<CommentsState>;
   /** Opens the note at a vault path, linked from a task's card (FR-TK-06). */
   onOpenNote?: (path: string) => void;
   /** Opens the board of the project with a key: the one a task was created in, when it is not this one (UC-32). */
@@ -887,7 +891,11 @@ export function BoardScreen({
         ))}
       </ol>
       {taskEditStore === undefined || !editing ? null : (
-        <TaskDetail store={taskEditStore} {...(onOpenNote === undefined ? {} : { onOpenNote })} />
+        <TaskDetail
+          store={taskEditStore}
+          {...(commentsStore === undefined ? {} : { commentsStore })}
+          {...(onOpenNote === undefined ? {} : { onOpenNote })}
+        />
       )}
     </section>
   );

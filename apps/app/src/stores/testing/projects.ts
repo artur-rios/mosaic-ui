@@ -2,7 +2,9 @@
 // screens are tested with. Imported by tests only.
 import {
   AgentKeyStore,
+  Comments,
   Events,
+  loadOrCreateDeviceKeys,
   ProjectContentKeys,
   Projects,
   RecordStoreContentKeyUploads,
@@ -63,6 +65,15 @@ export interface ProjectsDevice {
   notes: Notes;
   /** The calendar's events (UC-41), over the same items and sync. */
   events: Events;
+  /**
+   * The issues' threads (UC-64), written as this device, `This laptop`, a full one or an agent per `agent`; the devices
+   * `devices` names are the account's others.
+   */
+  comments: Comments;
+  /** This device's id: the writer of the comments it writes. */
+  deviceId: string;
+  /** The threads as another device of the account, `deviceId`, writes them here, as a sync would bring them. */
+  commentsAs: (deviceId: string) => Comments;
   engine: SyncEngine;
   storage: MemorySecureStorage;
   /** Makes the vault's Inbox (FR-PJ-03), as unlocking does. */
@@ -78,7 +89,13 @@ export async function projectsDevice({
   agent = false,
   workItems,
   projectWorkItems,
-}: { agent?: boolean; workItems?: BoardWorkItems; projectWorkItems?: ProjectWorkItems } = {}): Promise<ProjectsDevice> {
+  devices = {},
+}: {
+  agent?: boolean;
+  workItems?: BoardWorkItems;
+  projectWorkItems?: ProjectWorkItems;
+  devices?: Record<string, { name: string; kind: 'Full' | 'Agent' }>;
+} = {}): Promise<ProjectsDevice> {
   const vault = await unlockedVault();
   const storage = new MemorySecureStorage();
   if (agent) {
@@ -115,9 +132,32 @@ export async function projectsDevice({
     workItems: workItems ?? (fakes ? undefined : tasks.board),
     projectWorkItems: projectWorkItems ?? (fakes ? undefined : tasks.project),
   });
+  const deviceKeys = await loadOrCreateDeviceKeys(storage);
+  const signing = { id: crypto.randomUUID(), signingPrivateKey: deviceKeys.signingPrivateKey };
+  // Each comment a millisecond after the one before, so the thread's order is the order they were written.
+  let lastAt = 0;
+  const clock = { now: () => new Date((lastAt = Math.max(Date.now(), lastAt + 1))) };
+  const commentsBy = (writer: { id: string; signingPrivateKey: Uint8Array }) =>
+    new Comments({
+      items: () => Promise.resolve(items),
+      sync: engine,
+      keys,
+      device: () => Promise.resolve(writer),
+      clock,
+      devices: (deviceId) =>
+        Promise.resolve(
+          deviceId === signing.id
+            ? { name: 'This laptop', kind: agent ? 'Agent' : 'Full' }
+            : (devices[deviceId] ?? { name: 'another device', kind: null }),
+        ),
+    });
+  const comments = commentsBy(signing);
   return {
     projects,
     workItems: tasks,
+    comments,
+    deviceId: signing.id,
+    commentsAs: (deviceId) => commentsBy({ id: deviceId, signingPrivateKey: deviceKeys.signingPrivateKey }),
     notes: new Notes({
       vault: () => Promise.resolve(folder),
       items: () => Promise.resolve(items),

@@ -15,6 +15,7 @@ import {
   Events,
   InAppReminders,
   InAppSessionAlarm,
+  Comments,
   ItemHistory,
   JoinByPairing,
   NoteIndex,
@@ -224,6 +225,11 @@ export interface AppServices {
    * into the projects, whose boards and deletions hold them; none without a server, as projects.
    */
   readonly workItems: (() => WorkItems) | null;
+  /**
+   * The issues' threads (UC-64): writing, editing and deleting comments, each the writing device's, its name and kind
+   * from the device list. None without a server, as the work items.
+   */
+  readonly comments: (() => Comments) | null;
   /**
    * The Today dashboard's lists (UC-38): the work items due today or overdue, those planned for today and the
    * suggestions (UC-39), and the recent and pinned notes. None without a server, as the projects and the notes.
@@ -525,6 +531,19 @@ export function createAppServices({
           projectWorkItems: vaultWorkItems.project,
           ...(vaultHistory === null ? {} : { history: vaultHistory }),
         });
+  // The issues' threads (UC-64): each comment this device writes is its own, signed and recorded in its history; the
+  // writer of each is named, and an agent device marked, from the device list sync reads.
+  const vaultComments: Comments | null =
+    sync === null
+      ? null
+      : new Comments({
+          items: syncItems,
+          sync,
+          keys: projectKeys,
+          device: async () => storedSigningDevice(await secureStorage()),
+          devices: (deviceId) => sync.deviceOf(deviceId),
+          ...(vaultHistory === null ? {} : { history: vaultHistory }),
+        });
   // The dashboard's lists (UC-38), for today on this device's calendar.
   const vaultToday: Today | null =
     vaultWorkItems === null
@@ -712,6 +731,7 @@ export function createAppServices({
     notes: notes === null ? null : () => notes,
     projects: vaultProjects === null ? null : () => vaultProjects,
     workItems: vaultWorkItems === null ? null : () => vaultWorkItems,
+    comments: vaultComments === null ? null : () => vaultComments,
     today: vaultToday === null ? null : () => vaultToday,
     calendar: vaultCalendar === null ? null : () => vaultCalendar,
     subscriptions: vaultSubscriptions === null ? null : () => vaultSubscriptions,

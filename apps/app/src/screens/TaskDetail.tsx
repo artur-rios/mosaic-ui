@@ -14,7 +14,9 @@ import { useId, useState } from 'react';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
+import type { CommentsState } from '../stores/comments-store';
 import type { TaskEditState } from '../stores/task-edit-store';
+import { IssueThread } from './IssueThread';
 import {
   estimateOf,
   issueNumberText,
@@ -799,14 +801,17 @@ function TodayPart({ store, task }: { store: StoreApi<TaskEditState>; task: Task
  * A task open from its card (UC-33 step 1): where it is, its details, saved together (step 2), its project picked to
  * move it to the end of that board's first column (step 3), an issue's state, closed and reopened (UC-63), its Repeat
  * setting (UC-35), its checklist and its linked
- * notes, each change saved at once, and Delete, which puts it in the Trash on its own. Each refusal is said under its field (AF-01); what another
+ * notes, each change saved at once, an issue's thread of comments (UC-64), and Delete, which puts it in the Trash on its own. Each refusal is said under its field (AF-01); what another
  * device changed shows once a sync brought it (AF-02), and so does the task's being deleted there.
  */
 export function TaskDetail({
   store,
+  commentsStore,
   onOpenNote,
 }: {
   store: StoreApi<TaskEditState>;
+  /** The issues' threads (UC-64): without it, an issue shows no comments. */
+  commentsStore?: StoreApi<CommentsState>;
   onOpenNote?: (path: string) => void;
 }) {
   const task = useStore(store, (state) => state.task);
@@ -843,6 +848,9 @@ export function TaskDetail({
           {task.kind === 'Issue' ? null : <Repeat store={store} task={task} />}
           <Subtasks store={store} task={task} />
           <Links store={store} task={task} {...(onOpenNote === undefined ? {} : { onOpenNote })} />
+          {task.kind !== 'Issue' || commentsStore === undefined ? null : (
+            <IssueThread store={commentsStore} issueId={task.id} />
+          )}
         </>
       )}
       <div className="shell-dialog-actions">

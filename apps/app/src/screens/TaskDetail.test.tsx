@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createBoardStore } from '../stores/board-store';
+import { createCommentsStore } from '../stores/comments-store';
 import { createTaskEditStore } from '../stores/task-edit-store';
 import { createTaskStore } from '../stores/task-store';
 import { FakeProjectsSync, projectsDevice, type ProjectsDevice } from '../stores/testing/projects';
@@ -39,12 +40,14 @@ function showBoard(projectKey: string, sync: FakeProjectsSync | null = null) {
     onChanged: () => void store.getState().refresh(),
     onDeleted: () => void store.getState().refresh(),
   });
+  const comments = createCommentsStore({ comments: () => device.comments, sync });
   const onOpenNote = vi.fn<(path: string) => void>();
   render(
     <BoardScreen
       store={store}
       taskStore={tasks}
       taskEditStore={editing}
+      commentsStore={comments}
       projectKey={projectKey}
       onOpenNote={onOpenNote}
     />,
@@ -763,5 +766,43 @@ describe('the task detail: closing and reopening an issue (UC-63)', () => {
 
     // Assert
     expect(within(dialog).queryByRole('region', { name: 'State' })).toBeNull();
+  });
+});
+
+describe('the task detail: an issue’s comments (UC-64)', () => {
+  async function issueShown() {
+    await device.projects.create({ kind: 'Issue', name: 'Mosaic app', key: 'app' });
+    const issue = await device.workItems.createIssue({ project: 'app', title: 'Fix the login' });
+    showBoard('app');
+    return issue;
+  }
+
+  it('given an issue, when a comment is written in its detail, then it shows in its thread with this device, as Markdown', async () => {
+    // Arrange
+    const issue = await issueShown();
+    const dialog = await openTask('Fix the login');
+    const thread = await within(dialog).findByRole('region', { name: 'Comments' });
+    expect(within(thread).getByText('No comments yet.')).toBeTruthy();
+
+    // Act
+    await userEvent.type(within(thread).getByRole('textbox', { name: 'New comment' }), 'I can take **this**.');
+    await userEvent.click(within(thread).getByRole('button', { name: 'Comment' }));
+
+    // Assert
+    const item = await within(thread).findByRole('listitem', { name: 'Comment by This laptop (this device)' });
+    expect(within(item).getByText('this').tagName).toBe('STRONG');
+    expect((await device.comments.of(issue.id)).map((comment) => comment.body)).toEqual(['I can take **this**.']);
+  });
+
+  it('given a task, when it is opened, then it has no comments: only issues have them', async () => {
+    // Arrange
+    await paint();
+    showBoard('home');
+
+    // Act
+    const dialog = await openTask('Paint the hall');
+
+    // Assert
+    expect(within(dialog).queryByRole('region', { name: 'Comments' })).toBeNull();
   });
 });
