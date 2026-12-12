@@ -1,11 +1,15 @@
 import {
   AgentDeviceRefusedError,
   AgentKeyStore,
+  BOARD_COLUMN_KIND,
   DeviceSessionStore,
   loadOrCreateDeviceKeys,
+  PROJECT_KIND,
   RemoteUnavailableError,
   SessionEndedError,
   VaultKeyStore,
+  writeBoardColumnRecord,
+  writeProjectRecord,
   type AccountDevice,
 } from '@mosaic/core';
 import {
@@ -40,6 +44,7 @@ import {
   showTask,
   type TaskReport,
 } from './task';
+import { openSync } from './sync';
 import { deleteFromTrash, formatTrash, formatTrashRestored, listTrash, restoreFromTrash } from './trash';
 
 // UC-33 in the CLI (FR-CL-02): `mosaic task show`, `mosaic task edit`, `mosaic task subtask …` and `mosaic task delete`,
@@ -86,7 +91,8 @@ async function deviceOf(
     renewalTokenExpiresAt: '2999-01-01T00:00:00Z',
   });
   if (agent) {
-    await new AgentKeyStore(storage).save({ contentKeys: new Map([[PROJECT_A_KEY_ID, new Uint8Array(32)]]) });
+    const key = vault.keys.contentKeys.get(PROJECT_A_KEY_ID) ?? new Uint8Array(32);
+    await new AgentKeyStore(storage).save({ contentKeys: new Map([[PROJECT_A_KEY_ID, key]]) });
   } else {
     await new VaultKeyStore(storage).save(vault.keys);
   }
@@ -616,5 +622,49 @@ describe('editing tasks on an agent device (UC-33 actors, §7)', () => {
     // Assert
     expect(error).toBeInstanceOf(AgentDeviceRefusedError);
     expect(exitCodeFor((error as { code: string }).code)).toBe(8);
+  });
+
+  it('given an agent device, when it moves a task of its project to one it was not given, then it is refused naming the rule, exit 8 (FR-CL-12)', async () => {
+    // Arrange: a full CLI with Ops, the agent's project, holding a task, and Home, which the agent is not given.
+    const vault = await unlockedVault();
+    const full = await deviceOf(vault);
+    const opened = await openSync(full.services, quiet);
+    const ops = await opened.engine.save({
+      kind: PROJECT_KIND,
+      name: PROJECT_KIND,
+      contentKeyId: PROJECT_A_KEY_ID,
+      body: writeProjectRecord(
+        { kind: 'Normal', name: 'Ops', key: 'ops', contentKeyId: PROJECT_A_KEY_ID, inbox: false, createdAt: 1 },
+        1,
+      ),
+    });
+    for (const [position, name] of ['To do', 'Done'].entries()) {
+      await opened.engine.save({
+        kind: BOARD_COLUMN_KIND,
+        name: BOARD_COLUMN_KIND,
+        contentKeyId: PROJECT_A_KEY_ID,
+        body: writeBoardColumnRecord({ project: ops.itemId, name, position }, 1),
+      });
+    }
+    await opened.engine.sync();
+    opened.close();
+    await createProject(full.services, quiet, { kind: 'normal', name: 'Home' });
+    const { task } = await createTask(full.services, quiet, { title: 'Rotate the keys', project: 'ops', input: false });
+    const agent = await deviceOf(vault, { agent: true });
+
+    // Act
+    const error: unknown = await editTask(agent.services, quiet, {
+      task: task.id,
+      project: 'home',
+      input: false,
+    }).catch((caught: unknown) => caught);
+
+    // Assert
+    expect(error).toBeInstanceOf(AgentDeviceRefusedError);
+    expect((error as Error).message).toBe(
+      'An agent device moves tasks between its own projects only: it was not given that one. Pick one of its projects.',
+    );
+    expect(exitCodeFor((error as { code: string }).code)).toBe(8);
+    expect((await showTask(full.services, quiet, { task: task.id })).task.project).toMatchObject({ key: 'ops' });
   });
 });
