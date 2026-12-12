@@ -22,6 +22,9 @@ import { randomUuid } from '../vault/content-keys';
 import { conflictCopyDate, conflictCopyPath } from '../notes/conflict-copies';
 import { isDraftIssue, issueCounterOf, takeIssueNumber, withNextNumber } from '../projects/issue-numbers';
 import { readWorkItemRecord } from '../projects/work-item-records';
+import { COMMENT_KIND } from '../projects/comment-records';
+import { movedIssueRecords } from '../projects/moved-issue-records';
+import { HISTORY_ENTRY_KIND } from '../history/history-records';
 import {
   changeRecord,
   deletedWithProject,
@@ -1381,10 +1384,14 @@ export class SyncEngine {
         : {};
     if (merged.outcome === 'merged') {
       work.merged += 1;
+      const contentKeyId = keyOfMerged(local, revision.contentKeyId, theirs, merged.item);
+      // Under another key than theirs, it waits too: the key is this device's to upload, as a re-encrypted record's is
+      // when another device re-encrypted it first under an older move's key (moved-issue-records.ts).
       const pending = !(
         merged.item.name === theirs.name &&
         sameBytes(merged.item.body, theirs.body) &&
-        sameTime(trashedAt, revision.trashedAt)
+        sameTime(trashedAt, revision.trashedAt) &&
+        contentKeyId === revision.contentKeyId
       );
       // The later of both changes (UC-38); nothing left to upload, the revision's own, as every other device has it.
       const theirTime = revisedAtOf(theirs);
@@ -1393,7 +1400,7 @@ export class SyncEngine {
           {
             ...unmarked(local),
             kind: merged.item.kind,
-            contentKeyId: keyOfMerged(local, revision.contentKeyId, theirs, merged.item),
+            contentKeyId,
             name: merged.item.name,
             body: merged.item.body,
             trashedAt,
@@ -1455,6 +1462,7 @@ export class SyncEngine {
   private async pushWith(ring: ContentKeyRing, device: SigningDevice, work: Work): Promise<void> {
     // The projects' keys made here first (UC-28): the remote refuses an item under a key it does not hold.
     await this.options.contentKeys?.push(this.options.remote());
+    await this.followMovedIssues(ring);
     const items = await this.options.items();
     const tried = new Set<string>();
     for (;;) {
@@ -1473,6 +1481,37 @@ export class SyncEngine {
           return;
         }
       }
+    }
+  }
+
+  /**
+   * Re-encrypts, on a full device, the comments and history entries held under another key than their issue's, an issue
+   * moved since to another project (moved-issue-records.ts, the owner's decision of 2026-12-12): each is queued under its
+   * issue's key, its content and change time as they were, and goes up with this push, signed by this device; nothing
+   * of it is recorded in the history. An agent device, which holds no personal key, never does. One under a key this
+   * device cannot find is left for a later sync.
+   */
+  private async followMovedIssues(ring: ContentKeyRing): Promise<void> {
+    if (ring.personalKeyId === null) {
+      return;
+    }
+    const items = await this.options.items();
+    const [workItems, comments, entries] = await Promise.all([
+      items.ofKind(WORK_ITEM_KIND),
+      items.ofKind(COMMENT_KIND),
+      items.ofKind(HISTORY_ENTRY_KIND),
+    ]);
+    for (const { itemId, contentKeyId } of movedIssueRecords(workItems, [...comments, ...entries])) {
+      if ((await this.keyOf(ring, contentKeyId, 'read')) === undefined) {
+        continue;
+      }
+      await this.locked(itemId, async () => {
+        // Read again: a change saved meanwhile keeps its content, under the issue's key.
+        const now = await items.get(itemId);
+        if (now !== null && now.contentKeyId !== contentKeyId && now.deleting !== true && now.trashedAt === null) {
+          await items.put({ ...now, contentKeyId, pending: true, changedAt: this.clock.now(), failure: null });
+        }
+      });
     }
   }
 

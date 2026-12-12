@@ -41,6 +41,10 @@ export class MemorySyncItems implements SyncItems {
     return Promise.resolve([...this.items.values()].sort(byChange).map(copy));
   }
 
+  async ofKind(kind: string): Promise<LocalItem[]> {
+    return (await this.all()).filter((item) => item.kind === kind);
+  }
+
   async states(): Promise<LocalItemState[]> {
     return (await this.all()).map(({ itemId, kind, name, pending, rejection, failure }) => ({
       itemId,

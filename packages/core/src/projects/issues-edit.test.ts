@@ -461,7 +461,7 @@ describe("an issue's history (UC-62 step 2, FR-HI-01)", () => {
     },
   );
 
-  it('given an issue moved, when its history is read, then the move says its old and new project and number, its old entries stay under the old key', async () => {
+  it('given an issue moved, when its history is read, then the move says its old and new project and number, and its old entries follow it under the new key', async () => {
     // Arrange
     const { laptop, clock, app, web, issue } = await setUp();
     await laptop.workItems.editTask(issue.id, { title: 'Fix the login page' });
@@ -477,7 +477,8 @@ describe("an issue's history (UC-62 step 2, FR-HI-01)", () => {
       project: { old: app.id, new: web.id },
       number: { old: 1, new: null },
     });
-    expect(await entryKeys(laptop, issue.id)).toEqual([app.contentKeyId, app.contentKeyId, web.contentKeyId]);
+    // Re-encrypted by the sync that uploads the move (the owner's decision of 2026-12-12, moved-issue-records.ts).
+    expect(await entryKeys(laptop, issue.id)).toEqual([web.contentKeyId, web.contentKeyId, web.contentKeyId]);
   });
 });
 
