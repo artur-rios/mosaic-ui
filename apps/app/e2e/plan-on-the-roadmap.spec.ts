@@ -110,10 +110,42 @@ async function middleOf(target: Locator): Promise<{ x: number; y: number }> {
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 }
 
-/** Drags with the mouse from `from` to `to`, in steps, as the User does. */
-async function dragMouse(page: Page, from: { x: number; y: number }, to: { x: number; y: number }) {
-  await page.mouse.move(from.x, from.y);
-  await page.mouse.down();
+/** How many times a press that missed what it was meant for is made again before the journey fails. */
+const ATTEMPTS = 5;
+
+/**
+ * Presses the mouse on the middle of `target`, and returns where. The page above the timeline moves while a sync runs
+ * (its status grows a Sync now button once done), so the middle found may have moved by the time the button goes down:
+ * a press the page did not receive on `target` is let go, which does nothing there, and made again where it is now.
+ */
+async function pressOn(page: Page, target: Locator): Promise<{ x: number; y: number }> {
+  for (let attempt = 1; ; attempt += 1) {
+    const at = await middleOf(target);
+    await page.mouse.move(at.x, at.y);
+    await target.evaluate((element) => {
+      const pressed = window as unknown as { mosaicPressed?: boolean };
+      pressed.mosaicPressed = false;
+      document.addEventListener(
+        'pointerdown',
+        (event) => {
+          pressed.mosaicPressed = event.target instanceof Node && element.contains(event.target);
+        },
+        { capture: true, once: true },
+      );
+    });
+    await page.mouse.down();
+    if (await page.evaluate(() => (window as unknown as { mosaicPressed?: boolean }).mosaicPressed === true)) {
+      return at;
+    }
+    await page.mouse.up();
+    if (attempt === ATTEMPTS) {
+      throw new Error(`No press reached it in ${String(ATTEMPTS)} attempts.`);
+    }
+  }
+}
+
+/** Moves the mouse held down from `from` to `to`, in steps, as the User does, and lets it go there. */
+async function moveAndRelease(page: Page, from: { x: number; y: number }, to: { x: number; y: number }) {
   await page.mouse.move((from.x + to.x) / 2, (from.y + to.y) / 2, { steps: 5 });
   await page.mouse.move(to.x, to.y, { steps: 5 });
   await page.mouse.up();
@@ -121,8 +153,19 @@ async function dragMouse(page: Page, from: { x: number; y: number }, to: { x: nu
 
 /** Drags `part` of the shape in the cell `cell` by `days` days on the timeline in weeks. */
 async function dragBy(page: Page, cell: Locator, part: 'move' | 'start' | 'due', days: number) {
-  const from = await middleOf(cell.locator(`[data-part="${part}"]`).first());
-  await dragMouse(page, from, { x: from.x + days * WEEK_DAY, y: from.y });
+  const from = await pressOn(page, cell.locator(`[data-part="${part}"]`).first());
+  await moveAndRelease(page, from, { x: from.x + days * WEEK_DAY, y: from.y });
+}
+
+/** Drags `source` onto the middle of `target`, found once `source` is pressed. */
+async function dropOn(page: Page, source: Locator, target: Locator) {
+  await target.scrollIntoViewIfNeeded();
+  const from = await pressOn(page, source);
+  const box = await target.boundingBox();
+  if (box === null) {
+    throw new Error('Not shown.');
+  }
+  await moveAndRelease(page, from, { x: box.x + box.width / 2, y: box.y + box.height / 2 });
 }
 
 /** Presses Tab until `target` has the focus, as the User tabs to it; fails when it never does. */
@@ -181,10 +224,11 @@ test('given a roadmap, when its bar, a bar’s end, a point’s start handle and
   await expect(item(a, 'Shop: Mar 9, 2030 to Mar 13, 2030')).toHaveAttribute('aria-roledescription', 'bar');
 
   // Act: Call dragged from the list onto Paint's day, March 7 (step 3).
-  const day = item(a, 'Paint: Mar 7, 2030 to Mar 7, 2030').locator('[data-part="move"]');
-  await middleOf(day);
-  const call = await middleOf(undated(a).getByRole('button', { name: 'Call', exact: true }));
-  await dragMouse(a, call, await middleOf(day));
+  await dropOn(
+    a,
+    undated(a).getByRole('button', { name: 'Call', exact: true }),
+    item(a, 'Paint: Mar 7, 2030 to Mar 7, 2030').locator('[data-part="move"]'),
+  );
 
   // Assert: a week from that day, the list empty, the rows in order of their dates.
   await expect(said(a)).toHaveText('Call: Mar 7, 2030 to Mar 13, 2030.', LIVE);
