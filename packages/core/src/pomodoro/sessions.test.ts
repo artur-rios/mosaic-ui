@@ -195,6 +195,25 @@ describe('PomodoroSessions.start (UC-45 main flow, FR-PO-01 to FR-PO-03)', () =>
     expect(session.endsAt).toEqual(new Date(NOW.getTime() + 50 * MINUTE));
   });
 
+  it('given a focus length of 50 minutes, when a session starts, paused and resumed later, then its record keeps 50 minutes as its length (UC-48)', async () => {
+    // Arrange
+    const vault = await unlockedVault();
+    const clock = new FakeClock(NOW);
+    const laptop = await device(vault, clock, 'Laptop', { focusMinutes: 50 });
+
+    // Act
+    const { session } = await laptop.sessions.start({});
+    clock.advance(10 * MINUTE);
+    await laptop.sessions.pause();
+    clock.advance(7 * MINUTE);
+    await laptop.sessions.resume();
+
+    // Assert: the end moved by the pause; the length did not.
+    expect(await records(laptop)).toMatchObject([
+      { id: session.id, lengthMs: 50 * MINUTE, endsAt: NOW.getTime() + 57 * MINUTE, state: 'running' },
+    ]);
+  });
+
   it('given a work item no task has, when ▶ is pressed, then it is refused and nothing starts', async () => {
     // Arrange
     const { laptop } = await setUp();

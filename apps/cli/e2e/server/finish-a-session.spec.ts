@@ -83,6 +83,7 @@ test('given a session ended while no device ran, when two CLIs open at once, the
         state: 'running',
         deviceId: null,
         supersededBy: null,
+        lengthMs: 25 * 60_000,
       },
       startedAt,
     ),
