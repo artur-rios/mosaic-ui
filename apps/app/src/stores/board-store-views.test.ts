@@ -228,7 +228,7 @@ describe('the board store and a project views (UC-66)', () => {
     await store.getState().open('app');
 
     // Assert
-    expect(store.getState().milestoneOptions).toEqual([{ id: beta.id, title: 'Beta' }]);
+    expect(store.getState().milestoneOptions).toEqual([{ id: beta.id, title: 'Beta', closed: false }]);
   });
 
   it('given a view shown, when another device deletes it and a sync finishes, then the board shows the first view', async () => {

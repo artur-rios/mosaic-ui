@@ -9,6 +9,7 @@ import {
   type ArrangedView,
   type CloseReason,
   type DeleteProject,
+  type EditTask,
   type EditView,
   type Milestones,
   type Project,
@@ -18,6 +19,7 @@ import {
   type ProjectView,
   type ProjectViews,
   type RenameProject,
+  type TableField,
   type Task,
   type TaskBoard,
   type ViewField,
@@ -27,6 +29,7 @@ import {
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
 import { projectProblemOf, type ProjectFormProblem, type ProjectsSyncSource } from './projects-store';
+import { taskProblemOf } from './task-edit-store';
 
 /**
  * A task that came back on its own (UC-33): deleted here while another device changed it, the change winning (FR-SY-27),
@@ -51,8 +54,8 @@ export interface TaskMoved {
   columnName: string;
   place: number;
   of: number;
-  /** For an issue, 'done' is closed, and 'reopened' open again (UC-63). */
-  state: 'done' | 'reopened' | null;
+  /** For an issue, 'done' is closed, and 'reopened' open again (UC-63); 'reason', a closed issue's reason changed. */
+  state: 'done' | 'reopened' | 'reason' | null;
   /** Why an issue is closed now: closed as *completed* by a move into the last column (AF-01); null when open, and for a task. */
   closeReason: CloseReason | null;
   next: { taskId: string; dueDate: string } | null;
@@ -87,6 +90,28 @@ export interface ViewProblem {
   viewId: string | null;
   field: ViewField | null;
   message: string;
+}
+
+/**
+ * What a table's cell saves (UC-67 step 3): the work item's fields, the very edit its detail makes (UC-33, UC-62); the
+ * column it moves to, the very move the board makes (UC-34), to the end of that column; a task ticked or unticked, as a
+ * list's Done box does (UC-34 AF-01, AF-02); or an issue closed with its reason, or reopened (null), as its detail does
+ * (UC-63).
+ */
+export type CellChange = { changes: EditTask } | { column: string } | { done: boolean } | { close: CloseReason | null };
+
+/** Why a table's cell was not saved (UC-67 AF-01): the work item, the field of the cell's column, and what to say. */
+export interface CellProblem {
+  taskId: string;
+  field: TableField;
+  message: string;
+}
+
+/** A milestone an issue project's views and table offer (UC-65, UC-66): its title, and whether it is closed. */
+export interface MilestoneOption {
+  id: string;
+  title: string;
+  closed: boolean;
 }
 
 export interface BoardState {
@@ -193,8 +218,11 @@ export interface BoardState {
   activeView: ProjectView | null;
   /** The board's work items as the view shown arranges them (step 3, FR-TK-09); null without a view. */
   arranged: ArrangedView<Task> | null;
-  /** An issue project's milestones, by title, which a view's filter offers (FR-VW-05); none for a normal project. */
-  milestoneOptions: readonly { id: string; title: string }[];
+  /**
+   * An issue project's milestones, which a view's filter offers (FR-VW-05) and a table's milestone cell its open ones
+   * (UC-67); none for a normal project.
+   */
+  milestoneOptions: readonly MilestoneOption[];
   /** Whether a change of the project's views is being saved. */
   changingView: boolean;
   /** Why the last change of the project's views was refused. */
@@ -213,6 +241,19 @@ export interface BoardState {
   deleteView: (viewId: string) => Promise<boolean>;
   /** The change was given up: its refusal is no longer said. */
   clearViewProblem: () => void;
+  /** Whether a table's cell is being saved (UC-67). */
+  savingCell: boolean;
+  /** Why the last cell saved was refused (AF-01); null when it was saved, and once another is edited. */
+  cellProblem: CellProblem | null;
+  /**
+   * Saves the cell of the work item `taskId` in the column of `field` (UC-67 steps 2 and 3): `change` made as its detail
+   * edits it, or as the board moves it, a task moved into the last column done and an issue closed (UC-34, UC-63), then
+   * reads the board again. One at a time; answers whether it was saved, a refusal said of the cell (AF-01), the work
+   * item keeping its old value.
+   */
+  editCell: (taskId: string, field: TableField, change: CellChange) => Promise<boolean>;
+  /** A refused cell's value was edited again, or given up: its refusal is no longer said. */
+  clearCellProblem: () => void;
   /** The device signed out or its session ended: nothing of the vault stays on screen. */
   forget: () => void;
 }
@@ -230,6 +271,8 @@ export interface BoardStoreOptions {
   views?: (() => ProjectViews) | null;
   /** The issue projects' milestones (UC-65), which a view's filter offers by title. */
   milestones?: (() => Milestones) | null;
+  /** A work item was changed from a table's cell (UC-67): what else shows it reads it again, as after its detail. */
+  onTaskChanged?: (task: Task) => void;
 }
 
 const RENAMING = {
@@ -322,7 +365,7 @@ interface ViewsRead {
   views: readonly ProjectView[];
   activeView: ProjectView | null;
   arranged: ArrangedView<Task> | null;
-  milestoneOptions: readonly { id: string; title: string }[];
+  milestoneOptions: readonly MilestoneOption[];
 }
 
 /** The tasks of `board` by the column they show in. */
@@ -344,6 +387,7 @@ export function createBoardStore({
   focusCounts = null,
   views = null,
   milestones = null,
+  onTaskChanged,
 }: BoardStoreOptions): StoreApi<BoardState> {
   let readings = 0;
   let projectId: string | null = null;
@@ -364,7 +408,7 @@ export function createBoardStore({
       const activeView = listed.find((view) => view.id === viewId) ?? (await views().opening(project.id));
       const milestoneOptions =
         project.kind === 'Issue' && milestones !== null
-          ? (await milestones().list(project.id)).map(({ id, title }) => ({ id, title }))
+          ? (await milestones().list(project.id)).map(({ id, title, closed }) => ({ id, title, closed }))
           : [];
       return {
         views: listed,
@@ -535,7 +579,13 @@ export function createBoardStore({
    * Makes the move `work` of the task `taskId` on the board open, one at a time, then reads the board again and says
    * where the task went (UC-34), and the next occurrence a repeating task made done has (UC-36).
    */
-  async function moveTaskBy(taskId: string, work: (service: WorkItems) => Promise<Task>): Promise<boolean> {
+  async function moveTaskBy(
+    taskId: string,
+    work: (service: WorkItems) => Promise<Task>,
+    refused: (error: unknown) => void = (error) => {
+      store.setState({ moveProblem: moveProblemOf(error) });
+    },
+  ): Promise<boolean> {
     const id = projectId;
     if (workItems === null || id === null || store.getState().movingTask) {
       return false;
@@ -556,14 +606,24 @@ export function createBoardStore({
           columnName: board?.columns.find((each) => each.id === task.columnId)?.name ?? '',
           place: column.findIndex((each) => each.id === taskId) + 1,
           of: column.length,
-          state: before === null || before.done === task.done ? null : task.done ? 'done' : 'reopened',
+          state:
+            before === null
+              ? null
+              : before.done !== task.done
+                ? task.done
+                  ? 'done'
+                  : 'reopened'
+                : task.done && before.closeReason !== task.closeReason
+                  ? 'reason'
+                  : null,
           closeReason: task.closeReason,
           next: next === null ? null : { taskId: next.id, dueDate: next.dueDate ?? '' },
         },
       });
       return true;
     } catch (error) {
-      store.setState({ moveProblem: moveProblemOf(error), taskMoved: null });
+      store.setState({ taskMoved: null });
+      refused(error);
       await read(id);
       return false;
     } finally {
@@ -604,6 +664,7 @@ export function createBoardStore({
         taskMoved: null,
         moveProblem: null,
         planProblem: null,
+        cellProblem: null,
       });
       await read(key);
     },
@@ -728,6 +789,8 @@ export function createBoardStore({
         moveProblem: null,
         planningTask: false,
         planProblem: null,
+        savingCell: false,
+        cellProblem: null,
         tasksCameBack: [],
       });
       heard.clear();
@@ -826,6 +889,66 @@ export function createBoardStore({
 
     clearViewProblem() {
       set({ viewProblem: null });
+    },
+
+    savingCell: false,
+    cellProblem: null,
+
+    async editCell(taskId, field, change) {
+      const id = projectId;
+      if (workItems === null || id === null || get().savingCell) {
+        return false;
+      }
+      const service = workItems;
+      set({ savingCell: true, cellProblem: null });
+      const refused = (message: string) => {
+        if (projectId === id) {
+          set({ cellProblem: { taskId, field, message } });
+        }
+      };
+      try {
+        if (!('changes' in change)) {
+          // The board's move, or a list's tick, or the detail's closing, said as the board says a move; its refusal is
+          // the cell's.
+          return await moveTaskBy(
+            taskId,
+            async (each) => {
+              const moved = await ('column' in change
+                ? each.moveTask(taskId, { column: change.column })
+                : 'done' in change
+                  ? change.done
+                    ? each.completeTask(taskId)
+                    : each.reopenTask(taskId)
+                  : change.close === null
+                    ? each.reopenIssue(taskId)
+                    : each.closeIssue(taskId, change.close));
+              onTaskChanged?.(moved);
+              return moved;
+            },
+            (error) => {
+              refused(moveProblemOf(error));
+            },
+          );
+        }
+        try {
+          const task = await service().editTask(taskId, change.changes);
+          onTaskChanged?.(task);
+          return true;
+        } catch (error) {
+          refused(taskProblemOf(error).message);
+          return false;
+        } finally {
+          if (projectId === id) {
+            await read(id);
+          }
+        }
+      } finally {
+        set({ savingCell: false });
+      }
+    },
+
+    clearCellProblem() {
+      set({ cellProblem: null });
     },
   }));
   let lastSynced: number | null = null;

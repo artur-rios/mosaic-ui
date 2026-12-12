@@ -9,7 +9,6 @@ import {
   type Project,
   type ProjectView,
   type SortField,
-  type TableField,
   type Task,
   type ViewFilters,
   type ViewState,
@@ -21,11 +20,13 @@ import type { StoreApi } from 'zustand/vanilla';
 
 import type { BoardState, ViewAction } from '../stores/board-store';
 import { ProjectFormField } from './ProjectFormField';
+import { ColumnPicker, TableGrid } from './TableView';
 import { TaskCard, type CardMove } from './TaskForm';
 
 // A project's views on its screen (UC-66): the views to pick from, the one shown pressed, each offering to be renamed,
 // given another type, filtered, sorted and grouped (its settings), and deleted once confirmed; New view adds one. A list,
-// a table and a roadmap show the work items the view arranges (the board shows them in its columns, BoardScreen).
+// a table and a roadmap show the work items the view arranges (the board shows them in its columns, BoardScreen); a
+// table's columns are picked, and its cells edited, as UC-67 has it (TableView).
 
 const TYPE_NAMES: Record<ViewType, string> = { List: 'List', Table: 'Table', Board: 'Board', Roadmap: 'Roadmap' };
 
@@ -39,18 +40,6 @@ const SORT_NAMES: Record<SortField, string> = {
 };
 
 const GROUP_NAMES: Record<GroupField, string> = { column: 'Column', state: 'State', milestone: 'Milestone' };
-
-const FIELD_NAMES: Record<TableField, string> = {
-  title: 'Title',
-  number: 'Number',
-  state: 'State',
-  column: 'Column',
-  start: 'Start',
-  due: 'Due',
-  tags: 'Tags',
-  milestone: 'Milestone',
-  estimate: 'Estimate',
-};
 
 /** The place of a task moved by keyboard (UC-34, FR-TK-10): its column and its index among that column's other tasks. */
 export interface CardPlace {
@@ -576,8 +565,8 @@ function ViewSettingsForm({
 
 /**
  * The project's views (UC-66 steps 1 to 4): a group of buttons, one per view, the one shown pressed, and New view while
- * the project has fewer than 20 (AF-01); the view shown offers Rename view, Change view type, View settings, and Delete
- * view while the project has more than 1 (AF-02), which asks to confirm.
+ * the project has fewer than 20 (AF-01); the view shown offers Rename view, Change view type, View settings, a table
+ * its Table columns (UC-67 step 1), and Delete view while the project has more than 1 (AF-02), which asks to confirm.
  */
 export function ViewBar({
   store,
@@ -592,7 +581,7 @@ export function ViewBar({
   const activeView = useStore(store, (state) => state.activeView);
   const showView = useStore(store, (state) => state.showView);
   const clearViewProblem = useStore(store, (state) => state.clearViewProblem);
-  const [form, setForm] = useState<'add' | 'rename' | 'type' | 'settings' | 'delete' | null>(null);
+  const [form, setForm] = useState<'add' | 'rename' | 'type' | 'settings' | 'columns' | 'delete' | null>(null);
   const close = () => {
     clearViewProblem();
     setForm(null);
@@ -662,6 +651,17 @@ export function ViewBar({
         >
           View settings
         </button>
+        {activeView.type === 'Table' ? (
+          <button
+            type="button"
+            aria-expanded={form === 'columns'}
+            onClick={() => {
+              open(form === 'columns' ? null : 'columns');
+            }}
+          >
+            Table columns
+          </button>
+        ) : null}
         {views.length > MIN_VIEWS ? (
           <button
             type="button"
@@ -698,6 +698,9 @@ export function ViewBar({
           columns={columns}
           onDone={done('settings')}
         />
+      ) : null}
+      {form === 'columns' && activeView.type === 'Table' ? (
+        <ColumnPicker key={activeView.id} store={store} view={activeView} project={project} onDone={close} />
       ) : null}
       {form === 'delete' ? <DeleteViewDialog store={store} view={activeView} onDone={done('delete')} /> : null}
     </div>
@@ -760,42 +763,20 @@ function Cards({
   );
 }
 
-/** A table's cell of `task` for `field` (step 3): `-` for none. */
-function cellText(task: Task, field: TableField, project: Project, columns: readonly BoardColumn[]): string {
-  switch (field) {
-    case 'title':
-      return task.title;
-    case 'number':
-      return task.number === null ? (task.kind === 'Issue' ? 'Draft' : '-') : `${project.key}#${String(task.number)}`;
-    case 'state':
-      return task.done ? (task.kind === 'Issue' ? 'Closed' : 'Done') : 'Open';
-    case 'column':
-      return columns.find((column) => column.id === task.columnId)?.name ?? '-';
-    case 'start':
-      return task.startDate ?? '-';
-    case 'due':
-      return task.dueDate ?? '-';
-    case 'tags':
-      return task.tags.length === 0 ? '-' : task.tags.join(', ');
-    case 'milestone':
-      return task.milestone?.title ?? '-';
-    case 'estimate':
-      return task.estimate === null ? '-' : String(task.estimate);
-  }
-}
-
 /**
  * A view of a list, a table or a roadmap (step 3): its work items as it arranges them, under each group's name when
- * grouped; a table's in a table of its fields, read only (UC-67 edits them); a roadmap's dated ones by their dates, those
- * without apart, its timeline coming later.
+ * grouped; a table's in a grid of its fields, edited in their cells (UC-67, TableView); a roadmap's dated ones by their
+ * dates, those without apart, its timeline coming later.
  */
 export function ArrangedItems({
+  store,
   view,
   arranged,
   project,
   columns,
   actions,
 }: {
+  store: StoreApi<BoardState>;
   view: ProjectView;
   arranged: ArrangedView<Task>;
   project: Project;
@@ -804,53 +785,15 @@ export function ArrangedItems({
 }) {
   const empty = <p className="board-empty">No work items in this view.</p>;
   if (arranged.fields !== null) {
-    const fields = arranged.fields;
-    return arranged.count === 0 ? (
-      empty
-    ) : (
-      <table aria-label={view.name} className="view-table">
-        <thead>
-          <tr>
-            {fields.map((field) => (
-              <th key={field} scope="col">
-                {FIELD_NAMES[field]}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        {arranged.groups.map((group) => (
-          <tbody key={group.key} {...(arranged.grouped ? { 'aria-label': group.name } : {})}>
-            {arranged.grouped ? (
-              <tr>
-                <th scope="rowgroup" colSpan={fields.length}>
-                  {group.name}
-                </th>
-              </tr>
-            ) : null}
-            {group.tasks.map((task) => (
-              <tr key={task.id}>
-                {fields.map((field) => (
-                  <td key={field}>
-                    {field === 'title' && actions.onOpenTask !== undefined ? (
-                      <button
-                        type="button"
-                        className="view-table-title"
-                        onClick={() => {
-                          actions.onOpenTask?.(task);
-                        }}
-                      >
-                        {task.title}
-                      </button>
-                    ) : (
-                      cellText(task, field, project, columns)
-                    )}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        ))}
-      </table>
+    return (
+      <TableGrid
+        store={store}
+        view={view}
+        arranged={arranged}
+        project={project}
+        columns={columns}
+        {...(actions.onOpenTask === undefined ? {} : { onOpenTask: actions.onOpenTask })}
+      />
     );
   }
   const roadmap = arranged.undated !== null;

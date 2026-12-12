@@ -122,7 +122,8 @@ const EDITING = {
   unavailable: 'The task cannot be changed right now. Try again.',
 };
 
-function problemOf(error: unknown): TaskFormProblem {
+/** What a work item's edit refused says (AF-01): under its field, or of the task; a table's cell says the same (UC-67). */
+export function taskProblemOf(error: unknown): TaskFormProblem {
   if (error instanceof TaskFieldError) {
     return { field: error.field, message: error.message };
   }
@@ -213,7 +214,7 @@ export function createTaskEditStore({
       }
     } catch (error) {
       if (reading === readings) {
-        store.setState({ problem: problemOf(error) });
+        store.setState({ problem: taskProblemOf(error) });
       }
     }
   }
@@ -234,7 +235,7 @@ export function createTaskEditStore({
         return task;
       } catch (error) {
         set({
-          problem: problemOf(error),
+          problem: taskProblemOf(error),
           missingNote: error instanceof LinkedNoteNotFoundError ? error.path : null,
         });
         return null;
@@ -350,7 +351,7 @@ export function createTaskEditStore({
           onDeleted?.(task);
           return true;
         } catch (error) {
-          set({ problem: problemOf(error) });
+          set({ problem: taskProblemOf(error) });
           return false;
         } finally {
           set({ saving: false });

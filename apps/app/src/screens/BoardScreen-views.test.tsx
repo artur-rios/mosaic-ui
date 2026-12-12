@@ -297,14 +297,10 @@ describe('BoardScreen view types (UC-66 steps 3 and 4, FR-VW-04)', () => {
     await addView('Sheet', 'Table');
 
     // Assert
-    const table = await screen.findByRole('table', { name: 'Sheet' });
+    const table = await screen.findByRole('grid', { name: 'Sheet' });
     const rows = within(table)
       .getAllByRole('row')
-      .map((row) =>
-        within(row)
-          .queryAllByRole(row.querySelector('th') === null ? 'cell' : 'columnheader')
-          .map((cell) => cell.textContent),
-      );
+      .map((row) => [...row.querySelectorAll('th, td')].map((cell) => cell.textContent));
     expect(rows).toEqual([
       ['Title', 'State', 'Column', 'Start', 'Due', 'Tags'],
       ['Paint', 'Open', 'To do', '2026-12-01', '2026-12-20', 'home'],
@@ -356,7 +352,7 @@ describe('BoardScreen view types (UC-66 steps 3 and 4, FR-VW-04)', () => {
     await userEvent.click(within(retype).getByRole('button', { name: 'Save' }));
 
     // Assert
-    const table = await screen.findByRole('table', { name: 'Chores' });
+    const table = await screen.findByRole('grid', { name: 'Chores' });
     expect(within(table).getAllByRole('row')).toHaveLength(3);
   });
 });
@@ -388,7 +384,7 @@ describe('BoardScreen view forms one after another (UC-66 step 4)', () => {
     release();
 
     // Assert
-    expect(await screen.findByRole('table', { name: 'Home jobs' })).toBeTruthy();
+    expect(await screen.findByRole('grid', { name: 'Home jobs' })).toBeTruthy();
     expect(screen.getByRole('form', { name: 'Rename view' })).toBeTruthy();
   });
 });

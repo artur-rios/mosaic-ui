@@ -151,13 +151,13 @@ test("given two devices, when one adds, filters, sorts, retypes, renames and del
   await rename.getByRole('button', { name: 'Save', exact: true }).click();
 
   // Assert: a table of the same work items in the same order, on both (FR-VW-04).
-  const table = a.getByRole('table', { name: 'Chores', exact: true });
+  const table = a.getByRole('grid', { name: 'Chores', exact: true });
   await expect(table.getByRole('row')).toHaveText([
-    'TitleStateColumnStartDueTags',
-    'PaintOpenTo do2030-03-012030-03-20house',
-    'CallOpenTo do--house',
+    'TitleStateColumnStartDueTagsDetails',
+    'PaintOpenTo do2030-03-012030-03-20houseOpen',
+    'CallOpenTo do--houseOpen',
   ]);
-  await expect(b.getByRole('table', { name: 'Chores', exact: true }).getByRole('row')).toHaveCount(3, LIVE);
+  await expect(b.getByRole('grid', { name: 'Chores', exact: true }).getByRole('row')).toHaveCount(3, LIVE);
   await expect(viewButton(b, 'Chores')).toHaveAttribute('aria-pressed', 'true');
 
   // Act: a roadmap.
@@ -185,7 +185,7 @@ test("given two devices, when one adds, filters, sorts, retypes, renames and del
   await deleteView(a, 'Plan');
   await expect(viewButton(a, 'Board')).toHaveAttribute('aria-pressed', 'true');
   await viewButton(a, 'Chores').click();
-  await expect(a.getByRole('table', { name: 'Chores', exact: true })).toBeVisible();
+  await expect(a.getByRole('grid', { name: 'Chores', exact: true })).toBeVisible();
   await deleteView(a, 'Chores');
 
   // Assert: the Board alone on both, offering no Delete view (AF-02); the work items all there.

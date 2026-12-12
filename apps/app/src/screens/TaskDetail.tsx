@@ -29,8 +29,8 @@ import {
   TaskInput,
 } from './TaskForm';
 
-/** The task's fields as the form holds them: text, as typed. */
-interface Fields {
+/** The task's fields as the form holds them: text, as typed; a table's cell holds one of them (UC-67). */
+export interface Fields {
   title: string;
   project: string;
   description: string;
@@ -43,7 +43,7 @@ interface Fields {
   milestone: string;
 }
 
-function fieldsOf(task: Task): Fields {
+export function fieldsOf(task: Task): Fields {
   return {
     title: task.title,
     project: task.projectId,
@@ -73,9 +73,10 @@ const fold = (tag: string) => tag.toLowerCase();
 
 /**
  * What the form changes of the task as it was when the form took it (`base`): only the fields typed in, so a field
- * another device changed meanwhile, untouched here, is not written back (AF-02).
+ * another device changed meanwhile, untouched here, is not written back (AF-02). A table's cell saves its edit so too
+ * (UC-67 step 3), the same edit as the detail's.
  */
-function changesOf(base: Fields, now: Fields): EditTask {
+export function changesOf(base: Fields, now: Fields): EditTask {
   const date = (value: string) => (value === '' ? null : value);
   const before = tagsOf(base.tags);
   const after = tagsOf(now.tags);
