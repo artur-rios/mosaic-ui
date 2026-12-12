@@ -161,8 +161,8 @@ export function estimateOf(text: string): number | null {
 /**
  * The task form (UC-32 step 2): a title and any details, and the project it goes to, picked among the projects out of
  * the Trash: `project`, an identifier, at first, or the Inbox when it names none, as the dashboard's. In an issue
- * project, picked or given, it is the issue form (UC-61 step 1): New issue, its tags its labels, and no due time, which
- * an issue has none of; `projectKind`, the kind of `project`, says which it is while the projects are read. Each refusal
+ * project, picked or given, it is the issue form (UC-61 step 1): New issue, its tags its labels, its due time as a
+ * task's (UC-62); `projectKind`, the kind of `project`, says which it is while the projects are read. Each refusal
  * is said under its field (AF-01 to AF-03, AF-05; UC-61 AF-01, AF-02); a linked note that does not exist is offered for
  * creation (AF-04). `onDone` closes it: with the work item once created, with null when cancelled. `initial` fills it
  * in, as a checklist line turned into a task does (UC-37), and `notice` says something of it above the fields.
@@ -216,7 +216,7 @@ export function TaskForm({
     description,
     startDate: startDate === '' ? null : startDate,
     dueDate: dueDate === '' ? null : dueDate,
-    dueTime: dueTime === '' || issue ? null : dueTime,
+    dueTime: dueTime === '' ? null : dueTime,
     tags: tags.split(','),
     estimate: estimateOf(estimate),
     links: linesOf(links),
@@ -260,9 +260,7 @@ export function TaskForm({
         onChange={setStartDate}
       />
       <TaskInput label="Due date" type="date" value={dueDate} error={errorOf('dueDate')} onChange={setDueDate} />
-      {issue ? null : (
-        <TaskInput label="Due time" type="time" value={dueTime} error={errorOf('dueTime')} onChange={setDueTime} />
-      )}
+      <TaskInput label="Due time" type="time" value={dueTime} error={errorOf('dueTime')} onChange={setDueTime} />
       <TaskInput
         label={issue ? 'Labels' : 'Tags'}
         hint="Separated by commas."

@@ -98,10 +98,15 @@ function useErrors(store: StoreApi<TaskEditState>) {
   return (field: TaskField) => (problem?.field === field ? problem.message : undefined);
 }
 
-/** The task's details (step 2): its fields and project, saved together, only what was typed in written. */
+/**
+ * The task's details (step 2): its fields and project, saved together, only what was typed in written. A task moves to
+ * a normal project, an issue to an issue project (UC-62 step 3, FR-IS-06), where it is a draft until a sync numbers it.
+ */
 function DetailsForm({ store, task }: { store: StoreApi<TaskEditState>; task: Task }) {
   const saving = useStore(store, (state) => state.saving);
-  const choices = useStore(store, (state) => state.choices);
+  const projects = useStore(store, (state) => state.choices);
+  const kind = task.kind === 'Issue' ? 'Issue' : 'Normal';
+  const choices = projects === null ? null : projects.filter((project) => project.kind === kind);
   const focusCount = useStore(store, (state) => state.focusCount);
   const save = useStore(store, (state) => state.save);
   const clearProblem = useStore(store, (state) => state.clearProblem);
@@ -147,15 +152,12 @@ function DetailsForm({ store, task }: { store: StoreApi<TaskEditState>; task: Ta
       }}
     >
       <TaskInput label="Title" value={form.now.title} error={errorOf('title')} onChange={change('title')} />
-      {/* An issue stays in its project: moving it to another is UC-62's. */}
-      {task.kind === 'Issue' ? null : (
-        <ProjectPicker
-          choices={choices}
-          value={form.now.project}
-          error={errorOf('project')}
-          onChange={change('project')}
-        />
-      )}
+      <ProjectPicker
+        choices={choices}
+        value={form.now.project}
+        error={errorOf('project')}
+        onChange={change('project')}
+      />
       <TaskInput
         label="Description"
         type="textarea"
@@ -178,15 +180,13 @@ function DetailsForm({ store, task }: { store: StoreApi<TaskEditState>; task: Ta
         error={errorOf('dueDate')}
         onChange={change('dueDate')}
       />
-      {task.kind === 'Issue' ? null : (
-        <TaskInput
-          label="Due time"
-          type="time"
-          value={form.now.dueTime}
-          error={errorOf('dueTime')}
-          onChange={change('dueTime')}
-        />
-      )}
+      <TaskInput
+        label="Due time"
+        type="time"
+        value={form.now.dueTime}
+        error={errorOf('dueTime')}
+        onChange={change('dueTime')}
+      />
       <TaskInput
         label={task.kind === 'Issue' ? 'Labels' : 'Tags'}
         hint="Separated by commas."
