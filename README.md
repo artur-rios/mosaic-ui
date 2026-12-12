@@ -161,8 +161,12 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   issue stays a draft until the next sync (AF-04). Its card and detail show `#12`, or "Draft — no number yet", and the
   dashboard `app#12`; the detail offers no repeat. An issue moved with its project's deletion to another issue project
   is numbered there again. Refusals are a task's (AF-01, AF-02). A checklist line turned into a work item in an issue
-  project makes an issue (UC-37). An agent device creates issues in its projects. An issue restored from the Trash goes
-  back to its issue project.
+  project makes an issue (UC-37). An agent device creates issues in its projects.
+- Restoring an issue (UC-51 AF-04, AF-05, FR-TR-03): an issue deleted on its own goes back to its issue project, never
+  to the Inbox. Its Trash entry says when its issue project is in the Trash, which Restore brings back with it, board
+  and views, the issue keeping its number; or when its project is gone for good, when Restore asks for the issue project
+  it goes into, open at the end of that board's first column, a draft numbered there at the next sync. With no issue
+  project left, the Trash says so and restores nothing. A milestone's restoring comes with UC-65.
 - Editing issues (UC-62, FR-IS-02, FR-IS-06): an issue's detail, "Edit issue", changes every detail it has, as a task's
   does (UC-33): its title, description, start and due dates, due time, labels (ignoring case), estimate, linked notes
   and subtasks, only what was changed written, so another device's change to another field is kept, the later change
@@ -493,6 +497,7 @@ mosaic issue show app#12
 mosaic issue edit app#12 --due 2026-12-20 --due-time 18:00 --add-label ui
 mosaic issue edit app#12 --project web --json
 mosaic issue subtask check app#12 1
+mosaic trash restore "Fix the login" --project web
 mosaic task delete 3f2a
 mosaic today
 mosaic today --json
@@ -863,8 +868,9 @@ task subtask add <task> <text> [--at <n>]`, `check <task> <subtask>`, `uncheck <
 by its number, 1 for the first, or its id (`subtask-not-found`; `--json`: `{"task","action","subtask":{"id","number"},
 "synced"}`). `mosaic task delete <task>` moves the task to the Trash on its own (`--json`: `{"task","trashedAt",
 "synced"}`). An unreachable server leaves the change waiting on this device with `projects-out-of-date` and
-`sync-pending` warnings, which name no task. An agent device edits and moves tasks between its projects only, and
-neither links or unlinks notes nor deletes tasks (exit 8, `agent-device-refused`).
+`sync-pending` warnings, which name no task. An agent device edits and moves tasks between its projects only, a move
+to a project it was not given refused naming the rule (FR-CL-12), and neither links or unlinks notes nor deletes tasks
+(exit 8, `agent-device-refused`).
 
 `mosaic task move <task> [--column <name>] [--to <n>]` moves a task on its board as the app does (UC-34): to the column
 `--column` names, ignoring case, its own when absent (`column-not-found` when its board has none), at the place `--to`
@@ -1051,10 +1057,17 @@ numbered). A project, named by its id or its name, comes back with its board, un
 project took them, which the command says (`--json` adds `"project":{"kind","key","fromKey"}`; `from` and `path` are its
 names before and after); a work item deleted with it comes back with it, and is not restored alone
 (`trash-entry-in-project`). A task deleted on its own (`mosaic task delete`) is an entry of its own, kind `work-item`, its path
-its title (`--json` adds `"task":{"project":{"id","key","name"}|null,"inbox"}`): restored, it goes back to its column,
-to the first column of its board when that column is gone, or to the Inbox when its project is in the Trash or gone
-(its first column, or its last when the task is done, still done), which the command says (`--json` adds
-`"task":{"project","column","inbox"}`). A path or id the Trash does not hold, two entries deleted from the same path, or a file that
+its title (`--json` adds `"task":{"project":{"id","key","name"}|null,"inbox","issue","withProject","needsProject"}`):
+restored, it goes back to its column, to the first column of its board when that column is gone, or to the Inbox when
+its project is in the Trash or gone (its first column, or its last when the task is done, still done), which the
+command says (`--json` adds `"task":{"project","column","inbox","issue","projectRestored","moved","reference"}`). An
+issue never goes to the Inbox (UC-51 AF-04, AF-05): its issue project in the Trash comes back with it, board and views,
+the issue keeping its number (`withProject`, then `projectRestored`); its project gone for good (`needsProject`), it
+needs `--project <issue-project-key>`, the issue project it goes into, open at the end of its first column, numbered
+there by the sync after it (`moved`, and `reference`, `web#1`, null for a task or while it waits to be numbered).
+Without `--project` it fails naming it (FR-CL-10, exit 2, `issue-project-needed`); a normal project, one not there, no
+issue project at all, or `--project` for any other entry exit 2 (`issue-project-not-issue`, `project-not-found`,
+`no-issue-project`, `trash-project-not-needed`). A path or id the Trash does not hold, two entries deleted from the same path, or a file that
 went with a folder (restore the folder) exit 2 (`trash-entry-not-found`, `trash-entry-ambiguous`,
 `trash-entry-in-folder`). An unreachable server lists the Trash as this device last synced it, with a
 `trash-out-of-date` warning, and leaves a restore waiting with a `sync-pending` warning. An agent device cannot use the

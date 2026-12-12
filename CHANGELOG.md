@@ -790,13 +790,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Editing an issue (UC-62): its detail changes every detail an issue has, a task's, its due time included, and moves
   it to another issue project, at the end of that board's first column, where it is a draft until its next sync
   numbers it; the old project never gives its old number again. Offline, the other devices show it in its old project,
-  numbered, until then, and their changes meanwhile merge with the move; each change is an entry of its history. An
-  issue restored from the Trash goes back to its issue project. The CLI gains `mosaic issue show <issue>`,
+  numbered, until then, and their changes meanwhile merge with the move; each change is an entry of its history. The
+  CLI gains `mosaic issue show <issue>`,
   `mosaic issue edit <issue>`, with `task edit`'s options, `--add-label`, `--remove-label` and `--project <key>`
   (`--json`: `{"issue","movedFrom","synced"}`, `movedFrom.reference` the old `app#12`), and `mosaic issue subtask`
   with `add`, `check`, `uncheck`, `rename`, `move` and `remove`, an issue named `app#12` or by its id
   (`issue-not-found`, `issue-project-not-issue`: exit 2). An agent device moving an issue to a project it was not
   given is refused, naming the rule (exit 8). Setting a milestone comes with UC-65.
+- Restoring an issue from the Trash (UC-51 AF-04, AF-05): it goes back to its issue project, never to the Inbox. Its
+  issue project in the Trash comes back with it, and the issue keeps its number; its project gone for good, the Trash
+  asks for the issue project it goes into, where the next sync numbers it, and with no issue project left it says so
+  and restores nothing. `mosaic trash restore` takes `--project <issue-project-key>` for such an issue and fails naming
+  it without (exit 2, `issue-project-needed`); `trash list` and the restore report say which case applies.
 - The Today dashboard's New task, which opens the task form for the Inbox, any other project pickable (UC-32).
 - The history of tasks, issues, projects and views (FR-HI-01): every change made on a device is an entry of its own,
   naming the device, the time and each changed field's old and new values, signed by the device and encrypted with
@@ -807,6 +812,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - The task form and `mosaic task from-line` offer issue projects, where they make issues.
+- An agent device moving a task to a project it was not given is now refused naming the rule, exit 8
+  (`agent-device-refused`), as moving an issue is: it said only that the project was not found (FR-CL-12).
 - Reminders on Android are now exact: the app declares the exact-alarm permission (`USE_EXACT_ALARM`, and
   `SCHEDULE_EXACT_ALARM` up to Android 12L) so a Pomodoro session's end rings on time (UC-45), and the system then
   rings an event's reminders on time too, even while the device dozes, where they could come a few minutes late.
