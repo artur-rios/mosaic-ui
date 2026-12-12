@@ -39,9 +39,10 @@ import {
   type CreateIssueOptions,
   type EditIssueOptions,
 } from './issue';
-import { createProject, makeInbox } from './project';
+import { createProject, deleteProject, makeInbox } from './project';
 import { openSync } from './sync';
-import { formatTasks, formatTaskShown, listTasks, showTask } from './task';
+import { deleteTask, formatTasks, formatTaskShown, listTasks, showTask } from './task';
+import { deleteFromTrash, formatTrash, formatTrashRestored, listTrash, restoreFromTrash } from './trash';
 
 // UC-61 in the CLI (FR-CL-08): `mosaic issue create <project-key> --title …` creates an issue in an issue project, then
 // syncs, which numbers it, and reports it as `app#12`. Offline it fails and creates nothing (AF-05, exit 6), unless
@@ -565,5 +566,132 @@ describe('mosaic issue edit on an agent device (UC-62 AF-04, §7, FR-CL-12)', ()
     expect(exitCodeFor('agent-device-refused')).toBe(8);
     expect(linking).toEqual({ code: 'agent-device-refused', exit: 8 });
     expect(onFull.issue).toMatchObject({ project: { key: 'app' }, tags: ['ops'] });
+  });
+});
+
+describe('mosaic trash restore of an issue whose project is in the Trash or gone (UC-51 AF-04, AF-05, FR-TR-03)', () => {
+  /**
+   * A CLI with the issue projects Mosaic app and Mosaic web, and app#1, Fix the login, deleted to the Trash, then Mosaic
+   * app deleted too; `gone`, deleted permanently.
+   */
+  async function issueInTrash(vault: UnlockedVault, gone: boolean) {
+    const cli = await withProjects(vault);
+    await createProject(cli.services, quiet, { kind: 'issue', name: 'Mosaic web', key: 'web' });
+    const created = await createIssue(cli.services, quiet, issue());
+    await deleteTask(cli.services, quiet, { task: created.workItem.id });
+    await deleteProject(cli.services, quiet, { project: 'app', yes: true, input: false });
+    if (gone) {
+      await deleteFromTrash(cli.services, quiet, { entry: 'Mosaic app', yes: true, input: false });
+    }
+    return { ...cli, issueId: created.workItem.id };
+  }
+
+  it('given an issue whose project is in the Trash, when restored, then its project comes back with it and it is app#1 again, said (AF-04)', async () => {
+    // Arrange
+    const vault = await unlockedVault();
+    const cli = await issueInTrash(vault, false);
+    const listed = await listTrash(cli.services, quiet, { timeZone: 'UTC' });
+
+    // Act
+    const report = await restoreFromTrash(cli.services, quiet, { entry: cli.issueId });
+
+    // Assert
+    expect(listed.entries.find((entry) => entry.id === cli.issueId)?.task).toMatchObject({
+      issue: true,
+      inbox: false,
+      withProject: true,
+      needsProject: false,
+    });
+    expect(formatTrash(listed, 'UTC')).toContain(
+      'Fix the login (issue in Mosaic app, key app, restored with its project)',
+    );
+    expect(report.task).toEqual({
+      project: { id: expect.any(String) as string, key: 'app', name: 'Mosaic app' },
+      column: 'To do',
+      inbox: false,
+      issue: true,
+      projectRestored: true,
+      moved: false,
+      reference: 'app#1',
+    });
+    expect(formatTrashRestored(report)).toBe(
+      'Restored the issue Fix the login, app#1, to Mosaic app (key app), column To do, with its project from the Trash, and uploaded the change.',
+    );
+    expect((await showIssue(cli.services, quiet, { issue: 'app#1' })).issue).toMatchObject({ title: 'Fix the login' });
+  });
+
+  it('given an issue whose project is gone for good, when restored without --project, then it fails naming the option, exit 2, and stays in the Trash (AF-05, FR-CL-10)', async () => {
+    // Arrange
+    const vault = await unlockedVault();
+    const cli = await issueInTrash(vault, true);
+    const listed = await listTrash(cli.services, quiet, { timeZone: 'UTC' });
+
+    // Act
+    const error: unknown = await restoreFromTrash(cli.services, quiet, { entry: cli.issueId }).catch(
+      (caught: unknown) => caught,
+    );
+
+    // Assert
+    expect(formatTrash(listed, 'UTC')).toContain(
+      'Fix the login (issue, its issue project gone: restore it with --project <issue-project-key>)',
+    );
+    expect(error).toMatchObject({ code: 'issue-project-needed' });
+    expect((error as Error).message).toContain('--project <issue-project-key>');
+    expect(exitCodeFor('issue-project-needed')).toBe(2);
+    expect((await listTrash(cli.services, quiet, {})).entries.map((entry) => entry.id)).toEqual([cli.issueId]);
+  });
+
+  it('given an issue whose project is gone for good, when restored with --project web, then it is numbered there as web#1, said (AF-05)', async () => {
+    // Arrange
+    const vault = await unlockedVault();
+    const cli = await issueInTrash(vault, true);
+
+    // Act
+    const report = await restoreFromTrash(cli.services, quiet, { entry: cli.issueId, project: 'web' });
+
+    // Assert
+    expect(report.task).toMatchObject({
+      project: { key: 'web', name: 'Mosaic web' },
+      column: 'To do',
+      issue: true,
+      projectRestored: false,
+      moved: true,
+      reference: 'web#1',
+    });
+    expect(formatTrashRestored(report)).toBe(
+      'Restored the issue Fix the login to Mosaic web (key web), column To do, as its issue project is gone: it is web#1 there now, and uploaded the change.',
+    );
+    expect((await showIssue(cli.services, quiet, { issue: 'web#1' })).issue).toMatchObject({ title: 'Fix the login' });
+  });
+
+  it.each([
+    ['--project for an issue that goes back to its project', false, 'web', 'trash-project-not-needed'],
+    ['a normal project', true, 'home', 'issue-project-not-issue'],
+    ['a project not there', true, 'nope', 'project-not-found'],
+  ])('given %s, when restored, then it is refused, exit 2', async (_case, gone, project, code) => {
+    // Arrange
+    const vault = await unlockedVault();
+    const cli = await issueInTrash(vault, gone);
+
+    // Act
+    const failed = await codeOf(restoreFromTrash(cli.services, quiet, { entry: cli.issueId, project }));
+
+    // Assert
+    expect(failed).toEqual({ code, exit: 2 });
+  });
+
+  it('given an issue whose project is gone for good and no issue project left, when restored, then it says so, exit 2, and restores nothing (AF-05)', async () => {
+    // Arrange
+    const vault = await unlockedVault();
+    const cli = await issueInTrash(vault, true);
+    await deleteProject(cli.services, quiet, { project: 'web', yes: true, input: false });
+    await deleteFromTrash(cli.services, quiet, { entry: 'Mosaic web', yes: true, input: false });
+
+    // Act
+    const failed = await codeOf(restoreFromTrash(cli.services, quiet, { entry: cli.issueId }));
+
+    // Assert
+    expect(failed).toEqual({ code: 'no-issue-project', exit: 2 });
+    expect((await listTrash(cli.services, quiet, {})).entries.map((entry) => entry.id)).toEqual([cli.issueId]);
   });
 });

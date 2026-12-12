@@ -2845,6 +2845,10 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     .command('restore')
     .description('put an entry of the Trash back where it was, then sync once so every device does (UC-51)')
     .argument('<entry>', 'its id from `mosaic trash list`, or the path it was deleted from, "/"-separated, in any case')
+    .option(
+      '--project <issue-project-key>',
+      'for an issue whose issue project is gone for good: the issue project it goes into (UC-51 AF-05)',
+    )
     .addHelpText(
       'after',
       [
@@ -2855,6 +2859,9 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         'folder comes back with the folder. A project, given by its name, comes back with its board, numbered ("Work 2",',
         '"work-2") when another project took its name or key. A task, given by its title or id, goes back to its column,',
         'to its first column when that is gone, or to the Inbox when its project is in the Trash or gone.',
+        'An issue never goes to the Inbox: its issue project in the Trash comes back with it, keeping its number; its',
+        'project gone for good, it needs --project, an issue project to go into, open at the end of its first column,',
+        'numbered there by the sync after it (without --project it fails, exit 2, `issue-project-needed`).',
         'Unreachable, the restoring waits on this device and uploads at the next',
         '`mosaic sync`. An agent device is refused.',
         '',
@@ -2862,10 +2869,17 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         '  mosaic trash restore Ideas/Plan.md',
         '  mosaic trash restore Projects --json',
         '  mosaic trash restore "Mosaic app"',
+        '  mosaic trash restore "Fix the login" --project web',
       ].join('\n'),
     )
-    .action(async (given: string) => {
-      output.result(await restoreFromTrash(services, warnOf, { entry: given }), formatTrashRestored);
+    .action(async (given: string, options: { project?: string }) => {
+      output.result(
+        await restoreFromTrash(services, warnOf, {
+          entry: given,
+          ...(options.project === undefined ? {} : { project: options.project }),
+        }),
+        formatTrashRestored,
+      );
     });
 
   trash

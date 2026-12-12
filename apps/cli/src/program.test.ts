@@ -2564,6 +2564,24 @@ describe('mosaic note (UC-18)', () => {
     expect(group.stdout).toContain('restore');
     expect(help.stdout).toContain('mosaic trash restore Projects --json');
     expect(help.stdout).toContain('numbered');
+    expect(help.stdout).toContain('--project <issue-project-key>');
+    expect(help.stdout).toContain('An issue never goes to the Inbox');
+  });
+
+  it('given a note in the Trash, when trash restore runs with --project, then it fails with trash-project-not-needed, exits 2, and the note stays in the Trash (UC-51 AF-05)', async () => {
+    // Arrange
+    const { services } = await noteServices();
+    await mosaic(['note', 'create', 'Idea'], services);
+    await mosaic(['note', 'delete', 'idea'], services);
+
+    // Act
+    const result = await mosaic(['trash', 'restore', 'Idea.md', '--project', 'web', '--json'], services);
+    const listed = await mosaic(['trash', 'list', '--json'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(EXIT_CODES.usage);
+    expect(JSON.parse(result.stderr)).toMatchObject({ error: { code: 'trash-project-not-needed' } });
+    expect((JSON.parse(listed.stdout) as { entries: unknown[] }).entries).toHaveLength(1);
   });
 
   it('given a note and a folder in the Trash, when trash list and trash restore run with and without --json, then each prints the Trash and what came back, and exits 0 (UC-51)', async () => {
