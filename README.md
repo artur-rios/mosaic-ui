@@ -151,7 +151,7 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
 - Issues (UC-61, FR-IS-01 to FR-IS-03): New issue on an issue project's board, or an issue project picked in any task
   form, the dashboard's included, opens the issue form: a task's details, its tags called labels and compared ignoring
   case, and a due time on its due date as a task has (the owner's decision of 2026-12-12); an issue never repeats, and
-  its milestone comes with UC-65. In
+  its milestone is picked among its project's open ones, or none (UC-65). In
   a normal project the form makes a task (AF-06). The issue is saved at the end of the first column as a draft without
   a number, which is never uploaded so: its first sync reads the project's issue counter from the server, takes its
   next number and uploads the counter with the one after it, on condition that it is still the revision read; when
@@ -166,7 +166,7 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   to the Inbox. Its Trash entry says when its issue project is in the Trash, which Restore brings back with it, board
   and views, the issue keeping its number; or when its project is gone for good, when Restore asks for the issue project
   it goes into, open at the end of that board's first column, a draft numbered there at the next sync. With no issue
-  project left, the Trash says so and restores nothing. A milestone's restoring comes with UC-65.
+  project left, the Trash says so and restores nothing. Restoring a milestone follows the same rules (UC-65).
 - Editing issues (UC-62, FR-IS-02, FR-IS-06): an issue's detail, "Edit issue", changes every detail it has, as a task's
   does (UC-33): its title, description, start and due dates, due time, labels (ignoring case), estimate, linked notes
   and subtasks, only what was changed written, so another device's change to another field is kept, the later change
@@ -178,7 +178,8 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   uploaded without the new number; what they change meanwhile merges with the move. The sync writes beside a number the
   project it was given in, so two devices moving one issue to two projects at once never leave it with the other
   project's number: it is numbered again in the project that won. Refusals are UC-61's (AF-01). An agent device edits
-  its projects' issues and moves them between its projects only. Setting a milestone comes with UC-65.
+  its projects' issues and moves them between its projects only. Its milestone is picked there too (UC-65): moved
+  to another project, the issue leaves its milestone behind, which its history records.
 - Closing and reopening issues (UC-63, FR-IS-04, FR-IS-05): an issue has no Done box. Its card says "Open", "Closed —
   completed" or "Closed — not planned", with Close (as completed) or Reopen; its detail's State closes it as completed
   or as not planned, reopens it, or changes a closed one's reason in place. Closing moves it to the end of its board's
@@ -187,7 +188,7 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   moved to the end or the last one removed), and any way out of it reopens it where it lands (AF-01, AF-02). An issue is
   closed exactly while it is in the last column, and has a reason exactly while closed: what two devices did at once is
   settled so after a sync, without a history entry; each close, reopen and reason change is one. An agent device closes
-  and reopens its projects' issues. A milestone's progress comes with UC-65 (AF-03). The calendar names an issue an
+  and reopens its projects' issues. A milestone's progress follows a closing or reopening at once (AF-03). The calendar names an issue an
   issue, open or closed with its reason, never done, and adding a closed issue to today is refused as closed.
 - Commenting on issues (UC-64, FR-IS-12 to FR-IS-14): an issue's detail holds its thread, its comments in the order
   they were written (then by id), each with its device's name, an agent device's said so, its time, whether it was
@@ -203,6 +204,27 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   the device that signed its first revision or was changed after, and an agent device's revision or history entry
   changing another device's comment. An issue moved to another project takes its comments and their history with it,
   as a moved task or issue does its own history (see Item history). Offline, a comment's device is named "another device" until the device list can be read.
+- Milestones (UC-65, FR-IS-07 to FR-IS-11, FR-PJ-13): an issue project's board leads, by Milestones, to its milestones
+  (`/projects/<key>/milestones`): the open ones first, by due date, those without one after, then the closed ones,
+  each with Open or Closed, its due date or "No due date", its description rendered as a note's read mode renders it,
+  and its progress, its closed issues of all its issues out of the Trash ("1 of 3 issues closed", with a bar), or
+  "No issues" (AF-04). New milestone creates one with a title (1 to 200 characters, none of the project's other
+  milestones' ignoring case, refused under the field otherwise, AF-01), a Markdown description and a due date, open;
+  Edit changes them, Close closes it whether or not its issues are open, and Reopen reopens it, its issues unchanged
+  either way. A milestone is a record of its own in the issue project, encrypted with that project's key, each field
+  merged on its own, the later change winning; each change is an entry of its history. Two devices that made the same
+  title offline keep both, the newer numbered `Beta 2` at the next sync, as is a milestone restored or moved into a
+  project where its title is taken. An issue's milestone is picked in the issue form and its detail among its project's
+  open milestones, or none, a closed one it already has staying offered; another project's is refused. Its card and
+  detail show it. Delete asks first, then moves the milestone to the Trash and clears it from its issues, those in the
+  Trash included, each recording it in its history (AF-02); restored (UC-51 AF-04, AF-05), it goes back on none of
+  them, and deleting it permanently or the daily purge follow UC-52 and UC-53. A project deleted with its issues moved
+  to another issue project takes its milestones there, numbered when a title is taken; deleted with them to the Trash,
+  its milestones go with it. The dashboard's "Milestones due" lists the open milestones due today or overdue, each with
+  its project, overdue said, its progress and its open issues not already due by their own date, which are listed among
+  the due tasks; a milestone without open issues is left out (the owner's decision of 2026-12-12). An agent device
+  creates, edits, closes and reopens its projects' milestones, never deletes one, and other devices reject, and report
+  among the rejected changes, an agent device's deletion.
 - Item history (FR-HI-01, the owner's decision of 2026-12-12): every change made on a device to a task, an issue, a
   project or a view, its creation included, is a history entry of its own: the item, the device, the time and each
   changed field's old and new values (a tag, link or subtask line being a field of its own), signed by the device with
@@ -271,7 +293,7 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   (AF-03). Every revision carries, encrypted in its header, the time its content or name last changed (`changedAt`),
   which orders the recent notes alike on every device; a revision without one is ordered by when this device received
   it. Each section is a headed region of its own, so the sections of later use cases sit beside them: today's events
-  (UC-41, UC-43) above the due tasks, the milestones' due issues (UC-61, UC-65) beside them, and the Pomodoro (UC-45)
+  (UC-41, UC-43) above the due tasks, the milestones due (UC-65) after the suggestions, and the Pomodoro (UC-45)
   among the links. Pomodoro (UC-45) adds Focus beside the heading, ▶ on the tasks due and planned, the session on, and
   the Pomodoro view among the links.
 - Planning a work item for today (UC-39, FR-TD-03 to FR-TD-05): an open task is added to today in one action from its
@@ -531,6 +553,13 @@ mosaic issue comment app#12 --body-file review.md --json
 mosaic issue comments app#12
 mosaic issue comment edit 7c1e "I can take it today."
 mosaic issue comment delete 7c1e --yes
+mosaic milestone list app
+mosaic milestone create app --title "Beta" --due 2027-01-15
+mosaic milestone edit app beta --title "Beta 1" --json
+mosaic milestone close app "Beta 1"
+mosaic milestone reopen app "Beta 1"
+mosaic milestone delete app "Beta 1"
+mosaic issue edit app#12 --milestone "Beta 1"
 mosaic trash restore "Fix the login" --project web
 mosaic task delete 3f2a
 mosaic today
@@ -881,7 +910,13 @@ project it left, never given again, and `issue.reference` the new one, null whil
 <issue> <text> [--at <n>]`, `check`, `uncheck`, `rename`, `move` and `remove` change its checklist as `task subtask` does
 (`--json`: `{"issue","action","subtask":{"id","number"},"synced"}`). An agent device edits its projects' issues and moves
 them between its projects only: a project it was not given is refused, naming the rule, and so is linking a note (exit 8,
-`agent-device-refused`). The milestone comes with UC-65.
+`agent-device-refused`). `--milestone <milestone>` on `issue create` and `issue edit` gives the issue one of its
+project's open milestones, by its title, ignoring case, or its id; a closed one it already has stays, and
+`--no-milestone` clears it. Another project's milestone exits 2 (`milestone-other-project`), and so do a closed one
+(`milestone-closed`), one not there (`milestone-not-found`) and a task (`task-milestone-not-issue`). Moved with
+`--project`, the issue leaves its milestone behind, unless `--milestone` gives one of the new project's. `mosaic issue
+show` prints `Milestone Beta`, `(closed)` after a closed one, and every task's JSON gains `"milestone":{"id","title",
+"closed"}|null`.
 
 `mosaic issue close <issue> [--not-planned]` closes an issue, as completed or as not planned, at the end of its board's
 last column; on a closed issue it changes the reason, where it is (UC-63). `mosaic issue reopen <issue>` reopens it, at
@@ -910,6 +945,25 @@ empty comment exits 2 (`comment-body-required`), and so does one over 65,536 cha
 Unreachable, the change waits on this device with a `sync-pending` warning. An agent device comments on its projects'
 issues and edits and deletes its own comments; another device's is refused, naming the rule, before anything is asked
 (exit 8, `agent-device-refused`).
+
+`mosaic milestone list <project>` lists an issue project's milestones after one sync, as the app does (UC-65): each
+with the first 8 characters of its id, open or closed, its due date or `no due date`, its progress (`1 of 3 issues
+closed`, or `No issues`) and its title (`--json`: `{"project":{"id","key","name"},"milestones":[{"id","project",
+"title","description","dueDate","closed","closedAt","progress":{"closed","total"}}]}`, `closedAt` ISO 8601, null while
+open). `mosaic milestone create <project> --title <title> [--description <markdown> | --description-file <path>] [--due
+<date>]` creates one, open. `mosaic milestone edit <project> <milestone>` changes its `--title`, `--description` (`""`
+for none) or `--description-file`, and `--due` or `--no-due`; nothing given exits 2. `mosaic milestone close` and
+`mosaic milestone reopen` close and reopen it, whatever its issues, which stay as they are. Each syncs once first and
+once after (`--json`: `{"milestone","action":"created"|"edited"|"closed"|"reopened","changed","synced"}`).
+`<milestone>` is its title, in any case, or its id or the start of it (`milestone-not-found`, `milestone-ambiguous`:
+exit 2); `<project>` is an issue project's key (`project-not-found`, `milestone-project-not-issue`: exit 2). A title
+empty, over 200 characters or another milestone's in the project ignoring case exits 2 (`milestone-title-required`,
+`milestone-title-too-long`, `milestone-title-taken`), and so does a date that is not `YYYY-MM-DD`
+(`milestone-date-invalid`). `mosaic milestone delete <project> <milestone>` moves it to the Trash and clears it from its
+issues, the Trash's included (`--json`: `{"milestone","trashedAt","issues","synced"}`, `issues` how many it was
+cleared from); restored, it is on none of them. Unreachable, a change waits on this device with a `sync-pending`
+warning. An agent device lists, creates, edits, closes and reopens its projects' milestones, and its `delete` is refused
+naming the rule (exit 8, `agent-device-refused`).
 
 `mosaic task show <task>`, `mosaic task edit <task>`, `mosaic task subtask ...` and `mosaic task delete <task>` change a
 task as the app does (UC-33). `<task>` is its id, or the start of it that no other task shares, in any case: `mosaic
@@ -986,7 +1040,10 @@ pinned notes; and the 8 notes changed most recently on any device, the pinned on
 day. With nothing due or planned it says the day is clear (`--json`: `{"date","due":[{"id","title","project":{"id",
 "key","name"},"dueDate","dueTime","overdue"}],"planned":[{"id","title","project","plannedFor","earlier"}],
 "suggestions":[{"id","title","project","reason":"started"|"due","date"}],"recentNotes":[{"itemId","path","title",
-"changedAt"}],"pinnedNotes":[{"itemId","path","title"}],"focus"}`, a key per section, which later sections add to). An
+"changedAt"}],"pinnedNotes":[{"itemId","path","title"}],"focus","milestones":[{"id","title","project","dueDate",
+"overdue","progress":{"closed","total"},"issues":[{"id","title","reference"}]}]}`, a key per section, which later
+sections add to). The milestones due today or overdue (UC-65) are printed after the suggestions, open ones with open
+issues only, each with its open issues not due by their own date. An
 unreachable server lists them as this device last synced them, with a `projects-out-of-date` warning. An agent device
 lists its projects' tasks and no notes: `recentNotes` and `pinnedNotes` are null, and the text says notes are not
 available on an agent device. It exits 0.
@@ -1129,7 +1186,10 @@ issue never goes to the Inbox (UC-51 AF-04, AF-05): its issue project in the Tra
 the issue keeping its number (`withProject`, then `projectRestored`); its project gone for good (`needsProject`), it
 needs `--project <issue-project-key>`, the issue project it goes into, open at the end of its first column, numbered
 there by the sync after it (`moved`, and `reference`, `web#1`, null for a task or while it waits to be numbered).
-Without `--project` it fails naming it (FR-CL-10, exit 2, `issue-project-needed`); a normal project, one not there, no
+A milestone deleted on its own (UC-65) is an entry of kind `milestone`, its path its title (`--json` adds
+`"milestone":{"project","withProject","needsProject"}`), restored as an issue is, under `Beta 2` when its title was
+taken since, and on none of the issues it was cleared from (`--json` adds `"milestone":{"project","projectRestored",
+"moved"}`). Without `--project` it fails naming it (FR-CL-10, exit 2, `issue-project-needed`); a normal project, one not there, no
 issue project at all, or `--project` for any other entry exit 2 (`issue-project-not-issue`, `project-not-found`,
 `no-issue-project`, `trash-project-not-needed`). A path or id the Trash does not hold, two entries deleted from the same path, or a file that
 went with a folder (restore the folder) exit 2 (`trash-entry-not-found`, `trash-entry-ambiguous`,
