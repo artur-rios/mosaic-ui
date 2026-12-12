@@ -52,6 +52,7 @@ const VIEW: TodayView = {
   suggestions: [],
   recentNotes: [],
   pinnedNotes: [],
+  milestones: [],
 };
 
 function show(view: TodayView = VIEW) {

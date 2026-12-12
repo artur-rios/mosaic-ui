@@ -17,6 +17,8 @@ import {
   InAppSessionAlarm,
   Comments,
   ItemHistory,
+  joinProjectWorkItems,
+  Milestones,
   JoinByPairing,
   NoteIndex,
   LiveSignOut,
@@ -230,6 +232,11 @@ export interface AppServices {
    * from the device list. None without a server, as the work items.
    */
   readonly comments: (() => Comments) | null;
+  /**
+   * The issue projects' milestones (UC-65): listed with their progress, created, edited, closed, reopened and deleted.
+   * None without a server, as the work items.
+   */
+  readonly milestones: (() => Milestones) | null;
   /**
    * The Today dashboard's lists (UC-38): the work items due today or overdue, those planned for today and the
    * suggestions (UC-39), and the recent and pinned notes. None without a server, as the projects and the notes.
@@ -519,16 +526,40 @@ export function createAppServices({
           },
           vault: vaultStore,
           ...(vaultHistory === null ? {} : { history: vaultHistory }),
+          milestones: (): Milestones => {
+            if (vaultMilestones === null) {
+              throw new Error('The milestones are not available here.');
+            }
+            return vaultMilestones;
+          },
+        });
+  // The issue projects' milestones (UC-65): synced as their project's records, their progress counted from its issues,
+  // moved and trashed with them when the project is deleted (FR-PJ-10).
+  const vaultMilestones: Milestones | null =
+    sync === null || vaultWorkItems === null
+      ? null
+      : new Milestones({
+          items: syncItems,
+          sync,
+          keys: projectKeys,
+          projects: (): Projects => {
+            if (vaultProjects === null) {
+              throw new Error('The projects are not available here.');
+            }
+            return vaultProjects;
+          },
+          workItems: () => vaultWorkItems,
+          ...(vaultHistory === null ? {} : { history: vaultHistory }),
         });
   const vaultProjects: Projects | null =
-    sync === null || vaultWorkItems === null
+    sync === null || vaultWorkItems === null || vaultMilestones === null
       ? null
       : new Projects({
           items: syncItems,
           sync,
           keys: projectKeys,
           workItems: vaultWorkItems.board,
-          projectWorkItems: vaultWorkItems.project,
+          projectWorkItems: joinProjectWorkItems(vaultWorkItems.project, vaultMilestones.project),
           ...(vaultHistory === null ? {} : { history: vaultHistory }),
         });
   // The issues' threads (UC-64): each comment this device writes is its own, signed and recorded in its history; the
@@ -552,6 +583,7 @@ export function createAppServices({
           workItems: () => vaultWorkItems,
           notes: notes === null ? null : () => notes,
           keys: projectKeys,
+          ...(vaultMilestones === null ? {} : { milestones: () => vaultMilestones }),
         });
   // The calendar's events (UC-41), synced as records, their times on this device's clock.
   const vaultEvents: Events | null = sync === null ? null : new Events({ items: syncItems, sync, keys: projectKeys });
@@ -732,6 +764,7 @@ export function createAppServices({
     projects: vaultProjects === null ? null : () => vaultProjects,
     workItems: vaultWorkItems === null ? null : () => vaultWorkItems,
     comments: vaultComments === null ? null : () => vaultComments,
+    milestones: vaultMilestones === null ? null : () => vaultMilestones,
     today: vaultToday === null ? null : () => vaultToday,
     calendar: vaultCalendar === null ? null : () => vaultCalendar,
     subscriptions: vaultSubscriptions === null ? null : () => vaultSubscriptions,

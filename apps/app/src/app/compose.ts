@@ -18,6 +18,7 @@ import { createCalendarStore } from '../stores/calendar-store';
 import { createSubscriptionsStore } from '../stores/subscriptions-store';
 import { createEventFormStore } from '../stores/event-form-store';
 import { createCommentsStore } from '../stores/comments-store';
+import { createMilestonesStore } from '../stores/milestones-store';
 import { createTaskEditStore } from '../stores/task-edit-store';
 import { createTaskLinkStore } from '../stores/task-link-store';
 import { createTaskStore } from '../stores/task-store';
@@ -187,6 +188,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     workItems: services.workItems,
     notes: services.notes,
     projects: services.projects,
+    milestones: services.milestones,
     onCreated: () => {
       void board.getState().refresh();
       void projects.getState().load();
@@ -202,6 +204,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     projects: services.projects,
     workItems: services.workItems,
     events: services.events,
+    milestones: services.milestones,
     sync: services.sync,
     onRestored: () => void notes.getState().refresh(),
     onProjectsChanged: () => void projects.getState().load(),
@@ -213,6 +216,8 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     onEventsChanged: () => {
       eventsChanged();
     },
+    // A milestone restored (UC-65) is back in its project's milestones.
+    onMilestonesChanged: () => void milestones.getState().refresh(),
   });
   // Editing a task open from its card (UC-33): a change shows on the board open, in the counts and on the dashboard
   // (UC-39), a task deleted in the Trash, and a note created for a link in the tree.
@@ -220,6 +225,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     workItems: services.workItems,
     notes: services.notes,
     projects: services.projects,
+    milestones: services.milestones,
     sync: services.sync,
     focusCounts,
     onChanged: () => {
@@ -236,6 +242,18 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
   });
   // An issue's thread (UC-64), in its detail: read again after each sync, so other devices' comments show.
   const comments = createCommentsStore({ comments: services.comments, sync: services.sync });
+  // An issue project's milestones (UC-65), reached from its board: read again after each sync, so other devices'
+  // changes and their issues' closing show; a change shows on the board and the dashboard, a deletion in the Trash.
+  const milestones = createMilestonesStore({
+    milestones: services.milestones,
+    projects: services.projects,
+    sync: services.sync,
+    onChanged: () => {
+      void board.getState().refresh();
+      void today.getState().refresh();
+      void trash.getState().load();
+    },
+  });
   // Following a link to a task (UC-37): a task not here yet is looked for again after each sync.
   const taskLink = createTaskLinkStore({ workItems: services.workItems, sync: services.sync });
   // The Today dashboard (UC-38): read again whenever a sync brought other devices' changes, and as the day changes. A
@@ -340,6 +358,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     tasks.getState().clear();
     taskEdit.getState().close();
     comments.getState().close();
+    milestones.getState().forget();
     today.getState().forget();
     drawings.getState().forget();
     calendar.getState().forget();
@@ -430,6 +449,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
       tasks,
       taskEdit,
       comments,
+      milestones,
       taskLink,
       today,
       drawings,

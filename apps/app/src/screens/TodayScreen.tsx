@@ -1,4 +1,4 @@
-import type { DueTask, PinnedNote, PlannedTask, RecentNote, SuggestedTask } from '@mosaic/core';
+import type { DueMilestone, DueTask, PinnedNote, PlannedTask, RecentNote, SuggestedTask } from '@mosaic/core';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { useStore } from 'zustand';
@@ -10,7 +10,15 @@ import type { TaskState } from '../stores/task-store';
 import type { TodayState } from '../stores/today-store';
 import { FocusButton, FocusOnButton, FocusPanel } from './FocusSession';
 import { DeviceStatus, HomeScreen } from './HomeScreen';
-import { CALENDAR_PATH, DRAWINGS_PATH, POMODORO_PATH, PROJECTS_PATH, projectTaskPathOf } from './paths';
+import { progressText } from './MilestonesScreen';
+import {
+  CALENDAR_PATH,
+  DRAWINGS_PATH,
+  milestonesPathOf,
+  POMODORO_PATH,
+  PROJECTS_PATH,
+  projectTaskPathOf,
+} from './paths';
 import { issueReferenceText, shortDay, TaskForm } from './TaskForm';
 
 // The app speaks English: its dates read the same on every device. Today's date is a day of the calendar, in no time
@@ -99,6 +107,45 @@ function DueItem({ due, pomodoro }: { due: DueTask; pomodoro: StoreApi<PomodoroS
         <span className="today-task-meta">{[...where, ...(overdue ? ['Overdue'] : []), when].join(' · ')}</span>
       </Link>
       {pomodoro === undefined ? null : <FocusOnButton store={pomodoro} task={task} />}
+    </li>
+  );
+}
+
+/**
+ * An open milestone due today or overdue (UC-65, FR-TD-02): its title, a link to its project's milestones, with its
+ * project, the overdue marked in words, its due date and progress; then its open issues not due by their own date, each
+ * a link to its board with it open.
+ */
+function MilestoneItem({ due }: { due: DueMilestone }) {
+  const { milestone, project, overdue, issues } = due;
+  const parts = [
+    project.name,
+    ...(overdue ? ['Overdue'] : []),
+    `due ${milestone.dueDate ?? ''}`,
+    progressText(milestone.progress),
+  ];
+  return (
+    <li className={overdue ? 'today-milestone today-task-overdue' : 'today-milestone'}>
+      <Link to={milestonesPathOf(project.key)} aria-label={[`Milestone ${milestone.title}`, ...parts].join(', ')}>
+        <span className="today-task-title">{milestone.title}</span>
+        <span className="today-task-meta">{parts.join(' · ')}</span>
+      </Link>
+      <ul aria-label={`Open issues of ${milestone.title}`} className="today-tasks">
+        {issues.map((issue) => {
+          const reference = issueReferenceText(issue, project.key);
+          return (
+            <li key={issue.id} className="today-task">
+              <Link
+                to={projectTaskPathOf(project.key, issue.id)}
+                aria-label={[issue.title, ...(reference === null ? [] : [reference])].join(', ')}
+              >
+                <span className="today-task-title">{issue.title}</span>
+                {reference === null ? null : <span className="today-task-meta">{reference}</span>}
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
     </li>
   );
 }
@@ -224,10 +271,12 @@ export interface TodayScreenProps {
  *
  * - New task (UC-32, UC-61 step 1), which makes an issue in an issue project picked;
  * - due today and overdue (FR-TD-02), saying the day is clear when nothing is due or planned (AF-01), an issue with its
- *   reference, `app#12` (UC-61); the open issues of milestones due come with UC-65;
+ *   reference, `app#12` (UC-61);
  * - planned for today (UC-39, FR-TD-03): the open work items planned for today or an earlier day, each removed from
  *   today in one action (FR-TD-05); and the suggestions, open tasks started or due soon, each added to today in one
  *   action (FR-TD-04), which is what a clear day offers (AF-01);
+ * - the open milestones due today or overdue (UC-65, FR-TD-02), each with its open issues not due by their own date,
+ *   those being in the due list already; a milestone with none left is not listed;
  * - today's events (FR-TD-06) go after those, with UC-41 and UC-43;
  * - the notes, pinned and recent, and a new note (FR-TD-07);
  * - the session on (UC-45), with Focus beside the heading and ▶ on each work item listed (FR-TD-09): due, planned
@@ -354,6 +403,16 @@ export function TodayScreen({
                     onAction={() => void setPlanned(suggested.task.id, true)}
                     pomodoro={pomodoro}
                   />
+                ))}
+              </ul>
+            </section>
+          )}
+          {view.milestones.length === 0 ? null : (
+            <section aria-labelledby="today-milestones-heading" className="today-section">
+              <h2 id="today-milestones-heading">Milestones due</h2>
+              <ul className="today-milestones">
+                {view.milestones.map((due) => (
+                  <MilestoneItem key={due.milestone.id} due={due} />
                 ))}
               </ul>
             </section>

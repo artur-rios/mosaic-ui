@@ -22,6 +22,7 @@ import {
   issueNumberText,
   issueStateText,
   linkText,
+  MilestonePicker,
   plannedText,
   ProjectPicker,
   repeatText,
@@ -38,6 +39,8 @@ interface Fields {
   dueTime: string;
   tags: string;
   estimate: string;
+  /** An issue's milestone, by its id; empty for none (UC-65). */
+  milestone: string;
 }
 
 function fieldsOf(task: Task): Fields {
@@ -50,6 +53,7 @@ function fieldsOf(task: Task): Fields {
     dueTime: task.dueTime ?? '',
     tags: task.tags.join(', '),
     estimate: task.estimate === null ? '' : String(task.estimate),
+    milestone: task.milestone?.id ?? '',
   };
 }
 
@@ -87,6 +91,10 @@ function changesOf(base: Fields, now: Fields): EditTask {
     ...(removeTags.length === 0 ? {} : { removeTags }),
     ...(now.estimate === base.estimate ? {} : { estimate: estimateOf(now.estimate) }),
     ...(now.project === base.project ? {} : { project: now.project }),
+    // Moved to another project, an issue leaves its milestone behind (UC-62 AF-02): none of this one's is given there.
+    ...(now.milestone === base.milestone || now.project !== base.project
+      ? {}
+      : { milestone: now.milestone === '' ? null : now.milestone }),
   };
 }
 
@@ -119,6 +127,7 @@ function DetailsForm({ store, task }: { store: StoreApi<TaskEditState>; task: Ta
   const kind = task.kind === 'Issue' ? 'Issue' : 'Normal';
   const choices = projects === null ? null : projects.filter((project) => project.kind === kind);
   const focusCount = useStore(store, (state) => state.focusCount);
+  const milestoneChoices = useStore(store, (state) => state.milestoneChoices);
   const save = useStore(store, (state) => state.save);
   const clearProblem = useStore(store, (state) => state.clearProblem);
   const errorOf = useErrors(store);
@@ -205,6 +214,18 @@ function DetailsForm({ store, task }: { store: StoreApi<TaskEditState>; task: Ta
         error={errorOf('tags')}
         onChange={change('tags')}
       />
+      {task.kind === 'Issue' ? (
+        <MilestonePicker
+          choices={milestoneChoices}
+          value={form.now.project === form.base.project ? form.now.milestone : ''}
+          error={errorOf('milestone')}
+          disabled={form.now.project !== form.base.project}
+          {...(form.now.project === form.base.project
+            ? {}
+            : { hint: 'Moved to another project, the issue leaves its milestone behind.' })}
+          onChange={change('milestone')}
+        />
+      ) : null}
       <TaskInput
         label="Estimate"
         hint={estimateHint(task.estimate, focusCount)}

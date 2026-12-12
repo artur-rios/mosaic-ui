@@ -1,5 +1,6 @@
 import {
   EVENT_KIND,
+  MILESTONE_KIND,
   IssueProjectNotIssueError,
   NoIssueProjectError,
   PROJECT_KIND,
@@ -11,6 +12,7 @@ import {
   WORK_ITEM_KIND,
   type DeletionRefusal,
   type Events,
+  type Milestones,
   type Notes,
   type ProjectKind,
   type Projects,
@@ -59,16 +61,23 @@ export interface TrashRestored {
   task?: RestoredFromTrash['task'];
   /** Set for an event (UC-41): its first day and time, and whether it repeats; `from` and `path` are its title. */
   event?: TrashedEvent;
+  /**
+   * Set for a milestone (UC-65): the issue project it is in now, whether that came back with it (UC-51 AF-04) or it went
+   * into the one picked (AF-05); `from` is its title when deleted, `path` its title now, numbered when taken since.
+   */
+  milestone?: RestoredFromTrash['milestone'];
 }
 
 /**
- * An issue whose issue project is gone for good, being restored (UC-51 AF-05): the issue projects it can go into, one
- * of which the User picks.
+ * An issue, or a milestone (UC-65), whose issue project is gone for good, being restored (UC-51 AF-05): the issue
+ * projects it can go into, one of which the User picks.
  */
 export interface TrashPicking {
   id: string;
   path: string;
   choices: { id: string; key: string; name: string }[];
+  /** Whether it is a milestone, which goes in among the project's milestones; an issue otherwise. */
+  milestone?: boolean;
 }
 
 /** What the last permanent deletion of an entry took (UC-52 step 2): the entry, and how many files and folders. */
@@ -149,6 +158,8 @@ export interface TrashStoreOptions {
   workItems?: (() => WorkItems) | null;
   /** The calendar's events, each deleted an entry of the Trash (UC-41); absent or null without them. */
   events?: (() => Events) | null;
+  /** The issue projects' milestones, each deleted on its own an entry of the Trash (UC-65); absent or null without them. */
+  milestones?: (() => Milestones) | null;
   sync: TrashSyncSource | null;
   /** Something came back: the notes read their tree again. */
   onRestored?: () => void;
@@ -158,6 +169,8 @@ export interface TrashStoreOptions {
   onTasksChanged?: () => void;
   /** An event came back: the calendar is read again, and its reminders decided again (UC-41). */
   onEventsChanged?: () => void;
+  /** A milestone came back (UC-65): the milestones open are read again. */
+  onMilestonesChanged?: () => void;
 }
 
 function problemOf(error: unknown): TrashProblem {
@@ -177,7 +190,7 @@ function problemOf(error: unknown): TrashProblem {
 }
 
 /**
- * The Trash on screen (UC-51, FR-TR-02, FR-TR-03): its entries, the notes', the projects' (UC-31), the tasks' (UC-33) and the events' (UC-41),
+ * The Trash on screen (UC-51, FR-TR-02, FR-TR-03): its entries, the notes', the projects' (UC-31), the tasks' (UC-33), the events' (UC-41) and the milestones' (UC-65),
  * restoring one, what came back and why nothing did; read again whenever a sync finished, so what another device deleted
  * or restored shows.
  */
@@ -186,11 +199,13 @@ export function createTrashStore({
   projects,
   workItems,
   events,
+  milestones,
   sync,
   onRestored,
   onProjectsChanged,
   onTasksChanged,
   onEventsChanged,
+  onMilestonesChanged,
 }: TrashStoreOptions): StoreApi<TrashState> {
   const vaultTrash = (open: () => Notes) =>
     new VaultTrash({
@@ -198,12 +213,14 @@ export function createTrashStore({
       projects: projects?.() ?? null,
       workItems: workItems?.() ?? null,
       events: events?.() ?? null,
+      milestones: milestones?.() ?? null,
     });
   // The names of the projects, tasks and events whose permanent deletion was asked for here: a refusal names their
   // record only.
   const projectNames = new Map<string, string>();
   const taskNames = new Map<string, string>();
   const eventNames = new Map<string, string>();
+  const milestoneNames = new Map<string, string>();
   function remember(entries: readonly TrashEntry[]) {
     for (const entry of entries) {
       if (entry.project !== undefined) {
@@ -212,6 +229,8 @@ export function createTrashStore({
         taskNames.set(entry.id, entry.path);
       } else if (entry.event !== undefined) {
         eventNames.set(entry.id, entry.path);
+      } else if (entry.milestone !== undefined) {
+        milestoneNames.set(entry.id, entry.path);
       }
     }
   }
@@ -256,7 +275,7 @@ export function createTrashStore({
       set({ restoring: id, restored: null, restoreProblem: null, picking: null });
       try {
         const entry = get().entries?.find((each) => each.id === id);
-        if (project === undefined && entry?.task?.needsProject === true) {
+        if (project === undefined && (entry?.task?.needsProject === true || entry?.milestone?.needsProject === true)) {
           // Its issue project is gone for good: the User picks the one it goes into (AF-05).
           const choices = ((await projects?.().list()) ?? [])
             .filter((each) => each.kind === 'Issue')
@@ -264,7 +283,14 @@ export function createTrashStore({
           if (choices.length === 0) {
             set({ restoreProblem: { kind: 'no-issue-project' } });
           } else {
-            set({ picking: { id, path: entry.path, choices } });
+            set({
+              picking: {
+                id,
+                path: entry.path,
+                choices,
+                ...(entry.milestone === undefined ? {} : { milestone: true }),
+              },
+            });
           }
           return false;
         }
@@ -280,6 +306,7 @@ export function createTrashStore({
             ...(result.project === undefined ? {} : { project: result.project }),
             ...(result.task === undefined ? {} : { task: result.task }),
             ...(result.event === undefined ? {} : { event: result.event }),
+            ...(result.milestone === undefined ? {} : { milestone: result.milestone }),
           },
         });
         if (result.project !== undefined) {
@@ -292,6 +319,11 @@ export function createTrashStore({
           onTasksChanged?.();
         } else if (result.event !== undefined) {
           onEventsChanged?.();
+        } else if (result.milestone !== undefined) {
+          if (result.milestone.projectRestored) {
+            onProjectsChanged?.();
+          }
+          onMilestonesChanged?.();
         } else {
           onRestored?.();
         }
@@ -354,6 +386,7 @@ export function createTrashStore({
       projectNames.clear();
       taskNames.clear();
       eventNames.clear();
+      milestoneNames.clear();
       set({
         entries: null,
         loadProblem: null,
@@ -376,15 +409,18 @@ export function createTrashStore({
     const project = refusal.kind === PROJECT_KIND;
     const task = refusal.kind === WORK_ITEM_KIND;
     const event = refusal.kind === EVENT_KIND;
+    const milestone = refusal.kind === MILESTONE_KIND;
     const name = project
       ? projectNames.get(refusal.itemId)
       : task
         ? taskNames.get(refusal.itemId)
         : event
           ? eventNames.get(refusal.itemId)
-          : TRASH_LISTED_KINDS.has(refusal.kind)
-            ? refusal.name
-            : undefined;
+          : milestone
+            ? milestoneNames.get(refusal.itemId)
+            : TRASH_LISTED_KINDS.has(refusal.kind)
+              ? refusal.name
+              : undefined;
     if (name === undefined) {
       return;
     }
@@ -399,6 +435,8 @@ export function createTrashStore({
       onTasksChanged?.();
     } else if (event) {
       onEventsChanged?.();
+    } else if (milestone) {
+      onMilestonesChanged?.();
     } else {
       onRestored?.();
     }

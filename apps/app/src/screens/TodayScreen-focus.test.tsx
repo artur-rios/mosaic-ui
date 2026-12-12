@@ -38,6 +38,7 @@ const VIEW: TodayView = {
   ],
   recentNotes: [],
   pinnedNotes: [],
+  milestones: [],
 };
 
 function show() {

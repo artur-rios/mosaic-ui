@@ -382,7 +382,9 @@ describe('TrashScreen and projects (UC-31)', () => {
     expect(within(rowOf('Mosaic app')).getByText('Deleted January 14, 2027 · 30 days left')).toBeTruthy();
     expect(within(rowOf('Home')).getByText('Project home, with its board and 3 work items')).toBeTruthy();
     expect(
-      screen.getByText(/Deleted notes, drawings, files, folders, projects, tasks and events stay here for 30 days/u),
+      screen.getByText(
+        /Deleted notes, drawings, files, folders, projects, tasks, events and milestones stay here for 30 days/u,
+      ),
     ).toBeTruthy();
   });
 
@@ -456,7 +458,9 @@ describe('TrashScreen and tasks (UC-33)', () => {
     expect(within(rowOf('Call')).getByText('Task in Work (work), restored to the Inbox')).toBeTruthy();
     expect(within(rowOf('Sand')).getByText('Task, restored to the Inbox')).toBeTruthy();
     expect(
-      screen.getByText(/Deleted notes, drawings, files, folders, projects, tasks and events stay here for 30 days/u),
+      screen.getByText(
+        /Deleted notes, drawings, files, folders, projects, tasks, events and milestones stay here for 30 days/u,
+      ),
     ).toBeTruthy();
   });
 
@@ -520,7 +524,9 @@ describe('TrashScreen and events (UC-41)', () => {
     expect(within(rowOf('Standup')).getByText('Repeating event from 2030-01-07 at 09:00')).toBeTruthy();
     expect(within(rowOf('Holiday')).getByText('Event on 2030-04-02, all day')).toBeTruthy();
     expect(
-      screen.getByText(/Deleted notes, drawings, files, folders, projects, tasks and events stay here for 30 days/u),
+      screen.getByText(
+        /Deleted notes, drawings, files, folders, projects, tasks, events and milestones stay here for 30 days/u,
+      ),
     ).toBeTruthy();
   });
 
@@ -660,6 +666,90 @@ describe('TrashScreen and issues (UC-62 with UC-51 AF-04, AF-05)', () => {
       'Restored the issue “Fix” to Mosaic app, column Doing.',
       'Restored the issue “Fix” to Mosaic app, column To do, with its project from the Trash.',
       'Restored the issue “Fix” to Mosaic web, column To do: its issue project is gone, so it is a draft there until the next sync numbers it.',
+    ]);
+  });
+});
+
+describe('TrashScreen and milestones (UC-65 AF-02, with UC-51 AF-04, AF-05, UC-52)', () => {
+  const app = { id: 'p1', key: 'app', name: 'Mosaic app' };
+  const flags = { project: app, withProject: false, needsProject: false };
+  const beta = entry('m1', 'Beta', {
+    kind: 'milestone',
+    files: [],
+    milestone: flags,
+    items: [{ itemId: 'm1', kind: 'milestone', path: 'Beta' }],
+  });
+  const withProject = { ...beta, id: 'm2', path: 'Launch', milestone: { ...flags, withProject: true } };
+  const needsProject = {
+    ...beta,
+    id: 'm3',
+    path: 'Later',
+    milestone: { ...flags, project: null, needsProject: true },
+  };
+
+  it('given milestones in the Trash, when shown, then each says it is a milestone, and whether its project comes back with it or one is picked', () => {
+    // Act
+    show({ entries: [beta, withProject, needsProject] });
+
+    // Assert
+    expect(within(rowOf('Beta')).getByText('Milestone of Mosaic app (app)')).toBeTruthy();
+    expect(within(rowOf('Launch')).getByText('Milestone of Mosaic app (app), restored with its project')).toBeTruthy();
+    expect(
+      within(rowOf('Later')).getByText('Milestone, its issue project gone: restored into an issue project you pick'),
+    ).toBeTruthy();
+  });
+
+  it('given a milestone whose project is gone for good being picked for, when an issue project is chosen, then it is restored into it, among its milestones', async () => {
+    // Arrange
+    const picking = { id: 'm3', path: 'Later', choices: [app], milestone: true };
+    const actions = show({ entries: [needsProject], picking });
+
+    // Act
+    const dialog = screen.getByRole('dialog', { name: 'Restore “Later” into an issue project' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Restore' }));
+
+    // Assert
+    expect(dialog.textContent).toContain('among that project’s milestones');
+    expect(dialog.textContent).not.toContain('numbered there');
+    expect(actions.restore).toHaveBeenCalledExactlyOnceWith('m3', 'app');
+  });
+
+  it('given a milestone to delete permanently, when asked, then the question names it', async () => {
+    // Arrange
+    const actions = show({ entries: [beta] });
+
+    // Act
+    await userEvent.click(within(rowOf('Beta')).getByRole('button', { name: 'Delete Beta permanently' }));
+    const question = screen.getByRole('alertdialog', { name: 'Delete the milestone “Beta” permanently?' });
+    await userEvent.click(within(question).getByRole('button', { name: 'Delete permanently' }));
+
+    // Assert
+    expect(actions.deletePermanently).toHaveBeenCalledExactlyOnceWith('m1');
+  });
+
+  it('given milestones restored or deleted, when shown, then it says where each went, numbered when its title was taken, on none of its issues', () => {
+    // Arrange
+    const restored = { kind: 'milestone', from: 'Beta', path: 'Beta', files: 0, folders: 0, renamed: [] };
+    const web = { id: 'p2', key: 'web', name: 'Mosaic web' };
+
+    // Act
+    const said = [
+      describeRestored({ ...restored, milestone: { project: app, projectRestored: false, moved: false } }),
+      describeRestored({
+        ...restored,
+        path: 'Beta 2',
+        milestone: { project: app, projectRestored: true, moved: false },
+      }),
+      describeRestored({ ...restored, milestone: { project: web, projectRestored: false, moved: true } }),
+      describeDeleted({ kind: 'milestone', path: 'Beta', files: 0, folders: 0 }),
+    ];
+
+    // Assert
+    expect(said).toEqual([
+      'Restored the milestone “Beta” to Mosaic app. It is on none of the issues it was cleared from.',
+      'Restored the milestone “Beta” to Mosaic app as “Beta 2”, another milestone having its title now, with its project from the Trash. It is on none of the issues it was cleared from.',
+      'Restored the milestone “Beta” to Mosaic web, as its issue project is gone. It is on none of the issues it was cleared from.',
+      'Deleted the milestone “Beta” permanently.',
     ]);
   });
 });

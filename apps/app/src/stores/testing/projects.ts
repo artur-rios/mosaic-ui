@@ -4,7 +4,9 @@ import {
   AgentKeyStore,
   Comments,
   Events,
+  joinProjectWorkItems,
   loadOrCreateDeviceKeys,
+  Milestones,
   ProjectContentKeys,
   Projects,
   RecordStoreContentKeyUploads,
@@ -65,6 +67,8 @@ export interface ProjectsDevice {
   notes: Notes;
   /** The calendar's events (UC-41), over the same items and sync. */
   events: Events;
+  /** The issue projects' milestones (UC-65), which the work items name and the projects move and trash with theirs. */
+  milestones: Milestones;
   /**
    * The issues' threads (UC-64), written as this device, `This laptop`, a full one or an agent per `agent`; the devices
    * `devices` names are the account's others.
@@ -123,6 +127,14 @@ export async function projectsDevice({
     keys,
     projects: () => projects,
     vault: () => Promise.resolve(folder),
+    milestones: () => milestones,
+  });
+  const milestones: Milestones = new Milestones({
+    items: () => Promise.resolve(items),
+    sync: engine,
+    keys,
+    projects: () => projects,
+    workItems: () => tasks,
   });
   const fakes = workItems !== undefined || projectWorkItems !== undefined;
   const projects: Projects = new Projects({
@@ -130,7 +142,7 @@ export async function projectsDevice({
     sync: engine,
     keys,
     workItems: workItems ?? (fakes ? undefined : tasks.board),
-    projectWorkItems: projectWorkItems ?? (fakes ? undefined : tasks.project),
+    projectWorkItems: projectWorkItems ?? (fakes ? undefined : joinProjectWorkItems(tasks.project, milestones.project)),
   });
   const deviceKeys = await loadOrCreateDeviceKeys(storage);
   const signing = { id: crypto.randomUUID(), signingPrivateKey: deviceKeys.signingPrivateKey };
@@ -165,6 +177,7 @@ export async function projectsDevice({
       settings: () => Promise.resolve(store),
     }),
     events: new Events({ items: () => Promise.resolve(items), sync: engine, keys }),
+    milestones,
     engine,
     storage,
     makeInbox: () =>

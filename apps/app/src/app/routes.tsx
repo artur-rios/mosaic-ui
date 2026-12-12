@@ -12,6 +12,7 @@ import { DrawingScreen } from '../screens/DrawingScreen';
 import { DrawingsScreen } from '../screens/DrawingsScreen';
 import { GOOGLE_CALLBACK_PATH, GoogleCallbackScreen } from '../screens/GoogleCallbackScreen';
 import { HomeScreen } from '../screens/HomeScreen';
+import { MilestonesScreen } from '../screens/MilestonesScreen';
 import { InvitationScreen, VAULT_SETUP_PATH } from '../screens/InvitationScreen';
 import { NotFoundScreen } from '../screens/NotFoundScreen';
 import { NotesScreen } from '../screens/NotesScreen';
@@ -27,6 +28,7 @@ import {
   drawingPathOf,
   DRAWINGS_PATH,
   FOCUS_HISTORY_PATH,
+  milestonesPathOf,
   POMODORO_SETTINGS_PATH,
   NOTES_PATH,
   PAIR_DEVICE_PATH,
@@ -290,7 +292,22 @@ function BoardRoute() {
       onDeleted={onDeleted}
       onOpenNote={onOpenNote}
       onOpenProject={(moved) => void navigate(projectPathOf(moved))}
+      onOpenMilestones={() => void navigate(milestonesPathOf(key))}
       openTask={params.get('task')}
+    />
+  );
+}
+
+/** An issue project's milestones (UC-65), by the project's key, reached from its board and going back to it. */
+function MilestonesRoute() {
+  const { stores } = useAppContext();
+  const { key = '' } = useParams();
+  const navigate = useNavigate();
+  return (
+    <MilestonesScreen
+      store={stores.milestones}
+      projectKey={key}
+      onOpenBoard={() => void navigate(projectPathOf(key))}
     />
   );
 }
@@ -375,6 +392,7 @@ export const appRoutes: RouteObject[] = [
       { path: POMODORO_SETTINGS_PATH, element: <PomodoroSettingsRoute /> },
       { path: PROJECTS_PATH, element: <ProjectsRoute /> },
       { path: `${PROJECTS_PATH}/:key`, element: <BoardRoute /> },
+      { path: `${PROJECTS_PATH}/:key/milestones`, element: <MilestonesRoute /> },
       { path: `${TASKS_PATH}/:id`, element: <TaskLinkRoute /> },
       { path: TRASH_PATH, element: <TrashRoute /> },
       { path: SETTINGS_PATH, element: <SettingsRoute /> },

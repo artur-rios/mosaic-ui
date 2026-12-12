@@ -1867,3 +1867,47 @@ button.calendar-entry {
 .subscribed-event-dialog dd {
   margin: 0 0 0.5rem;
 }
+
+/* An issue project's milestones (UC-65): one under the other, each with its facts, progress and actions. */
+.milestone-list,
+.today-milestones {
+  list-style: none;
+  padding: 0;
+  margin: 0.75rem 0 0;
+  display: grid;
+  gap: 1rem;
+}
+
+.milestone-title {
+  margin: 0 0 0.25rem;
+  font-size: 1.15rem;
+  overflow-wrap: anywhere;
+}
+
+.milestone-facts {
+  margin: 0 0 0.375rem;
+  color: var(--mosaic-muted);
+}
+
+.milestone-progress {
+  display: block;
+  width: min(20rem, 100%);
+  margin-bottom: 0.5rem;
+}
+
+.note-read.milestone-description {
+  min-height: 0;
+  margin-bottom: 0.375rem;
+}
+
+/* A milestone due on the dashboard (UC-65): its link, then its open issues, indented under it. */
+.today-milestone > a {
+  display: flex;
+  flex-direction: column;
+  text-decoration: none;
+  color: inherit;
+}
+
+.today-milestone .today-tasks {
+  margin: 0.375rem 0 0 1rem;
+}

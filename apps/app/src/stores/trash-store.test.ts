@@ -846,3 +846,78 @@ describe('createTrashStore and events (UC-41)', () => {
     device.close();
   });
 });
+
+describe('createTrashStore and milestones (UC-65 AF-02, with UC-51 AF-04, AF-05)', () => {
+  it('given a milestone deleted, when loaded and restored, then it is listed as a milestone and comes back, the milestones told', async () => {
+    // Arrange
+    const device = await projectsDevice();
+    await device.projects.create({ kind: 'Issue', name: 'Mosaic app', key: 'app' });
+    const beta = await device.milestones.create('app', { title: 'Beta' });
+    await device.milestones.delete(beta.id);
+    const onMilestonesChanged = vi.fn();
+    const trashStore = createTrashStore({
+      notes: () => device.notes,
+      projects: () => device.projects,
+      workItems: () => device.workItems,
+      milestones: () => device.milestones,
+      sync: null,
+      onMilestonesChanged,
+    });
+    await trashStore.getState().load();
+    const listed = trashStore
+      .getState()
+      .entries?.map((entry) => [entry.kind, entry.path, entry.milestone?.project?.key]);
+
+    // Act
+    const restored = await trashStore.getState().restore(beta.id);
+
+    // Assert
+    expect(listed).toEqual([['milestone', 'Beta', 'app']]);
+    expect(restored).toBe(true);
+    expect(trashStore.getState().restored).toMatchObject({
+      kind: 'milestone',
+      path: 'Beta',
+      milestone: { project: { key: 'app' }, projectRestored: false, moved: false },
+    });
+    expect(onMilestonesChanged).toHaveBeenCalledOnce();
+    expect((await device.milestones.list('app')).map((each) => each.title)).toEqual(['Beta']);
+    device.close();
+  });
+
+  it('given a milestone whose issue project is gone for good, when restored, then the issue projects are offered, and it goes into the one picked', async () => {
+    // Arrange
+    const device = await projectsDevice();
+    const app = await device.projects.create({ kind: 'Issue', name: 'Mosaic app', key: 'app' });
+    await device.projects.create({ kind: 'Issue', name: 'Mosaic web', key: 'web' });
+    const beta = await device.milestones.create('app', { title: 'Beta' });
+    await device.milestones.delete(beta.id);
+    await device.projects.delete('app', { workItems: 'trash' });
+    await device.projects.deleteFromTrash(app.id);
+    const trashStore = createTrashStore({
+      notes: () => device.notes,
+      projects: () => device.projects,
+      workItems: () => device.workItems,
+      milestones: () => device.milestones,
+      sync: null,
+    });
+    await trashStore.getState().load();
+
+    // Act
+    const asked = await trashStore.getState().restore(beta.id);
+    const picking = trashStore.getState().picking;
+    const restored = await trashStore.getState().restore(beta.id, 'web');
+
+    // Assert
+    expect(asked).toBe(false);
+    expect(picking).toEqual({
+      id: beta.id,
+      path: 'Beta',
+      choices: [{ id: expect.any(String) as string, key: 'web', name: 'Mosaic web' }],
+      milestone: true,
+    });
+    expect(restored).toBe(true);
+    expect(trashStore.getState().restored?.milestone).toMatchObject({ project: { key: 'web' }, moved: true });
+    expect((await device.milestones.list('web')).map((each) => each.title)).toEqual(['Beta']);
+    device.close();
+  });
+});

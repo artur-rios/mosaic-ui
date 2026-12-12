@@ -39,6 +39,14 @@ function describeKind(entry: TrashEntry): string {
     }
     return time === null ? `Event on ${date}, all day` : `Event on ${date} at ${time}`;
   }
+  if (entry.milestone !== undefined) {
+    const { project, withProject, needsProject } = entry.milestone;
+    const milestone = project === null ? 'Milestone' : `Milestone of ${project.name} (${project.key})`;
+    if (needsProject) {
+      return `${milestone}, its issue project gone: restored into an issue project you pick`;
+    }
+    return withProject ? `${milestone}, restored with its project` : milestone;
+  }
   if (entry.task !== undefined) {
     const { project, inbox, issue, withProject, needsProject } = entry.task;
     const noun = issue ? 'Issue' : 'Task';
@@ -77,6 +85,13 @@ function describeTimeLeft(entry: TrashEntry, now: Date, timeZone: string | undef
 export function describeRestored(restored: TrashRestored): string {
   if (restored.event !== undefined) {
     return `Restored the event “${restored.from}”: it is back on the calendar, with its reminders.`;
+  }
+  if (restored.milestone !== undefined) {
+    const { project, projectRestored, moved } = restored.milestone;
+    const named =
+      restored.path === restored.from ? '' : ` as “${restored.path}”, another milestone having its title now`;
+    const why = moved ? ', as its issue project is gone' : projectRestored ? ', with its project from the Trash' : '';
+    return `Restored the milestone “${restored.from}” to ${project.name}${named}${why}. It is on none of the issues it was cleared from.`;
   }
   if (restored.task?.issue === true) {
     const { project, column, projectRestored, moved } = restored.task;
@@ -124,6 +139,9 @@ export function describeDeleted(deleted: TrashDeleted): string {
   }
   if (deleted.kind === 'event') {
     return `Deleted the event “${deleted.path}” permanently.`;
+  }
+  if (deleted.kind === 'milestone') {
+    return `Deleted the milestone “${deleted.path}” permanently.`;
   }
   if (deleted.kind !== 'folder') {
     return `Deleted “${deleted.path}” permanently.`;
@@ -189,6 +207,9 @@ function DeleteDialog({
   } else if (confirming.entry.task !== undefined) {
     title = `Delete the task “${confirming.entry.path}” permanently?`;
     description = 'It is deleted from every device, and cannot be restored.';
+  } else if (confirming.entry.milestone !== undefined) {
+    title = `Delete the milestone “${confirming.entry.path}” permanently?`;
+    description = 'It is deleted from every device, and cannot be restored.';
   } else if (confirming.entry.event !== undefined) {
     title = `Delete the event “${confirming.entry.path}” permanently?`;
     description = 'It is deleted from every device, its occurrences with it, and cannot be restored.';
@@ -252,8 +273,9 @@ function PickDialog({
     >
       <h2>Restore “{picking.path}” into an issue project</h2>
       <p id="trash-pick-description">
-        Its issue project is gone for good: pick the issue project it goes into. It goes to the end of that board’s
-        first column, and is numbered there at the next sync.
+        {picking.milestone === true
+          ? 'Its issue project is gone for good: pick the issue project it goes into, among that project’s milestones.'
+          : 'Its issue project is gone for good: pick the issue project it goes into. It goes to the end of that board’s first column, and is numbered there at the next sync.'}
       </p>
       <label className="field">
         Issue project
@@ -374,8 +396,8 @@ export function TrashScreen({
     <section aria-labelledby="trash-heading" className="trash">
       <h1 id="trash-heading">Trash</h1>
       <p>
-        Deleted notes, drawings, files, folders, projects, tasks and events stay here for 30 days, then are deleted for
-        good.
+        Deleted notes, drawings, files, folders, projects, tasks, events and milestones stay here for 30 days, then are
+        deleted for good.
       </p>
       {restored === null ? null : <p role="status">{describeRestored(restored)}</p>}
       {restoreProblem === null ? null : <p role="alert">{PROBLEMS[restoreProblem.kind]}</p>}

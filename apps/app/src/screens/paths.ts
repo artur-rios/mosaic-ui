@@ -80,6 +80,11 @@ export function projectPathOf(key: string): string {
   return `${PROJECTS_PATH}/${encodeURIComponent(key)}`;
 }
 
+/** An issue project's milestones (UC-65), reached from its board, by the project's key. */
+export function milestonesPathOf(key: string): string {
+  return `${projectPathOf(key)}/milestones`;
+}
+
 /** A task, by its id (UC-37: a checklist line's link to it): its board, with the task open, once it is found. */
 export const TASKS_PATH = '/tasks';
 

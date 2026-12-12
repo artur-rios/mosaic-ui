@@ -5,11 +5,13 @@ import {
   TaskFieldError,
   VaultLockedError,
   type CreateTask,
+  type Milestones,
   type Notes,
   type Project,
   type Projects,
   type Task,
   type TaskField,
+  type TaskMilestone,
   type WorkItems,
 } from '@mosaic/core';
 import { createStore, type StoreApi } from 'zustand/vanilla';
@@ -45,8 +47,15 @@ export interface TaskState {
   choices: Project[] | null;
   /** Where the last task created went; null before, and once the form is opened again or closed. */
   placed: PlacedTask | null;
+  /**
+   * The milestones an issue can be given in the issue project picked (UC-65, FR-IS-08): its open ones, by due date and
+   * title; null unread, and for a normal project.
+   */
+  milestoneChoices: TaskMilestone[] | null;
   /** Reads the projects a task can go to. */
   loadChoices: () => Promise<void>;
+  /** Reads the milestones of the issue project `projectId`; none for a normal project or none picked. */
+  loadMilestones: (projectId: string | null) => Promise<void>;
   /**
    * Creates the work item `input` (UC-32 steps 2 and 3, UC-61 steps 1 and 2): in the project `input.project` names, by
    * key or identifier, or the Inbox when it names none, a task in a normal project and an issue, a draft numbered on its
@@ -70,6 +79,8 @@ export interface TaskStoreOptions {
   notes: (() => Notes) | null;
   /** The projects, to pick the task's from (FR-TK-01); none to pick from without them. */
   projects?: (() => Projects) | null;
+  /** The issue projects' milestones, to pick an issue's from (UC-65); none to pick from without them. */
+  milestones?: (() => Milestones) | null;
   /** A task was created: what shows tasks reads them again. */
   onCreated?: (task: Task) => void;
   /** A note was created for a link (AF-04): the notes' tree shows it. */
@@ -100,9 +111,12 @@ export function createTaskStore({
   workItems,
   notes,
   projects = null,
+  milestones = null,
   onCreated,
   onNoteCreated,
 }: TaskStoreOptions): StoreApi<TaskState> {
+  // The milestones read last: one read for a project picked before may not show for the one picked since.
+  let milestoneReadings = 0;
   const store = createStore<TaskState>()((set, get) => {
     async function creating(work: () => Promise<Task>): Promise<Task | null> {
       if (get().creating) {
@@ -150,6 +164,25 @@ export function createTaskStore({
       missingNote: null,
       choices: null,
       placed: null,
+      milestoneChoices: null,
+
+      async loadMilestones(projectId) {
+        const reading = ++milestoneReadings;
+        if (milestones === null || projectId === null || projectId === '') {
+          set({ milestoneChoices: null });
+          return;
+        }
+        // A normal project has none: the list refuses it, and the form offers no milestone.
+        const listed = await milestones()
+          .list(projectId)
+          .catch(() => null);
+        if (reading === milestoneReadings) {
+          set({
+            milestoneChoices:
+              listed?.filter((each) => !each.closed).map(({ id, title, closed }) => ({ id, title, closed })) ?? null,
+          });
+        }
+      },
 
       async loadChoices() {
         if (projects === null) {

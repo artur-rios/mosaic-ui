@@ -630,9 +630,12 @@ export function BoardScreen({
   onDeleted,
   onOpenNote,
   onOpenProject,
+  onOpenMilestones,
   openTask = null,
 }: {
   store: StoreApi<BoardState>;
+  /** Opens an issue project's milestones (UC-65); without it, the board offers no Milestones. */
+  onOpenMilestones?: () => void;
   /** The id of a task to open as the board shows (UC-37: a link to it was followed); none when null. */
   openTask?: string | null;
   /** Creating tasks (UC-32): without it, the board offers no New task. */
@@ -742,6 +745,11 @@ export function BoardScreen({
       <p className="board-project">
         {KIND_NAMES[project.kind]} · {project.key}
       </p>
+      {project.kind !== 'Issue' || onOpenMilestones === undefined ? null : (
+        <button type="button" onClick={onOpenMilestones}>
+          Milestones
+        </button>
+      )}
       {renaming ? (
         <RenameProjectForm
           store={store}
