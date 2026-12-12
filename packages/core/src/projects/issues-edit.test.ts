@@ -477,7 +477,7 @@ describe("an issue's history (UC-62 step 2, FR-HI-01)", () => {
       project: { old: app.id, new: web.id },
       number: { old: 1, new: null },
     });
-    // Re-encrypted by the sync that uploads the move (the owner's decision of 2026-12-12, moved-issue-records.ts).
+    // Re-encrypted by the sync that uploads the move (the owner's decision of 2026-12-12, moved-work-item-records.ts).
     expect(await entryKeys(laptop, issue.id)).toEqual([web.contentKeyId, web.contentKeyId, web.contentKeyId]);
   });
 });

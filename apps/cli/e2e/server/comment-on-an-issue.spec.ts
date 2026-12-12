@@ -16,7 +16,7 @@ import { assertBuilt, mosaic, temporaryFolders } from '../mosaic';
 // One CLI moves app#1, with both CLIs' comments, to another issue project: the move's own sync encrypts them again with
 // that project's key, and the other CLI shows the thread there, rejecting nothing (the owner's decision of 2026-12-12).
 // How other devices mark and reject an agent device's comments, and which agent devices receive a moved issue's
-// comments, is the core's tests' (comments.test.ts, moved-issue-records.test.ts): no journey pairs an agent device
+// comments, is the core's tests' (comments.test.ts, moved-work-item-records.test.ts): no journey pairs an agent device
 // through the server.
 // Nothing depends on the day or the hour: times are compared as written, never against a clock.
 

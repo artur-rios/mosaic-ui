@@ -23,8 +23,8 @@ import { conflictCopyDate, conflictCopyPath } from '../notes/conflict-copies';
 import { isDraftIssue, issueCounterOf, takeIssueNumber, withNextNumber } from '../projects/issue-numbers';
 import { readWorkItemRecord } from '../projects/work-item-records';
 import { COMMENT_KIND } from '../projects/comment-records';
-import { movedIssueRecords } from '../projects/moved-issue-records';
-import { HISTORY_ENTRY_KIND } from '../history/history-records';
+import { movedWorkItemRecords } from '../projects/moved-work-item-records';
+import { HISTORY_ENTRY_KIND, readHistoryEntry } from '../history/history-records';
 import {
   changeRecord,
   deletedWithProject,
@@ -1386,7 +1386,7 @@ export class SyncEngine {
       work.merged += 1;
       const contentKeyId = keyOfMerged(local, revision.contentKeyId, theirs, merged.item);
       // Under another key than theirs, it waits too: the key is this device's to upload, as a re-encrypted record's is
-      // when another device re-encrypted it first under an older move's key (moved-issue-records.ts).
+      // when another device re-encrypted it first under an older move's key (moved-work-item-records.ts).
       const pending = !(
         merged.item.name === theirs.name &&
         sameBytes(merged.item.body, theirs.body) &&
@@ -1462,7 +1462,7 @@ export class SyncEngine {
   private async pushWith(ring: ContentKeyRing, device: SigningDevice, work: Work): Promise<void> {
     // The projects' keys made here first (UC-28): the remote refuses an item under a key it does not hold.
     await this.options.contentKeys?.push(this.options.remote());
-    await this.followMovedIssues(ring);
+    await this.followMovedWorkItems(ring);
     const items = await this.options.items();
     const tried = new Set<string>();
     for (;;) {
@@ -1485,13 +1485,13 @@ export class SyncEngine {
   }
 
   /**
-   * Re-encrypts, on a full device, the comments and history entries held under another key than their issue's, an issue
-   * moved since to another project (moved-issue-records.ts, the owner's decision of 2026-12-12): each is queued under its
-   * issue's key, its content and change time as they were, and goes up with this push, signed by this device; nothing
-   * of it is recorded in the history. An agent device, which holds no personal key, never does. One under a key this
-   * device cannot find is left for a later sync.
+   * Re-encrypts, on a full device, the comments and history entries held under another key than their work item's, a
+   * task or an issue moved since to another project (moved-work-item-records.ts, the owner's decision of 2026-12-12):
+   * each is queued under its work item's key, its content and change time as they were, and goes up with this push,
+   * signed by this device; nothing of it is recorded in the history. An agent device, which holds no personal key, never
+   * does. One under a key this device cannot find is left for a later sync.
    */
-  private async followMovedIssues(ring: ContentKeyRing): Promise<void> {
+  private async followMovedWorkItems(ring: ContentKeyRing): Promise<void> {
     if (ring.personalKeyId === null) {
       return;
     }
@@ -1501,7 +1501,7 @@ export class SyncEngine {
       items.ofKind(COMMENT_KIND),
       items.ofKind(HISTORY_ENTRY_KIND),
     ]);
-    for (const { itemId, contentKeyId } of movedIssueRecords(workItems, [...comments, ...entries])) {
+    for (const { itemId, contentKeyId } of movedWorkItemRecords(workItems, [...comments, ...entries])) {
       if ((await this.keyOf(ring, contentKeyId, 'read')) === undefined) {
         continue;
       }
@@ -1539,6 +1539,12 @@ export class SyncEngine {
         // each comes, or the purge's.
         return 'next';
       }
+    }
+    if (ring.personalKeyId === null && othersEntry(queued, device)) {
+      // An agent device uploads only its own history entries (§7): another device's, which it never re-encrypts, waits
+      // refused, as other devices would reject it (revision-check.ts, 'agent-history').
+      await this.fail(queued, 'agent-refused');
+      return 'next';
     }
     if (local.deleting === true && local.base?.trashedAt != null) {
       // The remote holds the item in the Trash, as this device last had it: the deletion is sent (UC-52 step 2).
@@ -2048,6 +2054,12 @@ function draftOrder(a: LocalItem, b: LocalItem): number {
   }
   const created = (item: LocalItem) => readWorkItemRecord(item.body)?.createdAt ?? 0;
   return created(a) - created(b) || (a.itemId < b.itemId ? -1 : a.itemId > b.itemId ? 1 : 0);
+}
+
+/** Whether `item` is a history entry another device than `device` made. */
+function othersEntry(item: LocalItem, device: SigningDevice): boolean {
+  const entry = item.kind === HISTORY_ENTRY_KIND ? readHistoryEntry(item.itemId, item.body) : null;
+  return entry !== null && entry.device.toLowerCase() !== device.id.toLowerCase();
 }
 
 /** The project holding `item`, whose deletion and changes go with that project's (holdingProject); null for others. */

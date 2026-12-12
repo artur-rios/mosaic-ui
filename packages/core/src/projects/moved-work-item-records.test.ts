@@ -6,6 +6,8 @@ import { ItemHistory } from '../history/item-history';
 import { RemoteUnavailableError } from '../remotes/errors';
 import type { Remote } from '../remotes/remote';
 import { readFieldRecord } from '../sync/field-merge';
+import { encryptItem } from '../sync/item-envelope';
+import { signRevision } from '../sync/revision-signature';
 import { SyncEngine } from '../sync/sync-engine';
 import { storedKeyRing } from '../sync/sync-sources';
 import { RecordStoreSyncItems, type LocalItem } from '../sync/sync-items';
@@ -21,7 +23,7 @@ import { VaultKeyStore } from '../vault/vault-keys';
 import { COMMENT_KIND, readCommentRecord, writeCommentRecord } from './comment-records';
 import { Comments } from './comments';
 import { VaultInbox } from './inbox';
-import { movedIssueRecords } from './moved-issue-records';
+import { movedWorkItemRecords } from './moved-work-item-records';
 import {
   BOARD_COLUMN_KIND,
   ISSUE_COUNTER_KIND,
@@ -35,11 +37,12 @@ import { Projects } from './projects';
 import { WorkItems } from './work-items';
 import { writeWorkItemRecord } from './work-item-records';
 
-// An issue's comments and history entries follow it when it moves to another project (FR-VK-15, FR-SY-22, the owner's
-// decision of 2026-12-12): the first full device that syncs after the move re-encrypts them under the issue's project's
-// content key, their content unchanged and no history entry recorded; an agent device never does. Over real records,
-// keys and sync, the agent devices reading through a view of the remote that, as the server does, holds them to their
-// projects' keys.
+// A work item's history entries, and an issue's comments and their entries, follow it when it moves to another project
+// (FR-VK-15, FR-SY-22, the owner's decision of 2026-12-12): the first full device that syncs after the move re-encrypts
+// them under the work item's project's content key, their content unchanged and no history entry recorded; an agent
+// device never does, and another device rejects an agent device's revision of an entry another device signed. Over real
+// records, keys and sync, the agent devices reading through a view of the remote that, as the server does, holds them
+// to their projects' keys.
 
 const closers: (() => void)[] = [];
 
@@ -52,6 +55,7 @@ afterEach(() => {
 
 interface Device {
   id: string;
+  signingPrivateKey: Uint8Array;
   projects: Projects;
   workItems: WorkItems;
   comments: Comments;
@@ -183,6 +187,7 @@ async function device(
   });
   return {
     id,
+    signingPrivateKey: deviceKeys.signingPrivateKey,
     projects,
     workItems,
     comments,
@@ -567,7 +572,187 @@ describe('the agent devices of the projects an issue left and joined (FR-SY-22)'
   });
 });
 
-describe('movedIssueRecords', () => {
+describe('an agent device and another device’s history entry (§7, FR-SY-21)', () => {
+  /** The laptop's entry of the issue's creation, as `on` holds it. */
+  async function laptopEntry(on: Device, issueId: string, laptopId: string): Promise<LocalItem> {
+    for (const item of await on.items.ofKind(HISTORY_ENTRY_KIND)) {
+      const entry = readHistoryEntry(item.itemId, item.body);
+      if (entry?.item === issueId && entry.device === laptopId) {
+        return item;
+      }
+    }
+    throw new Error('no entry');
+  }
+
+  it('given an agent device holding another device’s entry under another of its keys, when it syncs, then it does not upload it', async () => {
+    // Arrange: as if the agent re-encrypted the laptop's entry itself, which it never does.
+    const { vault, laptop, agent, issue } = await setUp();
+    const held = await laptopEntry(agent, issue.id, laptop.id);
+    await agent.items.put({ ...held, contentKeyId: PROJECT_B_KEY_ID, pending: true });
+
+    // Act
+    await agent.engine.sync();
+
+    // Assert
+    expect(await remoteKeys(vault, [held.itemId])).toEqual([PROJECT_A_KEY_ID]);
+    expect((await vault.remote.getItem(held.itemId))?.deviceId).toBe(laptop.id);
+    expect((await agent.items.get(held.itemId))?.failure).toBe('agent-refused');
+  });
+
+  it('given an agent device’s revision re-encrypting another device’s entry, when a full device syncs, then it is rejected, and the entry kept as it was', async () => {
+    // Arrange: the agent's revision, made and signed as its sync would, sent past its own device.
+    const { vault, laptop, agent, phone, issue } = await setUp();
+    const held = await laptopEntry(agent, issue.id, laptop.id);
+    const key = vault.keys.contentKeys.get(PROJECT_B_KEY_ID);
+    if (key === undefined || held.revision === null) {
+      throw new Error('no key');
+    }
+    const signed = {
+      itemId: held.itemId,
+      baseRevision: held.revision,
+      contentKeyId: PROJECT_B_KEY_ID,
+      trashedAt: null,
+      content: await encryptItem(key, held.itemId, PROJECT_B_KEY_ID, {
+        kind: held.kind,
+        name: held.name,
+        body: held.body,
+      }),
+    };
+    await vault.remote.putItem({
+      ...signed,
+      deviceId: agent.id,
+      signature: await signRevision(agent.signingPrivateKey, signed),
+    });
+
+    // Act
+    await phone.engine.sync();
+
+    // Assert
+    const kept = await phone.items.get(held.itemId);
+    expect(kept?.rejection).toBe('agent-history');
+    expect(kept?.contentKeyId).toBe(PROJECT_A_KEY_ID);
+    expect(new TextDecoder().decode(kept?.body)).toBe(new TextDecoder().decode(held.body));
+  });
+
+  it('given an agent device’s own comment and entries, when a full device re-encrypts them and the agent syncs, then all are taken, and the agent’s own entries it re-uploads are not refused', async () => {
+    // Arrange
+    const { laptop, agent, phone, issue } = await setUp();
+
+    // Act
+    await laptop.workItems.editTask(issue.id, { project: 'support' });
+    await syncAll(laptop, agent, phone);
+
+    // Assert
+    expect(laptop.engine.state.rejected + agent.engine.state.rejected + phone.engine.state.rejected).toBe(0);
+    expect(agent.engine.state.failure).toBeNull();
+  });
+});
+
+/** A normal project under `keyId` with its board To do, Doing and Done, saved on `on`. */
+async function normalProject(on: Device, key: string, name: string, keyId: string): Promise<void> {
+  const project = await on.engine.save({
+    kind: PROJECT_KIND,
+    name: PROJECT_KIND,
+    contentKeyId: keyId,
+    body: writeProjectRecord({ kind: 'Normal', name, key, contentKeyId: keyId, inbox: false, createdAt: 1 }, 1),
+  });
+  for (const [position, column] of ['To do', 'Doing', 'Done'].entries()) {
+    await on.engine.save({
+      kind: BOARD_COLUMN_KIND,
+      name: BOARD_COLUMN_KIND,
+      contentKeyId: keyId,
+      body: writeBoardColumnRecord({ project: project.itemId, name: column, position }, 1),
+    });
+  }
+}
+
+/**
+ * A laptop holding the normal projects Home (`home`, PROJECT_A_KEY_ID) and Garden (`garden`, PROJECT_B_KEY_ID) and a
+ * task of Home edited once; an agent device given both, and a phone, a full device: all synced.
+ */
+async function withTask() {
+  const vault = await unlockedVault();
+  const clock = new FakeClock(new Date('2026-12-12T10:00:00.000Z'));
+  const laptop = await device(vault, clock, { name: 'Laptop' });
+  await laptop.inbox.ensure();
+  await normalProject(laptop, 'home', 'Home', PROJECT_A_KEY_ID);
+  await normalProject(laptop, 'garden', 'Garden', PROJECT_B_KEY_ID);
+  const task = await laptop.workItems.createTask({ project: 'home', title: 'Paint the fence' });
+  clock.advance(1_000);
+  await laptop.workItems.editTask(task.id, { title: 'Paint the fence green' });
+  await laptop.engine.sync();
+  const agent = await device(vault, clock, { name: 'Agent', agentKeys: [PROJECT_A_KEY_ID, PROJECT_B_KEY_ID] });
+  const phone = await device(vault, clock, { name: 'Phone' });
+  await syncAll(agent, phone);
+  clock.advance(1_000);
+  return { vault, clock, laptop, agent, phone, task };
+}
+
+describe('moving a task to another project (FR-VK-15, the owner’s decision of 2026-12-12)', () => {
+  it('given a task with history, when a full device moves it, then its sync re-encrypts its entries under the new project’s key at once, their content unchanged', async () => {
+    // Arrange
+    const { vault, laptop, phone, task } = await withTask();
+    const records = await recordsOf(laptop, task.id);
+    const before = await contents(phone, records);
+
+    // Act
+    await laptop.workItems.editTask(task.id, { project: 'garden' });
+    const report = await laptop.engine.sync();
+
+    // Assert
+    const after = await recordsOf(laptop, task.id);
+    expect(after.filter((id) => !records.includes(id))).toHaveLength(1);
+    expect(await remoteKeys(vault, [task.id, ...after])).toEqual([PROJECT_B_KEY_ID]);
+    expect(report.state.pending).toBe(0);
+    await phone.engine.sync();
+    expect(await contents(phone, records)).toEqual(before);
+    expect(await localKeys(phone, after)).toEqual([PROJECT_B_KEY_ID]);
+    expect(phone.engine.state.rejected).toBe(0);
+  });
+
+  it('given an agent device that moves a task, when it syncs, then it re-encrypts nothing, and the next full device to sync does', async () => {
+    // Arrange
+    const { vault, laptop, agent, phone, task } = await withTask();
+    const records = await recordsOf(laptop, task.id);
+
+    // Act
+    await agent.workItems.editTask(task.id, { project: 'garden' });
+    await agent.engine.sync();
+
+    // Assert
+    expect(await remoteKeys(vault, [task.id])).toEqual([PROJECT_B_KEY_ID]);
+    expect(await remoteKeys(vault, records)).toEqual([PROJECT_A_KEY_ID]);
+
+    // Act
+    await phone.engine.sync();
+
+    // Assert
+    expect(await remoteKeys(vault, records)).toEqual([PROJECT_B_KEY_ID]);
+    for (const id of records) {
+      expect((await vault.remote.getItem(id))?.deviceId).toBe(phone.id);
+    }
+    await syncAll(laptop, agent);
+    expect(laptop.engine.state.rejected + phone.engine.state.rejected + agent.engine.state.rejected).toBe(0);
+  });
+
+  it('given a task moved and its entries re-encrypted, when an agent device of its old project syncs, then it receives none of them', async () => {
+    // Arrange
+    const { vault, clock, laptop, task } = await withTask();
+    await laptop.workItems.editTask(task.id, { project: 'garden' });
+    await laptop.engine.sync();
+
+    // Act
+    const homeAgent = await device(vault, clock, { name: 'Home agent', agentKeys: [PROJECT_A_KEY_ID] });
+    await homeAgent.engine.sync();
+
+    // Assert
+    expect(await recordsOf(homeAgent, task.id)).toEqual([]);
+    expect(await homeAgent.items.get(task.id)).toBeNull();
+    expect(homeAgent.engine.state.rejected).toBe(0);
+  });
+});
+
+describe('movedWorkItemRecords', () => {
   const ISSUE = 'f0000000-0000-4000-8000-000000000001';
   const TASK = 'f0000000-0000-4000-8000-000000000002';
   const OLD = PROJECT_A_KEY_ID;
@@ -650,7 +835,7 @@ describe('movedIssueRecords', () => {
       ),
     );
 
-  it('given an issue’s comments and entries under another key than the issue’s, when listed, then each is named with the issue’s key; a task’s and those under it already are not', () => {
+  it('given an issue’s comments and entries and a task’s entries under another key than their work item’s, when listed, then each is named with that key; those under it already are not', () => {
     const records = [
       comment('c1', OLD),
       comment('c2', NEW),
@@ -658,16 +843,18 @@ describe('movedIssueRecords', () => {
       entry('e2', OLD, { item: 'c1', workItem: ISSUE }),
       entry('e3', NEW, { item: ISSUE }),
       entry('e4', OLD, { item: TASK }),
+      entry('e5', NEW, { item: TASK }),
     ];
 
-    expect(movedIssueRecords([workItem(ISSUE, 'Issue', NEW), workItem(TASK, 'Task', NEW)], records)).toEqual([
+    expect(movedWorkItemRecords([workItem(ISSUE, 'Issue', NEW), workItem(TASK, 'Task', NEW)], records)).toEqual([
       { itemId: 'c1', contentKeyId: NEW },
       { itemId: 'e1', contentKeyId: NEW },
       { itemId: 'e2', contentKeyId: NEW },
+      { itemId: 'e4', contentKeyId: NEW },
     ]);
   });
 
-  it('given records in the Trash, on their way to deletion, rejected on download, or of an issue not held, when listed, then they are left alone', () => {
+  it('given records in the Trash, on their way to deletion, rejected on download, or of a work item not held, when listed, then they are left alone', () => {
     const records = [
       comment('c1', OLD, { trashedAt: new Date(1) }),
       comment('c2', OLD, { deleting: true }),
@@ -675,7 +862,9 @@ describe('movedIssueRecords', () => {
       entry('e1', OLD, { item: crypto.randomUUID() }),
     ];
 
-    expect(movedIssueRecords([workItem(ISSUE, 'Issue', NEW)], records)).toEqual([]);
-    expect(movedIssueRecords([{ ...workItem(ISSUE, 'Issue', NEW), deleting: true }], [comment('c4', OLD)])).toEqual([]);
+    expect(movedWorkItemRecords([workItem(ISSUE, 'Issue', NEW)], records)).toEqual([]);
+    expect(movedWorkItemRecords([{ ...workItem(ISSUE, 'Issue', NEW), deleting: true }], [comment('c4', OLD)])).toEqual(
+      [],
+    );
   });
 });
