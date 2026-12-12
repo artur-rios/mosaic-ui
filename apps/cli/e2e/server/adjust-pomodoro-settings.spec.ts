@@ -1,4 +1,5 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { expect, test } from '@playwright/test';
@@ -11,11 +12,12 @@ import { assertBuilt, mosaic, temporaryFolders } from '../mosaic';
 // (step 1), with a focus session running; it changes the focus length and the short break (step 2): the session on keeps
 // its end (AF-02), and the other CLI shows the new settings after its sync and starts its next session for the new
 // length. A value out of its range, or not a whole number, is refused, exit 2, and nothing changes (AF-01). A change made
-// offline waits, and reaches the other CLI after the next sync. Nothing here depends on the hour it runs at: no session
-// is run to its end.
+// offline waits, and reaches the other CLI after the next sync. A CLI holding an agent device's keys is refused, exit 8
+// (§7). Nothing here depends on the hour it runs at: no session is run to its end.
 
 const PASSPHRASE = 'a long and quiet river at night';
 const PASSWORD = 'correct horse battery';
+const AGENT_KEYS_SECRET = 'mosaic.agent-keys';
 /** A loopback port nothing listens on: the server cannot be reached. */
 const UNREACHABLE = 'http://127.0.0.1:9';
 const folders = temporaryFolders();
@@ -23,8 +25,11 @@ const folders = temporaryFolders();
 test.beforeAll(assertBuilt);
 test.afterEach(folders.removeAll);
 
-/** A CLI of `email`'s account, signed in and holding the vault's keys; `offline` runs it with the server unreachable. */
-async function cliOf(email: string) {
+/**
+ * A CLI of `email`'s account, signed in and holding the vault's keys unless `unlocked` is false; `offline` runs it with
+ * the server unreachable.
+ */
+async function cliOf(email: string, unlocked = true) {
   const home = await folders.make();
   const env = { MOSAIC_CLI_DATA_DIR: join(home, 'data'), MOSAIC_CLI_KEY_FILE: '1', MOSAIC_CLI_SERVER_URL: WEB_ORIGIN };
   const signIn = await mosaic(['sign-in', '--no-input', '--email', email, '--password-stdin'], home, {
@@ -32,12 +37,15 @@ async function cliOf(email: string) {
     input: PASSWORD,
   });
   expect(signIn.exitCode).toBe(0);
-  const unlock = await mosaic(['vault', 'unlock', '--json', '--no-input', '--passphrase-stdin'], home, {
-    env,
-    input: `${PASSPHRASE}\n`,
-  });
-  expect(unlock.exitCode).toBe(0);
+  if (unlocked) {
+    const unlock = await mosaic(['vault', 'unlock', '--json', '--no-input', '--passphrase-stdin'], home, {
+      env,
+      input: `${PASSPHRASE}\n`,
+    });
+    expect(unlock.exitCode).toBe(0);
+  }
   return {
+    home,
     run: (args: string[]) => mosaic([...args, '--no-input'], home, { env }),
     offline: (args: string[]) =>
       mosaic([...args, '--no-input'], home, { env: { ...env, MOSAIC_CLI_SERVER_URL: UNREACHABLE } }),
@@ -150,4 +158,32 @@ test('given two CLIs, when one changes the Pomodoro settings, then the session o
     longBreakMinutes: 15,
     sessionsBeforeLongBreak: 2,
   });
+});
+
+test('given a CLI holding an agent device keys, when it shows or changes the Pomodoro settings, then it is refused, exit 8 (§7)', async () => {
+  // Arrange: an agent device holds only its projects' keys (UC-11), put in its key file as pairing would.
+  const email = `known.${randomUUID()}@example.com`;
+  await syncingDevice(email, PASSPHRASE, 'create');
+  const agent = await cliOf(email, false);
+  const keyFile = join(agent.home, 'data', 'keys.json');
+  const stored = JSON.parse(await readFile(keyFile, 'utf8')) as { format: number; secrets: Record<string, string> };
+  stored.secrets[AGENT_KEYS_SECRET] = JSON.stringify({
+    format: 1,
+    contentKeys: { [randomUUID()]: randomBytes(32).toString('base64') },
+  });
+  await writeFile(keyFile, JSON.stringify(stored));
+
+  // Act
+  const shown = await agent.run(['focus', 'settings', '--json']);
+  const changed = await agent.run(['focus', 'settings', '--focus', '50', '--json']);
+
+  // Assert
+  for (const result of [shown, changed]) {
+    expect(result.exitCode).toBe(8);
+    expect(result.stdout).toBe('');
+    expect(errorOf(result.stderr)).toMatchObject({
+      code: 'agent-device-refused',
+      message: 'An agent device cannot use Pomodoro. Use a full device.',
+    });
+  }
 });
