@@ -58,6 +58,12 @@ export const CALENDAR_PATH = '/calendar';
 /** The Pomodoro view (UC-45; FR-TD-08: the dashboard links to it): the session on, and starting one. */
 export const POMODORO_PATH = '/pomodoro';
 
+/**
+ * The focus history (UC-48), from the Pomodoro view: its period in `?period=` (day, week, month or range), with a day it
+ * holds in `?date=` (YYYY-MM-DD, today's when absent), or a range's days in `?from=` and `?to=`; this week when absent.
+ */
+export const FOCUS_HISTORY_PATH = '/pomodoro/history';
+
 /** The canvas route of the drawing at a vault path. */
 export function drawingPathOf(path: string): string {
   return `${DRAWING_PATH}?${new URLSearchParams({ path }).toString()}`;

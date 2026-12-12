@@ -105,8 +105,13 @@ export function periodTitle(view: CalendarView, date: string): string {
   if (view === 'day') {
     return dayLabel(date);
   }
-  // Written by hand rather than by formatRange, whose spaces differ between engines.
   const { from, to } = periodOf(view, date);
+  return rangeTitle(from, to);
+}
+
+/** The days from `from` to `to` in words: "Dec 7 – Dec 13, 2026", or "Dec 28, 2026 – Jan 3, 2027" across years. */
+export function rangeTitle(from: string, to: string): string {
+  // Written by hand rather than by formatRange, whose spaces differ between engines.
   const year = (day: string) => day.slice(0, 4);
   const start = SHORT.format(noonOf(from));
   const end = `${SHORT.format(noonOf(to))}, ${year(to)}`;

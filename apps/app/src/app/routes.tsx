@@ -26,6 +26,7 @@ import {
   DRAWING_PATH,
   drawingPathOf,
   DRAWINGS_PATH,
+  FOCUS_HISTORY_PATH,
   NOTES_PATH,
   PAIR_DEVICE_PATH,
   POMODORO_PATH,
@@ -47,12 +48,14 @@ import { UnlockVaultScreen } from '../screens/UnlockVaultScreen';
 import { ChangePassphraseScreen } from '../screens/ChangePassphraseScreen';
 import { SettingsScreen } from '../screens/SettingsScreen';
 import { TaskLinkScreen } from '../screens/TaskLinkScreen';
+import { FocusHistoryScreen } from '../screens/FocusHistoryScreen';
 import { PomodoroScreen } from '../screens/PomodoroScreen';
 import { TodayScreen } from '../screens/TodayScreen';
 import { TrashScreen } from '../screens/TrashScreen';
 import { RecoverVaultScreen } from '../screens/RecoverVaultScreen';
 import { VaultSetupScreen } from '../screens/VaultSetupScreen';
 import { parseCalendarDate, parseCalendarView, type CalendarView } from '../calendar/periods';
+import { parseFocusSelection, selectionParams, type FocusSelection } from '../pomodoro/focus-periods';
 import { useAppContext } from './context';
 import { Layout } from './Layout';
 
@@ -99,6 +102,25 @@ function HomeRoute() {
 function PomodoroRoute() {
   const { stores } = useAppContext();
   return <PomodoroScreen pomodoro={stores.pomodoro} today={stores.today} />;
+}
+
+/**
+ * The focus history (UC-48), from the Pomodoro view: its period in the address, `?period=month&date=2026-11-03` or
+ * `?period=range&from=2026-11-01&to=2026-11-30`, so reloading and going back keep it; each period picked is a step of the
+ * history. Without one, it is this week, which follows the day as it changes.
+ */
+function FocusHistoryRoute() {
+  const { stores } = useAppContext();
+  const [params, setParams] = useSearchParams();
+  const onNavigate = useCallback(
+    (selection: FocusSelection) => {
+      setParams(selectionParams(selection));
+    },
+    [setParams],
+  );
+  return (
+    <FocusHistoryScreen store={stores.focusHistory} selection={parseFocusSelection(params)} onNavigate={onNavigate} />
+  );
 }
 
 function InvitationRoute() {
@@ -338,6 +360,7 @@ export const appRoutes: RouteObject[] = [
       { path: DRAWINGS_PATH, element: <DrawingsRoute /> },
       { path: CALENDAR_PATH, element: <CalendarRoute /> },
       { path: POMODORO_PATH, element: <PomodoroRoute /> },
+      { path: FOCUS_HISTORY_PATH, element: <FocusHistoryRoute /> },
       { path: PROJECTS_PATH, element: <ProjectsRoute /> },
       { path: `${PROJECTS_PATH}/:key`, element: <BoardRoute /> },
       { path: `${TASKS_PATH}/:id`, element: <TaskLinkRoute /> },

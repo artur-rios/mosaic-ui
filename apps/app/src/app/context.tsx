@@ -12,6 +12,7 @@ import type { ChangePassphraseState } from '../stores/change-passphrase-store';
 import type { CloseAccountState } from '../stores/close-account-store';
 import type { DevicesState } from '../stores/devices-store';
 import type { CalendarState } from '../stores/calendar-store';
+import type { FocusHistoryState } from '../stores/focus-history-store';
 import type { PomodoroState } from '../stores/pomodoro-store';
 import type { SubscriptionsState } from '../stores/subscriptions-store';
 import type { DrawingsState } from '../stores/drawings-store';
@@ -88,6 +89,8 @@ export interface AppStores {
   eventForm: StoreApi<EventFormState>;
   /** Pomodoro (UC-45): the session on, Focus and ▶, on the dashboard and the Pomodoro view. */
   pomodoro: StoreApi<PomodoroState>;
+  /** The focus history (UC-48), from the Pomodoro view: the sums of the period shown, read again after each sync. */
+  focusHistory: StoreApi<FocusHistoryState>;
 }
 
 export interface AppContextValue {

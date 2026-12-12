@@ -30,6 +30,7 @@ import { createTaskEditStore } from '../stores/task-edit-store';
 import { createTaskLinkStore, type TaskLinkState } from '../stores/task-link-store';
 import { createTaskStore } from '../stores/task-store';
 import { createDrawingsStore } from '../stores/drawings-store';
+import { createFocusHistoryStore } from '../stores/focus-history-store';
 import { createPomodoroStore } from '../stores/pomodoro-store';
 import { createTodayStore, type TodayState } from '../stores/today-store';
 import { createCalendarStore, type CalendarState } from '../stores/calendar-store';
@@ -151,6 +152,7 @@ function renderApp(
           eventForm: createEventFormStore({ events: null, notifier: {} }),
           subscriptions: createSubscriptionsStore({ subscriptions: null, feeds: 'direct', sync: null }),
           pomodoro: createPomodoroStore({ pomodoro: null, notifier: {}, sync: null }),
+          focusHistory: createFocusHistoryStore({ pomodoro: null, sync: null }),
         },
       }}
     />,
@@ -857,6 +859,15 @@ describe('The Today dashboard (UC-38)', () => {
     // Assert
     expect(router.state.location.pathname).toBe('/pomodoro');
     expect(await screen.findByRole('heading', { name: 'Pomodoro', level: 1 })).toBeTruthy();
+  });
+
+  it('given the focus history’s address, when opened, then the focus history shows (UC-48)', async () => {
+    // Act
+    const { router } = signedIn('/pomodoro/history?period=month');
+
+    // Assert
+    expect(await screen.findByRole('heading', { name: 'Focus history', level: 1 })).toBeTruthy();
+    expect(router.state.location.search).toBe('?period=month');
   });
 
   it('given the calendar link, when followed, then the calendar shows today’s month (UC-40)', async () => {

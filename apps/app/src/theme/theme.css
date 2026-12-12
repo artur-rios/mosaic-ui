@@ -1294,6 +1294,72 @@ button:disabled {
   max-width: 48rem;
 }
 
+/* The focus history (UC-48): the period's controls, the range's two days, and a table per sum. */
+.focus-history {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  max-width: 48rem;
+}
+
+.focus-history-range {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.5rem 1rem;
+}
+
+.focus-history-range label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.focus-history-range [role='alert'] {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.focus-history-total {
+  margin: 0;
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+
+.focus-history-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.focus-history-table caption {
+  margin-bottom: 0.25rem;
+  font-weight: 700;
+  text-align: left;
+}
+
+.focus-history-table th,
+.focus-history-table td {
+  padding: 0.35rem 0.5rem;
+  border-bottom: 1px solid var(--mosaic-border);
+  text-align: left;
+}
+
+.focus-history-table thead th {
+  color: var(--mosaic-muted);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.focus-history-table tbody th {
+  font-weight: 400;
+}
+
+.focus-history-table td:nth-last-child(-n + 2),
+.focus-history-table thead th:nth-last-child(-n + 2) {
+  text-align: right;
+  white-space: nowrap;
+}
+
 .pomodoro .today-task > span {
   display: flex;
   flex: 1;
