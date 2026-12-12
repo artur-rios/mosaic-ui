@@ -10,6 +10,7 @@ import { PERSONAL_KEY_ID, PROJECT_A_KEY_ID, unlockedVault, type UnlockedVault } 
 import { AgentKeyStore } from './agent-keys';
 import { inboxContentKey, inboxIdentity } from './inbox-keys';
 import { nextOccurrenceId } from './occurrence-ids';
+import { pomodoroSettingsId } from './pomodoro-settings-id';
 import { AGENT_CANNOT_RENAME_PROJECTS, ProjectContentKeys, RecordStoreContentKeyUploads } from './project-content-keys';
 import { randomKey } from './vault-crypto';
 import { VaultKeyStore } from './vault-keys';
@@ -350,6 +351,45 @@ describe("a project's content key (UC-28 step 3, FR-VK-15)", () => {
       // Assert
       await expect(act).rejects.toThrow(RemoteContentKeyTakenError);
       expect((await new RecordStoreContentKeyUploads(records.store).list()).map((key) => key.keyId)).toEqual([keyId]);
+    });
+  });
+
+  describe("the Pomodoro settings' item (UC-49, FR-PO-09)", () => {
+    it('given an unlocked full device, when it names the settings, then it is the item derived from the personal key', async () => {
+      // Act
+      const named = await keys.pomodoroSettingsId();
+
+      // Assert
+      const personal = vault.keys.contentKeys.get(PERSONAL_KEY_ID) ?? new Uint8Array();
+      expect(named).toBe(await pomodoroSettingsId(personal));
+    });
+
+    it("given an agent device, when it names the settings, then it is refused: Pomodoro is a full device's (§7)", async () => {
+      // Arrange
+      const agentStorage = new MemorySecureStorage();
+      await new AgentKeyStore(agentStorage).save({ contentKeys: new Map([[PROJECT_A_KEY_ID, await randomKey()]]) });
+      const agent = new ProjectContentKeys({
+        storage: () => Promise.resolve(agentStorage),
+        uploads: () => Promise.resolve(new RecordStoreContentKeyUploads(records.store)),
+      });
+
+      // Act
+      const act = agent.pomodoroSettingsId();
+
+      // Assert
+      await expect(act).rejects.toThrow(AgentDeviceRefusedError);
+      await expect(act).rejects.toThrow('An agent device cannot use Pomodoro. Use a full device.');
+    });
+
+    it('given a locked device, when it names the settings, then it asks to unlock first', async () => {
+      // Arrange
+      await new VaultKeyStore(storage).clear();
+
+      // Act
+      const act = keys.pomodoroSettingsId();
+
+      // Assert
+      await expect(act).rejects.toThrow(VaultLockedError);
     });
   });
 });

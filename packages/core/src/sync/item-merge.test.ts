@@ -17,6 +17,7 @@ describe('mergeItems', () => {
     expect(BUILT_IN_ITEM_KINDS.strategyOf('drawing')).toBe('conflict-copy');
     expect(BUILT_IN_ITEM_KINDS.strategyOf('folder')).toBe('name');
     expect(BUILT_IN_ITEM_KINDS.strategyOf('calendar-subscription')).toBe('fields');
+    expect(BUILT_IN_ITEM_KINDS.strategyOf('pomodoro-settings')).toBe('fields');
     expect(itemKinds({ drawing: 'three-way' }).strategyOf('drawing')).toBe('three-way');
   });
 
