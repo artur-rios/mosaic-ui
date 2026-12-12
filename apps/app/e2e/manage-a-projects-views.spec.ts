@@ -6,8 +6,8 @@ import { anyHolds, syncStatus, twoDevices, uploadsOf } from './support/notes';
 // offers no Delete view (AF-02). One device adds a list, whose name again in other case is refused under the name
 // (AF-03), filters it by a tag and sorts it by due date (step 3); the other device opens the project on the Board, its
 // own last view, and shows the list as the first left it (FR-TK-09). Made a table and renamed on the first, it keeps its
-// filter and sorting on both (FR-VW-04). A roadmap lists the dated work items by their dates and the others apart, its
-// timeline coming later. Reloaded, each device opens the project on the view it showed last (FR-VW-08). Deleted once
+// filter and sorting on both (FR-VW-04). A roadmap draws the dated work items on its timeline and lists the others
+// beside it (UC-68). Reloaded, each device opens the project on the view it showed last (FR-VW-08). Deleted once
 // confirmed, down to the last, the views leave both, and the Board, left alone, offers no Delete view. Nothing depends
 // on the day or the hour: dates are fixed days in 2030, never compared with today. The server holds only ciphertext.
 
@@ -163,13 +163,15 @@ test("given two devices, when one adds, filters, sorts, retypes, renames and del
   // Act: a roadmap.
   await submitNewView(a, 'Plan', 'Roadmap');
 
-  // Assert: the dated ones by their dates, the others apart, the timeline to come.
+  // Assert: the dated ones on its timeline by their dates, the others beside it (UC-68).
+  const timeline = a.getByRole('grid', { name: 'Timeline', exact: true });
+  await expect(timeline.getByRole('rowheader')).toHaveText(['Paint', 'Shop']);
   await expect(
-    a.getByText('The timeline comes later: until then, the work items are listed by their dates.', { exact: true }),
-  ).toBeVisible();
-  await expect(cards(a, 'Work items by date')).toHaveText([/^Paint/u, /^Shop/u]);
-  await expect(a.getByText('2030-03-01 → 2030-03-20', { exact: true })).toBeVisible();
-  await expect(cards(a, 'Work items with no dates')).toHaveText([/^Call/u]);
+    timeline.getByRole('gridcell', { name: 'Paint: Mar 1, 2030 to Mar 20, 2030', exact: true }),
+  ).toHaveAttribute('aria-roledescription', 'bar');
+  await expect(a.getByRole('list', { name: 'Work items with no dates', exact: true }).getByRole('button')).toHaveText([
+    'Call',
+  ]);
   await expect(viewButton(b, 'Plan')).toBeVisible(LIVE);
 
   // Act: both reload.
