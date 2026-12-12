@@ -3418,6 +3418,53 @@ describe('mosaic task (UC-32)', () => {
     );
   });
 
+  it('given issue close and reopen --help, when run, then they list --not-planned and examples (UC-63)', async () => {
+    // Act
+    const group = await mosaic(['issue', '--help']);
+    const close = await mosaic(['issue', 'close', '--help']);
+    const reopen = await mosaic(['issue', 'reopen', '--help']);
+
+    // Assert
+    expect([group, close, reopen].map((result) => result.exitCode)).toEqual([0, 0, 0]);
+    expect(group.stdout).toContain('close');
+    expect(group.stdout).toContain('reopen');
+    expect(close.stdout).toContain('--not-planned');
+    expect(close.stdout).toContain('mosaic issue close app#12 --not-planned --json');
+    expect(reopen.stdout).toContain('mosaic issue reopen app#12 --json');
+  });
+
+  it('given an issue, when it is closed, its reason changed, listed and reopened by its reference, then each says what it did and exits 0 (UC-63)', async () => {
+    // Arrange
+    const { services } = await projectServices();
+    await makeInbox(services, () => undefined);
+    await mosaic(['project', 'create', '--kind', 'issue', 'Mosaic app', '--key', 'app'], services);
+    await mosaic(['issue', 'create', 'app', '--title', 'Fix the login'], services);
+
+    // Act
+    const closed = await mosaic(['issue', 'close', 'app#1'], services);
+    const changed = await mosaic(['issue', 'close', 'APP#1', '--not-planned', '--json'], services);
+    const shown = await mosaic(['issue', 'show', 'app#1'], services);
+    const listed = await mosaic(['task', 'list', '--project', 'app', '--json'], services);
+    const reopened = await mosaic(['issue', 'reopen', 'app#1'], services);
+    const missing = await mosaic(['issue', 'close', 'app#9', '--json'], services);
+
+    // Assert
+    expect([closed, changed, shown, listed, reopened].map((result) => result.exitCode)).toEqual([0, 0, 0, 0, 0]);
+    expect(closed.stdout).toBe('Closed issue app#1 as completed, in Closed, and uploaded it.\n');
+    expect(JSON.parse(changed.stdout)).toMatchObject({
+      issue: { reference: 'app#1', done: true, closeReason: 'NotPlanned', column: { name: 'Closed' } },
+      action: 'closed',
+      changed: true,
+      from: { column: { name: 'Closed' }, closeReason: 'Completed' },
+      synced: true,
+    });
+    expect(shown.stdout).toContain('Fix the login\nIssue app#1\nClosed — not planned\n');
+    expect(JSON.parse(listed.stdout)).toMatchObject({ tasks: [{ reference: 'app#1', closeReason: 'NotPlanned' }] });
+    expect(reopened.stdout).toBe('Reopened issue app#1, in To do, and uploaded it.\n');
+    expect(missing.exitCode).toBe(EXIT_CODES.usage);
+    expect(JSON.parse(missing.stderr)).toMatchObject({ error: { code: 'issue-not-found' } });
+  });
+
   it.each<[string, string[], string]>([
     ['no change', ['issue', 'edit', 'app#1'], 'usage'],
     ['a reference no issue has', ['issue', 'edit', 'app#9', '--title', 'Fix'], 'issue-not-found'],

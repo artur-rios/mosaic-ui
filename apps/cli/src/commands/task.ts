@@ -21,6 +21,7 @@ import {
   VaultLockedError,
   WEEKDAYS,
   WorkItems,
+  type CloseReason,
   type EditTask,
   type IntervalUnit,
   type Project,
@@ -61,7 +62,7 @@ export interface TaskReport {
   tags: string[];
   /** Pomodoro sessions; null without one. */
   estimate: number | null;
-  /** Whether it is done: in its board's last column. */
+  /** Whether it is done, a task, or closed, an issue: in its board's last column. */
   done: boolean;
   /** The notes it links to, by item, and where each is in the vault now: null while it is not there. */
   links: { noteId: string; path: string | null }[];
@@ -85,6 +86,11 @@ export interface TaskReport {
   number: number | null;
   /** An issue's reference across projects, `app#12` (FR-IS-03); null for a draft and for a task. */
   reference: string | null;
+  /**
+   * Why an issue is closed (UC-63, FR-IS-04): `Completed` or `NotPlanned` while it is closed, in the last column; null
+   * while it is open, and for a task.
+   */
+  closeReason: CloseReason | null;
 }
 
 /** `mosaic task create --json`'s shape: kept within a major version (NFR-24). */
@@ -367,6 +373,7 @@ function reportOf(task: Task, project: Project, board: TaskBoard | null): TaskRe
     kind: task.kind,
     number: task.number,
     reference: task.number === null ? null : issueReference(project.key, task.number),
+    closeReason: task.closeReason,
   };
 }
 
@@ -1160,13 +1167,42 @@ export function formatTasks(report: TasksReport): string {
   return report.tasks
     .map((task, index) => {
       const cells = (rows[index] ?? []).map((cell, column) => cell.padEnd(widths[column] ?? 0));
-      return `${cells.join('  ')}  ${titleOf(task)}${task.done ? ' (done)' : ''}`;
+      return `${cells.join('  ')}  ${titleOf(task)}${stateOf(task)}`;
     })
     .join('\n');
 }
 
 /** What a draft issue says in place of its number (UC-61 step 4, FR-IS-03). */
 export const DRAFT_ISSUE = 'Draft — no number yet';
+
+/** An issue as the CLI names it in what it says: `issue app#12`, or the draft, which has no number yet. */
+export function issueName(issue: Pick<TaskReport, 'reference'>): string {
+  return issue.reference === null ? `the issue (${DRAFT_ISSUE})` : `issue ${issue.reference}`;
+}
+
+/** `issueName` at the start of a sentence. */
+function issueNameFirst(issue: Pick<TaskReport, 'reference'>): string {
+  const name = issueName(issue);
+  return `${name.charAt(0).toUpperCase()}${name.slice(1)}`;
+}
+
+/** A close reason in words (UC-63): "completed", "not planned". */
+export function reasonText(reason: CloseReason | null): string {
+  return reason === 'NotPlanned' ? 'not planned' : 'completed';
+}
+
+/** An issue's state in words (UC-63): "Open", "Closed — completed", "Closed — not planned". */
+export function issueStateText(issue: Pick<TaskReport, 'done' | 'closeReason'>): string {
+  return issue.done ? `Closed — ${reasonText(issue.closeReason)}` : 'Open';
+}
+
+/** What a list says after a work item's title: a task done, an issue closed and why; nothing while open. */
+function stateOf(task: TaskReport): string {
+  if (!task.done) {
+    return '';
+  }
+  return task.kind === 'Issue' ? ` (${issueStateText(task).toLowerCase()})` : ' (done)';
+}
 
 /** A work item's title as the lists show it: an issue's after its reference, `app#12`, or saying it is a draft. */
 function titleOf(task: TaskReport): string {
@@ -1191,8 +1227,8 @@ function sessions(count: number): string {
 export function formatTaskShown({ task, focusSessions }: TaskShownReport): string {
   const due = dueOf(task);
   const lines = [
-    `${task.title}${task.done ? ' (done)' : ''}`,
-    ...(task.kind === 'Issue' ? [`Issue ${task.reference ?? DRAFT_ISSUE}`] : []),
+    `${task.title}${task.done && task.kind !== 'Issue' ? ' (done)' : ''}`,
+    ...(task.kind === 'Issue' ? [`Issue ${task.reference ?? DRAFT_ISSUE}`, issueStateText(task)] : []),
     `Id ${task.id}`,
     `Project ${task.project.name} (key ${task.project.key}), column ${task.column.name}`,
     ...(task.startDate === null ? [] : [`Starts ${task.startDate}`]),
@@ -1258,6 +1294,9 @@ export function formatTaskMoved(report: TaskMovedReport): string {
 }
 
 function movedText(report: TaskMovedReport): string {
+  if (report.task.kind === 'Issue') {
+    return issueMovedText(report);
+  }
   const column = report.task.column.name;
   const upload = report.synced ? ', and uploaded it.' : '.';
   if (report.action === 'done') {
@@ -1272,6 +1311,33 @@ function movedText(report: TaskMovedReport): string {
   }
   const state = report.task.done === report.from.done ? '' : report.task.done ? ': it is done' : ': it is open again';
   return `Moved the task to ${place}${state}${upload}`;
+}
+
+/**
+ * What `mosaic task done`, `reopen` and `move` say of an issue (UC-63 AF-01, AF-02): done is closing it, as completed
+ * unless closed already, and a move into the last column closes it, out of it reopens it.
+ */
+function issueMovedText(report: TaskMovedReport): string {
+  const { task } = report;
+  const column = task.column.name;
+  const upload = report.synced ? ', and uploaded it.' : '.';
+  const reason = reasonText(task.closeReason);
+  if (report.action === 'done') {
+    return report.changed
+      ? `Closed ${issueName(task)} as ${reason}, in ${column}${upload}`
+      : `${issueNameFirst(task)} is closed already, as ${reason}, in ${column}.`;
+  }
+  if (report.action === 'reopened') {
+    return report.changed
+      ? `Reopened ${issueName(task)}, in ${column}${upload}`
+      : `${issueNameFirst(task)} is open already, in ${column}.`;
+  }
+  const place = `${column}, place ${String(report.place)} of ${String(report.of)}`;
+  if (!report.changed) {
+    return `${issueNameFirst(task)} is in ${place}, already.`;
+  }
+  const state = task.done === report.from.done ? '' : task.done ? `: it is closed as ${reason}` : ': it is open again';
+  return `Moved ${issueName(task)} to ${place}${state}${upload}`;
 }
 
 /** A rule in words within a sentence: "every week on Monday", "3 days after completion". */

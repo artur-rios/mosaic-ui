@@ -1,4 +1,4 @@
-import { LinkedNoteNotFoundError, MosaicError, type Task } from '@mosaic/core';
+import { LinkedNoteNotFoundError, MosaicError, type CloseReason, type Task, type WorkItems } from '@mosaic/core';
 
 import type { Services } from '../services';
 import { describeError } from '../output';
@@ -13,8 +13,11 @@ import {
   descriptionOf,
   estimateOf,
   formatTaskShown,
+  issueName,
   moveSubtask,
   offerNote,
+  overTasks,
+  reasonText,
   removeSubtask,
   renameSubtask,
   reported,
@@ -326,11 +329,6 @@ export async function removeIssueSubtask(
   return issueSubtask(await removeSubtask(services, warn, { ...rest, task: issue }, AS_ISSUE));
 }
 
-/** An issue as the CLI names it in what it says: `issue app#12`, or the draft, which has no number yet. */
-function issueName(issue: TaskReport): string {
-  return issue.reference === null ? `the issue (${DRAFT_ISSUE})` : `issue ${issue.reference}`;
-}
-
 export function formatIssueShown(report: IssueShownReport): string {
   return formatTaskShown({ task: report.issue, focusSessions: report.focusSessions });
 }
@@ -363,4 +361,96 @@ export function formatIssueSubtaskChanged(report: IssueSubtaskChangedReport): st
     .replace('{from}', String(report.subtask.from ?? report.subtask.number))
     .replace('{issue}', issueName(report.issue));
   return `${done}${report.synced ? ', and uploaded it.' : '.'}`;
+}
+
+/** `mosaic issue close` and `mosaic issue reopen --json`'s shape (UC-63): kept within a major version (NFR-24). */
+export interface IssueStateReport {
+  /** The issue as it is now: `done` while closed, with its `closeReason`, `Completed` or `NotPlanned`, and its column. */
+  issue: TaskReport;
+  /** `closed`: closed, or its reason changed (`mosaic issue close`); `reopened` (`mosaic issue reopen`). */
+  action: 'closed' | 'reopened';
+  /** Whether it changed; false when it was closed with that reason, or open, already. */
+  changed: boolean;
+  /** Where it was, and its reason then: null while it was open. */
+  from: { column: { id: string; name: string }; closeReason: CloseReason | null };
+  /** Whether it was uploaded; false when the change waits on this device for the next sync. */
+  synced: boolean;
+}
+
+/**
+ * Changes the state of the issue `given` names with `change`, after one sync, then one sync to upload it, and reports
+ * what it is now and what it was (UC-63). An agent device closes and reopens its projects' issues: nothing is refused
+ * before the issue is looked for (§7).
+ */
+function changingState(
+  services: Services,
+  warn: Warn,
+  given: string,
+  action: IssueStateReport['action'],
+  change: (workItems: WorkItems, id: string) => Promise<Task>,
+): Promise<IssueStateReport> {
+  return overTasks(services, warn, async ({ opened, projects, workItems }) => {
+    const before = await workItems.findIssue(given);
+    const from = await reported(projects, workItems, before);
+    const after = await change(workItems, before.id);
+    const changed =
+      after.columnId !== before.columnId ||
+      after.position !== before.position ||
+      after.done !== before.done ||
+      after.closeReason !== before.closeReason;
+    const synced = await uploaded(opened.engine, warn, 'saved', 'issue');
+    // As the sync left it: a draft is numbered by it.
+    const now = (await workItems.task(after.id)) ?? after;
+    return {
+      issue: await reported(projects, workItems, now),
+      action,
+      changed,
+      from: { column: from.column, closeReason: before.closeReason },
+      synced,
+    };
+  });
+}
+
+/**
+ * `mosaic issue close` (UC-63 steps 1 and 2, AF-01, FR-IS-04): the issue `<issue>` names closed as completed, or as not
+ * planned with --not-planned: an open one to the end of its board's last column, closed from now with the reason; a
+ * closed one keeps its place and takes the reason given, which is how its reason is changed. Closed with that reason
+ * already, nothing changes. IssueNotFoundError and IssueAmbiguousError are usage errors. Unreachable, it is closed here
+ * and waits for the next sync (NFR-14). An agent device closes its projects' issues.
+ */
+export function closeIssue(
+  services: Services,
+  warn: Warn,
+  options: { issue: string; notPlanned: boolean },
+): Promise<IssueStateReport> {
+  const reason: CloseReason = options.notPlanned ? 'NotPlanned' : 'Completed';
+  return changingState(services, warn, options.issue, 'closed', (workItems, id) => workItems.closeIssue(id, reason));
+}
+
+/**
+ * `mosaic issue reopen` (UC-63 step 3, FR-IS-05): the issue `<issue>` names reopened, out of the last column to the end
+ * of its board's first, its reason cleared, its reference kept; open already, nothing changes. An agent device reopens
+ * its projects' issues.
+ */
+export function reopenIssue(services: Services, warn: Warn, options: { issue: string }): Promise<IssueStateReport> {
+  return changingState(services, warn, options.issue, 'reopened', (workItems, id) => workItems.reopenIssue(id));
+}
+
+export function formatIssueState(report: IssueStateReport): string {
+  const { issue } = report;
+  const name = issueName(issue);
+  const first = `${name.charAt(0).toUpperCase()}${name.slice(1)}`;
+  const upload = report.synced ? ', and uploaded it.' : '.';
+  const column = issue.column.name;
+  if (report.action === 'reopened') {
+    return report.changed ? `Reopened ${name}, in ${column}${upload}` : `${first} is open already, in ${column}.`;
+  }
+  const reason = reasonText(issue.closeReason);
+  if (!report.changed) {
+    return `${first} is closed as ${reason} already, in ${column}.`;
+  }
+  if (report.from.closeReason !== null && report.from.column.id === issue.column.id) {
+    return `${first} is closed as ${reason} now, no longer as ${reasonText(report.from.closeReason)}${upload}`;
+  }
+  return `Closed ${name} as ${reason}, in ${column}${upload}`;
 }
