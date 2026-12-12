@@ -122,13 +122,14 @@ export class TaskProjectNotNormalError extends TaskFieldError {
   }
 }
 
-/**
- * An issue has a task's details (FR-IS-02): a description, start and due dates, labels, an estimate, note links and
- * subtasks; a due date without a time of day.
- */
-export class IssueDueTimeError extends TaskFieldError {
+/** An issue moves to another issue project only (FR-IS-06): a normal project holds tasks (FR-TK-08). */
+export class IssueProjectNotIssueError extends TaskFieldError {
   constructor() {
-    super('issue-due-time', 'An issue is due on a day, without a time: leave the time out.', 'dueTime');
+    super(
+      'issue-project-not-issue',
+      'A normal project holds tasks, not issues: an issue moves to another issue project.',
+      'project',
+    );
   }
 }
 
@@ -150,6 +151,26 @@ export class TaskNotFoundError extends MosaicError {
 export class TaskAmbiguousError extends MosaicError {
   constructor(given: string, count: number) {
     super('task-ambiguous', `${String(count)} tasks have an id starting with “${given}”: give more of it.`);
+  }
+}
+
+/**
+ * UC-62: the issue asked for is not one this device holds out of the Trash: no issue has that reference, `app#12`, in
+ * that project now, or that id.
+ */
+export class IssueNotFoundError extends MosaicError {
+  constructor() {
+    super(
+      'issue-not-found',
+      'There is no such issue: it was deleted or moved, or it is not an issue. Give it as app#12, or by its id.',
+    );
+  }
+}
+
+/** UC-62: the start of an id given is the start of more than one issue's. */
+export class IssueAmbiguousError extends MosaicError {
+  constructor(given: string, count: number) {
+    super('issue-ambiguous', `${String(count)} issues have an id starting with “${given}”: give more of it.`);
   }
 }
 

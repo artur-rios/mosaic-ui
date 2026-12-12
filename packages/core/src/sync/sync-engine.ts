@@ -1478,15 +1478,17 @@ export class SyncEngine {
       // The remote holds the item in the Trash, as this device last had it: the deletion is sent (UC-52 step 2).
       return this.sendDeletion(local, work);
     }
-    if (isDraftIssue(local)) {
-      // An issue is uploaded with its number, never without (UC-61 step 3): one that cannot be numbered now waits.
-      const numbered = await this.numbered(ring, device, local, work);
-      if (numbered === null) {
-        return 'next';
-      }
-      local = numbered;
-    }
     for (let attempt = 0; local !== null && local.pending && attempt <= this.conflictRetries; attempt++) {
+      if (isDraftIssue(local)) {
+        // An issue is uploaded with its number, never without (UC-61 step 3): one that cannot be numbered now waits. A
+        // merge with another device's revision can make one a draft again, another project's number with its project
+        // (UC-62, work-item-records.ts `numberedIn`): it is numbered again before it goes up.
+        const numbered = await this.numbered(ring, device, local, work);
+        if (numbered === null) {
+          return 'next';
+        }
+        local = numbered;
+      }
       const key = await this.keyOf(ring, local.contentKeyId, 'write');
       if (key === undefined) {
         await this.fail(local, 'key-unknown');
@@ -1680,7 +1682,10 @@ export class SyncEngine {
     });
   }
 
-  /** Writes the number `number` in the issue `issueId`, at this device's time, to upload: the issue as saved. */
+  /**
+   * Writes the number `number` in the issue `issueId`, with the project it is its number in (`numberedIn`), at this
+   * device's time, to upload: the issue as saved.
+   */
   private async giveNumber(issueId: string, number: number): Promise<LocalItem | null> {
     const items = await this.options.items();
     return this.locked(issueId, async () => {
@@ -1691,7 +1696,7 @@ export class SyncEngine {
       const at = this.clock.now();
       const item: LocalItem = {
         ...now,
-        body: changeRecord(now.body, { number }, at.getTime()),
+        body: changeRecord(now.body, { number, numberedIn: readRecordProject(now.body) }, at.getTime()),
         pending: true,
         changedAt: at,
         revisedAt: at,

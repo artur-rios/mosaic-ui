@@ -31,12 +31,7 @@ import {
   writeProjectRecord,
 } from './project-records';
 import { Projects } from './projects';
-import {
-  IssueDueTimeError,
-  TaskStartAfterDueError,
-  TaskTitleRequiredError,
-  TaskTitleTooLongError,
-} from './task-fields';
+import { TaskStartAfterDueError, TaskTitleRequiredError, TaskTitleTooLongError } from './task-fields';
 import { readWorkItemRecord } from './work-item-records';
 import { WorkItems, type Task } from './work-items';
 
@@ -286,19 +281,6 @@ describe('WorkItems.createIssue (UC-61 steps 1 and 2, FR-IS-01, FR-IS-02)', () =
     expect(issue.title).toBe('é'.repeat(200));
   });
 
-  it('given a due time, when a work item is created in an issue project, then it is refused: an issue is due on a day', async () => {
-    const { laptop } = await setUp();
-
-    const creating = laptop.workItems.createWorkItem({
-      project: 'app',
-      title: 'Fix',
-      dueDate: '2026-12-20',
-      dueTime: '18:00',
-    });
-
-    await expect(creating).rejects.toBeInstanceOf(IssueDueTimeError);
-  });
-
   it('given a normal project, when an issue is created in it, then a task is created instead (AF-06)', async () => {
     // Arrange
     const { laptop } = await setUp();
@@ -347,20 +329,17 @@ describe('editing an issue (UC-61 with UC-33)', () => {
     });
   });
 
-  it.each([
-    ['a due time', { dueDate: '2026-12-20', dueTime: '18:00' }, 'issue-due-time'],
-    ['another project', { project: 'home' }, 'not-available-yet'],
-  ])('given an issue, when it is given %s, then it is refused and unchanged', async (_case, changes, code) => {
+  it('given an issue, when it is moved to a normal project, then it is refused and unchanged (UC-62 moves it to issue projects)', async () => {
     // Arrange
     const { laptop, app } = await setUp();
     const issue = await laptop.workItems.createIssue({ project: 'app', title: 'Fix the login' });
 
     // Act
-    const editing = laptop.workItems.editTask(issue.id, changes);
+    const editing = laptop.workItems.editTask(issue.id, { project: 'home' });
 
     // Assert
-    await expect(editing).rejects.toMatchObject({ code });
-    expect(await issueOn(laptop, issue.id)).toMatchObject({ projectId: app.id, dueDate: null, dueTime: null });
+    await expect(editing).rejects.toMatchObject({ code: 'issue-project-not-issue' });
+    expect(await issueOn(laptop, issue.id)).toMatchObject({ projectId: app.id });
   });
 });
 
@@ -514,9 +493,9 @@ describe('numbering an issue on its first sync (UC-61 step 3, FR-SY-23, BR-52)',
     expect(await vault.remote.getItem(first.id)).not.toBeNull();
   });
 
-  it('given a draft deleted before its first sync, when the device syncs, then it is numbered as it goes up to the Trash, and keeps its number restored', async () => {
+  it('given a draft deleted before its first sync, when the device syncs, then it is numbered as it goes up to the Trash, and keeps its number restored to its project', async () => {
     // Arrange
-    const { vault, laptop } = await setUp();
+    const { vault, laptop, app } = await setUp();
     const issue = await laptop.workItems.createIssue({ project: 'app', title: 'Fix the login' });
     await laptop.workItems.deleteTask(issue.id);
 
@@ -529,7 +508,7 @@ describe('numbering an issue on its first sync (UC-61 step 3, FR-SY-23, BR-52)',
     // Assert
     expect(trashed?.number).toBe(1);
     expect((await vault.remote.getItem(issue.id))?.trashedAt).toBeNull();
-    expect((await issueOn(laptop, issue.id))?.number).toBe(1);
+    expect(await issueOn(laptop, issue.id)).toMatchObject({ projectId: app.id, number: 1 });
   });
 
   it("given an issue project deleted with its issues moved to another, when synced, then they are drafts there and take that project's numbers (FR-IS-06)", async () => {

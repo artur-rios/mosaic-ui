@@ -1,5 +1,4 @@
 import { AgentDeviceRefusedError } from '../accounts/errors';
-import { NotAvailableYetError } from '../errors';
 import { isNotePath } from '../notes/entry-names';
 import type { DeletedPermanently } from '../notes/notes';
 import { systemClock, type Clock } from '../platform/clock';
@@ -15,6 +14,7 @@ import {
   AGENT_CANNOT_DELETE_WORK_ITEMS,
   AGENT_CANNOT_LINK_NOTES,
   AGENT_CANNOT_USE_TRASH,
+  AGENT_ISSUES_IN_ITS_PROJECTS,
   AGENT_TASKS_IN_ITS_PROJECTS,
 } from '../vault/project-content-keys';
 import {
@@ -43,7 +43,9 @@ import type { BoardColumn, Project, ProjectBoard } from './projects';
 import {
   checkTaskFields,
   isCalendarDate,
-  IssueDueTimeError,
+  IssueAmbiguousError,
+  IssueNotFoundError,
+  IssueProjectNotIssueError,
   LinkedNoteNotFoundError,
   SubtaskNotFoundError,
   SubtaskTextRequiredError,
@@ -80,11 +82,11 @@ export interface CreateTask extends TaskFieldsInput {
 }
 
 /**
- * An issue to create (UC-61 step 1, FR-IS-01, FR-IS-02): a task's details but a due time and a repeat, the notes it links
- * to, and its issue project, by key or identifier, which it is required to name. The labels are its tags. A milestone
- * joins with UC-65.
+ * An issue to create (UC-61 step 1, FR-IS-01, FR-IS-02): a task's details, its due time included (the owner's decision of
+ * 2026-12-12, UC-62), but a repeat, the notes it links to, and its issue project, by key or identifier, which it is
+ * required to name. The labels are its tags. A milestone joins with UC-65.
  */
-export interface CreateIssue extends Omit<CreateTask, 'dueTime' | 'project'> {
+export interface CreateIssue extends Omit<CreateTask, 'project'> {
   project: string;
 }
 
@@ -111,7 +113,10 @@ export interface EditTask {
   addLinks?: readonly string[];
   /** Links to remove, each by the note's item id, or by its path while the note is in the vault. */
   removeLinks?: readonly string[];
-  /** The key or identifier of the normal project it moves to, at the end of its board's first column (FR-TK-08). */
+  /**
+   * The key or identifier of the project it moves to, at the end of its board's first column: a normal project for a task
+   * (FR-TK-08), an issue project for an issue (FR-IS-06).
+   */
   project?: string;
 }
 
@@ -469,16 +474,13 @@ export class WorkItems {
 
   /**
    * Creates a work item in the project `input.project` names, the Inbox when it names none (UC-32, UC-61): a task in a
-   * normal project, an issue in an issue project, which has no due time (IssueDueTimeError) and never repeats.
+   * normal project, an issue in an issue project, which never repeats.
    */
   createWorkItem(input: CreateTask): Promise<Task> {
     return this.oneAtATime(async () => {
       const full = await this.creating(input);
       const project =
         input.project === undefined ? await this.projectFor(undefined, full) : await this.anyProject(input.project);
-      if (project.kind === 'Issue' && input.dueTime != null && input.dueTime.trim() !== '') {
-        throw new IssueDueTimeError();
-      }
       return this.createNow(input, project, full);
     });
   }
@@ -527,7 +529,7 @@ export class WorkItems {
    */
   private async createNow(input: CreateTask, project: Project, full: boolean): Promise<Task> {
     const kind: WorkItemKind = project.kind === 'Issue' ? 'Issue' : 'Task';
-    const fields = checkTaskFields(kind === 'Issue' ? { ...input, dueTime: null } : input);
+    const fields = checkTaskFields(input);
     const links = input.links ?? [];
     if (!full && links.length > 0) {
       throw new AgentDeviceRefusedError(AGENT_CANNOT_LINK_NOTES);
@@ -792,6 +794,35 @@ export class WorkItems {
   }
 
   /**
+   * The issue `given` names (UC-62 step 1, FR-IS-03, the CLI's `<issue>`): its reference, `app#12`, its project's key in
+   * any case, or its identifier or the start of it, as a draft's, which has no number yet, is given; among the issues out
+   * of the Trash. A reference addresses the issue its project numbered so now: one moved away no longer has it.
+   * IssueNotFoundError when none has it; IssueAmbiguousError when more than one id starts with it.
+   */
+  async findIssue(given: string): Promise<Task> {
+    const wanted = given.trim().toLowerCase();
+    const issues = (await this.held()).filter(({ record }) => record.kind === 'Issue');
+    const reference = /^(.+)#(\d+)$/u.exec(wanted);
+    let found: Held[];
+    if (reference !== null) {
+      const project = await this.options.projects().get(reference[1] ?? '');
+      const number = Number(reference[2]);
+      found = issues.filter(({ record }) => record.project === project?.id && record.number === number);
+    } else {
+      const exact = issues.find(({ item }) => item.itemId.toLowerCase() === wanted);
+      found = exact === undefined ? issues.filter(({ item }) => item.itemId.toLowerCase().startsWith(wanted)) : [exact];
+    }
+    const [only] = found;
+    if (wanted === '' || only === undefined) {
+      throw new IssueNotFoundError();
+    }
+    if (found.length > 1) {
+      throw new IssueAmbiguousError(given.trim(), found.length);
+    }
+    return this.shown(only);
+  }
+
+  /**
    * Changes the task `id` (UC-33 steps 1 to 3): the fields `changes` gives, checked as a new task's are, each refusal the
    * TaskFieldError of its field (AF-01, as UC-32 AF-01 to AF-03 and AF-05); its tags and links added and removed one by
    * one; and, given a project, moved to the end of that normal project's first column, open there (FR-TK-08, FR-TK-12),
@@ -799,8 +830,13 @@ export class WorkItems {
    * merges them with another device's changes field by field, the later change to each winning (AF-02); nothing changed
    * saves nothing. TaskNotFoundError without the task; LinkedNoteNotFoundError for a note to link that is not in the
    * vault (UC-32 AF-04); TaskLinkNotFoundError for a link to remove it does not have. An agent device edits its projects'
-   * tasks, which are all it holds, moves them only between its projects, and links and unlinks no note. An issue has no
-   * due time (IssueDueTimeError), and moves to another project with UC-62 (NotAvailableYetError).
+   * tasks, which are all it holds, moves them only between its projects, and links and unlinks no note.
+   *
+   * An issue is edited the same (UC-62 steps 1 and 2, FR-IS-02), its due time included (the owner's decision of
+   * 2026-12-12), and moves only to another issue project (IssueProjectNotIssueError), at the end of its first column,
+   * where it is a draft until its next sync numbers it (step 3, FR-IS-06, moveFor); its old number is never given again,
+   * its project's counter only growing. An agent device moving one to a project it was not given is refused, naming the
+   * rule (AF-04, AgentDeviceRefusedError).
    */
   editTask(id: string, changes: EditTask): Promise<Task> {
     return this.oneAtATime(async () => {
@@ -835,14 +871,8 @@ export class WorkItems {
         if ('dueDate' in written && record.recurrence !== null) {
           written.scheduledFor = fields.dueDate;
         }
-        if (record.kind === 'Issue' && fields.dueTime !== null) {
-          throw new IssueDueTimeError();
-        }
         Object.assign(written, this.tagChanges(record, changes), await this.linkChanges(record, changes));
         const move = changes.project === undefined ? null : await this.moveFor(held, changes.project);
-        if (move !== null && record.kind === 'Issue') {
-          throw new NotAvailableYetError('Moving an issue to another project', 'UC-62');
-        }
         return move === null
           ? { changes: written }
           : { changes: { ...written, ...move.changes }, contentKeyId: move.to };
@@ -1009,11 +1039,17 @@ export class WorkItems {
 
   /**
    * What moving `held` to the project `given` names writes (FR-TK-08): its project, the end of that board's first column,
-   * and open, as out of the last column (FR-TK-12; a board keeps 2 columns at least); and the content key it goes under.
-   * Null when it is that project already. ProjectNotFoundError without it; TaskProjectNotNormalError for an issue project.
+   * and open, as out of the last column (FR-TK-12; a board keeps 2 columns at least); and the content key it goes under,
+   * so it is re-encrypted with it (FR-VK-15). Null when it is that project already. ProjectNotFoundError without it; for a
+   * task, TaskProjectNotNormalError for an issue project. An issue moves to an issue project only
+   * (IssueProjectNotIssueError), where it is a draft without a number (FR-IS-06): it is not uploaded until its next sync
+   * numbers it there (issue-numbers.ts), so the other devices show it in its old project, with its old number, meanwhile;
+   * its old project's counter is left as it is, so that number is never given again. On an agent device, a project it does
+   * not hold is one it was not given (AF-04): AgentDeviceRefusedError, naming the rule.
    */
   private async moveFor(held: Held, given: string): Promise<{ changes: Record<string, unknown>; to: string } | null> {
-    const project = await this.normalProject(given);
+    const issue = held.record.kind === 'Issue';
+    const project = issue ? await this.issueProject(given) : await this.normalProject(given);
     if (project.id === held.record.project) {
       return null;
     }
@@ -1030,7 +1066,28 @@ export class WorkItems {
     if (held.record.completedAt !== null) {
       changes.completedAt = null;
     }
+    if (issue) {
+      changes.number = null;
+    }
     return { changes, to: project.contentKeyId };
+  }
+
+  /**
+   * The issue project with the key or identifier `given` (FR-IS-06): IssueProjectNotIssueError for a normal project;
+   * without it, ProjectNotFoundError, or on an agent device, which holds only its projects, AgentDeviceRefusedError.
+   */
+  private async issueProject(given: string): Promise<Project> {
+    const project = await this.options.projects().get(given);
+    if (project === null) {
+      if (!(await this.onFullDevice())) {
+        throw new AgentDeviceRefusedError(AGENT_ISSUES_IN_ITS_PROJECTS);
+      }
+      throw new ProjectNotFoundError();
+    }
+    if (project.kind !== 'Issue') {
+      throw new IssueProjectNotIssueError();
+    }
+    return project;
   }
 
   /** The project, normal or issue, with the key or identifier `given`: ProjectNotFoundError without it. */
@@ -1422,7 +1479,7 @@ export class WorkItems {
   /**
    * Restores the task `id` from the Trash (UC-51 for a task, FR-TR-03): back in its column and place while its column is
    * on its board, done when that is the last one now and open otherwise (FR-TK-11, FR-TK-12); at the end of the first
-   * column when its column is gone (AF-03); and, its project gone, in the Trash or for good, at the end of the Inbox's
+   * column when its column is gone (AF-03), an issue in its issue project; and, its project gone, in the Trash or for good, at the end of the Inbox's
    * first column, under its key (AF-02): a project in the Trash would take it back there with it. TrashEntryNotFoundError
    * when it is not in the Trash on its own; TrashEntryInProjectError when it went with its project, which is restored
    * whole; TaskInboxNotFoundError when it needs the Inbox and this device has none yet; AgentDeviceRefusedError on an
@@ -1443,7 +1500,9 @@ export class WorkItems {
       }
       const projects = this.options.projects();
       const own = await projects.get(record.project);
-      const project = own?.kind === 'Normal' ? own : (await projects.list()).find((each) => each.inbox);
+      // An issue goes back to its issue project, as a task to its normal one (UC-61, UC-62).
+      const home = own !== null && (own.kind === 'Normal' || record.kind === 'Issue');
+      const project = home ? own : (await projects.list()).find((each) => each.inbox);
       if (project === undefined) {
         throw new TaskInboxNotFoundError();
       }
