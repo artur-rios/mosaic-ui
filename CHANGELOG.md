@@ -876,3 +876,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   uploaded no longer brings the item back: the sync had read the item before the deletion removed it, then uploaded it
   anyway and put it back on the device. An item is now marked as being uploaded only once the sync finds it still
   there, so the deletion either comes first, and nothing is sent, or waits for the upload and is sent after it.
+- A task or an issue moved to another project now takes its history, and an issue its comments, with it: they stayed
+  encrypted with the old project's key, so the old project's agent devices could still read them and the new
+  project's could not. The first full device to sync after the move, the moving one when it is a full device, encrypts
+  them again with the new project's key, their content unchanged and no history entry added; an agent device never
+  does, so after an agent device's move they follow once a full device syncs. A device now rejects, and reports among
+  the rejected changes, an agent device's upload of a history entry another device made.

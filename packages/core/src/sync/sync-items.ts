@@ -79,6 +79,8 @@ export interface SyncItems {
   get(itemId: string): Promise<LocalItem | null>;
   /** Every item, the earliest changed first. */
   all(): Promise<LocalItem[]>;
+  /** The items of `kind`, in the Trash or out of it, the earliest changed first: a kind of record. */
+  ofKind(kind: string): Promise<LocalItem[]>;
   /** Every item's state, without reading its body, the earliest changed first. */
   states(): Promise<LocalItemState[]>;
   /** The items whose change waits to upload, the earliest changed first. */

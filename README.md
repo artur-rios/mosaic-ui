@@ -201,14 +201,17 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   edits and deletes any comment; an agent device comments on its projects' issues and edits and deletes only its own
   comments (AF-02). A device rejects, and reports among the rejected changes, a downloaded comment whose writer is not
   the device that signed its first revision or was changed after, and an agent device's revision or history entry
-  changing another device's comment. A comment of an issue moved to another project stays under the key it was written
-  with. Offline, a comment's device is named "another device" until the device list can be read.
+  changing another device's comment. An issue moved to another project takes its comments and their history with it,
+  as a moved task or issue does its own history (see Item history). Offline, a comment's device is named "another device" until the device list can be read.
 - Item history (FR-HI-01, the owner's decision of 2026-12-12): every change made on a device to a task, an issue, a
   project or a view, its creation included, is a history entry of its own: the item, the device, the time and each
   changed field's old and new values (a tag, link or subtask line being a field of its own), signed by the device with
   its Ed25519 key, encrypted with the item's content key and synced like any record, never changed. A device rejects,
   and reports among the rejected changes, a downloaded entry signed by a device the vault does not list, or not by the
-  device it names, or changed after it was signed, and an agent device's entry about a project or a board column. A
+  device it names, or changed after it was signed, an agent device's entry about a project or a board column, and an
+  agent device's upload of an entry another device made. A task or an issue moved to another project takes its history
+  with it: the first full device to sync after the move, the moving one when it is a full device, encrypts its entries
+  again with the new project's key, their content unchanged and no entry added; an agent device never does. A
   board's columns and an issue counter keep none, and neither does a done state settled after a sync, a move to the
   Trash or the number the sync gives an issue. An entry about a comment also names its issue (UC-64). Showing the history, undoing from it and removing it come with UC-69.
 - Moving tasks (UC-34): a task's card is dragged onto another column, to its end, or onto another card, before or after
