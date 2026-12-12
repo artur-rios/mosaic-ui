@@ -357,6 +357,17 @@ describe('BoardScreen table state cells (UC-67, UC-34 AF-01 and AF-02, UC-63)', 
     expect(cellOf(table, 'Shop', 'State').textContent).toBe('Open');
     expect(screen.getByRole('status').textContent).toBe('Moved “Shop” to To do, 2 of 2. It is open again.');
     expect(await device.workItems.task(shop.id)).toMatchObject({ done: false });
+
+    // Act: on to the next cell.
+    await waitFor(() => {
+      expect(document.activeElement).toBe(targetOf(table, 'Shop', 'State'));
+    });
+    await userEvent.keyboard('{ArrowRight}');
+
+    // Assert: the focus stays where the keys take it.
+    expect(document.activeElement).toBe(cellOf(table, 'Shop', 'Column'));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(document.activeElement).toBe(cellOf(table, 'Shop', 'Column'));
   });
 
   it('given an issue’s state cell, when it is closed as not planned, its reason changed and it is reopened by keyboard, then each is saved and said', async () => {

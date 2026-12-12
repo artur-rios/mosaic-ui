@@ -777,6 +777,9 @@ export function TableGrid({
   const [left, setLeft] = useState<string | null>(null);
   const table = useRef<HTMLTableElement>(null);
   const focusAfter = useRef<FocusAfter | null>(null);
+  // Asked for once a cell is saved, so the grid renders and the focus goes where it should even when nothing else changed
+  // (a task's Done box ticked in its place); never later, after the keys took it elsewhere.
+  const [, setSaves] = useState(0);
   const id = useId();
   const hintId = `${id}-hint`;
   const problemId = `${id}-problem`;
@@ -865,6 +868,7 @@ export function TableGrid({
     const still = store.getState().arranged?.groups.some((group) => group.tasks.some((each) => each.id === task.id));
     setLeft(saved && change !== null && still === false ? task.title : null);
     setEditing(null);
+    setSaves((count) => count + 1);
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLTableElement>) {
