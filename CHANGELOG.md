@@ -870,7 +870,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   naming the device, the time and each changed field's old and new values, signed by the device and encrypted with
   the item's content key, synced and never changed. A device rejects, and counts among the rejected changes, an entry
   not signed by the device it names, or by a device not of the vault, and an agent device's entry about a project.
-  Showing it comes with UC-69.
+- Reviewing and undoing an item's history (UC-69): a task's or an issue's detail, a milestone, a project's board and a
+  view open a History panel listing their changes newest first, 50 at a time, each with its device (an agent device
+  marked, a removed one named so), its time and each changed field's old and new values in words, an issue's with its
+  comments' changes; a device of the device list opens its changes across the vault, each naming its item. On a full
+  device each change has an Undo, which makes the opposite change through the item's own checks, history and sync,
+  recorded as an entry naming the one it undoes, itself undoable: undoing a creation deletes the item, once confirmed,
+  undoing a deletion restores it as the Trash does, and a comment's deletion, edit and writing are undone too. A field
+  changed since is named with its value now and the one restored, and restored only when asked (AF-01); a value the
+  item no longer allows is refused with its reason. In the CLI, `mosaic history task|issue|milestone|project|view`
+  and `mosaic history device` list the same, each entry with its id, and `mosaic history undo <entry-id>` undoes one,
+  exiting 8 naming the fields changed since unless `--anyway`, and refusing an agent device (exit 8). Deleting a task,
+  an issue or a project to the Trash is now an entry of its history.
+- History entries older than a year are listed nowhere, and the full devices remove them from the server as they sync;
+  an item deleted permanently, or purged from the Trash, takes its history with it, an issue its comments and theirs.
 
 ### Changed
 
