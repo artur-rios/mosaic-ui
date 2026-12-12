@@ -31,6 +31,7 @@ import type { Terminal } from '../platform/terminal';
 import { createFakeServices } from '../testing';
 import { calendar, formatCalendar, type CalendarReport } from './calendar';
 import { subscribe } from './calendar-subscriptions';
+import { closeIssue, createIssue } from './issue';
 import { createProject, makeInbox } from './project';
 import { completeTask, createTask, deleteTask } from './task';
 
@@ -162,6 +163,7 @@ describe('mosaic calendar (UC-40)', () => {
     ]);
     expect(Object.keys(report).sort()).toEqual(['entries', 'from', 'to']);
     expect(Object.keys(report.entries[0] ?? {}).sort()).toEqual([
+      'closeReason',
       'date',
       'done',
       'id',
@@ -172,6 +174,41 @@ describe('mosaic calendar (UC-40)', () => {
     ]);
     expect(Object.keys(workItems[0]?.project ?? {}).sort()).toEqual(['id', 'key', 'name']);
     expect(report.entries[1]?.id).toBe(tap.id);
+  });
+
+  it('given issues due, open, closed as completed and closed as not planned, when run, then each is closed with its reason, or open, and printed so, never done (UC-63)', async () => {
+    // Arrange
+    const vault = await unlockedVault();
+    const cli = await deviceOf(vault);
+    await makeInbox(cli.services, quiet);
+    await createProject(cli.services, quiet, { kind: 'issue', name: 'Mosaic app', key: 'app' });
+    const issue = { project: 'app', due: '2026-12-08', draft: false, input: false };
+    await createIssue(cli.services, quiet, { ...issue, title: 'Fix the login' });
+    await createIssue(cli.services, quiet, { ...issue, title: 'Add dark mode' });
+    await createIssue(cli.services, quiet, { ...issue, title: 'Sync conflicts' });
+    await closeIssue(cli.services, quiet, { issue: 'app#2', notPlanned: false });
+    await closeIssue(cli.services, quiet, { issue: 'app#3', notPlanned: true });
+    const { task } = await createTask(cli.services, quiet, { title: 'Pay rent', due: '2026-12-08', input: false });
+    await completeTask(cli.services, quiet, { task: task.id });
+
+    // Act
+    const report = await calendar(cli.services, quiet, { from: '2026-12-08', to: '2026-12-08' });
+
+    // Assert
+    const workItems = report.entries.filter((entry) => entry.kind === 'work-item');
+    expect(workItems.map((entry) => [entry.title, entry.done, entry.closeReason])).toEqual([
+      ['Add dark mode', true, 'Completed'],
+      ['Fix the login', false, null],
+      ['Pay rent', true, null],
+      ['Sync conflicts', true, 'NotPlanned'],
+    ]);
+    const rows = formatCalendar(report).split('\n').slice(3);
+    expect(rows.map((row) => row.replace(/^ {2}\S+ {2}/u, '').replace(/ +/gu, ' '))).toEqual([
+      'all day closed — completed app Add dark mode',
+      'all day app Fix the login',
+      'all day done inbox Pay rent',
+      'all day closed — not planned app Sync conflicts',
+    ]);
   });
 
   it('given --from and --to, when run, then it lists the entries of those days, both included', async () => {
@@ -410,6 +447,7 @@ describe('formatCalendar (UC-40)', () => {
           date: '2026-12-08',
           time: null,
           done: true,
+          closeReason: null,
         },
         {
           kind: 'work-item',
@@ -419,6 +457,7 @@ describe('formatCalendar (UC-40)', () => {
           date: '2026-12-08',
           time: '18:00',
           done: false,
+          closeReason: null,
         },
         {
           kind: 'work-item',
@@ -428,6 +467,7 @@ describe('formatCalendar (UC-40)', () => {
           date: '2026-12-11',
           time: '09:30',
           done: false,
+          closeReason: null,
         },
       ],
     };

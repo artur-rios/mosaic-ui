@@ -40,6 +40,7 @@ import type { SubscriptionsState } from '../stores/subscriptions-store';
 import { refreshedAtLabel, SubscribedEventDialog, SubscriptionsDialog } from './CalendarSubscriptions';
 import { EventDialog } from './EventDialog';
 import { projectTaskPathOf } from './paths';
+import { issueStateText } from './TaskForm';
 
 /** The subscribed calendars' store where there is none: nothing to list. */
 const NO_SUBSCRIPTIONS = createStore<Pick<SubscriptionsState, 'subscriptions'>>()(() => ({ subscriptions: null }));
@@ -114,7 +115,8 @@ function eventTimes(entry: CalendarEventEntry | CalendarSubscribedEntry): string
 }
 
 /**
- * An entry's accessible name (never by color alone): a work item's kind, title, project, time and done state (UC-40); an
+ * An entry's accessible name (never by color alone): a work item's kind, title, project, time and done state (UC-40), an
+ * issue's open or closed and why (UC-63); an
  * event's kind, title, place, times, and whether it repeats (UC-41); a subscribed calendar's event's, its calendar's
  * name after its kind, and whether it may be out of date (UC-43, AF-05).
  */
@@ -136,11 +138,13 @@ export function entryLabel(entry: CalendarEntry): string {
       ...(entry.occurrence === null ? [] : ['repeats']),
     ].join(', ');
   }
+  // An issue is named an issue, open or closed with its reason, never done (UC-63).
+  const issue = entry.task.kind === 'Issue';
   return [
-    `${KIND_NAMES[entry.kind]}: ${entry.title}`,
+    `${issue ? 'Issue' : KIND_NAMES[entry.kind]}: ${entry.title}`,
     entry.project.name,
     entry.time === null ? 'all day' : `at ${entry.time}`,
-    entry.done ? 'done' : 'open',
+    issue ? issueStateText(entry.task).toLowerCase() : entry.done ? 'done' : 'open',
   ].join(', ');
 }
 

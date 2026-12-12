@@ -993,7 +993,7 @@ export class WorkItems {
       this.changeTask(id, ({ record }) => {
         const today = localDate(this.clock.now(), this.options.timeZone);
         if (record.completedAt !== null) {
-          throw new TaskDoneError();
+          throw new TaskDoneError(record.kind);
         }
         if (record.plannedFor !== null) {
           throw new TaskAlreadyPlannedError(record.plannedFor);
