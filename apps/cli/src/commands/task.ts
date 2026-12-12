@@ -277,7 +277,7 @@ export interface EditTaskOptions {
   links?: string[];
   /** --unlink, a linked note's path or id, repeated. */
   unlinks?: string[];
-  /** --project: the key of the normal project it moves to. */
+  /** --project: the key of the project it moves to: a normal project for a task, an issue project for an issue. */
   project?: string;
   /** False with --no-input: nobody is asked to create a missing note. */
   input: boolean;
@@ -321,6 +321,21 @@ export class TaskCreationCancelledError extends MosaicError {
     super('task-creation-cancelled', 'Nothing was created.');
   }
 }
+
+/**
+ * How a command names the work item its argument gives (FR-CL-05): `mosaic task …` a task by its id or the start of it
+ * (UC-33), `mosaic issue …` an issue by its reference, `app#12`, or its id (UC-62); and what its warnings call it.
+ */
+export interface Addressing {
+  find: (workItems: WorkItems, given: string) => Promise<Task>;
+  noun: 'task' | 'issue';
+}
+
+/** A task, by its id or the start of it (UC-33). */
+export const AS_TASK: Addressing = { find: (workItems, given) => workItems.findTask(given), noun: 'task' };
+
+/** An issue, by its reference, `app#12`, or its id or the start of it, as a draft's (UC-62). */
+export const AS_ISSUE: Addressing = { find: (workItems, given) => workItems.findIssue(given), noun: 'issue' };
 
 /** Refuses a CLI holding no keys of the vault: neither the vault's nor an agent device's. */
 export async function requireKeys(opened: OpenedSync): Promise<void> {
@@ -542,9 +557,14 @@ async function refuseAgent(opened: OpenedSync, refusal: string): Promise<void> {
  * sync; unreachable, as this device last synced it, a warning saying so. TaskNotFoundError and TaskAmbiguousError are
  * usage errors.
  */
-export async function showTask(services: Services, warn: Warn, options: { task: string }): Promise<TaskShownReport> {
+export async function showTask(
+  services: Services,
+  warn: Warn,
+  options: { task: string },
+  as: Addressing = AS_TASK,
+): Promise<TaskShownReport> {
   return overTasks(services, warn, async ({ opened, projects, workItems }) => {
-    const task = await workItems.findTask(options.task);
+    const task = await as.find(workItems, options.task);
     const sessions = pomodoroOver(opened);
     // A session whose end has passed counts once completed (UC-47 AF-01); an agent device holds no Pomodoro (§7).
     const counts = await settledSessions(opened, sessions, warn)
@@ -595,13 +615,38 @@ async function changesOf(services: Services, options: EditTaskOptions): Promise<
  * them between its projects only, and links and unlinks no note.
  */
 export async function editTask(services: Services, warn: Warn, options: EditTaskOptions): Promise<TaskChangedReport> {
+  const { after, movedFrom, synced } = await changeWorkItem(services, warn, options, AS_TASK);
+  return { task: after, movedFrom, synced };
+}
+
+/** What `mosaic task edit` and `mosaic issue edit` changed: the work item before and after, and where it moved from. */
+export interface WorkItemChange {
+  before: TaskReport;
+  after: TaskReport;
+  /** The project it left when --project moved it; null when it stayed. */
+  movedFrom: TaskProjectReport | null;
+  /** Whether it was uploaded; false when the change waits on this device for the next sync. */
+  synced: boolean;
+}
+
+/**
+ * Changes the work item `options.task` names, as `as` finds it, as the options say (UC-33, UC-62): `mosaic task edit`'s
+ * and `mosaic issue edit`'s work.
+ */
+export async function changeWorkItem(
+  services: Services,
+  warn: Warn,
+  options: EditTaskOptions,
+  as: Addressing,
+): Promise<WorkItemChange> {
   const changes = await changesOf(services, options);
   const linking = (changes.addLinks?.length ?? 0) + (changes.removeLinks?.length ?? 0) > 0;
   return overTasks(
     services,
     warn,
     async ({ opened, projects, workItems }) => {
-      const before = await workItems.findTask(options.task);
+      const before = await as.find(workItems, options.task);
+      const beforeReport = await reported(projects, workItems, before);
       let task: Task | null = null;
       while (task === null) {
         try {
@@ -614,10 +659,14 @@ export async function editTask(services: Services, warn: Warn, options: EditTask
         }
       }
       const from = task.projectId === before.projectId ? null : await projects.get(before.projectId);
+      const synced = await uploaded(opened.engine, warn, from === null ? 'saved' : 'moved', as.noun);
+      // As the sync left it: an issue moved is numbered in its new project by it (UC-62 step 3).
+      const after = (await workItems.task(task.id)) ?? task;
       return {
-        task: await reported(projects, workItems, task),
+        before: beforeReport,
+        after: await reported(projects, workItems, after),
         movedFrom: from === null ? null : { id: from.id, key: from.key, name: from.name },
-        synced: await uploaded(opened.engine, warn, from === null ? 'saved' : 'moved', 'task'),
+        synced,
       };
     },
     linking ? (opened) => refuseAgent(opened, AGENT_CANNOT_LINK_NOTES) : undefined,
@@ -658,16 +707,20 @@ async function changeSubtask(
   taskGiven: string,
   action: SubtaskAction,
   change: (workItems: WorkItems, task: Task) => Promise<{ changed: Task; id: string; number?: number }>,
+  as: Addressing,
 ): Promise<SubtaskChangedReport> {
   return overTasks(services, warn, async ({ opened, projects, workItems }) => {
-    const task = await workItems.findTask(taskGiven);
+    const task = await as.find(workItems, taskGiven);
     const { changed, id, number } = await change(workItems, task);
     const place = (of: Task) => of.subtasks.findIndex((line) => line.id === id) + 1;
+    const synced = await uploaded(opened.engine, warn, 'saved', as.noun);
+    // As the sync left it: a draft issue is numbered by it.
+    const after = (await workItems.task(changed.id)) ?? changed;
     return {
-      task: await reported(projects, workItems, changed),
+      task: await reported(projects, workItems, after),
       action,
       subtask: { id, number: number ?? place(changed), ...(action === 'moved' ? { from: place(task) } : {}) },
-      synced: await uploaded(opened.engine, warn, 'saved', 'task'),
+      synced,
     };
   });
 }
@@ -680,13 +733,21 @@ export function addSubtask(
   services: Services,
   warn: Warn,
   options: { task: string; text: string; at?: string },
+  as: Addressing = AS_TASK,
 ): Promise<SubtaskChangedReport> {
-  return changeSubtask(services, warn, options.task, 'added', async (workItems, task) => {
-    const at = options.at === undefined ? undefined : placeOf(options.at, task.subtasks.length + 1, '--at') - 1;
-    const changed = await workItems.addSubtask(task.id, options.text, at);
-    const line = changed.subtasks.find((each) => !task.subtasks.some((old) => old.id === each.id));
-    return { changed, id: line?.id ?? '' };
-  });
+  return changeSubtask(
+    services,
+    warn,
+    options.task,
+    'added',
+    async (workItems, task) => {
+      const at = options.at === undefined ? undefined : placeOf(options.at, task.subtasks.length + 1, '--at') - 1;
+      const changed = await workItems.addSubtask(task.id, options.text, at);
+      const line = changed.subtasks.find((each) => !task.subtasks.some((old) => old.id === each.id));
+      return { changed, id: line?.id ?? '' };
+    },
+    as,
+  );
 }
 
 /** `mosaic task subtask check` and `uncheck` (UC-33 step 1): the line ticked, or unticked; then one sync. */
@@ -694,6 +755,7 @@ export function setSubtaskDone(
   services: Services,
   warn: Warn,
   options: SubtaskOptions & { done: boolean },
+  as: Addressing = AS_TASK,
 ): Promise<SubtaskChangedReport> {
   return changeSubtask(
     services,
@@ -704,6 +766,7 @@ export function setSubtaskDone(
       const line = subtaskOf(task, options.subtask);
       return { changed: await workItems.setSubtaskDone(task.id, line.id, options.done), id: line.id };
     },
+    as,
   );
 }
 
@@ -712,11 +775,19 @@ export function renameSubtask(
   services: Services,
   warn: Warn,
   options: SubtaskOptions & { text: string },
+  as: Addressing = AS_TASK,
 ): Promise<SubtaskChangedReport> {
-  return changeSubtask(services, warn, options.task, 'renamed', async (workItems, task) => {
-    const line = subtaskOf(task, options.subtask);
-    return { changed: await workItems.renameSubtask(task.id, line.id, options.text), id: line.id };
-  });
+  return changeSubtask(
+    services,
+    warn,
+    options.task,
+    'renamed',
+    async (workItems, task) => {
+      const line = subtaskOf(task, options.subtask);
+      return { changed: await workItems.renameSubtask(task.id, line.id, options.text), id: line.id };
+    },
+    as,
+  );
 }
 
 /** `mosaic task subtask move` (UC-33 step 1): the line moved to --to, 1 for the first; then one sync. */
@@ -724,21 +795,41 @@ export function moveSubtask(
   services: Services,
   warn: Warn,
   options: SubtaskOptions & { to: string },
+  as: Addressing = AS_TASK,
 ): Promise<SubtaskChangedReport> {
-  return changeSubtask(services, warn, options.task, 'moved', async (workItems, task) => {
-    const line = subtaskOf(task, options.subtask);
-    const to = placeOf(options.to, task.subtasks.length, '--to');
-    return { changed: await workItems.moveSubtask(task.id, line.id, to - 1), id: line.id };
-  });
+  return changeSubtask(
+    services,
+    warn,
+    options.task,
+    'moved',
+    async (workItems, task) => {
+      const line = subtaskOf(task, options.subtask);
+      const to = placeOf(options.to, task.subtasks.length, '--to');
+      return { changed: await workItems.moveSubtask(task.id, line.id, to - 1), id: line.id };
+    },
+    as,
+  );
 }
 
 /** `mosaic task subtask remove` (UC-33 step 1): the line removed from the checklist; then one sync. */
-export function removeSubtask(services: Services, warn: Warn, options: SubtaskOptions): Promise<SubtaskChangedReport> {
-  return changeSubtask(services, warn, options.task, 'removed', async (workItems, task) => {
-    const line = subtaskOf(task, options.subtask);
-    const number = task.subtasks.findIndex((each) => each.id === line.id) + 1;
-    return { changed: await workItems.removeSubtask(task.id, line.id), id: line.id, number };
-  });
+export function removeSubtask(
+  services: Services,
+  warn: Warn,
+  options: SubtaskOptions,
+  as: Addressing = AS_TASK,
+): Promise<SubtaskChangedReport> {
+  return changeSubtask(
+    services,
+    warn,
+    options.task,
+    'removed',
+    async (workItems, task) => {
+      const line = subtaskOf(task, options.subtask);
+      const number = task.subtasks.findIndex((each) => each.id === line.id) + 1;
+      return { changed: await workItems.removeSubtask(task.id, line.id), id: line.id, number };
+    },
+    as,
+  );
 }
 
 /**
@@ -1108,7 +1199,7 @@ export function formatTaskShown({ task, focusSessions }: TaskShownReport): strin
     ...(due === null ? [] : [`Due ${due}`]),
     ...(task.recurrence === null ? [] : [`Repeats ${ruleText(task.recurrence)}`]),
     ...(task.plannedFor === null ? [] : [`Planned for ${task.plannedFor}`]),
-    ...(task.tags.length === 0 ? [] : [`Tags ${task.tags.join(', ')}`]),
+    ...(task.tags.length === 0 ? [] : [`${task.kind === 'Issue' ? 'Labels' : 'Tags'} ${task.tags.join(', ')}`]),
     ...(task.estimate === null
       ? []
       : [

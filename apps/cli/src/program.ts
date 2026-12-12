@@ -134,7 +134,20 @@ import {
   renameColumn,
 } from './commands/project-column';
 import { formatSync, formatSyncStatus, syncNow, syncStatus } from './commands/sync';
-import { createIssue, formatIssueCreated } from './commands/issue';
+import {
+  addIssueSubtask,
+  createIssue,
+  editIssue,
+  formatIssueChanged,
+  formatIssueCreated,
+  formatIssueShown,
+  formatIssueSubtaskChanged,
+  moveIssueSubtask,
+  removeIssueSubtask,
+  renameIssueSubtask,
+  setIssueSubtaskDone,
+  showIssue,
+} from './commands/issue';
 import {
   addSubtask,
   completeTask,
@@ -1988,7 +2001,11 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
       output.result(await listColumns(services, warnOf, { project: given }), formatColumns);
     });
 
-  const issue = program.command('issue').description("the issue projects' issues: created (UC-61)");
+  const issue = program
+    .command('issue')
+    .description(
+      "the issue projects' issues: created, shown, edited and moved to another issue project (UC-61, UC-62)",
+    );
   const collected = (value: string, previous: string[]) => [...previous, value];
 
   issue
@@ -2000,6 +2017,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     .option('--description-file <path>', 'a file holding its description, in Markdown')
     .option('--start <date>', 'its start date, YYYY-MM-DD')
     .option('--due <date>', 'its due date, YYYY-MM-DD')
+    .option('--due-time <time>', 'its due time on the due date, HH:MM; needs --due')
     .option(
       '--label <label>',
       'a label, repeated for each; labels are compared ignoring case',
@@ -2023,13 +2041,15 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         'number of its project and uploads it: it is reported as <project-key>#<number>, app#12. Unreachable, it fails',
         'and creates nothing, exit 6, unless --draft, which creates it as a draft with no number yet; it is numbered and',
         'uploaded at the next `mosaic sync`. Dates are days of the calendar, in no time zone; the start date cannot be',
-        'after the due date. In a normal project, it creates a task instead, and says so. A linked note that does not',
+        'after the due date, nor a due time be without a due date. In a normal project, it creates a task instead, and',
+        'says so. A linked note that does not',
         'exist is offered for creation at a terminal; otherwise, or with --no-input, it is refused. An agent device',
         'creates issues in its projects only, and links no notes.',
         '',
         'Examples:',
         '  mosaic issue create app --title "Fix the login"',
         '  mosaic issue create app --title "Dark mode" --label ui --due 2026-12-20 --subtask "Pick colours" --json',
+        '  mosaic issue create app --title "Release 1.0" --due 2026-12-20 --due-time 18:00',
         '  mosaic issue create app --title "Sync conflicts" --draft',
       ].join('\n'),
     )
@@ -2042,6 +2062,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
           descriptionFile?: string;
           start?: string;
           due?: string;
+          dueTime?: string;
           label: string[];
           estimate?: string;
           note: string[];
@@ -2058,6 +2079,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
             ...(options.descriptionFile === undefined ? {} : { descriptionFile: options.descriptionFile }),
             ...(options.start === undefined ? {} : { start: options.start }),
             ...(options.due === undefined ? {} : { due: options.due }),
+            ...(options.dueTime === undefined ? {} : { dueTime: options.dueTime }),
             ...(options.estimate === undefined ? {} : { estimate: options.estimate }),
             labels: options.label,
             notes: options.note,
@@ -2069,6 +2091,217 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         );
       },
     );
+
+  const issueArgument = [
+    '<issue>',
+    'the issue: its reference, <project-key>#<number> as app#12, or its id or the start of it, as a draft has no number',
+  ] as const;
+  const issueHelp = (lines: string[]) =>
+    [
+      '',
+      ...lines,
+      'The issue is given by its reference, app#12, its project key in any case, or by its id or the start of it that',
+      'no other issue shares, as a draft is, which has no number yet: `mosaic task list --json` gives each id. It syncs',
+      'once first, so the issue is the one every device left, then once more to upload the change; unreachable, the',
+      'change is made here and uploads at the next `mosaic sync`, a warning saying so.',
+    ].join('\n');
+
+  issue
+    .command('show')
+    .description('show an issue with every detail, after one sync (UC-62)')
+    .argument(...issueArgument)
+    .addHelpText(
+      'after',
+      issueHelp([
+        'Its subtasks are numbered, as `mosaic issue subtask` takes them. With --json: {issue, focusSessions}, the issue',
+        'as `mosaic task list` gives a work item, and focusSessions the count, null on an agent device.',
+        '',
+        'Examples:',
+        '  mosaic issue show app#12',
+        '  mosaic issue show app#12 --json',
+        '',
+      ]),
+    )
+    .action(async (given: string) => {
+      output.result(await showIssue(services, warnOf, { issue: given }), formatIssueShown);
+    });
+
+  issue
+    .command('edit')
+    .description('change an issue, or move it to another issue project, then sync once (UC-62)')
+    .argument(...issueArgument)
+    .option('--title <title>', 'its title: 1 to 200 characters')
+    .option('--description <markdown>', 'its description, in Markdown; "" for none')
+    .option('--description-file <path>', 'a file holding its description, in Markdown')
+    .option('--start <date>', 'its start date, YYYY-MM-DD')
+    .option('--no-start', 'no start date')
+    .option('--due <date>', 'its due date, YYYY-MM-DD')
+    .option('--no-due', 'no due date: give --no-due-time too when it has a due time')
+    .option('--due-time <time>', 'its due time on the due date, HH:MM')
+    .option('--no-due-time', 'no due time')
+    .option('--add-label <label>', 'a label to add, repeated for each', collected, [] as string[])
+    .option('--remove-label <label>', 'a label to remove, ignoring case, repeated for each', collected, [] as string[])
+    .option('--estimate <sessions>', 'its estimate in Pomodoro sessions: a whole number of 1 or more')
+    .option('--no-estimate', 'no estimate')
+    .option(
+      '--link <note>',
+      'a note to link: its path in the vault, with or without .md, repeated',
+      collected,
+      [] as string[],
+    )
+    .option('--unlink <note>', 'a linked note to unlink: its path or its id, repeated', collected, [] as string[])
+    .option('--project <key>', 'the key of the issue project it moves to, at the end of its first column')
+    .addHelpText(
+      'after',
+      issueHelp([
+        'Only what is given changes, so what another device changed meanwhile in other fields stays. Dates are days of',
+        'the calendar, in no time zone; the start date cannot be after the due date, nor a due time be without a due',
+        'date. Labels are compared ignoring case. An issue moved to another issue project goes to the end of its first',
+        'column, open, as a draft: the sync after the change gives it the next number there, and it is reported with',
+        'its new reference; its old one is never given again. Unreachable, it stays a draft until the next sync. A',
+        'linked note that does not exist is offered for creation at a terminal; otherwise, or with --no-input, it is',
+        "refused. An agent device edits its projects' issues, moves them between its projects only, and links and",
+        'unlinks no notes. The milestone comes with milestones (UC-65).',
+        '',
+        'Examples:',
+        '  mosaic issue edit app#12 --due 2026-12-20 --due-time 18:00 --add-label ui',
+        '  mosaic issue edit app#12 --title "Fix the login page" --remove-label bug --json',
+        '  mosaic issue edit app#12 --project web',
+        '',
+      ]),
+    )
+    .action(
+      async (
+        given: string,
+        options: {
+          title?: string;
+          description?: string;
+          descriptionFile?: string;
+          start?: string | false;
+          due?: string | false;
+          dueTime?: string | false;
+          addLabel: string[];
+          removeLabel: string[];
+          estimate?: string | false;
+          link: string[];
+          unlink: string[];
+          project?: string;
+        },
+      ) => {
+        const { input } = program.opts<{ input: boolean }>();
+        const cleared = (value: string | false | undefined) => (value === false ? null : value);
+        const start = cleared(options.start);
+        const due = cleared(options.due);
+        const dueTime = cleared(options.dueTime);
+        const estimate = cleared(options.estimate);
+        output.result(
+          await editIssue(services, warnOf, {
+            issue: given,
+            ...(options.title === undefined ? {} : { title: options.title }),
+            ...(options.description === undefined ? {} : { description: options.description }),
+            ...(options.descriptionFile === undefined ? {} : { descriptionFile: options.descriptionFile }),
+            ...(start === undefined ? {} : { start }),
+            ...(due === undefined ? {} : { due }),
+            ...(dueTime === undefined ? {} : { dueTime }),
+            ...(estimate === undefined ? {} : { estimate }),
+            addLabels: options.addLabel,
+            removeLabels: options.removeLabel,
+            links: options.link,
+            unlinks: options.unlink,
+            ...(options.project === undefined ? {} : { project: options.project }),
+            input,
+          }),
+          formatIssueChanged,
+        );
+      },
+    );
+
+  const issueSubtask = issue
+    .command('subtask')
+    .description("an issue's checklist: lines added, ticked, unticked, renamed, moved and removed (UC-62)");
+  const issueLine = ['<subtask>', 'the line: its number in the checklist, 1 for the first, or its id'] as const;
+  const issueSubtaskHelp = (lines: string[]) =>
+    issueHelp([...lines, 'A line is given by its number, as `mosaic issue show` numbers them, or by its id.']);
+
+  issueSubtask
+    .command('add')
+    .description("add a line to an issue's checklist, unticked, then sync once (UC-62)")
+    .argument(...issueArgument)
+    .argument('<text>', 'its text')
+    .option('--at <position>', 'its place: 1 for the first; last when absent')
+    .addHelpText('after', issueSubtaskHelp(['Examples:', '  mosaic issue subtask add app#12 "Write a test"', '']))
+    .action(async (given: string, text: string, options: { at?: string }) => {
+      output.result(
+        await addIssueSubtask(services, warnOf, {
+          issue: given,
+          text,
+          ...(options.at === undefined ? {} : { at: options.at }),
+        }),
+        formatIssueSubtaskChanged,
+      );
+    });
+
+  for (const [name, done] of [
+    ['check', true],
+    ['uncheck', false],
+  ] as const) {
+    issueSubtask
+      .command(name)
+      .description(`${done ? 'tick' : 'untick'} a line of an issue's checklist, then sync once (UC-62)`)
+      .argument(...issueArgument)
+      .argument(...issueLine)
+      .addHelpText('after', issueSubtaskHelp(['Examples:', `  mosaic issue subtask ${name} app#12 2`, '']))
+      .action(async (given: string, line: string) => {
+        output.result(
+          await setIssueSubtaskDone(services, warnOf, { issue: given, subtask: line, done }),
+          formatIssueSubtaskChanged,
+        );
+      });
+  }
+
+  issueSubtask
+    .command('rename')
+    .description("give a line of an issue's checklist another text, then sync once (UC-62)")
+    .argument(...issueArgument)
+    .argument(...issueLine)
+    .argument('<text>', 'its new text')
+    .addHelpText(
+      'after',
+      issueSubtaskHelp(['Examples:', '  mosaic issue subtask rename app#12 1 "Write a failing test"', '']),
+    )
+    .action(async (given: string, line: string, text: string) => {
+      output.result(
+        await renameIssueSubtask(services, warnOf, { issue: given, subtask: line, text }),
+        formatIssueSubtaskChanged,
+      );
+    });
+
+  issueSubtask
+    .command('move')
+    .description("move a line to another place in an issue's checklist, then sync once (UC-62)")
+    .argument(...issueArgument)
+    .argument(...issueLine)
+    .requiredOption('--to <position>', 'its new place: 1 for the first')
+    .addHelpText('after', issueSubtaskHelp(['Examples:', '  mosaic issue subtask move app#12 3 --to 1', '']))
+    .action(async (given: string, line: string, options: { to: string }) => {
+      output.result(
+        await moveIssueSubtask(services, warnOf, { issue: given, subtask: line, to: options.to }),
+        formatIssueSubtaskChanged,
+      );
+    });
+
+  issueSubtask
+    .command('remove')
+    .description("remove a line from an issue's checklist, then sync once (UC-62)")
+    .argument(...issueArgument)
+    .argument(...issueLine)
+    .addHelpText('after', issueSubtaskHelp(['Examples:', '  mosaic issue subtask remove app#12 2 --json', '']))
+    .action(async (given: string, line: string) => {
+      output.result(
+        await removeIssueSubtask(services, warnOf, { issue: given, subtask: line }),
+        formatIssueSubtaskChanged,
+      );
+    });
 
   const task = program
     .command('task')

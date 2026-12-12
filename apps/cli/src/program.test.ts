@@ -3283,6 +3283,156 @@ describe('mosaic task (UC-32)', () => {
     expect(JSON.parse(result.stderr)).toMatchObject({ error: { code } });
   });
 
+  it('given issue show, edit and subtask --help, when run, then they list their options and examples (UC-62)', async () => {
+    // Act
+    const group = await mosaic(['issue', '--help']);
+    const create = await mosaic(['issue', 'create', '--help']);
+    const edit = await mosaic(['issue', 'edit', '--help']);
+    const subtask = await mosaic(['issue', 'subtask', '--help']);
+    const show = await mosaic(['issue', 'show', '--help']);
+
+    // Assert
+    expect([group, create, edit, subtask, show].map((result) => result.exitCode)).toEqual([0, 0, 0, 0, 0]);
+    for (const command of ['create', 'show', 'edit', 'subtask']) {
+      expect(group.stdout).toContain(command);
+    }
+    expect(create.stdout).toContain('--due-time <time>');
+    for (const option of [
+      '--title <title>',
+      '--description <markdown>',
+      '--description-file <path>',
+      '--start <date>',
+      '--no-start',
+      '--due <date>',
+      '--no-due',
+      '--due-time <time>',
+      '--no-due-time',
+      '--add-label <label>',
+      '--remove-label <label>',
+      '--estimate <sessions>',
+      '--no-estimate',
+      '--link <note>',
+      '--unlink <note>',
+      '--project <key>',
+    ]) {
+      expect(edit.stdout).toContain(option);
+    }
+    for (const command of ['add', 'check', 'uncheck', 'rename', 'remove', 'move']) {
+      expect(subtask.stdout).toContain(command);
+    }
+    expect(edit.stdout).toContain('mosaic issue edit app#12 --project web');
+    expect(show.stdout).toContain('app#12');
+  });
+
+  it('given an issue, when shown, edited, its subtasks changed and moved by its reference, then each says what it did and exits 0 (UC-62)', async () => {
+    // Arrange
+    const { services } = await projectServices();
+    await makeInbox(services, () => undefined);
+    await mosaic(['project', 'create', '--kind', 'issue', 'Mosaic app', '--key', 'app'], services);
+    await mosaic(['project', 'create', '--kind', 'issue', 'Mosaic web', '--key', 'web'], services);
+    await mosaic(
+      ['issue', 'create', 'app', '--title', 'Fix the login', '--label', 'bug', '--subtask', 'Reproduce'],
+      services,
+    );
+
+    // Act
+    const shown = await mosaic(['issue', 'show', 'app#1'], services);
+    const edited = await mosaic(
+      [
+        'issue',
+        'edit',
+        'APP#1',
+        '--title',
+        'Fix the login page',
+        '--due',
+        '2026-12-20',
+        '--due-time',
+        '18:00',
+        '--add-label',
+        'ui',
+        '--remove-label',
+        'BUG',
+        '--json',
+      ],
+      services,
+    );
+    const cleared = await mosaic(['issue', 'edit', 'app#1', '--no-due-time'], services);
+    const added = await mosaic(['issue', 'subtask', 'add', 'app#1', 'Fix it'], services);
+    const checked = await mosaic(['issue', 'subtask', 'check', 'app#1', '1', '--json'], services);
+    const unchecked = await mosaic(['issue', 'subtask', 'uncheck', 'app#1', '1'], services);
+    const renamed = await mosaic(['issue', 'subtask', 'rename', 'app#1', '2', 'Fix the form'], services);
+    const reordered = await mosaic(['issue', 'subtask', 'move', 'app#1', '2', '--to', '1'], services);
+    const removed = await mosaic(['issue', 'subtask', 'remove', 'app#1', '2', '--json'], services);
+    const moved = await mosaic(['issue', 'edit', 'app#1', '--project', 'web', '--json'], services);
+    const movedText = await mosaic(['issue', 'edit', 'web#1', '--project', 'app'], services);
+
+    // Assert
+    const results = [shown, edited, cleared, added, checked, unchecked, renamed, reordered, removed, moved, movedText];
+    expect(results.map((result) => result.exitCode)).toEqual(results.map(() => 0));
+    expect(shown.stdout).toContain('Fix the login\nIssue app#1\n');
+    expect(shown.stdout).toContain('Labels bug\n');
+    expect(JSON.parse(edited.stdout)).toMatchObject({
+      issue: { reference: 'app#1', title: 'Fix the login page', dueDate: '2026-12-20', dueTime: '18:00', tags: ['ui'] },
+      movedFrom: null,
+      synced: true,
+    });
+    expect(cleared.stdout).toBe('Changed issue app#1 in Mosaic app (key app), column To do, and uploaded it.\n');
+    expect(added.stdout).toBe('Added subtask 2 to issue app#1, and uploaded it.\n');
+    expect(JSON.parse(checked.stdout)).toMatchObject({
+      action: 'checked',
+      subtask: { number: 1 },
+      issue: { number: 1 },
+    });
+    expect(unchecked.stdout).toBe('Unticked subtask 1 of issue app#1, and uploaded it.\n');
+    expect(renamed.stdout).toBe('Renamed subtask 2 of issue app#1, and uploaded it.\n');
+    expect(reordered.stdout).toBe('Moved subtask 2 of issue app#1 to 1, and uploaded it.\n');
+    expect(JSON.parse(removed.stdout)).toMatchObject({
+      action: 'removed',
+      issue: { subtasks: [{ text: 'Fix the form', done: false }] },
+    });
+    expect(JSON.parse(moved.stdout)).toMatchObject({
+      issue: { project: { key: 'web' }, number: 1, reference: 'web#1', column: { name: 'To do' } },
+      movedFrom: { key: 'app', name: 'Mosaic app', reference: 'app#1' },
+      synced: true,
+    });
+    expect(movedText.stdout).toBe(
+      'Moved issue web#1 from Mosaic web (key web) to Mosaic app (key app), column To do: it is app#2 now, and uploaded it.\n',
+    );
+  });
+
+  it.each<[string, string[], string]>([
+    ['no change', ['issue', 'edit', 'app#1'], 'usage'],
+    ['a reference no issue has', ['issue', 'edit', 'app#9', '--title', 'Fix'], 'issue-not-found'],
+    ['a task given as an issue', ['issue', 'show', 'TASK'], 'issue-not-found'],
+    ['a normal project to move to', ['issue', 'edit', 'app#1', '--project', 'inbox'], 'issue-project-not-issue'],
+    ['a due time without a due date', ['issue', 'edit', 'app#1', '--due-time', '18:00'], 'task-due-date-required'],
+    [
+      'a start after the due date',
+      ['issue', 'edit', 'app#1', '--start', '2026-12-21', '--due', '2026-12-20'],
+      'task-start-after-due',
+    ],
+    ['an empty title', ['issue', 'edit', 'app#1', '--title', ' '], 'task-title-required'],
+    ['a subtask number past the last', ['issue', 'subtask', 'check', 'app#1', '9'], 'subtask-not-found'],
+  ])(
+    'given %s, when an issue command runs with --json, then it fails as a usage error saying why (UC-62 AF-01)',
+    async (_case, argv, code) => {
+      // Arrange
+      const { services } = await projectServices();
+      await makeInbox(services, () => undefined);
+      await mosaic(['project', 'create', '--kind', 'issue', 'Mosaic app', '--key', 'app'], services);
+      await mosaic(['issue', 'create', 'app', '--title', 'Fix the login'], services);
+      const created = await mosaic(['task', 'create', 'Paint', '--json'], services);
+      const id = (JSON.parse(created.stdout) as { task: TaskReport }).task.id;
+
+      // Act
+      const result = await mosaic([...argv.map((arg) => (arg === 'TASK' ? id : arg)), '--json'], services);
+
+      // Assert
+      expect(result.exitCode).toBe(EXIT_CODES.usage);
+      expect(JSON.parse(result.stderr)).toMatchObject({ error: { code } });
+    },
+  );
+
   it('given task move, done and reopen --help, when run, then they list their options and examples (UC-34)', async () => {
     // Act
     const group = await mosaic(['task', '--help']);
