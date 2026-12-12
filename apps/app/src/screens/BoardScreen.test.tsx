@@ -309,6 +309,10 @@ describe('BoardScreen renaming its project (UC-29)', () => {
       editView: () => Promise.resolve(false),
       deleteView: () => Promise.resolve(false),
       clearViewProblem: () => undefined,
+      savingCell: false,
+      cellProblem: null,
+      editCell: () => Promise.resolve(false),
+      clearCellProblem: () => undefined,
       forget: () => undefined,
     }));
     render(<BoardScreen store={store} projectKey="home" />);
@@ -641,6 +645,10 @@ describe('BoardScreen managing its columns (UC-30)', () => {
       editView: () => Promise.resolve(false),
       deleteView: () => Promise.resolve(false),
       clearViewProblem: () => undefined,
+      savingCell: false,
+      cellProblem: null,
+      editCell: () => Promise.resolve(false),
+      clearCellProblem: () => undefined,
       forget: () => undefined,
     }));
 

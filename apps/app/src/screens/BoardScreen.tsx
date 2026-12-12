@@ -899,6 +899,7 @@ export function BoardScreen({
       )}
       {activeView !== null && arranged !== null && arranged.type !== 'Board' ? (
         <ArrangedItems
+          store={store}
           view={activeView}
           arranged={arranged}
           project={project}
