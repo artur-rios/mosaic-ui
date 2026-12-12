@@ -5,10 +5,10 @@ import { createTaskStore } from './task-store';
 import { projectsDevice, type ProjectsDevice } from './testing/projects';
 
 // UC-32: a task created from the form (step 2) in the project the form is for, or the Inbox when it is for none (the
-// dashboard's form, UC-41); each refusal said under the field it is about (AF-01 to AF-03, AF-05); a link to a note
-// that does not exist offered for creation, the note made and the task created with it (AF-04). The form's projects to
-// pick from (step 2, FR-TK-01): the normal projects out of the Trash, the Inbox first; a task created in another project
-// than the form's says where it went.
+// dashboard's form); each refusal said under the field it is about (AF-01 to AF-03, AF-05); a link to a note that does
+// not exist offered for creation, the note made and the task created with it (AF-04). In an issue project, an issue
+// (UC-61). The form's projects to pick from (step 2, FR-TK-01): the normal and issue projects out of the Trash, the
+// Inbox first; a work item created in another project than the form's says where it went.
 
 let device: ProjectsDevice;
 
@@ -124,17 +124,41 @@ describe('the task store', () => {
     expect(store.getState()).toMatchObject({ problem: null, missingNote: null });
   });
 
-  it('given an issue project, when a task is created in it, then it is refused, said of the project', async () => {
+  it('given an issue project, when a work item is created in it, then it is an issue, a draft without a number (UC-61)', async () => {
+    // Arrange
+    const app = await device.projects.create({ kind: 'Issue', name: 'Mosaic app', key: 'app' });
+    const onCreated = vi.fn();
+    const store = storeOf({ onCreated });
+
+    // Act
+    const issue = await store.getState().create({ project: 'app', title: 'Fix the login', tags: ['bug'] });
+
+    // Assert
+    expect(issue).toMatchObject({ kind: 'Issue', number: null, projectId: app.id, title: 'Fix the login' });
+    expect(store.getState().placed).toMatchObject({ kind: 'Issue', projectKey: 'app', columnName: 'To do' });
+    expect(onCreated).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['an empty title (AF-01)', { title: ' ' }, 'title'],
+    [
+      'a start after the due date (AF-02)',
+      { title: 'Fix', startDate: '2026-12-21', dueDate: '2026-12-20' },
+      'startDate',
+    ],
+    ['a due time', { title: 'Fix', dueDate: '2026-12-20', dueTime: '18:00' }, 'dueTime'],
+  ])('given %s, when an issue is created, then it is refused under its field (UC-61)', async (_case, input, field) => {
     // Arrange
     await device.projects.create({ kind: 'Issue', name: 'Mosaic app', key: 'app' });
     const store = storeOf();
 
     // Act
-    const task = await store.getState().create({ project: 'app', title: 'Fix' });
+    const issue = await store.getState().create({ project: 'app', ...input });
 
     // Assert
-    expect(task).toBeNull();
-    expect(store.getState().problem).toMatchObject({ field: 'project' });
+    expect(issue).toBeNull();
+    expect(store.getState().problem).toMatchObject({ field });
+    expect(await device.workItems.tasks('app')).toEqual([]);
   });
 
   it('given no vault to sync, when a task is created, then it is not available and nothing happens', async () => {
@@ -163,7 +187,7 @@ describe('the task store', () => {
 });
 
 describe('the task store picking a project (UC-32 step 2, FR-TK-01)', () => {
-  it('given normal, issue and deleted projects, when the choices are read, then they are the normal ones out of the Trash, the Inbox first', async () => {
+  it('given normal, issue and deleted projects, when the choices are read, then they are those out of the Trash, the Inbox first', async () => {
     // Arrange
     await device.projects.create({ kind: 'Normal', name: 'Work' });
     await device.projects.create({ kind: 'Normal', name: 'Home' });
@@ -176,7 +200,7 @@ describe('the task store picking a project (UC-32 step 2, FR-TK-01)', () => {
     await store.getState().loadChoices();
 
     // Assert
-    expect(store.getState().choices?.map((project) => project.key)).toEqual(['inbox', 'home', 'work']);
+    expect(store.getState().choices?.map((project) => project.key)).toEqual(['inbox', 'home', 'app', 'work']);
   });
 
   it('given a task created in a project, when it is saved, then the store says where it went: the project and its column', async () => {
@@ -191,6 +215,7 @@ describe('the task store picking a project (UC-32 step 2, FR-TK-01)', () => {
     // Assert
     expect(task?.projectId).toBe(work.id);
     expect(store.getState().placed).toEqual({
+      kind: 'Task',
       projectId: work.id,
       projectName: 'Work',
       projectKey: 'work',
@@ -222,7 +247,7 @@ describe('the task store when something fails', () => {
     ['an unexpected failure', new Error('disk'), 'The task cannot be created right now. Try again.'],
   ])('given %s, when a task is created, then it says why of the form', async (_case, error, message) => {
     // Arrange
-    const workItems = { createTask: () => Promise.reject(error) } as unknown as WorkItems;
+    const workItems = { createWorkItem: () => Promise.reject(error) } as unknown as WorkItems;
     const store = createTaskStore({ workItems: () => workItems, notes: null });
 
     // Act
@@ -265,7 +290,7 @@ describe('the task store when something fails', () => {
     // Arrange
     const created = await device.workItems.createTask({ title: 'Call' });
     const workItems = {
-      createTask: () => Promise.resolve(created),
+      createWorkItem: () => Promise.resolve(created),
       taskBoard: () => Promise.reject(new Error('locked')),
     } as unknown as WorkItems;
     const store = createTaskStore({ workItems: () => workItems, notes: null });

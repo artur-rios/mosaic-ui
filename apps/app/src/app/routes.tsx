@@ -93,9 +93,11 @@ function HomeRoute() {
       store={stores.today}
       home={stores.home}
       pomodoro={stores.pomodoro}
+      tasks={stores.tasks}
       version={version}
       onOpenNote={onOpenNote}
       onNewNote={onNewNote}
+      onOpenProject={(key) => void navigate(projectPathOf(key))}
     />
   );
 }

@@ -1013,6 +1013,13 @@ button:disabled {
   color: var(--mosaic-muted);
 }
 
+/* An issue's number before its title (UC-61, FR-IS-03). */
+.task-card-number {
+  margin-right: 0.375rem;
+  color: var(--mosaic-muted);
+  font-variant-numeric: tabular-nums;
+}
+
 .task-card-tags,
 .task-card-links {
   list-style: none;

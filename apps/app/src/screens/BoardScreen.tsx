@@ -605,7 +605,8 @@ function BoardColumnItem({
 /**
  * A project's board (UC-28 step 4): its name, kind and key, and its columns, first to last, through its Board view
  * (FR-VW-02), each with its tasks' cards in their places (UC-32). New task, on a normal project's board, opens the task
- * form, which creates the task at the end of the first column (UC-32); an issue project's board holds issues. Rename in its header renames the project or gives it
+ * form, which creates the task at the end of the first column (UC-32); New issue, on an issue project's, the issue form,
+ * which creates an issue there, a draft numbered on its first sync (UC-61). Rename in its header renames the project or gives it
  * another key (UC-29); once its key changes, here or on another device, `onKeyChanged` takes the board to its new
  * address, the old key addressing nothing. New column adds a column before the last one, until the board has 8 (UC-30,
  * AF-01), and each column is renamed, moved or removed from its own actions. Delete puts the project in the Trash with
@@ -768,10 +769,11 @@ export function BoardScreen({
       ) : (
         <DeleteProjectDialog key={deletion.project.id} store={store} deletion={deletion} onDeleted={onDeleted} />
       )}
-      {taskStore === undefined || project.kind !== 'Normal' ? null : creatingTask ? (
+      {taskStore === undefined ? null : creatingTask ? (
         <TaskForm
           store={taskStore}
           project={project.id}
+          projectKind={project.kind}
           onDone={() => {
             setCreatingTask(false);
           }}
@@ -784,12 +786,12 @@ export function BoardScreen({
             setCreatingTask(true);
           }}
         >
-          New task
+          {project.kind === 'Issue' ? 'New issue' : 'New task'}
         </button>
       )}
       {placed === null || placed.projectId === project.id ? null : (
         <p role="status" className="board-placed">
-          The task is in {placed.projectName}, column {placed.columnName}.{' '}
+          The {placed.kind === 'Issue' ? 'issue' : 'task'} is in {placed.projectName}, column {placed.columnName}.{' '}
           {onOpenProject === undefined ? null : (
             <button
               type="button"

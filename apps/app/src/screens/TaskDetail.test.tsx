@@ -577,3 +577,40 @@ describe('the task detail: today (UC-39)', () => {
     expect(within(today).getByRole('button', { name: 'Remove from today' })).toBeTruthy();
   });
 });
+
+describe('the task detail: an issue (UC-61)', () => {
+  it('given a draft issue, when it is opened, then it says it has no number yet, and offers no project, due time or repeat', async () => {
+    // Arrange
+    await device.projects.create({ kind: 'Issue', name: 'Mosaic app', key: 'app' });
+    await device.workItems.createIssue({ project: 'app', title: 'Fix the login', tags: ['bug'] });
+    showBoard('app');
+
+    // Act
+    const dialog = await openTask('Fix the login');
+
+    // Assert
+    expect(within(dialog).getByRole('heading', { name: 'Edit issue' })).toBeTruthy();
+    expect(within(dialog).getByText('Draft — no number yet')).toBeTruthy();
+    expect(within(dialog).queryByLabelText('Project')).toBeNull();
+    expect(within(dialog).queryByLabelText('Due time')).toBeNull();
+    expect(within(dialog).queryByRole('region', { name: 'Repeat' })).toBeNull();
+    expect(within(dialog).getByLabelText<HTMLInputElement>('Labels').value).toBe('bug');
+  });
+
+  it('given an issue edited in its detail, when saved, then it keeps its kind and shows the change on its card', async () => {
+    // Arrange
+    await device.projects.create({ kind: 'Issue', name: 'Mosaic app', key: 'app' });
+    await device.workItems.createIssue({ project: 'app', title: 'Fix the login' });
+    showBoard('app');
+    const dialog = await openTask('Fix the login');
+
+    // Act
+    fireEvent.change(within(dialog).getByLabelText('Due date'), { target: { value: '2026-12-20' } });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+
+    // Assert
+    await expect
+      .poll(async () => (await device.workItems.tasks('app')).map((issue) => [issue.kind, issue.dueDate]))
+      .toEqual([['Issue', '2026-12-20']]);
+  });
+});
