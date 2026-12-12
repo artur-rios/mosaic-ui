@@ -6,7 +6,9 @@ import type { StoreApi } from 'zustand/vanilla';
 
 import { SignOutButton } from '../app/SignOut';
 import type { DevicesProblem, DevicesState, ShownRemoval } from '../stores/devices-store';
+import type { HistoryState } from '../stores/history-store';
 import type { SignOutState } from '../stores/sign-out-store';
+import { HistoryButton } from './HistoryPanel';
 import { CHANGE_PASSPHRASE_PATH } from './paths';
 
 // The app speaks English: its dates read the same on every device.
@@ -121,10 +123,12 @@ function DeviceItem({
   device,
   removable,
   onRemove,
+  historyStore,
 }: {
   device: AccountDevice;
   removable: boolean;
   onRemove: () => void;
+  historyStore: StoreApi<HistoryState> | undefined;
 }) {
   const heading = `device-${device.id}`;
   return (
@@ -162,6 +166,13 @@ function DeviceItem({
           <span>Not available in this version yet.</span>
         </p>
       ) : null}
+      <HistoryButton
+        store={historyStore}
+        subject={{ kind: 'device', id: device.id, name: device.name }}
+        label={`Changes by this device, ${device.name}`}
+      >
+        Changes by this device
+      </HistoryButton>
       {removable ? (
         <button type="button" onClick={onRemove}>
           Remove
@@ -177,7 +188,16 @@ function DeviceItem({
  * (steps 2–3), and what that means for the keys it held (step 4). The device in use is not removed: signing it out is
  * offered instead (AF-01). An agent device removes none (AF-04).
  */
-export function DevicesScreen({ store, signOut }: { store: StoreApi<DevicesState>; signOut: StoreApi<SignOutState> }) {
+export function DevicesScreen({
+  store,
+  signOut,
+  historyStore,
+}: {
+  store: StoreApi<DevicesState>;
+  signOut: StoreApi<SignOutState>;
+  /** The history panel (UC-69): without it, a device offers no Changes by this device. */
+  historyStore?: StoreApi<HistoryState>;
+}) {
   const status = useStore(store, (state) => state.status);
   const load = useStore(store, (state) => state.load);
   const askToRemove = useStore(store, (state) => state.askToRemove);
@@ -228,6 +248,7 @@ export function DevicesScreen({ store, signOut }: { store: StoreApi<DevicesState
                 onRemove={() => {
                   askToRemove(device);
                 }}
+                historyStore={historyStore}
               />
             ))}
           </ul>

@@ -27,6 +27,7 @@ import { createTrashStore } from '../stores/trash-store';
 import { createProjectsStore } from '../stores/projects-store';
 import { createBoardStore } from '../stores/board-store';
 import { createCommentsStore } from '../stores/comments-store';
+import { createHistoryStore } from '../stores/history-store';
 import { createMilestonesStore } from '../stores/milestones-store';
 import { createTaskEditStore } from '../stores/task-edit-store';
 import { createTaskLinkStore, type TaskLinkState } from '../stores/task-link-store';
@@ -149,6 +150,7 @@ function renderApp(
           tasks: createTaskStore({ workItems: null, notes: null }),
           taskEdit: createTaskEditStore({ workItems: null, notes: null, sync: null }),
           comments: createCommentsStore({ comments: null, sync: null }),
+          history: createHistoryStore({ history: null, projects: null, sync: null }),
           milestones: createMilestonesStore({ milestones: null, projects: null, sync: null }),
           taskLink,
           today,

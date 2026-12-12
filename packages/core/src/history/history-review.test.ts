@@ -280,7 +280,13 @@ describe("an item's history (UC-69 step 1, FR-HI-02)", () => {
     ]);
     expect(created?.changes.find((change) => change.field === 'description')?.new).toBe('# Hall Two coats.');
     expect(created?.device).toEqual({ id: laptop.id, name: 'Laptop', agent: false, removed: false, current: true });
-    expect(created?.item).toMatchObject({ id: task.id, kind: 'task', name: 'Paint the hall', exists: true });
+    expect(created?.item).toMatchObject({
+      id: task.id,
+      kind: 'task',
+      name: 'Paint the hall',
+      exists: true,
+      projectKey: 'home',
+    });
     expect(created?.undoneBy).toBeNull();
   });
 

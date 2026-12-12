@@ -3,6 +3,7 @@ import { Link, Navigate, Outlet, useLocation } from 'react-router';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
+import { HistoryPanel } from '../screens/HistoryPanel';
 import { ACCOUNT_PATH, NOTES_PATH, PROJECTS_PATH, SETTINGS_PATH, TRASH_PATH } from '../screens/paths';
 import { SIGN_IN_PATH } from '../screens/SignInScreen';
 import type { CloseAccountState } from '../stores/close-account-store';
@@ -121,6 +122,7 @@ export function Layout() {
       <main className="shell-main">
         <Outlet />
       </main>
+      {signedIn ? <HistoryPanel store={stores.history} /> : null}
     </div>
   );
 }

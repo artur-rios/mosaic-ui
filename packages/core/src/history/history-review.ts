@@ -77,6 +77,8 @@ export interface HistoryItem {
   inTrash: boolean;
   /** The project it belongs to (a project's own id for a project); null when unknown. */
   projectId: string | null;
+  /** That project's key; null when unknown. */
+  projectKey: string | null;
   /** An issue's number, or a comment's issue's; null for a draft and the others. */
   number: number | null;
   /** A comment's issue; null for the others. */
@@ -598,6 +600,18 @@ export class HistoryReview {
     kept: readonly HistoryEntry[],
     names: HistoryNames,
   ): Promise<{ item: HistoryItem; names: HistoryNames }> {
+    const found = await this.itemNamed(items, id, kept, names);
+    const project = found.item.projectId === null ? null : await items.get(found.item.projectId);
+    const projectKey = project?.kind === PROJECT_KIND ? (readProjectRecord(project.body)?.key ?? null) : null;
+    return { ...found, item: { ...found.item, projectKey } };
+  }
+
+  private async itemNamed(
+    items: { get(itemId: string): Promise<LocalItem | null> },
+    id: string,
+    kept: readonly HistoryEntry[],
+    names: HistoryNames,
+  ): Promise<{ item: Omit<HistoryItem, 'projectKey'>; names: HistoryNames }> {
     const local = await items.get(id);
     const held = local === null || local.deleting === true ? null : local;
     const own = kept.filter((entry) => entry.item === id).sort(newestFirst);

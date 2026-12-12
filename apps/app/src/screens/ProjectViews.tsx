@@ -19,6 +19,8 @@ import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
 import type { BoardState, ViewAction } from '../stores/board-store';
+import type { HistoryState } from '../stores/history-store';
+import { HistoryButton } from './HistoryPanel';
 import { ProjectFormField } from './ProjectFormField';
 import { RoadmapView } from './RoadmapView';
 import { ColumnPicker, TableGrid } from './TableView';
@@ -577,10 +579,13 @@ export function ViewBar({
   store,
   project,
   columns,
+  historyStore,
 }: {
   store: StoreApi<BoardState>;
   project: Project;
   columns: readonly BoardColumn[];
+  /** The history panel (UC-69): without it, no View history. */
+  historyStore?: StoreApi<HistoryState>;
 }) {
   const views = useStore(store, (state) => state.views);
   const activeView = useStore(store, (state) => state.activeView);
@@ -677,6 +682,13 @@ export function ViewBar({
             Delete view
           </button>
         ) : null}
+        <HistoryButton
+          store={historyStore}
+          subject={{ kind: 'item', id: activeView.id, title: activeView.name }}
+          label={`View history, ${activeView.name}`}
+        >
+          View history
+        </HistoryButton>
       </div>
       {form === 'add' ? (
         <ViewNameForm store={store} label="New view" submit="Add view" view={null} onDone={done('add')} />

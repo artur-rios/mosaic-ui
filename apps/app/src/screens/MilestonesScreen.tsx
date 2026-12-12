@@ -5,6 +5,8 @@ import type { StoreApi } from 'zustand/vanilla';
 
 import { renderMarkdown } from '../editor/render-markdown';
 import type { MilestoneProblem, MilestonesLoadProblem, MilestonesState } from '../stores/milestones-store';
+import type { HistoryState } from '../stores/history-store';
+import { HistoryButton } from './HistoryPanel';
 import { TaskInput } from './TaskForm';
 
 /** What the confirmation of a deletion says (UC-65 AF-02): it goes to the Trash, and leaves its issues for good. */
@@ -175,7 +177,15 @@ function DeleteQuestion({
 }
 
 /** One milestone of the list: its title, state, due date and progress, its description, and what changes it. */
-function MilestoneItem({ store, milestone }: { store: StoreApi<MilestonesState>; milestone: Milestone }) {
+function MilestoneItem({
+  store,
+  milestone,
+  historyStore,
+}: {
+  store: StoreApi<MilestonesState>;
+  milestone: Milestone;
+  historyStore: StoreApi<HistoryState> | undefined;
+}) {
   const saving = useStore(store, (state) => state.saving);
   const problem = useStore(store, (state) => state.problem);
   const setClosed = useStore(store, (state) => state.setClosed);
@@ -255,6 +265,11 @@ function MilestoneItem({ store, milestone }: { store: StoreApi<MilestonesState>;
           >
             Delete
           </button>
+          <HistoryButton
+            store={historyStore}
+            subject={{ kind: 'item', id: milestone.id, title: milestone.title }}
+            label={`History of ${milestone.title}`}
+          />
         </div>
       )}
       {error === undefined ? null : (
@@ -289,9 +304,12 @@ export function MilestonesScreen({
   store,
   projectKey,
   onOpenBoard,
+  historyStore,
 }: {
   store: StoreApi<MilestonesState>;
   projectKey: string;
+  /** The history panel (UC-69): without it, a milestone offers no History. */
+  historyStore?: StoreApi<HistoryState>;
   /** Goes back to the project's board. */
   onOpenBoard?: () => void;
 }) {
@@ -370,7 +388,7 @@ export function MilestonesScreen({
       ) : (
         <ul aria-label="Milestones" className="milestone-list">
           {milestones.map((milestone) => (
-            <MilestoneItem key={milestone.id} store={store} milestone={milestone} />
+            <MilestoneItem key={milestone.id} store={store} milestone={milestone} historyStore={historyStore} />
           ))}
         </ul>
       )}

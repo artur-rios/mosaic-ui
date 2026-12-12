@@ -16,6 +16,8 @@ import {
   InAppReminders,
   InAppSessionAlarm,
   Comments,
+  HistoryReview,
+  VaultTrash,
   ItemHistory,
   joinProjectWorkItems,
   Milestones,
@@ -240,6 +242,11 @@ export interface AppServices {
    * None without a server, as the work items.
    */
   readonly milestones: (() => Milestones) | null;
+  /**
+   * The vault's history (UC-69): an item's history and a device's changes, and undoing a change through the item's own
+   * write path. None without a server, as the work items.
+   */
+  readonly history: (() => HistoryReview) | null;
   /**
    * The projects' views (UC-66): listed, added, renamed, given another type, filtered, sorted, grouped and deleted, the
    * one each project was last shown in kept on this device. None without a server, as the work items.
@@ -605,6 +612,39 @@ export function createAppServices({
           devices: (deviceId) => sync.deviceOf(deviceId),
           ...(vaultHistory === null ? {} : { history: vaultHistory }),
         });
+  // Reviewing and undoing the history (UC-69): an undo goes through each item's own write path, a deletion's through the
+  // Trash, as restoring it there does (UC-51).
+  const vaultReview: HistoryReview | null =
+    sync === null ||
+    vaultHistory === null ||
+    vaultWorkItems === null ||
+    vaultMilestones === null ||
+    vaultProjects === null ||
+    vaultViews === null ||
+    vaultComments === null ||
+    notes === null
+      ? null
+      : new HistoryReview({
+          history: () => vaultHistory,
+          items: syncItems,
+          devices: (deviceId) => sync.deviceOf(deviceId),
+          device: async () => storedSigningDevice(await secureStorage()),
+          keys: projectKeys,
+          targets: () => ({
+            workItems: vaultWorkItems,
+            milestones: vaultMilestones,
+            projects: vaultProjects,
+            views: vaultViews,
+            comments: vaultComments,
+            trash: new VaultTrash({
+              notes,
+              projects: vaultProjects,
+              workItems: vaultWorkItems,
+              milestones: vaultMilestones,
+              ...(vaultEvents === null ? {} : { events: vaultEvents }),
+            }),
+          }),
+        });
   // The dashboard's lists (UC-38), for today on this device's calendar.
   const vaultToday: Today | null =
     vaultWorkItems === null
@@ -795,6 +835,7 @@ export function createAppServices({
     workItems: vaultWorkItems === null ? null : () => vaultWorkItems,
     comments: vaultComments === null ? null : () => vaultComments,
     milestones: vaultMilestones === null ? null : () => vaultMilestones,
+    history: vaultReview === null ? null : () => vaultReview,
     views: vaultViews === null ? null : () => vaultViews,
     today: vaultToday === null ? null : () => vaultToday,
     calendar: vaultCalendar === null ? null : () => vaultCalendar,

@@ -3,9 +3,10 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
-import { createStore } from 'zustand/vanilla';
+import { createStore, type StoreApi } from 'zustand/vanilla';
 
 import type { DevicesState, DevicesStatus } from '../stores/devices-store';
+import { createHistoryStore, type HistoryState } from '../stores/history-store';
 import type { SignOutState } from '../stores/sign-out-store';
 import { DevicesScreen } from './DevicesScreen';
 import { CHANGE_PASSPHRASE_PATH, DEVICES_PATH } from './paths';
@@ -48,7 +49,7 @@ function listed(change: Partial<Extract<DevicesStatus, { state: 'listed' }>> = {
 }
 
 /** The screen over a store fixed at `status`, its actions recorded. */
-function show(status: DevicesStatus) {
+function show(status: DevicesStatus, historyStore?: StoreApi<HistoryState>) {
   const actions = {
     load: vi.fn<() => Promise<void>>(() => Promise.resolve()),
     askToRemove: vi.fn<(device: AccountDevice) => void>(),
@@ -68,7 +69,12 @@ function show(status: DevicesStatus) {
   }));
   const router = createMemoryRouter(
     [
-      { path: DEVICES_PATH, element: <DevicesScreen store={store} signOut={signOut} /> },
+      {
+        path: DEVICES_PATH,
+        element: (
+          <DevicesScreen store={store} signOut={signOut} {...(historyStore === undefined ? {} : { historyStore })} />
+        ),
+      },
       { path: CHANGE_PASSPHRASE_PATH, element: <h1>Change the vault passphrase</h1> },
     ],
     { initialEntries: [DEVICES_PATH] },
@@ -82,6 +88,32 @@ function item(name: string) {
 }
 
 describe('DevicesScreen', () => {
+  it("given the history, when a device's Changes by this device is pressed, then the panel opens on its changes (UC-69)", async () => {
+    // Arrange
+    const deviceChanges = vi.fn(() => Promise.resolve({ entries: [], more: false }));
+    const history = createHistoryStore({
+      history: () => ({ deviceChanges }) as never,
+      projects: null,
+      sync: null,
+    });
+    show(listed(), history);
+
+    // Act
+    await userEvent.click(item('Claude').getByRole('button', { name: 'Changes by this device, Claude' }));
+
+    // Assert
+    expect(history.getState().subject).toEqual({ kind: 'device', id: 'agent', name: 'Claude' });
+    expect(deviceChanges).toHaveBeenCalledWith('agent', { limit: 50 });
+  });
+
+  it('given no history, when shown, then no device offers its changes', () => {
+    // Act
+    show(listed());
+
+    // Assert
+    expect(screen.queryByRole('button', { name: /^Changes by this device/u })).toBeNull();
+  });
+
   it('given the screen opened, when shown, then it reads the devices', () => {
     // Act
     const { load } = show({ state: 'loading' });
