@@ -804,7 +804,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   that an issue is closed, with a reason, exactly while in the last column. The CLI gains `mosaic issue close <issue>
 [--not-planned]` and `mosaic issue reopen <issue>` (`--json`: `{"issue","action","changed","from","synced"}`);
   `issue show` and `task list` show its state, `task done` closes an issue as completed, and every task's JSON gains
-  `closeReason`. A milestone's progress comes with UC-65.
+  `closeReason`. The calendar, in the app and in `mosaic calendar` (whose JSON gains `closeReason`), shows a closed
+  issue as closed with its reason, never done, and adding a closed issue to today says it is closed. A milestone's
+  progress comes with UC-65.
 - Restoring an issue from the Trash (UC-51 AF-04, AF-05): it goes back to its issue project, never to the Inbox. Its
   issue project in the Trash comes back with it, and the issue keeps its number; its project gone for good, the Trash
   asks for the issue project it goes into, where the next sync numbers it, and with no issue project left it says so
