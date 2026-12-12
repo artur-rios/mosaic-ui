@@ -819,6 +819,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `mosaic issue comment edit <comment>` (`{"comment","changed","synced"}`) and `delete <comment>`
   (`{"comment","synced"}`), which asks at a terminal and needs `--yes` otherwise; an agent device's change to another
   device's comment exits 8.
+- Managing milestones (UC-65): an issue project's board leads to its milestones, each with its state, due date,
+  Markdown description and progress, closed issues of all its issues, or "No issues"; they are created, edited,
+  closed and reopened whatever their issues, a title another milestone of the project has, ignoring case, refused under
+  the field, and deleted to the Trash once confirmed, cleared from their issues, and restored on none of them. A
+  milestone is a record of its own in the issue project, encrypted with its key, with its history; two devices that made
+  one title offline keep both, the newer numbered. The issue form and an issue's detail pick its milestone among its
+  project's open ones, its card shows it, and an issue moved to another project leaves it behind. A project's deletion
+  moves or trashes its milestones with its issues. The dashboard lists the open milestones due today or overdue with
+  their open issues. An agent device manages its projects' milestones but cannot delete one, and other devices reject
+  an agent device's deletion. The CLI gains `mosaic milestone list|create|edit|close|reopen|delete <project>`, with
+  `--json`, `--milestone` and `--no-milestone` on `mosaic issue create` and `edit`, milestones in `mosaic trash` and a
+  `milestones` key in `mosaic today --json`. Restoring a task or an issue from the Trash now records a history entry.
 - Restoring an issue from the Trash (UC-51 AF-04, AF-05): it goes back to its issue project, never to the Inbox. Its
   issue project in the Trash comes back with it, and the issue keeps its number; its project gone for good, the Trash
   asks for the issue project it goes into, where the next sync numbers it, and with no issue project left it says so

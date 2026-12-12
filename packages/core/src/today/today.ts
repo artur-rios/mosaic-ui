@@ -3,13 +3,15 @@ import type { PinnedNote } from '../notes/note-pins';
 import type { RecentNote } from '../notes/recent-notes';
 import { systemClock, type Clock } from '../platform/clock';
 import { localDate } from '../projects/recurrence';
+import type { DueMilestone } from '../projects/milestones';
 import type { DueTask, PlannedTask, SuggestedTask } from '../projects/work-items';
 
 // The Today dashboard (UC-38): what the app opens on and `mosaic today` prints, read here once for both. Each list is a
 // section of its own, side by side, so the use cases after UC-38 each add theirs beside the others:
 //
-//   due          the open work items due today or overdue (FR-TD-02); UC-61 and UC-65 add the open issues of the
-//                milestones due today or overdue, in a section of their own
+//   due          the open work items due today or overdue (FR-TD-02)
+//   milestones   the open milestones due today or overdue, each with its open issues not on `due` already (FR-TD-02,
+//                UC-65, the owner's decision of 2026-12-12 that only open milestones count)
 //   planned      the open work items planned for today or an earlier day, those due left to `due` (UC-39, FR-TD-03)
 //   suggestions  open work items to add to today: started, or due within 7 days (UC-39 step 1)
 //   recentNotes  the notes changed most recently on any device (FR-TD-07)
@@ -26,6 +28,8 @@ export interface TodayView {
   date: string;
   /** The open work items due today or overdue, overdue first (WorkItems.dueBy). */
   due: DueTask[];
+  /** The open milestones due today or overdue with their open issues not due already, overdue first (Milestones.dueBy). */
+  milestones: DueMilestone[];
   /** The open work items planned for today or an earlier day, not due, the oldest plan first (WorkItems.plannedBy). */
   planned: PlannedTask[];
   /** Open work items to add to today, 8 at most (WorkItems.suggestedFor). */
@@ -42,6 +46,8 @@ export interface TodayOptions {
     plannedBy(today: string): Promise<PlannedTask[]>;
     suggestedFor(today: string): Promise<SuggestedTask[]>;
   };
+  /** The projects' milestones (UC-65); none listed when absent. */
+  milestones?: () => { dueBy(today: string): Promise<DueMilestone[]> };
   /** The vault's notes; null where there are none to read. */
   notes: (() => { recentNotes(): Promise<RecentNote[]>; pinnedNotes(): Promise<PinnedNote[]> }) | null;
   /** Whether this is a full device: an agent device reads no notes (§7). */
@@ -66,12 +72,14 @@ export class Today {
     const date = localDate(this.clock.now(), this.options.timeZone);
     const workItems = this.options.workItems();
     const due = await workItems.dueBy(date);
+    const milestones = (await this.options.milestones?.().dueBy(date)) ?? [];
     const planned = await workItems.plannedBy(date);
     const suggestions = await workItems.suggestedFor(date);
     const notes = readsNotes ? (this.options.notes?.() ?? null) : null;
     return {
       date,
       due,
+      milestones,
       planned,
       suggestions,
       recentNotes: notes === null ? null : await notes.recentNotes(),

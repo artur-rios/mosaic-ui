@@ -4,6 +4,7 @@ import { AgentDeviceRefusedError } from '../accounts/errors';
 import type { PinnedNote } from '../notes/note-pins';
 import { VaultLockedError } from '../pairing/errors';
 import type { RecentNote } from '../notes/recent-notes';
+import type { DueMilestone } from '../projects/milestones';
 import type { Project } from '../projects/projects';
 import type { DueTask, PlannedTask, SuggestedTask, Task } from '../projects/work-items';
 import { FakeClock } from '../testing/fake-clock';
@@ -79,11 +80,33 @@ describe('Today (UC-38, UC-39)', () => {
     expect(day).toEqual({
       date: '2026-12-08',
       due: [due('Late', '2026-12-01', true), due('Now', '2026-12-08', false)],
+      milestones: [],
       planned: [planned('Earlier', '2026-12-07', true), planned('Planned', '2026-12-08', false)],
       suggestions: [suggested('Started', '2026-12-01')],
       recentNotes: RECENT,
       pinnedNotes: PINNED,
     });
+  });
+
+  it('given the projects’ milestones, when the day is read, then the milestones due by that day are a section of their own (UC-65, FR-TD-02)', async () => {
+    // Arrange
+    const days: string[] = [];
+    const listed = [{ overdue: true }] as unknown as DueMilestone[];
+    const { base } = options({
+      milestones: () => ({
+        dueBy: (today: string) => {
+          days.push(today);
+          return Promise.resolve(listed);
+        },
+      }),
+    });
+
+    // Act
+    const day = await new Today(base).read();
+
+    // Assert
+    expect(days).toEqual(['2026-12-08']);
+    expect(day.milestones).toBe(listed);
   });
 
   it('given a device whose calendar is already the next day, when the day is read, then the due tasks are those of its day', async () => {

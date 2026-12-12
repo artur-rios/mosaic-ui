@@ -208,6 +208,7 @@ describe('mosaic task show (UC-33 step 1)', () => {
       number: null,
       reference: null,
       closeReason: null,
+      milestone: null,
     };
 
     // Act & Assert

@@ -66,6 +66,7 @@ import {
   changeRecord,
   DELETION_MARK,
   ISSUE_COUNTER_KIND,
+  MILESTONE_KIND,
   PROJECT_KIND,
   readBoardColumnRecord,
   readBoardColumnTimes,
@@ -433,11 +434,12 @@ export class Projects {
         groups.set(item.itemId, { item, record, members: [], workItems: [] });
       }
     }
-    for (const kind of [...MEMBER_KINDS, WORK_ITEM_KIND]) {
+    // A project's work items and milestones (UC-65) go to the Trash with it, and come back with it, alike.
+    for (const kind of [...MEMBER_KINDS, WORK_ITEM_KIND, MILESTONE_KIND]) {
       for (const item of await items.ofKind(kind)) {
         const project = item.deleting === true ? null : readRecordProject(item.body);
         const group = project === null ? undefined : groups.get(project);
-        (kind === WORK_ITEM_KIND ? group?.workItems : group?.members)?.push(item);
+        (kind === WORK_ITEM_KIND || kind === MILESTONE_KIND ? group?.workItems : group?.members)?.push(item);
       }
     }
     return groups;
@@ -687,7 +689,11 @@ export class Projects {
    * projects at a time.
    */
   settle(): Promise<number> {
-    return this.oneAtATime(() => this.settleNow());
+    return this.oneAtATime(async () => {
+      const changed = await this.settleNow();
+      // Then the titles two devices gave the milestones of a project (UC-65), once the projects are as they settle.
+      return changed + ((await this.projectWorkItems.settle?.()) ?? 0);
+    });
   }
 
   private async settleNow(): Promise<number> {
@@ -1025,6 +1031,7 @@ export class Projects {
    */
   async trashEntries(): Promise<TrashEntry[]> {
     const entries: TrashEntry[] = [];
+    const items = await this.options.items();
     for (const group of (await this.groups()).values()) {
       const { item, record } = group;
       if (item.trashedAt === null || record.inbox) {
@@ -1034,6 +1041,11 @@ export class Projects {
       const at = trashedAt.getTime();
       const members = group.members.filter((member) => member.trashedAt?.getTime() === at);
       const work = await this.projectWorkItems.trashedWith(item.itemId, trashedAt);
+      // Its work items and its milestones (UC-65), each by its own kind.
+      const kinds = new Map<string, string>();
+      for (const id of work) {
+        kinds.set(id, (await items.get(id))?.kind ?? WORK_ITEM_KIND);
+      }
       const listed = (itemId: string, kind: string) => ({ itemId, kind, path: record.name });
       entries.push({
         id: item.itemId,
@@ -1044,10 +1056,14 @@ export class Projects {
         folders: [],
         items: [
           ...members.map((member) => listed(member.itemId, member.kind)),
-          ...work.map((id) => listed(id, WORK_ITEM_KIND)),
+          ...work.map((id) => listed(id, kinds.get(id) ?? WORK_ITEM_KIND)),
           listed(item.itemId, PROJECT_KIND),
         ],
-        project: { kind: record.kind, key: record.key, workItems: work.length },
+        project: {
+          kind: record.kind,
+          key: record.key,
+          workItems: work.filter((id) => kinds.get(id) === WORK_ITEM_KIND).length,
+        },
       });
     }
     return entries.sort(

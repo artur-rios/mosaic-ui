@@ -33,6 +33,7 @@ const VIEW: TodayView = {
   suggestions: [],
   recentNotes: [],
   pinnedNotes: [],
+  milestones: [],
 };
 
 function show({ view = VIEW, available = true }: { view?: TodayView | null; available?: boolean } = {}) {

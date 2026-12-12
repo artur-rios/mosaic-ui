@@ -1,4 +1,4 @@
-import type { PinnedNote, RecentNote, Task, TodayView } from '@mosaic/core';
+import type { DueMilestone, Milestone, PinnedNote, RecentNote, Task, TodayView } from '@mosaic/core';
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
@@ -57,6 +57,7 @@ const VIEW: TodayView = {
   ],
   recentNotes: RECENT,
   pinnedNotes: PINNED,
+  milestones: [],
 };
 
 function show({
@@ -108,6 +109,7 @@ function show({
         ),
       },
       { path: `${PROJECTS_PATH}/:key`, element: <h1>Board</h1> },
+      { path: `${PROJECTS_PATH}/:key/milestones`, element: <h1>Milestones</h1> },
       { path: PROJECTS_PATH, element: <h1>Projects</h1> },
       { path: DRAWINGS_PATH, element: <h1>Drawings</h1> },
       { path: CALENDAR_PATH, element: <h1>Calendar</h1> },
@@ -454,5 +456,71 @@ describe('TodayScreen (UC-38)', () => {
     // Assert
     expect(stopWatching).toHaveBeenCalledTimes(1);
     expect(checkDay).not.toHaveBeenCalled();
+  });
+});
+
+describe('TodayScreen’s milestones due (UC-65, FR-TD-02)', () => {
+  const APP = { ...INBOX, id: 'p3', kind: 'Issue' as const, name: 'Mosaic app', key: 'app', inbox: false };
+  function milestone(id: string, title: string, dueDate: string, closed: number, total: number): Milestone {
+    return {
+      id,
+      projectId: APP.id,
+      title,
+      description: null,
+      dueDate,
+      closed: false,
+      closedAt: null,
+      createdAt: 0,
+      progress: { closed, total },
+    };
+  }
+  function issue(id: string, title: string, number: number | null): Task {
+    return { ...task(id, title, null), kind: 'Issue', number };
+  }
+  const MILESTONES: DueMilestone[] = [
+    {
+      milestone: milestone('m1', 'Beta', '2026-12-01', 1, 3),
+      project: APP,
+      overdue: true,
+      issues: [issue('i1', 'Fix the login', 12), issue('i2', 'Dark mode', null)],
+    },
+    {
+      milestone: milestone('m2', 'Launch', '2026-12-08', 0, 1),
+      project: APP,
+      overdue: false,
+      issues: [issue('i3', 'Notes', 3)],
+    },
+  ];
+
+  it('given open milestones due today and overdue, when shown, then each is listed with its project, the overdue said, its progress and its open issues', () => {
+    // Act
+    show({ view: { ...VIEW, milestones: MILESTONES } });
+
+    // Assert
+    const section = screen.getByRole('region', { name: 'Milestones due' });
+    const beta = within(section).getByRole('link', {
+      name: 'Milestone Beta, Mosaic app, Overdue, due 2026-12-01, 1 of 3 issues closed',
+    });
+    expect(beta.getAttribute('href')).toBe('/projects/app/milestones');
+    expect(
+      within(section).getByRole('link', { name: 'Milestone Launch, Mosaic app, due 2026-12-08, 0 of 1 issue closed' }),
+    ).toBeTruthy();
+    const issues = within(section).getByRole('list', { name: 'Open issues of Beta' });
+    expect(
+      within(issues)
+        .getAllByRole('link')
+        .map((link) => [link.getAttribute('aria-label'), link.getAttribute('href')]),
+    ).toEqual([
+      ['Fix the login, app#12', projectTaskPathOf('app', 'i1')],
+      ['Dark mode, Draft — no number yet', projectTaskPathOf('app', 'i2')],
+    ]);
+  });
+
+  it('given no milestone due, when shown, then the dashboard has no milestones section', () => {
+    // Act
+    show();
+
+    // Assert
+    expect(screen.queryByRole('region', { name: 'Milestones due' })).toBeNull();
   });
 });

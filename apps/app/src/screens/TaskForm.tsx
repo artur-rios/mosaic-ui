@@ -7,6 +7,7 @@ import {
   type Recurrence,
   type Task,
   type TaskField,
+  type TaskMilestone,
 } from '@mosaic/core';
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { useStore } from 'zustand';
@@ -149,6 +150,66 @@ export function ProjectPicker({
   );
 }
 
+/** A milestone as the pickers name it (UC-65): its title, said closed when it is. */
+export function milestoneText(milestone: Pick<TaskMilestone, 'title' | 'closed'>): string {
+  return milestone.closed ? `${milestone.title} (closed)` : milestone.title;
+}
+
+/**
+ * An issue's milestone (UC-65, FR-IS-08): none, or one of its project's milestones `choices` lists, its open ones and its
+ * own when closed; until they are read, or with `disabled` and `hint` saying why, the one picked alone.
+ */
+export function MilestonePicker({
+  choices,
+  value,
+  error,
+  disabled = false,
+  hint,
+  onChange,
+}: {
+  choices: readonly TaskMilestone[] | null;
+  value: string;
+  error: string | undefined;
+  disabled?: boolean;
+  hint?: string;
+  onChange: (value: string) => void;
+}) {
+  const id = useId();
+  const described = [...(error === undefined ? [] : [`${id}-error`]), ...(hint === undefined ? [] : [`${id}-hint`])];
+  return (
+    <div className="field">
+      <label htmlFor={id}>Milestone</label>
+      <select
+        id={id}
+        value={value}
+        disabled={disabled || choices === null}
+        aria-invalid={error === undefined ? undefined : true}
+        aria-describedby={described.length === 0 ? undefined : described.join(' ')}
+        onChange={(event) => {
+          onChange(event.target.value);
+        }}
+      >
+        <option value="">No milestone</option>
+        {(choices ?? []).map((milestone) => (
+          <option key={milestone.id} value={milestone.id}>
+            {milestoneText(milestone)}
+          </option>
+        ))}
+      </select>
+      {error === undefined ? null : (
+        <p id={`${id}-error`} className="field-error">
+          {error}
+        </p>
+      )}
+      {hint === undefined ? null : (
+        <p id={`${id}-hint`} className="field-hint">
+          {hint}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** The lines of a text area, each trimmed, the empty ones left out. */
 export function linesOf(text: string): string[] {
   return text
@@ -198,7 +259,10 @@ export function TaskForm({
   const clear = useStore(store, (state) => state.clear);
   const choices = useStore(store, (state) => state.choices);
   const loadChoices = useStore(store, (state) => state.loadChoices);
+  const milestoneChoices = useStore(store, (state) => state.milestoneChoices);
+  const loadMilestones = useStore(store, (state) => state.loadMilestones);
   const [picked, setPicked] = useState(project ?? '');
+  const [milestone, setMilestone] = useState('');
   const [title, setTitle] = useState(initial?.title ?? '');
   const [description, setDescription] = useState(initial?.description ?? '');
   const [startDate, setStartDate] = useState('');
@@ -217,6 +281,12 @@ export function TaskForm({
   const shown = choices === null || choices.some((choice) => choice.id === picked) ? picked : inbox;
   const issue = (choices === null ? projectKind : choices.find((choice) => choice.id === shown)?.kind) === 'Issue';
   const noun = issue ? 'issue' : 'task';
+  // An issue's milestone is one of its project's (UC-65): read again as another project is picked.
+  useEffect(() => {
+    void loadMilestones(issue ? shown : null);
+  }, [loadMilestones, issue, shown]);
+  // One picked in another project before is not offered here.
+  const pickedMilestone = milestoneChoices?.some((choice) => choice.id === milestone) === true ? milestone : '';
 
   const input = (): CreateTask => ({
     ...(shown === '' ? {} : { project: shown }),
@@ -229,6 +299,7 @@ export function TaskForm({
     estimate: estimateOf(estimate),
     links: linesOf(links),
     subtasks: linesOf(subtasks),
+    ...(issue && pickedMilestone !== '' ? { milestone: pickedMilestone } : {}),
   });
   const errorOf = (field: TaskField) => (problem?.field === field ? problem.message : undefined);
 
@@ -276,6 +347,14 @@ export function TaskForm({
         error={errorOf('tags')}
         onChange={setTags}
       />
+      {issue ? (
+        <MilestonePicker
+          choices={milestoneChoices}
+          value={pickedMilestone}
+          error={errorOf('milestone')}
+          onChange={setMilestone}
+        />
+      ) : null}
       <TaskInput
         label="Estimate"
         hint="Pomodoro sessions."
@@ -539,6 +618,9 @@ export function TaskCard({
         </p>
       ) : null}
       {due === null ? null : <p className="task-card-detail">Due {due}</p>}
+      {task.milestone === null ? null : (
+        <p className="task-card-detail">{`Milestone ${milestoneText(task.milestone)}`}</p>
+      )}
       {today === undefined || onSetPlanned === undefined ? null : (
         <TodayAction task={task} today={today} busy={planBusy} onSetPlanned={onSetPlanned} />
       )}

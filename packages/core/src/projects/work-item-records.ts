@@ -47,6 +47,13 @@ import { readRecurrence, type Recurrence } from './recurrence';
 //                 record closed before issues had reasons: read as null, and settled to 'Completed'. Only an issue has
 //                 the field; a task's record never holds it
 //
+//   milestone     an issue's milestone (UC-65, FR-IS-08, §4.11 MilestoneId): a milestone of its project, by its item id,
+//                 or null for none. Moved to another issue project, an issue leaves its milestone behind, as it belongs
+//                 to the old project (null), unless its project's deletion moves the milestones with it (UC-31); deleting
+//                 the milestone clears it (FR-IS-11). One naming a milestone in the Trash, gone, or of another project,
+//                 which two devices' changes can leave, is read as naming none (milestones.ts). Absent in a record written
+//                 before issues had milestones. Only an issue has the field; a task's record never holds it
+//
 // What a device adds or takes away of a list, on two devices at once, must survive the merge, so each entry of its lists
 // is a field of its own rather than one field holding the list:
 //
@@ -62,7 +69,7 @@ import { readRecurrence, type Recurrence } from './recurrence';
 // Two devices adding lines, ticking one and rewording another, or linking two notes, keep every change; a line removed on
 // one device and changed later on another comes back, as a change wins over a deletion (FR-SY-27).
 //
-// The fields of later use cases go in the same record: an issue's milestone (UC-65). A project's deletion writes its mark, `deletedAt` (project-records.ts).
+// A project's deletion writes its mark, `deletedAt` (project-records.ts).
 
 export type WorkItemKind = 'Task' | 'Issue';
 
@@ -111,6 +118,8 @@ export interface WorkItemRecord {
   number: number | null;
   /** Why an issue was closed, set while it is closed (UC-63); null while it is open, and for a task. */
   closeReason: CloseReason | null;
+  /** An issue's milestone, by its item id (UC-65); null for none, and for a task. */
+  milestone: string | null;
 }
 
 const TAG = 'tag:';
@@ -169,6 +178,7 @@ export function workItemValues(record: WorkItemRecord): Record<string, unknown> 
   if (record.kind === 'Issue') {
     values.number = record.number;
     values.closeReason = record.closeReason;
+    values.milestone = record.milestone;
   }
   for (const tag of record.tags) {
     values[tagField(tag)] = tag;
@@ -250,7 +260,7 @@ export function readWorkItemRecord(body: Uint8Array): WorkItemRecord | null {
     }
   }
   subtasks.sort((a, b) => a.position - b.position || byText(a.id, b.id));
-  const { estimate, completedAt, number, numberedIn, closeReason } = values;
+  const { estimate, completedAt, number, numberedIn, closeReason, milestone } = values;
   const numbered =
     kind === 'Issue' &&
     Number.isSafeInteger(number) &&
@@ -278,5 +288,6 @@ export function readWorkItemRecord(body: Uint8Array): WorkItemRecord | null {
     number: numbered ? (number as number) : null,
     closeReason:
       kind === 'Issue' && CLOSE_REASONS.includes(closeReason as CloseReason) ? (closeReason as CloseReason) : null,
+    milestone: kind === 'Issue' && isText(milestone) ? milestone : null,
   };
 }

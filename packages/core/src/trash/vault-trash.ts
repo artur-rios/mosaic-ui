@@ -1,6 +1,7 @@
 import type { Events } from '../calendar/events';
 import type { DeletedPermanently, Notes } from '../notes/notes';
 import type { RestoredFromTrash } from '../notes/organize';
+import type { Milestones } from '../projects/milestones';
 import type { Projects } from '../projects/projects';
 import type { WorkItems } from '../projects/work-items';
 import { findTrashEntry, TrashProjectNotNeededError, type TrashEntry } from './trash';
@@ -11,7 +12,8 @@ import { findTrashEntry, TrashProjectNotNeededError, type TrashEntry } from './t
 // project by its name, a task or an event by its title), and restored or deleted permanently by what keeps it: a project
 // by Projects, which restores its columns, views and counter with it, a task or an issue by WorkItems, which finds it
 // its place, an event by Events, anything else by Notes. An issue whose issue project is in the Trash brings that project
-// back first (UC-51 AF-04); one whose project is gone for good goes into an issue project picked (AF-05).
+// back first (UC-51 AF-04); one whose project is gone for good goes into an issue project picked (AF-05). A milestone
+// deleted on its own (UC-65) is restored by Milestones, its issue project the same way.
 
 export interface VaultTrashOptions {
   notes: Pick<Notes, 'trashEntries' | 'restore' | 'deletePermanently'>;
@@ -21,13 +23,18 @@ export interface VaultTrashOptions {
   workItems?: Pick<WorkItems, 'trashEntries' | 'restoreFromTrash' | 'deleteFromTrash'> | null;
   /** The calendar's events, which the Trash holds when deleted (UC-41 AF-02); absent or null without them. */
   events?: Pick<Events, 'trashEntries' | 'restoreFromTrash' | 'deleteFromTrash'> | null;
+  /** The projects' milestones, deleted on their own (UC-65 AF-02); absent or null without them. */
+  milestones?: Pick<Milestones, 'trashEntries' | 'restoreFromTrash' | 'deleteFromTrash'> | null;
 }
 
 function byLatest(a: TrashEntry, b: TrashEntry): number {
   return b.trashedAt.getTime() - a.trashedAt.getTime() || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
 }
 
-/** How an entry is restored (UC-51): `project`, the issue project an issue whose own is gone for good goes into (AF-05). */
+/**
+ * How an entry is restored (UC-51): `project`, the issue project an issue or a milestone whose own is gone for good goes
+ * into (AF-05).
+ */
 export interface RestoreOptions {
   project?: string;
 }
@@ -42,7 +49,8 @@ export class VaultTrash {
     const projects = (await this.options.projects?.trashEntries()) ?? [];
     const tasks = (await this.options.workItems?.trashEntries()) ?? [];
     const events = (await this.options.events?.trashEntries()) ?? [];
-    return [...notes, ...projects, ...tasks, ...events].sort(byLatest);
+    const milestones = (await this.options.milestones?.trashEntries()) ?? [];
+    return [...notes, ...projects, ...tasks, ...events, ...milestones].sort(byLatest);
   }
 
   /**
@@ -54,8 +62,33 @@ export class VaultTrash {
    */
   async restore(given: string, options: RestoreOptions = {}): Promise<RestoredFromTrash> {
     const entry = findTrashEntry(await this.trashEntries(), given);
-    if (options.project !== undefined && entry.task?.needsProject !== true) {
+    if (options.project !== undefined && entry.task?.needsProject !== true && entry.milestone?.needsProject !== true) {
       throw new TrashProjectNotNeededError();
+    }
+    const milestones = this.options.milestones ?? null;
+    if (entry.milestone !== undefined && milestones !== null) {
+      const own = entry.milestone.project;
+      const projectRestored = entry.milestone.withProject && own !== null && this.options.projects !== null;
+      if (projectRestored) {
+        await this.options.projects?.restoreFromTrash(own.id);
+      }
+      const restored = await milestones.restoreFromTrash(entry.id, options.project);
+      const { project } = restored;
+      return {
+        id: entry.id,
+        kind: entry.kind,
+        from: entry.path,
+        path: restored.milestone.title,
+        trashedAt: restored.trashedAt,
+        files: [],
+        folders: [],
+        renamed: [],
+        milestone: {
+          project: { id: project.id, name: project.name, key: project.key },
+          projectRestored,
+          moved: restored.moved,
+        },
+      };
     }
     const events = this.options.events ?? null;
     if (entry.event !== undefined && events !== null) {
@@ -139,6 +172,10 @@ export class VaultTrash {
     const workItems = this.options.workItems ?? null;
     if (entry.task !== undefined && workItems !== null) {
       return workItems.deleteFromTrash(entry.id);
+    }
+    const milestones = this.options.milestones ?? null;
+    if (entry.milestone !== undefined && milestones !== null) {
+      return milestones.deleteFromTrash(entry.id);
     }
     return entry.project === undefined || this.options.projects === null
       ? this.options.notes.deletePermanently(entry.id)

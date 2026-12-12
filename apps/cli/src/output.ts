@@ -167,6 +167,18 @@ const CODE_EXIT: Readonly<Record<string, number>> = {
   'comment-body-too-long': EXIT_CODES.usage,
   'comment-not-found': EXIT_CODES.usage,
   'comment-ambiguous': EXIT_CODES.usage,
+  // A milestone's title missing, too long or taken (UC-65 AF-01), its date or project wrong, or none with that title or
+  // id; an issue's milestone of another project, closed, or on a task (FR-IS-08).
+  'milestone-title-required': EXIT_CODES.usage,
+  'milestone-title-too-long': EXIT_CODES.usage,
+  'milestone-title-taken': EXIT_CODES.usage,
+  'milestone-date-invalid': EXIT_CODES.usage,
+  'milestone-project-not-issue': EXIT_CODES.usage,
+  'milestone-not-found': EXIT_CODES.usage,
+  'milestone-ambiguous': EXIT_CODES.usage,
+  'milestone-other-project': EXIT_CODES.usage,
+  'milestone-closed': EXIT_CODES.usage,
+  'task-milestone-not-issue': EXIT_CODES.usage,
   'task-inbox-not-found': EXIT_CODES.usage,
   'task-not-found': EXIT_CODES.usage,
   'task-ambiguous': EXIT_CODES.usage,

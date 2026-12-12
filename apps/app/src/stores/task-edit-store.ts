@@ -7,11 +7,13 @@ import {
   VaultLockedError,
   type CloseReason,
   type EditTask,
+  type Milestones,
   type Notes,
   type Project,
   type Projects,
   type Recurrence,
   type Task,
+  type TaskMilestone,
   type WorkItems,
 } from '@mosaic/core';
 import { createStore, type StoreApi } from 'zustand/vanilla';
@@ -46,6 +48,11 @@ export interface TaskEditState {
    * issue to an issue project (UC-62, FR-IS-06); null unread.
    */
   choices: Project[] | null;
+  /**
+   * The milestones the issue open can be given (UC-65, FR-IS-08): its project's open ones, and its own when closed, which
+   * stays; null unread, and for a task.
+   */
+  milestoneChoices: TaskMilestone[] | null;
   /** Opens the task `id`, and reads the projects it can move to. */
   open: (id: string) => Promise<void>;
   /**
@@ -106,6 +113,8 @@ export interface TaskEditStoreOptions {
   onNoteCreated?: () => void;
   /** The completed focus sessions of each work item (UC-47): PomodoroSessions.focusCounts; none without Pomodoro. */
   focusCounts?: (() => Promise<ReadonlyMap<string, number>>) | null;
+  /** The issue projects' milestones, to pick an issue's from (UC-65); none to pick from without them. */
+  milestones?: (() => Milestones) | null;
 }
 
 const EDITING = {
@@ -141,7 +150,23 @@ export function createTaskEditStore({
   onDeleted,
   onNoteCreated,
   focusCounts = null,
+  milestones = null,
 }: TaskEditStoreOptions): StoreApi<TaskEditState> {
+  /** The milestones `task` can be given: its project's open ones, and its own, closed, which stays (UC-65). */
+  async function milestonesOf(task: Task): Promise<TaskMilestone[] | null> {
+    if (task.kind !== 'Issue' || milestones === null) {
+      return null;
+    }
+    const listed = await milestones()
+      .list(task.projectId)
+      .catch(() => null);
+    return (
+      listed
+        ?.filter((each) => !each.closed || each.id === task.milestone?.id)
+        .map(({ id, title, closed }) => ({ id, title, closed })) ?? null
+    );
+  }
+
   // Readings overlap a change being saved: only the latest one started may show, and closing outdates them all.
   let readings = 0;
 
@@ -172,11 +197,18 @@ export function createTaskEditStore({
       const place = task === null ? null : await placeOf(task);
       // A device that cannot count them shows the estimate alone.
       const counts = task === null || focusCounts === null ? null : await focusCounts().catch(() => null);
+      const milestoneChoices = task === null ? null : await milestonesOf(task);
       if (reading === readings) {
         store.setState(
           task === null
-            ? { task: null, place: null, focusCount: null, gone: true }
-            : { task, place, focusCount: counts === null ? null : (counts.get(task.id) ?? 0), gone: false },
+            ? { task: null, place: null, focusCount: null, gone: true, milestoneChoices: null }
+            : {
+                task,
+                place,
+                focusCount: counts === null ? null : (counts.get(task.id) ?? 0),
+                gone: false,
+                milestoneChoices,
+              },
         );
       }
     } catch (error) {
@@ -197,7 +229,7 @@ export function createTaskEditStore({
       readings += 1;
       try {
         const task = await work(workItems(), id);
-        set({ task, place: await placeOf(task) });
+        set({ task, place: await placeOf(task), milestoneChoices: await milestonesOf(task) });
         onChanged?.(task);
         return task;
       } catch (error) {
@@ -222,6 +254,7 @@ export function createTaskEditStore({
       problem: null,
       missingNote: null,
       choices: null,
+      milestoneChoices: null,
 
       async open(id) {
         set({
@@ -232,6 +265,7 @@ export function createTaskEditStore({
           deleted: null,
           problem: null,
           missingNote: null,
+          milestoneChoices: null,
         });
         if (projects !== null) {
           // The list holds no project in the Trash, and puts the Inbox first, then the others by name.
@@ -337,6 +371,7 @@ export function createTaskEditStore({
           deleted: null,
           problem: null,
           missingNote: null,
+          milestoneChoices: null,
         });
       },
     };

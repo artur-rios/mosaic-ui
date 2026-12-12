@@ -28,6 +28,7 @@ function viewOn(date: string): TodayView {
     suggestions: [],
     recentNotes: [],
     pinnedNotes: [],
+    milestones: [],
   };
 }
 

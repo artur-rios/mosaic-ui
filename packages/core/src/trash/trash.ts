@@ -22,9 +22,9 @@ const DAY_MS = 86_400_000;
 /**
  * The kinds `trashEntries` lists: the vault's files and folders. A project and its records are listed by
  * Projects.trashEntries, one entry each (UC-31), a task deleted on its own by WorkItems.trashEntries (UC-33), an event by
- * Events.trashEntries (UC-41), and the vault's Trash holds them all (VaultTrash). Other records join as their features
- * come (milestones: UC-65), each with how its restore finds its place (AF-04, AF-05); an issue is a work item, its
- * issue project restored with it or one picked. A note's pin (UC-24) never is, released with its note and purged with
+ * Events.trashEntries (UC-41), a milestone deleted on its own by Milestones.trashEntries (UC-65), and the vault's Trash
+ * holds them all (VaultTrash). An issue or a milestone has its issue project restored with it, or one picked (AF-04,
+ * AF-05). A note's pin (UC-24) never is, released with its note and purged with
  * it.
  */
 export const TRASH_LISTED_KINDS: ReadonlySet<string> = new Set([...VAULT_FILE_KINDS, FOLDER_KIND]);
@@ -50,6 +50,17 @@ export interface TrashedTask {
   /** An issue whose issue project is in the Trash: restoring it restores the project with it (AF-04). */
   withProject: boolean;
   /** An issue whose issue project is gone for good: it is restored into an issue project picked (AF-05). */
+  needsProject: boolean;
+}
+
+/**
+ * What a milestone's entry of the Trash says of it (UC-65 with UC-51 AF-04, AF-05): the issue project it was in, while
+ * this device holds that project's record, in the Trash or not; whether that project is in the Trash and comes back with
+ * it (AF-04), or is gone for good, so it needs an issue project picked to go into (AF-05).
+ */
+export interface TrashedMilestone {
+  project: { id: string; name: string; key: string } | null;
+  withProject: boolean;
   needsProject: boolean;
 }
 
@@ -84,6 +95,8 @@ export interface TrashEntry {
   task?: TrashedTask;
   /** Set for an event (kind `event`, UC-41), whose path is its title. */
   event?: TrashedEvent;
+  /** Set for a milestone deleted on its own (kind `milestone`, UC-65), whose path is its title. */
+  milestone?: TrashedMilestone;
 }
 
 /** An item of a Trash entry. */
@@ -251,14 +264,14 @@ export class TrashEntryInFolderError extends MosaicError {
 }
 
 /**
- * A project was picked to restore an entry into, which goes back where it was: only an issue whose issue project is
- * gone for good is restored into one picked (UC-51 AF-05).
+ * A project was picked to restore an entry into, which goes back where it was: only an issue or a milestone whose issue
+ * project is gone for good is restored into one picked (UC-51 AF-05).
  */
 export class TrashProjectNotNeededError extends MosaicError {
   constructor() {
     super(
       'trash-project-not-needed',
-      'That goes back where it was: only an issue whose issue project is gone for good is restored into a project picked.',
+      'That goes back where it was: only an issue or a milestone whose issue project is gone for good is restored into a project picked.',
     );
   }
 }

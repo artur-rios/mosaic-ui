@@ -1297,12 +1297,20 @@ describe('mosaic today (UC-38 AF-04)', () => {
       'date',
       'due',
       'focus',
+      'milestones',
       'pinnedNotes',
       'planned',
       'recentNotes',
       'suggestions',
     ]);
-    expect(report).toMatchObject({ due: [], planned: [], suggestions: [], recentNotes: [], pinnedNotes: [] });
+    expect(report).toMatchObject({
+      due: [],
+      planned: [],
+      suggestions: [],
+      recentNotes: [],
+      pinnedNotes: [],
+      milestones: [],
+    });
     expect(report.date).toMatch(/^\d{4}-\d{2}-\d{2}$/u);
   });
 
@@ -3593,6 +3601,129 @@ describe('mosaic task (UC-32)', () => {
       expect(JSON.parse((await mosaic(['issue', 'comments', 'app#1', '--json'], services)).stdout)).toMatchObject({
         comments: [{ body: 'Kept' }],
       });
+    },
+  );
+
+  it('given milestone and its commands --help, when run, then they list their options and examples (UC-65)', async () => {
+    // Act
+    const group = await mosaic(['milestone', '--help']);
+    const helps = await Promise.all(
+      ['list', 'create', 'edit', 'close', 'reopen', 'delete'].map((command) =>
+        mosaic(['milestone', command, '--help']),
+      ),
+    );
+    const issueCreate = await mosaic(['issue', 'create', '--help']);
+    const issueEdit = await mosaic(['issue', 'edit', '--help']);
+
+    // Assert
+    expect([group, ...helps].map((result) => result.exitCode)).toEqual([0, 0, 0, 0, 0, 0, 0]);
+    for (const command of ['list', 'create', 'edit', 'close', 'reopen', 'delete']) {
+      expect(group.stdout).toContain(command);
+    }
+    const [list, create, edit, close, reopen, remove] = helps.map((result) => result.stdout);
+    expect(list).toContain('mosaic milestone list app --json');
+    expect(create).toContain('--description-file <path>');
+    expect(create).toContain('mosaic milestone create app --title "Beta" --due 2027-01-15');
+    expect(edit).toContain('--no-due');
+    expect(edit).toContain('mosaic milestone edit app beta --title "Beta 1"');
+    expect(close).toContain('mosaic milestone close app Beta');
+    expect(reopen).toContain('mosaic milestone reopen app Beta --json');
+    expect(remove).toContain('device is refused, exit 8');
+    expect(issueCreate.stdout).toContain('--milestone <milestone>');
+    expect(issueEdit.stdout).toContain('--no-milestone');
+    expect(issueEdit.stdout).not.toContain('comes with milestones');
+  });
+
+  it('given an issue project, when a milestone is created, listed, set on an issue, closed, reopened, edited and deleted, then each says what it did and exits 0 (UC-65)', async () => {
+    // Arrange
+    const { services } = await projectServices();
+    await makeInbox(services, () => undefined);
+    await mosaic(['project', 'create', '--kind', 'issue', 'Mosaic app', '--key', 'app'], services);
+
+    // Act
+    const created = await mosaic(
+      ['milestone', 'create', 'app', '--title', 'Beta', '--due', '2027-01-15', '--description', 'First cut'],
+      services,
+    );
+    const issue = await mosaic(
+      ['issue', 'create', 'app', '--title', 'Fix the login', '--milestone', 'beta', '--json'],
+      services,
+    );
+    const shown = await mosaic(['issue', 'show', 'app#1'], services);
+    await mosaic(['issue', 'close', 'app#1'], services);
+    const listed = await mosaic(['milestone', 'list', 'app'], services);
+    const closed = await mosaic(['milestone', 'close', 'app', 'Beta', '--json'], services);
+    const again = await mosaic(['milestone', 'close', 'app', 'Beta'], services);
+    const reopened = await mosaic(['milestone', 'reopen', 'app', 'BETA'], services);
+    const edited = await mosaic(['milestone', 'edit', 'app', 'beta', '--title', 'Beta 1', '--no-due'], services);
+    const cleared = await mosaic(['issue', 'edit', 'app#1', '--no-milestone', '--json'], services);
+    const deleted = await mosaic(['milestone', 'delete', 'app', 'Beta 1'], services);
+    const empty = await mosaic(['milestone', 'list', 'app', '--json'], services);
+
+    // Assert
+    expect(
+      [created, issue, shown, listed, closed, again, reopened, edited, cleared, deleted, empty].map(
+        (result) => result.exitCode,
+      ),
+    ).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    expect(created.stdout).toBe('Created the milestone Beta in Mosaic app (key app), and uploaded it.\n');
+    const made = (JSON.parse(issue.stdout) as { workItem: TaskReport }).workItem;
+    expect(made.milestone).toMatchObject({ title: 'Beta', closed: false });
+    expect(shown.stdout).toContain('\nMilestone Beta\n');
+    expect(listed.stdout).toMatch(
+      /^Milestones of Mosaic app \(key app\):\n {2}[0-9a-f]{8} {2}open {2}due 2027-01-15 {2}1 of 1 issue closed {2}Beta\n$/u,
+    );
+    expect(JSON.parse(closed.stdout)).toMatchObject({
+      action: 'closed',
+      changed: true,
+      milestone: { title: 'Beta', closed: true, progress: { closed: 1, total: 1 } },
+      synced: true,
+    });
+    expect(again.stdout).toBe('The milestone Beta is closed already.\n');
+    expect(reopened.stdout).toBe('Reopened the milestone Beta, and uploaded it.\n');
+    expect(edited.stdout).toBe('Changed the milestone Beta 1 in Mosaic app (key app), and uploaded it.\n');
+    expect((JSON.parse(cleared.stdout) as { issue: TaskReport }).issue.milestone).toBeNull();
+    expect(deleted.stdout).toBe('Moved the milestone Beta 1 to the Trash; uploaded the change.\n');
+    expect(JSON.parse(empty.stdout)).toMatchObject({ project: { key: 'app' }, milestones: [] });
+  });
+
+  it.each<[string, string[], string]>([
+    ['no title', ['milestone', 'create', 'app', '--title', ' '], 'milestone-title-required'],
+    ['a title over 200 characters', ['milestone', 'create', 'app', '--title', 'LONG'], 'milestone-title-too-long'],
+    ['a title taken, ignoring case', ['milestone', 'create', 'app', '--title', 'BETA'], 'milestone-title-taken'],
+    [
+      'a due date that is no date',
+      ['milestone', 'create', 'app', '--title', 'Gamma', '--due', '2027-02-30'],
+      'milestone-date-invalid',
+    ],
+    ['a normal project', ['milestone', 'list', 'inbox'], 'milestone-project-not-issue'],
+    ['a milestone no title names', ['milestone', 'close', 'app', 'Gamma'], 'milestone-not-found'],
+    ['nothing to change', ['milestone', 'edit', 'app', 'Beta'], 'usage'],
+    [
+      'an issue given a milestone it has not',
+      ['issue', 'edit', 'app#1', '--milestone', 'Gamma'],
+      'milestone-not-found',
+    ],
+    ['a task given a milestone', ['task', 'edit', 'TASK', '--milestone', 'Beta'], 'usage'],
+  ])(
+    'given %s, when a milestone command runs with --json, then it fails as a usage error saying why (UC-65 AF-01)',
+    async (_case, argv, code) => {
+      // Arrange
+      const { services } = await projectServices();
+      await makeInbox(services, () => undefined);
+      await mosaic(['project', 'create', '--kind', 'issue', 'Mosaic app', '--key', 'app'], services);
+      await mosaic(['milestone', 'create', 'app', '--title', 'Beta'], services);
+      await mosaic(['issue', 'create', 'app', '--title', 'Fix the login'], services);
+      const created = await mosaic(['task', 'create', 'Paint', '--json'], services);
+      const task = (JSON.parse(created.stdout) as { task: TaskReport }).task.id;
+      const given = (arg: string) => (arg === 'TASK' ? task : arg === 'LONG' ? 'x'.repeat(201) : arg);
+
+      // Act
+      const result = await mosaic([...argv.map(given), '--json'], services);
+
+      // Assert
+      expect(result.exitCode).toBe(EXIT_CODES.usage);
+      expect(JSON.parse(result.stderr)).toMatchObject({ error: { code } });
     },
   );
 

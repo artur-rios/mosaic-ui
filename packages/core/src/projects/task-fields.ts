@@ -18,7 +18,8 @@ export type TaskField =
   | 'links'
   | 'subtasks'
   | 'project'
-  | 'recurrence';
+  | 'recurrence'
+  | 'milestone';
 
 /** A task's field was refused: `field` says which. */
 export class TaskFieldError extends MosaicError {

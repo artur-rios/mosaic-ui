@@ -31,6 +31,13 @@ import {
   type LastColumnChange,
   type SettledBoard,
 } from './board-columns';
+import {
+  MilestoneNotFoundError,
+  TaskMilestoneNotIssueError,
+  type MilestoneRef,
+  type Milestones,
+  type TaskMilestone,
+} from './milestones';
 import type { HeldWorkItems, ProjectWorkItems, WorkItemsTarget } from './project-deletion';
 import { ProjectNotFoundError } from './project-names';
 import {
@@ -89,12 +96,17 @@ export interface CreateTask extends TaskFieldsInput {
   project?: string;
   /** The notes it links to (FR-TK-06), each by its path in the vault, `.md` or not. */
   links?: readonly string[];
+  /**
+   * An issue's milestone (UC-65, FR-IS-08): an open milestone of its project, by its id or its title ignoring case; none
+   * when absent or null. A task has none (TaskMilestoneNotIssueError).
+   */
+  milestone?: string | null;
 }
 
 /**
  * An issue to create (UC-61 step 1, FR-IS-01, FR-IS-02): a task's details, its due time included (the owner's decision of
  * 2026-12-12, UC-62), but a repeat, the notes it links to, and its issue project, by key or identifier, which it is
- * required to name. The labels are its tags. A milestone joins with UC-65.
+ * required to name. The labels are its tags, and its milestone one of its project's (UC-65).
  */
 export interface CreateIssue extends Omit<CreateTask, 'project'> {
   project: string;
@@ -128,6 +140,12 @@ export interface EditTask {
    * (FR-TK-08), an issue project for an issue (FR-IS-06).
    */
   project?: string;
+  /**
+   * An issue's milestone (UC-65, FR-IS-08, UC-62 AF-02): one of its project's milestones, by its id or its title
+   * ignoring case, an open one, or the closed one it has already; null clearing it. Moved to another project, an issue
+   * leaves its milestone behind unless one of that project's is given.
+   */
+  milestone?: string | null;
 }
 
 /**
@@ -203,6 +221,11 @@ export interface Task {
   number: number | null;
   /** Why an issue is closed (UC-63, FR-IS-04): set while it is closed, in the last column; null while open, and for a task. */
   closeReason: CloseReason | null;
+  /**
+   * An issue's milestone (UC-65): one of its project's out of the Trash; null for none, for a task, and for one naming a
+   * milestone in the Trash, gone or of another project.
+   */
+  milestone: TaskMilestone | null;
 }
 
 /**
@@ -368,6 +391,14 @@ export interface WorkItemsOptions {
   newId?: () => string;
   /** What records every change made here as an entry of the work item's history (FR-HI-01): ItemHistory; none when absent. */
   history?: HistoryRecorder;
+  /** The projects' milestones, which issues name (UC-65): Milestones; none when absent. */
+  milestones?: () => Pick<Milestones, 'refs' | 'forIssue'>;
+}
+
+/** What a work item shows besides its record: where its linked notes are, and the milestones it may name (UC-65). */
+interface Shown {
+  paths: ReadonlyMap<string, string>;
+  milestones: ReadonlyMap<string, MilestoneRef>;
 }
 
 /** A work item's record as this device holds it, out of the Trash. */
@@ -424,6 +455,15 @@ function placeAt(lines: readonly Subtask[], index: number): number {
  */
 function closingReason(record: WorkItemRecord): CloseReason {
   return record.completedAt !== null && record.closeReason !== null ? record.closeReason : 'Completed';
+}
+
+/**
+ * The milestone `record` names, as it shows (UC-65): one of its own project's out of the Trash; none for one in the Trash,
+ * gone or of another project, which two devices' changes can leave (work-item-records.ts).
+ */
+function milestoneOf(record: WorkItemRecord, milestones: ReadonlyMap<string, MilestoneRef>): TaskMilestone | null {
+  const ref = record.milestone === null ? undefined : milestones.get(record.milestone);
+  return ref?.projectId === record.project ? { id: ref.id, title: ref.title, closed: ref.closed } : null;
 }
 
 /** The path of the note a link names: without a leading slash, with `.md` when it has none. */
@@ -560,6 +600,7 @@ export class WorkItems {
       throw new AgentDeviceRefusedError(AGENT_CANNOT_LINK_NOTES);
     }
     const notes = await this.notesFor(links);
+    const milestone = await this.milestoneFor(kind, project.id, input.milestone ?? null, null);
     const settled = await this.options.projects().settledColumns(project.id);
     const first = settled.columns[0];
     if (first === undefined) {
@@ -581,6 +622,7 @@ export class WorkItems {
       scheduledFor: null,
       number: null,
       closeReason: null,
+      milestone,
     };
     const item = await this.options.sync.save({
       itemId: this.newId(),
@@ -591,7 +633,7 @@ export class WorkItems {
     });
     await this.history.record({ itemId: item.itemId, contentKeyId: item.contentKeyId, before: null, after: item.body });
     // As read back, so it is what every device reads of it.
-    return this.taskOf({ item, record: readWorkItemRecord(item.body) ?? record }, settled, await this.notePaths());
+    return this.taskOf({ item, record: readWorkItemRecord(item.body) ?? record }, settled, await this.shownWith());
   }
 
   /**
@@ -610,7 +652,7 @@ export class WorkItems {
       }
       list = [project];
     }
-    const paths = await this.notePaths();
+    const paths = await this.shownWith();
     const tasks: Task[] = [];
     for (const project of list) {
       const settled = await projects.settledColumns(project.id);
@@ -719,7 +761,7 @@ export class WorkItems {
     if (found.length === 0) {
       return [];
     }
-    const paths = await this.notePaths();
+    const paths = await this.shownWith();
     const boards = new Map<string, SettledBoard>();
     const tasks: { task: Task; project: Project; record: WorkItemRecord }[] = [];
     for (const held of found) {
@@ -743,7 +785,7 @@ export class WorkItems {
     }
     const settled = await projects.settledColumns(board.project.id);
     const held = await this.heldIn(board.project.id);
-    const paths = await this.notePaths();
+    const paths = await this.shownWith();
     return {
       ...board,
       columns: board.columns.map((column) => ({
@@ -899,9 +941,21 @@ export class WorkItems {
         }
         Object.assign(written, this.tagChanges(record, changes), await this.linkChanges(record, changes));
         const move = changes.project === undefined ? null : await this.moveFor(held, changes.project);
+        // Its milestone (UC-65, FR-IS-08): one of the project it is in after the change; moved, it left its own behind.
+        if (changes.milestone !== undefined) {
+          const projectId = typeof move?.changes.project === 'string' ? move.changes.project : record.project;
+          const current = move === null ? record.milestone : null;
+          const milestone = await this.milestoneFor(record.kind, projectId, changes.milestone, current);
+          if (move !== null) {
+            delete move.changes.milestone;
+          }
+          if (milestone !== record.milestone) {
+            written.milestone = milestone;
+          }
+        }
         return move === null
           ? { changes: written }
-          : { changes: { ...written, ...move.changes }, contentKeyId: move.to };
+          : { changes: { ...move.changes, ...written }, contentKeyId: move.to };
       });
     });
   }
@@ -1098,6 +1152,10 @@ export class WorkItems {
       // Open there, out of the last column (FR-IS-05).
       if (held.record.closeReason !== null) {
         changes.closeReason = null;
+      }
+      // Its milestone is the old project's (UC-65): it is left behind, which its history entry records.
+      if (held.record.milestone !== null) {
+        changes.milestone = null;
       }
     }
     return { changes, to: project.contentKeyId };
@@ -1631,6 +1689,8 @@ export class WorkItems {
         Object.assign(changes, {
           ...(moved ? { project: project.id } : {}),
           ...(moved && issue ? { number: null } : {}),
+          // Its milestone was its old project's (UC-65): it goes into the one picked without it.
+          ...(moved && issue && record.milestone !== null ? { milestone: null } : {}),
           column,
           position: this.endOf(await this.heldIn(project.id), settled, column),
         });
@@ -1644,7 +1704,7 @@ export class WorkItems {
       if (issue && reason !== record.closeReason) {
         changes.closeReason = reason;
       }
-      await this.options.sync.save({
+      const saved = await this.options.sync.save({
         itemId: item.itemId,
         kind: item.kind,
         name: item.name,
@@ -1653,6 +1713,13 @@ export class WorkItems {
           Object.keys(changes).length === 0 ? item.body : changeRecord(item.body, changes, this.clock.now().getTime()),
         trashedAt: null,
         expectedBody: item.body,
+      });
+      // What restoring changed of its fields, its project and milestone among them (UC-65), is in its history (FR-HI-01).
+      await this.history.record({
+        itemId: item.itemId,
+        contentKeyId: saved.contentKeyId,
+        before: item.body,
+        after: saved.body,
       });
       const task = await this.task(id);
       if (task === null) {
@@ -1724,7 +1791,7 @@ export class WorkItems {
   /** `held` as its board shows it. */
   private async shown(held: Held): Promise<Task> {
     const settled = await this.options.projects().settledColumns(held.record.project);
-    return this.taskOf(held, settled, await this.notePaths());
+    return this.taskOf(held, settled, await this.shownWith());
   }
 
   /** Whether this is a full device; an agent device is not (§7). */
@@ -1781,6 +1848,36 @@ export class WorkItems {
     return ids;
   }
 
+  /** What the work items show besides their records: their notes' paths and the milestones (UC-65). */
+  private async shownWith(): Promise<Shown> {
+    const milestones = (await this.options.milestones?.().refs()) ?? new Map<string, MilestoneRef>();
+    return { paths: await this.notePaths(), milestones };
+  }
+
+  /**
+   * The milestone a work item of `kind` in the project `projectId` takes (UC-65, FR-IS-08): `given`, by id or title, one
+   * of that project's (Milestones.forIssue), `current` being the one it has; null for none. TaskMilestoneNotIssueError
+   * for a task; MilestoneNotFoundError where there are no milestones.
+   */
+  private async milestoneFor(
+    kind: WorkItemKind,
+    projectId: string,
+    given: string | null,
+    current: string | null,
+  ): Promise<string | null> {
+    if (given === null) {
+      return null;
+    }
+    if (kind !== 'Issue') {
+      throw new TaskMilestoneNotIssueError();
+    }
+    const milestones = this.options.milestones?.();
+    if (milestones === undefined) {
+      throw new MilestoneNotFoundError();
+    }
+    return milestones.forIssue(projectId, given, current);
+  }
+
   /** Where each note in the vault folder is, by its item id. */
   private async notePaths(): Promise<Map<string, string>> {
     const files = await (await this.options.items()).files();
@@ -1815,7 +1912,7 @@ export class WorkItems {
     return shown.length === 0 ? 0 : Math.max(...shown.map(({ record }) => record.position)) + 1;
   }
 
-  private taskOf({ item, record }: Held, settled: SettledBoard, paths: ReadonlyMap<string, string>): Task {
+  private taskOf({ item, record }: Held, settled: SettledBoard, { paths, milestones }: Shown): Task {
     const links = record.links
       .map((noteId) => ({ noteId, path: paths.get(noteId) ?? null }))
       .sort((a, b) =>
@@ -1843,6 +1940,7 @@ export class WorkItems {
       kind: record.kind,
       number: record.number,
       closeReason: record.closeReason,
+      milestone: milestoneOf(record, milestones),
     };
   }
 

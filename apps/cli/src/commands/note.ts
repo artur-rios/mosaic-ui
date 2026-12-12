@@ -636,6 +636,7 @@ export async function uploaded(
     | 'subscription'
     | 'session'
     | 'comment'
+    | 'milestone'
     | 'change' = 'note',
 ): Promise<boolean> {
   const waiting =

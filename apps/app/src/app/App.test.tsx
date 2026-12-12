@@ -27,6 +27,7 @@ import { createTrashStore } from '../stores/trash-store';
 import { createProjectsStore } from '../stores/projects-store';
 import { createBoardStore } from '../stores/board-store';
 import { createCommentsStore } from '../stores/comments-store';
+import { createMilestonesStore } from '../stores/milestones-store';
 import { createTaskEditStore } from '../stores/task-edit-store';
 import { createTaskLinkStore, type TaskLinkState } from '../stores/task-link-store';
 import { createTaskStore } from '../stores/task-store';
@@ -148,6 +149,7 @@ function renderApp(
           tasks: createTaskStore({ workItems: null, notes: null }),
           taskEdit: createTaskEditStore({ workItems: null, notes: null, sync: null }),
           comments: createCommentsStore({ comments: null, sync: null }),
+          milestones: createMilestonesStore({ milestones: null, projects: null, sync: null }),
           taskLink,
           today,
           drawings: createDrawingsStore({ notes: null, sync: null }),
@@ -785,6 +787,7 @@ describe('The Today dashboard (UC-38)', () => {
     suggestions: [],
     recentNotes: [{ itemId: 'n1', path: 'Idea.md', title: 'Idea', changedAt: new Date(0) }],
     pinnedNotes: [],
+    milestones: [],
   } as unknown as import('@mosaic/core').TodayView;
 
   function signedIn(path: string, view = VIEW) {

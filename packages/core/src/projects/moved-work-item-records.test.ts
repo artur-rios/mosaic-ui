@@ -23,8 +23,10 @@ import { VaultKeyStore } from '../vault/vault-keys';
 import { COMMENT_KIND, readCommentRecord, writeCommentRecord } from './comment-records';
 import { Comments } from './comments';
 import { VaultInbox } from './inbox';
+import { writeMilestoneRecord } from './milestone-records';
 import { movedWorkItemRecords } from './moved-work-item-records';
 import {
+  MILESTONE_KIND,
   BOARD_COLUMN_KIND,
   ISSUE_COUNTER_KIND,
   PROJECT_KIND,
@@ -803,6 +805,7 @@ describe('movedWorkItemRecords', () => {
           scheduledFor: null,
           number: kind === 'Issue' ? 1 : null,
           closeReason: null,
+          milestone: null,
         },
         1,
       ),
@@ -866,5 +869,21 @@ describe('movedWorkItemRecords', () => {
     expect(movedWorkItemRecords([{ ...workItem(ISSUE, 'Issue', NEW), deleting: true }], [comment('c4', OLD)])).toEqual(
       [],
     );
+  });
+  it('given a milestone’s history entries under another key than the milestone’s, moved with its project, when listed, then each is named with its key (UC-65)', () => {
+    const MILESTONE = 'f0000000-0000-4000-8000-000000000003';
+    const milestone = item(
+      MILESTONE,
+      MILESTONE_KIND,
+      NEW,
+      writeMilestoneRecord(
+        { project: crypto.randomUUID(), title: 'Beta', description: null, dueDate: null, closedAt: null, createdAt: 1 },
+        1,
+      ),
+    );
+
+    expect(
+      movedWorkItemRecords([milestone], [entry('e1', OLD, { item: MILESTONE }), entry('e2', NEW, { item: MILESTONE })]),
+    ).toEqual([{ itemId: 'e1', contentKeyId: NEW }]);
   });
 });

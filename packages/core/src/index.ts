@@ -68,6 +68,8 @@ export * from './projects/comment-records';
 export * from './projects/comments';
 export * from './projects/project-deletion';
 export * from './projects/inbox';
+export * from './projects/milestone-records';
+export * from './projects/milestones';
 export * from './projects/issue-numbers';
 export * from './projects/project-names';
 export * from './projects/project-records';

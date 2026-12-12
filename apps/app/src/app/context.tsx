@@ -6,6 +6,7 @@ import type { AccountState } from '../stores/account-store';
 import type { AddDeviceState } from '../stores/add-device-store';
 import type { BoardState } from '../stores/board-store';
 import type { CommentsState } from '../stores/comments-store';
+import type { MilestonesState } from '../stores/milestones-store';
 import type { TaskEditState } from '../stores/task-edit-store';
 import type { TaskLinkState } from '../stores/task-link-store';
 import type { TaskState } from '../stores/task-store';
@@ -83,6 +84,8 @@ export interface AppStores {
   taskEdit: StoreApi<TaskEditState>;
   /** An issue's thread (UC-64), in its detail: its comments, written, edited and deleted. */
   comments: StoreApi<CommentsState>;
+  /** An issue project's milestones (UC-65): listed with their progress, created, edited, closed, reopened, deleted. */
+  milestones: StoreApi<MilestonesState>;
   /** Following a link to a task (UC-37): looking it up by its id, to open its board with it. */
   taskLink: StoreApi<TaskLinkState>;
   /** The Today dashboard (UC-38): what is due, the recent and pinned notes, read again as the day changes. */
