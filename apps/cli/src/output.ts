@@ -162,6 +162,11 @@ const CODE_EXIT: Readonly<Record<string, number>> = {
   'issue-not-found': EXIT_CODES.usage,
   'issue-ambiguous': EXIT_CODES.usage,
   'issue-not-numbered': EXIT_CODES.remoteRefused,
+  // A comment empty or over 65,536 characters (UC-64 AF-01), or none with that id in a thread.
+  'comment-body-required': EXIT_CODES.usage,
+  'comment-body-too-long': EXIT_CODES.usage,
+  'comment-not-found': EXIT_CODES.usage,
+  'comment-ambiguous': EXIT_CODES.usage,
   'task-inbox-not-found': EXIT_CODES.usage,
   'task-not-found': EXIT_CODES.usage,
   'task-ambiguous': EXIT_CODES.usage,
