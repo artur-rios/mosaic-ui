@@ -87,7 +87,6 @@ test('given two devices, when each creates an issue on its board, then each is n
 
   // Act
   const form = await openIssueForm(a);
-  await expect(form.getByLabel('Due time', { exact: true })).toHaveCount(0);
   await form.getByLabel('Title', { exact: true }).fill('Fix the login');
   await form.getByLabel('Description', { exact: true }).fill('Since the last release');
   // Far ahead: never due today or overdue, whatever day this runs, so it is added to today below.
@@ -120,13 +119,14 @@ test('given two devices, when each creates an issue on its board, then each is n
   await expect(syncStatus(a)).toContainText('Synced.', LIVE);
   expect(anyHolds(uploads, 'Fix the login', 'Since the last release', 'Reproduce')).toBe(false);
 
-  // Act & Assert: its detail says its number, and offers no project, due time or repeat.
+  // Act & Assert: its detail says its number, and offers the issue projects and a due time, but no repeat (UC-62).
   await card(a, 'Fix the login').getByRole('button', { name: 'Fix the login', exact: true }).click();
   const detail = a.getByRole('dialog', { name: 'Task Fix the login', exact: true });
   await expect(detail.getByRole('heading', { name: 'Edit issue', exact: true })).toBeVisible();
   await expect(detail).toContainText('#1');
-  await expect(detail.getByLabel('Project', { exact: true })).toHaveCount(0);
-  await expect(detail.getByLabel('Due time', { exact: true })).toHaveCount(0);
+  await expect(detail.getByLabel('Project', { exact: true }).getByRole('option')).toHaveText(['Mosaic app (app)']);
+  await expect(detail.getByLabel('Due time', { exact: true })).toBeVisible();
+  await expect(detail.getByRole('region', { name: 'Repeat', exact: true })).toHaveCount(0);
   await detail.getByRole('button', { name: 'Close', exact: true }).click();
 
   // Act & Assert: added to today, the dashboard shows its reference across projects.
