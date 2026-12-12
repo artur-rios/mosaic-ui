@@ -510,12 +510,33 @@ export function createBoardStore({
     }
   }
 
+  /** The read started last, which shows the board once it ends: one started before it shows nothing. */
+  let lastRead: Promise<unknown> = Promise.resolve();
+
   /**
    * Reads the board `keyOrId` and shows it, unless a later read started meanwhile, which shows its own. Answers what it
    * read either way, so a move says where its task went from the board read after it (UC-34), not from one a later read
    * has yet to replace; null when it read nothing.
    */
-  async function read(
+  function read(keyOrId: string): Promise<{ board: ProjectBoard; tasks: ReadonlyMap<string, readonly Task[]> } | null> {
+    const reading = readOnce(keyOrId);
+    lastRead = reading;
+    return reading;
+  }
+
+  /**
+   * Waits until the reads started so far end, the board shown by the last of them. A change read after it may find a
+   * later read, such as a sync's, started meanwhile: what the board shows once that change ends is then that read's.
+   */
+  async function readsShown(): Promise<void> {
+    let waited: Promise<unknown>;
+    do {
+      waited = lastRead;
+      await waited;
+    } while (waited !== lastRead);
+  }
+
+  async function readOnce(
     keyOrId: string,
   ): Promise<{ board: ProjectBoard; tasks: ReadonlyMap<string, readonly Task[]> } | null> {
     if (projects === null) {
@@ -721,7 +742,9 @@ export function createBoardStore({
         return false;
       } finally {
         if (projectId === project) {
+          // Once it ends, the board shows the change: no read it superseded, as a sync's started meanwhile could make it.
           await read(project);
+          await readsShown();
         }
         datesWaiting -= 1;
         if (datesWaiting === 0) {

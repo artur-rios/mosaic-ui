@@ -1,6 +1,6 @@
 import { describe, afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { TaskNotFoundError, type WorkItems } from '@mosaic/core';
+import { TaskNotFoundError, type Task, type WorkItems } from '@mosaic/core';
 
 import { createBoardStore } from './board-store';
 import { FakeProjectsSync, projectsDevice, type ProjectsDevice } from './testing/projects';
@@ -59,6 +59,54 @@ function shown(store: ReturnType<typeof storeOf>, id: string) {
 }
 
 describe('the board store and a roadmap’s dates (UC-68 steps 2 and 3)', () => {
+  it('given a sync read while a change is read, when the change ends, then the board already shows it, not the read before', async () => {
+    // Arrange: each read after the board opens waits for its focus counts until let go.
+    const { paint } = await home();
+    const reads: (() => void)[] = [];
+    let held = false;
+    const store = createBoardStore({
+      projects: () => device.projects,
+      workItems: () => device.workItems,
+      views: () => device.views,
+      milestones: () => device.milestones,
+      sync,
+      focusCounts: () =>
+        held
+          ? new Promise((resolve) => {
+              reads.push(() => {
+                resolve(new Map());
+              });
+            })
+          : Promise.resolve(new Map()),
+    });
+    await store.getState().open('home');
+    held = true;
+    let whenSaved: Task | undefined;
+
+    // Act: the change's read, then a sync's started after it, the change's ending first.
+    const saving = store
+      .getState()
+      .setItemDates(paint.id, { startDate: '2030-03-04', dueDate: '2030-03-23' })
+      .then((saved) => {
+        whenSaved = shown(store, paint.id);
+        return saved;
+      });
+    await vi.waitFor(() => {
+      expect(reads).toHaveLength(1);
+    });
+    sync.synced(new Date('2030-03-01T09:00:00Z'));
+    await vi.waitFor(() => {
+      expect(reads).toHaveLength(2);
+    });
+    reads[0]?.();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    reads[1]?.();
+
+    // Assert
+    expect(await saving).toBe(true);
+    expect(whenSaved).toMatchObject({ startDate: '2030-03-04', dueDate: '2030-03-23' });
+  });
+
   it('given a bar moved, when saved, then the work item holds both dates, its due time kept, the roadmap shows it, and what shows tasks is told', async () => {
     // Arrange
     const { paint } = await home();
