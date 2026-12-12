@@ -34,6 +34,7 @@ import {
   Projects,
   ProjectViews,
   recordStoreLastViews,
+  recordStoreRoadmapPlaces,
   Today,
   WorkItems,
   RecordStoreContentKeyUploads,
@@ -559,7 +560,8 @@ export function createAppServices({
           ...(vaultHistory === null ? {} : { history: vaultHistory }),
         });
   // The projects' views (UC-66): synced as their project's records, each project opening here on the view last shown
-  // here, which this device keeps in its own records, never synced (FR-VW-08).
+  // here, which this device keeps in its own records, never synced (FR-VW-08), as it does where each roadmap was left
+  // (UC-68 AF-02).
   const vaultViews: ProjectViews | null =
     sync === null || vaultWorkItems === null
       ? null
@@ -575,6 +577,7 @@ export function createAppServices({
           },
           workItems: () => vaultWorkItems,
           lastViews: recordStoreLastViews(recordStore),
+          roadmapPlaces: recordStoreRoadmapPlaces(recordStore),
           ...(vaultHistory === null ? {} : { history: vaultHistory }),
         });
   const vaultProjects: Projects | null =

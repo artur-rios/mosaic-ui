@@ -28,7 +28,14 @@ import {
   writeProjectRecord,
   writeViewRecord,
 } from './project-records';
-import { ProjectViews, recordStoreLastViews, type LastViews, type ProjectView } from './project-views';
+import {
+  ProjectViews,
+  readRoadmapPlace,
+  recordStoreLastViews,
+  recordStoreRoadmapPlaces,
+  type LastViews,
+  type ProjectView,
+} from './project-views';
 import { Projects } from './projects';
 import {
   MAX_VIEWS,
@@ -152,6 +159,7 @@ async function device(
     projects: () => projects,
     workItems: () => workItems,
     lastViews,
+    roadmapPlaces: recordStoreRoadmapPlaces(() => Promise.resolve(store)),
     history,
     clock,
   });
@@ -494,6 +502,80 @@ describe("a view's settings and what it shows (UC-66 step 3, FR-VW-05, FR-TK-09)
     expect((await laptop.views.find('home', 'aaaa2222')).name).toBe('Two');
     await expect(laptop.views.find('home', 'aaaa')).rejects.toBeInstanceOf(ViewAmbiguousError);
     await expect(laptop.views.find('home', 'zzz')).rejects.toBeInstanceOf(ViewNotFoundError);
+  });
+});
+
+describe("a roadmap's zoom and place, kept on the device (UC-68 AF-02)", () => {
+  it('given a roadmap left in months on one device, when read there and on another, then the first has it and the other none, never synced', async () => {
+    // Arrange
+    const { laptop, phone } = await setUp();
+    const plan = await laptop.views.add('home', { name: 'Plan', type: 'Roadmap' });
+    await syncAll(laptop, phone);
+
+    // Act
+    await laptop.views.keepRoadmapPlace(plan.id, { zoom: 'months', from: '2030-03-01' });
+    await syncAll(laptop, phone);
+
+    // Assert
+    expect(await laptop.views.roadmapPlace(plan.id)).toEqual({ zoom: 'months', from: '2030-03-01' });
+    expect(await phone.views.roadmapPlace(plan.id)).toBeNull();
+  });
+
+  it('given two roadmaps, when each is left somewhere, then each keeps its own place, the last kept winning', async () => {
+    // Arrange
+    const { laptop } = await setUp();
+    const plan = await laptop.views.add('home', { name: 'Plan', type: 'Roadmap' });
+    const later = await laptop.views.add('home', { name: 'Later', type: 'Roadmap' });
+
+    // Act
+    await laptop.views.keepRoadmapPlace(plan.id, { zoom: 'weeks', from: '2030-03-04' });
+    await laptop.views.keepRoadmapPlace(plan.id, { zoom: 'quarters', from: '2030-01-01' });
+    await laptop.views.keepRoadmapPlace(later.id, { zoom: 'weeks', from: '2031-06-02' });
+
+    // Assert
+    expect(await laptop.views.roadmapPlace(plan.id)).toEqual({ zoom: 'quarters', from: '2030-01-01' });
+    expect(await laptop.views.roadmapPlace(later.id)).toEqual({ zoom: 'weeks', from: '2031-06-02' });
+  });
+
+  it('given a view there is not or a place that is none, when kept, then it is refused, nothing kept', async () => {
+    // Arrange
+    const { laptop } = await setUp();
+    const plan = await laptop.views.add('home', { name: 'Plan', type: 'Roadmap' });
+
+    // Act, Assert
+    await expect(
+      laptop.views.keepRoadmapPlace('no-such-view', { zoom: 'weeks', from: '2030-03-04' }),
+    ).rejects.toBeInstanceOf(ViewNotFoundError);
+    await expect(
+      laptop.views.keepRoadmapPlace(plan.id, { zoom: 'days' as 'weeks', from: '2030-03-04' }),
+    ).rejects.toBeInstanceOf(ViewSettingInvalidError);
+    await expect(laptop.views.keepRoadmapPlace(plan.id, { zoom: 'weeks', from: '2030-02-30' })).rejects.toBeInstanceOf(
+      ViewSettingInvalidError,
+    );
+    expect(await laptop.views.roadmapPlace(plan.id)).toBeNull();
+  });
+
+  it('given views with no place kept on the device, when a place is read, then it is none', async () => {
+    // Arrange
+    const views = new ProjectViews({
+      items: () => Promise.resolve({ ofKind: () => Promise.resolve([]) }),
+      sync: { save: () => Promise.reject(new Error('Not saved.')) },
+      keys: { requireFullDevice: () => Promise.resolve() },
+      projects: () => ({ get: () => Promise.resolve(null) }),
+    });
+
+    // Act, Assert
+    expect(await views.roadmapPlace('any')).toBeNull();
+  });
+
+  it.each([
+    ['nothing', null],
+    ['not JSON', 'months'],
+    ['another zoom', '{"zoom":"days","from":"2030-03-01"}'],
+    ['no day', '{"zoom":"weeks","from":"soon"}'],
+    ['not an object', '[1]'],
+  ])('given %s kept, when read, then it is no place', (_case, value) => {
+    expect(readRoadmapPlace(value)).toBeNull();
   });
 });
 
