@@ -3,7 +3,8 @@ import { expect, test, type Page } from '@playwright/test';
 import { oneDevice, syncStatus } from './support/notes';
 
 // UC-48, reviewing the focus history, through the web app. The device's clock is the test's, so each session's end comes
-// when the test moves it on. From the Pomodoro view, the User completes a focus session for each of two tasks due today
+// when the test moves it on; it starts in the morning, so the journey stays within one local day whatever the hour it runs
+// at. From the Pomodoro view, the User completes a focus session for each of two tasks due today
 // and one on its own, then opens the focus history by keyboard: this week, its default, sums them per day, per project
 // and per work item, with the total, in tables (steps 1 and 2); the week before has none, which it says (AF-01). One task
 // goes to the Trash: it keeps its title, marked "in the Trash"; deleted for good, its time shows under "Deleted work item"
@@ -20,6 +21,22 @@ function todayOf(page: Page): Promise<string> {
     const two = (value: number) => String(value).padStart(2, '0');
     return `${String(now.getFullYear())}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
   });
+}
+
+/**
+ * Installs the test's clock on the device before it signs in: at 09:00 of the real local day, or at the real time when
+ * that is earlier. The sessions' 75 minutes, and the rest of the journey, then stay within that day whatever the hour the
+ * journey runs at, so today, this week and a range of today hold them all; and the device's clock is never ahead of the
+ * server's, which issues its sessions and their expiry by its own.
+ */
+async function installMorningClock(page: Page) {
+  const time = await page.evaluate(() => {
+    const now = new Date();
+    const morning = new Date(now);
+    morning.setHours(9, 0, 0, 0);
+    return Math.min(now.getTime(), morning.getTime());
+  });
+  await page.clock.install({ time });
 }
 
 /** Goes to the Inbox's board from the projects, as the User does. */
@@ -75,12 +92,12 @@ test('given focus sessions completed for two tasks and on their own, when the fo
   page,
 }) => {
   // Arrange: two tasks due today, and three focus sessions completed: one for each, one on its own.
+  await installMorningClock(page);
   await oneDevice(page);
   const today = await todayOf(page);
   await openInbox(page);
   await createDueTask(page, 'Write the report', today);
   await createDueTask(page, 'Call the bank', today);
-  await page.clock.install();
   await openPomodoro(page);
   await completeSession(page, 'Focus on: Write the report');
   await completeSession(page, 'Focus on: Call the bank');
