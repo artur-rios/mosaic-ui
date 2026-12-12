@@ -831,6 +831,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   an agent device's deletion. The CLI gains `mosaic milestone list|create|edit|close|reopen|delete <project>`, with
   `--json`, `--milestone` and `--no-milestone` on `mosaic issue create` and `edit`, milestones in `mosaic trash` and a
   `milestones` key in `mosaic today --json`. Restoring a task or an issue from the Trash now records a history entry.
+- Managing a project's views (UC-66): a project has 1 to 20 views, each a list, a table, a board or a roadmap with its
+  own filters (state, column, tags or labels, milestone, start and due date ranges, text), sorting and grouping, all
+  showing the same work items. The project screen picks them from a group of buttons and adds (not at 20), renames,
+  retypes, keeping the settings, and deletes them once confirmed (not the last one); View settings sets the filters,
+  sorting and grouping. A board view keeps its columns and sorts the cards in each, moves landing beside the card shown
+  next to them; a table is read only until UC-67, and a roadmap lists the work items by their dates until its timeline
+  comes. Each device opens a project on the view it showed last, never synced. Views are the project's records, with
+  their history; offline changes are settled as board columns are, the newer of two names numbered. An agent device
+  manages its projects' views but cannot delete one, and other devices reject an agent device's deletion. The CLI gains
+  `mosaic view list|add|rename|type|edit|show|delete <project>`, with `--json` and a `--filter` syntax.
 - Restoring an issue from the Trash (UC-51 AF-04, AF-05): it goes back to its issue project, never to the Inbox. Its
   issue project in the Trash comes back with it, and the issue keeps its number; its project gone for good, the Trash
   asks for the issue project it goes into, where the next sync numbers it, and with no issue project left it says so
