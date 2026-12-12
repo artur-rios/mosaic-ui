@@ -297,7 +297,7 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   starts a focus session on its own in one press, and ▶ on each task the dashboard lists, due today, planned for today
   or suggested, starts one for it; the dashboard's links lead to the Pomodoro view (`/pomodoro`),
   which has Focus and today's due and planned tasks, each with ▶. The session runs for the focus length of the Pomodoro
-  settings, 25 minutes until UC-49 lets them change (short and long breaks of 5 and 15 minutes, a long break every 4).
+  settings, 25 minutes until changed (UC-49; short and long breaks of 5 and 15 minutes, a long break every 4).
   It is a synced, encrypted item, merged field by field (§4.14: its kind, work item, start, end, state, and the device
   that started it), so every device shows it after its next sync; each shows the time left, counted down each second
   from the stored end time on its own clock, the end time and the work item, or that it ended. A vault has at most one
@@ -310,8 +310,8 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   app closed, and each device that shows the session schedules its own, cancelled when the session stops; the desktop
   and web notify it while Mosaic is open, one missed in the last 15 minutes when it starts ("Focus session over",
   "Time for a break."). The browser's permission is asked within the press that starts the session; without it, the
-  countdown shows anyway and says the end will not ring on this device (AF-03). History and settings come with UC-48
-  and UC-49.
+  countdown shows anyway and says the end will not ring on this device (AF-03). The focus history (UC-48) and the settings
+  (UC-49) are below.
 - Pausing, resuming and stopping a Pomodoro session (UC-46, FR-PO-06, FR-PO-07): the session on has Pause, or Resume
   once paused (one button, which keeps the focus), and Stop, on the dashboard and the Pomodoro view; a session whose
   end has passed has neither. Pause records the pause time and shows "Paused, <time left> left.", the time left no
@@ -333,12 +333,13 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   state and the pause time together, so two devices completing it at once write the same record; a session a later
   start stopped is never completed. With none on, the dashboard and the Pomodoro view say when the session ended and
   offer what comes next (step 4): after a focus session a short break, or a long one once the focus sessions completed
-  since the last long break, on the same day by the device's calendar, reach the settings' number (4) (the owner's
+  since the last long break, on the same day by the device's calendar, reach the settings' number (4 until changed,
+  UC-49) (the owner's
   decision of 2026-12-10: a stopped session never counts, a skipped break does not reset the count, a new day starts it
   again); after a break, the next focus session, on its own (AF-02). Start the break, or Start focusing, starts it as
   Focus does, asking first when a session is on; Skip stops offering it on this device only: the offer is each
   device's own, never synced. A break is a session of its kind, for no work item, as long as the settings say (5 and 15
-  minutes until UC-49), with Pause and Stop, shown as "Short break" or "Long break". A completed focus session for a
+  minutes until changed), with Pause and Stop, shown as "Short break" or "Long break". A completed focus session for a
   task counts toward it (step 3): the offer says "“<title>”: 1 of 2 sessions.", and the task's card and detail show
   its completed focus sessions beside the estimate, "1 of 2 sessions", above it once past it (AF-03), counted from the
   completed sessions, never stored, so two devices completing one count it once.
@@ -353,6 +354,17 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   without any says "No completed focus sessions in this period." (AF-01). A work item in the Trash keeps its title and
   project, marked "(in the Trash)"; one deleted permanently or purged shows as "Deleted work item", of no project
   (AF-02). The sums are read again after each sync, a session whose end has passed completed first.
+- Adjusting the Pomodoro settings (UC-49, FR-PO-09): the Pomodoro view links to the Pomodoro settings
+  (`/pomodoro/settings`), a form of four labelled fields, Focus length, Short break, Long break and Sessions before a
+  long break, showing the vault's settings, 25, 5 and 15 minutes and 4 until changed (step 1), each with its range.
+  Save checks and saves them (step 2): each is a whole number from 1 to its most, 240 minutes of focus, 120 for each
+  break and 12 sessions (the owner's decision of 2026-12-12); one that is not says why under its field, which takes the
+  focus, and nothing is saved (AF-01). They are one record of the vault, encrypted with the personal key, synced and
+  merged field by field, a change writing only the values it changes, so two devices changing two values keep both;
+  its identifier is derived from the personal key, so two devices making it before they sync make one. Every device
+  takes them for the next session it starts and for the break it offers (the sessions before a long break counted by
+  the settings when it is offered); a session running or paused keeps its end and its length (AF-02). They are read
+  again after each sync.
 - The Inbox (FR-PJ-03): every vault has one, a normal project named Inbox with the key `inbox`, the columns To do,
   Doing and Done and a Board view, listed first. It can be renamed and given another key, but no other project can
   take the name Inbox or the key `inbox`, even then, and the Inbox can take them back. The device that creates the
@@ -453,6 +465,8 @@ mosaic focus stop
 mosaic focus break --long --json
 mosaic focus history
 mosaic focus history --from 2026-11-01 --to 2026-11-30 --json
+mosaic focus settings
+mosaic focus settings --focus 50 --short-break 10 --json
 mosaic calendar
 mosaic calendar --from 2026-12-01 --to 2026-12-31 --json
 mosaic calendar subscribe --name Team --address https://calendar.example/private-3f2a/basic.ics --color green
@@ -875,6 +889,15 @@ start` starts a session (`--json`: `{"session","stopped","synced"}`; with a sess
 nobody can be asked; `--short` with `--long` exits 2; an agent device exits 8). `mosaic task show` gives the task's
 completed focus sessions beside its estimate, "Estimate 1 of 2 sessions" (`--json`: `focusSessions`, null on an agent
 device, which has no Pomodoro).
+
+`mosaic focus settings` (UC-49) prints the vault's Pomodoro settings after one sync, 25, 5 and 15 minutes and 4 sessions
+until changed; `--focus`, `--short-break`, `--long-break` and `--sessions` change the values given, the others kept, and
+sync once more to upload them (`--json`: `{"settings":{"focusMinutes","shortBreakMinutes","longBreakMinutes",
+"sessionsBeforeLongBreak"},"changed","synced"}`, `changed` the values it changed, `synced` null when none). Each value
+is a whole number from 1 to 240 minutes of focus, 120 for each break and 12 sessions; another exits 2
+(`pomodoro-settings-invalid`), saying which and why, before anything is read. Unreachable, the change is made here and
+uploads at the next sync (`synced` false). The next session started on any device takes them; the session on keeps its
+end. An agent device is refused (`agent-device-refused`, exit 8).
 
 `mosaic calendar [--from <date>] [--to <date>]` prints what is on the calendar (UC-40) after one sync, from `--from` to
 `--to`, both included, today through the next 7 days by default, today being this computer's day: under each day that

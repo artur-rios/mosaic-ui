@@ -770,6 +770,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   item". The CLI gains `mosaic focus history [--today|--week|--month|--from <date> --to <date>]` (`--json`:
   `{"period","totalSeconds","sessions","days","projects","workItems"}`; exit 2 for periods that do not go together or
   a range ending before it starts; exit 8 on an agent device).
+- Adjusting the Pomodoro settings (UC-49): the Pomodoro view links to the Pomodoro settings, where the focus length,
+  the short and long breaks and the sessions before a long break, 25, 5, 15 and 4 until changed, are changed for the
+  vault. Each is a whole number from 1 to 240 minutes of focus, 120 for each break and 12 sessions; another is refused,
+  saying why, and nothing is saved. They sync to every device and apply from the next session started there; a
+  session on keeps its end. The CLI gains `mosaic focus settings`, which shows them, and with `--focus`,
+  `--short-break`, `--long-break` or `--sessions` changes those values (`--json`: `{"settings","changed","synced"}`;
+  exit 2 for a value out of its range; exit 8 on an agent device).
 
 ### Changed
 
