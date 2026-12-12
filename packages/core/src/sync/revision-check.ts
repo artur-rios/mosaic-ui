@@ -11,9 +11,10 @@ import { verifyRevision } from './revision-signature';
  * signature is missing or not its signer's, its signer left the vault (removed, signed out) before the revision was
  * numbered, or its signer is an agent device that changed an item outside its projects, deleted one (FR-SY-22, System
  * Requirements Document §7), created or changed a project or a column of its board (UC-28 AF-04, UC-29, UC-30), or
- * linked a work item to a note or unlinked one (UC-32 AF-06, UC-33), or changed a comment another device wrote (UC-64 AF-02); or
- * a comment names as its writer another device than the one that signed its first revision, or another than it named
- * before (UC-64, FR-IS-12).
+ * linked a work item to a note or unlinked one (UC-32 AF-06, UC-33), or changed a comment another device wrote (UC-64 AF-02),
+ * or uploaded a history entry another device made, such as one re-encrypted for a moved work item, which only a full
+ * device does (moved-work-item-records.ts); or a comment names as its writer another device than the one that signed its
+ * first revision, or another than it named before (UC-64, FR-IS-12).
  */
 export type RevisionRejection =
   | 'unknown-device'
@@ -24,6 +25,7 @@ export type RevisionRejection =
   | 'agent-project'
   | 'agent-link'
   | 'agent-comment'
+  | 'agent-history'
   | 'comment-writer';
 
 interface Signer {
@@ -199,10 +201,12 @@ export function checkComment(
 /**
  * Checks a history entry, once decrypted (`body`), for the device it names (FR-HI-01, BR-46, §4.12): the entry's own
  * signature must be that device's, a device of the vault, listed or removed since (`devices`, `removed`), so an entry
- * says who made a change as a guarantee, whichever device uploaded or re-encrypted it; and an agent device changes no
- * project and no board column (§7), and no comment another device wrote (UC-64 AF-02), so its entry about one, by
- * `heldOf` the item this device holds under the entry's item id (null when it holds none, and cannot tell), is not
- * taken. 'unknown-device' when it names no device of the vault; 'bad-signature' when its signature is not that device's;
+ * says who made a change as a guarantee, whichever full device uploaded or re-encrypted it; an agent device uploads only
+ * its own entries, never re-encrypting another device's (moved-work-item-records.ts, the owner's decision of
+ * 2026-12-12); and an agent device changes no project and no board column (§7), and no comment another device wrote
+ * (UC-64 AF-02), so its entry about one, by `heldOf` the item this device holds under the entry's item id (null when it
+ * holds none, and cannot tell), is not taken. 'unknown-device' when it names no device of the vault; 'bad-signature' when
+ * its signature is not that device's; 'agent-history' for an agent device's revision of an entry another device made;
  * 'agent-project' for an agent device's entry about a project or a column; 'agent-comment' for one about another
  * device's comment. Null otherwise, for an entry of a format this version does not read (left alone, as any record is),
  * and for any other kind.
@@ -225,6 +229,12 @@ export async function checkHistoryEntry(
   }
   if (!(await verifyHistoryEntry(signer.signingPublicKey, entry))) {
     return 'bad-signature';
+  }
+  if (
+    signerOf(revision.deviceId, devices, removed)?.kind === 'Agent' &&
+    revision.deviceId.toLowerCase() !== entry.device.toLowerCase()
+  ) {
+    return 'agent-history';
   }
   if (signer.kind === 'Agent') {
     const changed = await heldOf(entry.item);

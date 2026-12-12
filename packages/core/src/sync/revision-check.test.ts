@@ -485,4 +485,33 @@ describe('re-encrypted records of a moved issue (the owner’s decision of 2026-
       'agent-comment',
     );
   });
+
+  it("given an agent device's revision of a history entry another device signed, when checked, then it is rejected, re-encrypted or not, whoever signed the entry", async () => {
+    const laptop = await device('Full');
+    const other = await device('Agent', [PROJECT_KEY, OTHER_PROJECT_KEY]);
+    const agent = await device('Agent', [PROJECT_KEY, OTHER_PROJECT_KEY]);
+    const devices = [laptop.listed, other.listed, agent.listed];
+    const held = () => Promise.resolve(null);
+
+    for (const signer of [laptop, other]) {
+      for (const fields of [{ contentKeyId: OTHER_PROJECT_KEY }, { contentKeyId: PROJECT_KEY, baseRevision: null }]) {
+        const uploaded = await revision(agent, fields);
+        expect(await checkHistoryEntry(uploaded, 'history-entry', await entry(signer), devices, [], held)).toBe(
+          'agent-history',
+        );
+      }
+    }
+  });
+
+  it("given an agent device's revision of its own history entry, when checked, then it is accepted, the first and one re-uploaded", async () => {
+    const agent = await device('Agent', [PROJECT_KEY, OTHER_PROJECT_KEY]);
+    const held = () => Promise.resolve(null);
+
+    for (const fields of [{ contentKeyId: PROJECT_KEY, baseRevision: null }, { contentKeyId: OTHER_PROJECT_KEY }]) {
+      const uploaded = await revision(agent, fields);
+      expect(
+        await checkHistoryEntry(uploaded, 'history-entry', await entry(agent), [agent.listed], [], held),
+      ).toBeNull();
+    }
+  });
 });
