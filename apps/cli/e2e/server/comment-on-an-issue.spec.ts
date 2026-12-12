@@ -13,8 +13,11 @@ import { assertBuilt, mosaic, temporaryFolders } from '../mosaic';
 // order with each comment's device and time (steps 1 to 3), edits a comment and deletes another, which leaves the thread
 // on both (step 4). An empty comment is refused, exit 2 (AF-01). The agent device comments, edits and deletes its own
 // comment, which the others show as it left it, and is refused, exit 8, editing or deleting a full device's (AF-02).
-// How other devices mark and reject an agent device's comments is the core's tests' (comments.test.ts): no journey
-// pairs an agent device through the server.
+// One CLI moves app#1, with both CLIs' comments, to another issue project: the move's own sync encrypts them again with
+// that project's key, and the other CLI shows the thread there, rejecting nothing (the owner's decision of 2026-12-12).
+// How other devices mark and reject an agent device's comments, and which agent devices receive a moved issue's
+// comments, is the core's tests' (comments.test.ts, moved-issue-records.test.ts): no journey pairs an agent device
+// through the server.
 // Nothing depends on the day or the hour: times are compared as written, never against a clock.
 
 const PASSPHRASE = 'a long and quiet river at night';
@@ -194,4 +197,29 @@ test('given an agent device of the project, when it comments and changes its own
     ['Triaged: a duplicate of app#2.', false],
   ]);
   expect(shown.stdout).not.toContain('Oops.');
+});
+
+test('given an issue with comments from both CLIs, when one moves it to another issue project, then its thread goes with it at once, and the other takes it rejecting nothing', async () => {
+  // Arrange
+  const { one, two } = await twoClis();
+  expect(
+    (await one.run(['project', 'create', '--kind', 'issue', 'Mosaic web', '--key', 'web', '--json'])).exitCode,
+  ).toBe(0);
+  expect((await one.run(['issue', 'comment', 'app#1', 'I can take this.', '--json'])).exitCode).toBe(0);
+  expect((await two.run(['issue', 'comment', 'app#1', 'Thanks.', '--json'])).exitCode).toBe(0);
+
+  // Act: the move's sync re-encrypts both comments, the other CLI's too, under Mosaic web's key.
+  const moved = await one.run(['issue', 'edit', 'app#1', '--project', 'web', '--json']);
+  const again = await one.run(['sync', '--json']);
+  const listed = await two.run(['issue', 'comments', 'web#1', '--json']);
+  const synced = await two.run(['sync', '--json']);
+
+  // Assert
+  expect([moved, again, listed, synced].map((result) => result.exitCode)).toEqual([0, 0, 0, 0]);
+  expect(JSON.parse(again.stdout)).toMatchObject({ pushed: 0, pending: 0, rejected: 0 });
+  expect(commentsOf(listed.stdout).map((comment) => [comment.body, comment.device.current])).toEqual([
+    ['I can take this.', false],
+    ['Thanks.', true],
+  ]);
+  expect(JSON.parse(synced.stdout)).toMatchObject({ pending: 0, rejected: 0 });
 });
