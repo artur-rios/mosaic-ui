@@ -41,6 +41,9 @@ export const AGENT_CANNOT_USE_POMODORO = 'An agent device cannot use Pomodoro. U
 /** What refuses an agent device the deletion of a work item (UC-33 with UC-50, §7). */
 export const AGENT_CANNOT_DELETE_WORK_ITEMS = 'An agent device cannot delete work items. Use a full device.';
 
+/** What refuses an agent device the deletion of a milestone (UC-65 AF-03, FR-IS-11, §7, FR-CL-12). */
+export const AGENT_CANNOT_DELETE_MILESTONES = 'An agent device cannot delete milestones. Use a full device.';
+
 /** What refuses an agent device a task outside its projects (UC-32, §7): the Inbox too, unless it was given it. */
 export const AGENT_TASKS_IN_ITS_PROJECTS = 'An agent device creates tasks in its own projects only: pick one of them.';
 

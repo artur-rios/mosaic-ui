@@ -43,6 +43,7 @@ const task: WorkItemRecord = {
   scheduledFor: '2026-12-11',
   number: null,
   closeReason: null,
+  milestone: null,
 };
 
 const strategy = BUILT_IN_ITEM_KINDS.strategyOf(WORK_ITEM_KIND);
@@ -313,6 +314,38 @@ describe("an issue's close reason in its record (UC-63, FR-IS-04, §4.11 CloseRe
     ] as const) {
       expect(merged(ours, theirs)).toMatchObject({ column: 'first', completedAt: null, closeReason: 'Completed' });
     }
+  });
+});
+
+describe("an issue's milestone in its record (UC-65, FR-IS-08)", () => {
+  const issue: WorkItemRecord = { ...task, kind: 'Issue', dueTime: null, plannedFor: null, scheduledFor: null };
+
+  it('given an issue with a milestone, when its record is written and read back, then it names the milestone', () => {
+    // Arrange
+    const body = writeWorkItemRecord({ ...issue, milestone: 'm1111111-0000-4000-8000-000000000001' }, 1_000);
+
+    // Act & Assert
+    expect(readWorkItemRecord(body)?.milestone).toBe('m1111111-0000-4000-8000-000000000001');
+    expect(readWorkItemRecord(changeRecord(body, { milestone: null }, 2_000))?.milestone).toBeNull();
+  });
+
+  it('given a record written before issues had milestones, when read, then it names none', () => {
+    // Arrange
+    const body = writeWorkItemRecord(issue, 1_000);
+    const fields = { ...readFieldRecord(body)?.fields };
+    delete fields.milestone;
+
+    // Act & Assert
+    expect(readWorkItemRecord(writeFieldRecord({ format: 1, fields }))?.milestone).toBeNull();
+  });
+
+  it('given a task, when its record is written, then it holds no milestone, and one written to it is not read', () => {
+    // Arrange
+    const body = writeWorkItemRecord(task, 1_000);
+
+    // Act & Assert
+    expect(readFieldRecord(body)?.fields.milestone).toBeUndefined();
+    expect(readWorkItemRecord(changeRecord(body, { milestone: 'm1' }, 2_000))?.milestone).toBeNull();
   });
 });
 

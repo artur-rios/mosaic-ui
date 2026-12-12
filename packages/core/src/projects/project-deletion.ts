@@ -110,6 +110,62 @@ export interface ProjectWorkItems {
   trashedWith(projectId: string, trashedAt: Date): Promise<string[]>;
   /** How many work items of each project out of the Trash are not done or closed, by project id (FR-PJ-09). */
   open(): Promise<ReadonlyMap<string, number>>;
+  /**
+   * Saves what two devices' changes to the projects' milestones settle on (UC-65: their numbered titles), on a full
+   * device, after the projects settle: how many records it changed. Absent: nothing to settle.
+   */
+  settle?(): Promise<number>;
+}
+
+/**
+ * The work items and the milestones of the projects as one (UC-65): what each holds is added up, each moves, goes to the
+ * Trash and settles in turn, the work items first, and the items deleted with a project are both's.
+ */
+export function joinProjectWorkItems(...parts: readonly ProjectWorkItems[]): ProjectWorkItems {
+  return {
+    held: async (projectId) => {
+      const held = { workItems: 0, milestones: 0 };
+      for (const part of parts) {
+        const each = await part.held(projectId);
+        held.workItems += each.workItems;
+        held.milestones += each.milestones;
+      }
+      return held;
+    },
+    move: async (projectId, to) => {
+      for (const part of parts) {
+        await part.move(projectId, to);
+      }
+    },
+    trash: async (projectId, trashedAt) => {
+      for (const part of parts) {
+        await part.trash(projectId, trashedAt);
+      }
+    },
+    trashedWith: async (projectId, trashedAt) => {
+      const ids: string[] = [];
+      for (const part of parts) {
+        ids.push(...(await part.trashedWith(projectId, trashedAt)));
+      }
+      return ids;
+    },
+    open: async () => {
+      const counts = new Map<string, number>();
+      for (const part of parts) {
+        for (const [projectId, count] of await part.open()) {
+          counts.set(projectId, (counts.get(projectId) ?? 0) + count);
+        }
+      }
+      return counts;
+    },
+    settle: async () => {
+      let changed = 0;
+      for (const part of parts) {
+        changed += (await part.settle?.()) ?? 0;
+      }
+      return changed;
+    },
+  };
 }
 
 /** A vault without work items: what Projects holds when none are plugged in (WorkItems plugs in tasks, UC-32). */

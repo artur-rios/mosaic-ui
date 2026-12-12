@@ -133,6 +133,16 @@ export interface RestoredFromTrash {
   };
   /** Set for an event restored (UC-41 with UC-51): its first day and time, and whether it repeats; `path` is its title. */
   event?: TrashedEvent;
+  /**
+   * Set for a milestone restored (UC-65 with UC-51): the issue project it is in now, whether that project came back with
+   * it from the Trash (AF-04), or it went into an issue project picked, its own gone for good (AF-05). `from` is its title
+   * when deleted, `path` its title now, numbered when another milestone of the project took it since.
+   */
+  milestone?: {
+    project: { id: string; name: string; key: string };
+    projectRestored: boolean;
+    moved: boolean;
+  };
 }
 
 /**

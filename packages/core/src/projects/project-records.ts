@@ -21,6 +21,7 @@ import { readFieldRecord, writeFieldRecord, type FieldRecord } from '../sync/fie
 //                  columns (null until a view has them, UC-66)
 //   issue-counter  project, nextNumber (from 1; changed only by conditional upload, FR-SY-23, UC-61)
 //   work-item      a task (UC-32) or an issue (UC-61) of the project it names: work-item-records.ts
+//   milestone      a milestone of the issue project it names (UC-65): milestone-records.ts
 //
 // Deleting a project (UC-31) puts every one of its records in the Trash at one time, and writes that time in each, as
 // the field `deletedAt` (ms): the deletion mark. A record's trashed time and its mark travel in one revision, so a
@@ -45,6 +46,9 @@ export const ISSUE_COUNTER_KIND = 'issue-counter';
 /** A work item of a project: a task of a normal project (UC-32) or an issue of an issue project (UC-61), §4.11. */
 export const WORK_ITEM_KIND = 'work-item';
 
+/** A milestone of an issue project (UC-65), §4.12: milestone-records.ts. */
+export const MILESTONE_KIND = 'milestone';
+
 /** The kinds of a project's records, each encrypted with the project's content key (FR-VK-15). */
 export const PROJECT_RECORD_KINDS: ReadonlySet<string> = new Set([
   PROJECT_KIND,
@@ -52,6 +56,7 @@ export const PROJECT_RECORD_KINDS: ReadonlySet<string> = new Set([
   VIEW_KIND,
   ISSUE_COUNTER_KIND,
   WORK_ITEM_KIND,
+  MILESTONE_KIND,
 ]);
 
 export type ProjectKind = 'Normal' | 'Issue';
@@ -272,15 +277,21 @@ export function readRecordProject(body: Uint8Array): string | null {
 
 /**
  * The kinds of record a project holds: they go to the Trash, come back from it and are deleted with it (UC-31), and a
- * work item's go with it when it was deleted with it (UC-32).
+ * work item's or a milestone's go with it when it was deleted with it (UC-32, UC-65).
  */
-const HELD_KINDS: ReadonlySet<string> = new Set([BOARD_COLUMN_KIND, VIEW_KIND, ISSUE_COUNTER_KIND, WORK_ITEM_KIND]);
+const HELD_KINDS: ReadonlySet<string> = new Set([
+  BOARD_COLUMN_KIND,
+  VIEW_KIND,
+  ISSUE_COUNTER_KIND,
+  WORK_ITEM_KIND,
+  MILESTONE_KIND,
+]);
 
 /**
- * The project whose record holds the item of `kind` and `body`: a column's, a view's, an issue counter's or a work
- * item's; null for any other item. A sync sends no change of such an item once its project was deleted permanently, and
+ * The project whose record holds the item of `kind` and `body`: a column's, a view's, an issue counter's, a work
+ * item's or a milestone's; null for any other item. A sync sends no change of such an item once its project was deleted permanently, and
  * the permanent deletion of one deleted with its project (deletedWithProject) only once its project's went through,
- * dropping it when its project's was refused (UC-31, UC-52). Milestones join with their use case (UC-65).
+ * dropping it when its project's was refused (UC-31, UC-52).
  */
 export function holdingProject(kind: string, body: Uint8Array): string | null {
   return HELD_KINDS.has(kind) ? readRecordProject(body) : null;
@@ -288,12 +299,12 @@ export function holdingProject(kind: string, body: Uint8Array): string | null {
 
 /**
  * Whether the item of `kind` and `body`, in the Trash since `trashedAt`, went there with its project (UC-31): a
- * column, a view and an issue counter always do; a work item when its deletion mark is its time in the Trash, as the
- * project's deletion leaves it, and not when it was deleted on its own (UC-33), which is deleted permanently on its own
- * too.
+ * column, a view and an issue counter always do; a work item or a milestone when its deletion mark is its time in the
+ * Trash, as the project's deletion leaves it, and not when it was deleted on its own (UC-33, UC-65 AF-02), which is
+ * deleted permanently on its own too.
  */
 export function deletedWithProject(kind: string, body: Uint8Array, trashedAt: Date | null): boolean {
-  if (kind !== WORK_ITEM_KIND) {
+  if (kind !== WORK_ITEM_KIND && kind !== MILESTONE_KIND) {
     return true;
   }
   const mark = readDeletionMark(body);

@@ -260,6 +260,19 @@ describe('checkWorkItemProject (UC-32, the System Requirements Document §7)', (
 
     expect(checkWorkItemProject(signed, itemKind, PERSONAL_KEY, [signer.listed])).toBeNull();
   });
+  it.each([
+    ['naming a project under the revision’s key', PROJECT_KEY, null],
+    ['naming a project under another key', OTHER_PROJECT_KEY, 'agent-outside-projects'],
+    ['naming a project this device does not hold', null, 'agent-outside-projects'],
+  ])(
+    "given an agent device's milestone %s, when checked, then it is held to its projects as a work item is (UC-65)",
+    async (_case, projectKey, rejection) => {
+      const agent = await device('Agent', [PROJECT_KEY]);
+      const created = await revision(agent, { contentKeyId: PROJECT_KEY, baseRevision: null });
+
+      expect(checkWorkItemProject(created, 'milestone', projectKey, [agent.listed])).toBe(rejection);
+    },
+  );
 });
 
 describe('checkWorkItemLinks (UC-32 AF-06, UC-33, the System Requirements Document §7)', () => {

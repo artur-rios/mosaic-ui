@@ -32,6 +32,7 @@ import {
   ISSUE_COUNTER_KIND,
   readRecordProject,
   WORK_ITEM_KIND,
+  MILESTONE_KIND,
 } from '../projects/project-records';
 import { freeEntryName } from '../notes/entry-names';
 import { decryptItem, encryptItem, encryptedItemSize, ItemUnreadableError, type ItemPlaintext } from './item-envelope';
@@ -1209,7 +1210,10 @@ export class SyncEngine {
    * UC-32); null when it holds none, or the item is no project's record.
    */
   private async projectKeyOf(plaintext: ItemPlaintext): Promise<string | null> {
-    const projectId = plaintext.kind === WORK_ITEM_KIND ? holdingProject(plaintext.kind, plaintext.body) : null;
+    const projectId =
+      plaintext.kind === WORK_ITEM_KIND || plaintext.kind === MILESTONE_KIND
+        ? holdingProject(plaintext.kind, plaintext.body)
+        : null;
     if (projectId === null) {
       return null;
     }
@@ -1496,12 +1500,17 @@ export class SyncEngine {
       return;
     }
     const items = await this.options.items();
-    const [workItems, comments, entries] = await Promise.all([
+    const [workItems, milestones, comments, entries] = await Promise.all([
       items.ofKind(WORK_ITEM_KIND),
+      items.ofKind(MILESTONE_KIND),
       items.ofKind(COMMENT_KIND),
       items.ofKind(HISTORY_ENTRY_KIND),
     ]);
-    for (const { itemId, contentKeyId } of movedWorkItemRecords(workItems, [...comments, ...entries])) {
+    // A milestone's history entries follow it as a work item's do (UC-65).
+    for (const { itemId, contentKeyId } of movedWorkItemRecords(
+      [...workItems, ...milestones],
+      [...comments, ...entries],
+    )) {
       if ((await this.keyOf(ring, contentKeyId, 'read')) === undefined) {
         continue;
       }
@@ -2100,8 +2109,8 @@ async function changedHere(local: LocalItem): Promise<boolean> {
     return false;
   }
   const { base } = local;
-  if (local.kind === WORK_ITEM_KIND) {
-    // A task changed here (UC-33): its body differs from the one it was last synced with.
+  if (local.kind === WORK_ITEM_KIND || local.kind === MILESTONE_KIND) {
+    // A task or a milestone changed here (UC-33, UC-65): its body differs from the one it was last synced with.
     return base !== null && !sameBytes(base.body, local.body);
   }
   if (!VAULT_FILE_KINDS.has(local.kind)) {
