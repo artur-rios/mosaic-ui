@@ -9,6 +9,8 @@ import {
   MosaicError,
   ProjectNotFoundError,
   Projects,
+  ProjectViews,
+  recordStoreLastViews,
   VaultInbox,
   VaultKeyStore,
   VaultLockedError,
@@ -147,6 +149,7 @@ export function vaultProjectsOver({ engine, items, contentKeys, folder, storage 
   workItems: WorkItems;
   comments: Comments;
   milestones: Milestones;
+  views: ProjectViews;
 } {
   // Every change made here is an entry of its item's history, signed by this device (FR-HI-01).
   const history = new ItemHistory({
@@ -172,12 +175,23 @@ export function vaultProjectsOver({ engine, items, contentKeys, folder, storage 
     workItems: () => workItems,
     history,
   });
-  const projects = new Projects({
+  // The projects' views (UC-66): this CLI remembers the view each project was last shown in, as a device does.
+  const views: ProjectViews = new ProjectViews({
+    items: () => Promise.resolve(items),
+    sync: engine,
+    keys: contentKeys,
+    projects: () => projects,
+    workItems: () => workItems,
+    lastViews: recordStoreLastViews(() => Promise.resolve(folder.store)),
+    history,
+  });
+  const projects: Projects = new Projects({
     items: () => Promise.resolve(items),
     sync: engine,
     keys: contentKeys,
     workItems: workItems.board,
     projectWorkItems: joinProjectWorkItems(workItems.project, milestones.project),
+    views,
     history,
   });
   // The issues' threads (UC-64): each comment this device's, its writer named from the device list.
@@ -189,7 +203,7 @@ export function vaultProjectsOver({ engine, items, contentKeys, folder, storage 
     devices: (deviceId) => engine.deviceOf(deviceId),
     history,
   });
-  return { projects, workItems, comments, milestones };
+  return { projects, workItems, comments, milestones, views };
 }
 
 /** The vault's projects over the CLI's records and sync, with their work items. */

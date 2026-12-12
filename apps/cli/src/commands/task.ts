@@ -358,7 +358,8 @@ export async function requireKeys(opened: OpenedSync): Promise<void> {
   }
 }
 
-function reportOf(task: Task, project: Project, board: TaskBoard | null): TaskReport {
+/** `task` of `project` as `--json` gives it, its column named from `board`. */
+export function taskReportOf(task: Task, project: Project, board: TaskBoard | null): TaskReport {
   const column = board?.columns.find((each) => each.id === task.columnId);
   return {
     id: task.id,
@@ -1102,7 +1103,7 @@ export function estimateOf(given: string): number {
 /** `task` as `--json` reports it, with its project and column. */
 export async function reported(projects: Projects, workItems: WorkItems, task: Task): Promise<TaskReport> {
   const project = await projectOrNone(projects, task.projectId);
-  return reportOf(task, project, await workItems.taskBoard(project.id));
+  return taskReportOf(task, project, await workItems.taskBoard(project.id));
 }
 
 /**
@@ -1122,7 +1123,7 @@ export async function listTasks(services: Services, warn: Warn, options: ListTas
     for (const project of listed) {
       const board = await workItems.taskBoard(project.id);
       for (const column of board?.columns ?? []) {
-        tasks.push(...column.tasks.map((task) => reportOf(task, project, board)));
+        tasks.push(...column.tasks.map((task) => taskReportOf(task, project, board)));
       }
     }
     return { tasks };
@@ -1206,7 +1207,7 @@ export function issueStateText(issue: Pick<TaskReport, 'done' | 'closeReason'>):
 }
 
 /** What a list says after a work item's title: a task done, an issue closed and why; nothing while open. */
-function stateOf(task: TaskReport): string {
+export function stateOf(task: TaskReport): string {
   if (!task.done) {
     return '';
   }
@@ -1214,7 +1215,7 @@ function stateOf(task: TaskReport): string {
 }
 
 /** A work item's title as the lists show it: an issue's after its reference, `app#12`, or saying it is a draft. */
-function titleOf(task: TaskReport): string {
+export function titleOf(task: TaskReport): string {
   if (task.kind !== 'Issue') {
     return task.title;
   }
@@ -1225,7 +1226,7 @@ function titleOf(task: TaskReport): string {
 const SHORT_ID = 8;
 
 /** A task's due date and time, as the lists show them; null without one. */
-function dueOf(task: TaskReport): string | null {
+export function dueOf(task: TaskReport): string | null {
   return task.dueDate === null ? null : [task.dueDate, task.dueTime].filter((part) => part !== null).join(' ');
 }
 

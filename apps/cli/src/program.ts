@@ -173,6 +173,19 @@ import {
   reopenMilestone,
 } from './commands/milestone';
 import {
+  addView,
+  deleteView,
+  editView,
+  formatViewChanged,
+  formatViewDeleted,
+  formatViews,
+  formatViewShown,
+  listViews,
+  renameView,
+  retypeView,
+  showView,
+} from './commands/view';
+import {
   addSubtask,
   completeTask,
   createTask,
@@ -2722,6 +2735,233 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         await deleteMilestone(services, warnOf, { project: projectKey, milestone: given }),
         formatMilestoneDeleted,
       );
+    });
+
+  const view = program
+    .command('view')
+    .description(
+      "a project's views: listed, added, renamed, given another type, filtered, sorted, grouped, shown and deleted (UC-66)",
+    );
+  const viewProjectArgument = ['<project-key>', 'the key of the project it belongs to'] as const;
+  const viewArgument = [
+    '<view>',
+    'the view: its name, ignoring case, or its id or the start of it, as `mosaic view list` shows it',
+  ] as const;
+  const viewHelp = (lines: string[]) =>
+    [
+      '',
+      ...lines,
+      'The view is given by its project and its name, in any case, or its id or the start of it. It syncs once first, so',
+      'the views are the ones every device left, then once more to upload the change; unreachable, the change is made',
+      'here and uploads at the next `mosaic sync`, a warning saying so. With --json: {view, action, changed, previous,',
+      'synced}, the view as `mosaic view list` gives each, previous its name and type before. An agent device manages its',
+      "projects' views, but deletes none.",
+    ].join('\n');
+  const filterSyntax = [
+    'The filter is terms separated by spaces, each key:value, values separated by commas, quoted when they hold a',
+    'space or a comma; words without a key are text:',
+    '  state:open|done          open, or done (closed for an issue: state:closed is taken too)',
+    '  column:<name>,...        in one of these columns of its board, names ignoring case',
+    '  tag:<tag>,...            with one of these tags (label: for an issue project), ignoring case',
+    '  milestone:<m>,...|none   in one of these milestones, by title or id, or none (issue projects)',
+    '  start:FROM..TO           its start date in this range, either end left out (start:2026-12-01..), or one day',
+    '  due:FROM..TO             its due date in this range, the same way; days are YYYY-MM-DD',
+    '  text:<words>             with these words in its title or description, ignoring case',
+    'Within a key any value matches; every key given must. A work item without a date is outside every date range.',
+  ];
+
+  view
+    .command('list')
+    .description("list a project's views, first to last, and the one it opens on here, after one sync (UC-66)")
+    .argument(...viewProjectArgument)
+    .addHelpText(
+      'after',
+      [
+        '',
+        'Each shows the first 8 characters of its id, its type, its name and its filter, sorting and grouping. The project',
+        'opens on the view last shown on this device with `mosaic view show`, or its first view; which one is kept on',
+        'each device and never synced. Views come in the order they were added: there is no reordering them yet. With',
+        '--json: {project, views, opening}, each view {id, project {id, key, name}, name, type, position, filter,',
+        'filters, sorting, grouping, columns}, filter as --filter takes it, opening the id of the view it opens on here.',
+        '',
+        'Examples:',
+        '  mosaic view list home',
+        '  mosaic view list app --json',
+      ].join('\n'),
+    )
+    .action(async (projectKey: string) => {
+      output.result(await listViews(services, warnOf, { project: projectKey }), formatViews);
+    });
+
+  view
+    .command('add')
+    .description('add a view after the others, with no filter, sorting or grouping, then sync once (UC-66)')
+    .argument(...viewProjectArgument)
+    .requiredOption('--name <name>', "its name: 1 to 50 characters, none of the project's other views', ignoring case")
+    .requiredOption('--type <type>', 'list, table, board or roadmap')
+    .addHelpText(
+      'after',
+      [
+        '',
+        'A project has 1 to 20 views: at 20, adding is refused until one is deleted. Every view shows the same work items;',
+        'a table shows the fields of its kind of project until --columns picks others. It syncs once first, then once',
+        'more to upload it; unreachable, it waits here for the next `mosaic sync`. With --json: {view, action, changed,',
+        'previous, synced}. An agent device adds views to its projects.',
+        '',
+        'Examples:',
+        '  mosaic view add home --name "Due soon" --type list',
+        '  mosaic view add app --name Sheet --type table --json',
+      ].join('\n'),
+    )
+    .action(async (projectKey: string, options: { name: string; type: string }) => {
+      output.result(
+        await addView(services, warnOf, { project: projectKey, name: options.name, type: options.type }),
+        formatViewChanged,
+      );
+    });
+
+  view
+    .command('rename')
+    .description('rename a view, keeping its type, filters, sorting and grouping, then sync once (UC-66)')
+    .argument(...viewProjectArgument)
+    .argument(...viewArgument)
+    .argument('<new-name>', "its name: 1 to 50 characters, none of the project's other views', ignoring case")
+    .addHelpText(
+      'after',
+      viewHelp([
+        'Examples:',
+        '  mosaic view rename home "Due soon" "This week"',
+        '  mosaic view rename app 3f2a91c4 Triage --json',
+        '',
+      ]),
+    )
+    .action(async (projectKey: string, given: string, name: string) => {
+      output.result(await renameView(services, warnOf, { project: projectKey, view: given, name }), formatViewChanged);
+    });
+
+  view
+    .command('type')
+    .description(
+      'show a view as a list, a table, a board or a roadmap, keeping its filters, sorting and grouping (UC-66)',
+    )
+    .argument(...viewProjectArgument)
+    .argument(...viewArgument)
+    .argument('<type>', 'list, table, board or roadmap')
+    .addHelpText(
+      'after',
+      viewHelp([
+        'A board keeps its columns and orders their cards by the sorting; a roadmap lists the work items by their dates',
+        'until the timeline comes; a table shows its fields.',
+        '',
+        'Examples:',
+        '  mosaic view type home "Due soon" table',
+        '  mosaic view type app Triage board --json',
+        '',
+      ]),
+    )
+    .action(async (projectKey: string, given: string, type: string) => {
+      output.result(await retypeView(services, warnOf, { project: projectKey, view: given, type }), formatViewChanged);
+    });
+
+  view
+    .command('edit')
+    .description("change a view's filters, sorting, grouping or a table's fields, then sync once (UC-66)")
+    .argument(...viewProjectArgument)
+    .argument(...viewArgument)
+    .option('--filter <expression>', 'its filters, replacing those it has: see below')
+    .option('--no-filter', 'no filters')
+    .option('--sort <field>', 'title, start, due or created, then :asc or :desc (due:desc); none for the board order')
+    .option('--group <field>', 'column, state or milestone (issue projects); none for no groups')
+    .option(
+      '--columns <fields>',
+      "a table's fields, separated by commas, in order, of title, number, state, column, start, due, tags, milestone and estimate; default for its kind's",
+    )
+    .addHelpText(
+      'after',
+      viewHelp([
+        ...filterSyntax,
+        '',
+        'Only what is given changes. Sorted, work items without the date sorted by come last. A board keeps its columns',
+        'as its groups: --group does not change it, and --filter column: hides the other columns. A roadmap goes by its',
+        'dates, whatever the sorting.',
+        '',
+        'Examples:',
+        '  mosaic view edit home "Due soon" --filter "state:open due:..2026-12-31" --sort due',
+        '  mosaic view edit app Triage --filter \'label:bug,"needs review" milestone:none login\' --group column',
+        '  mosaic view edit app Sheet --columns number,title,milestone,due --json',
+        '  mosaic view edit home "Due soon" --no-filter --sort none --group none',
+        '',
+      ]),
+    )
+    .action(
+      async (
+        projectKey: string,
+        given: string,
+        options: { filter?: string | false; sort?: string; group?: string; columns?: string },
+      ) => {
+        output.result(
+          await editView(services, warnOf, {
+            project: projectKey,
+            view: given,
+            ...(options.filter === undefined ? {} : { filter: options.filter }),
+            ...(options.sort === undefined ? {} : { sort: options.sort }),
+            ...(options.group === undefined ? {} : { group: options.group }),
+            ...(options.columns === undefined ? {} : { columns: options.columns }),
+          }),
+          formatViewChanged,
+        );
+      },
+    );
+
+  view
+    .command('show')
+    .description("print a project's work items as a view shows them, after one sync (UC-66)")
+    .argument(...viewProjectArgument)
+    .argument('[view]', 'the view, by name, ignoring case, or id; the one the project opens on here when absent')
+    .addHelpText(
+      'after',
+      [
+        '',
+        'A list prints its work items, a board each of its columns, a table its fields as columns, and a roadmap its work',
+        'items by their dates, those without apart (the timeline comes later); each under its group when grouped. The view',
+        'shown is the one the project opens on here next. With --json: {view, groups, undated, fields, count}, each group',
+        '{name, workItems}, each work item as `mosaic task list --json` gives it; name null when not grouped, undated a',
+        "roadmap's work items without dates (null for the others), fields a table's (null for the others).",
+        '',
+        'Examples:',
+        '  mosaic view show home',
+        '  mosaic view show home "Due soon"',
+        '  mosaic view show app Sheet --json',
+      ].join('\n'),
+    )
+    .action(async (projectKey: string, given: string | undefined) => {
+      output.result(
+        await showView(services, warnOf, { project: projectKey, ...(given === undefined ? {} : { view: given }) }),
+        formatViewShown,
+      );
+    });
+
+  view
+    .command('delete')
+    .description('delete a view, then sync once (UC-66)')
+    .argument(...viewProjectArgument)
+    .argument(...viewArgument)
+    .addHelpText(
+      'after',
+      [
+        '',
+        'The work items stay: a view only shows them. A project keeps at least 1 view: deleting its last is refused. A',
+        'device that last showed it opens the project on its first view. The view is given by its project and its name,',
+        'in any case, or its id or the start of it. It syncs once first, then once more to upload the deletion. With',
+        '--json: {view, deletedAt, synced}. An agent device is refused, exit 8: it deletes no views.',
+        '',
+        'Examples:',
+        '  mosaic view delete home "Due soon"',
+        '  mosaic view delete app 3f2a91c4 --json',
+      ].join('\n'),
+    )
+    .action(async (projectKey: string, given: string) => {
+      output.result(await deleteView(services, warnOf, { project: projectKey, view: given }), formatViewDeleted);
     });
 
   const task = program
