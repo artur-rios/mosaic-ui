@@ -27,6 +27,7 @@ import {
   drawingPathOf,
   DRAWINGS_PATH,
   FOCUS_HISTORY_PATH,
+  POMODORO_SETTINGS_PATH,
   NOTES_PATH,
   PAIR_DEVICE_PATH,
   POMODORO_PATH,
@@ -50,6 +51,7 @@ import { SettingsScreen } from '../screens/SettingsScreen';
 import { TaskLinkScreen } from '../screens/TaskLinkScreen';
 import { FocusHistoryScreen } from '../screens/FocusHistoryScreen';
 import { PomodoroScreen } from '../screens/PomodoroScreen';
+import { PomodoroSettingsScreen } from '../screens/PomodoroSettingsScreen';
 import { TodayScreen } from '../screens/TodayScreen';
 import { TrashScreen } from '../screens/TrashScreen';
 import { RecoverVaultScreen } from '../screens/RecoverVaultScreen';
@@ -121,6 +123,12 @@ function FocusHistoryRoute() {
   return (
     <FocusHistoryScreen store={stores.focusHistory} selection={parseFocusSelection(params)} onNavigate={onNavigate} />
   );
+}
+
+/** The Pomodoro settings (UC-49), from the Pomodoro view. */
+function PomodoroSettingsRoute() {
+  const { stores } = useAppContext();
+  return <PomodoroSettingsScreen store={stores.pomodoroSettings} />;
 }
 
 function InvitationRoute() {
@@ -361,6 +369,7 @@ export const appRoutes: RouteObject[] = [
       { path: CALENDAR_PATH, element: <CalendarRoute /> },
       { path: POMODORO_PATH, element: <PomodoroRoute /> },
       { path: FOCUS_HISTORY_PATH, element: <FocusHistoryRoute /> },
+      { path: POMODORO_SETTINGS_PATH, element: <PomodoroSettingsRoute /> },
       { path: PROJECTS_PATH, element: <ProjectsRoute /> },
       { path: `${PROJECTS_PATH}/:key`, element: <BoardRoute /> },
       { path: `${TASKS_PATH}/:id`, element: <TaskLinkRoute /> },

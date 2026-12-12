@@ -32,6 +32,7 @@ import { createTaskStore } from '../stores/task-store';
 import { createDrawingsStore } from '../stores/drawings-store';
 import { createFocusHistoryStore } from '../stores/focus-history-store';
 import { createPomodoroStore } from '../stores/pomodoro-store';
+import { createPomodoroSettingsStore } from '../stores/pomodoro-settings-store';
 import { createTodayStore, type TodayState } from '../stores/today-store';
 import { createCalendarStore, type CalendarState } from '../stores/calendar-store';
 import { createEventFormStore } from '../stores/event-form-store';
@@ -153,6 +154,7 @@ function renderApp(
           subscriptions: createSubscriptionsStore({ subscriptions: null, feeds: 'direct', sync: null }),
           pomodoro: createPomodoroStore({ pomodoro: null, notifier: {}, sync: null }),
           focusHistory: createFocusHistoryStore({ pomodoro: null, sync: null }),
+          pomodoroSettings: createPomodoroSettingsStore({ pomodoro: null, sync: null }),
         },
       }}
     />,
@@ -868,6 +870,14 @@ describe('The Today dashboard (UC-38)', () => {
     // Assert
     expect(await screen.findByRole('heading', { name: 'Focus history', level: 1 })).toBeTruthy();
     expect(router.state.location.search).toBe('?period=month');
+  });
+
+  it('given the Pomodoro settings’ address, when opened, then the Pomodoro settings show (UC-49)', async () => {
+    // Act
+    signedIn('/pomodoro/settings');
+
+    // Assert
+    expect(await screen.findByRole('heading', { name: 'Pomodoro settings', level: 1 })).toBeTruthy();
   });
 
   it('given the calendar link, when followed, then the calendar shows today’s month (UC-40)', async () => {
