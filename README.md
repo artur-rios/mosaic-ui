@@ -179,6 +179,15 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   project it was given in, so two devices moving one issue to two projects at once never leave it with the other
   project's number: it is numbered again in the project that won. Refusals are UC-61's (AF-01). An agent device edits
   its projects' issues and moves them between its projects only. Setting a milestone comes with UC-65.
+- Closing and reopening issues (UC-63, FR-IS-04, FR-IS-05): an issue has no Done box. Its card says "Open", "Closed —
+  completed" or "Closed — not planned", with Close (as completed) or Reopen; its detail's State closes it as completed
+  or as not planned, reopens it, or changes a closed one's reason in place. Closing moves it to the end of its board's
+  last column and sets when and why it was closed; reopening moves it to the end of the first column and clears both,
+  its number unchanged. Any way into the last column closes it as completed (a drag, the keys, `task move`, a column
+  moved to the end or the last one removed), and any way out of it reopens it where it lands (AF-01, AF-02). An issue is
+  closed exactly while it is in the last column, and has a reason exactly while closed: what two devices did at once is
+  settled so after a sync, without a history entry; each close, reopen and reason change is one. An agent device closes
+  and reopens its projects' issues. A milestone's progress comes with UC-65 (AF-03).
 - Item history (FR-HI-01, the owner's decision of 2026-12-12): every change made on a device to a task, an issue, a
   project or a view, its creation included, is a history entry of its own: the item, the device, the time and each
   changed field's old and new values (a tag, link or subtask line being a field of its own), signed by the device with
@@ -497,6 +506,8 @@ mosaic issue show app#12
 mosaic issue edit app#12 --due 2026-12-20 --due-time 18:00 --add-label ui
 mosaic issue edit app#12 --project web --json
 mosaic issue subtask check app#12 1
+mosaic issue close app#12 --not-planned
+mosaic issue reopen app#12 --json
 mosaic trash restore "Fix the login" --project web
 mosaic task delete 3f2a
 mosaic today
@@ -848,6 +859,16 @@ project it left, never given again, and `issue.reference` the new one, null whil
 (`--json`: `{"issue","action","subtask":{"id","number"},"synced"}`). An agent device edits its projects' issues and moves
 them between its projects only: a project it was not given is refused, naming the rule, and so is linking a note (exit 8,
 `agent-device-refused`). The milestone comes with UC-65.
+
+`mosaic issue close <issue> [--not-planned]` closes an issue, as completed or as not planned, at the end of its board's
+last column; on a closed issue it changes the reason, where it is (UC-63). `mosaic issue reopen <issue>` reopens it, at
+the end of the first column, its number unchanged; an issue closed with that reason, or open, already is left as it is.
+Each syncs once first and once after (`--json`: `{"issue","action":"closed"|"reopened","changed","from":{"column":
+{"id","name"},"closeReason"},"synced"}`, `issue.closeReason` `Completed`, `NotPlanned` or null while open). `mosaic
+issue show` prints `Open`, `Closed — completed` or `Closed — not planned`, and `mosaic task list` marks a closed issue
+`(closed — completed)` or `(closed — not planned)`. `mosaic task done` on an issue closes it as completed (a closed one keeps its reason), `task reopen`
+reopens it, and `task move` into or out of the last column closes or reopens it, each saying so of the issue. Every
+task's JSON gains `closeReason`, null for a task. An agent device closes and reopens its projects' issues.
 
 `mosaic task show <task>`, `mosaic task edit <task>`, `mosaic task subtask ...` and `mosaic task delete <task>` change a
 task as the app does (UC-33). `<task>` is its id, or the start of it that no other task shares, in any case: `mosaic
