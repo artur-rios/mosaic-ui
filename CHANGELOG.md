@@ -763,6 +763,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `{"session","completed","offer"}`), `mosaic focus break [--short|--long] [--yes]` starts a break (`--json`:
   `{"session","stopped","synced"}`; exit 2 with a session on and nobody to ask, or both flags; exit 8 on an agent
   device), and `mosaic task show` gives the count beside the estimate (`focusSessions`).
+- Reviewing the focus history (UC-48): the Pomodoro view links to the focus history, which sums the completed focus
+  sessions of this week, today, this month (each stepping back and forward) or a range of days, per day, per project
+  and per work item, with the total, in tables. Each session counts the length it started with, never its pauses; a
+  period without any says so, a work item in the Trash is marked, and one deleted for good shows as "Deleted work
+  item". The CLI gains `mosaic focus history [--today|--week|--month|--from <date> --to <date>]` (`--json`:
+  `{"period","totalSeconds","sessions","days","projects","workItems"}`; exit 2 for periods that do not go together or
+  a range ending before it starts; exit 8 on an agent device).
 
 ### Changed
 

@@ -342,6 +342,17 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   task counts toward it (step 3): the offer says "“<title>”: 1 of 2 sessions.", and the task's card and detail show
   its completed focus sessions beside the estimate, "1 of 2 sessions", above it once past it (AF-03), counted from the
   completed sessions, never stored, so two devices completing one count it once.
+- Reviewing the focus history (UC-48, FR-PO-10): the Pomodoro view links to the focus history
+  (`/pomodoro/history`), which opens on this week, from Monday as the calendar's weeks. Today, This week and This month
+  each step to the period before or after (‹ and ›), and From and To show a range of days (the owner's decision of
+  2026-12-10); the period is in the address (`?period=day|week|month&date=`, `?period=range&from=&to=`). It sums the
+  completed focus sessions of the period, never a stopped one nor a break, each on the local day it ended, in a table
+  per day, per project and per work item, with the total; a session for no work item is under "No work item", of no
+  project. A session counts the length it started with, which its record keeps from its start (the owner's decision of
+  2026-12-12), so a pause never counts as focus; a record made before counts from its start to its end. A period
+  without any says "No completed focus sessions in this period." (AF-01). A work item in the Trash keeps its title and
+  project, marked "(in the Trash)"; one deleted permanently or purged shows as "Deleted work item", of no project
+  (AF-02). The sums are read again after each sync, a session whose end has passed completed first.
 - The Inbox (FR-PJ-03): every vault has one, a normal project named Inbox with the key `inbox`, the columns To do,
   Doing and Done and a Board view, listed first. It can be renamed and given another key, but no other project can
   take the name Inbox or the key `inbox`, even then, and the Inbox can take them back. The device that creates the
@@ -440,6 +451,8 @@ mosaic focus pause
 mosaic focus resume --json
 mosaic focus stop
 mosaic focus break --long --json
+mosaic focus history
+mosaic focus history --from 2026-11-01 --to 2026-11-30 --json
 mosaic calendar
 mosaic calendar --from 2026-12-01 --to 2026-12-31 --json
 mosaic calendar subscribe --name Team --address https://calendar.example/private-3f2a/basic.ics --color green
