@@ -20,6 +20,15 @@ import {
   type RemoveDeviceOptions,
 } from './commands/devices';
 import { formatPair, pair, type PairOptions } from './commands/pair';
+import {
+  deviceHistory,
+  formatDeviceHistory,
+  formatHistoryUndone,
+  formatItemHistory,
+  itemHistory,
+  undoHistory,
+  type HistorySubject,
+} from './commands/history';
 import { IMAGE_FORMATS, type ImageFormat } from './drawings/drawing-assets';
 import { formatRenewSession, renewSession } from './commands/session';
 import { formatSignIn, signIn, type SignInOptions } from './commands/sign-in';
@@ -3680,6 +3689,191 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
       });
       output.result(report, formatRecoverVault);
     });
+
+  const history = program
+    .command('history')
+    .description(
+      "an item's history and a device's changes: listed, newest first, and undone on a full device (UC-69, FR-HI-02 to FR-HI-05)",
+    );
+  const historyListHelp = (what: string, examples: string[]) =>
+    [
+      '',
+      `It syncs once first, so it lists what every device recorded; unreachable, as this device last synced it, a`,
+      'warning saying so. Newest first, each entry shows the first 8 characters of its id, which `mosaic history undo`',
+      'takes, when it was made, by which device (marked when an agent device, or removed), and each field it changed, old',
+      'and new, in words, a Markdown text shortened. An entry undone says by which; an undo says which it undoes. The first',
+      '--limit entries, 50 when absent; none older than a year is kept (FR-HI-05). An agent device reads the history of',
+      `its projects' items. ${what}`,
+      '',
+      'With --json: {item or device, entries, more}, each entry {id, item {id, kind, name, reference, exists, inTrash},',
+      'device {id, name, agent, removed, current}, at, action, undoing, changes [{field, label, old, new}], comment,',
+      'undoes, undoneBy}, times in ISO 8601.',
+      '',
+      'Examples:',
+      ...examples.map((example) => `  ${example}`),
+    ].join('\n');
+  const limitOption = ['--limit <n>', 'how many entries to show, newest first: 50 when absent'] as const;
+  const listHistory = async (subject: HistorySubject, options: { limit?: string }) => {
+    output.result(
+      await itemHistory(services, warnOf, {
+        subject,
+        ...(options.limit === undefined ? {} : { limit: options.limit }),
+      }),
+      formatItemHistory,
+    );
+  };
+
+  history
+    .command('task')
+    .description("list a task's history, newest first, after one sync (UC-69)")
+    .argument('<task>', 'the task: its id or the start of it, as `mosaic task list` shows it')
+    .option(...limitOption)
+    .addHelpText('after', historyListHelp('', ['mosaic history task 4f1c2a7e', 'mosaic history task 4f1c2a7e --json']))
+    .action((given: string, options: { limit?: string }) => listHistory({ kind: 'task', task: given }, options));
+
+  history
+    .command('issue')
+    .description("list an issue's history with its comments', newest first, after one sync (UC-69)")
+    .argument('<issue>', 'the issue: its reference, as app#12, or its id or the start of it')
+    .option(...limitOption)
+    .addHelpText(
+      'after',
+      historyListHelp("An issue's comments' entries are listed with its own, each saying which comment.", [
+        'mosaic history issue app#12',
+        'mosaic history issue app#12 --limit 100 --json',
+      ]),
+    )
+    .action((given: string, options: { limit?: string }) => listHistory({ kind: 'issue', task: given }, options));
+
+  history
+    .command('milestone')
+    .description("list a milestone's history, newest first, after one sync (UC-69)")
+    .argument(...projectKeyArgument)
+    .argument(...milestoneArgument)
+    .option(...limitOption)
+    .addHelpText(
+      'after',
+      historyListHelp('', ['mosaic history milestone app Beta', 'mosaic history milestone app Beta --json']),
+    )
+    .action((projectKey: string, given: string, options: { limit?: string }) =>
+      listHistory({ kind: 'milestone', project: projectKey, milestone: given }, options),
+    );
+
+  history
+    .command('project')
+    .description("list a project's history: its name, key and deletion, newest first, after one sync (UC-69)")
+    .argument('<project-key>', "the project's key")
+    .option(...limitOption)
+    .addHelpText('after', historyListHelp('', ['mosaic history project app', 'mosaic history project app --json']))
+    .action((projectKey: string, options: { limit?: string }) =>
+      listHistory({ kind: 'project', project: projectKey }, options),
+    );
+
+  history
+    .command('view')
+    .description("list a project view's history, newest first, after one sync (UC-69)")
+    .argument('<project-key>', 'the key of the project it belongs to')
+    .argument('<view>', 'the view: its name, ignoring case, or its id or the start of it')
+    .option(...limitOption)
+    .addHelpText('after', historyListHelp('', ['mosaic history view app Board', 'mosaic history view app Plan --json']))
+    .action((projectKey: string, given: string, options: { limit?: string }) =>
+      listHistory({ kind: 'view', project: projectKey, view: given }, options),
+    );
+
+  history
+    .command('device')
+    .description("list a device's changes across the vault, newest first, each naming its item, after one sync (UC-69)")
+    .argument(
+      '<device>',
+      'the device: its name, ignoring case, or its id or the start of it, as `mosaic device list` shows it',
+    )
+    .option(...limitOption)
+    .addHelpText(
+      'after',
+      historyListHelp(
+        "Each entry names its item. Only the items this device holds keys for are listed: an agent device's changes in its projects, read from a full device, are all of them.",
+        ['mosaic history device Laptop', 'mosaic history device 4f1c2a7e --json'],
+      ),
+    )
+    .action(async (given: string, options: { limit?: string }) => {
+      output.result(
+        await deviceHistory(services, warnOf, {
+          device: given,
+          ...(options.limit === undefined ? {} : { limit: options.limit }),
+        }),
+        formatDeviceHistory,
+      );
+    });
+
+  history
+    .command('undo')
+    .description(
+      'undo a change of the history on a full device, recorded as a change of its own, then sync once (UC-69)',
+    )
+    .argument('<entry-id>', 'the change: its id or the start of it, as `mosaic history` lists it')
+    .option(
+      '--anyway',
+      'restore the fields changed since the change too (AF-01); without it, the undo is refused naming them',
+    )
+    .option(
+      '--project <issue-project-key>',
+      'undoing the deletion of an issue or a milestone whose issue project is gone for good: the issue project it goes into',
+    )
+    .addOption(
+      new Option(
+        '--tasks <where>',
+        "undoing a normal project's creation: its tasks moved to the Inbox, or deleted with it",
+      ).choices(['inbox', 'trash']),
+    )
+    .option(
+      '--issues <where>',
+      "undoing an issue project's creation: its issues and milestones moved to another issue project, by its key, or `trash`",
+    )
+    .option(
+      '--yes',
+      'when the undo deletes the item, do it without asking; needed with --no-input or without a terminal',
+    )
+    .addHelpText(
+      'after',
+      [
+        '',
+        'It syncs once first, then makes the opposite change of every field the change made, through the item’s own path',
+        '(its checks, its history, its sync), recorded as a change that names the one it undoes, which can be undone in',
+        'turn; then it syncs once more to upload it. A field changed since the change is named with its value now and the',
+        'value restored, and nothing is undone, exit 8 (`history-changed-since`), unless --anyway restores every field.',
+        'Undoing a creation deletes the item, as its own deletion does (a task, an issue, a milestone or a project to the',
+        'Trash), asked first at a terminal or passed with --yes; undoing a deletion restores it as `mosaic trash restore`',
+        'does; a deleted comment is written back, an edited one gets its old text, a written one is deleted. A value the',
+        'item no longer allows (a deleted milestone, a removed column, a title taken, a limit) is refused with the item’s',
+        'own error, nothing saved. An agent device is refused, exit 8 (`agent-device-refused`): undoing is a full device’s.',
+        'With --json: {undone, synced}, undone the entry as `mosaic history` lists it, its undoneBy naming the undo.',
+        '',
+        'Examples:',
+        '  mosaic history undo 7a3915a8',
+        '  mosaic history undo 7a3915a8 --anyway --json',
+        '  mosaic history undo 33b86f55 --yes --tasks inbox',
+      ].join('\n'),
+    )
+    .action(
+      async (
+        given: string,
+        options: { anyway?: boolean; project?: string; tasks?: 'inbox' | 'trash'; issues?: string; yes?: boolean },
+      ) => {
+        const { input } = program.opts<{ input: boolean }>();
+        output.result(
+          await undoHistory(services, warnOf, {
+            entry: given,
+            ...(options.anyway === undefined ? {} : { anyway: options.anyway }),
+            ...(options.project === undefined ? {} : { project: options.project }),
+            ...(options.tasks === undefined ? {} : { tasks: options.tasks }),
+            ...(options.issues === undefined ? {} : { issues: options.issues }),
+            ...(options.yes === undefined ? {} : { yes: options.yes }),
+            input,
+          }),
+          formatHistoryUndone,
+        );
+      },
+    );
 
   const session = program.command('session').description("this CLI's device session");
 

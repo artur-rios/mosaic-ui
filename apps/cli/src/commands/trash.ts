@@ -243,8 +243,14 @@ export interface ListTrashOptions {
  * The vault's Trash on this CLI: the notes' entries, the projects', the tasks', the events' and the milestones'
  * (VaultTrash).
  */
-function trashOver(opened: OpenedSync): VaultTrash {
-  const { projects, workItems, milestones } = vaultProjectsOver(opened);
+export function trashOver(
+  opened: OpenedSync,
+  {
+    projects,
+    workItems,
+    milestones,
+  }: Pick<ReturnType<typeof vaultProjectsOver>, 'projects' | 'workItems' | 'milestones'> = vaultProjectsOver(opened),
+): VaultTrash {
   return new VaultTrash({
     notes: notesOver(opened.folder, opened.engine, opened.items),
     projects,

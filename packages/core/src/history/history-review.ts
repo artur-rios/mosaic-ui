@@ -86,6 +86,12 @@ export interface HistoryItem {
 /** What an entry did, in one word: made the item, changed it, put it in the Trash (or deleted it) or brought it back. */
 export type HistoryAction = 'created' | 'changed' | 'deleted' | 'restored';
 
+/**
+ * What undoing an entry does to its item: deletes it (undoing its creation, or its restoring), restores it (undoing its
+ * deletion), or changes its fields back; the app and the CLI confirm a deletion first, as the item's own does.
+ */
+export type HistoryUndoing = 'deletes' | 'restores' | 'changes';
+
 /** An entry of the history as it is listed (FR-HI-02, FR-HI-03). */
 export interface HistoryLine {
   id: string;
@@ -93,6 +99,8 @@ export interface HistoryLine {
   device: HistoryDevice;
   at: Date;
   action: HistoryAction;
+  /** What undoing it does to its item. */
+  undoing: HistoryUndoing;
   /** Each field it changed, said in words, in the order of their names. */
   changes: ChangeInWords[];
   /** Each field it changed, as the entry holds it. */
@@ -244,6 +252,21 @@ function actionOf(entry: HistoryEntry, kind: string): HistoryAction {
   return 'changed';
 }
 
+function undoingOf(entry: HistoryEntry, kind: string): HistoryUndoing {
+  const undo = undoKindOf(entry, kind);
+  if (undo === 'creation' || undo === 'restoring') {
+    return 'deletes';
+  }
+  if (undo === 'deletion' || undo === 'comment-deletion') {
+    return 'restores';
+  }
+  const removed = entry.changes.removedAt;
+  if (removed !== undefined) {
+    return isTime(removed.new) ? 'restores' : 'deletes';
+  }
+  return 'changes';
+}
+
 function newestFirst(a: HistoryEntry, b: HistoryEntry): number {
   return b.at - a.at || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
 }
@@ -282,6 +305,22 @@ export class HistoryReview {
   async deviceChanges(deviceId: string, { limit = HISTORY_PAGE }: { limit?: number } = {}): Promise<HistoryPage> {
     const wanted = deviceId.toLowerCase();
     return this.page((entry) => entry.device.toLowerCase() === wanted, limit, null);
+  }
+
+  /** The item `itemId` as the history names it, whether or not any entry of it is kept. */
+  async item(itemId: string): Promise<HistoryItem> {
+    const kept = await this.kept();
+    const { item } = await this.itemOf(await this.options.items(), itemId, kept, await this.names(null));
+    return item;
+  }
+
+  /** The devices whose changes the entries kept name, by id, each once: what `mosaic history device` matches. */
+  async devicesSeen(): Promise<string[]> {
+    const seen = new Map<string, string>();
+    for (const entry of await this.kept()) {
+      seen.set(entry.device.toLowerCase(), entry.device);
+    }
+    return [...seen.values()];
   }
 
   /**
@@ -540,6 +579,7 @@ export class HistoryReview {
           device: await deviceOf(entry.device),
           at: new Date(entry.at),
           action: actionOf(entry, kindOfItem(item.kind)),
+          undoing: undoingOf(entry, kindOfItem(item.kind)),
           changes: changesInWords(item.kind, entry.changes, itemNames),
           raw: entry.changes,
           comment,

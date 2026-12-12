@@ -424,7 +424,7 @@ describe('mosaic trash and a deleted project (UC-51, UC-52 for a project)', () =
     ]);
   });
 
-  it('given a project deleted, when its entry is deleted permanently with --yes, then nothing of it is left on the server but its history', async () => {
+  it('given a project deleted, when its entry is deleted permanently with --yes, then nothing of it is left on the server, its history included (UC-69)', async () => {
     // Arrange
     const vault = await unlockedVault();
     const cli = await deviceOf(vault);
@@ -437,13 +437,13 @@ describe('mosaic trash and a deleted project (UC-51, UC-52 for a project)', () =
     // Assert
     expect(report).toMatchObject({ kind: 'project', path: 'Mosaic app', files: [], folders: [], synced: true });
     const left = (await vault.remote.listChanges(null)).changes.filter((change) => change.deleted !== true);
-    // The history entries of the project's and its view's creation (FR-HI-01) stay: removing an item's history when it
-    // is deleted permanently comes with UC-69.
+    // The history entries of the project's creation, its deletion and its view's creation (FR-HI-01) go with them
+    // (FR-HI-05).
     const opened = await openSync(cli.services, quiet);
     const history = (await opened.items.ofKind(HISTORY_ENTRY_KIND)).map((item) => item.itemId);
     opened.close();
-    expect(history).toHaveLength(2);
-    expect(left.map((change) => change.itemId).sort()).toEqual([...history].sort());
+    expect(history).toEqual([]);
+    expect(left).toEqual([]);
     expect((await listTrash(cli.services, quiet)).entries).toEqual([]);
   });
 

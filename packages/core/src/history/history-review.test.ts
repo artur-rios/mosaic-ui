@@ -339,6 +339,7 @@ describe("an item's history (UC-69 step 1, FR-HI-02)", () => {
       'created: Due date none → 2027-01-15; Project none → Mosaic; Title none → Beta',
     ]);
     expect(project).toEqual(['changed: Name Mosaic app → Mosaic', 'created: Key none → app; Name none → Mosaic app']);
+    expect(await laptop.review.item(board.id)).toMatchObject({ kind: 'view', name: 'Board', exists: true });
     expect(view[0]).toBe('changed: Grouping none → by milestone; Sorting none → by due date, descending');
     expect(view[1]).toMatch(/^created: Name none → Board; Project none → Mosaic; .*Type none → Board/u);
   });
@@ -450,6 +451,7 @@ describe("a device's changes (UC-69 step 1, FR-HI-03) and agent devices (AF-04)"
     ]);
     expect(page.entries[0]?.item.id).toBe(comment.id);
     expect(page.entries.every((line) => line.device.agent && line.device.name === 'Agent')).toBe(true);
+    expect(await laptop.review.devicesSeen()).toEqual(expect.arrayContaining([laptop.id, agent.id]));
     expect(page.more).toBe(false);
   });
 
@@ -580,7 +582,13 @@ describe('undoing a change (UC-69 steps 2 and 3, FR-HI-04)', () => {
     // Assert
     expect(await laptop.workItems.task(task.id)).toBeNull();
     const deletion = await newest(laptop, task.id);
-    expect(deletion).toMatchObject({ action: 'deleted', undoes: created.id, item: { inTrash: true } });
+    expect(created.undoing).toBe('deletes');
+    expect(deletion).toMatchObject({
+      action: 'deleted',
+      undoing: 'restores',
+      undoes: created.id,
+      item: { inTrash: true },
+    });
     expect(deletion.changes).toEqual([
       { field: 'trashedAt', label: 'Trash', old: 'Out of the Trash', new: 'In the Trash' },
     ]);
