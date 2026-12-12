@@ -152,6 +152,16 @@ import {
   showIssue,
 } from './commands/issue';
 import {
+  addComment,
+  deleteComment,
+  editComment,
+  formatCommentAdded,
+  formatCommentDeleted,
+  formatCommentEdited,
+  formatComments,
+  listComments,
+} from './commands/issue-comment';
+import {
   addSubtask,
   completeTask,
   createTask,
@@ -2009,7 +2019,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
   const issue = program
     .command('issue')
     .description(
-      "the issue projects' issues: created, shown, edited, moved to another issue project, closed and reopened (UC-61 to UC-63)",
+      "the issue projects' issues: created, shown, edited, moved to another issue project, closed and reopened, and their comments (UC-61 to UC-64)",
     );
   const collected = (value: string, previous: string[]) => [...previous, value];
 
@@ -2356,6 +2366,137 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         await removeIssueSubtask(services, warnOf, { issue: given, subtask: line }),
         formatIssueSubtaskChanged,
       );
+    });
+
+  const commentArgument = [
+    '<comment>',
+    'the comment: its id or the start of it, as `mosaic issue comments` lists it',
+  ] as const;
+  const commentText = (lines: string[]) =>
+    [
+      '',
+      ...lines,
+      'The text is Markdown, 1 to 65,536 characters, given as an argument, with --body-file or with --stdin: one of',
+      'them, never asked for. It syncs once first, so the thread is the one every device left, then once more to upload',
+      'the change; unreachable, it is made here and uploads at the next `mosaic sync`, a warning saying so.',
+    ].join('\n');
+
+  const comment = issue
+    .command('comment')
+    .description("write a comment on an issue's thread, then sync once; or edit or delete one (UC-64)")
+    .argument(...issueArgument)
+    .argument('[body]', 'its text, in Markdown')
+    .option('--body-file <path>', 'a file holding its text, in Markdown')
+    .option('--stdin', 'take its text from standard input')
+    .addHelpText(
+      'after',
+      commentText([
+        'The comment carries this device and the time. The issue is given by its reference, app#12, or by its id or the',
+        'start of it, as a draft is; a task has no comments. With --json: {issue, comment, synced}, the issue as `mosaic',
+        'task list` gives a work item, and the comment as `mosaic issue comments` gives each. An agent device comments on',
+        "its projects' issues.",
+        '',
+        'Examples:',
+        '  mosaic issue comment app#12 "I can take this."',
+        '  mosaic issue comment app#12 --body-file review.md --json',
+        '  printf "Fixed in **1.2**.\\n" | mosaic issue comment app#12 --stdin --json --no-input',
+        '',
+      ]),
+    )
+    .action(async (given: string, body: string | undefined, options: { bodyFile?: string; stdin?: boolean }) => {
+      output.result(
+        await addComment(services, warnOf, {
+          issue: given,
+          ...(body === undefined ? {} : { body }),
+          ...(options.bodyFile === undefined ? {} : { bodyFile: options.bodyFile }),
+          stdin: options.stdin === true,
+        }),
+        formatCommentAdded,
+      );
+    });
+
+  comment
+    .command('edit')
+    .description('give a comment another text, then sync once (UC-64)')
+    .argument(...commentArgument)
+    .argument('[body]', 'its new text, in Markdown')
+    .option('--body-file <path>', 'a file holding its new text, in Markdown')
+    .option('--stdin', 'take its new text from standard input')
+    .addHelpText(
+      'after',
+      commentText([
+        'The comment says when it was edited. The same text changes nothing. A deleted comment cannot be edited. With',
+        '--json: {comment, changed, synced}. A full device edits any comment; an agent device only those it wrote, and',
+        "another device's is refused, exit 8.",
+        '',
+        'Examples:',
+        '  mosaic issue comment edit 3f2a91c4 "I can take this tomorrow."',
+        '  mosaic issue comment edit 3f2a --body-file review.md --json',
+        '',
+      ]),
+    )
+    .action(async (given: string, body: string | undefined, options: { bodyFile?: string; stdin?: boolean }) => {
+      output.result(
+        await editComment(services, warnOf, {
+          comment: given,
+          ...(body === undefined ? {} : { body }),
+          ...(options.bodyFile === undefined ? {} : { bodyFile: options.bodyFile }),
+          stdin: options.stdin === true,
+        }),
+        formatCommentEdited,
+      );
+    });
+
+  comment
+    .command('delete')
+    .description("delete a comment from its issue's thread, on every device, then sync once (UC-64)")
+    .argument(...commentArgument)
+    .option('--yes', 'delete it without asking; needed with --no-input or without a terminal')
+    .addHelpText(
+      'after',
+      [
+        '',
+        'It asks first, at a terminal: a deleted comment leaves the thread at once, is not kept in the Trash and cannot be',
+        "restored; its text stays in the issue's history. It syncs once first, then once more to upload the deletion,",
+        'which every other device takes at its next sync, even one that edited the comment meanwhile; unreachable, the',
+        'deletion waits on this computer. With --json: {comment, synced}, the comment as it was. A full device deletes',
+        "any comment; an agent device only those it wrote, and another device's is refused, exit 8.",
+        '',
+        'Examples:',
+        '  mosaic issue comment delete 3f2a91c4',
+        '  mosaic issue comment delete 3f2a --yes --json --no-input',
+        '',
+      ].join('\n'),
+    )
+    .action(async (given: string, options: { yes?: boolean }) => {
+      const { input } = program.opts<{ input: boolean }>();
+      output.result(
+        await deleteComment(services, warnOf, { comment: given, yes: options.yes, input }),
+        formatCommentDeleted,
+      );
+    });
+
+  issue
+    .command('comments')
+    .description("list an issue's comments in the order they were written, after one sync (UC-64)")
+    .argument(...issueArgument)
+    .addHelpText(
+      'after',
+      issueHelp([
+        'Each comment shows the first 8 characters of its id, the device that wrote it, marked "(agent device)" when it',
+        'is one, when it was written and, edited, when; then its Markdown. A deleted comment is not listed. With --json:',
+        '{issue, comments}, the issue as `mosaic task list` gives a work item, and each comment {id, issueId, body,',
+        'device {id, name, agent, current}, createdAt, editedAt, mayChange}: times in ISO 8601, editedAt null when never',
+        'edited, mayChange whether this device may edit and delete it.',
+        '',
+        'Examples:',
+        '  mosaic issue comments app#12',
+        '  mosaic issue comments app#12 --json',
+        '',
+      ]),
+    )
+    .action(async (given: string) => {
+      output.result(await listComments(services, warnOf, { issue: given }), formatComments);
     });
 
   const task = program

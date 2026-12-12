@@ -58,6 +58,13 @@ export const AGENT_ISSUES_IN_ITS_PROJECTS =
 export const AGENT_TASKS_MOVE_IN_ITS_PROJECTS =
   'An agent device moves tasks between its own projects only: it was not given that one. Pick one of its projects.';
 
+/**
+ * What refuses an agent device an edit or a deletion of a comment another device wrote (UC-64 AF-02, FR-IS-14, BR-55,
+ * §7, FR-CL-12): it changes only the comments it wrote.
+ */
+export const AGENT_CHANGES_OWN_COMMENTS =
+  'An agent device edits and deletes only the comments it wrote: another device wrote this one. Use a full device.';
+
 /** What refuses an agent device a link to a note (UC-32, §7): it holds no notes, so it cannot read or name one. */
 export const AGENT_CANNOT_LINK_NOTES = 'An agent device cannot link notes: it cannot read them. Use a full device.';
 

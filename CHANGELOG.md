@@ -807,6 +807,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `closeReason`. The calendar, in the app and in `mosaic calendar` (whose JSON gains `closeReason`), shows a closed
   issue as closed with its reason, never done, and adding a closed issue to today says it is closed. A milestone's
   progress comes with UC-65.
+- Commenting on an issue (UC-64): an issue's detail shows its thread, in order, each comment with its device, an agent
+  device's said so, its time, whether it was edited and its Markdown rendered, and writes, edits and deletes comments,
+  a deletion once confirmed; an empty or too long comment is refused under the box. A comment is a record of its own,
+  encrypted with its issue's project key; each change is an entry of the history, which now names the issue of an entry
+  about a comment. A deleted comment is emptied and marked deleted, never deleted on the server: it leaves every
+  device's thread, cannot be edited or restored, and wins over an edit made meanwhile; its text stays in the history.
+  An agent device edits and deletes only its own comments, and other devices reject one that changes another device's.
+  The CLI gains `mosaic issue comment <issue> <body>` (or `--body-file`, `--stdin`; `--json`:
+  `{"issue","comment","synced"}`), `mosaic issue comments <issue>` (`{"issue","comments"}`), and
+  `mosaic issue comment edit <comment>` (`{"comment","changed","synced"}`) and `delete <comment>`
+  (`{"comment","synced"}`), which asks at a terminal and needs `--yes` otherwise; an agent device's change to another
+  device's comment exits 8.
 - Restoring an issue from the Trash (UC-51 AF-04, AF-05): it goes back to its issue project, never to the Inbox. Its
   issue project in the Trash comes back with it, and the issue keeps its number; its project gone for good, the Trash
   asks for the issue project it goes into, where the next sync numbers it, and with no issue project left it says so

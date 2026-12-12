@@ -17,6 +17,7 @@ import { createBoardStore } from '../stores/board-store';
 import { createCalendarStore } from '../stores/calendar-store';
 import { createSubscriptionsStore } from '../stores/subscriptions-store';
 import { createEventFormStore } from '../stores/event-form-store';
+import { createCommentsStore } from '../stores/comments-store';
 import { createTaskEditStore } from '../stores/task-edit-store';
 import { createTaskLinkStore } from '../stores/task-link-store';
 import { createTaskStore } from '../stores/task-store';
@@ -233,6 +234,8 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     },
     onNoteCreated: () => void notes.getState().refresh(),
   });
+  // An issue's thread (UC-64), in its detail: read again after each sync, so other devices' comments show.
+  const comments = createCommentsStore({ comments: services.comments, sync: services.sync });
   // Following a link to a task (UC-37): a task not here yet is looked for again after each sync.
   const taskLink = createTaskLinkStore({ workItems: services.workItems, sync: services.sync });
   // The Today dashboard (UC-38): read again whenever a sync brought other devices' changes, and as the day changes. A
@@ -336,6 +339,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     board.getState().forget();
     tasks.getState().clear();
     taskEdit.getState().close();
+    comments.getState().close();
     today.getState().forget();
     drawings.getState().forget();
     calendar.getState().forget();
@@ -425,6 +429,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
       board,
       tasks,
       taskEdit,
+      comments,
       taskLink,
       today,
       drawings,

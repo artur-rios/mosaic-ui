@@ -284,6 +284,7 @@ function BoardRoute() {
       store={stores.board}
       taskStore={stores.tasks}
       taskEditStore={stores.taskEdit}
+      commentsStore={stores.comments}
       projectKey={key}
       onKeyChanged={onKeyChanged}
       onDeleted={onDeleted}

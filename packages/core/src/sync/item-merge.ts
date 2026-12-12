@@ -5,6 +5,7 @@ import { DRAWING_KIND } from '../notes/drawings';
 import { PIN_KIND } from '../notes/pins';
 import { POMODORO_SETTINGS_KIND } from '../pomodoro/pomodoro-settings';
 import { POMODORO_SESSION_KIND } from '../pomodoro/session-records';
+import { COMMENT_KIND } from '../projects/comment-records';
 import {
   BOARD_COLUMN_KIND,
   ISSUE_COUNTER_KIND,
@@ -47,6 +48,8 @@ export const BUILT_IN_ITEM_KINDS: ItemKinds = itemKinds({
   [ISSUE_COUNTER_KIND]: 'fields',
   // A work item (UC-32): a record, its lists' entries each a field of their own.
   [WORK_ITEM_KIND]: 'fields',
+  // A comment on an issue (UC-64): a record, its deletion written to win every merge (comment-records.ts).
+  [COMMENT_KIND]: 'fields',
   // An event of the calendar (UC-41): a record, its reminders and its occurrences' exceptions each a field of their own.
   [EVENT_KIND]: 'fields',
   // A calendar subscription (UC-43): a record; its events are each device's own cache, never synced.

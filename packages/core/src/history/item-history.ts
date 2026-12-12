@@ -20,9 +20,11 @@ export interface RecordedChange {
   contentKeyId: string;
   before: Uint8Array | null;
   after: Uint8Array;
+  /** A comment's change only (UC-64): the issue the comment is on, which its entry names (history-records.ts). */
+  workItem?: string;
 }
 
-/** What records the changes of the work items, projects and views (FR-HI-01): ItemHistory. */
+/** What records the changes of the work items, comments, projects and views (FR-HI-01): ItemHistory. */
 export interface HistoryRecorder {
   /** Records `change` as an entry of its item's history, when a field's value changed. */
   record(change: RecordedChange): Promise<void>;
@@ -54,11 +56,12 @@ export interface ItemHistoryOptions {
 }
 
 /**
- * The items' history (FR-HI-01, BR-47, §4.12): each change a device makes to a work item, a project or a view is a
- * history entry of its own (history-records.ts), signed by the device, encrypted with the content key the item is saved
- * under, and synced like any record, never changed once written. An entry names each field whose value changed, with the
- * value before and after; a change that changes no value records none. Reviewing, listing a device's changes and undoing
- * are UC-69's; this records them, and reads an item's entries back, oldest first.
+ * The items' history (FR-HI-01, BR-47, §4.12): each change a device makes to a work item, a comment, a project or a view
+ * is a history entry of its own (history-records.ts), signed by the device, encrypted with the content key the item is
+ * saved under, and synced like any record, never changed once written. An entry names each field whose value changed,
+ * with the value before and after; a change that changes no value records none; a comment's names its issue too.
+ * Reviewing, listing a device's changes and undoing are UC-69's; this records them, and reads an item's entries back,
+ * oldest first.
  */
 export class ItemHistory implements HistoryRecorder {
   private readonly clock: Clock;
@@ -69,7 +72,7 @@ export class ItemHistory implements HistoryRecorder {
     this.newId = options.newId ?? randomUuid;
   }
 
-  async record({ itemId, contentKeyId, before, after }: RecordedChange): Promise<void> {
+  async record({ itemId, contentKeyId, before, after, workItem }: RecordedChange): Promise<void> {
     const changes = fieldChanges(before, after);
     if (Object.keys(changes).length === 0) {
       return;
@@ -79,7 +82,14 @@ export class ItemHistory implements HistoryRecorder {
     if (device === null) {
       return;
     }
-    const unsigned = { id: this.newId(), item: itemId, device: device.id, at: this.clock.now().getTime(), changes };
+    const unsigned = {
+      id: this.newId(),
+      item: itemId,
+      device: device.id,
+      at: this.clock.now().getTime(),
+      changes,
+      ...(workItem === undefined ? {} : { workItem }),
+    };
     const signature = await signHistoryEntry(device.signingPrivateKey, unsigned);
     await this.options.sync.save({
       itemId: unsigned.id,

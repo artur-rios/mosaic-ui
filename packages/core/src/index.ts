@@ -64,6 +64,8 @@ export * from './pomodoro/sessions';
 export type * from './platform/notifier';
 export type * from './platform/secure-storage';
 export * from './projects/board-columns';
+export * from './projects/comment-records';
+export * from './projects/comments';
 export * from './projects/project-deletion';
 export * from './projects/inbox';
 export * from './projects/issue-numbers';

@@ -5,6 +5,7 @@ import type { StoreApi } from 'zustand/vanilla';
 import type { AccountState } from '../stores/account-store';
 import type { AddDeviceState } from '../stores/add-device-store';
 import type { BoardState } from '../stores/board-store';
+import type { CommentsState } from '../stores/comments-store';
 import type { TaskEditState } from '../stores/task-edit-store';
 import type { TaskLinkState } from '../stores/task-link-store';
 import type { TaskState } from '../stores/task-store';
@@ -80,6 +81,8 @@ export interface AppStores {
   tasks: StoreApi<TaskState>;
   /** Editing a task open from its card (UC-33): its fields, subtasks, links and project, and deleting it. */
   taskEdit: StoreApi<TaskEditState>;
+  /** An issue's thread (UC-64), in its detail: its comments, written, edited and deleted. */
+  comments: StoreApi<CommentsState>;
   /** Following a link to a task (UC-37): looking it up by its id, to open its board with it. */
   taskLink: StoreApi<TaskLinkState>;
   /** The Today dashboard (UC-38): what is due, the recent and pinned notes, read again as the day changes. */

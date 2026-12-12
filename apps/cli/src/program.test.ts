@@ -3500,6 +3500,102 @@ describe('mosaic task (UC-32)', () => {
     },
   );
 
+  it('given issue comment, its edit and delete, and issue comments --help, when run, then they list their options and examples (UC-64)', async () => {
+    // Act
+    const group = await mosaic(['issue', '--help']);
+    const comment = await mosaic(['issue', 'comment', '--help']);
+    const edit = await mosaic(['issue', 'comment', 'edit', '--help']);
+    const remove = await mosaic(['issue', 'comment', 'delete', '--help']);
+    const list = await mosaic(['issue', 'comments', '--help']);
+
+    // Assert
+    expect([group, comment, edit, remove, list].map((result) => result.exitCode)).toEqual([0, 0, 0, 0, 0]);
+    expect(group.stdout).toContain('comment');
+    expect(group.stdout).toContain('comments');
+    expect(comment.stdout).toContain('--body-file <path>');
+    expect(comment.stdout).toContain('--stdin');
+    expect(comment.stdout).toContain('mosaic issue comment app#12 "I can take this."');
+    expect(edit.stdout).toContain('mosaic issue comment edit 3f2a91c4 "I can take this tomorrow."');
+    expect(remove.stdout).toContain('--yes');
+    expect(remove.stdout).toContain('mosaic issue comment delete 3f2a --yes --json --no-input');
+    expect(list.stdout).toContain('mosaic issue comments app#12 --json');
+  });
+
+  it('given an issue, when a comment is written, listed, edited and deleted, then each says what it did and exits 0 (UC-64)', async () => {
+    // Arrange
+    const { services } = await projectServices();
+    await makeInbox(services, () => undefined);
+    await mosaic(['project', 'create', '--kind', 'issue', 'Mosaic app', '--key', 'app'], services);
+    await mosaic(['issue', 'create', 'app', '--title', 'Fix the login'], services);
+
+    // Act
+    const written = await mosaic(['issue', 'comment', 'app#1', 'I can take this.', '--json'], services);
+    const id = (JSON.parse(written.stdout) as { comment: { id: string } }).comment.id;
+    const second = await mosaic(['issue', 'comment', 'APP#1', 'Thanks.\n\n- one\n- two'], services);
+    const listed = await mosaic(['issue', 'comments', 'app#1'], services);
+    const edited = await mosaic(['issue', 'comment', 'edit', id.slice(0, 8), 'I can take this tomorrow.'], services);
+    const same = await mosaic(['issue', 'comment', 'edit', id, 'I can take this tomorrow.', '--json'], services);
+    const deleted = await mosaic(['issue', 'comment', 'delete', id.slice(0, 8), '--yes'], services);
+    const after = await mosaic(['issue', 'comments', 'app#1', '--json'], services);
+
+    // Assert
+    expect([written, second, listed, edited, same, deleted, after].map((result) => result.exitCode)).toEqual([
+      0, 0, 0, 0, 0, 0, 0,
+    ]);
+    expect(JSON.parse(written.stdout)).toMatchObject({
+      issue: { reference: 'app#1', title: 'Fix the login' },
+      comment: { body: 'I can take this.', device: { current: true, agent: false }, editedAt: null, mayChange: true },
+      synced: true,
+    });
+    expect(second.stdout).toMatch(/^Commented on issue app#1 \(comment [0-9a-f]{8}\), and uploaded it\.\n$/u);
+    expect(listed.stdout).toContain('Issue app#1, Fix the login: 2 comments.\n');
+    expect(listed.stdout).toContain(`\n${id.slice(0, 8)}  another device, `);
+    expect(listed.stdout).toContain('\n    I can take this.\n');
+    expect(listed.stdout).toContain('\n    Thanks.\n\n    - one\n    - two\n');
+    expect(edited.stdout).toBe(`Edited comment ${id.slice(0, 8)}, and uploaded it.\n`);
+    expect(JSON.parse(same.stdout)).toMatchObject({ changed: false, comment: { body: 'I can take this tomorrow.' } });
+    expect(deleted.stdout).toBe(
+      `Deleted comment ${id.slice(0, 8)}: its text stays in the issue’s history, and the deletion is uploaded.\n`,
+    );
+    expect(JSON.parse(after.stdout)).toMatchObject({ comments: [{ body: 'Thanks.\n\n- one\n- two' }] });
+  });
+
+  it.each<[string, string[], string]>([
+    ['no text', ['issue', 'comment', 'app#1'], 'usage'],
+    ['text two ways', ['issue', 'comment', 'app#1', 'Hello', '--stdin'], 'usage'],
+    ['an empty comment', ['issue', 'comment', 'app#1', ' '], 'comment-body-required'],
+    ['a comment over 65,536 characters', ['issue', 'comment', 'app#1', 'LONG'], 'comment-body-too-long'],
+    ['a task given as an issue', ['issue', 'comment', 'TASK', 'Hello'], 'issue-not-found'],
+    ['an id no comment has', ['issue', 'comment', 'edit', 'abcdef', 'Hello'], 'comment-not-found'],
+    ['a deletion without --yes and no terminal', ['issue', 'comment', 'delete', 'COMMENT'], 'usage'],
+    ['a list of an issue that is not there', ['issue', 'comments', 'app#9'], 'issue-not-found'],
+  ])(
+    'given %s, when a comment command runs with --json, then it fails as a usage error saying why (UC-64 AF-01)',
+    async (_case, argv, code) => {
+      // Arrange
+      const { services } = await projectServices();
+      await makeInbox(services, () => undefined);
+      await mosaic(['project', 'create', '--kind', 'issue', 'Mosaic app', '--key', 'app'], services);
+      await mosaic(['issue', 'create', 'app', '--title', 'Fix the login'], services);
+      const created = await mosaic(['task', 'create', 'Paint', '--json'], services);
+      const task = (JSON.parse(created.stdout) as { task: TaskReport }).task.id;
+      const written = await mosaic(['issue', 'comment', 'app#1', 'Kept', '--json'], services);
+      const comment = (JSON.parse(written.stdout) as { comment: { id: string } }).comment.id;
+      const given = (arg: string) =>
+        arg === 'TASK' ? task : arg === 'COMMENT' ? comment : arg === 'LONG' ? 'x'.repeat(65_537) : arg;
+
+      // Act
+      const result = await mosaic([...argv.map(given), '--json'], services);
+
+      // Assert
+      expect(result.exitCode).toBe(EXIT_CODES.usage);
+      expect(JSON.parse(result.stderr)).toMatchObject({ error: { code } });
+      expect(JSON.parse((await mosaic(['issue', 'comments', 'app#1', '--json'], services)).stdout)).toMatchObject({
+        comments: [{ body: 'Kept' }],
+      });
+    },
+  );
+
   it('given task move, done and reopen --help, when run, then they list their options and examples (UC-34)', async () => {
     // Act
     const group = await mosaic(['task', '--help']);

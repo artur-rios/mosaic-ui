@@ -189,6 +189,20 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   settled so after a sync, without a history entry; each close, reopen and reason change is one. An agent device closes
   and reopens its projects' issues. A milestone's progress comes with UC-65 (AF-03). The calendar names an issue an
   issue, open or closed with its reason, never done, and adding a closed issue to today is refused as closed.
+- Commenting on issues (UC-64, FR-IS-12 to FR-IS-14): an issue's detail holds its thread, its comments in the order
+  they were written (then by id), each with its device's name, an agent device's said so, its time, whether it was
+  edited, and its Markdown rendered as a note's read mode renders it. Its box writes another, 1 to 65,536 characters,
+  an empty or longer one refused under it (AF-01). Only issues have comments. Each is a record of its own in the issue's
+  project, encrypted with that project's key: its issue, text, writing device and times, synced like any record, the
+  later of two edits winning. Writing, editing and deleting one are each an entry of the history, about the comment and
+  naming its issue. Delete asks first: a deleted comment's text is emptied and it is marked deleted, which is uploaded
+  as any change (nothing is deleted on the server); it leaves the thread at once on every device, can never be edited
+  or restored, and wins over an edit made meanwhile on another device; its text stays in the history. A full device
+  edits and deletes any comment; an agent device comments on its projects' issues and edits and deletes only its own
+  comments (AF-02). A device rejects, and reports among the rejected changes, a downloaded comment whose writer is not
+  the device that signed its first revision or was changed after, and an agent device's revision or history entry
+  changing another device's comment. A comment of an issue moved to another project stays under the key it was written
+  with. Offline, a comment's device is named "another device" until the device list can be read.
 - Item history (FR-HI-01, the owner's decision of 2026-12-12): every change made on a device to a task, an issue, a
   project or a view, its creation included, is a history entry of its own: the item, the device, the time and each
   changed field's old and new values (a tag, link or subtask line being a field of its own), signed by the device with
@@ -196,7 +210,7 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   and reports among the rejected changes, a downloaded entry signed by a device the vault does not list, or not by the
   device it names, or changed after it was signed, and an agent device's entry about a project or a board column. A
   board's columns and an issue counter keep none, and neither does a done state settled after a sync, a move to the
-  Trash or the number the sync gives an issue. Showing the history, undoing from it and removing it come with UC-69.
+  Trash or the number the sync gives an issue. An entry about a comment also names its issue (UC-64). Showing the history, undoing from it and removing it come with UC-69.
 - Moving tasks (UC-34): a task's card is dragged onto another column, to its end, or onto another card, before or after
   it; from its focused title, Alt and the arrow keys move it up or down its column or to the same place in the column on
   either side, the focus staying on it; each move is said on the board. A task in the board's last column is done, its
@@ -509,6 +523,11 @@ mosaic issue edit app#12 --project web --json
 mosaic issue subtask check app#12 1
 mosaic issue close app#12 --not-planned
 mosaic issue reopen app#12 --json
+mosaic issue comment app#12 "I can take this."
+mosaic issue comment app#12 --body-file review.md --json
+mosaic issue comments app#12
+mosaic issue comment edit 7c1e "I can take it today."
+mosaic issue comment delete 7c1e --yes
 mosaic trash restore "Fix the login" --project web
 mosaic task delete 3f2a
 mosaic today
@@ -872,6 +891,22 @@ reopens it, and `task move` into or out of the last column closes or reopens it,
 task's JSON gains `closeReason`, null for a task, and so does each work item of `mosaic calendar --json`, whose rows
 mark a closed issue `closed — completed` or `closed — not planned` instead of `done`. `mosaic today add` on a closed
 issue says it is closed (`task-done`, exit 2). An agent device closes and reopens its projects' issues.
+
+`mosaic issue comment <issue> [<body>]` writes a comment on an issue as the app does (UC-64), its Markdown given as the
+argument, or read from `--body-file <path>` or, with `--stdin`, from standard input: exactly one of them, or it exits 2
+(`usage`); nothing is waited for. `mosaic issue comments <issue>` lists the thread in order, each comment's first 8
+characters of id, device, `(agent device)` for an agent's, time, when it was edited, and its text indented under it
+(`--json`: `{"issue","comments":[{"id","issueId","body","device":{"id","name","agent","current"},"createdAt",
+"editedAt","mayChange"}]}`). `mosaic issue comment edit <comment> [<body>]` gives a comment new text, taken as `issue
+comment` takes it, the same text leaving it as it is (`--json`: `{"comment","changed","synced"}`), and `mosaic issue
+comment delete <comment>` deletes it for good, asking at a terminal first, and needing `--yes` with `--no-input` or
+without a terminal (exit 2 naming it); its text stays in the issue's history (`--json`: `{"comment","synced"}`, the
+comment as it was). `<comment>` is its id or the start of it no other comment shares (`comment-not-found`,
+`comment-ambiguous`: exit 2). Writing reports `{"issue","comment","synced"}`. Each syncs once first and once after; an
+empty comment exits 2 (`comment-body-required`), and so does one over 65,536 characters (`comment-body-too-long`).
+Unreachable, the change waits on this device with a `sync-pending` warning. An agent device comments on its projects'
+issues and edits and deletes its own comments; another device's is refused, naming the rule, before anything is asked
+(exit 8, `agent-device-refused`).
 
 `mosaic task show <task>`, `mosaic task edit <task>`, `mosaic task subtask ...` and `mosaic task delete <task>` change a
 task as the app does (UC-33). `<task>` is its id, or the start of it that no other task shares, in any case: `mosaic

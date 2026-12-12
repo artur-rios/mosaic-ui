@@ -1,6 +1,6 @@
 import { AgentDeviceRefusedError, NotSignedInError, SessionEndedError } from '../accounts/errors';
 import type { PendingUploads } from '../accounts/sign-out';
-import type { DeviceList } from '../devices/devices';
+import type { DeviceKind, DeviceList } from '../devices/devices';
 import { sameBytes } from '../encoding';
 import { MosaicError } from '../errors';
 import { VaultLockedError } from '../pairing/errors';
@@ -41,6 +41,7 @@ import {
   type ItemKinds,
 } from './item-merge';
 import {
+  checkComment,
   checkHistoryEntry,
   checkProjectChange,
   checkRevision,
@@ -1171,13 +1172,21 @@ export class SyncEngine {
           devices.devices,
           devices.removedSigners,
         ) ??
+        checkComment(
+          revision,
+          plaintext.kind,
+          plaintext.body,
+          baseBodyOf(revision, local),
+          devices.devices,
+          devices.removedSigners,
+        ) ??
         (await checkHistoryEntry(
           revision,
           plaintext.kind,
           plaintext.body,
           devices.devices,
           devices.removedSigners,
-          async (itemId) => (await (await this.options.items()).get(itemId))?.kind ?? null,
+          async (itemId) => await (await this.options.items()).get(itemId),
         ));
       if (rejection === 'agent-outside-projects' && projectKeyId === null && defer) {
         return 'deferred';
@@ -1246,12 +1255,30 @@ export class SyncEngine {
    * list cannot be read.
    */
   async deviceName(deviceId: string): Promise<string> {
+    return (await this.deviceOf(deviceId)).name;
+  }
+
+  /**
+   * The name and kind of the vault's device `deviceId` (UC-64: the device that wrote a comment, its thread marking agent
+   * devices, FR-IS-13), from the device list sync reads, read again when it does not name it. A device removed since is
+   * "another device" of the kind it had; one no list knows, or when the list cannot be read, "another device" of no kind.
+   */
+  async deviceOf(deviceId: string): Promise<{ name: string; kind: DeviceKind | null }> {
     const wanted = deviceId.toLowerCase();
-    const named = (list: Signers) => list.devices.find((device) => device.id.toLowerCase() === wanted)?.name;
+    const found = (list: Signers) => {
+      const listed = list.devices.find((device) => device.id.toLowerCase() === wanted);
+      if (listed !== undefined) {
+        return { name: listed.name, kind: listed.kind };
+      }
+      const left = list.removedSigners.find((signer) => signer.id.toLowerCase() === wanted);
+      return left === undefined ? undefined : { name: ANOTHER_DEVICE, kind: left.kind };
+    };
     try {
-      return named(await this.devices(false)) ?? named(await this.devices(true)) ?? ANOTHER_DEVICE;
+      return (
+        found(await this.devices(false)) ?? found(await this.devices(true)) ?? { name: ANOTHER_DEVICE, kind: null }
+      );
     } catch {
-      return ANOTHER_DEVICE;
+      return { name: ANOTHER_DEVICE, kind: null };
     }
   }
 

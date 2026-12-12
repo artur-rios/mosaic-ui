@@ -1,5 +1,6 @@
 import {
   AgentKeyStore,
+  Comments,
   heldInWords,
   inboxIdentity,
   ItemHistory,
@@ -142,6 +143,7 @@ function reportOf(project: Project): ProjectReport {
 export function vaultProjectsOver({ engine, items, contentKeys, folder, storage }: OpenedSync): {
   projects: Projects;
   workItems: WorkItems;
+  comments: Comments;
 } {
   // Every change made here is an entry of its item's history, signed by this device (FR-HI-01).
   const history = new ItemHistory({
@@ -165,7 +167,16 @@ export function vaultProjectsOver({ engine, items, contentKeys, folder, storage 
     projectWorkItems: workItems.project,
     history,
   });
-  return { projects, workItems };
+  // The issues' threads (UC-64): each comment this device's, its writer named from the device list.
+  const comments = new Comments({
+    items: () => Promise.resolve(items),
+    sync: engine,
+    keys: contentKeys,
+    device: () => storedSigningDevice(storage),
+    devices: (deviceId) => engine.deviceOf(deviceId),
+    history,
+  });
+  return { projects, workItems, comments };
 }
 
 /** The vault's projects over the CLI's records and sync, with their work items. */

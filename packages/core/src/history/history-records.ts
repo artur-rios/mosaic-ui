@@ -3,9 +3,9 @@ import { fromBase64, toBase64, utf8 } from '../encoding';
 import { readFieldRecord, writeFieldRecord, type FieldRecord } from '../sync/field-merge';
 
 // An item's history (FR-HI-01, BR-47, the System Requirements Document §4.12 HistoryEntry): every change a device makes
-// to a work item, a project or a view is recorded as an entry of its own, an item of kind `history-entry`, encrypted
-// with the content key of the item's project (the personal key for an item of no project), and never changed once it is
-// written. Its body is a FieldRecord of format 1, each field written at the entry's time:
+// to a work item, a comment, a project or a view is recorded as an entry of its own, an item of kind `history-entry`,
+// encrypted with the content key of the item's project (the personal key for an item of no project), and never changed
+// once it is written. Its body is a FieldRecord of format 1, each field written at the entry's time:
 //
 //   item       the item changed, by its item id
 //   device     the device that made the change, by its id on the remote
@@ -14,6 +14,8 @@ import { readFieldRecord, writeFieldRecord, type FieldRecord } from '../sync/fie
 //              record did not have, or no longer has. The fields are the record's own, as it merges them (FR-SY-06): a
 //              tag, a subtask's text or a linked note is a field of its own (work-item-records.ts), so an entry says what
 //              was added or taken away. An item's first entry, its creation, has every field it was made with
+//   workItem   a comment's entry only (UC-64): the issue the comment is on, by its item id, so the issue's history can
+//              show its comments' entries (UC-69), each comment's change an entry of the comment's own
 //   signature  the device's Ed25519 signature, in base64, over the lines below joined by "\n", in UTF-8:
 //
 //                mosaic:history:1
@@ -22,6 +24,7 @@ import { readFieldRecord, writeFieldRecord, type FieldRecord } from '../sync/fie
 //                <device id>
 //                <at>
 //                <changes as canonical JSON: every object's keys sorted>
+//                <work item id>, for a comment's entry only
 //
 // The revision that carries an entry is signed too (FR-SY-20), by whichever device uploads it; the entry's own signature
 // stays the device's that made the change, so it still holds once another device has re-encrypted it under a new key
@@ -51,6 +54,8 @@ export interface UnsignedHistoryEntry {
   /** When, in milliseconds. */
   at: number;
   changes: Record<string, FieldChange>;
+  /** A comment's entry only (UC-64): the issue the comment is on, which the entry belongs to as well. */
+  workItem?: string;
 }
 
 /** A history entry (§4.12): what it says, and its device's signature over it. */
@@ -102,9 +107,16 @@ export function fieldChanges(before: Uint8Array | null, after: Uint8Array): Reco
 
 /** The bytes a history entry's signature covers. */
 export function historySigningInput(entry: UnsignedHistoryEntry): Uint8Array {
-  return utf8(
-    ['mosaic:history:1', entry.id, entry.item, entry.device, String(entry.at), canonicalJson(entry.changes)].join('\n'),
-  );
+  // Canonical JSON holds no line break, so the work item's line, when there is one, is told apart from the changes.
+  const lines = [
+    'mosaic:history:1',
+    entry.id,
+    entry.item,
+    entry.device,
+    String(entry.at),
+    canonicalJson(entry.changes),
+  ];
+  return utf8((entry.workItem === undefined ? lines : [...lines, entry.workItem]).join('\n'));
 }
 
 /** Signs `entry` with the device's 64-byte Ed25519 secret key. */
@@ -136,6 +148,7 @@ export function writeHistoryEntry(entry: HistoryEntry): Uint8Array {
     device: entry.device,
     at: entry.at,
     changes: entry.changes,
+    ...(entry.workItem === undefined ? {} : { workItem: entry.workItem }),
     signature: toBase64(entry.signature),
   };
   const fields: FieldRecord['fields'] = {};
@@ -153,7 +166,7 @@ export function readHistoryEntry(id: string, body: Uint8Array): HistoryEntry | n
   if (record?.format !== HISTORY_RECORD_FORMAT) {
     return null;
   }
-  const { item, device, at, changes, signature } = Object.fromEntries(
+  const { item, device, at, changes, signature, workItem } = Object.fromEntries(
     Object.entries(record.fields).map(([name, field]) => [name, field.v]),
   );
   if (
@@ -164,7 +177,8 @@ export function readHistoryEntry(id: string, body: Uint8Array): HistoryEntry | n
     typeof changes !== 'object' ||
     changes === null ||
     Array.isArray(changes) ||
-    !isText(signature)
+    !isText(signature) ||
+    (workItem !== undefined && !isText(workItem))
   ) {
     return null;
   }
@@ -181,5 +195,5 @@ export function readHistoryEntry(id: string, body: Uint8Array): HistoryEntry | n
   } catch {
     return null;
   }
-  return { id, item, device, at, changes: read, signature: bytes };
+  return { id, item, device, at, changes: read, ...(workItem === undefined ? {} : { workItem }), signature: bytes };
 }
