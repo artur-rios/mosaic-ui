@@ -176,7 +176,8 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
   const pomodoroService = services.pomodoro;
   const focusCounts = pomodoroService === null ? null : () => pomodoroService().focusCounts();
   // A project opens on its view last shown here, or its first (UC-66, FR-VW-08); an issue project's filter offers its
-  // milestones. A work item edited in a table's cell (UC-67) shows in the counts and on the dashboard, as after its detail.
+  // milestones. A work item edited in a table's cell (UC-67) or on a roadmap (UC-68) shows in the counts and on the
+  // dashboard, as after its detail; a milestone moved on a roadmap shows in the milestones and on the dashboard.
   const board = createBoardStore({
     projects: services.projects,
     workItems: services.workItems,
@@ -186,6 +187,10 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     onPlanned: () => void today.getState().refresh(),
     onTaskChanged: () => {
       void projects.getState().load();
+      void today.getState().refresh();
+    },
+    onMilestoneChanged: () => {
+      void milestones.getState().refresh();
       void today.getState().refresh();
     },
     focusCounts,

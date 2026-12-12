@@ -13,10 +13,11 @@ import { isCalendarDate } from './task-fields';
 //   (an issue's labels), by milestone (or none), by a range of start or due dates, and by text in the title or the
 //   description, ignoring case. Within one kind any value matches; every kind given must match.
 // - Sorting, on a list, a table and a board (each column's cards): by title, start date, due date or creation, either
-//   way, those without the field last; without one, the board's order. A roadmap goes by dates until UC-68 draws its
-//   timeline: by start date, or due date when it has none, then by due date.
-// - Grouping, on a list, a table and a roadmap (its dated work items): by column, state or milestone. A board's columns
-//   are its grouping: it keeps them, those its column filter names only.
+//   way, those without the field last; without one, the board's order. A roadmap goes by dates, as the app's timeline
+//   draws them (UC-68) and the CLI lists them: by start date, or due date when it has none, then by due date.
+// - Grouping, on a list and a table: by column, state or milestone. A board's columns are its grouping: it keeps them,
+//   those its column filter names only. A roadmap keeps its grouping, for when it is given another type, but ignores it
+//   (UC-68): the app's timeline groups an issue project's work items by milestone.
 //
 // Views merged from several devices settle as a board's columns do (UC-30), every device reaching the same answer from the
 // same records: more than 20 are kept, adding waiting until some are deleted; a project left with none gets back the view
@@ -430,11 +431,11 @@ export interface ViewGroup<T> {
 export interface ArrangedView<T> {
   type: ViewType;
   /**
-   * A board's columns, those its filter names only, each even when empty; a list's, a table's and a roadmap's groups, each
-   * with work items, or one group of them all when it is not grouped (a roadmap's dated work items only).
+   * A board's columns, those its filter names only, each even when empty; a list's and a table's groups, each with work
+   * items, or one group of them all when it is not grouped; a roadmap's one group of its dated work items, none without.
    */
   groups: ViewGroup<T>[];
-  /** Whether the groups are its grouping's: a list's, a table's or a roadmap's grouped. */
+  /** Whether the groups are its grouping's: a list's or a table's grouped; never a roadmap's, which ignores it (UC-68). */
   grouped: boolean;
   /** Whether a sorting orders them, not the board's order (a board's cards, a list's, a table's; never a roadmap's). */
   sorted: boolean;
@@ -525,7 +526,7 @@ function sorted<T extends ArrangeableItem>(
   });
 }
 
-/** A roadmap's order (until UC-68's timeline): by start date, or due date without one, then due date, then the board's. */
+/** A roadmap's order: by start date, or due date without one, then due date, then the board's. */
 function byDates<T extends ArrangeableItem>(items: readonly T[], order: ReadonlyMap<string, number>): T[] {
   return [...items].sort((a, b) => {
     const first = byText(a.startDate ?? a.dueDate ?? '', b.startDate ?? b.dueDate ?? '');
@@ -610,15 +611,18 @@ export function arrangeView<T extends ArrangeableItem>(
   const roadmap = settings.type === 'Roadmap';
   const dated = roadmap ? shown.filter((task) => task.startDate !== null || task.dueDate !== null) : shown;
   const ordered = roadmap ? byDates(dated, order) : sorting === null ? dated : sorted(dated, sorting, order);
+  // A roadmap ignores the grouping it keeps, as it does the sorting (UC-68): its timeline groups an issue project's work
+  // items by milestone, under their markers, and a normal project's not at all.
+  const groupBy = roadmap ? null : grouping;
   return {
     type: settings.type,
     groups:
-      grouping === null
+      groupBy === null
         ? roadmap && ordered.length === 0
           ? []
           : [{ key: '', name: '', tasks: ordered }]
-        : grouped(ordered, grouping.field, board.columns, kind),
-    grouped: grouping !== null,
+        : grouped(ordered, groupBy.field, board.columns, kind),
+    grouped: groupBy !== null,
     sorted: !roadmap && sorting !== null,
     undated: roadmap ? shown.filter((task) => task.startDate === null && task.dueDate === null) : null,
     fields: settings.type === 'Table' ? (settings.columns ?? defaultTableColumns(kind)) : null,

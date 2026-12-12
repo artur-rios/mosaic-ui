@@ -19,6 +19,7 @@ import {
   type ProjectView,
   type ProjectViews,
   type RenameProject,
+  type RoadmapPlace,
   type TableField,
   type Task,
   type TaskBoard,
@@ -30,6 +31,7 @@ import { createStore, type StoreApi } from 'zustand/vanilla';
 
 import { projectProblemOf, type ProjectFormProblem, type ProjectsSyncSource } from './projects-store';
 import { taskProblemOf } from './task-edit-store';
+import { milestoneProblemOf } from './milestones-store';
 
 /**
  * A task that came back on its own (UC-33): deleted here while another device changed it, the change winning (FR-SY-27),
@@ -107,11 +109,27 @@ export interface CellProblem {
   message: string;
 }
 
-/** A milestone an issue project's views and table offer (UC-65, UC-66): its title, and whether it is closed. */
+/**
+ * A milestone an issue project's views and table offer (UC-65, UC-66): its title, and whether it is closed; and its due
+ * date, where a roadmap draws its marker (UC-68), or null.
+ */
 export interface MilestoneOption {
   id: string;
   title: string;
   closed: boolean;
+  dueDate: string | null;
+}
+
+/** The dates a roadmap gives a work item (UC-68): each given is set, null clearing it; each absent one stays. */
+export interface ItemDates {
+  startDate?: string | null;
+  dueDate?: string | null;
+}
+
+/** Why a roadmap's change of dates was refused (UC-68): the work item's or milestone's id, and what to say. */
+export interface RoadmapProblem {
+  id: string;
+  message: string;
 }
 
 export interface BoardState {
@@ -254,6 +272,23 @@ export interface BoardState {
   editCell: (taskId: string, field: TableField, change: CellChange) => Promise<boolean>;
   /** A refused cell's value was edited again, or given up: its refusal is no longer said. */
   clearCellProblem: () => void;
+  /** Whether a roadmap's change of dates is being saved, or waits to be (UC-68). */
+  savingDates: boolean;
+  /** Why the last change of dates on the roadmap was refused; null when it was saved. */
+  roadmapProblem: RoadmapProblem | null;
+  /**
+   * Gives the work item `taskId` the dates `dates` from the roadmap (UC-68 steps 2 and 3): the very edit its detail and a
+   * table's cell make (UC-33, UC-62, UC-67), so the fields are checked, its history recorded and a repeating task's rule
+   * kept to its due date, the due time kept; then reads the board again. Changes asked while one is saved wait for it, in
+   * turn. Answers whether it was saved, a refusal said, the work item keeping its old dates.
+   */
+  setItemDates: (taskId: string, dates: ItemDates) => Promise<boolean>;
+  /** Gives the milestone `milestoneId` the due date `dueDate` from its marker (UC-68 step 2): its own edit (UC-65). */
+  setMilestoneDue: (milestoneId: string, dueDate: string) => Promise<boolean>;
+  /** Where the roadmap shown was left on this device, its zoom and first day (UC-68 AF-02); null for none, or no roadmap. */
+  roadmapPlace: RoadmapPlace | null;
+  /** Keeps on this device where the roadmap `viewId` was left (AF-02); one it cannot keep is left all the same. */
+  keepRoadmapPlace: (viewId: string, place: RoadmapPlace) => Promise<void>;
   /** The device signed out or its session ended: nothing of the vault stays on screen. */
   forget: () => void;
 }
@@ -271,8 +306,13 @@ export interface BoardStoreOptions {
   views?: (() => ProjectViews) | null;
   /** The issue projects' milestones (UC-65), which a view's filter offers by title. */
   milestones?: (() => Milestones) | null;
-  /** A work item was changed from a table's cell (UC-67): what else shows it reads it again, as after its detail. */
+  /**
+   * A work item was changed from a table's cell (UC-67) or on a roadmap (UC-68): what else shows it reads it again, as
+   * after its detail.
+   */
   onTaskChanged?: (task: Task) => void;
+  /** A milestone's due date was changed on a roadmap (UC-68): what shows milestones reads them again. */
+  onMilestoneChanged?: () => void;
 }
 
 const RENAMING = {
@@ -359,13 +399,14 @@ function viewProblemOf(error: unknown, action: ViewAction, viewId: string | null
 const NO_TASKS: ReadonlyMap<string, readonly Task[]> = new Map();
 
 /** What a board shows of its views before they are read, or without them. */
-const NO_VIEWS = { views: [], activeView: null, arranged: null, milestoneOptions: [] } as const;
+const NO_VIEWS = { views: [], activeView: null, arranged: null, milestoneOptions: [], roadmapPlace: null } as const;
 
 interface ViewsRead {
   views: readonly ProjectView[];
   activeView: ProjectView | null;
   arranged: ArrangedView<Task> | null;
   milestoneOptions: readonly MilestoneOption[];
+  roadmapPlace: RoadmapPlace | null;
 }
 
 /** The tasks of `board` by the column they show in. */
@@ -388,6 +429,7 @@ export function createBoardStore({
   views = null,
   milestones = null,
   onTaskChanged,
+  onMilestoneChanged,
 }: BoardStoreOptions): StoreApi<BoardState> {
   let readings = 0;
   let projectId: string | null = null;
@@ -408,13 +450,26 @@ export function createBoardStore({
       const activeView = listed.find((view) => view.id === viewId) ?? (await views().opening(project.id));
       const milestoneOptions =
         project.kind === 'Issue' && milestones !== null
-          ? (await milestones().list(project.id)).map(({ id, title, closed }) => ({ id, title, closed }))
+          ? (await milestones().list(project.id)).map(({ id, title, closed, dueDate }) => ({
+              id,
+              title,
+              closed,
+              dueDate,
+            }))
           : [];
+      // Where a roadmap was left is this device's own setting: one it cannot read opens where it would at first.
+      const roadmapPlace =
+        activeView?.type === 'Roadmap'
+          ? await views()
+              .roadmapPlace(activeView.id)
+              .catch(() => null)
+          : null;
       return {
         views: listed,
         activeView,
         arranged: activeView === null || tasks === null ? null : arrangeView(activeView, tasks, project.kind),
         milestoneOptions,
+        roadmapPlace,
       };
     } catch {
       return NO_VIEWS;
@@ -455,12 +510,33 @@ export function createBoardStore({
     }
   }
 
+  /** The read started last, which shows the board once it ends: one started before it shows nothing. */
+  let lastRead: Promise<unknown> = Promise.resolve();
+
   /**
    * Reads the board `keyOrId` and shows it, unless a later read started meanwhile, which shows its own. Answers what it
    * read either way, so a move says where its task went from the board read after it (UC-34), not from one a later read
    * has yet to replace; null when it read nothing.
    */
-  async function read(
+  function read(keyOrId: string): Promise<{ board: ProjectBoard; tasks: ReadonlyMap<string, readonly Task[]> } | null> {
+    const reading = readOnce(keyOrId);
+    lastRead = reading;
+    return reading;
+  }
+
+  /**
+   * Waits until the reads started so far end, the board shown by the last of them. A change read after it may find a
+   * later read, such as a sync's, started meanwhile: what the board shows once that change ends is then that read's.
+   */
+  async function readsShown(): Promise<void> {
+    let waited: Promise<unknown>;
+    do {
+      waited = lastRead;
+      await waited;
+    } while (waited !== lastRead);
+  }
+
+  async function readOnce(
     keyOrId: string,
   ): Promise<{ board: ProjectBoard; tasks: ReadonlyMap<string, readonly Task[]> } | null> {
     if (projects === null) {
@@ -631,6 +707,55 @@ export function createBoardStore({
     }
   }
 
+  /** The roadmap's changes of dates asked for, each made once the one before it ends (UC-68). */
+  let dateChanges: Promise<unknown> = Promise.resolve();
+  let datesWaiting = 0;
+
+  /**
+   * Makes the roadmap's change `work` of the work item or milestone `id` on the board open, once the changes asked for
+   * before it end, then reads the board again; refused, says why with `problemOf`. A key held down asks for several
+   * changes while one is saved: each is made, none dropped. A change is made on the board it was asked on even if
+   * another is open by then, which is left as it is.
+   */
+  function changeDates(
+    id: string,
+    work: () => Promise<unknown>,
+    problemOf: (error: unknown) => string,
+  ): Promise<boolean> {
+    const project = projectId;
+    if (project === null) {
+      return Promise.resolve(false);
+    }
+    datesWaiting += 1;
+    store.setState({ savingDates: true });
+    const change = dateChanges.then(async () => {
+      if (projectId === project) {
+        store.setState({ roadmapProblem: null });
+      }
+      try {
+        await work();
+        return true;
+      } catch (error) {
+        if (projectId === project) {
+          store.setState({ roadmapProblem: { id, message: problemOf(error) } });
+        }
+        return false;
+      } finally {
+        if (projectId === project) {
+          // Once it ends, the board shows the change: no read it superseded, as a sync's started meanwhile could make it.
+          await read(project);
+          await readsShown();
+        }
+        datesWaiting -= 1;
+        if (datesWaiting === 0) {
+          store.setState({ savingDates: false });
+        }
+      }
+    });
+    dateChanges = change;
+    return change;
+  }
+
   const store = createStore<BoardState>()((set, get) => ({
     available: projects !== null,
     opened: null,
@@ -665,6 +790,7 @@ export function createBoardStore({
         moveProblem: null,
         planProblem: null,
         cellProblem: null,
+        roadmapProblem: null,
       });
       await read(key);
     },
@@ -791,6 +917,7 @@ export function createBoardStore({
         planProblem: null,
         savingCell: false,
         cellProblem: null,
+        roadmapProblem: null,
         tasksCameBack: [],
       });
       heard.clear();
@@ -949,6 +1076,46 @@ export function createBoardStore({
 
     clearCellProblem() {
       set({ cellProblem: null });
+    },
+
+    savingDates: false,
+    roadmapProblem: null,
+
+    setItemDates(taskId, dates) {
+      if (workItems === null) {
+        return Promise.resolve(false);
+      }
+      const service = workItems;
+      return changeDates(
+        taskId,
+        async () => {
+          const task = await service().editTask(taskId, dates);
+          onTaskChanged?.(task);
+        },
+        (error) => taskProblemOf(error).message,
+      );
+    },
+
+    setMilestoneDue(milestoneId, dueDate) {
+      if (milestones === null) {
+        return Promise.resolve(false);
+      }
+      const service = milestones;
+      return changeDates(
+        milestoneId,
+        async () => {
+          await service().edit(milestoneId, { dueDate });
+          onMilestoneChanged?.();
+        },
+        (error) => milestoneProblemOf(error),
+      );
+    },
+
+    async keepRoadmapPlace(id, place) {
+      // Where a roadmap was left is this device's own setting: one it cannot keep is left all the same.
+      await views?.()
+        .keepRoadmapPlace(id, place)
+        .catch(() => undefined);
     },
   }));
   let lastSynced: number | null = null;

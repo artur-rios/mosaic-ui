@@ -227,25 +227,26 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   among the rejected changes, an agent device's deletion.
 - Views (UC-66, FR-VW-01 to FR-VW-09, FR-TK-09): a project has 1 to 20 views, its Board first, picked from the Views
   buttons above its work items, the one shown pressed. Each is a list, a table, a board or a roadmap with a name (1 to
-  50 characters, none of the project's other views' ignoring case, refused under the field otherwise, AF-03), filters,
-  a sorting and a grouping; every view shows the same work items. New view adds one after the others (not offered at 20,
+  50 characters, none of the project's other views' ignoring case, refused under the field otherwise, AF-03), filters, a
+  sorting and a grouping; every view shows the same work items. New view adds one after the others (not offered at 20,
   AF-01), Rename view and Change view type keep its settings (FR-VW-04), and Delete view deletes it once confirmed, its
   work items staying (not offered at the last one, AF-02). View settings set its filters, by state (open, done or
   closed), column, tag (an issue's labels), milestone (an issue project's, or none), start and due date ranges and text
   in the title or description, any value of a filter matching and every filter set required; its sorting, by title,
   start date, due date or creation, ascending or descending, work items without the date last; and its grouping, by
-  column, state or milestone. A board keeps its columns, those its filter names only, and sorts the cards in each: a card
-  dragged onto another or moved by keyboard lands next to the card it was shown beside, and a sorted board takes cards
-  only to a column's end. A list shows the cards in order, under each group when grouped; a table shows a row per work
-  item of its fields (title, state, column, start, due and tags, an issue project's number and milestone too; edited in
-  place, as the next item says); a roadmap lists the dated work items by their dates, the others apart, until its
-  timeline comes. A project opens on the view last shown on this device, or its first: which one is this device's own
-  setting, never synced (FR-VW-08). Views come in the order they were added: they cannot be reordered yet. A view is a
-  record of the project, encrypted with its key, each field merged on its own, with its history; offline changes are
-  settled by a full device at the next sync as board columns are (UC-30): two views of one name keep both, the newer numbered
-  (`Due soon 2`), a project left with none gets back the one deleted last, and one with more than 20 keeps them all,
-  New view not offered until it has fewer. An agent device adds, renames, retypes and edits its projects' views but deletes none, and
-  other devices reject, and report among the rejected changes, an agent device's deletion of a view.
+  column, state or milestone (a roadmap ignores its sorting and grouping, keeping them for another type, UC-68). A board
+  keeps its columns, those its filter names only, and sorts the cards in each: a card dragged onto another or moved by
+  keyboard lands next to the card it was shown beside, and a sorted board takes cards only to a column's end. A list
+  shows the cards in order, under each group when grouped; a table shows a row per work item of its fields (title,
+  state, column, start, due and tags, an issue project's number and milestone too; edited in place, as the next item
+  says); a roadmap draws them on a timeline, as the item after it says. A project opens on the view last shown on this
+  device, or its first: which one is this device's own setting, never synced (FR-VW-08). Views come in the order they
+  were added: they cannot be reordered yet. A view is a record of the project, encrypted with its key, each field merged
+  on its own, with its history; offline changes are settled by a full device at the next sync as board columns are
+  (UC-30): two views of one name keep both, the newer numbered (`Due soon 2`), a project left with none gets back the
+  one deleted last, and one with more than 20 keeps them all, New view not offered until it has fewer. An agent device
+  adds, renames, retypes and edits its projects' views but deletes none, and other devices reject, and report among the
+  rejected changes, an agent device's deletion of a view.
 - Working in a table (UC-67, FR-VW-05, FR-VW-06): a table view's Table columns lists its fields in order, each moved
   left or right or removed (the last one stays), adds any field it does not show at its end (title, number, state,
   column, start, due, tags, milestone, estimate: those `mosaic view edit --columns` takes), and Default columns takes
@@ -274,6 +275,34 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   took its place. Each row's Open opens the work item's detail. The CLI needs no command of its own: its
   `mosaic view edit --columns` sets a table's columns, and its `mosaic task edit`, `mosaic issue edit` and
   `mosaic task move` edit what a cell does.
+- Planning on a roadmap (UC-68, FR-VW-07): a roadmap view is a horizontal timeline of days, its header in units of the
+  zoom with a line at today. A work item with a start and a due date is a bar from the one to the other, both days in;
+  one with a due date only is a point on it; one with a start only is a point at its start, its name saying "starts …,
+  no due date". In an issue project every milestone with a due date, closed ones too, is a marker with its issues on the
+  rows under it, the milestones in order of their due dates (those without one last, grouping their issues with no
+  marker), then the issues of no milestone under No milestone; a milestone whose issues the filters all hide still shows
+  with its marker, and one the milestone filter leaves out does not. A task project's work items are one set of rows, in
+  order of their dates. A roadmap goes by the dates whatever the view's sorting and grouping, which View settings says,
+  keeping both for the view given another type (FR-VW-04); its filters apply. The work items with no dates are listed
+  beside the timeline. Dragging, with the pointer (mouse, pen or touch, through pointer events, never the board's drag
+  and drop; the timeline still scrolls by touch outside the shapes): a bar moves both its dates by whole days, its start
+  end or due end changes that date alone, a point moves its due date, and a point's start handle dragged left makes it a
+  bar; a milestone's marker changes the milestone's due date. A drag shows the shape's new place as it goes, snapping to
+  days; Escape or a cancelled pointer gives it up, nothing saved, and a press that moves under 4 pixels is a click. An
+  end dragged past the other stops at it, a one-day bar (AF-01). An undated work item dragged onto the timeline starts
+  on the day it is dropped on and is due one zoom unit later less a day: 7 days in weeks (2030-03-06 to 2030-03-12), the
+  matching day of the next month in months (2030-03-06 to 2030-04-05, a shorter month's last day when it has none),
+  three months in quarters. Each change keeps the due time, is the work item's own edit, as its detail's (with its
+  history and sync, a repeating task's rule following its new due date), or the milestone's own, and is said once saved;
+  a refusal puts the shape back and says why. The timeline zooms in weeks, months (the default) or quarters by the Zoom
+  buttons, the + (or =) and - keys and Ctrl with the wheel, its header following; each device keeps a roadmap's zoom and
+  first day shown, per view, never synced (AF-02), and Today goes back to today. By keyboard, the timeline is a grid
+  with one tab stop: the arrow keys up and down go between the rows, Home and End to the first and last; Left and Right
+  move the shape focused by a day, with Shift by a week; with Alt they move its start only (giving a point one), with
+  Alt and Shift its due end only, a day at a time; Enter opens the work item. Enter on an undated work item places it
+  from today, as a drop would, the focus following it. Every shape is named with its title and dates and every change is
+  said, for screen readers. The CLI has no command of its own: `mosaic view show` prints a roadmap's work items by their
+  dates, and `mosaic task edit`, `mosaic issue edit` and `mosaic milestone edit` change what a drag does.
 - Item history (FR-HI-01, the owner's decision of 2026-12-12): every change made on a device to a task, an issue, a
   project or a view, its creation included, is a history entry of its own: the item, the device, the time and each
   changed field's old and new values (a tag, link or subtask line being a field of its own), signed by the device with
@@ -1040,7 +1069,8 @@ description, ignoring case): any value of a key matches, and every key given mus
 progress",Review tag:urgent due:..2026-12-31 login'`). `mosaic view show <project> [<view>]` prints the project's work
 items as the view shows them, the one it opens on here when none is named, which it opens on next: a list's in order,
 a board's under each of its columns, a table's as a table of its fields, a roadmap's dated ones by their dates and the
-others apart, each under its group when grouped (`--json`: `{"view","groups":[{"name","workItems"}],"undated","fields",
+others apart (the app draws its timeline; a roadmap ignores its grouping, as it does its sorting), each under its group
+when grouped (`--json`: `{"view","groups":[{"name","workItems"}],"undated","fields",
 "count"}`, each work item as `mosaic task list --json` gives it). `mosaic view delete <project> <view>` deletes it, its
 work items staying (`--json`: `{"view","deletedAt","synced"}`). `<view>` is its name, in any case, or its id or the
 start of it (`view-not-found`, `view-ambiguous`: exit 2). A name empty, over 50 characters or another view's of the

@@ -1021,11 +1021,284 @@ button:disabled {
   margin: 1rem 0 0.5rem;
 }
 
-/* A roadmap lists each work item's dates before its card, until its timeline comes. */
-.view-dates {
-  margin: 0 0 0.25rem;
+/*
+ * A roadmap (UC-68): its timeline, scrolling both ways, the titles kept at its left and the header at its top, beside the
+ * undated items (below them on a phone). Only what is dragged takes every touch (touch-action: none): elsewhere a finger
+ * scrolls the timeline.
+ */
+.roadmap {
+  --roadmap-label: 12rem;
+  --roadmap-row: 2.25rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(10rem, 14rem);
+  gap: 0.5rem 1rem;
+  align-items: start;
+}
+
+.roadmap > :not(.roadmap-scroller, .roadmap-undated, .roadmap-ghost) {
+  grid-column: 1 / -1;
+}
+
+@media (width < 40rem) {
+  .roadmap {
+    --roadmap-label: 7.5rem;
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.roadmap-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.roadmap-scroller {
+  overflow: auto;
+  max-height: 70vh;
+  border: 1px solid var(--mosaic-border);
+  background: var(--mosaic-surface);
+  scroll-padding-left: var(--roadmap-label);
+}
+
+.roadmap-canvas {
+  position: relative;
+}
+
+.roadmap-head,
+.roadmap-row {
+  display: flex;
+  min-height: var(--roadmap-row);
+}
+
+.roadmap-head {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--mosaic-surface);
+  border-bottom: 1px solid var(--mosaic-border);
+}
+
+.roadmap-corner,
+.roadmap-title {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  flex: none;
+  box-sizing: border-box;
+  width: var(--roadmap-label);
+  padding: 0.25rem 0.5rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: var(--mosaic-surface);
+  border-right: 1px solid var(--mosaic-border);
+}
+
+.roadmap-title button {
+  border: none;
+  background: none;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.roadmap-group .roadmap-title {
+  font-weight: 600;
+}
+
+.roadmap-axis {
+  position: relative;
+  flex: none;
+}
+
+.roadmap-unit {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  box-sizing: border-box;
+  padding: 0.25rem;
+  overflow: hidden;
+  border-left: 1px solid var(--mosaic-border);
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+.roadmap-unit-detail {
   color: var(--mosaic-muted);
-  font-size: 0.85rem;
+}
+
+.roadmap-rows {
+  position: relative;
+}
+
+.roadmap-row {
+  border-bottom: 1px solid var(--mosaic-border);
+}
+
+.roadmap-track {
+  position: relative;
+  flex: 1 0 auto;
+}
+
+.roadmap-track:focus-visible {
+  outline: 2px solid var(--mosaic-accent);
+  outline-offset: -2px;
+}
+
+.roadmap-bar {
+  position: absolute;
+  top: 0.35rem;
+  bottom: 0.35rem;
+  box-sizing: border-box;
+  min-width: 3px;
+  border-radius: 0.3rem;
+  background: var(--mosaic-accent);
+  color: var(--mosaic-surface);
+  font-size: 0.8rem;
+  overflow: hidden;
+  white-space: nowrap;
+  cursor: grab;
+  touch-action: none;
+}
+
+.roadmap-bar-title {
+  display: block;
+  padding: 0.15rem 0.6rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.roadmap-end {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0.5rem;
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.roadmap-end-start {
+  left: 0;
+}
+
+.roadmap-end-due {
+  right: 0;
+}
+
+.roadmap-point,
+.roadmap-marker {
+  position: absolute;
+  top: calc(50% - 0.5rem);
+  width: 1rem;
+  height: 1rem;
+  margin-left: -0.5rem;
+  background: var(--calendar-work-item);
+  cursor: grab;
+  touch-action: none;
+}
+
+.roadmap-point {
+  border-radius: 50%;
+}
+
+.roadmap-point-start {
+  border-radius: 0 50% 50% 0;
+}
+
+.roadmap-marker {
+  background: var(--calendar-color-gold);
+  transform: rotate(45deg);
+}
+
+.roadmap-point-title {
+  position: absolute;
+  top: 0.4rem;
+  margin-left: 0.85rem;
+  font-size: 0.8rem;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* A point's start handle, on its left: dragged left, it gives the work item a start date, making it a bar. */
+.roadmap-handle {
+  position: absolute;
+  top: calc(50% - 0.35rem);
+  width: 0.5rem;
+  height: 0.7rem;
+  margin-left: -1.1rem;
+  border-radius: 0.2rem;
+  background: var(--mosaic-border);
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.roadmap-bar.done,
+.roadmap-point.done,
+.roadmap-marker.done {
+  opacity: 0.55;
+}
+
+/* A drag under way: the work item or marker where it was, faded, and where it would go, outlined over it. */
+.roadmap-dragging > :not(.roadmap-preview) {
+  opacity: 0.35;
+}
+
+.roadmap-preview {
+  pointer-events: none;
+  outline: 2px dashed var(--mosaic-text);
+  outline-offset: 1px;
+}
+
+.roadmap-today,
+.roadmap-guide {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  pointer-events: none;
+}
+
+.roadmap-today {
+  background: var(--calendar-color-red);
+}
+
+.roadmap-guide {
+  background: var(--mosaic-accent);
+}
+
+.roadmap-undated h2 {
+  font-size: 1rem;
+  margin: 0 0 0.25rem;
+}
+
+.roadmap-undated-items {
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  display: grid;
+  gap: 0.25rem;
+}
+
+.roadmap-undated-items button {
+  width: 100%;
+  text-align: left;
+  cursor: grab;
+  touch-action: none;
+}
+
+.roadmap-ghost {
+  position: fixed;
+  z-index: 10;
+  margin: 0;
+  padding: 0.25rem 0.5rem;
+  border: 1px solid var(--mosaic-border);
+  border-radius: 0.3rem;
+  background: var(--mosaic-surface);
+  pointer-events: none;
 }
 
 /* A table view (UC-66): its fields as columns; its groups' names as rows of their own. */

@@ -20,13 +20,15 @@ import type { StoreApi } from 'zustand/vanilla';
 
 import type { BoardState, ViewAction } from '../stores/board-store';
 import { ProjectFormField } from './ProjectFormField';
+import { RoadmapView } from './RoadmapView';
 import { ColumnPicker, TableGrid } from './TableView';
 import { TaskCard, type CardMove } from './TaskForm';
 
 // A project's views on its screen (UC-66): the views to pick from, the one shown pressed, each offering to be renamed,
 // given another type, filtered, sorted and grouped (its settings), and deleted once confirmed; New view adds one. A list,
 // a table and a roadmap show the work items the view arranges (the board shows them in its columns, BoardScreen); a
-// table's columns are picked, and its cells edited, as UC-67 has it (TableView).
+// table's columns are picked, and its cells edited, as UC-67 has it (TableView); a roadmap is a timeline, its work items
+// planned by dragging, as UC-68 has it (RoadmapView).
 
 const TYPE_NAMES: Record<ViewType, string> = { List: 'List', Table: 'Table', Board: 'Board', Roadmap: 'Roadmap' };
 
@@ -549,7 +551,10 @@ function ViewSettingsForm({
         </SettingField>
       )}
       {view.type === 'Roadmap' ? (
-        <p className="field-hint">A roadmap goes by its work items&apos; dates, whatever the sorting.</p>
+        <p className="field-hint">
+          A roadmap goes by its work items&apos; dates, whatever the sorting and grouping: an issue project&apos;s are
+          grouped by milestone. Both are kept for the view given another type.
+        </p>
       ) : null}
       <div className="project-form-actions">
         <button type="button" onClick={onDone}>
@@ -719,29 +724,12 @@ interface ItemActions {
   today: string;
 }
 
-/** A work item's dates as a roadmap lists them: its start and due dates, either alone. */
-function datesOf(task: Task): string {
-  return [task.startDate, task.dueDate].filter((date) => date !== null).join(' → ');
-}
-
 /** The cards of `tasks`, in their order, as a list named `label`. */
-function Cards({
-  label,
-  tasks,
-  actions,
-  dated = false,
-}: {
-  label: string;
-  tasks: readonly Task[];
-  actions: ItemActions;
-  /** Whether each card says its dates first, as a roadmap lists them. */
-  dated?: boolean;
-}) {
+function Cards({ label, tasks, actions }: { label: string; tasks: readonly Task[]; actions: ItemActions }) {
   return (
     <ul aria-label={label} className="board-cards view-cards">
       {tasks.map((task) => (
         <li key={task.id}>
-          {dated ? <p className="view-dates">{datesOf(task)}</p> : null}
           <TaskCard
             task={task}
             busy={actions.busy}
@@ -765,8 +753,8 @@ function Cards({
 
 /**
  * A view of a list, a table or a roadmap (step 3): its work items as it arranges them, under each group's name when
- * grouped; a table's in a grid of its fields, edited in their cells (UC-67, TableView); a roadmap's dated ones by their
- * dates, those without apart, its timeline coming later.
+ * grouped; a table's in a grid of its fields, edited in their cells (UC-67, TableView); a roadmap's on its timeline,
+ * those without dates beside it (UC-68, RoadmapView).
  */
 export function ArrangedItems({
   store,
@@ -796,34 +784,31 @@ export function ArrangedItems({
       />
     );
   }
-  const roadmap = arranged.undated !== null;
+  if (arranged.undated !== null) {
+    return (
+      <RoadmapView
+        key={view.id}
+        store={store}
+        view={view}
+        arranged={arranged}
+        project={project}
+        today={actions.today}
+        {...(actions.onOpenTask === undefined ? {} : { onOpenTask: actions.onOpenTask })}
+      />
+    );
+  }
   return (
     <div aria-label={view.name} role="region" className="view-items">
-      {roadmap ? (
-        <p className="field-hint">The timeline comes later: until then, the work items are listed by their dates.</p>
-      ) : null}
       {arranged.count === 0 ? empty : null}
       {arranged.groups.map((group) =>
         arranged.grouped ? (
           <section key={group.key} aria-label={group.name}>
             <h2>{group.name}</h2>
-            <Cards label={`Work items in ${group.name}`} tasks={group.tasks} actions={actions} dated={roadmap} />
+            <Cards label={`Work items in ${group.name}`} tasks={group.tasks} actions={actions} />
           </section>
         ) : (
-          <Cards
-            key={group.key}
-            label={roadmap ? 'Work items by date' : 'Work items'}
-            tasks={group.tasks}
-            actions={actions}
-            dated={roadmap}
-          />
+          <Cards key={group.key} label="Work items" tasks={group.tasks} actions={actions} />
         ),
-      )}
-      {arranged.undated === null || arranged.undated.length === 0 ? null : (
-        <section aria-label="No dates">
-          <h2>No dates</h2>
-          <Cards label="Work items with no dates" tasks={arranged.undated} actions={actions} />
-        </section>
       )}
     </div>
   );

@@ -375,7 +375,7 @@ describe("a view's sorting and grouping, by type (UC-66 step 3, FR-VW-05, FR-TK-
     expect(view).toMatchObject({ sorted: false, grouped: false, count: 4 });
   });
 
-  it('given a roadmap grouped by state and filtered, when shown, then its dated work items are grouped and the undated filtered too', () => {
+  it('given a roadmap grouped by state and filtered, when shown, then its grouping is ignored, as its sorting is, and the undated are filtered too (UC-68)', () => {
     // Act
     const view = arrangeView(
       settings({ type: 'Roadmap', grouping: { field: 'state' }, filters: { tags: ['home'] } }),
@@ -384,7 +384,8 @@ describe("a view's sorting and grouping, by type (UC-66 step 3, FR-VW-05, FR-TK-
     );
 
     // Assert
-    expect(view.groups.map((group) => [group.name, titles(group.tasks)])).toEqual([['Open', ['Paint']]]);
+    expect(view.groups.map((group) => [group.name, titles(group.tasks)])).toEqual([['', ['Paint']]]);
+    expect(view.grouped).toBe(false);
     expect(titles(view.undated ?? [])).toEqual(['Call the plumber']);
   });
 });

@@ -20,6 +20,7 @@ import {
   type ViewRecord,
 } from './project-records';
 import type { Project } from './projects';
+import { isCalendarDate } from './task-fields';
 import {
   arrangeView,
   checkColumns,
@@ -42,6 +43,7 @@ import {
   ViewMinimumReachedError,
   ViewNameTakenError,
   ViewNotFoundError,
+  ViewSettingInvalidError,
   type ArrangedView,
   type SettledViews,
   type TableField,
@@ -55,7 +57,8 @@ import type { Task, TaskBoard } from './work-items';
 // A project's views as records (UC-66, FR-VW-01 to FR-VW-09): listed, added, renamed, given another type, their
 // filters, sorting, grouping and table fields set, deleted, and shown over the project's work items (views.ts). A full
 // device or an agent device in its projects adds and changes them; only a full device deletes one (§7) or settles what
-// several devices' changes merged into. Each device keeps the view each project was last shown in, never synced (FR-VW-08).
+// several devices' changes merged into. Each device keeps the view each project was last shown in, never synced (FR-VW-08),
+// and where each roadmap was left, its zoom and the first day it showed (UC-68 AF-02), never synced either.
 
 /** A view of a project, under the name it settles on, with its settings as this version reads them. */
 export interface ProjectView extends ViewSettings {
@@ -128,6 +131,76 @@ export function recordStoreLastViews(store: () => Promise<RecordStore>): LastVie
   };
 }
 
+/** A roadmap's zooms (UC-68 AF-02): its timeline in weeks, months or quarters. */
+export const ROADMAP_ZOOMS = ['weeks', 'months', 'quarters'] as const;
+
+export type RoadmapZoom = (typeof ROADMAP_ZOOMS)[number];
+
+/** Where a roadmap was left on a device (UC-68 AF-02): its zoom, and the first day its timeline showed, YYYY-MM-DD. */
+export interface RoadmapPlace {
+  zoom: RoadmapZoom;
+  from: string;
+}
+
+/** The roadmaps' places a device keeps, by view: as it keeps them, written; null for none. */
+export interface RoadmapPlaces {
+  get(viewId: string): Promise<string | null>;
+  set(viewId: string, value: string): Promise<void>;
+}
+
+/** The device setting holding where the roadmap `viewId` was left. */
+export function roadmapPlaceSettingKey(viewId: string): string {
+  return `views.roadmap-place.${viewId}`;
+}
+
+/** The place `value` holds, written by `writeRoadmapPlace`; null for none, or one this version cannot read. */
+export function readRoadmapPlace(value: string | null): RoadmapPlace | null {
+  if (value === null) {
+    return null;
+  }
+  let read: unknown;
+  try {
+    read = JSON.parse(value);
+  } catch {
+    return null;
+  }
+  if (typeof read !== 'object' || read === null || Array.isArray(read)) {
+    return null;
+  }
+  const { zoom, from } = read as Record<string, unknown>;
+  return ROADMAP_ZOOMS.includes(zoom as RoadmapZoom) && typeof from === 'string' && isCalendarDate(from)
+    ? { zoom: zoom as RoadmapZoom, from }
+    : null;
+}
+
+/** The roadmaps' places kept in the device's settings (`app_setting`), as the view last used is: never synced. */
+export function recordStoreRoadmapPlaces(store: () => Promise<RecordStore>): RoadmapPlaces {
+  return {
+    async get(viewId) {
+      const { db } = await store();
+      const rows = await db
+        .select({ value: appSetting.value })
+        .from(appSetting)
+        .where(eq(appSetting.key, roadmapPlaceSettingKey(viewId)))
+        .limit(1);
+      return rows[0]?.value ?? null;
+    },
+    async set(viewId, value) {
+      const { db } = await store();
+      await db
+        .insert(appSetting)
+        .values({ key: roadmapPlaceSettingKey(viewId), value })
+        .onConflictDoUpdate({ target: appSetting.key, set: { value } });
+    },
+  };
+}
+
+/** No roadmap's place kept: each opens where the app first puts it. */
+export const NO_ROADMAP_PLACES: RoadmapPlaces = {
+  get: () => Promise.resolve(null),
+  set: () => Promise.resolve(),
+};
+
 /** No view remembered: every project opens on its first view. */
 export const NO_LAST_VIEWS: LastViews = {
   get: () => Promise.resolve(null),
@@ -146,6 +219,8 @@ export interface ProjectViewsOptions {
   workItems?: () => { taskBoard(keyOrId: string): Promise<TaskBoard | null> };
   /** The view each project was last shown in here; none remembered when absent. */
   lastViews?: LastViews;
+  /** Where each roadmap was left here (UC-68 AF-02); none kept when absent. */
+  roadmapPlaces?: RoadmapPlaces;
   /** What records every change made here as an entry of the view's history (FR-HI-01). */
   history?: HistoryRecorder;
   clock?: Clock;
@@ -188,6 +263,7 @@ export class ProjectViews {
   private readonly newId: () => string;
   private readonly history: HistoryRecorder;
   private readonly lastViews: LastViews;
+  private readonly roadmapPlaces: RoadmapPlaces;
   private changing: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly options: ProjectViewsOptions) {
@@ -195,6 +271,7 @@ export class ProjectViews {
     this.newId = options.newId ?? randomUuid;
     this.history = options.history ?? NO_HISTORY;
     this.lastViews = options.lastViews ?? NO_LAST_VIEWS;
+    this.roadmapPlaces = options.roadmapPlaces ?? NO_ROADMAP_PLACES;
   }
 
   /** The views of the project with the key or identifier `keyOrId`, first to last; ProjectNotFoundError without it. */
@@ -259,6 +336,28 @@ export class ProjectViews {
     }
     await this.lastViews.set(view.projectId, view.id);
     return view;
+  }
+
+  /** Where the roadmap `id` was left on this device (UC-68 AF-02): its zoom and first day; null when it was not. */
+  async roadmapPlace(id: string): Promise<RoadmapPlace | null> {
+    return readRoadmapPlace(await this.roadmapPlaces.get(id));
+  }
+
+  /**
+   * Keeps on this device where the roadmap `id` was left (UC-68 AF-02), never synced: ViewNotFoundError without the view;
+   * ViewSettingInvalidError for a zoom there is not, or a first day that is no day of the calendar.
+   */
+  async keepRoadmapPlace(id: string, place: RoadmapPlace): Promise<void> {
+    if (!ROADMAP_ZOOMS.includes(place.zoom)) {
+      throw new ViewSettingInvalidError("A roadmap's zoom is weeks, months or quarters.", 'type');
+    }
+    if (!isCalendarDate(place.from)) {
+      throw new ViewSettingInvalidError('A day is written YYYY-MM-DD.', 'type');
+    }
+    if ((await this.get(id)) === null) {
+      throw new ViewNotFoundError();
+    }
+    await this.roadmapPlaces.set(id, JSON.stringify({ zoom: place.zoom, from: place.from }));
   }
 
   /**

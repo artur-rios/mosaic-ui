@@ -437,10 +437,11 @@ describe('mosaic view show (UC-66 step 3, AF-05, FR-TK-09, FR-VW-08)', () => {
     );
   });
 
-  it('given a roadmap, when shown, then the dated work items come by their dates, the others apart, the timeline said to come later', async () => {
+  it('given a roadmap, when shown, then the dated work items come by their dates, the others apart, the timeline left to the app, its grouping ignored (UC-68)', async () => {
     // Arrange
     const { laptop, ids } = await withHome();
     await addView(laptop.services, quiet, { project: 'home', name: 'Plan', type: 'roadmap' });
+    await editView(laptop.services, quiet, { project: 'home', view: 'Plan', group: 'column' });
 
     // Act
     const report = await showView(laptop.services, quiet, { project: 'home', view: 'Plan' });
@@ -449,8 +450,8 @@ describe('mosaic view show (UC-66 step 3, AF-05, FR-TK-09, FR-VW-08)', () => {
     expect(report.undated?.map((task) => task.title)).toEqual(['Call the plumber']);
     expect(formatViewShown(report)).toBe(
       [
-        'Plan, a roadmap of Home (key home): 3 work items.',
-        'The timeline comes later: until then, the work items are listed by their dates.',
+        'Plan, a roadmap of Home (key home): 3 work items (grouped by column).',
+        'The app draws this roadmap as a timeline: here, its work items are listed by their dates.',
         `  ${ids.paint.slice(0, 8)}  To do  2026-12-01 → 2026-12-20  Paint`,
         `  ${ids.shop.slice(0, 8)}  To do  2026-12-15               Shop`,
         'No dates:',

@@ -98,8 +98,8 @@ export interface ViewGroupReport {
 export interface ViewShownReport {
   view: ViewReport;
   /**
-   * The work items as the view shows them: a board's columns, those its filter names, each even when empty; a list's, a
-   * table's or a roadmap's groups, or one group named null when it is not grouped (a roadmap's dated work items).
+   * The work items as the view shows them: a board's columns, those its filter names, each even when empty; a list's or a
+   * table's groups, or one group named null when it is not grouped; a roadmap's dated work items, its grouping ignored.
    */
   groups: ViewGroupReport[];
   /** A roadmap's work items with no dates; null for the other types. */
@@ -753,7 +753,7 @@ export function formatViewShown(report: ViewShownReport): string {
   }
   const lines = [heading];
   if (view.type === 'Roadmap') {
-    lines.push('The timeline comes later: until then, the work items are listed by their dates.');
+    lines.push('The app draws this roadmap as a timeline: here, its work items are listed by their dates.');
   }
   const roadmap = view.type === 'Roadmap';
   for (const group of report.groups) {

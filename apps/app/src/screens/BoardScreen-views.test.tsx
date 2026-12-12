@@ -148,14 +148,14 @@ describe('BoardScreen views (UC-66 steps 1 and 2)', () => {
     const first = show();
     await screen.findByRole('list', { name: 'Board' });
     await addView('Plan', 'Roadmap');
-    await screen.findByRole('list', { name: 'Work items by date' });
+    await screen.findByRole('grid', { name: 'Timeline' });
     first.view.unmount();
 
     // Act
     show();
 
     // Assert
-    expect(await screen.findByRole('list', { name: 'Work items by date' })).toBeTruthy();
+    expect(await screen.findByRole('grid', { name: 'Timeline' })).toBeTruthy();
     expect(pressed()).toEqual(['Plan']);
   });
 });
@@ -309,7 +309,7 @@ describe('BoardScreen view types (UC-66 steps 3 and 4, FR-VW-04)', () => {
     ]);
   });
 
-  it('given a roadmap, when shown, then it says the timeline comes later, lists the dated by their dates, and the others apart', async () => {
+  it('given a roadmap, when shown, then its dated work items are on its timeline by their dates, and the others beside it (UC-68)', async () => {
     // Arrange
     await home();
     show();
@@ -319,13 +319,18 @@ describe('BoardScreen view types (UC-66 steps 3 and 4, FR-VW-04)', () => {
     await addView('Plan', 'Roadmap');
 
     // Assert
-    const dated = await screen.findByRole('list', { name: 'Work items by date' });
+    const timeline = await screen.findByRole('grid', { name: 'Timeline' });
     expect(
-      screen.getByText('The timeline comes later: until then, the work items are listed by their dates.'),
-    ).toBeTruthy();
-    expect(cards(dated)).toEqual(['Paint', 'Shop']);
-    expect(within(dated).getByText('2026-12-01 → 2026-12-20')).toBeTruthy();
-    expect(cards(screen.getByRole('list', { name: 'Work items with no dates' }))).toEqual(['Call']);
+      within(timeline)
+        .getAllByRole('gridcell')
+        .map((cell) => cell.getAttribute('aria-label')),
+    ).toEqual(['Paint: Dec 1, 2026 to Dec 20, 2026', 'Shop: due Dec 15, 2026']);
+    const undated = screen.getByRole('list', { name: 'Work items with no dates' });
+    expect(
+      within(undated)
+        .getAllByRole('button')
+        .map((button) => button.textContent),
+    ).toEqual(['Call']);
   });
 
   it('given a filtered list, when renamed and made a table, then it keeps its filter, and its name shows', async () => {

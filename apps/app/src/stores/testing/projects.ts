@@ -11,6 +11,7 @@ import {
   Projects,
   ProjectViews,
   recordStoreLastViews,
+  recordStoreRoadmapPlaces,
   RecordStoreContentKeyUploads,
   RecordStoreSyncItems,
   storedKeyRing,
@@ -147,6 +148,7 @@ export async function projectsDevice({
     projects: () => projects,
     workItems: () => tasks,
     lastViews: recordStoreLastViews(() => Promise.resolve(store)),
+    roadmapPlaces: recordStoreRoadmapPlaces(() => Promise.resolve(store)),
   });
   const fakes = workItems !== undefined || projectWorkItems !== undefined;
   const projects: Projects = new Projects({
