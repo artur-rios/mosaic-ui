@@ -198,6 +198,9 @@ describe('mosaic task show (UC-33 step 1)', () => {
       subtasks: [{ id: 's', text: 'Sand', done: true }],
       recurrence: { kind: 'Schedule', dayOfMonth: 31 },
       plannedFor: '2026-12-07',
+      kind: 'Task',
+      number: null,
+      reference: null,
     };
 
     // Act & Assert

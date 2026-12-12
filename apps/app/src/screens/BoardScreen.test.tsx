@@ -858,7 +858,7 @@ describe('BoardScreen creating tasks (UC-32)', () => {
     expect(within(card).getByText('0/2 subtasks')).toBeTruthy();
   });
 
-  it('given an issue project, when its board is shown, then it offers no New task: it holds issues', async () => {
+  it('given an issue project, when its board is shown, then it offers New issue, not New task (UC-61 step 1)', async () => {
     // Arrange
     await device.projects.create({ kind: 'Issue', name: 'Mosaic app', key: 'app' });
 
@@ -866,7 +866,7 @@ describe('BoardScreen creating tasks (UC-32)', () => {
     showWithTasks('app');
 
     // Assert
-    await screen.findByRole('heading', { name: 'Mosaic app', level: 1 });
+    expect(await screen.findByRole('button', { name: 'New issue' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'New task' })).toBeNull();
   });
 
@@ -980,7 +980,7 @@ describe('BoardScreen creating tasks (UC-32)', () => {
 });
 
 describe("BoardScreen picking a task's project (UC-32 step 2, FR-TK-01)", () => {
-  it("given the task form on a board, when it opens, then its Project lists the normal projects, the Inbox first, the board's picked", async () => {
+  it("given the task form on a board, when it opens, then its Project lists the projects, the Inbox first, the board's picked", async () => {
     // Arrange
     await device.makeInbox();
     await device.projects.create({ kind: 'Normal', name: 'Home' });
@@ -999,7 +999,7 @@ describe("BoardScreen picking a task's project (UC-32 step 2, FR-TK-01)", () => 
           .getAllByRole('option')
           .map((option) => option.textContent),
       )
-      .toEqual(['Inbox (inbox)', 'Home (home)', 'Work (work)']);
+      .toEqual(['Inbox (inbox)', 'Home (home)', 'Mosaic app (app)', 'Work (work)']);
     expect(project.selectedOptions[0]?.textContent).toBe('Work (work)');
   });
 
@@ -1411,5 +1411,114 @@ describe('BoardScreen opening a task a link named (UC-37)', () => {
     // Assert
     const dialog = await screen.findByRole('dialog', { name: 'Task Buy paint' });
     expect(within(dialog).getByRole('heading', { level: 2 }).textContent).toBe('Edit task');
+  });
+});
+
+describe('BoardScreen creating issues (UC-61)', () => {
+  async function openIssueForm() {
+    await userEvent.click(await screen.findByRole('button', { name: 'New issue' }));
+    return screen.getByRole('form', { name: 'New issue' });
+  }
+
+  it('given an issue project, when an issue is created, then its card is a draft at the end of the first column, and shows its number once synced', async () => {
+    // Arrange
+    await device.projects.create({ kind: 'Issue', name: 'Mosaic app', key: 'app' });
+    const { store } = showWithTasks('app');
+    const form = await openIssueForm();
+
+    // Act
+    await userEvent.type(within(form).getByLabelText('Title'), 'Fix the login');
+    fireEvent.change(within(form).getByLabelText('Due date'), { target: { value: '2026-12-20' } });
+    await userEvent.type(within(form).getByLabelText('Labels'), 'bug, auth');
+    await userEvent.click(within(form).getByRole('button', { name: 'Create issue' }));
+
+    // Assert
+    await expect.poll(() => cardsIn('To do')).toEqual(['Fix the login']);
+    const draft = screen.getByRole('article', { name: 'Fix the login' });
+    expect(within(draft).getByText('Draft — no number yet')).toBeTruthy();
+    expect(within(draft).getByText('Due 2026-12-20')).toBeTruthy();
+    expect(within(draft).getByText('bug')).toBeTruthy();
+
+    // Act: its first sync numbers it, as the sync engine writes the number taken (UC-61 step 3).
+    const [issue] = await device.workItems.tasks('app');
+    const item = await device.engine.item(issue?.id ?? '');
+    await device.engine.save({
+      itemId: item?.itemId ?? '',
+      kind: 'work-item',
+      name: 'work-item',
+      contentKeyId: item?.contentKeyId ?? '',
+      body: changeRecord(item?.body ?? new Uint8Array(), { number: 1 }, Date.now()),
+    });
+    await store.getState().refresh();
+
+    // Assert
+    const numbered = screen.getByRole('article', { name: 'Fix the login' });
+    await expect.poll(() => within(numbered).queryByText('#1')).not.toBeNull();
+    expect(within(numbered).queryByText('Draft — no number yet')).toBeNull();
+  });
+
+  it('given the issue form, when shown, then it has labels and no due time: an issue is due on a day', async () => {
+    // Arrange
+    await device.projects.create({ kind: 'Issue', name: 'Mosaic app', key: 'app' });
+    showWithTasks('app');
+
+    // Act
+    const form = await openIssueForm();
+
+    // Assert
+    expect(within(form).queryByLabelText('Due time')).toBeNull();
+    expect(within(form).queryByLabelText('Tags')).toBeNull();
+    expect(within(form).getByLabelText('Labels')).toBeTruthy();
+  });
+
+  it.each([
+    ['an empty title (AF-01)', {}, 'Title', 'A task needs a title.'],
+    [
+      'a start after the due date (AF-02)',
+      { 'Start date': '2026-12-21', 'Due date': '2026-12-20' },
+      'Start date',
+      'The start date is after the due date: start on the due date or before.',
+    ],
+  ])(
+    'given %s, when an issue is created, then the form says why under the field, and no card is added',
+    async (_case, values, field, message) => {
+      // Arrange
+      await device.projects.create({ kind: 'Issue', name: 'Mosaic app', key: 'app' });
+      showWithTasks('app');
+      const form = await openIssueForm();
+      if (field !== 'Title') {
+        await userEvent.type(within(form).getByLabelText('Title'), 'Fix');
+      }
+      for (const [label, value] of Object.entries(values)) {
+        fireEvent.change(within(form).getByLabelText(label), { target: { value } });
+      }
+
+      // Act
+      await userEvent.click(within(form).getByRole('button', { name: 'Create issue' }));
+
+      // Assert
+      await expect.poll(() => said(within(form).getByLabelText(field))).toBe(message);
+      expect(cardsIn('To do')).toEqual([]);
+    },
+  );
+
+  it('given the form of a normal board, when an issue project is picked, then it is the issue form and creates an issue there, said where it went', async () => {
+    // Arrange
+    await device.projects.create({ kind: 'Normal', name: 'Home' });
+    await device.projects.create({ kind: 'Issue', name: 'Mosaic app', key: 'app' });
+    const { onOpenProject } = showWithTasks('home');
+    const form = await openTaskForm();
+    await expect.poll(() => within(form).getAllByRole('option').length).toBeGreaterThan(1);
+
+    // Act
+    await userEvent.selectOptions(within(form).getByLabelText('Project'), 'Mosaic app (app)');
+    await userEvent.type(within(screen.getByRole('form', { name: 'New issue' })).getByLabelText('Title'), 'Fix');
+    await userEvent.click(screen.getByRole('button', { name: 'Create issue' }));
+
+    // Assert
+    const status = await screen.findByText(/The issue is in Mosaic app, column To do\./u);
+    await userEvent.click(within(status).getByRole('button', { name: 'Open Mosaic app' }));
+    expect(onOpenProject).toHaveBeenCalledWith('app');
+    expect((await device.workItems.tasks('app')).map((issue) => [issue.kind, issue.title])).toEqual([['Issue', 'Fix']]);
   });
 });

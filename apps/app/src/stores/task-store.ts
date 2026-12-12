@@ -20,8 +20,9 @@ export interface TaskFormProblem {
   message: string;
 }
 
-/** Where a task was created (UC-32 step 3): its project and the column it is in. */
+/** Where a task, or an issue, was created (UC-32 step 3, UC-61): its project and the column it is in. */
 export interface PlacedTask {
+  kind: Task['kind'];
   projectId: string;
   projectName: string;
   projectKey: string;
@@ -37,15 +38,19 @@ export interface TaskState {
   problem: TaskFormProblem | null;
   /** The path of a linked note that does not exist, offered for creation (AF-04); null when none is. */
   missingNote: string | null;
-  /** The projects a task can go to (step 2, FR-TK-01): the normal ones out of the Trash, the Inbox first; null unread. */
+  /**
+   * The projects a work item can go to (step 2, FR-TK-01): those out of the Trash, the Inbox first; a task in a normal
+   * one, an issue in an issue project (UC-61); null unread.
+   */
   choices: Project[] | null;
   /** Where the last task created went; null before, and once the form is opened again or closed. */
   placed: PlacedTask | null;
   /** Reads the projects a task can go to. */
   loadChoices: () => Promise<void>;
   /**
-   * Creates the task `input` (UC-32 steps 2 and 3): in the project `input.project` names, by key or identifier, or the
-   * Inbox when it names none; answers the task, or null when refused, saying why.
+   * Creates the work item `input` (UC-32 steps 2 and 3, UC-61 steps 1 and 2): in the project `input.project` names, by
+   * key or identifier, or the Inbox when it names none, a task in a normal project and an issue, a draft numbered on its
+   * first sync, in an issue project; answers it, or null when refused, saying why.
    */
   create: (input: CreateTask) => Promise<Task | null>;
   /** Creates the note offered (AF-04) at its path, then the task `input` again, linking it; null when refused. */
@@ -55,10 +60,10 @@ export interface TaskState {
 }
 
 /**
- * The kinds of project a task can be created in, by this form and by a checklist line (UC-37): the normal ones, the
- * Inbox among them. Issue projects join when UC-61 brings issues, which a checklist line will make there too.
+ * The kinds of project a work item can be created in, by this form and by a checklist line (UC-37): the normal ones, the
+ * Inbox among them, where it is a task, and the issue projects, where it is an issue (UC-61).
  */
-export const TASK_PROJECT_KINDS: readonly Project['kind'][] = ['Normal'];
+export const TASK_PROJECT_KINDS: readonly Project['kind'][] = ['Normal', 'Issue'];
 
 export interface TaskStoreOptions {
   workItems: (() => WorkItems) | null;
@@ -87,8 +92,8 @@ function problemOf(error: unknown): TaskFormProblem {
 }
 
 /**
- * Creating a task (UC-32): the form on a project's board creates it in that project; one for no project, as the
- * dashboard's will be (UC-41), in the Inbox. One at a time; each refusal said under its field, and a linked note that
+ * Creating a task (UC-32), or an issue (UC-61): the form on a project's board creates it in that project; the
+ * dashboard's, for no project, in the Inbox, unless another is picked. One at a time; each refusal said under its field, and a linked note that
  * does not exist offered for creation (AF-04).
  */
 export function createTaskStore({
@@ -130,6 +135,7 @@ export function createTaskStore({
       }
       const column = board.columns.find((each) => each.id === task.columnId);
       return {
+        kind: task.kind,
         projectId: board.project.id,
         projectName: board.project.name,
         projectKey: board.project.key,
@@ -162,7 +168,7 @@ export function createTaskStore({
         if (workItems === null) {
           return Promise.resolve(null);
         }
-        return creating(() => workItems().createTask(input));
+        return creating(() => workItems().createWorkItem(input));
       },
 
       createMissingNote(input) {
@@ -175,7 +181,7 @@ export function createTaskStore({
           const at = path.lastIndexOf('/');
           await notes().create({ name: path.slice(at + 1), folder: at === -1 ? '' : path.slice(0, at) });
           onNoteCreated?.();
-          return workItems().createTask(input);
+          return workItems().createWorkItem(input);
         });
       },
 

@@ -73,7 +73,10 @@ export interface AppStores {
   projects: StoreApi<ProjectsState>;
   /** The project's board open (UC-28 step 4). */
   board: StoreApi<BoardState>;
-  /** Creating a task (UC-32): from a normal project's board, or, for no project, in the Inbox (the dashboard, UC-41). */
+  /**
+   * Creating a task (UC-32), or an issue in an issue project (UC-61): from a project's board, or, for no project, in the
+   * Inbox (the dashboard).
+   */
   tasks: StoreApi<TaskState>;
   /** Editing a task open from its card (UC-33): its fields, subtasks, links and project, and deleting it. */
   taskEdit: StoreApi<TaskEditState>;

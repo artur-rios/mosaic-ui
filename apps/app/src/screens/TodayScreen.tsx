@@ -1,16 +1,17 @@
 import type { DueTask, PinnedNote, PlannedTask, RecentNote, SuggestedTask } from '@mosaic/core';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
 import type { HomeState } from '../stores/home-store';
 import type { PomodoroState } from '../stores/pomodoro-store';
+import type { TaskState } from '../stores/task-store';
 import type { TodayState } from '../stores/today-store';
 import { FocusButton, FocusOnButton, FocusPanel } from './FocusSession';
 import { DeviceStatus, HomeScreen } from './HomeScreen';
 import { CALENDAR_PATH, DRAWINGS_PATH, POMODORO_PATH, PROJECTS_PATH, projectTaskPathOf } from './paths';
-import { shortDay } from './TaskForm';
+import { issueReferenceText, shortDay, TaskForm } from './TaskForm';
 
 // The app speaks English: its dates read the same on every device. Today's date is a day of the calendar, in no time
 // zone, so it is written at noon UTC and read back in UTC.
@@ -25,6 +26,61 @@ function dueOf({ task }: DueTask): string {
   return [task.dueDate, task.dueTime].filter((part) => part !== null).join(' ');
 }
 
+/** Where a work item is, as the lists say it: its project's name, and an issue's reference, `app#12` (UC-61). */
+function whereOf(task: DueTask['task'], project: DueTask['project']): string[] {
+  const reference = issueReferenceText(task, project.key);
+  return reference === null ? [project.name] : [project.name, reference];
+}
+
+/**
+ * The dashboard's New task (UC-32 step 1, UC-61 step 1): the task form for no project, the Inbox's, whose project picker
+ * makes it the issue form when an issue project is picked. Once created, it says where the work item went, with a link
+ * to that board.
+ */
+function NewWorkItem({ store, onOpenProject }: { store: StoreApi<TaskState>; onOpenProject?: (key: string) => void }) {
+  const [creating, setCreating] = useState(false);
+  const placed = useStore(store, (state) => state.placed);
+  if (creating) {
+    return (
+      <TaskForm
+        store={store}
+        onDone={() => {
+          setCreating(false);
+        }}
+      />
+    );
+  }
+  return (
+    <div className="today-new-work-item">
+      <button
+        type="button"
+        onClick={() => {
+          store.getState().clear();
+          setCreating(true);
+        }}
+      >
+        New task
+      </button>
+      {placed === null ? null : (
+        <p role="status">
+          The {placed.kind === 'Issue' ? 'issue' : 'task'} is in {placed.projectName}, column {placed.columnName}.{' '}
+          {onOpenProject === undefined ? null : (
+            <button
+              type="button"
+              onClick={() => {
+                store.getState().clear();
+                onOpenProject(placed.projectKey);
+              }}
+            >
+              Open {placed.projectName}
+            </button>
+          )}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /**
  * A task due today or overdue (UC-38 step 2): its title, its project and when it is due, the overdue marked in words for
  * every reader, the whole a link to its board with it open.
@@ -32,14 +88,15 @@ function dueOf({ task }: DueTask): string {
 function DueItem({ due, pomodoro }: { due: DueTask; pomodoro: StoreApi<PomodoroState> | undefined }) {
   const { task, project, overdue } = due;
   const when = `due ${dueOf(due)}`;
+  const where = whereOf(task, project);
   return (
     <li className={overdue ? 'today-task today-task-overdue' : 'today-task'}>
       <Link
         to={projectTaskPathOf(project.key, task.id)}
-        aria-label={[task.title, project.name, ...(overdue ? ['overdue'] : []), when].join(', ')}
+        aria-label={[task.title, ...where, ...(overdue ? ['overdue'] : []), when].join(', ')}
       >
         <span className="today-task-title">{task.title}</span>
-        <span className="today-task-meta">{[project.name, ...(overdue ? ['Overdue'] : []), when].join(' · ')}</span>
+        <span className="today-task-meta">{[...where, ...(overdue ? ['Overdue'] : []), when].join(' · ')}</span>
       </Link>
       {pomodoro === undefined ? null : <FocusOnButton store={pomodoro} task={task} />}
     </li>
@@ -68,7 +125,7 @@ function PlanItem({
   /** Where ▶ starts a session for it (UC-45); absent where it has none. */
   pomodoro?: StoreApi<PomodoroState> | undefined;
 }) {
-  const parts = [project.name, ...(said === null ? [] : [said])];
+  const parts = [...whereOf(task, project), ...(said === null ? [] : [said])];
   return (
     <li className="today-task">
       <Link to={projectTaskPathOf(project.key, task.id)} aria-label={[task.title, ...parts].join(', ')}>
@@ -155,14 +212,19 @@ export interface TodayScreenProps {
   onNewNote: () => void;
   /** Pomodoro (UC-45): Focus, ▶ on the work items due and planned, and the session on; absent where there is none. */
   pomodoro?: StoreApi<PomodoroState>;
+  /** Creating a task or an issue (UC-32, UC-61): the dashboard's New task; absent, it offers none. */
+  tasks?: StoreApi<TaskState>;
+  /** Opens the board of the project with a key: the one a work item was just created in. */
+  onOpenProject?: (key: string) => void;
 }
 
 /**
  * The Today dashboard (UC-38, FR-TD-01): what the app opens on once the vault is unlocked. Each part is a headed region
  * of its own, so the use cases after it add theirs beside the others:
  *
- * - due today and overdue (FR-TD-02), saying the day is clear when nothing is due or planned (AF-01); the open issues
- *   of milestones due come with UC-61 and UC-65;
+ * - New task (UC-32, UC-61 step 1), which makes an issue in an issue project picked;
+ * - due today and overdue (FR-TD-02), saying the day is clear when nothing is due or planned (AF-01), an issue with its
+ *   reference, `app#12` (UC-61); the open issues of milestones due come with UC-65;
  * - planned for today (UC-39, FR-TD-03): the open work items planned for today or an earlier day, each removed from
  *   today in one action (FR-TD-05); and the suggestions, open tasks started or due soon, each added to today in one
  *   action (FR-TD-04), which is what a clear day offers (AF-01);
@@ -176,7 +238,16 @@ export interface TodayScreenProps {
  * The lists are read when it opens, after each sync, and again when the day changes while it is open (AF-03): at the
  * local midnight, and whenever the page shows again or takes the focus. A locked vault shows the home screen as before.
  */
-export function TodayScreen({ store, home, version, onOpenNote, onNewNote, pomodoro }: TodayScreenProps) {
+export function TodayScreen({
+  store,
+  home,
+  version,
+  onOpenNote,
+  onNewNote,
+  pomodoro,
+  tasks,
+  onOpenProject,
+}: TodayScreenProps) {
   const available = useStore(store, (state) => state.available);
   const view = useStore(store, (state) => state.view);
   const loadProblem = useStore(store, (state) => state.loadProblem);
@@ -227,6 +298,9 @@ export function TodayScreen({ store, home, version, onOpenNote, onNewNote, pomod
       ) : (
         <>
           <p className="today-date">{formatDay(view.date)}</p>
+          {tasks === undefined ? null : (
+            <NewWorkItem store={tasks} {...(onOpenProject === undefined ? {} : { onOpenProject })} />
+          )}
           {pomodoro === undefined ? null : (
             <section aria-labelledby="today-focus-heading" className="today-section">
               <h2 id="today-focus-heading">Focus session</h2>

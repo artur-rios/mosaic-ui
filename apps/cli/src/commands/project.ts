@@ -2,6 +2,7 @@ import {
   AgentKeyStore,
   heldInWords,
   inboxIdentity,
+  ItemHistory,
   MosaicError,
   ProjectNotFoundError,
   Projects,
@@ -13,6 +14,7 @@ import {
   type Project,
   type ProjectDeletion,
   type ProjectKind,
+  storedSigningDevice,
   type SyncEngine,
 } from '@mosaic/core';
 
@@ -137,16 +139,23 @@ function reportOf(project: Project): ProjectReport {
  * The vault's projects and their work items over the CLI's records and sync: the work items plug into the projects'
  * boards and deletions (UC-32), and find linked notes in the vault folder.
  */
-export function vaultProjectsOver({ engine, items, contentKeys, folder }: OpenedSync): {
+export function vaultProjectsOver({ engine, items, contentKeys, folder, storage }: OpenedSync): {
   projects: Projects;
   workItems: WorkItems;
 } {
+  // Every change made here is an entry of its item's history, signed by this device (FR-HI-01).
+  const history = new ItemHistory({
+    items: () => Promise.resolve(items),
+    sync: engine,
+    device: () => storedSigningDevice(storage),
+  });
   const workItems: WorkItems = new WorkItems({
     items: () => Promise.resolve(items),
     sync: engine,
     keys: contentKeys,
     projects: () => projects,
     vault: () => Promise.resolve(folder.vault),
+    history,
   });
   const projects = new Projects({
     items: () => Promise.resolve(items),
@@ -154,6 +163,7 @@ export function vaultProjectsOver({ engine, items, contentKeys, folder }: Opened
     keys: contentKeys,
     workItems: workItems.board,
     projectWorkItems: workItems.project,
+    history,
   });
   return { projects, workItems };
 }

@@ -2,6 +2,7 @@ import {
   AgentDeviceRefusedError,
   AgentKeyStore,
   DeviceSessionStore,
+  HISTORY_ENTRY_KIND,
   InboxNotDeletableError,
   loadOrCreateDeviceKeys,
   RemoteUnavailableError,
@@ -43,6 +44,7 @@ import {
   restoreFromTrash,
   type TrashRestoredReport,
 } from './trash';
+import { openSync } from './sync';
 
 // UC-31 in the CLI (FR-CL-02): `mosaic project delete <key>` puts a project in the Trash with its board, asking at a
 // terminal, or taking --yes, and where its tasks (--tasks inbox|trash) or its issues and milestones (--issues
@@ -422,7 +424,7 @@ describe('mosaic trash and a deleted project (UC-51, UC-52 for a project)', () =
     ]);
   });
 
-  it('given a project deleted, when its entry is deleted permanently with --yes, then nothing of it is left on the server', async () => {
+  it('given a project deleted, when its entry is deleted permanently with --yes, then nothing of it is left on the server but its history', async () => {
     // Arrange
     const vault = await unlockedVault();
     const cli = await deviceOf(vault);
@@ -435,7 +437,13 @@ describe('mosaic trash and a deleted project (UC-51, UC-52 for a project)', () =
     // Assert
     expect(report).toMatchObject({ kind: 'project', path: 'Mosaic app', files: [], folders: [], synced: true });
     const left = (await vault.remote.listChanges(null)).changes.filter((change) => change.deleted !== true);
-    expect(left).toEqual([]);
+    // The history entries of the project's and its view's creation (FR-HI-01) stay: removing an item's history when it
+    // is deleted permanently comes with UC-69.
+    const opened = await openSync(cli.services, quiet);
+    const history = (await opened.items.ofKind(HISTORY_ENTRY_KIND)).map((item) => item.itemId);
+    opened.close();
+    expect(history).toHaveLength(2);
+    expect(left.map((change) => change.itemId).sort()).toEqual([...history].sort());
     expect((await listTrash(cli.services, quiet)).entries).toEqual([]);
   });
 

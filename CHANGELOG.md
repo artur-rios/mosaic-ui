@@ -777,9 +777,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   session on keeps its end. The CLI gains `mosaic focus settings`, which shows them, and with `--focus`,
   `--short-break`, `--long-break` or `--sessions` changes those values (`--json`: `{"settings","changed","synced"}`;
   exit 2 for a value out of its range; exit 8 on an agent device).
+- Creating an issue (UC-61): New issue on an issue project's board, or an issue project picked in any task form,
+  opens the issue form, a task's details with labels and without a due time. The issue is saved as a draft and
+  numbered on its first sync, through its project's issue counter on the server, which is uploaded on condition that
+  no other device took the number first; then it is uploaded with its number. Numbers only grow and are never given
+  twice, even for issues made offline on two devices. Cards and the detail show `#12`, or "Draft — no number yet", the
+  dashboard `app#12`. A checklist line turned into a work item in an issue project makes an issue. The CLI gains
+  `mosaic issue create <project-key> --title <title>` with a task's options (`--label`, `--note`, `--draft`), which
+  syncs and reports `app#12` (`--json`: `{"created","workItem","draft","synced"}`); unreachable, it fails with exit 6
+  and creates nothing, unless `--draft` keeps the draft; in a normal project it creates a task and says so. Every
+  task's JSON gains `kind`, `number` and `reference`. Milestones come with UC-65.
+- The Today dashboard's New task, which opens the task form for the Inbox, any other project pickable (UC-32).
+- The history of tasks, issues, projects and views (FR-HI-01): every change made on a device is an entry of its own,
+  naming the device, the time and each changed field's old and new values, signed by the device and encrypted with
+  the item's content key, synced and never changed. A device rejects, and counts among the rejected changes, an entry
+  not signed by the device it names, or by a device not of the vault, and an agent device's entry about a project.
+  Showing it comes with UC-69.
 
 ### Changed
 
+- Editing an issue refuses a due time and another project (UC-62 moves issues), and the task form and
+  `mosaic task from-line` offer issue projects, where they make issues.
 - Reminders on Android are now exact: the app declares the exact-alarm permission (`USE_EXACT_ALARM`, and
   `SCHEDULE_EXACT_ALARM` up to Android 12L) so a Pomodoro session's end rings on time (UC-45), and the system then
   rings an event's reminders on time too, even while the device dozes, where they could come a few minutes late.

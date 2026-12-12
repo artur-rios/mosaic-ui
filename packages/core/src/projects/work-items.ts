@@ -1,9 +1,11 @@
 import { AgentDeviceRefusedError } from '../accounts/errors';
+import { NotAvailableYetError } from '../errors';
 import { isNotePath } from '../notes/entry-names';
 import type { DeletedPermanently } from '../notes/notes';
 import { systemClock, type Clock } from '../platform/clock';
 import type { VaultStore } from '../storage/vault-store';
 import type { FocusItem } from '../pomodoro/focus-history';
+import { NO_HISTORY, type HistoryRecorder } from '../history/item-history';
 import { readFieldRecord } from '../sync/field-merge';
 import { ItemChangedError, type ItemChangeInput, type PermanentDeletion } from '../sync/sync-engine';
 import type { LocalItem } from '../sync/sync-items';
@@ -41,6 +43,7 @@ import type { BoardColumn, Project, ProjectBoard } from './projects';
 import {
   checkTaskFields,
   isCalendarDate,
+  IssueDueTimeError,
   LinkedNoteNotFoundError,
   SubtaskNotFoundError,
   SubtaskTextRequiredError,
@@ -64,6 +67,7 @@ import {
   tagField,
   writeWorkItemRecord,
   type Subtask,
+  type WorkItemKind,
   type WorkItemRecord,
 } from './work-item-records';
 
@@ -73,6 +77,15 @@ export interface CreateTask extends TaskFieldsInput {
   project?: string;
   /** The notes it links to (FR-TK-06), each by its path in the vault, `.md` or not. */
   links?: readonly string[];
+}
+
+/**
+ * An issue to create (UC-61 step 1, FR-IS-01, FR-IS-02): a task's details but a due time and a repeat, the notes it links
+ * to, and its issue project, by key or identifier, which it is required to name. The labels are its tags. A milestone
+ * joins with UC-65.
+ */
+export interface CreateIssue extends Omit<CreateTask, 'dueTime' | 'project'> {
+  project: string;
 }
 
 /**
@@ -164,6 +177,10 @@ export interface Task {
   recurrence: Recurrence | null;
   /** The day it was added to today for, YYYY-MM-DD (UC-39); null when it is not planned. */
   plannedFor: string | null;
+  /** A task of a normal project, or an issue of an issue project (UC-61). */
+  kind: WorkItemKind;
+  /** An issue's number in its project (FR-IS-03): null while it is a draft, not synced yet, and for a task. */
+  number: number | null;
 }
 
 /**
@@ -327,6 +344,8 @@ export interface WorkItemsOptions {
    */
   timeZone?: string;
   newId?: () => string;
+  /** What records every change made here as an entry of the work item's history (FR-HI-01): ItemHistory; none when absent. */
+  history?: HistoryRecorder;
 }
 
 /** A work item's record as this device holds it, out of the Trash. */
@@ -392,6 +411,7 @@ export function linkedNotePath(given: string): string {
 export class WorkItems {
   private readonly clock: Clock;
   private readonly newId: () => string;
+  private readonly history: HistoryRecorder;
   private changing: Promise<unknown> = Promise.resolve();
 
   /** The boards' work items as their columns need them (UC-30): what Projects takes as `workItems`. */
@@ -403,6 +423,7 @@ export class WorkItems {
   constructor(private readonly options: WorkItemsOptions) {
     this.clock = options.clock ?? systemClock;
     this.newId = options.newId ?? randomUuid;
+    this.history = options.history ?? NO_HISTORY;
     this.board = {
       of: (projectId) => this.columnItems(projectId),
       move: (projectId, ids, columnId, board) => this.moveInBoard(projectId, ids, columnId, board.lastColumnId),
@@ -428,7 +449,56 @@ export class WorkItems {
    * (AgentDeviceRefusedError). One at a time, so two never take one place.
    */
   createTask(input: CreateTask): Promise<Task> {
-    return this.oneAtATime(() => this.createNow(input));
+    return this.oneAtATime(async () => {
+      const full = await this.creating(input);
+      return this.createNow(input, await this.projectFor(input.project, full), full);
+    });
+  }
+
+  /**
+   * Creates an issue (UC-61 steps 1 and 2, FR-IS-01, FR-IS-02) in the issue project `input.project` names: its details
+   * checked as a task's are, each refusal the TaskFieldError of its field (AF-01, AF-02), at the end of its board's first
+   * column, a draft without a number, which its first sync numbers before it uploads it (FR-SY-23, issue-numbers.ts), and
+   * the first entry of its history recorded (FR-HI-01). In a normal project, a task instead (AF-06, UC-32): the work item
+   * answered says which it is. ProjectNotFoundError without the project. An agent device creates issues in its projects,
+   * which are all it holds, and links no note (AgentDeviceRefusedError), as for tasks (§7).
+   */
+  createIssue(input: CreateIssue): Promise<Task> {
+    return this.createWorkItem(input);
+  }
+
+  /**
+   * Creates a work item in the project `input.project` names, the Inbox when it names none (UC-32, UC-61): a task in a
+   * normal project, an issue in an issue project, which has no due time (IssueDueTimeError) and never repeats.
+   */
+  createWorkItem(input: CreateTask): Promise<Task> {
+    return this.oneAtATime(async () => {
+      const full = await this.creating(input);
+      const project =
+        input.project === undefined ? await this.projectFor(undefined, full) : await this.anyProject(input.project);
+      if (project.kind === 'Issue' && input.dueTime != null && input.dueTime.trim() !== '') {
+        throw new IssueDueTimeError();
+      }
+      return this.createNow(input, project, full);
+    });
+  }
+
+  /**
+   * Discards the issue `id` while it is a draft never uploaded (UC-61 AF-05: the CLI creating an issue it could not
+   * number), with its history: true when it did; false when it is no such draft, numbered or uploaded already.
+   */
+  discardDraft(id: string): Promise<boolean> {
+    return this.oneAtATime(async () => {
+      const item = await (await this.options.items()).get(id);
+      const record = item === null ? null : readWorkItemRecord(item.body);
+      if (item?.revision !== null || record?.kind !== 'Issue' || record.number !== null) {
+        return false;
+      }
+      await this.options.sync.setTrashed(id, this.clock.now());
+      await this.options.sync.deletePermanently(id);
+      await this.history.forget(id);
+      return true;
+    });
   }
 
   /** Runs `work` once every change of work items before it ended, so two never take one place. */
@@ -438,14 +508,30 @@ export class WorkItems {
     return next;
   }
 
-  private async createNow(input: CreateTask): Promise<Task> {
-    const fields = checkTaskFields(input);
+  /**
+   * Checks a new work item's details and links before its project is looked for, each refusal as UC-32 says it: whether
+   * this is a full device.
+   */
+  private async creating(input: CreateTask): Promise<boolean> {
+    checkTaskFields(input);
     const full = await this.onFullDevice();
+    if (!full && (input.links ?? []).length > 0) {
+      throw new AgentDeviceRefusedError(AGENT_CANNOT_LINK_NOTES);
+    }
+    return full;
+  }
+
+  /**
+   * Creates a work item in `project`: a task in a normal project, an issue, a draft without its number, in an issue
+   * project (UC-61). Its creation is the first entry of its history (FR-HI-01).
+   */
+  private async createNow(input: CreateTask, project: Project, full: boolean): Promise<Task> {
+    const kind: WorkItemKind = project.kind === 'Issue' ? 'Issue' : 'Task';
+    const fields = checkTaskFields(kind === 'Issue' ? { ...input, dueTime: null } : input);
     const links = input.links ?? [];
     if (!full && links.length > 0) {
       throw new AgentDeviceRefusedError(AGENT_CANNOT_LINK_NOTES);
     }
-    const project = await this.projectFor(input.project, full);
     const notes = await this.notesFor(links);
     const settled = await this.options.projects().settledColumns(project.id);
     const first = settled.columns[0];
@@ -454,7 +540,7 @@ export class WorkItems {
     }
     const at = this.clock.now().getTime();
     const record: WorkItemRecord = {
-      kind: 'Task',
+      kind,
       project: project.id,
       column: first.id,
       position: this.endOf(await this.heldIn(project.id), settled, first.id),
@@ -466,6 +552,7 @@ export class WorkItems {
       recurrence: null,
       plannedFor: null,
       scheduledFor: null,
+      number: null,
     };
     const item = await this.options.sync.save({
       itemId: this.newId(),
@@ -474,6 +561,7 @@ export class WorkItems {
       contentKeyId: project.contentKeyId,
       body: writeWorkItemRecord(record, at),
     });
+    await this.history.record({ itemId: item.itemId, contentKeyId: item.contentKeyId, before: null, after: item.body });
     // As read back, so it is what every device reads of it.
     return this.taskOf({ item, record: readWorkItemRecord(item.body) ?? record }, settled, await this.notePaths());
   }
@@ -711,7 +799,8 @@ export class WorkItems {
    * merges them with another device's changes field by field, the later change to each winning (AF-02); nothing changed
    * saves nothing. TaskNotFoundError without the task; LinkedNoteNotFoundError for a note to link that is not in the
    * vault (UC-32 AF-04); TaskLinkNotFoundError for a link to remove it does not have. An agent device edits its projects'
-   * tasks, which are all it holds, moves them only between its projects, and links and unlinks no note.
+   * tasks, which are all it holds, moves them only between its projects, and links and unlinks no note. An issue has no
+   * due time (IssueDueTimeError), and moves to another project with UC-62 (NotAvailableYetError).
    */
   editTask(id: string, changes: EditTask): Promise<Task> {
     return this.oneAtATime(async () => {
@@ -746,8 +835,14 @@ export class WorkItems {
         if ('dueDate' in written && record.recurrence !== null) {
           written.scheduledFor = fields.dueDate;
         }
+        if (record.kind === 'Issue' && fields.dueTime !== null) {
+          throw new IssueDueTimeError();
+        }
         Object.assign(written, this.tagChanges(record, changes), await this.linkChanges(record, changes));
         const move = changes.project === undefined ? null : await this.moveFor(held, changes.project);
+        if (move !== null && record.kind === 'Issue') {
+          throw new NotAvailableYetError('Moving an issue to another project', 'UC-62');
+        }
         return move === null
           ? { changes: written }
           : { changes: { ...written, ...move.changes }, contentKeyId: move.to };
@@ -938,6 +1033,15 @@ export class WorkItems {
     return { changes, to: project.contentKeyId };
   }
 
+  /** The project, normal or issue, with the key or identifier `given`: ProjectNotFoundError without it. */
+  private async anyProject(given: string): Promise<Project> {
+    const project = await this.options.projects().get(given);
+    if (project === null) {
+      throw new ProjectNotFoundError();
+    }
+    return project;
+  }
+
   /** The normal project with the key or identifier `given`: ProjectNotFoundError without it, TaskProjectNotNormalError for an issue project. */
   private async normalProject(given: string): Promise<Project> {
     const project = await this.options.projects().get(given);
@@ -1016,7 +1120,7 @@ export class WorkItems {
   /**
    * Saves the changes `make` makes of the task `id` as it is now, under the content key it names (its own when absent):
    * nothing when it makes none. Made again from the task as it is when a sync changed it meanwhile. TaskNotFoundError
-   * without it. The one place a task's change is written: its history (FR-HI-01, UC-69) is recorded here.
+   * without it. Each change is written by `change`, which records its history (FR-HI-01).
    */
   private async changeTask(
     id: string,
@@ -1236,13 +1340,14 @@ export class WorkItems {
       // The day the rule gives it, which a move on the calendar keeps (UC-42 AF-02).
       scheduledFor: dueDate,
     };
-    await this.options.sync.save({
+    const made = await this.options.sync.save({
       itemId: nextId,
       kind: WORK_ITEM_KIND,
       name: WORK_ITEM_KIND,
       contentKeyId: done.item.contentKeyId,
       body: writeWorkItemRecord(next, NEXT_OCCURRENCE_WRITTEN_AT),
     });
+    await this.history.record({ itemId: nextId, contentKeyId: made.contentKeyId, before: null, after: made.body });
   }
 
   /**
@@ -1522,13 +1627,25 @@ export class WorkItems {
       subtasks: record.subtasks,
       recurrence: record.recurrence,
       plannedFor: record.plannedFor,
+      kind: record.kind,
+      number: record.number,
     };
   }
 
-  /** Saves `changes` to the work item `held`, as it was read, at this device's time: ItemChangedError when changed since. */
-  private async change(held: Held, changes: Record<string, unknown>, extra: Partial<ItemChangeInput> = {}) {
+  /**
+   * Saves `changes` to the work item `held`, as it was read, at this device's time: ItemChangedError when changed since.
+   * The one place a change of a work item's fields is written, and its history entry recorded with it (FR-HI-01), naming
+   * each field whose value changed; but for `settling` (settleDone), which every full device does alike from the records
+   * it synced, and nobody asked for.
+   */
+  private async change(
+    held: Held,
+    changes: Record<string, unknown>,
+    extra: Partial<ItemChangeInput> = {},
+    { settling = false }: { settling?: boolean } = {},
+  ) {
     const { item } = held;
-    await this.options.sync.save({
+    const saved = await this.options.sync.save({
       itemId: item.itemId,
       kind: item.kind,
       name: item.name,
@@ -1537,6 +1654,14 @@ export class WorkItems {
       expectedBody: item.body,
       ...extra,
     });
+    if (!settling) {
+      await this.history.record({
+        itemId: item.itemId,
+        contentKeyId: saved.contentKeyId,
+        before: item.body,
+        after: saved.body,
+      });
+    }
   }
 
   // UC-30's seam ------------------------------------------------------------------------------------------------------
@@ -1616,7 +1741,7 @@ export class WorkItems {
       // device reads from the same records, so two settling at once write one time.
       const entered = readFieldRecord(held.item.body)?.fields.column?.t ?? held.record.createdAt;
       try {
-        await this.change(held, { completedAt: inLast ? Math.max(entered, orderedAt) : null });
+        await this.change(held, { completedAt: inLast ? Math.max(entered, orderedAt) : null }, {}, { settling: true });
         saved += 1;
       } catch (error) {
         // Changed meanwhile, on this device or by a sync: the next settling reads it as it is now.
@@ -1690,6 +1815,8 @@ export class WorkItems {
           column,
           position,
           completedAt: column === to.lastColumnId ? each.record.completedAt : null,
+          // An issue moved to another issue project is a draft there, numbered on its next sync (FR-IS-06).
+          ...(each.record.kind === 'Issue' ? { number: null } : {}),
         },
         { contentKeyId: to.contentKeyId },
       );

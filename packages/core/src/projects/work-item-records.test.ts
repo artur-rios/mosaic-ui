@@ -41,6 +41,7 @@ const task: WorkItemRecord = {
   recurrence: null,
   plannedFor: '2026-12-08',
   scheduledFor: '2026-12-11',
+  number: null,
 };
 
 const strategy = BUILT_IN_ITEM_KINDS.strategyOf(WORK_ITEM_KIND);
@@ -223,6 +224,34 @@ describe('work-item records (UC-32, the System Requirements Document §4.11)', (
     // Assert
     expect(read?.links).toEqual([]);
     expect(read?.tags).toEqual(['paint']);
+  });
+});
+
+describe("an issue's number in its record (UC-61, FR-IS-01)", () => {
+  const issue: WorkItemRecord = { ...task, kind: 'Issue', dueTime: null, plannedFor: null, scheduledFor: null };
+
+  it('given a draft issue, when its record is written and read, then it has no number, held as a field of its own', () => {
+    // Act
+    const body = writeWorkItemRecord(issue, 1_000);
+
+    // Assert
+    expect(readWorkItemRecord(body)).toEqual(issue);
+    expect(readFieldRecord(body)?.fields.number).toEqual({ v: null, t: 1_000 });
+  });
+
+  it('given an issue numbered, when read, then it has its number; a task never holds one', () => {
+    // Arrange
+    const numbered = changeRecord(writeWorkItemRecord(issue, 1_000), { number: 12 }, 2_000);
+    const taskBody = writeWorkItemRecord(task, 1_000);
+
+    // Act & Assert
+    expect(readWorkItemRecord(numbered)?.number).toBe(12);
+    expect(readFieldRecord(taskBody)?.fields.number).toBeUndefined();
+    expect(readWorkItemRecord(changeRecord(taskBody, { number: 3 }, 2_000))?.number).toBeNull();
+  });
+
+  it.each([0, -1, 1.5, '12'])('given an issue whose number is %j, when read, then it is a draft', (number) => {
+    expect(readWorkItemRecord(changeRecord(writeWorkItemRecord(issue, 1), { number }, 2))?.number).toBeNull();
   });
 });
 

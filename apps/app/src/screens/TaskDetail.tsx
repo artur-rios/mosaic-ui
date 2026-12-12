@@ -15,7 +15,7 @@ import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
 import type { TaskEditState } from '../stores/task-edit-store';
-import { estimateOf, linkText, plannedText, ProjectPicker, repeatText, TaskInput } from './TaskForm';
+import { estimateOf, issueNumberText, linkText, plannedText, ProjectPicker, repeatText, TaskInput } from './TaskForm';
 
 /** The task's fields as the form holds them: text, as typed. */
 interface Fields {
@@ -147,12 +147,15 @@ function DetailsForm({ store, task }: { store: StoreApi<TaskEditState>; task: Ta
       }}
     >
       <TaskInput label="Title" value={form.now.title} error={errorOf('title')} onChange={change('title')} />
-      <ProjectPicker
-        choices={choices}
-        value={form.now.project}
-        error={errorOf('project')}
-        onChange={change('project')}
-      />
+      {/* An issue stays in its project: moving it to another is UC-62's. */}
+      {task.kind === 'Issue' ? null : (
+        <ProjectPicker
+          choices={choices}
+          value={form.now.project}
+          error={errorOf('project')}
+          onChange={change('project')}
+        />
+      )}
       <TaskInput
         label="Description"
         type="textarea"
@@ -175,15 +178,17 @@ function DetailsForm({ store, task }: { store: StoreApi<TaskEditState>; task: Ta
         error={errorOf('dueDate')}
         onChange={change('dueDate')}
       />
+      {task.kind === 'Issue' ? null : (
+        <TaskInput
+          label="Due time"
+          type="time"
+          value={form.now.dueTime}
+          error={errorOf('dueTime')}
+          onChange={change('dueTime')}
+        />
+      )}
       <TaskInput
-        label="Due time"
-        type="time"
-        value={form.now.dueTime}
-        error={errorOf('dueTime')}
-        onChange={change('dueTime')}
-      />
-      <TaskInput
-        label="Tags"
+        label={task.kind === 'Issue' ? 'Labels' : 'Tags'}
         hint="Separated by commas."
         value={form.now.tags}
         error={errorOf('tags')}
@@ -771,7 +776,10 @@ export function TaskDetail({
       aria-label={task === null ? 'Task' : `Task ${task.title}`}
       className="shell-dialog task-detail"
     >
-      <h2>{task === null ? 'Task' : 'Edit task'}</h2>
+      <h2>{task === null ? 'Task' : task.kind === 'Issue' ? 'Edit issue' : 'Edit task'}</h2>
+      {task === null || gone ? null : issueNumberText(task) === null ? null : (
+        <p className="task-detail-number">{issueNumberText(task)}</p>
+      )}
       {gone || task === null ? (
         <p>This task is no longer there: it was deleted, here or on another device.</p>
       ) : (
@@ -782,7 +790,8 @@ export function TaskDetail({
           {problem?.field === null ? <p role="alert">{problem.message}</p> : null}
           <TodayPart store={store} task={task} />
           <DetailsForm key={task.id} store={store} task={task} />
-          <Repeat store={store} task={task} />
+          {/* An issue never repeats (FR-IS-02). */}
+          {task.kind === 'Issue' ? null : <Repeat store={store} task={task} />}
           <Subtasks store={store} task={task} />
           <Links store={store} task={task} {...(onOpenNote === undefined ? {} : { onOpenNote })} />
         </>

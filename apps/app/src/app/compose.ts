@@ -189,6 +189,8 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     onCreated: () => {
       void board.getState().refresh();
       void projects.getState().load();
+      // One created from the dashboard, due today, or an issue there, shows on it at once (UC-61).
+      void today.getState().load();
     },
     onNoteCreated: () => void notes.getState().refresh(),
   });

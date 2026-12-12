@@ -144,6 +144,7 @@ export function createTaskEditStore({
       return null;
     }
     return {
+      kind: task.kind,
       projectId: board.project.id,
       projectName: board.project.name,
       projectKey: board.project.key,

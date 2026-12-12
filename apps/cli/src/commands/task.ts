@@ -8,6 +8,7 @@ import {
   ColumnNotFoundError,
   describeRecurrence,
   INTERVAL_UNITS,
+  issueReference,
   linkChecklistLineInNote,
   LinkedNoteNotFoundError,
   linkedNotePath,
@@ -78,6 +79,12 @@ export interface TaskReport {
    * not planned. `mosaic today add` and `remove` change it.
    */
   plannedFor: string | null;
+  /** A task of a normal project, or an issue of an issue project (UC-61). */
+  kind: 'Task' | 'Issue';
+  /** An issue's number in its project (FR-IS-03); null for a draft not numbered yet, and for a task. */
+  number: number | null;
+  /** An issue's reference across projects, `app#12` (FR-IS-03); null for a draft and for a task. */
+  reference: string | null;
 }
 
 /** `mosaic task create --json`'s shape: kept within a major version (NFR-24). */
@@ -342,11 +349,14 @@ function reportOf(task: Task, project: Project, board: TaskBoard | null): TaskRe
     subtasks: task.subtasks.map(({ id, text, done }) => ({ id, text, done })),
     recurrence: task.recurrence,
     plannedFor: task.plannedFor,
+    kind: task.kind,
+    number: task.number,
+    reference: task.number === null ? null : issueReference(project.key, task.number),
   };
 }
 
 /** The description given with --description or read from --description-file (a usage error with both). */
-async function descriptionOf(
+export async function descriptionOf(
   services: Services,
   options: { description?: string; descriptionFile?: string },
 ): Promise<string | undefined> {
@@ -360,7 +370,7 @@ async function descriptionOf(
 }
 
 /** The note `given` names, made at its path (UC-18) once the person at the terminal agreed (AF-04). */
-async function offerNote(
+export async function offerNote(
   services: Services,
   opened: OpenedSync,
   options: { input: boolean },
@@ -475,19 +485,22 @@ export async function taskFromLine(
     const { projects, workItems } = vaultProjectsOver(opened);
     await settled(opened, projects);
     const proposed = taskOfChecklistLine(line.text);
-    const task = await workItems.createTask({
+    // In an issue project, an issue (UC-37 step 3, UC-61), numbered by the sync that uploads it.
+    const task = await workItems.createWorkItem({
       title: proposed.title,
       description: proposed.description,
       ...(options.project === undefined ? {} : { project: options.project }),
       links: [path],
     });
     const rewritten = await linkChecklistLineInNote(notes, path, line, task.id);
+    const synced = await uploaded(opened.engine, warn, 'created', task.kind === 'Issue' ? 'issue' : 'task');
     return {
-      task: await reported(projects, workItems, task),
+      // As the sync left it: an issue numbered.
+      task: await reported(projects, workItems, (await workItems.task(task.id)) ?? task),
       note: { path, line: number },
       rewritten,
       split: proposed.split,
-      synced: await uploaded(opened.engine, warn, 'created', 'task'),
+      synced,
     };
   } finally {
     opened.close();
@@ -975,7 +988,7 @@ export async function rescheduleTask(
 }
 
 /** The estimate as given: a whole number, or NaN, which the task refuses saying why (AF-03). */
-function estimateOf(given: string): number {
+export function estimateOf(given: string): number {
   return /^\s*-?\d+\s*$/u.test(given) ? Number(given) : Number.NaN;
 }
 
@@ -1026,8 +1039,10 @@ export function formatTaskCreated(report: TaskCreatedReport): string {
 }
 
 export function formatTaskFromLine(report: TaskFromLineReport): string {
-  const { project, column } = report.task;
-  const done = `Created the task in ${project.name} (key ${project.key}), column ${column.name}`;
+  const { project, column, kind, reference } = report.task;
+  const made =
+    kind === 'Issue' ? (reference === null ? `the issue (${DRAFT_ISSUE})` : `issue ${reference}`) : 'the task';
+  const done = `Created ${made} in ${project.name} (key ${project.key}), column ${column.name}`;
   const line = `Line ${String(report.note.line)} of ${report.note.path}`;
   return [
     report.synced ? `${done}, and uploaded it.` : `${done}.`,
@@ -1054,9 +1069,20 @@ export function formatTasks(report: TasksReport): string {
   return report.tasks
     .map((task, index) => {
       const cells = (rows[index] ?? []).map((cell, column) => cell.padEnd(widths[column] ?? 0));
-      return `${cells.join('  ')}  ${task.title}${task.done ? ' (done)' : ''}`;
+      return `${cells.join('  ')}  ${titleOf(task)}${task.done ? ' (done)' : ''}`;
     })
     .join('\n');
+}
+
+/** What a draft issue says in place of its number (UC-61 step 4, FR-IS-03). */
+export const DRAFT_ISSUE = 'Draft — no number yet';
+
+/** A work item's title as the lists show it: an issue's after its reference, `app#12`, or saying it is a draft. */
+function titleOf(task: TaskReport): string {
+  if (task.kind !== 'Issue') {
+    return task.title;
+  }
+  return task.reference === null ? `${task.title} (${DRAFT_ISSUE})` : `${task.reference} ${task.title}`;
 }
 
 /** How much of a task's id `mosaic task list` shows: what `<task>` takes, as long as no other task's starts the same. */
@@ -1075,6 +1101,7 @@ export function formatTaskShown({ task, focusSessions }: TaskShownReport): strin
   const due = dueOf(task);
   const lines = [
     `${task.title}${task.done ? ' (done)' : ''}`,
+    ...(task.kind === 'Issue' ? [`Issue ${task.reference ?? DRAFT_ISSUE}`] : []),
     `Id ${task.id}`,
     `Project ${task.project.name} (key ${task.project.key}), column ${task.column.name}`,
     ...(task.startDate === null ? [] : [`Starts ${task.startDate}`]),

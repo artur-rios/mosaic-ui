@@ -631,6 +631,7 @@ export async function uploaded(
     | 'project'
     | 'column'
     | 'task'
+    | 'issue'
     | 'event'
     | 'subscription'
     | 'session'

@@ -1,5 +1,6 @@
 import {
   describeRecurrence,
+  issueReference,
   todayOffer,
   type CreateTask,
   type Project,
@@ -12,6 +13,25 @@ import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
 import type { TaskState } from '../stores/task-store';
+
+/** What a draft issue says in place of its number (UC-61 step 4, FR-IS-03): it is numbered on its first sync. */
+export const DRAFT_ISSUE = 'Draft — no number yet';
+
+/** An issue's number as its card and its detail show it (FR-IS-03): `#12`, or that it is a draft; null for a task. */
+export function issueNumberText(task: Pick<Task, 'kind' | 'number'>): string | null {
+  if (task.kind !== 'Issue') {
+    return null;
+  }
+  return task.number === null ? DRAFT_ISSUE : `#${String(task.number)}`;
+}
+
+/** An issue's reference across projects, as the dashboard shows it (FR-IS-03): `app#12`, or that it is a draft. */
+export function issueReferenceText(task: Pick<Task, 'kind' | 'number'>, projectKey: string): string | null {
+  if (task.kind !== 'Issue') {
+    return null;
+  }
+  return task.number === null ? DRAFT_ISSUE : issueReference(projectKey, task.number);
+}
 
 /** An input of the task form, labelled, saying its own refusal, which assistive technology reads with it. */
 export function TaskInput({
@@ -139,22 +159,25 @@ export function estimateOf(text: string): number | null {
 }
 
 /**
- * The task form (UC-32 step 2): a title and any details, and the project it goes to, picked among the normal projects
- * out of the Trash: `project`, an identifier, at first, or the Inbox when it names none, as the dashboard's will be
- * (UC-41). Each refusal is said under its field (AF-01 to
- * AF-03, AF-05); a linked note that does not exist is offered for creation (AF-04). `onDone` closes it: with the task
- * once created, with null when cancelled. `initial` fills it in, as a checklist line turned into a task does (UC-37),
- * and `notice` says something of it above the fields.
+ * The task form (UC-32 step 2): a title and any details, and the project it goes to, picked among the projects out of
+ * the Trash: `project`, an identifier, at first, or the Inbox when it names none, as the dashboard's. In an issue
+ * project, picked or given, it is the issue form (UC-61 step 1): New issue, its tags its labels, and no due time, which
+ * an issue has none of; `projectKind`, the kind of `project`, says which it is while the projects are read. Each refusal
+ * is said under its field (AF-01 to AF-03, AF-05; UC-61 AF-01, AF-02); a linked note that does not exist is offered for
+ * creation (AF-04). `onDone` closes it: with the work item once created, with null when cancelled. `initial` fills it
+ * in, as a checklist line turned into a task does (UC-37), and `notice` says something of it above the fields.
  */
 export function TaskForm({
   store,
   project,
+  projectKind,
   initial,
   notice,
   onDone,
 }: {
   store: StoreApi<TaskState>;
   project?: string;
+  projectKind?: Project['kind'];
   initial?: { title?: string; description?: string; links?: readonly string[] };
   notice?: string | null;
   onDone: (task: Task | null) => void;
@@ -184,6 +207,8 @@ export function TaskForm({
   // For no project, the Inbox, once the projects are read; one picked that is no longer a choice gives way to it too.
   const inbox = choices?.find((choice) => choice.inbox)?.id ?? '';
   const shown = choices === null || choices.some((choice) => choice.id === picked) ? picked : inbox;
+  const issue = (choices === null ? projectKind : choices.find((choice) => choice.id === shown)?.kind) === 'Issue';
+  const noun = issue ? 'issue' : 'task';
 
   const input = (): CreateTask => ({
     ...(shown === '' ? {} : { project: shown }),
@@ -191,7 +216,7 @@ export function TaskForm({
     description,
     startDate: startDate === '' ? null : startDate,
     dueDate: dueDate === '' ? null : dueDate,
-    dueTime: dueTime === '' ? null : dueTime,
+    dueTime: dueTime === '' || issue ? null : dueTime,
     tags: tags.split(','),
     estimate: estimateOf(estimate),
     links: linesOf(links),
@@ -208,7 +233,7 @@ export function TaskForm({
 
   return (
     <form
-      aria-label="New task"
+      aria-label={issue ? 'New issue' : 'New task'}
       className="task-form"
       onSubmit={(event) => {
         event.preventDefault();
@@ -235,8 +260,16 @@ export function TaskForm({
         onChange={setStartDate}
       />
       <TaskInput label="Due date" type="date" value={dueDate} error={errorOf('dueDate')} onChange={setDueDate} />
-      <TaskInput label="Due time" type="time" value={dueTime} error={errorOf('dueTime')} onChange={setDueTime} />
-      <TaskInput label="Tags" hint="Separated by commas." value={tags} error={errorOf('tags')} onChange={setTags} />
+      {issue ? null : (
+        <TaskInput label="Due time" type="time" value={dueTime} error={errorOf('dueTime')} onChange={setDueTime} />
+      )}
+      <TaskInput
+        label={issue ? 'Labels' : 'Tags'}
+        hint="Separated by commas."
+        value={tags}
+        error={errorOf('tags')}
+        onChange={setTags}
+      />
       <TaskInput
         label="Estimate"
         hint="Pomodoro sessions."
@@ -279,7 +312,7 @@ export function TaskForm({
           Cancel
         </button>
         <button type="submit" disabled={creating}>
-          Create task
+          {`Create ${noun}`}
         </button>
       </div>
     </form>
@@ -446,6 +479,9 @@ export function TaskCard({
       onKeyDown={keyDown}
     >
       <h3 className="task-card-title">
+        {task.kind === 'Issue' && task.number !== null ? (
+          <span className="task-card-number">{issueNumberText(task)}</span>
+        ) : null}
         {onSetDone === undefined ? null : (
           <input
             ref={tick}
@@ -476,6 +512,7 @@ export function TaskCard({
           </button>
         )}
       </h3>
+      {task.kind === 'Issue' && task.number === null ? <p className="task-card-detail">{DRAFT_ISSUE}</p> : null}
       {due === null ? null : <p className="task-card-detail">Due {due}</p>}
       {today === undefined || onSetPlanned === undefined ? null : (
         <TodayAction task={task} today={today} busy={planBusy} onSetPlanned={onSetPlanned} />

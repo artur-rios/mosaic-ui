@@ -131,7 +131,8 @@ describe('mosaic project create (UC-28)', () => {
     expect(warnings).toEqual([]);
     const keyId = (await new VaultKeyStore(cli.storage).load())?.projectKeys.get(report.project.id);
     expect((await vault.remote.listContentKeys()).map((key) => key.keyId)).toContain(keyId);
-    expect((await vault.remote.listChanges(null)).changes).toHaveLength(5);
+    // The project, its view, its three columns, and the history entries of the project's and the view's creation.
+    expect((await vault.remote.listChanges(null)).changes).toHaveLength(7);
   });
 
   it('given an issue project with its key, when created, then its columns end with Closed and it has an issue counter', async () => {
@@ -149,7 +150,8 @@ describe('mosaic project create (UC-28)', () => {
     // Assert
     expect(report.project).toMatchObject({ kind: 'issue', key: 'app' });
     expect(report.board.columns).toEqual(['To do', 'Doing', 'Closed']);
-    expect((await vault.remote.listChanges(null)).changes).toHaveLength(6);
+    // With its counter, and the history entries of the project's and the view's creation.
+    expect((await vault.remote.listChanges(null)).changes).toHaveLength(8);
   });
 
   it.each([
@@ -219,7 +221,7 @@ describe('mosaic project create (UC-28)', () => {
     expect(warnings.map((warning) => warning.message).join(' ')).not.toContain('Home');
     const later = await listProjects(cli.services, () => undefined);
     expect(later.projects.map((project) => project.key)).toEqual(['home']);
-    expect((await vault.remote.listChanges(null)).changes).toHaveLength(5);
+    expect((await vault.remote.listChanges(null)).changes).toHaveLength(7);
   });
 });
 

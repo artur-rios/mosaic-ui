@@ -262,6 +262,26 @@ describe('the mosaic executable', () => {
     expect(listed.stderr).toContain('"code":"not-signed-in"');
   });
 
+  it('given a signed-out CLI, when issue create runs, then it asks to sign in and exits 7; without --title it is a usage error, exit 2 (UC-61)', async () => {
+    // Arrange
+    const home = await folders.make();
+    const env = {
+      MOSAIC_CLI_DATA_DIR: join(home, 'data'),
+      MOSAIC_CLI_KEY_FILE: '1',
+      MOSAIC_CLI_SERVER_URL: 'http://127.0.0.1:9',
+    };
+
+    // Act
+    const created = await mosaic(['issue', 'create', 'app', '--title', 'Fix the login', '--json'], home, { env });
+    const untitled = await mosaic(['issue', 'create', 'app', '--json'], home, { env });
+
+    // Assert
+    expect([created.exitCode, untitled.exitCode]).toEqual([7, 2]);
+    expect(created.stderr).toContain('"code":"not-signed-in"');
+    expect(untitled.stderr).toContain('"code":"usage"');
+    expect(untitled.stderr).toContain('--title');
+  });
+
   it('given --description and --description-file, when task create runs, then it is a usage error and exits 2 (UC-32)', async () => {
     // Arrange
     const home = await folders.make();

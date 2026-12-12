@@ -15,6 +15,7 @@ import {
   Events,
   InAppReminders,
   InAppSessionAlarm,
+  ItemHistory,
   JoinByPairing,
   NoteIndex,
   LiveSignOut,
@@ -486,6 +487,15 @@ export function createAppServices({
           // A file larger than the account's item limit is refused before it is copied (UC-23 AF-01).
           ...(accountView === null ? {} : { itemLimit: () => accountView.itemLimit() }),
         });
+  // The history of the tasks, issues, projects and views (FR-HI-01): each change made here, signed by this device.
+  const vaultHistory: ItemHistory | null =
+    sync === null
+      ? null
+      : new ItemHistory({
+          items: syncItems,
+          sync,
+          device: async () => storedSigningDevice(await secureStorage()),
+        });
   // The vault's projects (UC-28), synced as records, and their tasks (UC-32), which the projects' boards and deletions
   // hold, and which link the vault folder's notes.
   const vaultWorkItems: WorkItems | null =
@@ -502,6 +512,7 @@ export function createAppServices({
             return vaultProjects;
           },
           vault: vaultStore,
+          ...(vaultHistory === null ? {} : { history: vaultHistory }),
         });
   const vaultProjects: Projects | null =
     sync === null || vaultWorkItems === null
@@ -512,6 +523,7 @@ export function createAppServices({
           keys: projectKeys,
           workItems: vaultWorkItems.board,
           projectWorkItems: vaultWorkItems.project,
+          ...(vaultHistory === null ? {} : { history: vaultHistory }),
         });
   // The dashboard's lists (UC-38), for today on this device's calendar.
   const vaultToday: Today | null =
