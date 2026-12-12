@@ -1414,6 +1414,98 @@ describe('BoardScreen opening a task a link named (UC-37)', () => {
   });
 });
 
+describe('BoardScreen closing and reopening issues from their cards (UC-63)', () => {
+  /** The issue project Mosaic app (`app`) with Fix the login, its board shown once its card shows. */
+  async function appWithIssue() {
+    await device.projects.create({ kind: 'Issue', name: 'Mosaic app', key: 'app' });
+    await device.workItems.createIssue({ project: 'app', title: 'Fix the login' });
+    const store = createBoardStore({ projects: () => device.projects, workItems: () => device.workItems, sync: null });
+    render(<BoardScreen store={store} projectKey="app" />);
+    return screen.findByRole('article', { name: 'Fix the login' });
+  }
+
+  function status(): string {
+    return screen.queryByRole('status')?.textContent ?? '';
+  }
+
+  it('given an open issue, when its card is shown, then it says it is open and offers Close, without a Done box', async () => {
+    // Act
+    const card = await appWithIssue();
+
+    // Assert
+    expect(within(card).getByText('Open')).toBeTruthy();
+    expect(within(card).queryByRole('checkbox')).toBeNull();
+    expect(within(card).getByRole('button', { name: 'Close “Fix the login” as completed' }).textContent).toBe('Close');
+    expect(within(card).queryByRole('button', { name: /^Reopen/u })).toBeNull();
+  });
+
+  it('given an open issue, when Close is pressed on its card, then it is closed as completed in the last column, said; Reopen takes it to the first column, open', async () => {
+    // Arrange
+    const card = await appWithIssue();
+
+    // Act
+    await userEvent.click(within(card).getByRole('button', { name: 'Close “Fix the login” as completed' }));
+
+    // Assert
+    await expect.poll(() => cardsIn('Closed')).toEqual(['Fix the login']);
+    const closed = screen.getByRole('article', { name: 'Fix the login' });
+    expect(closed.className).toContain('task-card-done');
+    expect(within(closed).getByText('Closed — completed')).toBeTruthy();
+    expect(status()).toBe('Moved “Fix the login” to Closed, 1 of 1. It is closed as completed.');
+
+    // Act
+    await userEvent.click(within(closed).getByRole('button', { name: 'Reopen “Fix the login”' }));
+
+    // Assert
+    await expect.poll(() => cardsIn('To do')).toEqual(['Fix the login']);
+    expect(within(screen.getByRole('article', { name: 'Fix the login' })).getByText('Open')).toBeTruthy();
+    expect(status()).toBe('Moved “Fix the login” to To do, 1 of 1. It is open again.');
+  });
+
+  it('given an issue closed as not planned, when its card is shown, then it says so', async () => {
+    // Arrange
+    await device.projects.create({ kind: 'Issue', name: 'Mosaic app', key: 'app' });
+    const issue = await device.workItems.createIssue({ project: 'app', title: 'Fix the login' });
+    await device.workItems.closeIssue(issue.id, 'NotPlanned');
+
+    // Act
+    const store = createBoardStore({ projects: () => device.projects, workItems: () => device.workItems, sync: null });
+    render(<BoardScreen store={store} projectKey="app" />);
+
+    // Assert
+    const card = await screen.findByRole('article', { name: 'Fix the login' });
+    expect(within(card).getByText('Closed — not planned')).toBeTruthy();
+  });
+
+  it('given an open issue, when its card is moved by the keys into the last column and out, then it closes as completed and reopens there, said (AF-01, AF-02)', async () => {
+    // Arrange
+    await device.projects.create({ kind: 'Issue', name: 'Mosaic app', key: 'app' });
+    await device.workItems.createIssue({ project: 'app', title: 'Fix the login' });
+    const store = createBoardStore({ projects: () => device.projects, workItems: () => device.workItems, sync: null });
+    const edits = createTaskEditStore({ workItems: () => device.workItems, notes: () => device.notes, sync: null });
+    render(<BoardScreen store={store} taskEditStore={edits} projectKey="app" />);
+    (await screen.findByRole('button', { name: 'Fix the login' })).focus();
+
+    // Act
+    await userEvent.keyboard('{Alt>}{ArrowRight}{/Alt}');
+    await expect.poll(() => cardsIn('Doing')).toEqual(['Fix the login']);
+    await userEvent.keyboard('{Alt>}{ArrowRight}{/Alt}');
+
+    // Assert
+    await expect.poll(() => cardsIn('Closed')).toEqual(['Fix the login']);
+    expect(status()).toBe('Moved “Fix the login” to Closed, 1 of 1. It is closed as completed.');
+    await expect.poll(() => document.activeElement?.textContent).toBe('Fix the login');
+
+    // Act
+    await userEvent.keyboard('{Alt>}{ArrowLeft}{/Alt}');
+
+    // Assert
+    await expect.poll(() => cardsIn('Doing')).toEqual(['Fix the login']);
+    expect(status()).toBe('Moved “Fix the login” to Doing, 1 of 1. It is open again.');
+    expect(within(screen.getByRole('article', { name: 'Fix the login' })).getByText('Open')).toBeTruthy();
+  });
+});
+
 describe('BoardScreen creating issues (UC-61)', () => {
   async function openIssueForm() {
     await userEvent.click(await screen.findByRole('button', { name: 'New issue' }));

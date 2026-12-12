@@ -4,6 +4,7 @@ import {
   ColumnNameTakenError,
   isMosaicError,
   VaultLockedError,
+  type CloseReason,
   type DeleteProject,
   type Project,
   type ProjectBoard,
@@ -32,8 +33,9 @@ export interface TaskCameBack {
 
 /**
  * A task moved on the board (UC-34), as the screen says it: the column it is in now, its place there, 1 for the first, of
- * how many, whether it became done ('done'), was reopened ('reopened') or kept its state (null), and, a repeating task
- * made done, its next occurrence in the first column and its due date (UC-36); null otherwise.
+ * how many, whether it became done ('done'), was reopened ('reopened') or kept its state (null), an issue's close reason
+ * now (UC-63), and, a repeating task made done, its next occurrence in the first column and its due date (UC-36); null
+ * otherwise.
  */
 export interface TaskMoved {
   taskId: string;
@@ -41,7 +43,10 @@ export interface TaskMoved {
   columnName: string;
   place: number;
   of: number;
+  /** For an issue, 'done' is closed, and 'reopened' open again (UC-63). */
   state: 'done' | 'reopened' | null;
+  /** Why an issue is closed now: closed as *completed* by a move into the last column (AF-01); null when open, and for a task. */
+  closeReason: CloseReason | null;
   next: { taskId: string; dueDate: string } | null;
 }
 
@@ -139,7 +144,10 @@ export interface BoardState {
    * whether it moved; refused, it says why.
    */
   moveTask: (taskId: string, columnId: string, index?: number) => Promise<boolean>;
-  /** Ticks the task `taskId`, to the end of the last column, or unticks it, to the end of the first (AF-01, AF-02). */
+  /**
+   * Ticks the task `taskId`, to the end of the last column, or unticks it, to the end of the first (AF-01, AF-02); an
+   * issue so is closed as *completed* from its card, or reopened (UC-63).
+   */
   setTaskDone: (taskId: string, done: boolean) => Promise<boolean>;
   /** Whether a task is being added to today or removed from it (UC-39). */
   planningTask: boolean;
@@ -400,6 +408,7 @@ export function createBoardStore({
           place: column.findIndex((each) => each.id === taskId) + 1,
           of: column.length,
           state: before === null || before.done === task.done ? null : task.done ? 'done' : 'reopened',
+          closeReason: task.closeReason,
           next: next === null ? null : { taskId: next.id, dueDate: next.dueDate ?? '' },
         },
       });

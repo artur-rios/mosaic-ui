@@ -25,6 +25,14 @@ export function issueNumberText(task: Pick<Task, 'kind' | 'number'>): string | n
   return task.number === null ? DRAFT_ISSUE : `#${String(task.number)}`;
 }
 
+/** An issue's state as its card and its detail show it (UC-63): "Open", "Closed — completed", "Closed — not planned". */
+export function issueStateText(task: Pick<Task, 'done' | 'closeReason'>): string {
+  if (!task.done) {
+    return 'Open';
+  }
+  return task.closeReason === 'NotPlanned' ? 'Closed — not planned' : 'Closed — completed';
+}
+
 /** An issue's reference across projects, as the dashboard shows it (FR-IS-03): `app#12`, or that it is a draft. */
 export function issueReferenceText(task: Pick<Task, 'kind' | 'number'>, projectKey: string): string | null {
   if (task.kind !== 'Issue') {
@@ -354,7 +362,8 @@ const CARD_MOVE_KEYS = 'Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight';
  * A task's card on its board (UC-32): its title, and what it has of its due date and time, a sign that it repeats named
  * by its rule (UC-35), tags, estimate with the focus sessions done against it (UC-47), subtasks done, and linked notes, each opened by `onOpenNote` when given (FR-TK-06). Its title opens the task with `onOpen`,
  * when given (UC-33 step 1). A done task's card shows it, ticked, and a tick moves it with `onSetDone` (UC-34 AF-01,
- * AF-02). Given `dragType`, it is dragged carrying its id as that type; given `onMove`, Alt and an arrow key move it
+ * AF-02). An issue's has no tick: it says whether it is open or closed and why, and Close (as *completed*) or Reopen moves
+ * it with `onSetDone` (UC-63). Given `dragType`, it is dragged carrying its id as that type; given `onMove`, Alt and an arrow key move it
  * from the focused card (FR-TK-10), which `moveHint`, the id of the board's one hint, says. Each new `focusKey` puts the
  * focus back on it, after a move took it elsewhere.
  */
@@ -480,7 +489,8 @@ export function TaskCard({
         {task.kind === 'Issue' && task.number !== null ? (
           <span className="task-card-number">{issueNumberText(task)}</span>
         ) : null}
-        {onSetDone === undefined ? null : (
+        {/* An issue has no Done box: it is closed and reopened (UC-63). */}
+        {onSetDone === undefined || task.kind === 'Issue' ? null : (
           <input
             ref={tick}
             type="checkbox"
@@ -511,6 +521,23 @@ export function TaskCard({
         )}
       </h3>
       {task.kind === 'Issue' && task.number === null ? <p className="task-card-detail">{DRAFT_ISSUE}</p> : null}
+      {task.kind === 'Issue' ? (
+        <p className="task-card-state">
+          <span>{issueStateText(task)}</span>
+          {onSetDone === undefined ? null : (
+            <button
+              type="button"
+              disabled={busy}
+              aria-label={task.done ? `Reopen “${task.title}”` : `Close “${task.title}” as completed`}
+              onClick={() => {
+                onSetDone(!task.done);
+              }}
+            >
+              {task.done ? 'Reopen' : 'Close'}
+            </button>
+          )}
+        </p>
+      ) : null}
       {due === null ? null : <p className="task-card-detail">Due {due}</p>}
       {today === undefined || onSetPlanned === undefined ? null : (
         <TodayAction task={task} today={today} busy={planBusy} onSetPlanned={onSetPlanned} />

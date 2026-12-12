@@ -5,6 +5,7 @@ import {
   linkedNotePath,
   TaskFieldError,
   VaultLockedError,
+  type CloseReason,
   type EditTask,
   type Notes,
   type Project,
@@ -76,6 +77,12 @@ export interface TaskEditState {
    * done.
    */
   setPlanned: (planned: boolean) => Promise<boolean>;
+  /**
+   * Closes the issue open as `reason`, to the end of its board's last column, or changes the reason of a closed one in
+   * its place; given null, reopens it to the end of the first column (UC-63, FR-IS-04, FR-IS-05). A refusal is said of
+   * the task. Answers whether it was saved.
+   */
+  setClosed: (reason: CloseReason | null) => Promise<boolean>;
   /** Deletes the task open to the Trash (with UC-50), where it is an entry of its own; answers whether it was. */
   remove: () => Promise<boolean>;
   /** A field changed or the refusal was read: it is no longer said. */
@@ -121,7 +128,7 @@ function problemOf(error: unknown): TaskFormProblem {
 
 /**
  * Editing a task (UC-33), or an issue (UC-62): the work item open from its card, its fields saved, only what changed
- * written; moved to another normal project, an issue to another issue project; its subtasks and links changed; made to repeat or stopped (UC-35); deleted to the Trash. One change at a time, each refusal said under
+ * written; moved to another normal project, an issue to another issue project; its subtasks and links changed; made to repeat or stopped (UC-35); an issue closed and reopened (UC-63); deleted to the Trash. One change at a time, each refusal said under
  * its field (AF-01); read again after every sync, so what another device changed shows (AF-02), and so does its being
  * deleted there.
  */
@@ -285,6 +292,14 @@ export function createTaskEditStore({
       async setPlanned(planned) {
         return (
           (await changing((service, id) => (planned ? service.planForToday(id) : service.removeFromToday(id)))) !== null
+        );
+      },
+
+      async setClosed(reason) {
+        return (
+          (await changing((service, id) =>
+            reason === null ? service.reopenIssue(id) : service.closeIssue(id, reason),
+          )) !== null
         );
       },
 

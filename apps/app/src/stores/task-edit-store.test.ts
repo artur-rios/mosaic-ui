@@ -387,3 +387,54 @@ describe('the task edit store on an agent device', () => {
     agent.close();
   });
 });
+
+describe('the task edit store closing and reopening an issue (UC-63)', () => {
+  async function issue() {
+    await device.projects.create({ kind: 'Issue', name: 'Mosaic app', key: 'app' });
+    return device.workItems.createIssue({ project: 'app', title: 'Fix the login' });
+  }
+
+  it('given an open issue, when it is closed as not planned, its reason changed and reopened, then the issue and where it is follow each time, and the board is told', async () => {
+    // Arrange
+    const made = await issue();
+    const onChanged = vi.fn();
+    const store = storeOf({ onChanged });
+    await store.getState().open(made.id);
+
+    // Act
+    const closed = await store.getState().setClosed('NotPlanned');
+    const afterClosing = { task: store.getState().task, place: store.getState().place };
+    const changed = await store.getState().setClosed('Completed');
+    const reason = store.getState().task?.closeReason;
+    const reopened = await store.getState().setClosed(null);
+
+    // Assert
+    expect([closed, changed, reopened]).toEqual([true, true, true]);
+    expect(afterClosing).toMatchObject({
+      task: { done: true, closeReason: 'NotPlanned' },
+      place: { columnName: 'Closed' },
+    });
+    expect(reason).toBe('Completed');
+    expect(store.getState()).toMatchObject({
+      task: { done: false, closeReason: null },
+      place: { columnName: 'To do' },
+      problem: null,
+    });
+    expect(onChanged).toHaveBeenCalledTimes(3);
+  });
+
+  it('given a task open, when it is closed as an issue, then it says why, of the task, and it is unchanged', async () => {
+    // Arrange
+    const task = await paint();
+    const store = storeOf();
+    await store.getState().open(task.id);
+
+    // Act
+    const closed = await store.getState().setClosed('Completed');
+
+    // Assert
+    expect(closed).toBe(false);
+    expect(store.getState().problem).toMatchObject({ field: null });
+    expect((await device.workItems.task(task.id))?.done).toBe(false);
+  });
+});
