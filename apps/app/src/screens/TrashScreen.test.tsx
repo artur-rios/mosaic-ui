@@ -31,7 +31,8 @@ function entry(id: string, path: string, change: Partial<TrashEntry> = {}): Tras
 function show(state: Partial<TrashState> = {}, daysLater = 0) {
   const actions = {
     load: vi.fn<() => Promise<void>>(() => Promise.resolve()),
-    restore: vi.fn<(id: string) => Promise<boolean>>(() => Promise.resolve(true)),
+    restore: vi.fn<(id: string, project?: string) => Promise<boolean>>(() => Promise.resolve(true)),
+    cancelPicking: vi.fn<() => void>(),
     deletePermanently: vi.fn<(id: string) => Promise<boolean>>(() => Promise.resolve(true)),
     emptyTrash: vi.fn<() => Promise<boolean>>(() => Promise.resolve(true)),
     forget: vi.fn<() => void>(),
@@ -43,6 +44,7 @@ function show(state: Partial<TrashState> = {}, daysLater = 0) {
     restoring: null,
     restored: null,
     restoreProblem: null,
+    picking: null,
     deleting: null,
     deleted: null,
     emptied: null,
@@ -54,6 +56,9 @@ function show(state: Partial<TrashState> = {}, daysLater = 0) {
   render(<TrashScreen store={store} now={() => new Date(DELETED.getTime() + daysLater * DAY)} timeZone="UTC" />);
   return actions;
 }
+
+const TASK_FLAGS = { issue: false, withProject: false, needsProject: false };
+const RESTORED_FLAGS = { issue: false, projectRestored: false, moved: false };
 
 function rowOf(name: string) {
   return within(screen.getByRole('list', { name: 'Trash' })).getByRole('listitem', { name });
@@ -421,7 +426,13 @@ describe('TrashScreen and tasks (UC-33)', () => {
   const task = entry('t1', 'Paint the hall', {
     kind: 'work-item',
     files: [],
-    task: { project: { id: 'p1', key: 'home', name: 'Home' }, inbox: false },
+    task: {
+      project: { id: 'p1', key: 'home', name: 'Home' },
+      inbox: false,
+      issue: false,
+      withProject: false,
+      needsProject: false,
+    },
     items: [{ itemId: 't1', kind: 'work-item', path: 'Paint the hall' }],
   });
 
@@ -430,8 +441,13 @@ describe('TrashScreen and tasks (UC-33)', () => {
     show({
       entries: [
         task,
-        { ...task, id: 't2', path: 'Call', task: { project: { id: 'p2', key: 'work', name: 'Work' }, inbox: true } },
-        { ...task, id: 't3', path: 'Sand', task: { project: null, inbox: true } },
+        {
+          ...task,
+          id: 't2',
+          path: 'Call',
+          task: { ...TASK_FLAGS, project: { id: 'p2', key: 'work', name: 'Work' }, inbox: true },
+        },
+        { ...task, id: 't3', path: 'Sand', task: { ...TASK_FLAGS, project: null, inbox: true } },
       ],
     });
 
@@ -466,10 +482,10 @@ describe('TrashScreen and tasks (UC-33)', () => {
 
     // Act
     const said = [
-      describeRestored({ ...restored, task: { project: home, column: 'Doing', inbox: false } }),
+      describeRestored({ ...restored, task: { ...RESTORED_FLAGS, project: home, column: 'Doing', inbox: false } }),
       describeRestored({
         ...restored,
-        task: { project: { id: 'i', key: 'inbox', name: 'Inbox' }, column: 'To do', inbox: true },
+        task: { ...RESTORED_FLAGS, project: { id: 'i', key: 'inbox', name: 'Inbox' }, column: 'To do', inbox: true },
       }),
       describeDeleted({ kind: 'work-item', path: 'Paint', files: 0, folders: 0 }),
     ];
@@ -540,6 +556,110 @@ describe('TrashScreen and events (UC-41)', () => {
     expect(said).toEqual([
       'Restored the event “Standup”: it is back on the calendar, with its reminders.',
       'Deleted the event “Standup” permanently.',
+    ]);
+  });
+});
+
+describe('TrashScreen and issues (UC-62 with UC-51 AF-04, AF-05)', () => {
+  const app = { id: 'p1', key: 'app', name: 'Mosaic app' };
+  const flags = { project: app, inbox: false, issue: true, withProject: false, needsProject: false };
+  const issue = entry('i1', 'Fix the login', {
+    kind: 'work-item',
+    files: [],
+    task: flags,
+    items: [{ itemId: 'i1', kind: 'work-item', path: 'Fix the login' }],
+  });
+  const withProject = { ...issue, id: 'i2', path: 'Add dark mode', task: { ...flags, withProject: true } };
+  const needsProject = {
+    ...issue,
+    id: 'i3',
+    path: 'Faster sync',
+    task: { ...flags, project: null, needsProject: true },
+  };
+
+  it('given issues in the Trash, when shown, then each says it is an issue, and whether its project comes back with it or one is picked', () => {
+    // Act
+    show({ entries: [issue, withProject, needsProject] });
+
+    // Assert
+    expect(within(rowOf('Fix the login')).getByText('Issue in Mosaic app (app)')).toBeTruthy();
+    expect(
+      within(rowOf('Add dark mode')).getByText('Issue in Mosaic app (app), restored with its project'),
+    ).toBeTruthy();
+    expect(
+      within(rowOf('Faster sync')).getByText('Issue, its issue project gone: restored into an issue project you pick'),
+    ).toBeTruthy();
+  });
+
+  it('given an issue whose project is gone for good being picked for, when an issue project is chosen, then it is restored into it; Cancel restores nothing (AF-05)', async () => {
+    // Arrange
+    const picking = {
+      id: 'i3',
+      path: 'Faster sync',
+      choices: [app, { id: 'p2', key: 'web', name: 'Mosaic web' }],
+    };
+    const actions = show({ entries: [needsProject], picking });
+
+    // Act
+    const dialog = screen.getByRole('dialog', { name: 'Restore “Faster sync” into an issue project' });
+    const select = within(dialog).getByLabelText('Issue project');
+    const options = within(select)
+      .getAllByRole('option')
+      .map((option) => option.textContent);
+    await userEvent.selectOptions(select, 'web');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Restore' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+
+    // Assert
+    expect(options).toEqual(['Mosaic app (app)', 'Mosaic web (web)']);
+    expect(dialog.textContent).toContain('Its issue project is gone for good');
+    expect(actions.restore).toHaveBeenCalledExactlyOnceWith('i3', 'web');
+    expect(actions.cancelPicking).toHaveBeenCalledOnce();
+  });
+
+  it('given an issue whose project is gone for good, when Restore is chosen, then the store is asked to restore it, which asks for a project', async () => {
+    // Arrange
+    const actions = show({ entries: [needsProject] });
+
+    // Act
+    await userEvent.click(within(rowOf('Faster sync')).getByRole('button', { name: 'Restore Faster sync' }));
+
+    // Assert
+    expect(actions.restore).toHaveBeenCalledExactlyOnceWith('i3');
+  });
+
+  it.each([
+    [
+      'no-issue-project',
+      'Its issue project is gone for good, and there is no issue project to restore it into: create one first.',
+    ],
+    ['project-not-found', 'That issue project is no longer there: pick another.'],
+  ] as const)('given the restoring refused as %s, when shown, then it says why', (kind, said) => {
+    // Act
+    show({ entries: [needsProject], restoreProblem: { kind } });
+
+    // Assert
+    expect(screen.getByRole('alert').textContent).toBe(said);
+  });
+
+  it('given issues restored, when shown, then it says where each went: with its project, or into the one picked, numbered at the next sync', () => {
+    // Arrange
+    const restored = { kind: 'work-item', from: 'Fix', path: 'Fix', files: 0, folders: 0, renamed: [] };
+    const flags = { inbox: false, issue: true, projectRestored: false, moved: false };
+    const web = { id: 'p2', key: 'web', name: 'Mosaic web' };
+
+    // Act
+    const said = [
+      describeRestored({ ...restored, task: { ...flags, project: app, column: 'Doing' } }),
+      describeRestored({ ...restored, task: { ...flags, project: app, column: 'To do', projectRestored: true } }),
+      describeRestored({ ...restored, task: { ...flags, project: web, column: 'To do', moved: true } }),
+    ];
+
+    // Assert
+    expect(said).toEqual([
+      'Restored the issue “Fix” to Mosaic app, column Doing.',
+      'Restored the issue “Fix” to Mosaic app, column To do, with its project from the Trash.',
+      'Restored the issue “Fix” to Mosaic web, column To do: its issue project is gone, so it is a draft there until the next sync numbers it.',
     ]);
   });
 });

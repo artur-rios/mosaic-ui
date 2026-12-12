@@ -796,7 +796,13 @@ describe('deleting a task to the Trash (UC-50 for a task, FR-TR-01)', () => {
         files: [],
         folders: [],
         items: [{ itemId: task.id, kind: WORK_ITEM_KIND, path: 'Call' }],
-        task: { project: { id: home.id, name: 'Home', key: 'home' }, inbox: false },
+        task: {
+          project: { id: home.id, name: 'Home', key: 'home' },
+          inbox: false,
+          issue: false,
+          withProject: false,
+          needsProject: false,
+        },
       },
     ]);
   });
@@ -1025,7 +1031,7 @@ describe('restoring a task from the Trash (UC-51 for a task, FR-TR-03)', () => {
     await laptop.engine.sync();
 
     // Assert
-    expect(listed?.task).toEqual({ project: null, inbox: true });
+    expect(listed?.task).toEqual({ project: null, inbox: true, issue: false, withProject: false, needsProject: false });
     expect(await boardOf(laptop, 'inbox')).toEqual({ 'To do': ['Call'], Doing: [], Done: [] });
   });
 
@@ -1162,12 +1168,14 @@ describe('tasks edited on an agent device (UC-33 actors, the System Requirements
     expect(laptop.engine.state.rejected).toBe(0);
   });
 
-  it('given an agent device, when it moves a task outside its projects, links, deletes or uses the Trash, then it is refused', async () => {
+  it('given an agent device, when it moves a task outside its projects, links, deletes or uses the Trash, then it is refused naming the rule', async () => {
     // Arrange
     const { agent, task } = await withAgent();
 
     // Act & Assert
-    await expect(agent.workItems.editTask(task.id, { project: 'home' })).rejects.toBeInstanceOf(ProjectNotFoundError);
+    const moving = agent.workItems.editTask(task.id, { project: 'home' });
+    await expect(moving).rejects.toBeInstanceOf(AgentDeviceRefusedError);
+    await expect(moving).rejects.toThrow('An agent device moves tasks between its own projects only');
     for (const changes of [{ addLinks: ['Plan'] }, { removeLinks: ['Plan'] }]) {
       const linking = agent.workItems.editTask(task.id, changes);
       await expect(linking).rejects.toBeInstanceOf(AgentDeviceRefusedError);

@@ -5,7 +5,29 @@ import { describeError } from '../output';
 import { uploaded } from './note';
 import { settled, vaultProjectsOver } from './project';
 import { openSync, SyncOfflineError } from './sync';
-import { DRAFT_ISSUE, descriptionOf, estimateOf, offerNote, reported, requireKeys, type TaskReport } from './task';
+import {
+  addSubtask,
+  AS_ISSUE,
+  changeWorkItem,
+  DRAFT_ISSUE,
+  descriptionOf,
+  estimateOf,
+  formatTaskShown,
+  moveSubtask,
+  offerNote,
+  removeSubtask,
+  renameSubtask,
+  reported,
+  requireKeys,
+  setSubtaskDone,
+  showTask,
+  type EditTaskOptions,
+  type SubtaskAction,
+  type SubtaskChangedReport,
+  type SubtaskOptions,
+  type TaskProjectReport,
+  type TaskReport,
+} from './task';
 
 type Warn = (code: string, message: string) => void;
 
@@ -34,6 +56,8 @@ export interface CreateIssueOptions {
   start?: string;
   /** --due, YYYY-MM-DD. */
   due?: string;
+  /** --due-time, HH:MM on the due date (the owner's decision of 2026-12-12, UC-62). */
+  dueTime?: string;
   /** --label, repeated. */
   labels?: string[];
   /** --estimate, as given on the command line. */
@@ -93,6 +117,7 @@ export async function createIssue(
       ...(description === undefined ? {} : { description }),
       ...(options.start === undefined ? {} : { startDate: options.start }),
       ...(options.due === undefined ? {} : { dueDate: options.due }),
+      ...(options.dueTime === undefined ? {} : { dueTime: options.dueTime }),
       ...(options.estimate === undefined ? {} : { estimate: estimateOf(options.estimate) }),
       tags: options.labels ?? [],
       links: options.notes ?? [],
@@ -167,4 +192,175 @@ export function formatIssueCreated(report: IssueCreatedReport): string {
   }
   const done = `Created issue ${reference} in ${project.name}, column ${column.name}`;
   return report.synced ? `${done}, and uploaded it.` : `${done}.`;
+}
+
+/** `mosaic issue show --json`'s shape (UC-62 step 1): kept within a major version (NFR-24). */
+export interface IssueShownReport {
+  /** The issue, as `mosaic task list` gives a work item: its `reference` is `app#12`, null while it is a draft. */
+  issue: TaskReport;
+  /** Its completed focus sessions (UC-47); null on an agent device, which holds no Pomodoro (§7). */
+  focusSessions: number | null;
+}
+
+/** A project an issue left, and the reference it had there, `app#12`; null for a draft, which had none yet. */
+export interface IssueProjectReport extends TaskProjectReport {
+  reference: string | null;
+}
+
+/** `mosaic issue edit --json`'s shape (UC-62): kept within a major version (NFR-24). */
+export interface IssueChangedReport {
+  /** The issue as it is now: moved, it is a draft there until a sync numbers it, `reference` null meanwhile. */
+  issue: TaskReport;
+  /** The project it left when --project moved it (step 3), with its reference there, never given again; null when it stayed. */
+  movedFrom: IssueProjectReport | null;
+  /** Whether it was uploaded; false when the change waits on this device for the next sync. */
+  synced: boolean;
+}
+
+/** `mosaic issue subtask … --json`'s shape (UC-62 step 1): `mosaic task subtask`'s, the work item under `issue`. */
+export interface IssueSubtaskChangedReport extends Omit<SubtaskChangedReport, 'task'> {
+  issue: TaskReport;
+}
+
+/** `mosaic issue edit`'s options: the issue, by its reference, `app#12`, or its id, and its changes. */
+export interface EditIssueOptions extends Omit<EditTaskOptions, 'task' | 'addTags' | 'removeTags'> {
+  issue: string;
+  /** --add-label, repeated. */
+  addLabels?: string[];
+  /** --remove-label, repeated, ignoring case. */
+  removeLabels?: string[];
+}
+
+/**
+ * `mosaic issue show` (UC-62 step 1): the issue `<issue>` names, by its reference, `app#12`, or by its id or the start of
+ * it, as a draft is, with every detail, after one sync; unreachable, as this device last synced it, a warning saying so.
+ * IssueNotFoundError and IssueAmbiguousError are usage errors.
+ */
+export async function showIssue(services: Services, warn: Warn, options: { issue: string }): Promise<IssueShownReport> {
+  const { task, focusSessions } = await showTask(services, warn, { task: options.issue }, AS_ISSUE);
+  return { issue: task, focusSessions };
+}
+
+/**
+ * `mosaic issue edit` (UC-62, FR-CL-02): the issue `<issue>` names changed as the options say, as `mosaic task edit`
+ * changes a task, after one sync, then one sync to upload it: only what changes is written, so another device's change
+ * to another field is kept (AF-03). Labels are added and removed ignoring case (FR-IS-02). --project moves it to the end
+ * of that issue project's first column (step 3), a draft there, which that sync numbers; its old reference is reported,
+ * and never given again. Each refusal is a usage error saying why (AF-01); a normal project too
+ * (`issue-project-not-issue`). Unreachable, it is changed here and waits for the next sync, a moved issue a draft until
+ * then (NFR-14). An agent device edits its projects' issues, and moving one to a project it was not given is refused,
+ * naming the rule (AF-04, exit 8).
+ */
+export async function editIssue(
+  services: Services,
+  warn: Warn,
+  options: EditIssueOptions,
+): Promise<IssueChangedReport> {
+  const { issue, addLabels, removeLabels, ...rest } = options;
+  const { before, after, movedFrom, synced } = await changeWorkItem(
+    services,
+    warn,
+    {
+      ...rest,
+      task: issue,
+      ...(addLabels === undefined ? {} : { addTags: addLabels }),
+      ...(removeLabels === undefined ? {} : { removeTags: removeLabels }),
+    },
+    AS_ISSUE,
+  );
+  return { issue: after, movedFrom: movedFrom === null ? null : { ...movedFrom, reference: before.reference }, synced };
+}
+
+function issueSubtask(report: SubtaskChangedReport): IssueSubtaskChangedReport {
+  const { task, ...rest } = report;
+  return { issue: task, ...rest };
+}
+
+/** `mosaic issue subtask add` (UC-62 step 1): `mosaic task subtask add` for an issue. */
+export async function addIssueSubtask(
+  services: Services,
+  warn: Warn,
+  options: { issue: string; text: string; at?: string },
+): Promise<IssueSubtaskChangedReport> {
+  const { issue, ...rest } = options;
+  return issueSubtask(await addSubtask(services, warn, { ...rest, task: issue }, AS_ISSUE));
+}
+
+/** `mosaic issue subtask check` and `uncheck` (UC-62 step 1): the line ticked, or unticked. */
+export async function setIssueSubtaskDone(
+  services: Services,
+  warn: Warn,
+  options: Omit<SubtaskOptions, 'task'> & { issue: string; done: boolean },
+): Promise<IssueSubtaskChangedReport> {
+  const { issue, ...rest } = options;
+  return issueSubtask(await setSubtaskDone(services, warn, { ...rest, task: issue }, AS_ISSUE));
+}
+
+/** `mosaic issue subtask rename` (UC-62 step 1): the line given another text. */
+export async function renameIssueSubtask(
+  services: Services,
+  warn: Warn,
+  options: Omit<SubtaskOptions, 'task'> & { issue: string; text: string },
+): Promise<IssueSubtaskChangedReport> {
+  const { issue, ...rest } = options;
+  return issueSubtask(await renameSubtask(services, warn, { ...rest, task: issue }, AS_ISSUE));
+}
+
+/** `mosaic issue subtask move` (UC-62 step 1): the line moved to --to, 1 for the first. */
+export async function moveIssueSubtask(
+  services: Services,
+  warn: Warn,
+  options: Omit<SubtaskOptions, 'task'> & { issue: string; to: string },
+): Promise<IssueSubtaskChangedReport> {
+  const { issue, ...rest } = options;
+  return issueSubtask(await moveSubtask(services, warn, { ...rest, task: issue }, AS_ISSUE));
+}
+
+/** `mosaic issue subtask remove` (UC-62 step 1): the line removed from the checklist. */
+export async function removeIssueSubtask(
+  services: Services,
+  warn: Warn,
+  options: Omit<SubtaskOptions, 'task'> & { issue: string },
+): Promise<IssueSubtaskChangedReport> {
+  const { issue, ...rest } = options;
+  return issueSubtask(await removeSubtask(services, warn, { ...rest, task: issue }, AS_ISSUE));
+}
+
+/** An issue as the CLI names it in what it says: `issue app#12`, or the draft, which has no number yet. */
+function issueName(issue: TaskReport): string {
+  return issue.reference === null ? `the issue (${DRAFT_ISSUE})` : `issue ${issue.reference}`;
+}
+
+export function formatIssueShown(report: IssueShownReport): string {
+  return formatTaskShown({ task: report.issue, focusSessions: report.focusSessions });
+}
+
+export function formatIssueChanged(report: IssueChangedReport): string {
+  const { project, column, reference } = report.issue;
+  const upload = report.synced ? ', and uploaded it.' : '.';
+  const from = report.movedFrom;
+  if (from === null) {
+    return `Changed ${issueName(report.issue)} in ${project.name} (key ${project.key}), column ${column.name}${upload}`;
+  }
+  const moved = `Moved ${from.reference === null ? `the issue (${DRAFT_ISSUE})` : `issue ${from.reference}`} from ${from.name} (key ${from.key}) to ${project.name} (key ${project.key}), column ${column.name}`;
+  return reference === null
+    ? `${moved}: it is a draft there with no number yet, numbered and uploaded at the next sync (\`mosaic sync\`).`
+    : `${moved}: it is ${reference} now${upload}`;
+}
+
+const ISSUE_SUBTASK_DONE: Readonly<Record<SubtaskAction, string>> = {
+  added: 'Added subtask {n} to {issue}',
+  checked: 'Ticked subtask {n} of {issue}',
+  unchecked: 'Unticked subtask {n} of {issue}',
+  renamed: 'Renamed subtask {n} of {issue}',
+  moved: 'Moved subtask {from} of {issue} to {n}',
+  removed: 'Removed subtask {n} from {issue}',
+};
+
+export function formatIssueSubtaskChanged(report: IssueSubtaskChangedReport): string {
+  const done = ISSUE_SUBTASK_DONE[report.action]
+    .replace('{n}', String(report.subtask.number))
+    .replace('{from}', String(report.subtask.from ?? report.subtask.number))
+    .replace('{issue}', issueName(report.issue));
+  return `${done}${report.synced ? ', and uploaded it.' : '.'}`;
 }

@@ -150,7 +150,8 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   offline is all kept, and a link names the note's item, following it when it is renamed or moved.
 - Issues (UC-61, FR-IS-01 to FR-IS-03): New issue on an issue project's board, or an issue project picked in any task
   form, the dashboard's included, opens the issue form: a task's details, its tags called labels and compared ignoring
-  case, without a due time, which an issue has none of; an issue never repeats, and its milestone comes with UC-65. In
+  case, and a due time on its due date as a task has (the owner's decision of 2026-12-12); an issue never repeats, and
+  its milestone comes with UC-65. In
   a normal project the form makes a task (AF-06). The issue is saved at the end of the first column as a draft without
   a number, which is never uploaded so: its first sync reads the project's issue counter from the server, takes its
   next number and uploads the counter with the one after it, on condition that it is still the revision read; when
@@ -158,9 +159,26 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   (AF-03). Then the issue goes up with its number. Numbers only grow and are never given twice, even when two devices
   made issues offline (FR-IS-06); one taken by a device that stopped before its issue went up is skipped. Offline, the
   issue stays a draft until the next sync (AF-04). Its card and detail show `#12`, or "Draft — no number yet", and the
-  dashboard `app#12`; the detail offers no project to move it to (UC-62) and no repeat. An issue moved with its project's
-  deletion to another issue project is numbered there again. Refusals are a task's (AF-01, AF-02). A checklist line
-  turned into a work item in an issue project makes an issue (UC-37). An agent device creates issues in its projects.
+  dashboard `app#12`; the detail offers no repeat. An issue moved with its project's deletion to another issue project
+  is numbered there again. Refusals are a task's (AF-01, AF-02). A checklist line turned into a work item in an issue
+  project makes an issue (UC-37). An agent device creates issues in its projects.
+- Restoring an issue (UC-51 AF-04, AF-05, FR-TR-03): an issue deleted on its own goes back to its issue project, never
+  to the Inbox. Its Trash entry says when its issue project is in the Trash, which Restore brings back with it, board
+  and views, the issue keeping its number; or when its project is gone for good, when Restore asks for the issue project
+  it goes into, open at the end of that board's first column, a draft numbered there at the next sync. With no issue
+  project left, the Trash says so and restores nothing. A milestone's restoring comes with UC-65.
+- Editing issues (UC-62, FR-IS-02, FR-IS-06): an issue's detail, "Edit issue", changes every detail it has, as a task's
+  does (UC-33): its title, description, start and due dates, due time, labels (ignoring case), estimate, linked notes
+  and subtasks, only what was changed written, so another device's change to another field is kept, the later change
+  to each field winning (AF-03). Each change records an entry of its history (FR-HI-01). Its project is picked among
+  the issue projects only (a task's among the normal ones): the issue goes to the end of that board's first column,
+  open, as a draft, and its next sync numbers it there through that project's counter; its old project's counter only
+  grows, so the old number is never given again. Until that sync, offline, it is a draft of its new project on this
+  device, and the other devices still show it in its old project with its old number, as nothing of the move is
+  uploaded without the new number; what they change meanwhile merges with the move. The sync writes beside a number the
+  project it was given in, so two devices moving one issue to two projects at once never leave it with the other
+  project's number: it is numbered again in the project that won. Refusals are UC-61's (AF-01). An agent device edits
+  its projects' issues and moves them between its projects only. Setting a milestone comes with UC-65.
 - Item history (FR-HI-01, the owner's decision of 2026-12-12): every change made on a device to a task, an issue, a
   project or a view, its creation included, is a history entry of its own: the item, the device, the time and each
   changed field's old and new values (a tag, link or subtask line being a field of its own), signed by the device with
@@ -475,6 +493,11 @@ mosaic task reschedule 3f2a 2026-12-10
 mosaic task from-line House/Plans 4 --project home
 mosaic issue create app --title "Fix the login" --label bug --due 2026-12-20
 mosaic issue create app --title "Sync conflicts" --draft --json
+mosaic issue show app#12
+mosaic issue edit app#12 --due 2026-12-20 --due-time 18:00 --add-label ui
+mosaic issue edit app#12 --project web --json
+mosaic issue subtask check app#12 1
+mosaic trash restore "Fix the login" --project web
 mosaic task delete 3f2a
 mosaic today
 mosaic today --json
@@ -795,7 +818,8 @@ projects only, and links no notes (exit 8, `agent-device-refused`). Every task's
 `task show` show an issue's reference, or "Draft — no number yet".
 
 `mosaic issue create <project-key> --title <title> [--description <markdown>|--description-file <path>] [--start <date>]
-[--due <date>] [--label <label>]... [--estimate <sessions>] [--note <note>]... [--subtask <text>]... [--draft]` creates
+[--due <date>] [--due-time <HH:MM>] [--label <label>]... [--estimate <sessions>] [--note <note>]... [--subtask <text>]...
+[--draft]` creates
 an issue as the app does (UC-61, FR-CL-08) in the issue project `<project-key>` names: it syncs once first, puts the
 draft at the end of the board's first column, and syncs once more, which numbers it and uploads it, and reports it as
 `app#12` (`--json`: `{"created":"issue","workItem":{...,"kind":"Issue","number":12,"reference":"app#12"},"draft":false,
@@ -805,7 +829,27 @@ links to, by its path) and `--subtask` repeat. Unreachable, it fails before crea
 `mosaic sync`, an `issue-draft` warning saying so (`"draft":true`, `"reference":null`). An issue the sync could not
 number, its project's counter not readable, is not kept without `--draft` (exit 8, `issue-not-numbered`). In a normal
 project it creates a task instead and says so (AF-06, `"created":"task"`). Refusals are `task create`'s (exit 2), and
-so is a project not there (`project-not-found`). An agent device creates issues in its projects, and links no notes., `mosaic task edit <task>`, `mosaic task subtask ...` and `mosaic task delete <task>` change a
+so is a project not there (`project-not-found`). An agent device creates issues in its projects, and links no notes.
+
+`mosaic issue show <issue>`, `mosaic issue edit <issue>` and `mosaic issue subtask ...` show and change an issue as the
+app does (UC-62). `<issue>` is its reference, `app#12`, the project key in any case, or its id or the start of it that
+no other issue shares, as a draft is given, which has no number yet; one no issue has exits 2 (`issue-not-found`,
+`issue-ambiguous`), and so does a task's id. A reference addresses the issue numbered so in that project now: an issue
+moved away is no longer `app#12`. Each syncs once first, then once more to upload the change. `mosaic issue show` prints
+it as `task show` does a task, its labels as labels (`--json`: `{"issue","focusSessions"}`). `mosaic issue edit <issue>`
+takes `task edit`'s options, labels added and removed with `--add-label <label>` and `--remove-label <label>` (ignoring
+case), and changes only what is given (AF-03); nothing given exits 2. `--project <key>` moves it to the end of that
+issue project's first column, a draft there, which the sync after the change numbers and uploads (`--json`:
+`{"issue","movedFrom":{"id","key","name","reference"}|null,"synced"}`, `movedFrom.reference` the number it had in the
+project it left, never given again, and `issue.reference` the new one, null while it is a draft). A normal project exits
+2 (`issue-project-not-issue`); refusals are `issue create`'s. Unreachable, the change waits on this device with
+`projects-out-of-date` and `sync-pending` warnings, a moved issue a draft until the next sync. `mosaic issue subtask add
+<issue> <text> [--at <n>]`, `check`, `uncheck`, `rename`, `move` and `remove` change its checklist as `task subtask` does
+(`--json`: `{"issue","action","subtask":{"id","number"},"synced"}`). An agent device edits its projects' issues and moves
+them between its projects only: a project it was not given is refused, naming the rule, and so is linking a note (exit 8,
+`agent-device-refused`). The milestone comes with UC-65.
+
+`mosaic task show <task>`, `mosaic task edit <task>`, `mosaic task subtask ...` and `mosaic task delete <task>` change a
 task as the app does (UC-33). `<task>` is its id, or the start of it that no other task shares, in any case: `mosaic
 task list` shows the first 8 characters of each first on its line, and `--json` the whole id. A start no task has
 exits 2 (`task-not-found`), and so does one several share (`task-ambiguous`). Each syncs once first, so the task is
@@ -824,8 +868,9 @@ task subtask add <task> <text> [--at <n>]`, `check <task> <subtask>`, `uncheck <
 by its number, 1 for the first, or its id (`subtask-not-found`; `--json`: `{"task","action","subtask":{"id","number"},
 "synced"}`). `mosaic task delete <task>` moves the task to the Trash on its own (`--json`: `{"task","trashedAt",
 "synced"}`). An unreachable server leaves the change waiting on this device with `projects-out-of-date` and
-`sync-pending` warnings, which name no task. An agent device edits and moves tasks between its projects only, and
-neither links or unlinks notes nor deletes tasks (exit 8, `agent-device-refused`).
+`sync-pending` warnings, which name no task. An agent device edits and moves tasks between its projects only, a move
+to a project it was not given refused naming the rule (FR-CL-12), and neither links or unlinks notes nor deletes tasks
+(exit 8, `agent-device-refused`).
 
 `mosaic task move <task> [--column <name>] [--to <n>]` moves a task on its board as the app does (UC-34): to the column
 `--column` names, ignoring case, its own when absent (`column-not-found` when its board has none), at the place `--to`
@@ -1012,10 +1057,17 @@ numbered). A project, named by its id or its name, comes back with its board, un
 project took them, which the command says (`--json` adds `"project":{"kind","key","fromKey"}`; `from` and `path` are its
 names before and after); a work item deleted with it comes back with it, and is not restored alone
 (`trash-entry-in-project`). A task deleted on its own (`mosaic task delete`) is an entry of its own, kind `work-item`, its path
-its title (`--json` adds `"task":{"project":{"id","key","name"}|null,"inbox"}`): restored, it goes back to its column,
-to the first column of its board when that column is gone, or to the Inbox when its project is in the Trash or gone
-(its first column, or its last when the task is done, still done), which the command says (`--json` adds
-`"task":{"project","column","inbox"}`). A path or id the Trash does not hold, two entries deleted from the same path, or a file that
+its title (`--json` adds `"task":{"project":{"id","key","name"}|null,"inbox","issue","withProject","needsProject"}`):
+restored, it goes back to its column, to the first column of its board when that column is gone, or to the Inbox when
+its project is in the Trash or gone (its first column, or its last when the task is done, still done), which the
+command says (`--json` adds `"task":{"project","column","inbox","issue","projectRestored","moved","reference"}`). An
+issue never goes to the Inbox (UC-51 AF-04, AF-05): its issue project in the Trash comes back with it, board and views,
+the issue keeping its number (`withProject`, then `projectRestored`); its project gone for good (`needsProject`), it
+needs `--project <issue-project-key>`, the issue project it goes into, open at the end of its first column, numbered
+there by the sync after it (`moved`, and `reference`, `web#1`, null for a task or while it waits to be numbered).
+Without `--project` it fails naming it (FR-CL-10, exit 2, `issue-project-needed`); a normal project, one not there, no
+issue project at all, or `--project` for any other entry exit 2 (`issue-project-not-issue`, `project-not-found`,
+`no-issue-project`, `trash-project-not-needed`). A path or id the Trash does not hold, two entries deleted from the same path, or a file that
 went with a folder (restore the folder) exit 2 (`trash-entry-not-found`, `trash-entry-ambiguous`,
 `trash-entry-in-folder`). An unreachable server lists the Trash as this device last synced it, with a
 `trash-out-of-date` warning, and leaves a restore waiting with a `sync-pending` warning. An agent device cannot use the

@@ -122,13 +122,49 @@ export class TaskProjectNotNormalError extends TaskFieldError {
   }
 }
 
-/**
- * An issue has a task's details (FR-IS-02): a description, start and due dates, labels, an estimate, note links and
- * subtasks; a due date without a time of day.
- */
-export class IssueDueTimeError extends TaskFieldError {
+/** An issue moves to another issue project only (FR-IS-06): a normal project holds tasks (FR-TK-08). */
+export class IssueProjectNotIssueError extends TaskFieldError {
   constructor() {
-    super('issue-due-time', 'An issue is due on a day, without a time: leave the time out.', 'dueTime');
+    super(
+      'issue-project-not-issue',
+      'A normal project holds tasks, not issues: an issue moves to another issue project.',
+      'project',
+    );
+  }
+}
+
+/**
+ * UC-51 AF-05: the issue's issue project is gone for good, so it is restored into an issue project picked (FR-TR-03),
+ * never the Inbox.
+ */
+export class IssueProjectNeededError extends TaskFieldError {
+  constructor() {
+    super(
+      'issue-project-needed',
+      'Its issue project is gone for good: pick an issue project to restore it into.',
+      'project',
+    );
+  }
+}
+
+/** UC-51 AF-05: the issue's issue project is gone for good, and the vault has no other issue project to take it. */
+export class NoIssueProjectError extends TaskFieldError {
+  constructor() {
+    super(
+      'no-issue-project',
+      'Its issue project is gone for good, and there is no other issue project to restore it into: create one first.',
+      'project',
+    );
+  }
+}
+
+/**
+ * UC-51 AF-04: the issue's issue project is in the Trash, and comes back with it (VaultTrash.restore): the work items
+ * alone never restore it, as that would put it in the Inbox.
+ */
+export class IssueProjectInTrashError extends TaskFieldError {
+  constructor() {
+    super('issue-project-in-trash', 'Its issue project is in the Trash: restore it from the Trash with it.', 'project');
   }
 }
 
@@ -150,6 +186,26 @@ export class TaskNotFoundError extends MosaicError {
 export class TaskAmbiguousError extends MosaicError {
   constructor(given: string, count: number) {
     super('task-ambiguous', `${String(count)} tasks have an id starting with “${given}”: give more of it.`);
+  }
+}
+
+/**
+ * UC-62: the issue asked for is not one this device holds out of the Trash: no issue has that reference, `app#12`, in
+ * that project now, or that id.
+ */
+export class IssueNotFoundError extends MosaicError {
+  constructor() {
+    super(
+      'issue-not-found',
+      'There is no such issue: it was deleted or moved, or it is not an issue. Give it as app#12, or by its id.',
+    );
+  }
+}
+
+/** UC-62: the start of an id given is the start of more than one issue's. */
+export class IssueAmbiguousError extends MosaicError {
+  constructor(given: string, count: number) {
+    super('issue-ambiguous', `${String(count)} issues have an id starting with “${given}”: give more of it.`);
   }
 }
 

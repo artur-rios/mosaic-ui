@@ -40,7 +40,10 @@ export interface TaskEditState {
   problem: TaskFormProblem | null;
   /** The path of a note to link that does not exist, offered for creation (as UC-32 AF-04); null when none is. */
   missingNote: string | null;
-  /** The projects the task can move to (step 3): the normal ones out of the Trash, the Inbox first; null unread. */
+  /**
+   * The projects out of the Trash, the Inbox first, among which the task open moves (step 3): a task to a normal one, an
+   * issue to an issue project (UC-62, FR-IS-06); null unread.
+   */
   choices: Project[] | null;
   /** Opens the task `id`, and reads the projects it can move to. */
   open: (id: string) => Promise<void>;
@@ -117,8 +120,8 @@ function problemOf(error: unknown): TaskFormProblem {
 }
 
 /**
- * Editing a task (UC-33): the task open from its card, its fields saved, only what changed written; moved to another
- * normal project; its subtasks and links changed; made to repeat or stopped (UC-35); deleted to the Trash. One change at a time, each refusal said under
+ * Editing a task (UC-33), or an issue (UC-62): the work item open from its card, its fields saved, only what changed
+ * written; moved to another normal project, an issue to another issue project; its subtasks and links changed; made to repeat or stopped (UC-35); deleted to the Trash. One change at a time, each refusal said under
  * its field (AF-01); read again after every sync, so what another device changed shows (AF-02), and so does its being
  * deleted there.
  */
@@ -228,7 +231,7 @@ export function createTaskEditStore({
           void projects()
             .list()
             .then((listed) => {
-              set({ choices: listed.filter((project) => project.kind === 'Normal') });
+              set({ choices: listed });
             })
             .catch(() => {
               set({ choices: null });

@@ -3,14 +3,15 @@ import type { DeletedPermanently, Notes } from '../notes/notes';
 import type { RestoredFromTrash } from '../notes/organize';
 import type { Projects } from '../projects/projects';
 import type { WorkItems } from '../projects/work-items';
-import { findTrashEntry, type TrashEntry } from './trash';
+import { findTrashEntry, TrashProjectNotNeededError, type TrashEntry } from './trash';
 
 // The vault's one Trash (UC-51, UC-52, FR-TR-02 to FR-TR-04): what the notes deleted (notes, drawings, files, folders,
 // UC-50), the projects deleted (UC-31), the tasks deleted on their own (UC-33) and the calendar's events (UC-41), listed
 // together, the latest first; an entry is found as findTrashEntry finds one, by its identifier or by where it was (a
 // project by its name, a task or an event by its title), and restored or deleted permanently by what keeps it: a project
-// by Projects, which restores its columns, views and counter with it, a task by WorkItems, which finds it its place, an
-// event by Events, anything else by Notes.
+// by Projects, which restores its columns, views and counter with it, a task or an issue by WorkItems, which finds it
+// its place, an event by Events, anything else by Notes. An issue whose issue project is in the Trash brings that project
+// back first (UC-51 AF-04); one whose project is gone for good goes into an issue project picked (AF-05).
 
 export interface VaultTrashOptions {
   notes: Pick<Notes, 'trashEntries' | 'restore' | 'deletePermanently'>;
@@ -24,6 +25,11 @@ export interface VaultTrashOptions {
 
 function byLatest(a: TrashEntry, b: TrashEntry): number {
   return b.trashedAt.getTime() - a.trashedAt.getTime() || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+}
+
+/** How an entry is restored (UC-51): `project`, the issue project an issue whose own is gone for good goes into (AF-05). */
+export interface RestoreOptions {
+  project?: string;
 }
 
 /** The Trash of the vault, its notes' and its projects' entries together (UC-51 step 1). */
@@ -41,11 +47,16 @@ export class VaultTrash {
 
   /**
    * Restores what `given` names, its identifier or where it was, in any case (UC-51 steps 2 and 3): a project under its
-   * name and key, numbered when another project took them since, else as Notes.restore does. The refusals are
-   * findTrashEntry's.
+   * name and key, numbered when another project took them since; an issue with its issue project when that is in the
+   * Trash (AF-04), or into the issue project `options.project` names when its own is gone for good (AF-05), refused as
+   * WorkItems.restoreFromTrash says; else as Notes.restore does. The refusals are findTrashEntry's, and
+   * TrashProjectNotNeededError for a project picked for an entry that goes back where it was.
    */
-  async restore(given: string): Promise<RestoredFromTrash> {
+  async restore(given: string, options: RestoreOptions = {}): Promise<RestoredFromTrash> {
     const entry = findTrashEntry(await this.trashEntries(), given);
+    if (options.project !== undefined && entry.task?.needsProject !== true) {
+      throw new TrashProjectNotNeededError();
+    }
     const events = this.options.events ?? null;
     if (entry.event !== undefined && events !== null) {
       const { trashedAt } = await events.restoreFromTrash(entry.id);
@@ -63,7 +74,12 @@ export class VaultTrash {
     }
     const workItems = this.options.workItems ?? null;
     if (entry.task !== undefined && workItems !== null) {
-      const restored = await workItems.restoreFromTrash(entry.id);
+      const own = entry.task.project;
+      const projectRestored = entry.task.withProject && own !== null && this.options.projects !== null;
+      if (projectRestored) {
+        await this.options.projects?.restoreFromTrash(own.id);
+      }
+      const restored = await workItems.restoreFromTrash(entry.id, options.project);
       const { project } = restored;
       return {
         id: entry.id,
@@ -78,6 +94,9 @@ export class VaultTrash {
           project: { id: project.id, name: project.name, key: project.key },
           column: restored.column,
           inbox: restored.inbox,
+          issue: entry.task.issue,
+          projectRestored,
+          moved: restored.moved,
         },
       };
     }

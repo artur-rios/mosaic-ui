@@ -146,7 +146,7 @@ describe('the task store', () => {
       { title: 'Fix', startDate: '2026-12-21', dueDate: '2026-12-20' },
       'startDate',
     ],
-    ['a due time', { title: 'Fix', dueDate: '2026-12-20', dueTime: '18:00' }, 'dueTime'],
+    ['a due time without a due date (UC-62)', { title: 'Fix', dueTime: '18:00' }, 'dueDate'],
   ])('given %s, when an issue is created, then it is refused under its field (UC-61)', async (_case, input, field) => {
     // Arrange
     await device.projects.create({ kind: 'Issue', name: 'Mosaic app', key: 'app' });

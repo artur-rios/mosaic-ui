@@ -1457,7 +1457,7 @@ describe('BoardScreen creating issues (UC-61)', () => {
     expect(within(numbered).queryByText('Draft — no number yet')).toBeNull();
   });
 
-  it('given the issue form, when shown, then it has labels and no due time: an issue is due on a day', async () => {
+  it('given the issue form, when shown, then it has labels and a due time, as a task has (the owner’s decision of 2026-12-12)', async () => {
     // Arrange
     await device.projects.create({ kind: 'Issue', name: 'Mosaic app', key: 'app' });
     showWithTasks('app');
@@ -1466,9 +1466,29 @@ describe('BoardScreen creating issues (UC-61)', () => {
     const form = await openIssueForm();
 
     // Assert
-    expect(within(form).queryByLabelText('Due time')).toBeNull();
+    expect(within(form).getByLabelText('Due time')).toBeTruthy();
     expect(within(form).queryByLabelText('Tags')).toBeNull();
     expect(within(form).getByLabelText('Labels')).toBeTruthy();
+  });
+
+  it('given an issue with a due time, when it is created, then it keeps it, and its card shows it', async () => {
+    // Arrange
+    await device.projects.create({ kind: 'Issue', name: 'Mosaic app', key: 'app' });
+    showWithTasks('app');
+    const form = await openIssueForm();
+
+    // Act
+    await userEvent.type(within(form).getByLabelText('Title'), 'Release 1.0');
+    fireEvent.change(within(form).getByLabelText('Due date'), { target: { value: '2026-12-20' } });
+    fireEvent.change(within(form).getByLabelText('Due time'), { target: { value: '18:00' } });
+    await userEvent.click(within(form).getByRole('button', { name: 'Create issue' }));
+
+    // Assert
+    await expect.poll(() => cardsIn('To do')).toEqual(['Release 1.0']);
+    expect(within(screen.getByRole('article', { name: 'Release 1.0' })).getByText('Due 2026-12-20 18:00')).toBeTruthy();
+    expect((await device.workItems.tasks('app')).map((issue) => [issue.kind, issue.dueTime])).toEqual([
+      ['Issue', '18:00'],
+    ]);
   });
 
   it.each([
@@ -1478,6 +1498,12 @@ describe('BoardScreen creating issues (UC-61)', () => {
       { 'Start date': '2026-12-21', 'Due date': '2026-12-20' },
       'Start date',
       'The start date is after the due date: start on the due date or before.',
+    ],
+    [
+      'a due time without a due date',
+      { 'Due time': '18:00' },
+      'Due date',
+      'A due time needs a due date: set the date it is due.',
     ],
   ])(
     'given %s, when an issue is created, then the form says why under the field, and no card is added',

@@ -23,8 +23,9 @@ const DAY_MS = 86_400_000;
  * The kinds `trashEntries` lists: the vault's files and folders. A project and its records are listed by
  * Projects.trashEntries, one entry each (UC-31), a task deleted on its own by WorkItems.trashEntries (UC-33), an event by
  * Events.trashEntries (UC-41), and the vault's Trash holds them all (VaultTrash). Other records join as their features
- * come (issues and milestones: UC-61 and UC-65), each with how its restore finds its place (AF-04, AF-05); a note's pin (UC-24) never does,
- * released with its note and purged with it.
+ * come (milestones: UC-65), each with how its restore finds its place (AF-04, AF-05); an issue is a work item, its
+ * issue project restored with it or one picked. A note's pin (UC-24) never is, released with its note and purged with
+ * it.
  */
 export const TRASH_LISTED_KINDS: ReadonlySet<string> = new Set([...VAULT_FILE_KINDS, FOLDER_KIND]);
 
@@ -36,12 +37,20 @@ export interface TrashedProject {
 }
 
 /**
- * What a task's entry of the Trash says of it (UC-33 with UC-51): the project it was in, while this device holds that
- * project's record, in the Trash or not; and whether restoring it puts it in the Inbox, as its project is gone (AF-02).
+ * What a task's or an issue's entry of the Trash says of it (UC-33 and UC-62 with UC-51): the project it was in, while
+ * this device holds that project's record, in the Trash or not; whether restoring it puts it in the Inbox, as its
+ * project is gone (AF-02), which an issue never is; and, for an issue, whether its issue project is in the Trash and
+ * comes back with it (AF-04), or gone for good, so it needs an issue project picked to go into (AF-05).
  */
 export interface TrashedTask {
   project: { id: string; name: string; key: string } | null;
   inbox: boolean;
+  /** Whether it is an issue (UC-61). */
+  issue: boolean;
+  /** An issue whose issue project is in the Trash: restoring it restores the project with it (AF-04). */
+  withProject: boolean;
+  /** An issue whose issue project is gone for good: it is restored into an issue project picked (AF-05). */
+  needsProject: boolean;
 }
 
 /**
@@ -238,6 +247,19 @@ export class TrashEntryInFolderError extends MosaicError {
     action: TrashAction = 'restore',
   ) {
     super('trash-entry-in-folder', `“${path}” went to the Trash with the folder “${folder}”: ${action} the folder.`);
+  }
+}
+
+/**
+ * A project was picked to restore an entry into, which goes back where it was: only an issue whose issue project is
+ * gone for good is restored into one picked (UC-51 AF-05).
+ */
+export class TrashProjectNotNeededError extends MosaicError {
+  constructor() {
+    super(
+      'trash-project-not-needed',
+      'That goes back where it was: only an issue whose issue project is gone for good is restored into a project picked.',
+    );
   }
 }
 

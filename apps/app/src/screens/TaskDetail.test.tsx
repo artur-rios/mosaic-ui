@@ -1,4 +1,4 @@
-import { firstOccurrence, localDate } from '@mosaic/core';
+import { changeRecord, firstOccurrence, localDate } from '@mosaic/core';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -578,10 +578,24 @@ describe('the task detail: today (UC-39)', () => {
   });
 });
 
-describe('the task detail: an issue (UC-61)', () => {
-  it('given a draft issue, when it is opened, then it says it has no number yet, and offers no project, due time or repeat', async () => {
+describe('the task detail: an issue (UC-61, UC-62)', () => {
+  /** The issue projects Mosaic app (`app`) and Mosaic web (`web`), and app#1, Fix the login, numbered as a sync would. */
+  async function numberedIssue() {
+    await device.projects.create({ kind: 'Issue', name: 'Mosaic app', key: 'app' });
+    const web = await device.projects.create({ kind: 'Issue', name: 'Mosaic web', key: 'web' });
+    const issue = await device.workItems.createIssue({ project: 'app', title: 'Fix the login', tags: ['bug'] });
+    const item = await device.engine.item(issue.id);
+    if (item === null) {
+      throw new Error('no issue');
+    }
+    await device.engine.save({ ...item, body: changeRecord(item.body, { number: 1 }, Date.now()) });
+    return { issue, web };
+  }
+
+  it('given a draft issue, when it is opened, then it says it has no number yet, and offers its labels, a due time and the issue projects, but no repeat', async () => {
     // Arrange
     await device.projects.create({ kind: 'Issue', name: 'Mosaic app', key: 'app' });
+    await device.projects.create({ kind: 'Issue', name: 'Mosaic web', key: 'web' });
     await device.workItems.createIssue({ project: 'app', title: 'Fix the login', tags: ['bug'] });
     showBoard('app');
 
@@ -591,26 +605,84 @@ describe('the task detail: an issue (UC-61)', () => {
     // Assert
     expect(within(dialog).getByRole('heading', { name: 'Edit issue' })).toBeTruthy();
     expect(within(dialog).getByText('Draft — no number yet')).toBeTruthy();
-    expect(within(dialog).queryByLabelText('Project')).toBeNull();
-    expect(within(dialog).queryByLabelText('Due time')).toBeNull();
+    expect(within(dialog).getByLabelText('Due time')).toBeTruthy();
     expect(within(dialog).queryByRole('region', { name: 'Repeat' })).toBeNull();
     expect(within(dialog).getByLabelText<HTMLInputElement>('Labels').value).toBe('bug');
+    // Only issue projects: an issue moves to another issue project (FR-IS-06), never to a normal one.
+    const picker = within(dialog).getByLabelText<HTMLSelectElement>('Project');
+    await expect
+      .poll(() =>
+        within(picker)
+          .getAllByRole('option')
+          .map((option) => option.textContent),
+      )
+      .toEqual(['Mosaic app (app)', 'Mosaic web (web)']);
+    expect(picker.value).toBe((await device.projects.get('app'))?.id);
   });
 
-  it('given an issue edited in its detail, when saved, then it keeps its kind and shows the change on its card', async () => {
+  it('given an issue edited in its detail, when saved, then it keeps its kind and number, and holds every change', async () => {
     // Arrange
-    await device.projects.create({ kind: 'Issue', name: 'Mosaic app', key: 'app' });
-    await device.workItems.createIssue({ project: 'app', title: 'Fix the login' });
+    const { issue } = await numberedIssue();
+    showBoard('app');
+    const dialog = await openTask('Fix the login');
+    expect(within(dialog).getByText('#1')).toBeTruthy();
+
+    // Act
+    const title = within(dialog).getByLabelText('Title');
+    await userEvent.clear(title);
+    await userEvent.type(title, 'Fix the login page');
+    fireEvent.change(within(dialog).getByLabelText('Due date'), { target: { value: '2026-12-20' } });
+    fireEvent.change(within(dialog).getByLabelText('Due time'), { target: { value: '18:00' } });
+    const labels = within(dialog).getByLabelText('Labels');
+    await userEvent.clear(labels);
+    await userEvent.type(labels, 'BUG, ui');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+
+    // Assert
+    await expect.poll(() => within(dialog).queryByText('Saved.')).not.toBeNull();
+    expect(await device.workItems.task(issue.id)).toMatchObject({
+      kind: 'Issue',
+      number: 1,
+      title: 'Fix the login page',
+      dueDate: '2026-12-20',
+      dueTime: '18:00',
+      tags: ['bug', 'ui'],
+    });
+  });
+
+  it('given an issue moved in its detail to another issue project, when saved, then it leaves the board, and the detail says where it is, a draft there until a sync numbers it', async () => {
+    // Arrange
+    const { issue, web } = await numberedIssue();
+    showBoard('app');
+    const dialog = await openTask('Fix the login');
+    const picker = within(dialog).getByLabelText('Project');
+    await expect.poll(() => within(picker).getAllByRole('option').length).toBe(2);
+
+    // Act
+    await userEvent.selectOptions(picker, 'Mosaic web (web)');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+
+    // Assert
+    await expect.poll(() => within(dialog).queryByText('In Mosaic web, column To do.')).not.toBeNull();
+    expect(within(dialog).getByText('Draft — no number yet')).toBeTruthy();
+    await expect.poll(() => cardsIn('To do')).toEqual([]);
+    expect(await device.workItems.task(issue.id)).toMatchObject({ projectId: web.id, number: null });
+  });
+
+  it('given an issue, when it is given a due time without a due date, then the detail says why under the field, and it is unchanged', async () => {
+    // Arrange
+    const { issue } = await numberedIssue();
     showBoard('app');
     const dialog = await openTask('Fix the login');
 
     // Act
-    fireEvent.change(within(dialog).getByLabelText('Due date'), { target: { value: '2026-12-20' } });
+    fireEvent.change(within(dialog).getByLabelText('Due time'), { target: { value: '18:00' } });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
 
     // Assert
     await expect
-      .poll(async () => (await device.workItems.tasks('app')).map((issue) => [issue.kind, issue.dueDate]))
-      .toEqual([['Issue', '2026-12-20']]);
+      .poll(() => within(dialog).queryByText('A due time needs a due date: set the date it is due.'))
+      .not.toBeNull();
+    expect(await device.workItems.task(issue.id)).toMatchObject({ dueDate: null, dueTime: null });
   });
 });

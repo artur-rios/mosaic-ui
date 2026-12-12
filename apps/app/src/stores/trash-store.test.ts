@@ -590,6 +590,9 @@ describe('createTrashStore and tasks (UC-33)', () => {
         project: expect.objectContaining({ key: 'home', name: 'Home' }) as unknown,
         column: 'To do',
         inbox: false,
+        issue: false,
+        projectRestored: false,
+        moved: false,
       },
     });
     expect(onTasksChanged).toHaveBeenCalledOnce();
@@ -627,6 +630,123 @@ describe('createTrashStore and tasks (UC-33)', () => {
     // Assert
     expect(trashStore.getState().restoredElsewhere).toEqual(['Paint the hall']);
     expect(onTasksChanged).toHaveBeenCalledOnce();
+    device.close();
+  });
+});
+
+describe('createTrashStore and issues (UC-62 with UC-51 AF-04, AF-05)', () => {
+  /**
+   * A device with the issue projects Mosaic app and Mosaic web, and the issue Fix the login of Mosaic app deleted, then
+   * Mosaic app deleted too; `gone`, deleted permanently.
+   */
+  async function withIssue(gone: boolean) {
+    const device = await projectsDevice();
+    await device.makeInbox();
+    const app = await device.projects.create({ kind: 'Issue', name: 'Mosaic app', key: 'app' });
+    const web = await device.projects.create({ kind: 'Issue', name: 'Mosaic web', key: 'web' });
+    const issue = await device.workItems.createIssue({ project: 'app', title: 'Fix the login' });
+    await device.workItems.deleteTask(issue.id);
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    await device.projects.delete('app');
+    if (gone) {
+      await device.projects.deleteFromTrash(app.id);
+    }
+    return { device, app, web, issue };
+  }
+
+  function trashOf(device: Awaited<ReturnType<typeof projectsDevice>>, options: Partial<TrashStoreOptions> = {}) {
+    return createTrashStore({
+      notes: () => device.notes,
+      projects: () => device.projects,
+      workItems: () => device.workItems,
+      sync: null,
+      ...options,
+    });
+  }
+
+  it('given an issue whose project is in the Trash, when restored, then the project comes back with it, and the projects and tasks are told (AF-04)', async () => {
+    // Arrange
+    const { device, app, issue } = await withIssue(false);
+    const onTasksChanged = vi.fn();
+    const onProjectsChanged = vi.fn();
+    const trashStore = trashOf(device, { onTasksChanged, onProjectsChanged });
+    await trashStore.getState().load();
+
+    // Act
+    const restored = await trashStore.getState().restore(issue.id);
+
+    // Assert
+    expect(restored).toBe(true);
+    expect(trashStore.getState().restored?.task).toMatchObject({
+      project: { id: app.id, key: 'app' },
+      issue: true,
+      projectRestored: true,
+      moved: false,
+    });
+    expect(onTasksChanged).toHaveBeenCalledOnce();
+    expect(onProjectsChanged).toHaveBeenCalledOnce();
+    expect(await device.projects.get('app')).not.toBeNull();
+    expect(trashStore.getState().entries).toEqual([]);
+    device.close();
+  });
+
+  it('given an issue whose project is gone for good, when restored, then it asks for an issue project, and restores it into the one picked (AF-05)', async () => {
+    // Arrange
+    const { device, web, issue } = await withIssue(true);
+    const trashStore = trashOf(device);
+    await trashStore.getState().load();
+
+    // Act
+    const asked = await trashStore.getState().restore(issue.id);
+    const picking = trashStore.getState().picking;
+    const restored = await trashStore.getState().restore(issue.id, 'web');
+
+    // Assert
+    expect(asked).toBe(false);
+    expect(picking).toEqual({
+      id: issue.id,
+      path: 'Fix the login',
+      choices: [{ id: web.id, key: 'web', name: 'Mosaic web' }],
+    });
+    expect(restored).toBe(true);
+    expect(trashStore.getState().picking).toBeNull();
+    expect(trashStore.getState().restored?.task).toMatchObject({ project: { key: 'web' }, moved: true });
+    expect(await device.workItems.task(issue.id)).toMatchObject({ projectId: web.id, number: null });
+    device.close();
+  });
+
+  it('given an issue whose project is gone for good being picked for, when cancelled, then nothing is restored', async () => {
+    // Arrange
+    const { device, issue } = await withIssue(true);
+    const trashStore = trashOf(device);
+    await trashStore.getState().load();
+    await trashStore.getState().restore(issue.id);
+
+    // Act
+    trashStore.getState().cancelPicking();
+
+    // Assert
+    expect(trashStore.getState().picking).toBeNull();
+    expect((await device.workItems.trashEntries()).map((entry) => entry.id)).toEqual([issue.id]);
+    device.close();
+  });
+
+  it('given an issue whose project is gone for good and no issue project left, when restored, then it says so and restores nothing (AF-05)', async () => {
+    // Arrange
+    const { device, web, issue } = await withIssue(true);
+    await device.projects.delete('web');
+    await device.projects.deleteFromTrash(web.id);
+    const trashStore = trashOf(device);
+    await trashStore.getState().load();
+
+    // Act
+    const restored = await trashStore.getState().restore(issue.id);
+
+    // Assert
+    expect(restored).toBe(false);
+    expect(trashStore.getState().picking).toBeNull();
+    expect(trashStore.getState().restoreProblem).toEqual({ kind: 'no-issue-project' });
+    expect((await device.workItems.trashEntries()).map((entry) => entry.id)).toEqual([issue.id]);
     device.close();
   });
 });

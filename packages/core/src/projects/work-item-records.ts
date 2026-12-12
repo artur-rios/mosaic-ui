@@ -34,6 +34,11 @@ import { readRecurrence, type Recurrence } from './recurrence';
 //                 and not synced yet, then the number its project's issue counter gave it on its first sync. Moved to
 //                 another issue project, an issue is a draft again, and gets a number there on its next sync (FR-IS-06).
 //                 Only an issue has the field; a task's record never holds it
+//   numberedIn    the project an issue's number was given in, written with the number by the sync that gives it
+//                 (UC-62): a number is the issue's only in that project. Two devices that moved an issue to two projects
+//                 before syncing can leave the merge one's project and the other's number, a number of another project:
+//                 the issue is then read as a draft, and numbered again in its project before it is uploaded. Absent, or
+//                 null, in a record numbered before issues moved: its number is its project's
 //
 // What a device adds or takes away of a list, on two devices at once, must survive the merge, so each entry of its lists
 // is a field of its own rather than one field holding the list:
@@ -230,7 +235,12 @@ export function readWorkItemRecord(body: Uint8Array): WorkItemRecord | null {
     }
   }
   subtasks.sort((a, b) => a.position - b.position || byText(a.id, b.id));
-  const { estimate, completedAt, number } = values;
+  const { estimate, completedAt, number, numberedIn } = values;
+  const numbered =
+    kind === 'Issue' &&
+    Number.isSafeInteger(number) &&
+    (number as number) >= 1 &&
+    (!isText(numberedIn) || numberedIn === project);
   return {
     kind: kind as WorkItemKind,
     project,
@@ -250,6 +260,6 @@ export function readWorkItemRecord(body: Uint8Array): WorkItemRecord | null {
     recurrence: kind === 'Task' ? readRecurrence(values.recurrence) : null,
     plannedFor: textOrNull(values.plannedFor),
     scheduledFor: textOrNull(values.scheduledFor),
-    number: kind === 'Issue' && Number.isSafeInteger(number) && (number as number) >= 1 ? (number as number) : null,
+    number: numbered ? (number as number) : null,
   };
 }

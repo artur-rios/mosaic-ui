@@ -1,6 +1,7 @@
 import {
   EVENT_KIND,
   findTrashEntry,
+  IssueProjectNeededError,
   MosaicError,
   PROJECT_KIND,
   TRASH_LISTED_KINDS,
@@ -41,12 +42,17 @@ export interface TrashReportProject {
 }
 
 /**
- * What an entry of a task deleted on its own (UC-33) says of it: the project it was in, while this device holds it, and
- * whether restoring it puts it in the Inbox, its project being gone (UC-51 AF-02).
+ * What an entry of a task or an issue deleted on its own (UC-33, UC-62) says of it: the project it was in, while this
+ * device holds it; whether restoring a task puts it in the Inbox, its project being gone (UC-51 AF-02); and for an
+ * issue, whether its issue project is in the Trash, restored with it (AF-04), or gone for good, so `mosaic trash
+ * restore` needs `--project` (AF-05).
  */
 export interface TrashReportTask {
   project: { id: string; key: string; name: string } | null;
   inbox: boolean;
+  issue: boolean;
+  withProject: boolean;
+  needsProject: boolean;
 }
 
 export interface TrashReportEntry {
@@ -94,10 +100,20 @@ export interface TrashRestoredReport {
    */
   project?: { kind: ProjectKindOption; key: string; fromKey: string };
   /**
-   * Set for a task (UC-33): the project and column it is in now, and whether that is the Inbox because its own project
-   * is gone (AF-02); `from` and `path` are its title.
+   * Set for a task or an issue (UC-33, UC-62): the project and column it is in now, and whether that is the Inbox
+   * because a task's own project is gone (AF-02); for an issue, whether its issue project came back with it (AF-04) or
+   * it went into the one `--project` named (AF-05), and its reference now, `app#12`, null while it is a draft, and for a
+   * task. `from` and `path` are its title.
    */
-  task?: { project: { id: string; key: string; name: string }; column: string; inbox: boolean };
+  task?: {
+    project: { id: string; key: string; name: string };
+    column: string;
+    inbox: boolean;
+    issue: boolean;
+    projectRestored: boolean;
+    moved: boolean;
+    reference: string | null;
+  };
   /** Set for an event (UC-41): its first day and time, and whether it repeats; `from` and `path` are its title. */
   event?: TrashedEvent;
   /** Whether the sync after it uploaded the restoring; else it waits on this device for the next one. */
@@ -136,6 +152,19 @@ export interface DeleteFromTrashOptions {
   yes?: boolean;
   /** False with --no-input: nobody is asked, so --yes is needed. */
   input: boolean;
+}
+
+/**
+ * An issue whose issue project is gone for good is restored into another (UC-51 AF-05): the CLI never asks for it, so
+ * it fails naming the option (FR-CL-10).
+ */
+export class IssueProjectOptionNeededError extends MosaicError {
+  constructor() {
+    super(
+      'issue-project-needed',
+      'Its issue project is gone for good: pass --project <issue-project-key> to restore it into another issue project.',
+    );
+  }
 }
 
 /** The person asked answered no: nothing was deleted. */
@@ -272,17 +301,24 @@ export async function listTrash(services: Services, warn: Warn, options: ListTra
  * `mosaic trash restore` (UC-51 steps 2 and 3, FR-TR-03, FR-CL-02): the entry `entry` names, by its identifier or where
  * it was, back in the vault folder, its folders made again, a folder with everything deleted with it, a file whose name
  * is taken with a numbered one (AF-01), a project with its board, under a numbered name or key when another project took
- * them since (UC-31); then one sync uploads it, and every device moves it back. An agent device is refused.
+ * them since (UC-31), a task or an issue to its place; an issue whose issue project is in the Trash with that project
+ * (AF-04), one whose project is gone for good into the issue project `project` names (AF-05), which it fails without,
+ * naming --project (FR-CL-10). Then one sync uploads it, numbering such an issue there, and every device moves it back.
+ * An agent device is refused.
  */
 export async function restoreFromTrash(
   services: Services,
   warn: Warn,
-  options: { entry: string },
+  options: { entry: string; project?: string },
 ): Promise<TrashRestoredReport> {
   const opened = await openSync(services, warn, 'sync the Trash');
   try {
     await requireVault(opened.storage, ACTION);
-    const restored = await trashOver(opened).restore(options.entry);
+    const restored = await trashOver(opened)
+      .restore(options.entry, options.project === undefined ? {} : { project: options.project })
+      .catch((error: unknown) => {
+        throw error instanceof IssueProjectNeededError ? new IssueProjectOptionNeededError() : error;
+      });
     const subject =
       restored.project !== undefined
         ? 'project'
@@ -293,6 +329,14 @@ export async function restoreFromTrash(
             : restored.kind === 'folder'
               ? 'folder'
               : 'note';
+    const synced = await uploaded(opened.engine, warn, 'restored', subject);
+    let task: TrashRestoredReport['task'];
+    if (restored.task !== undefined) {
+      // The sync just now numbered an issue restored into another issue project (AF-05): its reference says so.
+      const now = restored.task.issue ? await vaultProjectsOver(opened).workItems.task(restored.id) : null;
+      const number = now?.number ?? null;
+      task = { ...restored.task, reference: number === null ? null : `${restored.task.project.key}#${String(number)}` };
+    }
     return {
       id: restored.id,
       kind: restored.kind,
@@ -301,6 +345,7 @@ export async function restoreFromTrash(
       files: restored.files,
       folders: restored.folders,
       renamed: restored.renamed,
+      ...(task === undefined ? {} : { task }),
       ...(restored.project === undefined
         ? {}
         : {
@@ -310,9 +355,8 @@ export async function restoreFromTrash(
               fromKey: restored.project.fromKey,
             },
           }),
-      ...(restored.task === undefined ? {} : { task: restored.task }),
       ...(restored.event === undefined ? {} : { event: restored.event }),
-      synced: await uploaded(opened.engine, warn, 'restored', subject),
+      synced,
     };
   } finally {
     opened.close();
@@ -469,9 +513,19 @@ function eventKindOf(event: TrashedEvent): string {
   return event.repeats ? `${when}, repeating` : when;
 }
 
-/** A task's entry in words: the project it was in, and where restoring puts it when that is gone (AF-02). */
+/**
+ * A task's or an issue's entry in words: the project it was in, and where restoring puts it when that is gone: a task
+ * in the Inbox (AF-02), an issue with its project from the Trash (AF-04) or into the one --project names (AF-05).
+ */
 function taskKindOf(task: TrashReportTask): string {
-  const project = task.project === null ? 'task' : `task in ${task.project.name}, key ${task.project.key}`;
+  const noun = task.issue ? 'issue' : 'task';
+  const project = task.project === null ? noun : `${noun} in ${task.project.name}, key ${task.project.key}`;
+  if (task.needsProject) {
+    return `${project}, its issue project gone: restore it with --project <issue-project-key>`;
+  }
+  if (task.withProject) {
+    return `${project}, restored with its project`;
+  }
   return task.inbox ? `${project}, restored to the Inbox` : project;
 }
 
@@ -479,6 +533,20 @@ export function formatTrashRestored(report: TrashRestoredReport): string {
   const uploadedIt = report.synced ? ' and uploaded the change' : '';
   if (report.event !== undefined) {
     return `Restored the event ${report.path}${uploadedIt}: it is back on the calendar.`;
+  }
+  if (report.task?.issue === true) {
+    const { project, column, projectRestored, moved, reference } = report.task;
+    const where = `to ${project.name} (key ${project.key}), column ${column}`;
+    const uploadedChange = report.synced ? ', and uploaded the change' : '';
+    if (moved) {
+      const now =
+        reference === null
+          ? 'it is a draft there with no number yet, numbered at the next sync (`mosaic sync`)'
+          : `it is ${reference} there now`;
+      return `Restored the issue ${report.path} ${where}, as its issue project is gone: ${now}${uploadedChange}.`;
+    }
+    const named = reference === null ? '' : `, ${reference},`;
+    return `Restored the issue ${report.path}${named} ${where}${projectRestored ? ', with its project from the Trash' : ''}${uploadedChange}.`;
   }
   if (report.task !== undefined) {
     const { project, column, inbox } = report.task;
