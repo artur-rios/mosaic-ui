@@ -179,11 +179,6 @@ async function tabTo(page: Page, target: Locator) {
   throw new Error('Tab never reached it.');
 }
 
-/** The name of what has the focus. */
-function focused(page: Page): Promise<string | null> {
-  return page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? null);
-}
-
 test('given a roadmap, when its bar, a bar’s end, a point’s start handle and an undated item are dragged and it is zoomed, then the work items hold their new dates on both devices, the start never after the due date, and the zoom is kept (steps 1 to 3, AF-01, AF-02)', async ({
   page,
   browser,
@@ -324,7 +319,7 @@ test('given an issue project’s roadmap, when its marker and issues are moved a
 
   // Act: into the timeline by Tab, the marker a day on.
   await tabTo(page, timeline(page));
-  expect(await focused(page)).toBe('Milestone Alpha: due Mar 29, 2030');
+  await expect(item(page, 'Milestone Alpha: due Mar 29, 2030')).toBeFocused();
   await page.keyboard.press('ArrowRight');
 
   // Assert
@@ -338,7 +333,7 @@ test('given an issue project’s roadmap, when its marker and issues are moved a
 
   // Assert
   await expect(said(page)).toHaveText('#1 Login: Mar 26, 2030 to Mar 27, 2030.', LIVE);
-  expect(await focused(page)).toBe('#1 Login: Mar 26, 2030 to Mar 27, 2030');
+  await expect(item(page, '#1 Login: Mar 26, 2030 to Mar 27, 2030')).toBeFocused();
 
   // Act: its due end moved back with Alt and Shift, twice: the second would pass its start (AF-01).
   await page.keyboard.press('Alt+Shift+ArrowLeft');
