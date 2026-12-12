@@ -796,7 +796,13 @@ describe('deleting a task to the Trash (UC-50 for a task, FR-TR-01)', () => {
         files: [],
         folders: [],
         items: [{ itemId: task.id, kind: WORK_ITEM_KIND, path: 'Call' }],
-        task: { project: { id: home.id, name: 'Home', key: 'home' }, inbox: false },
+        task: {
+          project: { id: home.id, name: 'Home', key: 'home' },
+          inbox: false,
+          issue: false,
+          withProject: false,
+          needsProject: false,
+        },
       },
     ]);
   });
@@ -1025,7 +1031,7 @@ describe('restoring a task from the Trash (UC-51 for a task, FR-TR-03)', () => {
     await laptop.engine.sync();
 
     // Assert
-    expect(listed?.task).toEqual({ project: null, inbox: true });
+    expect(listed?.task).toEqual({ project: null, inbox: true, issue: false, withProject: false, needsProject: false });
     expect(await boardOf(laptop, 'inbox')).toEqual({ 'To do': ['Call'], Doing: [], Done: [] });
   });
 

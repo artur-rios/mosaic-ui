@@ -9,6 +9,8 @@ import { RemoteUnavailableError } from '../remotes/errors';
 import { readFieldRecord } from '../sync/field-merge';
 import { SyncEngine } from '../sync/sync-engine';
 import { storedKeyRing } from '../sync/sync-sources';
+import { TrashProjectNotNeededError } from '../trash/trash';
+import { VaultTrash } from '../trash/vault-trash';
 import { RecordStoreSyncItems } from '../sync/sync-items';
 import { FakeClock } from '../testing/fake-clock';
 import { createMemoryRecordStore } from '../testing/memory-record-store';
@@ -35,7 +37,10 @@ import { Projects } from './projects';
 import {
   IssueAmbiguousError,
   IssueNotFoundError,
+  IssueProjectInTrashError,
+  IssueProjectNeededError,
   IssueProjectNotIssueError,
+  NoIssueProjectError,
   TaskDueDateRequiredError,
   TaskProjectNotNormalError,
   TaskStartAfterDueError,
@@ -50,7 +55,9 @@ import { WorkItems, type EditTask, type Task } from './work-items';
 // (the owner's decision of 2026-12-12) and its refusals (AF-01); the history entry of each kind of change (step 2); the
 // move to another issue project, a draft there numbered on its next sync, its old number never given again (step 3),
 // online, offline and as other devices see it meanwhile; two devices changing it at once, a move among the changes
-// (AF-03); finding it by its reference, `app#12`; and agent devices (AF-04, §7). The milestone is UC-65's.
+// (AF-03); finding it by its reference, `app#12`; and agent devices (AF-04, §7). The milestone is UC-65's. With them,
+// restoring an issue from the Trash whose issue project is in the Trash, which comes back with it, or gone for good,
+// when it goes into an issue project picked (UC-51 AF-04, AF-05, FR-TR-03): never into the Inbox.
 
 const closers: (() => void)[] = [];
 
@@ -973,5 +980,190 @@ describe('issues edited on an agent device (UC-62 AF-04, §7)', () => {
     // Assert
     expect(await issueOn(laptop, issue.id)).toMatchObject({ projectId: ops, number: 1 });
     expect((await laptop.items.get(issue.id))?.rejection).toBe('agent-outside-projects');
+  });
+});
+
+describe('restoring an issue whose project is in the Trash or gone (UC-51 AF-04, AF-05, FR-TR-03)', () => {
+  function trashOf(on: Device): VaultTrash {
+    return new VaultTrash({ notes: on.notes, projects: on.projects, workItems: on.workItems });
+  }
+
+  /** The setting up with the issue deleted on its own, then its project Mosaic app deleted, synced. */
+  async function issueAndProjectDeleted() {
+    const set = await twoDevices();
+    const { clock, laptop, issue } = set;
+    await laptop.workItems.deleteTask(issue.id);
+    clock.advance(1_000);
+    await laptop.projects.delete('app');
+    await laptop.engine.sync();
+    clock.advance(1_000);
+    return set;
+  }
+
+  /** The setting up with the issue deleted on its own, then its project Mosaic app deleted permanently, synced. */
+  async function projectGone() {
+    const set = await issueAndProjectDeleted();
+    await set.laptop.projects.deleteFromTrash(set.app.id);
+    await set.laptop.engine.sync();
+    set.clock.advance(1_000);
+    return set;
+  }
+
+  it('given an issue whose project is in the Trash, when the Trash is listed, then its entry says the project comes back with it, not the Inbox', async () => {
+    // Arrange
+    const { laptop, app, issue } = await issueAndProjectDeleted();
+
+    // Act
+    const entry = (await trashOf(laptop).trashEntries()).find((each) => each.id === issue.id);
+
+    // Assert
+    expect(entry?.task).toEqual({
+      project: { id: app.id, name: 'Mosaic app', key: 'app' },
+      inbox: false,
+      issue: true,
+      withProject: true,
+      needsProject: false,
+    });
+  });
+
+  it('given an issue whose project is in the Trash, when it is restored, then its project comes back with its board, and the issue is in it with its number, on both devices (AF-04)', async () => {
+    // Arrange
+    const { laptop, phone, app, issue } = await issueAndProjectDeleted();
+    const trash = trashOf(laptop);
+
+    // Act
+    const restored = await trash.restore(issue.id);
+    await laptop.engine.sync();
+    await phone.engine.sync();
+
+    // Assert
+    expect(restored.task).toEqual({
+      project: { id: app.id, name: 'Mosaic app', key: 'app' },
+      column: 'To do',
+      inbox: false,
+      issue: true,
+      projectRestored: true,
+      moved: false,
+    });
+    for (const on of [laptop, phone]) {
+      expect(await on.projects.get('app')).toMatchObject({ id: app.id, kind: 'Issue' });
+      expect(await boardOf(on, 'app')).toEqual({ 'To do': ['Fix the login'], Doing: [], Closed: [] });
+      expect(await issueOn(on, issue.id)).toMatchObject({ projectId: app.id, number: 1 });
+    }
+    expect((await trash.trashEntries()).map((entry) => entry.id)).toEqual([]);
+  });
+
+  it('given an issue whose project is in the Trash, when the work items restore it on their own, then it is refused: never into the Inbox', async () => {
+    // Arrange
+    const { laptop, issue } = await issueAndProjectDeleted();
+
+    // Act
+    const restoring = laptop.workItems.restoreFromTrash(issue.id);
+
+    // Assert
+    await expect(restoring).rejects.toBeInstanceOf(IssueProjectInTrashError);
+    expect((await laptop.items.get(issue.id))?.trashedAt).not.toBeNull();
+  });
+
+  it('given an issue whose project is gone for good, when the Trash is listed, then its entry says it needs an issue project', async () => {
+    // Arrange
+    const { laptop, issue } = await projectGone();
+
+    // Act
+    const entry = (await trashOf(laptop).trashEntries()).find((each) => each.id === issue.id);
+
+    // Assert
+    expect(entry?.task).toMatchObject({ inbox: false, issue: true, withProject: false, needsProject: true });
+  });
+
+  it.each([
+    ['no project', undefined, IssueProjectNeededError, 'issue-project-needed'],
+    ['a normal project', 'home', IssueProjectNotIssueError, 'issue-project-not-issue'],
+    ['a project not there', 'nope', ProjectNotFoundError, 'project-not-found'],
+  ])(
+    'given an issue whose project is gone for good, when it is restored into %s, then it is refused and stays in the Trash (AF-05)',
+    async (_case, project, refusal, code) => {
+      // Arrange
+      const { laptop, issue } = await projectGone();
+
+      // Act
+      const restoring = trashOf(laptop).restore(issue.id, project === undefined ? {} : { project });
+
+      // Assert
+      await expect(restoring).rejects.toBeInstanceOf(refusal);
+      await expect(restoring).rejects.toMatchObject({ code });
+      expect((await laptop.items.get(issue.id))?.trashedAt).not.toBeNull();
+    },
+  );
+
+  it('given a closed issue whose project is gone for good, when it is restored into another issue project, then it is open at the end of its first column, a draft numbered there by the next sync, under its key, on both devices (AF-05)', async () => {
+    // Arrange
+    const set = await twoDevices();
+    const { clock, laptop, phone, app, web, issue } = set;
+    const there = await laptop.workItems.createIssue({ project: 'web', title: 'Add dark mode' });
+    await laptop.workItems.completeTask(issue.id);
+    await laptop.workItems.deleteTask(issue.id);
+    clock.advance(1_000);
+    await laptop.projects.delete('app');
+    await laptop.projects.deleteFromTrash(app.id);
+    await laptop.engine.sync();
+    clock.advance(1_000);
+
+    // Act
+    const restored = await trashOf(laptop).restore(issue.id, { project: 'web' });
+    const draft = await issueOn(laptop, issue.id);
+    await laptop.engine.sync();
+    await phone.engine.sync();
+
+    // Assert
+    expect(restored.task).toEqual({
+      project: { id: web.id, name: 'Mosaic web', key: 'web' },
+      column: 'To do',
+      inbox: false,
+      issue: true,
+      projectRestored: false,
+      moved: true,
+    });
+    expect(draft).toMatchObject({ projectId: web.id, number: null, completedAt: null });
+    for (const on of [laptop, phone]) {
+      expect(await boardOf(on, 'web')).toEqual({ 'To do': ['Add dark mode', 'Fix the login'], Doing: [], Closed: [] });
+      expect(await issueOn(on, issue.id)).toMatchObject({ projectId: web.id, number: 2 });
+    }
+    expect((await issueOn(laptop, there.id)).number).toBe(1);
+    expect((await laptop.items.get(issue.id))?.contentKeyId).toBe(web.contentKeyId);
+  });
+
+  it('given an issue whose project is gone for good and no issue project left, when it is restored, then it says so and restores nothing (AF-05)', async () => {
+    // Arrange
+    const { laptop, web, issue } = await projectGone();
+    await laptop.projects.delete('web');
+    await laptop.projects.deleteFromTrash(web.id);
+    const trash = trashOf(laptop);
+
+    // Act
+    const unasked = trash.restore(issue.id);
+    const asked = trash.restore(issue.id, { project: 'home' });
+
+    // Assert
+    for (const restoring of [unasked, asked]) {
+      await expect(restoring).rejects.toBeInstanceOf(NoIssueProjectError);
+      await expect(restoring).rejects.toMatchObject({ code: 'no-issue-project' });
+    }
+    expect((await laptop.items.get(issue.id))?.trashedAt).not.toBeNull();
+  });
+
+  it('given an entry that goes back where it was, when it is restored into a project picked, then it is refused and stays in the Trash', async () => {
+    // Arrange
+    const { laptop, issue } = await setUp();
+    await laptop.workItems.deleteTask(issue.id);
+    const trash = trashOf(laptop);
+
+    // Act
+    const restoring = trash.restore(issue.id, { project: 'web' });
+
+    // Assert
+    await expect(restoring).rejects.toBeInstanceOf(TrashProjectNotNeededError);
+    await expect(restoring).rejects.toMatchObject({ code: 'trash-project-not-needed' });
+    expect((await laptop.items.get(issue.id))?.trashedAt).not.toBeNull();
   });
 });

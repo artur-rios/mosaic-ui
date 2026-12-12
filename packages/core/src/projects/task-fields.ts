@@ -133,6 +133,41 @@ export class IssueProjectNotIssueError extends TaskFieldError {
   }
 }
 
+/**
+ * UC-51 AF-05: the issue's issue project is gone for good, so it is restored into an issue project picked (FR-TR-03),
+ * never the Inbox.
+ */
+export class IssueProjectNeededError extends TaskFieldError {
+  constructor() {
+    super(
+      'issue-project-needed',
+      'Its issue project is gone for good: pick an issue project to restore it into.',
+      'project',
+    );
+  }
+}
+
+/** UC-51 AF-05: the issue's issue project is gone for good, and the vault has no other issue project to take it. */
+export class NoIssueProjectError extends TaskFieldError {
+  constructor() {
+    super(
+      'no-issue-project',
+      'Its issue project is gone for good, and there is no other issue project to restore it into: create one first.',
+      'project',
+    );
+  }
+}
+
+/**
+ * UC-51 AF-04: the issue's issue project is in the Trash, and comes back with it (VaultTrash.restore): the work items
+ * alone never restore it, as that would put it in the Inbox.
+ */
+export class IssueProjectInTrashError extends TaskFieldError {
+  constructor() {
+    super('issue-project-in-trash', 'Its issue project is in the Trash: restore it from the Trash with it.', 'project');
+  }
+}
+
 /** No project was picked, and the vault has no Inbox on this device yet (FR-PJ-03): it comes with the next sync. */
 export class TaskInboxNotFoundError extends TaskFieldError {
   constructor() {

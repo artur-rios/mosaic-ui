@@ -118,10 +118,19 @@ export interface RestoredFromTrash {
    */
   project?: { kind: ProjectKind; key: string; fromKey: string };
   /**
-   * Set for a task restored (UC-33 with UC-51): the project and the column it is in now, and whether that is the Inbox
-   * because its own project is gone (AF-02); `from` and `path` are its title.
+   * Set for a task or an issue restored (UC-33 and UC-62 with UC-51): the project and the column it is in now, whether
+   * that is the Inbox because its own project is gone (AF-02); for an issue, whether its issue project came back with it
+   * from the Trash (AF-04) or it went into an issue project picked, its own gone for good (AF-05), a draft there until
+   * the next sync numbers it. `from` and `path` are its title.
    */
-  task?: { project: { id: string; name: string; key: string }; column: string; inbox: boolean };
+  task?: {
+    project: { id: string; name: string; key: string };
+    column: string;
+    inbox: boolean;
+    issue: boolean;
+    projectRestored: boolean;
+    moved: boolean;
+  };
   /** Set for an event restored (UC-41 with UC-51): its first day and time, and whether it repeats; `path` is its title. */
   event?: TrashedEvent;
 }
