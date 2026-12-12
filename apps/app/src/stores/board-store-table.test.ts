@@ -245,3 +245,102 @@ describe('the board store and a table cell edited (UC-67 steps 2 and 3)', () => 
     ]);
   });
 });
+
+describe('the board store and a table state cell (UC-67, UC-34 AF-01 and AF-02, UC-63)', () => {
+  it('given a task ticked in its state cell, when saved, then it is done in the last column, said as the board says it', async () => {
+    // Arrange
+    const paint = await home();
+    const changed = vi.fn();
+    const store = storeOf(changed);
+    await store.getState().open('home');
+    const last = store.getState().board?.columns.at(-1);
+
+    // Act
+    const saved = await store.getState().editCell(paint.id, 'state', { done: true });
+
+    // Assert
+    expect(saved).toBe(true);
+    expect(await device.workItems.task(paint.id)).toMatchObject({ done: true, columnId: last?.id });
+    expect(store.getState().taskMoved).toMatchObject({ title: 'Paint', columnName: 'Done', state: 'done' });
+    expect(changed).toHaveBeenCalledTimes(1);
+  });
+
+  it('given a done task unticked in its state cell, when saved, then it is open again in the first column', async () => {
+    // Arrange
+    const paint = await home();
+    await device.workItems.completeTask(paint.id);
+    const store = storeOf();
+    await store.getState().open('home');
+    const first = store.getState().board?.columns[0];
+
+    // Act
+    await store.getState().editCell(paint.id, 'state', { done: false });
+
+    // Assert
+    expect(await device.workItems.task(paint.id)).toMatchObject({ done: false, columnId: first?.id });
+    expect(store.getState().taskMoved).toMatchObject({ columnName: 'To do', state: 'reopened' });
+  });
+
+  it('given an open issue closed as not planned in its state cell, when saved, then it is closed so in the last column', async () => {
+    // Arrange
+    await device.projects.create({ kind: 'Issue', name: 'Mosaic app', key: 'app' });
+    const issue = await device.workItems.createIssue({ project: 'app', title: 'Fix the login' });
+    const store = storeOf();
+    await store.getState().open('app');
+
+    // Act
+    await store.getState().editCell(issue.id, 'state', { close: 'NotPlanned' });
+
+    // Assert
+    expect(await device.workItems.task(issue.id)).toMatchObject({ done: true, closeReason: 'NotPlanned' });
+    expect(store.getState().taskMoved).toMatchObject({ state: 'done', closeReason: 'NotPlanned' });
+  });
+
+  it('given a closed issue, when its reason is changed, then it stays closed in its place with the new reason, said', async () => {
+    // Arrange
+    await device.projects.create({ kind: 'Issue', name: 'Mosaic app', key: 'app' });
+    const issue = await device.workItems.createIssue({ project: 'app', title: 'Fix the login' });
+    await device.workItems.closeIssue(issue.id, 'Completed');
+    const store = storeOf();
+    await store.getState().open('app');
+
+    // Act
+    await store.getState().editCell(issue.id, 'state', { close: 'NotPlanned' });
+
+    // Assert
+    expect(await device.workItems.task(issue.id)).toMatchObject({ done: true, closeReason: 'NotPlanned' });
+    expect(store.getState().taskMoved).toMatchObject({ state: 'reason', closeReason: 'NotPlanned' });
+  });
+
+  it('given a closed issue, when reopened in its state cell, then it is open in the first column, its reason cleared', async () => {
+    // Arrange
+    await device.projects.create({ kind: 'Issue', name: 'Mosaic app', key: 'app' });
+    const issue = await device.workItems.createIssue({ project: 'app', title: 'Fix the login' });
+    await device.workItems.closeIssue(issue.id, 'Completed');
+    const store = storeOf();
+    await store.getState().open('app');
+
+    // Act
+    await store.getState().editCell(issue.id, 'state', { close: null });
+
+    // Assert
+    expect(await device.workItems.task(issue.id)).toMatchObject({ done: false, closeReason: null });
+    expect(store.getState().taskMoved).toMatchObject({ columnName: 'To do', state: 'reopened' });
+  });
+
+  it('given a task’s state cell given an issue’s closing, when saved, then the state cell says why, not the board', async () => {
+    // Arrange
+    const paint = await home();
+    const store = storeOf();
+    await store.getState().open('home');
+
+    // Act
+    const saved = await store.getState().editCell(paint.id, 'state', { close: 'Completed' });
+
+    // Assert
+    expect(saved).toBe(false);
+    expect(store.getState().cellProblem).toMatchObject({ taskId: paint.id, field: 'state' });
+    expect(store.getState().moveProblem).toBeNull();
+    expect((await device.workItems.task(paint.id))?.done).toBe(false);
+  });
+});

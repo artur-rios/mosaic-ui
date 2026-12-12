@@ -47,6 +47,9 @@ function movedText(moved: TaskMoved): string {
     moved.closeReason === null
       ? 'It is done.'
       : `It is closed as ${moved.closeReason === 'NotPlanned' ? 'not planned' : 'completed'}.`;
+  if (moved.state === 'reason') {
+    return `“${moved.title}” is closed as ${moved.closeReason === 'NotPlanned' ? 'not planned' : 'completed'} now.`;
+  }
   return moved.state === 'done'
     ? `${where} ${done}${next}`
     : moved.state === 'reopened'

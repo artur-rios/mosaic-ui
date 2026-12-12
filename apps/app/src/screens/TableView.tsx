@@ -4,6 +4,7 @@ import {
   TABLE_FIELDS,
   type ArrangedView,
   type BoardColumn,
+  type CloseReason,
   type DateRange,
   type Project,
   type ProjectView,
@@ -28,6 +29,7 @@ import type { StoreApi } from 'zustand/vanilla';
 
 import type { BoardState, CellChange, MilestoneOption } from '../stores/board-store';
 import { changesOf, fieldsOf, type Fields } from './TaskDetail';
+import { issueStateText } from './TaskForm';
 
 // A table view at work (UC-67): its columns picked and ordered (step 1, FR-VW-05), and its work items' fields edited in
 // their cells (steps 2 and 3, FR-VW-06), each edit the very one the work item's detail makes, or, its column, the very
@@ -76,18 +78,24 @@ export function headerOffers(field: TableField, kind: Project['kind']): { sort: 
 
 /**
  * Whether the cell of `task` for `field` is edited in place (step 2): its title, dates, column, tags (an issue's labels)
- * and estimate, and an issue's milestone; its number and state are read only, its state following its column.
+ * and estimate, and an issue's milestone and state (open, or closed and why: UC-63); a task's state is its Done box
+ * instead (UC-34 AF-01, AF-02), and its number read only.
  */
 export function isEditable(field: TableField, task: Task): boolean {
   switch (field) {
     case 'number':
-    case 'state':
       return false;
+    case 'state':
     case 'milestone':
       return task.kind === 'Issue';
     default:
       return true;
   }
+}
+
+/** Whether the cell of `task` for `field` changes nothing: its number, and a task's milestone. */
+export function isReadOnly(field: TableField, task: Task): boolean {
+  return field === 'number' || (field === 'milestone' && task.kind !== 'Issue');
 }
 
 /** A table's cell of `task` for `field`: `-` for none; a due date with its time when it has one. */
@@ -98,7 +106,7 @@ export function cellText(task: Task, field: TableField, project: Project, column
     case 'number':
       return task.number === null ? (task.kind === 'Issue' ? 'Draft' : '-') : `${project.key}#${String(task.number)}`;
     case 'state':
-      return task.done ? (task.kind === 'Issue' ? 'Closed' : 'Done') : 'Open';
+      return task.kind === 'Issue' ? issueStateText(task) : task.done ? 'Done' : 'Open';
     case 'column':
       return columns.find((column) => column.id === task.columnId)?.name ?? '-';
     case 'start':
@@ -161,18 +169,21 @@ export function gridMove(at: GridCell, key: string, control: boolean, rows: numb
   }
 }
 
-/** A cell's values as its editor holds them: the detail's fields, as typed, and the column. */
-type CellFields = Fields & { column: string };
+/** An issue's state as its cell's editor holds it: open, or closed and why. */
+export type IssueState = 'open' | CloseReason;
 
-function cellFieldsOf(task: Task): CellFields {
-  return { ...fieldsOf(task), column: task.columnId };
+/** A cell's values as its editor holds them: the detail's fields, as typed, the column, and an issue's state. */
+export type CellFields = Fields & { column: string; state: IssueState };
+
+export function cellFieldsOf(task: Task): CellFields {
+  return { ...fieldsOf(task), column: task.columnId, state: task.done ? (task.closeReason ?? 'Completed') : 'open' };
 }
 
 /** The values of the detail's fields a cell of `field` edits. */
 const EDITED: Record<TableField, readonly (keyof CellFields)[]> = {
   title: ['title'],
   number: [],
-  state: [],
+  state: ['state'],
   column: ['column'],
   start: ['startDate'],
   due: ['dueDate', 'dueTime'],
@@ -190,10 +201,10 @@ export function cellChange(field: TableField, base: CellFields, now: CellFields)
   if (field === 'column') {
     return now.column === base.column ? null : { column: now.column };
   }
-  const typed = { ...base };
-  for (const key of EDITED[field]) {
-    typed[key] = now[key];
+  if (field === 'state') {
+    return now.state === base.state ? null : { close: now.state === 'open' ? null : now.state };
   }
+  const typed: CellFields = { ...base, ...Object.fromEntries(EDITED[field].map((key) => [key, now[key]])) };
   const changes = changesOf(base, typed);
   return Object.keys(changes).length === 0 ? null : { changes };
 }
@@ -311,6 +322,22 @@ function CellEditor({
 
   let control: ReactNode;
   switch (field) {
+    case 'state':
+      control = (
+        <select
+          ref={first}
+          aria-label={editorLabel('state', task)}
+          value={form.now.state}
+          onChange={(event) => {
+            change('state')(event.target.value);
+          }}
+        >
+          <option value="open">Open</option>
+          <option value="Completed">Closed — completed</option>
+          <option value="NotPlanned">Closed — not planned</option>
+        </select>
+      );
+      break;
     case 'column':
       control = (
         <select
@@ -954,15 +981,35 @@ export function TableGrid({
     const editable = isEditable(field, task);
     const edited = editing?.taskId === task.id && editing.field === field;
     const invalid = cellProblem?.taskId === task.id && cellProblem.field === field;
+    const problemOf = {
+      'aria-invalid': invalid ? true : undefined,
+      'aria-describedby': invalid ? problemId : undefined,
+    } as const;
+    if (field === 'state' && task.kind !== 'Issue') {
+      // A task's Done box (UC-34 AF-01, AF-02), the cell's one control: Space ticks it, as a list's does.
+      return (
+        <td key={field} role={field === headerField ? 'rowheader' : 'gridcell'} {...problemOf}>
+          <input
+            type="checkbox"
+            className="view-table-done"
+            aria-label={`Done: ${task.title}`}
+            checked={task.done}
+            {...at}
+            tabIndex={tabIndexOf(task.id, column)}
+            onChange={(event) => void save(task, field, { done: event.target.checked }, 'stay')}
+          />
+          {cellText(task, field, project, columns)}
+        </td>
+      );
+    }
     return (
       <td
         key={field}
         role={field === headerField ? 'rowheader' : 'gridcell'}
         {...at}
         tabIndex={edited ? undefined : tabIndexOf(task.id, column)}
-        aria-readonly={editable ? undefined : true}
-        aria-invalid={invalid ? true : undefined}
-        aria-describedby={invalid ? problemId : undefined}
+        aria-readonly={isReadOnly(field, task) ? true : undefined}
+        {...problemOf}
         onDoubleClick={() => {
           if (editable && editing === null) {
             startEdit(task, field);

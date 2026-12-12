@@ -54,8 +54,8 @@ export interface TaskMoved {
   columnName: string;
   place: number;
   of: number;
-  /** For an issue, 'done' is closed, and 'reopened' open again (UC-63). */
-  state: 'done' | 'reopened' | null;
+  /** For an issue, 'done' is closed, and 'reopened' open again (UC-63); 'reason', a closed issue's reason changed. */
+  state: 'done' | 'reopened' | 'reason' | null;
   /** Why an issue is closed now: closed as *completed* by a move into the last column (AF-01); null when open, and for a task. */
   closeReason: CloseReason | null;
   next: { taskId: string; dueDate: string } | null;
@@ -93,10 +93,12 @@ export interface ViewProblem {
 }
 
 /**
- * What a table's cell saves (UC-67 step 3): the work item's fields, the very edit its detail makes (UC-33, UC-62), or the
- * column it moves to, the very move the board makes (UC-34), to the end of that column.
+ * What a table's cell saves (UC-67 step 3): the work item's fields, the very edit its detail makes (UC-33, UC-62); the
+ * column it moves to, the very move the board makes (UC-34), to the end of that column; a task ticked or unticked, as a
+ * list's Done box does (UC-34 AF-01, AF-02); or an issue closed with its reason, or reopened (null), as its detail does
+ * (UC-63).
  */
-export type CellChange = { changes: EditTask } | { column: string };
+export type CellChange = { changes: EditTask } | { column: string } | { done: boolean } | { close: CloseReason | null };
 
 /** Why a table's cell was not saved (UC-67 AF-01): the work item, the field of the cell's column, and what to say. */
 export interface CellProblem {
@@ -604,7 +606,16 @@ export function createBoardStore({
           columnName: board?.columns.find((each) => each.id === task.columnId)?.name ?? '',
           place: column.findIndex((each) => each.id === taskId) + 1,
           of: column.length,
-          state: before === null || before.done === task.done ? null : task.done ? 'done' : 'reopened',
+          state:
+            before === null
+              ? null
+              : before.done !== task.done
+                ? task.done
+                  ? 'done'
+                  : 'reopened'
+                : task.done && before.closeReason !== task.closeReason
+                  ? 'reason'
+                  : null,
           closeReason: task.closeReason,
           next: next === null ? null : { taskId: next.id, dueDate: next.dueDate ?? '' },
         },
@@ -896,12 +907,21 @@ export function createBoardStore({
         }
       };
       try {
-        if ('column' in change) {
-          // The board's move, said as the board says it; its refusal is the cell's.
+        if (!('changes' in change)) {
+          // The board's move, or a list's tick, or the detail's closing, said as the board says a move; its refusal is
+          // the cell's.
           return await moveTaskBy(
             taskId,
             async (each) => {
-              const moved = await each.moveTask(taskId, { column: change.column });
+              const moved = await ('column' in change
+                ? each.moveTask(taskId, { column: change.column })
+                : 'done' in change
+                  ? change.done
+                    ? each.completeTask(taskId)
+                    : each.reopenTask(taskId)
+                  : change.close === null
+                    ? each.reopenIssue(taskId)
+                    : each.closeIssue(taskId, change.close));
               onTaskChanged?.(moved);
               return moved;
             },

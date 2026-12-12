@@ -2,6 +2,8 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import type { WorkItems } from '@mosaic/core';
+
 import { createBoardStore } from '../stores/board-store';
 import { createTaskEditStore } from '../stores/task-edit-store';
 import { FakeProjectsSync, projectsDevice, type ProjectsDevice } from '../stores/testing/projects';
@@ -48,10 +50,10 @@ async function home() {
   return { project, paint, shop, call, sheet };
 }
 
-function show(key = 'home', withDetail = false) {
+function show(key = 'home', withDetail = false, workItems: () => WorkItems = () => device.workItems) {
   const store = createBoardStore({
     projects: () => device.projects,
-    workItems: () => device.workItems,
+    workItems,
     views: () => device.views,
     milestones: () => device.milestones,
     sync,
@@ -93,8 +95,15 @@ function cellOf(table: HTMLElement, title: string, header: string): HTMLElement 
 }
 
 /** Focuses the cell of `title` under `header`, as arrow keys would reach it. */
-function focusCell(table: HTMLElement, title: string, header: string): HTMLElement {
+/** What has the focus in the cell of `title` under `header`: the cell, or its one control (a task's Done box). */
+function targetOf(table: HTMLElement, title: string, header: string): HTMLElement {
   const found = cellOf(table, title, header);
+  return found.querySelector<HTMLElement>('[data-row]') ?? found;
+}
+
+/** Focuses the cell of `title` under `header`, as arrow keys would reach it. */
+function focusCell(table: HTMLElement, title: string, header: string): HTMLElement {
+  const found = targetOf(table, title, header);
   found.focus();
   return found;
 }
@@ -249,7 +258,8 @@ describe('BoardScreen table as a grid (UC-67 AF-03)', () => {
       'Enter or F2 edits the cell focused',
     );
     expect(table.querySelectorAll('[tabindex="0"]')).toHaveLength(1);
-    expect(cellOf(table, 'Paint', 'State').getAttribute('aria-readonly')).toBe('true');
+    expect(cellOf(table, 'Paint', 'State').getAttribute('aria-readonly')).toBeNull();
+    expect(within(cellOf(table, 'Paint', 'State')).getByRole('checkbox', { name: 'Done: Paint' })).toBeTruthy();
     expect(cellOf(table, 'Paint', 'Due').getAttribute('aria-readonly')).toBeNull();
   });
 
@@ -266,7 +276,7 @@ describe('BoardScreen table as a grid (UC-67 AF-03)', () => {
     await userEvent.keyboard('{ArrowDown}');
     expect(document.activeElement).toBe(cellOf(table, 'Shop', 'Column'));
     await userEvent.keyboard('{ArrowLeft}');
-    expect(document.activeElement).toBe(cellOf(table, 'Shop', 'State'));
+    expect(document.activeElement).toBe(targetOf(table, 'Shop', 'State'));
     await userEvent.keyboard('{End}');
     expect(document.activeElement).toBe(cellOf(table, 'Shop', 'Estimate'));
     await userEvent.keyboard('{Home}');
@@ -297,7 +307,7 @@ describe('BoardScreen table as a grid (UC-67 AF-03)', () => {
     expect(within(table).getByRole('rowgroup', { name: 'Doing' })).toBeTruthy();
   });
 
-  it('given a read-only cell, when Enter or F2 is pressed, then nothing is edited', async () => {
+  it('given a task’s Done box, when Enter or F2 is pressed, then no editor opens and nothing changes', async () => {
     // Arrange
     await home();
     show();
@@ -310,6 +320,126 @@ describe('BoardScreen table as a grid (UC-67 AF-03)', () => {
     // Assert
     expect(within(table).queryByRole('textbox')).toBeNull();
     expect(within(table).queryByRole('combobox')).toBeNull();
+    expect(within(table).getByRole('checkbox', { name: 'Done: Paint' })).toHaveProperty('checked', false);
+  });
+});
+
+describe('BoardScreen table state cells (UC-67, UC-34 AF-01 and AF-02, UC-63)', () => {
+  it('given a task’s Done box, when Space ticks it and then unticks it, then it is done in the last column, then open in the first, each said', async () => {
+    // Arrange
+    const { shop } = await home();
+    show();
+    const table = await grid();
+    const box = focusCell(table, 'Shop', 'State');
+
+    // Act
+    await userEvent.keyboard(' ');
+
+    // Assert
+    await waitFor(() => {
+      expect(cellOf(table, 'Shop', 'Column').textContent).toBe('Done');
+    });
+    expect(cellOf(table, 'Shop', 'State').textContent).toBe('Done');
+    expect(screen.getByRole('status').textContent).toBe('Moved “Shop” to Done, 1 of 1. It is done.');
+    expect(await device.workItems.task(shop.id)).toMatchObject({ done: true });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(targetOf(table, 'Shop', 'State'));
+    });
+    expect(box.isConnected ? box : targetOf(table, 'Shop', 'State')).toHaveProperty('checked', true);
+
+    // Act
+    await userEvent.keyboard(' ');
+
+    // Assert
+    await waitFor(() => {
+      expect(cellOf(table, 'Shop', 'Column').textContent).toBe('To do');
+    });
+    expect(cellOf(table, 'Shop', 'State').textContent).toBe('Open');
+    expect(screen.getByRole('status').textContent).toBe('Moved “Shop” to To do, 2 of 2. It is open again.');
+    expect(await device.workItems.task(shop.id)).toMatchObject({ done: false });
+  });
+
+  it('given an issue’s state cell, when it is closed as not planned, its reason changed and it is reopened by keyboard, then each is saved and said', async () => {
+    // Arrange
+    await device.projects.create({ kind: 'Issue', name: 'Mosaic app', key: 'app' });
+    const issue = await device.workItems.createIssue({ project: 'app', title: 'Fix the login' });
+    await device.views.use((await device.views.add('app', { name: 'Issues', type: 'table' })).id);
+    show('app');
+    const table = await grid('Issues');
+    expect(within(cellOf(table, 'Fix the login', 'State')).queryByRole('checkbox')).toBeNull();
+    const pick = async (label: string) => {
+      focusCell(table, 'Fix the login', 'State');
+      await userEvent.keyboard('{Enter}');
+      const state = within(table).getByRole('combobox', { name: 'State of “Fix the login”' });
+      await userEvent.selectOptions(state, label);
+      await userEvent.keyboard('{Enter}');
+    };
+
+    // Act: closed as not planned.
+    focusCell(table, 'Fix the login', 'State');
+    await userEvent.keyboard('{Enter}');
+    const offered = within(within(table).getByRole('combobox', { name: 'State of “Fix the login”' }))
+      .getAllByRole('option')
+      .map((option) => option.textContent);
+    await userEvent.keyboard('{Escape}');
+    await pick('Closed — not planned');
+
+    // Assert
+    expect(offered).toEqual(['Open', 'Closed — completed', 'Closed — not planned']);
+    await waitFor(() => {
+      expect(cellOf(table, 'Fix the login', 'State').textContent).toBe('Closed — not planned');
+    });
+    expect(cellOf(table, 'Fix the login', 'Column').textContent).toBe('Closed');
+    expect(screen.getByRole('status').textContent).toBe(
+      'Moved “Fix the login” to Closed, 1 of 1. It is closed as not planned.',
+    );
+
+    // Act: its reason changed, in its place.
+    await pick('Closed — completed');
+
+    // Assert
+    await waitFor(() => {
+      expect(cellOf(table, 'Fix the login', 'State').textContent).toBe('Closed — completed');
+    });
+    expect(screen.getByRole('status').textContent).toBe('“Fix the login” is closed as completed now.');
+
+    // Act: reopened.
+    await pick('Open');
+
+    // Assert
+    await waitFor(() => {
+      expect(cellOf(table, 'Fix the login', 'State').textContent).toBe('Open');
+    });
+    expect(cellOf(table, 'Fix the login', 'Column').textContent).toBe('To do');
+    expect(screen.getByRole('status').textContent).toBe('Moved “Fix the login” to To do, 1 of 1. It is open again.');
+    expect(await device.workItems.task(issue.id)).toMatchObject({ done: false, closeReason: null });
+  });
+
+  it('given a tick refused, when Space ticks the Done box, then the box stays unticked and the cell says why, linked to it', async () => {
+    // Arrange
+    const { paint } = await home();
+    const refusing = new Proxy(device.workItems, {
+      get(target, name, receiver) {
+        return name === 'completeTask'
+          ? () => Promise.reject(new Error('unavailable'))
+          : (Reflect.get(target, name, receiver) as unknown);
+      },
+    });
+    show('home', false, () => refusing);
+    const table = await grid();
+    focusCell(table, 'Paint', 'State');
+
+    // Act
+    await userEvent.keyboard(' ');
+
+    // Assert
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe('The task cannot be moved right now. Try again.');
+    const cell = cellOf(table, 'Paint', 'State');
+    expect(cell.getAttribute('aria-invalid')).toBe('true');
+    expect(cell.getAttribute('aria-describedby')).toBe(alert.id);
+    expect(within(cell).getByRole('checkbox')).toHaveProperty('checked', false);
+    expect((await device.workItems.task(paint.id))?.done).toBe(false);
   });
 });
 
@@ -514,7 +644,7 @@ describe('BoardScreen table cells edited (UC-67 steps 2 and 3, FR-VW-06)', () =>
     // Assert
     expect(offered).toEqual(['No milestone', 'Beta']);
     await waitFor(() => {
-      expect(cellOf(table, 'Fix the login', 'State').textContent).toBe('Closed');
+      expect(cellOf(table, 'Fix the login', 'State').textContent).toBe('Closed — completed');
     });
     expect(await device.workItems.task(issue.id)).toMatchObject({
       done: true,

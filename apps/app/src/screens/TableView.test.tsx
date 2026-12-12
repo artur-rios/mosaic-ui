@@ -1,8 +1,16 @@
 import type { BoardColumn, Project, Task } from '@mosaic/core';
 import { describe, expect, it } from 'vitest';
 
-import { fieldsOf } from './TaskDetail';
-import { cellChange, cellText, gridMove, headerOffers, isEditable, moveField } from './TableView';
+import {
+  cellChange,
+  cellFieldsOf,
+  cellText,
+  gridMove,
+  headerOffers,
+  isEditable,
+  isReadOnly,
+  moveField,
+} from './TableView';
 
 // UC-67's table, what it decides alone: where a key takes the focus in the grid (AF-03), which cells are edited in place
 // and what an edit saves (steps 2 and 3, the detail's own edit), what each header offers (AF-02), and a column moved
@@ -38,7 +46,7 @@ const issue: Task = { ...task, kind: 'Issue', number: 12, milestone: { id: 'm', 
 const project = { key: 'app' } as Project;
 const columns = [{ id: 'todo', name: 'To do' }] as BoardColumn[];
 
-const cell = (from: Task) => ({ ...fieldsOf(from), column: from.columnId });
+const cell = cellFieldsOf;
 
 describe('gridMove (UC-67 AF-03)', () => {
   it.each([
@@ -111,8 +119,8 @@ describe('moveField (UC-67 step 1)', () => {
   });
 });
 
-describe('isEditable and headerOffers (UC-67 step 2, AF-02)', () => {
-  it('given each field, when asked, then a task’s number, state and milestone are read only, an issue’s milestone edited', () => {
+describe('isEditable, isReadOnly and headerOffers (UC-67 step 2, AF-02)', () => {
+  it('given each field, when asked, then a task’s number, state (its Done box) and milestone have no editor, an issue’s state and milestone do', () => {
     // Act
     const forTask = (
       ['title', 'number', 'state', 'column', 'start', 'due', 'tags', 'milestone', 'estimate'] as const
@@ -121,7 +129,17 @@ describe('isEditable and headerOffers (UC-67 step 2, AF-02)', () => {
     // Assert
     expect(forTask).toEqual([true, false, false, true, true, true, true, false, true]);
     expect(isEditable('milestone', issue)).toBe(true);
-    expect(isEditable('state', issue)).toBe(false);
+    expect(isEditable('state', issue)).toBe(true);
+  });
+
+  it('given each field, when asked, then only the number and a task’s milestone are read only', () => {
+    // Act
+    const forTask = (['number', 'state', 'milestone'] as const).map((field) => isReadOnly(field, task));
+    const forIssue = (['number', 'state', 'milestone'] as const).map((field) => isReadOnly(field, issue));
+
+    // Assert
+    expect(forTask).toEqual([true, false, true]);
+    expect(forIssue).toEqual([true, false, false]);
   });
 
   it('given each field, when its header is asked, then it sorts by a view’s sort fields and filters by its filters', () => {
@@ -152,9 +170,17 @@ describe('cellText (UC-67)', () => {
     const due = cellText({ ...task, dueTime: '09:30' }, 'due', project, columns);
     const number = cellText(issue, 'number', project, columns);
     const draft = cellText({ ...issue, number: null }, 'number', project, columns);
+    const closed = cellText({ ...issue, done: true, closeReason: 'NotPlanned' }, 'state', project, columns);
+    const done = cellText({ ...task, done: true }, 'state', project, columns);
 
     // Assert
-    expect([due, number, draft]).toEqual(['2030-03-20 09:30', 'app#12', 'Draft']);
+    expect([due, number, draft, closed, done]).toEqual([
+      '2030-03-20 09:30',
+      'app#12',
+      'Draft',
+      'Closed — not planned',
+      'Done',
+    ]);
   });
 });
 
@@ -199,6 +225,25 @@ describe('cellChange (UC-67 step 3)', () => {
 
     // Assert
     expect(change).toEqual({ changes: { startDate: '2030-03-02' } });
+  });
+
+  it('given an issue’s state picked, when saved, then it closes with its reason, changes it, or reopens it', () => {
+    // Arrange
+    const closed = { ...issue, done: true, closeReason: 'Completed' as const };
+
+    // Act
+    const close = cellChange('state', cell(issue), { ...cell(issue), state: 'NotPlanned' });
+    const reason = cellChange('state', cell(closed), { ...cell(closed), state: 'NotPlanned' });
+    const reopen = cellChange('state', cell(closed), { ...cell(closed), state: 'open' });
+    const same = cellChange('state', cell(closed), cell(closed));
+
+    // Assert
+    expect([close, reason, reopen, same]).toEqual([
+      { close: 'NotPlanned' },
+      { close: 'NotPlanned' },
+      { close: null },
+      null,
+    ]);
   });
 
   it('given a column picked, when saved, then it is a move; the same column or value is no change', () => {
