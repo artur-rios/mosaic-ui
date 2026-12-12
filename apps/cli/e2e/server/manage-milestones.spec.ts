@@ -114,7 +114,7 @@ test('given an issue project, when one CLI creates a milestone and an issue in i
   // Arrange
   const { one, two } = await twoClis();
   const file = join(one.home, 'beta.md');
-  await writeFile(file, '## Beta\\n\\nThe first cut.\\n');
+  await writeFile(file, '## Beta\n\nThe first cut.\n');
 
   // Act
   const created = await one.run([
@@ -171,7 +171,7 @@ test('given an issue project, when one CLI creates a milestone and an issue in i
   ).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
   expect(JSON.parse(created.stdout)).toMatchObject({
     action: 'created',
-    milestone: { title: 'Beta', description: '## Beta\\n\\nThe first cut.\\n', dueDate: '2027-01-15', closed: false },
+    milestone: { title: 'Beta', description: '## Beta\n\nThe first cut.\n', dueDate: '2027-01-15', closed: false },
     synced: true,
   });
   expect(milestonesOf(empty.stdout)).toEqual([
@@ -180,14 +180,14 @@ test('given an issue project, when one CLI creates a milestone and an issue in i
   expect(JSON.parse(issue.stdout)).toMatchObject({
     workItem: { reference: 'app#2', milestone: { title: 'Beta', closed: false } },
   });
-  expect(open.stdout).toMatch(/ {2}open {2}due 2027-01-15 {2}0 of 1 issue closed {2}Beta\\n$/u);
+  expect(open.stdout).toMatch(/ {2}open {2}due 2027-01-15 {2}0 of 1 issue closed {2}Beta\n$/u);
   expect(milestonesOf(progressed.stdout)[0]?.progress).toEqual({ closed: 1, total: 1 });
   expect(JSON.parse(closed.stdout)).toMatchObject({ action: 'closed', changed: true, milestone: { closed: true } });
-  expect(reopened.stdout).toBe('Reopened the milestone Beta, and uploaded it.\\n');
+  expect(reopened.stdout).toBe('Reopened the milestone Beta, and uploaded it.\n');
   expect(taken.exitCode).toBe(2);
   expect(errorOf(taken.stderr).code).toBe('milestone-title-taken');
-  expect(edited.stdout).toBe('Changed the milestone Beta 1 in Mosaic app (key app), and uploaded it.\\n');
-  expect(shown.stdout).toContain('\\nMilestone Beta 1\\n');
+  expect(edited.stdout).toBe('Changed the milestone Beta 1 in Mosaic app (key app), and uploaded it.\n');
+  expect(shown.stdout).toContain('\nMilestone Beta 1\n');
   expect(JSON.parse(deleted.stdout)).toMatchObject({ milestone: { title: 'Beta 1' }, issues: 1, synced: true });
   expect((JSON.parse(trash.stdout) as { entries: unknown[] }).entries).toEqual([
     expect.objectContaining({
