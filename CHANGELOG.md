@@ -846,7 +846,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   save, Escape to give up), its column and row headers named to screen readers. The title, dates and due time, column,
   tags or labels, an issue's milestone and the estimate are edited in their cells, each save the same edit as the work
   item's detail, or the board's move for the column, so a task moved to the last column is done and an issue closed; a
-  refused value keeps the old one and says why, linked to the cell. A column's header sorts or filters the view by it,
+  refused value keeps the old one and says why, linked to the cell. A task's State cell is its Done box, ticked or
+  unticked with Space to complete it or reopen it, and an issue's closes it as completed or not planned, changes its
+  reason or reopens it, each change said as the board says a move. A column's header sorts or filters the view by it,
   the view keeping it. A row being edited stays put and keeps what is typed when a sync arrives; once saved, the focus
   follows the row, or goes to the next one when it leaves the view.
 - Restoring an issue from the Trash (UC-51 AF-04, AF-05): it goes back to its issue project, never to the Inbox. Its

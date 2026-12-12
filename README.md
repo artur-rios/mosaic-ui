@@ -255,8 +255,12 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   cell focused, Enter saves (Tab and Shift+Tab save and go to the cell after or before), Escape gives the edit up, and
   leaving the cell saves it. Each column and row has its header, so a screen reader names them. The title, the start
   date, the due date and time, the column, the tags (an issue's labels), an issue's milestone (its project's open ones,
-  or the closed one it has) and the estimate are edited in their cells; the number and the state are read only, the
-  state following the column. A cell saves the very edit the work item's detail makes, only its field written, checked
+  or the closed one it has) and the estimate are edited in their cells; the number is read only. A task's State cell is
+  its Done box, ticked or unticked with Space as a list's is: ticked, the task moves to the end of the last column,
+  done; unticked, to the end of the first, open again (UC-34 AF-01, AF-02). An issue's State cell is edited to Open,
+  Closed — completed or Closed — not planned, closing it to the last column with that reason, changing a closed one's
+  reason in its place, or reopening it to the first column, as its detail does (UC-63); each change is said as the
+  board says a move. A cell saves the very edit the work item's detail makes, only its field written, checked
   and recorded in the item's history as there; its column moves the work item to the end of that column as the board
   does, so a task moved into the last column is done (UC-34) and an issue closed as completed (UC-63), the move said.
   A value refused keeps the old one, and the reason, the detail's own words, is announced and linked to the cell
