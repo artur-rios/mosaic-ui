@@ -14,6 +14,7 @@ import type { DevicesState } from '../stores/devices-store';
 import type { CalendarState } from '../stores/calendar-store';
 import type { FocusHistoryState } from '../stores/focus-history-store';
 import type { PomodoroState } from '../stores/pomodoro-store';
+import type { PomodoroSettingsState } from '../stores/pomodoro-settings-store';
 import type { SubscriptionsState } from '../stores/subscriptions-store';
 import type { DrawingsState } from '../stores/drawings-store';
 import type { GoogleSignInState } from '../stores/google-sign-in-store';
@@ -91,6 +92,8 @@ export interface AppStores {
   pomodoro: StoreApi<PomodoroState>;
   /** The focus history (UC-48), from the Pomodoro view: the sums of the period shown, read again after each sync. */
   focusHistory: StoreApi<FocusHistoryState>;
+  /** The Pomodoro settings (UC-49), from the Pomodoro view: read when shown and again after each sync. */
+  pomodoroSettings: StoreApi<PomodoroSettingsState>;
 }
 
 export interface AppContextValue {

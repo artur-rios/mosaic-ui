@@ -151,6 +151,14 @@ describe('PomodoroScreen (UC-45)', () => {
     expect(screen.getByRole('link', { name: 'Focus history' }).getAttribute('href')).toBe('/pomodoro/history');
   });
 
+  it('given the view, when shown, then it links to the Pomodoro settings (UC-49)', () => {
+    // Act
+    show();
+
+    // Assert
+    expect(screen.getByRole('link', { name: 'Pomodoro settings' }).getAttribute('href')).toBe('/pomodoro/settings');
+  });
+
   it('given no vault, when shown, then it says Pomodoro needs the vault, with no Focus', () => {
     // Act
     show({ available: false });

@@ -633,7 +633,8 @@ export async function uploaded(
     | 'task'
     | 'event'
     | 'subscription'
-    | 'session' = 'note',
+    | 'session'
+    | 'change' = 'note',
 ): Promise<boolean> {
   const waiting =
     done === 'deleted'

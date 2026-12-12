@@ -32,11 +32,13 @@ import {
   focusHistory,
   focusPause,
   focusResume,
+  focusSettings,
   focusStart,
   focusStop,
   formatFocus,
   formatFocusChanged,
   formatFocusHistory,
+  formatFocusSettings,
   formatFocusStarted,
   type FocusChange,
 } from './commands/focus';
@@ -596,6 +598,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         '  mosaic focus pause',
         '  mosaic focus break',
         '  mosaic focus history',
+        '  mosaic focus settings',
         '',
       ].join('\n'),
     )
@@ -769,6 +772,42 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     )
     .action(async (options: { today?: boolean; week?: boolean; month?: boolean; from?: string; to?: string }) => {
       output.result(await focusHistory(services, warnOf, options), formatFocusHistory);
+    });
+
+  focusCommand
+    .command('settings')
+    .description(
+      'the Pomodoro settings, the focus and break lengths and the sessions before a long break, or change them (UC-49)',
+    )
+    .option('--focus <minutes>', 'the focus length, in minutes: 1 to 240')
+    .option('--short-break <minutes>', "the short break's length, in minutes: 1 to 120")
+    .option('--long-break <minutes>', "the long break's length, in minutes: 1 to 120")
+    .option('--sessions <count>', 'the focus sessions before a long break: 1 to 12')
+    .addHelpText(
+      'after',
+      [
+        '',
+        "Without options it prints the vault's Pomodoro settings after one sync: 25 minutes of focus, a 5-minute short",
+        'break and a 15-minute long break after 4 focus sessions, until they are changed. With options it changes the',
+        'values given, keeping the others, then syncs once more to upload them; unreachable, the change is made here and',
+        'uploads at the next `mosaic sync`. Every device takes them for the next session it starts, and for the break it',
+        'offers: a session on keeps its end. Each value is a whole number from 1 to its most; one that is not is refused,',
+        'exit 2 (pomodoro-settings-invalid), saying which and why, and nothing is changed.',
+        '',
+        'With --json it answers {settings, changed, synced}: settings {focusMinutes, shortBreakMinutes, longBreakMinutes,',
+        'sessionsBeforeLongBreak}, as they are once it is done; changed the values it changed, by those names, empty',
+        'when none; synced whether the change was uploaded, null when nothing changed. An agent device is refused, exit',
+        "8: Pomodoro is a full device's.",
+        '',
+        'Examples:',
+        '  mosaic focus settings',
+        '  mosaic focus settings --focus 50 --short-break 10',
+        '  mosaic focus settings --sessions 3 --json',
+        '',
+      ].join('\n'),
+    )
+    .action(async (options: { focus?: string; shortBreak?: string; longBreak?: string; sessions?: string }) => {
+      output.result(await focusSettings(services, warnOf, options), formatFocusSettings);
     });
 
   const calendarCommand = program

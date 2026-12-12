@@ -172,6 +172,8 @@ const CODE_EXIT: Readonly<Record<string, number>> = {
   'pomodoro-session-not-on': EXIT_CODES.usage,
   'pomodoro-session-already-paused': EXIT_CODES.usage,
   'pomodoro-session-not-paused': EXIT_CODES.usage,
+  // A Pomodoro setting out of its range, or not a whole number (UC-49 AF-01).
+  'pomodoro-settings-invalid': EXIT_CODES.usage,
   'task-already-planned': EXIT_CODES.usage,
   'task-not-planned': EXIT_CODES.usage,
   'calendar-date-invalid': EXIT_CODES.usage,

@@ -1192,6 +1192,41 @@ describe('createAppContext: managing devices (UC-14)', () => {
     expect(context.stores.pomodoro.getState().notificationsOff).toBe(false);
   });
 
+  it('given the Pomodoro settings changed here, when saved, then the offer is read again by them; signed out, they are forgotten (UC-49)', async () => {
+    // Arrange
+    const settings = { focusMinutes: 50, shortBreakMinutes: 5, longBreakMinutes: 15, sessionsBeforeLongBreak: 4 };
+    const offer = vi.fn(() => Promise.resolve(null));
+    const pomodoro = {
+      current: vi.fn(() => Promise.resolve(null)),
+      settle: vi.fn(() => Promise.resolve([])),
+      complete: vi.fn(() => Promise.resolve([])),
+      offer,
+      superseded: vi.fn(() => Promise.resolve(null)),
+      settings: vi.fn(() => Promise.resolve(settings)),
+      changeSettings: vi.fn(() => Promise.resolve({ settings, changed: ['focusMinutes'] })),
+    } as unknown as PomodoroSessions;
+    const context = createAppContext(services({ pomodoro: () => pomodoro }), { storage, systemPrefersDark: false });
+    const offeredBefore = offer.mock.calls.length;
+
+    // Act
+    await context.stores.pomodoroSettings.getState().save({
+      focusMinutes: '50',
+      shortBreakMinutes: '5',
+      longBreakMinutes: '15',
+      sessionsBeforeLongBreak: '4',
+    });
+
+    // Assert
+    await vi.waitFor(() => {
+      expect(offer.mock.calls.length).toBeGreaterThan(offeredBefore);
+    });
+    expect(context.stores.pomodoroSettings.getState().settings).toEqual(settings);
+    await context.stores.signOut.getState().start();
+    await vi.waitFor(() => {
+      expect(context.stores.pomodoroSettings.getState().settings).toBeNull();
+    });
+  });
+
   it('given a session started from the dashboard, when it starts, then the end’s notification is planned again (UC-45)', async () => {
     // Arrange
     const sessionAlarm = {

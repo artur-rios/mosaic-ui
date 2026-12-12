@@ -1294,6 +1294,14 @@ button:disabled {
   max-width: 48rem;
 }
 
+/* The Pomodoro settings (UC-49): the form of four fields, as narrow as the other settings. */
+.pomodoro-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  max-width: 32rem;
+}
+
 /* The focus history (UC-48): the period's controls, the range's two days, and a table per sum. */
 .focus-history {
   display: flex;

@@ -13,6 +13,7 @@ import { AgentKeyStore } from './agent-keys';
 import { createContentKey } from './content-keys';
 import { inboxContentKey, inboxIdentity, type InboxIdentity } from './inbox-keys';
 import { nextOccurrenceId } from './occurrence-ids';
+import { pomodoroSettingsId } from './pomodoro-settings-id';
 import { openContentKey } from './unlock-vault';
 import { VaultKeyStore, type VaultKeys } from './vault-keys';
 
@@ -173,6 +174,21 @@ export class ProjectContentKeys implements ContentKeySync {
       }
       return identity;
     });
+  }
+
+  /**
+   * The item identifier of the vault's Pomodoro settings (UC-49, FR-PO-09), derived from the personal content key that
+   * encrypts it (pomodoro-settings-id.ts): the same on every full device, so two devices making the record at once make
+   * one. AgentDeviceRefusedError on an agent device (§7: Pomodoro is a full device's); VaultLockedError on a device
+   * without the vault's keys.
+   */
+  async pomodoroSettingsId(): Promise<string> {
+    const vault = await this.vaultKeys(await this.options.storage(), AGENT_CANNOT_USE_POMODORO);
+    const personal = vault.contentKeys.get(vault.personalKeyId);
+    if (personal === undefined) {
+      throw new VaultLockedError();
+    }
+    return pomodoroSettingsId(personal);
   }
 
   /**

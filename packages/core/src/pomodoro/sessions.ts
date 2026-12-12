@@ -11,7 +11,12 @@ import type { LocalItem } from '../sync/sync-items';
 import { randomUuid } from '../vault/content-keys';
 import { AGENT_CANNOT_USE_POMODORO } from '../vault/project-content-keys';
 import { sumFocus, type FocusHistory, type FocusItem, type FocusPeriod } from './focus-history';
-import { defaultPomodoroSettings, type PomodoroSettings, type PomodoroSettingsSource } from './pomodoro-settings';
+import {
+  VaultPomodoroSettings,
+  type PomodoroSettings,
+  type PomodoroSettingsChange,
+  type PomodoroSettingsSource,
+} from './pomodoro-settings';
 import {
   changeSessionRecord,
   lastChangedAt,
@@ -58,6 +63,10 @@ import {
 // does not reset the count, a new day starts it again); after a break, the next focus session (AF-02). A break is a
 // session of its own kind, for no work item, as long as the settings say. The offer is the device's own, never synced:
 // the User starts it or skips it (`skipOffer`), which this device keeps in its settings.
+//
+// The vault's Pomodoro settings (UC-49) are its record (pomodoro-settings.ts): every start reads them for its length, and
+// every offer for the number of focus sessions before a long break, so a change applies from the next session on every
+// device; the session on keeps its end and its length (AF-02).
 //
 // Pomodoro is a full device's (§7): an agent device, which holds no personal key, is refused.
 
@@ -234,9 +243,12 @@ export interface PomodoroSessionsOptions {
   items: () => Promise<{ ofKind(kind: string): Promise<LocalItem[]> }>;
   /** What saves the sessions: the SyncEngine. */
   sync: { save(change: ItemChangeInput): Promise<LocalItem> };
-  /** Refuses an agent device (§7): ProjectContentKeys. */
-  keys: { requireFullDevice(refusal: string): Promise<void> };
-  /** The vault's Pomodoro settings: the defaults until UC-49 adds their record. */
+  /**
+   * Refuses an agent device (§7), and names the settings' record (UC-49), derived from the personal key:
+   * ProjectContentKeys. Without `pomodoroSettingsId`, the settings are kept in the record held, or a new one.
+   */
+  keys: { requireFullDevice(refusal: string): Promise<void>; pomodoroSettingsId?(): Promise<string> };
+  /** Where the sessions read the settings: the vault's record (UC-49) when absent. */
   settings?: () => PomodoroSettingsSource;
   /**
    * The work items a session is for: their titles and estimates, and whether one is there to start for; and, for the
@@ -315,11 +327,20 @@ function supersessions(held: readonly Held[]): Map<string, Held> {
 export class PomodoroSessions {
   private readonly clock: Clock;
   private readonly newId: () => string;
+  private readonly vaultSettings: VaultPomodoroSettings;
   private changing: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly options: PomodoroSessionsOptions) {
     this.clock = options.clock ?? systemClock;
     this.newId = options.newId ?? randomUuid;
+    const settingsId = options.keys.pomodoroSettingsId?.bind(options.keys);
+    this.vaultSettings = new VaultPomodoroSettings({
+      items: options.items,
+      sync: options.sync,
+      ...(settingsId === undefined ? {} : { settingsId }),
+      clock: this.clock,
+      newId: this.newId,
+    });
   }
 
   /** Runs `work` once every change before it ended, so two starts never both find no session on. */
@@ -366,7 +387,7 @@ export class PomodoroSessions {
       for (const each of on) {
         stopped.push(await this.change(each, { state: 'stopped', pausedAt: null }, now, me));
       }
-      const minutes = minutesOf(kind, await this.settings());
+      const minutes = minutesOf(kind, await this.settingsInForce());
       const record: SessionRecord = {
         kind,
         workItemId,
@@ -486,7 +507,7 @@ export class PomodoroSessions {
     if ((await (await this.options.notices?.())?.skipped()) === last.id) {
       return null;
     }
-    const settings = await this.settings();
+    const settings = await this.settingsInForce();
     const after = await this.sessionOf(last, await this.options.deviceId());
     if (last.record.kind !== 'focus') {
       return { after, next: 'focus', minutes: settings.focusMinutes, focusSessions: 0, count: null };
@@ -547,8 +568,28 @@ export class PomodoroSessions {
     return { done, estimate: task?.estimate ?? null };
   }
 
-  private settings(): Promise<PomodoroSettings> {
-    return (this.options.settings?.() ?? defaultPomodoroSettings).read();
+  /**
+   * The vault's Pomodoro settings (UC-49 step 1, FR-PO-09): 25, 5 and 15 minutes and 4 sessions until changed.
+   * AgentDeviceRefusedError on an agent device (§7).
+   */
+  async settings(): Promise<PomodoroSettings> {
+    await this.options.keys.requireFullDevice(AGENT_CANNOT_USE_POMODORO);
+    return this.settingsInForce();
+  }
+
+  /**
+   * Changes the vault's Pomodoro settings (UC-49 step 2): the values `changes` gives, the others kept, saved to sync, so
+   * they apply from the next session on every device; the session on keeps its end and its length (AF-02).
+   * PomodoroSettingsInvalidError, nothing saved, for a value that is no whole number from 1 to its most (AF-01);
+   * AgentDeviceRefusedError on an agent device (§7).
+   */
+  async changeSettings(changes: Partial<PomodoroSettings>): Promise<PomodoroSettingsChange> {
+    await this.options.keys.requireFullDevice(AGENT_CANNOT_USE_POMODORO);
+    return this.vaultSettings.change(changes);
+  }
+
+  private settingsInForce(): Promise<PomodoroSettings> {
+    return (this.options.settings?.() ?? this.vaultSettings).read();
   }
 
   /**

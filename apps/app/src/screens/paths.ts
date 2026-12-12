@@ -64,6 +64,9 @@ export const POMODORO_PATH = '/pomodoro';
  */
 export const FOCUS_HISTORY_PATH = '/pomodoro/history';
 
+/** The vault's Pomodoro settings (UC-49), from the Pomodoro view: the focus and break lengths and the sessions before a long break. */
+export const POMODORO_SETTINGS_PATH = '/pomodoro/settings';
+
 /** The canvas route of the drawing at a vault path. */
 export function drawingPathOf(path: string): string {
   return `${DRAWING_PATH}?${new URLSearchParams({ path }).toString()}`;

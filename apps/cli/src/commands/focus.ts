@@ -1,4 +1,5 @@
 import {
+  checkPomodoroSettings,
   DeviceSessionStore,
   focusPeriodOf,
   focusRange,
@@ -13,6 +14,8 @@ import {
   type FocusPeriod,
   type FocusProject,
   type PomodoroSession,
+  type PomodoroSettingField,
+  type PomodoroSettings,
   type SessionKind,
   type SessionOffer,
   type SessionState,
@@ -583,4 +586,101 @@ export function formatFocusChanged(change: FocusChange, report: FocusChangedRepo
         ? `Resumed the ${KIND_NAMES[session.kind]}: ${left} left, until ${TIME.format(new Date(session.endsAt))}`
         : `Stopped the ${KIND_NAMES[session.kind]}`;
   return synced ? `${said}, and uploaded it.` : `${said}: it uploads at the next sync.`;
+}
+
+/** `mosaic focus settings`'s options (UC-49): the values to change, as typed; none to show the settings. */
+export interface FocusSettingsOptions {
+  /** --focus: the focus length, in minutes. */
+  focus?: string;
+  /** --short-break: the short break's length, in minutes. */
+  shortBreak?: string;
+  /** --long-break: the long break's length, in minutes. */
+  longBreak?: string;
+  /** --sessions: the focus sessions before a long break. */
+  sessions?: string;
+}
+
+/** `mosaic focus settings --json`'s shape (UC-49): kept within a major version (NFR-24). */
+export interface FocusSettingsReport {
+  /** The vault's Pomodoro settings, as they are once the command is done: 25, 5, 15 and 4 until changed. */
+  settings: PomodoroSettings;
+  /** The values this command changed, in that order; empty when it changed none. */
+  changed: PomodoroSettingField[];
+  /** Whether the change was uploaded, false when it waits for the next sync; null when nothing changed. */
+  synced: boolean | null;
+}
+
+const OPTION_FIELDS: readonly [keyof FocusSettingsOptions, PomodoroSettingField][] = [
+  ['focus', 'focusMinutes'],
+  ['shortBreak', 'shortBreakMinutes'],
+  ['longBreak', 'longBreakMinutes'],
+  ['sessions', 'sessionsBeforeLongBreak'],
+];
+
+/** The changes the options give: each a whole number as typed, or NaN, which the settings refuse saying why (AF-01). */
+function settingsChangesOf(options: FocusSettingsOptions): Partial<PomodoroSettings> {
+  const changes: Partial<PomodoroSettings> = {};
+  for (const [option, field] of OPTION_FIELDS) {
+    const typed = options[option];
+    if (typed !== undefined) {
+      changes[field] = /^\s*\d+\s*$/u.test(typed) ? Number(typed) : Number.NaN;
+    }
+  }
+  return changes;
+}
+
+/**
+ * `mosaic focus settings` (UC-49, FR-PO-09): the vault's Pomodoro settings after one sync, 25, 5 and 15 minutes and 4
+ * sessions until changed (step 1); with --focus, --short-break, --long-break or --sessions, those values changed, the
+ * others kept, then one sync to upload them (step 2); unreachable, the change is made here and uploads at the next sync.
+ * They apply from the next session started on every device: the session on keeps its end (AF-02). A value that is no
+ * whole number from 1 to its most is refused, exit 2, before anything is read (AF-01); an agent device, exit 8.
+ */
+export async function focusSettings(
+  services: Services,
+  warn: Warn,
+  options: FocusSettingsOptions,
+): Promise<FocusSettingsReport> {
+  const changes = settingsChangesOf(options);
+  checkPomodoroSettings(changes);
+  return await overSessions(services, warn, async (sessions, opened) => {
+    if (Object.keys(changes).length === 0) {
+      return { settings: await sessions.settings(), changed: [], synced: null };
+    }
+    const { settings, changed } = await sessions.changeSettings(changes);
+    return {
+      settings,
+      changed,
+      synced: changed.length === 0 ? null : await uploaded(opened.engine, warn, 'saved', 'change'),
+    };
+  });
+}
+
+const minutesOf = (minutes: number) => `${String(minutes)} minute${minutes === 1 ? '' : 's'}`;
+
+const SETTING_NAMES: Readonly<Record<PomodoroSettingField, string>> = {
+  focusMinutes: 'the focus length',
+  shortBreakMinutes: 'the short break',
+  longBreakMinutes: 'the long break',
+  sessionsBeforeLongBreak: 'the sessions before a long break',
+};
+
+/** "a", "a and b", "a, b and c". */
+function listOf(names: readonly string[]): string {
+  return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1) ?? ''}`;
+}
+
+export function formatFocusSettings(report: FocusSettingsReport): string {
+  const { settings, changed, synced } = report;
+  const lines = [
+    `Focus: ${minutesOf(settings.focusMinutes)}.`,
+    `Short break: ${minutesOf(settings.shortBreakMinutes)}.`,
+    `Long break: ${minutesOf(settings.longBreakMinutes)}, after ${String(settings.sessionsBeforeLongBreak)} focus session${settings.sessionsBeforeLongBreak === 1 ? '' : 's'}.`,
+  ];
+  if (changed.length === 0) {
+    return lines.join('\n');
+  }
+  const what = listOf(changed.map((field) => SETTING_NAMES[field]));
+  const saved = `Changed ${what}${synced === true ? ', and uploaded the change.' : ': the change uploads at the next sync.'}`;
+  return [saved, ...lines, 'They apply from the next session: a session on keeps its end.'].join('\n');
 }
