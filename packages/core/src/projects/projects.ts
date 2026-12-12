@@ -1,4 +1,5 @@
 import { AgentDeviceRefusedError } from '../accounts/errors';
+import { NO_HISTORY, type HistoryRecorder } from '../history/item-history';
 import type { DeletedPermanently } from '../notes/notes';
 import { systemClock, type Clock } from '../platform/clock';
 import { readFieldRecord } from '../sync/field-merge';
@@ -199,6 +200,12 @@ export interface ProjectsOptions {
   workItems?: BoardWorkItems;
   /** The projects' work items and milestones, as deleting one needs them (UC-31): WorkItems.project; none when absent. */
   projectWorkItems?: ProjectWorkItems;
+  /**
+   * What records the creation and every change made here of a project or a view as an entry of its history (FR-HI-01):
+   * ItemHistory; none when absent. A board's columns and an issue counter are records of their own, which FR-HI-01 does
+   * not name: they keep none.
+   */
+  history?: HistoryRecorder;
 }
 
 interface Held {
@@ -385,6 +392,7 @@ export class Projects {
   private readonly newId: () => string;
   private readonly workItems: BoardWorkItems;
   private readonly projectWorkItems: ProjectWorkItems;
+  private readonly history: HistoryRecorder;
   private changing: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly options: ProjectsOptions) {
@@ -392,6 +400,7 @@ export class Projects {
     this.newId = options.newId ?? randomUuid;
     this.workItems = options.workItems ?? NO_WORK_ITEMS;
     this.projectWorkItems = options.projectWorkItems ?? NO_PROJECT_WORK_ITEMS;
+    this.history = options.history ?? NO_HISTORY;
   }
 
   /**
@@ -590,13 +599,19 @@ export class Projects {
         return project;
       }
       try {
-        await this.options.sync.save({
+        const saved = await this.options.sync.save({
           itemId: held.item.itemId,
           kind: PROJECT_KIND,
           name: PROJECT_KIND,
           contentKeyId: held.item.contentKeyId,
           body: changeRecord(held.item.body, changed, this.clock.now().getTime()),
           expectedBody: held.item.body,
+        });
+        await this.history.record({
+          itemId: saved.itemId,
+          contentKeyId: saved.contentKeyId,
+          before: held.item.body,
+          after: saved.body,
         });
       } catch (error) {
         // Changed by a sync since it was read: checked and made again over the project as it is now.
@@ -631,7 +646,7 @@ export class Projects {
     for (const [position, column] of NEW_PROJECT_COLUMNS[kind].entries()) {
       await save(BOARD_COLUMN_KIND, writeBoardColumnRecord({ project: id, name: column, position }, at));
     }
-    await save(
+    const view = await save(
       VIEW_KIND,
       writeViewRecord(
         {
@@ -652,7 +667,11 @@ export class Projects {
     }
     // The project last: a project listed has its board.
     const record: ProjectRecord = { kind, name, key, contentKeyId, inbox: false, createdAt: at };
-    await save(PROJECT_KIND, writeProjectRecord(record, at), id);
+    const project = await save(PROJECT_KIND, writeProjectRecord(record, at), id);
+    // The first entries of the project's and its view's histories (FR-HI-01).
+    for (const made of [project, view]) {
+      await this.history.record({ itemId: made.itemId, contentKeyId, before: null, after: made.body });
+    }
     return { id, ...record, openWorkItems: 0 };
   }
 

@@ -30,6 +30,10 @@ import { readRecurrence, type Recurrence } from './recurrence';
 //                 occurrence keeps to the schedule; a change of the due date in its form, or of the rule, makes the due
 //                 date the rule's day again. Null, or absent in a record written before occurrences remembered it, when
 //                 the due date is that day. Written with the due date, so a merge keeps them together
+//   number        an issue's number in its project (UC-61, FR-IS-01, FR-SY-23): null while it is a draft, made on a device
+//                 and not synced yet, then the number its project's issue counter gave it on its first sync. Moved to
+//                 another issue project, an issue is a draft again, and gets a number there on its next sync (FR-IS-06).
+//                 Only an issue has the field; a task's record never holds it
 //
 // What a device adds or takes away of a list, on two devices at once, must survive the merge, so each entry of its lists
 // is a field of its own rather than one field holding the list:
@@ -46,8 +50,7 @@ import { readRecurrence, type Recurrence } from './recurrence';
 // Two devices adding lines, ticking one and rewording another, or linking two notes, keep every change; a line removed on
 // one device and changed later on another comes back, as a change wins over a deletion (FR-SY-27).
 //
-// The fields of later use cases go in the same record: an issue's number, its close reason and its milestone (UC-61,
-// UC-63, UC-65). A project's deletion writes its mark, `deletedAt` (project-records.ts).
+// The fields of later use cases go in the same record: an issue's close reason and its milestone (UC-63, UC-65). A project's deletion writes its mark, `deletedAt` (project-records.ts).
 
 export type WorkItemKind = 'Task' | 'Issue';
 
@@ -87,6 +90,8 @@ export interface WorkItemRecord {
   plannedFor: string | null;
   /** A repeating task's occurrence: the day its rule gave it, YYYY-MM-DD; null when its due date is that day (UC-42). */
   scheduledFor: string | null;
+  /** An issue's number in its project, from 1; null for a draft not numbered yet, and for a task (UC-61). */
+  number: number | null;
 }
 
 const TAG = 'tag:';
@@ -142,6 +147,9 @@ export function workItemValues(record: WorkItemRecord): Record<string, unknown> 
     plannedFor: record.plannedFor,
     scheduledFor: record.scheduledFor,
   };
+  if (record.kind === 'Issue') {
+    values.number = record.number;
+  }
   for (const tag of record.tags) {
     values[tagField(tag)] = tag;
   }
@@ -222,7 +230,7 @@ export function readWorkItemRecord(body: Uint8Array): WorkItemRecord | null {
     }
   }
   subtasks.sort((a, b) => a.position - b.position || byText(a.id, b.id));
-  const { estimate, completedAt } = values;
+  const { estimate, completedAt, number } = values;
   return {
     kind: kind as WorkItemKind,
     project,
@@ -242,5 +250,6 @@ export function readWorkItemRecord(body: Uint8Array): WorkItemRecord | null {
     recurrence: kind === 'Task' ? readRecurrence(values.recurrence) : null,
     plannedFor: textOrNull(values.plannedFor),
     scheduledFor: textOrNull(values.scheduledFor),
+    number: kind === 'Issue' && Number.isSafeInteger(number) && (number as number) >= 1 ? (number as number) : null,
   };
 }

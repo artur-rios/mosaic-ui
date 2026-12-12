@@ -1,4 +1,5 @@
 import type { AccountDevice, DeviceKind, RemovedSigner } from '../devices/devices';
+import { HISTORY_ENTRY_KIND, readHistoryEntry, verifyHistoryEntry } from '../history/history-records';
 import { BOARD_COLUMN_KIND, PROJECT_KIND, WORK_ITEM_KIND } from '../projects/project-records';
 import { readFieldRecord } from './field-merge';
 import type { ItemRevision } from '../remotes/remote';
@@ -156,4 +157,42 @@ export function checkWorkItemLinks(
   const before = base === null ? new Set<string>() : linksOf(base);
   const same = links.size === before.size && [...links].every((link) => before.has(link));
   return same ? null : 'agent-link';
+}
+
+/**
+ * Checks a history entry, once decrypted (`body`), for the device it names (FR-HI-01, BR-46, §4.12): the entry's own
+ * signature must be that device's, a device of the vault, listed or removed since (`devices`, `removed`), so an entry
+ * says who made a change as a guarantee, whichever device uploaded or re-encrypted it; and an agent device changes no
+ * project and no board column (§7), so its entry about one, by `kindOf` the kind of the item this device holds under the
+ * entry's item id (null when it holds none), is not taken. 'unknown-device' when it names no device of the vault;
+ * 'bad-signature' when its signature is not that device's; 'agent-project' for an agent device's entry about a project or
+ * a column. Null otherwise, for an entry of a format this version does not read (left alone, as any record is), and for
+ * any other kind.
+ */
+export async function checkHistoryEntry(
+  revision: ItemRevision,
+  kind: string,
+  body: Uint8Array,
+  devices: readonly AccountDevice[],
+  removed: readonly RemovedSigner[],
+  kindOf: (itemId: string) => Promise<string | null>,
+): Promise<RevisionRejection | null> {
+  const entry = kind === HISTORY_ENTRY_KIND ? readHistoryEntry(revision.itemId, body) : null;
+  if (entry === null) {
+    return null;
+  }
+  const signer = signerOf(entry.device, devices, removed);
+  if (signer === null) {
+    return 'unknown-device';
+  }
+  if (!(await verifyHistoryEntry(signer.signingPublicKey, entry))) {
+    return 'bad-signature';
+  }
+  if (signer.kind === 'Agent') {
+    const changed = await kindOf(entry.item);
+    if (changed === PROJECT_KIND || changed === BOARD_COLUMN_KIND) {
+      return 'agent-project';
+    }
+  }
+  return null;
 }

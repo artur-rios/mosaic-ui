@@ -122,6 +122,16 @@ export class TaskProjectNotNormalError extends TaskFieldError {
   }
 }
 
+/**
+ * An issue has a task's details (FR-IS-02): a description, start and due dates, labels, an estimate, note links and
+ * subtasks; a due date without a time of day.
+ */
+export class IssueDueTimeError extends TaskFieldError {
+  constructor() {
+    super('issue-due-time', 'An issue is due on a day, without a time: leave the time out.', 'dueTime');
+  }
+}
+
 /** No project was picked, and the vault has no Inbox on this device yet (FR-PJ-03): it comes with the next sync. */
 export class TaskInboxNotFoundError extends TaskFieldError {
   constructor() {

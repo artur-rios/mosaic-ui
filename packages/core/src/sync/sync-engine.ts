@@ -20,7 +20,16 @@ import type { LiveConnection, Unsubscribe } from '../remotes/live-connection';
 import type { ItemRevision, Remote } from '../remotes/remote';
 import { randomUuid } from '../vault/content-keys';
 import { conflictCopyDate, conflictCopyPath } from '../notes/conflict-copies';
-import { deletedWithProject, holdingProject, readRecordProject, WORK_ITEM_KIND } from '../projects/project-records';
+import { isDraftIssue, issueCounterOf, takeIssueNumber, withNextNumber } from '../projects/issue-numbers';
+import { readWorkItemRecord } from '../projects/work-item-records';
+import {
+  changeRecord,
+  deletedWithProject,
+  holdingProject,
+  ISSUE_COUNTER_KIND,
+  readRecordProject,
+  WORK_ITEM_KIND,
+} from '../projects/project-records';
 import { freeEntryName } from '../notes/entry-names';
 import { decryptItem, encryptItem, encryptedItemSize, ItemUnreadableError, type ItemPlaintext } from './item-envelope';
 import {
@@ -31,7 +40,13 @@ import {
   REMOVED_AT_ONCE_KINDS,
   type ItemKinds,
 } from './item-merge';
-import { checkProjectChange, checkRevision, checkWorkItemLinks, checkWorkItemProject } from './revision-check';
+import {
+  checkHistoryEntry,
+  checkProjectChange,
+  checkRevision,
+  checkWorkItemLinks,
+  checkWorkItemProject,
+} from './revision-check';
 import { signRevision } from './revision-signature';
 import {
   contentHash,
@@ -333,6 +348,11 @@ export interface SyncTriggers {
 }
 
 export const DEFAULT_SYNC_RETRY_MS = 30_000;
+/**
+ * How many times an issue's numbering reads its project's counter again when another device took the number first
+ * (UC-61 AF-03), before the issue waits for the next sync.
+ */
+const NUMBERING_TRIES = 10;
 export const DEFAULT_PUSH_DELAY_MS = 500;
 const DEVICE_LIST_MAX_AGE_MS = 60_000;
 
@@ -1150,7 +1170,15 @@ export class SyncEngine {
           baseBodyOf(revision, local),
           devices.devices,
           devices.removedSigners,
-        );
+        ) ??
+        (await checkHistoryEntry(
+          revision,
+          plaintext.kind,
+          plaintext.body,
+          devices.devices,
+          devices.removedSigners,
+          async (itemId) => (await (await this.options.items()).get(itemId))?.kind ?? null,
+        ));
       if (rejection === 'agent-outside-projects' && projectKeyId === null && defer) {
         return 'deferred';
       }
@@ -1410,7 +1438,8 @@ export class SyncEngine {
       // A project's records after the projects: their deletions wait for the project's, and a restoring that lost to the
       // project's deletion is not sent for them (UC-31). A work item moved to another project goes first, so a deleted
       // project's tasks reach the Inbox before it leaves (UC-32).
-      queued.sort((a, b) => uploadRank(a) - uploadRank(b));
+      // Issues are numbered as they upload (UC-61): the one created first takes the lower number.
+      queued.sort((a, b) => uploadRank(a) - uploadRank(b) || draftOrder(a, b));
       for (const item of queued) {
         tried.add(item.itemId);
         if ((await this.upload(ring, device, item, work)) === 'stop') {
@@ -1448,6 +1477,14 @@ export class SyncEngine {
     if (local.deleting === true && local.base?.trashedAt != null) {
       // The remote holds the item in the Trash, as this device last had it: the deletion is sent (UC-52 step 2).
       return this.sendDeletion(local, work);
+    }
+    if (isDraftIssue(local)) {
+      // An issue is uploaded with its number, never without (UC-61 step 3): one that cannot be numbered now waits.
+      const numbered = await this.numbered(ring, device, local, work);
+      if (numbered === null) {
+        return 'next';
+      }
+      local = numbered;
     }
     for (let attempt = 0; local !== null && local.pending && attempt <= this.conflictRetries; attempt++) {
       const key = await this.keyOf(ring, local.contentKeyId, 'write');
@@ -1514,6 +1551,155 @@ export class SyncEngine {
       return 'next';
     }
     return 'next';
+  }
+
+  /**
+   * Gives the draft issue `draft` its number (UC-61 step 3, FR-SY-23, issue-numbers.ts): reads its project's issue counter
+   * from the remote, takes its next number and uploads the counter with the one after it, on condition that it is still
+   * the revision read (FR-SY-01); refused because another device took the number first, reads it again and takes the
+   * next (AF-03). The counter is uploaded first when it was made here and never was. Then the number is written in the
+   * issue, which uploads as any change: answers it so. Null when it cannot be numbered now (no counter here or on the
+   * remote, or one this device rejects), and the issue waits for the next sync; offline, the sync stops as offline (AF-04).
+   */
+  private async numbered(
+    ring: ContentKeyRing,
+    device: SigningDevice,
+    draft: LocalItem,
+    work: Work,
+  ): Promise<LocalItem | null> {
+    const items = await this.options.items();
+    const projectId = readRecordProject(draft.body);
+    const counters: LocalItem[] = [];
+    for (const state of await items.states()) {
+      const held = state.kind === ISSUE_COUNTER_KIND ? await items.get(state.itemId) : null;
+      if (held !== null) {
+        counters.push(held);
+      }
+    }
+    let counter = projectId === null ? null : issueCounterOf(counters, projectId);
+    if (counter?.revision === null) {
+      // Made here with its project, and not uploaded yet: it goes first.
+      if ((await this.upload(ring, device, counter, work)) === 'stop') {
+        return null;
+      }
+      counter = await items.get(counter.itemId);
+    }
+    if (counter?.revision == null) {
+      return null;
+    }
+    const counterId = counter.itemId;
+    const remote = this.options.remote();
+    for (let tries = 0; tries < NUMBERING_TRIES; tries++) {
+      const current = await remote.getItem(counterId);
+      if (current === null) {
+        return null;
+      }
+      const local = await items.get(counterId);
+      let read: ItemPlaintext;
+      if (local?.revision === current.revision && local.base !== null) {
+        // The revision this device holds already, checked when it came: its copy says what it holds.
+        read = { kind: local.kind, name: local.base.name, body: local.base.body };
+      } else {
+        const opened = await this.open(ring, current, local, false);
+        if (opened === null || opened === 'deferred') {
+          work.rejected += 1;
+          return null;
+        }
+        read = opened.plaintext;
+      }
+      const now = this.clock.now();
+      const taken = takeIssueNumber(read.body, now.getTime());
+      const key = await this.keyOf(ring, current.contentKeyId, 'write');
+      if (taken === null || key === undefined) {
+        return null;
+      }
+      const plaintext: ItemPlaintext = { kind: read.kind, name: read.name, body: taken.body, changedAt: now.getTime() };
+      const signed = {
+        itemId: counterId,
+        baseRevision: current.revision,
+        contentKeyId: current.contentKeyId,
+        trashedAt: current.trashedAt,
+        content: await encryptItem(key, counterId, current.contentKeyId, plaintext),
+      };
+      const signature = await signRevision(device.signingPrivateKey, signed);
+      let revision: string;
+      try {
+        revision = await remote.putItem({ ...signed, deviceId: device.id, signature });
+      } catch (error) {
+        if (error instanceof RemoteConflictError) {
+          // Another device took this number first (AF-03): the counter is read again.
+          continue;
+        }
+        if (isOffline(error)) {
+          throw new Offline();
+        }
+        await this.refused(local ?? counter, error);
+        return null;
+      }
+      work.pushed += 1;
+      await this.counterTaken(counterId, current, plaintext, taken.field, revision);
+      return this.giveNumber(draft.itemId, taken.number);
+    }
+    return null;
+  }
+
+  /**
+   * Keeps the counter this device uploaded, numbered `revision`: its copy and its merge base. A change of the counter
+   * waiting here (its project's deletion, UC-31) stays waiting on the new revision, with the next number taken.
+   */
+  private async counterTaken(
+    counterId: string,
+    read: ItemRevision,
+    uploaded: ItemPlaintext,
+    next: { v: unknown; t: number },
+    revision: string,
+  ): Promise<void> {
+    const items = await this.options.items();
+    await this.locked(counterId, async () => {
+      const now = await items.get(counterId);
+      const base = { name: uploaded.name, body: uploaded.body, trashedAt: read.trashedAt };
+      if (now?.pending === true) {
+        await items.put({ ...now, body: withNextNumber(now.body, next), revision, base });
+        return;
+      }
+      await items.put({
+        itemId: counterId,
+        kind: uploaded.kind,
+        contentKeyId: read.contentKeyId,
+        name: uploaded.name,
+        body: uploaded.body,
+        trashedAt: read.trashedAt,
+        revision,
+        base,
+        pending: false,
+        changedAt: this.clock.now(),
+        revisedAt: this.clock.now(),
+        rejection: null,
+        failure: null,
+      });
+    });
+  }
+
+  /** Writes the number `number` in the issue `issueId`, at this device's time, to upload: the issue as saved. */
+  private async giveNumber(issueId: string, number: number): Promise<LocalItem | null> {
+    const items = await this.options.items();
+    return this.locked(issueId, async () => {
+      const now = await items.get(issueId);
+      if (now === null) {
+        return null;
+      }
+      const at = this.clock.now();
+      const item: LocalItem = {
+        ...now,
+        body: changeRecord(now.body, { number }, at.getTime()),
+        pending: true,
+        changedAt: at,
+        revisedAt: at,
+        failure: null,
+      };
+      await items.put(item);
+      return item;
+    });
   }
 
   /**
@@ -1782,6 +1968,15 @@ function uploadRank(item: LocalItem): number {
   }
   const before = item.base === null ? null : holdingProject(item.kind, item.base.body);
   return before !== null && before !== holder ? 0 : 2;
+}
+
+/** Two drafts of issues by when they were created, then by id; any other two as they are (UC-61). */
+function draftOrder(a: LocalItem, b: LocalItem): number {
+  if (!isDraftIssue(a) || !isDraftIssue(b)) {
+    return 0;
+  }
+  const created = (item: LocalItem) => readWorkItemRecord(item.body)?.createdAt ?? 0;
+  return created(a) - created(b) || (a.itemId < b.itemId ? -1 : a.itemId > b.itemId ? 1 : 0);
 }
 
 /** The project holding `item`, whose deletion and changes go with that project's (holdingProject); null for others. */
