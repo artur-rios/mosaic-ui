@@ -104,6 +104,33 @@ describe('history entry signature', () => {
     );
   });
 
+  it("given a comment's entry naming its issue, when its signing input is made, then it names the issue last", () => {
+    // Arrange
+    const entry = { ...ENTRY, workItem: '7a1e0c3b-2d4f-4e6a-8b9c-0d1e2f3a4b5c' };
+
+    // Act
+    const input = new TextDecoder().decode(historySigningInput(entry));
+
+    // Assert
+    expect(input).toBe(`${new TextDecoder().decode(historySigningInput(ENTRY))}\n${entry.workItem}`);
+  });
+
+  it("given a comment's entry naming its issue, when it is written, read back and changed, then it keeps the issue under the signature", async () => {
+    // Arrange
+    const device = await signingKeys();
+    const entry = { ...ENTRY, workItem: '7a1e0c3b-2d4f-4e6a-8b9c-0d1e2f3a4b5c' };
+    const signature = await signHistoryEntry(device.privateKey, entry);
+
+    // Act
+    const read = readHistoryEntry(entry.id, writeHistoryEntry({ ...entry, signature }));
+
+    // Assert
+    expect(read).toEqual({ ...entry, signature });
+    expect(read === null ? false : await verifyHistoryEntry(device.publicKey, read)).toBe(true);
+    expect(await verifyHistoryEntry(device.publicKey, { ...entry, workItem: 'another', signature })).toBe(false);
+    expect(await verifyHistoryEntry(device.publicKey, { ...ENTRY, signature })).toBe(false);
+  });
+
   it("given an entry signed by a device, when it is written and read back, then it verifies with that device's key only", async () => {
     // Arrange
     const device = await signingKeys();
@@ -150,6 +177,10 @@ describe('history entry signature', () => {
       record({ item: 'i', device: 'd', at: 1, changes: { title: { new: 'x' } }, signature: 'AA==' }),
     ],
     ['a signature that is no base64', record({ item: 'i', device: 'd', at: 1, changes: {}, signature: '%%' })],
+    [
+      'a work item that is no text',
+      record({ item: 'i', device: 'd', at: 1, changes: {}, signature: 'AA==', workItem: 3 }),
+    ],
   ])('given %s, when read as a history entry, then it is none', (_case, body) => {
     expect(readHistoryEntry('e', body)).toBeNull();
   });

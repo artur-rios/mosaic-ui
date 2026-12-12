@@ -3,7 +3,14 @@ import { describe, expect, it } from 'vitest';
 import { loadSodium } from '../crypto/sodium';
 import type { AccountDevice, RemovedSigner } from '../devices/devices';
 import type { ItemRevision } from '../remotes/remote';
-import { checkProjectChange, checkRevision, checkWorkItemLinks, checkWorkItemProject } from './revision-check';
+import { deleteCommentRecord, editCommentRecord, writeCommentRecord } from '../projects/comment-records';
+import {
+  checkComment,
+  checkProjectChange,
+  checkRevision,
+  checkWorkItemLinks,
+  checkWorkItemProject,
+} from './revision-check';
 import { signRevision } from './revision-signature';
 
 const PROJECT_KEY = 'a1111111-0000-4000-8000-000000000000';
@@ -312,5 +319,91 @@ describe('checkWorkItemLinks (UC-32 AF-06, UC-33, the System Requirements Docume
     const base = kind === 'Agent' && itemKind === 'work-item' ? undefined : body({});
 
     expect(checkWorkItemLinks(changed, itemKind, body({ [`link:${NOTE}`]: true }), base, [signer.listed])).toBeNull();
+  });
+});
+
+describe('checkComment (UC-64 AF-02, FR-IS-12, FR-IS-14, the System Requirements Document §7)', () => {
+  const ISSUE = 'f0000000-0000-4000-8000-000000000000';
+  const comment = (writer: string) =>
+    writeCommentRecord({ workItem: ISSUE, body: 'Looks good', device: writer, createdAt: 1 });
+
+  it("given a device's first revision of a comment it wrote, when checked, then it is accepted, a full device's and an agent device's", async () => {
+    const laptop = await device('Full');
+    const agent = await device('Agent', [PROJECT_KEY]);
+    const devices = [laptop.listed, agent.listed];
+
+    for (const signer of [laptop, agent]) {
+      const created = await revision(signer, { contentKeyId: PROJECT_KEY, baseRevision: null });
+      expect(checkComment(created, 'comment', comment(signer.listed.id.toUpperCase()), null, devices)).toBeNull();
+    }
+  });
+
+  it('given a first revision of a comment naming another writer than its signer, when checked, then it is rejected, whoever signed it', async () => {
+    const laptop = await device('Full');
+    const phone = await device('Full');
+    const agent = await device('Agent', [PROJECT_KEY]);
+    const devices = [laptop.listed, phone.listed, agent.listed];
+
+    for (const signer of [laptop, agent]) {
+      const created = await revision(signer, { contentKeyId: PROJECT_KEY, baseRevision: null });
+      expect(checkComment(created, 'comment', comment(phone.listed.id), null, devices)).toBe('comment-writer');
+    }
+  });
+
+  it('given a revision naming another writer than its base did, when checked, then it is rejected, a full device’s too', async () => {
+    const laptop = await device('Full');
+    const phone = await device('Full');
+    const changed = await revision(laptop, { contentKeyId: PROJECT_KEY });
+    const base = comment(phone.listed.id);
+
+    expect(checkComment(changed, 'comment', comment(laptop.listed.id), base, [laptop.listed, phone.listed])).toBe(
+      'comment-writer',
+    );
+  });
+
+  it("given a full device's edit or deletion of another device's comment, when checked, then it is accepted", async () => {
+    const laptop = await device('Full');
+    const agent = await device('Agent', [PROJECT_KEY]);
+    const base = comment(agent.listed.id);
+    const changed = await revision(laptop, { contentKeyId: PROJECT_KEY });
+    const devices = [laptop.listed, agent.listed];
+
+    expect(checkComment(changed, 'comment', editCommentRecord(base, 'Edited', 2), base, devices)).toBeNull();
+    expect(checkComment(changed, 'comment', deleteCommentRecord(base, 2), base, devices)).toBeNull();
+  });
+
+  it.each([
+    ['an edit', (base: Uint8Array) => editCommentRecord(base, 'Taken over', 2)],
+    ['a deletion', (base: Uint8Array) => deleteCommentRecord(base, 2)],
+  ])(
+    "given an agent device's %s of a comment another device wrote, when checked, then it is rejected, whether this device holds its base or not",
+    async (_case, change) => {
+      const laptop = await device('Full');
+      const agent = await device('Agent', [PROJECT_KEY]);
+      const base = comment(laptop.listed.id);
+      const changed = await revision(agent, { contentKeyId: PROJECT_KEY });
+      const devices = [laptop.listed, agent.listed];
+
+      expect(checkComment(changed, 'comment', change(base), base, devices)).toBe('agent-comment');
+      expect(checkComment(changed, 'comment', change(base), undefined, devices)).toBe('agent-comment');
+    },
+  );
+
+  it("given an agent device's edit and deletion of its own comment, when checked, then they are accepted", async () => {
+    const agent = await device('Agent', [PROJECT_KEY]);
+    const base = comment(agent.listed.id);
+    const changed = await revision(agent, { contentKeyId: PROJECT_KEY });
+
+    expect(checkComment(changed, 'comment', editCommentRecord(base, 'Edited', 2), base, [agent.listed])).toBeNull();
+    expect(checkComment(changed, 'comment', deleteCommentRecord(base, 2), base, [agent.listed])).toBeNull();
+  });
+
+  it("given another kind, or a comment of a format this version does not read, when checked, then it is not this check's to refuse", async () => {
+    const agent = await device('Agent', [PROJECT_KEY]);
+    const created = await revision(agent, { contentKeyId: PROJECT_KEY, baseRevision: null });
+    const newer = new TextEncoder().encode(JSON.stringify({ format: 2, fields: { device: { v: 'x', t: 1 } } }));
+
+    expect(checkComment(created, 'work-item', comment(crypto.randomUUID()), null, [agent.listed])).toBeNull();
+    expect(checkComment(created, 'comment', newer, null, [agent.listed])).toBeNull();
   });
 });

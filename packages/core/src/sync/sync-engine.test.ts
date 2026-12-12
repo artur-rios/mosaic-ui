@@ -1738,6 +1738,32 @@ describe('SyncEngine naming a device (UC-45)', () => {
     expect(name).toBe('another device');
   });
 
+  it("given devices of the vault, when one is asked for with its kind (UC-64), then it is the list's name and kind; a removed one's kind without its name", async () => {
+    // Arrange
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const phone = await device(shared, 'Phone');
+    await shared.remote.removeDevice(phone.listed.id);
+
+    // Act
+    const known = await laptop.engine.deviceOf(laptop.listed.id.toUpperCase());
+    const removed = await laptop.engine.deviceOf(phone.listed.id);
+    const unknown = await laptop.engine.deviceOf(crypto.randomUUID());
+
+    // Assert
+    expect(known).toEqual({ name: 'Laptop', kind: 'Full' });
+    expect(removed).toEqual({ name: 'another device', kind: 'Full' });
+    expect(unknown).toEqual({ name: 'another device', kind: null });
+  });
+
+  it('given the remote cannot be reached, when a device is asked for with its kind, then it is "another device" of no kind', async () => {
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    vi.spyOn(shared.remote, 'listDevices').mockRejectedValue(new Error('offline'));
+
+    expect(await laptop.engine.deviceOf(laptop.listed.id)).toEqual({ name: 'another device', kind: null });
+  });
+
   it('given the device list read once, when a device joined since is asked for, then the list is read again', async () => {
     // Arrange
     const shared = await vault();

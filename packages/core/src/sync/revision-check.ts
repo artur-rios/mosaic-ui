@@ -1,5 +1,6 @@
 import type { AccountDevice, DeviceKind, RemovedSigner } from '../devices/devices';
 import { HISTORY_ENTRY_KIND, readHistoryEntry, verifyHistoryEntry } from '../history/history-records';
+import { COMMENT_KIND, commentWriter } from '../projects/comment-records';
 import { BOARD_COLUMN_KIND, PROJECT_KIND, WORK_ITEM_KIND } from '../projects/project-records';
 import { readFieldRecord } from './field-merge';
 import type { ItemRevision } from '../remotes/remote';
@@ -10,7 +11,9 @@ import { verifyRevision } from './revision-signature';
  * signature is missing or not its signer's, its signer left the vault (removed, signed out) before the revision was
  * numbered, or its signer is an agent device that changed an item outside its projects, deleted one (FR-SY-22, System
  * Requirements Document §7), created or changed a project or a column of its board (UC-28 AF-04, UC-29, UC-30), or
- * linked a work item to a note or unlinked one (UC-32 AF-06, UC-33).
+ * linked a work item to a note or unlinked one (UC-32 AF-06, UC-33), or changed a comment another device wrote (UC-64 AF-02); or
+ * a comment names as its writer another device than the one that signed its first revision, or another than it named
+ * before (UC-64, FR-IS-12).
  */
 export type RevisionRejection =
   | 'unknown-device'
@@ -19,7 +22,9 @@ export type RevisionRejection =
   | 'agent-outside-projects'
   | 'agent-deletion'
   | 'agent-project'
-  | 'agent-link';
+  | 'agent-link'
+  | 'agent-comment'
+  | 'comment-writer';
 
 interface Signer {
   kind: DeviceKind;
@@ -160,14 +165,47 @@ export function checkWorkItemLinks(
 }
 
 /**
+ * Checks a comment, once decrypted (`body`), for the device it names as its writer (UC-64, FR-IS-12, FR-IS-14, BR-55, §7):
+ * a comment's first revision is signed by the device it names, and no revision names another than the revision it was
+ * based on, `base`, the body of that revision as this device holds it (null for a new comment, undefined when this device
+ * does not hold it, and cannot tell); 'comment-writer' otherwise, whoever signed it. An agent device changes, deletes
+ * included (a deletion is a revision, comment-records.ts), only the comments it wrote: 'agent-comment' for its revision
+ * of a comment naming another writer. Null otherwise, for a comment of a format this version does not read (left alone,
+ * as any record is), and for any other kind.
+ */
+export function checkComment(
+  revision: ItemRevision,
+  kind: string,
+  body: Uint8Array,
+  base: Uint8Array | null | undefined,
+  devices: readonly AccountDevice[],
+  removed: readonly RemovedSigner[] = [],
+): RevisionRejection | null {
+  const writer = kind === COMMENT_KIND ? commentWriter(body)?.toLowerCase() : undefined;
+  if (writer === undefined) {
+    return null;
+  }
+  const signer = revision.deviceId.toLowerCase();
+  if (revision.baseRevision === null && writer !== signer) {
+    return 'comment-writer';
+  }
+  const before = base === null || base === undefined ? null : commentWriter(base)?.toLowerCase();
+  if (before !== null && before !== undefined && before !== writer) {
+    return 'comment-writer';
+  }
+  return signerOf(revision.deviceId, devices, removed)?.kind === 'Agent' && writer !== signer ? 'agent-comment' : null;
+}
+
+/**
  * Checks a history entry, once decrypted (`body`), for the device it names (FR-HI-01, BR-46, §4.12): the entry's own
  * signature must be that device's, a device of the vault, listed or removed since (`devices`, `removed`), so an entry
  * says who made a change as a guarantee, whichever device uploaded or re-encrypted it; and an agent device changes no
- * project and no board column (§7), so its entry about one, by `kindOf` the kind of the item this device holds under the
- * entry's item id (null when it holds none), is not taken. 'unknown-device' when it names no device of the vault;
- * 'bad-signature' when its signature is not that device's; 'agent-project' for an agent device's entry about a project or
- * a column. Null otherwise, for an entry of a format this version does not read (left alone, as any record is), and for
- * any other kind.
+ * project and no board column (§7), and no comment another device wrote (UC-64 AF-02), so its entry about one, by
+ * `heldOf` the item this device holds under the entry's item id (null when it holds none, and cannot tell), is not
+ * taken. 'unknown-device' when it names no device of the vault; 'bad-signature' when its signature is not that device's;
+ * 'agent-project' for an agent device's entry about a project or a column; 'agent-comment' for one about another
+ * device's comment. Null otherwise, for an entry of a format this version does not read (left alone, as any record is),
+ * and for any other kind.
  */
 export async function checkHistoryEntry(
   revision: ItemRevision,
@@ -175,7 +213,7 @@ export async function checkHistoryEntry(
   body: Uint8Array,
   devices: readonly AccountDevice[],
   removed: readonly RemovedSigner[],
-  kindOf: (itemId: string) => Promise<string | null>,
+  heldOf: (itemId: string) => Promise<{ kind: string; body: Uint8Array } | null>,
 ): Promise<RevisionRejection | null> {
   const entry = kind === HISTORY_ENTRY_KIND ? readHistoryEntry(revision.itemId, body) : null;
   if (entry === null) {
@@ -189,9 +227,13 @@ export async function checkHistoryEntry(
     return 'bad-signature';
   }
   if (signer.kind === 'Agent') {
-    const changed = await kindOf(entry.item);
-    if (changed === PROJECT_KIND || changed === BOARD_COLUMN_KIND) {
+    const changed = await heldOf(entry.item);
+    if (changed?.kind === PROJECT_KIND || changed?.kind === BOARD_COLUMN_KIND) {
       return 'agent-project';
+    }
+    const writer = changed?.kind === COMMENT_KIND ? commentWriter(changed.body) : null;
+    if (writer !== null && writer.toLowerCase() !== entry.device.toLowerCase()) {
+      return 'agent-comment';
     }
   }
   return null;
