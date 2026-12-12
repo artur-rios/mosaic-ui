@@ -102,6 +102,11 @@ function problemOf(error: unknown, of: MilestoneProblem['of']): MilestoneProblem
   return { of, message: MILESTONES.unavailable };
 }
 
+/** What a refusal of a milestone's change says, of the milestone as a whole: a roadmap's marker says it (UC-68). */
+export function milestoneProblemOf(error: unknown): string {
+  return problemOf(error, 'form').message;
+}
+
 function loadProblemOf(error: unknown): MilestonesLoadProblem {
   if (error instanceof ProjectNotFoundError) {
     return 'not-found';

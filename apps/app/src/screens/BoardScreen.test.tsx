@@ -313,6 +313,12 @@ describe('BoardScreen renaming its project (UC-29)', () => {
       cellProblem: null,
       editCell: () => Promise.resolve(false),
       clearCellProblem: () => undefined,
+      savingDates: false,
+      roadmapProblem: null,
+      setItemDates: () => Promise.resolve(false),
+      setMilestoneDue: () => Promise.resolve(false),
+      roadmapPlace: null,
+      keepRoadmapPlace: () => Promise.resolve(),
       forget: () => undefined,
     }));
     render(<BoardScreen store={store} projectKey="home" />);
@@ -649,6 +655,12 @@ describe('BoardScreen managing its columns (UC-30)', () => {
       cellProblem: null,
       editCell: () => Promise.resolve(false),
       clearCellProblem: () => undefined,
+      savingDates: false,
+      roadmapProblem: null,
+      setItemDates: () => Promise.resolve(false),
+      setMilestoneDue: () => Promise.resolve(false),
+      roadmapPlace: null,
+      keepRoadmapPlace: () => Promise.resolve(),
       forget: () => undefined,
     }));
 
