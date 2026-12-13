@@ -156,6 +156,11 @@ export interface ItemChangeInput {
    * and the save is refused with ItemChangedError so the caller merges it first.
    */
   expectedBody?: Uint8Array;
+  /**
+   * When another app made the change (UC-17: the file's change time), which the item's change time becomes (UC-38).
+   * Absent: now, or the time it had when only saved again.
+   */
+  changedOutsideAt?: Date;
 }
 
 /** Another version of an item, to keep beside it as a conflict copy (UC-16, FR-SY-05, FR-SY-07). */
@@ -479,6 +484,8 @@ export class SyncEngine {
   private keysPulled = false;
   private current: SyncState = { status: 'idle', pending: 0, rejected: 0, failure: null, lastSyncedAt: null };
   private running: Promise<SyncReport> | null = null;
+  /** Work that no sync may run beside (`exclusive`), which a sync starting meanwhile waits for. */
+  private holding: Promise<unknown> | null = null;
   private queued: Promise<SyncReport> | null = null;
   private started = false;
   private triggers: Unsubscribe[] = [];
@@ -605,7 +612,7 @@ export class SyncEngine {
         rejection: existing?.rejection ?? null,
         failure: null,
       },
-      kept ? existing.revisedAt : this.clock.now(),
+      change.changedOutsideAt ?? (kept ? existing.revisedAt : this.clock.now()),
     );
     await items.put(item);
     return item;
@@ -763,6 +770,123 @@ export class SyncEngine {
       this.schedulePush();
     }
     return asked;
+  }
+
+  /**
+   * Runs `work` with no sync beside it (UC-17: a scan of the vault folder, so a download never writes over a file another
+   * app changed before the scan saw it): once the sync running now, if any, has ended; a sync asked for meanwhile waits
+   * until `work` ends. One such work runs at a time.
+   */
+  async exclusive<T>(work: () => Promise<T>): Promise<T> {
+    for (;;) {
+      if (this.holding !== null) {
+        await this.holding.catch(() => undefined);
+      } else if (this.running !== null) {
+        await this.running.catch(() => undefined);
+      } else {
+        break;
+      }
+    }
+    const held = work();
+    this.holding = held;
+    try {
+      return await held;
+    } finally {
+      this.holding = null;
+    }
+  }
+
+  /**
+   * Puts in the Trash an attachment or a drawing whose file another app removed (UC-17 step 3, UC-50), when this device
+   * has none of its bytes left: those of the revision the remote holds, which this device last synced, are downloaded,
+   * checked and kept in the Trash, so the trashing uploads them unchanged with their Trash time.
+   *
+   * - `trashed`: done, waiting to upload.
+   * - `changed-elsewhere`: the remote holds another device's newer revision; its change wins over the deletion (FR-SY-27,
+   *   UC-50 AF-06), so nothing is trashed and the next sync brings that version back into the folder.
+   * - `unreachable`: offline, or the vault is kept on the device; nothing changes, and a later scan tries again.
+   * - `never-uploaded`: no copy of its bytes exists anywhere; nothing changes here, the caller forgets it.
+   *
+   * Null when there is no such item. VaultLockedError without the vault's keys.
+   */
+  async trashMissingFile(
+    itemId: string,
+    trashedAt: Date,
+  ): Promise<'trashed' | 'changed-elsewhere' | 'unreachable' | 'never-uploaded' | null> {
+    const ring = await this.options.keys();
+    if (ring === null) {
+      throw new VaultLockedError();
+    }
+    const items = await this.options.items();
+    const local = await items.get(itemId);
+    if (local === null) {
+      return null;
+    }
+    if (local.revision === null) {
+      return 'never-uploaded';
+    }
+    if (this.keptOnDevice) {
+      return 'unreachable';
+    }
+    let revision: ItemRevision | null;
+    try {
+      revision = await this.options.remote().getItem(itemId);
+    } catch (error) {
+      if (isOffline(error)) {
+        return 'unreachable';
+      }
+      throw error;
+    }
+    if (revision?.revision !== local.revision || revision.trashedAt !== null) {
+      return 'changed-elsewhere';
+    }
+    const body = await this.heldBody(ring, revision, local);
+    if (body === null) {
+      return 'changed-elsewhere';
+    }
+    const done = await this.locked(itemId, async () => {
+      const now = await items.get(itemId);
+      if (now?.revision !== revision.revision) {
+        return 'changed-elsewhere' as const;
+      }
+      await items.put({
+        ...unmarked(now),
+        body,
+        trashedAt,
+        pending: true,
+        changedAt: this.clock.now(),
+        failure: null,
+      });
+      return 'trashed' as const;
+    });
+    await this.publish({ pending: await items.countPending() });
+    this.schedulePush();
+    return done;
+  }
+
+  /**
+   * The body of the revision this device holds, read back from the remote (`trashMissingFile`): its signature checked
+   * against the vault's devices and its content decrypted, and the same kind and name as held. Null when any of it fails,
+   * which records nothing: the revision is one this device accepted before.
+   */
+  private async heldBody(ring: ContentKeyRing, revision: ItemRevision, local: LocalItem): Promise<Uint8Array | null> {
+    const devices = await this.devices(false);
+    if ((await checkRevision(revision, devices.devices, false, devices.removedSigners)) !== null) {
+      return null;
+    }
+    const key = await this.keyOf(ring, revision.contentKeyId, 'read');
+    if (key === undefined) {
+      return null;
+    }
+    try {
+      const plaintext = await decryptItem(key, revision.itemId, revision.contentKeyId, revision.content);
+      return plaintext.kind === local.kind && plaintext.name === local.name ? plaintext.body : null;
+    } catch (error) {
+      if (error instanceof ItemUnreadableError) {
+        return null;
+      }
+      throw error;
+    }
   }
 
   /** Runs `work` once every task before it holding `itemId` is done, and holds it until `work` ends. */
@@ -999,6 +1123,9 @@ export class SyncEngine {
   }
 
   private async run(work: (ring: ContentKeyRing, device: SigningDevice) => Promise<Work>): Promise<SyncReport> {
+    while (this.holding !== null) {
+      await this.holding.catch(() => undefined);
+    }
     const [ring, device] = await Promise.all([this.options.keys(), this.options.device()]);
     const items = await this.options.items();
     if (ring === null || device === null) {

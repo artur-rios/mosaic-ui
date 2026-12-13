@@ -602,6 +602,16 @@ export class Notes {
   }
 
   /**
+   * Follows files another app moved or renamed in the vault folder (UC-17): each item takes its new name, keeping its
+   * identity, and links that would stop finding it are rewritten as UC-20 rewrites them.
+   */
+  followMoves(
+    moves: readonly { from: string; to: string; itemId: string }[],
+  ): Promise<{ updated: string[]; links: number }> {
+    return this.organizer.followMoves(moves);
+  }
+
+  /**
    * Deletes the note, drawing, attachment or folder at `path`, in any case, to the Trash (UC-50, FR-TR-01): its files
    * leave the vault folder for the device's Trash area, a folder's contents with it (AF-01), and every item waits to
    * upload marked trashed with the one deletion time (step 3); the pins of the notes that went are released (UC-24

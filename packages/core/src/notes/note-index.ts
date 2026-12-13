@@ -1,6 +1,5 @@
 import { and, count, countDistinct, eq, gte, inArray, lt, notInArray, or, sql, type SQL } from 'drizzle-orm';
 
-import { VaultFileNotFoundError } from '../storage/errors';
 import type { RecordStore } from '../storage/record-store';
 import { noteLink, noteLinkFile, noteTag, noteText } from '../storage/schema';
 import type { VaultEntry, VaultStore } from '../storage/vault-store';
@@ -157,6 +156,10 @@ export function watchedVault(vault: VaultStore, onChange: (paths: readonly strin
     stat: (path) => vault.stat(path),
     makeFolder: (path) => vault.makeFolder(path),
     removeFolder: (path) => vault.removeFolder(path),
+    // What a scan of the vault folder reads (UC-17), where the store has it.
+    ...(vault.chunks === undefined ? {} : { chunks: vault.chunks.bind(vault) }),
+    ...(vault.folderState === undefined ? {} : { folderState: vault.folderState.bind(vault) }),
+    ...(vault.folders === undefined ? {} : { folders: vault.folders.bind(vault) }),
     async write(path, content) {
       await vault.write(path, content);
       onChange([path]);
@@ -244,6 +247,19 @@ export class NoteIndex {
       await this.forget();
       await this.settle();
     });
+  }
+
+  /**
+   * The text of the note at `path` as the index last read it, without taking in any change first; null when it holds
+   * none. What a note another app removed last held, as far as Mosaic knows (UC-17: it goes to the Trash with it).
+   */
+  async indexedText(path: string): Promise<string | null> {
+    const rows = await this.store.db
+      .select({ body: noteText.body })
+      .from(noteText)
+      .where(eq(noteText.path, path))
+      .limit(1);
+    return rows[0]?.body ?? null;
   }
 
   /** Forgets the index (signing out): it is built again from the files when next used. */
@@ -484,15 +500,13 @@ export class NoteIndex {
     return this.targetsCache;
   }
 
-  /** The note's text; null when it is gone. */
+  /** The note's text; null when it is gone or cannot be read. */
   private async textOf(path: string): Promise<string | null> {
     try {
       return NoteDocument.decode(await this.vault.read(path)).text;
-    } catch (error) {
-      if (error instanceof VaultFileNotFoundError) {
-        return null;
-      }
-      throw error;
+    } catch {
+      // Gone, or a file that cannot be read (UC-17 AF-02): left out of the index until a later comparison reads it.
+      return null;
     }
   }
 

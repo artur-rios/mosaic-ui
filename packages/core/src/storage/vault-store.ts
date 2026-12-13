@@ -6,6 +6,12 @@ export interface VaultEntry {
 }
 
 /**
+ * Whether the vault folder itself can be read (UC-17 AF-03): there and readable, gone (deleted, moved, a drive no longer
+ * mounted), there but not readable, or no longer permitted (Android's folder permission revoked).
+ */
+export type VaultFolderState = 'ready' | 'missing' | 'unreadable' | 'no-permission';
+
+/**
  * The vault's plain files (notes, drawings, attachments), wherever the platform keeps them: a folder on Windows
  * and Linux, the Storage Access Framework on Android, the Origin Private File System on the web, the CLI's data
  * folder. Paths are vault paths (`./vault-path.ts`): every method refuses an unsafe one with UnsafePathError
@@ -42,4 +48,19 @@ export interface VaultStore {
    * whether it did. A folder holding anything else, a file, or nothing at `path` answers false and stays as it is.
    */
   removeFolder(path: string): Promise<boolean>;
+  /**
+   * The file's bytes in pieces, read one after the other, so a large file is hashed without being held whole (UC-17);
+   * VaultFileNotFoundError when there is no file at `path`. A store without it is read whole.
+   */
+  chunks?(path: string): AsyncIterable<Uint8Array>;
+  /**
+   * Whether the vault folder itself is there and readable (UC-17 AF-03), so a folder that went as a whole is never read as
+   * every file deleted. A store without it is always ready.
+   */
+  folderState?(): Promise<VaultFolderState>;
+  /**
+   * Every folder of the vault, at any depth, empty ones included, sorted by path (UC-17: a folder another app made or
+   * removed). A store without it is never asked: folders are then only those its files imply.
+   */
+  folders?(): Promise<string[]>;
 }
