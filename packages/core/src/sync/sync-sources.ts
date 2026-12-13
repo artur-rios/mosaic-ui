@@ -1,5 +1,6 @@
 import { DeviceSessionStore } from '../accounts/device-session-store';
 import { loadOrCreateDeviceKeys } from '../crypto/device-keys';
+import { LocalDeviceStore } from '../keeping/device-vault';
 import type { SecureStorage } from '../platform/secure-storage';
 import { AgentKeyStore } from '../vault/agent-keys';
 import type { VaultSyncHandOff } from '../vault/create-vault';
@@ -19,14 +20,17 @@ export async function storedKeyRing(storage: SecureStorage): Promise<ContentKeyR
   return agent === null ? null : { keys: agent.contentKeys, personalKeyId: null };
 }
 
-/** The signed-in device's identifier and signing key (FR-SY-20); null when it is signed out. */
+/**
+ * This device's identifier and signing key (FR-SY-20): the signed-in device's, or, keeping its vault on itself (UC-54),
+ * its own; null when it is neither.
+ */
 export async function storedSigningDevice(storage: SecureStorage): Promise<SigningDevice | null> {
-  const session = await new DeviceSessionStore(storage).load();
-  if (session === null) {
+  const id = (await new DeviceSessionStore(storage).load())?.deviceId ?? (await new LocalDeviceStore(storage).load());
+  if (id === null) {
     return null;
   }
   const keys = await loadOrCreateDeviceKeys(storage);
-  return { id: session.deviceId, signingPrivateKey: keys.signingPrivateKey };
+  return { id, signingPrivateKey: keys.signingPrivateKey };
 }
 
 /**
