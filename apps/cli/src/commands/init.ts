@@ -2,8 +2,11 @@ import {
   createDeviceVault,
   DeviceSessionStore,
   keepingOfExistingInstall,
+  LocalDeviceStore,
   MosaicError,
+  VaultCreation,
   VaultInbox,
+  VaultKeyStore,
   type Keeping,
   type SecureStorage,
 } from '@mosaic/core';
@@ -11,18 +14,25 @@ import {
 import { UsageError } from '../output';
 import { requireSecureStorage } from '../platform/secure-storage';
 import type { Services } from '../services';
-import { openDeviceSync } from './sync';
+import { checkFolder, openFolder } from './folder';
+import { openDeviceSync, openFolderSyncAt } from './sync';
 
-export { KeptOnThisComputerError, NoVaultError, requireServerKeeping } from './keeping';
+export { KeptOnThisComputerError, NoVaultError, requireServerKeeping, requireSyncing } from './keeping';
 
 type Warn = (code: string, message: string) => void;
 
 /** `mosaic init`'s options, as commander parses them. */
 export interface InitOptions {
-  /** Where to keep the data: `device` or `server`; asked at a terminal when omitted. */
+  /** Where to keep the data: `device`, `folder` or `server`; asked at a terminal when omitted. */
   keep?: string;
   /** The server's address, with `--keep server`: the configured one by default. */
   server?: string;
+  /** The folder to sync through, with `--keep folder` (UC-56). */
+  folder?: string;
+  /** With `--keep folder` and an empty folder: the new vault's passphrase on standard input, one line. */
+  passphraseStdin?: boolean;
+  /** With `--keep folder` and an empty folder: create the vault without asking. */
+  yes?: boolean;
   /** False with --no-input: never ask (FR-CL-10). */
   input: boolean;
 }
@@ -34,59 +44,155 @@ export interface InitOptions {
 export interface InitReport {
   keeping: Keeping;
   next: string[];
+  /** A vault made in an empty folder (UC-56): its recovery key, shown this once and never again (UC-09 step 4). */
+  recoveryKey?: string;
 }
 
+type Kind = 'device' | 'folder' | 'server';
+
 /** The ways of keeping the data that come later (UC-57, UC-58): listed, never chosen. */
-const LATER: Readonly<Record<string, string>> = { dropbox: 'Dropbox', onedrive: 'OneDrive', folder: 'A folder' };
+const LATER: Readonly<Record<string, string>> = { dropbox: 'Dropbox', onedrive: 'OneDrive' };
 
 const QUESTION = [
   'Where should Mosaic keep your data?',
   '  1. On this computer only: no account, and it does not sync.',
-  '  2. Dropbox: comes later.',
-  '  3. OneDrive: comes later.',
-  '  4. A Mosaic server: an account, and your devices in sync.',
-  'Choose 1 or 4: ',
+  '  2. A folder on this computer: the Mosaic app here syncs with this CLI through it, no account.',
+  '  3. Dropbox: comes later.',
+  '  4. OneDrive: comes later.',
+  '  5. A Mosaic server: an account, and your devices in sync.',
+  'Choose 1, 2 or 5: ',
 ].join('\n');
 
-const ANSWERS: Readonly<Record<string, 'device' | 'server' | 'dropbox' | 'onedrive'>> = {
+const ANSWERS: Readonly<Record<string, Kind | 'dropbox' | 'onedrive'>> = {
   '1': 'device',
   device: 'device',
-  '2': 'dropbox',
+  '2': 'folder',
+  folder: 'folder',
+  '3': 'dropbox',
   dropbox: 'dropbox',
-  '3': 'onedrive',
+  '4': 'onedrive',
   onedrive: 'onedrive',
-  '4': 'server',
+  '5': 'server',
   server: 'server',
 };
 
 /** Asks where to keep the data until it is answered with a way available now. */
-async function askKind(services: Services): Promise<'device' | 'server'> {
+async function askKind(services: Services): Promise<Kind> {
   let note = '';
   for (;;) {
     const typed = (await services.terminal.ask(`${note}${QUESTION}`)).trim().toLowerCase();
     const answer = ANSWERS[typed];
-    if (answer === 'device' || answer === 'server') {
+    if (answer === 'device' || answer === 'folder' || answer === 'server') {
       return answer;
     }
-    note = answer === undefined ? 'Answer 1 or 4.\n' : `${LATER[answer] ?? 'That'} comes later.\n`;
+    note = answer === undefined ? 'Answer 1, 2 or 5.\n' : `${LATER[answer] ?? 'That'} comes later.\n`;
   }
 }
 
 /** The kind `--keep` names: a later one fails as not available yet, an unknown one as a usage error. */
-function kindOf(keep: string): 'device' | 'server' {
+function kindOf(keep: string): Kind {
   const kind = keep.trim().toLowerCase();
-  if (kind === 'device' || kind === 'server') {
+  if (kind === 'device' || kind === 'folder' || kind === 'server') {
     return kind;
   }
   const later = LATER[kind];
   if (later !== undefined) {
     throw new MosaicError('not-available-yet', `${later} to keep the data in comes later.`);
   }
-  throw new UsageError('--keep must be device or server.');
+  throw new UsageError('--keep must be device, folder or server.');
 }
 
 function described(keeping: Keeping): string {
-  return keeping.kind === 'device' ? 'on this computer only' : `through the Mosaic server at ${keeping.url}`;
+  switch (keeping.kind) {
+    case 'device':
+      return 'on this computer only';
+    case 'server':
+      return `through the Mosaic server at ${keeping.url}`;
+    case 'folder':
+      return `through the folder ${keeping.path}`;
+  }
+}
+
+/** The new vault's passphrase, typed twice at a terminal, or once on standard input. */
+async function newPassphrase(
+  services: Services,
+  options: InitOptions,
+  ask: boolean,
+): Promise<{ passphrase: string; repeated: string }> {
+  if (options.passphraseStdin === true) {
+    const passphrase = (await services.terminal.readStdin()).replace(/\r?\n$/u, '');
+    return { passphrase, repeated: passphrase };
+  }
+  if (!ask) {
+    throw new UsageError(
+      'A new vault in the folder needs a passphrase: pass it on standard input with --passphrase-stdin.',
+    );
+  }
+  const passphrase = await services.terminal.ask('New vault passphrase: ', { hidden: true });
+  const repeated = await services.terminal.ask('Repeat the new vault passphrase: ', { hidden: true });
+  return { passphrase, repeated };
+}
+
+/**
+ * The folder at `typed` (UC-56 step 1), checked: outside the vault folder, readable and writable, and empty or holding a
+ * vault. A vault there is joined next, with `mosaic vault unlock` or `mosaic pair`. In an empty folder this CLI makes
+ * the vault's keys, as `mosaic move` does for a vault kept here (UC-09 around them): the passphrase chosen twice, or
+ * once on standard input, a recovery key shown once, then the vault there with its Inbox.
+ */
+async function keepInFolder(
+  services: Services,
+  typed: string,
+  storage: SecureStorage,
+  options: InitOptions,
+  ask: boolean,
+): Promise<InitReport> {
+  const { path, contents } = await checkFolder(services, typed);
+  const keeping: Keeping = { kind: 'folder', path };
+  if (contents === 'vault') {
+    await services.keepKeeping(keeping);
+    const holds = (await new VaultKeyStore(storage).load()) !== null;
+    return { keeping, next: holds ? [] : ['mosaic vault unlock', 'mosaic pair'] };
+  }
+  const { passphrase, repeated } = await newPassphrase(services, options, ask);
+  await new LocalDeviceStore(storage).ensure();
+  const { remote } = openFolder(services, storage, path, { joined: false });
+  const creation = new VaultCreation({ remote: () => remote, keys: () => Promise.resolve(new VaultKeyStore(storage)) });
+  const prepared = await creation.prepare(passphrase, repeated);
+  const recoveryKey = prepared.recoveryKey;
+  try {
+    await confirm(services, options, ask, `Create a new vault in ${path}? Its recovery key is shown once, at the end.`);
+  } catch (error) {
+    await prepared.discard();
+    throw error;
+  }
+  await prepared.store();
+  await services.keepKeeping(keeping);
+  const opened = await openFolderSyncAt(services, storage, path);
+  try {
+    await new VaultInbox({
+      keys: opened.contentKeys,
+      items: () => Promise.resolve(opened.items),
+      sync: opened.engine,
+    }).ensure();
+    await opened.engine.sync();
+  } finally {
+    opened.close();
+  }
+  return { keeping, next: [], recoveryKey };
+}
+
+/** Asks to go on, unless --yes said so; without a terminal, --yes is needed. */
+async function confirm(services: Services, options: InitOptions, ask: boolean, question: string): Promise<void> {
+  if (options.yes === true) {
+    return;
+  }
+  if (!ask) {
+    throw new UsageError('Pass --yes to create the vault without being asked.');
+  }
+  const answer = (await services.terminal.ask(`${question} [y/N] `)).trim().toLowerCase();
+  if (answer !== 'y' && answer !== 'yes') {
+    throw new MosaicError('cancelled', 'Nothing was changed.');
+  }
 }
 
 /** The answer already given here, kept or held from before (UC-54's existing installs); null when there is none. */
@@ -143,22 +249,33 @@ async function keepOnServer(services: Services, address: string, storage: Secure
 /**
  * `mosaic init` (UC-54, the part of UC-70 that asks where the data is kept): asks, or takes from `--keep`, how this CLI
  * keeps the vault. On this computer only, the vault is made here, with its Inbox, no account and no passphrase; through
- * a Mosaic server, the address is checked first (AF-03), then kept, and the commands that sign in or join a vault are
- * named. Dropbox and OneDrive are listed, and come later. Answered already, the same answer changes nothing, and another
- * one is a move of the vault (UC-55, `mosaic move`). The CLI's data stays in its own data folder.
+ * a folder on this computer (UC-56), the folder is checked, and a new vault made there, or the one there joined next;
+ * through a Mosaic server, the address is checked first (AF-03), then kept, and the commands that sign in or join a
+ * vault are named. Dropbox and OneDrive are listed, and come later. Answered already, the same answer changes nothing,
+ * and another one is a move of the vault (UC-55, `mosaic move`). The CLI's data stays in its own data folder.
  */
 export async function init(services: Services, options: InitOptions, warn: Warn): Promise<InitReport> {
   const ask = options.input && services.terminal.interactive;
-  let kind: 'device' | 'server';
+  let kind: Kind;
   if (options.keep !== undefined) {
     kind = kindOf(options.keep);
   } else if (ask) {
     kind = await askKind(services);
   } else {
-    throw new UsageError('Where to keep the data is missing: pass --keep device or --keep server.');
+    throw new UsageError('Where to keep the data is missing: pass --keep device, --keep folder or --keep server.');
   }
   if (options.server !== undefined && kind !== 'server') {
     throw new UsageError('Pass --server with --keep server.');
+  }
+  if (options.folder !== undefined && kind !== 'folder') {
+    throw new UsageError('Pass --folder with --keep folder.');
+  }
+  let typedFolder = options.folder?.trim() ?? '';
+  if (kind === 'folder' && typedFolder === '') {
+    typedFolder = ask ? (await services.terminal.ask('Folder to sync through: ')).trim() : '';
+    if (typedFolder === '') {
+      throw new UsageError('The folder is missing: pass --folder.');
+    }
   }
   let address = options.server?.trim() ?? '';
   if (kind === 'server' && address === '') {
@@ -177,15 +294,26 @@ export async function init(services: Services, options: InitOptions, warn: Warn)
   const choice = await services.chooseSecureStorage(warn);
   const { storage } = choice;
   const before = await answered(services, storage);
-  if (before !== null && (before.kind !== kind || (before.kind === 'server' && before.url !== stripped(address)))) {
+  const folderPath = kind === 'folder' ? await services.resolveFolder(typedFolder) : null;
+  if (
+    before !== null &&
+    (before.kind !== kind ||
+      (before.kind === 'server' && before.url !== stripped(address)) ||
+      (before.kind === 'folder' && before.path !== folderPath))
+  ) {
     throw new MosaicError(
       'not-available-yet',
       `This CLI keeps its data ${described(before)}: to change where it is kept, move the vault with \`mosaic move\`.`,
     );
   }
-  return kind === 'device'
-    ? keepOnDevice(services, requireSecureStorage(choice))
-    : keepOnServer(services, address, storage);
+  switch (kind) {
+    case 'device':
+      return keepOnDevice(services, requireSecureStorage(choice));
+    case 'folder':
+      return keepInFolder(services, folderPath ?? typedFolder, requireSecureStorage(choice), options, ask);
+    case 'server':
+      return keepOnServer(services, address, storage);
+  }
 }
 
 /** An address as a check answers it: without the slash it may end with. */
@@ -196,6 +324,15 @@ function stripped(address: string): string {
 export function formatInit(report: InitReport): string {
   if (report.keeping.kind === 'device') {
     return 'Mosaic keeps your data on this computer only: it does not sync. The vault is ready, with its Inbox.';
+  }
+  if (report.keeping.kind === 'folder') {
+    const kept = `Mosaic syncs your data through the folder ${report.keeping.path}. Each command syncs with it first.`;
+    if (report.recoveryKey !== undefined) {
+      return `${kept}\nThe vault is ready, with its Inbox.\n\nRecovery key, shown once. Write it down and keep it safe:\n\n  ${report.recoveryKey}\n\nIf you lose both the vault passphrase and the recovery key, nobody can open the vault again: not you, and not Mosaic.`;
+    }
+    return report.next.length === 0
+      ? `${kept}\nThis CLI holds the vault's keys already.`
+      : `${kept}\nNext: unlock the vault with \`mosaic vault unlock\`, or join it from the app with \`mosaic pair\`.`;
   }
   const kept = `Mosaic keeps your data through the Mosaic server at ${report.keeping.url}.`;
   return report.next.length === 0

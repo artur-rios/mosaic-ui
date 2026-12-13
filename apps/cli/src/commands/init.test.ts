@@ -180,11 +180,11 @@ describe('mosaic init (UC-54)', () => {
     // Assert
     expect(error).toMatchObject({
       code: 'usage',
-      message: 'Where to keep the data is missing: pass --keep device or --keep server.',
+      message: 'Where to keep the data is missing: pass --keep device, --keep folder or --keep server.',
     });
   });
 
-  it.each(['dropbox', 'onedrive', 'folder'])('given --keep %s, when run, then it says it comes later', async (keep) => {
+  it.each(['dropbox', 'onedrive'])('given --keep %s, when run, then it says it comes later', async (keep) => {
     // Arrange
     const { services } = await freshCli();
 
@@ -204,7 +204,7 @@ describe('mosaic init (UC-54)', () => {
     const error = await init(services, { keep: 'cloud', input: false }, warn).catch((caught: unknown) => caught);
 
     // Assert
-    expect(error).toMatchObject({ code: 'usage', message: '--keep must be device or server.' });
+    expect(error).toMatchObject({ code: 'usage', message: '--keep must be device, folder or server.' });
   });
 
   it('given --server with --keep device, when run, then it is a usage error', async () => {
@@ -222,7 +222,7 @@ describe('mosaic init (UC-54)', () => {
 
   it('given a terminal, when init asks, then the later ways are listed, and an answer of one asks again', async () => {
     // Arrange
-    const { services, asked, kept } = await freshCli({ answers: ['2', '1'] });
+    const { services, asked, kept } = await freshCli({ answers: ['3', '1'] });
 
     // Act
     const report = await init(services, { input: true }, warn);
@@ -234,10 +234,11 @@ describe('mosaic init (UC-54)', () => {
       [
         'Where should Mosaic keep your data?',
         '  1. On this computer only: no account, and it does not sync.',
-        '  2. Dropbox: comes later.',
-        '  3. OneDrive: comes later.',
-        '  4. A Mosaic server: an account, and your devices in sync.',
-        'Choose 1 or 4: ',
+        '  2. A folder on this computer: the Mosaic app here syncs with this CLI through it, no account.',
+        '  3. Dropbox: comes later.',
+        '  4. OneDrive: comes later.',
+        '  5. A Mosaic server: an account, and your devices in sync.',
+        'Choose 1, 2 or 5: ',
       ].join('\n'),
     );
     expect(asked[1]).toContain('Dropbox comes later.');
@@ -245,7 +246,7 @@ describe('mosaic init (UC-54)', () => {
 
   it('given a terminal, when the server is chosen, then its address is asked, the configured one by default', async () => {
     // Arrange
-    const { services, asked, checkServer } = await freshCli({ answers: ['4', ''] });
+    const { services, asked, checkServer } = await freshCli({ answers: ['5', ''] });
 
     // Act
     const report = await init(services, { input: true }, warn);

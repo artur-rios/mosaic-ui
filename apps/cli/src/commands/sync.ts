@@ -1,7 +1,9 @@
 import {
   AgentDeviceRefusedError,
+  AgentKeyStore,
   CalendarSubscriptions,
   DeviceSessionStore,
+  folderUnreachableText,
   MosaicError,
   MovedVaultRecord,
   NotSignedInError,
@@ -29,7 +31,8 @@ import {
 
 import { requireSecureStorage } from '../platform/secure-storage';
 import { SERVER_URL_OVERRIDE, type DataFolder, type Services } from '../services';
-import { NoVaultError, requireServerKeeping } from './keeping';
+import { keptFolder, openFolder } from './folder';
+import { NoVaultError, requireSyncing } from './keeping';
 import { reasonText, scanVault, vaultScanOver } from './vault-scan';
 import { deviceSessionsIn } from './session';
 
@@ -77,6 +80,8 @@ export interface OpenSyncOptions {
    * files, and for syncing.
    */
   scan?: boolean;
+  /** Through a folder (UC-56), syncs before the command reads anything: unless false, as `mosaic sync` itself is. */
+  syncFirst?: boolean;
 }
 
 /** The server could not be reached: what waits stays on this device (UC-15 AF-02). */
@@ -122,6 +127,16 @@ function failureError(failure: SyncFailure, pending: number): MosaicError {
       return new SessionEndedError();
     case 'unexpected':
       return new RemoteBadResponseError();
+    case 'folder-unreachable':
+      return new MosaicError(
+        'remote-unavailable',
+        `${folderUnreachableText(failure.folder ?? 'unreadable')} ${waiting} It goes at the next sync.`,
+      );
+    case 'folder-locked':
+      return new MosaicError(
+        'remote-folder-locked',
+        `The remote folder is locked by ${failure.holder ?? 'another program'}: ${waiting} It goes at the next sync.`,
+      );
   }
 }
 
@@ -149,6 +164,7 @@ function opening(
   sessions: DeviceSessions | null,
   remote: () => Remote,
   movedAway: VaultMove | null = null,
+  keptOnDevice = sessions === null,
 ): OpenedSync {
   const items = new RecordStoreSyncItems(folder.store, { vault: folder.vault, trash: folder.trash });
   // The projects' content keys made here (UC-28) wait in the data folder's records until the server stores them.
@@ -158,7 +174,7 @@ function opening(
   });
   const engine = new SyncEngine({
     remote,
-    keptOnDevice: sessions === null,
+    keptOnDevice,
     // The vault was moved (UC-55 step 5): this device no longer syncs with its server, and keeps where it went.
     movedAway,
     onMoved: (move) => new MovedVaultRecord(folder.store).save(move),
@@ -218,13 +234,21 @@ export async function openSync(
   options: OpenSyncOptions = {},
 ): Promise<OpenedSync> {
   const opened = await openSyncOnly(services, warn, purpose);
-  if (options.scan === true) {
-    try {
+  try {
+    if (options.scan === true) {
       await scanVault(opened, warn);
-    } catch (error) {
-      opened.close();
-      throw error;
     }
+    if (options.syncFirst !== false && keptFolder(services.keeping) !== null) {
+      // Through a folder (UC-56 step 4), each command syncs first, so it reads what the app changed: the CLI watches
+      // nothing between commands. Failing, the command goes on with what is here; `mosaic sync` says why.
+      const done = await opened.engine.sync();
+      if (done.state.status === 'failing' && done.state.failure !== null) {
+        warn('sync-failing', failureError(done.state.failure, done.pending).message);
+      }
+    }
+  } catch (error) {
+    opened.close();
+    throw error;
   }
   return opened;
 }
@@ -232,6 +256,10 @@ export async function openSync(
 async function openSyncOnly(services: Services, warn: Warn, purpose: string): Promise<OpenedSync> {
   if (services.keeping?.kind === 'device') {
     return openDeviceSync(services, warn);
+  }
+  const path = keptFolder(services.keeping);
+  if (path !== null) {
+    return openFolderSync(services, warn, path);
   }
   const { sessions: anonymous, vaultRemote } = services;
   if (anonymous === null || vaultRemote === null) {
@@ -252,6 +280,36 @@ async function openSyncOnly(services: Services, warn: Warn, purpose: string): Pr
 }
 
 /**
+ * The vault synced through the folder at `path` (UC-56): its items in the data folder, its keys in the keychain, the
+ * folder remote beside them, and no session. NoVaultError when its keys are not here: unlock it, or pair, first.
+ */
+async function openFolderSync(services: Services, warn: Warn, path: string): Promise<OpenedSync> {
+  const storage = requireSecureStorage(await services.chooseSecureStorage(warn));
+  if ((await new VaultKeyStore(storage).load()) === null && (await new AgentKeyStore(storage).load()) === null) {
+    throw new FolderVaultLockedError();
+  }
+  return openFolderSyncAt(services, storage, path);
+}
+
+/** The engine over the vault synced through the folder at `path`, with the keys in `storage`. */
+export async function openFolderSyncAt(services: Services, storage: SecureStorage, path: string): Promise<OpenedSync> {
+  const { remote } = openFolder(services, storage, path);
+  const folder = await services.openDataFolder();
+  const moved = await new MovedVaultRecord(folder.store).load().catch(() => null);
+  return opening(storage, folder, null, () => remote, moved, false);
+}
+
+/** This CLI keeps its vault through a folder, but holds no key of it yet (UC-56 step 5). */
+export class FolderVaultLockedError extends MosaicError {
+  constructor() {
+    super(
+      'vault-locked',
+      "This CLI does not hold the vault's keys yet: unlock it with `mosaic vault unlock`, or join it from the app with `mosaic pair`.",
+    );
+  }
+}
+
+/**
  * The vault was moved to another remote (UC-55 step 5): this device no longer syncs with the server it left, and keeps
  * its data until `mosaic move follow` joins the new remote, keeps a copy or removes it. Exit 10, the address in the
  * message, so a script tells a moved vault from a refusal.
@@ -266,7 +324,9 @@ export class VaultMovedAwayError extends MosaicError {
         ? `The vault was moved to the Mosaic server at ${move.address ?? 'another address'} and no longer syncs here. Connect to it with \`mosaic move follow\`; your data stays on this computer until then.`
         : move.kind === 'Device'
           ? `The vault was moved to ${move.deviceName} and no longer syncs. Keep a copy here with \`mosaic move follow --keep-copy\`, or remove it with \`mosaic move follow --remove --yes\`.`
-          : 'The vault was moved to another remote and no longer syncs here.',
+          : move.kind === 'Folder'
+            ? `The vault was moved to the folder ${move.address ?? 'on this computer'} and no longer syncs here. Connect to it with \`mosaic move follow\`; your data stays on this computer until then.`
+            : 'The vault was moved to another remote and no longer syncs here.',
     );
     this.move = move;
   }
@@ -292,8 +352,11 @@ function reportOf(done: EngineReport, items: number): SyncReport {
  * copies of subscribed calendars' feeds whose subscriptions a sync removed are forgotten (UC-44 step 2).
  */
 export async function syncNow(services: Services, warn: Warn): Promise<SyncReport> {
-  requireServerKeeping(services, 'it does not sync');
-  const { engine, items, contentKeys, folder, close } = await openSync(services, warn, 'sync', { scan: true });
+  requireSyncing(services, 'it does not sync');
+  const { engine, items, contentKeys, folder, close } = await openSync(services, warn, 'sync', {
+    scan: true,
+    syncFirst: false,
+  });
   try {
     const done = await engine.sync();
     await new CalendarSubscriptions({
@@ -324,7 +387,7 @@ export async function syncNow(services: Services, warn: Warn): Promise<SyncRepor
 
 /** `mosaic sync status` (UC-15 step 5): what this device holds and what waits, read from its data folder only. */
 export async function syncStatus(services: Services, warn: Warn): Promise<SyncStatusReport> {
-  requireServerKeeping(services, 'nothing waits to upload');
+  requireSyncing(services, 'nothing waits to upload');
   // It reaches no server, so it does not scan: the files listed are those the last scan could not read (UC-17 AF-02).
   const opened = await openSync(services, warn);
   const { items, close } = opened;

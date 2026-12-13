@@ -62,6 +62,11 @@ export function createFakeServices(overrides: Partial<Services> = {}): Services 
         close,
       };
     },
+    folderFiles: () => {
+      throw new Error('A remote folder was opened.');
+    },
+    resolveFolder: (typed) => Promise.resolve(typed),
+    vaultFolderPath: () => Promise.resolve('/home/user/.local/share/mosaic-cli/vault'),
     chooseSecureStorage: (): Promise<SecureStorageChoice> =>
       Promise.resolve({ keychain: 'unavailable', backend: 'none', storage: null }),
     ...overrides,

@@ -15,15 +15,17 @@ export interface FolderDeviceDescription {
 /**
  * This device as a folder vault knows it (UC-56), read from secure storage each time: the identifier it made itself
  * (LocalDeviceStore), its key pairs, and the vault key it holds as a full device, or its projects' keys as an agent
- * device. Null before it has an identifier: a device that has not joined the vault yet.
+ * device. Null before it has an identifier: a device that has not joined the vault yet. `identifier` answers it instead
+ * where the device has not kept it yet: a move into the folder (UC-55), which keeps it once done.
  */
 export function folderSelf(
   storage: () => Promise<SecureStorage>,
   describe: () => FolderDeviceDescription,
+  identifier?: () => Promise<string | null>,
 ): () => Promise<FolderSelf | null> {
   return async () => {
     const held = await storage();
-    const id = await new LocalDeviceStore(held).load();
+    const id = (await identifier?.()) ?? (await new LocalDeviceStore(held).load());
     if (id === null) {
       return null;
     }

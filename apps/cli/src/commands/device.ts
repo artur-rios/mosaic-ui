@@ -1,5 +1,6 @@
 import {
   AddDevice,
+  agentReachWarning,
   AgentDeviceRefusedError,
   AgentKeyStore,
   DeviceSessionStore,
@@ -13,12 +14,15 @@ import {
   type DeviceClient,
   type DevicePlatform,
   type PairingDeviceKind,
+  type PairingHost,
   type PairingState,
+  type RemoteKind,
 } from '@mosaic/core';
 
 import { UsageError } from '../output';
 import { requireSecureStorage } from '../platform/secure-storage';
 import { SERVER_URL_OVERRIDE, type Services } from '../services';
+import { keptFolder, openFolder } from './folder';
 import { deviceSessionsIn } from './session';
 
 /** `mosaic device add`'s options, as commander parses them. */
@@ -95,26 +99,40 @@ export async function addDevice(services: Services, options: AddDeviceOptions, w
       'Adding a device needs you at a terminal to approve it: run `mosaic device add` at a terminal without --no-input. No option approves it for you.',
     );
   }
-  if (anonymous === null || pairingHost === null) {
+  const folderPath = keptFolder(services.keeping);
+  if (folderPath === null && (anonymous === null || pairingHost === null)) {
     throw new MosaicError(
       'no-server',
       `This CLI has no server to pair through: set ${SERVER_URL_OVERRIDE} to the server's address.`,
     );
   }
   const storage = requireSecureStorage(await services.chooseSecureStorage(warn));
-  if ((await new DeviceSessionStore(storage).load()) === null) {
+  if (folderPath === null && (await new DeviceSessionStore(storage).load()) === null) {
     throw new NotSignedInError();
   }
   const vaultKeys = new VaultKeyStore(storage);
   if ((await vaultKeys.load()) === null && (await new AgentKeyStore(storage).load()) !== null) {
     throw new AgentDeviceRefusedError('An agent device cannot add devices. Add it from a full device.');
   }
-  const session = deviceSessionsIn(services, storage, (renewalToken) => anonymous().renewSession(renewalToken));
+  let host: PairingHost;
+  if (folderPath !== null) {
+    // Through a folder (UC-56 step 5), the pairing is files there, and the device joins its signed device list.
+    host = openFolder(services, storage, folderPath).pairing;
+  } else if (anonymous !== null && pairingHost !== null) {
+    host = pairingHost(deviceSessionsIn(services, storage, (renewalToken) => anonymous().renewSession(renewalToken)));
+  } else {
+    throw new NotSignedInError();
+  }
   const adding = new AddDevice({
-    host: () => pairingHost(session),
+    host: () => host,
     keys: () => Promise.resolve(vaultKeys),
     projects: services.projects,
   });
+  const reach = deviceKind === 'Agent' ? agentReachWarning(host.remoteKind as RemoteKind) : null;
+  if (reach !== null) {
+    // FR-RM-06, before the code.
+    warn('agent-reach', reach);
+  }
   let contentKeyIds: string[] = [];
   if (deviceKind === 'Agent') {
     const pairable = await adding.pairableProjects();

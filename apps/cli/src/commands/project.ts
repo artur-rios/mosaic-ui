@@ -26,6 +26,7 @@ import {
 import { UsageError } from '../output';
 import type { Terminal } from '../platform/terminal';
 import type { Services } from '../services';
+import { keptFolder } from './folder';
 import { requireVault, uploaded } from './note';
 import { openSync, type OpenedSync } from './sync';
 
@@ -288,7 +289,7 @@ export async function makeInbox(services: Services, warn: Warn): Promise<void> {
  * device that unlocks the vault, a warning saying so.
  */
 export async function inboxOnUnlocking(services: Services, warn: Warn): Promise<void> {
-  if (services.sessions === null || services.vaultRemote === null) {
+  if (keptFolder(services.keeping) === null && (services.sessions === null || services.vaultRemote === null)) {
     // No server to sync the vault through: its Inbox is made where one is.
     return;
   }

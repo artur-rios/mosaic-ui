@@ -1,12 +1,13 @@
 import { readFileSync } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, realpath, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
 
 import {
   AccountsClient,
   checkMosaicServer,
   createRecordStore,
   directFeedSource,
+  FolderUnreachableError,
   MosaicError,
   RecordStoreSyncItems,
   noProjects,
@@ -170,6 +171,18 @@ export interface Services {
   readonly feedSource: () => CalendarFeedSource;
   openDataFolder(): Promise<DataFolder>;
   chooseSecureStorage(warn: (code: string, message: string) => void): Promise<SecureStorageChoice>;
+  /**
+   * A folder on this computer that a vault syncs through (UC-56), as a store of its files: never made, so one that is
+   * gone stays gone (AF-03).
+   */
+  folderFiles(path: string): VaultStore;
+  /**
+   * The absolute path of the folder `typed` names, from the working folder, its links resolved; FolderUnreachableError
+   * when there is no folder there.
+   */
+  resolveFolder(typed: string): Promise<string>;
+  /** The CLI's vault folder, which a remote folder is never inside or around (UC-56 step 1), its links resolved. */
+  vaultFolderPath(): Promise<string>;
 }
 
 export interface NodeServicesOptions {
@@ -353,6 +366,20 @@ export function createNodeServices(options: NodeServicesOptions): Services {
           sqlite.close();
         },
       };
+    },
+
+    folderFiles: (path) => new NodeVaultStore(path, { makesRoot: false }),
+    async resolveFolder(typed) {
+      const absolute = resolve((options.cwd ?? (() => process.cwd()))(), typed);
+      try {
+        return await realpath(absolute);
+      } catch (error) {
+        throw new FolderUnreachableError('missing', { cause: error });
+      }
+    },
+    async vaultFolderPath() {
+      const folder = join(dataDir(), 'vault');
+      return realpath(folder).catch(() => resolve(folder));
     },
 
     chooseSecureStorage(warn) {
