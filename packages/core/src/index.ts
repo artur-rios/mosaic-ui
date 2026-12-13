@@ -47,6 +47,7 @@ export * from './notes/note-index';
 export * from './notes/links';
 export * from './notes/note-document';
 export * from './notes/notes';
+export * from './notes/vault-scan';
 export * from './notes/note-pins';
 export * from './notes/pins';
 export * from './notes/recent-notes';

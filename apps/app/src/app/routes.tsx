@@ -360,7 +360,7 @@ function TrashRoute() {
 
 function SettingsRoute() {
   const { stores } = useAppContext();
-  return <SettingsScreen notes={stores.notes} whereKept={stores.whereKept} />;
+  return <SettingsScreen notes={stores.notes} whereKept={stores.whereKept} vaultScan={stores.vaultScan} />;
 }
 
 function CloseAccountRoute() {

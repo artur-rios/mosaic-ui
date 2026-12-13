@@ -211,8 +211,68 @@ describe('syncStatus', () => {
       pending: 1,
       rejected: 0,
       failures: [{ itemId: expect.any(String) as string, name: 'Big', reason: 'quota-exceeded' }],
+      unreadable: [],
     });
     expect(remote.calls).toEqual([]);
+  });
+
+  it('given a file of the vault folder a sync could not read, when the status is read, then it lists it with why, until a scan reads it (UC-17 AF-02)', async () => {
+    // Arrange
+    const { cli, services } = await setup();
+    await cli.engine.sync();
+    await cli.vault.write('Locked.md', new TextEncoder().encode('# Locked'));
+    cli.vault.makeUnreadable('Locked.md');
+    const warnings: [string, string][] = [];
+    await syncNow(services, (code, message) => warnings.push([code, message]));
+
+    // Act
+    const report = await syncStatus(services, warn);
+    cli.vault.readable('Locked.md');
+    await syncNow(services, warn);
+    const after = await syncStatus(services, warn);
+
+    // Assert
+    expect(warnings).toEqual([
+      ['unreadable-files', '1 file of the vault folder could not be read: Locked.md (permission denied).'],
+    ]);
+    expect(report.unreadable).toEqual([{ path: 'Locked.md', reason: 'permission' }]);
+    expect(formatSyncStatus(report)).toContain('Locked.md: permission denied.');
+    expect(after.unreadable).toEqual([]);
+  });
+});
+
+describe('syncNow and outside changes (UC-17)', () => {
+  it('given a note another app added to the vault folder, when the CLI syncs, then it is uploaded as a new note', async () => {
+    // Arrange
+    const { cli, phone, services } = await setup();
+    await cli.engine.sync();
+    await cli.vault.write('From another app.md', new TextEncoder().encode('# Hello'));
+
+    // Act
+    const report = await syncNow(services, warn);
+
+    // Assert
+    expect(report).toMatchObject({ pushed: 1, items: 1 });
+    await phone.engine.sync();
+    expect((await phone.engine.items()).map((item) => item.name)).toEqual(['From another app.md']);
+  });
+
+  it('given the vault folder gone while items were indexed, when the CLI syncs, then it warns and deletes nothing (AF-03)', async () => {
+    // Arrange
+    const { cli, services } = await setup();
+    await cli.engine.sync();
+    await cli.vault.write('A.md', new TextEncoder().encode('# A'));
+    await syncNow(services, warn);
+    cli.vault.setFolderState('missing');
+    const warnings: string[] = [];
+
+    // Act
+    const report = await syncNow(services, (code) => warnings.push(code));
+
+    // Assert
+    expect(warnings).toEqual(['vault-folder-unavailable']);
+    expect(report).toMatchObject({ pushed: 0, items: 1 });
+    expect((await cli.engine.items())[0]?.trashedAt).toBeNull();
   });
 });
 
@@ -244,6 +304,7 @@ describe('formatSync', () => {
         pending: 2,
         rejected: 0,
         failures: [{ itemId: 'i', name: 'Big', reason: 'item-too-large' }],
+        unreadable: [],
       }),
     ).toBe(['3 items on this device; 2 changes wait to upload.', 'Big: larger than the item limit.'].join('\n'));
   });

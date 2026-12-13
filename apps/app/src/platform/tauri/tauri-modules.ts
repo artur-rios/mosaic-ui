@@ -3,7 +3,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { appDataDir, documentDir, homeDir } from '@tauri-apps/api/path';
 import { save } from '@tauri-apps/plugin-dialog';
-import { exists, lstat, mkdir, readDir, readFile, remove, rename, writeFile } from '@tauri-apps/plugin-fs';
+import { exists, lstat, mkdir, open, readDir, readFile, remove, rename, writeFile } from '@tauri-apps/plugin-fs';
 import { fetch } from '@tauri-apps/plugin-http';
 import {
   cancel,
@@ -21,6 +21,11 @@ export function loadTauriModules(preferences: PreferenceStorage): TauriModules {
   return {
     invoke: (command, args) => invoke(command, args),
     fs: {
+      // A file read in pieces (UC-17): `open` and the handle's `read` and `close`, allowed on the vault folder only.
+      openRead: async (path) => {
+        const handle = await open(path, { read: true });
+        return { read: (buffer) => handle.read(buffer), close: () => handle.close() };
+      },
       readFile: (path) => readFile(path),
       writeFile: (path, data) => writeFile(path, data, { createNew: true }),
       mkdir: (path, options) => mkdir(path, options),

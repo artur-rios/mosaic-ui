@@ -281,7 +281,7 @@ async function pulled(engine: SyncEngine, warn: Warn): Promise<void> {
  * deleted and the days left before the purge. An agent device is refused.
  */
 export async function listTrash(services: Services, warn: Warn, options: ListTrashOptions = {}): Promise<TrashReport> {
-  const opened = await openSync(services, warn, 'sync the Trash');
+  const opened = await openSync(services, warn, 'sync the Trash', { scan: true });
   try {
     await requireVault(opened.storage, ACTION);
     await pulled(opened.engine, warn);
@@ -336,7 +336,7 @@ export async function restoreFromTrash(
   warn: Warn,
   options: { entry: string; project?: string },
 ): Promise<TrashRestoredReport> {
-  const opened = await openSync(services, warn, 'sync the Trash');
+  const opened = await openSync(services, warn, 'sync the Trash', { scan: true });
   try {
     await requireVault(opened.storage, ACTION);
     const restored = await trashOver(opened)
@@ -416,7 +416,7 @@ export async function deleteFromTrash(
   warn: Warn,
   options: DeleteFromTrashOptions,
 ): Promise<TrashDeletedReport> {
-  const opened = await openSync(services, warn, 'sync the Trash');
+  const opened = await openSync(services, warn, 'sync the Trash', { scan: true });
   try {
     await requireVault(opened.storage, ACTION);
     const trash = trashOver(opened);
@@ -471,7 +471,7 @@ export async function emptyTrash(
   warn: Warn,
   options: Omit<DeleteFromTrashOptions, 'entry'>,
 ): Promise<TrashEmptiedReport> {
-  const opened = await openSync(services, warn, 'sync the Trash');
+  const opened = await openSync(services, warn, 'sync the Trash', { scan: true });
   try {
     await requireVault(opened.storage, ACTION);
     const trash = trashOver(opened);

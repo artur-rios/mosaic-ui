@@ -71,7 +71,13 @@ test('given a note saved on another device, when the CLI syncs, then it download
     items: 1 + INBOX_ITEMS,
   });
   expect(status.exitCode).toBe(0);
-  expect(JSON.parse(status.stdout)).toEqual({ items: 1 + INBOX_ITEMS, pending: 0, rejected: 0, failures: [] });
+  expect(JSON.parse(status.stdout)).toEqual({
+    items: 1 + INBOX_ITEMS,
+    pending: 0,
+    rejected: 0,
+    failures: [],
+    unreadable: [],
+  });
   // The note is a Markdown file of the CLI's vault folder (UC-18).
   expect(await readFile(join(home, 'data', 'vault', 'Bread.md'), 'utf8')).toBe(NOTE_TEXT);
   const shown = result.stdout + result.stderr + status.stdout + status.stderr;

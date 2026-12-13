@@ -78,9 +78,26 @@ export const syncItem = sqliteTable('sync_item', {
 export const vaultFile = sqliteTable('vault_file', {
   path: text('path').primaryKey(),
   itemId: text('item_id').notNull().unique(),
-  /** When this device last wrote the file, as the vault folder reports it, in milliseconds. */
+  /** When this device last wrote the file, or last found it changed, as the vault folder reports it, in milliseconds. */
   modifiedAt: integer('modified_at').notNull(),
   hash: text('hash').notNull(),
+  /**
+   * Its size in bytes, as the vault folder reported it with `modifiedAt` (UC-17): a file of the same size and change time
+   * is not read again. Null for an entry kept before the size was (migration 0012), which is hashed once.
+   */
+  size: integer('size'),
+});
+
+/**
+ * The vault folder's files the last scan could not read (UC-17 AF-02), by path, with why: skipped, listed in the sync
+ * state, and read again at the next scan, which removes the row once the file is read.
+ */
+export const unreadableFile = sqliteTable('unreadable_file', {
+  path: text('path').primaryKey(),
+  /** `permission` (the system refused it) or `unknown`. */
+  reason: text('reason').notNull(),
+  /** When a scan first failed to read it, in milliseconds. */
+  failedAt: integer('failed_at').notNull(),
 });
 
 /**

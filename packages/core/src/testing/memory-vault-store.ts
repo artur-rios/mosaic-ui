@@ -1,7 +1,7 @@
 import { systemClock, type Clock } from '../platform/clock';
 import { VaultFileNotFoundError, VaultPathTakenError } from '../storage/errors';
 import { assertVaultPath, parentFolders } from '../storage/vault-path';
-import type { VaultEntry, VaultStore } from '../storage/vault-store';
+import type { VaultEntry, VaultFolderState, VaultStore } from '../storage/vault-store';
 
 interface StoredFile {
   content: Uint8Array;
@@ -18,12 +18,79 @@ function settle<T>(work: () => T): Promise<T> {
 /** A VaultStore in memory, for tests. A folder stays once made, empty or not, as on a disk. */
 export class MemoryVaultStore implements VaultStore {
   private readonly files = new Map<string, StoredFile>();
-  private readonly folders = new Set<string>();
+  private readonly folderSet = new Set<string>();
+  private readonly unreadable = new Map<string, Error>();
+  private state: VaultFolderState = 'ready';
 
-  constructor(private readonly clock: Clock = systemClock) {}
+  constructor(
+    private readonly clock: Clock = systemClock,
+    /** How many bytes each of `chunks`' pieces holds at most. */
+    private readonly chunkSize = 64 * 1024,
+  ) {}
 
   read(path: string): Promise<Uint8Array> {
-    return settle(() => this.file(path).content.slice());
+    return settle(() => {
+      this.check(path);
+      return this.file(path).content.slice();
+    });
+  }
+
+  async *chunks(path: string): AsyncIterable<Uint8Array> {
+    const content = await settle(() => {
+      this.check(path);
+      return this.file(path).content.slice();
+    });
+    for (let start = 0; start < content.byteLength; start += this.chunkSize) {
+      yield content.slice(start, start + this.chunkSize);
+    }
+  }
+
+  folderState(): Promise<VaultFolderState> {
+    return Promise.resolve(this.state);
+  }
+
+  folders(): Promise<string[]> {
+    return settle(() => {
+      const all = new Set(this.folderSet);
+      for (const path of this.files.keys()) {
+        parentFolders(path).forEach((folder) => all.add(folder));
+      }
+      return [...all].sort();
+    });
+  }
+
+  /** Tests: the vault folder as a whole is gone, unreadable or no longer permitted, or `ready` again (UC-17 AF-03). */
+  setFolderState(state: VaultFolderState): void {
+    this.state = state;
+  }
+
+  /** Tests: reading the file at `path` fails with `error` until `readable` (UC-17 AF-02). */
+  makeUnreadable(path: string, error: Error = Object.assign(new Error('Permission denied'), { code: 'EACCES' })): void {
+    this.unreadable.set(path, error);
+  }
+
+  readable(path: string): void {
+    this.unreadable.delete(path);
+  }
+
+  /** Tests: sets the file's change time, as another app's write or a `touch` does. */
+  touch(path: string, modifiedAt: Date): void {
+    const file = this.file(path);
+    this.files.set(path, { ...file, modifiedAt });
+  }
+
+  /** Tests: writes the file as another app does, with the change time given or the clock's. */
+  writeOutside(path: string, content: Uint8Array, modifiedAt: Date = this.clock.now()): void {
+    assertVaultPath(path);
+    this.addFolders(path);
+    this.files.set(path, { content: content.slice(), modifiedAt });
+  }
+
+  private check(path: string): void {
+    const error = this.unreadable.get(path);
+    if (error !== undefined && this.files.has(path)) {
+      throw error;
+    }
   }
 
   write(path: string, content: Uint8Array): Promise<void> {
@@ -81,14 +148,14 @@ export class MemoryVaultStore implements VaultStore {
   makeFolder(path: string): Promise<void> {
     return settle(() => {
       assertVaultPath(path);
-      if (this.folders.has(path)) {
+      if (this.folderSet.has(path)) {
         return;
       }
       if (this.files.has(path) || !this.canHoldFile(path)) {
         throw new VaultPathTakenError();
       }
       for (const folder of [...parentFolders(path), path]) {
-        this.folders.add(folder);
+        this.folderSet.add(folder);
       }
     });
   }
@@ -97,12 +164,12 @@ export class MemoryVaultStore implements VaultStore {
     return settle(() => {
       assertVaultPath(path);
       const prefix = `${path}/`;
-      if (!this.folders.has(path) || [...this.files.keys()].some((file) => file.startsWith(prefix))) {
+      if (!this.folderSet.has(path) || [...this.files.keys()].some((file) => file.startsWith(prefix))) {
         return false;
       }
-      for (const folder of [...this.folders]) {
+      for (const folder of [...this.folderSet]) {
         if (folder === path || folder.startsWith(prefix)) {
-          this.folders.delete(folder);
+          this.folderSet.delete(folder);
         }
       }
       return true;
@@ -112,7 +179,7 @@ export class MemoryVaultStore implements VaultStore {
   /** Makes the folders that hold `path`. */
   private addFolders(path: string): void {
     for (const folder of parentFolders(path)) {
-      this.folders.add(folder);
+      this.folderSet.add(folder);
     }
   }
 
@@ -127,7 +194,7 @@ export class MemoryVaultStore implements VaultStore {
 
   /** No file stands where one of the path's folders goes, and no folder is at the path itself. */
   private canHoldFile(path: string): boolean {
-    const isFolder = this.folders.has(path);
+    const isFolder = this.folderSet.has(path);
     return !isFolder && parentFolders(path).every((folder) => !this.files.has(folder));
   }
 

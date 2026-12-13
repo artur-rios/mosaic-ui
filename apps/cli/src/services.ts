@@ -16,6 +16,7 @@ import {
   ServerClient,
   ServerPairing,
   ServerRemote,
+  vaultFile,
   type CalendarFeedSource,
   type DevicePlatform,
   type DeviceProjects,
@@ -310,10 +311,21 @@ export function createNodeServices(options: NodeServicesOptions): Services {
         sqlite.close();
         throw error instanceof MosaicError ? error : new DataFolderUnusableError(folder, { cause: error });
       }
+      // The vault folder is made while nothing of it is indexed, and not again once it held files: one that went is the
+      // User's to put back (UC-17 AF-03), never one to fill anew, which would read as every other file deleted.
+      const vaultFolder = join(folder, 'vault');
+      try {
+        if ((await store.db.select({ path: vaultFile.path }).from(vaultFile).limit(1)).length === 0) {
+          await mkdir(vaultFolder, { recursive: true });
+        }
+      } catch (error) {
+        sqlite.close();
+        throw new DataFolderUnusableError(folder, { cause: error });
+      }
       return {
         dataDir: folder,
         store,
-        vault: new NodeVaultStore(join(folder, 'vault')),
+        vault: new NodeVaultStore(vaultFolder, { makesRoot: false }),
         trash: new NodeVaultStore(join(folder, 'trash')),
         migration,
         close: () => {

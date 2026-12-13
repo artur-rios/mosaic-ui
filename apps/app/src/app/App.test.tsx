@@ -45,6 +45,7 @@ import { createVaultSetupStore } from '../stores/vault-setup-store';
 import { createVaultUnlockStore } from '../stores/vault-unlock-store';
 import { createChangePassphraseStore } from '../stores/change-passphrase-store';
 import { createVaultRecoveryStore } from '../stores/vault-recovery-store';
+import { createVaultScanStore } from '../stores/vault-scan-store';
 import { createWhereKeptStore } from '../stores/where-kept-store';
 import { App } from './App';
 import { appRoutes } from './routes';
@@ -163,6 +164,7 @@ function renderApp(
           focusHistory: createFocusHistoryStore({ pomodoro: null, sync: null }),
           pomodoroSettings: createPomodoroSettingsStore({ pomodoro: null, sync: null }),
           whereKept: createWhereKeptStore({ keeping: null, platform: 'web', vaultFolder: null }),
+          vaultScan: createVaultScanStore({ scan: null }),
         },
       }}
     />,

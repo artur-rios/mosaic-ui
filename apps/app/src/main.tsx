@@ -87,6 +87,26 @@ const context = createAppContext(services, {
       window.removeEventListener('online', handler);
     };
   },
+  // The installed apps compare their vault folder with the index when they come back to the foreground (UC-17): another
+  // app may have changed it meanwhile. Android's resume makes the page visible again. The browser's vault no other app
+  // reaches.
+  ...(platform.kind === 'web'
+    ? {}
+    : {
+        onForeground: (handler: () => void) => {
+          const visible = () => {
+            if (document.visibilityState === 'visible') {
+              handler();
+            }
+          };
+          document.addEventListener('visibilitychange', visible);
+          window.addEventListener('focus', handler);
+          return () => {
+            document.removeEventListener('visibilitychange', visible);
+            window.removeEventListener('focus', handler);
+          };
+        },
+      }),
 });
 darkScheme.addEventListener('change', (event) => {
   context.stores.theme.getState().systemChanged(event.matches);

@@ -893,6 +893,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   (AF-02), and Android a folder through the system's picker. The settings show where the data is kept; changing it
   comes later (AF-04). Devices signed in before keep their server and are not asked. The CLI's `mosaic init` asks the
   same, or takes `--keep device|server` and `--server <url>`.
+- Picking up outside changes (UC-17): the Windows, Linux and Android apps compare their vault folder with the index
+  when they start, when the vault is unlocked and when they come back to the foreground, and the CLI before every
+  command that reads or writes notes or files and `mosaic sync`. Files another app added, changed, moved or deleted
+  become new items, new revisions, renames with their links followed, or Trash entries, indexed and synced (never on a
+  vault kept on the device); dot-prefixed paths are left out. A note open in the editor takes a change in as another
+  device's. Files that cannot be read are listed in the sync region and in `mosaic sync status`; a vault folder gone,
+  unreadable or no longer permitted deletes nothing and is asked for again. Settings rebuilds the index with its
+  progress announced, and the CLI with `mosaic index rebuild`.
 
 ### Changed
 

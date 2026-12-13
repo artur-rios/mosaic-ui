@@ -1,4 +1,5 @@
 import { formatBytes, type SyncFailure, type SyncState } from '@mosaic/core';
+import type { ReactNode } from 'react';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
@@ -66,9 +67,10 @@ function plansOf(failure: SyncFailure | null): string | null {
 
 /**
  * The vault's sync state in the header (UC-15 step 5): synced, offline with changes waiting (AF-02), failing and why
- * (AF-04, AF-05, AF-09, AF-10), and revisions rejected (AF-08); and syncing now on demand.
+ * (AF-04, AF-05, AF-09, AF-10), and revisions rejected (AF-08); and syncing now on demand. What it holds besides, the
+ * vault folder's state (UC-17), follows.
  */
-export function SyncStatus({ store }: { store: StoreApi<SyncStoreState> }) {
+export function SyncStatus({ store, children }: { store: StoreApi<SyncStoreState>; children?: ReactNode }) {
   const available = useStore(store, (state) => state.available);
   const state = useStore(store, (current) => current.state);
   const syncNow = useStore(store, (current) => current.syncNow);
@@ -99,6 +101,7 @@ export function SyncStatus({ store }: { store: StoreApi<SyncStoreState> }) {
           Sync now
         </button>
       )}
+      {children}
     </section>
   );
 }

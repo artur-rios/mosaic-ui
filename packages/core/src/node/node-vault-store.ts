@@ -2,9 +2,9 @@ import { randomBytes } from 'node:crypto';
 import { lstat, mkdir, open, readdir, readFile, rename, rm, rmdir, unlink } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 
-import { VaultFileNotFoundError, VaultPathTakenError } from '../storage/errors';
+import { VaultFileNotFoundError, VaultFolderGoneError, VaultPathTakenError } from '../storage/errors';
 import { assertVaultPath, isVaultPath } from '../storage/vault-path';
-import type { VaultEntry, VaultStore } from '../storage/vault-store';
+import type { VaultEntry, VaultFolderState, VaultStore } from '../storage/vault-store';
 
 // A write goes to a temporary file beside its target, then takes its place with one rename, so a reader (another
 // program syncing the same folder, Obsidian) never sees half a file. A temporary file left by a crash is not
@@ -16,14 +16,29 @@ function errorCode(error: unknown): string | undefined {
 }
 
 const MISSING = new Set(['ENOENT', 'ENOTDIR', 'EISDIR']);
+const REFUSED = new Set(['EACCES', 'EPERM']);
+
+/** How many bytes `chunks` reads at a time. */
+const CHUNK_BYTES = 1024 * 1024;
 
 /**
  * The vault's files in a folder on disk, for the CLI (its data folder) and the folder remote. Only regular files
  * are the vault's: a symbolic link is not followed, so the vault never reaches outside its folder through one,
  * and a file another program named in a way the vault cannot hold (`what?.md`) is left out of listings.
  */
+export interface NodeVaultStoreOptions {
+  /**
+   * Whether a write makes the folder itself when it is missing (the default). A vault folder other apps write is not
+   * made again once it went (UC-17 AF-03): a write then fails with VaultFolderGoneError.
+   */
+  makesRoot?: boolean;
+}
+
 export class NodeVaultStore implements VaultStore {
-  constructor(private readonly root: string) {}
+  constructor(
+    private readonly root: string,
+    private readonly options: NodeVaultStoreOptions = {},
+  ) {}
 
   async read(path: string): Promise<Uint8Array> {
     const full = this.resolve(path);
@@ -163,6 +178,56 @@ export class NodeVaultStore implements VaultStore {
     return folders;
   }
 
+  async *chunks(path: string): AsyncIterable<Uint8Array> {
+    const full = this.resolve(path);
+    if ((await this.fileStats(full)) === null) {
+      throw new VaultFileNotFoundError();
+    }
+    const handle = await open(full, 'r');
+    try {
+      const buffer = new Uint8Array(CHUNK_BYTES);
+      for (;;) {
+        const { bytesRead } = await handle.read(buffer, 0, CHUNK_BYTES, null);
+        if (bytesRead === 0) {
+          return;
+        }
+        yield buffer.slice(0, bytesRead);
+      }
+    } finally {
+      await handle.close();
+    }
+  }
+
+  async folderState(): Promise<VaultFolderState> {
+    const stats = await this.lstatOrNull(this.root).catch(() => null);
+    if (stats?.isDirectory() !== true) {
+      return 'missing';
+    }
+    try {
+      await readdir(this.root);
+      return 'ready';
+    } catch (error) {
+      return REFUSED.has(errorCode(error) ?? '') ? 'no-permission' : 'unreadable';
+    }
+  }
+
+  async folders(): Promise<string[]> {
+    let entries;
+    try {
+      entries = await readdir(this.root, { recursive: true, withFileTypes: true });
+    } catch (error) {
+      if (MISSING.has(errorCode(error) ?? '')) {
+        return [];
+      }
+      throw error;
+    }
+    return entries
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => relative(this.root, join(entry.parentPath, entry.name)).split(sep).join('/'))
+      .filter((path) => isVaultPath(path) && !path.split('/').some((segment) => segment.startsWith(TEMPORARY_PREFIX)))
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  }
+
   /** The absolute path of a vault path, which assertVaultPath keeps inside the root. */
   private resolve(path: string): string {
     assertVaultPath(path);
@@ -191,6 +256,9 @@ export class NodeVaultStore implements VaultStore {
   }
 
   private async makeFolders(folder: string): Promise<void> {
+    if (this.options.makesRoot === false && !(await this.isFolder(this.root))) {
+      throw new VaultFolderGoneError();
+    }
     try {
       await mkdir(folder, { recursive: true });
     } catch (error) {

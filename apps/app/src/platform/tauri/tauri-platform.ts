@@ -11,7 +11,7 @@ import type { Invoke } from './invoke';
 import { openVaultFile } from './open-vault-file';
 import { saveFileWithDialog, type SaveDialog } from './save-file';
 import { pickSafFolder, SafVaultStore } from './saf-vault-store';
-import { TauriFsError, TauriFsVaultStore, type FsApi } from './tauri-fs-vault-store';
+import { TauriFsVaultStore, type FsApi } from './tauri-fs-vault-store';
 import { TauriNotifier, TauriReminderScheduler, type NotificationPlugin } from './tauri-notifier';
 import { TauriSecureStorage } from './tauri-secure-storage';
 import { openTauriSqlExecutor } from './tauri-sql-executor';
@@ -150,16 +150,15 @@ export function createTauriPlatform(kind: 'desktop' | 'android', tauri: TauriMod
     fetch,
     openSqlExecutor: () => openTauriSqlExecutor(tauri.invoke),
     // The vault folder (UC-18), as the User chose it (UC-54): on Windows and Linux the folder picked, or Mosaic in the
-    // Documents folder, made when missing; on Android the folder picked through the Storage Access Framework, or the
+    // Documents folder; on Android the folder picked through the Storage Access Framework, or the
     // app's own storage.
     vaultFolders: kind === 'desktop' ? desktopVaultFolders(tauri) : androidVaultFolders(tauri),
     async openVaultStore() {
       if (kind === 'desktop') {
+        // Made when it was chosen (UC-54), and not again here: a folder that went is the User's to put back or choose
+        // again (UC-17 AF-03), never one to fill anew while the index holds its files.
         const root = (await chosenDesktopFolder(tauri)) ?? (await desktopVaultFolder(tauri));
-        await tauri.fs.mkdir(root, { recursive: true }).catch((error: unknown) => {
-          throw error instanceof Error ? error : new TauriFsError(String(error));
-        });
-        return new TauriFsVaultStore(root, tauri.fs);
+        return new TauriFsVaultStore(root, tauri.fs, { makesRoot: false });
       }
       const folder = tauri.preferences.getItem(VAULT_FOLDER_KEY);
       if (folder !== null && folder !== '') {

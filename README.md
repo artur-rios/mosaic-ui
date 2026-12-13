@@ -367,6 +367,41 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   9 (`no-vault`); with the vault kept on the computer, `mosaic sync`, `sign-in`, `pair` and the commands that need an
   account say why not, exit 3 (`kept-on-device`). Signing in or pairing with nothing answered keeps that server as the
   answer.
+- Picking up outside changes (UC-17, FR-SY-17, BR-13): other apps (Obsidian, a text editor, a file manager, a sync
+  client) may change the vault folder of the Windows, Linux and Android apps. The app compares the folder with its
+  index when it starts on an open vault, when the vault is unlocked, when it comes back to the foreground (the window's
+  focus, the page made visible again, Android's resume), and after a device's first sync; requests close together run
+  once, never two comparisons at a time, and there is no file watcher. A file whose size and change time are as indexed
+  is not read; another is hashed in pieces (BLAKE2b), and one with the same bytes only has its new time kept. Mosaic's
+  own writes record their size, time and hash, so they are never taken for another app's. Files and folders whose name
+  or a folder's name starts with a dot (`.obsidian`, `.git`, `.draft.md`) are left out, as the tree leaves them out.
+  What is new becomes an item of its kind (a `.md` file a note, an `.excalidraw` file a drawing, any other file an
+  attachment, an empty folder a folder item), indexed and synced; a changed file is a new revision of its item at the
+  file's change time; a file gone and one come with the same bytes, the only ones with them, are a move or a rename of
+  the same item, the links to it following as a rename in Mosaic does (UC-20), and any other pair a deletion and a new
+  file. A note or drawing open in the editor takes a change in as another device's (UC-19 AF-01): merged with what was
+  typed, or the typed text kept and the other version a conflict copy "by another app". A file gone goes to the Trash
+  (UC-50), restorable (UC-51), a folder gone with what was in it as one entry, and its pin goes: a note with the text the
+  note index last read from it, else the text last synced; a synced drawing or attachment with the bytes the server
+  holds for the revision this device has, downloaded and checked, nothing uploaded over them, and when another device
+  changed it meanwhile its change wins over the deletion and the next sync brings it back (FR-SY-27, UC-50 AF-06);
+  offline, it waits for a later comparison. A file Mosaic never held the bytes of (never synced, never indexed) leaves
+  the tree, the search and the pins, the links to it unresolved, with no Trash entry: it stays only in the other app's
+  own trash. The tree, the dashboard, the Trash and the drawings show what changed without a restart. A vault kept on
+  the device indexes the same and never syncs. A device that never synced leaves new files for the comparison after its
+  first sync, which places the server's items first, so no file becomes an item twice (AF-01). A file that cannot be
+  read is skipped, listed in the sync region with its path and why (permission denied, or could not be read), read
+  again at the next comparison and listed until it is (AF-02). A vault folder gone, unreadable, or whose Android
+  permission was taken back is never read as every file deleted: nothing is compared, the sync region says so and offers
+  to choose the folder again with UC-54's chooser, and the app starts again on it (AF-03). A folder that lists nothing
+  while the index holds files counts as gone, so emptying the folder in another app deletes nothing: delete the notes
+  in Mosaic instead, or the folder is asked for again. The Windows and Linux apps never make a vanished vault folder
+  again: a write fails until it is put back or chosen again. Settings rebuilds the index on request ("Rebuild the
+  index"), its progress announced ("Rebuilding the index… 3 of 12 files", then "Index rebuilt from 12 files"): every
+  file read again, each matched to its item by path, then by bytes, nothing made twice and nothing unchanged uploaded
+  again; a missing index is rebuilt the same way at start (AF-01, FR-NO-19). The web version's vault is in the browser's
+  storage, which no other app reaches: it does not compare, and its rebuild rebuilds the note index from the files it
+  holds. An agent device holds no notes and does not compare.
 - Moving tasks (UC-34): a task's card is dragged onto another column, to its end, or onto another card, before or after
   it; from its focused title, Alt and the arrow keys move it up or down its column or to the same place in the column on
   either side, the focus staying on it; each move is said on the board. A task in the board's last column is done, its
@@ -839,8 +874,23 @@ limit (`item-too-large`), a server that needs a subscription (`subscription-requ
 on refuses every upload until billing exists) or a locked vault (`vault-locked`) exit 8, and an ended session 7.
 It deletes this computer's copy of the feeds of subscribed calendars the sync removed (UC-44).
 `mosaic sync status` reports, from the data folder alone, how many
-items it holds, how many changes wait and which uploads were refused, and why (`--json`:
-`{"items","pending","rejected","failures":[{"itemId","name","reason"}]}`).
+items it holds, how many changes wait and which uploads were refused, and why, and the files of the vault folder the
+last comparison could not read, with why (UC-17 AF-02; `--json`:
+`{"items","pending","rejected","failures":[{"itemId","name","reason"}],"unreadable":[{"path","reason"}]}`, `reason`
+`permission` or `unknown`). It reaches no server, so it compares nothing itself; on a vault kept on the computer it
+exits 3 as `mosaic sync` does, and the warnings below and `mosaic index rebuild` list those files there.
+
+Other apps may change the CLI's vault folder too (UC-17). Before anything else, `mosaic sync`, `mosaic today` and every
+`mosaic note`, `drawing`, `attachment`, `folder` and `trash` command that reads or writes notes or files compare it with
+the index and take in what changed, as the app does (see Picking up outside changes): new files become items, changed
+ones new revisions, moved ones the same items at their new paths, gone ones Trash entries, dot-prefixed paths left out;
+`sync status`, the templates and the settings commands do not. A file that cannot be read is named on stderr
+(`unreadable-files`, the command going on); a vault folder gone or unreadable is said (`vault-folder-unavailable`) and
+nothing in it is compared or deleted. The CLI makes its vault folder while nothing of it is indexed, and not again once
+it held files: a write then fails with `vault-folder-gone`, exit 4, until it is put back. `mosaic index rebuild` reads
+every file again, takes in what changed and rebuilds the note index (AF-01, FR-NO-19): nothing is made twice and nothing
+unchanged uploaded again (`--json`: `{"files","added","changed","moved","trashed","forgotten","waiting","unreadable"}`,
+`waiting` the new files left until this CLI first syncs); an agent device is refused (exit 8).
 
 `mosaic note create <name>` creates a note in the CLI's vault folder (`vault` under the data folder), at its top or
 in `--folder` (made when missing), blank or a copy of `--template`, then syncs once to upload it (`--json`:

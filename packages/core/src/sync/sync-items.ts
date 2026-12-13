@@ -131,6 +131,18 @@ export interface FolderItem {
   path: string;
 }
 
+/** A file of the vault folder that is an item, as the index last recorded it (UC-17). */
+export interface IndexEntry {
+  path: string;
+  itemId: string;
+  /** When it was last written or seen, as the vault folder reported it, in milliseconds. */
+  modifiedAt: number;
+  /** Its size then, in bytes; null when not recorded (an entry from before UC-17). */
+  size: number | null;
+  /** The hex BLAKE2b-256 of its bytes (`contentHash`). */
+  hash: string;
+}
+
 /** The prefix of a file being renamed only in case, which goes through a name of its own first. */
 const TEMPORARY_PREFIX = '.mosaic-tmp-';
 
@@ -446,6 +458,57 @@ export class RecordStoreSyncItems implements SyncItems {
       itemId,
       changedAt: new Date(revisedAt ?? changedAt),
     }));
+  }
+
+  /**
+   * The index as a scan compares it with the vault folder (UC-17): each file that is an item, with the size, change time
+   * and hash it was last written or seen with.
+   */
+  async indexEntries(): Promise<IndexEntry[]> {
+    await this.settled();
+    const rows = await this.store.db.select().from(vaultFile);
+    return rows.map((row) => ({
+      path: row.path,
+      itemId: row.itemId,
+      modifiedAt: row.modifiedAt,
+      size: row.size,
+      hash: row.hash,
+    }));
+  }
+
+  /**
+   * The notes, drawings and attachments out of the Trash that no file of the index holds (UC-17 AF-01): kept in the
+   * database, since their file could not be placed, or with an index lost; a file found at their name is theirs.
+   */
+  async unplaced(): Promise<ItemSummary[]> {
+    await this.settled();
+    const placed = new Set(
+      (await this.store.db.select({ itemId: vaultFile.itemId }).from(vaultFile)).map((row) => row.itemId),
+    );
+    const rows = await this.store.db
+      .select({ itemId: syncItem.itemId, kind: syncItem.kind, name: syncItem.name, trashedAt: syncItem.trashedAt })
+      .from(syncItem)
+      .where(inArray(syncItem.kind, [...VAULT_FILE_KINDS]));
+    return rows
+      .filter((row) => row.trashedAt === null && !placed.has(row.itemId))
+      .map(({ itemId, kind, name }) => ({ itemId, kind, name, trashedAt: null }));
+  }
+
+  /**
+   * Records that the item's file is at `path` with these size, change time and hash, as a scan found it (UC-17): a file
+   * whose bytes are unchanged (only touched), or one whose change is about to be saved, which then writes nothing.
+   */
+  async recordSeen(
+    itemId: string,
+    path: string,
+    seen: { size: number; modifiedAt: Date },
+    hash: string,
+  ): Promise<void> {
+    await this.settled();
+    await this.store.db.delete(vaultFile).where(eq(vaultFile.itemId, itemId));
+    await this.store.db
+      .insert(vaultFile)
+      .values({ path, itemId, modifiedAt: seen.modifiedAt.getTime(), size: seen.size, hash });
   }
 
   /** The folders that are items, out of the Trash, by path (UC-20). */
@@ -791,9 +854,10 @@ export class RecordStoreSyncItems implements SyncItems {
   }
 
   private async index(itemId: string, path: string, hash: string): Promise<void> {
-    const modifiedAt = (await this.vault.stat(path))?.modifiedAt.getTime() ?? this.clock.now().getTime();
+    const entry = await this.vault.stat(path);
+    const modifiedAt = entry?.modifiedAt.getTime() ?? this.clock.now().getTime();
     await this.store.db.delete(vaultFile).where(eq(vaultFile.itemId, itemId));
-    await this.store.db.insert(vaultFile).values({ path, itemId, modifiedAt, hash });
+    await this.store.db.insert(vaultFile).values({ path, itemId, modifiedAt, hash, size: entry?.size ?? null });
   }
 
   /**

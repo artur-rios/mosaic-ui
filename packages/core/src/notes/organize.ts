@@ -471,6 +471,70 @@ export class VaultOrganizer {
   }
 
   /**
+   * Follows files another app moved or renamed (UC-17), which are on disk at their new paths already: each item takes its
+   * new name, so it keeps its identity (UC-20), and the links and embeds that would stop finding what moved are rewritten
+   * as a move made here rewrites them (FR-NO-10). Links the other app rewrote itself, as Obsidian does, already find
+   * their target and stay as they are.
+   */
+  followMoves(
+    moves: readonly { from: string; to: string; itemId: string }[],
+  ): Promise<{ updated: string[]; links: number }> {
+    return this.serial(async () => {
+      const { sync } = this.options;
+      for (const move of moves) {
+        const item = await sync.item(move.itemId);
+        if (item !== null && item.name !== move.to) {
+          await sync.rename(move.itemId, move.to);
+        }
+      }
+      const vault = await this.options.vault();
+      const shown = (await vault.list()).map((each) => each.path).filter(isShownPath);
+      const back = new Map(moves.map((move) => [move.to, move.from]));
+      const movedMap = new Map(moves.map((move) => [move.from, move.to]));
+      const live: LiveTargets = {
+        before: new LinkTargets(sortedPaths(shown.map((path) => back.get(path) ?? path))),
+        after: new LinkTargets(shown),
+        moved: movedMap,
+      };
+      const index = new Map((await (await this.options.items()).files()).map((file) => [file.path, file.itemId]));
+      const linking = new Set(
+        (
+          await this.linkingNotes(
+            shown,
+            moves.map((move) => ({ ...move, itemId: null })),
+          )
+        ).map((path) => movedMap.get(path) ?? path),
+      );
+      for (const move of moves) {
+        if (isNotePath(move.to)) {
+          linking.add(move.to);
+        }
+      }
+      const updated: string[] = [];
+      let links = 0;
+      for (const path of sortedPaths([...linking].filter((each) => shown.includes(each)))) {
+        const bytes = await vault.read(path);
+        const document = NoteDocument.decode(bytes);
+        const edits = linkEdits({
+          text: document.text,
+          source: { before: back.get(path) ?? path, after: path },
+          before: live.before,
+          after: live.after,
+          moved: movedMap,
+        });
+        if (edits.length === 0) {
+          continue;
+        }
+        const next = document.withText(applyLinkEdits(document.text, edits));
+        await this.writeNote(path, index.get(path) ?? null, next.bytes, bytes);
+        updated.push(path);
+        links += edits.length;
+      }
+      return { updated, links };
+    });
+  }
+
+  /**
    * Restores a Trash entry (UC-51 steps 2 and 3, FR-TR-03): each of its items leaves the Trash, a file back at its path
    * and a folder made again, the folders a file was in made with it, as the vault spells them now (FR-NO-17), and each
    * change waits to upload, the item's next revision without a trashed time. A file whose name is taken in its folder

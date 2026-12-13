@@ -4,6 +4,7 @@ import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
 import type { NotesState } from '../stores/notes-store';
+import type { IndexRebuild, VaultScanState } from '../stores/vault-scan-store';
 import type { WhereKeptState } from '../stores/where-kept-store';
 import { describeProblem } from './NotesScreen';
 
@@ -119,17 +120,74 @@ function WhereKept({ store }: { store: StoreApi<WhereKeptState> }) {
   );
 }
 
+function files(count: number): string {
+  return count === 1 ? '1 file' : `${String(count)} files`;
+}
+
+function rebuildText(rebuild: IndexRebuild): string | null {
+  switch (rebuild.status) {
+    case 'idle':
+      return null;
+    case 'running':
+      return rebuild.total === 0
+        ? 'Rebuilding the index…'
+        : `Rebuilding the index… ${String(rebuild.done)} of ${files(rebuild.total)}`;
+    case 'done':
+      return rebuild.files === null
+        ? 'Index rebuilt.'
+        : `Index rebuilt from ${files(rebuild.files)}.${
+            rebuild.unreadable === 0
+              ? ''
+              : ` ${files(rebuild.unreadable)} could not be read: the sync region lists ${rebuild.unreadable === 1 ? 'it' : 'them'}.`
+          }`;
+    case 'failed':
+      return 'The index could not be rebuilt: try again.';
+  }
+}
+
+/**
+ * Rebuilding the index (UC-17 AF-01, FR-NO-19): every file of the vault folder read again, each matched to its item, the
+ * changes other apps made taken in, and the links, tags and search built anew. Its progress is announced.
+ */
+function RebuildIndex({ store }: { store: StoreApi<VaultScanState> }) {
+  const rebuild = useStore(store, (state) => state.rebuild);
+  const rebuildIndex = useStore(store, (state) => state.rebuildIndex);
+  const id = useId();
+  const text = rebuildText(rebuild);
+  return (
+    <section aria-labelledby={`${id}-heading`}>
+      <h2 id={`${id}-heading`}>The index</h2>
+      <p id={`${id}-hint`} className="field-hint">
+        The index finds your notes, their links and tags. Rebuilding it reads every file of the vault again: nothing is
+        made twice, and nothing unchanged is uploaded again.
+      </p>
+      <button
+        type="button"
+        aria-describedby={`${id}-hint`}
+        disabled={rebuild.status === 'running'}
+        onClick={() => void rebuildIndex()}
+      >
+        Rebuild the index
+      </button>
+      <p role="status">{text}</p>
+    </section>
+  );
+}
+
 /**
  * This device's settings (UC-19 step 4): how notes open for writing, live preview or edit mode, and whether the
  * formatting toolbar shows (FR-NO-07), and where files added to notes go (UC-23). They are kept on this device only and
- * never synced.
+ * never synced. The index of the notes is rebuilt from here (UC-17 AF-01).
  */
 export function SettingsScreen({
   notes,
   whereKept,
+  vaultScan,
 }: {
   notes: StoreApi<NotesState>;
   whereKept: StoreApi<WhereKeptState>;
+  /** Rebuilding the index (UC-17 AF-01); offered with a vault's notes. */
+  vaultScan?: StoreApi<VaultScanState>;
 }) {
   const available = useStore(notes, (state) => state.available);
   const writing = useStore(notes, (state) => state.writing);
@@ -179,6 +237,7 @@ export function SettingsScreen({
             Show the formatting toolbar
           </label>
           <AttachmentsFolder notes={notes} />
+          {vaultScan === undefined ? null : <RebuildIndex store={vaultScan} />}
         </>
       ) : (
         <p>Writing settings need a vault: sign in to a server and create or unlock it.</p>
