@@ -100,6 +100,7 @@ export * from './remotes/folder/folder-lock';
 export * from './remotes/folder/folder-pairing';
 export * from './remotes/folder/folder-remote';
 export * from './remotes/folder/folder-self';
+export * from './remotes/folder/remote-folder-check';
 export type * from './remotes/live-connection';
 export * from './remotes/onedrive/onedrive-remote';
 export type * from './remotes/remote';
