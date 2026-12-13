@@ -167,8 +167,9 @@ function opening(
  * The vault kept on this computer only (UC-54, FR-VK-23): its items in the data folder, its keys in the keychain, and
  * an engine that never reaches a server, which numbers the issues made here. NoVaultError when its keys are not here.
  */
-export async function openDeviceSync(services: Services, warn: Warn): Promise<OpenedSync> {
-  const storage = requireSecureStorage(await services.chooseSecureStorage(warn));
+export async function openDeviceSync(services: Services, chosen: Warn | SecureStorage): Promise<OpenedSync> {
+  const storage =
+    typeof chosen === 'function' ? requireSecureStorage(await services.chooseSecureStorage(chosen)) : chosen;
   if ((await new VaultKeyStore(storage).load()) === null) {
     throw new NoVaultError();
   }

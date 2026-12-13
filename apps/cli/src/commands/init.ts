@@ -5,6 +5,7 @@ import {
   MosaicError,
   VaultInbox,
   type Keeping,
+  type SecureStorage,
 } from '@mosaic/core';
 
 import { UsageError } from '../output';
@@ -89,19 +90,17 @@ function described(keeping: Keeping): string {
 }
 
 /** The answer already given here, kept or held from before (UC-54's existing installs); null when there is none. */
-async function answered(services: Services, warn: Warn): Promise<Keeping | null> {
+async function answered(services: Services, storage: SecureStorage | null): Promise<Keeping | null> {
   if (services.keeping !== null) {
     return services.keeping;
   }
-  const { storage } = await services.chooseSecureStorage(warn);
   return storage === null ? null : keepingOfExistingInstall(storage, services.serverUrl);
 }
 
 /** The vault kept on this computer, made when it is not (UC-54 step 3, FR-VK-23): its keys and its Inbox. */
-async function keepOnDevice(services: Services, warn: Warn): Promise<InitReport> {
-  const storage = requireSecureStorage(await services.chooseSecureStorage(warn));
+async function keepOnDevice(services: Services, storage: SecureStorage): Promise<InitReport> {
   await createDeviceVault(storage);
-  const opened = await openDeviceSync(services, warn);
+  const opened = await openDeviceSync(services, storage);
   try {
     await new VaultInbox({
       keys: opened.contentKeys,
@@ -117,7 +116,7 @@ async function keepOnDevice(services: Services, warn: Warn): Promise<InitReport>
 }
 
 /** The server at `address`, once it answers as Mosaic (AF-03), kept; then what to run next (UC-01 to UC-03, UC-11). */
-async function keepOnServer(services: Services, address: string, warn: Warn): Promise<InitReport> {
+async function keepOnServer(services: Services, address: string, storage: SecureStorage | null): Promise<InitReport> {
   const check = await services.checkServer(address);
   switch (check.outcome) {
     case 'invalid-address':
@@ -137,7 +136,6 @@ async function keepOnServer(services: Services, address: string, warn: Warn): Pr
   }
   const keeping: Keeping = { kind: 'server', url: check.url };
   await services.keepKeeping(keeping);
-  const { storage } = await services.chooseSecureStorage(warn);
   const signedIn = storage !== null && (await new DeviceSessionStore(storage).load()) !== null;
   return { keeping, next: signedIn ? [] : ['mosaic sign-in', 'mosaic pair'] };
 }
@@ -176,14 +174,18 @@ export async function init(services: Services, options: InitOptions, warn: Warn)
       throw new UsageError('The server address is missing: pass --server.');
     }
   }
-  const before = await answered(services, warn);
+  const choice = await services.chooseSecureStorage(warn);
+  const { storage } = choice;
+  const before = await answered(services, storage);
   if (before !== null && (before.kind !== kind || (before.kind === 'server' && before.url !== stripped(address)))) {
     throw new MosaicError(
       'not-available-yet',
       `This CLI keeps its data ${described(before)}: changing where it is kept comes later.`,
     );
   }
-  return kind === 'device' ? keepOnDevice(services, warn) : keepOnServer(services, address, warn);
+  return kind === 'device'
+    ? keepOnDevice(services, requireSecureStorage(choice))
+    : keepOnServer(services, address, storage);
 }
 
 /** An address as a check answers it: without the slash it may end with. */
