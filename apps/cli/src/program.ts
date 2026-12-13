@@ -245,6 +245,8 @@ import {
 import { formatUnlockVault, unlockVault, type UnlockVaultOptions } from './commands/vault';
 import { changePassphrase, formatChangePassphrase, type ChangePassphraseOptions } from './commands/change-passphrase';
 import { formatRecoverVault, recoverVault, type RecoverVaultOptions } from './commands/recover';
+import { indexRebuild } from './commands/index-rebuild';
+import { formatIndexRebuilt } from './commands/vault-scan';
 import { EXIT_CODES, Output, UsageError, type Streams } from './output';
 import type { Services } from './services';
 
@@ -3529,6 +3531,33 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     )
     .action(async (given: string) => {
       output.result(await deleteTask(services, warnOf, { task: given }), formatTaskDeleted);
+    });
+
+  const index = program
+    .command('index')
+    .description("the notes index: what the vault folder's files are as items, and their links, tags and text (UC-17)");
+
+  index
+    .command('rebuild')
+    .description(
+      "read every file of the vault folder again and rebuild the index from them, taking in other apps' changes (UC-17 AF-01)",
+    )
+    .addHelpText(
+      'after',
+      [
+        '',
+        'Each file is matched to its item by its path, then by its bytes: none becomes an item twice, and a file',
+        'unchanged is not uploaded again. Files that cannot be read are listed with why, and read again next time.',
+        'Every command that reads or writes notes or files, and `mosaic sync`, takes in such changes first anyway;',
+        'this reads every file rather than those whose size or time changed. An agent device is refused.',
+        '',
+        'Examples:',
+        '  mosaic index rebuild',
+        '  mosaic index rebuild --json',
+      ].join('\n'),
+    )
+    .action(async () => {
+      output.result(await indexRebuild(services, warnOf), formatIndexRebuilt);
     });
 
   const trash = program

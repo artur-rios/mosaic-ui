@@ -28,6 +28,9 @@ import { createMemoryRecordStore, MemoryRemote, MemorySecureStorage, MemoryVault
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { exitCodeFor } from '../output';
+import { indexRebuild } from './index-rebuild';
+import { listTrash } from './trash';
+import { formatIndexRebuilt } from './vault-scan';
 import { createFakeServices } from '../testing';
 import type { DrawingImages } from '../drawings/drawing-assets';
 import type { NoteInput } from '../platform/note-input';
@@ -2410,5 +2413,126 @@ describe('formatNoteConflicts', () => {
         'delete` or `mosaic attachment delete`).',
       ].join('\n'),
     );
+  });
+});
+
+describe('outside changes (UC-17)', () => {
+  it('given a note another app added to the vault folder, when the notes are searched, then it is found and uploaded', async () => {
+    // Arrange
+    const { cli, phone, services } = await setup();
+    await cli.engine.sync();
+    await cli.vault.write('Inbox/From Obsidian.md', new TextEncoder().encode('# From Obsidian\nthe harbour plan\n'));
+
+    // Act
+    const report = await searchNotes(services, warn, { query: 'harbour' });
+
+    // Assert
+    expect(report.results.map((result) => result.path)).toEqual(['Inbox/From Obsidian.md']);
+    await phone.engine.sync();
+    expect(await text(phone.vault, 'Inbox/From Obsidian.md')).toBe('# From Obsidian\nthe harbour plan\n');
+  });
+
+  it('given a note another app deleted, when the Trash is listed, then it is there and the phone sees it deleted', async () => {
+    // Arrange
+    const { cli, phone, services } = await setup();
+    await createNote(services, warn, { name: 'Keep' });
+    await createNote(services, warn, { name: 'Plan' });
+    await cli.vault.delete('Plan.md');
+
+    // Act
+    const report = await listTrash(services, warn);
+
+    // Assert
+    expect(report.entries.map((entry) => [entry.kind, entry.path])).toEqual([['note', 'Plan.md']]);
+    await phone.engine.sync();
+    expect((await phone.engine.items()).find((item) => item.name === 'Plan.md')?.trashedAt).not.toBeNull();
+  });
+
+  it('given a file that cannot be read, when a note command runs, then it warns with the file and why, and goes on', async () => {
+    // Arrange
+    const { cli, services } = await setup();
+    await cli.engine.sync();
+    await cli.vault.write('Locked.md', new TextEncoder().encode('# Locked'));
+    cli.vault.makeUnreadable('Locked.md');
+    const warnings: [string, string][] = [];
+
+    // Act
+    const report = await createNote(services, (code, message) => warnings.push([code, message]), { name: 'New' });
+
+    // Assert
+    expect(report.path).toBe('New.md');
+    expect(warnings).toEqual([
+      ['unreadable-files', '1 file of the vault folder could not be read: Locked.md (permission denied).'],
+    ]);
+  });
+
+  it('given the vault folder gone, when a note command runs, then it warns and nothing is deleted (AF-03)', async () => {
+    // Arrange
+    const { cli, services } = await setup();
+    await createNote(services, warn, { name: 'Plan' });
+    cli.vault.setFolderState('missing');
+    const warnings: string[] = [];
+
+    // Act
+    await noteTags(services, (code) => warnings.push(code));
+
+    // Assert
+    expect(warnings).toEqual(['vault-folder-unavailable']);
+    expect((await cli.engine.items())[0]?.trashedAt).toBeNull();
+  });
+});
+
+describe('indexRebuild (UC-17 AF-01, FR-NO-19)', () => {
+  it('given notes and one changed by another app, when the index is rebuilt, then every file is read, the change taken in and nothing duplicated or uploaded again', async () => {
+    // Arrange
+    const { cli, remote, services } = await setup();
+    await createNote(services, warn, { name: 'A' });
+    await createNote(services, warn, { name: 'B' });
+    await cli.vault.write('B.md', new TextEncoder().encode('# B\nchanged\n'));
+    const putsBefore = remote.calls.filter((call) => call.method === 'putItem').length;
+
+    // Act
+    const report = await indexRebuild(services, warn);
+
+    // Assert
+    expect(report).toEqual({
+      files: 2,
+      added: [],
+      changed: ['B.md'],
+      moved: [],
+      trashed: [],
+      forgotten: [],
+      waiting: [],
+      unreadable: [],
+    });
+    expect((await cli.engine.items()).map((item) => item.name).sort()).toEqual(['A.md', 'B.md']);
+    expect(remote.calls.filter((call) => call.method === 'putItem').length).toBe(putsBefore);
+    expect(formatIndexRebuilt(report)).toBe('Index rebuilt from 2 files: 0 added, 1 changed, 0 moved, 0 to the Trash.');
+  });
+
+  it('given a file that cannot be read, when the index is rebuilt, then it is listed with why', async () => {
+    // Arrange
+    const { cli, services } = await setup();
+    await cli.engine.sync();
+    await cli.vault.write('Locked.md', new TextEncoder().encode('x'));
+    cli.vault.makeUnreadable('Locked.md');
+
+    // Act
+    const report = await indexRebuild(services, warn);
+
+    // Assert
+    expect(report.unreadable).toEqual([{ path: 'Locked.md', reason: 'permission' }]);
+    expect(formatIndexRebuilt(report)).toContain('Locked.md: permission denied.');
+  });
+
+  it('given an agent device, when the index is rebuilt, then it is refused', async () => {
+    // Arrange
+    const { services } = await setup({ holds: 'agent' });
+
+    // Act
+    const act = indexRebuild(services, warn);
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(AgentDeviceRefusedError);
   });
 });

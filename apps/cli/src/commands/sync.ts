@@ -28,6 +28,7 @@ import {
 import { requireSecureStorage } from '../platform/secure-storage';
 import { SERVER_URL_OVERRIDE, type DataFolder, type Services } from '../services';
 import { NoVaultError, requireServerKeeping } from './keeping';
+import { reasonText, scanVault, vaultScanOver } from './vault-scan';
 import { deviceSessionsIn } from './session';
 
 type Warn = (code: string, message: string) => void;
@@ -64,6 +65,16 @@ export interface SyncStatusReport {
   pending: number;
   rejected: number;
   failures: SyncStatusFailure[];
+  /** Files of the vault folder the last scan could not read, with why, until a scan reads them (UC-17 AF-02). */
+  unreadable: { path: string; reason: 'permission' | 'unknown' }[];
+}
+
+export interface OpenSyncOptions {
+  /**
+   * Takes in what other apps changed in the vault folder first (UC-17): for the commands that read or write notes or
+   * files, and for syncing.
+   */
+  scan?: boolean;
 }
 
 /** The server could not be reached: what waits stays on this device (UC-15 AF-02). */
@@ -183,7 +194,25 @@ export async function openDeviceSync(services: Services, chosen: Warn | SecureSt
  * The sync engine over this CLI's data folder and keychain, with its session renewed as needed; over the vault kept on
  * this computer, when it is kept there (UC-54).
  */
-export async function openSync(services: Services, warn: Warn, purpose = 'sync'): Promise<OpenedSync> {
+export async function openSync(
+  services: Services,
+  warn: Warn,
+  purpose = 'sync',
+  options: OpenSyncOptions = {},
+): Promise<OpenedSync> {
+  const opened = await openSyncOnly(services, warn, purpose);
+  if (options.scan === true) {
+    try {
+      await scanVault(opened, warn);
+    } catch (error) {
+      opened.close();
+      throw error;
+    }
+  }
+  return opened;
+}
+
+async function openSyncOnly(services: Services, warn: Warn, purpose: string): Promise<OpenedSync> {
   if (services.keeping?.kind === 'device') {
     return openDeviceSync(services, warn);
   }
@@ -225,7 +254,7 @@ function reportOf(done: EngineReport, items: number): SyncReport {
  */
 export async function syncNow(services: Services, warn: Warn): Promise<SyncReport> {
   requireServerKeeping(services, 'it does not sync');
-  const { engine, items, contentKeys, folder, close } = await openSync(services, warn);
+  const { engine, items, contentKeys, folder, close } = await openSync(services, warn, 'sync', { scan: true });
   try {
     const done = await engine.sync();
     await new CalendarSubscriptions({
@@ -254,9 +283,12 @@ export async function syncNow(services: Services, warn: Warn): Promise<SyncRepor
 /** `mosaic sync status` (UC-15 step 5): what this device holds and what waits, read from its data folder only. */
 export async function syncStatus(services: Services, warn: Warn): Promise<SyncStatusReport> {
   requireServerKeeping(services, 'nothing waits to upload');
-  const { items, close } = await openSync(services, warn);
+  // It reaches no server, so it does not scan: the files listed are those the last scan could not read (UC-17 AF-02).
+  const opened = await openSync(services, warn);
+  const { items, close } = opened;
   try {
     const all = await items.states();
+    const unreadable = await vaultScanOver(opened).unreadable();
     return {
       items: all.length,
       pending: all.filter((item) => item.pending).length,
@@ -264,6 +296,7 @@ export async function syncStatus(services: Services, warn: Warn): Promise<SyncSt
       failures: all.flatMap((item) =>
         item.pending && item.failure !== null ? [{ itemId: item.itemId, name: item.name, reason: item.failure }] : [],
       ),
+      unreadable: unreadable.map(({ path, reason }) => ({ path, reason })),
     };
   } finally {
     close();
@@ -311,6 +344,12 @@ export function formatSyncStatus(report: SyncStatusReport): string {
   }
   for (const failure of report.failures) {
     lines.push(`${failure.name}: ${FAILURE_TEXT[failure.reason]}`);
+  }
+  if (report.unreadable.length > 0) {
+    lines.push('Files of the vault folder that could not be read, skipped until they can be:');
+    for (const file of report.unreadable) {
+      lines.push(`  ${file.path}: ${reasonText(file.reason)}.`);
+    }
   }
   return lines.join('\n');
 }

@@ -1247,7 +1247,7 @@ describe('mosaic sync', () => {
     const result = await mosaic(['sync', 'status', '--json'], await syncServices(true));
 
     expect(result.exitCode).toBe(0);
-    expect(JSON.parse(result.stdout)).toEqual({ items: 0, pending: 0, rejected: 0, failures: [] });
+    expect(JSON.parse(result.stdout)).toEqual({ items: 0, pending: 0, rejected: 0, failures: [], unreadable: [] });
   });
 });
 

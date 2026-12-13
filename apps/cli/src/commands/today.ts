@@ -141,7 +141,7 @@ async function focusOf(opened: OpenedSync, warn: Warn): Promise<FocusSessionRepo
  * its notes sections are null.
  */
 export async function today(services: Services, warn: Warn): Promise<TodayReport> {
-  const opened = await openSync(services, warn, 'sync');
+  const opened = await openSync(services, warn, 'sync', { scan: true });
   try {
     await requireKeys(opened);
     await pulled(opened.engine, warn);

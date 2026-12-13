@@ -382,7 +382,7 @@ export async function createNote(
   warn: Warn,
   options: CreateNoteOptions,
 ): Promise<NoteCreatedReport> {
-  const { engine, items, storage, folder, close } = await openSync(services, warn, 'sync notes');
+  const { engine, items, storage, folder, close } = await openSync(services, warn, 'sync notes', { scan: true });
   try {
     await requireVault(storage, 'create notes');
     const created = await notesOver(folder, engine, items)
@@ -409,7 +409,7 @@ export async function createDrawing(
   warn: Warn,
   options: CreateDrawingOptions,
 ): Promise<DrawingCreatedReport> {
-  const { engine, items, storage, folder, close } = await openSync(services, warn, 'sync drawings');
+  const { engine, items, storage, folder, close } = await openSync(services, warn, 'sync drawings', { scan: true });
   try {
     await requireVault(storage, 'create drawings');
     const created = await notesOver(folder, engine, items).createDrawing({
@@ -424,7 +424,7 @@ export async function createDrawing(
 
 /** `mosaic drawing list` (FR-CL-02: drawings are listed): the vault's drawings by path, after one sync. Agents refused. */
 export async function listDrawings(services: Services, warn: Warn): Promise<DrawingsReport> {
-  const { engine, items, storage, folder, close } = await openSync(services, warn, 'sync drawings');
+  const { engine, items, storage, folder, close } = await openSync(services, warn, 'sync drawings', { scan: true });
   try {
     await requireVault(storage, 'read drawings');
     await pulled(engine, warn);
@@ -446,7 +446,7 @@ export async function exportDrawing(
   warn: Warn,
   options: ExportDrawingOptions,
 ): Promise<DrawingExportedReport> {
-  const { engine, items, storage, folder, close } = await openSync(services, warn, 'sync drawings');
+  const { engine, items, storage, folder, close } = await openSync(services, warn, 'sync drawings', { scan: true });
   try {
     await requireVault(storage, 'export drawings');
     await pulled(engine, warn);
@@ -524,7 +524,7 @@ export async function editNote(services: Services, warn: Warn, options: EditNote
   if (fromEditor && noteInput.editor === null) {
     throw new UsageError(`No editor is set: set $VISUAL or $EDITOR, or ${GIVE_TEXT}.`);
   }
-  const { engine, items, storage, folder, close } = await openSync(services, warn, 'sync notes');
+  const { engine, items, storage, folder, close } = await openSync(services, warn, 'sync notes', { scan: true });
   try {
     await requireVault(storage, 'edit notes');
     const path = await findNote(folder.vault, options.note);
@@ -576,7 +576,9 @@ export async function attachToNote(
   warn: Warn,
   options: AttachToNoteOptions,
 ): Promise<NoteAttachedReport> {
-  const { engine, items, storage, folder, sessions, close } = await openSync(services, warn, 'sync notes');
+  const { engine, items, storage, folder, sessions, close } = await openSync(services, warn, 'sync notes', {
+    scan: true,
+  });
   try {
     await requireVault(storage, 'add files to notes');
     const note = await findNote(folder.vault, options.note);
@@ -679,7 +681,7 @@ async function organizing<T, R>(
   work: (notes: Notes, vault: VaultStore) => Promise<T>,
   report: (result: T, engine: SyncEngine) => Promise<R>,
 ): Promise<R> {
-  const { engine, items, storage, folder, close } = await openSync(services, warn, 'sync notes');
+  const { engine, items, storage, folder, close } = await openSync(services, warn, 'sync notes', { scan: true });
   try {
     await requireVault(storage, action);
     return await report(await work(notesOver(folder, engine, items), folder.vault), engine);
@@ -921,7 +923,7 @@ async function readingNotes<R>(
   action: string,
   read: (notes: Notes, vault: VaultStore) => Promise<R>,
 ): Promise<R> {
-  const { engine, items, storage, folder, close } = await openSync(services, warn, 'sync notes');
+  const { engine, items, storage, folder, close } = await openSync(services, warn, 'sync notes', { scan: true });
   try {
     await requireVault(storage, action);
     await pulled(engine, warn);
@@ -1011,7 +1013,7 @@ export async function pinNote(
   warn: Warn,
   options: { note: string; pinned: boolean },
 ): Promise<NotePinnedReport> {
-  const { engine, items, storage, folder, close } = await openSync(services, warn, 'sync notes');
+  const { engine, items, storage, folder, close } = await openSync(services, warn, 'sync notes', { scan: true });
   try {
     await requireVault(storage, options.pinned ? 'pin notes' : 'unpin notes');
     await engine.pull();
@@ -1029,7 +1031,7 @@ export async function pinNote(
  * An agent device is refused.
  */
 export async function pinnedNotes(services: Services, warn: Warn): Promise<PinnedNotesReport> {
-  const { engine, items, storage, folder, close } = await openSync(services, warn, 'sync notes');
+  const { engine, items, storage, folder, close } = await openSync(services, warn, 'sync notes', { scan: true });
   try {
     await requireVault(storage, 'read notes');
     await pulled(engine, warn);
