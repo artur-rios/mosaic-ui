@@ -37,7 +37,7 @@ function fakeMove(from: 'device' | 'server', overrides: Partial<VaultMoveService
   const move: VaultMoveService = {
     from,
     blocked: () => Promise.resolve(null),
-    reaches: () => true,
+    noAnswer: (url) => `The server at ${url} does not answer: check the address and your connection.`,
     checkServer: (address) => Promise.resolve({ outcome: 'mosaic', url: address.trim(), version: '1.0.0' }),
     server: () => ({ accounts }) as unknown as OtherServer,
     keepTargetSession: () => {
@@ -223,10 +223,16 @@ describe('MoveVault (UC-55)', () => {
     expect(await screen.findByText('Moving the vault needs a connection.')).toBeTruthy();
   });
 
-  it('given the web version, when the vault is moved to another server, then it says to use an installed app', async () => {
+  it("given the web version and a server that does not answer it, when the move's server is checked, then it says the server must allow this origin", async () => {
     // Arrange
     const user = userEvent.setup();
-    renderMove(fakeMove('server', { reaches: () => false }).move);
+    const corsText = `${SERVER} did not answer this web version. If it is a Mosaic server, it must allow https://mosaic.example.com (MOSAIC_CORS_ORIGINS), or use the desktop app or the CLI.`;
+    renderMove(
+      fakeMove('server', {
+        checkServer: (address) => Promise.resolve({ outcome: 'no-answer', url: address.trim() }),
+        noAnswer: () => corsText,
+      }).move,
+    );
     await user.click(await screen.findByRole('button', { name: 'Change where the data is kept' }));
     await user.click(screen.getByRole('button', { name: 'Continue' }));
 
@@ -235,11 +241,8 @@ describe('MoveVault (UC-55)', () => {
     await user.click(screen.getByRole('button', { name: 'Check the server' }));
 
     // Assert
-    expect(
-      await screen.findByText(
-        `This web version reaches its own server only. Move the vault to ${SERVER} from an installed Mosaic app.`,
-      ),
-    ).toBeTruthy();
+    expect(await screen.findByText(corsText)).toBeTruthy();
+    expect(screen.queryByLabelText('Email')).toBeNull();
   });
 
   it('given a vault on a server, when it is moved to this device, then the other devices are said to stop syncing, and it is kept here', async () => {

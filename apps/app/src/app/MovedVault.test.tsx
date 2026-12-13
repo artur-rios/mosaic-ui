@@ -28,7 +28,7 @@ const SESSION: DeviceSession = {
 };
 const IDLE: SyncState = { status: 'idle', pending: 0, rejected: 0, failure: null, lastSyncedAt: null };
 
-function setup(options: { kept?: VaultMove | null; reaches?: boolean; agent?: boolean } = {}) {
+function setup(options: { kept?: VaultMove | null; problem?: string | null; agent?: boolean } = {}) {
   const sync = createStore<SyncStoreState>()(() => ({
     available: true,
     state: IDLE,
@@ -39,7 +39,7 @@ function setup(options: { kept?: VaultMove | null; reaches?: boolean; agent?: bo
   } as unknown as AccountsClient;
   const service: MovedVaultService = {
     moved: () => Promise.resolve(options.kept ?? null),
-    reaches: () => options.reaches ?? true,
+    problemReaching: () => Promise.resolve(options.problem ?? null),
     accountsAt: () => accounts,
     join: vi.fn(() => Promise.resolve<FollowOutcome>('joined')),
     keepCopy: vi.fn(() => Promise.resolve('kept-copy' as const)),
@@ -126,14 +126,16 @@ describe('MovedVault (UC-55 step 5, AF-05)', () => {
     });
   });
 
-  it('given the web version and a move to another server, when shown, then it names the address, says where to open it, and offers keep or remove', async () => {
+  it('given the web version and a new server whose CORS does not allow it, when shown, then it names the address, says why, and offers keep or remove', async () => {
+    // Arrange
+    const problem = `${SERVER} did not answer this web version. If it is a Mosaic server, it must allow https://mosaic.example.com (MOSAIC_CORS_ORIGINS), or use the desktop app or the CLI.`;
+
     // Act
-    setup({ kept: TO_SERVER, reaches: false });
+    setup({ kept: TO_SERVER, problem });
 
     // Assert
-    expect(
-      await screen.findByText(new RegExp("open that server's web version, or an installed Mosaic app", 'u')),
-    ).toBeTruthy();
+    expect(await screen.findByText(problem)).toBeTruthy();
+    expect(screen.getByText(`The vault was moved to the Mosaic server at ${SERVER}.`)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Keep a copy on this device' })).toBeTruthy();
     expect(screen.queryByLabelText('Email')).toBeNull();
   });

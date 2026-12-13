@@ -45,7 +45,7 @@ fetch /sw.js | grep -q 'precache' || fail "the service worker is missing"
 for page in features prices terms refund-policy privacy; do
   fetch "/$page" | grep -q '<h1>' || fail "/$page is not its public page"
 done
-headers / | grep -q "Content-Security-Policy: default-src 'self'.*connect-src 'self' https://api.example.com;" \
+headers / | grep -q "Content-Security-Policy: default-src 'self'.*connect-src 'self' https://api.example.com https:;" \
   || fail "/ lacks its Content-Security-Policy"
 headers '/reset-password?token=x' | grep -q 'Referrer-Policy: no-referrer' \
   || fail "/reset-password sends a Referer"

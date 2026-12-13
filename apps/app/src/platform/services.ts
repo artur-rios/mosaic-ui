@@ -913,7 +913,6 @@ export function createAppServices({
   const moveParts = (engine: SyncEngine, deviceName: string): VaultMoveParts => ({
     platform: platform.kind,
     keeping,
-    buildServerUrl: buildConfig.serverUrl,
     fetch: platform.fetch,
     sync: engine,
     items: syncItems,

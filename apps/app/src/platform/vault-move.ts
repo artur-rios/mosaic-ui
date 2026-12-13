@@ -50,8 +50,6 @@ export type MoveBlock = 'agent' | 'locked' | null;
 export interface VaultMoveParts {
   platform: PlatformKind;
   keeping: Keeping | null;
-  /** The server the web version may reach, besides its own origin (its CSP): the build's. */
-  buildServerUrl: string | null;
   fetch?: FetchLike;
   sync: SyncEngine;
   items: () => Promise<SyncItems>;
@@ -108,22 +106,29 @@ export class AppVaultMove {
   }
 
   /**
-   * Whether this app reaches `address`: the installed apps reach any server; the web version only its own origin and
-   * the build's server, as its CSP says.
+   * What to say of a server that did not answer. The web version reaches any server during a move (its CSP allows
+   * https:), but only one whose CORS allows its origin, and a refusal reads as no answer: it says so.
    */
-  reaches(address: string): boolean {
+  noAnswer(url: string): string {
     if (this.parts.platform !== 'web') {
-      return true;
+      return `The server at ${url} does not answer: check the address and your connection.`;
     }
-    const origin = (url: string | null) => {
-      try {
-        return url === null ? null : new URL(url).origin;
-      } catch {
+    return `${url} did not answer this web version. If it is a Mosaic server, it must allow ${window.location.origin} (MOSAIC_CORS_ORIGINS), or use the desktop app or the CLI.`;
+  }
+
+  /** Why this app cannot go on with the server at `address`; null when it answers as Mosaic. */
+  async problemReaching(address: string): Promise<string | null> {
+    const check = await this.checkServer(address).catch(() => ({ outcome: 'no-answer' as const, url: address }));
+    switch (check.outcome) {
+      case 'mosaic':
         return null;
-      }
-    };
-    const wanted = origin(address);
-    return wanted !== null && (wanted === origin(this.parts.buildServerUrl) || wanted === window.location.origin);
+      case 'not-mosaic':
+        return `${check.url} answers, but not as a Mosaic server.`;
+      case 'invalid-address':
+        return `${address} is not an address this app can reach.`;
+      case 'no-answer':
+        return this.noAnswer(check.url);
+    }
   }
 
   /** Step 1: whether the address answers as a Mosaic server. */
@@ -280,7 +285,7 @@ export type VaultMoveService = Pick<
   AppVaultMove,
   | 'from'
   | 'blocked'
-  | 'reaches'
+  | 'noAnswer'
   | 'checkServer'
   | 'server'
   | 'keepTargetSession'
@@ -300,7 +305,7 @@ export type FollowOutcome = 'joined' | 'unlock' | 'kept-copy' | 'removed';
 /** Following a move, as the moved-vault store uses it: AppMovedVault, or a fake in tests. */
 export type MovedVaultService = Pick<
   AppMovedVault,
-  'moved' | 'reaches' | 'accountsAt' | 'join' | 'keepCopy' | 'remove'
+  'moved' | 'problemReaching' | 'accountsAt' | 'join' | 'keepCopy' | 'remove'
 >;
 
 /** Following a move made on another device (step 5, AF-05), as the moved-vault screen drives it. */
@@ -316,9 +321,9 @@ export class AppMovedVault {
     return new MovedVaultRecord(await this.parts.recordStore()).load();
   }
 
-  /** Whether this app reaches the vault's new server: the web version reaches its own only. */
-  reaches(address: string): boolean {
-    return this.move.reaches(address);
+  /** Why this app cannot reach the vault's new server (a web version the server's CORS does not allow); null when it can. */
+  problemReaching(address: string): Promise<string | null> {
+    return this.move.problemReaching(address);
   }
 
   /** The new server's account endpoints, which the sign-in there uses. */

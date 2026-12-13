@@ -17,8 +17,11 @@ export type MovedVaultStatus =
 export interface MovedVaultState {
   /** The move found; null when the vault was not moved. */
   moved: VaultMove | null;
-  /** Whether this app reaches the new server: the web version reaches its own only (its CSP). */
-  reachable: boolean;
+  /**
+   * Why this app cannot reach the new server: a web version its CORS does not allow, or no answer; null when it can,
+   * or while it is checked.
+   */
+  unreachable: string | null;
   /** Whether this device is an agent device, which pairs again from a full device. */
   agent: boolean;
   status: MovedVaultStatus;
@@ -67,9 +70,8 @@ export function createMovedVaultStore({
         return;
       }
       const address = move.kind === 'Server' ? move.address : null;
-      const reachable = address !== null && follow.reaches(address);
       let signIn: StoreApi<SignInState> | null = null;
-      if (address !== null && reachable) {
+      if (address !== null) {
         signIn = createSignInStore({
           accounts: () => follow.accountsAt(address),
           deviceKeys,
@@ -86,12 +88,21 @@ export function createMovedVaultStore({
           device,
         });
       }
-      set({ moved: move, reachable, signIn });
+      set({ moved: move, unreachable: null, signIn });
+      if (address !== null) {
+        // The web version reaches the new server only when its CORS allows this origin: it says so when it does not.
+        void follow.problemReaching(address).then(
+          (problem) => {
+            set({ unreachable: problem });
+          },
+          () => undefined,
+        );
+      }
     }
 
     return {
       moved: null,
-      reachable: false,
+      unreachable: null,
       agent: false,
       status: { state: 'idle' },
       signIn: null,

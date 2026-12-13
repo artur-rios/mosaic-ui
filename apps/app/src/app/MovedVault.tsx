@@ -40,13 +40,13 @@ function KeepOrRemove({ store }: { store: StoreApi<MovedVaultState> }) {
 
 /**
  * The vault was moved by another device (UC-55 step 5, AF-05): this device no longer syncs with the remote it left, and
- * keeps its data until it follows. Moved to a server: the new address, and signing in there to join it, or, where this
- * app does not reach it (the web version), where to open it, with AF-05's choice. Moved to another device: keep a copy
+ * keeps its data until it follows. Moved to a server: the new address, and signing in there to join it, or, when this
+ * app cannot reach it (a web version the server's CORS does not allow), why, with AF-05's choice. Moved to another device: keep a copy
  * of its own, or remove it.
  */
 export function MovedVault({ store }: { store: StoreApi<MovedVaultState> }) {
   const moved = useStore(store, (state) => state.moved);
-  const reachable = useStore(store, (state) => state.reachable);
+  const unreachable = useStore(store, (state) => state.unreachable);
   const agent = useStore(store, (state) => state.agent);
   const status = useStore(store, (state) => state.status);
   const signIn = useStore(store, (state) => state.signIn);
@@ -71,7 +71,7 @@ export function MovedVault({ store }: { store: StoreApi<MovedVaultState> }) {
         <p role="status">
           The vault was moved to the Mosaic server at {moved.address}. Pair this device again from a full device there.
         </p>
-      ) : reachable && signIn !== null ? (
+      ) : unreachable === null && signIn !== null ? (
         <>
           <p role="status">
             The vault was moved to the Mosaic server at {moved.address}. Sign in there to go on syncing: your data stays
@@ -82,10 +82,8 @@ export function MovedVault({ store }: { store: StoreApi<MovedVaultState> }) {
         </>
       ) : (
         <>
-          <p role="status">
-            The vault was moved to the Mosaic server at {moved.address}. This web version reaches its own server only:
-            open that server&apos;s web version, or an installed Mosaic app, to go on there.
-          </p>
+          <p role="status">The vault was moved to the Mosaic server at {moved.address}.</p>
+          <p role="alert">{unreachable}</p>
           <KeepOrRemove store={store} />
         </>
       )}

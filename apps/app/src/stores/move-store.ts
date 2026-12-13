@@ -245,13 +245,7 @@ export function createMoveStore({ move, deviceKeys, device, onDone }: MoveStoreO
             });
             return;
           case 'no-answer':
-            set({
-              status: {
-                step: 'address',
-                checking: false,
-                problem: `The server at ${check.url} does not answer: check the address and your connection.`,
-              },
-            });
+            set({ status: { step: 'address', checking: false, problem: move.noAnswer(check.url) } });
             return;
           case 'not-mosaic':
             set({
@@ -266,16 +260,6 @@ export function createMoveStore({ move, deviceKeys, device, onDone }: MoveStoreO
             break;
         }
         const address = check.url;
-        if (!move.reaches(address)) {
-          set({
-            status: {
-              step: 'address',
-              checking: false,
-              problem: `This web version reaches its own server only. Move the vault to ${address} from an installed Mosaic app.`,
-            },
-          });
-          return;
-        }
         if (await move.signedInThere()) {
           await signedIn(address);
           return;
