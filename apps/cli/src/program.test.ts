@@ -4141,18 +4141,21 @@ describe('mosaic init and a CLI with no vault (UC-54)', () => {
   });
 
   it.each([
-    [['sync'], 'This CLI keeps its vault on this computer only: it does not sync. Moving it to a server comes later.'],
+    [
+      ['sync'],
+      'This CLI keeps its vault on this computer only: it does not sync. Move it to a server with `mosaic move --keep server`.',
+    ],
     [
       ['sign-in', '--email', 'ada@example.com', '--password-stdin'],
-      'This CLI keeps its vault on this computer only: there is no account to sign in to. Moving it to a server comes later.',
+      'This CLI keeps its vault on this computer only: there is no account to sign in to. Move it to a server with `mosaic move --keep server`.',
     ],
     [
       ['pair', '--code', '7KQM-4WXD'],
-      'This CLI keeps its vault on this computer only: it joins no other vault. Moving it to a server comes later.',
+      'This CLI keeps its vault on this computer only: it joins no other vault. Move it to a server with `mosaic move --keep server`.',
     ],
     [
       ['account'],
-      'This CLI keeps its vault on this computer only: there is no account. Moving it to a server comes later.',
+      'This CLI keeps its vault on this computer only: there is no account. Move it to a server with `mosaic move --keep server`.',
     ],
   ])('given the vault kept on this computer, when %o runs, then it says so and exits 3', async (argv, message) => {
     // Arrange
