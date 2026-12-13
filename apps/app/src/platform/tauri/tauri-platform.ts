@@ -1,14 +1,16 @@
 import type { FetchLike } from '@mosaic/core';
 
+import type { VaultFolderChoice, VaultFolderPicker } from '../../stores/keeping-store';
 import type { PreferenceStorage } from '../../stores/theme-store';
 import type { Updater } from '../../stores/update-store';
 import type { PlatformAdapters } from '../services';
+import { canReadAndWrite } from '../vault-folder-check';
 import { createAndroidGoogleIdentity } from './android-google-identity';
 import { createDesktopGoogleIdentity } from './desktop-google-identity';
 import type { Invoke } from './invoke';
 import { openVaultFile } from './open-vault-file';
 import { saveFileWithDialog, type SaveDialog } from './save-file';
-import { SafVaultStore } from './saf-vault-store';
+import { pickSafFolder, SafVaultStore } from './saf-vault-store';
 import { TauriFsError, TauriFsVaultStore, type FsApi } from './tauri-fs-vault-store';
 import { TauriNotifier, TauriReminderScheduler, type NotificationPlugin } from './tauri-notifier';
 import { TauriSecureStorage } from './tauri-secure-storage';
@@ -37,15 +39,16 @@ export interface TauriModules {
 
 /**
  * The vault folder's tree address on Android, once the user picked one: the folder is the user's choice
- * (FR-VK-06), made with pickSafFolder by the use case that sets up the vault.
+ * (FR-VK-06), made with pickSafFolder at the first-open question (UC-54 step 2); empty for the app's own storage.
  */
 export const VAULT_FOLDER_KEY = 'mosaic.vault-folder';
 
 /**
- * Where the Windows and Linux apps keep the vault folder until UC-54 lets the User choose another: a `Mosaic` folder in
- * the user's Documents folder, which other apps (an editor, a backup tool, Obsidian) can reach, as FR-NO-08 and NFR-13
- * mean them to. Where the system names no Documents folder, `Documents` in the home folder. The capability's fs scope
- * (capabilities/desktop.json) admits these two places and nothing else outside the app's own data.
+ * The Windows and Linux apps' default vault folder, which the first-open question offers (UC-54 step 2): a `Mosaic`
+ * folder in the user's Documents folder, which other apps (an editor, a backup tool, Obsidian) can reach, as FR-NO-08
+ * and NFR-13 mean them to. Where the system names no Documents folder, `Documents` in the home folder. The capability's
+ * fs scope (capabilities/desktop.json) admits these two places and nothing else outside the app's own data; a folder
+ * the User picks instead is added to it by the shell's own command (src-tauri/src/vault_folder.rs).
  */
 export async function desktopVaultFolder(tauri: Pick<TauriModules, 'documentDir' | 'homeDir'>): Promise<string> {
   const documents = await tauri.documentDir().catch(async () => `${await tauri.homeDir()}/Documents`);
@@ -59,6 +62,86 @@ export async function desktopVaultFolder(tauri: Pick<TauriModules, 'documentDir'
  * reaches a server without the web view's cross-origin rules. Google sign-in (UC-03) goes through the system browser
  * with the desktop client on Windows and Linux, and through Credential Manager with the web client on Android.
  */
+/** Android's default vault folder, as the User reads it: the app's own storage, which no other app reaches. */
+const ANDROID_OWN_STORAGE = "Mosaic's own storage on this device";
+
+/** What the shell's `choose_vault_folder` answers (src-tauri/src/vault_folder.rs). */
+interface ChosenFolder {
+  kind: 'chosen' | 'cancelled' | 'unusable';
+  folder?: string | null;
+}
+
+/** The vault folder the User picked on Windows or Linux, which the shell keeps; null for the default. */
+async function chosenDesktopFolder(tauri: Pick<TauriModules, 'invoke'>): Promise<string | null> {
+  const folder = await tauri.invoke('vault_folder');
+  return typeof folder === 'string' && folder !== '' ? folder : null;
+}
+
+/**
+ * Choosing the vault folder on Windows and Linux (UC-54 step 2, AF-02): Documents/Mosaic, made when missing, or a folder
+ * picked in the system's dialog by the shell, which checks it can be read and written, keeps it, and admits it to the
+ * file system scope; the page never names a folder to admit.
+ */
+function desktopVaultFolders(tauri: TauriModules): VaultFolderPicker {
+  return {
+    defaultFolder: () => desktopVaultFolder(tauri),
+    async useDefault() {
+      const root = await desktopVaultFolder(tauri);
+      try {
+        await tauri.fs.mkdir(root, { recursive: true });
+      } catch {
+        return { kind: 'unusable', folder: root };
+      }
+      if (!(await canReadAndWrite(new TauriFsVaultStore(root, tauri.fs)))) {
+        return { kind: 'unusable', folder: root };
+      }
+      await tauri.invoke('forget_vault_folder');
+      return { kind: 'chosen', folder: root };
+    },
+    async choose() {
+      const answer = (await tauri.invoke('choose_vault_folder')) as ChosenFolder;
+      if (answer.kind === 'chosen' && typeof answer.folder === 'string') {
+        return { kind: 'chosen', folder: answer.folder };
+      }
+      return answer.kind === 'unusable' ? { kind: 'unusable', folder: answer.folder ?? null } : { kind: 'cancelled' };
+    },
+    current: async () => (await chosenDesktopFolder(tauri)) ?? (await desktopVaultFolder(tauri)),
+  };
+}
+
+/**
+ * Choosing the vault folder on Android (UC-54 step 2, FR-VK-06, AF-02): the app's own storage, or a folder picked with
+ * the system's picker through the Storage Access Framework plugin, which keeps the app's permission to it; the folder
+ * is kept once a probe file can be written, read and removed through the plugin.
+ */
+function androidVaultFolders(tauri: TauriModules): VaultFolderPicker {
+  return {
+    defaultFolder: () => Promise.resolve(ANDROID_OWN_STORAGE),
+    useDefault() {
+      tauri.preferences.setItem(VAULT_FOLDER_KEY, '');
+      return Promise.resolve<VaultFolderChoice>({ kind: 'chosen', folder: ANDROID_OWN_STORAGE });
+    },
+    async choose() {
+      const folder = await pickSafFolder(tauri.invoke);
+      if (folder === null) {
+        return { kind: 'cancelled' };
+      }
+      if (!(await canReadAndWrite(new SafVaultStore(tauri.invoke, folder)))) {
+        // A tree address names no folder the User would recognize.
+        return { kind: 'unusable', folder: null };
+      }
+      tauri.preferences.setItem(VAULT_FOLDER_KEY, folder);
+      return { kind: 'chosen', folder };
+    },
+    current: () =>
+      Promise.resolve(
+        (tauri.preferences.getItem(VAULT_FOLDER_KEY) ?? '') === ''
+          ? ANDROID_OWN_STORAGE
+          : 'A folder you picked on this device',
+      ),
+  };
+}
+
 export function createTauriPlatform(kind: 'desktop' | 'android', tauri: TauriModules): PlatformAdapters {
   // A token never follows a redirect elsewhere (NFR-05): the HTTP plugin answers a redirect as it is.
   const fetch: FetchLike = (url, init) => tauri.fetch(url, { ...init, maxRedirections: 0 });
@@ -66,18 +149,20 @@ export function createTauriPlatform(kind: 'desktop' | 'android', tauri: TauriMod
     kind,
     fetch,
     openSqlExecutor: () => openTauriSqlExecutor(tauri.invoke),
-    // The vault folder (UC-18), until UC-54 lets the User choose: Mosaic in the Documents folder on Windows and Linux,
-    // made when missing; on Android the app's own storage, or the folder picked through the Storage Access Framework.
+    // The vault folder (UC-18), as the User chose it (UC-54): on Windows and Linux the folder picked, or Mosaic in the
+    // Documents folder, made when missing; on Android the folder picked through the Storage Access Framework, or the
+    // app's own storage.
+    vaultFolders: kind === 'desktop' ? desktopVaultFolders(tauri) : androidVaultFolders(tauri),
     async openVaultStore() {
       if (kind === 'desktop') {
-        const root = await desktopVaultFolder(tauri);
+        const root = (await chosenDesktopFolder(tauri)) ?? (await desktopVaultFolder(tauri));
         await tauri.fs.mkdir(root, { recursive: true }).catch((error: unknown) => {
           throw error instanceof Error ? error : new TauriFsError(String(error));
         });
         return new TauriFsVaultStore(root, tauri.fs);
       }
       const folder = tauri.preferences.getItem(VAULT_FOLDER_KEY);
-      if (folder !== null) {
+      if (folder !== null && folder !== '') {
         return new SafVaultStore(tauri.invoke, folder);
       }
       return new TauriFsVaultStore(`${await tauri.appDataDir()}/vault`, tauri.fs);

@@ -8,11 +8,13 @@ import { createRoot } from 'react-dom/client';
 import { createBrowserRouter } from 'react-router';
 
 import { App } from './app/App';
+import { askWhereToKeep, pathAfterAnswer } from './app/first-open';
 import { createAppContext } from './app/compose';
 import { appRoutes } from './app/routes';
 import { buildConfig } from './platform/build-config';
 import { listenForDeepLinks } from './platform/deep-link';
 import { detectPlatform, type PlatformKind } from './platform/detect';
+import { keepingAtStart } from './platform/keeping-choice';
 import { createAppServices, type PlatformAdapters } from './platform/services';
 import { version } from './platform/version';
 import { browserStorage, createWebPlatform } from './platform/web/web-platform';
@@ -43,9 +45,38 @@ async function loadPlatform(kind: PlatformKind): Promise<PlatformAdapters> {
 }
 
 const platform = await loadPlatform(detectPlatform({ isTauri: isTauri(), userAgent: navigator.userAgent }));
-const services = createAppServices({ version, buildConfig, platform });
-
 const darkScheme = window.matchMedia('(prefers-color-scheme: dark)');
+const root = document.getElementById('root');
+const reactRoot = root === null ? null : createRoot(root);
+
+// How this device keeps the vault (UC-54): the answer kept, an existing install's server, or asked now, before the app
+// is composed with it.
+let keeping = await keepingAtStart({
+  preferences: localStorage,
+  secureStorage: () => platform.openSecureStorage(),
+  serverUrl: buildConfig.serverUrl,
+});
+if (keeping === null) {
+  keeping = await askWhereToKeep({
+    platform,
+    buildConfig,
+    preferences: localStorage,
+    systemPrefersDark: darkScheme.matches,
+    render: (screen) => {
+      reactRoot?.render(<StrictMode>{screen}</StrictMode>);
+    },
+  });
+  const opened = `${window.location.pathname}${window.location.search}`;
+  const next = pathAfterAnswer(keeping, opened);
+  if (next !== opened) {
+    window.history.replaceState(null, '', next);
+  }
+}
+const services = createAppServices({ version, buildConfig, keeping, platform });
+// A vault kept on the device has its keys and its Inbox before anything reads it (UC-54 step 3). Secure storage that
+// cannot be used leaves it locked: its screens say so.
+await services.openDeviceVault?.().catch(() => undefined);
+
 const context = createAppContext(services, {
   storage: localStorage,
   systemPrefersDark: darkScheme.matches,
@@ -73,9 +104,8 @@ if (platform.kind === 'web') {
   );
 }
 
-const root = document.getElementById('root');
-if (root !== null) {
-  createRoot(root).render(
+if (reactRoot !== null) {
+  reactRoot.render(
     <StrictMode>
       <App router={router} context={context} />
     </StrictMode>,

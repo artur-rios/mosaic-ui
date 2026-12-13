@@ -1468,3 +1468,55 @@ describe('createAppContext: managing devices (UC-14)', () => {
     }
   });
 });
+
+describe('createAppContext: a vault kept on this device (UC-54)', () => {
+  function deviceServices(overrides: Partial<AppServices> = {}): AppServices {
+    const base = createAppServices({
+      version: '0.1.0',
+      buildConfig: {
+        serverUrl: 'https://api.example.com',
+        googleClientId: null,
+        googleDesktopClientId: null,
+        googleDesktopClientSecret: null,
+        dropboxAppKey: null,
+        microsoftClientId: null,
+      },
+      keeping: { kind: 'device' },
+      platform: memoryPlatform(),
+    });
+    return { ...base, ...overrides };
+  }
+
+  it('given the vault kept on this device, when composed, then the vault is open with no session, there is no server, and sync is not shown', () => {
+    // Act
+    const context = createAppContext(deviceServices(), { storage, systemPrefersDark: false });
+
+    // Assert
+    expect(context.stores.session.getState()).toMatchObject({ signedIn: false, keptOnDevice: true });
+    expect(context.stores.home.getState().server).toEqual({ state: 'kept-on-device' });
+    expect(context.stores.sync.getState().available).toBe(false);
+    expect(context.stores.projects.getState().available).toBe(true);
+    expect(context.stores.whereKept.getState().keeping).toEqual({ kind: 'device' });
+  });
+
+  it("given the vault kept on this device, when composed, then the events' reminders and the session's end are started, as on a signed-in device", () => {
+    // Arrange
+    const reminders = { start: vi.fn(() => Promise.resolve()), changed: vi.fn(), stop: vi.fn() };
+    const sessionAlarm = { start: vi.fn(() => Promise.resolve()), changed: vi.fn(), stop: vi.fn() };
+
+    // Act
+    createAppContext(deviceServices({ reminders, sessionAlarm }), { storage, systemPrefersDark: false });
+
+    // Assert
+    expect(reminders.start).toHaveBeenCalledOnce();
+    expect(sessionAlarm.start).toHaveBeenCalledOnce();
+  });
+
+  it('given a server, when composed, then the vault is not open until the device signs in', () => {
+    // Act
+    const context = createAppContext(services(), { storage, systemPrefersDark: false });
+
+    // Assert
+    expect(context.stores.session.getState().keptOnDevice).toBe(false);
+  });
+});

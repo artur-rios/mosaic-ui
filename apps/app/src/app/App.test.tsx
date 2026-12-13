@@ -45,6 +45,7 @@ import { createVaultSetupStore } from '../stores/vault-setup-store';
 import { createVaultUnlockStore } from '../stores/vault-unlock-store';
 import { createChangePassphraseStore } from '../stores/change-passphrase-store';
 import { createVaultRecoveryStore } from '../stores/vault-recovery-store';
+import { createWhereKeptStore } from '../stores/where-kept-store';
 import { App } from './App';
 import { appRoutes } from './routes';
 
@@ -161,6 +162,7 @@ function renderApp(
           pomodoro: createPomodoroStore({ pomodoro: null, notifier: {}, sync: null }),
           focusHistory: createFocusHistoryStore({ pomodoro: null, sync: null }),
           pomodoroSettings: createPomodoroSettingsStore({ pomodoro: null, sync: null }),
+          whereKept: createWhereKeptStore({ keeping: null, platform: 'web', vaultFolder: null }),
         },
       }}
     />,
@@ -956,5 +958,22 @@ describe('The Today dashboard (UC-38)', () => {
     // Assert
     expect(router.state.location.pathname).toBe('/drawings');
     expect(await screen.findByRole('heading', { name: 'Drawings', level: 1 })).toBeTruthy();
+  });
+});
+
+describe('App: a vault kept on this device (UC-54)', () => {
+  it('given the vault kept on this device, when the app opens, then the header links the vault, says it does not sync, and offers no account or sign-in', async () => {
+    // Act
+    renderApp('/settings', createUpdateStore(null), createSessionStore({ keptOnDevice: true }));
+
+    // Assert
+    expect(await screen.findByRole('heading', { name: 'Settings' })).toBeTruthy();
+    for (const name of ['Notes', 'Projects', 'Trash', 'Settings']) {
+      expect(screen.getByRole('link', { name })).toBeTruthy();
+    }
+    expect(screen.queryByRole('link', { name: 'Account' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Sign in' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Sign out' })).toBeNull();
+    expect(screen.getByRole('region', { name: 'Sync' }).textContent).toBe('Kept on this device: it does not sync.');
   });
 });

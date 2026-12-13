@@ -154,3 +154,31 @@ export function fakeSafPlugin(folder: string, pickedFolder: string | null = fold
     }
   };
 }
+
+/**
+ * The desktop shell's vault folder commands (vault_folder, choose_vault_folder, forget_vault_folder) in front of
+ * `next`: the folder kept is `kept`, and the dialog answers `picked`.
+ */
+export function fakeVaultFolderCommands(
+  next: Invoke,
+  { kept = null, picked = { kind: 'cancelled' } }: { kept?: string | null; picked?: Record<string, unknown> } = {},
+): Invoke & { kept: () => string | null } {
+  let folder = kept;
+  const invoke: Invoke = (command, args) => {
+    switch (command) {
+      case 'vault_folder':
+        return Promise.resolve(folder);
+      case 'forget_vault_folder':
+        folder = null;
+        return Promise.resolve(null);
+      case 'choose_vault_folder':
+        if (picked.kind === 'chosen') {
+          folder = String(picked.folder);
+        }
+        return Promise.resolve(picked);
+      default:
+        return next(command, args);
+    }
+  };
+  return Object.assign(invoke, { kept: () => folder });
+}
