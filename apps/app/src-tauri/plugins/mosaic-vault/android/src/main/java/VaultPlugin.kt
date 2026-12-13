@@ -165,10 +165,10 @@ class VaultPlugin(private val activity: Activity) : Plugin(activity) {
     fun folderState(invoke: Invoke) = work(invoke) {
         val args = invoke.parseArgs(FolderArgs::class.java)
         val uri = Uri.parse(args.folder)
-        val permitted = permitted(uri)
+        val allowed = permitted(uri)
         val state = try {
-            val tree = if (permitted) DocumentFile.fromTreeUri(activity, uri) else null
-            FolderStates.of(permitted, tree?.exists() == true, tree?.isDirectory == true, tree?.canRead() == true)
+            val tree = if (allowed) DocumentFile.fromTreeUri(activity, uri) else null
+            FolderStates.of(allowed, tree?.exists() == true, tree?.isDirectory == true, tree?.canRead() == true)
         } catch (failure: SecurityException) {
             FolderStates.of(false, false, false, false)
         }
