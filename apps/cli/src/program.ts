@@ -1,3 +1,4 @@
+import { MosaicError } from '@mosaic/core';
 import { Command, CommanderError, Option } from 'commander';
 
 import { about, formatAbout } from './commands/about';
@@ -19,6 +20,15 @@ import {
   removeDevice,
   type RemoveDeviceOptions,
 } from './commands/devices';
+import {
+  formatInit,
+  init,
+  KeptOnThisComputerError,
+  NoVaultError,
+  requireServerKeeping,
+  serverAnswered,
+  type InitOptions,
+} from './commands/init';
 import { formatPair, pair, type PairOptions } from './commands/pair';
 import {
   deviceHistory,
@@ -279,6 +289,34 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     });
 
   program
+    .command('init')
+    .description(
+      'choose where this CLI keeps your data: on this computer only, or through a Mosaic server; asked at a terminal when --keep is omitted',
+    )
+    .option('--keep <where>', 'device: on this computer only, never synced; server: through a Mosaic server')
+    .option('--server <url>', "with --keep server: the server's address (default: the configured server)")
+    .addHelpText(
+      'after',
+      [
+        '',
+        'Dropbox and OneDrive come later. A server is checked before it is kept: one that does not answer exits 6,',
+        'one that is not Mosaic exits 8. Another command run before `mosaic init`, with no vault here, exits 9.',
+        '',
+        'Examples:',
+        '  mosaic init',
+        '  mosaic init --keep device',
+        '  mosaic init --json --no-input --keep server --server https://mosaic.example.org',
+      ].join('\n'),
+    )
+    .action(async (options: Omit<InitOptions, 'input'>) => {
+      const { input } = program.opts<{ input: boolean }>();
+      const report = await init(services, { ...options, input }, (code, message) => {
+        output.warning(code, message);
+      });
+      output.result(report, formatInit);
+    });
+
+  program
     .command('sign-in')
     .description(
       'sign this CLI in as a full device with an email and a password, or with Google, keeping its session in the keychain',
@@ -307,9 +345,11 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     )
     .action(async (options: Omit<SignInOptions, 'input'>) => {
       const { input } = program.opts<{ input: boolean }>();
+      requireServerKeeping(services, 'there is no account to sign in to');
       const report = await signIn(services, { ...options, input }, (code, message) => {
         output.warning(code, message);
       });
+      await serverAnswered(services);
       output.result(report, formatSignIn);
     });
 
@@ -429,9 +469,11 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     )
     .action(async (options: Omit<PairOptions, 'input'>) => {
       const { input } = program.opts<{ input: boolean }>();
+      requireServerKeeping(services, 'it joins no other vault');
       const report = await pair(services, { ...options, input }, (code, message) => {
         output.warning(code, message);
       });
+      await serverAnswered(services);
       output.result(report, formatPair);
     });
 
@@ -3893,6 +3935,20 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
   return program;
 }
 
+/**
+ * A command that needs a signed-in CLI, run where there is no vault (UC-54): with nothing answered yet, it says to run
+ * `mosaic init`; with the vault kept on this computer, that it has no account.
+ */
+function withoutVault(error: unknown, services: Services): unknown {
+  if (!(error instanceof MosaicError) || error.code !== 'not-signed-in') {
+    return error;
+  }
+  if (services.keeping === null) {
+    return new NoVaultError();
+  }
+  return services.keeping.kind === 'device' ? new KeptOnThisComputerError('there is no account') : error;
+}
+
 /** Runs the CLI on its arguments (without the executable and script) and answers its exit status. */
 export async function run(argv: readonly string[], { services, streams }: RunOptions): Promise<number> {
   const output = new Output(streams, wantsJson(argv));
@@ -3902,7 +3958,7 @@ export async function run(argv: readonly string[], { services, streams }: RunOpt
     return EXIT_CODES.ok;
   } catch (error) {
     if (!(error instanceof CommanderError)) {
-      return output.error(error);
+      return output.error(withoutVault(error, services));
     }
     if (DONE.has(error.code) || (error.code === 'commander.help' && error.exitCode === 0)) {
       return EXIT_CODES.ok;

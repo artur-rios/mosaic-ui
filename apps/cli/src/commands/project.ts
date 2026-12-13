@@ -264,7 +264,8 @@ export async function makeInbox(services: Services, warn: Warn): Promise<void> {
       return;
     }
     const { projectId } = await inboxIdentity(vault.vaultKey);
-    const remote = services.vaultRemote?.(opened.sessions);
+    const { sessions } = opened;
+    const remote = sessions === null ? undefined : services.vaultRemote?.(sessions);
     if ((await remote?.getItem(projectId).catch(() => null)) != null) {
       return;
     }

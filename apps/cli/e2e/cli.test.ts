@@ -5,6 +5,15 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { assertBuilt, mosaic, temporaryFolders } from './mosaic';
 
 const folders = temporaryFolders();
+
+/**
+ * A CLI set up to keep its vault through a server (UC-54), and signed out of it: its data folder holds the answer
+ * `mosaic init` keeps, and nothing else.
+ */
+async function signedOut(dataDir: string): Promise<void> {
+  await mkdir(dataDir, { recursive: true });
+  await writeFile(join(dataDir, 'keeping.json'), '{"kind":"server","url":"http://127.0.0.1:9"}\n');
+}
 const { version } = JSON.parse(await readFile(join(import.meta.dirname, '..', 'package.json'), 'utf8')) as {
   version: string;
 };
@@ -210,6 +219,7 @@ describe('the mosaic executable', () => {
     const home = await folders.make();
     const dataDir = join(home, 'data');
     const env = { MOSAIC_CLI_DATA_DIR: dataDir, MOSAIC_CLI_KEY_FILE: '1', MOSAIC_CLI_SERVER_URL: 'http://127.0.0.1:9' };
+    await signedOut(dataDir);
 
     // Act
     const result = await mosaic(['note', 'create', 'Idea', '--json'], home, { env });
@@ -228,6 +238,7 @@ describe('the mosaic executable', () => {
       MOSAIC_CLI_KEY_FILE: '1',
       MOSAIC_CLI_SERVER_URL: 'http://127.0.0.1:9',
     };
+    await signedOut(env.MOSAIC_CLI_DATA_DIR);
 
     // Act
     const links = await mosaic(['note', 'links', 'Idea', '--json'], home, { env });
@@ -247,6 +258,7 @@ describe('the mosaic executable', () => {
       MOSAIC_CLI_KEY_FILE: '1',
       MOSAIC_CLI_SERVER_URL: 'http://127.0.0.1:9',
     };
+    await signedOut(env.MOSAIC_CLI_DATA_DIR);
 
     // Act
     const created = await mosaic(
@@ -270,6 +282,7 @@ describe('the mosaic executable', () => {
       MOSAIC_CLI_KEY_FILE: '1',
       MOSAIC_CLI_SERVER_URL: 'http://127.0.0.1:9',
     };
+    await signedOut(env.MOSAIC_CLI_DATA_DIR);
 
     // Act
     const created = await mosaic(['issue', 'create', 'app', '--title', 'Fix the login', '--json'], home, { env });
@@ -290,6 +303,7 @@ describe('the mosaic executable', () => {
       MOSAIC_CLI_KEY_FILE: '1',
       MOSAIC_CLI_SERVER_URL: 'http://127.0.0.1:9',
     };
+    await signedOut(env.MOSAIC_CLI_DATA_DIR);
 
     // Act
     const edited = await mosaic(['issue', 'edit', 'app#12', '--project', 'web', '--json'], home, { env });
@@ -311,6 +325,7 @@ describe('the mosaic executable', () => {
       MOSAIC_CLI_KEY_FILE: '1',
       MOSAIC_CLI_SERVER_URL: 'http://127.0.0.1:9',
     };
+    await signedOut(env.MOSAIC_CLI_DATA_DIR);
 
     // Act
     const written = await mosaic(['issue', 'comment', 'app#1', 'Looks good', '--json'], home, { env });
@@ -331,6 +346,7 @@ describe('the mosaic executable', () => {
       MOSAIC_CLI_KEY_FILE: '1',
       MOSAIC_CLI_SERVER_URL: 'http://127.0.0.1:9',
     };
+    await signedOut(env.MOSAIC_CLI_DATA_DIR);
 
     // Act
     const listed = await mosaic(['milestone', 'list', 'app', '--json'], home, { env });

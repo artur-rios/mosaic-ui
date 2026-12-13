@@ -13,8 +13,11 @@ import {
   storedKeyRing,
   storedSigningDevice,
   SyncEngine,
+  VaultKeptOnDeviceError,
+  VaultKeyStore,
   VaultLockedError,
   type DeviceSessions,
+  type Remote,
   type SecureStorage,
   type SyncFailure,
   type SyncReport as EngineReport,
@@ -24,6 +27,7 @@ import {
 
 import { requireSecureStorage } from '../platform/secure-storage';
 import { SERVER_URL_OVERRIDE, type DataFolder, type Services } from '../services';
+import { NoVaultError, requireServerKeeping } from './keeping';
 import { deviceSessionsIn } from './session';
 
 type Warn = (code: string, message: string) => void;
@@ -117,27 +121,21 @@ export interface OpenedSync {
   storage: SecureStorage;
   /** The data folder the items and the vault folder are in. */
   folder: DataFolder;
-  /** The device session the engine's requests carry, renewed as needed: for the command's other requests too. */
-  sessions: DeviceSessions;
+  /**
+   * The device session the engine's requests carry, renewed as needed: for the command's other requests too. Null for a
+   * vault kept on this computer (UC-54), which has none.
+   */
+  sessions: DeviceSessions | null;
   close: () => void;
 }
 
-/** The sync engine over this CLI's data folder and keychain, with its session renewed as needed. */
-export async function openSync(services: Services, warn: Warn, purpose = 'sync'): Promise<OpenedSync> {
-  const { sessions: anonymous, vaultRemote } = services;
-  if (anonymous === null || vaultRemote === null) {
-    throw new MosaicError(
-      'no-server',
-      `This CLI has no server to ${purpose} through: set ${SERVER_URL_OVERRIDE} to the server's address.`,
-    );
-  }
-  const storage = requireSecureStorage(await services.chooseSecureStorage(warn));
-  if ((await new DeviceSessionStore(storage).load()) === null) {
-    throw new NotSignedInError();
-  }
-  // A session found ended takes its keys, the account details and the sync records with it (UC-05 AF-01).
-  const sessions = deviceSessionsIn(services, storage, (renewalToken) => anonymous().renewSession(renewalToken));
-  const folder = await services.openDataFolder();
+/** The items, keys and engine over this CLI's data folder and keychain. */
+function opening(
+  storage: SecureStorage,
+  folder: DataFolder,
+  sessions: DeviceSessions | null,
+  remote: () => Remote,
+): OpenedSync {
   const items = new RecordStoreSyncItems(folder.store, { vault: folder.vault, trash: folder.trash });
   // The projects' content keys made here (UC-28) wait in the data folder's records until the server stores them.
   const contentKeys = new ProjectContentKeys({
@@ -145,7 +143,8 @@ export async function openSync(services: Services, warn: Warn, purpose = 'sync')
     uploads: () => Promise.resolve(new RecordStoreContentKeyUploads(folder.store)),
   });
   const engine = new SyncEngine({
-    remote: () => vaultRemote(sessions),
+    remote,
+    keptOnDevice: sessions === null,
     items: () => Promise.resolve(items),
     keys: () => storedKeyRing(storage),
     contentKeys,
@@ -162,6 +161,46 @@ export async function openSync(services: Services, warn: Warn, purpose = 'sync')
       folder.close();
     },
   };
+}
+
+/**
+ * The vault kept on this computer only (UC-54, FR-VK-23): its items in the data folder, its keys in the keychain, and
+ * an engine that never reaches a server, which numbers the issues made here. NoVaultError when its keys are not here.
+ */
+export async function openDeviceSync(services: Services, warn: Warn): Promise<OpenedSync> {
+  const storage = requireSecureStorage(await services.chooseSecureStorage(warn));
+  if ((await new VaultKeyStore(storage).load()) === null) {
+    throw new NoVaultError();
+  }
+  const folder = await services.openDataFolder();
+  return opening(storage, folder, null, () => {
+    throw new VaultKeptOnDeviceError();
+  });
+}
+
+/**
+ * The sync engine over this CLI's data folder and keychain, with its session renewed as needed; over the vault kept on
+ * this computer, when it is kept there (UC-54).
+ */
+export async function openSync(services: Services, warn: Warn, purpose = 'sync'): Promise<OpenedSync> {
+  if (services.keeping?.kind === 'device') {
+    return openDeviceSync(services, warn);
+  }
+  const { sessions: anonymous, vaultRemote } = services;
+  if (anonymous === null || vaultRemote === null) {
+    throw new MosaicError(
+      'no-server',
+      `This CLI has no server to ${purpose} through: set ${SERVER_URL_OVERRIDE} to the server's address.`,
+    );
+  }
+  const storage = requireSecureStorage(await services.chooseSecureStorage(warn));
+  if ((await new DeviceSessionStore(storage).load()) === null) {
+    throw new NotSignedInError();
+  }
+  // A session found ended takes its keys, the account details and the sync records with it (UC-05 AF-01).
+  const sessions = deviceSessionsIn(services, storage, (renewalToken) => anonymous().renewSession(renewalToken));
+  const folder = await services.openDataFolder();
+  return opening(storage, folder, sessions, () => vaultRemote(sessions));
 }
 
 function reportOf(done: EngineReport, items: number): SyncReport {
@@ -184,6 +223,7 @@ function reportOf(done: EngineReport, items: number): SyncReport {
  * copies of subscribed calendars' feeds whose subscriptions a sync removed are forgotten (UC-44 step 2).
  */
 export async function syncNow(services: Services, warn: Warn): Promise<SyncReport> {
+  requireServerKeeping(services, 'it does not sync');
   const { engine, items, contentKeys, folder, close } = await openSync(services, warn);
   try {
     const done = await engine.sync();
@@ -212,6 +252,7 @@ export async function syncNow(services: Services, warn: Warn): Promise<SyncRepor
 
 /** `mosaic sync status` (UC-15 step 5): what this device holds and what waits, read from its data folder only. */
 export async function syncStatus(services: Services, warn: Warn): Promise<SyncStatusReport> {
+  requireServerKeeping(services, 'nothing waits to upload');
   const { items, close } = await openSync(services, warn);
   try {
     const all = await items.states();
