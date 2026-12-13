@@ -684,6 +684,42 @@ describe('VaultScan (UC-17)', () => {
     expect(await on.items.indexEntries()).toEqual([expect.objectContaining({ itemId, path: 'A.md' })]);
   });
 
+  it('given a lost index and a file changed at its item name meanwhile, when scanned, then it is the same item, revised', async () => {
+    // Arrange
+    const on = await laptop();
+    const itemId = await write(on, 'A.md', 'held');
+    await on.engine.sync();
+    await on.store.db.delete((await import('../storage/schema')).vaultFile);
+    outside(on, 'A.md', 'changed by another app');
+
+    // Act
+    const report = await on.scan.scan();
+
+    // Assert
+    expect(report).toMatchObject({ added: [], changed: ['A.md'] });
+    expect(await itemsOf(on)).toEqual([{ kind: 'note', name: 'A.md', trashed: false, pending: true }]);
+    expect((await on.items.indexEntries()).map((entry) => entry.itemId)).toEqual([itemId]);
+  });
+
+  it('given a lost index and an item whose file another app renamed meanwhile, when scanned, then the file is matched by its bytes: the same item, renamed', async () => {
+    // Arrange
+    const on = await laptop();
+    const itemId = await write(on, 'Plan.md', '# Plan\nonly here\n');
+    await on.engine.sync();
+    await on.store.db.delete((await import('../storage/schema')).vaultFile);
+    const bytes = await on.raw.read('Plan.md');
+    await on.raw.delete('Plan.md');
+    outside(on, 'Roadmap.md', bytes);
+
+    // Act
+    const report = await on.scan.scan();
+
+    // Assert
+    expect(report).toMatchObject({ added: [], moved: [{ from: 'Plan.md', to: 'Roadmap.md' }] });
+    expect((await on.items.get(itemId))?.name).toBe('Roadmap.md');
+    expect(await itemsOf(on)).toHaveLength(1);
+  });
+
   it('given a file that cannot be read, when scanned, then it is skipped and listed with why, and leaves the list once read (AF-02)', async () => {
     // Arrange
     const on = await laptop();

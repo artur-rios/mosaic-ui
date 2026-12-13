@@ -99,7 +99,10 @@ export interface VaultScanOptions {
       'indexEntries' | 'recordSeen' | 'unplaced' | 'folders' | 'summary' | 'cursor' | 'remove' | 'get'
     >
   >;
-  sync: Pick<SyncEngine, 'save' | 'setTrashed' | 'trashMissingFile' | 'exclusive' | 'item' | 'keptOnDevice' | 'announce'>;
+  sync: Pick<
+    SyncEngine,
+    'save' | 'setTrashed' | 'trashMissingFile' | 'exclusive' | 'item' | 'keptOnDevice' | 'announce'
+  >;
   notes: () => Pick<Notes, 'reconcilePins' | 'followMoves'>;
   /** The note index: what a note last held, refreshed after a scan and rebuilt by a rebuild. */
   index?: () => Promise<Pick<NoteIndex, 'refresh' | 'rebuild' | 'indexedText'>>;
@@ -383,11 +386,41 @@ export class VaultScan {
       changes.push(this.change(row.itemId, item.kind, row.path, false));
     }
 
-    // New files: an item already named so takes its file (AF-01), any other becomes a new item.
+    // New files: an item that lost its index entry (AF-01) takes the file at its name, or else the one with the bytes it
+    // last held, the only one with them, as a rename; any other file becomes a new item.
     const unplaced = await items.unplaced();
-    for (const seen of fresh.filter((each) => !movedTo.has(each.entry.path))) {
+    const adopted = new Set<string>();
+    let heldHashes: Map<string, string> | null = null;
+    const heldHashOf = async (itemId: string): Promise<string | null> => {
+      if (heldHashes === null) {
+        heldHashes = new Map();
+        for (const item of unplaced) {
+          const held = await items.get(item.itemId);
+          if (held !== null && held.body.length > 0) {
+            heldHashes.set(item.itemId, await contentHash(held.body));
+          }
+        }
+      }
+      return heldHashes.get(itemId) ?? null;
+    };
+    const fresher = fresh.filter((each) => !movedTo.has(each.entry.path));
+    for (const seen of fresher) {
       const path = seen.entry.path;
-      const owner = unplaced.find((item) => sameEntryName(item.name, path));
+      let owner = unplaced.find((item) => !adopted.has(item.itemId) && sameEntryName(item.name, path));
+      let renamed = false;
+      if (owner === undefined && unplaced.length > 0) {
+        const sameBytes: typeof unplaced = [];
+        for (const item of unplaced) {
+          if (!adopted.has(item.itemId) && (await heldHashOf(item.itemId)) === seen.hash) {
+            sameBytes.push(item);
+          }
+        }
+        const others = fresher.filter((each) => each.hash === seen.hash);
+        if (sameBytes.length === 1 && others.length === 1) {
+          owner = sameBytes[0];
+          renamed = true;
+        }
+      }
       if (owner === undefined && deferNew) {
         report.waiting.push(path);
         continue;
@@ -402,9 +435,18 @@ export class VaultScan {
         continue;
       }
       if (owner !== undefined) {
-        const held = await items.get(owner.itemId);
+        adopted.add(owner.itemId);
+        // What the item held, read before its index entry points at the file, which it would then read instead.
+        const heldHash = await heldHashOf(owner.itemId);
+        if (renamed) {
+          await items.recordSeen(owner.itemId, owner.name, seen.entry, seen.hash);
+          await this.options.notes().followMoves([{ from: owner.name, to: path, itemId: owner.itemId }]);
+          report.moved.push({ from: owner.name, to: path });
+          changes.push(this.change(owner.itemId, owner.kind, path, false));
+          continue;
+        }
         await items.recordSeen(owner.itemId, path, seen.entry, seen.hash);
-        if (held !== null && (await contentHash(held.body)) === seen.hash) {
+        if (heldHash === seen.hash) {
           continue;
         }
         await this.options.sync.save({ itemId: owner.itemId, kind: owner.kind, name: path, body });
