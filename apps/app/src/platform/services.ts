@@ -93,7 +93,6 @@ import type { BuildConfig } from './build-config';
 import type { PlatformKind } from './detect';
 import type { GoogleClients, GoogleIdentity } from './google-identity';
 
-/** What the history and the threads call this device when the vault is kept on it alone (UC-54). */
 /** How a vault kept on the device names the device itself (UC-54). */
 export { THIS_DEVICE } from '@mosaic/core';
 
