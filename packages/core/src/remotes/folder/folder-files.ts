@@ -2,7 +2,9 @@ import { fromBase64, toBase64 } from '../../encoding';
 import { RemoteBadResponseError } from '../errors';
 import {
   isContentKeyKind,
+  VAULT_MOVE_KINDS,
   type ItemRevision,
+  type VaultMove,
   type VaultEnvelope,
   type VaultEnvelopes,
   type WrappedContentKey,
@@ -19,7 +21,7 @@ const FORMAT = 1;
 /** An item revision as its file holds it: everything but its revision, which is the file's name. */
 export type ItemFile = Omit<ItemRevision, 'revision'>;
 
-interface ItemHeader {
+interface StoredHeader {
   format: number;
   itemId: string;
   baseRevision: string | null;
@@ -30,7 +32,7 @@ interface ItemHeader {
 }
 
 export function encodeItemFile(item: ItemFile): Uint8Array {
-  const header: ItemHeader = {
+  const header: StoredHeader = {
     format: FORMAT,
     itemId: item.itemId,
     baseRevision: item.baseRevision,
@@ -86,16 +88,31 @@ function parseDate(value: string | null): Date | null {
   return date;
 }
 
-/** The revision a file holds; RemoteBadResponseError when it is not an item file this build can read. */
-export function decodeItemFile(bytes: Uint8Array): ItemFile {
-  if (bytes.length < 4) {
+/** An item revision's header, as its file's first bytes hold it: everything but its revision and its content. */
+export type ItemHeader = Omit<ItemFile, 'content'>;
+
+/**
+ * How many of a file's first bytes hold its header: null while `prefix` is too short to tell, or to hold it whole.
+ * RemoteBadResponseError when the header cannot be one.
+ */
+export function itemHeaderLength(prefix: Uint8Array): number | null {
+  if (prefix.length < 4) {
+    return null;
+  }
+  const length = new DataView(prefix.buffer, prefix.byteOffset, prefix.byteLength).getUint32(0);
+  if (length > 1024 * 1024) {
     throw new RemoteBadResponseError();
   }
-  const length = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(0);
-  if (4 + length > bytes.length) {
+  return 4 + length;
+}
+
+/** The header the first bytes of an item file hold (at least `itemHeaderLength` of them); RemoteBadResponseError otherwise. */
+export function decodeItemHeader(prefix: Uint8Array): ItemHeader {
+  const end = itemHeaderLength(prefix);
+  if (end === null || end > prefix.length) {
     throw new RemoteBadResponseError();
   }
-  const header = parseJson(bytes.subarray(4, 4 + length));
+  const header = parseJson(prefix.subarray(4, end));
   const { format, itemId, baseRevision, contentKeyId, deviceId, trashedAt, signature } = header;
   if (
     format !== FORMAT ||
@@ -115,8 +132,14 @@ export function decodeItemFile(bytes: Uint8Array): ItemFile {
     deviceId,
     trashedAt: parseDate(trashedAt),
     signature: decodeBase64(signature),
-    content: bytes.slice(4 + length),
   };
+}
+
+/** The revision a file holds; RemoteBadResponseError when it is not an item file this build can read. */
+export function decodeItemFile(bytes: Uint8Array): ItemFile {
+  const header = decodeItemHeader(bytes);
+  const end = itemHeaderLength(bytes) ?? 0;
+  return { ...header, content: bytes.slice(end) };
 }
 
 function envelopeJson(envelope: VaultEnvelope) {
@@ -179,4 +202,39 @@ export function decodeContentKeyFile(bytes: Uint8Array): ContentKeyFile {
     throw new RemoteBadResponseError();
   }
   return { kind, wrappedKey: decodeBase64(wrappedKey) };
+}
+
+/** The move record (UC-55 step 4) as one JSON file: where the vault went, when, and by which device. */
+export function encodeMove(move: VaultMove): Uint8Array {
+  return new TextEncoder().encode(
+    JSON.stringify({
+      format: FORMAT,
+      kind: move.kind,
+      address: move.address,
+      movedAt: move.movedAt.toISOString(),
+      deviceId: move.deviceId,
+      deviceName: move.deviceName,
+    }),
+  );
+}
+
+/** The move a file records; RemoteBadResponseError when it is not one this build can read. */
+export function decodeMove(bytes: Uint8Array): VaultMove {
+  const { format, kind, address, movedAt, deviceId, deviceName } = parseJson(bytes);
+  if (
+    format !== FORMAT ||
+    !isString(kind) ||
+    !(VAULT_MOVE_KINDS as readonly string[]).includes(kind) ||
+    !isNullableString(address) ||
+    !isString(movedAt) ||
+    !isString(deviceId) ||
+    !isString(deviceName)
+  ) {
+    throw new RemoteBadResponseError();
+  }
+  const date = parseDate(movedAt);
+  if (date === null) {
+    throw new RemoteBadResponseError();
+  }
+  return { kind: kind as VaultMove['kind'], address, movedAt: date, deviceId, deviceName };
 }

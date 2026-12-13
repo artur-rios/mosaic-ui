@@ -61,6 +61,11 @@ export interface RemovedSigner {
   former?: true;
   /** A former device's name there; null when that remote no longer listed it. Absent for any other. */
   name?: string | null;
+  /**
+   * In a folder or drive, whose revisions are not numbered (UC-56): the revisions it signed that were current when it
+   * left, on which its signature still holds, whatever `removedAtRevision` says. Absent on a server.
+   */
+  revisions?: string[];
 }
 
 /**

@@ -42,6 +42,8 @@ interface Signer {
   signingPublicKey: Uint8Array;
   /** The last revision number its signature is accepted for; null for a device still on the list. */
   removedAtRevision: number | null;
+  /** The revisions of a folder or drive its signature is accepted for after it left (UC-56). */
+  revisions?: string[];
 }
 
 function signerOf(
@@ -83,7 +85,11 @@ export async function checkRevision(
   if (!(await verifyRevision(signer.signingPublicKey, revision, revision.signature))) {
     return 'bad-signature';
   }
-  if (signer.removedAtRevision !== null && !(Number(revision.revision) <= signer.removedAtRevision)) {
+  if (
+    signer.removedAtRevision !== null &&
+    !(Number(revision.revision) <= signer.removedAtRevision) &&
+    signer.revisions?.includes(revision.revision) !== true
+  ) {
     return 'removed-device';
   }
   if (signer.kind !== 'Agent') {
