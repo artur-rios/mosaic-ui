@@ -42,6 +42,7 @@ import { createDevicesStore } from '../stores/devices-store';
 import { createDrawingsStore } from '../stores/drawings-store';
 import { createTodayStore } from '../stores/today-store';
 import { createVaultRecoveryStore } from '../stores/vault-recovery-store';
+import { createWhereKeptStore } from '../stores/where-kept-store';
 import type { AppContextValue } from './context';
 
 /** What the stores read from the browser at start. */
@@ -57,8 +58,11 @@ export interface BrowserEnvironment {
 /** Makes the app's stores from its services: the React side of the composition root. */
 export function createAppContext(services: AppServices, environment: BrowserEnvironment): AppContextValue {
   const { server } = services;
+  // A vault kept on this device only (UC-54): open from the start, with no account, never syncing.
+  const keptOnDevice = services.keeping?.kind === 'device';
   const home = createHomeStore({
     serverUrl: services.serverUrl,
+    keptOnDevice,
     // A refused address fails the check, as an unreachable server does, rather than the app's start.
     aboutServer: server === null ? null : () => Promise.resolve().then(() => server().about()),
     openRecordStore: services.recordStore,
@@ -70,7 +74,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
   void update.getState().check();
   const device = describeDevice(services.platform, environment.userAgent ?? '');
   // Whether the device is signed in, and whether a renewal found its session ended; signing in resumes it.
-  const session = createSessionStore();
+  const session = createSessionStore({ keptOnDevice });
   // Whether the device starts signed in: the header offers to sign out rather than in. A secure storage that cannot be
   // read reads as signed out; signing in says why.
   void services
@@ -409,8 +413,8 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     session.getState().end(reason);
     forgetSignIns();
   });
-  // The vault's sync state in the header (UC-15 step 5).
-  const sync = createSyncStore(services.sync);
+  // The vault's sync state in the header (UC-15 step 5); a vault kept on the device says so instead.
+  const sync = createSyncStore(keptOnDevice ? null : services.sync);
   // While the device is signed in it stays connected live, so the server can sign it out at once (UC-14 step 5), and
   // it syncs: at once, at every change announced live or saved here, when the network returns, and on a timer while
   // changes wait (UC-15). Its account's details load once it is signed in, kept on the device: their item limit is what
@@ -440,6 +444,14 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
       subscriptionRefresher?.stop();
     }
   });
+  // A vault kept on this device is open from the start: its reminders, its session's end and its subscribed calendars'
+  // feeds run as on a signed-in device. Its engine runs with nothing to connect to: a sync numbers the issues made here.
+  if (keptOnDevice) {
+    engine?.start({});
+    void reminders?.start();
+    void sessionAlarm?.start();
+    void subscriptionRefresher?.start();
+  }
   // A sync that finished may have brought other devices' events: their reminders are decided again.
   let remindedAfter: number | null = null;
   engine?.subscribe((state) => {
@@ -495,6 +507,11 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
       pomodoro,
       focusHistory,
       pomodoroSettings,
+      whereKept: createWhereKeptStore({
+        keeping: services.keeping,
+        platform: services.platform,
+        vaultFolder: services.vaultFolder,
+      }),
     },
   };
 }

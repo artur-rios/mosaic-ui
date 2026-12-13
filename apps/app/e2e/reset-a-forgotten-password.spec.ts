@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { expect, test, type Page } from '@playwright/test';
 
+import { openApp } from './support/first-open';
 import { hasResetLink, lastResetLink } from './support/mailbox';
 
 // UC-04, resetting a forgotten password, through the web app, mosaic-api and the fake Heimdall, which "mails" its
@@ -11,7 +12,7 @@ import { hasResetLink, lastResetLink } from './support/mailbox';
 const NEW_PASSWORD = 'a brand new password';
 
 async function askForALink(page: Page, email: string) {
-  await page.goto('/sign-in');
+  await openApp(page, '/sign-in');
   await page.getByRole('link', { name: 'Forgot your password?' }).click();
   await expect(page.getByRole('heading', { name: 'Forgot your password?' })).toBeVisible();
   await page.getByLabel('Email').fill(email);
@@ -30,7 +31,7 @@ test('given a forgotten password, when a link is asked for and the new password 
   const link = await lastResetLink(email);
 
   // Act
-  await page.goto(link);
+  await openApp(page, link);
   await expect(page.getByRole('heading', { name: 'Reset your password' })).toBeVisible();
   await page.getByLabel('New password', { exact: true }).fill(NEW_PASSWORD);
   await page.getByRole('button', { name: 'Set the new password' }).click();
@@ -66,13 +67,13 @@ test('given a link already used, when opened again, then the app says it no long
   const email = `known.${randomUUID()}@example.com`;
   await askForALink(page, email);
   const link = await lastResetLink(email);
-  await page.goto(link);
+  await openApp(page, link);
   await page.getByLabel('New password', { exact: true }).fill(NEW_PASSWORD);
   await page.getByRole('button', { name: 'Set the new password' }).click();
   await expect(page.getByRole('status')).toBeVisible();
 
   // Act
-  await page.goto(link);
+  await openApp(page, link);
   await page.getByLabel('New password', { exact: true }).fill('yet another password');
   await page.getByRole('button', { name: 'Set the new password' }).click();
 

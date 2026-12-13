@@ -8,6 +8,8 @@ function describeServer(server: ServerStatus): string {
   switch (server.state) {
     case 'not-configured':
       return 'No server is configured.';
+    case 'kept-on-device':
+      return 'The vault is kept on this device only: there is no server.';
     case 'checking':
       return `Checking the server at ${server.url}…`;
     case 'reachable':

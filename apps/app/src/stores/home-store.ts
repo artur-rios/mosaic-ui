@@ -4,6 +4,8 @@ import { createStore, type StoreApi } from 'zustand/vanilla';
 /** What the home screen says about the configured server. */
 export type ServerStatus =
   | { state: 'not-configured' }
+  /** The vault is kept on this device only (UC-54): there is no server to check. */
+  | { state: 'kept-on-device' }
   | { state: 'checking'; url: string }
   | { state: 'reachable'; url: string; version: string }
   /** `code` is the MosaicError's code, or `unexpected`. */
@@ -24,6 +26,8 @@ export interface HomeState {
 
 export interface HomeStoreOptions {
   serverUrl: string | null;
+  /** Whether the vault is kept on this device only (UC-54). */
+  keptOnDevice?: boolean;
   /** The server remote's `about`, or null when no server is configured. */
   aboutServer: (() => Promise<ServerAbout>) | null;
   openRecordStore: () => Promise<Pick<RecordStore, 'schemaVersion'>>;
@@ -34,10 +38,18 @@ function failureCode(error: unknown): string {
 }
 
 /** The home screen's store: the placeholder of the foundation, until the Today dashboard replaces it. */
-export function createHomeStore({ serverUrl, aboutServer, openRecordStore }: HomeStoreOptions): StoreApi<HomeState> {
+export function createHomeStore({
+  serverUrl,
+  keptOnDevice = false,
+  aboutServer,
+  openRecordStore,
+}: HomeStoreOptions): StoreApi<HomeState> {
   return createStore<HomeState>()((set) => ({
-    server:
-      serverUrl === null || aboutServer === null ? { state: 'not-configured' } : { state: 'checking', url: serverUrl },
+    server: keptOnDevice
+      ? { state: 'kept-on-device' }
+      : serverUrl === null || aboutServer === null
+        ? { state: 'not-configured' }
+        : { state: 'checking', url: serverUrl },
     localData: { state: 'opening' },
     async checkServer() {
       if (serverUrl === null || aboutServer === null) {

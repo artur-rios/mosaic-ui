@@ -10,6 +10,11 @@ import { createStore, type StoreApi } from 'zustand/vanilla';
 export interface SessionState {
   /** The device holds a session: the app offers to sign out rather than in. */
   signedIn: boolean;
+  /**
+   * The vault is kept on this device only (UC-54): open with no session, never signed in or out, with no account. It
+   * stays so for as long as the app runs.
+   */
+  keptOnDevice: boolean;
   ended: boolean;
   /** Why the session ended; null while it has not. */
   endReason: SessionEndReason | null;
@@ -23,9 +28,15 @@ export interface SessionState {
   signedOut: () => void;
 }
 
-export function createSessionStore(): StoreApi<SessionState> {
+/** Whether the vault is open here: the device is signed in, or keeps the vault on itself (UC-54). */
+export function vaultOpen(state: Pick<SessionState, 'signedIn' | 'keptOnDevice'>): boolean {
+  return state.signedIn || state.keptOnDevice;
+}
+
+export function createSessionStore({ keptOnDevice = false }: { keptOnDevice?: boolean } = {}): StoreApi<SessionState> {
   return createStore<SessionState>()((set) => ({
     signedIn: false,
+    keptOnDevice,
     ended: false,
     endReason: null,
     found(signedIn) {

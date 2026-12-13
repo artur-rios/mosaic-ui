@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { expect, test, type Page, type Request } from '@playwright/test';
 
+import { openApp } from './support/first-open';
 import { createVaultFor } from './support/vault';
 
 // UC-12, changing the vault passphrase, through the web app, mosaic-api and the fake Heimdall: the vault is created
@@ -20,7 +21,7 @@ const NEW_PASSPHRASE = 'a bright and windy hill at dawn';
 const KEYS_MADE = { timeout: 30_000 };
 
 async function signIn(page: Page, email: string) {
-  await page.goto('/sign-in');
+  await openApp(page, '/sign-in');
   await page.getByLabel('Email').fill(email);
   await page.getByLabel('Password').fill(PASSWORD);
   await page.getByRole('button', { name: 'Sign in' }).click();

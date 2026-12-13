@@ -11,7 +11,7 @@ import { TauriFsVaultStore } from './tauri-fs-vault-store';
 import { TauriNotifier, TauriReminderScheduler } from './tauri-notifier';
 import { createTauriPlatform, VAULT_FOLDER_KEY, type TauriModules } from './tauri-platform';
 import { TauriSecureStorage } from './tauri-secure-storage';
-import { fakeSqlCommands } from './testing/fake-tauri';
+import { fakeSafPlugin, fakeSqlCommands, fakeVaultFolderCommands } from './testing/fake-tauri';
 import { nodeFsApi } from './testing/node-fs-api';
 
 const folders: string[] = [];
@@ -26,7 +26,7 @@ async function modules(overrides: Partial<TauriModules> = {}): Promise<TauriModu
   folders.push(appData, home);
   const preferences = new Map<string, string>();
   return {
-    invoke: fakeSqlCommands().invoke,
+    invoke: fakeVaultFolderCommands(fakeSqlCommands().invoke),
     fs: nodeFsApi(),
     appDataDir: () => Promise.resolve(appData),
     documentDir: () => Promise.resolve(join(home, 'Documents')),
@@ -271,5 +271,120 @@ describe('createTauriPlatform', () => {
     // Assert
     expect(android.reminderScheduler).toBeInstanceOf(TauriReminderScheduler);
     expect(desktop.reminderScheduler).toBeUndefined();
+  });
+});
+
+describe('createTauriPlatform: choosing the vault folder (UC-54 step 2, AF-02)', () => {
+  it('given the desktop apps, when the default folder is used, then it is Documents/Mosaic, made, and the vault opens there', async () => {
+    // Arrange
+    const invoke = fakeVaultFolderCommands(fakeSqlCommands().invoke, { kept: '/somewhere/before' });
+    const tauri = await modules({ invoke });
+    const documents = await tauri.documentDir();
+    const platform = createTauriPlatform('desktop', tauri);
+
+    // Act
+    const choice = await platform.vaultFolders?.useDefault();
+    const vault = await platform.openVaultStore();
+    await vault.write('note.md', new Uint8Array([5]));
+
+    // Assert
+    expect(await platform.vaultFolders?.defaultFolder()).toBe(join(documents, 'Mosaic'));
+    expect(choice).toEqual({ kind: 'chosen', folder: join(documents, 'Mosaic') });
+    expect(invoke.kept()).toBeNull();
+    expect(await readFile(join(documents, 'Mosaic', 'note.md'))).toEqual(Buffer.from([5]));
+  });
+
+  it('given the desktop apps, when the default folder cannot be written, then it is unusable (AF-02)', async () => {
+    // Arrange
+    const tauri = await modules();
+    tauri.fs = { ...tauri.fs, writeFile: () => Promise.reject(new Error('read-only file system')) };
+    const platform = createTauriPlatform('desktop', tauri);
+
+    // Act
+    const choice = await platform.vaultFolders?.useDefault();
+
+    // Assert
+    expect(choice).toEqual({ kind: 'unusable', folder: join(await tauri.documentDir(), 'Mosaic') });
+  });
+
+  it('given the desktop apps, when another folder is picked in the dialog, then the vault opens in it', async () => {
+    // Arrange
+    const tauri = await modules();
+    const picked = await mkdtemp(join(tmpdir(), 'mosaic-picked-'));
+    folders.push(picked);
+    tauri.invoke = fakeVaultFolderCommands(fakeSqlCommands().invoke, { picked: { kind: 'chosen', folder: picked } });
+    const platform = createTauriPlatform('desktop', tauri);
+
+    // Act
+    const choice = await platform.vaultFolders?.choose();
+    const vault = await platform.openVaultStore();
+    await vault.write('Obsidian note.md', new Uint8Array([6]));
+
+    // Assert
+    expect(choice).toEqual({ kind: 'chosen', folder: picked });
+    expect(await readFile(join(picked, 'Obsidian note.md'))).toEqual(Buffer.from([6]));
+  });
+
+  it.each([
+    [
+      { kind: 'unusable', folder: '/mnt/cdrom' },
+      { kind: 'unusable', folder: '/mnt/cdrom' },
+    ],
+    [{ kind: 'unusable' }, { kind: 'unusable', folder: null }],
+    [{ kind: 'cancelled' }, { kind: 'cancelled' }],
+  ])('given the shell answering %j, when another folder is picked, then answers %j', async (answer, expected) => {
+    // Arrange
+    const tauri = await modules({ invoke: fakeVaultFolderCommands(fakeSqlCommands().invoke, { picked: answer }) });
+    const platform = createTauriPlatform('desktop', tauri);
+
+    // Act
+    const choice = await platform.vaultFolders?.choose();
+
+    // Assert
+    expect(choice).toEqual(expected);
+  });
+
+  it('given Android, when a folder is picked and can be read and written, then it is kept and the vault opens there', async () => {
+    // Arrange
+    const folder = 'content://tree/primary%3AVault';
+    const tauri = await modules({ invoke: fakeSafPlugin(folder) });
+    const platform = createTauriPlatform('android', tauri);
+
+    // Act
+    const choice = await platform.vaultFolders?.choose();
+
+    // Assert
+    expect(choice).toEqual({ kind: 'chosen', folder });
+    expect(tauri.preferences.getItem(VAULT_FOLDER_KEY)).toBe(folder);
+    expect(await platform.openVaultStore()).toBeInstanceOf(SafVaultStore);
+  });
+
+  it('given Android, when the folder picked cannot be written, then it is unusable and not kept (AF-02)', async () => {
+    // Arrange: the plugin was given no permission for the folder it picked.
+    const tauri = await modules({ invoke: fakeSafPlugin('content://tree/other', 'content://tree/primary%3AVault') });
+    const platform = createTauriPlatform('android', tauri);
+
+    // Act
+    const choice = await platform.vaultFolders?.choose();
+
+    // Assert
+    expect(choice).toEqual({ kind: 'unusable', folder: null });
+    expect(tauri.preferences.getItem(VAULT_FOLDER_KEY)).toBeNull();
+  });
+
+  it("given Android, when the picker is cancelled, then nothing is kept; and the app's own storage is the default", async () => {
+    // Arrange
+    const tauri = await modules({ invoke: fakeSafPlugin('content://tree/x', null) });
+    const platform = createTauriPlatform('android', tauri);
+
+    // Act
+    const cancelled = await platform.vaultFolders?.choose();
+    const chosen = await platform.vaultFolders?.useDefault();
+
+    // Assert
+    expect(cancelled).toEqual({ kind: 'cancelled' });
+    expect(chosen).toEqual({ kind: 'chosen', folder: "Mosaic's own storage on this device" });
+    expect(await platform.vaultFolders?.defaultFolder()).toBe("Mosaic's own storage on this device");
+    expect(await platform.openVaultStore()).toBeInstanceOf(TauriFsVaultStore);
   });
 });

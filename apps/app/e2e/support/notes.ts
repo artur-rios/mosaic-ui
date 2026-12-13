@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 
 import { expect, type Browser, type BrowserContext, type Page, type Request } from '@playwright/test';
 
+import { openApp } from './first-open';
+
 // Two devices of one account through the web app's screens, and the notes area they write in (UC-18), for the journeys
 // that create notes and sync them (UC-15, UC-18): each browser context is a device with a vault folder of its own.
 
@@ -11,7 +13,7 @@ export const PASSPHRASE = 'a long and quiet river at night';
 const KEYS_MADE = { timeout: 30_000 };
 
 async function signIn(page: Page, email: string, landing: RegExp) {
-  await page.goto('/sign-in');
+  await openApp(page, '/sign-in');
   await page.getByLabel('Email').fill(email);
   await page.getByLabel('Password').fill(PASSWORD);
   await page.getByRole('button', { name: 'Sign in' }).click();

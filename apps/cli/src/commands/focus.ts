@@ -1,6 +1,7 @@
 import {
   checkPomodoroSettings,
   DeviceSessionStore,
+  LocalDeviceStore,
   focusPeriodOf,
   focusRange,
   formatFocusTime,
@@ -133,7 +134,10 @@ export function pomodoroOver(opened: OpenedSync): PomodoroSessions {
     sync: opened.engine,
     keys: opened.contentKeys,
     workItems: () => workItems,
-    deviceId: async () => (await new DeviceSessionStore(opened.storage).load())?.deviceId ?? null,
+    // This computer's identifier: its session's, or, keeping the vault on itself, its own (UC-54).
+    deviceId: async () =>
+      (await new DeviceSessionStore(opened.storage).load())?.deviceId ??
+      (await new LocalDeviceStore(opened.storage).load()),
     deviceName: (deviceId) => opened.engine.deviceName(deviceId),
     notices: () => Promise.resolve(new RecordStorePomodoroNotices(opened.folder.store)),
   });

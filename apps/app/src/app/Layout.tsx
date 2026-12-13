@@ -7,7 +7,7 @@ import { HistoryPanel } from '../screens/HistoryPanel';
 import { ACCOUNT_PATH, NOTES_PATH, PROJECTS_PATH, SETTINGS_PATH, TRASH_PATH } from '../screens/paths';
 import { SIGN_IN_PATH } from '../screens/SignInScreen';
 import type { CloseAccountState } from '../stores/close-account-store';
-import type { SessionState } from '../stores/session-store';
+import { vaultOpen, type SessionState } from '../stores/session-store';
 import { parseThemePreference } from '../theme/theme';
 import { useAppContext } from './context';
 import { SignOutButton, SignOutNotices } from './SignOut';
@@ -60,6 +60,15 @@ function AccountClosedNotice({ store }: { store: StoreApi<CloseAccountState> }) 
   ) : null;
 }
 
+/** Where the sync state shows on a device that syncs: a vault kept on this device says it does not (UC-54). */
+function KeptOnDevice() {
+  return (
+    <section aria-label="Sync" className="sync-status" data-status="kept-on-device">
+      <span className="sync-status-headline">Kept on this device: it does not sync.</span>
+    </section>
+  );
+}
+
 /**
  * The shell around every screen: the app's name, the account (UC-07) and signing in or out (UC-06) when signed in,
  * the theme choice and the screen itself.
@@ -69,6 +78,8 @@ export function Layout() {
   const preference = useStore(stores.theme, (state) => state.preference);
   const choose = useStore(stores.theme, (state) => state.choose);
   const signedIn = useStore(stores.session, (state) => state.signedIn);
+  const keptOnDevice = useStore(stores.session, (state) => state.keptOnDevice);
+  const open = useStore(stores.session, vaultOpen);
 
   return (
     <div className="shell">
@@ -76,7 +87,7 @@ export function Layout() {
         <Link to="/" className="shell-title">
           Mosaic
         </Link>
-        {signedIn ? (
+        {open ? (
           <>
             <Link to={NOTES_PATH} className="shell-notes">
               Notes
@@ -90,10 +101,15 @@ export function Layout() {
             <Link to={SETTINGS_PATH} className="shell-settings">
               Settings
             </Link>
-            <Link to={ACCOUNT_PATH} className="shell-account">
-              Account
-            </Link>
-            <SignOutButton store={stores.signOut} />
+            {/* A vault kept on this device has no account to show or sign out of (UC-54). */}
+            {keptOnDevice ? null : (
+              <>
+                <Link to={ACCOUNT_PATH} className="shell-account">
+                  Account
+                </Link>
+                <SignOutButton store={stores.signOut} />
+              </>
+            )}
           </>
         ) : (
           <Link to={SIGN_IN_PATH} className="shell-sign-in">
@@ -114,7 +130,7 @@ export function Layout() {
           </select>
         </label>
       </header>
-      {signedIn ? <SyncStatus store={stores.sync} /> : null}
+      {keptOnDevice ? <KeptOnDevice /> : signedIn ? <SyncStatus store={stores.sync} /> : null}
       <UpdateNotice store={stores.update} />
       <SessionEndedNotice store={stores.session} />
       <SignOutNotices store={stores.signOut} />
@@ -122,7 +138,7 @@ export function Layout() {
       <main className="shell-main">
         <Outlet />
       </main>
-      {signedIn ? <HistoryPanel store={stores.history} /> : null}
+      {open ? <HistoryPanel store={stores.history} /> : null}
     </div>
   );
 }

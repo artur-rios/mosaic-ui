@@ -12,7 +12,10 @@ export const EXIT_CODES = {
   failure: 1,
   /** The command line is wrong: an unknown command or option, a missing or extra argument. */
   usage: 2,
-  /** The command's behavior arrives with a later use case. */
+  /**
+   * The command's behavior arrives with a later use case; or it needs a server, and the vault is kept on this computer
+   * only until it can be moved (UC-55).
+   */
   notAvailableYet: 3,
   /**
    * The data folder or the database cannot be used; or a file of the vault is not what the command needs: a drawing to
@@ -36,14 +39,20 @@ export const EXIT_CODES = {
    * not open the vault, or the account has no vault to unlock; or a pairing was not found, expired, declined or already used, or the keys it
    * handed over did not open; or a sync's upload was refused: the quota is full, an item is past the item limit, the
    * server needs a subscription, or a change uses a content key this device does not hold; or a file to attach is past
-   * the account's item limit, refused before it is copied (`attachment-too-large`, UC-23 AF-01).
+   * the account's item limit, refused before it is copied (`attachment-too-large`, UC-23 AF-01); or an address `mosaic
+   * init` was given answers, but not as a Mosaic server (UC-54 AF-03).
    */
   remoteRefused: 8,
+  /** There is no vault on this computer, and nothing says where to keep it (UC-54): run `mosaic init` first. */
+  noVault: 9,
 } as const;
 
 const CODE_EXIT: Readonly<Record<string, number>> = {
   usage: EXIT_CODES.usage,
   'not-available-yet': EXIT_CODES.notAvailableYet,
+  'no-vault': EXIT_CODES.noVault,
+  'kept-on-device': EXIT_CODES.notAvailableYet,
+  'not-mosaic-server': EXIT_CODES.remoteRefused,
   'data-folder-unusable': EXIT_CODES.localData,
   'migration-failed': EXIT_CODES.localData,
   'migration-missing': EXIT_CODES.localData,

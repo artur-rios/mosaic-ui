@@ -4048,3 +4048,145 @@ describe('mosaic task (UC-32)', () => {
     expect(JSON.parse(result.stderr)).toMatchObject({ error: { code: 'task-estimate-invalid' } });
   });
 });
+
+/** A server's services, as a command that needs the vault or the account reaches them, never answering. */
+const SERVER_REACHED: Partial<Services> = {
+  sessions: () => ({ renewSession: () => Promise.reject(new Error('renewed')) }),
+  vaultRemote: () => new MemoryRemote(),
+  signedIn: () => ({
+    signOut: () => Promise.reject(new Error('signed out')),
+    account: () => Promise.reject(new Error('account')),
+    closeAccount: () => Promise.reject(new Error('closed')),
+  }),
+};
+
+describe('mosaic init and a CLI with no vault (UC-54)', () => {
+  it('given init --help, when run, then lists --keep, --server and the exit codes', async () => {
+    // Act
+    const result = await mosaic(['init', '--help']);
+
+    // Assert
+    expect(result.exitCode).toBe(0);
+    for (const text of ['--keep <where>', '--server <url>', '--no-input', 'exits 9']) {
+      expect(result.stdout).toContain(text);
+    }
+  });
+
+  it('given init --keep device --json, when run, then prints where the data is kept and exits 0', async () => {
+    // Arrange
+    const storage = new MemorySecureStorage();
+    const { store, close } = await createMemoryRecordStore();
+    const services = createFakeServices({
+      keeping: null,
+      chooseSecureStorage: () => Promise.resolve({ keychain: 'available', backend: 'keychain', storage }),
+      openDataFolder: () =>
+        Promise.resolve({
+          dataDir: '/home/user/.local/share/mosaic-cli',
+          store,
+          vault: new MemoryVaultStore(),
+          trash: new MemoryVaultStore(),
+          migration: { applied: 0, schemaVersion: 1 },
+          close: () => undefined,
+        }),
+    });
+
+    // Act
+    const result = await mosaic(['init', '--keep', 'device', '--json', '--no-input'], services);
+    close();
+
+    // Assert
+    expect(result).toEqual({
+      exitCode: 0,
+      stdout: `${JSON.stringify({ keeping: { kind: 'device' }, next: [] })}\n`,
+      stderr: '',
+    });
+  });
+
+  it('given nothing answered and no session, when a command needs the vault, then it says to run mosaic init and exits 9', async () => {
+    // Arrange
+    const services = createFakeServices({
+      ...SERVER_REACHED,
+      keeping: null,
+      chooseSecureStorage: () =>
+        Promise.resolve({ keychain: 'available', backend: 'keychain', storage: new MemorySecureStorage() }),
+    });
+
+    // Act
+    const result = await mosaic(['sync', '--json'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(EXIT_CODES.noVault);
+    expect(JSON.parse(result.stderr)).toEqual({
+      error: {
+        code: 'no-vault',
+        message: 'There is no vault on this computer yet: run `mosaic init` to choose where to keep the data.',
+      },
+    });
+  });
+
+  it('given a server kept and no session, when a command needs the vault, then it says to sign in and exits 7', async () => {
+    // Arrange
+    const services = createFakeServices({
+      ...SERVER_REACHED,
+      chooseSecureStorage: () =>
+        Promise.resolve({ keychain: 'available', backend: 'keychain', storage: new MemorySecureStorage() }),
+    });
+
+    // Act
+    const result = await mosaic(['sync', '--json'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(7);
+    expect(JSON.parse(result.stderr)).toMatchObject({ error: { code: 'not-signed-in' } });
+  });
+
+  it.each([
+    [['sync'], 'This CLI keeps its vault on this computer only: it does not sync. Moving it to a server comes later.'],
+    [
+      ['sign-in', '--email', 'ada@example.com', '--password-stdin'],
+      'This CLI keeps its vault on this computer only: there is no account to sign in to. Moving it to a server comes later.',
+    ],
+    [
+      ['pair', '--code', '7KQM-4WXD'],
+      'This CLI keeps its vault on this computer only: it joins no other vault. Moving it to a server comes later.',
+    ],
+    [
+      ['account'],
+      'This CLI keeps its vault on this computer only: there is no account. Moving it to a server comes later.',
+    ],
+  ])('given the vault kept on this computer, when %o runs, then it says so and exits 3', async (argv, message) => {
+    // Arrange
+    const services = createFakeServices({
+      ...signInServices(),
+      ...SERVER_REACHED,
+      keeping: { kind: 'device' },
+    });
+
+    // Act
+    const result = await mosaic([...argv, '--json', '--no-input'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(3);
+    expect(JSON.parse(result.stderr)).toEqual({ error: { code: 'kept-on-device', message } });
+  });
+
+  it('given nothing answered, when the CLI signs in, then the server it signed in to is kept as the answer', async () => {
+    // Arrange
+    const kept: unknown[] = [];
+    const services = createFakeServices({
+      ...signInServices(),
+      keeping: null,
+      keepKeeping: (keeping) => {
+        kept.push(keeping);
+        return Promise.resolve();
+      },
+    });
+
+    // Act
+    const result = await mosaic(['sign-in', '--json', '--email', 'ada@example.com', '--password-stdin'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(0);
+    expect(kept).toEqual([{ kind: 'server', url: 'https://mosaic-api.example.net' }]);
+  });
+});

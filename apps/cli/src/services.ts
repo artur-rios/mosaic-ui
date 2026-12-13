@@ -1,14 +1,18 @@
-import { mkdir } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import {
   AccountsClient,
+  checkMosaicServer,
   createRecordStore,
   directFeedSource,
   MosaicError,
   RecordStoreSyncItems,
   noProjects,
   obtainGoogleIdTokenWithCode,
+  parseKeeping,
+  serializeKeeping,
   ServerClient,
   ServerPairing,
   ServerRemote,
@@ -20,10 +24,12 @@ import {
   type PairingGuest,
   type PairingHost,
   type FetchLike,
+  type Keeping,
   type MigrationReport,
   type PendingUploads,
   type RecordStore,
   type Remote,
+  type ServerCheck,
   type VaultStore,
 } from '@mosaic/core';
 import { NodeVaultStore, openNodeSqlite } from '@mosaic/core/node';
@@ -87,8 +93,17 @@ export const SERVER_URL_OVERRIDE = 'MOSAIC_CLI_SERVER_URL';
 /** What the commands reach the platform through, so their tests can stand in for it. */
 export interface Services {
   readonly version: string;
-  /** The server: MOSAIC_CLI_SERVER_URL, or the build's default (VITE_MOSAIC_API_URL), or null. */
+  /**
+   * The server: MOSAIC_CLI_SERVER_URL, or the one `mosaic init` kept (UC-54), or the build's default
+   * (VITE_MOSAIC_API_URL), or null.
+   */
   readonly serverUrl: string | null;
+  /** How this CLI keeps the vault (UC-54): the answer `mosaic init` kept, or null before it. */
+  readonly keeping: Keeping | null;
+  /** Keeps the answer in the data folder, for the next commands. */
+  keepKeeping(keeping: Keeping): Promise<void>;
+  /** Whether an address answers as a Mosaic server (UC-54 AF-03). */
+  checkServer(address: string): Promise<ServerCheck>;
   /** The platform this device registers as. */
   readonly devicePlatform: DevicePlatform;
   /** The server's account endpoints, or null when there is no server. */
@@ -158,11 +173,25 @@ export interface NodeServicesOptions {
   cwd?: () => string;
 }
 
+/** The file in the data folder that holds how this CLI keeps the vault (UC-54). */
+export const KEEPING_FILE = 'keeping.json';
+
+/** The answer kept in `file`; null when there is none, or none this version reads. */
+function keptIn(file: string): Keeping | null {
+  try {
+    return parseKeeping(readFileSync(file, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
 export function createNodeServices(options: NodeServicesOptions): Services {
   const dataDir = () => resolveDataDir(options);
   const loadAddon = options.loadAddon ?? (() => loadKeyringAddon(defaultAddonEnvironment()));
+  const keepingFile = () => join(dataDir(), KEEPING_FILE);
+  const keeping = keptIn(keepingFile());
   const override = options.env[SERVER_URL_OVERRIDE]?.trim() ?? '';
-  const serverUrl = override === '' ? buildConfig.serverUrl : override;
+  const serverUrl = override !== '' ? override : keeping?.kind === 'server' ? keeping.url : buildConfig.serverUrl;
   let accounts: AccountsClient | undefined;
   // A refused address throws here, and the command reports it.
   const accountsClient =
@@ -184,6 +213,17 @@ export function createNodeServices(options: NodeServicesOptions): Services {
   const services: Services = {
     version,
     serverUrl,
+    keeping,
+    async keepKeeping(answer) {
+      const folder = dataDir();
+      try {
+        await mkdir(folder, { recursive: true, mode: 0o700 });
+        await writeFile(keepingFile(), `${serializeKeeping(answer)}\n`, { mode: 0o600 });
+      } catch (error) {
+        throw new DataFolderUnusableError(folder, { cause: error });
+      }
+    },
+    checkServer: (address) => checkMosaicServer(address, { fetch: options.fetch }),
     devicePlatform: options.platform === 'win32' ? 'Windows' : 'Linux',
     accounts: accountsClient,
     passwordReset: accountsClient,

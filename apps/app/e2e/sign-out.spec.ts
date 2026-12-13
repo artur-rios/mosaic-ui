@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test, type Page, type Request } from '@playwright/test';
 
 import { protectedStatus } from './support/device-session';
+import { openApp } from './support/first-open';
 
 // UC-06, signing out, through the web app, mosaic-api and the fake Heimdall: the device signs in with a password,
 // then signs out from the header. The access token the sign-out carried is checked against the server afterwards,
@@ -15,7 +16,7 @@ const PASSWORD = 'correct horse battery';
 const SIGN_OUT_PATH = '/api/sessions/current';
 
 async function signIn(page: Page) {
-  await page.goto('/sign-in');
+  await openApp(page, '/sign-in');
   await page.getByLabel('Email').fill(`known.${randomUUID()}@example.com`);
   await page.getByLabel('Password').fill(PASSWORD);
   await page.getByRole('button', { name: 'Sign in' }).click();

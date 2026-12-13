@@ -1,4 +1,5 @@
 import {
+  ANOTHER_DEVICE,
   AccountsClient,
   AccountView,
   AddDevice,
@@ -6,11 +7,13 @@ import {
   Calendar,
   CalendarSubscriptions,
   CloseAccount,
+  createDeviceVault,
   createRecordStore,
   createServerLiveConnection,
   DeviceManagement,
   DeviceSessions,
   DeviceSessionStore,
+  LocalDeviceStore,
   directFeedSource,
   Events,
   InAppReminders,
@@ -59,6 +62,7 @@ import {
   SystemSessionAlarm,
   syncHandOff,
   VaultInbox,
+  VaultKeptOnDeviceError,
   VaultCreation,
   VaultKeyStore,
   VaultUnlock,
@@ -71,6 +75,7 @@ import {
   type DeviceKeys,
   type ExclusiveLock,
   type FetchLike,
+  type Keeping,
   type LiveConnection,
   type Notifier,
   type PendingUploads,
@@ -82,10 +87,14 @@ import {
   type VaultStore,
 } from '@mosaic/core';
 
+import type { VaultFolderPicker } from '../stores/keeping-store';
 import type { Updater } from '../stores/update-store';
 import type { BuildConfig } from './build-config';
 import type { PlatformKind } from './detect';
 import type { GoogleClients, GoogleIdentity } from './google-identity';
+
+/** How a vault kept on the device names the device itself (UC-54). */
+export { THIS_DEVICE } from '@mosaic/core';
 
 /** How long after a change of the vault folder the note index takes it in: changes close together go as one. */
 const NOTE_INDEX_DELAY_MS = 50;
@@ -110,6 +119,11 @@ export interface PlatformAdapters {
    */
   openTrashStore: () => Promise<VaultStore>;
   openSecureStorage: () => Promise<SecureStorage>;
+  /**
+   * Choosing the vault folder (UC-54 step 2, FR-VK-06): the installed apps'; none on the web, whose vault is in the
+   * browser's storage (OPFS).
+   */
+  vaultFolders?: VaultFolderPicker;
   notifier: Notifier;
   /**
    * Where the system shows the events' reminders at their time while the app is closed (UC-41: Android); elsewhere the
@@ -160,8 +174,21 @@ export type SessionAlarm = EventReminders;
 export interface AppServices {
   readonly version: string;
   readonly platform: PlatformKind;
-  /** The configured server's address: the build's default until the settings can change it. */
+  /**
+   * How this device keeps the vault (UC-54): on the device only, or through a Mosaic server at the address chosen, the
+   * build's by default; null when there is no answer and no server to keep it through.
+   */
+  readonly keeping: Keeping | null;
+  /** The server's address: the one chosen (UC-54), the build's by default; null on a vault kept on the device. */
   readonly serverUrl: string | null;
+  /**
+   * Keeps the vault on this device (UC-54 step 3, step 5, FR-VK-23): the device's key pairs and the vault's keys in
+   * secure storage, with no passphrase, and the Inbox with its columns and Board view (FR-PJ-03, FR-PJ-04, FR-VW-02);
+   * nothing more on a device that keeps it already. Null unless the vault is kept on the device.
+   */
+  readonly openDeviceVault: (() => Promise<void>) | null;
+  /** The vault folder now, as the User reads it (UC-54 step 2, AF-04); null on the web, whose vault is in the browser. */
+  readonly vaultFolder: (() => Promise<string>) | null;
   /**
    * The configured server's remote, made on first use; InvalidServerAddressError when the address is not an
    * HTTPS URL. Null when no server is configured.
@@ -346,6 +373,11 @@ export interface AppServices {
 export interface AppServicesOptions {
   version: string;
   buildConfig: BuildConfig;
+  /**
+   * How this device keeps the vault (UC-54): the answer to the first-open question, or the server of an existing
+   * install. Absent, the build's server, when it names one.
+   */
+  keeping?: Keeping | null;
   platform: PlatformAdapters;
   /** The changes waiting to upload, which signing out warns about: sync's (UC-15) by default. */
   pendingUploads?: PendingUploads;
@@ -398,6 +430,7 @@ function once<T>(open: () => Promise<T>): Once<T> {
 export function createAppServices({
   version,
   buildConfig,
+  keeping: chosen,
   platform,
   pendingUploads,
   argon2idLimits,
@@ -405,7 +438,16 @@ export function createAppServices({
   pairingWait,
   liveConnection = serverLiveConnection,
 }: AppServicesOptions): AppServices {
-  const { serverUrl } = buildConfig;
+  const keeping: Keeping | null =
+    chosen !== undefined
+      ? chosen
+      : buildConfig.serverUrl === null
+        ? null
+        : { kind: 'server', url: buildConfig.serverUrl };
+  const serverUrl = keeping?.kind === 'server' ? keeping.url : null;
+  // A vault kept on this device (UC-54, FR-VK-23): the same items, keys and features as one that syncs, through the same
+  // sync engine, which is never started and has no remote, so every change stays on the device.
+  const keptOnDevice = keeping?.kind === 'device';
   let client: ServerClient | undefined;
   let remote: ServerRemote | undefined;
   let accounts: AccountsClient | undefined;
@@ -479,20 +521,34 @@ export function createAppServices({
     uploads: async () => new RecordStoreContentKeyUploads(await recordStore()),
   });
   // The vault's sync (UC-15) on the configured server: its records in the device's SQLite, its keys in secure storage.
+  // Kept on the device, the same engine keeps the items and numbers the issues, and never asks for a remote.
   const sync =
-    serverUrl === null
+    serverUrl === null && !keptOnDevice
       ? null
       : new SyncEngine({
           // Authenticated, on the same client: a refused access token is renewed and the request sent again (AF-06).
-          remote: () => serverRemote(serverUrl),
+          remote: () => {
+            if (serverUrl === null) {
+              throw new VaultKeptOnDeviceError();
+            }
+            return serverRemote(serverUrl);
+          },
+          keptOnDevice,
           items: syncItems,
           keys: async () => storedKeyRing(await secureStorage()),
           contentKeys: projectKeys,
           device: async () => storedSigningDevice(await secureStorage()),
         });
   // The vault's Inbox (FR-PJ-03): made by a full device once it holds the vault's keys, after the first sync.
-  const syncOrNone =
-    sync === null ? undefined : syncHandOff(sync, new VaultInbox({ keys: projectKeys, items: syncItems, sync }));
+  const inbox = sync === null ? null : new VaultInbox({ keys: projectKeys, items: syncItems, sync });
+  const syncOrNone = sync === null || inbox === null ? undefined : syncHandOff(sync, inbox);
+  // This device's identifier: the one its session names, or, keeping the vault on itself, its own (UC-54).
+  const thisDeviceId = async () =>
+    (await (await deviceSessions()).load())?.deviceId ?? (await new LocalDeviceStore(await secureStorage()).load());
+  // The vault's devices as the history, the threads and Pomodoro name them: from the device list sync reads, or, kept on
+  // the device, this device alone (THIS_DEVICE), which no list names.
+  const deviceOf = (deviceId: string): Promise<{ name: string; kind: 'Full' | 'Agent' | null; removed?: boolean }> =>
+    sync === null ? Promise.resolve({ name: ANOTHER_DEVICE, kind: null }) : sync.deviceOf(deviceId);
   // The account's details (UC-07): one view, so the notes find the item limit of the details it last loaded.
   const accountView =
     serverUrl === null
@@ -609,7 +665,7 @@ export function createAppServices({
           sync,
           keys: projectKeys,
           device: async () => storedSigningDevice(await secureStorage()),
-          devices: (deviceId) => sync.deviceOf(deviceId),
+          devices: deviceOf,
           ...(vaultHistory === null ? {} : { history: vaultHistory }),
         });
   // Reviewing and undoing the history (UC-69): an undo goes through each item's own write path, a deletion's through the
@@ -627,7 +683,7 @@ export function createAppServices({
       : new HistoryReview({
           history: () => vaultHistory,
           items: syncItems,
-          devices: (deviceId) => sync.deviceOf(deviceId),
+          devices: deviceOf,
           device: async () => storedSigningDevice(await secureStorage()),
           keys: projectKeys,
           targets: () => ({
@@ -701,8 +757,8 @@ export function createAppServices({
           sync,
           keys: projectKeys,
           workItems: () => vaultWorkItems,
-          deviceId: async () => (await (await deviceSessions()).load())?.deviceId ?? null,
-          deviceName: (deviceId) => sync.deviceName(deviceId),
+          deviceId: thisDeviceId,
+          deviceName: async (deviceId) => (await deviceOf(deviceId)).name,
           notices: async () => new RecordStorePomodoroNotices(await recordStore()),
         });
   // The notification of a session's end (UC-45, FR-PO-04): Android gives it to the system as an exact alarm (the owner's
@@ -803,7 +859,16 @@ export function createAppServices({
   return {
     version,
     platform: platform.kind,
+    keeping,
     serverUrl,
+    openDeviceVault:
+      !keptOnDevice || inbox === null
+        ? null
+        : async () => {
+            await createDeviceVault(await secureStorage());
+            await inbox.ensure();
+          },
+    vaultFolder: platform.vaultFolders?.current ?? null,
     server: serverUrl === null ? null : () => serverRemote(serverUrl),
     accounts: serverUrl === null ? null : () => accountsOf(serverUrl),
     googleIdentity:

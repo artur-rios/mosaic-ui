@@ -344,11 +344,12 @@ export function notesOver(
 async function accountItemLimit(
   services: Services,
   storage: SecureStorage,
-  sessions: DeviceSessions,
+  sessions: DeviceSessions | null,
   folder: Awaited<ReturnType<Services['openDataFolder']>>,
 ): Promise<number | null> {
   const { signedIn } = services;
-  if (signedIn === null) {
+  // A vault kept on this computer (UC-54) has no account, and no item limit.
+  if (signedIn === null || sessions === null) {
     return null;
   }
   const view = new AccountView({
@@ -651,6 +652,10 @@ export async function uploaded(
   const pending = `${waiting} waits on this device and uploads at the next sync (\`mosaic sync\`).`;
   try {
     const done = await engine.sync();
+    if (engine.keptOnDevice) {
+      // Kept on this computer (UC-54): nothing uploads, and nothing is said of it.
+      return false;
+    }
     if (done.state.status === 'offline') {
       warn('sync-pending', `The server cannot be reached: ${pending}`);
       return false;

@@ -33,6 +33,7 @@ import type { SessionState } from '../stores/session-store';
 import type { SignInState } from '../stores/sign-in-store';
 import type { SignOutState } from '../stores/sign-out-store';
 import type { SyncStoreState } from '../stores/sync-store';
+import type { WhereKeptState } from '../stores/where-kept-store';
 import type { ThemeState } from '../stores/theme-store';
 import type { EventFormState } from '../stores/event-form-store';
 import type { TodayState } from '../stores/today-store';
@@ -106,6 +107,8 @@ export interface AppStores {
   focusHistory: StoreApi<FocusHistoryState>;
   /** The Pomodoro settings (UC-49), from the Pomodoro view: read when shown and again after each sync. */
   pomodoroSettings: StoreApi<PomodoroSettingsState>;
+  /** Where the data is kept (UC-54 AF-04), which the settings show. */
+  whereKept: StoreApi<WhereKeptState>;
 }
 
 export interface AppContextValue {

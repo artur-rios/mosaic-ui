@@ -4,6 +4,7 @@ mod google;
 mod keychain;
 mod open;
 mod sql;
+mod vault_folder;
 
 /// The updater's public key (minisign, base64), set by the release build from a Jenkins credential
 /// (`MOSAIC_UPDATER_PUBLIC_KEY`). Builds without it, as on pull requests and on a developer's machine, have no
@@ -32,6 +33,9 @@ pub fn run() {
 
     builder
         .setup(|_app| {
+            // The vault folder the User chose (UC-54), admitted to the file system scope before the page opens it.
+            #[cfg(desktop)]
+            vault_folder::admit_kept(_app.handle());
             // An AppImage is not installed, so nothing registered the mosaic:// links for it: it does so itself.
             #[cfg(target_os = "linux")]
             {
@@ -48,6 +52,9 @@ pub fn run() {
             keychain::secure_delete,
             google::google_authorize,
             open::open_vault_file,
+            vault_folder::vault_folder,
+            vault_folder::choose_vault_folder,
+            vault_folder::forget_vault_folder,
         ])
         .run(tauri::generate_context!())
         .expect("Mosaic could not start");

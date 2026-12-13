@@ -50,10 +50,11 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   admits. Changes wait in the device's database while it is offline. A hosted server with payments on refuses every
   upload until billing exists (M-09), so nothing syncs through it yet: the header says a subscription is needed and the
   changes wait on the device. A server with payments off syncs.
-- Notes (UC-18) are Markdown files of the device's vault folder: `Mosaic` in the user's Documents folder on Windows
-  and Linux (created when missing; the apps' file system access is limited to it), the app's own storage on Android
-  until a folder can be chosen (UC-54), the browser's private storage (OPFS) in the web version, and `vault` under the
-  data folder for the CLI. The local database keeps only their index and sync state. Signed in, the header links
+- Notes (UC-18) are Markdown files of the device's vault folder: on Windows and Linux, `Mosaic` in the user's Documents
+  folder (created when missing) or another folder picked at first open (UC-54), which the shell admits to the apps' file
+  system access, and only it; on Android, the app's own storage or a folder picked through the system's folder picker
+  (the Storage Access Framework); the browser's private storage (OPFS) in the web version; and `vault` under the data
+  folder for the CLI, which keeps its own. The local database keeps only their index and sync state. Signed in, the header links
   Notes (`/notes`): the vault folder's file tree, from which a note is created at the top or in a folder, blank or
   from a template of the templates folder (a setting of the device, chosen from the new-note form), and written in a
   Markdown editor (UC-19) that saves as you type, changing only the bytes of what was typed. Read (or Ctrl+E) shows
@@ -339,6 +340,33 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   the same, `--limit` entries at a time, each with its id, and `mosaic history undo <entry-id>` undoes one, `--anyway`
   restoring the fields changed since (without it, exit 8, `history-changed-since`, naming them), `--yes` confirming a
   deletion; an agent device reads its projects' history and is refused undoing (exit 8, AF-04).
+- Choosing where to keep the data (UC-54, FR-VK-06, FR-VK-23): a device that opens with no vault asks first, as a radio
+  group, where to keep the data: on this device only, a folder on this computer (Windows and Linux), Dropbox, OneDrive,
+  or a Mosaic server. The folder, Dropbox and OneDrive are listed, each saying it comes later (UC-56 to UC-58). A
+  server's address, the configured one by default, is checked first: one that does not answer, or not as Mosaic
+  (`/api/about` with its version), is said and the question stays open (AF-03); one that does goes on to sign in or
+  register (UC-01 to UC-03), and an invitation's or a reset link opened first opens once answered. The web version shows
+  its server's address read-only, since its content security policy reaches no other; the installed apps and the CLI
+  take any. On this device only, the vault has key pairs, a vault key and a personal content key in secure storage but
+  no passphrase, envelope or account, an identifier of the device's own, which signs its history, and the Inbox with
+  To do, Doing and Done and a Board view; it opens on the Today dashboard, every feature works on it (issues numbered
+  from their project's counter on the device), the header says "Kept on this device: it does not sync", and nothing
+  is ever uploaded. The web version keeps it in the browser's storage, after warning that clearing the site's data
+  deletes it (AF-01). The Windows and Linux apps then ask for the vault folder, `Documents/Mosaic` by default or one
+  picked in the system's dialog, which the shell checks it can read and write (AF-02 asks for another), admits to the
+  file system access and keeps (`vault-folder.json` in the app's data folder); Android offers its own storage or a
+  folder picked through the Storage Access Framework. A device signed in, or holding a vault's keys, from before keeps
+  them through the build's server and is never asked. The settings show where the data is kept and the vault folder;
+  changing it is offered but comes with UC-55 (AF-04). Two consequences for UC-55: moving a device-only vault to a
+  server keeps its vault key and content keys, which are then wrapped for the account (envelopes, the recovery key and
+  the passphrase come then), and the server registers the device under another identifier than its own, so the
+  history entries signed before name the local one. In the CLI, `mosaic init` asks the same (the CLI keeps its own data
+  folder, so there is no folder to pick), or takes `--keep device|server` with `--server <url>` and `--no-input`, and
+  keeps the answer in `keeping.json` in the data folder; a server answer names `mosaic sign-in` and `mosaic pair`, a
+  device answer makes the vault there. Another command run with no vault and no answer says to run `mosaic init`, exit
+  9 (`no-vault`); with the vault kept on the computer, `mosaic sync`, `sign-in`, `pair` and the commands that need an
+  account say why not, exit 3 (`kept-on-device`). Signing in or pairing with nothing answered keeps that server as the
+  answer.
 - Moving tasks (UC-34): a task's card is dragged onto another column, to its end, or onto another card, before or after
   it; from its focused title, Alt and the arrow keys move it up or down its column or to the same place in the column on
   either side, the focus staying on it; each move is said on the board. A task in the board's last column is done, its

@@ -60,6 +60,7 @@ import { RecoverVaultScreen } from '../screens/RecoverVaultScreen';
 import { VaultSetupScreen } from '../screens/VaultSetupScreen';
 import { parseCalendarDate, parseCalendarView, type CalendarView } from '../calendar/periods';
 import { parseFocusSelection, selectionParams, type FocusSelection } from '../pomodoro/focus-periods';
+import { vaultOpen } from '../stores/session-store';
 import { useAppContext } from './context';
 import { Layout } from './Layout';
 
@@ -68,12 +69,12 @@ export { RESET_PASSWORD_PATH };
 export const INVITATION_PATH = '/invitation';
 
 /**
- * The vault's home (FR-TD-01): the Today dashboard on a signed-in device (UC-38), which shows the home screen as before
- * while the vault is locked; the home screen on a device signed out.
+ * The vault's home (FR-TD-01): the Today dashboard on a signed-in device (UC-38), or one keeping the vault on itself
+ * (UC-54), which shows the home screen as before while the vault is locked; the home screen on a device signed out.
  */
 function HomeRoute() {
   const { version, stores } = useAppContext();
-  const signedIn = useStore(stores.session, (state) => state.signedIn);
+  const open = useStore(stores.session, vaultOpen);
   const navigate = useNavigate();
   // A note opens in the notes area, as from a task's links; a new note starts there, at the top of the vault.
   const onOpenNote = useCallback(
@@ -87,7 +88,7 @@ function HomeRoute() {
     stores.notes.getState().startCreating('');
     void navigate(NOTES_PATH);
   }, [navigate, stores.notes]);
-  if (!signedIn) {
+  if (!open) {
     return <HomeScreen version={version} store={stores.home} />;
   }
   return (
@@ -359,7 +360,7 @@ function TrashRoute() {
 
 function SettingsRoute() {
   const { stores } = useAppContext();
-  return <SettingsScreen notes={stores.notes} />;
+  return <SettingsScreen notes={stores.notes} whereKept={stores.whereKept} />;
 }
 
 function CloseAccountRoute() {
