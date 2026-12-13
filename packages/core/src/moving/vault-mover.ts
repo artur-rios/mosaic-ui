@@ -49,7 +49,10 @@ export type MoveSource =
       kind: 'server';
       address: string;
       remote: Remote;
-      /** Ends this device's session there once the vault left it (step 4): best effort. */
+      /**
+       * Ends this device's session there once the vault left it (step 4), best effort: the session alone, never the keys
+       * or the data, which the vault keeps.
+       */
       end: () => Promise<void>;
     };
 
@@ -285,13 +288,14 @@ export class VaultMover {
         return map.size;
       });
       await this.options.contentKeys?.clear();
-      await target.adopt();
       const storage = await this.options.storage();
+      // The session on the server left ends before the new one takes its place, so ending it never reaches the new one.
       if (source.kind === 'device') {
         await new LocalDeviceStore(storage).forget();
       } else {
         await source.end().catch(() => undefined);
       }
+      await target.adopt();
       await records.clear();
       return { keeping: { kind: 'server', url: target.address }, items: done };
     } finally {
