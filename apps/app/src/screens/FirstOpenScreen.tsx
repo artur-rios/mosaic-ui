@@ -3,7 +3,7 @@ import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
 import type { KeepingOption, KeepingProblem, KeepingState } from '../stores/keeping-store';
-import { LATER } from '../stores/keeping-store';
+import { LATER, remoteFolderProblemText } from '../stores/keeping-store';
 
 const LABELS: Readonly<Record<KeepingOption, string>> = {
   device: 'On this device only',
@@ -20,7 +20,7 @@ function describeOption(option: KeepingOption, inBrowser: boolean): string {
         ? 'The vault stays in this browser, unencrypted, and never syncs: no account and no passphrase.'
         : 'The vault stays on this device, unencrypted, and never syncs: no account and no passphrase.';
     case 'folder':
-      return 'Sync with Mosaic on this computer through a folder you pick. It comes later.';
+      return 'Sync with the Mosaic CLI on this computer, or with another app syncing that folder, through a folder you pick. No account; everything in it is end-to-end encrypted.';
     case 'dropbox':
       return 'Sync your devices through your Dropbox. It comes later.';
     case 'onedrive':
@@ -145,6 +145,41 @@ function Question({ store }: { store: StoreApi<KeepingState> }) {
   );
 }
 
+/** The folder to sync through (UC-56 step 1): picked with the system's dialog, apart from the vault folder. */
+function RemoteFolder({ store }: { store: StoreApi<KeepingState> }) {
+  const picking = useStore(store, (state) => state.pickingFolder);
+  const problem = useStore(store, (state) => state.remoteProblem);
+  const problemFolder = useStore(store, (state) => state.remoteProblemFolder);
+  const chooseRemoteFolder = useStore(store, (state) => state.chooseRemoteFolder);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const id = useId();
+
+  useEffect(() => {
+    heading.current?.focus();
+  }, []);
+
+  return (
+    <section aria-labelledby={`${id}-heading`}>
+      <h1 id={`${id}-heading`} ref={heading} tabIndex={-1}>
+        Which folder should Mosaic sync through?
+      </h1>
+      <p>
+        Mosaic keeps the encrypted vault in this folder, and the Mosaic CLI, or another app syncing the folder, syncs
+        with this app through it. Pick an empty folder to create a vault, or the folder where Mosaic already keeps one
+        to join it. It must be apart from the vault folder.
+      </p>
+      {problem === null ? null : (
+        <p role="alert" className="field-error">
+          {remoteFolderProblemText(problem, problemFolder)}
+        </p>
+      )}
+      <button type="button" disabled={picking} onClick={() => void chooseRemoteFolder()}>
+        Choose the folder…
+      </button>
+    </section>
+  );
+}
+
 function VaultFolder({ store }: { store: StoreApi<KeepingState> }) {
   const defaultFolder = useStore(store, (state) => state.defaultFolder);
   const picking = useStore(store, (state) => state.pickingFolder);
@@ -195,6 +230,7 @@ export function FirstOpenScreen({ store }: { store: StoreApi<KeepingState> }) {
     <main className="shell-main first-open">
       {step === 'question' ? <Question store={store} /> : null}
       {step === 'folder' ? <VaultFolder store={store} /> : null}
+      {step === 'remote' ? <RemoteFolder store={store} /> : null}
       {step === 'kept' ? (
         <p role="status" aria-live="polite">
           Opening Mosaic…

@@ -57,7 +57,7 @@ let keeping = await keepingAtStart({
   serverUrl: buildConfig.serverUrl,
 });
 if (keeping === null) {
-  keeping = await askWhereToKeep({
+  const answer = await askWhereToKeep({
     platform,
     buildConfig,
     preferences: localStorage,
@@ -66,13 +66,14 @@ if (keeping === null) {
       reactRoot?.render(<StrictMode>{screen}</StrictMode>);
     },
   });
+  keeping = answer.keeping;
   const opened = `${window.location.pathname}${window.location.search}`;
-  const next = pathAfterAnswer(keeping, opened);
+  const next = pathAfterAnswer(keeping, opened, answer.remoteContents);
   if (next !== opened) {
     window.history.replaceState(null, '', next);
   }
 }
-const services = createAppServices({ version, buildConfig, keeping, platform });
+const services = createAppServices({ version, buildConfig, keeping, platform, userAgent: navigator.userAgent });
 // A vault kept on the device has its keys and its Inbox before anything reads it (UC-54 step 3). Secure storage that
 // cannot be used leaves it locked: its screens say so.
 await services.openDeviceVault?.().catch(() => undefined);

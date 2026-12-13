@@ -62,6 +62,14 @@ describe('PairDeviceScreen', () => {
     expect(screen.getByRole('alert').textContent).toBe(message);
   });
 
+  it('given the folder the vault syncs through cannot be read, when pairing, then says so (UC-56 AF-03)', () => {
+    // Act
+    show({ state: 'entering', problem: { kind: 'folder-unreachable', reason: 'unreadable' } });
+
+    // Assert
+    expect(screen.getByRole('alert').textContent).toBe('The remote folder cannot be read.');
+  });
+
   it('given the request sent, when waiting, then says to approve on the other device and can be cancelled (steps 4–5)', async () => {
     // Arrange
     const { cancel } = show({

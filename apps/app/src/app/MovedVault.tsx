@@ -50,6 +50,8 @@ export function MovedVault({ store }: { store: StoreApi<MovedVaultState> }) {
   const agent = useStore(store, (state) => state.agent);
   const status = useStore(store, (state) => state.status);
   const signIn = useStore(store, (state) => state.signIn);
+  const canFollowToFolder = useStore(store, (state) => state.canFollowToFolder);
+  const followToFolder = useStore(store, (state) => state.followToFolder);
   const load = useStore(store, (state) => state.load);
 
   useEffect(() => {
@@ -67,6 +69,31 @@ export function MovedVault({ store }: { store: StoreApi<MovedVaultState> }) {
           <p>Your data here stays readable until you choose.</p>
           <KeepOrRemove store={store} />
         </>
+      ) : moved.kind === 'Folder' ? (
+        agent ? (
+          <p role="status">
+            The vault was moved to the folder {moved.address} on this computer. Pair this device again from a full
+            device there.
+          </p>
+        ) : canFollowToFolder ? (
+          <>
+            <p role="status">
+              The vault was moved to the folder {moved.address} on this computer. Choose that folder to go on syncing
+              through it: your data stays on this device until then.
+            </p>
+            <button type="button" disabled={status.state === 'busy'} onClick={() => void followToFolder()}>
+              Choose that folder…
+            </button>
+          </>
+        ) : (
+          <>
+            <p role="status">
+              The vault was moved to the folder {moved.address} on a computer. This version of Mosaic cannot sync
+              through a folder: only the Windows and Linux apps and the CLI can.
+            </p>
+            <KeepOrRemove store={store} />
+          </>
+        )
       ) : agent ? (
         <p role="status">
           The vault was moved to the Mosaic server at {moved.address}. Pair this device again from a full device there.

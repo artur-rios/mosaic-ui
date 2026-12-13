@@ -1,4 +1,5 @@
 import {
+  FolderUnreachableError,
   AgentDeviceRefusedError,
   NotSignedInError,
   PassphraseEmptyError,
@@ -11,6 +12,7 @@ import {
   VaultSecretWrongError,
   WrappedKeyUnreadableError,
   type VaultUnlock,
+  type FolderUnreachableReason,
 } from '@mosaic/core';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
@@ -21,6 +23,8 @@ export type VaultUnlockProblem =
   | { kind: 'passphrase-wrong' }
   /** AF-04: the device cannot reach the server; unlocking needs a connection the first time. */
   | { kind: 'offline' }
+  /** The folder the vault syncs through cannot be reached (UC-56 AF-03), and why. */
+  | { kind: 'folder-unreachable'; reason: FolderUnreachableReason }
   /** The account has no vault yet: it is created instead (UC-09). */
   | { kind: 'no-vault' }
   | { kind: 'agent-device' }
@@ -69,6 +73,9 @@ function problemOf(error: unknown): VaultUnlockProblem {
     return { kind: 'passphrase-wrong' };
   }
   // The server client says an unreachable server with the network's error as the cause; a 5xx has none.
+  if (error instanceof FolderUnreachableError) {
+    return { kind: 'folder-unreachable', reason: error.reason };
+  }
   if (error instanceof RemoteTimeoutError || (error instanceof RemoteUnavailableError && error.cause !== undefined)) {
     return { kind: 'offline' };
   }

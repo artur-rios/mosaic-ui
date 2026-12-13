@@ -1,3 +1,4 @@
+import { folderUnreachableText } from '@mosaic/core';
 import { useState } from 'react';
 import { Navigate } from 'react-router';
 import { useStore } from 'zustand';
@@ -24,6 +25,8 @@ function describeProblem(problem: VaultSetupProblem): string {
       return 'Choose a vault passphrase.';
     case 'passphrase-mismatch':
       return 'The two passphrases are not the same. Type it again.';
+    case 'folder-unreachable':
+      return folderUnreachableText(problem.reason);
     case 'offline':
       return 'Turning on sync needs a connection to the server, and this device cannot reach it. Nothing was sent.';
     case 'agent-device':

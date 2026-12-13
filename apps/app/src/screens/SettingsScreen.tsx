@@ -8,7 +8,7 @@ import type { NotesState } from '../stores/notes-store';
 import type { SyncStoreState } from '../stores/sync-store';
 import type { IndexRebuild, VaultScanState } from '../stores/vault-scan-store';
 import type { WhereKeptState } from '../stores/where-kept-store';
-import { MoveVault } from './MoveVault';
+import { MoveVault, type MovedFrom } from './MoveVault';
 import { describeProblem } from './NotesScreen';
 
 const MODES: readonly { mode: WritingMode; label: string; description: string }[] = [
@@ -94,7 +94,7 @@ function MoveWhenOnline({
 }: {
   move: StoreApi<MoveState>;
   sync: StoreApi<SyncStoreState>;
-  from: 'device' | 'server' | null;
+  from: MovedFrom;
 }) {
   const offline = useStore(sync, (state) => state.state.status === 'offline');
   return <MoveVault store={move} from={from} online={!offline && browserOnline()} />;
@@ -138,7 +138,9 @@ function WhereKept({
               ? platform === 'web'
                 ? 'On this device only, in this browser: it does not sync.'
                 : 'On this device only: it does not sync.'
-              : `Through the Mosaic server at ${keeping.url}`}
+              : keeping.kind === 'folder'
+                ? `Through the folder ${keeping.path} on this computer`
+                : `Through the Mosaic server at ${keeping.url}`}
         </dd>
         <dt>Vault folder</dt>
         <dd>{platform === 'web' ? "This browser's storage" : (vaultFolder ?? '…')}</dd>

@@ -4,6 +4,7 @@ import {
   PersonalKeyUnknownError,
   RemoteRefusedError,
   RemoteTimeoutError,
+  FolderUnreachableError,
   RemoteUnauthorizedError,
   RemoteUnavailableError,
   SessionEndedError,
@@ -177,6 +178,23 @@ describe('createVaultUnlockStore', () => {
 
     // Assert
     expect(store.getState().status).toEqual({ state: 'entering', problem: { kind } });
+  });
+
+  it('given the folder the vault syncs through unmounted, when unlocking, then the problem says why (UC-56 AF-03)', async () => {
+    // Arrange
+    const { store, remote } = setup();
+    await createdElsewhere(remote);
+    await store.getState().check();
+    remote.failNext('getEnvelopes', new FolderUnreachableError('missing'));
+
+    // Act
+    await store.getState().unlock(PASSPHRASE);
+
+    // Assert
+    expect(store.getState().status).toEqual({
+      state: 'entering',
+      problem: { kind: 'folder-unreachable', reason: 'missing' },
+    });
   });
 
   it('given no server, when unlocking, then says there is none', async () => {

@@ -98,6 +98,31 @@ describe('SyncStatus', () => {
     expect(shown()).toContain(text);
   });
 
+  it.each([
+    [
+      { reason: 'folder-unreachable', folder: 'no-vault' },
+      'The remote folder no longer holds the vault: is its drive mounted? Changes stay on this device until it is back.',
+    ],
+    [
+      { reason: 'folder-unreachable', folder: 'missing' },
+      'The remote folder is gone: it was moved or deleted, or its drive is not mounted.',
+    ],
+    [
+      { reason: 'folder-locked', holder: 'the Mosaic CLI' },
+      'The remote folder is locked by the Mosaic CLI: changes stay on this device and go at the next sync.',
+    ],
+  ] as const)(
+    'given a folder remote failing with %o, when shown, then says why (UC-56 AF-02, AF-03)',
+    (failure, text) => {
+      // Act
+      render(<SyncStatus store={storeIn({ status: 'failing', pending: 2, failure }).store} />);
+
+      // Assert
+      expect(shown()).toContain('Sync failed: 2 changes waiting.');
+      expect(shown()).toContain(text);
+    },
+  );
+
   it('given rejected revisions, when shown, then reports them (AF-08)', () => {
     render(<SyncStatus store={storeIn({ status: 'synced', rejected: 2 }).store} />);
 

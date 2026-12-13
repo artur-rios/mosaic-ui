@@ -35,6 +35,7 @@ import {
   type VaultMove,
 } from '@mosaic/core';
 
+import type { RemoteFolderChoice } from '../stores/keeping-store';
 import type { PlatformKind } from './detect';
 
 // Moving the vault to another remote in the app (UC-55), and following a move made elsewhere (step 5, AF-05): the core's
@@ -65,6 +66,15 @@ export interface VaultMoveParts {
   endCurrentSession: () => Promise<void>;
   /** Removes what signing out removes from this device: its records of the vault and its keys. */
   removeLocalData: () => Promise<void>;
+  /**
+   * Picks a folder on this computer to move the vault to (UC-56): the Windows and Linux apps' picker; null elsewhere.
+   */
+  chooseFolder?: (() => Promise<RemoteFolderChoice>) | null;
+  /**
+   * The folder remote at `path`, this device in it under `identifier` (the one its history names): a folder the vault
+   * moves to, or follows a move to. Null where the app syncs through no folder.
+   */
+  folderRemote?: ((path: string, identifier: () => Promise<string | null>) => Remote) | null;
 }
 
 /** A server the vault moves to, or this device joins after a move: its endpoints, with a session kept in `store`. */
@@ -79,6 +89,8 @@ export interface OtherServer {
 export class AppVaultMove {
   private readonly mover: VaultMover;
   private readonly servers = new Map<string, OtherServer>();
+  /** The folders picked to move the vault to: a move's address is one of them, or a server's. */
+  private readonly folders = new Set<string>();
 
   constructor(private readonly parts: VaultMoveParts) {
     this.mover = new VaultMover({
@@ -91,9 +103,27 @@ export class AppVaultMove {
     });
   }
 
-  /** Where the vault is now: this device alone, or a server. */
-  get from(): 'device' | 'server' | null {
+  /** Where the vault is now: this device alone, a server, or a folder on this computer. */
+  get from(): 'device' | 'server' | 'folder' | null {
     return this.parts.keeping?.kind ?? null;
+  }
+
+  /** Whether the vault can move to a folder on this computer: the Windows and Linux apps (UC-56). */
+  get canMoveToFolder(): boolean {
+    return (this.parts.chooseFolder ?? null) !== null && (this.parts.folderRemote ?? null) !== null;
+  }
+
+  /** Step 1 for a folder (UC-56): picked in the system's dialog; the move goes to it once chosen. */
+  async chooseFolder(): Promise<RemoteFolderChoice> {
+    const choose = this.parts.chooseFolder;
+    if (choose === undefined || choose === null) {
+      return { kind: 'cancelled' };
+    }
+    const choice = await choose();
+    if (choice.kind === 'chosen') {
+      this.folders.add(choice.folder);
+    }
+    return choice;
   }
 
   /** Whether this device moves the vault now: an agent device never does, and a locked one unlocks first. */
@@ -217,6 +247,10 @@ export class AppVaultMove {
     if (under?.destination.kind === 'server' && (await this.signedInThere())) {
       return this.mover.cancel(await this.target(under.destination.address));
     }
+    if (under?.destination.kind === 'folder') {
+      // A folder keeps no session to forget: the move's records go, what was copied there stays.
+      return this.mover.cancel();
+    }
     if (under === null) {
       // Nothing under way: the session there, made before anything was sent, goes.
       await (await this.sessionStore()).clear();
@@ -233,6 +267,34 @@ export class AppVaultMove {
     return new DeviceSessionStore(await this.parts.secureStorage(), MOVE_SESSION_SECRET);
   }
 
+  /**
+   * A folder on this computer as the move's target (UC-56): this device goes on there under the identifier its history
+   * names (its session's on a server, its own on this device), which it keeps once the move is done.
+   */
+  private async folderTarget(path: string, storage: SecureStorage): Promise<Exclude<MoveTarget, { kind: 'device' }>> {
+    const open = this.parts.folderRemote;
+    if (open === undefined || open === null) {
+      throw new Error('This app syncs through no folder.');
+    }
+    const id =
+      (await new DeviceSessionStore(storage).load())?.deviceId ??
+      (await new LocalDeviceStore(storage).load()) ??
+      (await new LocalDeviceStore(storage).ensure());
+    const own = await loadOrCreateDeviceKeys(storage);
+    return {
+      kind: 'folder',
+      address: path,
+      remote: open(path, () => Promise.resolve(id)),
+      device: { id, signingPrivateKey: own.signingPrivateKey },
+      adopt: async () => {
+        await new LocalDeviceStore(storage).keep(id);
+        // The session on the server left is of no use there any more: the folder knows this device by its identifier.
+        await new DeviceSessionStore(storage).clear();
+      },
+      forget: () => Promise.resolve(),
+    };
+  }
+
   private async source(): Promise<MoveSource> {
     const keeping = this.parts.keeping;
     const storage = await this.parts.secureStorage();
@@ -244,6 +306,15 @@ export class AppVaultMove {
         end: this.parts.endCurrentSession,
       };
     }
+    if (keeping?.kind === 'folder' && this.parts.currentRemote !== null) {
+      // A folder keeps no session: nothing ends there once the vault left it.
+      return {
+        kind: 'folder',
+        address: keeping.path,
+        remote: this.parts.currentRemote(),
+        end: () => Promise.resolve(),
+      };
+    }
     const id = await new LocalDeviceStore(storage).load();
     if (id === null) {
       throw new Error('This device holds no vault of its own.');
@@ -251,8 +322,12 @@ export class AppVaultMove {
     return { kind: 'device', deviceId: id, deviceName: this.parts.deviceName };
   }
 
-  private async target(address: string): Promise<Extract<MoveTarget, { kind: 'server' }>> {
+  private async target(address: string): Promise<Exclude<MoveTarget, { kind: 'device' }>> {
     const storage = await this.parts.secureStorage();
+    const under = await this.mover.underWay();
+    if (this.folders.has(address) || (under?.destination.kind === 'folder' && under.destination.address === address)) {
+      return this.folderTarget(address, storage);
+    }
     const server = this.server(address);
     const store = new DeviceSessionStore(storage, MOVE_SESSION_SECRET);
     const session = await store.load();
@@ -284,6 +359,8 @@ export class AppVaultMove {
 export type VaultMoveService = Pick<
   AppVaultMove,
   | 'from'
+  | 'canMoveToFolder'
+  | 'chooseFolder'
   | 'blocked'
   | 'noAnswer'
   | 'checkServer'
@@ -305,7 +382,15 @@ export type FollowOutcome = 'joined' | 'unlock' | 'kept-copy' | 'removed';
 /** Following a move, as the moved-vault store uses it: AppMovedVault, or a fake in tests. */
 export type MovedVaultService = Pick<
   AppMovedVault,
-  'moved' | 'problemReaching' | 'accountsAt' | 'join' | 'keepCopy' | 'remove'
+  | 'moved'
+  | 'problemReaching'
+  | 'accountsAt'
+  | 'join'
+  | 'keepCopy'
+  | 'remove'
+  | 'canFollowToFolder'
+  | 'chooseFolder'
+  | 'joinFolder'
 >;
 
 /** Following a move made on another device (step 5, AF-05), as the moved-vault screen drives it. */
@@ -347,6 +432,42 @@ export class AppMovedVault {
     await this.move.keepTargetSession(session);
     const joins = former !== null && (await joinsWithHeldKeys(remote, storage, former).catch(() => false));
     await this.move.forgetTarget();
+    if (!joins) {
+      await new VaultKeyStore(storage).clear();
+    }
+    await joinMovedVault(this.parts.sync, new MovedVaultRecord(await this.parts.recordStore()));
+    return joins ? 'joined' : 'unlock';
+  }
+
+  /** Whether this app follows a move to a folder on this computer: the Windows and Linux apps (UC-56). */
+  get canFollowToFolder(): boolean {
+    return this.move.canMoveToFolder;
+  }
+
+  /** Picks the folder the vault was moved to, in the system's dialog, which admits it for this app. */
+  chooseFolder(): Promise<RemoteFolderChoice> {
+    return this.move.chooseFolder();
+  }
+
+  /**
+   * Step 5 for a move to the folder at `path` on this computer (UC-56): this device goes on there under the identifier
+   * its history names, the session on the server left ending, and joins with the keys it holds when the folder lists it
+   * among its former devices and they open the vault there; otherwise the keys go, and it unlocks or pairs.
+   */
+  async joinFolder(path: string): Promise<FollowOutcome> {
+    const open = this.parts.folderRemote;
+    if (open === undefined || open === null) {
+      throw new Error('This app syncs through no folder.');
+    }
+    const storage = await this.parts.secureStorage();
+    const former =
+      (await new DeviceSessionStore(storage).load())?.deviceId ?? (await new LocalDeviceStore(storage).load());
+    await this.parts.endCurrentSession().catch(() => undefined);
+    await new DeviceSessionStore(storage).clear();
+    const id = former ?? (await new LocalDeviceStore(storage).ensure());
+    await new LocalDeviceStore(storage).keep(id);
+    const remote = open(path, () => Promise.resolve(id));
+    const joins = former !== null && (await joinsWithHeldKeys(remote, storage, former).catch(() => false));
     if (!joins) {
       await new VaultKeyStore(storage).clear();
     }

@@ -60,7 +60,7 @@ describe('VaultSetupScreen', () => {
     expect(screen.getByLabelText<HTMLInputElement>('Repeat the vault passphrase').value).toBe('');
   });
 
-  it.each<[VaultSetupProblem['kind'], string, string]>([
+  it.each<[Exclude<VaultSetupProblem, { kind: 'folder-unreachable' }>['kind'], string, string]>([
     ['passphrase-empty', 'Vault passphrase', 'Choose a vault passphrase.'],
     ['passphrase-mismatch', 'Repeat the vault passphrase', 'The two passphrases are not the same. Type it again.'],
   ])('given the problem %s, when shown, then the field says it (AF-01)', (kind, label, message) => {

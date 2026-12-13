@@ -1,3 +1,4 @@
+import { folderUnreachableText } from '@mosaic/core';
 import { useEffect, useState } from 'react';
 import { Link, Navigate, useLocation } from 'react-router';
 import { useStore } from 'zustand';
@@ -18,10 +19,12 @@ function describeProblem(problem: VaultUnlockProblem): string {
       return 'Enter the vault passphrase.';
     case 'passphrase-wrong':
       return 'This passphrase does not open the vault. Check it and try again, or use the recovery key.';
+    case 'folder-unreachable':
+      return folderUnreachableText(problem.reason);
     case 'offline':
       return 'Unlocking the vault on this device the first time needs a connection to the server, and this device cannot reach it.';
     case 'no-vault':
-      return 'This account has no vault yet.';
+      return 'There is no vault here yet.';
     case 'agent-device':
       return "An agent device cannot unlock the vault. It receives only its projects' keys, through pairing.";
     case 'not-signed-in':

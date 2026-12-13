@@ -15,6 +15,11 @@ export interface SessionState {
    * stays so for as long as the app runs.
    */
   keptOnDevice: boolean;
+  /**
+   * The vault syncs through a folder on this computer (UC-56): open with no session and no account, as one kept on the
+   * device, but syncing.
+   */
+  throughFolder: boolean;
   ended: boolean;
   /** Why the session ended; null while it has not. */
   endReason: SessionEndReason | null;
@@ -28,15 +33,27 @@ export interface SessionState {
   signedOut: () => void;
 }
 
-/** Whether the vault is open here: the device is signed in, or keeps the vault on itself (UC-54). */
-export function vaultOpen(state: Pick<SessionState, 'signedIn' | 'keptOnDevice'>): boolean {
-  return state.signedIn || state.keptOnDevice;
+/**
+ * Whether the vault is open here: the device is signed in, keeps the vault on itself (UC-54), or syncs it through a
+ * folder (UC-56).
+ */
+export function vaultOpen(state: Pick<SessionState, 'signedIn' | 'keptOnDevice' | 'throughFolder'>): boolean {
+  return state.signedIn || state.keptOnDevice || state.throughFolder;
 }
 
-export function createSessionStore({ keptOnDevice = false }: { keptOnDevice?: boolean } = {}): StoreApi<SessionState> {
+/** Whether the device has an account to show and sign out of: none on a vault kept on it or synced through a folder. */
+export function hasAccount(state: Pick<SessionState, 'keptOnDevice' | 'throughFolder'>): boolean {
+  return !state.keptOnDevice && !state.throughFolder;
+}
+
+export function createSessionStore({
+  keptOnDevice = false,
+  throughFolder = false,
+}: { keptOnDevice?: boolean; throughFolder?: boolean } = {}): StoreApi<SessionState> {
   return createStore<SessionState>()((set) => ({
     signedIn: false,
     keptOnDevice,
+    throughFolder,
     ended: false,
     endReason: null,
     found(signedIn) {

@@ -7,17 +7,21 @@ import { Field } from './Field';
 import { RegistrationFormView } from './InvitationScreen';
 import { ChallengeForm, CredentialsForm } from './SignInScreen';
 
+/** Where the vault is kept now: this device alone, a server, or a folder on this computer (UC-56). */
+export type MovedFrom = 'device' | 'server' | 'folder' | null;
+
 const TARGETS: readonly { target: MoveTargetChoice; label: string; later: boolean }[] = [
   { target: 'server', label: 'A Mosaic server', later: false },
   { target: 'device', label: 'This device only', later: false },
   { target: 'dropbox', label: 'Dropbox (comes later)', later: true },
   { target: 'onedrive', label: 'OneDrive (comes later)', later: true },
-  { target: 'folder', label: 'A folder (comes later)', later: true },
+  { target: 'folder', label: 'A folder on this computer', later: false },
 ];
 
 /** Step 1: where the vault goes. */
-function ChooseTarget({ store, from }: { store: StoreApi<MoveState>; from: 'device' | 'server' | null }) {
+function ChooseTarget({ store, from }: { store: StoreApi<MoveState>; from: MovedFrom }) {
   const status = useStore(store, (state) => state.status);
+  const folderOffered = useStore(store, (state) => state.folderOffered);
   const choose = useStore(store, (state) => state.choose);
   const close = useStore(store, (state) => state.close);
   const [target, setTarget] = useState<MoveTargetChoice>('server');
@@ -35,7 +39,11 @@ function ChooseTarget({ store, from }: { store: StoreApi<MoveState>; from: 'devi
     >
       <fieldset>
         <legend>Move the vault to</legend>
-        {TARGETS.filter((option) => option.target !== 'device' || from === 'server').map((option) => (
+        {TARGETS.filter(
+          (option) =>
+            (option.target !== 'device' || (from !== 'device' && from !== null)) &&
+            (option.target !== 'folder' || (folderOffered && from !== 'folder')),
+        ).map((option) => (
           <label key={option.target} className="radio">
             <input
               type="radio"
@@ -56,6 +64,31 @@ function ChooseTarget({ store, from }: { store: StoreApi<MoveState>; from: 'devi
         Cancel
       </button>
     </form>
+  );
+}
+
+/** Step 1 for a folder on this computer (UC-56): picked with the system's dialog, apart from the vault folder. */
+function FolderTarget({ store }: { store: StoreApi<MoveState> }) {
+  const status = useStore(store, (state) => state.status);
+  const chooseFolder = useStore(store, (state) => state.chooseFolder);
+  const close = useStore(store, (state) => state.close);
+  if (status.step !== 'folder') {
+    return null;
+  }
+  return (
+    <div>
+      <p>
+        The vault goes, encrypted, into a folder on this computer: the Mosaic CLI, or another app syncing that folder,
+        syncs with this app through it. Pick an empty folder, apart from the vault folder.
+      </p>
+      {status.problem === null ? null : <p role="alert">{status.problem}</p>}
+      <button type="button" disabled={status.picking} onClick={() => void chooseFolder()}>
+        Choose the folder…
+      </button>
+      <button type="button" onClick={close}>
+        Cancel
+      </button>
+    </div>
   );
 }
 
@@ -183,8 +216,8 @@ function Passphrase({ store }: { store: StoreApi<MoveState> }) {
       }}
     >
       <p>
-        On a server, the vault opens with a passphrase. Choose one: it wraps the keys this device has, and nothing is
-        encrypted again.
+        On a server or in a folder, the vault opens with a passphrase. Choose one: it wraps the keys this device has,
+        and nothing is encrypted again.
       </p>
       <Field
         label="Vault passphrase"
@@ -316,7 +349,9 @@ function Outcome({ store }: { store: StoreApi<MoveState> }) {
         <p role="status">
           {status.keeping.kind === 'device'
             ? 'The vault is kept on this device only now.'
-            : `The vault was moved to ${status.keeping.url}.`}
+            : status.keeping.kind === 'folder'
+              ? `The vault was moved to the folder ${status.keeping.path}.`
+              : `The vault was moved to ${status.keeping.url}.`}
         </p>
       );
     case 'cancelled':
@@ -358,15 +393,7 @@ function Outcome({ store }: { store: StoreApi<MoveState> }) {
  * the server checked and signed in to, the passphrase and recovery key for a vault kept on this device, what the move
  * sends, its progress, and how it ended.
  */
-export function MoveVault({
-  store,
-  from,
-  online,
-}: {
-  store: StoreApi<MoveState>;
-  from: 'device' | 'server' | null;
-  online: boolean;
-}) {
+export function MoveVault({ store, from, online }: { store: StoreApi<MoveState>; from: MovedFrom; online: boolean }) {
   const status = useStore(store, (state) => state.status);
   const blocked = useStore(store, (state) => state.blocked);
   const underWay = useStore(store, (state) => state.underWay);
@@ -414,6 +441,7 @@ export function MoveVault({
         </>
       ) : null}
       <ChooseTarget store={store} from={from} />
+      <FolderTarget store={store} />
       <ServerAddress store={store} />
       <Account store={store} />
       <Passphrase store={store} />

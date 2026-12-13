@@ -188,7 +188,9 @@ function RecoverVaultRoute() {
 
 function AddDeviceRoute() {
   const { stores } = useAppContext();
-  return <AddDeviceScreen store={stores.addDevice} />;
+  // Through a folder, an agent device reaches every file there: the screen warns before the code (FR-RM-06).
+  const throughFolder = useStore(stores.session, (state) => state.throughFolder);
+  return <AddDeviceScreen store={stores.addDevice} remoteKind={throughFolder ? 'folder' : 'server'} />;
 }
 
 function PairDeviceRoute() {

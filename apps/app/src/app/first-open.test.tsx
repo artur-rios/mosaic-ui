@@ -30,7 +30,10 @@ describe('askWhereToKeep (UC-54)', () => {
     await user.click(screen.getByRole('button', { name: 'Continue' }));
 
     // Assert
-    expect(await answered).toEqual({ kind: 'server', url: 'https://mosaic-api.example.com' });
+    expect(await answered).toEqual({
+      keeping: { kind: 'server', url: 'https://mosaic-api.example.com' },
+      remoteContents: null,
+    });
     expect(JSON.parse(prefs.values.get('mosaic.keeping') ?? 'null')).toEqual({
       kind: 'server',
       url: 'https://mosaic-api.example.com',
@@ -42,6 +45,7 @@ describe('askWhereToKeep (UC-54)', () => {
 describe('pathAfterAnswer', () => {
   const server: Keeping = { kind: 'server', url: 'https://mosaic-api.example.com' };
   const device: Keeping = { kind: 'device' };
+  const folder: Keeping = { kind: 'folder', path: '/home/ada/Sync' };
 
   it.each([
     [server, '/', '/sign-in'],
@@ -53,4 +57,16 @@ describe('pathAfterAnswer', () => {
     // Act + Assert
     expect(pathAfterAnswer(keeping, opened)).toBe(expected);
   });
+
+  it.each([
+    ['empty', '/', '/vault/new'],
+    ['vault', '/', '/vault/unlock'],
+    ['vault', '/projects', '/projects'],
+  ] as const)(
+    'given a folder holding %s opened at %s, when answered, then opens at %s (UC-56)',
+    (contents, opened, expected) => {
+      // Act + Assert
+      expect(pathAfterAnswer(folder, opened, contents)).toBe(expected);
+    },
+  );
 });

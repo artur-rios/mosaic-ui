@@ -11,6 +11,9 @@ import {
   createRecordStore,
   createServerLiveConnection,
   DeviceManagement,
+  FolderPairing,
+  FolderRemote,
+  folderSelf,
   DeviceSessions,
   DeviceSessionStore,
   LocalDeviceStore,
@@ -90,10 +93,12 @@ import {
 } from '@mosaic/core';
 
 import type { VaultFolderPicker } from '../stores/keeping-store';
+import type { RemoteFolders } from './remote-folders';
 import { AppMovedVault, AppVaultMove, type VaultMoveParts } from './vault-move';
 import type { Updater } from '../stores/update-store';
 import type { BuildConfig } from './build-config';
 import type { PlatformKind } from './detect';
+import { describeDevice } from './device';
 import type { GoogleClients, GoogleIdentity } from './google-identity';
 
 /** How a vault kept on the device names the device itself (UC-54). */
@@ -127,6 +132,8 @@ export interface PlatformAdapters {
    * browser's storage (OPFS).
    */
   vaultFolders?: VaultFolderPicker;
+  /** The folder the vault syncs through (UC-56): the Windows and Linux apps' only (FR-RM-02). */
+  remoteFolders?: RemoteFolders;
   notifier: Notifier;
   /**
    * Where the system shows the events' reminders at their time while the app is closed (UC-41: Android); elsewhere the
@@ -242,11 +249,16 @@ export interface AppServices {
    */
   readonly live: (() => LiveConnection) | null;
   /**
-   * Syncing the vault's items with the configured server (UC-15): the changes saved on the device, encrypted, signed and
-   * uploaded, and the other devices' downloaded, checked and merged. Null without a server, until a folder or a drive
-   * can be the remote (UC-56).
+   * Syncing the vault's items with the configured server or through the folder kept (UC-15, UC-56): the changes saved on
+   * the device, encrypted, signed and uploaded, and the other devices' downloaded, checked and merged. Null without a
+   * remote, and on a vault kept on this device, whose engine never reaches one.
    */
   readonly sync: SyncEngine | null;
+  /**
+   * The folder on this computer the vault syncs through (UC-56): its path, and a watcher of the other programs' changes
+   * in it, which answers what stops it. Null unless the vault is kept through a folder.
+   */
+  readonly remoteFolder: { path: string; watch: (onChange: () => void) => Promise<() => void> } | null;
   /**
    * The vault's notes (UC-18): the vault folder's file tree, creating a note, blank or from a template, and its text. A
    * note syncs as an item, so there are none without a server, until UC-54 lets a vault be kept on the device.
@@ -406,6 +418,8 @@ export interface AppServicesOptions {
   projects?: DeviceProjects;
   /** Waits between a new device's claims (UC-11); tests pass one that does not wait. */
   pairingWait?: (ms: number) => Promise<void>;
+  /** The browser's user agent, which names this device in a folder vault's device list (UC-56). */
+  userAgent?: string;
   /**
    * Makes the live connection to a server's sync hub: SignalR's, or a fake in tests. Given a fetch, it reaches the hub
    * through it by long polling (the installed apps).
@@ -455,6 +469,7 @@ export function createAppServices({
   argon2idLimits,
   projects: deviceProjects,
   pairingWait,
+  userAgent = '',
   liveConnection = serverLiveConnection,
 }: AppServicesOptions): AppServices {
   const keeping: Keeping | null =
@@ -467,6 +482,8 @@ export function createAppServices({
   // A vault kept on this device (UC-54, FR-VK-23): the same items, keys and features as one that syncs, through the same
   // sync engine, which is never started and has no remote, so every change stays on the device.
   const keptOnDevice = keeping?.kind === 'device';
+  // A vault synced through a folder on this computer (UC-56): the same engine, its remote the folder, with no account.
+  const folderPath = keeping?.kind === 'folder' && platform.remoteFolders !== undefined ? keeping.path : null;
   let client: ServerClient | undefined;
   let remote: ServerRemote | undefined;
   let accounts: AccountsClient | undefined;
@@ -479,6 +496,38 @@ export function createAppServices({
   const deviceSessions = once(async () => new DeviceSessionStore(await secureStorage()));
   const deviceKeys = once(async () => loadOrCreateDeviceKeys(await secureStorage()));
   const endedListeners = new Set<(reason: SessionEndReason) => void>();
+  // The folder's files and its remote, this app the device its own identifier names (the folder's device list).
+  let folderFiles: VaultStore | undefined;
+  const folderRemotes = new Map<boolean, FolderRemote>();
+  const folderOf = (path: string): VaultStore => {
+    if (platform.remoteFolders === undefined) {
+      throw new Error('This app syncs through no folder.');
+    }
+    folderFiles ??= platform.remoteFolders.open(path);
+    return folderFiles;
+  };
+  // `expectsVault`: the remote of a device that joined the vault, which reads a folder without it as unreachable (AF-03);
+  // creating the vault in an empty folder uses the other.
+  const folderRemote = (path: string, expectsVault = true): FolderRemote => {
+    let remote = folderRemotes.get(expectsVault);
+    if (remote === undefined) {
+      const identity = describeDevice(platform.kind, userAgent);
+      remote = new FolderRemote(folderOf(path), {
+        program: 'the Mosaic app',
+        expectsVault,
+        self: folderSelf(secureStorage, () => ({ ...identity, client: 'App' })),
+      });
+      folderRemotes.set(expectsVault, remote);
+    }
+    return remote;
+  };
+  // The vault's keys on a device joining a folder vault: it makes its own identifier first, which the folder's device
+  // list names it by once it syncs (FR-RM-04).
+  const folderVaultKeys = async () => {
+    const storage = await secureStorage();
+    await new LocalDeviceStore(storage).ensure();
+    return new VaultKeyStore(storage);
+  };
   const recordStore = once(async () => {
     const store = createRecordStore(await platform.openSqlExecutor());
     await store.migrate();
@@ -544,11 +593,14 @@ export function createAppServices({
   // The vault's sync (UC-15) on the configured server: its records in the device's SQLite, its keys in secure storage.
   // Kept on the device, the same engine keeps the items and numbers the issues, and never asks for a remote.
   const sync =
-    serverUrl === null && !keptOnDevice
+    serverUrl === null && !keptOnDevice && folderPath === null
       ? null
       : new SyncEngine({
           // Authenticated, on the same client: a refused access token is renewed and the request sent again (AF-06).
           remote: () => {
+            if (folderPath !== null) {
+              return folderRemote(folderPath);
+            }
             if (serverUrl === null) {
               throw new VaultKeptOnDeviceError();
             }
@@ -910,6 +962,7 @@ export function createAppServices({
   };
   // Moving the vault, and following a move (UC-55): over the same engine, records and keys. The session on the server
   // left ends with its own access token, never renewed: a renewal that found it ended would take the keys with it.
+  const remoteFolders = platform.remoteFolders;
   const moveParts = (engine: SyncEngine, deviceName: string): VaultMoveParts => ({
     platform: platform.kind,
     keeping,
@@ -921,7 +974,8 @@ export function createAppServices({
     contentKeys: projectKeys,
     limits: argon2idLimits,
     deviceName,
-    currentRemote: serverUrl === null ? null : () => serverRemote(serverUrl),
+    currentRemote:
+      folderPath !== null ? () => folderRemote(folderPath) : serverUrl === null ? null : () => serverRemote(serverUrl),
     endCurrentSession: async () => {
       // Nothing reaches this server again before the app opens anew: no sync, no live connection, and a session found
       // ended there takes nothing with it.
@@ -943,6 +997,17 @@ export function createAppServices({
         .signOut()
         .catch(() => undefined);
     },
+    chooseFolder: remoteFolders?.choose ?? null,
+    folderRemote:
+      remoteFolders === undefined
+        ? null
+        : (path, identifier) => {
+            const identity = describeDevice(platform.kind, userAgent);
+            return new FolderRemote(remoteFolders.open(path), {
+              program: 'the Mosaic app',
+              self: folderSelf(secureStorage, () => ({ ...identity, client: 'App' }), identifier),
+            });
+          },
     removeLocalData: async () => {
       // Removing a moved vault's copy (AF-05) takes the vault folder's files too, on every platform.
       await new RecordStoreSyncItems(await recordStore(), {
@@ -963,6 +1028,14 @@ export function createAppServices({
     platform: platform.kind,
     keeping,
     serverUrl,
+    remoteFolder:
+      folderPath === null || platform.remoteFolders === undefined
+        ? null
+        : {
+            path: folderPath,
+            watch: (onChange) =>
+              platform.remoteFolders?.watch(folderPath, onChange) ?? Promise.resolve(() => undefined),
+          },
     openDeviceVault:
       !keptOnDevice || inbox === null
         ? null
@@ -1028,11 +1101,13 @@ export function createAppServices({
           },
     saveFile: platform.saveFile ?? null,
     deviceManagement:
-      serverUrl === null
-        ? null
-        : () =>
-            // Authenticated, on the same client: the access token is renewed first when it has expired.
-            new DeviceManagement({ remote: () => serverRemote(serverUrl) }),
+      folderPath !== null
+        ? () => new DeviceManagement({ remote: () => folderRemote(folderPath) })
+        : serverUrl === null
+          ? null
+          : () =>
+              // Authenticated, on the same client: the access token is renewed first when it has expired.
+              new DeviceManagement({ remote: () => serverRemote(serverUrl) }),
     signOut: async () =>
       new SignOut({
         storage: await secureStorage(),
@@ -1054,83 +1129,140 @@ export function createAppServices({
               onClosed: deviceKeys.forget,
             }),
     vaultCreation:
-      serverUrl === null
-        ? null
-        : () =>
+      folderPath !== null
+        ? () =>
             new VaultCreation({
-              // Authenticated, on the same client: the access token is renewed first when it has expired.
-              remote: () => serverRemote(serverUrl),
-              keys: async () => new VaultKeyStore(await secureStorage()),
+              // The folder holds no vault yet: the remote that reads an empty folder as empty.
+              remote: () => folderRemote(folderPath, false),
+              keys: folderVaultKeys,
               limits: argon2idLimits,
               sync: syncOrNone,
-            }),
+            })
+        : serverUrl === null
+          ? null
+          : () =>
+              new VaultCreation({
+                // Authenticated, on the same client: the access token is renewed first when it has expired.
+                remote: () => serverRemote(serverUrl),
+                keys: async () => new VaultKeyStore(await secureStorage()),
+                limits: argon2idLimits,
+                sync: syncOrNone,
+              }),
     vaultUnlock:
-      serverUrl === null
-        ? null
-        : () =>
+      folderPath !== null
+        ? () =>
             new VaultUnlock({
-              // Authenticated, on the same client: the access token is renewed first when it has expired.
-              remote: () => serverRemote(serverUrl),
-              keys: async () => new VaultKeyStore(await secureStorage()),
+              // An empty folder says there is no vault there yet, which is created instead.
+              remote: () => folderRemote(folderPath, false),
+              keys: folderVaultKeys,
               sync: syncOrNone,
-            }),
+            })
+        : serverUrl === null
+          ? null
+          : () =>
+              new VaultUnlock({
+                // Authenticated, on the same client: the access token is renewed first when it has expired.
+                remote: () => serverRemote(serverUrl),
+                keys: async () => new VaultKeyStore(await secureStorage()),
+                sync: syncOrNone,
+              }),
     vaultPassphraseChange:
-      serverUrl === null
-        ? null
-        : () =>
+      folderPath !== null
+        ? () =>
             new VaultPassphraseChange({
-              // Authenticated, on the same client: the access token is renewed first when it has expired.
-              remote: () => serverRemote(serverUrl),
+              remote: () => folderRemote(folderPath),
               keys: async () => new VaultKeyStore(await secureStorage()),
               limits: argon2idLimits,
-            }),
+            })
+        : serverUrl === null
+          ? null
+          : () =>
+              new VaultPassphraseChange({
+                // Authenticated, on the same client: the access token is renewed first when it has expired.
+                remote: () => serverRemote(serverUrl),
+                keys: async () => new VaultKeyStore(await secureStorage()),
+                limits: argon2idLimits,
+              }),
     vaultRecovery:
-      serverUrl === null
-        ? null
-        : () =>
+      folderPath !== null
+        ? () =>
             new VaultRecovery({
-              // Authenticated, on the same client: the access token is renewed first when it has expired.
-              remote: () => serverRemote(serverUrl),
-              keys: async () => new VaultKeyStore(await secureStorage()),
+              remote: () => folderRemote(folderPath),
+              keys: folderVaultKeys,
               limits: argon2idLimits,
               sync: syncOrNone,
-            }),
+            })
+        : serverUrl === null
+          ? null
+          : () =>
+              new VaultRecovery({
+                // Authenticated, on the same client: the access token is renewed first when it has expired.
+                remote: () => serverRemote(serverUrl),
+                keys: async () => new VaultKeyStore(await secureStorage()),
+                limits: argon2idLimits,
+                sync: syncOrNone,
+              }),
     addDevice:
-      serverUrl === null
-        ? null
-        : () =>
+      folderPath !== null
+        ? () =>
             new AddDevice({
-              // Authenticated, on the same client: the access token is renewed first when it has expired.
-              host: () => new ServerPairing(serverClient(serverUrl)),
+              // The pairing goes through files in the folder (UC-56): the device list, signed, names the device added.
+              host: () => new FolderPairing(folderOf(folderPath), folderRemote(folderPath)),
               keys: async () => new VaultKeyStore(await secureStorage()),
               projects: deviceProjects,
-            }),
+            })
+        : serverUrl === null
+          ? null
+          : () =>
+              new AddDevice({
+                // Authenticated, on the same client: the access token is renewed first when it has expired.
+                host: () => new ServerPairing(serverClient(serverUrl)),
+                keys: async () => new VaultKeyStore(await secureStorage()),
+                projects: deviceProjects,
+              }),
     joinByPairing:
-      serverUrl === null
-        ? null
-        : () =>
+      folderPath !== null
+        ? () =>
             new JoinByPairing({
-              // The request and the claim are anonymous: this device has no session until the claim answers one.
-              guest: () => new ServerPairing(serverClient(serverUrl)),
+              guest: () => new FolderPairing(folderOf(folderPath), folderRemote(folderPath)),
               deviceKeys,
-              saveSession: async (paired) => {
-                await (await deviceSessions()).save(paired);
+              // A folder answers no session: this device keeps the identifier it made for the request.
+              saveSession: () => Promise.resolve(),
+              saveDeviceId: async (id) => {
+                await new LocalDeviceStore(await secureStorage()).keep(id);
               },
-              // The content keys are read with the session just claimed, before it is kept: nothing is kept unless
-              // every key opens.
-              remoteFor: (paired) =>
-                new ServerRemote(
-                  new ServerClient({
-                    baseUrl: serverUrl,
-                    fetch: platform.fetch,
-                    accessToken: () => Promise.resolve(paired.accessToken),
-                  }),
-                ),
+              remoteFor: () => folderRemote(folderPath),
               vaultKeys: async () => new VaultKeyStore(await secureStorage()),
               agentKeys: async () => new AgentKeyStore(await secureStorage()),
               wait: pairingWait,
               sync: syncOrNone,
-            }),
+            })
+        : serverUrl === null
+          ? null
+          : () =>
+              new JoinByPairing({
+                // The request and the claim are anonymous: this device has no session until the claim answers one.
+                guest: () => new ServerPairing(serverClient(serverUrl)),
+                deviceKeys,
+                saveSession: async (paired) => {
+                  await (await deviceSessions()).save(paired);
+                },
+                // The content keys are read with the session just claimed, before it is kept: nothing is kept unless
+                // every key opens.
+                remoteFor: (paired) =>
+                  new ServerRemote(
+                    new ServerClient({
+                      baseUrl: serverUrl,
+                      fetch: platform.fetch,
+                      // A server's claim answers a session; it is never null here.
+                      accessToken: () => Promise.resolve(paired?.accessToken ?? null),
+                    }),
+                  ),
+                vaultKeys: async () => new VaultKeyStore(await secureStorage()),
+                agentKeys: async () => new AgentKeyStore(await secureStorage()),
+                wait: pairingWait,
+                sync: syncOrNone,
+              }),
     notifier: platform.notifier,
     updater: platform.updater ?? null,
   };
