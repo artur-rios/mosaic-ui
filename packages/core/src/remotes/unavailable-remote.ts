@@ -1,6 +1,15 @@
 import type { DeviceList, RemovedDevice } from '../devices/devices';
 import { NotAvailableYetError } from '../errors';
-import type { ChangeFeed, ItemRevision, Remote, RemoteKind, VaultEnvelopes, WrappedContentKey } from './remote';
+import type {
+  ChangeFeed,
+  ItemRevision,
+  Remote,
+  RemoteKind,
+  RemoteStorage,
+  VaultEnvelopes,
+  VaultMove,
+  WrappedContentKey,
+} from './remote';
 
 /** A remote whose every operation fails as not available yet, naming the use case that brings it. */
 export abstract class UnavailableRemote implements Remote {
@@ -59,6 +68,18 @@ export abstract class UnavailableRemote implements Remote {
   }
 
   removeDevice(): Promise<RemovedDevice> {
+    return this.notYet();
+  }
+
+  getMove(): Promise<VaultMove | null> {
+    return this.notYet();
+  }
+
+  recordMove(): Promise<VaultMove> {
+    return this.notYet();
+  }
+
+  storage(): Promise<RemoteStorage> {
     return this.notYet();
   }
 

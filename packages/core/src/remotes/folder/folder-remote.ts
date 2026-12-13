@@ -17,8 +17,10 @@ import type {
   ItemUpload,
   NewVault,
   Remote,
+  RemoteStorage,
   VaultEnvelope,
   VaultEnvelopes,
+  VaultMove,
   WrappedContentKey,
 } from '../remote';
 import {
@@ -49,6 +51,7 @@ import {
 // devices remove an item once the folder no longer lists it (as for `deleteItem`), since a folder keeps no tombstone.
 
 const ITEMS = 'items';
+const FOLDER_MOVES = 'Moving the vault to or from a folder';
 const FOLDER_DEVICES = "Managing a folder vault's devices";
 const ENVELOPES = 'vault/envelopes';
 const PURGED = 'vault/purged';
@@ -243,6 +246,20 @@ export class FolderRemote implements Remote {
   /** Removing a device from the signed device list, and replacing its keys, come with UC-56. */
   removeDevice(): Promise<RemovedDevice> {
     return Promise.reject(new NotAvailableYetError(FOLDER_DEVICES, 'UC-56'));
+  }
+
+  // Moving a vault to or from a folder (UC-55) comes with the folder remote's own device list (UC-56).
+
+  getMove(): Promise<VaultMove | null> {
+    return Promise.reject(new NotAvailableYetError(FOLDER_MOVES, 'UC-56'));
+  }
+
+  recordMove(): Promise<VaultMove> {
+    return Promise.reject(new NotAvailableYetError(FOLDER_MOVES, 'UC-56'));
+  }
+
+  storage(): Promise<RemoteStorage> {
+    return Promise.reject(new NotAvailableYetError(FOLDER_MOVES, 'UC-56'));
   }
 
   /**

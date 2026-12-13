@@ -1,4 +1,11 @@
-import type { AccountDevice, DeviceList, KeysDue, RemovedDevice, RemovedSigner } from '../devices/devices';
+import {
+  formerSigner,
+  type AccountDevice,
+  type DeviceList,
+  type KeysDue,
+  type RemovedDevice,
+  type RemovedSigner,
+} from '../devices/devices';
 import { CurrentDeviceRemovalError, DeviceNotFoundError } from '../devices/errors';
 import { sameBytes } from '../encoding';
 import {
@@ -7,6 +14,8 @@ import {
   RemoteItemDeletedError,
   RemoteItemNotTrashedError,
   RemoteVaultExistsError,
+  VaultMovedElsewhereError,
+  VaultMovedError,
 } from '../remotes/errors';
 import type {
   ChangeFeed,
@@ -15,13 +24,25 @@ import type {
   NewVault,
   Remote,
   RemoteKind,
+  RemoteStorage,
   VaultEnvelope,
   VaultEnvelopes,
+  VaultMove,
+  VaultMoveTarget,
   WrappedContentKey,
 } from '../remotes/remote';
 import { VaultNotFoundError } from '../vault/errors';
 
 type RemoteMethod = Exclude<keyof Remote, 'kind'>;
+
+/** What a moved vault's remote answers with the move (UC-55 step 5): the feed and every write. */
+const MOVED_REFUSES: readonly RemoteMethod[] = [
+  'listChanges',
+  'putItem',
+  'deleteItem',
+  'putContentKey',
+  'replacePassphraseEnvelope',
+];
 
 export interface RecordedCall {
   method: RemoteMethod;
@@ -66,7 +87,13 @@ export class MemoryRemote implements Remote {
   private readonly devices: AccountDevice[] = [];
   private keysDue: KeysDue = { vaultKey: false, contentKeyIds: [] };
   private readonly removedSigners: RemovedSigner[] = [];
+  private formerDevices: RemovedSigner[] = [];
+  private move: VaultMove | null = null;
   private sequence = 0;
+  /** What the account stores here and its limits (UC-55 AF-03): set it to hold the account to a quota. */
+  quota: Omit<RemoteStorage, 'storedBytes'> = { quotaBytes: null, itemBytes: null };
+  /** The device that records a move (UC-55): its identifier and name, as the server knows them from its session. */
+  mover = { id: 'mover', name: 'This device' };
 
   constructor(readonly kind: RemoteKind = 'server') {}
 
@@ -161,6 +188,9 @@ export class MemoryRemote implements Remote {
       for (const key of vault.contentKeys) {
         this.keys.set(key.keyId, copyKey(key));
       }
+      this.formerDevices = (vault.formerDevices ?? []).map((device) =>
+        formerSigner({ ...device, signingPublicKey: device.signingPublicKey.slice() }),
+      );
     });
   }
 
@@ -211,7 +241,7 @@ export class MemoryRemote implements Remote {
     return this.call('listDevices', [], () => ({
       devices: this.devices.map((device) => ({ ...device })),
       keysDue: { vaultKey: this.keysDue.vaultKey, contentKeyIds: [...this.keysDue.contentKeyIds] },
-      removedSigners: this.removedSigners.map((signer) => ({ ...signer })),
+      removedSigners: [...this.removedSigners, ...this.formerDevices].map((signer) => ({ ...signer })),
     }));
   }
 
@@ -243,8 +273,55 @@ export class MemoryRemote implements Remote {
     });
   }
 
+  getMove(): Promise<VaultMove | null> {
+    return this.call('getMove', [], () => (this.move === null ? null : { ...this.move }));
+  }
+
+  /** Records the move as the server does (UC-55 step 4): once, the same again answering the record that stands. */
+  recordMove(target: VaultMoveTarget): Promise<VaultMove> {
+    return this.call('recordMove', [target], () => {
+      if (this.move !== null) {
+        if (this.move.kind !== target.kind || this.move.address !== target.address) {
+          throw new VaultMovedElsewhereError({ ...this.move });
+        }
+        return { ...this.move };
+      }
+      if (this.envelopes === null) {
+        throw new VaultNotFoundError();
+      }
+      this.move = { ...target, movedAt: new Date(0), deviceId: this.mover.id, deviceName: this.mover.name };
+      return { ...this.move };
+    });
+  }
+
+  storage(): Promise<RemoteStorage> {
+    return this.call('storage', [], () => ({
+      storedBytes: [...this.items.values()].reduce((sum, { item }) => sum + item.content.length, 0),
+      ...this.quota,
+    }));
+  }
+
+  /** The vault's move, as recorded (UC-55); null while it was not. */
+  get moved(): VaultMove | null {
+    return this.move;
+  }
+
+  /** Whether the vault holds envelopes: it was created here. */
+  get hasVault(): boolean {
+    return this.envelopes !== null;
+  }
+
+  /** How many items it holds now, out of the Trash or in it. */
+  get itemCount(): number {
+    return this.items.size;
+  }
+
   private call<T>(method: RemoteMethod, args: unknown[], work: () => T): Promise<T> {
     this.calls.push({ method, args });
+    // Moved (UC-55 step 5): as the server, every sync and write answers the move; reads stay served.
+    if (this.move !== null && MOVED_REFUSES.includes(method)) {
+      return Promise.reject(new VaultMovedError({ ...this.move }));
+    }
     const failure = this.failures.get(method)?.shift();
     return new Promise((resolve) => {
       if (failure !== undefined) {

@@ -6,7 +6,7 @@
 // remote keeps the vault's keys its own way: the server in its tables (System Requirements Document §5.3), a folder or
 // a drive as files (§4.15); the vault code above never knows which.
 
-import type { DeviceList, RemovedDevice } from '../devices/devices';
+import type { DeviceKind, DeviceList, RemovedDevice } from '../devices/devices';
 
 export type RemoteKind = 'server' | 'folder' | 'dropbox' | 'onedrive';
 
@@ -99,11 +99,50 @@ export interface WrappedContentKey {
   wrappedKey: Uint8Array;
 }
 
+/**
+ * A device of the remote a vault was moved from (UC-55 step 2): its identifier there, its kind, its name (null for one
+ * that remote no longer listed) and its signing key, which still checks the history entries and comments it signed.
+ */
+export interface FormerDevice {
+  id: string;
+  kind: DeviceKind;
+  name: string | null;
+  signingPublicKey: Uint8Array;
+}
+
 /** A vault's keys as its creation stores them (UC-09 step 4): both envelopes and the first content keys. */
 export interface NewVault {
   envelopes: VaultEnvelopes;
   /** The personal content key, the only one of kind Personal, and one per project, each wrapped by the vault key. */
   contentKeys: WrappedContentKey[];
+  /** The devices of the remote the vault is moved from (UC-55 step 2); none for a vault made here. */
+  formerDevices?: FormerDevice[];
+}
+
+/** Where a vault was moved (UC-55): another Mosaic server, a device of its own, or a folder or drive (UC-56 to UC-58). */
+export type VaultMoveKind = 'Server' | 'Device' | 'Folder' | 'Dropbox' | 'OneDrive';
+
+export const VAULT_MOVE_KINDS: readonly VaultMoveKind[] = ['Server', 'Device', 'Folder', 'Dropbox', 'OneDrive'];
+
+export interface VaultMoveTarget {
+  kind: VaultMoveKind;
+  /** A server's address; null for a device. */
+  address: string | null;
+}
+
+/** A vault's move as the remote it left records it (UC-55 step 4): where, when, and by which device. */
+export interface VaultMove extends VaultMoveTarget {
+  movedAt: Date;
+  deviceId: string;
+  /** The name of the device that moved it, which a move to a device shows (AF-05). */
+  deviceName: string;
+}
+
+/** What the account stores on the remote, its quota, and the largest item it takes (UC-55 AF-03); null: no limit. */
+export interface RemoteStorage {
+  storedBytes: number;
+  quotaBytes: number | null;
+  itemBytes: number | null;
 }
 
 export interface Remote {
@@ -169,4 +208,17 @@ export interface Remote {
    * have (AF-02), AgentDeviceRefusedError when an agent device asks (AF-04), TooManyAttemptsError past the limit.
    */
   removeDevice(deviceId: string): Promise<RemovedDevice>;
+
+  /**
+   * Where the vault was moved (UC-55 step 5), or null while it was not. Once it was, every sync and write of the remote
+   * fails with VaultMovedError.
+   */
+  getMove(): Promise<VaultMove | null>;
+  /**
+   * Records that this device moved the vault to `target` (UC-55 step 4): the same move again answers the record that
+   * stands; another one fails with VaultMovedElsewhereError. The remote keeps what it holds.
+   */
+  recordMove(target: VaultMoveTarget): Promise<VaultMove>;
+  /** What the account stores here and the limits it is held to (UC-55 AF-03). */
+  storage(): Promise<RemoteStorage>;
 }

@@ -5,7 +5,9 @@ import {
   RemoteTimeoutError,
   RemoteUnauthorizedError,
   RemoteUnavailableError,
+  VaultMovedError,
 } from '../errors';
+import { movedIn } from './server-move';
 
 export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
 
@@ -141,6 +143,11 @@ export class ServerClient {
 
     const text = new TextDecoder().decode(answer.body);
     if (answer.status < 200 || answer.status >= 300) {
+      // The vault was moved (UC-55 step 5): every sync and write of this server answers so.
+      const moved = movedIn(answer.status, text);
+      if (moved !== null) {
+        throw new VaultMovedError(moved);
+      }
       throw new RemoteRefusedError(
         answer.status,
         serverErrors(text),

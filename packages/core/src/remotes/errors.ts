@@ -1,3 +1,4 @@
+import type { VaultMove } from './remote';
 import { MosaicError } from '../errors';
 
 // What a remote answers when it does not do what was asked. A message never quotes a request or a response:
@@ -160,5 +161,28 @@ export class SubscriptionRequiredError extends MosaicError {
       'Syncing through this server needs an active subscription: changes stay on this device.',
     );
     this.paymentsEnabled = paymentsEnabled;
+  }
+}
+
+/**
+ * The vault was moved to another remote (UC-55 step 5): this one takes no change and answers no feed any more. The
+ * device stops syncing here, keeps its data, and connects to where `move` says.
+ */
+export class VaultMovedError extends MosaicError {
+  readonly move: VaultMove;
+
+  constructor(move: VaultMove) {
+    super('vault-moved', 'The vault was moved to another remote.');
+    this.move = move;
+  }
+}
+
+/** Another move of the vault was recorded already (UC-55): a vault moves from a remote once. */
+export class VaultMovedElsewhereError extends MosaicError {
+  readonly move: VaultMove;
+
+  constructor(move: VaultMove) {
+    super('vault-moved-elsewhere', 'The vault was already moved to another remote.');
+    this.move = move;
   }
 }
