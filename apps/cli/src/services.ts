@@ -91,6 +91,16 @@ export type GoogleSignInSource = (nonce: string, show: (url: string) => void) =>
 /** The environment variable that names the server instead of the build's default. */
 export const SERVER_URL_OVERRIDE = 'MOSAIC_CLI_SERVER_URL';
 
+/** A Mosaic server other than this CLI's, which the vault is moved to (UC-55): its endpoints, as the move reaches them. */
+export interface OtherServer {
+  /** Its sign-in and session endpoints: anonymous. */
+  accounts: () => SignInAccounts & SessionAccounts;
+  /** Its endpoints that carry a session there. */
+  signedIn: (session: SessionTokens) => SignedInAccounts;
+  /** It as the vault's remote, its requests carrying a session there. */
+  vaultRemote: (session: SessionTokens) => Remote;
+}
+
 /** What the commands reach the platform through, so their tests can stand in for it. */
 export interface Services {
   readonly version: string;
@@ -128,6 +138,8 @@ export interface Services {
    * `session`; null when there is no server.
    */
   readonly pairingHost: ((session: SessionTokens) => PairingHost) | null;
+  /** The Mosaic server at an address checked first (UC-55): the one a vault is moved to. */
+  readonly serverAt: (address: string) => OtherServer;
   /** The projects on this device, which an agent device is paired with: none until projects exist (M-04). */
   readonly projects: DeviceProjects;
   /** The server's pairing endpoints as a new device reaches them (UC-11): anonymous. Null when there is no server. */
@@ -232,6 +244,15 @@ export function createNodeServices(options: NodeServicesOptions): Services {
     signedIn: serverUrl === null ? null : (session) => new AccountsClient(authenticated(serverUrl, session)),
     vaultRemote: serverUrl === null ? null : (session) => new ServerRemote(authenticated(serverUrl, session)),
     pairingHost: serverUrl === null ? null : (session) => new ServerPairing(authenticated(serverUrl, session)),
+    serverAt: (address) => {
+      let anonymous: AccountsClient | undefined;
+      return {
+        accounts: () =>
+          (anonymous ??= new AccountsClient(new ServerClient({ baseUrl: address, fetch: options.fetch }))),
+        signedIn: (session) => new AccountsClient(authenticated(address, session)),
+        vaultRemote: (session) => new ServerRemote(authenticated(address, session)),
+      };
+    },
     projects: noProjects,
     pairingGuest:
       serverUrl === null
