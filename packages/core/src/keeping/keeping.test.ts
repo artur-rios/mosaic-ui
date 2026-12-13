@@ -41,16 +41,22 @@ describe('parseKeeping', () => {
     expect(parsed).toEqual({ kind: 'folder', path: '/home/ada/Sync/Mosaic' });
   });
 
-  it.each([null, '', 'not json', '{"kind":"folder"}', '{"kind":"folder","path":" "}', '{"kind":"server"}', '{"kind":"server","url":""}', '[]'])(
-    'given %j, when parsed, then answers null: the question is asked',
-    (stored) => {
-      // Act
-      const parsed = parseKeeping(stored);
+  it.each([
+    null,
+    '',
+    'not json',
+    '{"kind":"folder"}',
+    '{"kind":"folder","path":" "}',
+    '{"kind":"server"}',
+    '{"kind":"server","url":""}',
+    '[]',
+  ])('given %j, when parsed, then answers null: the question is asked', (stored) => {
+    // Act
+    const parsed = parseKeeping(stored);
 
-      // Assert
-      expect(parsed).toBeNull();
-    },
-  );
+    // Assert
+    expect(parsed).toBeNull();
+  });
 });
 
 describe('keepingOfExistingInstall', () => {
