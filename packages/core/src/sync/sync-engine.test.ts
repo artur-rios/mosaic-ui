@@ -799,6 +799,31 @@ describe('SyncEngine', () => {
     await phone.engine.stop();
   });
 
+  it('given a started engine, when its remote folder changes under it, then it syncs and stops listening once stopped', async () => {
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const phone = await device(shared, 'Phone');
+    const handlers = new Set<() => void>();
+    phone.engine.start({
+      onRemoteChanged: (handler) => {
+        handlers.add(handler);
+        return () => handlers.delete(handler);
+      },
+    });
+    await laptop.engine.save(note('Watched', 'changed'));
+    await laptop.engine.sync();
+
+    for (const handler of handlers) {
+      handler();
+    }
+
+    await vi.waitFor(async () => {
+      expect(await phone.items.all()).toHaveLength(1);
+    });
+    await phone.engine.stop();
+    expect(handlers.size).toBe(0);
+  });
+
   it('given a started engine, when a change is saved, then it is uploaded without being asked', async () => {
     const shared = await vault();
     const laptop = await device(shared, 'Laptop');

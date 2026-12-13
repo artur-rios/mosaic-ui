@@ -389,6 +389,11 @@ export interface SyncTriggers {
   live?: LiveConnection | null;
   /** Registers a handler for the network coming back (the browser's `online` event); answers what unregisters it. */
   onOnline?: (handler: () => void) => Unsubscribe;
+  /**
+   * Registers a handler for the remote changing under the device: a folder remote's watcher (UC-56), which has no live
+   * connection to announce other programs' changes; answers what unregisters it.
+   */
+  onRemoteChanged?: (handler: () => void) => Unsubscribe;
 }
 
 export const DEFAULT_SYNC_RETRY_MS = 30_000;
@@ -1051,7 +1056,7 @@ export class SyncEngine {
       return;
     }
     this.started = true;
-    const { live, onOnline } = triggers;
+    const { live, onOnline, onRemoteChanged } = triggers;
     if (live !== undefined && live !== null) {
       this.triggers.push(
         live.on('ItemsChanged', () => {
@@ -1071,6 +1076,13 @@ export class SyncEngine {
     if (onOnline !== undefined) {
       this.triggers.push(
         onOnline(() => {
+          this.syncSoon();
+        }),
+      );
+    }
+    if (onRemoteChanged !== undefined) {
+      this.triggers.push(
+        onRemoteChanged(() => {
           this.syncSoon();
         }),
       );
