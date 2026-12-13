@@ -79,10 +79,30 @@ test('given a renewal token the CLI already used, when it is presented again, th
   expect(lastError(after.stderr)).toMatchObject({ error: { code: 'not-signed-in' } });
 });
 
-test('given a CLI that never signed in, when it renews, then it says to sign in first and exits 7', async () => {
+test('given a CLI never set up, when it renews, then it says to run mosaic init first and exits 9 (UC-54)', async () => {
   // Arrange
   const home = await folders.make();
   const env = { MOSAIC_CLI_DATA_DIR: join(home, 'data'), MOSAIC_CLI_KEY_FILE: '1', MOSAIC_CLI_SERVER_URL: WEB_ORIGIN };
+
+  // Act
+  const result = await mosaic(['session', 'renew', '--json'], home, { env });
+
+  // Assert
+  expect(result.exitCode).toBe(9);
+  expect(lastError(result.stderr)).toEqual({
+    error: {
+      code: 'no-vault',
+      message: 'There is no vault on this computer yet: run `mosaic init` to choose where to keep the data.',
+    },
+  });
+});
+
+test('given a CLI that keeps the server but never signed in, when it renews, then it says to sign in first and exits 7', async () => {
+  // Arrange
+  const home = await folders.make();
+  const env = { MOSAIC_CLI_DATA_DIR: join(home, 'data'), MOSAIC_CLI_KEY_FILE: '1', MOSAIC_CLI_SERVER_URL: WEB_ORIGIN };
+  const init = await mosaic(['init', '--keep', 'server', '--json', '--no-input'], home, { env });
+  expect(init.exitCode).toBe(0);
 
   // Act
   const result = await mosaic(['session', 'renew', '--json'], home, { env });
