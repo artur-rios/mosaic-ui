@@ -473,6 +473,8 @@ export function createAppServices({
   let session: DeviceSessions | undefined;
   let liveSignOut: LiveSignOut | undefined;
   let live: LiveConnection | undefined;
+  // The vault left this server (UC-55): set once the move or its follow-up ends the session there.
+  let leaving = false;
   const secureStorage = once(() => platform.openSecureStorage());
   const deviceSessions = once(async () => new DeviceSessionStore(await secureStorage()));
   const deviceKeys = once(async () => loadOrCreateDeviceKeys(await secureStorage()));
@@ -841,21 +843,34 @@ export function createAppServices({
     session ??= new DeviceSessions({
       store: {
         load: async () => (await deviceSessions()).load(),
+        // Once the vault left this server (UC-55), the store holds the new server's session: nothing of this one
+        // replaces or removes it.
         save: async (renewed) => {
-          await (await deviceSessions()).save(renewed);
+          if (!leaving) {
+            await (await deviceSessions()).save(renewed);
+          }
         },
         clear: async () => {
-          await (await deviceSessions()).clear();
+          if (!leaving) {
+            await (await deviceSessions()).clear();
+          }
         },
       },
       renew: (renewalToken) => accountsOf(baseUrl).renewSession(renewalToken),
       lock: platform.sessionLock,
       // An ended session leaves nothing of the account behind (UC-08 step 5): the keys and details go as at sign-out.
+      // Once the vault left this server (UC-55), its session ending removes nothing: the keys go on with the vault.
       forget: async () => {
+        if (leaving) {
+          return;
+        }
         await removeDeviceData(await secureStorage(), { localData });
         deviceKeys.forget();
       },
       onEnded: (reason) => {
+        if (leaving) {
+          return;
+        }
         for (const listener of [...endedListeners]) {
           listener(reason);
         }
@@ -909,6 +924,12 @@ export function createAppServices({
     deviceName,
     currentRemote: serverUrl === null ? null : () => serverRemote(serverUrl),
     endCurrentSession: async () => {
+      // Nothing reaches this server again before the app opens anew: no sync, no live connection, and a session found
+      // ended there takes nothing with it.
+      leaving = true;
+      await engine.stop().catch(() => undefined);
+      await liveSignOut?.stop().catch(() => undefined);
+      await live?.stop().catch(() => undefined);
       const held = await (await deviceSessions()).load();
       if (serverUrl === null || held === null) {
         return;

@@ -351,6 +351,8 @@ export class AppMovedVault {
 
   /** AF-05, keep a copy: the vault is this device's own now, kept on it alone. */
   async keepCopy(): Promise<'kept-copy'> {
+    // The session on the server left is of no use any more: it ends there, the keys and the data staying here.
+    await this.parts.endCurrentSession().catch(() => undefined);
     await keepMovedVaultCopy(
       this.parts.sync,
       await this.parts.secureStorage(),
@@ -361,6 +363,7 @@ export class AppMovedVault {
 
   /** AF-05, remove (confirmed): the vault's records, files and keys leave this device. */
   async remove(): Promise<'removed'> {
+    await this.parts.endCurrentSession().catch(() => undefined);
     await this.parts.removeLocalData();
     await new MovedVaultRecord(await this.parts.recordStore()).clear();
     return 'removed';
