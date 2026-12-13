@@ -235,3 +235,12 @@ export interface Remote {
    */
   purgeExpiredTrash?(now: Date): Promise<string[] | null>;
 }
+
+/**
+ * A revision's number, which orders an item's revisions (FR-SY-24): a server's revision is its number; a folder's or a
+ * drive's starts with it, before a dash and random hex (UC-56). NaN for any other.
+ */
+export function revisionNumber(revision: string): number {
+  const dash = revision.indexOf('-');
+  return Number(dash === -1 ? revision : revision.slice(0, dash));
+}

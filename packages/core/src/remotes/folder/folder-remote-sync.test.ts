@@ -105,7 +105,7 @@ describe('FolderRemote syncing two programs (UC-56)', () => {
     // Assert
     const paths = (await files.list()).map((entry) => entry.path);
     for (const path of paths) {
-      expect(path).toMatch(/^(items\/[0-9a-f]{32}|keys\/[A-Za-z0-9-]+|vault\/(envelopes|devices))$/u);
+      expect(path).toMatch(/^(items\/[1-9][0-9]*-[0-9a-f]{32}|keys\/[A-Za-z0-9-]+|vault\/(envelopes|devices))$/u);
     }
     expect(paths).toContain('vault/devices');
   });
@@ -312,7 +312,7 @@ describe('FolderRemote syncing two programs (UC-56)', () => {
     const { app, files } = await twoPrograms();
     const first = await app.putItem({ ...upload, trashedAt: START });
     await files.write(
-      'items/00000000000000000000000000000002',
+      'items/2-00000000000000000000000000000002',
       encodeItemFile({ ...upload, baseRevision: first, trashedAt: START }),
     );
 
@@ -329,10 +329,10 @@ describe('FolderRemote syncing two programs (UC-56)', () => {
     // Arrange
     const { app, files } = await twoPrograms();
     const first = await app.putItem(upload);
-    await files.write('items/00000000000000000000000000000002', encodeItemFile({ ...upload, baseRevision: first }));
+    await files.write('items/2-00000000000000000000000000000002', encodeItemFile({ ...upload, baseRevision: first }));
 
     // Act
-    const third = await app.putItem({ ...upload, baseRevision: '00000000000000000000000000000002' });
+    const third = await app.putItem({ ...upload, baseRevision: '2-00000000000000000000000000000002' });
 
     // Assert
     expect((await files.list('items')).map((entry) => entry.path)).toEqual([`items/${third}`]);

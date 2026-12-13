@@ -69,6 +69,8 @@ export interface LocalItemState {
   itemId: string;
   kind: string;
   name: string;
+  /** The remote's revision this device last synced; null for an item never uploaded. */
+  revision: string | null;
   pending: boolean;
   rejection: DownloadRejection | null;
   failure: UploadFailure | null;
@@ -155,6 +157,7 @@ function stateOf(row: Row): LocalItemState {
     itemId: row.itemId,
     kind: row.kind,
     name: row.name,
+    revision: row.revision,
     pending: row.pending === 1,
     rejection: row.rejection as DownloadRejection | null,
     failure: row.failure as UploadFailure | null,

@@ -157,11 +157,11 @@ describe('checkRevision (AF-08)', () => {
     it('given a folder revision it left current, when checked, then it is accepted; another of its revisions is rejected (UC-56)', async () => {
       const removed = await device('Full');
       const laptop = await device('Full');
-      const signer = { ...removedSigner(removed, -1), revisions: ['0123456789abcdef0123456789abcdef'] };
+      const signer = { ...removedSigner(removed, -1), revisions: ['3-0123456789abcdef0123456789abcdef'] };
 
       expect(
         await checkRevision(
-          await revision(removed, { revision: '0123456789abcdef0123456789abcdef' }),
+          await revision(removed, { revision: '3-0123456789abcdef0123456789abcdef' }),
           [laptop.listed],
           false,
           [signer],
@@ -169,7 +169,7 @@ describe('checkRevision (AF-08)', () => {
       ).toBeNull();
       expect(
         await checkRevision(
-          await revision(removed, { revision: 'fedcba9876543210fedcba9876543210' }),
+          await revision(removed, { revision: '4-fedcba9876543210fedcba9876543210' }),
           [laptop.listed],
           false,
           [signer],

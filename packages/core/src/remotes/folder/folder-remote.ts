@@ -42,6 +42,7 @@ import type {
   VaultMoveTarget,
   WrappedContentKey,
 } from '../remote';
+import { revisionNumber } from '../remote';
 import { DeviceListUntrustedError, openDeviceList, signDeviceList, type FolderDeviceList } from './folder-devices';
 import {
   decodeContentKeyFile,
@@ -63,7 +64,7 @@ import { FolderLock } from './folder-lock';
 // VaultStore rooted at that folder, whose writes are atomic (a temporary file, then a rename), so a reader never sees half
 // a file. Layout 1, every JSON file carrying `"format": 1`:
 //
-//   items/<random>    one file per item revision, named by 128 random bits: the revision's name (folder-files.ts)
+//   items/<n>-<random> one file per item revision: its number, one above its base's, and 128 random bits (folder-files.ts)
 //   keys/<key id>     each content key: its kind and the key wrapped by the vault key
 //   vault/envelopes   the passphrase and recovery envelopes: the folder holds a vault while it is there
 //   vault/devices     the signed device list (folder-devices.ts)
@@ -86,7 +87,7 @@ const DEVICES = 'vault/devices';
 const MOVED = 'vault/moved';
 const KEYS = 'keys';
 const IDENTIFIER = /^[A-Za-z0-9-]{1,64}$/u;
-const REVISION = /^[0-9a-f]{32}$/u;
+const REVISION = /^[1-9][0-9]{0,14}-[0-9a-f]{32}$/u;
 
 /** How many times a listing is read again when a file went while it was read (another program's upload). */
 const LISTING_ATTEMPTS = 5;
@@ -128,8 +129,13 @@ export interface FolderRemoteOptions {
   expectsVault?: boolean;
 }
 
-function randomRevision(): string {
-  return toHex(globalThis.crypto.getRandomValues(new Uint8Array(16)));
+/**
+ * A new revision's name: its number, one above its base's (1 for a new item), so that a device refuses an older one as
+ * a rollback as it does from a server (FR-SY-24), then 128 random bits, so that two uploads never share a name.
+ */
+function newRevision(base: string | null): string {
+  const number = base === null ? 1 : revisionNumber(base) + 1;
+  return `${number}-${toHex(globalThis.crypto.getRandomValues(new Uint8Array(16)))}`;
 }
 
 function keyPath(keyId: string): string {
@@ -250,7 +256,7 @@ export class FolderRemote implements Remote {
         if (upload.baseRevision !== now) {
           throw new RemoteConflictError(now);
         }
-        const revision = randomRevision();
+        const revision = newRevision(upload.baseRevision);
         await this.files.write(`${ITEMS}/${revision}`, encodeItemFile(upload));
         for (const older of files.get(upload.itemId) ?? []) {
           await this.files.delete(`${ITEMS}/${older}`);
@@ -606,8 +612,8 @@ export class FolderRemote implements Remote {
   /**
    * Every item's current revision, read whole: a file that goes while the listing is read (another program's upload
    * replacing it) makes it read again, so an item is never missing from it for being rewritten meanwhile. An upload
-   * interrupted between writing its file and removing the one it replaced leaves two files for one item: the one based
-   * on the other wins, or else the later one.
+   * interrupted between writing its file and removing the one it replaced leaves two files for one item: the one
+   * numbered higher wins, or else the later one.
    */
   private async listing(): Promise<Listing> {
     for (let attempt = 1; ; attempt += 1) {
@@ -632,8 +638,8 @@ export class FolderRemote implements Remote {
         const other = current.get(listed.itemId);
         const replaces =
           other === undefined ||
-          listed.baseRevision === other.revision ||
-          (other.baseRevision !== listed.revision && listed.modifiedAt > other.modifiedAt);
+          revisionNumber(listed.revision) > revisionNumber(other.revision) ||
+          (revisionNumber(listed.revision) === revisionNumber(other.revision) && listed.modifiedAt > other.modifiedAt);
         if (replaces) {
           current.set(listed.itemId, listed);
         }

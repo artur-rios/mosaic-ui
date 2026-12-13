@@ -163,7 +163,7 @@ describe.each<[string, (store: RecordStore) => SyncItems]>([
     expect(await items.countPending()).toBe(1);
   });
 
-  it('given items, when their states are asked for, then answers each without its body, by change', async () => {
+  it('given items, when their states are asked for, then answers each without its body, with its revision, by change', async () => {
     // Arrange
     const items = make(store);
     await items.put({ ...ITEM, pending: false, rejection: 'bad-signature' });
@@ -185,6 +185,7 @@ describe.each<[string, (store: RecordStore) => SyncItems]>([
         itemId: ITEM.itemId,
         kind: 'note',
         name: 'Groceries',
+        revision: ITEM.revision,
         pending: false,
         rejection: 'bad-signature',
         failure: null,
@@ -193,6 +194,7 @@ describe.each<[string, (store: RecordStore) => SyncItems]>([
         itemId: 'b2222222-0000-4000-8000-000000000000',
         kind: 'record',
         name: 'Settings',
+        revision: ITEM.revision,
         pending: true,
         rejection: null,
         failure: 'quota-exceeded',

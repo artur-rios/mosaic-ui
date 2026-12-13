@@ -10,7 +10,7 @@ import {
   WORK_ITEM_KIND,
 } from '../projects/project-records';
 import { readFieldRecord } from './field-merge';
-import type { ItemRevision } from '../remotes/remote';
+import { revisionNumber, type ItemRevision } from '../remotes/remote';
 import { verifyRevision } from './revision-signature';
 
 /**
@@ -87,7 +87,7 @@ export async function checkRevision(
   }
   if (
     signer.removedAtRevision !== null &&
-    !(Number(revision.revision) <= signer.removedAtRevision) &&
+    !(revisionNumber(revision.revision) <= signer.removedAtRevision) &&
     signer.revisions?.includes(revision.revision) !== true
   ) {
     return 'removed-device';
