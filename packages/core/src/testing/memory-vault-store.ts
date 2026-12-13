@@ -104,6 +104,21 @@ export class MemoryVaultStore implements VaultStore {
     });
   }
 
+  create(path: string, content: Uint8Array): Promise<boolean> {
+    return settle(() => {
+      assertVaultPath(path);
+      if (this.files.has(path)) {
+        return false;
+      }
+      if (!this.canHoldFile(path)) {
+        throw new VaultPathTakenError();
+      }
+      this.addFolders(path);
+      this.files.set(path, { content: content.slice(), modifiedAt: this.clock.now() });
+      return true;
+    });
+  }
+
   list(folder?: string): Promise<VaultEntry[]> {
     return settle(() => {
       if (folder !== undefined) {

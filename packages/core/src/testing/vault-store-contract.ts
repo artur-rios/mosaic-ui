@@ -394,6 +394,54 @@ export function describeVaultStoreContract(
       });
     }
 
+    it('given no file at a path, when created, then answers true and holds its bytes, its folders made', async () => {
+      // Arrange
+      const store = await create();
+      if (store.create === undefined) {
+        return;
+      }
+
+      // Act
+      const created = await store.create('vault/lock', encoder.encode('mine'));
+
+      // Assert
+      expect(created).toBe(true);
+      expect(decoder.decode(await store.read('vault/lock'))).toBe('mine');
+    });
+
+    it('given a file at a path, when created, then answers false and keeps the file (UC-56: the folder lock)', async () => {
+      // Arrange
+      const store = await create();
+      if (store.create === undefined) {
+        return;
+      }
+      await store.write('vault/lock', encoder.encode('theirs'));
+
+      // Act
+      const created = await store.create('vault/lock', encoder.encode('mine'));
+
+      // Assert
+      expect(created).toBe(false);
+      expect(decoder.decode(await store.read('vault/lock'))).toBe('theirs');
+    });
+
+    it('given a file created and deleted, when created again, then answers true', async () => {
+      // Arrange
+      const store = await create();
+      if (store.create === undefined) {
+        return;
+      }
+      await store.create('vault/lock', encoder.encode('first'));
+      await store.delete('vault/lock');
+
+      // Act
+      const created = await store.create('vault/lock', encoder.encode('second'));
+
+      // Assert
+      expect(created).toBe(true);
+      expect(decoder.decode(await store.read('vault/lock'))).toBe('second');
+    });
+
     it.each([
       ['read', (store: VaultStore) => store.read('../outside.md')],
       ['write', (store: VaultStore) => store.write('../outside.md', new Uint8Array())],

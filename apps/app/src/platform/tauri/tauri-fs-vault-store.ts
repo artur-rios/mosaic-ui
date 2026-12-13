@@ -119,6 +119,31 @@ export class TauriFsVaultStore implements VaultStore {
     }
   }
 
+  /**
+   * Created in place, exclusively (the plugin's `createNew`): a second program creating it at the same moment fails. A
+   * reader may see it empty for a moment, which the folder remote's lock reads as held.
+   */
+  async create(path: string, content: Uint8Array): Promise<boolean> {
+    const full = this.resolve(path);
+    await this.makeFolders(path);
+    const before = await this.info(full);
+    if (before?.isDirectory === true) {
+      throw new VaultPathTakenError();
+    }
+    if (before !== null) {
+      return false;
+    }
+    try {
+      await this.fs.writeFile(full, content);
+      return true;
+    } catch (error) {
+      if (await this.fs.exists(full)) {
+        return false;
+      }
+      throw asError(error);
+    }
+  }
+
   async list(folder?: string): Promise<VaultEntry[]> {
     let base = this.root;
     if (folder !== undefined) {
