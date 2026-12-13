@@ -34,6 +34,7 @@ import { requireSecureStorage } from '../platform/secure-storage';
 import type { OtherServer, Services } from '../services';
 import { forgetAccount } from './account-data';
 import { NoVaultError } from './keeping';
+import { scanVault } from './vault-scan';
 import { answerChallenge, cliDevice, passwordFrom, type SignInOptions } from './sign-in';
 import { openDeviceSync, openingSync, openSync, type OpenedSync } from './sync';
 
@@ -273,7 +274,7 @@ export async function move(services: Services, options: MoveOptions, warn: Warn)
       options.input,
       `Move the vault from ${current.url} to this computer only? Your other devices stop syncing with it.`,
     );
-    const opened = await openSync(services, warn, 'move the vault');
+    const opened = await openSync(services, warn, 'move the vault', { scan: true });
     try {
       const done = await moverOf(opened).move(sourceOf(services, opened, null), { kind: 'device' });
       await new DeviceSessionStore(storage).clear();
@@ -316,6 +317,8 @@ export async function move(services: Services, options: MoveOptions, warn: Warn)
       ? await openDeviceSync(services, storage)
       : await openSync(services, warn, 'move the vault');
   try {
+    // What other apps changed in the vault folder goes too (UC-17).
+    await scanVault(opened, warn);
     const mover = moverOf(opened);
     const under = await mover.underWay();
     if (under !== null && (under.destination.kind !== 'server' || under.destination.address !== address)) {

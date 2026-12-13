@@ -129,7 +129,8 @@ async function cliOnServer(options: { stdin?: string; keeping?: Keeping } = {}) 
     sessions: () => ({ renewSession: () => Promise.reject(new Error('Renewed.')) }),
     signedIn: () => ({ signOut: oldSignOut }) as unknown as ReturnType<NonNullable<Services['signedIn']>>,
     vaultRemote: () => old,
-    checkServer: (address) => Promise.resolve({ outcome: 'mosaic', url: address.replace(/\/+$/u, '') }),
+    checkServer: (address) =>
+      Promise.resolve({ outcome: 'mosaic', url: address.replace(/\/+$/u, ''), version: '1.0.0' }),
     serverAt: () => there.server,
     terminal: {
       interactive: false,
@@ -193,7 +194,7 @@ describe('mosaic move (UC-55)', () => {
     const there = newServer(target);
     const services = servicesOver(storage, store, vault, {
       keeping: { kind: 'device' },
-      checkServer: (address) => Promise.resolve({ outcome: 'mosaic', url: address }),
+      checkServer: (address) => Promise.resolve({ outcome: 'mosaic', url: address, version: '1.0.0' }),
       serverAt: () => there.server,
       terminal: {
         interactive: false,
