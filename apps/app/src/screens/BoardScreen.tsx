@@ -16,10 +16,12 @@ import type { StoreApi } from 'zustand/vanilla';
 
 import type { BoardProblem, BoardState, TaskMoved } from '../stores/board-store';
 import type { CommentsState } from '../stores/comments-store';
+import type { HistoryState } from '../stores/history-store';
 import { createTaskEditStore, type TaskEditState } from '../stores/task-edit-store';
 import { createTaskStore, type TaskState } from '../stores/task-store';
 import { ProjectFormField } from './ProjectFormField';
 import { ArrangedItems, placeOfViewMove, ViewBar } from './ProjectViews';
+import { HistoryButton } from './HistoryPanel';
 import { TaskDetail } from './TaskDetail';
 import { TaskCard, TaskForm, type CardMove } from './TaskForm';
 
@@ -634,8 +636,11 @@ export function BoardScreen({
   onOpenProject,
   onOpenMilestones,
   openTask = null,
+  historyStore,
 }: {
   store: StoreApi<BoardState>;
+  /** The history panel (UC-69): without it, the board, its views and its tasks offer no History. */
+  historyStore?: StoreApi<HistoryState>;
   /** Opens an issue project's milestones (UC-65); without it, the board offers no Milestones. */
   onOpenMilestones?: () => void;
   /** The id of a task to open as the board shows (UC-37: a link to it was followed); none when null. */
@@ -802,6 +807,11 @@ export function BoardScreen({
           Delete
         </button>
       )}
+      <HistoryButton
+        store={historyStore}
+        subject={{ kind: 'item', id: project.id, title: project.name }}
+        label={`History of the project ${project.name}`}
+      />
       {deletion === null ? (
         deleteProblem === null ? null : (
           <p role="alert">{deleteProblem}</p>
@@ -862,7 +872,12 @@ export function BoardScreen({
           </button>
         </div>
       )}
-      <ViewBar store={store} project={project} columns={columns} />
+      <ViewBar
+        store={store}
+        project={project}
+        columns={columns}
+        {...(historyStore === undefined ? {} : { historyStore })}
+      />
       {activeView !== null && activeView.type !== 'Board' ? null : columns.length < MAX_BOARD_COLUMNS ? (
         adding ? (
           <ColumnNameForm
@@ -952,6 +967,7 @@ export function BoardScreen({
         <TaskDetail
           store={taskEditStore}
           {...(commentsStore === undefined ? {} : { commentsStore })}
+          {...(historyStore === undefined ? {} : { historyStore })}
           {...(onOpenNote === undefined ? {} : { onOpenNote })}
         />
       )}

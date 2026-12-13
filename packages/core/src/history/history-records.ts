@@ -16,6 +16,8 @@ import { readFieldRecord, writeFieldRecord, type FieldRecord } from '../sync/fie
 //              was added or taken away. An item's first entry, its creation, has every field it was made with
 //   workItem   a comment's entry only (UC-64): the issue the comment is on, by its item id, so the issue's history can
 //              show its comments' entries (UC-69), each comment's change an entry of the comment's own
+//   undoes     an undo's entry only (UC-69, FR-HI-04): the entry it undoes, by its id. An undo is an entry like any
+//              other, the opposite change of every field that entry changed, so it can be undone in turn
 //   signature  the device's Ed25519 signature, in base64, over the lines below joined by "\n", in UTF-8:
 //
 //                mosaic:history:1
@@ -25,11 +27,18 @@ import { readFieldRecord, writeFieldRecord, type FieldRecord } from '../sync/fie
 //                <at>
 //                <changes as canonical JSON: every object's keys sorted>
 //                <work item id>, for a comment's entry only
+//                undoes:<entry id>, for an undo's entry only
 //
 // The revision that carries an entry is signed too (FR-SY-20), by whichever device uploads it; the entry's own signature
 // stays the device's that made the change, so it still holds once another device has re-encrypted it under a new key
 // (FR-VK-19). A device accepts a downloaded entry only when that signature is a device's of the vault allowed to make the
 // change (FR-SY-21, BR-46): revision-check.ts.
+//
+// A change that is no field of the record, an item moved to the Trash or taken out of it, is recorded under the name
+// `trashedAt`, its old and new deletion time in milliseconds (null out of the Trash), as a milestone's record holds it.
+//
+// An entry is kept 1 year (FR-HI-05, BR-47): one older is no longer listed, and the full devices remove it from the
+// remote as they sync (historyCutoff); an item deleted permanently takes its entries with it.
 
 /** The kind of a history entry's item. */
 export const HISTORY_ENTRY_KIND = 'history-entry';
@@ -56,6 +65,8 @@ export interface UnsignedHistoryEntry {
   changes: Record<string, FieldChange>;
   /** A comment's entry only (UC-64): the issue the comment is on, which the entry belongs to as well. */
   workItem?: string;
+  /** An undo's entry only (UC-69, FR-HI-04): the entry it undoes. */
+  undoes?: string;
 }
 
 /** A history entry (§4.12): what it says, and its device's signature over it. */
@@ -63,7 +74,21 @@ export interface HistoryEntry extends UnsignedHistoryEntry {
   signature: Uint8Array;
 }
 
+/** The name a move to the Trash, or out of it, is recorded under: the deletion time before and after, or null. */
+export const TRASHED_AT_CHANGE = 'trashedAt';
+
+/**
+ * The oldest time, in milliseconds, of an entry still kept `now` (FR-HI-05, UC-69 AF-03): the same instant a year
+ * earlier, by UTC. An entry made before it is no longer listed, and the full devices remove it.
+ */
+export function historyCutoff(now: Date): number {
+  const cutoff = new Date(now.getTime());
+  cutoff.setUTCFullYear(cutoff.getUTCFullYear() - 1);
+  return cutoff.getTime();
+}
+
 const SIGNATURE_BYTES = 64;
+const UNDOES_LINE = 'undoes:';
 const PUBLIC_KEY_BYTES = 32;
 
 /** `value` as JSON with every object's keys sorted, absent values as null: what a signature covers, on every device alike. */
@@ -107,7 +132,8 @@ export function fieldChanges(before: Uint8Array | null, after: Uint8Array): Reco
 
 /** The bytes a history entry's signature covers. */
 export function historySigningInput(entry: UnsignedHistoryEntry): Uint8Array {
-  // Canonical JSON holds no line break, so the work item's line, when there is one, is told apart from the changes.
+  // Canonical JSON holds no line break, so the work item's line, when there is one, is told apart from the changes; the
+  // undone entry's line is marked, so it is told apart from a work item's.
   const lines = [
     'mosaic:history:1',
     entry.id,
@@ -116,7 +142,13 @@ export function historySigningInput(entry: UnsignedHistoryEntry): Uint8Array {
     String(entry.at),
     canonicalJson(entry.changes),
   ];
-  return utf8((entry.workItem === undefined ? lines : [...lines, entry.workItem]).join('\n'));
+  if (entry.workItem !== undefined) {
+    lines.push(entry.workItem);
+  }
+  if (entry.undoes !== undefined) {
+    lines.push(`${UNDOES_LINE}${entry.undoes}`);
+  }
+  return utf8(lines.join('\n'));
 }
 
 /** Signs `entry` with the device's 64-byte Ed25519 secret key. */
@@ -149,6 +181,7 @@ export function writeHistoryEntry(entry: HistoryEntry): Uint8Array {
     at: entry.at,
     changes: entry.changes,
     ...(entry.workItem === undefined ? {} : { workItem: entry.workItem }),
+    ...(entry.undoes === undefined ? {} : { undoes: entry.undoes }),
     signature: toBase64(entry.signature),
   };
   const fields: FieldRecord['fields'] = {};
@@ -166,7 +199,7 @@ export function readHistoryEntry(id: string, body: Uint8Array): HistoryEntry | n
   if (record?.format !== HISTORY_RECORD_FORMAT) {
     return null;
   }
-  const { item, device, at, changes, signature, workItem } = Object.fromEntries(
+  const { item, device, at, changes, signature, workItem, undoes } = Object.fromEntries(
     Object.entries(record.fields).map(([name, field]) => [name, field.v]),
   );
   if (
@@ -178,7 +211,8 @@ export function readHistoryEntry(id: string, body: Uint8Array): HistoryEntry | n
     changes === null ||
     Array.isArray(changes) ||
     !isText(signature) ||
-    (workItem !== undefined && !isText(workItem))
+    (workItem !== undefined && !isText(workItem)) ||
+    (undoes !== undefined && !isText(undoes))
   ) {
     return null;
   }
@@ -195,5 +229,14 @@ export function readHistoryEntry(id: string, body: Uint8Array): HistoryEntry | n
   } catch {
     return null;
   }
-  return { id, item, device, at, changes: read, ...(workItem === undefined ? {} : { workItem }), signature: bytes };
+  return {
+    id,
+    item,
+    device,
+    at,
+    changes: read,
+    ...(workItem === undefined ? {} : { workItem }),
+    ...(undoes === undefined ? {} : { undoes }),
+    signature: bytes,
+  };
 }

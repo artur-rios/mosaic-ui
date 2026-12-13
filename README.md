@@ -312,8 +312,33 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   agent device's upload of an entry another device made. A task or an issue moved to another project takes its history
   with it: the first full device to sync after the move, the moving one when it is a full device, encrypts its entries
   again with the new project's key, their content unchanged and no entry added; an agent device never does. A
-  board's columns and an issue counter keep none, and neither does a done state settled after a sync, a move to the
-  Trash or the number the sync gives an issue. An entry about a comment also names its issue (UC-64). Showing the history, undoing from it and removing it come with UC-69.
+  board's columns and an issue counter keep none, and neither does a done state settled after a sync or the number the
+  sync gives an issue. Deleting a task, an issue or a project to the Trash, and restoring it, is an entry of its own (a
+  project's for its whole group). An entry about a comment also names its issue (UC-64).
+- Reviewing and undoing the history (UC-69, FR-HI-02 to FR-HI-05): a task's or an issue's detail, a milestone, a
+  project's board (History) and a view (View history) open the history panel, its entries newest first, 50 at a time
+  with Show more: each names its device, an agent device marked, a removed one "a removed device" and one the device
+  list cannot name, offline, "another device", its time, and each changed field's old and new values in words, a
+  Markdown text shortened; an issue's lists its comments' entries too, saying which comment. The device list's Changes
+  by this device, and an entry's device, open a device's changes across the vault, each naming its item, a link when it
+  is here; only the items this device holds keys for are listed. On a full device each entry's Undo, a button named for
+  the entry, makes the opposite change of every field it changed through the item's own path (its checks, history and
+  sync, completion by column, re-encryption for a move), recorded as an entry naming the one it undoes (a line of its
+  signature), shown as undone by it, and itself undoable. Undoing a creation deletes the item as its own deletion does,
+  once confirmed (a project's asking where its work items go); undoing a deletion restores it as the Trash does,
+  asking for an issue project when its own is gone for good; undoing a move between projects moves it back, unless
+  that project is gone. A comment's deletion undone writes it back from the history, its edit gets the old text back,
+  its writing is deleted (AF-02). A value the item no longer allows (a deleted milestone, a removed column, a title
+  taken, a limit) is refused with the item's own reason, nothing saved; a change of an item in the Trash is undone once
+  it is restored. When a field to restore was changed since, the panel lists those fields with their values now and
+  restored, and asks Restore anyway or Cancel; Restore anyway restores every field (AF-01). Entries older than a year
+  are listed nowhere; each full device removes them from the server as it syncs, as it removes an item's whole history,
+  an issue's comments and theirs included, once the item is deleted permanently or purged from the Trash (AF-03,
+  FR-HI-05); an agent device deletes none. In the CLI, `mosaic history task <task>`, `issue <issue>`,
+  `milestone <project-key> <milestone>`, `project <project-key>`, `view <project-key> <view>` and `device <device>` list
+  the same, `--limit` entries at a time, each with its id, and `mosaic history undo <entry-id>` undoes one, `--anyway`
+  restoring the fields changed since (without it, exit 8, `history-changed-since`, naming them), `--yes` confirming a
+  deletion; an agent device reads its projects' history and is refused undoing (exit 8, AF-04).
 - Moving tasks (UC-34): a task's card is dragged onto another column, to its end, or onto another card, before or after
   it; from its focused title, Alt and the arrow keys move it up or down its column or to the same place in the column on
   either side, the focus staying on it; each move is said on the board. A task in the board's last column is done, its

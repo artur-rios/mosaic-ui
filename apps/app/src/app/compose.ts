@@ -18,6 +18,7 @@ import { createCalendarStore } from '../stores/calendar-store';
 import { createSubscriptionsStore } from '../stores/subscriptions-store';
 import { createEventFormStore } from '../stores/event-form-store';
 import { createCommentsStore } from '../stores/comments-store';
+import { createHistoryStore } from '../stores/history-store';
 import { createMilestonesStore } from '../stores/milestones-store';
 import { createTaskEditStore } from '../stores/task-edit-store';
 import { createTaskLinkStore } from '../stores/task-link-store';
@@ -267,6 +268,26 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
       void trash.getState().load();
     },
   });
+  // The history panel (UC-69): read again after each sync; an undo shows on the board, the lists, the detail open and
+  // the Trash, as the change it reverses did.
+  const history = createHistoryStore({
+    history: services.history,
+    projects: services.projects,
+    sync: services.sync,
+    onChanged: () => {
+      void board.getState().refresh();
+      void projects.getState().load();
+      void today.getState().refresh();
+      void trash.getState().load();
+      if (milestones.getState().project !== null) {
+        void milestones.getState().refresh();
+      }
+      const open = taskEdit.getState().task;
+      if (open !== null) {
+        void taskEdit.getState().open(open.id);
+      }
+    },
+  });
   // Following a link to a task (UC-37): a task not here yet is looked for again after each sync.
   const taskLink = createTaskLinkStore({ workItems: services.workItems, sync: services.sync });
   // The Today dashboard (UC-38): read again whenever a sync brought other devices' changes, and as the day changes. A
@@ -371,6 +392,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     tasks.getState().clear();
     taskEdit.getState().close();
     comments.getState().close();
+    history.getState().close();
     milestones.getState().forget();
     today.getState().forget();
     drawings.getState().forget();
@@ -463,6 +485,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
       taskEdit,
       comments,
       milestones,
+      history,
       taskLink,
       today,
       drawings,

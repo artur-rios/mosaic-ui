@@ -197,7 +197,7 @@ function PairDeviceRoute() {
 
 function DevicesRoute() {
   const { stores } = useAppContext();
-  return <DevicesScreen store={stores.devices} signOut={stores.signOut} />;
+  return <DevicesScreen store={stores.devices} signOut={stores.signOut} historyStore={stores.history} />;
 }
 
 function NotesRoute() {
@@ -287,6 +287,7 @@ function BoardRoute() {
       taskStore={stores.tasks}
       taskEditStore={stores.taskEdit}
       commentsStore={stores.comments}
+      historyStore={stores.history}
       projectKey={key}
       onKeyChanged={onKeyChanged}
       onDeleted={onDeleted}
@@ -307,6 +308,7 @@ function MilestonesRoute() {
     <MilestonesScreen
       store={stores.milestones}
       projectKey={key}
+      historyStore={stores.history}
       onOpenBoard={() => void navigate(projectPathOf(key))}
     />
   );

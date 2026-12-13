@@ -150,6 +150,7 @@ export function vaultProjectsOver({ engine, items, contentKeys, folder, storage 
   comments: Comments;
   milestones: Milestones;
   views: ProjectViews;
+  history: ItemHistory;
 } {
   // Every change made here is an entry of its item's history, signed by this device (FR-HI-01).
   const history = new ItemHistory({
@@ -203,7 +204,7 @@ export function vaultProjectsOver({ engine, items, contentKeys, folder, storage 
     devices: (deviceId) => engine.deviceOf(deviceId),
     history,
   });
-  return { projects, workItems, comments, milestones, views };
+  return { projects, workItems, comments, milestones, views, history };
 }
 
 /** The vault's projects over the CLI's records and sync, with their work items. */

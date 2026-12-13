@@ -16,7 +16,9 @@ import { readFieldRecord, writeFieldRecord, type FieldRecord } from '../sync/fie
 // emptied and its deletion time set, on a full device as on an agent device, which the server refuses any deletion
 // (FR-SY-22). Both fields are written at COMMENT_DELETION_AT, after any time a device's clock gives, so the deletion
 // wins the merge over an edit another device had not synced, whenever that edit was made, and a deleted comment is
-// never edited or restored: it is gone from the thread on every device. Its text stays in the deletion's history entry.
+// never edited: it is gone from the thread on every device. Its text stays in the deletion's history entry, from which
+// undoing the deletion writes it back (UC-69 AF-02): a revision of the comment with that text and its deletion time
+// cleared, both written at the undo's time, so it is back on every device that takes the revision.
 
 /** The kind of a comment's item (§4.12), merged field by field. */
 export const COMMENT_KIND = 'comment';
@@ -70,6 +72,11 @@ export function editCommentRecord(previous: Uint8Array, body: string, at: number
 /** `previous` deleted at `at`: its body emptied, both written at COMMENT_DELETION_AT so the deletion wins every merge. */
 export function deleteCommentRecord(previous: Uint8Array, at: number): Uint8Array {
   return changed(previous, { body: '', deletedAt: at }, COMMENT_DELETION_AT);
+}
+
+/** `previous`, a deleted comment, written back with the text `body` at `at` (UC-69 AF-02): its deletion time cleared. */
+export function restoreCommentRecord(previous: Uint8Array, body: string, at: number): Uint8Array {
+  return changed(previous, { body, deletedAt: null }, at);
 }
 
 const isText = (value: unknown): value is string => typeof value === 'string' && value !== '';

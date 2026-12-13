@@ -1,6 +1,7 @@
 import { EVENT_KIND } from '../calendar/event-records';
 import { SUBSCRIPTION_KIND } from '../calendar/subscription-records';
 import { sameBytes } from '../encoding';
+import { HISTORY_ENTRY_KIND } from '../history/history-records';
 import { DRAWING_KIND } from '../notes/drawings';
 import { PIN_KIND } from '../notes/pins';
 import { POMODORO_SETTINGS_KIND } from '../pomodoro/pomodoro-settings';
@@ -68,12 +69,14 @@ export const BUILT_IN_ITEM_KINDS: ItemKinds = itemKinds({
 });
 
 /**
- * The kinds whose removal deletes them at once (UC-44, the owner's decision of 2026-12-10): a calendar subscription. It
- * goes to no Trash, only through it on the way to its permanent deletion (UC-52), and its removal wins over a change
- * another device made to it and had not synced (no FR-SY-27, no FR-SY-28): it stays gone everywhere. A device that finds
- * one in the Trash, removed elsewhere while its deletion is on its way, takes it as removed.
+ * The kinds whose removal deletes them at once (UC-44, the owner's decision of 2026-12-10): a calendar subscription, and
+ * a history entry, removed after 1 year or with its item (UC-69 AF-03, FR-HI-05). It goes to no Trash, only through it
+ * on the way to its permanent deletion (UC-52), and its removal wins over a change another device made to it and had not
+ * synced (no FR-SY-27, no FR-SY-28), a history entry's re-encryption under a moved item's key included: it stays gone
+ * everywhere. A device that finds one in the Trash, removed elsewhere while its deletion is on its way, takes it as
+ * removed.
  */
-export const REMOVED_AT_ONCE_KINDS: ReadonlySet<string> = new Set([SUBSCRIPTION_KIND]);
+export const REMOVED_AT_ONCE_KINDS: ReadonlySet<string> = new Set([SUBSCRIPTION_KIND, HISTORY_ENTRY_KIND]);
 
 export type ItemMerge =
   | { outcome: 'merged'; item: ItemPlaintext }

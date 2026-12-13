@@ -1,4 +1,6 @@
 import { AgentDeviceRefusedError } from '../accounts/errors';
+import { HistoryNothingToUndoError } from '../history/history-errors';
+import { TRASHED_AT_CHANGE } from '../history/history-records';
 import { NO_HISTORY, type HistoryRecorder } from '../history/item-history';
 import type { DeletedPermanently } from '../notes/notes';
 import { systemClock, type Clock } from '../platform/clock';
@@ -138,6 +140,11 @@ export interface CreateProject {
 export interface RenameProject {
   name?: string;
   key?: string;
+}
+
+/** An undo's change (UC-69): the history entry it undoes, which its own entry names. */
+interface ProjectUndoMark {
+  undoes?: string;
 }
 
 /**
@@ -581,13 +588,38 @@ export class Projects {
     return this.oneAtATime(() => this.renameNow(keyOrId, changes));
   }
 
+  /**
+   * Undoes a change of the project `keyOrId` (UC-69 steps 2 and 3, FR-HI-04): gives its name and key in `values` back,
+   * as renaming does, checked as a new name and key are (a name or key another project has now refused:
+   * ProjectNameTakenError, ProjectKeyTakenError), recorded as a new entry naming the entry `undoes`. Its other fields are
+   * never changed after it is made. HistoryNothingToUndoError when it is as it was already; ProjectNotFoundError without
+   * it; AgentDeviceRefusedError on an agent device.
+   */
+  undoChanges(keyOrId: string, values: Readonly<Record<string, unknown>>, undoes: string): Promise<Project> {
+    return this.oneAtATime(async () => {
+      const changes: RenameProject = {};
+      if (typeof values.name === 'string') {
+        changes.name = values.name;
+      }
+      if (typeof values.key === 'string') {
+        changes.key = values.key;
+      }
+      const before = await this.get(keyOrId);
+      const after = await this.renameNow(keyOrId, changes, { undoes });
+      if (before !== null && before.name === after.name && before.key === after.key) {
+        throw new HistoryNothingToUndoError();
+      }
+      return after;
+    });
+  }
+
   private oneAtATime<T>(work: () => Promise<T>): Promise<T> {
     const next = this.changing.then(work, work);
     this.changing = next.catch(() => undefined);
     return next;
   }
 
-  private async renameNow(keyOrId: string, changes: RenameProject): Promise<Project> {
+  private async renameNow(keyOrId: string, changes: RenameProject, { undoes }: ProjectUndoMark = {}): Promise<Project> {
     await this.options.keys.requireFullDevice(AGENT_CANNOT_RENAME_PROJECTS);
     for (let tries = 1; ; tries++) {
       const projects = await this.list();
@@ -625,6 +657,7 @@ export class Projects {
           contentKeyId: saved.contentKeyId,
           before: held.item.body,
           after: saved.body,
+          ...(undoes === undefined ? {} : { undoes }),
         });
       } catch (error) {
         // Changed by a sync since it was read: checked and made again over the project as it is now.
@@ -951,11 +984,15 @@ export class Projects {
    * its columns, views, issue counter and itself go to the Trash at one time, each marked with it (project-records.ts):
    * one entry of the Trash, out of the projects, its name and key free. One change of projects at a time.
    */
-  delete(keyOrId: string, choice: DeleteProject = {}): Promise<DeletedProject> {
-    return this.oneAtATime(() => this.deleteNow(keyOrId, choice));
+  delete(keyOrId: string, choice: DeleteProject = {}, mark: ProjectUndoMark = {}): Promise<DeletedProject> {
+    return this.oneAtATime(() => this.deleteNow(keyOrId, choice, mark));
   }
 
-  private async deleteNow(keyOrId: string, choice: DeleteProject): Promise<DeletedProject> {
+  private async deleteNow(
+    keyOrId: string,
+    choice: DeleteProject,
+    { undoes }: ProjectUndoMark,
+  ): Promise<DeletedProject> {
     await this.options.keys.requireFullDevice(AGENT_CANNOT_DELETE_PROJECTS);
     for (let tries = 1; ; tries++) {
       const { project, held, moveTargets } = await this.deletion(keyOrId);
@@ -983,8 +1020,9 @@ export class Projects {
           await this.projectWorkItems.trash(project.id, trashedAt);
         }
       }
+      let group: LocalItem;
       try {
-        await this.trashGroup(project.id, trashedAt);
+        group = await this.trashGroup(project.id, trashedAt);
       } catch (error) {
         // Changed by a sync since it was read: deleted again as it is now.
         if (error instanceof ItemChangedError && tries < RENAME_TRIES) {
@@ -992,6 +1030,15 @@ export class Projects {
         }
         throw error;
       }
+      // Its deletion is an entry of its history (UC-69), its board, views and what went with it one with it.
+      await this.history.record({
+        itemId: project.id,
+        contentKeyId: group.contentKeyId,
+        before: group.body,
+        after: group.body,
+        extra: { [TRASHED_AT_CHANGE]: { old: null, new: trashedAt.getTime() } },
+        ...(undoes === undefined ? {} : { undoes }),
+      });
       return { project, trashedAt, held, movedTo };
     }
   }
@@ -1011,8 +1058,11 @@ export class Projects {
     return target;
   }
 
-  /** Puts the project `projectId`'s records in the Trash at `trashedAt`, its columns, views and counter before it. */
-  private async trashGroup(projectId: string, trashedAt: Date): Promise<void> {
+  /**
+   * Puts the project `projectId`'s records in the Trash at `trashedAt`, its columns, views and counter before it: its
+   * record as it was before.
+   */
+  private async trashGroup(projectId: string, trashedAt: Date): Promise<LocalItem> {
     const group = (await this.groups()).get(projectId);
     if (group === undefined) {
       throw new ProjectNotFoundError();
@@ -1021,6 +1071,7 @@ export class Projects {
       await this.saveTrashed(member, trashedAt);
     }
     await this.saveTrashed(group.item, trashedAt);
+    return group.item;
   }
 
   /** Saves the record `item`, as it was read, in the Trash at `trashedAt`, marked with that time (UC-31). */
@@ -1090,7 +1141,7 @@ export class Projects {
    * own since (FR-PJ-13), as a file restored where its name is taken. TrashEntryNotFoundError when it is not in the
    * Trash; AgentDeviceRefusedError on an agent device, which has no Trash (§7).
    */
-  restoreFromTrash(projectId: string): Promise<RestoredProject> {
+  restoreFromTrash(projectId: string, { undoes }: ProjectUndoMark = {}): Promise<RestoredProject> {
     return this.oneAtATime(async () => {
       await this.options.keys.requireFullDevice(AGENT_CANNOT_USE_TRASH);
       const group = this.inTrash(await this.groups(), projectId);
@@ -1098,6 +1149,16 @@ export class Projects {
       const at = trashedAt.getTime();
       const members = group.members.filter((member) => member.trashedAt?.getTime() === at).map((each) => each.itemId);
       const { project } = await this.restoreGroupNow(group, at, members);
+      // Its coming out of the Trash is an entry of its history (UC-69), with a numbered name or key it took.
+      const restored = await (await this.options.items()).get(projectId);
+      await this.history.record({
+        itemId: projectId,
+        contentKeyId: group.item.contentKeyId,
+        before: group.item.body,
+        after: restored?.body ?? group.item.body,
+        extra: { [TRASHED_AT_CHANGE]: { old: at, new: null } },
+        ...(undoes === undefined ? {} : { undoes }),
+      });
       return { project, from: { name: group.record.name, key: group.record.key }, trashedAt };
     });
   }

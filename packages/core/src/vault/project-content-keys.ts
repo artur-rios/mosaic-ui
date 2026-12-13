@@ -47,6 +47,9 @@ export const AGENT_CANNOT_DELETE_MILESTONES = 'An agent device cannot delete mil
 /** What refuses an agent device the deletion of a view (UC-66 AF-04, FR-VW-03, §7, FR-CL-12). */
 export const AGENT_CANNOT_DELETE_VIEWS = 'An agent device cannot delete views. Use a full device.';
 
+/** What refuses an agent device the undoing of a change from the history (UC-69 AF-04, FR-HI-04, §7, FR-CL-12). */
+export const AGENT_CANNOT_UNDO = 'An agent device cannot undo changes from the history. Use a full device.';
+
 /** What refuses an agent device a task outside its projects (UC-32, §7): the Inbox too, unless it was given it. */
 export const AGENT_TASKS_IN_ITS_PROJECTS = 'An agent device creates tasks in its own projects only: pick one of them.';
 

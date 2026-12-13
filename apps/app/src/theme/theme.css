@@ -1512,6 +1512,35 @@ button:disabled {
   z-index: 20;
 }
 
+/* The history panel (UC-69): above a task's detail, scrolling when its list is long; its questions over it. */
+.history-panel {
+  inset: 1rem;
+  max-width: 36rem;
+  overflow-y: auto;
+  z-index: 26;
+}
+
+.history-panel .shell-dialog {
+  z-index: 27;
+}
+
+.history-entries {
+  padding-left: 1.25rem;
+}
+
+.history-entry {
+  margin-bottom: 0.75rem;
+}
+
+.history-entry p {
+  margin: 0.25rem 0;
+}
+
+.history-entry-id {
+  color: var(--mosaic-muted);
+  font-family: monospace;
+}
+
 /* The event's dialog (UC-41), from the calendar: above it, scrolling when its form is long; its question over it. */
 .event-dialog {
   inset: 1rem;

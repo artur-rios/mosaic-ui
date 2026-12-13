@@ -53,8 +53,11 @@ test('given two browser devices of an account with a vault, when one removes the
   const other = await anotherDevice(browser, email);
   const devices = await openTheDevices(page);
   await expect(devices.getByRole('listitem')).toHaveCount(3);
-  await expect(devices.getByRole('listitem').filter({ hasText: 'This device' })).toHaveCount(1);
-  const removed = devices.getByRole('listitem').filter({ hasText: 'Mosaic app' }).filter({ hasNotText: 'This device' });
+  await expect(devices.getByRole('listitem').filter({ hasText: /This device/u })).toHaveCount(1);
+  const removed = devices
+    .getByRole('listitem')
+    .filter({ hasText: 'Mosaic app' })
+    .filter({ hasNotText: /This device/u });
   await expect(removed).toHaveCount(1);
   await removed.getByRole('button', { name: 'Remove' }).click();
   const dialog = page.getByRole('alertdialog');
@@ -89,7 +92,7 @@ test('given the device in use, when the User asks to remove it, then it is point
   await createVaultFor(email, PASSPHRASE);
   await signIn(page, email);
   const devices = await openTheDevices(page);
-  const current = devices.getByRole('listitem').filter({ hasText: 'This device' });
+  const current = devices.getByRole('listitem').filter({ hasText: /This device/u });
 
   // Act
   await current.getByRole('button', { name: 'Remove' }).click();

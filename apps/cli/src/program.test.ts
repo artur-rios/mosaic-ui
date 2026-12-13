@@ -3604,6 +3604,59 @@ describe('mosaic task (UC-32)', () => {
     },
   );
 
+  it('given history and its commands --help, when run, then they list their options and examples (UC-69)', async () => {
+    // Act
+    const commands = ['task', 'issue', 'milestone', 'project', 'view', 'device', 'undo'];
+    const group = await mosaic(['history', '--help']);
+    const helps = await Promise.all(commands.map((command) => mosaic(['history', command, '--help'])));
+
+    // Assert
+    expect([group, ...helps].map((result) => result.exitCode)).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
+    for (const command of commands) {
+      expect(group.stdout).toContain(command);
+    }
+    const [task, issue, , , view, device, undo] = helps.map((result) => result.stdout);
+    expect(task).toContain('--limit <n>');
+    expect(issue).toContain('each saying which comment');
+    expect(view).toContain('mosaic history view app Board');
+    expect(device).toContain('mosaic history device Laptop');
+    expect(undo).toContain('--anyway');
+    expect(undo).toContain('exit 8 (`history-changed-since`)');
+    expect(undo).toContain('exit 8 (`agent-device-refused`)');
+  });
+
+  it('given a task, an issue project and its view, when their history is listed and a change undone, then each says what it did and exits 0 (UC-69)', async () => {
+    // Arrange
+    const { services } = await projectServices();
+    await makeInbox(services, () => undefined);
+    await mosaic(['project', 'create', '--kind', 'issue', 'Mosaic app', '--key', 'app'], services);
+    await mosaic(['issue', 'create', 'app', '--title', 'Fix the login'], services);
+    await mosaic(['issue', 'edit', 'app#1', '--title', 'Fix the login page'], services);
+    const task = JSON.parse((await mosaic(['task', 'create', 'Paint', '--json'], services)).stdout) as {
+      task: TaskReport;
+    };
+
+    // Act
+    const issue = await mosaic(['history', 'issue', 'app#1', '--json'], services);
+    const [edit] = (JSON.parse(issue.stdout) as { entries: { id: string }[] }).entries;
+    const project = await mosaic(['history', 'project', 'app'], services);
+    const view = await mosaic(['history', 'view', 'app', 'board', '--json'], services);
+    const ofTask = await mosaic(['history', 'task', task.task.id.slice(0, 8)], services);
+    const undone = await mosaic(['history', 'undo', edit?.id.slice(0, 8) ?? '', '--json'], services);
+    const shown = await mosaic(['issue', 'show', 'app#1', '--json'], services);
+
+    // Assert
+    expect([issue, project, view, ofTask, undone, shown].map((result) => result.exitCode)).toEqual([0, 0, 0, 0, 0, 0]);
+    expect(project.stdout).toMatch(/^The history of project "Mosaic app", newest first:\n\n[0-9a-f]{8} {2}/u);
+    expect(JSON.parse(view.stdout)).toMatchObject({ item: { kind: 'view', name: 'Board' } });
+    expect(ofTask.stdout).toContain('    Title: none → Paint');
+    expect(JSON.parse(undone.stdout)).toMatchObject({
+      undone: { id: edit?.id, undoneBy: { device: { current: true } } },
+      synced: true,
+    });
+    expect((JSON.parse(shown.stdout) as { issue: TaskReport }).issue.title).toBe('Fix the login');
+  });
+
   it('given milestone and its commands --help, when run, then they list their options and examples (UC-65)', async () => {
     // Act
     const group = await mosaic(['milestone', '--help']);

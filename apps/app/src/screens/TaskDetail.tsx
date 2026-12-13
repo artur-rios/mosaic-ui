@@ -15,7 +15,9 @@ import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
 import type { CommentsState } from '../stores/comments-store';
+import type { HistoryState } from '../stores/history-store';
 import type { TaskEditState } from '../stores/task-edit-store';
+import { HistoryButton } from './HistoryPanel';
 import { IssueThread } from './IssueThread';
 import {
   estimateOf,
@@ -829,9 +831,12 @@ function TodayPart({ store, task }: { store: StoreApi<TaskEditState>; task: Task
 export function TaskDetail({
   store,
   commentsStore,
+  historyStore,
   onOpenNote,
 }: {
   store: StoreApi<TaskEditState>;
+  /** The history panel (UC-69): without it, no History. */
+  historyStore?: StoreApi<HistoryState>;
   /** The issues' threads (UC-64): without it, an issue shows no comments. */
   commentsStore?: StoreApi<CommentsState>;
   onOpenNote?: (path: string) => void;
@@ -876,6 +881,13 @@ export function TaskDetail({
         </>
       )}
       <div className="shell-dialog-actions">
+        {task === null || gone ? null : (
+          <HistoryButton
+            store={historyStore}
+            subject={{ kind: 'item', id: task.id, title: task.title }}
+            label={`History of ${task.title}`}
+          />
+        )}
         {task === null ? null : (
           <button type="button" disabled={saving} onClick={() => void remove()}>
             Delete

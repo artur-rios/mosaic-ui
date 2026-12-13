@@ -3,6 +3,9 @@
 import {
   AgentKeyStore,
   Comments,
+  HistoryReview,
+  ItemHistory,
+  VaultTrash,
   Events,
   joinProjectWorkItems,
   loadOrCreateDeviceKeys,
@@ -85,6 +88,8 @@ export interface ProjectsDevice {
   commentsAs: (deviceId: string) => Comments;
   engine: SyncEngine;
   storage: MemorySecureStorage;
+  /** With `history`, the vault's history (UC-69), each change recorded, reviewed and undone; otherwise null. */
+  review: HistoryReview | null;
   /** Makes the vault's Inbox (FR-PJ-03), as unlocking does. */
   makeInbox: () => Promise<void>;
   close: () => void;
@@ -99,7 +104,10 @@ export async function projectsDevice({
   workItems,
   projectWorkItems,
   devices = {},
+  history = false,
 }: {
+  /** Records each change in the history (FR-HI-01), reviewed and undone (UC-69). */
+  history?: boolean;
   agent?: boolean;
   workItems?: BoardWorkItems;
   projectWorkItems?: ProjectWorkItems;
@@ -126,6 +134,12 @@ export async function projectsDevice({
     contentKeys: keys,
     device: () => Promise.resolve(null),
   });
+  const deviceKeys = await loadOrCreateDeviceKeys(storage);
+  const signing = { id: crypto.randomUUID(), signingPrivateKey: deviceKeys.signingPrivateKey };
+  const itemHistory = history
+    ? new ItemHistory({ items: () => Promise.resolve(items), sync: engine, device: () => Promise.resolve(signing) })
+    : null;
+  const recorded = itemHistory === null ? {} : { history: itemHistory };
   const tasks: WorkItems = new WorkItems({
     items: () => Promise.resolve(items),
     sync: engine,
@@ -133,6 +147,7 @@ export async function projectsDevice({
     projects: () => projects,
     vault: () => Promise.resolve(folder),
     milestones: () => milestones,
+    ...recorded,
   });
   const milestones: Milestones = new Milestones({
     items: () => Promise.resolve(items),
@@ -140,6 +155,7 @@ export async function projectsDevice({
     keys,
     projects: () => projects,
     workItems: () => tasks,
+    ...recorded,
   });
   const views: ProjectViews = new ProjectViews({
     items: () => Promise.resolve(items),
@@ -149,6 +165,7 @@ export async function projectsDevice({
     workItems: () => tasks,
     lastViews: recordStoreLastViews(() => Promise.resolve(store)),
     roadmapPlaces: recordStoreRoadmapPlaces(() => Promise.resolve(store)),
+    ...recorded,
   });
   const fakes = workItems !== undefined || projectWorkItems !== undefined;
   const projects: Projects = new Projects({
@@ -158,12 +175,17 @@ export async function projectsDevice({
     workItems: workItems ?? (fakes ? undefined : tasks.board),
     projectWorkItems: projectWorkItems ?? (fakes ? undefined : joinProjectWorkItems(tasks.project, milestones.project)),
     views,
+    ...recorded,
   });
-  const deviceKeys = await loadOrCreateDeviceKeys(storage);
-  const signing = { id: crypto.randomUUID(), signingPrivateKey: deviceKeys.signingPrivateKey };
   // Each comment a millisecond after the one before, so the thread's order is the order they were written.
   let lastAt = 0;
   const clock = { now: () => new Date((lastAt = Math.max(Date.now(), lastAt + 1))) };
+  const deviceOf = (deviceId: string) =>
+    Promise.resolve(
+      deviceId === signing.id
+        ? { name: 'This laptop', kind: agent ? ('Agent' as const) : ('Full' as const) }
+        : (devices[deviceId] ?? { name: 'another device', kind: null }),
+    );
   const commentsBy = (writer: { id: string; signingPrivateKey: Uint8Array }) =>
     new Comments({
       items: () => Promise.resolve(items),
@@ -171,26 +193,42 @@ export async function projectsDevice({
       keys,
       device: () => Promise.resolve(writer),
       clock,
-      devices: (deviceId) =>
-        Promise.resolve(
-          deviceId === signing.id
-            ? { name: 'This laptop', kind: agent ? 'Agent' : 'Full' }
-            : (devices[deviceId] ?? { name: 'another device', kind: null }),
-        ),
+      devices: deviceOf,
+      ...recorded,
     });
   const comments = commentsBy(signing);
+  const notes = new Notes({
+    vault: () => Promise.resolve(folder),
+    items: () => Promise.resolve(items),
+    sync: engine,
+    settings: () => Promise.resolve(store),
+  });
+  const review =
+    itemHistory === null
+      ? null
+      : new HistoryReview({
+          history: () => itemHistory,
+          items: () => Promise.resolve(items),
+          devices: deviceOf,
+          device: () => Promise.resolve(signing),
+          keys,
+          targets: () => ({
+            workItems: tasks,
+            milestones,
+            projects,
+            views,
+            comments,
+            trash: new VaultTrash({ notes, projects, workItems: tasks, milestones }),
+          }),
+        });
   return {
+    review,
     projects,
     workItems: tasks,
     comments,
     deviceId: signing.id,
     commentsAs: (deviceId) => commentsBy({ id: deviceId, signingPrivateKey: deviceKeys.signingPrivateKey }),
-    notes: new Notes({
-      vault: () => Promise.resolve(folder),
-      items: () => Promise.resolve(items),
-      sync: engine,
-      settings: () => Promise.resolve(store),
-    }),
+    notes,
     events: new Events({ items: () => Promise.resolve(items), sync: engine, keys }),
     milestones,
     views,
