@@ -99,7 +99,7 @@ export interface VaultScanOptions {
       'indexEntries' | 'recordSeen' | 'unplaced' | 'folders' | 'summary' | 'cursor' | 'remove' | 'get'
     >
   >;
-  sync: Pick<SyncEngine, 'save' | 'setTrashed' | 'trashMissingFile' | 'exclusive' | 'item' | 'pull' | 'keptOnDevice'>;
+  sync: Pick<SyncEngine, 'save' | 'setTrashed' | 'trashMissingFile' | 'exclusive' | 'item' | 'keptOnDevice'>;
   notes: () => Pick<Notes, 'reconcilePins' | 'followMoves'>;
   /** The note index: what a note last held, refreshed after a scan and rebuilt by a rebuild. */
   index?: () => Promise<Pick<NoteIndex, 'refresh' | 'rebuild' | 'indexedText'>>;
@@ -237,13 +237,10 @@ export class VaultScan {
     }
     const { sync } = this.options;
     const items = await this.options.items();
-    // A device that never read the remote may find there, as items, the files it holds: they are read first, so no
-    // file becomes an item twice (AF-01). One that cannot read it now leaves its new files for a later scan.
-    let neverSynced = !sync.keptOnDevice && (await items.cursor()) === null;
-    if (neverSynced) {
-      await sync.pull().catch(() => undefined);
-      neverSynced = (await items.cursor()) === null;
-    }
+    // A device that never synced may find on the remote, as items, the files it holds (a lost index, AF-01): its new
+    // files wait until its first sync has placed those, so no file becomes an item twice. The scan itself reaches no
+    // server to find out; the sync that follows it does.
+    const neverSynced = !sync.keptOnDevice && (await items.cursor()) === null;
     const changes: RemoteChange[] = [];
     const report = await sync.exclusive(() => this.compare(options, neverSynced, changes));
     if (report.status === 'done') {
@@ -312,6 +309,13 @@ export class VaultScan {
     const listed = new Set(listing.map((entry) => entry.path));
     const missing = index.filter((row) => !listed.has(row.path));
     const report: ScanReport = { status: 'done', folder: 'ready', ...nothing(), files: listing.length };
+    // What the note index last read of the notes gone, kept before anything below has the index read the vault again
+    // (a move's links followed), which forgets the text of files no longer there.
+    const noteIndex = await this.options.index?.();
+    const lastTexts = new Map<string, string | null>();
+    for (const row of missing.filter((each) => fileKindOf(each.path) === 'note')) {
+      lastTexts.set(row.path, (await noteIndex?.indexedText(row.path)) ?? null);
+    }
 
     // Moves: a file gone and a file come with the same bytes, the only ones with them on each side (UC-20).
     const moves: { from: string; to: string; itemId: string; seen: Seen }[] = [];
@@ -455,7 +459,7 @@ export class VaultScan {
       const files = gone.filter((row) => under(row.path, folder));
       for (const row of files) {
         trashedFiles.add(row.path);
-        await this.trashFile(row, at, report, changes, false);
+        await this.trashFile(row, at, report, changes, false, lastTexts.get(row.path) ?? null);
       }
       const inside = folderItems.filter((item) => sameEntryName(item.path, folder) || under(item.path, folder));
       for (const item of inside) {
@@ -468,7 +472,7 @@ export class VaultScan {
       report.trashed.push(folder);
     }
     for (const row of gone.filter((each) => !trashedFiles.has(each.path))) {
-      await this.trashFile(row, at, report, changes, true);
+      await this.trashFile(row, at, report, changes, true, lastTexts.get(row.path) ?? null);
     }
     if (report.trashed.length > 0 || report.forgotten.length > 0) {
       await this.options.notes().reconcilePins();
@@ -502,6 +506,8 @@ export class VaultScan {
     changes: RemoteChange[],
     /** Whether it is listed on its own: not when its folder is, which it goes with. */
     listed: boolean,
+    /** A note's text as the note index last read it; null when it holds none. */
+    text: string | null,
   ): Promise<void> {
     const items = await this.options.items();
     const item = await items.get(row.itemId);
@@ -522,7 +528,9 @@ export class VaultScan {
       }
       return;
     }
-    const text = (await (await this.options.index?.())?.indexedText(row.path)) ?? null;
+    // A note goes with the text the note index last read from its file, which may be another app's later than Mosaic's
+    // own; else with the text last synced, the item's merge base. Neither held, its text exists nowhere Mosaic can read:
+    // it is forgotten, as its file is only in the other app's own trash.
     const body = text !== null ? encoder.encode(text) : item.base === null ? null : item.base.body;
     if (body === null) {
       await items.remove(row.itemId);

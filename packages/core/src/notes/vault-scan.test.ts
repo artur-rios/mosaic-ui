@@ -371,6 +371,24 @@ describe('VaultScan (UC-17)', () => {
     expect(await on.notes.pinnedNotes()).toEqual([]);
   });
 
+  it('given a note neither indexed nor synced, deleted by another app, when scanned, then it is forgotten: no Trash entry, gone from the tree and the links to it unresolved', async () => {
+    // Arrange
+    const on = await device(await sharedVault(), 'Laptop', true);
+    await write(on, 'Index.md', 'see [[Plan]]\n');
+    await on.index.idle();
+    const itemId = await write(on, 'Plan.md', '# Plan\n');
+    await on.raw.delete('Plan.md');
+
+    // Act
+    const report = await on.scan.scan();
+
+    // Assert
+    expect(report).toMatchObject({ trashed: [], forgotten: ['Plan.md'] });
+    expect(await on.items.get(itemId)).toBeNull();
+    expect(await on.notes.trashEntries()).toEqual([]);
+    expect((await on.notes.links('Index.md')).map((link) => link.target)).toEqual([null]);
+  });
+
   it('given a folder another app deleted with its notes, when scanned, then the Trash holds it as one entry with them', async () => {
     // Arrange
     const on = await laptop();
@@ -507,6 +525,25 @@ describe('VaultScan (UC-17)', () => {
     expect(await on.notes.trashEntries()).toEqual([]);
   });
 
+  it('given a note moved and another deleted by another app, when scanned, then the deleted one still goes to the Trash with its text', async () => {
+    // Arrange
+    const on = await laptop();
+    await write(on, 'Moved.md', '# Moved\n');
+    await write(on, 'Deleted.md', '# Deleted\n');
+    await on.index.idle();
+    await on.raw.delete('Moved.md');
+    outside(on, 'Projects/Moved.md', '# Moved\n');
+    await on.raw.delete('Deleted.md');
+
+    // Act
+    const report = await on.scan.scan();
+    await on.notes.restore('Deleted.md');
+
+    // Assert
+    expect(report).toMatchObject({ moved: [{ from: 'Moved.md', to: 'Projects/Moved.md' }], trashed: ['Deleted.md'] });
+    expect(decoder.decode(await on.raw.read('Deleted.md'))).toBe('# Deleted\n');
+  });
+
   it('given two files gone with the same bytes and one come with them, when scanned, then it is not taken as a move: delete and new', async () => {
     // Arrange
     const on = await laptop();
@@ -556,19 +593,21 @@ describe('VaultScan (UC-17)', () => {
     expect(shared.remote.calls.filter((call) => call.method === 'putItem')).toEqual([]);
   });
 
-  it('given a device that never read the remote and cannot, when files are there, then they wait for a later scan rather than become items twice (AF-01)', async () => {
+  it('given a device that never synced, when files are there, then they wait for the scan after its first sync rather than become items twice (AF-01)', async () => {
     // Arrange
     const shared = await sharedVault();
     const on = await device(shared, 'Laptop');
     outside(on, 'A.md', 'a');
-    shared.remote.failNext('listChanges', new RemoteUnavailableError());
 
     // Act
     const first = await on.scan.scan();
+    const reached = [...shared.remote.calls];
+    await on.engine.sync();
     const second = await on.scan.scan();
 
     // Assert
     expect(first).toMatchObject({ waiting: ['A.md'], added: [] });
+    expect(reached).toEqual([]);
     expect(second).toMatchObject({ waiting: [], added: ['A.md'] });
   });
 
@@ -586,11 +625,14 @@ describe('VaultScan (UC-17)', () => {
     const putsBefore = shared.remote.calls.filter((call) => call.method === 'putItem').length;
 
     // Act
-    const report = await again.scan.scan();
+    const before = await again.scan.scan();
+    await again.engine.sync();
+    const after = await again.scan.scan();
     await again.engine.sync();
 
     // Assert
-    expect(report).toMatchObject({ added: [], waiting: [] });
+    expect(before).toMatchObject({ added: [], waiting: ['A.md', 'B/C.md'] });
+    expect(after).toMatchObject({ added: [], waiting: [] });
     expect((await again.items.all()).map((item) => item.name).sort()).toEqual(['A.md', 'B/C.md']);
     expect(shared.remote.calls.filter((call) => call.method === 'putItem').length).toBe(putsBefore);
   });
