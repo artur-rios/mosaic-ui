@@ -342,7 +342,8 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   deletion; an agent device reads its projects' history and is refused undoing (exit 8, AF-04).
 - Choosing where to keep the data (UC-54, FR-VK-06, FR-VK-23): a device that opens with no vault asks first, as a radio
   group, where to keep the data: on this device only, a folder on this computer (Windows and Linux), Dropbox, OneDrive,
-  or a Mosaic server. The folder, Dropbox and OneDrive are listed, each saying it comes later (UC-56 to UC-58). A
+  or a Mosaic server. Dropbox and OneDrive are listed, each saying it comes later (UC-57, UC-58); the folder is UC-56's
+  (below). A
   server's address, the configured one by default, is checked first: one that does not answer, or not as Mosaic
   (`/api/about` with its version), is said and the question stays open (AF-03); one that does goes on to sign in or
   register (UC-01 to UC-03), and an invitation's or a reset link opened first opens once answered. The web version shows
@@ -358,16 +359,19 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   folder picked through the Storage Access Framework. A device signed in, or holding a vault's keys, from before keeps
   them through the build's server and is never asked. The settings show where the data is kept and the vault folder,
   and changing it moves the vault (UC-55, below). In the CLI, `mosaic init` asks the same (the CLI keeps its own data
-  folder, so there is no folder to pick), or takes `--keep device|server` with `--server <url>` and `--no-input`, and
+  folder, so there is no folder to pick), or takes `--keep device|folder|server` with `--folder <path>` or
+  `--server <url>` and `--no-input`, and
   keeps the answer in `keeping.json` in the data folder; a server answer names `mosaic sign-in` and `mosaic pair`, a
   device answer makes the vault there. Another command run with no vault and no answer says to run `mosaic init`, exit
   9 (`no-vault`); with the vault kept on the computer, `mosaic sync`, `sign-in`, `pair` and the commands that need an
-  account say why not, exit 3 (`kept-on-device`). Signing in or pairing with nothing answered keeps that server as the
+  account say why not, exit 3 (`kept-on-device`), and with the vault synced through a folder the commands that need an
+  account or a server do (exit 3, `kept-in-folder`). Signing in or pairing with nothing answered keeps that server as the
   answer.
 - Moving the vault to another remote (UC-55): Settings › Where the data is kept › Change where the data is kept, on an
   unlocked full device that is online (an agent device never moves the vault), and `mosaic move` in the CLI. A vault
-  kept on the device moves to a Mosaic server, a vault on a server moves to another server or to this device alone;
-  Dropbox, OneDrive and a folder are listed and come later (UC-56 to UC-58). The server is checked first (`/api/about`),
+  kept on the device moves to a Mosaic server or a folder on this computer (Windows and Linux, UC-56), a vault on a
+  server or in a folder moves to a server, a folder or this device alone; Dropbox and OneDrive are listed and come later
+  (UC-57, UC-58). The server is checked first (`/api/about`),
   then signed in to, or registered on with an invitation, and an account that already holds a vault is refused before
   anything is sent (AF-01); so is a vault larger than the account's quota or holding an item past its item limit, with
   the shortfall in MB or GB (AF-03). The keys go there as they are, nothing encrypted again: from a server, its
@@ -404,6 +408,42 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   re-signing the history would rewrite who did what, and checking it against devices the vault no longer lists would
   reject it all. A comment written before the move under a device's old identifier is no longer that device's own to
   edit, since the device has a new one there.
+- Syncing through a folder on this computer (UC-56, FR-RM-02, FR-RM-04): the Windows and Linux apps and the CLI, never
+  the web version or Android. In the app, the first-open question's "A folder on this computer" asks for the vault
+  folder, then for the folder to sync through, picked in the system's dialog: the shell refuses the vault folder, a
+  folder inside it or holding it (links resolved, case ignored on Windows), checks it can be read and written, keeps it
+  (`remote-folder.json` beside `vault-folder.json`) and admits it to the file system access, again at every start; the
+  page then reads what it holds. An empty folder gets a new vault (UC-09: a passphrase twice and a recovery key, shown
+  once), one holding a Mosaic vault is joined (the passphrase, or pairing), and one holding anything else is refused,
+  as is mixing two vaults in one folder. `mosaic init --keep folder --folder <path>` does the same in the CLI. The vault
+  opens with no account: the header shows the sync state, and nothing reaches a server. In the folder, only what
+  FR-RM-04 lists, encrypted (layout 1, every JSON file with `"format": 1`): `items/` (one file per item revision),
+  `keys/<key id>` (each content key, wrapped by the vault key), `vault/envelopes` (the passphrase and recovery
+  envelopes), `vault/devices` (the signed device list), `vault/purged` (the day of the last Trash purge),
+  `vault/moved` (where the vault went, after a move) and `vault/lock`, and `pairing/<id>/` while a pairing runs; no
+  name, title or path of the vault. **Revision files are named `<number>-<128 random bits>`**: the number is one above
+  the revision it was based on (1 for a new item), so the name says nothing readable about the content, and the file's
+  header carries the item's id and its base revision in clear, as a server sees them. A device refuses a revision whose
+  number is not above the one it holds, as it refuses a rollback from a server (FR-SY-24): an older file copied or
+  renamed in is set aside, never applied. So the number of edits of each item is visible in the folder, as it is to a
+  server. Every write takes `vault/lock`, created exclusively and naming the program ("the Mosaic app", "the Mosaic
+  CLI"); a lock older than 30 seconds is stale and taken over, one that is not is never broken: a writer waits for it up
+  to about 60 seconds, then fails "the remote folder is locked by <program>", and its changes stay queued for the next
+  sync (AF-02). Files are written whole (a temporary file, then a rename), an upload checks that the item's current
+  revision is the one the change was based on, and issue numbers are taken under the lock. The desktop app watches the
+  folder (debounced, one second) and syncs when another program changed it, besides at start and after every change
+  made here; **the CLI syncs at each command**, as it has no process left running to watch. Joining: with the
+  passphrase, or by pairing through files in the folder, the app adding the CLI or the CLI adding the app; adding an
+  agent device warns that it will reach every file of the folder (FR-RM-06). Each device makes its own identifier,
+  the vault's keys are sealed only to devices the list names, and every device checks the list's signature (a full
+  device also its MAC, keyed from the vault key) before it believes it. Devices are listed and removed (UC-14) through
+  the folder; renaming does not exist; replacing the keys of a removed device (FR-DV-09) comes with UC-59. A folder
+  that is gone, cannot be read, is no longer permitted, or no longer holds the vault (a drive's empty mount point)
+  fails the sync with that reason (AF-03): the changes wait, and nothing is read as deleted. A folder keeps no
+  tombstones, so a synced item missing from its listing is removed here only when that listing was complete: the vault
+  held before and after it, nothing failing midway. Deleting an item removes all its files, the Trash's items past 30
+  days are purged once a day by the first full device to sync, and the history's pruning (UC-69) works there too. A
+  folder works as a move's source and target (UC-55), and the move is recorded in it.
 - Picking up outside changes (UC-17, FR-SY-17, BR-13): other apps (Obsidian, a text editor, a file manager, a sync
   client) may change the vault folder of the Windows, Linux and Android apps. The app compares the folder with its
   index when it starts on an open vault, when the vault is unlocked, when it comes back to the foreground (the window's
@@ -681,6 +721,7 @@ mosaic account --json
 mosaic account close
 mosaic vault unlock
 printf %s "$PASSPHRASE" | mosaic vault unlock --json --no-input --passphrase-stdin
+printf %s "$PASSPHRASE" | mosaic init --keep folder --folder ~/Sync/Mosaic --passphrase-stdin --yes --no-input
 mosaic vault change-passphrase
 printf '%s\n%s\n' "$CURRENT" "$NEW" | mosaic vault change-passphrase --json --no-input --passphrase-stdin
 mosaic vault recover
@@ -694,6 +735,7 @@ mosaic sync status
 mosaic move --keep server --server https://mosaic.example.org --email ada@example.com
 printf '%s\n%s\n' "$PASSWORD" "$PASSPHRASE" | mosaic move --keep server --server https://mosaic.example.org --email ada@example.com --password-stdin --passphrase-stdin --yes --json --no-input
 mosaic move --keep device --yes
+mosaic move --keep folder --folder ~/Sync/Mosaic --yes
 mosaic move status
 mosaic move cancel --yes
 mosaic move follow --email ada@example.com
@@ -857,12 +899,25 @@ content keys come from the server and are opened here; the keys go to the keycha
 is asked once (`--json`: `{"unlocked":true,"alreadyUnlocked":false}`, `"alreadyUnlocked":true` when the CLI already
 held them and asked nothing). A wrong passphrase exits 8 (`vault-secret-wrong`), and so does an account without a vault
 (`vault-not-found`): create it in the app first, or, if you forgot the passphrase, run `mosaic vault recover`. The CLI
-never creates a vault, with one exception: moving a vault it keeps on the computer to a server (`mosaic move`, UC-55)
-wraps that vault's existing keys with a new passphrase and recovery key there, as UC-54 already makes that vault's keys
-in the CLI.
+never creates a vault of an account. It makes or wraps a vault's keys in three cases only: UC-54's vault kept on the
+computer, moving a vault it keeps on the computer to a server or a folder (`mosaic move`, UC-55), which wraps its
+existing keys with a new passphrase and recovery key, and a new vault in an empty folder (`mosaic init --keep folder`,
+UC-56), since a folder remote is offered to the CLI on its own: no app may be there to create it first.
 
-`mosaic move` moves the vault (UC-55): `--keep server --server <url>` to a Mosaic server, from this computer or the
-server it uses, or `--keep device` from that server to this computer alone; `dropbox`, `onedrive` and `folder` exit 3.
+`mosaic init --keep folder --folder <path>` syncs the vault through a folder on this computer (UC-56): the path is
+resolved (links followed), and refused when it is the CLI's vault folder, inside it or holding it (exit 2,
+`remote-folder-overlaps-vault`) or when it holds other files (exit 8, `remote-folder-not-empty`). In an empty folder
+the CLI creates the vault there: a passphrase asked twice without echo, or read with `--passphrase-stdin`, and a
+recovery key printed once, to stdout only, confirmed or `--yes`. In a folder holding a vault it names `mosaic vault
+unlock` and `mosaic pair` next. The CLI syncs at each command; a folder that cannot be reached exits 6
+(`remote-unavailable`, with the reason), and one locked by another program for longer than about a minute exits 6
+(`remote-folder-locked`), the changes waiting either way. `mosaic pair`, `mosaic device add`, `mosaic device list` and
+`mosaic device remove` work through the folder, and `mosaic device add` warns about an agent device's reach
+(`agent-reach`). A device list whose signature does not hold exits 8 (`remote-device-list-untrusted`).
+
+`mosaic move` moves the vault (UC-55): `--keep server --server <url>` to a Mosaic server, `--keep folder --folder
+<path>` to an empty folder on this computer (UC-56), from this computer, the server or the folder it uses, or `--keep
+device` from that server or folder to this computer alone; `dropbox` and `onedrive` exit 3.
 It checks the server, signs in there (`--email`, the password asked without echo or read from standard input with
 `--password-stdin`, `--code` or `--recovery-code` when the account asks), and, for a vault kept on this computer, asks
 for a new vault passphrase twice, or reads it with `--passphrase-stdin` (with `--password-stdin` too, the password is
