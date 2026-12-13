@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 
 import { expect, test, type Page } from '@playwright/test';
 
+import { openApp } from './support/first-open';
+
 // UC-07, viewing the account, through the web app, mosaic-api and the fake Heimdall: the device signs in with a
 // password, mosaic-api copies the identity's name and email from Heimdall, and the account screen shows them with the
 // creation date and the storage against the self-hosted quota (the server runs without payments: no plan). Offline,
@@ -15,7 +17,7 @@ const ACCOUNT_PATH = '/api/accounts/me';
 
 async function signIn(page: Page): Promise<string> {
   const email = `known.${randomUUID()}@example.com`;
-  await page.goto('/sign-in');
+  await openApp(page, '/sign-in');
   await page.getByLabel('Email').fill(email);
   await page.getByLabel('Password').fill(PASSWORD);
   await page.getByRole('button', { name: 'Sign in' }).click();

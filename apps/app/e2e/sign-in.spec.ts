@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 
 import { expect, test, type Page } from '@playwright/test';
 
+import { openApp } from './support/first-open';
+
 // UC-02, signing in with a password, through the web app, mosaic-api and the fake Heimdall
 // (support/fake-heimdall.mjs says which addresses make it answer what). Each journey signs in with an address of
 // its own, so the server's per-address limit never meets another journey's attempts.
@@ -18,7 +20,7 @@ test('given an identity of the scope, when it signs in from the home screen, the
   page,
 }) => {
   // Arrange
-  await page.goto('/');
+  await openApp(page, '/');
   await page.getByRole('link', { name: 'Sign in' }).click();
   await expect(page.getByRole('heading', { name: 'Sign in to Mosaic' })).toBeVisible();
 
@@ -34,7 +36,7 @@ test('given two-factor authentication, when the code is entered after a wrong on
   page,
 }) => {
   // Arrange
-  await page.goto('/sign-in');
+  await openApp(page, '/sign-in');
   await signIn(page, `two-factor.${randomUUID()}@example.com`);
   const challenge = page.getByRole('form', { name: 'Two-factor code' });
   await expect(challenge).toBeVisible();
@@ -54,7 +56,7 @@ test('given a wrong password, when signed in, then the app says the email or pas
   page,
 }) => {
   // Arrange
-  await page.goto('/sign-in');
+  await openApp(page, '/sign-in');
 
   // Act
   await signIn(page, `known.${randomUUID()}@example.com`, 'not the password');
@@ -66,7 +68,7 @@ test('given a wrong password, when signed in, then the app says the email or pas
 
 test('given too many attempts, when signed in, then the app asks to wait (AF-07)', async ({ page }) => {
   // Arrange
-  await page.goto('/sign-in');
+  await openApp(page, '/sign-in');
 
   // Act
   await signIn(page, `busy@${randomUUID()}.example.com`);

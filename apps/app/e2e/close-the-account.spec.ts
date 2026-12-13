@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test, type Page, type Request } from '@playwright/test';
 
 import { protectedStatus } from './support/device-session';
+import { openApp } from './support/first-open';
 
 // UC-08, closing the account, through the web app, mosaic-api and the fake Heimdall: a device signs in with a password,
 // re-authenticates with it (and its code) and confirms, and mosaic-api deletes the account. A second device of the same
@@ -18,7 +19,7 @@ const CODE = '246810';
 const ACCOUNT_PATH = '/api/accounts/me';
 
 async function signIn(page: Page, email: string) {
-  await page.goto('/sign-in');
+  await openApp(page, '/sign-in');
   await page.getByLabel('Email').fill(email);
   await page.getByLabel('Password').fill(PASSWORD);
   await page.getByRole('button', { name: 'Sign in' }).click();

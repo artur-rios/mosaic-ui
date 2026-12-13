@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 import packageJson from '../package.json' with { type: 'json' };
+import { openApp } from './support/first-open';
 import { serverStatus } from './support/server-status';
 import { WEB_ORIGIN } from './support/web-origin';
 
@@ -16,7 +17,7 @@ test('given the server running, when the app opens, then it shows its version, t
   const about = (await (await request.get('/api/about')).json()) as { version: string };
 
   // Act
-  await page.goto('/');
+  await openApp(page, '/');
 
   // Assert
   await expect(page.getByText(`Version ${packageJson.version}`, { exact: true })).toBeVisible();

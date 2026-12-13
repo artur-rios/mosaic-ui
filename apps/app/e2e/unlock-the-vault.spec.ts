@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { expect, test, type Browser, type Page, type Request } from '@playwright/test';
 
+import { openApp } from './support/first-open';
 import { syncStatus } from './support/notes';
 
 // UC-10, unlocking the vault on a device, through the web app, mosaic-api and the fake Heimdall: one browser context
@@ -20,7 +21,7 @@ const PASSPHRASE = 'a long and quiet river at night';
 const KEYS_MADE = { timeout: 30_000 };
 
 async function signIn(page: Page, email: string, landing: RegExp) {
-  await page.goto('/sign-in');
+  await openApp(page, '/sign-in');
   await page.getByLabel('Email').fill(email);
   await page.getByLabel('Password').fill(PASSWORD);
   await page.getByRole('button', { name: 'Sign in' }).click();
@@ -87,7 +88,7 @@ test("given a vault created on another device, when this device enters the passp
   );
   expect(leaked).toHaveLength(0);
   // The device holds the keys now: the passphrase is not asked again (FR-VK-08).
-  await second.page.goto('/vault/unlock');
+  await openApp(second.page, '/vault/unlock');
   await expect(second.page).toHaveURL(/\/$/u);
   await expect(second.page.getByRole('heading', { name: 'Today', level: 1 })).toBeVisible();
   await second.context.close();

@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 
 import { expect, test, type Page } from '@playwright/test';
 
+import { openApp } from './support/first-open';
+
 // UC-01, registering with an invitation, through the web app, mosaic-api and the fake Heimdall
 // (support/fake-heimdall.mjs says which values make it answer what). Each journey uses its own invitation code.
 
@@ -30,7 +32,7 @@ test('given a valid invitation, when the visitor registers, then the device is s
   page,
 }) => {
   // Arrange
-  await page.goto(`/invitation?code=${newCode()}`);
+  await openApp(page, `/invitation?code=${newCode()}`);
   await expect(page.getByRole('heading', { name: 'Privacy notice' })).toBeVisible();
   await fillIn(page);
 
@@ -46,7 +48,7 @@ test('given the privacy notice not accepted, when the form is filled in, then it
   page,
 }) => {
   // Arrange
-  await page.goto(`/invitation?code=${newCode()}`);
+  await openApp(page, `/invitation?code=${newCode()}`);
 
   // Act
   await fillIn(page);
@@ -59,7 +61,7 @@ test('given an invalid invitation code, when the link is opened, then the app sa
   page,
 }) => {
   // Act
-  await page.goto('/invitation?code=NOT-AN-INVITATION');
+  await openApp(page, '/invitation?code=NOT-AN-INVITATION');
 
   // Assert
   await expect(page.getByRole('alert')).toContainText('This invitation cannot be used');
@@ -70,7 +72,7 @@ test('given a password that is too short, when submitted, then the password fiel
   page,
 }) => {
   // Arrange
-  await page.goto(`/invitation?code=${newCode()}`);
+  await openApp(page, `/invitation?code=${newCode()}`);
   await fillIn(page, { password: 'short' });
 
   // Act
@@ -85,7 +87,7 @@ test('given an address that already has an account, when submitted, then the app
   page,
 }) => {
   // Arrange
-  await page.goto(`/invitation?code=${newCode()}`);
+  await openApp(page, `/invitation?code=${newCode()}`);
   await fillIn(page, { email: 'taken@example.com' });
 
   // Act
@@ -99,7 +101,7 @@ test('given Heimdall unavailable, when submitted, then the app says registration
   page,
 }) => {
   // Arrange
-  await page.goto(`/invitation?code=${newCode()}`);
+  await openApp(page, `/invitation?code=${newCode()}`);
   await fillIn(page, { email: `heimdall-down@${randomUUID()}.example.com` });
 
   // Act
@@ -111,7 +113,7 @@ test('given Heimdall unavailable, when submitted, then the app says registration
 
 test('given too many attempts, when submitted, then the app asks to wait (AF-05)', async ({ page }) => {
   // Arrange
-  await page.goto(`/invitation?code=${newCode()}`);
+  await openApp(page, `/invitation?code=${newCode()}`);
   await fillIn(page, { email: `busy@${randomUUID()}.example.com` });
 
   // Act

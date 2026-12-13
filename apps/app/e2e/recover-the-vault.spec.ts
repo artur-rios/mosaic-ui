@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { expect, test, type Page, type Request } from '@playwright/test';
 
+import { openApp } from './support/first-open';
 import { syncStatus } from './support/notes';
 import { createVaultFor } from './support/vault';
 
@@ -26,7 +27,7 @@ const CANNOT_BE_RECOVERED =
   'Without the vault passphrase or its recovery key, the vault cannot be recovered, by you or by Mosaic.';
 
 async function signIn(page: Page, email: string, landing: RegExp) {
-  await page.goto('/sign-in');
+  await openApp(page, '/sign-in');
   await page.getByLabel('Email').fill(email);
   await page.getByLabel('Password').fill(PASSWORD);
   await page.getByRole('button', { name: 'Sign in' }).click();
@@ -121,7 +122,7 @@ test("given a forgotten passphrase, when the User recovers the vault with the re
   await page.getByRole('link', { name: 'Go to your vault' }).click();
   await expect(page.getByRole('heading', { name: 'Today', level: 1 })).toBeVisible();
   // The device holds the keys now: the passphrase is not asked (FR-VK-08).
-  await page.goto('/vault/unlock');
+  await openApp(page, '/vault/unlock');
   await expect(page).toHaveURL(/\/$/u);
   await signOutAndBackIn(page, email);
   await enterPassphrase(page, FORGOTTEN);

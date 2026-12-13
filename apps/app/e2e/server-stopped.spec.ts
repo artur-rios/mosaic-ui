@@ -5,6 +5,7 @@ import { DeviceSessionStore } from '../../../packages/core/src/accounts/device-s
 import { DeviceSessions } from '../../../packages/core/src/accounts/device-sessions';
 import { MemorySecureStorage } from '../../../packages/core/src/testing/memory-secure-storage';
 import { anonymousAccounts, signInDevice } from './support/device-session';
+import { openApp } from './support/first-open';
 import { serverStatus } from './support/server-status';
 import { WEB_ORIGIN } from './support/web-origin';
 
@@ -25,7 +26,7 @@ test('given the server stopped, when the app checks it again, then it says the s
   page,
 }) => {
   // Arrange
-  await page.goto('/');
+  await openApp(page, '/');
   await expect(serverStatus(page)).toContainText('answers');
   const client = await getContainerRuntimeClient();
   await client.container.stop(client.container.getById(process.env.MOSAIC_E2E_API_CONTAINER ?? ''));

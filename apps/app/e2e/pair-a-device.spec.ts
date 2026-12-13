@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { expect, test, type Browser, type Page } from '@playwright/test';
 
+import { openApp } from './support/first-open';
 import { syncStatus } from './support/notes';
 
 // UC-11, pairing a device, through the web app, mosaic-api and the fake Heimdall, in two browser contexts: the first
@@ -22,7 +23,7 @@ const CLAIMED = { timeout: 20_000 };
 /** UC-09 on the first device, then the screen that adds a device, showing a code for a full device. */
 async function showCode(page: Page): Promise<string> {
   const email = `known.${randomUUID()}@example.com`;
-  await page.goto('/sign-in');
+  await openApp(page, '/sign-in');
   await page.getByLabel('Email').fill(email);
   await page.getByLabel('Password').fill(PASSWORD);
   await page.getByRole('button', { name: 'Sign in' }).click();
@@ -36,7 +37,7 @@ async function showCode(page: Page): Promise<string> {
   await expect(page.getByRole('heading', { name: 'Your vault is ready' })).toBeVisible();
   // Its first sync uploads the vault's Inbox (FR-PJ-03), which waits on the device until then.
   await expect(syncStatus(page)).toContainText('Synced.', KEYS_MADE);
-  await page.goto('/account');
+  await openApp(page, '/account');
   await page.getByRole('link', { name: 'Add a device' }).click();
   await expect(page.getByRole('heading', { name: 'Add a device' })).toBeVisible();
   await page.getByRole('button', { name: 'Show the code' }).click();
@@ -48,7 +49,7 @@ async function showCode(page: Page): Promise<string> {
 async function newDevice(browser: Browser, code: string) {
   const context = await browser.newContext({ serviceWorkers: 'block' });
   const page = await context.newPage();
-  await page.goto('/sign-in');
+  await openApp(page, '/sign-in');
   await page.getByRole('link', { name: 'Pair with another device' }).click();
   await expect(page.getByRole('heading', { name: 'Pair this device' })).toBeVisible();
   await page.getByLabel('Pairing code').fill(code);
@@ -82,7 +83,7 @@ test("given a full device showing a code, when a new browser types it and is app
   await expect(second.page.getByRole('heading', { name: 'Today', level: 1 })).toBeVisible();
   await expect(second.page.getByRole('link', { name: 'Account' })).toBeVisible();
   // It holds the vault's keys: the passphrase is not asked (FR-VK-08).
-  await second.page.goto('/vault/unlock');
+  await openApp(second.page, '/vault/unlock');
   await expect(second.page).toHaveURL(/\/$/u);
   await second.context.close();
 });

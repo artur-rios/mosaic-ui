@@ -20,6 +20,11 @@ async function freshCli() {
   return { home, dataDir, run: (args: string[]) => mosaic(args, home, { env }) };
 }
 
+/** The error a failing command ends with: its last line on stderr, after the key file's warning when there is one. */
+function errorOf(stderr: string): unknown {
+  return JSON.parse(stderr.trim().split('\n').pop() ?? '');
+}
+
 describe('mosaic init (UC-54)', () => {
   it('given a CLI never set up, when a command needs the vault, then it says to run mosaic init and exits 9', async () => {
     // Arrange
@@ -30,7 +35,7 @@ describe('mosaic init (UC-54)', () => {
 
     // Assert
     expect(result.exitCode).toBe(9);
-    expect(JSON.parse(result.stderr)).toEqual({
+    expect(errorOf(result.stderr)).toEqual({
       error: {
         code: 'no-vault',
         message: 'There is no vault on this computer yet: run `mosaic init` to choose where to keep the data.',
@@ -52,10 +57,11 @@ describe('mosaic init (UC-54)', () => {
     const synced = await cli.run(['sync', '--json']);
 
     // Assert
-    expect(init).toEqual({ exitCode: 0, stdout: '{"keeping":{"kind":"device"},"next":[]}\n', stderr: '' });
+    expect(init).toMatchObject({ exitCode: 0, stdout: '{"keeping":{"kind":"device"},"next":[]}\n' });
     expect(JSON.parse(await readFile(join(cli.dataDir, 'keeping.json'), 'utf8'))).toEqual({ kind: 'device' });
     expect(task.exitCode).toBe(0);
-    expect(task.stderr).toBe('');
+    // Nothing is said of a sync: there is none (only the key file's warning, without a keychain in CI's container).
+    expect(task.stderr).not.toContain('sync');
     expect(JSON.parse(task.stdout)).toMatchObject({
       task: { title: 'Water the plants', project: { key: 'inbox', name: 'Inbox' } },
       synced: false,
@@ -70,7 +76,7 @@ describe('mosaic init (UC-54)', () => {
       (JSON.parse(listed.stdout) as { projects: { name: string }[] }).projects.map((each) => each.name).sort(),
     ).toEqual(['Inbox', 'Mosaic app']);
     expect(synced.exitCode).toBe(3);
-    expect(JSON.parse(synced.stderr)).toEqual({
+    expect(errorOf(synced.stderr)).toEqual({
       error: {
         code: 'kept-on-device',
         message: 'This CLI keeps its vault on this computer only: it does not sync. Moving it to a server comes later.',
@@ -95,7 +101,7 @@ describe('mosaic init (UC-54)', () => {
 
     // Assert
     expect(result.exitCode).toBe(6);
-    expect(JSON.parse(result.stderr)).toEqual({
+    expect(errorOf(result.stderr)).toEqual({
       error: {
         code: 'remote-unavailable',
         message: 'The server at http://127.0.0.1:9 does not answer: check the address and your connection.',

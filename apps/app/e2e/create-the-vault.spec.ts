@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 
 import { expect, test, type Browser, type Page, type Request } from '@playwright/test';
 
+import { openApp } from './support/first-open';
+
 // UC-09, creating the vault's keys, through the web app, mosaic-api and the fake Heimdall: a device signed in to an
 // account without a vault chooses the passphrase, saves the recovery key and turns on sync, so the server holds the
 // envelopes and the personal content key. What the device sends is read only to check that it holds no passphrase and
@@ -18,7 +20,7 @@ const VAULT_PATH = '/api/vault';
 const KEYS_MADE = { timeout: 30_000 };
 
 async function signIn(page: Page, email: string, landing = /\/vault\/new$/u) {
-  await page.goto('/sign-in');
+  await openApp(page, '/sign-in');
   await page.getByLabel('Email').fill(email);
   await page.getByLabel('Password').fill(PASSWORD);
   await page.getByRole('button', { name: 'Sign in' }).click();

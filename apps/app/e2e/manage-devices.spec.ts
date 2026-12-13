@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { expect, test, type Browser, type Page } from '@playwright/test';
 
+import { openApp } from './support/first-open';
 import { createVaultFor } from './support/vault';
 
 // UC-14, managing devices, through the web app, mosaic-api and the fake Heimdall: an account whose vault another device
@@ -20,7 +21,7 @@ const REMOVED =
   'Another device of your account removed this one: it is signed out, and its keys and the account details it kept are removed from it. Sign in again to use it.';
 
 async function signIn(page: Page, email: string) {
-  await page.goto('/sign-in');
+  await openApp(page, '/sign-in');
   await page.getByLabel('Email').fill(email);
   await page.getByLabel('Password').fill(PASSWORD);
   await page.getByRole('button', { name: 'Sign in' }).click();

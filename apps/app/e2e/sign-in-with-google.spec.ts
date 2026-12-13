@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 
 import { fakeGoogle, newGoogleAccount, type GoogleAccount } from './support/fake-google';
+import { openApp } from './support/first-open';
 
 // UC-03, signing in with Google, through the web app, mosaic-api and the fake Heimdall, with Google's page faked
 // in the browser (support/fake-google.ts). Each journey uses a Google account of its own, so the server's
@@ -15,7 +16,7 @@ async function continueWithGoogle(page: Page, account: GoogleAccount) {
 }
 
 async function registerWithGoogle(page: Page, account: GoogleAccount, code = `VALID-${randomUUID()}`) {
-  await page.goto(`/invitation?code=${code}`);
+  await openApp(page, `/invitation?code=${code}`);
   await expect(page.getByRole('heading', { name: 'Privacy notice' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeDisabled();
   await page.getByRole('checkbox', { name: 'I have read and accept the privacy notice' }).check();
@@ -47,7 +48,7 @@ test('given a Google account that registered, when it signs in again from the si
   await expect(page).toHaveURL(/\/vault\/new$/u);
 
   // Act
-  await page.goto('/sign-in');
+  await openApp(page, '/sign-in');
   await continueWithGoogle(page, account);
 
   // Assert
@@ -60,7 +61,7 @@ test('given no invitation, when a new Google account signs in, then the app says
   // Arrange
   const account = newGoogleAccount();
   await fakeGoogle(page, account);
-  await page.goto('/sign-in');
+  await openApp(page, '/sign-in');
 
   // Act
   await continueWithGoogle(page, account);
@@ -77,7 +78,7 @@ test('given the person cancels at Google, when it comes back, then the sign-in s
 }) => {
   // Arrange
   await fakeGoogle(page, newGoogleAccount());
-  await page.goto('/sign-in');
+  await openApp(page, '/sign-in');
   await page.getByRole('button', { name: 'Continue with Google' }).click();
 
   // Act
@@ -111,7 +112,7 @@ test('given Heimdall unavailable, when signed in with Google, then the app says 
   // Arrange
   const account = { ...newGoogleAccount(), email: `heimdall-down@${randomUUID()}.example.com` };
   await fakeGoogle(page, account);
-  await page.goto('/sign-in');
+  await openApp(page, '/sign-in');
 
   // Act
   await continueWithGoogle(page, account);
