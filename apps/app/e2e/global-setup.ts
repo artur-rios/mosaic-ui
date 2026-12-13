@@ -12,7 +12,7 @@ import { build } from 'vite';
 import { startServerEnvironment, stopServerEnvironment } from './support/environment';
 import { E2E_GOOGLE_CLIENT_ID } from './support/fake-google';
 import { mosaicApiImage, mosaicApiSource } from './support/mosaic-api-image';
-import { WEB_ORIGIN, WEB_PORT } from './support/web-origin';
+import { SECOND_ORIGIN, SECOND_PORT, WEB_ORIGIN, WEB_PORT } from './support/web-origin';
 import { startWebServer } from './support/web-server';
 
 const APP_ROOT = join(import.meta.dirname, '..');
@@ -45,11 +45,19 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
       port: WEB_PORT,
       api: { host: environment.api.getHost(), port: environment.api.getMappedPort(8080) },
     });
+    // The second server (UC-55): its paths on a loopback origin of its own.
+    const second = await startWebServer({
+      root: BUILD,
+      port: SECOND_PORT,
+      api: { host: environment.secondApi.getHost(), port: environment.secondApi.getMappedPort(8080) },
+    });
+    process.env.MOSAIC_E2E_SECOND_SERVER_URL = SECOND_ORIGIN;
     process.env.MOSAIC_E2E_API_CONTAINER = environment.api.getId();
     process.env.MOSAIC_E2E_HEIMDALL_URL = `http://${environment.heimdall.getHost()}:${environment.heimdall.getMappedPort(8080)}`;
     process.env.MOSAIC_E2E_CALENDAR_URL = `http://${environment.calendar.getHost()}:${environment.calendar.getMappedPort(8080)}`;
     return async () => {
       await close(server);
+      await close(second);
       await stopServerEnvironment(environment);
     };
   } catch (error) {

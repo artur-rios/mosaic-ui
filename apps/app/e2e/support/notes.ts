@@ -33,7 +33,7 @@ async function createVault(page: Page, email: string) {
   await expect(syncStatus(page)).toContainText('Synced.', KEYS_MADE);
 }
 
-async function unlockVault(browser: Browser, email: string): Promise<{ context: BrowserContext; page: Page }> {
+export async function unlockVault(browser: Browser, email: string): Promise<{ context: BrowserContext; page: Page }> {
   const context = await browser.newContext({ serviceWorkers: 'block' });
   const page = await context.newPage();
   await signIn(page, email, /\/vault\/unlock$/u);
