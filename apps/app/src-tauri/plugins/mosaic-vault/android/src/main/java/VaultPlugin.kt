@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.util.Base64
 import android.webkit.MimeTypeMap
 import androidx.activity.result.ActivityResult
@@ -19,6 +20,7 @@ import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import org.json.JSONObject
 import java.io.File
+import java.nio.ByteBuffer
 import java.security.SecureRandom
 import java.util.concurrent.Executors
 
@@ -51,6 +53,23 @@ class MoveArgs {
 }
 
 @InvokeArg
+class FolderArgs {
+    lateinit var folder: String
+}
+
+@InvokeArg
+class ChunkArgs {
+    lateinit var folder: String
+    lateinit var path: String
+
+    /** Where the piece starts in the file, in bytes. */
+    var offset: Long = 0
+
+    /** How many bytes to read at most. */
+    var length: Int = 0
+}
+
+@InvokeArg
 class OpenFileArgs {
     lateinit var name: String
     lateinit var mediaType: String
@@ -65,6 +84,9 @@ private class VaultFailure(message: String, val code: String? = null) : Exceptio
 private fun notFound() = VaultFailure("No file at this path.", "not-found")
 
 private fun pathTaken() = VaultFailure("Something is already at this path.", "path-taken")
+
+/** The user took back the app's permission to the folder, or never gave it (UC-17 AF-03): the folder is asked again. */
+private fun noPermission() = VaultFailure("No permission for this folder.", "no-permission")
 
 /**
  * The vault folder the user picked, through the Storage Access Framework (FR-VK-06): Android lets an app reach a
@@ -111,6 +133,57 @@ class VaultPlugin(private val activity: Activity) : Plugin(activity) {
         val bytes = activity.contentResolver.openInputStream(file.uri)?.use { it.readBytes() }
             ?: throw VaultFailure("The file cannot be opened.")
         JSObject().put("content", Base64.encodeToString(bytes, Base64.NO_WRAP))
+    }
+
+    /**
+     * Up to `length` bytes of a file from `offset` (UC-17): a file is hashed in pieces, never held whole. An empty
+     * answer is the end of the file.
+     */
+    @Command
+    fun readChunk(invoke: Invoke) = work(invoke) {
+        val args = invoke.parseArgs(ChunkArgs::class.java)
+        val file = find(root(args.folder), segments(args.path))?.takeIf { it.isFile } ?: throw notFound()
+        val descriptor = activity.contentResolver.openFileDescriptor(file.uri, "r")
+            ?: throw VaultFailure("The file cannot be opened.")
+        val bytes = ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { stream ->
+            val channel = stream.channel
+            channel.position(Chunks.offset(args.offset))
+            val buffer = ByteBuffer.allocate(Chunks.length(args.length))
+            while (buffer.hasRemaining()) {
+                if (channel.read(buffer) <= 0) break
+            }
+            buffer.array().copyOf(buffer.position())
+        }
+        JSObject().put("content", Base64.encodeToString(bytes, Base64.NO_WRAP))
+    }
+
+    /**
+     * Whether the folder can be read as a whole (UC-17 AF-03): a permission taken back, a folder gone or one that cannot
+     * be read is never taken as every file deleted.
+     */
+    @Command
+    fun folderState(invoke: Invoke) = work(invoke) {
+        val args = invoke.parseArgs(FolderArgs::class.java)
+        val uri = Uri.parse(args.folder)
+        val permitted = permitted(uri)
+        val state = try {
+            val tree = if (permitted) DocumentFile.fromTreeUri(activity, uri) else null
+            FolderStates.of(permitted, tree?.exists() == true, tree?.isDirectory == true, tree?.canRead() == true)
+        } catch (failure: SecurityException) {
+            FolderStates.of(false, false, false, false)
+        }
+        JSObject().put("state", state)
+    }
+
+    /** Every folder of the vault, empty ones included (UC-17: one another app made becomes a folder item). */
+    @Command
+    fun folders(invoke: Invoke) = work(invoke) {
+        val args = invoke.parseArgs(FolderArgs::class.java)
+        val found = mutableListOf<String>()
+        collectFolders(root(args.folder), "", found)
+        val answer = JSArray()
+        found.sorted().forEach { answer.put(it) }
+        JSObject().put("folders", answer)
     }
 
     @Command
@@ -246,13 +319,15 @@ class VaultPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
-    private fun root(folder: String): DocumentFile {
-        val uri = Uri.parse(folder)
-        val permitted = activity.contentResolver.persistedUriPermissions.any {
+    private fun permitted(uri: Uri): Boolean =
+        activity.contentResolver.persistedUriPermissions.any {
             it.uri == uri && it.isReadPermission && it.isWritePermission
         }
-        if (!permitted) throw VaultFailure("No permission for this folder.")
-        return DocumentFile.fromTreeUri(activity, uri) ?: throw VaultFailure("No permission for this folder.")
+
+    private fun root(folder: String): DocumentFile {
+        val uri = Uri.parse(folder)
+        if (!permitted(uri)) throw noPermission()
+        return DocumentFile.fromTreeUri(activity, uri) ?: throw noPermission()
     }
 
     private fun segments(path: String): List<String> =
@@ -281,6 +356,17 @@ class VaultPlugin(private val activity: Activity) : Plugin(activity) {
                 child.isDirectory -> collect(child, path, entries)
                 child.isFile && VaultPaths.segments(path) != null -> entries.add(path to child)
             }
+        }
+    }
+
+    private fun collectFolders(folder: DocumentFile, prefix: String, found: MutableList<String>) {
+        for (child in folder.listFiles()) {
+            val name = child.name ?: continue
+            if (!child.isDirectory || VaultPaths.isTemporary(name)) continue
+            val path = if (prefix.isEmpty()) name else "$prefix/$name"
+            if (VaultPaths.segments(path) == null) continue
+            found.add(path)
+            collectFolders(child, path, found)
         }
     }
 

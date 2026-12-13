@@ -8,6 +8,9 @@ const COMMANDS: &[&str] = &[
     "delete",
     "move",
     "open_file",
+    "read_chunk",
+    "folder_state",
+    "folders",
 ];
 
 fn main() {

@@ -1,4 +1,4 @@
-import { describeVaultStoreContract } from '@mosaic/core/testing';
+import { FakeClock, MemoryVaultStore, describeVaultStoreContract } from '@mosaic/core/testing';
 import { describe, expect, it } from 'vitest';
 
 import { pickSafFolder, SafVaultStore, SafVaultStoreError } from './saf-vault-store';
@@ -21,6 +21,59 @@ describe('SafVaultStore', () => {
     // Assert
     await expect(act).rejects.toThrow(SafVaultStoreError);
     await expect(act).rejects.toThrow('No permission for this folder.');
+    await expect(act).rejects.toMatchObject({ code: 'no-permission' });
+  });
+
+  it('given a file over one piece, when read in pieces, then the plugin is asked piece by piece and they join into its bytes (UC-17)', async () => {
+    // Arrange
+    const files = new MemoryVaultStore(new FakeClock(new Date('2027-01-14T09:00:00Z')));
+    const bytes = new Uint8Array(1024 * 1024 + 5).map((_, i) => i % 13);
+    await files.write('big.bin', bytes);
+    const plugin = fakeSafPlugin(FOLDER, FOLDER, files);
+    const store = new SafVaultStore(plugin, FOLDER);
+
+    // Act
+    const pieces: Uint8Array[] = [];
+    for await (const piece of store.chunks('big.bin')) {
+      pieces.push(piece);
+    }
+
+    // Assert
+    expect(pieces.map((piece) => piece.length)).toEqual([1024 * 1024, 5]);
+    expect(pieces.flatMap((piece) => [...piece])).toEqual([...bytes]);
+    expect(
+      plugin.calls.filter((call) => call.command === 'plugin:mosaic-vault|read_chunk').map((call) => call.args.offset),
+    ).toEqual([0, 1024 * 1024]);
+  });
+
+  it('given a folder whose permission was taken back, gone, or there, when its state is asked, then it says so (UC-17 AF-03)', async () => {
+    // Arrange
+    const files = new MemoryVaultStore();
+    const plugin = fakeSafPlugin(FOLDER, FOLDER, files);
+
+    // Act
+    const revoked = await new SafVaultStore(plugin, 'content://elsewhere').folderState();
+    const ready = await new SafVaultStore(plugin, FOLDER).folderState();
+    files.setFolderState('missing');
+    const gone = await new SafVaultStore(plugin, FOLDER).folderState();
+    // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- as a plugin may answer
+    const failing = await new SafVaultStore(() => Promise.reject('plugin failed'), FOLDER).folderState();
+
+    // Assert
+    expect([revoked, ready, gone, failing]).toEqual(['no-permission', 'ready', 'missing', 'unreadable']);
+  });
+
+  it('given folders, empty and not, when listed, then the plugin answers them (UC-17)', async () => {
+    // Arrange
+    const files = new MemoryVaultStore();
+    await files.write('Trips/Lisbon.md', new Uint8Array([1]));
+    await files.makeFolder('Trips/Empty');
+
+    // Act
+    const folders = await new SafVaultStore(fakeSafPlugin(FOLDER, FOLDER, files), FOLDER).folders();
+
+    // Assert
+    expect(folders).toEqual(['Trips', 'Trips/Empty']);
   });
 });
 

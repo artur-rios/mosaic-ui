@@ -7,6 +7,9 @@ vi.mock('@tauri-apps/api/path', () => ({
   homeDir: vi.fn(() => Promise.resolve('/home/ada')),
 }));
 vi.mock('@tauri-apps/plugin-fs', () => ({
+  open: vi.fn(() =>
+    Promise.resolve({ read: vi.fn(() => Promise.resolve(null)), close: vi.fn(() => Promise.resolve()) }),
+  ),
   readFile: vi.fn(),
   writeFile: vi.fn(() => Promise.resolve()),
   mkdir: vi.fn(),
@@ -104,5 +107,21 @@ describe('loadTauriModules', () => {
     expect(chosen).toBe('/home/ada/Plan.png');
     expect(dialog.save).toHaveBeenCalledWith(options);
     expect(fs.writeFile).toHaveBeenLastCalledWith('/home/ada/Plan.png', new Uint8Array([2]));
+  });
+
+  it('given a vault file, when read in pieces, then it is opened to read only and closed (UC-17)', async () => {
+    // Arrange
+    const fs = await import('@tauri-apps/plugin-fs');
+    const { loadTauriModules } = await import('./tauri-modules');
+    const modules = loadTauriModules(localStorage);
+
+    // Act
+    const reader = await modules.fs.openRead('/data/vault/a.md');
+    const read = await reader.read(new Uint8Array(4));
+    await reader.close();
+
+    // Assert
+    expect(fs.open).toHaveBeenCalledWith('/data/vault/a.md', { read: true });
+    expect(read).toBeNull();
   });
 });

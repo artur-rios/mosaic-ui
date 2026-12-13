@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { createRecordStore } from '@mosaic/core';
+import { createRecordStore, VaultFolderGoneError } from '@mosaic/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { SafVaultStore } from './saf-vault-store';
@@ -51,11 +51,12 @@ async function modules(overrides: Partial<TauriModules> = {}): Promise<TauriModu
 }
 
 describe('createTauriPlatform', () => {
-  it('given the desktop apps, when the vault store is opened, then it is a Mosaic folder made in the Documents folder (UC-18)', async () => {
+  it('given the desktop apps, when the vault store is opened, then it is the Mosaic folder made in the Documents folder (UC-18)', async () => {
     // Arrange
     const tauri = await modules();
     const documents = await tauri.documentDir();
     const platform = createTauriPlatform('desktop', tauri);
+    await platform.vaultFolders?.useDefault();
 
     // Act
     const vault = await platform.openVaultStore();
@@ -73,6 +74,7 @@ describe('createTauriPlatform', () => {
     // Arrange
     const tauri = await modules({ documentDir: () => Promise.reject(new Error('unknown path')) });
     const platform = createTauriPlatform('desktop', tauri);
+    await platform.vaultFolders?.useDefault();
 
     // Act
     const vault = await platform.openVaultStore();
@@ -80,6 +82,24 @@ describe('createTauriPlatform', () => {
 
     // Assert
     expect(await readFile(join(await tauri.homeDir(), 'Documents', 'Mosaic', 'note.md'))).toEqual(Buffer.from([2]));
+  });
+
+  it('given the desktop vault folder gone, when the vault store is opened and written, then it is not made again: the write fails as gone (UC-17 AF-03)', async () => {
+    // Arrange
+    const tauri = await modules();
+    const documents = await tauri.documentDir();
+    const platform = createTauriPlatform('desktop', tauri);
+    await platform.vaultFolders?.useDefault();
+    await rm(join(documents, 'Mosaic'), { recursive: true });
+
+    // Act
+    const vault = await platform.openVaultStore();
+    const write = vault.write('note.md', new Uint8Array([3]));
+
+    // Assert
+    await expect(write).rejects.toBeInstanceOf(VaultFolderGoneError);
+    expect(await vault.folderState?.()).toBe('missing');
+    await expect(stat(join(documents, 'Mosaic'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   it('given Android with a vault folder picked, when the vault store is opened, then it goes through the SAF plugin', async () => {
@@ -224,6 +244,9 @@ describe('createTauriPlatform', () => {
       // Arrange
       const invoke = vi.fn(() => Promise.resolve(null));
       const platform = createTauriPlatform(kind, await modules({ invoke }));
+      if (kind === 'desktop') {
+        await platform.vaultFolders?.useDefault();
+      }
       const vault = await platform.openVaultStore();
       await vault.write('data.zip', new Uint8Array([1]));
 

@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/only-throw-error --
    The fs plugin rejects with the system's message, a string: so does this stand-in. */
-import { lstat, mkdir, readdir, readFile, rename, rm, rmdir, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, readFile, rename, rm, rmdir, writeFile } from 'node:fs/promises';
 
 import type { FsApi, FsFileInfo } from '../tauri-fs-vault-store';
 
@@ -30,6 +30,16 @@ export function nodeFsApi(): FsApi {
       }
     };
   return {
+    openRead: plain(async (path: string) => {
+      const handle = await open(path, 'r');
+      return {
+        read: plain(async (buffer: Uint8Array) => {
+          const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
+          return bytesRead === 0 ? null : bytesRead;
+        }),
+        close: plain(() => handle.close()),
+      };
+    }),
     readFile: plain(async (path: string) => new Uint8Array(await readFile(path))),
     writeFile: plain((path: string, data: Uint8Array) => writeFile(path, data, { flag: 'wx' })),
     mkdir: plain(async (path: string, options: { recursive: boolean }) => {

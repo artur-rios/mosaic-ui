@@ -106,17 +106,32 @@ export function fakeKeychainCommands(failure?: string): Invoke {
  * The Android Storage Access Framework plugin (`plugin:mosaic-vault|…`) over the core's in-memory vault store, for
  * one folder: answering and failing as the Kotlin plugin does.
  */
-export function fakeSafPlugin(folder: string, pickedFolder: string | null = folder): Invoke {
-  const store = new MemoryVaultStore();
+export function fakeSafPlugin(
+  folder: string,
+  pickedFolder: string | null = folder,
+  store = new MemoryVaultStore(),
+): Invoke & { calls: { command: string; args: Record<string, unknown> }[] } {
+  const calls: { command: string; args: Record<string, unknown> }[] = [];
   const answer = async (command: string, args: Record<string, unknown>): Promise<unknown> => {
+    calls.push({ command, args });
     if (command === 'plugin:mosaic-vault|pick_folder') {
       return { folder: pickedFolder };
     }
+    if (command === 'plugin:mosaic-vault|folder_state') {
+      return { state: args.folder === folder ? await store.folderState() : 'no-permission' };
+    }
     if (args.folder !== folder) {
-      throw new Error('No permission for this folder.');
+      throw new PluginRejection('No permission for this folder.', 'no-permission');
     }
     const path = String(args.path);
     switch (command) {
+      case 'plugin:mosaic-vault|read_chunk': {
+        const bytes = await store.read(path);
+        const offset = Number(args.offset);
+        return { content: toBase64(bytes.slice(offset, offset + Number(args.length))) };
+      }
+      case 'plugin:mosaic-vault|folders':
+        return { folders: await store.folders() };
       case 'plugin:mosaic-vault|read':
         return { content: toBase64(await store.read(path)) };
       case 'plugin:mosaic-vault|write':
@@ -139,10 +154,13 @@ export function fakeSafPlugin(folder: string, pickedFolder: string | null = fold
         throw new Error(`No command ${command}.`);
     }
   };
-  return async (command, args = {}) => {
+  const invoke: Invoke = async (command, args = {}) => {
     try {
       return await answer(command, args);
     } catch (error) {
+      if (error instanceof PluginRejection) {
+        throw { message: error.message, code: error.code };
+      }
       // A Kotlin plugin's invoke.reject(message, code) reaches the page as { message, code }.
       if (error instanceof VaultFileNotFoundError) {
         throw { message: 'No file at this path.', code: 'not-found' };
@@ -153,6 +171,17 @@ export function fakeSafPlugin(folder: string, pickedFolder: string | null = fold
       throw { message: error instanceof Error ? error.message : String(error) };
     }
   };
+  return Object.assign(invoke, { calls });
+}
+
+/** A rejection the Kotlin plugin names with a code. */
+class PluginRejection extends Error {
+  constructor(
+    message: string,
+    readonly code: string,
+  ) {
+    super(message);
+  }
 }
 
 /**
