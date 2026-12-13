@@ -2698,6 +2698,7 @@ dependencies = [
  "mosaic-loopback",
  "mosaic-open",
  "mosaic-sql",
+ "mosaic-vault-folder",
  "serde",
  "serde_json",
  "tauri",
@@ -2751,6 +2752,14 @@ dependencies = [
  "serde_json",
  "sqlx",
  "tokio",
+]
+
+[[package]]
+name = "mosaic-vault-folder"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

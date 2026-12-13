@@ -24,6 +24,7 @@ mosaic-keychain = { path = "crates/mosaic-keychain" }
 mosaic-loopback = { path = "crates/mosaic-loopback" }
 mosaic-open = { path = "crates/mosaic-open" }
 mosaic-sql = { path = "crates/mosaic-sql" }
+mosaic-vault-folder = { path = "crates/mosaic-vault-folder" }
 tauri-plugin-mosaic-google = { path = "plugins/mosaic-google" }
 tauri-plugin-mosaic-vault = { path = "plugins/mosaic-vault" }
 serde = { version = "=1.0.229", features = ["derive"] }
@@ -53,6 +54,7 @@ members = [
   "crates/mosaic-loopback",
   "crates/mosaic-open",
   "crates/mosaic-sql",
+  "crates/mosaic-vault-folder",
   "plugins/mosaic-google",
   "plugins/mosaic-vault",
 ]
