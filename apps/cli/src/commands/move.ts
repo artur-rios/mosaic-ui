@@ -9,6 +9,7 @@ import {
   LocalDeviceStore,
   loadOrCreateDeviceKeys,
   MoveNotPossibleError,
+  NoMoveError,
   MovedVaultRecord,
   MoveRecords,
   MosaicError,
@@ -425,6 +426,16 @@ export async function moveStatus(services: Services): Promise<MoveStatusReport> 
  * server ends. Says what stays there.
  */
 export async function cancelMove(services: Services, options: { yes?: boolean; input: boolean }, warn: Warn) {
+  // Nothing under way is said before anything else is asked or reached.
+  const records = await services.openDataFolder();
+  try {
+    if ((await new MoveRecords(records.store).load()) === null) {
+      throw new NoMoveError();
+    }
+  } finally {
+    records.close();
+  }
+  await confirm(services, options.yes, options.input, 'Cancel the move of the vault?');
   const storage = requireSecureStorage(await services.chooseSecureStorage(warn));
   const opened =
     services.keeping?.kind === 'device'
@@ -436,7 +447,6 @@ export async function cancelMove(services: Services, options: { yes?: boolean; i
     if (under === null) {
       return await mover.cancel();
     }
-    await confirm(services, options.yes, options.input, 'Cancel the move of the vault?');
     const address = under.destination.kind === 'server' ? under.destination.address : null;
     const store = new DeviceSessionStore(storage, MOVE_SESSION_SECRET);
     if (address === null || (await store.load()) === null) {

@@ -612,7 +612,8 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     .option('--yes', 'cancel without asking; needed with --no-input or without a terminal')
     .action(async (options: { yes?: boolean }) => {
       const { input } = program.opts<{ input: boolean }>();
-      const report = await cancelMove(services, { ...options, input }, (code, message) => {
+      // The options `move` declares too are parsed as its own: they count for this command.
+      const report = await cancelMove(services, { ...moving.opts(), ...options, input }, (code, message) => {
         output.warning(code, message);
       });
       output.result(report, formatCancelMove);
@@ -649,7 +650,8 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     )
     .action(async (options: Omit<FollowOptions, 'input'>) => {
       const { input } = program.opts<{ input: boolean }>();
-      const report = await followMove(services, { ...options, input }, (code, message) => {
+      // The options `move` declares too are parsed as its own: they count for this command.
+      const report = await followMove(services, { ...moving.opts(), ...options, input }, (code, message) => {
         output.warning(code, message);
       });
       output.result(report, formatFollow);
