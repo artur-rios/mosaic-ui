@@ -216,7 +216,7 @@ export class FolderRemote implements Remote {
       const vault = await this.checked();
       await this.refuseMoved();
       if (vault) {
-        await this.enrol(true);
+        await this.enrol();
       }
       const { current } = await this.listing();
       // The folder is checked again once read: a drive unmounted while it was read lists nothing, which is not every item
@@ -427,7 +427,8 @@ export class FolderRemote implements Remote {
     return guard(async () => {
       await this.reachable();
       const self = await this.self();
-      const list = (await this.enrol(false)) ?? emptyList();
+      // Read only: a device adds itself when it syncs (enrol), once it holds a key that opens the vault.
+      const list = (await this.readList(self)) ?? emptyList();
       const devices: AccountDevice[] = [...list.devices]
         .sort((a, b) => a.addedAt.getTime() - b.addedAt.getTime())
         .map((device) => ({
@@ -800,7 +801,7 @@ export class FolderRemote implements Remote {
    * name yet adds itself, signing it; the device that created the vault is its first entry. A device the list names as
    * removed never adds itself back (BR-49): syncing, it finds its session ended (UC-14 AF-03).
    */
-  private async enrol(syncing: boolean): Promise<FolderDeviceList | null> {
+  private async enrol(): Promise<FolderDeviceList | null> {
     const self = await this.self();
     const found = await this.readList(self);
     if (self === null) {
@@ -809,10 +810,7 @@ export class FolderRemote implements Remote {
     const removed = (list: FolderDeviceList | null) => list?.removed.some((device) => device.id === self.id) === true;
     const listed = (list: FolderDeviceList | null) => list?.devices.some((device) => device.id === self.id) === true;
     if (removed(found)) {
-      if (syncing) {
-        throw new SessionEndedError();
-      }
-      return found;
+      throw new SessionEndedError();
     }
     if (listed(found) || self.kind !== 'Full' || self.vaultKey === null) {
       return found;
