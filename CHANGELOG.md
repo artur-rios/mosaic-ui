@@ -884,9 +884,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   an issue or a project to the Trash is now an entry of its history.
 - History entries older than a year are listed nowhere, and the full devices remove them from the server as they sync;
   an item deleted permanently, or purged from the Trash, takes its history with it, an issue its comments and theirs.
+- Choosing where to keep the data (UC-54): a device that opens with no vault asks where to keep it: on this device
+  only, a folder on this computer, Dropbox, OneDrive (those three come later) or a Mosaic server, whose address is
+  checked to answer as Mosaic before the app goes on to sign in (AF-03). On this device only there is no account and no
+  passphrase: the vault opens on the Today dashboard with its Inbox and every feature, issues numbered on the device,
+  and the header says it does not sync; the web version warns first that clearing the site's data deletes it (AF-01).
+  The Windows and Linux apps let you pick the vault folder, `Documents/Mosaic` or another one they can read and write
+  (AF-02), and Android a folder through the system's picker. The settings show where the data is kept; changing it
+  comes later (AF-04). Devices signed in before keep their server and are not asked. The CLI's `mosaic init` asks the
+  same, or takes `--keep device|server` and `--server <url>`.
 
 ### Changed
 
+- A CLI command that needs the vault, run before `mosaic init` with no session or vault on the computer, now says to
+  run `mosaic init` and exits 9 (`no-vault`), where it said to sign in, exit 7; a CLI signed in before keeps its server
+  and is not affected.
 - A roadmap view ignores its grouping, as it does its sorting, in the app and in `mosaic view show`, keeping it for the
   view given another type: an issue project's roadmap groups its issues by milestone (UC-68).
 - The task form and `mosaic task from-line` offer issue projects, where they make issues.
