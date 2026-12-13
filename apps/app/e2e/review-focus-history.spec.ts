@@ -24,17 +24,23 @@ function todayOf(page: Page): Promise<string> {
 }
 
 /**
- * Installs the test's clock on the device before it signs in: at 09:00 of the real local day, or at the real time when
- * that is earlier. The sessions' 75 minutes, and the rest of the journey, then stay within that day whatever the hour the
- * journey runs at, so today, this week and a range of today hold them all; and the device's clock is never ahead of the
- * server's, which issues its sessions and their expiry by its own.
+ * Installs the test's clock on the device before it signs in: at 09:00 of the real local day when that is two hours ago
+ * or more, at 09:00 of the day before otherwise. The sessions' 75 minutes, and the rest of the journey, then stay within
+ * that day whatever the hour the journey runs at, so today, this week and a range of today hold them all; and the
+ * device's clock stays behind the server's however far the sessions move it. Ahead of it, the device would find each
+ * access token the server issues expired and renew it before every request, and a renewal still under way when the
+ * clock moves on would be cut short by its timeout, the server having used its single-use token already: the next
+ * renewal, with that token again, would end the device's session.
  */
 async function installMorningClock(page: Page) {
   const time = await page.evaluate(() => {
     const now = new Date();
     const morning = new Date(now);
     morning.setHours(9, 0, 0, 0);
-    return Math.min(now.getTime(), morning.getTime());
+    if (morning.getTime() > now.getTime() - 2 * 60 * 60_000) {
+      morning.setDate(morning.getDate() - 1);
+    }
+    return morning.getTime();
   });
   await page.clock.install({ time });
 }
