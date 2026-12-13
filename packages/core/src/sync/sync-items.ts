@@ -95,6 +95,8 @@ export interface SyncItems {
   /** The last change feed cursor applied; null before the first sync. */
   cursor(): Promise<string | null>;
   saveCursor(cursor: string): Promise<void>;
+  /** Forgets the cursor: the next sync reads the feed from the start, of another remote (UC-55). */
+  clearCursor(): Promise<void>;
   /** Forgets every item and the cursor: signing out leaves nothing of the vault's sync behind. */
   clear(): Promise<void>;
 }
@@ -542,6 +544,10 @@ export class RecordStoreSyncItems implements SyncItems {
       .insert(appSetting)
       .values({ key: CURSOR_KEY, value: cursor })
       .onConflictDoUpdate({ target: appSetting.key, set: { value: cursor } });
+  }
+
+  async clearCursor(): Promise<void> {
+    await this.store.db.delete(appSetting).where(eq(appSetting.key, CURSOR_KEY));
   }
 
   async clear(): Promise<void> {

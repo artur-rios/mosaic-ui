@@ -15,9 +15,10 @@ import {
   RemoteUnauthorizedError,
   RemoteUnavailableError,
   SubscriptionRequiredError,
+  VaultMovedError,
 } from '../remotes/errors';
 import type { LiveConnection, Unsubscribe } from '../remotes/live-connection';
-import type { ItemRevision, Remote } from '../remotes/remote';
+import type { ItemRevision, Remote, VaultMove } from '../remotes/remote';
 import { randomUuid } from '../vault/content-keys';
 import { conflictCopyDate, conflictCopyPath } from '../notes/conflict-copies';
 import { isDraftIssue, issueCounterOf, takeIssueNumber, withNextNumber } from '../projects/issue-numbers';
@@ -95,9 +96,10 @@ export interface SigningDevice {
 
 /**
  * The sync state the app shows (UC-15 step 5): synced, syncing, offline with changes queued (AF-02), failing with why
- * (AF-04, AF-05, AF-09, AF-10, or a session that ended), or locked while the vault's keys are not on the device.
+ * (AF-04, AF-05, AF-09, AF-10, or a session that ended), locked while the vault's keys are not on the device, or moved:
+ * the vault was moved to another remote (UC-55 step 5), and the device no longer syncs with this one.
  */
-export type SyncStatus = 'idle' | 'synced' | 'syncing' | 'offline' | 'failing' | 'locked';
+export type SyncStatus = 'idle' | 'synced' | 'syncing' | 'offline' | 'failing' | 'locked' | 'moved';
 
 /**
  * Why sync fails: an item's upload refused, the session found ended, or an answer from the remote this version does not
@@ -124,6 +126,8 @@ export interface SyncState {
   rejected: number;
   failure: SyncFailure | null;
   lastSyncedAt: Date | null;
+  /** Where the vault was moved, while the status is `moved` (UC-55 step 5). Absent otherwise. */
+  moved?: VaultMove;
 }
 
 /** What one sync did. */
@@ -189,6 +193,11 @@ export interface ConflictCopyInput {
  * listed, or a permanent deletion, which no device signs (UC-52).
  */
 export const ANOTHER_DEVICE = 'another device';
+/** How a device of the remote the vault was moved from (UC-55) is named, by the name it had there when it is known. */
+export function formerDeviceName(name: string | null): string {
+  return name === null ? 'a device from before the move' : `${name} (before the move)`;
+}
+
 /** How a vault kept on the device (UC-54) names the device itself, which no device list names. */
 export const THIS_DEVICE = 'This device';
 
@@ -343,6 +352,13 @@ export interface SyncEngineOptions {
    * stay waiting, as never uploaded.
    */
   keptOnDevice?: boolean;
+  /**
+   * Where the vault was moved, when this device found it moved before (UC-55 step 5): it no longer syncs with the remote,
+   * and its data stays as it is until the User connects to the new remote or keeps a copy here.
+   */
+  movedAway?: VaultMove | null;
+  /** Told once when a sync finds the vault moved, so the device keeps where it went (UC-55 step 5). */
+  onMoved?: (move: VaultMove) => Promise<void> | void;
   items: () => Promise<SyncItems>;
   /** The vault's content keys on this device; null while it holds none (locked, or signed out). */
   keys: () => Promise<ContentKeyRing | null>;
@@ -479,6 +495,8 @@ export class SyncEngine {
   private holding: Promise<unknown> | null = null;
   private queued: Promise<SyncReport> | null = null;
   private started = false;
+  /** Where the vault was moved (UC-55): from then on nothing syncs with the remote. */
+  private movedTo: VaultMove | null = null;
   private triggers: Unsubscribe[] = [];
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private pushTimer: ReturnType<typeof setTimeout> | undefined;
@@ -503,6 +521,12 @@ export class SyncEngine {
     this.conflictRetries = options.conflictRetries ?? 3;
     this.newId = options.newId ?? randomUuid;
     this.keptOnDevice = options.keptOnDevice === true;
+    this.movedTo = options.movedAway ?? null;
+  }
+
+  /** Where the vault was moved, once this device found it moved (UC-55 step 5); null otherwise. */
+  get movedAway(): VaultMove | null {
+    return this.movedTo;
   }
 
   get state(): SyncState {
@@ -772,6 +796,68 @@ export class SyncEngine {
   }
 
   /**
+   * Takes this device's items onto another remote (UC-55), with no sync beside it (call it within `exclusive`).
+   *
+   * With `uploads`, the items the device moving the vault uploaded there, each with its revision there and what it
+   * uploaded: each item becomes that revision, its merge base what was uploaded, and it waits to upload only when it
+   * changed since; an item waiting to be deleted permanently is gone (the new remote never held it), and any other item
+   * not uploaded waits to upload as new. Without (null), a device joining the vault there (step 5) or keeping a copy of it
+   * (AF-05): every item forgets its revision and keeps its merge base, so the first sync there takes each item's revision
+   * as another device's, merging what changed here meanwhile.
+   *
+   * Either way the feed is read again from the start, and what was learnt of the remote left is forgotten.
+   */
+  async rebase(uploads: ReadonlyMap<string, { revision: string; uploaded: LocalItem }> | null): Promise<void> {
+    const items = await this.options.items();
+    for (const held of await items.all()) {
+      await this.locked(held.itemId, async () => {
+        const now = await items.get(held.itemId);
+        if (now === null) {
+          return;
+        }
+        const moved = uploads?.get(now.itemId);
+        if (moved !== undefined) {
+          const { uploaded } = moved;
+          const changedMeanwhile =
+            now.changedAt.getTime() !== uploaded.changedAt.getTime() || !sameContent(now, uploaded);
+          await items.put({
+            ...unmarked(now),
+            revision: moved.revision,
+            base: { name: uploaded.name, body: uploaded.body, trashedAt: uploaded.trashedAt },
+            pending: changedMeanwhile,
+            failure: null,
+            rejection: null,
+          });
+        } else if (uploads !== null && now.deleting === true) {
+          await items.remove(now.itemId);
+        } else {
+          await items.put({
+            ...now,
+            revision: null,
+            pending: uploads !== null || now.pending,
+            failure: null,
+            rejection: null,
+          });
+        }
+      });
+    }
+    await items.clearCursor();
+    this.sessionRejections.clear();
+    this.failureDetails.clear();
+    this.deviceList = null;
+    this.itemLimit = null;
+    this.movedTo = null;
+    await this.publish({
+      status: 'idle',
+      pending: await items.countPending(),
+      rejected: 0,
+      failure: null,
+      lastSyncedAt: null,
+    });
+    delete this.current.moved;
+  }
+
+  /**
    * Runs `work` with no sync beside it (UC-17: a scan of the vault folder, so a download never writes over a file another
    * app changed before the scan saw it): once the sync running now, if any, has ended; a sync asked for meanwhile waits
    * until `work` ends. One such work runs at a time.
@@ -959,6 +1045,10 @@ export class SyncEngine {
         live.on('ItemsChanged', () => {
           this.syncSoon();
         }),
+        // The vault was moved (UC-55 step 5): the sync finds where, and stops.
+        live.on('VaultMoved', () => {
+          this.syncSoon();
+        }),
         live.onStateChange((state) => {
           if (state === 'connected') {
             this.syncSoon();
@@ -1028,8 +1118,13 @@ export class SyncEngine {
     clearTimeout(this.retryTimer);
     this.retryTimer = undefined;
     const { status, pending } = this.current;
-    // Kept on the device, the changes waiting never upload: there is nothing to try again.
-    if (!this.started || this.keptOnDevice || (status !== 'offline' && status !== 'failing' && pending === 0)) {
+    // Kept on the device, or moved away, the changes waiting never upload here: there is nothing to try again.
+    if (
+      !this.started ||
+      this.keptOnDevice ||
+      status === 'moved' ||
+      (status !== 'offline' && status !== 'failing' && pending === 0)
+    ) {
       return;
     }
     this.retryTimer = setTimeout(() => {
@@ -1127,6 +1222,11 @@ export class SyncEngine {
     }
     const [ring, device] = await Promise.all([this.options.keys(), this.options.device()]);
     const items = await this.options.items();
+    if (this.movedTo !== null) {
+      // Moved away (UC-55 step 5): the data stays here, readable, and nothing syncs with the remote it left.
+      const state = await this.publish({ status: 'moved', moved: this.movedTo, pending: await items.countPending() });
+      return { ...nothing(), pending: state.pending, state };
+    }
     if (ring === null || device === null) {
       const state = await this.publish({ status: 'locked', pending: await items.countPending() });
       return { ...nothing(), pending: state.pending, state };
@@ -1140,6 +1240,17 @@ export class SyncEngine {
     try {
       done = this.keptOnDevice ? await this.onDevice() : await work(ring, device);
     } catch (error) {
+      if (error instanceof VaultMovedError) {
+        this.movedTo = error.move;
+        await this.options.onMoved?.(error.move);
+        const state = await this.publish({
+          status: 'moved',
+          moved: error.move,
+          pending: await items.countPending(),
+          failure: null,
+        });
+        return { ...done, pending: state.pending, state };
+      }
       if (error instanceof Offline || isOffline(error)) {
         status = 'offline';
       } else if (isSignedOut(error)) {
@@ -1470,6 +1581,10 @@ export class SyncEngine {
       }
       // Removed since (UC-69 names it so): its signatures still vouch for what it uploaded before.
       const left = list.removedSigners.find((signer) => signer.id.toLowerCase() === wanted);
+      if (left?.former === true) {
+        // A device of the remote the vault was moved from (UC-55), by the name it had there.
+        return { name: formerDeviceName(left.name ?? null), kind: left.kind };
+      }
       return left === undefined ? undefined : { name: ANOTHER_DEVICE, kind: left.kind, removed: true };
     };
     try {

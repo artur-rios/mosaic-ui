@@ -9,11 +9,18 @@ export const DEVICE_SESSION_SECRET = 'mosaic.device-session';
  * never anywhere else: its tokens are what the device signs in with.
  */
 export class DeviceSessionStore {
-  constructor(private readonly storage: SecureStorage) {}
+  /**
+   * `name` is where it is kept in secure storage: the device's session by default, or, while the vault moves to another
+   * server (UC-55), the session there, until the move ends.
+   */
+  constructor(
+    private readonly storage: SecureStorage,
+    private readonly name: string = DEVICE_SESSION_SECRET,
+  ) {}
 
   /** The stored session, or null when the device is not signed in or what is stored is not a session. */
   async load(): Promise<DeviceSession | null> {
-    const stored = await this.storage.get(DEVICE_SESSION_SECRET);
+    const stored = await this.storage.get(this.name);
     if (stored === null) {
       return null;
     }
@@ -34,10 +41,10 @@ export class DeviceSessionStore {
   }
 
   save(session: DeviceSession): Promise<void> {
-    return this.storage.set(DEVICE_SESSION_SECRET, JSON.stringify(session));
+    return this.storage.set(this.name, JSON.stringify(session));
   }
 
   async clear(): Promise<void> {
-    await this.storage.delete(DEVICE_SESSION_SECRET);
+    await this.storage.delete(this.name);
   }
 }
