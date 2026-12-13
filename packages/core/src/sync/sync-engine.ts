@@ -54,6 +54,7 @@ import {
   checkWorkItemLinks,
   checkWorkItemProject,
 } from './revision-check';
+import { plaintextOf, sealUpload } from './item-seal';
 import { signRevision } from './revision-signature';
 import {
   contentHash,
@@ -395,16 +396,6 @@ function isSignedOut(error: unknown): boolean {
 
 function isOffline(error: unknown): boolean {
   return error instanceof RemoteUnavailableError || error instanceof RemoteTimeoutError;
-}
-
-function plaintextOf(item: LocalItem): ItemPlaintext {
-  return {
-    kind: item.kind,
-    name: item.name,
-    body: item.body,
-    ...(item.overruledDeletion === true ? { overruledDeletion: true } : {}),
-    ...(item.revisedAt === undefined ? {} : { changedAt: item.revisedAt.getTime() }),
-  };
 }
 
 /** `item` with the change time `revisedAt` (UC-38), or with none when it is unknown. */
@@ -1862,15 +1853,7 @@ export class SyncEngine {
         await this.fail(local, 'item-too-large');
         return 'next';
       }
-      const content = await encryptItem(key, local.itemId, local.contentKeyId, plaintextOf(local));
-      const signed = {
-        itemId: local.itemId,
-        baseRevision: local.revision,
-        contentKeyId: local.contentKeyId,
-        trashedAt: local.trashedAt,
-        content,
-      };
-      const signature = await signRevision(device.signingPrivateKey, signed);
+      const sealed = await sealUpload(key, device, local, local.revision);
       // Marked as uploading under the item's lock: a permanent deletion asked for since the push read the item either
       // removed it already, and nothing is sent, or finds it uploading and waits for it (UC-52).
       const sending = local.itemId;
@@ -1886,7 +1869,7 @@ export class SyncEngine {
       }
       let revision: string;
       try {
-        revision = await this.options.remote().putItem({ ...signed, deviceId: device.id, signature });
+        revision = await this.options.remote().putItem(sealed);
       } catch (error) {
         this.uploading = null;
         if (error instanceof RemoteConflictError) {
