@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { loadSodium } from '../crypto/sodium';
-import type { AccountDevice, RemovedSigner } from '../devices/devices';
+import { formerSigner, type AccountDevice, type RemovedSigner } from '../devices/devices';
 import type { ItemRevision } from '../remotes/remote';
 import { signHistoryEntry, writeHistoryEntry, type UnsignedHistoryEntry } from '../history/history-records';
 import { deleteCommentRecord, editCommentRecord, writeCommentRecord } from '../projects/comment-records';
@@ -590,5 +590,104 @@ describe('re-encrypted records of a moved issue (the owner’s decision of 2026-
         await checkHistoryEntry(uploaded, 'history-entry', await entry(agent), [agent.listed], [], held),
       ).toBeNull();
     }
+  });
+});
+
+describe('former devices of a vault moved here (UC-55)', () => {
+  const ISSUE = 'f0000000-0000-4000-8000-000000000000';
+  const former = (signer: { listed: AccountDevice }) =>
+    formerSigner({
+      id: signer.listed.id,
+      kind: signer.listed.kind,
+      name: 'Old laptop',
+      signingPublicKey: signer.listed.signingPublicKey,
+    });
+
+  it('given an item revision a former device signed, when checked, then it is rejected: the device that moved the vault signed every item again', async () => {
+    // Arrange
+    const old = await device('Full');
+    const mover = await device('Full');
+
+    // Act
+    const rejection = await checkRevision(
+      await revision(old, { revision: '1', baseRevision: null }),
+      [mover.listed],
+      false,
+      [former(old)],
+    );
+
+    // Assert
+    expect(rejection).toBe('removed-device');
+  });
+
+  it('given a comment a former device wrote, when its first revision here, signed by the full device that moved it, is checked, then it is accepted', async () => {
+    // Arrange
+    const old = await device('Full');
+    const mover = await device('Full');
+    const body = writeCommentRecord({ workItem: ISSUE, body: 'Looks good', device: old.listed.id, createdAt: 1 });
+    const moved = await revision(mover, { contentKeyId: PROJECT_KEY, baseRevision: null });
+
+    // Act
+    const rejection = checkComment(moved, 'comment', body, null, [mover.listed], [former(old)]);
+
+    // Assert
+    expect(rejection).toBeNull();
+  });
+
+  it('given a comment a former device wrote, when an agent device signs its first revision here, then it is rejected', async () => {
+    // Arrange
+    const old = await device('Full');
+    const agent = await device('Agent', [PROJECT_KEY]);
+    const body = writeCommentRecord({ workItem: ISSUE, body: 'Looks good', device: old.listed.id, createdAt: 1 });
+    const moved = await revision(agent, { contentKeyId: PROJECT_KEY, baseRevision: null });
+
+    // Act
+    const rejection = checkComment(moved, 'comment', body, null, [agent.listed], [former(old)]);
+
+    // Assert
+    expect(rejection).toBe('comment-writer');
+  });
+
+  it('given a comment naming a removed device, not a former one, when a full device signs its first revision, then it is still rejected', async () => {
+    // Arrange
+    const removed = await device('Full');
+    const laptop = await device('Full');
+    const body = writeCommentRecord({ workItem: ISSUE, body: 'Looks good', device: removed.listed.id, createdAt: 1 });
+    const created = await revision(laptop, { contentKeyId: PROJECT_KEY, baseRevision: null });
+    const left: RemovedSigner = {
+      id: removed.listed.id,
+      kind: 'Full',
+      signingPublicKey: removed.listed.signingPublicKey,
+      removedAtRevision: 9,
+    };
+
+    // Act
+    const rejection = checkComment(created, 'comment', body, null, [laptop.listed], [left]);
+
+    // Assert
+    expect(rejection).toBe('comment-writer');
+  });
+
+  it("given a history entry a former device signed, when the full device that moved it uploads it here, then the entry's own signature holds", async () => {
+    // Arrange
+    const old = await device('Full');
+    const mover = await device('Full');
+    const unsigned: UnsignedHistoryEntry = {
+      id: '0b6f8c55-4a3e-4f0e-9a51-6f3c2b1d7e90',
+      item: ISSUE,
+      device: old.listed.id,
+      at: 1,
+      changes: { title: { old: null, new: 'Rotate the keys' } },
+    };
+    const body = writeHistoryEntry({ ...unsigned, signature: await signHistoryEntry(old.privateKey, unsigned) });
+    const moved = await revision(mover, { contentKeyId: PERSONAL_KEY, baseRevision: null });
+
+    // Act
+    const rejection = await checkHistoryEntry(moved, 'history-entry', body, [mover.listed], [former(old)], () =>
+      Promise.resolve(null),
+    );
+
+    // Assert
+    expect(rejection).toBeNull();
   });
 });

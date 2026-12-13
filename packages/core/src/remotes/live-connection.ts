@@ -4,7 +4,7 @@
 
 /** The messages the hub sends (§5.8); their payloads are typed by the use cases that handle them. */
 export type LiveMessage =
-  'ItemsChanged' | 'KeysChanged' | 'DeviceSignedOut' | 'PairingRequested' | 'SubscriptionChanged';
+  'ItemsChanged' | 'KeysChanged' | 'DeviceSignedOut' | 'PairingRequested' | 'SubscriptionChanged' | 'VaultMoved';
 
 export type LiveConnectionState = 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
 

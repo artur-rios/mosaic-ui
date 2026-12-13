@@ -18,6 +18,8 @@ export interface ServerEnvironment {
   /** A calendar provider (support/fake-calendar.mjs), whose feeds the subscribed-calendar journeys publish (UC-43). */
   calendar: StartedTestContainer;
   api: StartedTestContainer;
+  /** A second mosaic-api, with a database of its own, which the vault moves to (UC-55). */
+  secondApi: StartedTestContainer;
 }
 
 /** A random value made for this run only: the database's password and the server's signing key. */
@@ -71,11 +73,37 @@ export async function startServerEnvironment(apiImage: string): Promise<ServerEn
     .withCommand(['node', '/fake-calendar.mjs'])
     .withWaitStrategy(Wait.forLogMessage('fake calendar listening'))
     .start();
-  const api = await new GenericContainer(apiImage)
+  // The second server's database (UC-55), in the same PostgreSQL: it migrates it as it starts.
+  const created = await postgres.exec(['psql', '-U', 'mosaic', '-d', 'mosaic', '-c', 'CREATE DATABASE mosaic_second']);
+  if (created.exitCode !== 0) {
+    throw new Error(`The second server's database was not created: ${created.output}`);
+  }
+  const [api, secondApi] = await Promise.all([
+    startApi(apiImage, network, password, scopeId, 'mosaic'),
+    // The web app is served from the first server's origin: the second lets it in (MOSAIC_CORS_ORIGINS), as a server
+    // a web version moves the vault to must.
+    startApi(apiImage, network, password, scopeId, 'mosaic_second', WEB_ORIGIN),
+  ]);
+  return { network, postgres, heimdall, calendar, api, secondApi };
+}
+
+/**
+ * One mosaic-api, on `database`, with the environment's PostgreSQL and fake Heimdall, and a signing key of its own;
+ * letting the web version at `corsOrigin` call it from the browser.
+ */
+function startApi(
+  apiImage: string,
+  network: StartedNetwork,
+  password: string,
+  scopeId: string,
+  database: string,
+  corsOrigin?: string,
+): Promise<StartedTestContainer> {
+  return new GenericContainer(apiImage)
     .withNetwork(network)
     .withExposedPorts(8080)
     .withEnvironment({
-      MOSAIC_DATA_CONNECTIONSTRING: `Host=postgres;Port=5432;Database=mosaic;Username=mosaic;Password=${password}`,
+      MOSAIC_DATA_CONNECTIONSTRING: `Host=postgres;Port=5432;Database=${database};Username=mosaic;Password=${password}`,
       MOSAIC_DATA_DATABASETYPE: 'PostgreSql',
       MOSAIC_HEIMDALL_BASE_URL: 'http://heimdall:8080/',
       MOSAIC_HEIMDALL_SCOPE_ID: scopeId,
@@ -100,11 +128,11 @@ export async function startServerEnvironment(apiImage: string): Promise<ServerEn
       // E2E environment, and it alone, lets its name through. The server refuses to start with it anywhere else.
       ASPNETCORE_ENVIRONMENT: 'E2E',
       MOSAIC_CALENDAR_FEED_TEST_HOSTS: 'calendar',
+      ...(corsOrigin === undefined ? {} : { MOSAIC_CORS_ORIGINS: corsOrigin }),
     })
     .withWaitStrategy(Wait.forHttp('/healthcheck', 8080).forStatusCode(200))
     .withStartupTimeout(180_000)
     .start();
-  return { network, postgres, heimdall, calendar, api };
 }
 
 export async function stopServerEnvironment({
@@ -113,8 +141,9 @@ export async function stopServerEnvironment({
   heimdall,
   calendar,
   api,
+  secondApi,
 }: ServerEnvironment): Promise<void> {
   // The unreachable journey stops mosaic-api itself: stopping it again is not a failure.
-  await Promise.allSettled([api.stop(), calendar.stop(), heimdall.stop(), postgres.stop()]);
+  await Promise.allSettled([api.stop(), secondApi.stop(), calendar.stop(), heimdall.stop(), postgres.stop()]);
   await network.stop();
 }

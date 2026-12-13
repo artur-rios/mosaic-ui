@@ -61,11 +61,11 @@ function readCode(typed: string): { code: string } | { recoveryCode: string } {
 }
 
 /** Standard input holds the password; one line break at its end is the shell's, not the password's. */
-function passwordFrom(stdin: string): string {
+export function passwordFrom(stdin: string): string {
   return stdin.replace(/\r?\n$/u, '');
 }
 
-async function answerChallenge(
+export async function answerChallenge(
   accounts: SignInAccounts,
   challenge: TwoFactorChallenge,
   device: DeviceDescription,
@@ -109,7 +109,10 @@ async function answerChallenge(
   }
 }
 
-function cliDevice(services: Services, keys: Awaited<ReturnType<typeof loadOrCreateDeviceKeys>>): DeviceDescription {
+export function cliDevice(
+  services: Services,
+  keys: Awaited<ReturnType<typeof loadOrCreateDeviceKeys>>,
+): DeviceDescription {
   return {
     name: `Mosaic CLI on ${services.devicePlatform}`,
     platform: services.devicePlatform,

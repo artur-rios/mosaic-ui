@@ -10,6 +10,8 @@ import { parseThemePreference, resolveTheme, type Theme, type ThemePreference } 
 export interface PreferenceStorage {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
+  /** Forgets a preference: localStorage's; absent where nothing is ever forgotten. */
+  removeItem?(key: string): void;
 }
 
 export const THEME_PREFERENCE_KEY = 'mosaic.theme';

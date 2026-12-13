@@ -243,6 +243,13 @@ test('given a roadmap, when its bar, a bar’s end, a point’s start handle and
   await expect(zoomButton(a, 'Quarters')).toHaveAttribute('aria-pressed', 'true');
   await expect(a.locator('.roadmap-unit').filter({ hasText: /^Q1 2030$/u })).toHaveCount(1);
 
+  // The zoom is kept without the page waiting for it: reopening the roadmap reads it back after it is stored, so the
+  // reload below cannot come before it (it did once on a busy CI host).
+  const aViews = a.getByRole('group', { name: 'Views', exact: true });
+  await aViews.getByRole('button', { name: 'Board', exact: true }).click();
+  await aViews.getByRole('button', { name: 'Plan', exact: true }).click();
+  await expect(zoomButton(a, 'Quarters')).toHaveAttribute('aria-pressed', 'true', LIVE);
+
   // Act: both reload, the second showing the roadmap after its sync.
   await expect(syncStatus(a)).toContainText('Synced.', LIVE);
   await a.reload();

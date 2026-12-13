@@ -29,6 +29,9 @@ export function createFakeServices(overrides: Partial<Services> = {}): Services 
     signedIn: null,
     vaultRemote: null,
     pairingHost: null,
+    serverAt: () => {
+      throw new Error('Another server was reached.');
+    },
     projects: { list: () => Promise.resolve([]) },
     pairingGuest: null,
     pairedRemote: null,

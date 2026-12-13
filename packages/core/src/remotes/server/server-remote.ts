@@ -18,6 +18,8 @@ import {
   RemoteRefusedError,
   RemoteVaultExistsError,
   SubscriptionRequiredError,
+  VaultMovedElsewhereError,
+  VaultMovedError,
 } from '../errors';
 import {
   isContentKeyKind,
@@ -26,11 +28,16 @@ import {
   type ItemUpload,
   type NewVault,
   type Remote,
+  type RemoteStorage,
   type VaultEnvelope,
   type VaultEnvelopes,
+  type VaultMove,
+  type VaultMoveTarget,
   type WrappedContentKey,
 } from '../remote';
+import { parseAccount } from '../../accounts/account';
 import { ServerClient, type Exchange } from './server-client';
+import { movedIn, parseVaultMove } from './server-move';
 
 export interface ServerAbout {
   version: string;
@@ -94,6 +101,10 @@ function numberOrNull(value: unknown): number | null {
 
 /** The error an item upload's refusal stands for (UC-15 AF-01, AF-04, AF-05, AF-09, AF-10). */
 function uploadRefusal(answer: Exchange): Error {
+  const moved = movedIn(answer.status, new TextDecoder().decode(answer.body));
+  if (moved !== null) {
+    return new VaultMovedError(moved);
+  }
   const data = answerData(answer);
   const payments = data.paymentsEnabled === true;
   switch (answer.status) {
@@ -219,6 +230,16 @@ function parseContentKeys(json: unknown): WrappedContentKey[] {
     .sort((a, b) => (a.keyId < b.keyId ? -1 : a.keyId > b.keyId ? 1 : 0));
 }
 
+/** The refusal `answer` stands for: the vault's move (UC-55), or the server's refusal as it is. */
+function refusalOf(answer: Exchange): Error {
+  const moved = movedIn(answer.status, new TextDecoder().decode(answer.body));
+  return moved === null ? ServerClient.refusal(answer) : new VaultMovedError(moved);
+}
+
+function parseMoveAnswer(json: unknown): VaultMove {
+  return parseVaultMove((json as { data?: unknown } | null)?.data);
+}
+
 function agentRefused(error: unknown, message: string): boolean {
   return error instanceof RemoteRefusedError && error.status === 403 && error.serverErrors.includes(message);
 }
@@ -326,7 +347,7 @@ export class ServerRemote implements Remote {
       case 403:
         throw new AgentDeviceRefusedError();
       default:
-        throw ServerClient.refusal(answer);
+        throw refusalOf(answer);
     }
   }
 
@@ -347,6 +368,17 @@ export class ServerRemote implements Remote {
             kind: key.kind,
             wrappedKey: toBase64(key.wrappedKey),
           })),
+          // A vault moved here (UC-55 step 2): the devices of the remote it left.
+          ...(vault.formerDevices === undefined || vault.formerDevices.length === 0
+            ? {}
+            : {
+                formerDevices: vault.formerDevices.map((device) => ({
+                  id: device.id,
+                  kind: device.kind,
+                  name: device.name,
+                  signingPublicKey: toBase64(device.signingPublicKey),
+                })),
+              }),
         },
         parse: parseCreated,
       });
@@ -481,5 +513,53 @@ export class ServerRemote implements Remote {
     } catch (error) {
       throw translateDeviceRefusal(error);
     }
+  }
+
+  /** `GET /api/vault/move` (UC-55 step 5): where the vault was moved; null while it was not (404). */
+  async getMove(): Promise<VaultMove | null> {
+    try {
+      return await this.client.request('GET', 'api/vault/move', { parse: parseMoveAnswer });
+    } catch (error) {
+      if (error instanceof RemoteRefusedError && error.status === 404) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * `PUT /api/vault/move` (UC-55 step 4): records the move, the same one again answering the record that stands. 409 is
+   * VaultMovedElsewhereError with the move that stands, 404 VaultNotFoundError, 403 AgentDeviceRefusedError. It is
+   * accepted whatever the account's subscription (AF-04).
+   */
+  async recordMove(target: VaultMoveTarget): Promise<VaultMove> {
+    try {
+      return await this.client.request('PUT', 'api/vault/move', {
+        body: { kind: target.kind, address: target.address },
+        parse: parseMoveAnswer,
+      });
+    } catch (error) {
+      if (!(error instanceof RemoteRefusedError)) {
+        throw error;
+      }
+      if (error.status === 409) {
+        const standing = await this.getMove();
+        if (standing !== null) {
+          throw new VaultMovedElsewhereError(standing);
+        }
+      }
+      if (error.status === 404 && error.serverErrors.includes(SERVER_MESSAGES.vaultNotFound)) {
+        throw new VaultNotFoundError();
+      }
+      if (error.status === 403) {
+        throw new AgentDeviceRefusedError();
+      }
+      throw error;
+    }
+  }
+
+  /** `GET /api/accounts/me`'s storage (UC-55 AF-03): what the account stores, its quota and its item limit. */
+  async storage(): Promise<RemoteStorage> {
+    return (await this.client.request('GET', 'api/accounts/me', { parse: parseAccount })).storage;
   }
 }

@@ -208,13 +208,32 @@ export function checkWorkItemLinks(
 }
 
 /**
+ * Whether a comment's first revision here is one a full device of the vault uploaded when it moved the vault here (UC-55
+ * step 3): its writer is a former device, of the remote the vault left, and its signer a full device on the list. Every
+ * item comes to a new remote from the device that moves it, so the writer of a comment made before the move never signs
+ * its first revision here. An agent device never moves the vault.
+ */
+function movedHereBy(
+  writer: string,
+  signer: string,
+  devices: readonly AccountDevice[],
+  removed: readonly RemovedSigner[],
+): boolean {
+  return (
+    removed.some((device) => device.former === true && device.id.toLowerCase() === writer) &&
+    devices.some((device) => device.kind === 'Full' && device.id.toLowerCase() === signer)
+  );
+}
+
+/**
  * Checks a comment, once decrypted (`body`), for the device it names as its writer (UC-64, FR-IS-12, FR-IS-14, BR-55, §7):
  * a comment's first revision is signed by the device it names, and no revision names another than the revision it was
  * based on, `base`, the body of that revision as this device holds it (null for a new comment, undefined when this device
  * does not hold it, and cannot tell); 'comment-writer' otherwise, whoever signed it. An agent device changes, deletes
  * included (a deletion is a revision, comment-records.ts), only the comments it wrote: 'agent-comment' for its revision
  * of a comment naming another writer. Null otherwise, for a comment of a format this version does not read (left alone,
- * as any record is), and for any other kind.
+ * as any record is), and for any other kind. A vault moved here (UC-55) is the one exception to the first rule: a full
+ * device of the list signs the first revision here of a comment a former device wrote (`movedHereBy`).
  */
 export function checkComment(
   revision: ItemRevision,
@@ -229,7 +248,7 @@ export function checkComment(
     return null;
   }
   const signer = revision.deviceId.toLowerCase();
-  if (revision.baseRevision === null && writer !== signer) {
+  if (revision.baseRevision === null && writer !== signer && !movedHereBy(writer, signer, devices, removed)) {
     return 'comment-writer';
   }
   const before = base === null || base === undefined ? null : commentWriter(base)?.toLowerCase();

@@ -29,6 +29,18 @@ import {
   serverAnswered,
   type InitOptions,
 } from './commands/init';
+import {
+  cancelMove,
+  followMove,
+  formatCancelMove,
+  formatFollow,
+  formatMove,
+  formatMoveStatus,
+  move,
+  moveStatus,
+  type FollowOptions,
+  type MoveOptions,
+} from './commands/move';
 import { formatPair, pair, type PairOptions } from './commands/pair';
 import {
   deviceHistory,
@@ -547,6 +559,102 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         output.warning(code, message);
       });
       output.result(report, formatRemoveDevice);
+    });
+
+  const moving = program
+    .command('move')
+    .description(
+      'move the vault to another remote: from this computer or a server to a Mosaic server, or from a server to this computer only',
+    )
+    .option('--keep <where>', 'server: to a Mosaic server; device: to this computer only, never synced')
+    .option('--server <url>', "with --keep server: the server's address")
+    .option('--email <email>', "your account's email on that server")
+    .option('--password-stdin', 'read the password from standard input (its first line, with --passphrase-stdin)')
+    .option(
+      '--passphrase-stdin',
+      'for a vault kept on this computer: read the new vault passphrase from standard input',
+    )
+    .option('--code <code>', 'the code from your authenticator app or email, when that account asks for one')
+    .option('--recovery-code <code>', 'a recovery code, in place of --code')
+    .option('--yes', 'move without asking; needed with --no-input or without a terminal')
+    .addHelpText(
+      'after',
+      [
+        '',
+        'The vault on the server left is never deleted. Stopped midway, `mosaic move` there again goes on from where it',
+        'was. A vault kept on this computer gets a passphrase and a recovery key, printed once. Dropbox, OneDrive and a',
+        'folder come later. The account there already holding a vault exits 8; an agent device cannot move the vault.',
+        '',
+        'Examples:',
+        '  mosaic move --keep server --server https://mosaic.example.org --email me@example.org',
+        '  printf "%s\\n" "$PASSWORD" | mosaic move --json --no-input --yes --keep server --server https://mosaic.example.org --email me@example.org --password-stdin',
+        '  mosaic move --keep device --yes',
+      ].join('\n'),
+    )
+    .action(async (options: Omit<MoveOptions, 'input'>) => {
+      const { input } = program.opts<{ input: boolean }>();
+      const report = await move(services, { ...options, input }, (code, message) => {
+        output.warning(code, message);
+      });
+      output.result(report, formatMove);
+    });
+
+  moving
+    .command('status')
+    .description('show the move under way on this computer, and where the vault was moved, without reaching a server')
+    .action(async () => {
+      output.result(await moveStatus(services), formatMoveStatus);
+    });
+
+  moving
+    .command('cancel')
+    .description('cancel the move under way: the vault stays where it is')
+    .option('--yes', 'cancel without asking; needed with --no-input or without a terminal')
+    .action(async (options: { yes?: boolean }) => {
+      const { input } = program.opts<{ input: boolean }>();
+      // The options `move` declares too are parsed as its own: they count for this command.
+      const report = await cancelMove(services, { ...moving.opts(), ...options, input }, (code, message) => {
+        output.warning(code, message);
+      });
+      output.result(report, formatCancelMove);
+    });
+
+  moving
+    .command('follow')
+    .description(
+      'after the vault was moved: connect to its new server, or, moved to another device, keep a copy here or remove it',
+    )
+    .option('--email <email>', "your account's email on the new server")
+    .option('--password-stdin', 'read the password from standard input (its first line, with --passphrase-stdin)')
+    .option(
+      '--passphrase-stdin',
+      "read the vault passphrase from standard input, when this computer's keys do not open it there",
+    )
+    .option('--code <code>', 'the code from your authenticator app or email, when that account asks for one')
+    .option('--recovery-code <code>', 'a recovery code, in place of --code')
+    .option('--keep-copy', 'moved to another device: keep a copy on this computer only')
+    .option('--remove', 'moved to another device: remove the vault from this computer')
+    .option('--yes', 'remove without asking; needed with --no-input or without a terminal')
+    .addHelpText(
+      'after',
+      [
+        '',
+        'A moved vault makes `mosaic sync` exit 10, saying where it went. Its data stays on this computer until this',
+        'command joins the new server, keeps a copy or removes it.',
+        '',
+        'Examples:',
+        '  mosaic move follow --email me@example.org',
+        '  mosaic move follow --keep-copy',
+        '  mosaic move follow --remove --yes',
+      ].join('\n'),
+    )
+    .action(async (options: Omit<FollowOptions, 'input'>) => {
+      const { input } = program.opts<{ input: boolean }>();
+      // The options `move` declares too are parsed as its own: they count for this command.
+      const report = await followMove(services, { ...moving.opts(), ...options, input }, (code, message) => {
+        output.warning(code, message);
+      });
+      output.result(report, formatFollow);
     });
 
   const sync = program

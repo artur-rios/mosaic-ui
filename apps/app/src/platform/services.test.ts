@@ -1377,6 +1377,36 @@ describe('createAppServices: managing devices (UC-14)', () => {
     expect(services.liveSignOut?.()).toBe(services.liveSignOut?.());
   });
 
+  it("given the session on the server the vault left ended, when that server then refuses a request, then the keys and the new server's session stay (UC-55 step 4)", async () => {
+    // Arrange: the old session ended as a move ends it, and the new server's session kept.
+    const fetch = vi.fn<FetchLike>(() => Promise.resolve(json(200, { data: null, success: true })));
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: BUILD,
+      platform: memoryPlatform('web', { fetch }),
+    });
+    await (await services.deviceSessions()).save(live);
+    await services.deviceKeys();
+    const told = vi.fn();
+    services.onSessionEnded(told);
+    await services.movedVault?.().keepCopy();
+    const moved = { ...live, accountId: 'account-there', accessToken: 'access-there' };
+    await (await services.deviceSessions()).save(moved);
+    fetch.mockImplementation(() => Promise.resolve(json(401, { success: false, messages: ['Unauthorized'] })));
+
+    // Act: a request still made to the server left, its session ended there.
+    await services
+      .deviceManagement?.()
+      .list()
+      .catch(() => undefined);
+
+    // Assert
+    const secrets = await services.secureStorage();
+    expect(await secrets.get(DEVICE_KEYS_SECRET)).not.toBeNull();
+    expect(await (await services.deviceSessions()).load()).toEqual(moved);
+    expect(told).not.toHaveBeenCalled();
+  });
+
   it('given no configured server, when composed, then there are no devices to manage and no live connection', () => {
     // Act
     const services = createAppServices({

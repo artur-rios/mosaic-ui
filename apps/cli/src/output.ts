@@ -46,12 +46,25 @@ export const EXIT_CODES = {
   remoteRefused: 8,
   /** There is no vault on this computer, and nothing says where to keep it (UC-54): run `mosaic init` first. */
   noVault: 9,
+  /**
+   * The vault was moved to another remote (UC-55): this device no longer syncs here. The message says where; `mosaic move
+   * follow` connects to it.
+   */
+  vaultMoved: 10,
 } as const;
 
 const CODE_EXIT: Readonly<Record<string, number>> = {
   usage: EXIT_CODES.usage,
   'not-available-yet': EXIT_CODES.notAvailableYet,
   'no-vault': EXIT_CODES.noVault,
+  'vault-moved': EXIT_CODES.vaultMoved,
+  'vault-moved-elsewhere': EXIT_CODES.vaultMoved,
+  'vault-exists-there': EXIT_CODES.remoteRefused,
+  'move-over-quota': EXIT_CODES.remoteRefused,
+  'move-item-too-large': EXIT_CODES.remoteRefused,
+  'move-passphrase-required': EXIT_CODES.usage,
+  'move-not-possible': EXIT_CODES.usage,
+  'no-move': EXIT_CODES.usage,
   'kept-on-device': EXIT_CODES.notAvailableYet,
   'not-mosaic-server': EXIT_CODES.remoteRefused,
   'data-folder-unusable': EXIT_CODES.localData,

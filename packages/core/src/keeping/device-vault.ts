@@ -37,6 +37,19 @@ export class LocalDeviceStore {
     }
   }
 
+  /**
+   * Keeps `id` as this device's own identifier (UC-55 AF-05): a vault moved to another device and kept here as a copy
+   * goes on with the identifier the server gave it, which its history names.
+   */
+  async keep(id: string): Promise<void> {
+    await this.storage.set(LOCAL_DEVICE_SECRET, JSON.stringify({ format: 1, id }));
+  }
+
+  /** Forgets the identifier: the vault was moved to a server (UC-55), which named the device anew. */
+  async forget(): Promise<void> {
+    await this.storage.delete(LOCAL_DEVICE_SECRET);
+  }
+
   /** The identifier, made the first time. */
   async ensure(): Promise<string> {
     const existing = await this.load();

@@ -11,12 +11,12 @@ export class NoVaultError extends MosaicError {
   }
 }
 
-/** The vault is kept on this computer only: what reaches a server does not apply (UC-54); moving it is UC-55's. */
+/** The vault is kept on this computer only: what reaches a server does not apply (UC-54); moving it is `mosaic move` (UC-55). */
 export class KeptOnThisComputerError extends MosaicError {
   constructor(what: string) {
     super(
       'kept-on-device',
-      `This CLI keeps its vault on this computer only: ${what}. Moving it to a server comes later.`,
+      `This CLI keeps its vault on this computer only: ${what}. Move it to a server with \`mosaic move --keep server\`.`,
     );
   }
 }

@@ -35,6 +35,8 @@ import type { SignOutState } from '../stores/sign-out-store';
 import type { SyncStoreState } from '../stores/sync-store';
 import type { VaultScanState } from '../stores/vault-scan-store';
 import type { WhereKeptState } from '../stores/where-kept-store';
+import type { MoveState } from '../stores/move-store';
+import type { MovedVaultState } from '../stores/moved-vault-store';
 import type { ThemeState } from '../stores/theme-store';
 import type { EventFormState } from '../stores/event-form-store';
 import type { TodayState } from '../stores/today-store';
@@ -110,6 +112,10 @@ export interface AppStores {
   pomodoroSettings: StoreApi<PomodoroSettingsState>;
   /** Where the data is kept (UC-54 AF-04), which the settings show. */
   whereKept: StoreApi<WhereKeptState>;
+  /** Moving the vault to another remote (UC-55); null without a vault on this device. */
+  move: StoreApi<MoveState> | null;
+  /** Following a move made on another device (UC-55 step 5, AF-05). */
+  movedVault: StoreApi<MovedVaultState>;
   vaultScan: StoreApi<VaultScanState>;
 }
 

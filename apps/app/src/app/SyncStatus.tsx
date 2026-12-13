@@ -27,6 +27,8 @@ function headline({ status, pending }: SyncState): string {
       return pending === 0 ? 'Synced.' : `Synced, ${changes(pending)} waiting.`;
     case 'failing':
       return pending === 0 ? 'Sync failed.' : `Sync failed: ${changes(pending)} waiting.`;
+    case 'moved':
+      return 'The vault was moved: this device no longer syncs here.';
   }
 }
 

@@ -121,6 +121,32 @@ describe('ServerRemote devices', () => {
     ]);
   });
 
+  it('given a vault moved here, when the devices are listed, then its former devices come as signers of no revision here', async () => {
+    // Arrange
+    const { remote } = remoteAnswering(200, {
+      data: {
+        devices: [listed()],
+        keyReplacement: null,
+        removedSigners: [],
+        formerDevices: [
+          { id: AGENT, kind: 'Agent', name: null, signingPublicKey: KEY },
+          { id: PROJECT, kind: 'Full', name: 'Old laptop', signingPublicKey: KEY },
+        ],
+      },
+      success: true,
+    });
+
+    // Act
+    const list = await remote.listDevices();
+
+    // Assert
+    const key = new Uint8Array(32).fill(6);
+    expect(list.removedSigners).toEqual([
+      { id: AGENT, kind: 'Agent', name: null, signingPublicKey: key, removedAtRevision: 0, former: true },
+      { id: PROJECT, kind: 'Full', name: 'Old laptop', signingPublicKey: key, removedAtRevision: 0, former: true },
+    ]);
+  });
+
   it('given an answer without removed signers, when the devices are listed, then there are none', async () => {
     // Arrange
     const { remote } = remoteAnswering(200, { data: { devices: [listed()], keyReplacement: null }, success: true });

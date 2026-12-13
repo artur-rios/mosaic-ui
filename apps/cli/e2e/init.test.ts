@@ -79,7 +79,8 @@ describe('mosaic init (UC-54)', () => {
     expect(errorOf(synced.stderr)).toEqual({
       error: {
         code: 'kept-on-device',
-        message: 'This CLI keeps its vault on this computer only: it does not sync. Moving it to a server comes later.',
+        message:
+          'This CLI keeps its vault on this computer only: it does not sync. Move it to a server with `mosaic move --keep server`.',
       },
     });
   });

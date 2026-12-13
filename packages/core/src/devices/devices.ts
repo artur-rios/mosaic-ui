@@ -54,6 +54,26 @@ export interface RemovedSigner {
   kind: DeviceKind;
   signingPublicKey: Uint8Array;
   removedAtRevision: number;
+  /**
+   * True for a device of the remote the vault was moved from (UC-55): no item revision here is its own, so its bound is
+   * 0, while the history entries and comments it signed there still verify. Absent otherwise.
+   */
+  former?: true;
+  /** A former device's name there; null when that remote no longer listed it. Absent for any other. */
+  name?: string | null;
+}
+
+/**
+ * A former device as the revisions are checked against it (UC-55): a removed signer whose bound takes no item revision
+ * of this remote, so only the history entries and comments it signed before the move verify.
+ */
+export function formerSigner(device: {
+  id: string;
+  kind: DeviceKind;
+  name: string | null;
+  signingPublicKey: Uint8Array;
+}): RemovedSigner {
+  return { ...device, removedAtRevision: 0, former: true };
 }
 
 /** The device list: the account's devices, the earliest signed in first, and the keys due. */
@@ -61,7 +81,10 @@ export interface DeviceList {
   devices: AccountDevice[];
   /** The keys due to be replaced; null for an agent device, which replaces none. */
   keysDue: KeysDue | null;
-  /** The devices off the list whose signatures still vouch for what they uploaded before they left. */
+  /**
+   * The devices off the list whose signatures still vouch for what they uploaded before they left, and the devices of
+   * the remote the vault was moved from (`former`, UC-55).
+   */
   removedSigners: RemovedSigner[];
 }
 

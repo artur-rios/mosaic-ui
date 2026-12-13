@@ -28,10 +28,15 @@ function describeProblem(problem: SignInProblem): string {
 
 interface FormProps {
   store: StoreApi<SignInState>;
+  /**
+   * Whether the form offers the configured server's password reset and pairing: not where it signs in to another
+   * server, as moving the vault does (UC-55).
+   */
+  links?: boolean;
 }
 
 /** Step 1: the email and the password. The password lives in this form only, until it is sent. */
-function CredentialsForm({ store }: FormProps) {
+export function CredentialsForm({ store, links = true }: FormProps) {
   const status = useStore(store, (state) => state.status);
   const submit = useStore(store, (state) => state.submit);
   const [email, setEmail] = useState('');
@@ -72,16 +77,20 @@ function CredentialsForm({ store }: FormProps) {
       <button type="submit" disabled={submitting}>
         {submitting ? 'Signing in…' : 'Sign in'}
       </button>
-      <Link to={FORGOT_PASSWORD_PATH}>Forgot your password?</Link>
-      <p>
-        Already using Mosaic on another device? <Link to={PAIR_DEVICE_PATH}>Pair with another device</Link>
-      </p>
+      {links ? (
+        <>
+          <Link to={FORGOT_PASSWORD_PATH}>Forgot your password?</Link>
+          <p>
+            Already using Mosaic on another device? <Link to={PAIR_DEVICE_PATH}>Pair with another device</Link>
+          </p>
+        </>
+      ) : null}
     </form>
   );
 }
 
 /** AF-01: the code from the authenticator app or the email, or one of the recovery codes. */
-function ChallengeForm({ store }: FormProps) {
+export function ChallengeForm({ store }: FormProps) {
   const status = useStore(store, (state) => state.status);
   const verify = useStore(store, (state) => state.verify);
   const resend = useStore(store, (state) => state.resend);

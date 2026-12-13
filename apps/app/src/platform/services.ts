@@ -44,6 +44,7 @@ import {
   Today,
   WorkItems,
   RecordStoreContentKeyUploads,
+  MovedVaultRecord,
   RecordStoreSyncItems,
   RecordStoreAccountCache,
   RecordStoreCalendarFeeds,
@@ -89,6 +90,7 @@ import {
 } from '@mosaic/core';
 
 import type { VaultFolderPicker } from '../stores/keeping-store';
+import { AppMovedVault, AppVaultMove, type VaultMoveParts } from './vault-move';
 import type { Updater } from '../stores/update-store';
 import type { BuildConfig } from './build-config';
 import type { PlatformKind } from './detect';
@@ -378,6 +380,13 @@ export interface AppServices {
   readonly notifier: Notifier;
   /** Null on the platforms without one. */
   readonly updater: Updater | null;
+  /**
+   * Moving the vault to another remote (UC-55), by this device, named `deviceName` for the history it signed; null
+   * without a vault here.
+   */
+  readonly vaultMove: ((deviceName: string) => AppVaultMove) | null;
+  /** Following a move of the vault made on another device (UC-55 step 5, AF-05); null without a vault here. */
+  readonly movedVault: (() => AppMovedVault) | null;
 }
 
 export interface AppServicesOptions {
@@ -464,6 +473,8 @@ export function createAppServices({
   let session: DeviceSessions | undefined;
   let liveSignOut: LiveSignOut | undefined;
   let live: LiveConnection | undefined;
+  // The vault left this server (UC-55): set once the move or its follow-up ends the session there.
+  let leaving = false;
   const secureStorage = once(() => platform.openSecureStorage());
   const deviceSessions = once(async () => new DeviceSessionStore(await secureStorage()));
   const deviceKeys = once(async () => loadOrCreateDeviceKeys(await secureStorage()));
@@ -548,6 +559,10 @@ export function createAppServices({
           keys: async () => storedKeyRing(await secureStorage()),
           contentKeys: projectKeys,
           device: async () => storedSigningDevice(await secureStorage()),
+          // The vault was moved (UC-55 step 5): kept, so the app says where it went until this device follows it.
+          onMoved: async (moved) => {
+            await new MovedVaultRecord(await recordStore()).save(moved);
+          },
         });
   // The vault's Inbox (FR-PJ-03): made by a full device once it holds the vault's keys, after the first sync.
   const inbox = sync === null ? null : new VaultInbox({ keys: projectKeys, items: syncItems, sync });
@@ -828,21 +843,34 @@ export function createAppServices({
     session ??= new DeviceSessions({
       store: {
         load: async () => (await deviceSessions()).load(),
+        // Once the vault left this server (UC-55), the store holds the new server's session: nothing of this one
+        // replaces or removes it.
         save: async (renewed) => {
-          await (await deviceSessions()).save(renewed);
+          if (!leaving) {
+            await (await deviceSessions()).save(renewed);
+          }
         },
         clear: async () => {
-          await (await deviceSessions()).clear();
+          if (!leaving) {
+            await (await deviceSessions()).clear();
+          }
         },
       },
       renew: (renewalToken) => accountsOf(baseUrl).renewSession(renewalToken),
       lock: platform.sessionLock,
       // An ended session leaves nothing of the account behind (UC-08 step 5): the keys and details go as at sign-out.
+      // Once the vault left this server (UC-55), its session ending removes nothing: the keys go on with the vault.
       forget: async () => {
+        if (leaving) {
+          return;
+        }
         await removeDeviceData(await secureStorage(), { localData });
         deviceKeys.forget();
       },
       onEnded: (reason) => {
+        if (leaving) {
+          return;
+        }
         for (const listener of [...endedListeners]) {
           listener(reason);
         }
@@ -880,7 +908,57 @@ export function createAppServices({
     });
     return client;
   };
+  // Moving the vault, and following a move (UC-55): over the same engine, records and keys. The session on the server
+  // left ends with its own access token, never renewed: a renewal that found it ended would take the keys with it.
+  const moveParts = (engine: SyncEngine, deviceName: string): VaultMoveParts => ({
+    platform: platform.kind,
+    keeping,
+    fetch: platform.fetch,
+    sync: engine,
+    items: syncItems,
+    recordStore,
+    secureStorage,
+    contentKeys: projectKeys,
+    limits: argon2idLimits,
+    deviceName,
+    currentRemote: serverUrl === null ? null : () => serverRemote(serverUrl),
+    endCurrentSession: async () => {
+      // Nothing reaches this server again before the app opens anew: no sync, no live connection, and a session found
+      // ended there takes nothing with it.
+      leaving = true;
+      await engine.stop().catch(() => undefined);
+      await liveSignOut?.stop().catch(() => undefined);
+      await live?.stop().catch(() => undefined);
+      const held = await (await deviceSessions()).load();
+      if (serverUrl === null || held === null) {
+        return;
+      }
+      await new AccountsClient(
+        new ServerClient({
+          baseUrl: serverUrl,
+          fetch: platform.fetch,
+          accessToken: () => Promise.resolve(held.accessToken),
+        }),
+      )
+        .signOut()
+        .catch(() => undefined);
+    },
+    removeLocalData: async () => {
+      // Removing a moved vault's copy (AF-05) takes the vault folder's files too, on every platform.
+      await new RecordStoreSyncItems(await recordStore(), {
+        vault: await vaultStore(),
+        trash: await platform.openTrashStore(),
+        onClear: 'delete-files',
+      })
+        .clear()
+        .catch(() => undefined);
+      await removeDeviceData(await secureStorage(), { localData });
+      deviceKeys.forget();
+    },
+  });
   return {
+    vaultMove: sync === null ? null : (deviceName) => new AppVaultMove(moveParts(sync, deviceName)),
+    movedVault: sync === null ? null : () => new AppMovedVault(moveParts(sync, '')),
     version,
     platform: platform.kind,
     keeping,

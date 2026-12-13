@@ -294,7 +294,7 @@ describe('mosaic init (UC-54)', () => {
     // Assert
     expect(error).toMatchObject({
       code: 'not-available-yet',
-      message: `This CLI keeps its data through the Mosaic server at ${HOSTED}: changing where it is kept comes later.`,
+      message: `This CLI keeps its data through the Mosaic server at ${HOSTED}: to change where it is kept, move the vault with \`mosaic move\`.`,
     });
     expect(kept).toEqual([]);
   });

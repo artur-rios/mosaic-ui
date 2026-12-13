@@ -46,6 +46,7 @@ import { createVaultUnlockStore } from '../stores/vault-unlock-store';
 import { createChangePassphraseStore } from '../stores/change-passphrase-store';
 import { createVaultRecoveryStore } from '../stores/vault-recovery-store';
 import { createVaultScanStore } from '../stores/vault-scan-store';
+import { createMovedVaultStore } from '../stores/moved-vault-store';
 import { createWhereKeptStore } from '../stores/where-kept-store';
 import { App } from './App';
 import { appRoutes } from './routes';
@@ -165,6 +166,15 @@ function renderApp(
           pomodoroSettings: createPomodoroSettingsStore({ pomodoro: null, sync: null }),
           whereKept: createWhereKeptStore({ keeping: null, platform: 'web', vaultFolder: null }),
           vaultScan: createVaultScanStore({ scan: null }),
+          move: null,
+          movedVault: createMovedVaultStore({
+            moved: null,
+            sync: createSyncStore(null),
+            deviceKeys: () => Promise.reject(new Error('Not expected.')),
+            device: { name: 'Web', platform: 'Web' },
+            agent: () => Promise.resolve(false),
+            onFollowed: () => undefined,
+          }),
         },
       }}
     />,

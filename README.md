@@ -356,17 +356,54 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   picked in the system's dialog, which the shell checks it can read and write (AF-02 asks for another), admits to the
   file system access and keeps (`vault-folder.json` in the app's data folder); Android offers its own storage or a
   folder picked through the Storage Access Framework. A device signed in, or holding a vault's keys, from before keeps
-  them through the build's server and is never asked. The settings show where the data is kept and the vault folder;
-  changing it is offered but comes with UC-55 (AF-04). Two consequences for UC-55: moving a device-only vault to a
-  server keeps its vault key and content keys, which are then wrapped for the account (envelopes, the recovery key and
-  the passphrase come then), and the server registers the device under another identifier than its own, so the
-  history entries signed before name the local one. In the CLI, `mosaic init` asks the same (the CLI keeps its own data
+  them through the build's server and is never asked. The settings show where the data is kept and the vault folder,
+  and changing it moves the vault (UC-55, below). In the CLI, `mosaic init` asks the same (the CLI keeps its own data
   folder, so there is no folder to pick), or takes `--keep device|server` with `--server <url>` and `--no-input`, and
   keeps the answer in `keeping.json` in the data folder; a server answer names `mosaic sign-in` and `mosaic pair`, a
   device answer makes the vault there. Another command run with no vault and no answer says to run `mosaic init`, exit
   9 (`no-vault`); with the vault kept on the computer, `mosaic sync`, `sign-in`, `pair` and the commands that need an
   account say why not, exit 3 (`kept-on-device`). Signing in or pairing with nothing answered keeps that server as the
   answer.
+- Moving the vault to another remote (UC-55): Settings › Where the data is kept › Change where the data is kept, on an
+  unlocked full device that is online (an agent device never moves the vault), and `mosaic move` in the CLI. A vault
+  kept on the device moves to a Mosaic server, a vault on a server moves to another server or to this device alone;
+  Dropbox, OneDrive and a folder are listed and come later (UC-56 to UC-58). The server is checked first (`/api/about`),
+  then signed in to, or registered on with an invitation, and an account that already holds a vault is refused before
+  anything is sent (AF-01); so is a vault larger than the account's quota or holding an item past its item limit, with
+  the shortfall in MB or GB (AF-03). The keys go there as they are, nothing encrypted again: from a server, its
+  envelopes, wrapped content keys and device list are copied; from the device, a passphrase chosen twice and a new
+  recovery key, shown once, wrap the vault key it has (UC-09 around existing keys). Every item and record then goes
+  up through sync's upload path, the progress announced politely as "n of m"; what changed meanwhile follows with no
+  sync beside it; the remote left records the move (where, when, by which device; recording again answers the same),
+  the old session ends, and the app opens again with the new answer to where the data is kept. The vault stays where
+  it was, and syncs there, until the move ends: an interrupted move is kept in the device's records and goes on at the
+  next start, sending nothing twice (AF-02); cancelling says what stays on the new remote, which a move from a server
+  goes on from, and which a move from the device leaves until that account is closed. The other devices' sync is
+  answered with the move (410, and the hub's `VaultMoved`): they stop syncing at once, keep their data, and say where
+  the vault went. Moved to a server, they sign in there and join it: with the keys they hold, when they were devices of
+  the server left and those keys open the vault there, else with the passphrase, the recovery key or a pairing (UC-10,
+  UC-13, UC-11); a device removed earlier, whose key was replaced (UC-59), never gets in that way. Moved to one device
+  (AF-05), they say "The vault was moved to <device name> and no longer syncs." and offer to keep a copy of their own,
+  kept on the device, or to remove it, once asked; their data stays readable until they choose. The web version reaches
+  another server only during a move (starting it, going on with it, or following one): its Content Security Policy
+  allows any `https:` origin for that, and the server must allow the web version's origin in its
+  `MOSAIC_CORS_ORIGINS`. The browser cannot tell a refusal from no answer, so a server that does not answer the web
+  version is named with what it must allow ("… must allow <this origin> (MOSAIC_CORS_ORIGINS), or use the desktop app
+  or the CLI."), and a device following a move there offers to keep a copy or remove it. The first-open question
+  (UC-54) still keeps the web version's own server, read-only. An agent device is told to pair again from a
+  full device there. **A move never deletes the vault on the remote it left**: delete it there by closing that account
+  (UC-08). So moving back to a server account that still holds the old vault is refused (AF-01) until that vault, or
+  its account, is closed there.
+- Former devices (UC-55, the owner's decision): the history entries and comments a vault holds are signed by the
+  devices that wrote them, which the new remote does not know. The move carries them as former devices: the old
+  server's devices (or the device itself, from a device-only vault) are listed on the new server as removed signers
+  from revision 0, so their signatures still check the history entries and comments they made, named "<name> (before
+  the move)", or "a device from before the move" without a name, never "a removed device". Every item's revision is
+  signed again by the moving device on the new server; and, as the one change to the signature rules, a comment's first
+  revision there may be uploaded by a full device for a former device that wrote it, the agent rules unchanged. Why:
+  re-signing the history would rewrite who did what, and checking it against devices the vault no longer lists would
+  reject it all. A comment written before the move under a device's old identifier is no longer that device's own to
+  edit, since the device has a new one there.
 - Picking up outside changes (UC-17, FR-SY-17, BR-13): other apps (Obsidian, a text editor, a file manager, a sync
   client) may change the vault folder of the Windows, Linux and Android apps. The app compares the folder with its
   index when it starts on an open vault, when the vault is unlocked, when it comes back to the foreground (the window's
@@ -654,6 +691,13 @@ mosaic device list --json
 mosaic device remove <id> --yes
 mosaic sync --json
 mosaic sync status
+mosaic move --keep server --server https://mosaic.example.org --email ada@example.com
+printf '%s\n%s\n' "$PASSWORD" "$PASSPHRASE" | mosaic move --keep server --server https://mosaic.example.org --email ada@example.com --password-stdin --passphrase-stdin --yes --json --no-input
+mosaic move --keep device --yes
+mosaic move status
+mosaic move cancel --yes
+mosaic move follow --email ada@example.com
+mosaic move follow --keep-copy
 mosaic note create Idea --folder Projects --json
 mosaic note templates-folder Templates
 mosaic note create Standup --template Meeting
@@ -813,7 +857,26 @@ content keys come from the server and are opened here; the keys go to the keycha
 is asked once (`--json`: `{"unlocked":true,"alreadyUnlocked":false}`, `"alreadyUnlocked":true` when the CLI already
 held them and asked nothing). A wrong passphrase exits 8 (`vault-secret-wrong`), and so does an account without a vault
 (`vault-not-found`): create it in the app first, or, if you forgot the passphrase, run `mosaic vault recover`. The CLI
-never creates a vault.
+never creates a vault, with one exception: moving a vault it keeps on the computer to a server (`mosaic move`, UC-55)
+wraps that vault's existing keys with a new passphrase and recovery key there, as UC-54 already makes that vault's keys
+in the CLI.
+
+`mosaic move` moves the vault (UC-55): `--keep server --server <url>` to a Mosaic server, from this computer or the
+server it uses, or `--keep device` from that server to this computer alone; `dropbox`, `onedrive` and `folder` exit 3.
+It checks the server, signs in there (`--email`, the password asked without echo or read from standard input with
+`--password-stdin`, `--code` or `--recovery-code` when the account asks), and, for a vault kept on this computer, asks
+for a new vault passphrase twice, or reads it with `--passphrase-stdin` (with `--password-stdin` too, the password is
+the first line and the passphrase the second). It asks to confirm unless `--yes` (needed with `--no-input`), tells its
+progress on stderr as "n of m", and prints the recovery key once, to stdout only (`--json`:
+`{"keeping","items","recoveryKey"}`, `recoveryKey` only then); the answer in `keeping.json` becomes the new one.
+`MOSAIC_CLI_SERVER_URL` overrides that answer, so unset it after a move. An account that holds a vault exits 8
+(`vault-exists-there`), and so do a quota or an item limit too small (`move-over-quota`, `move-item-too-large`); an
+agent device is refused. Stopped midway, `mosaic move` to the same server goes on from where it was; `mosaic move
+status` shows a move under way and a move found, and `mosaic move cancel` says what stays on the new server. Another
+CLI of the vault finds the move at its next sync, which exits 10 (`vault-moved`) naming where the vault went;
+`mosaic move follow` signs in there and joins it (with the keys it holds when they open it there, else unlocked with
+`--passphrase-stdin` or later with `mosaic vault unlock`, `mosaic vault recover` or `mosaic pair`), and, moved to
+another device, `--keep-copy` keeps a copy on this computer alone and `--remove --yes` removes it.
 
 `mosaic vault change-passphrase` changes the vault passphrase from a CLI that holds the vault's keys: it asks for the
 current passphrase and the new one twice without echo (the new one again when its entries differ or it is empty, up to
@@ -1483,6 +1546,8 @@ result alone.
 | 6           | The remote cannot be reached                                                                                    |
 | 7           | Sign in again                                                                                                   |
 | 8           | The remote refused the request, a file is past the item limit, or the vault passphrase or recovery key is wrong |
+| 9           | There is no vault on this computer, and nothing says where to keep it: run `mosaic init`                        |
+| 10          | The vault was moved to another remote (`vault-moved`): the message says where; `mosaic move follow`             |
 
 | Variable                | What it does                                                                                                                                               |
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |

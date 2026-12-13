@@ -4,6 +4,8 @@ import {
   CalendarFeedError,
   CredentialsWrongError,
   GoogleEmailUnverifiedError,
+  MovedVaultRecord,
+  MoveRecords,
   NotAvailableYetError,
   DeviceSessionStore,
   ReauthenticationFailedError,
@@ -4141,18 +4143,21 @@ describe('mosaic init and a CLI with no vault (UC-54)', () => {
   });
 
   it.each([
-    [['sync'], 'This CLI keeps its vault on this computer only: it does not sync. Moving it to a server comes later.'],
+    [
+      ['sync'],
+      'This CLI keeps its vault on this computer only: it does not sync. Move it to a server with `mosaic move --keep server`.',
+    ],
     [
       ['sign-in', '--email', 'ada@example.com', '--password-stdin'],
-      'This CLI keeps its vault on this computer only: there is no account to sign in to. Moving it to a server comes later.',
+      'This CLI keeps its vault on this computer only: there is no account to sign in to. Move it to a server with `mosaic move --keep server`.',
     ],
     [
       ['pair', '--code', '7KQM-4WXD'],
-      'This CLI keeps its vault on this computer only: it joins no other vault. Moving it to a server comes later.',
+      'This CLI keeps its vault on this computer only: it joins no other vault. Move it to a server with `mosaic move --keep server`.',
     ],
     [
       ['account'],
-      'This CLI keeps its vault on this computer only: there is no account. Moving it to a server comes later.',
+      'This CLI keeps its vault on this computer only: there is no account. Move it to a server with `mosaic move --keep server`.',
     ],
   ])('given the vault kept on this computer, when %o runs, then it says so and exits 3', async (argv, message) => {
     // Arrange
@@ -4188,5 +4193,87 @@ describe('mosaic init and a CLI with no vault (UC-54)', () => {
     // Assert
     expect(result.exitCode).toBe(0);
     expect(kept).toEqual([{ kind: 'server', url: 'https://mosaic-api.example.net' }]);
+  });
+});
+
+describe('mosaic move (UC-55)', () => {
+  /** A CLI whose vault the sync found moved to `address`, whose new server is reached with `serverAt`. */
+  async function movedCli(serverAt: Services['serverAt']) {
+    const { store } = await createMemoryRecordStore();
+    await new MovedVaultRecord(store).save({
+      kind: 'Server',
+      address: 'https://mosaic.example.org',
+      movedAt: new Date('2026-12-13T10:00:00Z'),
+      deviceId: 'laptop',
+      deviceName: 'Laptop',
+    });
+    const storage = new MemorySecureStorage();
+    return createFakeServices({
+      chooseSecureStorage: () => Promise.resolve({ keychain: 'available', backend: 'keychain', storage }),
+      openDataFolder: () =>
+        Promise.resolve({
+          dataDir: '/home/user/.local/share/mosaic-cli',
+          store,
+          vault: new MemoryVaultStore(),
+          trash: new MemoryVaultStore(),
+          migration: { applied: 0, schemaVersion: 14 },
+          close: () => undefined,
+        }),
+      serverAt,
+      terminal: {
+        interactive: false,
+        ask: () => Promise.reject(new Error('Asked.')),
+        readStdin: () => Promise.resolve('pw\n'),
+      },
+    });
+  }
+
+  it('given move follow with its email and password, when run, then they reach the follow, not the move', async () => {
+    // Arrange
+    const emails: string[] = [];
+    const services = await movedCli(() => ({
+      accounts: () =>
+        ({
+          signIn: (request: { email: string }) => {
+            emails.push(request.email);
+            return Promise.reject(new Error('Stopped here.'));
+          },
+        }) as unknown as ReturnType<ReturnType<Services['serverAt']>['accounts']>,
+      signedIn: () => {
+        throw new Error('Not expected.');
+      },
+      vaultRemote: () => {
+        throw new Error('Not expected.');
+      },
+    }));
+
+    // Act
+    await mosaic(
+      ['move', 'follow', '--email', 'ada@example.org', '--password-stdin', '--json', '--no-input'],
+      services,
+    );
+
+    // Assert
+    expect(emails).toEqual(['ada@example.org']);
+  });
+
+  it('given a move under way and move cancel --yes with no terminal, when run, then --yes reaches the cancel', async () => {
+    // Arrange
+    const services = await movedCli(() => {
+      throw new Error('Not expected.');
+    });
+    const folder = await services.openDataFolder();
+    await new MoveRecords(folder.store).save({
+      destination: { kind: 'server', address: 'https://mosaic.example.org' },
+      source: { kind: 'server', address: 'https://mosaic-api.example.net' },
+      startedAt: 0,
+    });
+
+    // Act
+    const result = await mosaic(['move', 'cancel', '--yes', '--json', '--no-input'], services);
+
+    // Assert: past the confirmation, on to the server this fake has none of.
+    expect(result.stderr).not.toContain('"code":"usage"');
+    expect(result.stderr).toContain('"code":"no-server"');
   });
 });

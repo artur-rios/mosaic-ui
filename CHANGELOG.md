@@ -901,9 +901,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   device's. Files that cannot be read are listed in the sync region and in `mosaic sync status`; a vault folder gone,
   unreadable or no longer permitted deletes nothing and is asked for again. Settings rebuilds the index with its
   progress announced, and the CLI with `mosaic index rebuild`.
+- Moving the vault to another remote (UC-55): Settings › Where the data is kept › Change where the data is kept, and
+  `mosaic move --keep device|server [--server <url>]`, move a vault kept on the device to a Mosaic server, or a vault on
+  a server to another server or to this device alone; Dropbox, OneDrive and a folder come later. The server is checked
+  and signed in to (or registered on with an invitation); an account holding a vault, a quota or an item limit too
+  small, stop the move before anything is sent. A vault kept on the device gets a passphrase and a recovery key around
+  the keys it has; a server's keys and device list are copied as they are. Every item goes up with its progress as
+  "n of m", the remote left records the move, and the app or the CLI keeps the new answer. An interrupted move goes on
+  at the next start; cancelling says what stays on the new remote. A move never deletes the vault on the remote it
+  left. The other devices stop syncing at once and say where the vault went: they sign in there and join it (with the
+  keys they hold when those open it there), or, moved to one device, keep a copy of their own or remove it. The CLI
+  follows with `mosaic move follow`, and shows or cancels a move with `mosaic move status` and `mosaic move cancel`.
+- The CLI's exit status 10 (`vault-moved`): the vault was moved to another remote, and the message says where, so a
+  script tells a moved vault apart from a refusal.
+- Former devices (UC-55): a vault moved to a server keeps the history entries and comments its old devices signed,
+  named "<name> (before the move)".
 
 ### Changed
 
+- Settings › Where the data is kept offers changing it, which moves the vault (UC-55), where it said it came later;
+  the CLI's messages for a vault kept on the computer name `mosaic move`.
+- The web version's Content Security Policy allows any `https:` origin, so a move reaches the server it goes to, or
+  the one it went to (UC-55); the app reaches another server only during a move, and that server must allow the web
+  version's origin in its `MOSAIC_CORS_ORIGINS`, which the web version says when the server does not answer it.
 - A CLI command that needs the vault, run before `mosaic init` with no session or vault on the computer, now says to
   run `mosaic init` and exits 9 (`no-vault`), where it said to sign in, exit 7; a CLI signed in before keeps its server
   and is not affected.

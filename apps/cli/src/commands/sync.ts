@@ -3,6 +3,7 @@ import {
   CalendarSubscriptions,
   DeviceSessionStore,
   MosaicError,
+  MovedVaultRecord,
   NotSignedInError,
   ProjectContentKeys,
   RecordStoreCalendarFeeds,
@@ -23,6 +24,7 @@ import {
   type SyncReport as EngineReport,
   type SyncStatus,
   type UploadFailure,
+  type VaultMove,
 } from '@mosaic/core';
 
 import { requireSecureStorage } from '../platform/secure-storage';
@@ -146,6 +148,7 @@ function opening(
   folder: DataFolder,
   sessions: DeviceSessions | null,
   remote: () => Remote,
+  movedAway: VaultMove | null = null,
 ): OpenedSync {
   const items = new RecordStoreSyncItems(folder.store, { vault: folder.vault, trash: folder.trash });
   // The projects' content keys made here (UC-28) wait in the data folder's records until the server stores them.
@@ -156,6 +159,9 @@ function opening(
   const engine = new SyncEngine({
     remote,
     keptOnDevice: sessions === null,
+    // The vault was moved (UC-55 step 5): this device no longer syncs with its server, and keeps where it went.
+    movedAway,
+    onMoved: (move) => new MovedVaultRecord(folder.store).save(move),
     items: () => Promise.resolve(items),
     keys: () => storedKeyRing(storage),
     contentKeys,
@@ -184,6 +190,17 @@ export async function openDeviceSync(services: Services, chosen: Warn | SecureSt
   if ((await new VaultKeyStore(storage).load()) === null) {
     throw new NoVaultError();
   }
+  const folder = await services.openDataFolder();
+  return opening(storage, folder, null, () => {
+    throw new VaultKeptOnDeviceError();
+  });
+}
+
+/**
+ * The items and the engine over this CLI's data folder and keychain, reaching no remote: for what changes the sync
+ * records alone, as following a moved vault does (UC-55 step 5).
+ */
+export async function openingSync(services: Services, storage: SecureStorage): Promise<OpenedSync> {
   const folder = await services.openDataFolder();
   return opening(storage, folder, null, () => {
     throw new VaultKeptOnDeviceError();
@@ -230,7 +247,29 @@ async function openSyncOnly(services: Services, warn: Warn, purpose: string): Pr
   // A session found ended takes its keys, the account details and the sync records with it (UC-05 AF-01).
   const sessions = deviceSessionsIn(services, storage, (renewalToken) => anonymous().renewSession(renewalToken));
   const folder = await services.openDataFolder();
-  return opening(storage, folder, sessions, () => vaultRemote(sessions));
+  const moved = await new MovedVaultRecord(folder.store).load().catch(() => null);
+  return opening(storage, folder, sessions, () => vaultRemote(sessions), moved);
+}
+
+/**
+ * The vault was moved to another remote (UC-55 step 5): this device no longer syncs with the server it left, and keeps
+ * its data until `mosaic move follow` joins the new remote, keeps a copy or removes it. Exit 10, the address in the
+ * message, so a script tells a moved vault from a refusal.
+ */
+export class VaultMovedAwayError extends MosaicError {
+  readonly move: VaultMove;
+
+  constructor(move: VaultMove) {
+    super(
+      'vault-moved',
+      move.kind === 'Server'
+        ? `The vault was moved to the Mosaic server at ${move.address ?? 'another address'} and no longer syncs here. Connect to it with \`mosaic move follow\`; your data stays on this computer until then.`
+        : move.kind === 'Device'
+          ? `The vault was moved to ${move.deviceName} and no longer syncs. Keep a copy here with \`mosaic move follow --keep-copy\`, or remove it with \`mosaic move follow --remove --yes\`.`
+          : 'The vault was moved to another remote and no longer syncs here.',
+    );
+    this.move = move;
+  }
 }
 
 function reportOf(done: EngineReport, items: number): SyncReport {
@@ -265,6 +304,9 @@ export async function syncNow(services: Services, warn: Warn): Promise<SyncRepor
       source: services.feedSource,
     }).forgetRemoved();
     const { status, failure } = done.state;
+    if (status === 'moved' && done.state.moved !== undefined) {
+      throw new VaultMovedAwayError(done.state.moved);
+    }
     if (status === 'locked') {
       throw new VaultLockedError();
     }

@@ -145,7 +145,7 @@ async function keepOnServer(services: Services, address: string, storage: Secure
  * keeps the vault. On this computer only, the vault is made here, with its Inbox, no account and no passphrase; through
  * a Mosaic server, the address is checked first (AF-03), then kept, and the commands that sign in or join a vault are
  * named. Dropbox and OneDrive are listed, and come later. Answered already, the same answer changes nothing, and another
- * one comes with UC-55. The CLI's data stays in its own data folder.
+ * one is a move of the vault (UC-55, `mosaic move`). The CLI's data stays in its own data folder.
  */
 export async function init(services: Services, options: InitOptions, warn: Warn): Promise<InitReport> {
   const ask = options.input && services.terminal.interactive;
@@ -180,7 +180,7 @@ export async function init(services: Services, options: InitOptions, warn: Warn)
   if (before !== null && (before.kind !== kind || (before.kind === 'server' && before.url !== stripped(address)))) {
     throw new MosaicError(
       'not-available-yet',
-      `This CLI keeps its data ${described(before)}: changing where it is kept comes later.`,
+      `This CLI keeps its data ${described(before)}: to change where it is kept, move the vault with \`mosaic move\`.`,
     );
   }
   return kind === 'device'

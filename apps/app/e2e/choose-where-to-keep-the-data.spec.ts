@@ -94,9 +94,9 @@ test('given a new browser, when the data is kept on this device, then the vault 
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
   const kept = page.getByRole('region', { name: 'Where the data is kept' });
 
-  // Assert: where it is kept, and changing it comes later (AF-04).
+  // Assert: where it is kept, and changing it offered, which moves the vault (AF-04, UC-55).
   await expect(kept).toContainText('On this device only, in this browser: it does not sync.');
-  await expect(kept.getByRole('button', { name: 'Change where the data is kept' })).toBeDisabled();
+  await expect(kept.getByRole('button', { name: 'Change where the data is kept' })).toBeEnabled();
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Today', level: 1 })).toBeVisible();
   await expect(page.getByRole('heading', { name: FIRST_OPEN_QUESTION })).toHaveCount(0);

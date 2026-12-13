@@ -81,6 +81,9 @@ const context = createAppContext(services, {
   storage: localStorage,
   systemPrefersDark: darkScheme.matches,
   userAgent: navigator.userAgent,
+  reload: () => {
+    window.location.reload();
+  },
   onOnline: (handler) => {
     window.addEventListener('online', handler);
     return () => {

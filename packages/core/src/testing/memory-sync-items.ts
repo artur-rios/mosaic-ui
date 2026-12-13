@@ -78,6 +78,11 @@ export class MemorySyncItems implements SyncItems {
     return Promise.resolve(this.kept);
   }
 
+  clearCursor(): Promise<void> {
+    this.kept = null;
+    return Promise.resolve();
+  }
+
   saveCursor(cursor: string): Promise<void> {
     this.kept = cursor;
     return Promise.resolve();

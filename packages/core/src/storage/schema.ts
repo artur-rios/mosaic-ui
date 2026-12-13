@@ -200,3 +200,17 @@ export const calendarFeed = sqliteTable('calendar_feed', {
   /** Why it failed: the error's code; null when the last one succeeded. */
   failure: text('failure'),
 });
+
+/**
+ * The items a move of the vault to another remote uploaded there so far (UC-55 step 3, AF-02): each with its revision
+ * on the new remote and the hash of what was uploaded, so an interrupted move resumes at the next start without sending
+ * an item again, and the final pass sends again only what changed since. The move takes the rows with it when it ends
+ * or is cancelled. No key and no content is in it.
+ */
+export const moveUpload = sqliteTable('move_upload', {
+  itemId: text('item_id').primaryKey(),
+  /** The item's revision on the new remote. */
+  revision: text('revision').notNull(),
+  /** The hex SHA-256 of what was uploaded: its kind, name, body, content key, Trash time and change time. */
+  hash: text('hash').notNull(),
+});

@@ -3,9 +3,12 @@ import { useEffect, useId, useState } from 'react';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
+import type { MoveState } from '../stores/move-store';
 import type { NotesState } from '../stores/notes-store';
+import type { SyncStoreState } from '../stores/sync-store';
 import type { IndexRebuild, VaultScanState } from '../stores/vault-scan-store';
 import type { WhereKeptState } from '../stores/where-kept-store';
+import { MoveVault } from './MoveVault';
 import { describeProblem } from './NotesScreen';
 
 const MODES: readonly { mode: WritingMode; label: string; description: string }[] = [
@@ -78,11 +81,38 @@ function AttachmentsFolder({ notes }: { notes: StoreApi<NotesState> }) {
   );
 }
 
+/** Whether the browser says it is online. */
+function browserOnline(): boolean {
+  return typeof navigator === 'undefined' || navigator.onLine;
+}
+
+/** Moving the vault, offered while the sync is not offline. */
+function MoveWhenOnline({
+  move,
+  sync,
+  from,
+}: {
+  move: StoreApi<MoveState>;
+  sync: StoreApi<SyncStoreState>;
+  from: 'device' | 'server' | null;
+}) {
+  const offline = useStore(sync, (state) => state.state.status === 'offline');
+  return <MoveVault store={move} from={from} online={!offline && browserOnline()} />;
+}
+
 /**
  * Where this device keeps the data (UC-54 AF-04): the answer to the first-open question, and the vault folder. Changing
- * it is moving the vault (UC-55), which comes later: offered, not yet available.
+ * it is moving the vault (UC-55), on an unlocked full device that is online.
  */
-function WhereKept({ store }: { store: StoreApi<WhereKeptState> }) {
+function WhereKept({
+  store,
+  move,
+  sync,
+}: {
+  store: StoreApi<WhereKeptState>;
+  move?: StoreApi<MoveState>;
+  sync?: StoreApi<SyncStoreState>;
+}) {
   const keeping = useStore(store, (state) => state.keeping);
   const platform = useStore(store, (state) => state.platform);
   const vaultFolder = useStore(store, (state) => state.vaultFolder);
@@ -92,6 +122,9 @@ function WhereKept({ store }: { store: StoreApi<WhereKeptState> }) {
   useEffect(() => {
     void load();
   }, [load]);
+  useEffect(() => {
+    void move?.getState().load();
+  }, [move]);
 
   return (
     <section aria-labelledby={`${id}-heading`}>
@@ -110,12 +143,20 @@ function WhereKept({ store }: { store: StoreApi<WhereKeptState> }) {
         <dt>Vault folder</dt>
         <dd>{platform === 'web' ? "This browser's storage" : (vaultFolder ?? '…')}</dd>
       </dl>
-      <button type="button" disabled aria-describedby={`${id}-later`}>
-        Change where the data is kept
-      </button>
-      <p id={`${id}-later`} className="field-hint">
-        Moving the vault to another way of keeping it comes later.
-      </p>
+      {move === undefined ? (
+        <>
+          <button type="button" disabled aria-describedby={`${id}-none`}>
+            Change where the data is kept
+          </button>
+          <p id={`${id}-none`} className="field-hint">
+            There is no vault on this device to move.
+          </p>
+        </>
+      ) : sync === undefined ? (
+        <MoveVault store={move} from={keeping?.kind ?? null} online={browserOnline()} />
+      ) : (
+        <MoveWhenOnline move={move} sync={sync} from={keeping?.kind ?? null} />
+      )}
     </section>
   );
 }
@@ -183,9 +224,15 @@ export function SettingsScreen({
   notes,
   whereKept,
   vaultScan,
+  move,
+  sync,
 }: {
   notes: StoreApi<NotesState>;
   whereKept: StoreApi<WhereKeptState>;
+  /** Moving the vault (UC-55); offered with a vault on this device. */
+  move?: StoreApi<MoveState>;
+  /** The sync, whose offline state holds a move back. */
+  sync?: StoreApi<SyncStoreState>;
   /** Rebuilding the index (UC-17 AF-01); offered with a vault's notes. */
   vaultScan?: StoreApi<VaultScanState>;
 }) {
@@ -202,7 +249,7 @@ export function SettingsScreen({
   return (
     <section aria-labelledby={`${id}-heading`}>
       <h1 id={`${id}-heading`}>Settings</h1>
-      <WhereKept store={whereKept} />
+      <WhereKept store={whereKept} move={move} sync={sync} />
       <h2>Writing notes</h2>
       {available ? (
         <>

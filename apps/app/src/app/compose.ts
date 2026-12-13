@@ -1,4 +1,4 @@
-import { SubscriptionRefresher, type DeviceSession } from '@mosaic/core';
+import { AgentKeyStore, KEEPING_SETTING, SubscriptionRefresher, type DeviceSession } from '@mosaic/core';
 
 import { describeDevice } from '../platform/device';
 import type { AppServices } from '../platform/services';
@@ -44,6 +44,9 @@ import { createDrawingsStore } from '../stores/drawings-store';
 import { createTodayStore } from '../stores/today-store';
 import { createVaultRecoveryStore } from '../stores/vault-recovery-store';
 import { createWhereKeptStore } from '../stores/where-kept-store';
+import { createMoveStore } from '../stores/move-store';
+import { createMovedVaultStore } from '../stores/moved-vault-store';
+import { keepKeeping } from '../platform/keeping-choice';
 import type { AppContextValue } from './context';
 
 /** What the stores read from the browser at start. */
@@ -59,6 +62,11 @@ export interface BrowserEnvironment {
    * Android's resume): the installed apps compare the vault folder with the index then (UC-17). Absent in the browser.
    */
   onForeground?: (handler: () => void) => () => void;
+  /**
+   * Opens the app again, composed anew: after the vault moved (UC-55), which changes how this device keeps it. Absent in
+   * tests.
+   */
+  reload?: () => void;
 }
 
 /** Makes the app's stores from its services: the React side of the composition root. */
@@ -557,6 +565,35 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
       focusHistory,
       pomodoroSettings,
       vaultScan,
+      move:
+        services.vaultMove === null
+          ? null
+          : createMoveStore({
+              move: services.vaultMove(device.name),
+              deviceKeys: services.deviceKeys,
+              device,
+              // The move is done (step 4): the answer to where the data is kept is the new one, and the app opens with it.
+              onDone: (keeping) => {
+                keepKeeping(environment.storage, keeping);
+                environment.reload?.();
+              },
+            }),
+      movedVault: createMovedVaultStore({
+        moved: services.movedVault?.() ?? null,
+        sync,
+        deviceKeys: services.deviceKeys,
+        device,
+        agent: async () => (await new AgentKeyStore(await services.secureStorage()).load()) !== null,
+        // Followed (step 5, AF-05): the app opens again kept the new way, or, removed, asks where to keep the data.
+        onFollowed: (keeping) => {
+          if (keeping === null) {
+            environment.storage.removeItem?.(KEEPING_SETTING);
+          } else {
+            keepKeeping(environment.storage, keeping);
+          }
+          environment.reload?.();
+        },
+      }),
       whereKept: createWhereKeptStore({
         keeping: services.keeping,
         platform: services.platform,
