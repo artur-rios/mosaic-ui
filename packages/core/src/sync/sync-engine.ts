@@ -183,6 +183,8 @@ export interface ConflictCopyInput {
  * listed, or a permanent deletion, which no device signs (UC-52).
  */
 export const ANOTHER_DEVICE = 'another device';
+/** How a vault kept on the device (UC-54) names the device itself, which no device list names. */
+export const THIS_DEVICE = 'This device';
 
 export interface RemoteChange {
   itemId: string;
@@ -329,6 +331,12 @@ function isRollback(revision: ItemRevision, local: LocalItem | null): boolean {
 
 export interface SyncEngineOptions {
   remote: () => Remote;
+  /**
+   * Whether the vault is kept on this device only (UC-54, FR-VK-23): the remote is never reached, and a sync does only
+   * what the device alone can do, numbering issues from their projects' counters as it holds them (UC-61). Its changes
+   * stay waiting, as never uploaded.
+   */
+  keptOnDevice?: boolean;
   items: () => Promise<SyncItems>;
   /** The vault's content keys on this device; null while it holds none (locked, or signed out). */
   keys: () => Promise<ContentKeyRing | null>;
@@ -481,6 +489,9 @@ export class SyncEngine {
   /** The item limit the remote said when it last refused an item as too large (AF-05); null before. */
   private itemLimit: { bytes: number; paymentsEnabled: boolean } | null = null;
 
+  /** Whether the vault is kept on this device only (UC-54): nothing is ever uploaded or downloaded. */
+  readonly keptOnDevice: boolean;
+
   /** The changes waiting to upload, which signing out warns about (UC-06 AF-01). */
   readonly pendingUploads: PendingUploads = {
     count: async () => (await this.options.items()).countPending(),
@@ -493,6 +504,7 @@ export class SyncEngine {
     this.pushDelayMs = options.pushDelayMs ?? DEFAULT_PUSH_DELAY_MS;
     this.conflictRetries = options.conflictRetries ?? 3;
     this.newId = options.newId ?? randomUuid;
+    this.keptOnDevice = options.keptOnDevice === true;
   }
 
   get state(): SyncState {
@@ -893,7 +905,8 @@ export class SyncEngine {
     clearTimeout(this.retryTimer);
     this.retryTimer = undefined;
     const { status, pending } = this.current;
-    if (!this.started || (status !== 'offline' && status !== 'failing' && pending === 0)) {
+    // Kept on the device, the changes waiting never upload: there is nothing to try again.
+    if (!this.started || this.keptOnDevice || (status !== 'offline' && status !== 'failing' && pending === 0)) {
       return;
     }
     this.retryTimer = setTimeout(() => {
@@ -943,6 +956,40 @@ export class SyncEngine {
     return work;
   };
 
+  /**
+   * A sync of a vault kept on the device (UC-54): every issue's draft is numbered from its project's counter as this
+   * device holds it, which no other device shares (UC-61 step 3 without the remote). The counter and the issue keep
+   * waiting, as every change does here.
+   */
+  private async onDevice(): Promise<Work> {
+    const items = await this.options.items();
+    // The issue created first takes the lower number, as when they upload (pushWith).
+    const drafts = (await items.pending()).filter((item) => isDraftIssue(item)).sort(draftOrder);
+    for (const draft of drafts) {
+      const projectId = readRecordProject(draft.body);
+      if (projectId === null) {
+        continue;
+      }
+      const counter = issueCounterOf(await items.ofKind(ISSUE_COUNTER_KIND), projectId);
+      if (counter === null) {
+        continue;
+      }
+      const number = await this.locked(counter.itemId, async () => {
+        const now = await items.get(counter.itemId);
+        const taken = now === null ? null : takeIssueNumber(now.body, this.clock.now().getTime());
+        if (now === null || taken === null) {
+          return null;
+        }
+        await items.put({ ...now, body: taken.body, pending: true, changedAt: this.clock.now() });
+        return taken.number;
+      });
+      if (number !== null) {
+        await this.giveNumber(draft.itemId, number);
+      }
+    }
+    return nothing();
+  }
+
   /** Pulls the restorings that won over deletions this push sent (UC-52), so the items are back before the sync ends. */
   private async pullRestored(ring: ContentKeyRing, work: Work): Promise<void> {
     if (this.restoredMeanwhile) {
@@ -965,7 +1012,7 @@ export class SyncEngine {
     let failed: SyncFailure | null = null;
     let done = nothing();
     try {
-      done = await work(ring, device);
+      done = this.keptOnDevice ? await this.onDevice() : await work(ring, device);
     } catch (error) {
       if (error instanceof Offline || isOffline(error)) {
         status = 'offline';
@@ -1283,6 +1330,13 @@ export class SyncEngine {
    */
   async deviceOf(deviceId: string): Promise<{ name: string; kind: DeviceKind | null; removed?: boolean }> {
     const wanted = deviceId.toLowerCase();
+    if (this.keptOnDevice) {
+      // Kept on the device (UC-54): the device alone writes in the vault, and there is no list to read.
+      const own = await this.options.device().catch(() => null);
+      return own?.id.toLowerCase() === wanted
+        ? { name: THIS_DEVICE, kind: 'Full' }
+        : { name: ANOTHER_DEVICE, kind: null };
+    }
     const found = (list: Signers) => {
       const listed = list.devices.find((device) => device.id.toLowerCase() === wanted);
       if (listed !== undefined) {

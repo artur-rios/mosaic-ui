@@ -445,8 +445,9 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     }
   });
   // A vault kept on this device is open from the start: its reminders, its session's end and its subscribed calendars'
-  // feeds run as on a signed-in device; nothing connects to a server, and sync never starts.
+  // feeds run as on a signed-in device. Its engine runs with nothing to connect to: a sync numbers the issues made here.
   if (keptOnDevice) {
+    engine?.start({});
     void reminders?.start();
     void sessionAlarm?.start();
     void subscriptionRefresher?.start();

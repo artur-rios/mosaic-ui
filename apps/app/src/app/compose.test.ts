@@ -1499,17 +1499,24 @@ describe('createAppContext: a vault kept on this device (UC-54)', () => {
     expect(context.stores.whereKept.getState().keeping).toEqual({ kind: 'device' });
   });
 
-  it("given the vault kept on this device, when composed, then the events' reminders and the session's end are started, as on a signed-in device", () => {
+  it("given the vault kept on this device, when composed, then the events' reminders, the session's end and its engine, kept on the device, are started", () => {
     // Arrange
     const reminders = { start: vi.fn(() => Promise.resolve()), changed: vi.fn(), stop: vi.fn() };
     const sessionAlarm = { start: vi.fn(() => Promise.resolve()), changed: vi.fn(), stop: vi.fn() };
+    const kept = deviceServices({ reminders, sessionAlarm });
+    if (kept.sync === null) {
+      throw new Error('No engine.');
+    }
+    const start = vi.spyOn(kept.sync, 'start').mockReturnValue(undefined);
 
     // Act
-    createAppContext(deviceServices({ reminders, sessionAlarm }), { storage, systemPrefersDark: false });
+    createAppContext(kept, { storage, systemPrefersDark: false });
 
     // Assert
     expect(reminders.start).toHaveBeenCalledOnce();
     expect(sessionAlarm.start).toHaveBeenCalledOnce();
+    expect(start).toHaveBeenCalledWith({});
+    expect(kept.sync.keptOnDevice).toBe(true);
   });
 
   it('given a server, when composed, then the vault is not open until the device signs in', () => {

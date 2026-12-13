@@ -94,7 +94,8 @@ import type { PlatformKind } from './detect';
 import type { GoogleClients, GoogleIdentity } from './google-identity';
 
 /** What the history and the threads call this device when the vault is kept on it alone (UC-54). */
-export const THIS_DEVICE = 'This device';
+/** How a vault kept on the device names the device itself (UC-54). */
+export { THIS_DEVICE } from '@mosaic/core';
 
 /** How long after a change of the vault folder the note index takes it in: changes close together go as one. */
 const NOTE_INDEX_DELAY_MS = 50;
@@ -521,7 +522,7 @@ export function createAppServices({
     uploads: async () => new RecordStoreContentKeyUploads(await recordStore()),
   });
   // The vault's sync (UC-15) on the configured server: its records in the device's SQLite, its keys in secure storage.
-  // Kept on the device, the same engine keeps the items, and nothing ever asks it for a remote.
+  // Kept on the device, the same engine keeps the items and numbers the issues, and never asks for a remote.
   const sync =
     serverUrl === null && !keptOnDevice
       ? null
@@ -533,6 +534,7 @@ export function createAppServices({
             }
             return serverRemote(serverUrl);
           },
+          keptOnDevice,
           items: syncItems,
           keys: async () => storedKeyRing(await secureStorage()),
           contentKeys: projectKeys,
@@ -545,17 +547,9 @@ export function createAppServices({
   const thisDeviceId = async () =>
     (await (await deviceSessions()).load())?.deviceId ?? (await new LocalDeviceStore(await secureStorage()).load());
   // The vault's devices as the history, the threads and Pomodoro name them: from the device list sync reads, or, kept on
-  // the device, this device alone, which no list names.
-  const deviceOf = async (
-    deviceId: string,
-  ): Promise<{ name: string; kind: 'Full' | 'Agent' | null; removed?: boolean }> => {
-    if (keptOnDevice) {
-      return deviceId.toLowerCase() === (await thisDeviceId())?.toLowerCase()
-        ? { name: THIS_DEVICE, kind: 'Full' }
-        : { name: ANOTHER_DEVICE, kind: null };
-    }
-    return sync === null ? { name: ANOTHER_DEVICE, kind: null } : sync.deviceOf(deviceId);
-  };
+  // the device, this device alone (THIS_DEVICE), which no list names.
+  const deviceOf = (deviceId: string): Promise<{ name: string; kind: 'Full' | 'Agent' | null; removed?: boolean }> =>
+    sync === null ? Promise.resolve({ name: ANOTHER_DEVICE, kind: null }) : sync.deviceOf(deviceId);
   // The account's details (UC-07): one view, so the notes find the item limit of the details it last loaded.
   const accountView =
     serverUrl === null
