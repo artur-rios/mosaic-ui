@@ -175,9 +175,11 @@ function parseClaim(json: unknown): PairingClaim {
   if (answer.status !== 'Claimed') {
     throw new TypeError("The answer has no claim's status.");
   }
+  const session = sessionOf(answer);
   return {
     status: 'Claimed',
-    session: sessionOf(answer),
+    session,
+    deviceId: session.deviceId,
     deviceKind: deviceKind(answer),
     sealedKeys: parseSealedKeys(answer.sealedKeys),
   };

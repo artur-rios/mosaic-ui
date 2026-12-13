@@ -12,6 +12,7 @@ import {
 } from '../../devices/devices';
 import { CurrentDeviceRemovalError, DeviceNotFoundError } from '../../devices/errors';
 import { MosaicError } from '../../errors';
+import { PairingFinishedError } from '../../pairing/errors';
 import { sameBytes, sha256Hex, toHex } from '../../encoding';
 import { systemClock, type Clock } from '../../platform/clock';
 import { VaultFileNotFoundError } from '../../storage/errors';
@@ -43,7 +44,13 @@ import type {
   WrappedContentKey,
 } from '../remote';
 import { revisionNumber } from '../remote';
-import { DeviceListUntrustedError, openDeviceList, signDeviceList, type FolderDeviceList } from './folder-devices';
+import {
+  DeviceListUntrustedError,
+  openDeviceList,
+  signDeviceList,
+  type FolderDevice,
+  type FolderDeviceList,
+} from './folder-devices';
 import {
   decodeContentKeyFile,
   decodeEnvelopes,
@@ -513,6 +520,36 @@ export class FolderRemote implements Remote {
     });
   }
 
+  /**
+   * Adds a paired device to the signed device list (UC-11 step 5, FR-DV-08), before any key is sealed to it: signed by
+   * this device, a full device holding the vault key. Adding it again changes nothing. PairingFinishedError for a device
+   * the list names as removed, which never comes back (BR-49).
+   */
+  addPairedDevice(device: Omit<FolderDevice, 'addedAt'>): Promise<void> {
+    return guard(async () => {
+      await this.checked();
+      const self = await this.self();
+      if (self?.kind !== 'Full' || self.vaultKey === null) {
+        throw new AgentDeviceRefusedError(SERVER_MESSAGES.agentDeviceCannotPair);
+      }
+      await this.lock.hold(async () => {
+        const list = (await this.readList(self)) ?? this.withSelf({ ...emptyList(), former: this.pendingFormer }, self);
+        if (list.removed.some((each) => each.id === device.id)) {
+          throw new PairingFinishedError();
+        }
+        const listed = list.devices.find((each) => each.id === device.id);
+        if (listed !== undefined) {
+          if (!sameBytes(listed.signingPublicKey, device.signingPublicKey)) {
+            throw new PairingFinishedError();
+          }
+          return;
+        }
+        await this.writeList({ ...list, devices: [...list.devices, { ...device, addedAt: this.clock.now() }] }, self);
+        this.pendingFormer = [];
+      });
+    });
+  }
+
   /** Where the vault was moved (UC-55 step 5), as `vault/moved` records it; null while it was not. */
   getMove(): Promise<VaultMove | null> {
     return guard(async () => {
@@ -603,7 +640,8 @@ export class FolderRemote implements Remote {
     return new TextDecoder().decode(await this.files.read(PURGED)) === day;
   }
 
-  private async self(): Promise<FolderSelf | null> {
+  /** This device as the vault knows it; null before it has an identifier. */
+  async self(): Promise<FolderSelf | null> {
     return (await this.options.self?.()) ?? null;
   }
 

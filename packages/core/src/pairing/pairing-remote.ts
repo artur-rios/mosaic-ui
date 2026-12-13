@@ -70,10 +70,19 @@ export interface SealedKeyGrant {
   sealedKey: Uint8Array;
 }
 
-/** A claim's answer: still waiting for the User, or claimed, with the new device's session, kind and sealed keys. */
+/**
+ * A claim's answer: still waiting for the User, or claimed, with the new device's identifier, kind and sealed keys, and
+ * the session a server gives it; a folder or a drive gives none (null), and the device made its identifier itself.
+ */
 export type PairingClaim =
   | { status: 'Requested' }
-  | { status: 'Claimed'; session: DeviceSession; deviceKind: PairingDeviceKind; sealedKeys: SealedKeyGrant[] };
+  | {
+      status: 'Claimed';
+      session: DeviceSession | null;
+      deviceId: string;
+      deviceKind: PairingDeviceKind;
+      sealedKeys: SealedKeyGrant[];
+    };
 
 /** The side of the device that adds another (UC-11 steps 1, 2, 4, 5): an unlocked full device, signed in. */
 export interface PairingHost {

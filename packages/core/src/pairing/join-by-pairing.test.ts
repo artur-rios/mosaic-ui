@@ -44,7 +44,7 @@ async function setUp(options: { remote?: MemoryRemote } = {}) {
   const vaultKeys = new VaultKeyStore(storage);
   const agentKeys = new AgentKeyStore(storage);
   const sync = { vaultCreated: vi.fn(), vaultUnlocked: vi.fn() };
-  const remoteFor = vi.fn<(session: DeviceSession) => MemoryRemote>(() => options.remote ?? vault.remote);
+  const remoteFor = vi.fn<(session: DeviceSession | null) => MemoryRemote>(() => options.remote ?? vault.remote);
   const waits: number[] = [];
   let onWait: () => Promise<void> = () => Promise.resolve();
   const joining = new JoinByPairing({
