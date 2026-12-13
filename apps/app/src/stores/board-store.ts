@@ -433,6 +433,8 @@ export function createBoardStore({
 }: BoardStoreOptions): StoreApi<BoardState> {
   let readings = 0;
   let projectId: string | null = null;
+  // The key of the board being opened, until its first read ends: a sync finishing meanwhile reads it again.
+  let opening: string | null = null;
   // The view picked on this board; null until one is, the project then showing the one it opens on here (FR-VW-08).
   let viewId: string | null = null;
 
@@ -792,7 +794,16 @@ export function createBoardStore({
         cellProblem: null,
         roadmapProblem: null,
       });
-      await read(key);
+      opening = key;
+      try {
+        await read(key);
+      } finally {
+        if (opening === key) {
+          opening = null;
+        }
+      }
+      // A sync that finished during that read read the board again: the board shows that read once it ends.
+      await readsShown();
     },
 
     async refresh() {
@@ -893,6 +904,7 @@ export function createBoardStore({
     forget() {
       readings += 1;
       projectId = null;
+      opening = null;
       viewId = null;
       set({
         opened: null,
@@ -1125,8 +1137,10 @@ export function createBoardStore({
       return;
     }
     lastSynced = at;
-    if (projectId !== null) {
-      void read(projectId);
+    // A board still being opened too: its first read may have read its work items before the sync saved its changes.
+    const shown = projectId ?? opening;
+    if (shown !== null) {
+      void read(shown);
     }
     void sayTasksCameBack();
   });

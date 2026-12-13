@@ -734,6 +734,34 @@ describe('the board store showing its tasks (UC-32)', () => {
     expect([...store.getState().tasks.values()].flat().map((task) => task.title)).toEqual(['Paint', 'Call']);
   });
 
+  it('given a board being opened, when a sync finishes while its first read is under way, then it shows what the sync brought', async () => {
+    // Arrange: an open issue, which the board's first read finds open; before that read ends, the issue is closed, as a
+    // sync bringing another device's close saves it, and the sync finishes.
+    await device.projects.create({ kind: 'Issue', name: 'Mosaic app', key: 'app' });
+    const issue = await device.workItems.createIssue({ project: 'app', title: 'Fix the login' });
+    let during: (() => Promise<void>) | null = async () => {
+      await device.workItems.closeIssue(issue.id, 'Completed');
+      sync.synced(new Date('2026-12-08T10:00:00.000Z'));
+    };
+    const taskBoard = device.workItems.taskBoard.bind(device.workItems);
+    vi.spyOn(device.workItems, 'taskBoard').mockImplementation(async (projectId) => {
+      const read = await taskBoard(projectId);
+      const run = during;
+      during = null;
+      await run?.();
+      return read;
+    });
+    const store = createBoardStore({ projects: () => device.projects, workItems: () => device.workItems, sync });
+
+    // Act
+    await store.getState().open('app');
+
+    // Assert
+    await expect
+      .poll(() => [...store.getState().tasks.values()].flat().map(({ title, closeReason }) => ({ title, closeReason })))
+      .toEqual([{ title: 'Fix the login', closeReason: 'Completed' }]);
+  });
+
   it('given a board open with tasks, when forgotten (signed out), then none of them stays', async () => {
     // Arrange
     await device.projects.create({ kind: 'Normal', name: 'Home' });
