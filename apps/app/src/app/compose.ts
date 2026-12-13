@@ -36,6 +36,7 @@ import { createThemeStore, type PreferenceStorage } from '../stores/theme-store'
 import { createTrashStore } from '../stores/trash-store';
 import { createUpdateStore } from '../stores/update-store';
 import { createVaultSetupStore } from '../stores/vault-setup-store';
+import { createVaultScanStore } from '../stores/vault-scan-store';
 import { createVaultUnlockStore } from '../stores/vault-unlock-store';
 import { createChangePassphraseStore } from '../stores/change-passphrase-store';
 import { createDevicesStore } from '../stores/devices-store';
@@ -53,6 +54,11 @@ export interface BrowserEnvironment {
   userAgent?: string;
   /** Registers a handler for the network coming back (the window's `online` event), which syncs at once (UC-15 AF-02). */
   onOnline?: (handler: () => void) => () => void;
+  /**
+   * Registers a handler for the app coming back to the foreground (the window's focus, the page made visible again,
+   * Android's resume): the installed apps compare the vault folder with the index then (UC-17). Absent in the browser.
+   */
+  onForeground?: (handler: () => void) => () => void;
 }
 
 /** Makes the app's stores from its services: the React side of the composition root. */
@@ -462,6 +468,49 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
       void subscriptionRefresher?.changed();
     }
   });
+  // Other apps' changes to the vault folder (UC-17): compared when the app starts on an open vault, when the vault is
+  // unlocked, and when the app comes back to the foreground; never two at a time, the requests close together run once.
+  // What a comparison took in shows in the tree, the dashboard, the Trash and the drawings without a restart, and the
+  // note or drawing open takes it in as another device's change (UC-19 AF-01), by another app.
+  const vaultScan = createVaultScanStore({
+    scan: services.vaultScan,
+    rebuildNoteIndex: services.rebuildNoteIndex,
+    folders: services.vaultFolders,
+  });
+  const scanVault = () => {
+    vaultScan.getState().request();
+  };
+  // New files wait for the first sync of a device that never synced (AF-01): compared again once it did.
+  let waitingForSync = false;
+  services.vaultScan?.onScanned((changes, report) => {
+    waitingForSync = report.waiting.length > 0;
+    if (changes.length > 0 || report.folders.length > 0) {
+      void notes.getState().refresh();
+      void today.getState().refresh();
+      void trash.getState().load();
+      void drawings.getState().load();
+    }
+  });
+  if (services.vaultScan !== null) {
+    if (keptOnDevice || session.getState().signedIn) {
+      scanVault();
+    }
+    session.subscribe((state, previous) => {
+      if (state.signedIn && !previous.signedIn) {
+        scanVault();
+      }
+    });
+    let lastStatus = engine?.state.status ?? null;
+    engine?.subscribe((state) => {
+      const unlocked = lastStatus === 'locked' && state.status !== 'locked';
+      lastStatus = state.status;
+      if (unlocked || (waitingForSync && state.status === 'synced')) {
+        waitingForSync = false;
+        scanVault();
+      }
+    });
+    environment.onForeground?.(scanVault);
+  }
   // A forgotten password is reset through the server (UC-04); the vault and its passphrase stay as they are.
   const passwordReset = createPasswordResetStore({ accounts: services.accounts });
   return {
@@ -507,6 +556,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
       pomodoro,
       focusHistory,
       pomodoroSettings,
+      vaultScan,
       whereKept: createWhereKeptStore({
         keeping: services.keeping,
         platform: services.platform,

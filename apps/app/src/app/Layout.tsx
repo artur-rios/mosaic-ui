@@ -1,4 +1,5 @@
 import type { SessionEndReason } from '@mosaic/core';
+import type { ReactNode } from 'react';
 import { Link, Navigate, Outlet, useLocation } from 'react-router';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
@@ -12,6 +13,7 @@ import { parseThemePreference } from '../theme/theme';
 import { useAppContext } from './context';
 import { SignOutButton, SignOutNotices } from './SignOut';
 import { SyncStatus } from './SyncStatus';
+import { VaultScanStatus } from './VaultScanStatus';
 import { UpdateNotice } from './UpdateNotice';
 
 /**
@@ -61,10 +63,11 @@ function AccountClosedNotice({ store }: { store: StoreApi<CloseAccountState> }) 
 }
 
 /** Where the sync state shows on a device that syncs: a vault kept on this device says it does not (UC-54). */
-function KeptOnDevice() {
+function KeptOnDevice({ children }: { children?: ReactNode }) {
   return (
     <section aria-label="Sync" className="sync-status" data-status="kept-on-device">
       <span className="sync-status-headline">Kept on this device: it does not sync.</span>
+      {children}
     </section>
   );
 }
@@ -130,7 +133,16 @@ export function Layout() {
           </select>
         </label>
       </header>
-      {keptOnDevice ? <KeptOnDevice /> : signedIn ? <SyncStatus store={stores.sync} /> : null}
+      {/* The sync region also says what the last comparison of the vault folder found (UC-17 AF-02, AF-03). */}
+      {keptOnDevice ? (
+        <KeptOnDevice>
+          <VaultScanStatus store={stores.vaultScan} />
+        </KeptOnDevice>
+      ) : signedIn ? (
+        <SyncStatus store={stores.sync}>
+          <VaultScanStatus store={stores.vaultScan} />
+        </SyncStatus>
+      ) : null}
       <UpdateNotice store={stores.update} />
       <SessionEndedNotice store={stores.session} />
       <SignOutNotices store={stores.signOut} />

@@ -534,6 +534,14 @@ export class SyncEngine {
   }
 
   /**
+   * Tells the listeners of `onRemoteChange` of a change another app made to the vault folder, which a scan took in
+   * (UC-17): an editor holding the item takes it in as it does another device's (UC-19 AF-01), `by` naming the other app.
+   */
+  announce(change: RemoteChange): void {
+    this.heard(change);
+  }
+
+  /**
    * Registers `listener`, told of every permanent deletion asked for here that another device's restoring won over
    * (UC-52); answers what unregisters it.
    */

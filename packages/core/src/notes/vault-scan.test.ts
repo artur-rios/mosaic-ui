@@ -292,12 +292,16 @@ describe('VaultScan (UC-17)', () => {
     outside(on, 'Plan.md', '# Plan\nnew harbour words\n');
     const changedAt = on.clock.now();
 
+    const announced: RemoteChange[] = [];
+    on.engine.onRemoteChange((change) => announced.push(change));
+
     // Act
     const report = await on.scan.scan();
     await on.engine.sync();
 
     // Assert
     expect(report).toEqual(done({ files: 1, changed: ['Plan.md'] }));
+    expect(announced).toEqual([expect.objectContaining({ itemId, by: ANOTHER_APP, trashed: false })]);
     expect(await on.items.get(itemId)).toMatchObject({ pending: false, revisedAt: changedAt });
     expect((await on.notes.search('harbour')).total).toBe(1);
     expect(on.heard).toEqual([

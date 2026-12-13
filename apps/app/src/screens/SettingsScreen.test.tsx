@@ -1,10 +1,11 @@
-import { Notes, RecordStoreSyncItems, SyncEngine, type RecordStore } from '@mosaic/core';
+import { Notes, RecordStoreSyncItems, SyncEngine, type RecordStore, type ScanReport } from '@mosaic/core';
 import { createMemoryRecordStore, MemoryRemote, MemoryVaultStore } from '@mosaic/core/testing';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createNotesStore } from '../stores/notes-store';
+import { createVaultScanStore } from '../stores/vault-scan-store';
 import { createWhereKeptStore } from '../stores/where-kept-store';
 import { SettingsScreen } from './SettingsScreen';
 
@@ -180,5 +181,78 @@ describe('SettingsScreen: where the data is kept (UC-54 AF-04)', () => {
     expect(screen.getByRole('region', { name: 'Where the data is kept' }).textContent).toContain(
       'On this device only, in this browser: it does not sync.',
     );
+  });
+});
+
+describe('SettingsScreen: rebuilding the index (UC-17 AF-01, FR-NO-19)', () => {
+  it('given the installed app, when the index is rebuilt, then its progress is announced, then how many files it read', async () => {
+    // Arrange
+    let finish: (report: ScanReport) => void = () => undefined;
+    let progress: (done: number, total: number) => void = () => undefined;
+    const vaultScan = createVaultScanStore({
+      scan: {
+        scan: () => Promise.reject(new Error('Not expected.')),
+        rebuild: (onProgress) =>
+          new Promise((resolve) => {
+            progress = onProgress ?? progress;
+            finish = resolve;
+          }),
+        onScanned: () => () => undefined,
+      },
+    });
+    render(
+      <SettingsScreen
+        whereKept={serverKept()}
+        notes={createNotesStore({ notes: () => notes, sync: null })}
+        vaultScan={vaultScan}
+      />,
+    );
+
+    // Act
+    await userEvent.click(await screen.findByRole('button', { name: 'Rebuild the index' }));
+    progress(3, 12);
+    const during = (await screen.findByText('Rebuilding the index… 3 of 12 files')).textContent;
+    const disabled = screen.getByRole('button', { name: 'Rebuild the index' }).hasAttribute('disabled');
+    finish({
+      status: 'done',
+      folder: 'ready',
+      files: 12,
+      added: [],
+      changed: [],
+      moved: [],
+      trashed: [],
+      forgotten: [],
+      folders: [],
+      waiting: [],
+      unreadable: [{ path: 'Locked.md', reason: 'permission', since: new Date('2027-01-14T09:00:00Z') }],
+    });
+
+    // Assert
+    expect(during).toBe('Rebuilding the index… 3 of 12 files');
+    expect(disabled).toBe(true);
+    expect(
+      (
+        await screen.findByText('Index rebuilt from 12 files. 1 file could not be read: the sync region lists it.')
+      ).getAttribute('role'),
+    ).toBe('status');
+  });
+
+  it('given the browser, when the index is rebuilt, then the note index is rebuilt and it says so', async () => {
+    // Arrange
+    const rebuildNoteIndex = vi.fn(() => Promise.resolve());
+    render(
+      <SettingsScreen
+        whereKept={serverKept()}
+        notes={createNotesStore({ notes: () => notes, sync: null })}
+        vaultScan={createVaultScanStore({ scan: null, rebuildNoteIndex })}
+      />,
+    );
+
+    // Act
+    await userEvent.click(await screen.findByRole('button', { name: 'Rebuild the index' }));
+
+    // Assert
+    expect(await screen.findByText('Index rebuilt.')).toBeTruthy();
+    expect(rebuildNoteIndex).toHaveBeenCalledOnce();
   });
 });

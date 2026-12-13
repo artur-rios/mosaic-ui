@@ -99,7 +99,7 @@ export interface VaultScanOptions {
       'indexEntries' | 'recordSeen' | 'unplaced' | 'folders' | 'summary' | 'cursor' | 'remove' | 'get'
     >
   >;
-  sync: Pick<SyncEngine, 'save' | 'setTrashed' | 'trashMissingFile' | 'exclusive' | 'item' | 'keptOnDevice'>;
+  sync: Pick<SyncEngine, 'save' | 'setTrashed' | 'trashMissingFile' | 'exclusive' | 'item' | 'keptOnDevice' | 'announce'>;
   notes: () => Pick<Notes, 'reconcilePins' | 'followMoves'>;
   /** The note index: what a note last held, refreshed after a scan and rebuilt by a rebuild. */
   index?: () => Promise<Pick<NoteIndex, 'refresh' | 'rebuild' | 'indexedText'>>;
@@ -246,6 +246,10 @@ export class VaultScan {
     if (report.status === 'done') {
       const index = await this.options.index?.();
       await (options.rebuild === true ? index?.rebuild() : index?.refresh());
+    }
+    // An editor holding a changed item takes it in as another device's change (UC-19 AF-01), by another app.
+    for (const change of changes) {
+      sync.announce(change);
     }
     for (const listener of [...this.listeners]) {
       listener(changes, report);

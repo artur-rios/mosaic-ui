@@ -27,6 +27,7 @@ import {
   JoinByPairing,
   NoteIndex,
   LiveSignOut,
+  VaultScan,
   loadOrCreateDeviceKeys,
   Notes,
   noPendingUploads,
@@ -249,6 +250,15 @@ export interface AppServices {
    * note syncs as an item, so there are none without a server, until UC-54 lets a vault be kept on the device.
    */
   readonly notes: (() => Notes) | null;
+  /**
+   * Picking up other apps' changes to the vault folder (UC-17): on the installed apps, whose folder other apps reach;
+   * null in the browser, whose vault no other app reaches, and without notes.
+   */
+  readonly vaultScan: Pick<VaultScan, 'scan' | 'rebuild' | 'onScanned'> | null;
+  /** The browser's rebuild of the index (UC-17 AF-01, FR-NO-19): the note index from the files it holds. */
+  readonly rebuildNoteIndex: (() => Promise<void>) | null;
+  /** UC-54's chooser of the vault folder, asked again when the folder went (UC-17 AF-03); null in the browser. */
+  readonly vaultFolders: VaultFolderPicker | null;
   /**
    * The vault's projects (UC-28): the list, a project's board and creating a project with its own content key. A project
    * syncs as items, so there are none without a server, until UC-54 lets a vault be kept on the device.
@@ -570,6 +580,20 @@ export function createAppServices({
           index: noteIndex,
           // A file larger than the account's item limit is refused before it is copied (UC-23 AF-01).
           ...(accountView === null ? {} : { itemLimit: () => accountView.itemLimit() }),
+        });
+  // Other apps' changes to the vault folder (UC-17): compared on the installed apps, where other apps reach it, by a
+  // device holding the vault's notes (§7: an agent device holds none).
+  const vaultScan =
+    sync === null || notes === null || platform.kind === 'web'
+      ? null
+      : new VaultScan({
+          vault: vaultStore,
+          items: syncItems,
+          sync,
+          notes: () => notes,
+          index: noteIndex,
+          store: recordStore,
+          holdsNotes: async () => (await storedKeyRing(await secureStorage()))?.personalKeyId != null,
         });
   // The history of the tasks, issues, projects and views (FR-HI-01): each change made here, signed by this device.
   const vaultHistory: ItemHistory | null =
@@ -896,6 +920,14 @@ export function createAppServices({
     live: serverUrl === null ? null : () => liveOf(serverUrl),
     sync,
     notes: notes === null ? null : () => notes,
+    vaultScan,
+    rebuildNoteIndex:
+      notes === null || vaultScan !== null
+        ? null
+        : async () => {
+            await (await noteIndex()).rebuild();
+          },
+    vaultFolders: platform.kind === 'web' ? null : (platform.vaultFolders ?? null),
     projects: vaultProjects === null ? null : () => vaultProjects,
     workItems: vaultWorkItems === null ? null : () => vaultWorkItems,
     comments: vaultComments === null ? null : () => vaultComments,

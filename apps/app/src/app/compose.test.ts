@@ -1,5 +1,8 @@
 import {
   DeviceManagement,
+  type RemoteChange,
+  type ScanReport,
+  type SyncState,
   type Calendar,
   type CalendarEntry,
   type CalendarSubscriptions,
@@ -1517,6 +1520,141 @@ describe('createAppContext: a vault kept on this device (UC-54)', () => {
     expect(sessionAlarm.start).toHaveBeenCalledOnce();
     expect(start).toHaveBeenCalledWith({});
     expect(kept.sync.keptOnDevice).toBe(true);
+  });
+
+  /** A vault scan whose runs are counted, and whose listeners the test tells a report. */
+  function fakeScan() {
+    const listeners = new Set<(changes: readonly RemoteChange[], report: ScanReport) => void>();
+    const report: ScanReport = {
+      status: 'done',
+      folder: 'ready',
+      files: 0,
+      added: [],
+      changed: [],
+      moved: [],
+      trashed: [],
+      forgotten: [],
+      folders: [],
+      waiting: [],
+      unreadable: [],
+    };
+    return {
+      scan: vi.fn(() => Promise.resolve(report)),
+      rebuild: vi.fn(() => Promise.resolve(report)),
+      onScanned: (listener: (changes: readonly RemoteChange[], report: ScanReport) => void) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      tell: (changes: RemoteChange[], told: Partial<ScanReport> = {}) => {
+        for (const listener of listeners) {
+          listener(changes, { ...report, ...told });
+        }
+      },
+    };
+  }
+
+  it('given an installed app keeping its vault, when it starts and comes back to the foreground, then the vault folder is compared each time, requests close together once (UC-17)', async () => {
+    // Arrange
+    vi.useFakeTimers();
+    const scan = fakeScan();
+    let foreground: () => void = () => undefined;
+    const kept = deviceServices({ vaultScan: scan });
+    if (kept.sync === null) {
+      throw new Error('No engine.');
+    }
+    vi.spyOn(kept.sync, 'start').mockReturnValue(undefined);
+
+    // Act
+    createAppContext(kept, {
+      storage,
+      systemPrefersDark: false,
+      onForeground: (handler) => {
+        foreground = handler;
+        return () => undefined;
+      },
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+    const atStart = scan.scan.mock.calls.length;
+    foreground();
+    foreground();
+    await vi.advanceTimersByTimeAsync(1000);
+    vi.useRealTimers();
+
+    // Assert
+    expect(atStart).toBe(1);
+    expect(scan.scan).toHaveBeenCalledTimes(2);
+  });
+
+  it('given a vault unlocked, or new files waiting for the first sync, when the engine says so, then the vault folder is compared again (UC-17, AF-01)', async () => {
+    // Arrange
+    vi.useFakeTimers();
+    const scan = fakeScan();
+    const kept = deviceServices({ vaultScan: scan });
+    const engine = kept.sync;
+    if (engine === null) {
+      throw new Error('No engine.');
+    }
+    vi.spyOn(engine, 'start').mockReturnValue(undefined);
+    const listeners: ((state: SyncState) => void)[] = [];
+    vi.spyOn(engine, 'subscribe').mockImplementation((listener) => {
+      listeners.push(listener);
+      return () => undefined;
+    });
+    const tell = (status: SyncState['status']) => {
+      for (const listener of listeners) {
+        listener({ status, pending: 0, rejected: 0, failure: null, lastSyncedAt: null });
+      }
+    };
+    createAppContext(kept, { storage, systemPrefersDark: false });
+    await vi.advanceTimersByTimeAsync(1000);
+
+    // Act
+    tell('locked');
+    tell('synced');
+    await vi.advanceTimersByTimeAsync(1000);
+    const afterUnlock = scan.scan.mock.calls.length;
+    scan.tell([], { waiting: ['A.md'] });
+    tell('synced');
+    await vi.advanceTimersByTimeAsync(1000);
+    tell('synced');
+    await vi.advanceTimersByTimeAsync(1000);
+    vi.useRealTimers();
+
+    // Assert
+    expect(afterUnlock).toBe(2);
+    expect(scan.scan).toHaveBeenCalledTimes(3);
+  });
+
+  it('given a comparison that took in changes, when it ends, then the tree, the dashboard, the Trash and the drawings are read again (UC-17 step 5)', () => {
+    // Arrange
+    const scan = fakeScan();
+    const kept = deviceServices({ vaultScan: scan });
+    if (kept.sync === null) {
+      throw new Error('No engine.');
+    }
+    vi.spyOn(kept.sync, 'start').mockReturnValue(undefined);
+    const context = createAppContext(kept, { storage, systemPrefersDark: false });
+    const notes = vi.spyOn(context.stores.notes.getState(), 'refresh').mockResolvedValue(undefined);
+    const today = vi.spyOn(context.stores.today.getState(), 'refresh').mockResolvedValue(undefined);
+    const trash = vi.spyOn(context.stores.trash.getState(), 'load').mockResolvedValue(undefined);
+    const drawings = vi.spyOn(context.stores.drawings.getState(), 'load').mockResolvedValue(undefined);
+
+    // Act
+    scan.tell([]);
+    const untouched = notes.mock.calls.length;
+    scan.tell([{ itemId: 'i', kind: 'note', name: 'A.md', by: 'another app', trashed: false, cameBack: false }]);
+
+    // Assert
+    expect(untouched).toBe(0);
+    expect([notes, today, trash, drawings].map((spy) => spy.mock.calls.length)).toEqual([1, 1, 1, 1]);
+  });
+
+  it('given the browser, when composed, then nothing scans and the sync region shows no vault folder state', () => {
+    // Act
+    const context = createAppContext(deviceServices(), { storage, systemPrefersDark: false });
+
+    // Assert
+    expect(context.stores.vaultScan.getState()).toMatchObject({ available: false, canChoose: false });
   });
 
   it('given a server, when composed, then the vault is not open until the device signs in', () => {
