@@ -3,6 +3,7 @@
 mod google;
 mod keychain;
 mod open;
+mod remote_folder;
 mod sql;
 mod vault_folder;
 
@@ -36,6 +37,9 @@ pub fn run() {
             // The vault folder the User chose (UC-54), admitted to the file system scope before the page opens it.
             #[cfg(desktop)]
             vault_folder::admit_kept(_app.handle());
+            // The folder the vault syncs through (UC-56), admitted again so the page reaches it.
+            #[cfg(desktop)]
+            remote_folder::admit_kept(_app.handle());
             // An AppImage is not installed, so nothing registered the mosaic:// links for it: it does so itself.
             #[cfg(target_os = "linux")]
             {
@@ -55,6 +59,9 @@ pub fn run() {
             vault_folder::vault_folder,
             vault_folder::choose_vault_folder,
             vault_folder::forget_vault_folder,
+            remote_folder::remote_folder,
+            remote_folder::choose_remote_folder,
+            remote_folder::forget_remote_folder,
         ])
         .run(tauri::generate_context!())
         .expect("Mosaic could not start");

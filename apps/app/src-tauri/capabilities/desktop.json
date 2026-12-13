@@ -1,11 +1,13 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "desktop",
-  "description": "What the Windows and Linux apps add: their vault folder, Mosaic in the Documents folder (or in the home folder's Documents where the system names none), and the updates (signed: the release build sets the public key).",
+  "description": "What the Windows and Linux apps add: their vault folder, Mosaic in the Documents folder (or in the home folder's Documents where the system names none), watching the folder another program syncs the vault through (UC-56: the shell admits that folder itself, once the User picked it), and the updates (signed: the release build sets the public key).",
   "windows": ["main"],
   "platforms": ["linux", "windows"],
   "permissions": [
     "updater:default",
+    "fs:allow-watch",
+    "fs:allow-unwatch",
     {
       "identifier": "fs:scope",
       "allow": [

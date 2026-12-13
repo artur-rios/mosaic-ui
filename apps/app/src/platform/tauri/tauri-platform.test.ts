@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -11,7 +11,12 @@ import { TauriFsVaultStore } from './tauri-fs-vault-store';
 import { TauriNotifier, TauriReminderScheduler } from './tauri-notifier';
 import { createTauriPlatform, VAULT_FOLDER_KEY, type TauriModules } from './tauri-platform';
 import { TauriSecureStorage } from './tauri-secure-storage';
-import { fakeSafPlugin, fakeSqlCommands, fakeVaultFolderCommands } from './testing/fake-tauri';
+import {
+  fakeRemoteFolderCommands,
+  fakeSafPlugin,
+  fakeSqlCommands,
+  fakeVaultFolderCommands,
+} from './testing/fake-tauri';
 import { nodeFsApi } from './testing/node-fs-api';
 
 const folders: string[] = [];
@@ -42,6 +47,7 @@ async function modules(overrides: Partial<TauriModules> = {}): Promise<TauriModu
     updater: { check: () => Promise.resolve(null) },
     saveDialog: () => Promise.resolve(null),
     writeChosenFile: () => Promise.resolve(),
+    watch: () => Promise.resolve(() => undefined),
     preferences: {
       getItem: (key) => preferences.get(key) ?? null,
       setItem: (key, value) => preferences.set(key, value),
@@ -409,5 +415,99 @@ describe('createTauriPlatform: choosing the vault folder (UC-54 step 2, AF-02)',
     expect(chosen).toEqual({ kind: 'chosen', folder: "Mosaic's own storage on this device" });
     expect(await platform.vaultFolders?.defaultFolder()).toBe("Mosaic's own storage on this device");
     expect(await platform.openVaultStore()).toBeInstanceOf(TauriFsVaultStore);
+  });
+});
+
+describe('createTauriPlatform: the folder to sync through (UC-56 step 1)', () => {
+  async function pickRemote(prepare: (folder: string) => Promise<void> = () => Promise.resolve()) {
+    const tauri = await modules();
+    const remote = await mkdtemp(join(tmpdir(), 'mosaic-remote-'));
+    folders.push(remote);
+    await prepare(remote);
+    const invoke = fakeRemoteFolderCommands(fakeVaultFolderCommands(fakeSqlCommands().invoke), {
+      picked: { kind: 'chosen', folder: remote },
+    });
+    tauri.invoke = invoke;
+    const platform = createTauriPlatform('desktop', tauri);
+    return { platform, remote, invoke, documents: await tauri.documentDir() };
+  }
+
+  it('given an empty folder picked, when chosen, then it is a new remote, the vault folder named to the shell, and nothing left in it', async () => {
+    // Arrange
+    const { platform, remote, invoke, documents } = await pickRemote();
+
+    // Act
+    const choice = await platform.remoteFolders?.choose();
+
+    // Assert
+    expect(choice).toEqual({ kind: 'chosen', folder: remote, contents: 'empty' });
+    expect(invoke.vaultNamed()).toBe(join(documents, 'Mosaic'));
+    expect(invoke.kept()).toBe(remote);
+  });
+
+  it('given a folder holding other files, when chosen, then it is refused as not empty and forgotten', async () => {
+    // Arrange
+    const { platform, remote, invoke } = await pickRemote((folder) =>
+      writeFile(join(folder, 'Report.docx'), new Uint8Array([1])),
+    );
+
+    // Act
+    const choice = await platform.remoteFolders?.choose();
+
+    // Assert
+    expect(choice).toEqual({ kind: 'not-empty', folder: remote });
+    expect(invoke.kept()).toBeNull();
+  });
+
+  it.each([
+    [
+      { kind: 'overlaps', folder: '/home/ada/Documents' },
+      { kind: 'overlaps', folder: '/home/ada/Documents' },
+    ],
+    [{ kind: 'unusable' }, { kind: 'unusable', folder: null }],
+    [{ kind: 'cancelled' }, { kind: 'cancelled' }],
+  ])('given the shell answering %j, when chosen, then answers %j', async (answer, expected) => {
+    // Arrange
+    const tauri = await modules({
+      invoke: fakeRemoteFolderCommands(fakeVaultFolderCommands(fakeSqlCommands().invoke), { picked: answer }),
+    });
+    const platform = createTauriPlatform('desktop', tauri);
+
+    // Act
+    const choice = await platform.remoteFolders?.choose();
+
+    // Assert
+    expect(choice).toEqual(expected);
+  });
+
+  it("given the folder kept, when opened and watched, then its files are read there and the watcher is the plugin's", async () => {
+    // Arrange
+    const watched: string[] = [];
+    const tauri = await modules({
+      watch: (path) => {
+        watched.push(path);
+        return Promise.resolve(() => undefined);
+      },
+    });
+    const remote = await mkdtemp(join(tmpdir(), 'mosaic-remote-'));
+    folders.push(remote);
+    await writeFile(join(remote, 'vault-file'), new Uint8Array([7]));
+    const platform = createTauriPlatform('desktop', tauri);
+
+    // Act
+    const files = platform.remoteFolders?.open(remote);
+    await platform.remoteFolders?.watch(remote, () => undefined);
+
+    // Assert
+    expect(await files?.read('vault-file')).toEqual(new Uint8Array([7]));
+    expect(watched).toEqual([remote]);
+  });
+
+  it('given Android, when composed, then it offers no folder to sync through (FR-RM-02)', async () => {
+    // Act
+    const platform = createTauriPlatform('android', await modules());
+
+    // Assert
+    expect(platform.remoteFolders).toBeUndefined();
   });
 });

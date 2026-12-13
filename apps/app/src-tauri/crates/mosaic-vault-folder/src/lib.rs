@@ -14,6 +14,10 @@ use serde::{Deserialize, Serialize};
 /// The file the chosen folder is kept in, in the app's configuration folder.
 pub const KEPT_FILE: &str = "vault-folder.json";
 
+/// The file the remote folder is kept in (UC-56), in the app's configuration folder: the folder another program syncs
+/// the vault through, never the vault folder itself.
+pub const REMOTE_KEPT_FILE: &str = "remote-folder.json";
+
 /// A probe file's name: hidden, as the page's own probe is (apps/app/src/platform/vault-folder-check.ts).
 const PROBE_PREFIX: &str = ".mosaic-tmp-check-";
 
@@ -79,13 +83,46 @@ impl KeptFolder {
     }
 }
 
-/// What choosing a folder answered the page: chosen and kept, cancelled, or unusable (AF-02).
+/// What choosing a folder answered the page: chosen and kept, cancelled, unusable (AF-02), or, for the remote folder,
+/// the vault folder, a folder inside it or one holding it (UC-56 step 1).
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Choice {
     Chosen { folder: String },
     Cancelled,
     Unusable { folder: Option<String> },
+    Overlaps { folder: String },
+}
+
+/// The folder as the system resolves it, links followed; as it is when it cannot be resolved (it may not exist yet).
+fn resolved(folder: &Path) -> PathBuf {
+    fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf())
+}
+
+/// Whether `a` and `b` are one folder, or one holds the other: links resolved, and letters' case ignored on Windows,
+/// whose file system ignores it.
+pub fn overlaps(a: &Path, b: &Path) -> bool {
+    let (a, b) = (resolved(a), resolved(b));
+    if cfg!(windows) {
+        let lower = |path: &Path| PathBuf::from(path.to_string_lossy().to_lowercase());
+        let (a, b) = (lower(&a), lower(&b));
+        a.starts_with(&b) || b.starts_with(&a)
+    } else {
+        a.starts_with(&b) || b.starts_with(&a)
+    }
+}
+
+/// Settles a folder picked for the remote folder (UC-56 step 1): never `vault`, the vault folder, a folder inside it or
+/// one holding it, and kept in `kept` once it can be read and written (AF-03 otherwise).
+pub fn settle_remote(picked: Option<PathBuf>, vault: &Path, kept: &KeptFolder) -> Choice {
+    let Some(folder) = picked else {
+        return Choice::Cancelled;
+    };
+    let shown = folder.to_string_lossy().into_owned();
+    if folder.is_absolute() && overlaps(&folder, vault) {
+        return Choice::Overlaps { folder: shown };
+    }
+    settle(Some(folder), kept)
 }
 
 /// Settles a folder the User picked in the dialog (None when they cancelled): kept in `kept` once usable.
@@ -256,6 +293,82 @@ mod tests {
     }
 
     #[test]
+    fn given_the_vault_folder_a_folder_inside_it_or_one_holding_it_when_settled_as_remote_then_it_overlaps() {
+        // Arrange
+        let config = TempDir::new("remote-overlap-config");
+        let kept = KeptFolder::new(config.0.join(REMOTE_KEPT_FILE));
+        let home = TempDir::new("remote-overlap-home");
+        let vault = home.0.join("Documents").join("Mosaic");
+        let inside = vault.join("remote");
+        fs::create_dir_all(&inside).unwrap();
+
+        // Act
+        let answers: Vec<_> = [vault.clone(), inside.clone(), home.0.clone()]
+            .into_iter()
+            .map(|folder| settle_remote(Some(folder), &vault, &kept))
+            .collect();
+
+        // Assert
+        for (answer, folder) in answers.iter().zip([&vault, &inside, &home.0]) {
+            assert_eq!(
+                answer,
+                &Choice::Overlaps {
+                    folder: folder.to_string_lossy().into_owned()
+                }
+            );
+        }
+        assert_eq!(kept.load(), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn given_a_link_to_the_vault_folder_when_settled_as_remote_then_it_overlaps() {
+        // Arrange
+        let config = TempDir::new("remote-link-config");
+        let kept = KeptFolder::new(config.0.join(REMOTE_KEPT_FILE));
+        let vault = TempDir::new("remote-link-vault");
+        let links = TempDir::new("remote-link-links");
+        let link = links.0.join("Sync");
+        std::os::unix::fs::symlink(&vault.0, &link).unwrap();
+
+        // Act
+        let answer = settle_remote(Some(link.clone()), &vault.0, &kept);
+
+        // Assert
+        assert_eq!(
+            answer,
+            Choice::Overlaps {
+                folder: link.to_string_lossy().into_owned()
+            }
+        );
+    }
+
+    #[test]
+    fn given_a_usable_folder_beside_the_vault_folder_when_settled_as_remote_then_it_is_chosen_and_kept() {
+        // Arrange
+        let config = TempDir::new("remote-chosen-config");
+        let kept = KeptFolder::new(config.0.join(REMOTE_KEPT_FILE));
+        let home = TempDir::new("remote-chosen-home");
+        let vault = home.0.join("Mosaic");
+        let remote = home.0.join("Mosaic remote");
+        fs::create_dir_all(&vault).unwrap();
+        fs::create_dir_all(&remote).unwrap();
+
+        // Act
+        let answer = settle_remote(Some(remote.clone()), &vault, &kept);
+
+        // Assert
+        assert_eq!(
+            answer,
+            Choice::Chosen {
+                folder: remote.to_string_lossy().into_owned()
+            }
+        );
+        assert_eq!(kept.load(), Some(remote));
+        assert_eq!(settle_remote(None, &vault, &kept), Choice::Cancelled);
+    }
+
+    #[test]
     fn given_a_choice_when_serialized_then_the_page_reads_its_kind_and_folder() {
         // Act
         let chosen = serde_json::to_string(&Choice::Chosen {
@@ -264,10 +377,15 @@ mod tests {
         .unwrap();
         let cancelled = serde_json::to_string(&Choice::Cancelled).unwrap();
         let unusable = serde_json::to_string(&Choice::Unusable { folder: None }).unwrap();
+        let overlaps = serde_json::to_string(&Choice::Overlaps {
+            folder: "/home/ada".into(),
+        })
+        .unwrap();
 
         // Assert
         assert_eq!(chosen, r#"{"kind":"chosen","folder":"/home/ada/Notes"}"#);
         assert_eq!(cancelled, r#"{"kind":"cancelled"}"#);
         assert_eq!(unusable, r#"{"kind":"unusable","folder":null}"#);
+        assert_eq!(overlaps, r#"{"kind":"overlaps","folder":"/home/ada"}"#);
     }
 }

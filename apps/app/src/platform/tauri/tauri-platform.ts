@@ -1,8 +1,9 @@
-import type { FetchLike } from '@mosaic/core';
+import { inspectRemoteFolder, RemoteFolderNotEmptyError, type FetchLike } from '@mosaic/core';
 
-import type { VaultFolderChoice, VaultFolderPicker } from '../../stores/keeping-store';
+import type { RemoteFolderChoice, VaultFolderChoice, VaultFolderPicker } from '../../stores/keeping-store';
 import type { PreferenceStorage } from '../../stores/theme-store';
 import type { Updater } from '../../stores/update-store';
+import type { RemoteFolders } from '../remote-folders';
 import type { PlatformAdapters } from '../services';
 import { canReadAndWrite } from '../vault-folder-check';
 import { createAndroidGoogleIdentity } from './android-google-identity';
@@ -33,6 +34,8 @@ export interface TauriModules {
   saveDialog: SaveDialog;
   /** Writes the file at the place the save dialog answered, replacing what is there. */
   writeChosenFile: (path: string, data: Uint8Array) => Promise<void>;
+  /** Watches a folder with what is in it (the fs plugin's debounced watcher); answers what stops it. */
+  watch: (path: string, onChange: () => void) => Promise<() => void>;
   /** Where the app keeps its display preferences; on Android, the vault folder the user picked. */
   preferences: PreferenceStorage;
 }
@@ -109,6 +112,48 @@ function desktopVaultFolders(tauri: TauriModules): VaultFolderPicker {
   };
 }
 
+/** What the shell's `choose_remote_folder` answers (src-tauri/src/remote_folder.rs). */
+interface ChosenRemote {
+  kind: 'chosen' | 'cancelled' | 'unusable' | 'overlaps';
+  folder?: string | null;
+}
+
+/**
+ * The folder the vault syncs through on Windows and Linux (UC-56 step 1): picked in the system's dialog by the shell,
+ * which refuses the vault folder, a folder inside it or holding it, checks it can be read and written, keeps it and
+ * admits it to the file system scope; then what it holds is read here: nothing yet, or a vault, and anything else is
+ * refused and forgotten. The fs plugin watches it for the other programs' changes.
+ */
+function desktopRemoteFolders(tauri: TauriModules, vaultFolders: VaultFolderPicker): RemoteFolders {
+  const open = (path: string) => new TauriFsVaultStore(path, tauri.fs, { makesRoot: false });
+  return {
+    async choose(): Promise<RemoteFolderChoice> {
+      const vault = await vaultFolders.current();
+      const answer = (await tauri.invoke('choose_remote_folder', { vault })) as ChosenRemote;
+      const folder = typeof answer.folder === 'string' ? answer.folder : null;
+      if (answer.kind === 'unusable') {
+        return { kind: 'unusable', folder };
+      }
+      if (answer.kind === 'overlaps' && folder !== null) {
+        return { kind: 'overlaps', folder };
+      }
+      if (answer.kind !== 'chosen' || folder === null) {
+        return { kind: 'cancelled' };
+      }
+      try {
+        return { kind: 'chosen', folder, contents: await inspectRemoteFolder(open(folder)) };
+      } catch (error) {
+        await tauri.invoke('forget_remote_folder');
+        return error instanceof RemoteFolderNotEmptyError
+          ? { kind: 'not-empty', folder }
+          : { kind: 'unusable', folder };
+      }
+    },
+    open,
+    watch: (path, onChange) => tauri.watch(path, onChange),
+  };
+}
+
 /**
  * Choosing the vault folder on Android (UC-54 step 2, FR-VK-06, AF-02): the app's own storage, or a folder picked with
  * the system's picker through the Storage Access Framework plugin, which keeps the app's permission to it; the folder
@@ -145,6 +190,7 @@ function androidVaultFolders(tauri: TauriModules): VaultFolderPicker {
 export function createTauriPlatform(kind: 'desktop' | 'android', tauri: TauriModules): PlatformAdapters {
   // A token never follows a redirect elsewhere (NFR-05): the HTTP plugin answers a redirect as it is.
   const fetch: FetchLike = (url, init) => tauri.fetch(url, { ...init, maxRedirections: 0 });
+  const vaultFolders = kind === 'desktop' ? desktopVaultFolders(tauri) : androidVaultFolders(tauri);
   return {
     kind,
     fetch,
@@ -152,7 +198,9 @@ export function createTauriPlatform(kind: 'desktop' | 'android', tauri: TauriMod
     // The vault folder (UC-18), as the User chose it (UC-54): on Windows and Linux the folder picked, or Mosaic in the
     // Documents folder; on Android the folder picked through the Storage Access Framework, or the
     // app's own storage.
-    vaultFolders: kind === 'desktop' ? desktopVaultFolders(tauri) : androidVaultFolders(tauri),
+    vaultFolders,
+    // The folder the vault syncs through (UC-56): the Windows and Linux apps' only (FR-RM-02).
+    ...(kind === 'desktop' ? { remoteFolders: desktopRemoteFolders(tauri, vaultFolders) } : {}),
     async openVaultStore() {
       if (kind === 'desktop') {
         // Made when it was chosen (UC-54), and not again here: a folder that went is the User's to put back or choose
