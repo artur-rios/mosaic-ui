@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { lstat, mkdir, open, readdir, readFile, rename, rm, rmdir, unlink } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 
-import { VaultFileNotFoundError, VaultPathTakenError } from '../storage/errors';
+import { VaultFileNotFoundError, VaultFolderGoneError, VaultPathTakenError } from '../storage/errors';
 import { assertVaultPath, isVaultPath } from '../storage/vault-path';
 import type { VaultEntry, VaultFolderState, VaultStore } from '../storage/vault-store';
 
@@ -26,8 +26,19 @@ const CHUNK_BYTES = 1024 * 1024;
  * are the vault's: a symbolic link is not followed, so the vault never reaches outside its folder through one,
  * and a file another program named in a way the vault cannot hold (`what?.md`) is left out of listings.
  */
+export interface NodeVaultStoreOptions {
+  /**
+   * Whether a write makes the folder itself when it is missing (the default). A vault folder other apps write is not
+   * made again once it went (UC-17 AF-03): a write then fails with VaultFolderGoneError.
+   */
+  makesRoot?: boolean;
+}
+
 export class NodeVaultStore implements VaultStore {
-  constructor(private readonly root: string) {}
+  constructor(
+    private readonly root: string,
+    private readonly options: NodeVaultStoreOptions = {},
+  ) {}
 
   async read(path: string): Promise<Uint8Array> {
     const full = this.resolve(path);
@@ -245,6 +256,9 @@ export class NodeVaultStore implements VaultStore {
   }
 
   private async makeFolders(folder: string): Promise<void> {
+    if (this.options.makesRoot === false && !(await this.isFolder(this.root))) {
+      throw new VaultFolderGoneError();
+    }
     try {
       await mkdir(folder, { recursive: true });
     } catch (error) {

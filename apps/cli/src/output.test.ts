@@ -125,6 +125,7 @@ describe('exitCodeFor', () => {
     ['unsafe-path', 4],
     ['vault-file-not-found', 4],
     ['vault-path-taken', 4],
+    ['vault-folder-gone', 4],
     ['secure-storage-unavailable', 5],
     ['key-file-insecure', 5],
     ['remote-unavailable', 6],

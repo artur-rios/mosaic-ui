@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { VaultFileNotFoundError } from '../storage/errors';
+import { VaultFileNotFoundError, VaultFolderGoneError } from '../storage/errors';
 import { describeVaultStoreContract } from '../testing/vault-store-contract';
 import { NodeVaultStore } from './node-vault-store';
 
@@ -194,5 +194,32 @@ describe('NodeVaultStore', () => {
     // Assert
     expect(listed).toEqual(['Trips', 'Trips/Empty']);
     expect(none).toEqual([]);
+  });
+
+  it('given a vault folder that went and a store that does not make it, when written, then fails as gone and makes nothing (UC-17 AF-03)', async () => {
+    // Arrange
+    const root = join(await temporaryFolder(), 'vault');
+    const store = new NodeVaultStore(root, { makesRoot: false });
+
+    // Act
+    const write = store.write('a/note.md', new Uint8Array([1]));
+    const folder = store.makeFolder('a');
+
+    // Assert
+    await expect(write).rejects.toBeInstanceOf(VaultFolderGoneError);
+    await expect(folder).rejects.toBeInstanceOf(VaultFolderGoneError);
+    expect(await new NodeVaultStore(root).folderState()).toBe('missing');
+  });
+
+  it('given its vault folder there and a store that does not make it, when written in a new folder, then the folder is made', async () => {
+    // Arrange
+    const root = await temporaryFolder();
+    const store = new NodeVaultStore(root, { makesRoot: false });
+
+    // Act
+    await store.write('a/b/note.md', new Uint8Array([1]));
+
+    // Assert
+    expect(await store.stat('a/b/note.md')).toMatchObject({ size: 1 });
   });
 });

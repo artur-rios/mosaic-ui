@@ -19,7 +19,8 @@ export const EXIT_CODES = {
   notAvailableYet: 3,
   /**
    * The data folder or the database cannot be used; or a file of the vault is not what the command needs: a drawing to
-   * export that is not a valid Excalidraw file (UC-27).
+   * export that is not a valid Excalidraw file (UC-27); or the vault folder went while files of it were indexed, and is
+   * not made again (UC-17 AF-03).
    */
   localData: 4,
   /**
@@ -60,6 +61,7 @@ const CODE_EXIT: Readonly<Record<string, number>> = {
   'unsafe-path': EXIT_CODES.localData,
   'vault-file-not-found': EXIT_CODES.localData,
   'vault-path-taken': EXIT_CODES.localData,
+  'vault-folder-gone': EXIT_CODES.localData,
   'secure-storage-unavailable': EXIT_CODES.secureStorage,
   'key-file-insecure': EXIT_CODES.secureStorage,
   'remote-unavailable': EXIT_CODES.remoteUnreachable,

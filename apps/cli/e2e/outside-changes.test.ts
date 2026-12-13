@@ -131,7 +131,7 @@ describe('outside changes (UC-17)', () => {
     },
   );
 
-  it('given the vault folder removed as a whole, when a note command runs, then it warns and nothing goes to the Trash (AF-03)', async () => {
+  it('given the vault folder removed as a whole, when note commands run, then they warn, nothing goes to the Trash and the folder is not made again (AF-03)', async () => {
     // Arrange
     const cli = await deviceCli();
     expect((await cli.run(['note', 'create', 'Plan', '--json'])).exitCode).toBe(0);
@@ -139,11 +139,16 @@ describe('outside changes (UC-17)', () => {
 
     // Act
     const trash = await cli.run(['trash', 'list', '--json']);
+    const created = await cli.run(['note', 'create', 'Other', '--json']);
 
     // Assert
     expect(trash.exitCode).toBe(0);
     expect(warningsOf(trash.stderr).map((line) => line.warning.code)).toEqual(['vault-folder-unavailable']);
     expect(JSON.parse(trash.stdout)).toEqual({ entries: [] });
-    await expect(readFile(join(cli.vault, 'Plan.md'))).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(created.exitCode).toBe(4);
+    expect(JSON.parse(created.stderr.trim().split('\n').pop() ?? '')).toMatchObject({
+      error: { code: 'vault-folder-gone' },
+    });
+    await expect(readFile(join(cli.vault, 'Other.md'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
 });

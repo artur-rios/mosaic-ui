@@ -23,6 +23,16 @@ export class VaultPathTakenError extends MosaicError {
   }
 }
 
+/**
+ * The vault folder itself is gone (UC-17 AF-03): it is not made again by a write, since a folder holding only what
+ * Mosaic wrote since would then read as every other file deleted. The User puts it back, or chooses it again.
+ */
+export class VaultFolderGoneError extends MosaicError {
+  constructor(options?: ErrorOptions) {
+    super('vault-folder-gone', 'The vault folder is gone: put it back where it was, or choose it again.', options);
+  }
+}
+
 /** The build lacks the SQL of a migration its journal lists: a packaging mistake, caught at start. */
 export class MigrationMissingError extends MosaicError {
   constructor(tag: string) {
