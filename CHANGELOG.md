@@ -925,3 +925,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   them again with the new project's key, their content unchanged and no history entry added; an agent device never
   does, so after an agent device's move they follow once a full device syncs. A device now rejects, and reports among
   the rejected changes, an agent device's upload of a history entry another device made.
+- A board opened just as a sync came in now shows what that sync brought: when the sync ended while the board was
+  still being read, the board kept what it had read before, such as an issue another device had closed still shown
+  open, until the next sync or until it was opened again.
