@@ -109,7 +109,10 @@ export async function answerChallenge(
   }
 }
 
-export function cliDevice(services: Services, keys: Awaited<ReturnType<typeof loadOrCreateDeviceKeys>>): DeviceDescription {
+export function cliDevice(
+  services: Services,
+  keys: Awaited<ReturnType<typeof loadOrCreateDeviceKeys>>,
+): DeviceDescription {
   return {
     name: `Mosaic CLI on ${services.devicePlatform}`,
     platform: services.devicePlatform,

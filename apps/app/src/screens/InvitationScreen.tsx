@@ -31,7 +31,7 @@ interface RegistrationFormProps {
   google?: { store: StoreApi<GoogleSignInState>; invitationCode: string };
 }
 
-function RegistrationFormView({ store, google }: RegistrationFormProps) {
+export function RegistrationFormView({ store, google }: RegistrationFormProps) {
   const status = useStore(store, (state) => state.status);
   const submit = useStore(store, (state) => state.submit);
   const [name, setName] = useState('');

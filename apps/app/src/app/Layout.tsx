@@ -12,6 +12,7 @@ import { vaultOpen, type SessionState } from '../stores/session-store';
 import { parseThemePreference } from '../theme/theme';
 import { useAppContext } from './context';
 import { SignOutButton, SignOutNotices } from './SignOut';
+import { MovedVault } from './MovedVault';
 import { SyncStatus } from './SyncStatus';
 import { VaultScanStatus } from './VaultScanStatus';
 import { UpdateNotice } from './UpdateNotice';
@@ -133,6 +134,8 @@ export function Layout() {
           </select>
         </label>
       </header>
+      {/* The vault was moved by another device (UC-55 step 5): where it went, and how this device follows it. */}
+      <MovedVault store={stores.movedVault} />
       {/* The sync region also says what the last comparison of the vault folder found (UC-17 AF-02, AF-03). */}
       {keptOnDevice ? (
         <KeptOnDevice>

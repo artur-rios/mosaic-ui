@@ -1,0 +1,368 @@
+import {
+  AccountsClient,
+  AgentKeyStore,
+  checkMosaicServer,
+  DeviceSessions,
+  DeviceSessionStore,
+  joinMovedVault,
+  joinsWithHeldKeys,
+  keepMovedVaultCopy,
+  LocalDeviceStore,
+  loadOrCreateDeviceKeys,
+  MovedVaultRecord,
+  ServerClient,
+  ServerRemote,
+  VaultKeyStore,
+  VaultMover,
+  type Argon2idLimits,
+  type ContentKeySync,
+  type DeviceSession,
+  type FetchLike,
+  type Keeping,
+  type MoveCancelled,
+  type MoveCheck,
+  type MoveDone,
+  type MoveProgress,
+  type MoveSource,
+  type MoveTarget,
+  type MoveUnderWay,
+  type RecordStore,
+  type Remote,
+  type SecureStorage,
+  type ServerCheck,
+  type SyncEngine,
+  type SyncItems,
+  type VaultMove,
+} from '@mosaic/core';
+
+import type { PlatformKind } from './detect';
+
+// Moving the vault to another remote in the app (UC-55), and following a move made elsewhere (step 5, AF-05): the core's
+// mover and the follow-up, over this device's records, keys and sessions. The session on the server a vault moves to
+// is kept apart from this device's own until the move is done (AF-02), so the vault stays where it was meanwhile.
+
+/** Where the session on the server a vault moves to is kept until the move is done: beside this device's own. */
+export const MOVE_SESSION_SECRET = 'mosaic.move-session';
+
+/** Why this device does not move the vault now (step 1): only an unlocked full device does. */
+export type MoveBlock = 'agent' | 'locked' | null;
+
+export interface VaultMoveParts {
+  platform: PlatformKind;
+  keeping: Keeping | null;
+  /** The server the web version may reach, besides its own origin (its CSP): the build's. */
+  buildServerUrl: string | null;
+  fetch?: FetchLike;
+  sync: SyncEngine;
+  items: () => Promise<SyncItems>;
+  recordStore: () => Promise<RecordStore>;
+  secureStorage: () => Promise<SecureStorage>;
+  contentKeys?: ContentKeySync;
+  limits?: Argon2idLimits;
+  /** This device's name, which the new remote shows its history by. */
+  deviceName: string;
+  /** The vault's remote on the server it is kept through now; null when it is kept on this device. */
+  currentRemote: (() => Remote) | null;
+  /** Ends this device's session on that server: the session alone, never the keys or the data. */
+  endCurrentSession: () => Promise<void>;
+  /** Removes what signing out removes from this device: its records of the vault and its keys. */
+  removeLocalData: () => Promise<void>;
+}
+
+/** A server the vault moves to, or this device joins after a move: its endpoints, with a session kept in `store`. */
+export interface OtherServer {
+  accounts: AccountsClient;
+  remote: ServerRemote;
+  /** Ends the session there, best effort. */
+  signOut: () => Promise<void>;
+}
+
+/** Moving the vault (UC-55 steps 1 to 4, AF-01 to AF-05), as the settings screen drives it. */
+export class AppVaultMove {
+  private readonly mover: VaultMover;
+  private readonly servers = new Map<string, OtherServer>();
+
+  constructor(private readonly parts: VaultMoveParts) {
+    this.mover = new VaultMover({
+      engine: parts.sync,
+      items: parts.items,
+      store: parts.recordStore,
+      storage: parts.secureStorage,
+      contentKeys: parts.contentKeys,
+      limits: parts.limits,
+    });
+  }
+
+  /** Where the vault is now: this device alone, or a server. */
+  get from(): 'device' | 'server' | null {
+    return this.parts.keeping?.kind ?? null;
+  }
+
+  /** Whether this device moves the vault now: an agent device never does, and a locked one unlocks first. */
+  async blocked(): Promise<MoveBlock> {
+    const storage = await this.parts.secureStorage();
+    if ((await new VaultKeyStore(storage).load()) !== null) {
+      return null;
+    }
+    return (await new AgentKeyStore(storage).load()) === null ? 'locked' : 'agent';
+  }
+
+  /**
+   * Whether this app reaches `address`: the installed apps reach any server; the web version only its own origin and
+   * the build's server, as its CSP says.
+   */
+  reaches(address: string): boolean {
+    if (this.parts.platform !== 'web') {
+      return true;
+    }
+    const origin = (url: string | null) => {
+      try {
+        return url === null ? null : new URL(url).origin;
+      } catch {
+        return null;
+      }
+    };
+    const wanted = origin(address);
+    return wanted !== null && (wanted === origin(this.parts.buildServerUrl) || wanted === window.location.origin);
+  }
+
+  /** Step 1: whether the address answers as a Mosaic server. */
+  checkServer(address: string): Promise<ServerCheck> {
+    return checkMosaicServer(address, { fetch: this.parts.fetch });
+  }
+
+  /** The server at `address`, its session there kept apart until the move is done. */
+  server(address: string): OtherServer {
+    let server = this.servers.get(address);
+    if (server === undefined) {
+      const store = () => this.sessionStore();
+      const anonymous = new AccountsClient(new ServerClient({ baseUrl: address, fetch: this.parts.fetch }));
+      const sessions = new DeviceSessions({
+        store: {
+          load: async () => (await store()).load(),
+          save: async (session) => {
+            await (await store()).save(session);
+          },
+          clear: async () => {
+            await (await store()).clear();
+          },
+        },
+        renew: (renewalToken) => anonymous.renewSession(renewalToken),
+        forget: async () => {
+          await (await store()).clear();
+        },
+      });
+      const client = new ServerClient({
+        baseUrl: address,
+        fetch: this.parts.fetch,
+        accessToken: () => sessions.accessToken(),
+        renewAccessToken: (refused) => sessions.refused(refused),
+      });
+      const signedIn = new AccountsClient(client);
+      server = {
+        accounts: anonymous,
+        remote: new ServerRemote(client),
+        signOut: () => signedIn.signOut().catch(() => undefined),
+      };
+      this.servers.set(address, server);
+    }
+    return server;
+  }
+
+  /** Keeps the session the sign-in or the registration there answered (step 1). */
+  async keepTargetSession(session: DeviceSession): Promise<void> {
+    await (await this.sessionStore()).save(session);
+  }
+
+  /** Whether this device is signed in to the server it moves to, from a move started before. */
+  async signedInThere(): Promise<boolean> {
+    return (await (await this.sessionStore()).load()) !== null;
+  }
+
+  /** The move under way on this device, stopped midway: it goes on at the next start (AF-02). */
+  underWay(): Promise<MoveUnderWay | null> {
+    return this.mover.underWay();
+  }
+
+  /** Step 2 for a vault kept on this device: the passphrase chosen twice; answers the recovery key, shown once. */
+  async prepareKeys(passphrase: string, repeated: string): Promise<string> {
+    return this.mover.prepareKeys(await this.source(), passphrase, repeated);
+  }
+
+  /** AF-01 and AF-03 before anything is sent: answers what the move sends. */
+  async check(address: string): Promise<MoveCheck> {
+    return this.mover.check(await this.source(), await this.target(address));
+  }
+
+  /** Steps 2 to 4 to the server at `address`, `onProgress` told of each item. */
+  async move(address: string, onProgress: (progress: MoveProgress) => void): Promise<MoveDone> {
+    return this.mover.move(await this.source(), await this.target(address), onProgress);
+  }
+
+  /** AF-05: the vault stays on this device alone. */
+  async moveToDevice(): Promise<MoveDone> {
+    const done = await this.mover.move(await this.source(), { kind: 'device' });
+    await new DeviceSessionStore(await this.parts.secureStorage()).clear();
+    return done;
+  }
+
+  /** AF-02: the move stops; the vault stays where it is. Answers what stays there. */
+  async cancel(): Promise<MoveCancelled> {
+    const under = await this.mover.underWay();
+    if (under?.destination.kind === 'server' && (await this.signedInThere())) {
+      return this.mover.cancel(await this.target(under.destination.address));
+    }
+    if (under === null) {
+      // Nothing under way: the session there, made before anything was sent, goes.
+      await (await this.sessionStore()).clear();
+    }
+    return this.mover.cancel();
+  }
+
+  /** Signs out of the server the move would have gone to, before anything was sent there. */
+  async forgetTarget(): Promise<void> {
+    await (await this.sessionStore()).clear();
+  }
+
+  private async sessionStore(): Promise<DeviceSessionStore> {
+    return new DeviceSessionStore(await this.parts.secureStorage(), MOVE_SESSION_SECRET);
+  }
+
+  private async source(): Promise<MoveSource> {
+    const keeping = this.parts.keeping;
+    const storage = await this.parts.secureStorage();
+    if (keeping?.kind === 'server' && this.parts.currentRemote !== null) {
+      return {
+        kind: 'server',
+        address: keeping.url,
+        remote: this.parts.currentRemote(),
+        end: this.parts.endCurrentSession,
+      };
+    }
+    const id = await new LocalDeviceStore(storage).load();
+    if (id === null) {
+      throw new Error('This device holds no vault of its own.');
+    }
+    return { kind: 'device', deviceId: id, deviceName: this.parts.deviceName };
+  }
+
+  private async target(address: string): Promise<Extract<MoveTarget, { kind: 'server' }>> {
+    const storage = await this.parts.secureStorage();
+    const server = this.server(address);
+    const store = new DeviceSessionStore(storage, MOVE_SESSION_SECRET);
+    const session = await store.load();
+    if (session === null) {
+      throw new Error('This device is not signed in to that server.');
+    }
+    const own = await loadOrCreateDeviceKeys(storage);
+    return {
+      kind: 'server',
+      address,
+      remote: server.remote,
+      device: { id: session.deviceId, signingPrivateKey: own.signingPrivateKey },
+      adopt: async () => {
+        const there = await store.load();
+        if (there !== null) {
+          await new DeviceSessionStore(storage).save(there);
+        }
+        await store.clear();
+      },
+      forget: async () => {
+        await server.signOut();
+        await store.clear();
+      },
+    };
+  }
+}
+
+/** Moving the vault, as the move store uses it: AppVaultMove, or a fake in tests. */
+export type VaultMoveService = Pick<
+  AppVaultMove,
+  | 'from'
+  | 'blocked'
+  | 'reaches'
+  | 'checkServer'
+  | 'server'
+  | 'keepTargetSession'
+  | 'signedInThere'
+  | 'underWay'
+  | 'prepareKeys'
+  | 'check'
+  | 'move'
+  | 'moveToDevice'
+  | 'cancel'
+  | 'forgetTarget'
+>;
+
+/** What this device does once it found the vault moved (UC-55 step 5, AF-05). */
+export type FollowOutcome = 'joined' | 'unlock' | 'kept-copy' | 'removed';
+
+/** Following a move, as the moved-vault store uses it: AppMovedVault, or a fake in tests. */
+export type MovedVaultService = Pick<
+  AppMovedVault,
+  'moved' | 'reaches' | 'accountsAt' | 'join' | 'keepCopy' | 'remove'
+>;
+
+/** Following a move made on another device (step 5, AF-05), as the moved-vault screen drives it. */
+export class AppMovedVault {
+  private readonly move: AppVaultMove;
+
+  constructor(private readonly parts: VaultMoveParts) {
+    this.move = new AppVaultMove(parts);
+  }
+
+  /** The move found, as the sync answered it; null when the vault was not moved. */
+  async moved(): Promise<VaultMove | null> {
+    return new MovedVaultRecord(await this.parts.recordStore()).load();
+  }
+
+  /** Whether this app reaches the vault's new server: the web version reaches its own only. */
+  reaches(address: string): boolean {
+    return this.move.reaches(address);
+  }
+
+  /** The new server's account endpoints, which the sign-in there uses. */
+  accountsAt(address: string): AccountsClient {
+    return this.move.server(address).accounts;
+  }
+
+  /**
+   * Step 5, once this device signed in to the new server with `session`: it is this device's session now, the session
+   * on the server left ends, and this device joins the vault there with the keys it holds when it was a device of the
+   * server left and they open the vault there (the owner's rule); otherwise the keys go, and it unlocks as a new device
+   * does (UC-10, UC-13, UC-11). Its data is kept either way, and the first sync there merges it.
+   */
+  async join(address: string, session: DeviceSession): Promise<FollowOutcome> {
+    const storage = await this.parts.secureStorage();
+    const former = (await new DeviceSessionStore(storage).load())?.deviceId ?? null;
+    await this.parts.endCurrentSession().catch(() => undefined);
+    await new DeviceSessionStore(storage).save(session);
+    const remote = this.move.server(address).remote;
+    // The new server's session is this device's own now: the move's store holds it for the remote's requests.
+    await this.move.keepTargetSession(session);
+    const joins = former !== null && (await joinsWithHeldKeys(remote, storage, former).catch(() => false));
+    await this.move.forgetTarget();
+    if (!joins) {
+      await new VaultKeyStore(storage).clear();
+    }
+    await joinMovedVault(this.parts.sync, new MovedVaultRecord(await this.parts.recordStore()));
+    return joins ? 'joined' : 'unlock';
+  }
+
+  /** AF-05, keep a copy: the vault is this device's own now, kept on it alone. */
+  async keepCopy(): Promise<'kept-copy'> {
+    await keepMovedVaultCopy(
+      this.parts.sync,
+      await this.parts.secureStorage(),
+      new MovedVaultRecord(await this.parts.recordStore()),
+    );
+    return 'kept-copy';
+  }
+
+  /** AF-05, remove (confirmed): the vault's records, files and keys leave this device. */
+  async remove(): Promise<'removed'> {
+    await this.parts.removeLocalData();
+    await new MovedVaultRecord(await this.parts.recordStore()).clear();
+    return 'removed';
+  }
+}

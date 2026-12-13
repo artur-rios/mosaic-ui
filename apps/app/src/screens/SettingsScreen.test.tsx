@@ -140,7 +140,7 @@ describe('SettingsScreen attachments folder (UC-23)', () => {
 });
 
 describe('SettingsScreen: where the data is kept (UC-54 AF-04)', () => {
-  it('given the vault kept on an installed device, when shown, then says so with its vault folder, and changing it comes later', async () => {
+  it('given the vault kept on an installed device with no vault to move, when shown, then says so with its vault folder, and changing it is not offered', async () => {
     // Arrange
     const whereKept = createWhereKeptStore({
       keeping: { kind: 'device' },
@@ -157,7 +157,7 @@ describe('SettingsScreen: where the data is kept (UC-54 AF-04)', () => {
     expect(await screen.findByText('/home/ada/Notes')).toBeTruthy();
     const change = screen.getByRole('button', { name: 'Change where the data is kept' });
     expect(change).toHaveProperty('disabled', true);
-    expect(screen.getByText('Moving the vault to another way of keeping it comes later.')).toBeTruthy();
+    expect(screen.getByText('There is no vault on this device to move.')).toBeTruthy();
   });
 
   it("given the web version kept through a server, when shown, then names the server and the browser's storage", () => {
