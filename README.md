@@ -506,6 +506,20 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   the vault passphrase and reminds to change the account password (FR-VK-22). A move of the vault waits until no key
   is due ("Replace the keys first"). Through a folder or Dropbox, the replacement removes the removed device's
   `sealed/<device>` and seals the new keys only to the devices still listed, so its old keys open nothing written after.
+- Changing an agent device's projects (UC-60, FR-DV-10, FR-CL-12), on a server, a folder and Dropbox, from the app and
+  the CLI. An unlocked full device lists an agent device's projects by name and changes them: Account › Devices ›
+  Change projects, or `mosaic device projects <id> --add <project> --remove <project>`. A project given is sealed to
+  the agent device's key alone (on a server, `PUT /api/devices/{id}/keys` with no claim; through a folder or Dropbox,
+  its entry on the signed device list), and the agent reads all of its items at its next sync, older ones too: it
+  reads from the start again, page by page, and an interrupted catch-up starts over. A project taken away goes at once
+  (`DELETE /api/devices/{id}/keys/{keyId}`): the remote no longer sends its items to the agent nor takes its changes,
+  and its key is replaced right away for the devices that keep it ("Taking X away (n of m): replacing its key.",
+  resumed as UC-59 resumes); several projects in one change go one after another. At its next sync the agent drops the
+  key and its items, says once that a full device took the project away and that unsent changes in it are lost, and
+  refuses to work in it, naming the rule. Items under a key whose successor it holds are re-keyed, never dropped.
+  Taking the last project offers to remove the device instead (AF-01, UC-14); declining changes nothing. Offline, it
+  says the change needs the connection and changes nothing; an agent device that was offline catches up at its next
+  sync (AF-02). An agent device cannot change projects.
 - Picking up outside changes (UC-17, FR-SY-17, BR-13): other apps (Obsidian, a text editor, a file manager, a sync
   client) may change the vault folder of the Windows, Linux and Android apps. The app compares the folder with its
   index when it starts on an open vault, when the vault is unlocked, when it comes back to the foreground (the window's
@@ -798,6 +812,7 @@ mosaic device add
 mosaic device list --json
 mosaic device remove <id> --yes
 printf %s "$PASSPHRASE" | mosaic device remove <id> --yes --json --no-input --passphrase-stdin
+mosaic device projects <id> --add WEB --remove API --json
 mosaic keys replace
 mosaic sync --json
 mosaic sync status
@@ -1078,6 +1093,22 @@ showing, as `mosaic init` does. Without a passphrase (`--no-input`), the keys st
 "recoveryKey"}`, `keyReplacement` one of `none`, `replaced`, `replaced-elsewhere`, `retiring`, `paused`,
 `passphrase-needed` and `deferred` (a CLI holding no vault key). It reminds to change the account password if the
 device was lost or stolen.
+
+`mosaic device projects <id>` shows an agent device's projects by name; with `--add <project>` and
+`--remove <project>` (by key, name or id, each repeatable) it changes them from a CLI holding the vault key (UC-60). A
+project given is sealed to the agent device alone and read whole at its next sync; a project taken away is no longer
+sent to it, and its key is replaced at once, with the progress on stderr (`project-key-replacement-progress`).
+Taking its last project asks `Remove the device instead? [y/N]` at a terminal, which removes it as
+`mosaic device remove` does; anything else changes nothing and exits 1 (`agent-projects-cancelled`); under
+`--no-input` it fails and exits 8 (`agent-last-project`). Another device replacing the keys exits 8
+(`key-replacement-held`), a project's key replaced meanwhile 8 (`project-key-replaced`), a full device named 8
+(`full-device-has-no-projects`), and an agent device is refused (`agent-device-refused`, 8). `--json`:
+`{"deviceId","name","projects":[{"keyId","projectId","name"}],"added":[…],"removed":[…],"keyReplacements":[{"keyId",
+"state"}],"left","deviceRemoval"}`, each state one of `replaced`, `deferred`, `held` and `passphrase-needed`; `left`
+(`{"keyIds","reason"}`, `reason` `offline` or `held`) only when the change stopped midway, and `deviceRemoval` (as
+`mosaic device remove`'s result) only when the device was removed instead. `mosaic device list --json` gives each
+device's `projectNames` too, beside its `projects`. On the agent CLI, the sync that drops a project taken away warns
+once (`projects-taken-away`), and a command on that project exits 8 (`agent-device-refused`).
 
 `mosaic keys replace` replaces the keys due from earlier removals, on a CLI holding the vault key, the same way, and
 goes on with a replacement it started (AF-01, AF-04); an agent device's keys need no passphrase (`--json`:
