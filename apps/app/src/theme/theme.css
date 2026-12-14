@@ -214,6 +214,38 @@ button:disabled {
   color: var(--mosaic-muted);
 }
 
+/* The plans (UC-71), on the plans screen and the prices page: a table scrolled sideways on a narrow screen. */
+.plans-table {
+  display: block;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+
+.plans-table caption {
+  text-align: start;
+  color: var(--mosaic-muted);
+}
+
+.plans-table th,
+.plans-table td {
+  padding: 0.25rem 0.75rem 0.25rem 0;
+  text-align: start;
+  white-space: nowrap;
+}
+
+/* The public pages in the app (FR-BL-13): their links, and the note on the texts the owner's replace. */
+.public-page nav,
+nav[aria-label='Public pages'] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.public-page-placeholder {
+  color: var(--mosaic-muted);
+  font-style: italic;
+}
+
 .account-links {
   display: flex;
   flex-direction: column;

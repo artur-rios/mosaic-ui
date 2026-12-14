@@ -69,6 +69,8 @@ describe('createAppServices: where the data is kept (UC-54)', () => {
     expect(services.serverUrl).toBeNull();
     expect(services.server).toBeNull();
     expect(services.accounts).toBeNull();
+    // No server, no plans (UC-71): the account screen, which offers them, is not shown either.
+    expect(services.serverOffer).toBeNull();
     expect(services.session).toBeNull();
     expect(services.account).toBeNull();
     expect(services.vaultCreation).toBeNull();

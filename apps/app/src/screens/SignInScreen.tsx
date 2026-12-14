@@ -8,6 +8,7 @@ import type { SignInProblem, SignInState } from '../stores/sign-in-store';
 import { Field } from './Field';
 import { GoogleSignIn } from './GoogleSignIn';
 import { FORGOT_PASSWORD_PATH, PAIR_DEVICE_PATH, SIGN_IN_PATH, UNLOCK_VAULT_PATH, VAULT_SETUP_PATH } from './paths';
+import { PublicPagesLinks } from './PublicPageScreen';
 
 export { SIGN_IN_PATH, UNLOCK_VAULT_PATH } from './paths';
 
@@ -189,6 +190,7 @@ export function SignInScreen({ store, google }: SignInScreenProps) {
         <GoogleSignIn store={google} invitationCode={null} returnTo={SIGN_IN_PATH} />
       )}
       <ChallengeForm store={store} />
+      <PublicPagesLinks />
     </section>
   );
 }

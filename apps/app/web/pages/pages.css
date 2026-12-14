@@ -36,3 +36,26 @@ nav {
     color: #8fb8ff;
   }
 }
+
+/* The plans' table (UC-71): scrolled sideways on a narrow screen. */
+.plans-table {
+  display: block;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+
+.plans-table caption {
+  text-align: start;
+}
+
+.plans-table th,
+.plans-table td {
+  padding: 0.25rem 0.75rem 0.25rem 0;
+  text-align: start;
+  white-space: nowrap;
+}
+
+/* The note on the texts the owner's replace before the hosted service opens. */
+.public-page-placeholder {
+  font-style: italic;
+}

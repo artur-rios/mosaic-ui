@@ -51,8 +51,8 @@ RUN VITE_MOSAIC_API_URL="$VITE_MOSAIC_API_URL" VITE_GOOGLE_CLIENT_ID="$VITE_GOOG
 FROM nginxinc/nginx-unprivileged:1.31.7-alpine@sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e
 
 COPY --from=build /mosaic-ui/nginx.conf /etc/nginx/conf.d/default.conf
+# The build holds the public pages too (pages/, rendered by scripts/public-pages.ts from the app's components).
 COPY --from=build /mosaic-ui/apps/app/dist /usr/share/nginx/html
-COPY apps/app/web/pages /usr/share/nginx/html/pages
 
 EXPOSE 8080
 

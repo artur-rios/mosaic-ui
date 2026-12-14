@@ -13,6 +13,7 @@ import {
   CHANGE_PASSPHRASE_PATH,
   CLOSE_ACCOUNT_PATH,
   DEVICES_PATH,
+  PLANS_PATH,
   PRIVACY_PATH,
   SIGN_IN_PATH,
 } from './paths';
@@ -39,6 +40,7 @@ function show(status: AccountStatus) {
     [
       { path: ACCOUNT_PATH, element: <AccountScreen store={store} /> },
       { path: PRIVACY_PATH, element: <h1>Privacy</h1> },
+      { path: PLANS_PATH, element: <h1>Plans</h1> },
       { path: DEVICES_PATH, element: <h1>Devices</h1> },
       { path: CLOSE_ACCOUNT_PATH, element: <h1>Close the account</h1> },
       { path: CHANGE_PASSPHRASE_PATH, element: <h1>Change the vault passphrase</h1> },
@@ -137,6 +139,26 @@ describe('AccountScreen', () => {
       'You are offline. These details were received on December 3, 2026 and may be out of date.',
     );
     expect(detail('Name')).toBe('Ada Lovelace');
+  });
+
+  it("given the account screen, when the plans are chosen, then the server's plans open (UC-71 step 3)", async () => {
+    // Arrange
+    const { router } = show(loaded());
+
+    // Act
+    await userEvent.click(screen.getByRole('link', { name: 'Plans' }));
+
+    // Assert
+    expect(router.state.location.pathname).toBe(PLANS_PATH);
+  });
+
+  it('given the account screen, when shown, then it links every public page (UC-71, FR-BL-13)', () => {
+    // Act
+    show(loaded());
+
+    // Assert
+    const links = within(screen.getByRole('navigation', { name: 'Public pages' })).getAllByRole('link');
+    expect(links.map((link) => link.textContent)).toEqual(['Features', 'Prices', 'Terms', 'Refund policy', 'Privacy']);
   });
 
   it('given the details, when shown, then links the privacy notice (FR-AC-16)', async () => {

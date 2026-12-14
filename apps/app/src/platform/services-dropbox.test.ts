@@ -67,6 +67,8 @@ describe('createAppServices: a vault synced through Dropbox (UC-57)', () => {
     expect(services.serverUrl).toBeNull();
     expect(services.server).toBeNull();
     expect(services.accounts).toBeNull();
+    // No server, no plans (UC-71): the account screen, which offers them, is not shown either.
+    expect(services.serverOffer).toBeNull();
     expect(services.remoteFolder).toBeNull();
     expect(services.dropbox).not.toBeNull();
     expect(services.sync).not.toBeNull();

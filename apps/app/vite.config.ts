@@ -9,6 +9,7 @@ import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
 import { EXCALIDRAW_ASSETS_FOLDER, EXCALIDRAW_LOCALES_FOLDER, excalidrawAssets } from './scripts/excalidraw-assets';
+import { publicPages } from './scripts/public-pages';
 
 // Set by `tauri android dev` so that a device reaches the dev server over the network.
 const tauriDevHost = process.env.TAURI_DEV_HOST;
@@ -18,6 +19,9 @@ export default defineConfig({
     react(),
     // Excalidraw's fonts, served by the app: nothing of a drawing loads from outside (UC-26, NFR-19).
     excalidrawAssets(),
+    // The web host's public pages (FR-BL-13, IR-14), static HTML from the app's own components: pages/<page>.html, which
+    // nginx serves at /<page>, and the dev server too.
+    publicPages(),
     // The web version is a progressive web app (IR-14): installable, and cached by its service worker so it opens
     // offline. main.tsx registers the worker in the browser only, never in the Tauri shell. A new version waits until
     // every tab of the old one is closed, so no tab is reloaded under someone's typing.

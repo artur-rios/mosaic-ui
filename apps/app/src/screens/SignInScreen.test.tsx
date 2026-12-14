@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
@@ -7,7 +7,7 @@ import { createStore } from 'zustand/vanilla';
 import type { CodeAnswer, Credentials, SignInState, SignInStatus } from '../stores/sign-in-store';
 import { googleStore } from '../stores/testing/google-sign-in';
 import { VAULT_SETUP_PATH } from './InvitationScreen';
-import { FORGOT_PASSWORD_PATH, PAIR_DEVICE_PATH } from './paths';
+import { FORGOT_PASSWORD_PATH, PAIR_DEVICE_PATH, PRICES_PATH } from './paths';
 import { SIGN_IN_PATH, SignInScreen, UNLOCK_VAULT_PATH } from './SignInScreen';
 
 function signInStore(status: SignInStatus) {
@@ -26,6 +26,7 @@ function show(status: SignInStatus) {
       { path: SIGN_IN_PATH, element: <SignInScreen store={parts.store} /> },
       { path: VAULT_SETUP_PATH, element: <h1>Vault setup</h1> },
       { path: UNLOCK_VAULT_PATH, element: <h1>Unlock</h1> },
+      { path: PRICES_PATH, element: <h1>Prices</h1> },
     ],
     { initialEntries: [SIGN_IN_PATH] },
   );
@@ -45,6 +46,25 @@ const CHALLENGE: SignInStatus = {
 };
 
 describe('SignInScreen: the credentials', () => {
+  it('given the sign-in screen, when the prices are chosen, then the app shows the public prices page (UC-71)', async () => {
+    // Arrange
+    const { router } = show(CREDENTIALS);
+    const links = within(screen.getByRole('navigation', { name: 'Public pages' }));
+
+    // Act
+    await userEvent.click(links.getByRole('link', { name: 'Prices' }));
+
+    // Assert
+    expect(router.state.location.pathname).toBe(PRICES_PATH);
+    expect(links.getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual([
+      '/features',
+      '/prices',
+      '/terms',
+      '/refund-policy',
+      '/privacy',
+    ]);
+  });
+
   it('given a server, when opened, then asks for the email and the password, hidden', () => {
     // Act
     show(CREDENTIALS);

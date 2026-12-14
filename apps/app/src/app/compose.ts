@@ -3,6 +3,7 @@ import { AgentKeyStore, KEEPING_SETTING, SubscriptionRefresher, type DeviceSessi
 import { describeDevice } from '../platform/device';
 import type { AppServices } from '../platform/services';
 import { createAccountStore } from '../stores/account-store';
+import { createPlansStore } from '../stores/plans-store';
 import { createCloseAccountStore } from '../stores/close-account-store';
 import { createGoogleSignInStore } from '../stores/google-sign-in-store';
 import { createHomeStore } from '../stores/home-store';
@@ -107,6 +108,8 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     );
   // The account screen (UC-07): the server's details, or offline the ones kept from before (AF-01).
   const account = createAccountStore({ account: services.account });
+  // The plans screen (UC-71): what the server the vault is kept through offers, read anonymously.
+  const plans = createPlansStore({ offer: services.serverOffer });
   // Signing out (UC-06) removes the device's secrets and the account details it kept, and the app shows it signed
   // out.
   const signOut = createSignOutStore({
@@ -602,6 +605,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
       session,
       signOut,
       account,
+      plans,
       closeAccount,
       vaultSetup,
       vaultUnlock,

@@ -35,7 +35,12 @@ import {
   NOTES_PATH,
   PAIR_DEVICE_PATH,
   POMODORO_PATH,
+  PLANS_PATH,
   PRIVACY_PATH,
+  FEATURES_PATH,
+  PRICES_PATH,
+  TERMS_PATH,
+  REFUND_POLICY_PATH,
   projectPathOf,
   PROJECTS_PATH,
   projectTaskPathOf,
@@ -45,7 +50,8 @@ import {
   TASKS_PATH,
   TRASH_PATH,
 } from '../screens/paths';
-import { PrivacyScreen } from '../screens/PrivacyScreen';
+import { PlansScreen } from '../screens/PlansScreen';
+import { PublicPageScreen } from '../screens/PublicPageScreen';
 import { FORGOT_PASSWORD_PATH, ForgotPasswordScreen } from '../screens/ForgotPasswordScreen';
 import { RESET_PASSWORD_PATH, ResetPasswordScreen } from '../screens/ResetPasswordScreen';
 import { SIGN_IN_PATH, SignInScreen, UNLOCK_VAULT_PATH } from '../screens/SignInScreen';
@@ -161,6 +167,11 @@ function ResetPasswordRoute() {
 function GoogleCallbackRoute() {
   const { stores } = useAppContext();
   return <GoogleCallbackScreen store={stores.googleSignIn} />;
+}
+
+function PlansRoute() {
+  const { stores } = useAppContext();
+  return <PlansScreen store={stores.plans} />;
 }
 
 function AccountRoute() {
@@ -426,7 +437,13 @@ export const appRoutes: RouteObject[] = [
       { path: SETTINGS_PATH, element: <SettingsRoute /> },
       { path: ACCOUNT_PATH, element: <AccountRoute /> },
       { path: CLOSE_ACCOUNT_PATH, element: <CloseAccountRoute /> },
-      { path: PRIVACY_PATH, element: <PrivacyScreen /> },
+      { path: PLANS_PATH, element: <PlansRoute /> },
+      // The public pages (UC-71, FR-BL-13), at the addresses the web host serves their static copies at.
+      { path: FEATURES_PATH, element: <PublicPageScreen slug="features" /> },
+      { path: PRICES_PATH, element: <PublicPageScreen slug="prices" /> },
+      { path: TERMS_PATH, element: <PublicPageScreen slug="terms" /> },
+      { path: REFUND_POLICY_PATH, element: <PublicPageScreen slug="refund-policy" /> },
+      { path: PRIVACY_PATH, element: <PublicPageScreen slug="privacy" /> },
       { path: '*', element: <NotFoundScreen /> },
     ],
   },
