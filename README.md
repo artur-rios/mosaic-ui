@@ -778,8 +778,24 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   vault makes it, and a full device that unlocks, recovers or pairs into a vault made before the Inbox existed makes it
   then. Its items' identifiers and its content key are derived from the vault key, so two devices making it at once,
   online or not, make the same Inbox, which syncs into one; a rename made since wins over them on every device.
+- Reading the plans and policies (UC-71, FR-BL-13): Account › Plans (`/account/plans`) asks the server what it offers,
+  without a session (`GET /api/server`). A server with payments shows its plans, Sync, Sync Plus and Sync Pro, each
+  with its storage, its largest item and its monthly and yearly prices in US dollars (before tax, which Paddle adds)
+  and Brazilian reais, linked to the prices, terms and refund policy; there is no subscribe button yet (UC-72). A
+  server without payments says it has no plans and shows its limits, the storage per account and the largest item,
+  "No limit" where it sets none (AF-01). A server that cannot be reached shows "The plans cannot be shown now", with
+  Try again (AF-02). A vault kept on the device, in a folder or in Dropbox has no server, and no plans to show. The
+  sign-in and account screens link the public pages, which the app also shows at the same paths.
+- The public pages, `/features`, `/prices`, `/terms`, `/refund-policy` and `/privacy`, are written at build time from
+  the app's own components (`apps/app/src/public-pages`, by the Vite plugin `apps/app/scripts/public-pages.ts`) into
+  `dist/pages/`, as static HTML with no script, each linked to the others; `npm run dev` serves them too. The plans'
+  figures come from one place, the core's `PLAN_CATALOG` (`packages/core/src/billing/plans.ts`), tested against the
+  requirements' table: sizes in powers of 1024, shown as GB and MB as the app shows every size. The terms, refund
+  policy and privacy notice say only what the requirements fix, each with a note that the owner's full text replaces
+  it before the hosted service opens. The privacy notice is the one the registration screen shows (FR-AC-14).
 - The web version's image (`apps/app/web/Dockerfile`, built from the repository's root) serves the app, `/healthz`
-  and the public pages: `/features`, `/prices`, `/terms`, `/refund-policy` and `/privacy`.
+  and the public pages: `/features`, `/prices`, `/terms`, `/refund-policy` and `/privacy`, from the build's
+  `pages/`.
 
 ## The CLI
 
@@ -810,7 +826,7 @@ and asks for it to be written down), approving a pairing and signing in with Goo
 (`mosaic device add` and `mosaic sign-in --google` do both at a terminal), drawing on a canvas (`mosaic drawing create`
 makes an empty drawing, `mosaic drawing export` draws one), and the device's own appearance (theme, writing mode, the
 roadmap's place). Renaming a device, setting up two-factor sign-in and showing the recovery key again are in neither
-the app nor the CLI. Not in either yet: syncing through OneDrive (UC-58) and plans and billing (UC-71 to UC-77). A
+the app nor the CLI. Not in either yet: syncing through OneDrive (UC-58) and subscribing and billing (UC-72 to UC-77). A
 known gap of the CLI: diagrams inside a quote or a list are drawn by the app but not found by `mosaic diagram`, which
 reads the note's top-level ` ```mermaid ` blocks.
 
@@ -1042,6 +1058,13 @@ where `name` and `email` are null until a sign-in has copied them, `plan` is nul
 `quotaBytes` null for no limit, and `itemBytes`, the largest item the account may upload, null for no limit, no plan
 yet, or a server that does not say it). The details are kept in the data folder: when the server cannot be reached, it reports the last
 ones received with `"current":false` and an `account-out-of-date` warning on stderr. An agent device is refused.
+
+`mosaic plans` shows what the server the CLI keeps its vault through offers, read without a session (UC-71): with
+payments, its plans with their storage, largest item and monthly and yearly prices in US dollars (before tax) and
+Brazilian reais; without, that it has no plans, and its limits (AF-01). `--json`:
+`{"server","paymentsEnabled","usdBeforeTax","plans":[{"plan","name","storageBytes","itemBytes","prices":[{"period","usdCents","brlCents"}]}],"limits":{"quotaBytes","itemBytes"}|null}`,
+sizes in bytes, prices in cents and centavos, `limits` null with payments and each limit null for none. A server that
+cannot be reached exits 6 (AF-02); a vault kept on this computer, in a folder or in Dropbox has no plans (exit 3).
 
 `mosaic vault unlock` joins the vault of the account the CLI is signed in to as a full device, with the vault
 passphrase chosen when the vault was created in the app: it asks for it without echo (again after a wrong one, up to

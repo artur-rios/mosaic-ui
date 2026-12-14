@@ -989,6 +989,14 @@ png|svg|mmd` writes one on this computer: its source, or its image as the app ex
   (`two-factor-code-needed`); `mosaic sign-in --code` or `--recovery-code` alone answers it, an emailed code included,
   and `mosaic sign-in --resend-code` emails a new one. An expired or replaced one exits 8 (`sign-in-ended`). Each
   sign-in emails a new code and retires the one before, so the emailed code could be used at a terminal only.
+- Reading the plans and policies (UC-71, FR-BL-13): Account › Plans shows the server's plans, Sync, Sync Plus and
+  Sync Pro, with their storage, largest item and monthly and yearly prices in USD (before tax) and BRL, read without a
+  session from `GET /api/server`; a server without payments shows its limits instead (AF-01), and one that cannot be
+  reached says the plans cannot be shown now (AF-02). `mosaic plans [--json]` does the same at a terminal, exiting 6
+  when the server cannot be reached. The public pages, features, prices, terms, refund policy and privacy, have their
+  content, written at build time from the app's components as static HTML that needs no JavaScript, linked to one
+  another and from the sign-in and account screens; the terms, refund policy and privacy notice carry a note that the
+  owner's full text replaces them. The plans' figures have one source in the core, tested against the requirements.
 
 ### Changed
 
