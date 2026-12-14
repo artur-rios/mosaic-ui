@@ -108,6 +108,23 @@ describe('createAppServices: a vault synced through a folder (UC-56)', () => {
     expect(first.fetch).not.toHaveBeenCalled();
   });
 
+  it("given a vault with projects, when a device is added, then the vault's projects are offered to an agent device", async () => {
+    // Arrange
+    const { services } = desktopApp(new MemoryVaultStore());
+    const prepared = await services.vaultCreation?.().prepare(PASSPHRASE, PASSPHRASE);
+    await prepared?.store();
+    await services.projects?.().create({ kind: 'Normal', name: 'Website' });
+    await services.projects?.().create({ kind: 'Issue', name: 'App' });
+    const projects = (await services.projects?.().list()) ?? [];
+
+    // Act
+    const pairable = await services.addDevice?.().pairableProjects();
+
+    // Assert
+    expect(projects).not.toHaveLength(0);
+    expect(pairable?.map((project) => project.projectId).sort()).toEqual(projects.map((project) => project.id).sort());
+  });
+
   it('given the folder watched, when it changes, then the watcher is the folder of the keeping', async () => {
     // Arrange
     const { services, watchers } = desktopApp(new MemoryVaultStore());
