@@ -14,7 +14,9 @@ import {
 } from './commands/password-reset';
 import { addDevice, formatAddDevice, type AddDeviceOptions } from './commands/device';
 import {
+  deviceProjects,
   formatDeviceList,
+  formatDeviceProjects,
   formatRemoveDevice,
   listDevices,
   removeDevice,
@@ -602,6 +604,50 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         },
       );
       output.result(report, formatRemoveDevice);
+    });
+
+  device
+    .command('projects')
+    .description(
+      "an agent device's projects by name; with --add and --remove, change them from this full device: a project taken away has its key replaced at once",
+    )
+    .argument('<id>', 'the agent device, as `mosaic device list` shows its id')
+    .option(
+      '--add <project>',
+      'a project to give it, by key, name or id; repeated for each',
+      (value: string, previous: string[]) => [...previous, value],
+      [] as string[],
+    )
+    .option(
+      '--remove <project>',
+      'a project to take from it, by key, name or id; repeated for each',
+      (value: string, previous: string[]) => [...previous, value],
+      [] as string[],
+    )
+    .addHelpText(
+      'after',
+      [
+        '',
+        'A project given is sealed to the agent device alone: it reads its items, older ones too, at its next sync. A project',
+        'taken goes at once: the server no longer sends it nor takes its changes, its key is replaced, sealed only to the',
+        'devices that keep it, and the agent device drops its items at its next sync. An agent device keeps at least one',
+        'project: taking its last asks whether to remove the device instead, and fails (exit 8) with --no-input.',
+        '',
+        'Examples:',
+        '  mosaic device projects 4f1c2a7e-0000-4000-8000-000000000000',
+        '  mosaic device projects 4f1c2a7e-0000-4000-8000-000000000000 --add web --remove api --json',
+      ].join('\n'),
+    )
+    .action(async (deviceId: string, options: { add: string[]; remove: string[] }) => {
+      const { input } = program.opts<{ input: boolean }>();
+      const report = await deviceProjects(
+        services,
+        { deviceId, add: options.add, remove: options.remove, input },
+        (code, message) => {
+          output.warning(code, message);
+        },
+      );
+      output.result(report, formatDeviceProjects);
     });
 
   program

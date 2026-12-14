@@ -14,17 +14,35 @@ export interface AgentKeys {
   contentKeys: ReadonlyMap<string, Uint8Array>;
   /** Each of its keys a key replacement replaced, with the successor sealed to it (UC-59). Absent: none. */
   successors?: ReadonlyMap<string, string>;
+  /**
+   * Given a project since it last read its feed whole (UC-60 step 2): its next sync reads the feed from the start, for
+   * the project's items older than its cursor, and clears the mark only once it read the last page. Absent: false.
+   */
+  catchingUp?: boolean;
+  /**
+   * The keys of projects taken from it (UC-60 step 5), forgotten already, whose items it still has to drop: they stay
+   * named here until the sync dropped them. Absent: none.
+   */
+  lost?: readonly string[];
 }
 
 interface StoredKeys {
   format: 1;
   contentKeys: Record<string, string>;
   successors?: Record<string, string>;
+  catchingUp?: true;
+  lost?: string[];
 }
 
 function read(stored: string): AgentKeys | null {
   try {
-    const keys = JSON.parse(stored) as { format?: unknown; contentKeys?: unknown; successors?: unknown };
+    const keys = JSON.parse(stored) as {
+      format?: unknown;
+      contentKeys?: unknown;
+      successors?: unknown;
+      catchingUp?: unknown;
+      lost?: unknown;
+    };
     if (keys.format !== 1 || typeof keys.contentKeys !== 'object' || keys.contentKeys === null) {
       return null;
     }
@@ -38,7 +56,15 @@ function read(stored: string): AgentKeys | null {
       }),
     );
     const successors = readSuccessors(keys.successors);
-    return contentKeys.size === 0 ? null : { contentKeys, ...(successors.size === 0 ? {} : { successors }) };
+    const lost = Array.isArray(keys.lost) ? keys.lost.filter((id): id is string => typeof id === 'string') : [];
+    return contentKeys.size === 0
+      ? null
+      : {
+          contentKeys,
+          ...(successors.size === 0 ? {} : { successors }),
+          ...(keys.catchingUp === true ? { catchingUp: true } : {}),
+          ...(lost.length === 0 ? {} : { lost }),
+        };
   } catch {
     return null;
   }
@@ -59,6 +85,8 @@ export class AgentKeyStore {
       format: 1,
       contentKeys: Object.fromEntries([...keys.contentKeys].map(([id, value]) => [id, toBase64(value)])),
       ...(storedSuccessors(keys.successors) === undefined ? {} : { successors: storedSuccessors(keys.successors) }),
+      ...(keys.catchingUp === true ? { catchingUp: true as const } : {}),
+      ...(keys.lost === undefined || keys.lost.length === 0 ? {} : { lost: [...keys.lost].sort() }),
     };
     await this.storage.set(AGENT_KEYS_SECRET, JSON.stringify(stored));
   }

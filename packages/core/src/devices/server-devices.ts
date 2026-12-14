@@ -10,9 +10,16 @@ import {
   type DeviceList,
   type KeysDue,
   type RemovedDevice,
+  type TakenProject,
   type RemovedSigner,
 } from './devices';
-import { CurrentDeviceRemovalError, DeviceNotFoundError } from './errors';
+import {
+  AgentLastProjectError,
+  CurrentDeviceRemovalError,
+  DeviceNotFoundError,
+  FullDeviceHasNoProjectsError,
+  ProjectKeyReplacedError,
+} from './errors';
 
 // The device endpoints of a Mosaic server (System Requirements Document §5.4) as ServerRemote reads them:
 // `GET /api/devices` and `DELETE /api/devices/{id}` (UC-14).
@@ -154,6 +161,17 @@ export function parseRemovedDevice(json: unknown): RemovedDevice {
   return { deviceId: text(data, 'deviceId'), keysDue: parseKeysDue(data.keyReplacement) };
 }
 
+/** `DELETE /api/devices/{id}/keys/{keyId}`'s answer (UC-60 step 3): `{ deviceId, keyId, removed, keyReplacement }`. */
+export function parseTakenProject(json: unknown): TakenProject {
+  const data = record(record(json, 'answer').data, 'taken project');
+  return {
+    deviceId: text(data, 'deviceId'),
+    keyId: text(data, 'keyId'),
+    removed: data.removed === true,
+    keysDue: parseKeysDue(data.keyReplacement),
+  };
+}
+
 /** A refusal of the device endpoints as the error a screen or the CLI acts on; anything else as it is. */
 export function translateDeviceRefusal(error: unknown): unknown {
   if (!(error instanceof RemoteRefusedError)) {
@@ -171,6 +189,22 @@ export function translateDeviceRefusal(error: unknown): unknown {
   }
   if (error.status === 404 && said(SERVER_MESSAGES.deviceNotFound)) {
     return new DeviceNotFoundError();
+  }
+  // UC-60: changing an agent device's projects.
+  if (error.status === 403 && said(SERVER_MESSAGES.agentDeviceCannotChangeProjects)) {
+    return new AgentDeviceRefusedError(SERVER_MESSAGES.agentDeviceCannotChangeProjects);
+  }
+  if (error.status === 400 && said(SERVER_MESSAGES.fullDeviceHasNoProjects)) {
+    return new FullDeviceHasNoProjectsError();
+  }
+  if (error.status === 409 && said(SERVER_MESSAGES.agentLastProject)) {
+    return new AgentLastProjectError();
+  }
+  if (
+    (error.status === 409 && said(SERVER_MESSAGES.projectKeyReplaced)) ||
+    (error.status === 404 && said(SERVER_MESSAGES.contentKeyNotFound))
+  ) {
+    return new ProjectKeyReplacedError();
   }
   return error;
 }

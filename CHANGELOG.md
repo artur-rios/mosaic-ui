@@ -955,11 +955,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   the recovery key in the result with `--yes`), `mosaic keys replace` replaces keys still due, and `mosaic sync`
   replaces an agent device's. Exit statuses: 8 (`key-replacement-held`, `content-keys-changed`,
   `vault-key-version-changed`), 6 (`key-replacement-paused`).
+- Changing an agent device's projects (UC-60), on a server, a folder and Dropbox, from an unlocked full device: in
+  the app, Account › Devices › Change projects, the agent device's projects shown by name; in the CLI,
+  `mosaic device projects <id> --add <project> --remove <project>`. A project given is sealed to the agent alone and
+  read whole at its next sync, older items too; a project taken away is no longer sent to it, and its key is replaced
+  at once for the devices that keep it ("n of m"). The agent drops the project at its next sync, says once that its
+  unsent changes there are lost, and refuses to work in it. Taking its last project offers to remove the device
+  instead. Exit statuses: 8 (`agent-last-project`, `project-key-replaced`, `full-device-has-no-projects`), 1
+  (`agent-projects-cancelled`). `mosaic device list --json` gains `projectNames`.
 
 ### Changed
 
 - Removing a device no longer says replacing its keys comes with a later version: the keys are replaced, or due for
   a full device to replace (UC-59). Moving the vault waits until no key is due ("Replace the keys first").
+- An agent device's Change projects is no longer "not available in this version yet" (UC-60).
 - The first-open question, the move and `mosaic init` and `mosaic move` offer Dropbox, where they said it came later
   (UC-57).
 
@@ -998,6 +1007,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `mosaic device add --kind agent --project <id>` now finds the vault's projects: it said "No project is on this
+  device." for every project, so no agent device could be added from the CLI.
 - Moving or ticking a task while a sync comes in now says where it went: it could say "0 of 0", from the board as it
   was before the move.
 - A task deleted from the Inbox now stays in the Trash: the next sync brought it back to the Inbox.

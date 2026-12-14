@@ -176,7 +176,12 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     },
   });
   // Managing the account's devices (UC-14), from the account screen.
-  const devices = createDevicesStore({ management: services.deviceManagement });
+  const devices = createDevicesStore({
+    management: services.deviceManagement,
+    // Changing an agent device's projects (UC-60), named by the vault's projects.
+    agentProjects: services.agentProjects,
+    projectChoices: services.projectChoices,
+  });
   // Replacing the keys a removed device held (UC-59): read after a removal here, and once the vault syncs after the
   // app starts or the vault is unlocked; an agent device's keys are replaced then without asking.
   const keyReplacement = createKeyReplacementStore({ replacement: services.keyReplacement });

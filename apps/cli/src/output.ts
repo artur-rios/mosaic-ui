@@ -303,6 +303,10 @@ const CODE_EXIT: Readonly<Record<string, number>> = {
   // Replacing the keys removed devices held (UC-59): another device is at it, or its keys or devices changed meanwhile,
   // exit 8; the remote could not be reached, exit 6; the new recovery key was not saved, so nothing changed, exit 1.
   'key-replacement-held': EXIT_CODES.remoteRefused,
+  // UC-60: changing an agent device's projects.
+  'agent-last-project': EXIT_CODES.remoteRefused,
+  'project-key-replaced': EXIT_CODES.remoteRefused,
+  'full-device-has-no-projects': EXIT_CODES.remoteRefused,
   'key-replacement-not-claimed': EXIT_CODES.remoteRefused,
   'vault-key-version-changed': EXIT_CODES.remoteRefused,
   'content-keys-changed': EXIT_CODES.remoteRefused,

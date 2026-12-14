@@ -5,10 +5,17 @@ import {
   type KeysDue,
   type RemovedDevice,
   type RemovedSigner,
+  type TakenProject,
 } from '../devices/devices';
 import { AgentDeviceRefusedError } from '../accounts/errors';
 import { SERVER_MESSAGES } from '../accounts/server-messages';
-import { CurrentDeviceRemovalError, DeviceNotFoundError } from '../devices/errors';
+import {
+  AgentLastProjectError,
+  CurrentDeviceRemovalError,
+  DeviceNotFoundError,
+  FullDeviceHasNoProjectsError,
+  ProjectKeyReplacedError,
+} from '../devices/errors';
 import { sameBytes } from '../encoding';
 import { systemClock, type Clock } from '../platform/clock';
 import {
@@ -35,6 +42,7 @@ import {
   type KeyReplacementClaim,
   type KeySeal,
   type NewVault,
+  type ProjectSeal,
   type Remote,
   type SealedToDevice,
   type VaultKeyReplacement,
@@ -161,7 +169,7 @@ export class MemoryRemote implements Remote {
           change: { itemId, revision: String(sequence), deleted: true as const },
         })),
       ]
-        .filter((stored) => stored.sequence > since)
+        .filter((stored) => stored.sequence > since && this.mayReceive(stored.change.itemId))
         .sort((a, b) => a.sequence - b.sequence)
         .map(({ change }) => change);
       return { changes, cursor: String(this.sequence) };
@@ -183,6 +191,15 @@ export class MemoryRemote implements Remote {
       if (this.successorOf(upload.contentKeyId) !== undefined) {
         // As the server: a key a key replacement replaced takes no more items (UC-59).
         throw new RemoteContentKeyUnknownError();
+      }
+      const agent = this.callerDevice();
+      if (
+        agent?.kind === 'Agent' &&
+        agent.projects !== null &&
+        !agent.projects.some((id) => same(id, upload.contentKeyId))
+      ) {
+        // As the server: an agent device changes only its projects' items (FR-SY-22), a project taken from it included.
+        throw new AgentDeviceRefusedError();
       }
       const current = this.items.get(upload.itemId)?.item.revision ?? null;
       if (upload.baseRevision !== current) {
@@ -432,9 +449,12 @@ export class MemoryRemote implements Remote {
     return this.call('sealedKeys', [], () => {
       const seals = this.seals.get(this.callerId().toLowerCase()) ?? [];
       const vaultKey = seals.find((seal) => seal.contentKeyId === null);
+      const caller = this.callerDevice();
       return {
         vaultKeyVersion: this.version,
         vaultKey: vaultKey?.sealedKey.slice() ?? null,
+        // As the server's grants say (UC-60): an agent device's projects now.
+        ...(caller?.kind === 'Agent' ? { projects: [...(caller.projects ?? [])] } : {}),
         contentKeys: seals.flatMap((seal) => {
           const key = seal.contentKeyId === null ? undefined : this.keys.get(seal.contentKeyId);
           return key === undefined
@@ -487,6 +507,21 @@ export class MemoryRemote implements Remote {
 
   private successorOf(keyId: string): WrappedContentKey | undefined {
     return [...this.keys.values()].find((key) => key.replaces !== undefined && same(key.replaces, keyId));
+  }
+
+  /**
+   * Whether the device calling receives `itemId` (FR-SY-22): an agent device only its projects' items, as the server sends
+   * them, so none of a project taken from it (UC-60); any other device every item.
+   */
+  private mayReceive(itemId: string): boolean {
+    const agent = this.callerDevice();
+    const keyId = this.items.get(itemId)?.item.contentKeyId;
+    return (
+      agent?.kind !== 'Agent' ||
+      agent.projects === null ||
+      keyId === undefined ||
+      agent.projects.some((id) => same(id, keyId))
+    );
   }
 
   private callerId(): string {
@@ -606,6 +641,75 @@ export class MemoryRemote implements Remote {
       };
       return { deviceId, keysDue: copyDue(this.keysDue) };
     });
+  }
+
+  /** Gives an agent device projects as the server does (UC-60 step 2): no claim needed, none taken from another. */
+  addAgentProjects(deviceId: string, seals: readonly ProjectSeal[]): Promise<void> {
+    return this.call('addAgentProjects', [deviceId, seals], () => {
+      const device = this.projectsOf(deviceId);
+      for (const seal of seals) {
+        const key = this.keys.get(seal.contentKeyId);
+        if (key?.kind !== 'Project' || this.successorOf(key.keyId) !== undefined) {
+          throw new ProjectKeyReplacedError();
+        }
+      }
+      for (const seal of seals) {
+        this.seal({ deviceId: device.id, contentKeyId: seal.contentKeyId, sealedKey: seal.sealedKey });
+      }
+      device.projects = [...new Set([...(device.projects ?? []), ...seals.map((seal) => seal.contentKeyId)])].sort();
+    });
+  }
+
+  /** Takes a project from an agent device as the server does (UC-60 step 3): its key becomes due. */
+  takeAgentProject(deviceId: string, keyId: string): Promise<TakenProject> {
+    return this.call('takeAgentProject', [deviceId, keyId], () => {
+      const device = this.projectsOf(deviceId);
+      const held = device.projects ?? [];
+      if (!held.some((id) => same(id, keyId))) {
+        return { deviceId: device.id, keyId, removed: false, keysDue: copyDue(this.keysDue) };
+      }
+      if (!this.keys.has(keyId) || this.successorOf(keyId) !== undefined) {
+        throw new ProjectKeyReplacedError();
+      }
+      const lineage = new Set([keyId]);
+      for (let key = this.keys.get(keyId)?.replaces; key !== undefined; key = this.keys.get(key)?.replaces) {
+        lineage.add(key);
+      }
+      const others = held.filter((id) => !lineage.has(id) && this.keys.has(id) && this.successorOf(id) === undefined);
+      if (others.length === 0) {
+        throw new AgentLastProjectError();
+      }
+      device.projects = held.filter((id) => !lineage.has(id));
+      const sealed = this.seals.get(device.id.toLowerCase()) ?? [];
+      this.seals.set(
+        device.id.toLowerCase(),
+        sealed.filter((seal) => seal.contentKeyId === null || !lineage.has(seal.contentKeyId)),
+      );
+      this.keysDue = {
+        ...this.keysDue,
+        contentKeyIds: [...new Set([...this.keysDue.contentKeyIds, keyId])].sort(),
+      };
+      return { deviceId: device.id, keyId, removed: true, keysDue: copyDue(this.keysDue) };
+    });
+  }
+
+  /** The agent device `deviceId`, once the caller may change its projects (UC-60): a full device, with no claim elsewhere. */
+  private projectsOf(deviceId: string): AccountDevice {
+    if (this.callerDevice()?.kind === 'Agent') {
+      throw new AgentDeviceRefusedError(SERVER_MESSAGES.agentDeviceCannotChangeProjects);
+    }
+    const claim = this.claim;
+    if (claim !== null && !same(claim.deviceId, this.callerId()) && claim.expiresAt > this.clock.now()) {
+      throw new KeyReplacementHeldError(this.claimOutput(claim));
+    }
+    const device = this.devices.find((each) => same(each.id, deviceId));
+    if (device === undefined) {
+      throw new DeviceNotFoundError();
+    }
+    if (device.kind !== 'Agent') {
+      throw new FullDeviceHasNoProjectsError();
+    }
+    return device;
   }
 
   getMove(): Promise<VaultMove | null> {

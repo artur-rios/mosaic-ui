@@ -5,10 +5,16 @@ import { NO_HISTORY, type HistoryRecorder } from '../history/item-history';
 import type { DeletedPermanently } from '../notes/notes';
 import { systemClock, type Clock } from '../platform/clock';
 import { readFieldRecord } from '../sync/field-merge';
-import { ItemChangedError, type ItemChangeInput, type PermanentDeletion } from '../sync/sync-engine';
+import {
+  ItemChangedError,
+  type ItemChangeInput,
+  type PermanentDeletion,
+  type TakenAwayProject,
+} from '../sync/sync-engine';
 import type { LocalItem } from '../sync/sync-items';
 import { TrashEntryNotFoundError, type TrashEntry } from '../trash/trash';
 import { randomUuid } from '../vault/content-keys';
+import { agentProjectTakenAway } from './taken-away-projects';
 import {
   AGENT_CANNOT_DELETE_PROJECTS,
   AGENT_CANNOT_MANAGE_COLUMNS,
@@ -219,6 +225,11 @@ export interface ProjectsOptions {
    * them (ProjectViews.settle); none when absent.
    */
   views?: { settle(): Promise<number> };
+  /**
+   * The projects taken from this agent device (UC-60 step 5): one of them, asked for, is refused, saying why, rather than
+   * not found. None when absent.
+   */
+  takenAway?: () => Promise<readonly TakenAwayProject[]>;
 }
 
 interface Held {
@@ -481,7 +492,18 @@ export class Projects {
 
   /** The project with the key or identifier `keyOrId`; null when there is none out of the Trash. */
   async get(keyOrId: string): Promise<Project | null> {
-    return (await this.list()).find((project) => project.key === keyOrId || project.id === keyOrId) ?? null;
+    const found = (await this.list()).find((project) => project.key === keyOrId || project.id === keyOrId) ?? null;
+    if (found === null && this.options.takenAway !== undefined) {
+      const wanted = keyOrId.toLowerCase();
+      const taken = (await this.options.takenAway()).find(
+        (project) => project.key.toLowerCase() === wanted || project.id.toLowerCase() === wanted,
+      );
+      if (taken !== undefined) {
+        // FR-CL-12: an agent device works in its own projects only, and this one is no longer its.
+        throw new AgentDeviceRefusedError(agentProjectTakenAway(taken.name));
+      }
+    }
+    return found;
   }
 
   /** Every project's column records out of the Trash this version reads, by project id. */

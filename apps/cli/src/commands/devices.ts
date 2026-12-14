@@ -1,20 +1,31 @@
 import {
   AgentDeviceRefusedError,
+  AgentKeyStore,
+  AgentLastProjectError,
+  AgentProjects,
   CurrentDeviceRemovalError,
   currentDevice,
   DeviceManagement,
   DeviceSessionStore,
+  FullDeviceHasNoProjectsError,
   keyReplacementPending,
   MosaicError,
+  namedProjects,
   NotSignedInError,
+  ProjectNotFoundError,
+  sameProjectName,
   SERVER_MESSAGES,
   type AccountDevice,
+  type AgentProjectReplacement,
+  type AgentProjectsResult,
   type DeviceClient,
   type DeviceKind,
   type DevicePlatform,
   type KeyReplacement,
   type KeyReplacer,
   type KeysDue,
+  type NamedProject,
+  type Project,
   VaultKeyStore,
 } from '@mosaic/core';
 
@@ -31,7 +42,8 @@ import {
   type ReplaceKeysOptions,
 } from './keys';
 import { keptFiles, openKept } from './kept-remote';
-import { openSync } from './sync';
+import { projectsOver } from './project';
+import { openSync, type OpenedSync } from './sync';
 import { deviceSessionsIn } from './session';
 
 type Warn = (code: string, message: string) => void;
@@ -45,6 +57,11 @@ export interface DeviceReport {
   kind: DeviceKind;
   /** An agent device's projects, as the identifiers of their content keys; null for a full device. */
   projects: string[] | null;
+  /**
+   * An agent device's projects by name, as this CLI knows them (UC-60), one for each of `projects`; null for a full
+   * device, or when this CLI holds no vault. A name is null for a project this CLI does not hold.
+   */
+  projectNames: (string | null)[] | null;
   signedInAt: string;
   lastActiveAt: string;
   /** Whether it is this CLI. */
@@ -134,7 +151,7 @@ async function replacingHere(
   return { replacer: keyReplacerOf(opened, options.limits), close: opened.close };
 }
 
-function reportOf(device: AccountDevice): DeviceReport {
+function reportOf(device: AccountDevice, names: ProjectNames | null = null): DeviceReport {
   return {
     id: device.id,
     name: device.name,
@@ -142,6 +159,10 @@ function reportOf(device: AccountDevice): DeviceReport {
     client: device.client,
     kind: device.kind,
     projects: device.projects === null ? null : [...device.projects],
+    projectNames:
+      device.projects === null || names === null
+        ? null
+        : device.projects.map((keyId) => names([keyId])[0]?.name ?? null),
     signedInAt: device.signedInAt.toISOString(),
     lastActiveAt: device.lastActiveAt.toISOString(),
     current: device.current,
@@ -164,7 +185,34 @@ function instant(iso: string): string {
  */
 export async function listDevices(services: Services, warn: Warn): Promise<DeviceListReport> {
   const list = await (await management(services, warn)).list();
-  return { devices: list.devices.map(reportOf), keysDue: list.keysDue };
+  const names = list.devices.some((device) => device.projects !== null) ? await projectNamesHere(services) : null;
+  return { devices: list.devices.map((device) => reportOf(device, names)), keysDue: list.keysDue };
+}
+
+/** The projects an agent device's keys name (UC-60 step 1). */
+type ProjectNames = (keyIds: readonly string[]) => NamedProject[];
+
+/** How this CLI names projects, from the vault's projects it holds; null when it cannot read them (no vault here). */
+async function projectNamesHere(services: Services): Promise<ProjectNames | null> {
+  try {
+    const opened = await openSync(services, () => undefined, 'list devices', { syncFirst: false });
+    try {
+      return await namesIn(opened);
+    } finally {
+      opened.close();
+    }
+  } catch {
+    return null;
+  }
+}
+
+async function namesIn(opened: OpenedSync): Promise<ProjectNames | null> {
+  const vault = await new VaultKeyStore(opened.storage).load();
+  if (vault === null && (await new AgentKeyStore(opened.storage).load()) === null) {
+    return null;
+  }
+  const projects = await projectsOver(opened).list();
+  return (keyIds) => namedProjects(keyIds, projects, vault?.successors);
 }
 
 /** Asks whether to remove `device` at a terminal; without one, or with --no-input, fails naming --yes (FR-CL-10). */
@@ -263,7 +311,13 @@ export function formatDeviceList(report: DeviceListReport): string {
     `  ${describe(device)}`,
     ...(device.projects === null
       ? []
-      : [`  projects: ${device.projects.length === 0 ? 'none' : device.projects.join(', ')}`]),
+      : [
+          `  projects: ${
+            device.projects.length === 0
+              ? 'none'
+              : [...new Set(device.projects.map((keyId, index) => device.projectNames?.[index] ?? keyId))].join(', ')
+          }`,
+        ]),
     `  signed in ${instant(device.signedInAt)}, last active ${instant(device.lastActiveAt)}`,
   ]);
   if (report.devices.length === 0) {
@@ -297,5 +351,201 @@ export function formatRemoveDevice(report: RemoveDeviceReport): string {
   lines.push(
     'If the device was lost or stolen, also change your account password, so it cannot be used to sign in again.',
   );
+  return lines.join('\n');
+}
+
+/** A project as `mosaic device projects --json` names it: its current key, its id and name when this CLI holds it. */
+export interface DeviceProjectReport {
+  keyId: string;
+  projectId: string | null;
+  name: string | null;
+}
+
+/** `mosaic device projects --json`'s shape (UC-60): kept within a major version (NFR-24). No key is in it. */
+export interface DeviceProjectsReport {
+  deviceId: string;
+  name: string;
+  /** The agent device's projects, after the change. */
+  projects: DeviceProjectReport[];
+  added: DeviceProjectReport[];
+  removed: DeviceProjectReport[];
+  /**
+   * What became of each removed project's key (step 4): `replaced`, sealed only to the devices that keep the project;
+   * `deferred`, resumed by the next `mosaic sync` or `mosaic keys replace`; `held`, another device replacing the keys
+   * replaces it; `passphrase-needed`, waiting for `mosaic keys replace` with the vault passphrase.
+   */
+  keyReplacements: { keyId: string; state: AgentProjectReplacement }[];
+  /** The projects not taken because the change stopped midway; what was done stays done. Absent when it finished. */
+  left?: { keyIds: string[]; reason: 'offline' | 'held' };
+  /** Its last project was to be taken, and the device was removed instead (AF-01). Absent otherwise. */
+  deviceRemoval?: RemoveDeviceReport;
+}
+
+/** `mosaic device projects`'s options, as commander parses them. */
+export interface DeviceProjectsOptions extends Omit<ReplaceKeysOptions, 'input'> {
+  deviceId: string;
+  /** The projects to give it, by key, name or id. */
+  add?: string[];
+  /** The projects to take from it, by key, name or id. */
+  remove?: string[];
+  /** False with --no-input: never ask (FR-CL-10). */
+  input: boolean;
+}
+
+/** The person said no to removing an agent device instead of taking its last project (UC-60 AF-01). */
+export class AgentProjectsCancelledError extends MosaicError {
+  constructor() {
+    super('agent-projects-cancelled', 'Nothing was changed.');
+  }
+}
+
+/** The project `wanted` names among `projects`: by its key, its name or its id. */
+function projectNamed(projects: readonly Project[], wanted: string): Project {
+  const text = wanted.trim();
+  const found =
+    projects.find((project) => project.key.toLowerCase() === text.toLowerCase() || project.id === text) ??
+    projects.find((project) => sameProjectName(project.name, text));
+  if (found === undefined) {
+    throw new ProjectNotFoundError();
+  }
+  return found;
+}
+
+/**
+ * `mosaic device projects <id>` (UC-60, FR-DV-06): an agent device's projects by name; with --add and --remove, changed
+ * from this CLI, an unlocked full device. A project given is sealed to the agent device alone, which reads its items,
+ * older ones too, at its next sync; a project taken goes at once, and its key is replaced, sealed only to the devices
+ * that keep it, "n of m" said on standard error. Its last project is refused (AF-01): at a terminal, removing the device
+ * instead is offered; without one, or with --no-input, it fails, exit 8. An agent device is refused (FR-CL-12).
+ */
+export async function deviceProjects(
+  services: Services,
+  options: DeviceProjectsOptions,
+  warn: Warn,
+): Promise<DeviceProjectsReport> {
+  const deviceId = options.deviceId.trim();
+  if (deviceId === '') {
+    throw new UsageError('Name the agent device by its id, as `mosaic device list` shows it.');
+  }
+  const { list, device } = await (await management(services, warn)).find(deviceId);
+  if (currentDevice(list)?.kind === 'Agent') {
+    throw new AgentDeviceRefusedError(SERVER_MESSAGES.agentDeviceCannotChangeProjects);
+  }
+  if (device.kind !== 'Agent') {
+    throw new FullDeviceHasNoProjectsError();
+  }
+  const add = options.add ?? [];
+  const remove = options.remove ?? [];
+  const opened = await openSync(services, warn, 'change projects');
+  try {
+    const vault = await new VaultKeyStore(opened.storage).load();
+    if (vault === null) {
+      throw new AgentDeviceRefusedError(SERVER_MESSAGES.agentDeviceCannotChangeProjects);
+    }
+    const projects = await projectsOver(opened).list();
+    const names = (keyIds: readonly string[]) => namedProjects(keyIds, projects, vault.successors);
+    const report = (result: AgentProjectsResult | null, now: AccountDevice): DeviceProjectsReport => ({
+      deviceId: device.id,
+      name: device.name,
+      projects: names(now.projects ?? []),
+      added: names(result?.added ?? []),
+      removed: names(result?.removed ?? []),
+      keyReplacements: result?.replacements ?? [],
+      ...(result?.left === undefined ? {} : { left: { keyIds: result.left.keyIds, reason: result.left.reason } }),
+    });
+    if (add.length === 0 && remove.length === 0) {
+      return report(null, device);
+    }
+    const keyOf = (wanted: string) => projectNamed(projects, wanted).contentKeyId;
+    const change = { add: add.map(keyOf), remove: remove.map(keyOf) };
+    const changer = new AgentProjects({
+      remote: opened.remote,
+      storage: () => Promise.resolve(opened.storage),
+      replacement: keyReplacerOf(opened, options.limits),
+    });
+    let result: AgentProjectsResult;
+    try {
+      result = await changer.change(device.id, change, ({ removal, removals, keyId, step }) => {
+        if (step === null) {
+          const name = names([keyId])[0]?.name ?? 'a project';
+          warn(
+            'project-key-replacement-progress',
+            `Taking “${name}” away (${String(removal)} of ${String(removals)}): replacing its key.`,
+          );
+        }
+      });
+    } catch (error) {
+      if (!(error instanceof AgentLastProjectError)) {
+        throw error;
+      }
+      return { ...report(null, device), deviceRemoval: await removeInstead(services, options, device, warn) };
+    }
+    const after = (await (await management(services, warn)).find(device.id)).device;
+    return report(result, after);
+  } finally {
+    opened.close();
+  }
+}
+
+/**
+ * UC-60 AF-01: an agent device keeps at least one project. At a terminal, removing it instead (UC-14) is offered; no
+ * changes nothing. Without a terminal, or with --no-input, the refusal stands.
+ */
+async function removeInstead(
+  services: Services,
+  options: DeviceProjectsOptions,
+  device: AccountDevice,
+  warn: Warn,
+): Promise<RemoveDeviceReport> {
+  if (!options.input || !services.terminal.interactive) {
+    throw new AgentLastProjectError();
+  }
+  const answer = await services.terminal.ask(
+    `${device.name} keeps at least one project: it cannot lose its last. Remove the device instead? It is signed out at once. [y/N] `,
+  );
+  if (!/^y(es)?$/iu.test(answer.trim())) {
+    throw new AgentProjectsCancelledError();
+  }
+  return removeDevice(services, { deviceId: device.id, yes: true, input: options.input, limits: options.limits }, warn);
+}
+
+function projectNames(projects: readonly DeviceProjectReport[]): string {
+  return projects.map((project) => project.name ?? `a project this device does not hold (${project.keyId})`).join(', ');
+}
+
+export function formatDeviceProjects(report: DeviceProjectsReport): string {
+  if (report.deviceRemoval !== undefined) {
+    return formatRemoveDevice(report.deviceRemoval);
+  }
+  const lines = [
+    `${report.name}'s projects: ${report.projects.length === 0 ? 'none' : projectNames(report.projects)}.`,
+  ];
+  if (report.added.length > 0) {
+    lines.push(`Given: ${projectNames(report.added)}. It reads their items, older ones too, at its next sync.`);
+  }
+  if (report.removed.length > 0) {
+    lines.push(
+      `Taken away: ${projectNames(report.removed)}. It drops their items at its next sync, and the server no longer sends them.`,
+    );
+  }
+  for (const { keyId, state } of report.keyReplacements) {
+    const name = report.removed.find((project) => project.keyId === keyId)?.name ?? 'a project';
+    lines.push(
+      state === 'replaced'
+        ? `The key of “${name}” is replaced, sealed only to the devices that keep it.`
+        : state === 'passphrase-needed'
+          ? `The key of “${name}” is due to be replaced with the vault key: run \`mosaic keys replace\`, which asks for the vault passphrase.`
+          : state === 'held'
+            ? `The key of “${name}” is due: the device replacing the keys now replaces it too.`
+            : `The key of “${name}” is due, and is replaced at the next \`mosaic sync\` or \`mosaic keys replace\`.`,
+    );
+  }
+  if (report.left !== undefined) {
+    lines.push(
+      report.left.reason === 'offline'
+        ? 'The server could not be reached midway: the other projects were not taken. Run the command again.'
+        : 'Another device began replacing the keys midway: the other projects were not taken. Run the command again once it is done.',
+    );
+  }
   return lines.join('\n');
 }

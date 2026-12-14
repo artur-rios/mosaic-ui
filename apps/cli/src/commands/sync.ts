@@ -17,6 +17,8 @@ import {
   storedKeyRing,
   storedSigningDevice,
   SyncEngine,
+  TakenAwayProjectsRecord,
+  takenAwayText,
   VaultKeptOnDeviceError,
   VaultKeyStore,
   VaultLockedError,
@@ -200,6 +202,7 @@ function opening(
   remote: () => Remote,
   movedAway: VaultMove | null = null,
   keptOnDevice = sessions === null,
+  warn?: Warn,
 ): OpenedSync {
   const items = new RecordStoreSyncItems(folder.store, { vault: folder.vault, trash: folder.trash });
   // The projects' content keys made here (UC-28) wait in the data folder's records until the server stores them.
@@ -213,6 +216,16 @@ function opening(
     // The vault was moved (UC-55 step 5): this device no longer syncs with its server, and keeps where it went.
     movedAway,
     onMoved: (move) => new MovedVaultRecord(folder.store).save(move),
+    // Projects taken from this agent device (UC-60 step 5): refused from then on, and what was lost said once, by the
+    // command whose sync dropped them, or else by the next one.
+    onProjectsTakenAway: async (taken) => {
+      const record = new TakenAwayProjectsRecord(() => Promise.resolve(folder.store));
+      await record.add(taken);
+      const notice = warn === undefined ? null : await record.takeNotice();
+      if (notice !== null) {
+        warn?.('projects-taken-away', takenAwayText(notice));
+      }
+    },
     items: () => Promise.resolve(items),
     keys: () => storedKeyRing(storage),
     contentKeys,
@@ -285,11 +298,23 @@ export async function openSync(
         warn('sync-delayed', new SyncDelayedError(done.pending, done.state.retryAt).message);
       }
     }
+    await sayTakenAway(opened, warn);
   } catch (error) {
     opened.close();
     throw error;
   }
   return opened;
+}
+
+/**
+ * Says, once, which projects a full device took from this agent device and what was lost with them (UC-60 step 5): the
+ * first command after the sync that dropped them says it, on standard error.
+ */
+export async function sayTakenAway(opened: OpenedSync, warn: Warn): Promise<void> {
+  const notice = await new TakenAwayProjectsRecord(() => Promise.resolve(opened.folder.store)).takeNotice();
+  if (notice !== null) {
+    warn('projects-taken-away', takenAwayText(notice));
+  }
 }
 
 async function openSyncOnly(services: Services, warn: Warn, purpose: string): Promise<OpenedSync> {
@@ -315,7 +340,7 @@ async function openSyncOnly(services: Services, warn: Warn, purpose: string): Pr
   const sessions = deviceSessionsIn(services, storage, (renewalToken) => anonymous().renewSession(renewalToken));
   const folder = await services.openDataFolder();
   const moved = await new MovedVaultRecord(folder.store).load().catch(() => null);
-  return opening(storage, folder, sessions, () => vaultRemote(sessions), moved);
+  return opening(storage, folder, sessions, () => vaultRemote(sessions), moved, false, warn);
 }
 
 /**
@@ -327,7 +352,7 @@ async function openFolderSync(services: Services, warn: Warn, kept: KeptFiles): 
   if ((await new VaultKeyStore(storage).load()) === null && (await new AgentKeyStore(storage).load()) === null) {
     throw new FolderVaultLockedError();
   }
-  return openFolderSyncAt(services, storage, kept);
+  return openFolderSyncAt(services, storage, kept, warn);
 }
 
 /** The engine over the vault synced through the folder or Dropbox `kept` names, with the keys in `storage`. */
@@ -335,11 +360,12 @@ export async function openFolderSyncAt(
   services: Services,
   storage: SecureStorage,
   kept: KeptFiles,
+  warn?: Warn,
 ): Promise<OpenedSync> {
   const { remote } = openKept(services, storage, kept);
   const folder = await services.openDataFolder();
   const moved = await new MovedVaultRecord(folder.store).load().catch(() => null);
-  return opening(storage, folder, null, () => remote, moved, false);
+  return opening(storage, folder, null, () => remote, moved, false, warn);
 }
 
 /** This CLI keeps its vault through a folder, but holds no key of it yet (UC-56 step 5). */

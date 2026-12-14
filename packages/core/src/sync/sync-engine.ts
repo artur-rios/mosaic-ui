@@ -89,6 +89,13 @@ export interface ContentKeyRing {
    * other, and a project's records under either belong to it. Absent: none.
    */
   successors?: ReadonlyMap<string, string>;
+  /**
+   * An agent device given a project since it last read its feed whole (UC-60 step 2): the feed is read from the start,
+   * for the project's older items. Absent: false.
+   */
+  catchingUp?: boolean;
+  /** The keys of projects taken from an agent device (UC-60 step 5) whose items it still has to drop. Absent: none. */
+  lost?: readonly string[];
 }
 
 /**
@@ -103,6 +110,10 @@ export interface ContentKeySync {
   pull(remote: Remote): Promise<ContentKeyRing | null>;
   /** Forgets the keys waiting. */
   clear(): Promise<void>;
+  /** An agent device read its feed whole after it was given a project (UC-60): its mark is cleared. */
+  caughtUp?(): Promise<void>;
+  /** An agent device dropped the items of the projects taken from it, under `keyIds` (UC-60): they are forgotten. */
+  forgetLost?(keyIds: readonly string[]): Promise<void>;
 }
 
 /** This device as sync signs with it: its identifier on the remote and its Ed25519 secret key (FR-SY-20). */
@@ -182,6 +193,24 @@ export interface SyncReport {
   /** Changes still waiting. */
   pending: number;
   state: SyncState;
+  /** The projects taken from this agent device that this sync dropped (UC-60 step 5). Absent: none. */
+  takenAway?: TakenAwayProjects;
+}
+
+/** A project taken from an agent device, as it knew it when it dropped its items (UC-60 step 5). */
+export interface TakenAwayProject {
+  id: string;
+  key: string;
+  name: string;
+}
+
+/**
+ * What an agent device dropped when projects were taken from it (UC-60 step 5): the projects it knew by their records,
+ * and how many of its changes, never uploaded, went with them.
+ */
+export interface TakenAwayProjects {
+  projects: TakenAwayProject[];
+  unsentChanges: number;
 }
 
 /** A change to save: a new item when it names none. */
@@ -396,6 +425,11 @@ export interface SyncEngineOptions {
   movedAway?: VaultMove | null;
   /** Told once when a sync finds the vault moved, so the device keeps where it went (UC-55 step 5). */
   onMoved?: (move: VaultMove) => Promise<void> | void;
+  /**
+   * Told when an agent device dropped the items of projects taken from it (UC-60 step 5), before they are forgotten, so
+   * it refuses those projects from then on and says once what was lost.
+   */
+  onProjectsTakenAway?: (taken: TakenAwayProjects) => Promise<void> | void;
   items: () => Promise<SyncItems>;
   /** The vault's content keys on this device; null while it holds none (locked, or signed out). */
   keys: () => Promise<ContentKeyRing | null>;
@@ -435,7 +469,7 @@ const NUMBERING_TRIES = 10;
 export const DEFAULT_PUSH_DELAY_MS = 500;
 const DEVICE_LIST_MAX_AGE_MS = 60_000;
 
-type Work = Omit<SyncReport, 'state' | 'pending'>;
+type Work = Omit<SyncReport, 'state' | 'pending' | 'takenAway'>;
 
 const nothing = (): Work => ({ pulled: 0, pushed: 0, merged: 0, conflictCopies: 0, rejected: 0 });
 
@@ -560,6 +594,10 @@ export class SyncEngine {
   private readonly laterKeys = new Map<string, Uint8Array>();
   /** Whether this run read the remote's keys already: once per run. */
   private keysPulled = false;
+  /** An agent device reads its feed from the start this run, for a project it was given (UC-60 step 2). */
+  private catchingUp = false;
+  /** What this run dropped of projects taken from this agent device (UC-60 step 5), for its report. */
+  private takenAway: TakenAwayProjects | null = null;
   /** Whether the remote said its keys changed (UC-59 `KeysChanged`): the next run reads them first. */
   private keysChanged = false;
   private current: SyncState = { status: 'idle', pending: 0, rejected: 0, failure: null, lastSyncedAt: null };
@@ -1330,6 +1368,8 @@ export class SyncEngine {
     await this.publish({ status: 'syncing' });
     this.laterKeys.clear();
     this.keysPulled = false;
+    this.catchingUp = false;
+    this.takenAway = null;
     let status: SyncStatus = 'synced';
     let failed: SyncFailure | null = null;
     let retryAt: Date | undefined;
@@ -1386,7 +1426,15 @@ export class SyncEngine {
       lastSyncedAt: status === 'synced' ? this.clock.now() : this.current.lastSyncedAt,
       retryAt,
     });
-    return { ...done, pending: state.pending, state };
+    const takenAway = this.takeTakenAway();
+    return { ...done, pending: state.pending, state, ...(takenAway === null ? {} : { takenAway }) };
+  }
+
+  /** What this run dropped of projects taken from this agent device (UC-60), said once: it is cleared as it is read. */
+  private takeTakenAway(): TakenAwayProjects | null {
+    const taken = this.takenAway;
+    this.takenAway = null;
+    return taken;
   }
 
   private failureOf(items: readonly LocalItemState[]): SyncFailure | null {
@@ -1457,6 +1505,7 @@ export class SyncEngine {
       }
     }
     if (deferred.length === 0) {
+      await this.caughtUp();
       return;
     }
     for (const itemId of deferred) {
@@ -1468,6 +1517,15 @@ export class SyncEngine {
       await this.receive(ring, revision, local, work, false);
     }
     await items.saveCursor(cursor);
+    await this.caughtUp();
+  }
+
+  /** The feed was read whole to its last page: an agent device given a project caught up with it (UC-60 step 2). */
+  private async caughtUp(): Promise<void> {
+    if (this.catchingUp) {
+      this.catchingUp = false;
+      await this.options.contentKeys?.caughtUp?.();
+    }
   }
 
   /**
@@ -1930,14 +1988,74 @@ export class SyncEngine {
     }
   }
 
-  /** The ring, read again from the remote first when it said its keys changed (UC-59 `KeysChanged`). */
+  /**
+   * The ring, read again from the remote first when it said its keys changed (UC-59 `KeysChanged`), and on an agent
+   * device at every sync (UC-60): a project given to it is read from the start of the feed, and the items of a project
+   * taken from it are dropped, before anything goes up.
+   */
   private async withNewKeys(ring: ContentKeyRing): Promise<ContentKeyRing> {
-    if (!this.keysChanged || this.options.contentKeys === undefined) {
+    const agent = ring.personalKeyId === null;
+    if ((!this.keysChanged && !agent) || this.options.contentKeys === undefined) {
       return ring;
     }
     this.keysChanged = false;
     this.keysPulled = true;
-    return (await this.options.contentKeys.pull(this.options.remote())) ?? ring;
+    const now = (await this.options.contentKeys.pull(this.options.remote())) ?? ring;
+    if (now.lost !== undefined && now.lost.length > 0) {
+      await this.dropLost(now.lost);
+    }
+    if (now.catchingUp === true) {
+      // The project's items older than the cursor are read too (UC-60 step 2): the feed again from its start, the items
+      // held at the same revision skipped. The mark goes once its last page is read (pullWith).
+      this.catchingUp = true;
+      await (await this.options.items()).clearCursor();
+    }
+    return now;
+  }
+
+  /**
+   * Drops the items under `lost`, the keys of projects taken from this agent device (UC-60 step 5): the projects' records,
+   * their work items and their changes never uploaded, said once through `onProjectsTakenAway`. Then the keys are no
+   * longer named; a sync stopped before that drops them again.
+   */
+  private async dropLost(lost: readonly string[]): Promise<void> {
+    const items = await this.options.items();
+    const keys = new Set(lost);
+    const projects: TakenAwayProject[] = [];
+    let unsentChanges = 0;
+    for (const item of await items.all()) {
+      if (!keys.has(item.contentKeyId)) {
+        continue;
+      }
+      await this.locked(item.itemId, async () => {
+        const now = await items.get(item.itemId);
+        if (now === null || !keys.has(now.contentKeyId)) {
+          return;
+        }
+        if (now.pending) {
+          unsentChanges += 1;
+        }
+        const record = now.kind === PROJECT_KIND ? readProjectRecord(now.body) : null;
+        if (record !== null) {
+          projects.push({ id: now.itemId, key: record.key, name: record.name });
+        }
+        await items.remove(now.itemId);
+      });
+      this.failureDetails.delete(item.itemId);
+    }
+    if (projects.length > 0 || unsentChanges > 0) {
+      const taken = { projects, unsentChanges };
+      await this.options.onProjectsTakenAway?.(taken);
+      this.takenAway =
+        this.takenAway === null
+          ? taken
+          : {
+              projects: [...this.takenAway.projects, ...projects],
+              unsentChanges: this.takenAway.unsentChanges + unsentChanges,
+            };
+      await this.publish({ pending: await items.countPending() });
+    }
+    await this.options.contentKeys?.forgetLost?.(lost);
   }
 
   /**

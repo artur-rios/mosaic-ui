@@ -15,3 +15,33 @@ export class DeviceNotFoundError extends MosaicError {
     super('device-not-found', 'This account has no such device. It may have been removed already.');
   }
 }
+
+/**
+ * Taking a project from an agent device would leave it none (UC-60 AF-01): an agent device always keeps at least one.
+ * Removing the device (UC-14) is offered instead.
+ */
+export class AgentLastProjectError extends MosaicError {
+  constructor() {
+    super(
+      'agent-last-project',
+      'An agent device keeps at least one project: remove the device instead of taking its last project.',
+    );
+  }
+}
+
+/** A project's key was replaced meanwhile (UC-60): nothing changed, and the device's projects are read again. */
+export class ProjectKeyReplacedError extends MosaicError {
+  constructor() {
+    super(
+      'project-key-replaced',
+      "That project's key was replaced meanwhile. Nothing changed: read the device's projects again.",
+    );
+  }
+}
+
+/** A full device holds every project (UC-60): only an agent device's projects change. */
+export class FullDeviceHasNoProjectsError extends MosaicError {
+  constructor() {
+    super('full-device-has-no-projects', "A full device holds every project: only an agent device's projects change.");
+  }
+}

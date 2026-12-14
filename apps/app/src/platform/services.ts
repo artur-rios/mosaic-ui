@@ -4,6 +4,7 @@ import {
   AccountView,
   AddDevice,
   AgentKeyStore,
+  AgentProjects,
   Calendar,
   CalendarSubscriptions,
   CloseAccount,
@@ -97,6 +98,7 @@ import {
   type VaultStore,
 } from '@mosaic/core';
 
+import type { ProjectChoices } from '../stores/devices-store';
 import type { VaultFolderPicker } from '../stores/keeping-store';
 import {
   AppDropbox,
@@ -374,6 +376,13 @@ export interface AppServices {
    * for a vault kept on the device, and where there is no sync.
    */
   readonly keyReplacement: (() => KeyReplacer) | null;
+  /**
+   * Changing an agent device's projects (UC-60) from this full device, on the server, a folder or Dropbox: a project
+   * taken away has its key replaced at once. Null where devices are not managed, or keys not replaced.
+   */
+  readonly agentProjects: (() => AgentProjects) | null;
+  /** The vault's projects, to name and choose an agent device's from (UC-60 step 1); null where there are none. */
+  readonly projectChoices: (() => Promise<ProjectChoices>) | null;
   /**
    * Signing this device out (UC-06): the server ends its session, then its session and keys leave secure storage, the
    * account details kept for the account screen leave its records, and the keys read from it are forgotten, so the
@@ -1197,6 +1206,23 @@ export function createAppServices({
             // Authenticated, on the same client: the access token is renewed first when it has expired.
             new DeviceManagement({ remote: () => serverRemote(serverUrl), keyReplacement: keyReplacer ?? undefined }),
     keyReplacement: keyReplacer === null ? null : () => keyReplacer,
+    agentProjects:
+      keyReplacer === null || (!throughFiles && serverUrl === null)
+        ? null
+        : () =>
+            new AgentProjects({
+              remote: throughFiles ? () => filesRemote() : () => serverRemote(serverUrl ?? ''),
+              storage: secureStorage,
+              replacement: keyReplacer,
+            }),
+    projectChoices:
+      vaultProjects === null
+        ? null
+        : async () => ({
+            projects: (await vaultProjects.list()).map(({ id, name, contentKeyId }) => ({ id, name, contentKeyId })),
+            successors:
+              (await new VaultKeyStore(await secureStorage()).load())?.successors ?? new Map<string, string>(),
+          }),
     signOut: async () =>
       new SignOut({
         storage: await secureStorage(),

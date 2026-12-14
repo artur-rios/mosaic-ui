@@ -44,9 +44,19 @@ function listed(change: Partial<Extract<DevicesStatus, { state: 'listed' }>> = {
     removing: false,
     removal: null,
     problem: null,
+    choices: null,
+    changing: null,
+    projectsChanged: null,
     ...change,
   };
 }
+
+const CHOICES = {
+  projects: [
+    { id: 'p-web', name: 'Website', contentKeyId: 'project-1' },
+    { id: 'p-api', name: 'API', contentKeyId: 'project-2' },
+  ],
+};
 
 /** The screen over a store fixed at `status`, its actions recorded. */
 function show(status: DevicesStatus, historyStore?: StoreApi<HistoryState>) {
@@ -57,6 +67,11 @@ function show(status: DevicesStatus, historyStore?: StoreApi<HistoryState>) {
     cancel: vi.fn<() => void>(),
     dismiss: vi.fn<() => void>(),
     forget: vi.fn<() => void>(),
+    changeProjects: vi.fn<(device: AccountDevice) => void>(),
+    toggleProject: vi.fn<(keyId: string) => void>(),
+    saveProjects: vi.fn<() => Promise<void>>(() => Promise.resolve()),
+    removeInstead: vi.fn<() => void>(),
+    cancelProjects: vi.fn<() => void>(),
   };
   const store = createStore<DevicesState>()(() => ({ status, ...actions }));
   const start = vi.fn(() => Promise.resolve());
@@ -138,15 +153,134 @@ describe('DevicesScreen', () => {
     expect(item('Claude').getByText('Linux · Mosaic CLI · Agent device')).toBeTruthy();
   });
 
-  it('given an agent device, when shown, then its projects show and changing them is not available yet (UC-60, AF-05)', () => {
+  it("given an agent device and the vault's projects, when shown, then its projects show by name, and a full device may change them (UC-60 step 1)", async () => {
+    // Arrange
+    const { changeProjects } = show(listed({ choices: CHOICES }));
+
+    // Act
+    await userEvent.click(item('Claude').getByRole('button', { name: "Change Claude's projects" }));
+
+    // Assert
+    expect(item('Claude').getByText('Website')).toBeTruthy();
+    expect(item('Phone').queryByRole('button', { name: /projects/u })).toBeNull();
+    expect(changeProjects).toHaveBeenCalledWith(AGENT);
+  });
+
+  it("given the vault's projects cannot be read here, when shown, then the agent device's keys show and its projects cannot be changed", () => {
     // Act
     show(listed());
 
     // Assert
     expect(item('Claude').getByText('project-1')).toBeTruthy();
-    expect(item('Claude').getByRole('button', { name: 'Change projects' })).toHaveProperty('disabled', true);
-    expect(item('Claude').getByText('Not available in this version yet.')).toBeTruthy();
-    expect(item('Phone').queryByRole('button', { name: 'Change projects' })).toBeNull();
+    expect(item('Claude').queryByRole('button', { name: "Change Claude's projects" })).toBeNull();
+  });
+
+  it('given an agent device in use, when shown, then no device offers to change projects (FR-CL-12)', () => {
+    // Act
+    show(
+      listed(
+        { choices: CHOICES },
+        {
+          devices: [{ ...AGENT, current: true }, PHONE],
+          keysDue: null,
+          removedSigners: [],
+        },
+      ),
+    );
+
+    // Assert
+    expect(screen.queryByRole('button', { name: /projects/u })).toBeNull();
+  });
+
+  it("given the change open, when the User chooses projects and saves, then the vault's projects are offered, the device's chosen (steps 1–2)", async () => {
+    // Arrange
+    const changing = { device: AGENT, chosen: ['project-1'], saving: false, progress: null, lastProject: false };
+    const { toggleProject, saveProjects } = show(listed({ choices: CHOICES, changing }));
+    const dialog = within(screen.getByRole('dialog', { name: "Claude's projects" }));
+
+    // Act
+    await userEvent.click(dialog.getByRole('checkbox', { name: 'API' }));
+    await userEvent.click(dialog.getByRole('button', { name: 'Save the projects' }));
+
+    // Assert
+    expect(dialog.getByRole('checkbox', { name: 'Website' })).toHaveProperty('checked', true);
+    expect(dialog.getByRole('checkbox', { name: 'API' })).toHaveProperty('checked', false);
+    expect(toggleProject).toHaveBeenCalledWith('project-2');
+    expect(saveProjects).toHaveBeenCalled();
+  });
+
+  it('given a project being taken away, when shown, then it says which, n of m, and how far its key is replaced (step 4)', () => {
+    // Act
+    show(
+      listed({
+        choices: CHOICES,
+        changing: {
+          device: AGENT,
+          chosen: [],
+          saving: true,
+          lastProject: false,
+          progress: {
+            removal: 1,
+            removals: 2,
+            keyId: 'project-2',
+            step: { step: 're-encrypting', done: 3, total: 10 },
+          },
+        },
+      }),
+    );
+
+    // Assert
+    expect(screen.getByRole('status').textContent).toBe(
+      'Taking API away (1 of 2): replacing its key. Re-encrypted 3 of 10 items.',
+    );
+    expect(screen.getByRole('button', { name: 'Saving…' })).toHaveProperty('disabled', true);
+  });
+
+  it('given its last project taken, when shown, then removing the device instead is offered, and declining changes nothing (AF-01)', async () => {
+    // Arrange
+    const changing = { device: AGENT, chosen: [], saving: false, progress: null, lastProject: true };
+    const { removeInstead, cancelProjects } = show(listed({ choices: CHOICES, changing }));
+    const dialog = within(screen.getByRole('alertdialog', { name: 'Claude keeps at least one project' }));
+
+    // Act
+    await userEvent.click(dialog.getByRole('button', { name: 'Remove the device instead' }));
+    await userEvent.click(dialog.getByRole('button', { name: 'Keep its projects' }));
+
+    // Assert
+    expect(removeInstead).toHaveBeenCalled();
+    expect(cancelProjects).toHaveBeenCalled();
+  });
+
+  it('given the projects changed, when shown, then it says what was given, what was taken and what became of its key', () => {
+    // Act
+    show(
+      listed({
+        choices: CHOICES,
+        projectsChanged: {
+          name: 'Claude',
+          result: {
+            deviceId: 'agent',
+            added: ['project-1'],
+            removed: ['project-2'],
+            replacements: [{ keyId: 'project-2', state: 'replaced' }],
+          },
+        },
+      }),
+    );
+
+    // Assert
+    const said = screen.getByRole('status').textContent;
+    expect(said).toContain('Given: Website.');
+    expect(said).toContain('Taken away: API.');
+    expect(said).toContain('The key of API is replaced, sealed only to the devices that keep it.');
+  });
+
+  it('given the server unreachable, when the projects were to be changed, then it says so', () => {
+    // Act
+    show(listed({ choices: CHOICES, problem: { kind: 'offline' } }));
+
+    // Assert
+    expect(screen.getByRole('alert').textContent).toContain('needs a connection to the server');
   });
 
   it('given another device, when the User removes it, then its removal is asked to be confirmed (step 2)', async () => {

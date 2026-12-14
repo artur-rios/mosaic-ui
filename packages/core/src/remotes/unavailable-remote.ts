@@ -1,4 +1,4 @@
-import type { DeviceList, RemovedDevice } from '../devices/devices';
+import type { DeviceList, RemovedDevice, TakenProject } from '../devices/devices';
 import { NotAvailableYetError } from '../errors';
 import type {
   ChangeFeed,
@@ -90,6 +90,14 @@ export abstract class UnavailableRemote implements Remote {
   }
 
   removeDevice(): Promise<RemovedDevice> {
+    return this.notYet();
+  }
+
+  addAgentProjects(): Promise<void> {
+    return this.notYet();
+  }
+
+  takeAgentProject(): Promise<TakenProject> {
     return this.notYet();
   }
 

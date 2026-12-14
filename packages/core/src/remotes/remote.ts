@@ -6,7 +6,7 @@
 // remote keeps the vault's keys its own way: the server in its tables (System Requirements Document §5.3), a folder or
 // a drive as files (§4.15); the vault code above never knows which.
 
-import type { DeviceKind, DeviceList, RemovedDevice } from '../devices/devices';
+import type { DeviceKind, DeviceList, RemovedDevice, TakenProject } from '../devices/devices';
 
 export type RemoteKind = 'server' | 'folder' | 'dropbox' | 'onedrive';
 
@@ -160,6 +160,17 @@ export interface SealedToDevice {
   /** The vault key sealed to it; null when none is. */
   vaultKey: Uint8Array | null;
   contentKeys: SealedContentKey[];
+  /**
+   * The content keys the remote gives this agent device now, its projects' (UC-60): a key it holds that is neither one of
+   * them nor replaced by one it holds was taken away. Absent where the remote does not say, when nothing is taken.
+   */
+  projects?: string[];
+}
+
+/** A project's content key sealed to an agent device that is given the project (UC-60 step 2). */
+export interface ProjectSeal {
+  contentKeyId: string;
+  sealedKey: Uint8Array;
 }
 
 /**
@@ -299,6 +310,21 @@ export interface Remote {
    * have (AF-02), AgentDeviceRefusedError when an agent device asks (AF-04), TooManyAttemptsError past the limit.
    */
   removeDevice(deviceId: string): Promise<RemovedDevice>;
+  /**
+   * Gives the agent device `deviceId` projects (UC-60 step 2, FR-DV-06): each project's current key, sealed to it alone,
+   * which it holds from then on. No claim is needed, and none is left: KeyReplacementHeldError while another device
+   * replaces the vault's keys, ProjectKeyReplacedError for a key replaced meanwhile, DeviceNotFoundError for a device the
+   * vault does not list, AgentDeviceRefusedError when an agent device asks. Nothing is given then.
+   */
+  addAgentProjects(deviceId: string, seals: readonly ProjectSeal[]): Promise<void>;
+  /**
+   * Takes the project whose current key is `keyId` from the agent device `deviceId` (UC-60 step 3): the keys of it sealed
+   * to the device go, the key is due to be replaced (UC-59), and the device no longer receives the project. A project it
+   * no longer holds answers `removed` false. AgentLastProjectError for its last project (AF-01), ProjectKeyReplacedError
+   * for a key replaced meanwhile, KeyReplacementHeldError while another device replaces the vault's keys,
+   * DeviceNotFoundError, AgentDeviceRefusedError as `addAgentProjects`.
+   */
+  takeAgentProject(deviceId: string, keyId: string): Promise<TakenProject>;
 
   /**
    * Where the vault was moved (UC-55 step 5), or null while it was not. Once it was, every sync and write of the remote
