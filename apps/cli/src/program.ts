@@ -9,6 +9,7 @@ import { Command, CommanderError, Option } from 'commander';
 
 import { about, formatAbout } from './commands/about';
 import { account, formatAccount } from './commands/account';
+import { formatPlans, plans } from './commands/plans';
 import { closeAccount, formatCloseAccount, type CloseAccountOptions } from './commands/close-account';
 import {
   forgotPassword,
@@ -475,6 +476,16 @@ export function createProgram(services: Services, output: Output, streams: Strea
         output.warning(code, message);
       });
       output.result(report, formatSignOut);
+    });
+
+  program
+    .command('plans')
+    .description(
+      'show the plans of the server this CLI keeps its vault through, with their storage, largest item and prices, monthly and yearly in USD (before tax) and BRL; a server without payments has none, and shows its limits instead',
+    )
+    .addHelpText('after', ['', 'Examples:', '  mosaic plans', '  mosaic plans --json'].join('\n'))
+    .action(async () => {
+      output.result(await plans(services), formatPlans);
     });
 
   const accountCommand = program

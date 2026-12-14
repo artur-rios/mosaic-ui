@@ -230,6 +230,9 @@ export const COMMAND_DOCS: Readonly<Record<string, CommandDoc>> = {
   'note templates-folder': { json: '{"folder"}' },
   'note unpin': { json: '{"itemId","path","pinned","changed","synced"}' },
   pair: { json: '{"paired","accountId","deviceId","deviceKind","contentKeyIds":[…],"fingerprint"}' },
+  plans: {
+    json: '{"server","paymentsEnabled","usdBeforeTax","plans":[{"plan","name","storageBytes","itemBytes","prices":[{"period","usdCents","brlCents"}]}],"limits":{"quotaBytes","itemBytes"}|null}',
+  },
   'project column add': {
     json: '{"column":{"id","name","position","workItems"},"synced","project":{"id","key","name"},"columns":[{"id","name","position","workItems"}]}',
   },

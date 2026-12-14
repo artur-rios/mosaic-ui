@@ -316,6 +316,31 @@ describe('createNodeServices', () => {
     ]);
   });
 
+  it("given MOSAIC_CLI_SERVER_URL, when the plans are read, then that server's offer is asked for (UC-71)", async () => {
+    // Arrange
+    const urls: string[] = [];
+    const fetch: FetchLike = (url) => {
+      urls.push(url);
+      return Promise.resolve(
+        new Response('{"data":{"paymentsEnabled":false,"plans":[],"limits":{"quotaBytes":null,"itemBytes":null}}}'),
+      );
+    };
+    const { services: node } = await services({
+      env: {
+        MOSAIC_CLI_DATA_DIR: join(await temporaryFolder(), 'data'),
+        MOSAIC_CLI_SERVER_URL: 'http://localhost:8080',
+      },
+      fetch,
+    });
+
+    // Act
+    const offer = await node.serverOffer?.().read();
+
+    // Assert
+    expect(offer?.paymentsEnabled).toBe(false);
+    expect(urls).toEqual(['http://localhost:8080/api/server']);
+  });
+
   it('given MOSAIC_CLI_SERVER_URL, when the session is renewed, then the renewal token goes to that server (UC-05)', async () => {
     // Arrange
     const urls: string[] = [];

@@ -683,6 +683,56 @@ describe('mosaic account (UC-07)', () => {
     });
   }
 
+  it('given plans --help, when run, then describes it with its JSON shape and examples (UC-71)', async () => {
+    // Act
+    const result = await mosaic(['plans', '--help']);
+
+    // Assert
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain('show the plans of the server');
+    expect(result.stdout).toContain('"paymentsEnabled"');
+    expect(result.stdout).toContain('mosaic plans --json');
+  });
+
+  it('given a server without payments, when plans runs with --json, then prints its limits and exits 0 (UC-71 AF-01)', async () => {
+    // Arrange
+    const offer = {
+      paymentsEnabled: false,
+      usdBeforeTax: true,
+      plans: [],
+      limits: { quotaBytes: null, itemBytes: 1024 },
+    };
+    const services = createFakeServices({ serverOffer: () => ({ read: () => Promise.resolve(offer) }) });
+
+    // Act
+    const result = await mosaic(['plans', '--json'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({ server: 'https://mosaic-api.example.net', ...offer });
+    expect(result.stderr).toBe('');
+  });
+
+  it('given the server unreachable, when plans runs with --json, then the plans cannot be shown now and it exits 6 (UC-71 AF-02)', async () => {
+    // Arrange
+    const services = createFakeServices({
+      serverOffer: () => ({ read: () => Promise.reject(new RemoteUnavailableError()) }),
+    });
+
+    // Act
+    const result = await mosaic(['plans', '--json'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(EXIT_CODES.remoteUnreachable);
+    expect(JSON.parse(result.stderr)).toEqual({
+      error: {
+        code: 'remote-unavailable',
+        message: 'The plans cannot be shown now: the server at https://mosaic-api.example.net cannot be reached.',
+      },
+    });
+    expect(result.stdout).toBe('');
+  });
+
   it('given account --help, when run, then describes it with --json', async () => {
     // Act
     const result = await mosaic(['account', '--help']);
