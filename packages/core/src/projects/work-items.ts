@@ -23,6 +23,7 @@ import {
   AGENT_CANNOT_LINK_NOTES,
   AGENT_CANNOT_USE_TRASH,
   AGENT_ISSUES_IN_ITS_PROJECTS,
+  AGENT_NOT_ITS_PROJECT,
   AGENT_TASKS_IN_ITS_PROJECTS,
   AGENT_TASKS_MOVE_IN_ITS_PROJECTS,
 } from '../vault/project-content-keys';
@@ -892,6 +893,9 @@ export class WorkItems {
     let found: Held[];
     if (reference !== null) {
       const project = await this.options.projects().get(reference[1] ?? '');
+      if (project === null && !(await this.onFullDevice())) {
+        throw new AgentDeviceRefusedError(AGENT_NOT_ITS_PROJECT);
+      }
       const number = Number(reference[2]);
       found = issues.filter(({ record }) => record.project === project?.id && record.number === number);
     } else {

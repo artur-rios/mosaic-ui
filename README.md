@@ -1070,7 +1070,7 @@ that is already signed in is refused: sign it out first. An unknown, expired, de
 under `--no-input` without `--code` it fails naming it.
 
 `mosaic device add` adds a device from a CLI that holds the vault's keys: `--kind full` (the default) or `--kind agent`
-with a `--project <projectId>` for each of its projects (none exist yet, so an agent device cannot be added). It prints
+with a `--project <projectId>` for each of its projects, as `mosaic project list --json` gives their ids. It prints
 the code to type on the new device, waits until a device asks, prints its name, platform, kind and security code, and
 asks `Approve this device? [y/N]`: approve only if the new device shows the same security code. Approving is always
 asked at a terminal: under `--no-input` or without a terminal it fails, and no option approves for you (`--json`:
@@ -1730,6 +1730,11 @@ once first; when the server, the folder or Dropbox cannot be reached, it answers
 exit 0, with a warning on stderr (`projects-out-of-date`, `notes-out-of-date`, …) and `"outOfDate":true` in its
 `--json` result, `false` when the sync finished (UC-70 AF-05). The wait for the remote is the usual one: 15 seconds a
 request.
+
+An agent device works in the projects it was given only: naming another project, by its key or in an issue's
+reference, is refused naming that rule (`agent-device-refused`, exit 8), with no word of whether that project exists,
+and so is any command only a full device runs (notes, drawings, the calendar, Pomodoro, the Trash, the vault's
+passphrase, devices and keys).
 
 An item is given by its id, whole or by at least its first 8 characters, in any case (FR-CL-05): a task, an issue (or
 its reference, `app#12`), a comment, a milestone, a view, an event, a subscribed calendar, a change in the history, a

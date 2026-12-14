@@ -1,4 +1,10 @@
-import { MosaicError } from '@mosaic/core';
+import {
+  AGENT_NOT_ITS_PROJECT,
+  AgentDeviceRefusedError,
+  AgentKeyStore,
+  MosaicError,
+  VaultKeyStore,
+} from '@mosaic/core';
 import { Command, CommanderError, Option } from 'commander';
 
 import { about, formatAbout } from './commands/about';
@@ -4365,6 +4371,25 @@ function withoutVault(error: unknown, services: Services): unknown {
   return services.keeping.kind === 'device' ? new KeptOnThisComputerError('there is no account') : error;
 }
 
+/**
+ * A project not found, on an agent device, which holds its own projects only: refused naming the rule, exit 8
+ * (UC-70 AF-04, FR-CL-12). It cannot know whether the project exists, so it does not say it is not found.
+ */
+async function onAgentDevice(error: unknown, services: Services): Promise<unknown> {
+  if (!(error instanceof MosaicError) || error.code !== 'project-not-found') {
+    return error;
+  }
+  const { storage } = await services.chooseSecureStorage(() => undefined);
+  if (
+    storage === null ||
+    (await new VaultKeyStore(storage).load()) !== null ||
+    (await new AgentKeyStore(storage).load()) === null
+  ) {
+    return error;
+  }
+  return new AgentDeviceRefusedError(AGENT_NOT_ITS_PROJECT);
+}
+
 /** Runs the CLI on its arguments (without the executable and script) and answers its exit status. */
 export async function run(argv: readonly string[], { services, streams }: RunOptions): Promise<number> {
   const output = new Output(streams, wantsJson(argv));
@@ -4374,7 +4399,7 @@ export async function run(argv: readonly string[], { services, streams }: RunOpt
     return EXIT_CODES.ok;
   } catch (error) {
     if (!(error instanceof CommanderError)) {
-      return output.error(withoutVault(error, services));
+      return output.error(await onAgentDevice(withoutVault(error, services), services));
     }
     if (DONE.has(error.code) || (error.code === 'commander.help' && error.exitCode === 0)) {
       return EXIT_CODES.ok;

@@ -971,6 +971,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- An agent device naming a project it was not given, in any CLI command, by its key or in an issue's reference, is
+  refused naming the rule, exit 8 (`agent-device-refused`), without saying whether that project exists: it said the
+  project, or the issue, was not found, exit 2 (UC-70 AF-04).
 - The CLI takes an id by at least its first 8 characters (FR-CL-05): a shorter start is refused naming the rule, exit 2
   (`id-prefix-too-short`), where any start no other item shared was taken. Every kind of item is given this way,
   notes, drawings, attachments, folders, Trash entries and devices included, besides their path or name; a text that
