@@ -93,6 +93,13 @@ export const SERVER_MESSAGES = {
   currentDeviceCannotBeRemoved:
     "This is the device you are using. Sign it out instead: removing is for the account's other devices.",
   deviceNotFound: 'This account has no such device.',
+  sealedKeysInvalid: 'A sealed key is not one Mosaic makes, or is for a device that may not hold it.',
+  // UC-60: changing an agent device's projects.
+  agentDeviceCannotChangeProjects: "An agent device cannot change devices' projects. Use a full device.",
+  fullDeviceHasNoProjects: "A full device holds every project: only an agent device's projects change.",
+  agentLastProject: 'An agent device keeps at least one project: remove the device instead of taking its last project.',
+  projectKeyReplaced: "That project's key was replaced meanwhile. Nothing changed: read the device's projects again.",
+  projectsUnavailable: "The device's projects cannot be changed right now. Nothing changed. Try again later.",
 } as const;
 
 /** The registration's fields that the server can refuse, and the messages that name each one. */

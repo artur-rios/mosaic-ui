@@ -9,8 +9,15 @@ import {
   type KeysDue,
   type RemovedDevice,
   type RemovedSigner,
+  type TakenProject,
 } from '../../devices/devices';
-import { CurrentDeviceRemovalError, DeviceNotFoundError } from '../../devices/errors';
+import {
+  AgentLastProjectError,
+  CurrentDeviceRemovalError,
+  DeviceNotFoundError,
+  FullDeviceHasNoProjectsError,
+  ProjectKeyReplacedError,
+} from '../../devices/errors';
 import { MosaicError } from '../../errors';
 import { PairingFinishedError } from '../../pairing/errors';
 import { sameBytes, sha256Hex, toHex } from '../../encoding';
@@ -44,6 +51,7 @@ import type {
   KeyReplacementClaim,
   KeySeal,
   NewVault,
+  ProjectSeal,
   Remote,
   RemoteStorage,
   SealedContentKey,
@@ -776,7 +784,15 @@ export class FolderRemote implements Remote {
       const self = await this.self();
       const version = await this.versionNow();
       const held = self === null ? null : await this.readSealed(self.id);
-      return held ?? { vaultKeyVersion: version, vaultKey: null, contentKeys: [] };
+      const sealed = held ?? { vaultKeyVersion: version, vaultKey: null, contentKeys: [] };
+      if (self?.kind !== 'Agent') {
+        return sealed;
+      }
+      // An agent device's projects are what the signed device list says of it (UC-60): a full device changes them there.
+      const listed = (await this.readList(self))?.devices.find((device) => device.id === self.id);
+      return listed?.projects === undefined || listed.projects === null
+        ? sealed
+        : { ...sealed, projects: [...listed.projects] };
     });
   }
 
@@ -893,6 +909,121 @@ export class FolderRemote implements Remote {
           self,
         );
         return { deviceId, keysDue };
+      });
+    });
+  }
+
+  /**
+   * Gives the agent device `deviceId` projects (UC-60 step 2) under the lock: each key sealed into its `sealed/<device>`
+   * file, and the projects on its entry of the signed device list. Refused while another device holds the key
+   * replacement's claim, so it never races a replacement; nothing is claimed.
+   */
+  addAgentProjects(deviceId: string, seals: readonly ProjectSeal[]): Promise<void> {
+    return this.changeAgentProjects(deviceId, async (self, list, device) => {
+      const keys = await this.keyFiles();
+      const added: SealedContentKey[] = seals.map((seal) => {
+        const key = keys.find((each) => each.keyId === seal.contentKeyId);
+        if (key?.kind !== 'Project' || keys.some((other) => other.replaces === key.keyId)) {
+          throw new ProjectKeyReplacedError();
+        }
+        return { keyId: key.keyId, kind: key.kind, sealedKey: seal.sealedKey, replaces: key.replaces ?? null };
+      });
+      const held = await this.readSealed(deviceId);
+      await this.writeSealed(deviceId, {
+        vaultKeyVersion: await this.versionNow(),
+        vaultKey: held?.vaultKey ?? null,
+        contentKeys: mergeSealed(held?.contentKeys ?? [], added),
+      });
+      const projects = [...new Set([...(device.projects ?? []), ...added.map((key) => key.keyId)])].sort();
+      await this.writeList(withProjects(list, deviceId, projects), self);
+    });
+  }
+
+  /**
+   * Takes a project from the agent device `deviceId` (UC-60 step 3) under the lock: its key and those it replaced leave
+   * the device's entry of the signed device list and its `sealed/<device>` file, and the key is due to be replaced as a
+   * removed agent device's are (UC-59). Its last project is refused (AF-01), as is a key replaced meanwhile.
+   */
+  takeAgentProject(deviceId: string, keyId: string): Promise<TakenProject> {
+    return this.changeAgentProjects(deviceId, async (self, list, device) => {
+      const held = device.projects ?? [];
+      if (!held.includes(keyId)) {
+        return { deviceId, keyId, removed: false, keysDue: list.keysDue };
+      }
+      const keys = await this.keyFiles();
+      const current = (id: string) => keys.some((key) => key.keyId === id) && !keys.some((key) => key.replaces === id);
+      if (!current(keyId)) {
+        throw new ProjectKeyReplacedError();
+      }
+      const lineage = new Set([keyId]);
+      for (let key = keys.find((each) => each.keyId === keyId)?.replaces; key !== undefined;) {
+        lineage.add(key);
+        const replaced = key;
+        key = keys.find((each) => each.keyId === replaced)?.replaces;
+      }
+      if (!held.some((id) => !lineage.has(id) && current(id))) {
+        throw new AgentLastProjectError();
+      }
+      const sealed = await this.readSealed(deviceId);
+      if (sealed !== null) {
+        await this.writeSealed(deviceId, {
+          ...sealed,
+          contentKeys: sealed.contentKeys.filter((key) => !lineage.has(key.keyId)),
+        });
+      }
+      const keysDue: KeysDue = {
+        ...list.keysDue,
+        contentKeyIds: [...new Set([...list.keysDue.contentKeyIds, keyId])].sort(),
+      };
+      await this.writeList(
+        {
+          ...withProjects(
+            list,
+            deviceId,
+            held.filter((id) => !lineage.has(id)),
+          ),
+          keysDue,
+        },
+        self,
+      );
+      return { deviceId, keyId, removed: true, keysDue };
+    });
+  }
+
+  /**
+   * Changes an agent device's projects (UC-60) under the lock, as a full device holding the vault key, while no other
+   * device holds the key replacement's claim.
+   */
+  private changeAgentProjects<T>(
+    deviceId: string,
+    change: (
+      self: FolderSelf & { vaultKey: Uint8Array },
+      list: FolderDeviceList,
+      device: FolderDeviceList['devices'][number],
+    ) => Promise<T>,
+  ): Promise<T> {
+    return guard(async () => {
+      await this.checked();
+      const self = await this.self();
+      if (self?.kind !== 'Full' || self.vaultKey === null) {
+        throw new AgentDeviceRefusedError(SERVER_MESSAGES.agentDeviceCannotChangeProjects);
+      }
+      const full = self as FolderSelf & { vaultKey: Uint8Array };
+      return this.lock.hold(async () => {
+        await this.refuseMoved();
+        const claim = await this.readClaim();
+        if (claim !== null && claim.deviceId !== full.id && claim.expiresAt > this.clock.now()) {
+          throw new KeyReplacementHeldError(claim);
+        }
+        const list = (await this.readList(full)) ?? emptyList();
+        const device = list.devices.find((each) => each.id === deviceId);
+        if (device === undefined) {
+          throw new DeviceNotFoundError();
+        }
+        if (device.kind !== 'Agent') {
+          throw new FullDeviceHasNoProjectsError();
+        }
+        return change(full, list, device);
       });
     });
   }
@@ -1330,6 +1461,14 @@ export class FolderRemote implements Remote {
 function withSuccessors(projects: readonly string[], successors: readonly WrappedContentKey[]): string[] {
   const added = successors.filter((key) => key.replaces !== undefined && projects.includes(key.replaces));
   return [...new Set([...projects, ...added.map((key) => key.keyId)])].sort();
+}
+
+/** `list` with the agent device `deviceId`'s projects `projects` (UC-60). */
+function withProjects(list: FolderDeviceList, deviceId: string, projects: string[]): FolderDeviceList {
+  return {
+    ...list,
+    devices: list.devices.map((device) => (device.id === deviceId ? { ...device, projects } : device)),
+  };
 }
 
 /** The sealed keys `held`, each of `added` in place of one with its identifier. */

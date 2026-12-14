@@ -126,6 +126,17 @@ export interface RemovedDevice {
   keysDue: KeysDue;
 }
 
+/**
+ * A project taken from an agent device (UC-60 step 3): its key, now due to be replaced, and the keys due; `removed` false
+ * when the device no longer held it, nothing changing.
+ */
+export interface TakenProject {
+  deviceId: string;
+  keyId: string;
+  removed: boolean;
+  keysDue: KeysDue;
+}
+
 /** The device asking, as the list marks it; null when the list does not hold it (its session just ended). */
 export function currentDevice(list: DeviceList): AccountDevice | null {
   return list.devices.find((device) => device.current) ?? null;

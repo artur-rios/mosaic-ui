@@ -380,8 +380,12 @@ export class ProjectContentKeys implements ContentKeySync {
   }
 
   /**
-   * An agent device's keys (UC-59 step 6): the successors of its projects' keys a key replacement sealed to it, added to
-   * those it holds; answers its keys now. Null on a device holding no keys.
+   * An agent device's keys (UC-59 step 6, UC-60): the keys sealed to it it lacks, added to those it holds, and the keys of
+   * the projects taken from it forgotten; answers its keys now. A key sealed to it that replaces none it holds is a
+   * project it was given: its feed is read whole again (`catchingUp`). A key it holds is lost only when the remote no
+   * longer names it among its projects and it holds no successor of it: a key a replacement replaced stays while its
+   * successor is held, and the changes under it go up under the successor. Everything changes in one save. Null on a
+   * device holding no keys.
    */
   private async pullSealed(remote: Remote, storage: SecureStorage): Promise<ContentKeyRing | null> {
     const store = new AgentKeyStore(storage);
@@ -391,10 +395,12 @@ export class ProjectContentKeys implements ContentKeySync {
     }
     const contentKeys = new Map(agent.contentKeys);
     const successors = new Map(agent.successors ?? []);
+    let catchingUp = agent.catchingUp === true;
     const sealed = await remote.sealedKeys();
     const device = await loadOrCreateDeviceKeys(storage);
     // Every key sealed to this device is one of its projects' (UC-59 step 3): a successor of a key it holds, or of one
-    // retired since, when it missed a replacement while offline (its seal names no key it holds any more).
+    // retired since, when it missed a replacement while offline (its seal names no key it holds any more); or the key of
+    // a project it was given (UC-60).
     for (const key of sealed.contentKeys) {
       if (contentKeys.has(key.keyId)) {
         continue;
@@ -406,15 +412,75 @@ export class ProjectContentKeys implements ContentKeySync {
       ).catch(() => null);
       if (opened !== null) {
         contentKeys.set(key.keyId, opened);
-        if (key.replaces !== null) {
+        if (key.replaces !== null && agent.contentKeys.has(key.replaces)) {
           successors.set(key.replaces, key.keyId);
+        } else {
+          catchingUp = true;
+          if (key.replaces !== null) {
+            successors.set(key.replaces, key.keyId);
+          }
         }
       }
     }
-    if (contentKeys.size !== agent.contentKeys.size) {
-      await store.save({ contentKeys, successors });
+    // A project given back before its items were dropped is held again: its key, sealed anew, is no longer lost.
+    const lost = new Set((agent.lost ?? []).filter((keyId) => !contentKeys.has(keyId)));
+    if (sealed.projects !== undefined) {
+      for (const keyId of lostKeys(contentKeys, successors, new Set(sealed.projects))) {
+        lost.add(keyId);
+      }
     }
-    return { keys: contentKeys, personalKeyId: null, successors };
+    // Never every key: a device with none left is no longer one of the vault's, which its session says (UC-14).
+    const kept = new Map([...contentKeys].filter(([keyId]) => !lost.has(keyId)));
+    if (kept.size === 0) {
+      return { keys: contentKeys, personalKeyId: null, successors, ...(catchingUp ? { catchingUp } : {}) };
+    }
+    for (const keyId of lost) {
+      successors.delete(keyId);
+    }
+    const next = {
+      contentKeys: kept,
+      successors,
+      ...(catchingUp ? { catchingUp } : {}),
+      ...(lost.size === 0 ? {} : { lost: [...lost].sort() }),
+    };
+    if (
+      kept.size !== agent.contentKeys.size ||
+      [...kept.keys()].some((keyId) => !agent.contentKeys.has(keyId)) ||
+      catchingUp !== (agent.catchingUp === true) ||
+      lost.size !== (agent.lost?.length ?? 0)
+    ) {
+      await store.save(next);
+    }
+    return {
+      keys: kept,
+      personalKeyId: null,
+      successors,
+      ...(catchingUp ? { catchingUp } : {}),
+      ...(lost.size === 0 ? {} : { lost: [...lost].sort() }),
+    };
+  }
+
+  /** An agent device read its feed whole after it was given a project (UC-60): the mark goes, its keys staying. */
+  caughtUp(): Promise<void> {
+    return this.serialized(async () => {
+      const store = new AgentKeyStore(await this.options.storage());
+      const agent = await store.load();
+      if (agent?.catchingUp === true) {
+        await store.save({ ...agent, catchingUp: false });
+      }
+    });
+  }
+
+  /** An agent device dropped the items under `keyIds`, of projects taken from it (UC-60): they are no longer named. */
+  forgetLost(keyIds: readonly string[]): Promise<void> {
+    return this.serialized(async () => {
+      const store = new AgentKeyStore(await this.options.storage());
+      const agent = await store.load();
+      if (agent?.lost === undefined) {
+        return;
+      }
+      await store.save({ ...agent, lost: agent.lost.filter((keyId) => !keyIds.includes(keyId)) });
+    });
   }
 
   /**
@@ -456,6 +522,33 @@ export class ProjectContentKeys implements ContentKeySync {
     this.chain = next.catch(() => undefined);
     return next;
   }
+}
+
+/**
+ * The keys of `held` an agent device lost (UC-60 step 5): neither among `projects`, the remote's, nor replaced by a key it
+ * keeps, a successor's successors followed.
+ */
+export function lostKeys(
+  held: ReadonlyMap<string, Uint8Array>,
+  successors: ReadonlyMap<string, string>,
+  projects: ReadonlySet<string>,
+): string[] {
+  const lost = new Set<string>();
+  for (let more = true; more;) {
+    more = false;
+    for (const keyId of held.keys()) {
+      if (lost.has(keyId) || projects.has(keyId)) {
+        continue;
+      }
+      const next = successors.get(keyId);
+      if (next !== undefined && held.has(next) && !lost.has(next)) {
+        continue;
+      }
+      lost.add(keyId);
+      more = true;
+    }
+  }
+  return [...lost].sort();
 }
 
 /** Whether `next` holds other keys than `held`: a key added or forgotten, a successor, or a new vault key. */

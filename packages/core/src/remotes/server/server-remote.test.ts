@@ -822,3 +822,104 @@ describe('ServerRemote replacing keys (UC-59)', () => {
     expect(version).toBe(2);
   });
 });
+
+describe("ServerRemote changing an agent device's projects (UC-60)", () => {
+  const due = { vaultKey: false, contentKeyIds: ['k1'], retiringKeyIds: [], claim: null };
+
+  it('given projects to give, when given, then puts their keys sealed to /api/devices/{id}/keys', async () => {
+    // Arrange
+    const { remote, sent } = replying(200, { data: { deviceId: 'd2', sealed: 1 }, messages: [], success: true });
+
+    // Act
+    await remote.addAgentProjects('d2', [{ contentKeyId: 'k2', sealedKey: new Uint8Array([4]) }]);
+
+    // Assert
+    expect(sent[0]).toMatchObject({
+      method: 'PUT',
+      url: 'https://mosaic-api.example.net/api/devices/d2/keys',
+      body: { keys: [{ contentKeyId: 'k2', sealedKey: 'BA==' }] },
+    });
+  });
+
+  it('given a project of the device, when taken, then deletes its key there and answers the keys due', async () => {
+    // Arrange
+    const { remote, sent } = replying(200, {
+      data: { deviceId: 'd2', keyId: 'k1', removed: true, keyReplacement: due },
+      messages: [],
+      success: true,
+    });
+
+    // Act
+    const taken = await remote.takeAgentProject('d2', 'k1');
+
+    // Assert
+    expect(sent[0]).toMatchObject({ method: 'DELETE', url: 'https://mosaic-api.example.net/api/devices/d2/keys/k1' });
+    expect(taken).toEqual({
+      deviceId: 'd2',
+      keyId: 'k1',
+      removed: true,
+      keysDue: { vaultKey: false, contentKeyIds: ['k1'], retiringKeyIds: [], claim: null },
+    });
+  });
+
+  it.each([
+    [409, SERVER_MESSAGES.agentLastProject, 'agent-last-project'],
+    [409, SERVER_MESSAGES.projectKeyReplaced, 'project-key-replaced'],
+    [404, SERVER_MESSAGES.contentKeyNotFound, 'project-key-replaced'],
+    [404, SERVER_MESSAGES.deviceNotFound, 'device-not-found'],
+    [400, SERVER_MESSAGES.fullDeviceHasNoProjects, 'full-device-has-no-projects'],
+    [403, SERVER_MESSAGES.agentDeviceCannotChangeProjects, 'agent-device-refused'],
+  ])(
+    'given the server refusing with %i "%s", when a project is taken, then fails as %s',
+    async (status, message, code) => {
+      // Arrange
+      const { remote } = replying(status, refused(message));
+
+      // Act
+      const act = remote.takeAgentProject('d2', 'k1');
+
+      // Assert
+      await expect(act).rejects.toMatchObject({ code });
+    },
+  );
+
+  it('given a key replaced meanwhile, when a project is given, then fails as replaced', async () => {
+    // Arrange
+    const { remote } = replying(400, refused(SERVER_MESSAGES.sealedKeysInvalid));
+
+    // Act
+    const act = remote.addAgentProjects('d2', [{ contentKeyId: 'k2', sealedKey: new Uint8Array([4]) }]);
+
+    // Assert
+    await expect(act).rejects.toMatchObject({ code: 'project-key-replaced' });
+  });
+
+  it('given another device replacing the keys, when a project is given, then fails naming the claim', async () => {
+    // Arrange
+    const { remote } = replying(409, refused(SERVER_MESSAGES.keyReplacementHeldElsewhere));
+
+    // Act
+    const act = remote.addAgentProjects('d2', [{ contentKeyId: 'k2', sealedKey: new Uint8Array([4]) }]);
+
+    // Assert
+    await expect(act).rejects.toMatchObject({ code: 'key-replacement-held' });
+  });
+
+  it("given an agent device's keys, when read, then its projects are the keys sealed to it", async () => {
+    // Arrange
+    const { remote } = replying(200, {
+      data: {
+        vaultKeyVersion: 1,
+        sealedKeys: [{ kind: 'ContentKey', contentKeyId: 'k2', contentKeyKind: 'Project', sealedKey: 'Ag==' }],
+      },
+      messages: [],
+      success: true,
+    });
+
+    // Act
+    const sealed = await remote.sealedKeys();
+
+    // Assert
+    expect(sealed.projects).toEqual(['k2']);
+  });
+});

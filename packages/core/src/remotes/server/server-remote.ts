@@ -1,5 +1,11 @@
-import type { DeviceList, RemovedDevice } from '../../devices/devices';
-import { parseDeviceList, parseRemovedDevice, translateDeviceRefusal } from '../../devices/server-devices';
+import type { DeviceList, RemovedDevice, TakenProject } from '../../devices/devices';
+import { ProjectKeyReplacedError } from '../../devices/errors';
+import {
+  parseDeviceList,
+  parseRemovedDevice,
+  parseTakenProject,
+  translateDeviceRefusal,
+} from '../../devices/server-devices';
 import { DEFAULT_RETRY_AFTER_SECONDS } from '../../accounts/accounts-client';
 import { AgentDeviceRefusedError, TooManyAttemptsError } from '../../accounts/errors';
 import { SERVER_MESSAGES } from '../../accounts/server-messages';
@@ -34,7 +40,9 @@ import {
   type ItemUpload,
   type KeyReplacementClaim,
   type KeySeal,
+  KEY_REPLACEMENT_CLAIM_MS,
   type NewVault,
+  type ProjectSeal,
   type Remote,
   type SealedToDevice,
   type VaultKeyReplacement,
@@ -292,6 +300,11 @@ function parseSealedToDevice(json: unknown): SealedToDevice {
       sealedKey: bytes(grant.sealedKey),
       replaces: typeof grant.replaces === 'string' ? grant.replaces : null,
     });
+  }
+  // The server's grants are the device's keys (UC-60): an agent device, which holds no vault key, has the projects whose
+  // keys are sealed to it, and no other.
+  if (result.vaultKey === null) {
+    result.projects = result.contentKeys.map((key) => key.keyId);
   }
   return result;
 }
@@ -717,6 +730,63 @@ export class ServerRemote implements Remote {
     } catch (error) {
       throw translateDeviceRefusal(error);
     }
+  }
+
+  /**
+   * `PUT /api/devices/{id}/keys` (UC-60 step 2): gives an agent device projects, their keys sealed to it, with no claim.
+   * 409 is KeyReplacementHeldError while another device replaces the keys, 400 for a key replaced meanwhile
+   * ProjectKeyReplacedError, 404 DeviceNotFoundError, 403 AgentDeviceRefusedError.
+   */
+  async addAgentProjects(deviceId: string, seals: readonly ProjectSeal[]): Promise<void> {
+    try {
+      await this.client.request('PUT', `api/devices/${encodeURIComponent(deviceId)}/keys`, {
+        body: { keys: seals.map((seal) => ({ contentKeyId: seal.contentKeyId, sealedKey: toBase64(seal.sealedKey) })) },
+        parse: () => undefined,
+      });
+    } catch (error) {
+      throw await this.projectRefusal(error);
+    }
+  }
+
+  /**
+   * `DELETE /api/devices/{id}/keys/{keyId}` (UC-60 step 3): takes a project from an agent device; answers the keys due.
+   * 409 is AgentLastProjectError for its last project (AF-01), ProjectKeyReplacedError for a key replaced meanwhile,
+   * KeyReplacementHeldError while another device replaces the keys; 404 DeviceNotFoundError, 403 AgentDeviceRefusedError.
+   */
+  async takeAgentProject(deviceId: string, keyId: string): Promise<TakenProject> {
+    try {
+      return await this.client.request(
+        'DELETE',
+        `api/devices/${encodeURIComponent(deviceId)}/keys/${encodeURIComponent(keyId)}`,
+        { parse: parseTakenProject },
+      );
+    } catch (error) {
+      throw await this.projectRefusal(error);
+    }
+  }
+
+  /** A refusal of a change to an agent device's projects (UC-60), the claim another device holds read to name it. */
+  private async projectRefusal(error: unknown): Promise<unknown> {
+    if (
+      error instanceof RemoteRefusedError &&
+      error.status === 409 &&
+      error.serverErrors.includes(SERVER_MESSAGES.keyReplacementHeldElsewhere)
+    ) {
+      const claim = await this.listDevices()
+        .then((list) => list.keysDue?.claim ?? null)
+        .catch(() => null);
+      return new KeyReplacementHeldError(
+        claim ?? { deviceId: '', deviceName: null, expiresAt: new Date(Date.now() + KEY_REPLACEMENT_CLAIM_MS) },
+      );
+    }
+    if (
+      error instanceof RemoteRefusedError &&
+      error.status === 400 &&
+      error.serverErrors.includes(SERVER_MESSAGES.sealedKeysInvalid)
+    ) {
+      return new ProjectKeyReplacedError();
+    }
+    return translateDeviceRefusal(error);
   }
 
   /** `GET /api/vault/move` (UC-55 step 5): where the vault was moved; null while it was not (404). */
