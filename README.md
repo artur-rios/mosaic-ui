@@ -35,6 +35,17 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   `VITE_GOOGLE_DESKTOP_CLIENT_SECRET` are the "Desktop app" client of the Windows and Linux apps and the CLI, which
   sign in in the system browser through a loopback redirect. Where a platform's client is not set, the app does not
   offer Google. The server's Heimdall must accept both clients' ID tokens (`HEIMDALL_GOOGLE_CLIENT_IDS`).
+- Syncing through Dropbox needs Mosaic's Dropbox app: `VITE_DROPBOX_APP_KEY` is its app key (an "App folder" app, so
+  Dropbox gives Mosaic `Apps/Mosaic` and nothing else; PKCE, so there is no app secret). A build without it shows
+  Dropbox as "not configured in this build" everywhere and builds as before. Register every redirect URI the clients
+  use in the app's settings on Dropbox's App Console: each web origin's `/dropbox/callback` (for example
+  `https://mosaic.example.org/dropbox/callback`, and `http://localhost:1420/dropbox/callback` for `npm run dev`), and
+  `http://127.0.0.1:53917/`, the fixed loopback port the Windows, Linux and Android apps listen on while Dropbox's page
+  is open in the system browser. The CLI uses no redirect: it prints the address and takes the code Dropbox shows.
+  `VITE_DROPBOX_TEST_API_URL` is for test builds only: Dropbox's API hosts are then reached at that address (`/api`,
+  `/content`, `/notify`), the end-to-end suite's fake of Dropbox. It is honoured only when it is an `http://` address
+  on `127.0.0.1` or `localhost`, with no path; anything else is ignored, so a misconfigured build never sends tokens
+  elsewhere.
 - `npx tauri dev` also needs Rust (the release `apps/app/src-tauri/rust-toolchain.toml` pins; rustup installs it) and,
   on Linux, WebKitGTK and its development files
   ([Tauri's prerequisites](https://v2.tauri.app/start/prerequisites/): `libwebkit2gtk-4.1-dev`,
@@ -342,8 +353,8 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   deletion; an agent device reads its projects' history and is refused undoing (exit 8, AF-04).
 - Choosing where to keep the data (UC-54, FR-VK-06, FR-VK-23): a device that opens with no vault asks first, as a radio
   group, where to keep the data: on this device only, a folder on this computer (Windows and Linux), Dropbox, OneDrive,
-  or a Mosaic server. Dropbox and OneDrive are listed, each saying it comes later (UC-57, UC-58); the folder is UC-56's
-  (below). A
+  or a Mosaic server. OneDrive is listed, saying it comes later (UC-58); the folder is UC-56's and Dropbox UC-57's
+  (below), Dropbox saying "not configured in this build" in a build without its app key. A
   server's address, the configured one by default, is checked first: one that does not answer, or not as Mosaic
   (`/api/about` with its version), is said and the question stays open (AF-03); one that does goes on to sign in or
   register (UC-01 to UC-03), and an invitation's or a reset link opened first opens once answered. The web version shows
@@ -359,19 +370,19 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   folder picked through the Storage Access Framework. A device signed in, or holding a vault's keys, from before keeps
   them through the build's server and is never asked. The settings show where the data is kept and the vault folder,
   and changing it moves the vault (UC-55, below). In the CLI, `mosaic init` asks the same (the CLI keeps its own data
-  folder, so there is no folder to pick), or takes `--keep device|folder|server` with `--folder <path>` or
+  folder, so there is no folder to pick), or takes `--keep device|folder|dropbox|server` with `--folder <path>` or
   `--server <url>` and `--no-input`, and
   keeps the answer in `keeping.json` in the data folder; a server answer names `mosaic sign-in` and `mosaic pair`, a
   device answer makes the vault there. Another command run with no vault and no answer says to run `mosaic init`, exit
   9 (`no-vault`); with the vault kept on the computer, `mosaic sync`, `sign-in`, `pair` and the commands that need an
-  account say why not, exit 3 (`kept-on-device`), and with the vault synced through a folder the commands that need an
-  account or a server do (exit 3, `kept-in-folder`). Signing in or pairing with nothing answered keeps that server as the
+  account say why not, exit 3 (`kept-on-device`), and with the vault synced through a folder or Dropbox the commands
+  that need an account or a server do (exit 3, `kept-in-folder`, `kept-in-dropbox`). Signing in or pairing with nothing answered keeps that server as the
   answer.
 - Moving the vault to another remote (UC-55): Settings › Where the data is kept › Change where the data is kept, on an
   unlocked full device that is online (an agent device never moves the vault), and `mosaic move` in the CLI. A vault
-  kept on the device moves to a Mosaic server or a folder on this computer (Windows and Linux, UC-56), a vault on a
-  server or in a folder moves to a server, a folder or this device alone; Dropbox and OneDrive are listed and come later
-  (UC-57, UC-58). The server is checked first (`/api/about`),
+  kept on the device moves to a Mosaic server, a folder on this computer (Windows and Linux, UC-56) or Dropbox (UC-57),
+  a vault on a server, in a folder or in Dropbox moves to a server, a folder, Dropbox or this device alone; OneDrive is
+  listed and comes later (UC-58). The server is checked first (`/api/about`),
   then signed in to, or registered on with an invitation, and an account that already holds a vault is refused before
   anything is sent (AF-01); so is a vault larger than the account's quota or holding an item past its item limit, with
   the shortfall in MB or GB (AF-03). The keys go there as they are, nothing encrypted again: from a server, its
@@ -444,6 +455,34 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   held before and after it, nothing failing midway. Deleting an item removes all its files, the Trash's items past 30
   days are purged once a day by the first full device to sync, and the history's pruning (UC-69) works there too. A
   folder works as a move's source and target (UC-55), and the move is recorded in it.
+- Syncing through Dropbox (UC-57, FR-RM-03, FR-RM-04): the web version, the Windows, Linux and Android apps and the
+  CLI. The first-open question's Dropbox, Settings › Where the data is kept › Change where the data is kept, `mosaic init
+--keep dropbox` and `mosaic move --keep dropbox` connect Dropbox first, with OAuth 2.0 and PKCE, offline access (a
+  refresh token) and the app-folder scope only: the web version goes to Dropbox's page and comes back to
+  `/dropbox/callback`; the installed apps open it in the system browser and take the code on `127.0.0.1:53917` (a port
+  already in use fails the connection, naming it); the CLI prints the address and takes the code Dropbox shows, at a
+  terminal or with `--code`/`--dropbox-code`. The tokens are kept in secure storage only, never in the database or the
+  vault. In Mosaic's app folder, the vault has the folder remote's layout (layout 1: `items/<n>-<128 random bits>`,
+  `keys/`, `vault/`, `pairing/`), encrypted, so the same code runs over it: an empty app folder gets a new vault, one
+  holding a vault is joined with the passphrase or by pairing through it (an agent device warned it reaches every file
+  there, FR-RM-06), and devices, removal, the Trash's purge and moves work as through a folder.
+  How FR-SY-24 holds on Dropbox: every write first takes the folder remote's lock, `vault/lock`, created with Dropbox's
+  `add` mode, which fails when the file exists, so exactly one writer holds it (stale after 30 seconds); under the lock
+  the writer lists the item's revisions and checks its base is still the latest, and only then uploads the new
+  revision, a new file, again with `add`. A file is never overwritten: Mosaic never uses `mode: update` (Dropbox's
+  compare-and-swap on a file's revision), because layout 1 never changes a file in place, so there is no file revision
+  to compare, and the conflict a stale base means is the item's, which the listing under the lock decides for every
+  client and remote alike. The app listens to the app folder's change feed (`list_folder/longpoll`), so a change
+  reaches the other devices in under 5 seconds; the CLI syncs at each command. When Dropbox limits the requests or asks
+  to back off, Mosaic waits at least as long as it asked, every request of the device paused, and the header says
+  "Sync delayed" with when it goes on (AF-02; `mosaic sync` exits 6, `drive-rate-limited`). An expired access token is
+  refreshed silently; a refresh Dropbox refuses (the access revoked) asks to connect Dropbox again in the settings or
+  with `mosaic dropbox connect`, the changes queued (AF-03; exit 7, `drive-signed-out`). Settings › Disconnect Dropbox
+  and `mosaic dropbox disconnect` revoke the token when Dropbox answers and forget it in any case; the vault stays on
+  the device, unsynced, until Dropbox is connected again (AF-04; exit 7, `drive-not-connected`). A full Dropbox says so,
+  the changes queued (AF-05; exit 8, `drive-full`). Dropbox is a move's source and target (UC-55), and a device follows a
+  move into Dropbox after connecting it. The tests never reach Dropbox: the core's fake (`FakeDropbox`) answers its
+  HTTP API, and the end-to-end suite serves it on `127.0.0.1:4182` to a build made with `VITE_DROPBOX_TEST_API_URL`.
 - Picking up outside changes (UC-17, FR-SY-17, BR-13): other apps (Obsidian, a text editor, a file manager, a sync
   client) may change the vault folder of the Windows, Linux and Android apps. The app compares the folder with its
   index when it starts on an open vault, when the vault is unlocked, when it comes back to the foreground (the window's
@@ -722,6 +761,11 @@ mosaic account close
 mosaic vault unlock
 printf %s "$PASSPHRASE" | mosaic vault unlock --json --no-input --passphrase-stdin
 printf %s "$PASSPHRASE" | mosaic init --keep folder --folder ~/Sync/Mosaic --passphrase-stdin --yes --no-input
+mosaic init --keep dropbox
+printf %s "$PASSPHRASE" | mosaic init --keep dropbox --dropbox-code "$CODE" --passphrase-stdin --yes --no-input
+mosaic dropbox connect
+mosaic dropbox connect --code "$CODE" --json --no-input
+mosaic dropbox disconnect
 mosaic vault change-passphrase
 printf '%s\n%s\n' "$CURRENT" "$NEW" | mosaic vault change-passphrase --json --no-input --passphrase-stdin
 mosaic vault recover
@@ -736,6 +780,7 @@ mosaic move --keep server --server https://mosaic.example.org --email ada@exampl
 printf '%s\n%s\n' "$PASSWORD" "$PASSPHRASE" | mosaic move --keep server --server https://mosaic.example.org --email ada@example.com --password-stdin --passphrase-stdin --yes --json --no-input
 mosaic move --keep device --yes
 mosaic move --keep folder --folder ~/Sync/Mosaic --yes
+mosaic move --keep dropbox --yes
 mosaic move status
 mosaic move cancel --yes
 mosaic move follow --email ada@example.com
@@ -900,9 +945,10 @@ is asked once (`--json`: `{"unlocked":true,"alreadyUnlocked":false}`, `"alreadyU
 held them and asked nothing). A wrong passphrase exits 8 (`vault-secret-wrong`), and so does an account without a vault
 (`vault-not-found`): create it in the app first, or, if you forgot the passphrase, run `mosaic vault recover`. The CLI
 never creates a vault of an account. It makes or wraps a vault's keys in three cases only: UC-54's vault kept on the
-computer, moving a vault it keeps on the computer to a server or a folder (`mosaic move`, UC-55), which wraps its
-existing keys with a new passphrase and recovery key, and a new vault in an empty folder (`mosaic init --keep folder`,
-UC-56), since a folder remote is offered to the CLI on its own: no app may be there to create it first.
+computer, moving a vault it keeps on the computer to a server, a folder or Dropbox (`mosaic move`, UC-55), which wraps
+its existing keys with a new passphrase and recovery key, and a new vault in an empty folder or app folder (`mosaic
+init --keep folder`, UC-56, `--keep dropbox`, UC-57), since a folder or Dropbox is offered to the CLI on its own: no
+app may be there to create it first.
 
 `mosaic init --keep folder --folder <path>` syncs the vault through a folder on this computer (UC-56): the path is
 resolved (links followed), and refused when it is the CLI's vault folder, inside it or holding it (exit 2,
@@ -915,9 +961,26 @@ unlock` and `mosaic pair` next. The CLI syncs at each command; a folder that can
 `mosaic device remove` work through the folder, and `mosaic device add` warns about an agent device's reach
 (`agent-reach`). A device list whose signature does not hold exits 8 (`remote-device-list-untrusted`).
 
+`mosaic init --keep dropbox` syncs the vault through Mosaic's own folder in your Dropbox (UC-57). Dropbox is connected
+first: the CLI prints the address to open (the `dropbox-connect` warning, on stderr), and at a terminal asks for the
+code Dropbox shows once you allow Mosaic; without one (`--no-input`), it answers the address (`--json`:
+`{"keeping","next","url"}`) and keeps nothing, and `mosaic init --keep dropbox --dropbox-code <code>` finishes, the
+PKCE verifier waiting in the keychain in between. Then, as for a folder, an empty app folder gets a new vault (the
+passphrase twice or `--passphrase-stdin`, the recovery key printed once, `--yes`), and one holding a vault names
+`mosaic vault unlock` and `mosaic pair` next. The tokens stay in the keychain or the key file. `mosaic dropbox connect`
+connects Dropbox again after an expired or revoked access (`--code <code>` with the code, `--json`:
+`{"connected","url","next"}`); `mosaic dropbox disconnect` revokes the access when Dropbox answers and forgets it here in
+any case (`--json`: `{"revoked"}`), the vault staying on this computer, unsynced. The CLI syncs at each command:
+Dropbox limiting the requests exits 6 (`drive-rate-limited`, with when to try again), an access refused or not
+connected exits 7 (`drive-signed-out`, `drive-not-connected`), a full Dropbox exits 8 (`drive-full`), the changes
+waiting in each case. A build without a Dropbox app key exits 3 (`dropbox-not-configured`); a code Dropbox does not
+accept exits 8 (`dropbox-sign-in-failed`).
+
 `mosaic move` moves the vault (UC-55): `--keep server --server <url>` to a Mosaic server, `--keep folder --folder
 <path>` to an empty folder on this computer (UC-56), from this computer, the server or the folder it uses, or `--keep
-device` from that server or folder to this computer alone; `dropbox` and `onedrive` exit 3.
+device` from that server or folder to this computer alone, and `--keep dropbox` to Dropbox (UC-57), connected first as
+for `mosaic init` (`--dropbox-code <code>`; without a terminal and a code, exit 2, `dropbox-code-needed`); `onedrive`
+exits 3.
 It checks the server, signs in there (`--email`, the password asked without echo or read from standard input with
 `--password-stdin`, `--code` or `--recovery-code` when the account asks), and, for a vault kept on this computer, asks
 for a new vault passphrase twice, or reads it with `--passphrase-stdin` (with `--password-stdin` too, the password is
@@ -929,7 +992,7 @@ progress on stderr as "n of m", and prints the recovery key once, to stdout only
 agent device is refused. Stopped midway, `mosaic move` to the same server goes on from where it was; `mosaic move
 status` shows a move under way and a move found, and `mosaic move cancel` says what stays on the new server. Another
 CLI of the vault finds the move at its next sync, which exits 10 (`vault-moved`) naming where the vault went;
-`mosaic move follow` signs in there and joins it (with the keys it holds when they open it there, else unlocked with
+`mosaic move follow` signs in there, or connects Dropbox (`--dropbox-code <code>`), and joins it (with the keys it holds when they open it there, else unlocked with
 `--passphrase-stdin` or later with `mosaic vault unlock`, `mosaic vault recover` or `mosaic pair`), and, moved to
 another device, `--keep-copy` keeps a copy on this computer alone and `--remove --yes` removes it.
 

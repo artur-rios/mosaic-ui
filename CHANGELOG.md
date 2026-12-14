@@ -929,8 +929,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   a folder. The CLI's exit statuses: 3 (`kept-in-folder`) for a command that needs an account, 2
   (`remote-folder-overlaps-vault`), 8 (`remote-folder-not-empty`, `remote-device-list-untrusted`) and 6
   (`remote-folder-locked`).
+- Syncing through Dropbox (UC-57): the web version, the Windows, Linux and Android apps and the CLI keep the vault,
+  encrypted, in Mosaic's own folder in your Dropbox, with no Mosaic account: chosen at first open
+  (`mosaic init --keep dropbox`) or moved there (Settings › Where the data is kept, `mosaic move --keep dropbox`).
+  Dropbox is connected with OAuth and PKCE in the browser (the web version through `/dropbox/callback`, the installed
+  apps through the system browser and `http://127.0.0.1:53917/`), and in the CLI by pasting the code Dropbox shows;
+  the tokens stay in secure storage. The vault is laid out as in a folder, every write under a lock created with
+  Dropbox's `add` mode and every revision a new file, so concurrent writers never lose a change. Changes reach the
+  other devices in under 5 seconds through Dropbox's change feed; the CLI syncs at each command. Devices join with the
+  passphrase or by pairing; Dropbox is a move's source and target. A rate limit shows "Sync delayed" and waits as long
+  as Dropbox asks; an expired access is refreshed silently, a revoked one asks to connect Dropbox again; Settings ›
+  Disconnect Dropbox and `mosaic dropbox disconnect` revoke the access and keep the vault on the device; a full
+  Dropbox says so. Changes wait on the device in each case. The CLI's exit statuses: 6 (`drive-rate-limited`), 7
+  (`drive-signed-out`, `drive-not-connected`), 8 (`drive-full`, `dropbox-sign-in-failed`), 3
+  (`dropbox-not-configured`, `kept-in-dropbox`) and 2 (`dropbox-code-needed`). Builds name Mosaic's Dropbox app with
+  `VITE_DROPBOX_APP_KEY`; without it, Dropbox says it is not configured in this build.
 
 ### Changed
+
+- The first-open question, the move and `mosaic init` and `mosaic move` offer Dropbox, where they said it came later
+  (UC-57).
 
 - Settings › Where the data is kept offers changing it, which moves the vault (UC-55), where it said it came later;
   the CLI's messages for a vault kept on the computer name `mosaic move`.
