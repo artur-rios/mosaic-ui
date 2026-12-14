@@ -358,6 +358,7 @@ describe.each<Backend>(['server', 'folder', 'dropbox'])('KeyReplacer on a %s (UC
       countUnderKeys: (ids: ReadonlySet<string>) => laptop.engine.countUnderKeys(ids),
       rekeyReplaced: (successors: ReadonlyMap<string, string>, limit: number) =>
         laptop.engine.rekeyReplaced(successors, limit),
+      supersedeRejected: (successors: ReadonlyMap<string, string>) => laptop.engine.supersedeRejected(successors),
     } as unknown as WorldDevice['engine'];
     const first = replacerOf(laptop, watched.remote, quitting);
     const prepared = await first.prepare(PASSPHRASE);
@@ -410,6 +411,7 @@ describe.each<Backend>(['server', 'folder', 'dropbox'])('KeyReplacer on a %s (UC
       countUnderKeys: (ids: ReadonlySet<string>) => laptop.engine.countUnderKeys(ids),
       rekeyReplaced: (successors: ReadonlyMap<string, string>, limit: number) =>
         laptop.engine.rekeyReplaced(successors, limit),
+      supersedeRejected: (successors: ReadonlyMap<string, string>) => laptop.engine.supersedeRejected(successors),
     } as unknown as WorldDevice['engine'];
     const paused = replacerOf(laptop, laptop.remote, offline);
     await expect((await paused.prepare(PASSPHRASE)).confirm()).rejects.toThrow(KeyReplacementPausedError);
@@ -447,6 +449,7 @@ describe.each<Backend>(['server', 'folder', 'dropbox'])('KeyReplacer on a %s (UC
       countUnderKeys: (ids: ReadonlySet<string>) => laptop.engine.countUnderKeys(ids),
       rekeyReplaced: (successors: ReadonlyMap<string, string>, limit: number) =>
         laptop.engine.rekeyReplaced(successors, limit),
+      supersedeRejected: (successors: ReadonlyMap<string, string>) => laptop.engine.supersedeRejected(successors),
     } as unknown as WorldDevice['engine'];
 
     // Act
@@ -460,6 +463,77 @@ describe.each<Backend>(['server', 'folder', 'dropbox'])('KeyReplacer on a %s (UC
     expect((await laptop.items.get(item.itemId))?.body).toEqual(TEXT.encode('phone edit'));
     expect((await laptop.remote.getItem(item.itemId))?.contentKeyId).not.toBe(PROJECT_A);
     expect((await laptop.remote.listContentKeys()).map((key) => key.keyId)).not.toContain(PROJECT_A);
+  });
+
+  it("given a revision under an old key that the devices rejected, when the keys are replaced, then this device's own version is re-encrypted over it and the key retires (AF-08)", async () => {
+    // Arrange
+    const { laptop, phone, tablet } = await vaultWithDevices(backend);
+    const kept = await note(phone, PERSONAL, 'kept');
+    await synced(phone);
+    await synced(laptop);
+    const current = defined(await phone.remote.getItem(kept.itemId));
+    // A revision whose signature holds for no device: every device rejects it and keeps its own version.
+    await phone.remote.putItem({
+      itemId: kept.itemId,
+      baseRevision: current.revision,
+      contentKeyId: PERSONAL,
+      deviceId: phone.id,
+      trashedAt: null,
+      signature: new Uint8Array(64),
+      content: current.content,
+    });
+    expect((await laptop.engine.sync()).rejected).toBe(1);
+    const removed = await laptop.remote.removeDevice(tablet.id);
+
+    // Act
+    await laptop.replacer.afterRemoval(removed.keysDue);
+    const result = await (await laptop.replacer.prepare(PASSPHRASE)).confirm();
+
+    // Assert
+    expect(result).toMatchObject({ state: 'replaced', vaultKey: true });
+    expect((await laptop.remote.listContentKeys()).map((key) => key.keyId)).not.toContain(PERSONAL);
+    const stored = defined(await laptop.remote.getItem(kept.itemId));
+    expect(stored.deviceId).toBe(laptop.id);
+    expect(OLD_KEYS).not.toContain(stored.contentKeyId);
+    const successor = defined(defined(await laptop.vault()).contentKeys.get(stored.contentKeyId));
+    const opened = await decryptItem(successor, kept.itemId, stored.contentKeyId, stored.content);
+    expect(new TextDecoder().decode(opened.body)).toBe('kept');
+    expect((await laptop.items.get(kept.itemId))?.rejection).toBeNull();
+    // The other device takes it as it kept it.
+    await synced(phone);
+    expect(new TextDecoder().decode((await phone.items.get(kept.itemId))?.body)).toBe('kept');
+  });
+
+  it('given an item under an old key that no device ever accepted, when the keys are replaced, then it goes from the remote and the key retires (AF-08)', async () => {
+    // Arrange
+    const { laptop, phone, tablet } = await vaultWithDevices(backend);
+    await note(phone, PERSONAL, 'kept');
+    await synced(phone);
+    const forged = crypto.randomUUID();
+    await phone.remote.putItem({
+      itemId: forged,
+      baseRevision: null,
+      contentKeyId: PERSONAL,
+      deviceId: phone.id,
+      trashedAt: null,
+      signature: new Uint8Array(64),
+      content: new Uint8Array(80),
+    });
+    expect((await laptop.engine.sync()).rejected).toBe(1);
+    expect(await laptop.items.get(forged)).toBeNull();
+    const removed = await laptop.remote.removeDevice(tablet.id);
+
+    // Act
+    await laptop.replacer.afterRemoval(removed.keysDue);
+    const result = await (await laptop.replacer.prepare(PASSPHRASE)).confirm();
+
+    // Assert
+    expect(result).toMatchObject({ state: 'replaced', vaultKey: true });
+    expect(await laptop.remote.getItem(forged)).toBeNull();
+    expect((await laptop.remote.listContentKeys()).map((key) => key.keyId)).not.toContain(PERSONAL);
+    expect(await laptop.items.get(forged)).toBeNull();
+    await synced(phone);
+    expect(await phone.items.get(forged)).toBeNull();
   });
 
   it('given two full devices replacing at once, when the second stores its keys, then it finds the first one did and takes its keys', async () => {

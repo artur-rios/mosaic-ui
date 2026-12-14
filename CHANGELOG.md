@@ -947,8 +947,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Replacing the keys after removing a device (UC-59), on a server, a folder and Dropbox, in the app and the CLI: an
   agent device's projects' keys are replaced at once; a full device's vault key and every content key after the vault
   passphrase, with a new recovery key shown once, nothing sent until it is saved. The items are re-encrypted ("n of
-  m"), keeping their change times and history, and the old keys retired once unused. One device replaces them at a
-  time; one interrupted or offline goes on where it stopped; the other devices take the new keys at their next sync.
+  m"), keeping their change times and history, and the old keys retired once unused; a revision the devices rejected
+  under an old key gives way to the version they kept, or goes when none was ever accepted. One device replaces them at
+  a time; one interrupted or offline goes on where it stopped; the other devices take the new keys at their next sync.
   The app offers it after a removal and in a notice while keys are due (Replace the keys), then offers the passphrase
   change and reminds of the account password. The CLI's `mosaic device remove` replaces them (`--passphrase-stdin`,
   the recovery key in the result with `--yes`), `mosaic keys replace` replaces keys still due, and `mosaic sync`

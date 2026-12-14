@@ -475,6 +475,12 @@ function isFolderFailure(
 }
 
 /** Whether a key replacement re-encrypts `item` (UC-59): not one on its way to deletion, nor one rejected here. */
+/**
+ * The kind of the empty item a key replacement puts in the Trash, and deletes, in place of an item under a replaced key
+ * that no device accepted (UC-59, `supersedeRejected`): nothing reads it.
+ */
+const SUPERSEDED_KIND = 'superseded';
+
 function rekeyable(item: LocalItem): boolean {
   return item.deleting !== true && item.rejection === null;
 }
@@ -2008,6 +2014,104 @@ export class SyncEngine {
       }
     }
     return queued;
+  }
+
+  /**
+   * Supersedes, for a key replacement (UC-59 step 5), what the remote still keeps under a key `successors` replaced
+   * because this device rejected it (AF-08): no re-encryption of the items it holds reaches it, and the remote would
+   * refuse to retire the key for good. Of an item held here, the version this device kept takes the rejected revision's
+   * place, re-encrypted under the successor and signed here; one of which it never accepted any version goes from the
+   * remote, an empty item put in the Trash and deleted permanently (UC-52). Nothing of a rejected revision is ever
+   * re-signed. Only a full device does it; answers how many items it queued.
+   */
+  async supersedeRejected(successors: ReadonlyMap<string, string>): Promise<number> {
+    const ring = await this.options.keys();
+    if (ring?.personalKeyId == null || successors.size === 0) {
+      return 0;
+    }
+    const items = await this.options.items();
+    const remote = this.options.remote();
+    let queued = 0;
+    let cursor: string | null = null;
+    for (;;) {
+      const feed = await remote.listChanges(cursor);
+      for (const change of feed.changes) {
+        if (change.deleted === true) {
+          continue;
+        }
+        const local = await items.get(change.itemId);
+        if (
+          local !== null &&
+          (local.revision === change.revision || local.rejection === null || local.deleting === true)
+        ) {
+          continue;
+        }
+        const current = await remote.getItem(change.itemId);
+        if (
+          current !== null &&
+          successors.has(current.contentKeyId) &&
+          (await this.supersede(ring, current, successors))
+        ) {
+          queued += 1;
+        }
+      }
+      cursor = feed.cursor;
+      if (feed.more !== true || feed.changes.length === 0) {
+        return queued;
+      }
+    }
+  }
+
+  /** Supersedes the rejected revision `current`, as `supersedeRejected` says; answers whether it queued anything. */
+  private async supersede(
+    ring: ContentKeyRing,
+    current: ItemRevision,
+    successors: ReadonlyMap<string, string>,
+  ): Promise<boolean> {
+    const items = await this.options.items();
+    const { itemId } = current;
+    if ((await items.get(itemId)) === null) {
+      // Checked once more first: accepted now, it is this device's to re-encrypt as any other item.
+      await this.receive(ring, current, null, nothing(), false);
+      if ((await items.get(itemId)) !== null) {
+        return this.rekey(itemId, successors, true);
+      }
+      const now = this.clock.now();
+      return this.locked(itemId, async () => {
+        if ((await items.get(itemId)) !== null) {
+          return false;
+        }
+        await items.put({
+          itemId,
+          kind: SUPERSEDED_KIND,
+          contentKeyId: latestKeyOf(current.contentKeyId, successors),
+          name: SUPERSEDED_KIND,
+          body: new Uint8Array(0),
+          trashedAt: now,
+          revision: current.revision,
+          base: null,
+          pending: true,
+          deleting: true,
+          changedAt: now,
+          rejection: null,
+          failure: null,
+        });
+        return true;
+      });
+    }
+    const based = await this.locked(itemId, async () => {
+      const now = await items.get(itemId);
+      if (now === null || now.deleting === true || now.rejection === null) {
+        return false;
+      }
+      // AF-08: the version this device kept goes up on the rejected revision, which it replaces on the remote.
+      await items.put({ ...now, revision: current.revision, pending: true, failure: null });
+      return true;
+    });
+    if (based) {
+      await this.rekey(itemId, successors, true);
+    }
+    return based;
   }
 
   /**

@@ -117,6 +117,8 @@ export interface KeyReplacementSync {
   sync(): Promise<SyncReport>;
   countUnderKeys(keyIds: ReadonlySet<string>): Promise<number>;
   rekeyReplaced(successors: ReadonlyMap<string, string>, limit: number): Promise<number>;
+  /** Supersedes what the remote keeps under a replaced key that this device rejected (AF-08); answers how many. */
+  supersedeRejected(successors: ReadonlyMap<string, string>): Promise<number>;
 }
 
 /** The vault's keys this device holds, changed in their one queue (ProjectContentKeys.updateVaultKeys). */
@@ -584,7 +586,8 @@ export class KeyReplacer implements KeyReplacement {
 
   /**
    * Step 5: retires each replaced key. One still in use, another device's change made meanwhile under it (AF-02), is
-   * merged, re-encrypted and tried again; answers the keys left in use after that, for the next run.
+   * merged, re-encrypted and tried again, and a revision this device rejected under it (AF-08) superseded; answers the
+   * keys left in use after that, for the next run.
    */
   private async retire(
     state: KeyReplacementState,
@@ -613,6 +616,10 @@ export class KeyReplacer implements KeyReplacement {
       if (left.length > 0) {
         await this.synced();
         while ((await this.options.sync.rekeyReplaced(successors, BATCH)) > 0) {
+          await this.synced();
+        }
+        // What still uses it is a revision this device rejected (AF-08), which none of its own items is: superseded.
+        if ((await this.options.sync.supersedeRejected(successors)) > 0) {
           await this.synced();
         }
       }

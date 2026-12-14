@@ -492,7 +492,9 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   new content keys, wrapped by the new vault key, and the new vault key are sealed to the remaining devices that hold
   them, the items under the old keys are re-encrypted, uploaded and signed by this device ("Re-encrypting: n of m"), a
   revision keeping its change time and its history its author and time, and each old key is retired once nothing the
-  vault keeps uses it (history stays readable); the remote refuses to retire one in use. One replacement at a time: the
+  vault keeps uses it (history stays readable); the remote refuses to retire one in use. A revision the devices
+  rejected under an old key (UC-15 AF-08) is never re-signed: the version this device kept is re-encrypted over it,
+  and an item of which no version was ever accepted goes from the remote, through the Trash. One replacement at a time: the
   device claims it for 2 minutes, renewed every 30 seconds while it runs, and another full device says who is at it.
   What it does is kept in secure storage from the confirmation on, so a replacement interrupted, or paused offline,
   goes on at the next start or when the connection returns, sending nothing twice (AF-01, AF-04); a change another
