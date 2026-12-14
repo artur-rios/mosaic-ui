@@ -6,6 +6,11 @@ import { MosaicError } from '../errors';
 import { VaultLockedError } from '../pairing/errors';
 import { systemClock, type Clock } from '../platform/clock';
 import {
+  DriveFullError,
+  DriveNotConnectedError,
+  DriveRateLimitedError,
+  DriveSignInExpiredError,
+  type DriveName,
   ItemTooLargeError,
   QuotaExceededError,
   RemoteConflictError,
@@ -100,15 +105,27 @@ export interface SigningDevice {
 /**
  * The sync state the app shows (UC-15 step 5): synced, syncing, offline with changes queued (AF-02), failing with why
  * (AF-04, AF-05, AF-09, AF-10, or a session that ended), locked while the vault's keys are not on the device, or moved:
- * the vault was moved to another remote (UC-55 step 5), and the device no longer syncs with this one.
+ * the vault was moved to another remote (UC-55 step 5), and the device no longer syncs with this one. Delayed: a drive
+ * limits the requests (UC-57 AF-02), and the sync goes on at `retryAt`, with the changes queued.
  */
-export type SyncStatus = 'idle' | 'synced' | 'syncing' | 'offline' | 'failing' | 'locked' | 'moved';
+export type SyncStatus = 'idle' | 'synced' | 'syncing' | 'offline' | 'delayed' | 'failing' | 'locked' | 'moved';
 
 /**
  * Why sync fails: an item's upload refused, the session found ended, or an answer from the remote this version does not
  * understand (`unexpected`), which a retry or an update may cure.
  */
-export type SyncFailureReason = UploadFailure | 'signed-out' | 'unexpected' | 'folder-unreachable' | 'folder-locked';
+export type SyncFailureReason =
+  | UploadFailure
+  | 'signed-out'
+  | 'unexpected'
+  | 'folder-unreachable'
+  | 'folder-locked'
+  /** The drive's sign-in expired or was revoked (UC-57 AF-03): the User connects it again. */
+  | 'drive-signed-out'
+  /** The User disconnected the drive (UC-57 AF-04): the vault stays here, unsynced, until it is connected again. */
+  | 'drive-not-connected'
+  /** The drive's account is full (UC-57 AF-05). */
+  | 'drive-full';
 
 export interface SyncFailure {
   reason: SyncFailureReason;
@@ -123,6 +140,8 @@ export interface SyncFailure {
   folder?: FolderUnreachableReason;
   /** The program holding a folder remote's lock (UC-56 AF-02), with `folder-locked`. */
   holder?: string;
+  /** The drive, with `drive-signed-out`, `drive-not-connected` and `drive-full`. */
+  drive?: DriveName;
 }
 
 export interface SyncState {
@@ -135,6 +154,8 @@ export interface SyncState {
   lastSyncedAt: Date | null;
   /** Where the vault was moved, while the status is `moved` (UC-55 step 5). Absent otherwise. */
   moved?: VaultMove;
+  /** When a delayed sync goes on (UC-57 AF-02): no sooner than the drive asked. Absent otherwise. */
+  retryAt?: Date;
 }
 
 /** What one sync did. */
@@ -426,9 +447,22 @@ function isOffline(error: unknown): boolean {
   return error instanceof RemoteUnavailableError || error instanceof RemoteTimeoutError;
 }
 
-/** A folder remote that cannot be reached or stays locked (UC-56 AF-02, AF-03): failing with why, the changes queued. */
-function isFolderFailure(error: unknown): error is FolderUnreachableError | FolderLockedError {
-  return error instanceof FolderUnreachableError || error instanceof FolderLockedError;
+/**
+ * A folder remote that cannot be reached or stays locked (UC-56 AF-02, AF-03), or a drive that limits the requests, whose
+ * sign-in ended, that was disconnected or is full (UC-57 AF-02 to AF-05): the whole sync fails or waits with why, the
+ * changes queued.
+ */
+function isFolderFailure(
+  error: unknown,
+): error is FolderUnreachableError | FolderLockedError | DriveRateLimitedError | DriveSignInExpiredError {
+  return (
+    error instanceof FolderUnreachableError ||
+    error instanceof FolderLockedError ||
+    error instanceof DriveRateLimitedError ||
+    error instanceof DriveSignInExpiredError ||
+    error instanceof DriveNotConnectedError ||
+    error instanceof DriveFullError
+  );
 }
 
 /** `item` with the change time `revisedAt` (UC-38), or with none when it is unknown. */
@@ -1147,14 +1181,19 @@ export class SyncEngine {
       !this.started ||
       this.keptOnDevice ||
       status === 'moved' ||
-      (status !== 'offline' && status !== 'failing' && pending === 0)
+      (status !== 'offline' && status !== 'failing' && status !== 'delayed' && pending === 0)
     ) {
       return;
     }
-    this.retryTimer = setTimeout(() => {
-      this.retryTimer = undefined;
-      this.syncSoon();
-    }, this.retryMs);
+    // A delayed sync waits at least as long as the drive asked (UC-57 AF-02, FR-SY-26).
+    const asked = this.current.retryAt === undefined ? 0 : this.current.retryAt.getTime() - this.clock.now().getTime();
+    this.retryTimer = setTimeout(
+      () => {
+        this.retryTimer = undefined;
+        this.syncSoon();
+      },
+      Math.max(this.retryMs, asked),
+    );
   }
 
   /**
@@ -1266,6 +1305,7 @@ export class SyncEngine {
     this.keysPulled = false;
     let status: SyncStatus = 'synced';
     let failed: SyncFailure | null = null;
+    let retryAt: Date | undefined;
     let done = nothing();
     try {
       done = this.keptOnDevice ? await this.onDevice() : await work(ring, device);
@@ -1281,7 +1321,19 @@ export class SyncEngine {
         });
         return { ...done, pending: state.pending, state };
       }
-      if (error instanceof FolderUnreachableError) {
+      if (error instanceof DriveRateLimitedError) {
+        status = 'delayed';
+        retryAt = error.retryAt;
+      } else if (error instanceof DriveSignInExpiredError) {
+        status = 'failing';
+        failed = { reason: 'drive-signed-out', drive: error.drive };
+      } else if (error instanceof DriveNotConnectedError) {
+        status = 'failing';
+        failed = { reason: 'drive-not-connected', drive: error.drive };
+      } else if (error instanceof DriveFullError) {
+        status = 'failing';
+        failed = { reason: 'drive-full', drive: error.drive };
+      } else if (error instanceof FolderUnreachableError) {
         status = 'failing';
         failed = { reason: 'folder-unreachable', folder: error.reason };
       } else if (error instanceof FolderLockedError) {
@@ -1305,6 +1357,7 @@ export class SyncEngine {
       rejected: all.filter((item) => item.rejection !== null).length + this.sessionRejections.size,
       failure,
       lastSyncedAt: status === 'synced' ? this.clock.now() : this.current.lastSyncedAt,
+      retryAt,
     });
     return { ...done, pending: state.pending, state };
   }

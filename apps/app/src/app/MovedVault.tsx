@@ -52,6 +52,8 @@ export function MovedVault({ store }: { store: StoreApi<MovedVaultState> }) {
   const signIn = useStore(store, (state) => state.signIn);
   const canFollowToFolder = useStore(store, (state) => state.canFollowToFolder);
   const followToFolder = useStore(store, (state) => state.followToFolder);
+  const canFollowToDropbox = useStore(store, (state) => state.canFollowToDropbox);
+  const followToDropbox = useStore(store, (state) => state.followToDropbox);
   const load = useStore(store, (state) => state.load);
 
   useEffect(() => {
@@ -69,6 +71,28 @@ export function MovedVault({ store }: { store: StoreApi<MovedVaultState> }) {
           <p>Your data here stays readable until you choose.</p>
           <KeepOrRemove store={store} />
         </>
+      ) : moved.kind === 'Dropbox' ? (
+        agent ? (
+          <p role="status">The vault was moved to Dropbox. Pair this device again from a full device there.</p>
+        ) : canFollowToDropbox ? (
+          <>
+            <p role="status">
+              The vault was moved to Dropbox. Connect your Dropbox to go on syncing through it: your data stays on this
+              device until then.
+            </p>
+            <button type="button" disabled={status.state === 'busy'} onClick={() => void followToDropbox()}>
+              Connect Dropbox
+            </button>
+          </>
+        ) : (
+          <>
+            <p role="status">
+              The vault was moved to Dropbox. Dropbox is not configured in this build of Mosaic, so this device cannot
+              follow it there.
+            </p>
+            <KeepOrRemove store={store} />
+          </>
+        )
       ) : moved.kind === 'Folder' ? (
         agent ? (
           <p role="status">

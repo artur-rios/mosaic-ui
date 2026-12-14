@@ -38,6 +38,7 @@ export function createFakeServices(overrides: Partial<Services> = {}): Services 
     wait: () => Promise.resolve(),
     pendingUploads: noPendingUploads,
     google: null,
+    dropbox: null,
     terminal: nonInteractiveTerminal,
     noteInput: {
       editor: null,

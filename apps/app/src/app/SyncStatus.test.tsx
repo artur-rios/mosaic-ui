@@ -24,6 +24,19 @@ describe('SyncStatus', () => {
     [{ status: 'offline', pending: 1 }, 'Offline: 1 change waits to upload'],
     [{ status: 'offline', pending: 3 }, 'Offline: 3 changes wait to upload'],
     [{ status: 'synced', pending: 2 }, 'Synced, 2 changes waiting'],
+    [{ status: 'delayed', pending: 0 }, 'Sync delayed: Dropbox asked Mosaic to wait. It goes on shortly.'],
+    [
+      { status: 'failing', pending: 1, failure: { reason: 'drive-signed-out', drive: 'Dropbox' } },
+      'The Dropbox sign-in expired or was revoked: connect Dropbox again in the settings.',
+    ],
+    [
+      { status: 'failing', pending: 1, failure: { reason: 'drive-not-connected', drive: 'Dropbox' } },
+      'Dropbox is not connected on this device: connect it again in the settings to sync.',
+    ],
+    [
+      { status: 'failing', pending: 1, failure: { reason: 'drive-full', drive: 'Dropbox' } },
+      'Your Dropbox is full: free some space there and Mosaic syncs again.',
+    ],
   ])('given the state %o, when shown, then says %s', (state, text) => {
     // Act
     render(<SyncStatus store={storeIn(state).store} />);
@@ -146,5 +159,17 @@ describe('SyncStatus', () => {
     const { container } = render(<SyncStatus store={createSyncStore(null)} />);
 
     expect(container.childElementCount).toBe(0);
+  });
+
+  it('given a delayed sync, when shown, then it says when it goes on and what waits (UC-57 AF-02)', () => {
+    // Arrange
+    const retryAt = new Date(2026, 11, 14, 10, 2);
+
+    // Act
+    render(<SyncStatus store={storeIn({ status: 'delayed', pending: 2, retryAt }).store} />);
+
+    // Assert
+    const at = retryAt.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+    expect(shown()).toContain(`Sync delayed: Dropbox asked Mosaic to wait. It goes on at ${at}, 2 changes waiting.`);
   });
 });

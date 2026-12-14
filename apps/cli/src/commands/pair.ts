@@ -14,7 +14,7 @@ import {
 import { UsageError } from '../output';
 import { requireSecureStorage } from '../platform/secure-storage';
 import { SERVER_URL_OVERRIDE, type Services } from '../services';
-import { keptFolder, openFolder } from './folder';
+import { keptFiles, openKept } from './kept-remote';
 import { inboxOnUnlocking } from './project';
 
 /** `mosaic pair`'s options, as commander parses them. */
@@ -69,8 +69,8 @@ function until(expiresAt: Date): string {
  */
 export async function pair(services: Services, options: PairOptions, warn: Warn): Promise<PairReport> {
   const { pairingGuest, pairedRemote, terminal } = services;
-  const folderPath = keptFolder(services.keeping);
-  if (folderPath === null && (pairingGuest === null || pairedRemote === null)) {
+  const kept = keptFiles(services.keeping);
+  if (kept === null && (pairingGuest === null || pairedRemote === null)) {
     throw new MosaicError(
       'no-server',
       `This CLI has no server to pair through: set ${SERVER_URL_OVERRIDE} to the server's address.`,
@@ -94,12 +94,13 @@ export async function pair(services: Services, options: PairOptions, warn: Warn)
   if ((await sessions.load()) !== null) {
     throw new AlreadySignedInError();
   }
-  // Through a folder (UC-56 step 5), the pairing is files there, and this device makes its own identifier.
-  const folder = folderPath === null ? null : openFolder(services, storage, folderPath);
+  // Through a folder (UC-56 step 5) or Dropbox (UC-57), the pairing is files there, and this device makes its own
+  // identifier.
+  const folder = kept === null ? null : openKept(services, storage, kept);
   if (folder !== null && (await new LocalDeviceStore(storage).load()) !== null) {
     throw new MosaicError(
       'already-paired',
-      'This CLI is already a device of the vault in this folder: it does not pair again.',
+      `This CLI is already a device of the vault ${kept?.kind === 'dropbox' ? 'in Dropbox' : 'in this folder'}: it does not pair again.`,
     );
   }
   const joining = new JoinByPairing({

@@ -1,5 +1,6 @@
 //! Mosaic's Tauri shell: the plugins the app uses (IR-12) and Mosaic's own commands, whose logic is in crates/.
 
+mod dropbox;
 mod google;
 mod keychain;
 mod open;
@@ -55,6 +56,7 @@ pub fn run() {
             keychain::secure_set,
             keychain::secure_delete,
             google::google_authorize,
+            dropbox::dropbox_authorize,
             open::open_vault_file,
             vault_folder::vault_folder,
             vault_folder::choose_vault_folder,

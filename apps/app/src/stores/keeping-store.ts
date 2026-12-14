@@ -1,20 +1,27 @@
-import type { Keeping, ServerCheck } from '@mosaic/core';
+import { MosaicError, type Keeping, type ServerCheck } from '@mosaic/core';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
 import type { PlatformKind } from '../platform/detect';
 
 /**
  * The ways to keep the data the first-open question lists (UC-54 step 1, FR-RM-01): a folder on this computer only in
- * the Windows and Linux apps (FR-RM-02, UC-56). Dropbox and OneDrive are listed, not yet chosen: UC-57 and UC-58 bring
- * them.
+ * the Windows and Linux apps (FR-RM-02, UC-56), Dropbox where the build names its app key (UC-57). OneDrive is listed,
+ * not yet chosen: UC-58 brings it.
  */
 export type KeepingOption = 'device' | 'folder' | 'dropbox' | 'onedrive' | 'server';
 
 /** The use case that makes each option of later chosen. */
 export const LATER: Readonly<Partial<Record<KeepingOption, string>>> = {
-  dropbox: 'UC-57',
   onedrive: 'UC-58',
 };
+
+/** Connecting Dropbox from the first-open question (UC-57 step 1), where the build names its app key. */
+export interface FirstOpenDropbox {
+  /** Connects it: once the tokens are kept on an installed app; the web version leaves for Dropbox's page. */
+  connect: () => Promise<void>;
+  /** What Mosaic's app folder holds: a vault, joined, or none yet, created (UC-54 step 5). */
+  contents: () => Promise<'empty' | 'vault'>;
+}
 
 /** What choosing the vault folder answered (UC-54 step 2, AF-02). */
 export type VaultFolderChoice =
@@ -78,7 +85,7 @@ export interface KeepingState {
    * The question (step 1), then the vault folder on an installed app (step 2), then, for a folder on this computer, the
    * folder to sync through (UC-56), then done.
    */
-  step: 'question' | 'folder' | 'remote' | 'kept';
+  step: 'question' | 'dropbox' | 'folder' | 'remote' | 'kept';
   /** The options listed, in order: the folder only on Windows and Linux. */
   options: readonly KeepingOption[];
   /** The option picked; none at first. */
@@ -106,6 +113,12 @@ export interface KeepingState {
   remoteProblemFolder: string | null;
   /** What the folder to sync through held when chosen: nothing yet (the vault is created next) or a vault (joined). */
   remoteContents: 'empty' | 'vault' | null;
+  /** Whether Dropbox can be chosen: the build names its app key (UC-57). */
+  dropboxConfigured: boolean;
+  /** Whether Dropbox is being connected. */
+  connectingDropbox: boolean;
+  /** Why connecting Dropbox did not work; null when it did not fail. */
+  dropboxProblem: string | null;
   /** The answer, once given. */
   kept: Keeping | null;
   select: (option: KeepingOption) => void;
@@ -116,6 +129,8 @@ export interface KeepingState {
   chooseFolder: () => Promise<void>;
   /** Asks for the folder to sync through with the system's picker (UC-56 step 1). */
   chooseRemoteFolder: () => Promise<void>;
+  /** Connects Dropbox (UC-57 step 1), then goes on to the vault folder or ends. */
+  connectDropbox: () => Promise<void>;
 }
 
 export interface KeepingStoreOptions {
@@ -128,6 +143,10 @@ export interface KeepingStoreOptions {
   folders: VaultFolderPicker | null;
   /** The Windows and Linux apps' picker of the folder to sync through (UC-56); none elsewhere, which offer no folder. */
   remoteFolders?: RemoteFolderPicker | null;
+  /** Connecting Dropbox (UC-57); none in a build without its app key, which lists Dropbox as not configured. */
+  dropbox?: FirstOpenDropbox | null;
+  /** Why connecting Dropbox did not work, when the web version came back from Dropbox's page without it. */
+  dropboxProblem?: string | null;
   /** Told the answer once it is complete: the app keeps it and opens. */
   onKept: (keeping: Keeping) => void;
 }
@@ -139,13 +158,17 @@ export function createKeepingStore({
   checkServer,
   folders,
   remoteFolders = null,
+  dropbox = null,
+  dropboxProblem = null,
   onKept,
 }: KeepingStoreOptions): StoreApi<KeepingState> {
   const options: KeepingOption[] =
     platform === 'desktop'
       ? ['device', 'folder', 'dropbox', 'onedrive', 'server']
       : ['device', 'dropbox', 'onedrive', 'server'];
-  let answer: Keeping | null = null;
+  // Back from Dropbox's page without it (the web version): Dropbox stays chosen, to connect again.
+  const retryingDropbox = dropboxProblem !== null && dropbox !== null;
+  let answer: Keeping | null = retryingDropbox ? { kind: 'dropbox' } : null;
   const store = createStore<KeepingState>()((set, get) => {
     const finish = (keeping: Keeping) => {
       set({ step: 'kept', kept: keeping, pickingFolder: false, unusableFolder: null });
@@ -184,9 +207,9 @@ export function createKeepingStore({
       folderAnswered(await pick().catch((): VaultFolderChoice => ({ kind: 'unusable', folder: null })));
     };
     return {
-      step: 'question',
+      step: retryingDropbox ? 'dropbox' : 'question',
       options,
-      option: null,
+      option: retryingDropbox ? 'dropbox' : null,
       address: serverUrl ?? '',
       addressEditable: platform !== 'web',
       inBrowser: platform === 'web',
@@ -199,10 +222,16 @@ export function createKeepingStore({
       remoteProblem: null,
       remoteProblemFolder: null,
       remoteContents: null,
+      dropboxConfigured: dropbox !== null,
+      connectingDropbox: false,
+      dropboxProblem,
       kept: null,
       select(option) {
-        // A folder to sync through is offered where the shell can pick it and admit it (the Windows and Linux apps).
-        const offered = option !== 'folder' || (remoteFolders !== null && folders !== null);
+        // A folder to sync through is offered where the shell can pick it and admit it (the Windows and Linux apps), and
+        // Dropbox where the build names its app key.
+        const offered =
+          (option !== 'folder' || (remoteFolders !== null && folders !== null)) &&
+          (option !== 'dropbox' || dropbox !== null);
         if (LATER[option] === undefined && options.includes(option) && offered) {
           set({ option, problem: null, problemAddress: null });
         }
@@ -235,6 +264,11 @@ export function createKeepingStore({
         } else if (option === 'folder') {
           // The folder's path comes with step 'remote'; this marks the answer as one.
           keeping = { kind: 'folder', path: '' };
+        } else if (option === 'dropbox') {
+          // Dropbox is connected first (UC-57 step 1); the vault folder follows on an installed app.
+          answer = { kind: 'dropbox' };
+          set({ step: 'dropbox', dropboxProblem: null });
+          return;
         } else {
           keeping = { kind: 'device' };
         }
@@ -249,6 +283,31 @@ export function createKeepingStore({
       },
       keepDefaultFolder: () => (folders === null ? Promise.resolve() : pickWith(folders.useDefault)),
       chooseFolder: () => (folders === null ? Promise.resolve() : pickWith(folders.choose)),
+      async connectDropbox() {
+        if (dropbox === null || get().connectingDropbox || get().step !== 'dropbox') {
+          return;
+        }
+        set({ connectingDropbox: true, dropboxProblem: null });
+        let contents: 'empty' | 'vault';
+        try {
+          await dropbox.connect();
+          contents = await dropbox.contents();
+        } catch (error) {
+          set({
+            connectingDropbox: false,
+            dropboxProblem: error instanceof MosaicError ? error.message : 'Dropbox could not be connected: try again.',
+          });
+          return;
+        }
+        set({ connectingDropbox: false, remoteContents: contents });
+        if (folders === null) {
+          finish({ kind: 'dropbox' });
+          return;
+        }
+        set({ step: 'folder' });
+        const defaultFolder = await folders.defaultFolder().catch(() => null);
+        set({ defaultFolder });
+      },
       async chooseRemoteFolder() {
         if (remoteFolders === null || get().pickingFolder || get().step !== 'remote') {
           return;

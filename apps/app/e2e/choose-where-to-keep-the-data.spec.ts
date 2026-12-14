@@ -33,7 +33,8 @@ test('given a new browser, when the data is kept on this device, then the vault 
   await page.goto('/');
   const asked = question(page);
   await expect(asked.getByRole('heading', { name: FIRST_OPEN_QUESTION, level: 1 })).toBeVisible();
-  await expect(asked.getByRole('radio', { name: 'Dropbox' })).toBeDisabled();
+  // The suite's build names a Dropbox app (UC-57): Dropbox is offered; sync-through-dropbox.spec.ts follows it.
+  await expect(asked.getByRole('radio', { name: 'Dropbox' })).toBeEnabled();
   await expect(asked.getByRole('radio', { name: 'OneDrive' })).toBeDisabled();
   await expect(asked.getByRole('radio', { name: 'A folder on this computer' })).toHaveCount(0);
 

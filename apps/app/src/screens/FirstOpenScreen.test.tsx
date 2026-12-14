@@ -1,10 +1,15 @@
-import type { Keeping, ServerCheck } from '@mosaic/core';
+import { DropboxPortTakenError, type Keeping, type ServerCheck } from '@mosaic/core';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { PlatformKind } from '../platform/detect';
-import { createKeepingStore, type RemoteFolderPicker, type VaultFolderPicker } from '../stores/keeping-store';
+import {
+  createKeepingStore,
+  type FirstOpenDropbox,
+  type RemoteFolderPicker,
+  type VaultFolderPicker,
+} from '../stores/keeping-store';
 import { BROWSER_WARNING, FirstOpenScreen, WEB_SERVER_HINT } from './FirstOpenScreen';
 
 const HOSTED = 'https://mosaic-api.example.com';
@@ -15,6 +20,7 @@ interface Setup {
   check?: (address: string) => Promise<ServerCheck>;
   folders?: VaultFolderPicker | null;
   remoteFolders?: RemoteFolderPicker | null;
+  dropbox?: FirstOpenDropbox | null;
 }
 
 function show({
@@ -23,6 +29,7 @@ function show({
     Promise.resolve({ outcome: 'mosaic', url: address, version: '1.0.0' }),
   folders = null,
   remoteFolders = null,
+  dropbox = null,
 }: Setup = {}) {
   const kept: Keeping[] = [];
   const store = createKeepingStore({
@@ -31,6 +38,7 @@ function show({
     checkServer: check,
     folders,
     remoteFolders,
+    dropbox,
     onKept: (keeping) => kept.push(keeping),
   });
   render(<FirstOpenScreen store={store} />);
@@ -230,5 +238,49 @@ describe('FirstOpenScreen (UC-54)', () => {
       '/home/ada/Documents/Mosaic/sync is the vault folder, inside it or holds it. Choose a folder apart from the vault folder.',
     );
     expect(kept).toEqual([{ kind: 'folder', path: '/home/ada/Sync' }]);
+  });
+});
+
+describe('FirstOpenScreen, Dropbox (UC-57)', () => {
+  it('given a build without the Dropbox app key, when shown, then Dropbox is listed as not configured in this build', () => {
+    // Act
+    show();
+
+    // Assert
+    const radio = screen.getByRole('radio', { name: 'Dropbox' });
+    expect(radio).toHaveProperty('disabled', true);
+    expect(screen.getByText('Dropbox is not configured in this build of Mosaic.')).toBeTruthy();
+  });
+
+  it('given a build with the Dropbox app key, when Dropbox is chosen and connected, then the answer is kept', async () => {
+    // Arrange
+    const connect = vi.fn(() => Promise.resolve());
+    const { kept, user } = show({ dropbox: { connect, contents: () => Promise.resolve('empty') } });
+
+    // Act
+    await user.click(screen.getByRole('radio', { name: 'Dropbox' }));
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    const heading = await screen.findByRole('heading', { name: 'Connect your Dropbox' });
+    await user.click(screen.getByRole('button', { name: 'Connect Dropbox' }));
+
+    // Assert
+    expect(heading).toBeTruthy();
+    expect(connect).toHaveBeenCalledOnce();
+    expect(kept).toEqual([{ kind: 'dropbox' }]);
+  });
+
+  it('given connecting Dropbox fails, when connected, then the reason is an alert', async () => {
+    // Arrange
+    const { user } = show({
+      dropbox: { connect: () => Promise.reject(new DropboxPortTakenError()), contents: () => Promise.resolve('empty') },
+    });
+    await user.click(screen.getByRole('radio', { name: 'Dropbox' }));
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+
+    // Act
+    await user.click(await screen.findByRole('button', { name: 'Connect Dropbox' }));
+
+    // Assert
+    expect((await screen.findByRole('alert')).textContent).toBe(new DropboxPortTakenError().message);
   });
 });

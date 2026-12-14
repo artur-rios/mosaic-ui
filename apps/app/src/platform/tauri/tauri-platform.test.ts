@@ -228,6 +228,28 @@ describe('createTauriPlatform', () => {
     expect(withoutClient).toBeNull();
   });
 
+  it.each(['desktop', 'android'] as const)(
+    'given the %s app, when Dropbox is connected, then the shell opens its page and answers the redirect (UC-57)',
+    async (kind) => {
+      // Arrange
+      const invoke = vi.fn(() => Promise.resolve('code=c&state=s'));
+      const tauri = await modules({ invoke });
+
+      // Act
+      const authorization = createTauriPlatform(kind, tauri).dropboxAuthorization;
+      const query =
+        authorization?.kind === 'prompt'
+          ? await authorization.authorize('https://www.dropbox.com/oauth2/authorize?a=b')
+          : null;
+
+      // Assert
+      expect(query).toBe('code=c&state=s');
+      expect(invoke).toHaveBeenCalledWith('dropbox_authorize', {
+        authorizationUrl: 'https://www.dropbox.com/oauth2/authorize?a=b',
+      });
+    },
+  );
+
   it('given the desktop apps, when composed, then have the updater, and Android has none', async () => {
     // Arrange
     const tauri = await modules();

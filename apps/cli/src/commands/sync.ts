@@ -31,7 +31,7 @@ import {
 
 import { requireSecureStorage } from '../platform/secure-storage';
 import { SERVER_URL_OVERRIDE, type DataFolder, type Services } from '../services';
-import { keptFolder, openFolder } from './folder';
+import { keptFiles, openKept, type KeptFiles } from './kept-remote';
 import { NoVaultError, requireSyncing } from './keeping';
 import { reasonText, scanVault, vaultScanOver } from './vault-scan';
 import { deviceSessionsIn } from './session';
@@ -96,6 +96,23 @@ export class SyncOfflineError extends MosaicError {
   }
 }
 
+/**
+ * Dropbox asked Mosaic to slow down (UC-57 AF-02): the sync is delayed, no sooner than it asked, and the changes wait
+ * here. Exit 6, as the remote not answering: a script tries again later.
+ */
+export class SyncDelayedError extends MosaicError {
+  constructor(pending: number, retryAt: Date | undefined) {
+    const when =
+      retryAt === undefined
+        ? 'shortly'
+        : `in ${String(Math.max(1, Math.ceil((retryAt.getTime() - Date.now()) / 1000)))} s`;
+    super(
+      'drive-rate-limited',
+      `Sync delayed: Dropbox asked Mosaic to wait. Sync again ${when}; ${changes(pending)} ${pending === 1 ? 'waits' : 'wait'} on this device.`,
+    );
+  }
+}
+
 function changes(count: number): string {
   return count === 1 ? '1 change' : `${String(count)} changes`;
 }
@@ -136,6 +153,21 @@ function failureError(failure: SyncFailure, pending: number): MosaicError {
       return new MosaicError(
         'remote-folder-locked',
         `The remote folder is locked by ${failure.holder ?? 'another program'}: ${waiting} It goes at the next sync.`,
+      );
+    case 'drive-signed-out':
+      return new MosaicError(
+        'drive-signed-out',
+        `The ${failure.drive ?? 'Dropbox'} sign-in expired or was revoked: connect it again with \`mosaic dropbox connect\`. ${waiting}`,
+      );
+    case 'drive-not-connected':
+      return new MosaicError(
+        'drive-not-connected',
+        `${failure.drive ?? 'Dropbox'} is not connected on this computer: connect it with \`mosaic dropbox connect\`. ${waiting}`,
+      );
+    case 'drive-full':
+      return new MosaicError(
+        'drive-full',
+        `Your ${failure.drive ?? 'Dropbox'} is full: free some space there. ${waiting} It goes at the next sync.`,
       );
   }
 }
@@ -238,12 +270,15 @@ export async function openSync(
     if (options.scan === true) {
       await scanVault(opened, warn);
     }
-    if (options.syncFirst !== false && keptFolder(services.keeping) !== null) {
-      // Through a folder (UC-56 step 4), each command syncs first, so it reads what the app changed: the CLI watches
+    if (options.syncFirst !== false && keptFiles(services.keeping) !== null) {
+      // Through a folder (UC-56 step 4) or Dropbox (UC-57), each command syncs first, so it reads what the app changed: the CLI watches
       // nothing between commands. Failing, the command goes on with what is here; `mosaic sync` says why.
       const done = await opened.engine.sync();
       if (done.state.status === 'failing' && done.state.failure !== null) {
         warn('sync-failing', failureError(done.state.failure, done.pending).message);
+      }
+      if (done.state.status === 'delayed') {
+        warn('sync-delayed', new SyncDelayedError(done.pending, done.state.retryAt).message);
       }
     }
   } catch (error) {
@@ -257,9 +292,9 @@ async function openSyncOnly(services: Services, warn: Warn, purpose: string): Pr
   if (services.keeping?.kind === 'device') {
     return openDeviceSync(services, warn);
   }
-  const path = keptFolder(services.keeping);
-  if (path !== null) {
-    return openFolderSync(services, warn, path);
+  const kept = keptFiles(services.keeping);
+  if (kept !== null) {
+    return openFolderSync(services, warn, kept);
   }
   const { sessions: anonymous, vaultRemote } = services;
   if (anonymous === null || vaultRemote === null) {
@@ -283,17 +318,21 @@ async function openSyncOnly(services: Services, warn: Warn, purpose: string): Pr
  * The vault synced through the folder at `path` (UC-56): its items in the data folder, its keys in the keychain, the
  * folder remote beside them, and no session. NoVaultError when its keys are not here: unlock it, or pair, first.
  */
-async function openFolderSync(services: Services, warn: Warn, path: string): Promise<OpenedSync> {
+async function openFolderSync(services: Services, warn: Warn, kept: KeptFiles): Promise<OpenedSync> {
   const storage = requireSecureStorage(await services.chooseSecureStorage(warn));
   if ((await new VaultKeyStore(storage).load()) === null && (await new AgentKeyStore(storage).load()) === null) {
     throw new FolderVaultLockedError();
   }
-  return openFolderSyncAt(services, storage, path);
+  return openFolderSyncAt(services, storage, kept);
 }
 
-/** The engine over the vault synced through the folder at `path`, with the keys in `storage`. */
-export async function openFolderSyncAt(services: Services, storage: SecureStorage, path: string): Promise<OpenedSync> {
-  const { remote } = openFolder(services, storage, path);
+/** The engine over the vault synced through the folder or Dropbox `kept` names, with the keys in `storage`. */
+export async function openFolderSyncAt(
+  services: Services,
+  storage: SecureStorage,
+  kept: KeptFiles,
+): Promise<OpenedSync> {
+  const { remote } = openKept(services, storage, kept);
   const folder = await services.openDataFolder();
   const moved = await new MovedVaultRecord(folder.store).load().catch(() => null);
   return opening(storage, folder, null, () => remote, moved, false);
@@ -326,7 +365,9 @@ export class VaultMovedAwayError extends MosaicError {
           ? `The vault was moved to ${move.deviceName} and no longer syncs. Keep a copy here with \`mosaic move follow --keep-copy\`, or remove it with \`mosaic move follow --remove --yes\`.`
           : move.kind === 'Folder'
             ? `The vault was moved to the folder ${move.address ?? 'on this computer'} and no longer syncs here. Connect to it with \`mosaic move follow\`; your data stays on this computer until then.`
-            : 'The vault was moved to another remote and no longer syncs here.',
+            : move.kind === 'Dropbox'
+              ? 'The vault was moved to Dropbox and no longer syncs here. Connect to it with `mosaic move follow`; your data stays on this computer until then.'
+              : 'The vault was moved to another remote and no longer syncs here.',
     );
     this.move = move;
   }
@@ -375,6 +416,9 @@ export async function syncNow(services: Services, warn: Warn): Promise<SyncRepor
     }
     if (status === 'offline') {
       throw new SyncOfflineError(done.pending);
+    }
+    if (status === 'delayed') {
+      throw new SyncDelayedError(done.pending, done.state.retryAt);
     }
     if (failure !== null) {
       throw failureError(failure, done.pending);

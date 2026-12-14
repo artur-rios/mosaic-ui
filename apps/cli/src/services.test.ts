@@ -210,6 +210,38 @@ describe('createNodeServices', () => {
     expect(node.serverUrl === null || typeof node.serverUrl === 'string').toBe(true);
   });
 
+  it("given a test build's fake Dropbox, when Dropbox is reached, then its requests go to the fake on this computer (UC-57)", async () => {
+    // Arrange
+    const urls: string[] = [];
+    const fetch: FetchLike = (url) => {
+      urls.push(url);
+      return Promise.resolve(new Response('null'));
+    };
+    const { services: node } = await services({
+      env: { MOSAIC_CLI_DATA_DIR: join(await temporaryFolder(), 'data') },
+      fetch,
+      dropbox: { appKey: 'dropbox-key', testApiUrl: 'http://127.0.0.1:4180' },
+    });
+
+    // Act
+    await node.dropbox?.fetch('https://api.dropboxapi.com/2/files/list_folder', { method: 'POST' });
+
+    // Assert
+    expect(node.dropbox?.appKey).toBe('dropbox-key');
+    expect(urls).toEqual(['http://127.0.0.1:4180/api/2/files/list_folder']);
+  });
+
+  it('given a build without the Dropbox app key, when asked, then Dropbox is not configured', async () => {
+    // Act
+    const { services: node } = await services({
+      env: { MOSAIC_CLI_DATA_DIR: join(await temporaryFolder(), 'data') },
+      dropbox: { appKey: null, testApiUrl: null },
+    });
+
+    // Assert
+    expect(node.dropbox).toBeNull();
+  });
+
   it('given MOSAIC_CLI_SERVER_URL, when asked, then it is the server, and the account endpoints go to it', async () => {
     // Arrange
     const urls: string[] = [];

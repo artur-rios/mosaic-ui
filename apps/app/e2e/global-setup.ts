@@ -3,13 +3,16 @@
 // served on a loopback origin that also forwards the server's paths to mosaic-api. The journeys reach the
 // mosaic-api container by its id (MOSAIC_E2E_API_CONTAINER), to stop it, the fake Heimdall's mailbox by its
 // address (MOSAIC_E2E_HEIMDALL_URL), to open the links it mails, and the fake calendar provider by its address
-// (MOSAIC_E2E_CALENDAR_URL), to publish the feeds they subscribe to (UC-43).
+// (MOSAIC_E2E_CALENDAR_URL), to publish the feeds they subscribe to (UC-43). The suite's fake Dropbox (UC-57) answers on
+// its own loopback port, which the app is built to reach in place of Dropbox's API: support/fake-dropbox.ts.
 import type { Server } from 'node:http';
 import { join } from 'node:path';
 
 import { build } from 'vite';
 
 import { startServerEnvironment, stopServerEnvironment } from './support/environment';
+import { DROPBOX_ORIGIN, E2E_DROPBOX_APP_KEY } from './support/fake-dropbox';
+import { startFakeDropboxServer } from './support/fake-dropbox-server';
 import { E2E_GOOGLE_CLIENT_ID } from './support/fake-google';
 import { mosaicApiImage, mosaicApiSource } from './support/mosaic-api-image';
 import { SECOND_ORIGIN, SECOND_PORT, WEB_ORIGIN, WEB_PORT } from './support/web-origin';
@@ -34,6 +37,9 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     // does. The Google client is the suite's own: the journeys fake Google's page (support/fake-google.ts).
     process.env.VITE_MOSAIC_API_URL = WEB_ORIGIN;
     process.env.VITE_GOOGLE_CLIENT_ID = E2E_GOOGLE_CLIENT_ID;
+    // Dropbox is the suite's fake on this computer: a test build's address, which only a loopback one can be (UC-57).
+    process.env.VITE_DROPBOX_APP_KEY = E2E_DROPBOX_APP_KEY;
+    process.env.VITE_DROPBOX_TEST_API_URL = DROPBOX_ORIGIN;
     await build({
       root: APP_ROOT,
       configFile: join(APP_ROOT, 'vite.config.ts'),
@@ -51,6 +57,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
       port: SECOND_PORT,
       api: { host: environment.secondApi.getHost(), port: environment.secondApi.getMappedPort(8080) },
     });
+    const dropbox = await startFakeDropboxServer();
     process.env.MOSAIC_E2E_SECOND_SERVER_URL = SECOND_ORIGIN;
     process.env.MOSAIC_E2E_API_CONTAINER = environment.api.getId();
     process.env.MOSAIC_E2E_HEIMDALL_URL = `http://${environment.heimdall.getHost()}:${environment.heimdall.getMappedPort(8080)}`;
@@ -58,6 +65,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     return async () => {
       await close(server);
       await close(second);
+      await close(dropbox);
       await stopServerEnvironment(environment);
     };
   } catch (error) {

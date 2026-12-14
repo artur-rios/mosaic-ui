@@ -239,6 +239,12 @@ export function createTauriPlatform(kind: 'desktop' | 'android', tauri: TauriMod
             fetch,
           });
     },
+    // Dropbox is connected in the system browser, which Dropbox redirects to Mosaic's loopback port (UC-57): the shell's
+    // `dropbox_authorize` answers the redirect's query, or its failure's code.
+    dropboxAuthorization: {
+      kind: 'prompt',
+      authorize: async (authorizationUrl) => String(await tauri.invoke('dropbox_authorize', { authorizationUrl })),
+    },
     // Android's updates come from where it was installed from.
     ...(kind === 'desktop' ? { updater: tauri.updater } : {}),
   };

@@ -2,6 +2,7 @@ import {
   DeviceManagement,
   type RemoteChange,
   type ScanReport,
+  type SyncReport,
   type SyncState,
   type Calendar,
   type CalendarEntry,
@@ -40,6 +41,7 @@ function services(overrides: Partial<AppServices> = {}): AppServices {
       googleDesktopClientId: null,
       googleDesktopClientSecret: null,
       dropboxAppKey: null,
+      dropboxTestApiUrl: null,
       microsoftClientId: null,
     },
     platform: memoryPlatform(),
@@ -188,6 +190,7 @@ describe('createAppContext', () => {
         googleDesktopClientId: null,
         googleDesktopClientSecret: null,
         dropboxAppKey: null,
+        dropboxTestApiUrl: null,
         microsoftClientId: null,
       },
       platform: memoryPlatform('desktop', { fetch }),
@@ -231,6 +234,7 @@ describe('createAppContext', () => {
         googleDesktopClientId: null,
         googleDesktopClientSecret: null,
         dropboxAppKey: null,
+        dropboxTestApiUrl: null,
         microsoftClientId: null,
       },
       platform: memoryPlatform('desktop', { fetch }),
@@ -269,6 +273,7 @@ describe('createAppContext', () => {
         googleDesktopClientId: null,
         googleDesktopClientSecret: null,
         dropboxAppKey: null,
+        dropboxTestApiUrl: null,
         microsoftClientId: null,
       },
       platform: memoryPlatform('android', { fetch, googleIdentity: () => ({ kind: 'prompt', obtainIdToken }) }),
@@ -305,6 +310,7 @@ describe('createAppContext', () => {
         googleDesktopClientId: null,
         googleDesktopClientSecret: null,
         dropboxAppKey: null,
+        dropboxTestApiUrl: null,
         microsoftClientId: null,
       },
       platform: memoryPlatform('desktop', { fetch }),
@@ -347,6 +353,7 @@ describe('createAppContext', () => {
         googleDesktopClientId: null,
         googleDesktopClientSecret: null,
         dropboxAppKey: null,
+        dropboxTestApiUrl: null,
         microsoftClientId: null,
       },
       platform: memoryPlatform('web', { fetch }),
@@ -417,6 +424,7 @@ describe('createAppContext', () => {
         googleDesktopClientId: null,
         googleDesktopClientSecret: null,
         dropboxAppKey: null,
+        dropboxTestApiUrl: null,
         microsoftClientId: null,
       },
       platform: memoryPlatform('web', { fetch }),
@@ -459,6 +467,7 @@ describe('createAppContext', () => {
         googleDesktopClientId: null,
         googleDesktopClientSecret: null,
         dropboxAppKey: null,
+        dropboxTestApiUrl: null,
         microsoftClientId: null,
       },
       platform: memoryPlatform('web', { fetch }),
@@ -501,6 +510,7 @@ describe('createAppContext', () => {
         googleDesktopClientId: null,
         googleDesktopClientSecret: null,
         dropboxAppKey: null,
+        dropboxTestApiUrl: null,
         microsoftClientId: null,
       },
       platform: memoryPlatform('web', { fetch }),
@@ -533,6 +543,7 @@ describe('createAppContext', () => {
         googleDesktopClientId: null,
         googleDesktopClientSecret: null,
         dropboxAppKey: null,
+        dropboxTestApiUrl: null,
         microsoftClientId: null,
       },
       platform: memoryPlatform('web', { fetch }),
@@ -570,6 +581,7 @@ describe('createAppContext', () => {
         googleDesktopClientId: null,
         googleDesktopClientSecret: null,
         dropboxAppKey: null,
+        dropboxTestApiUrl: null,
         microsoftClientId: null,
       },
       platform: memoryPlatform('web', { fetch }),
@@ -607,6 +619,7 @@ describe('createAppContext', () => {
         googleDesktopClientId: null,
         googleDesktopClientSecret: null,
         dropboxAppKey: null,
+        dropboxTestApiUrl: null,
         microsoftClientId: null,
       },
       platform: memoryPlatform('web', { fetch }),
@@ -635,6 +648,7 @@ describe('createAppContext', () => {
         googleDesktopClientId: null,
         googleDesktopClientSecret: null,
         dropboxAppKey: null,
+        dropboxTestApiUrl: null,
         microsoftClientId: null,
       },
       platform: memoryPlatform('web', { fetch }),
@@ -687,6 +701,7 @@ describe('createAppContext', () => {
         googleDesktopClientId: null,
         googleDesktopClientSecret: null,
         dropboxAppKey: null,
+        dropboxTestApiUrl: null,
         microsoftClientId: null,
       },
       platform: memoryPlatform('web', { fetch }),
@@ -724,6 +739,7 @@ describe('createAppContext', () => {
         googleDesktopClientId: null,
         googleDesktopClientSecret: null,
         dropboxAppKey: null,
+        dropboxTestApiUrl: null,
         microsoftClientId: null,
       },
       platform: memoryPlatform('web', { fetch }),
@@ -917,6 +933,7 @@ describe('createAppContext: managing devices (UC-14)', () => {
     googleDesktopClientId: null,
     googleDesktopClientSecret: null,
     dropboxAppKey: null,
+    dropboxTestApiUrl: null,
     microsoftClientId: null,
   };
   const LIVE_SESSION: DeviceSession = { ...SESSION, accessTokenExpiresAt: '2999-01-01T00:00:00Z' };
@@ -1483,6 +1500,7 @@ describe('createAppContext: a vault kept on this device (UC-54)', () => {
         googleDesktopClientId: null,
         googleDesktopClientSecret: null,
         dropboxAppKey: null,
+        dropboxTestApiUrl: null,
         microsoftClientId: null,
       },
       keeping: { kind: 'device' },
@@ -1678,6 +1696,7 @@ describe('createAppContext: a vault synced through a folder (UC-56)', () => {
         googleDesktopClientId: null,
         googleDesktopClientSecret: null,
         dropboxAppKey: null,
+        dropboxTestApiUrl: null,
         microsoftClientId: null,
       },
       keeping: { kind: 'folder', path: '/home/ada/Sync' },
@@ -1728,6 +1747,57 @@ describe('createAppContext: a vault synced through a folder (UC-56)', () => {
     expect(changed).toHaveBeenCalledOnce();
     await vi.waitFor(() => {
       expect(watchers.size).toBe(0);
+    });
+  });
+});
+
+describe('createAppContext: a vault synced through Dropbox (UC-57)', () => {
+  it('given the vault kept through Dropbox, when composed, then it is open with no account, its engine watches Dropbox, and the settings disconnect it', async () => {
+    // Arrange
+    const base = createAppServices({
+      version: '0.1.0',
+      buildConfig: {
+        serverUrl: null,
+        googleClientId: null,
+        googleDesktopClientId: null,
+        googleDesktopClientSecret: null,
+        dropboxAppKey: 'fake-dropbox-app-key',
+        dropboxTestApiUrl: null,
+        microsoftClientId: null,
+      },
+      keeping: { kind: 'dropbox' },
+      platform: memoryPlatform('web'),
+    });
+    const stopWatching = vi.fn();
+    const watch = vi.fn(() => stopWatching);
+    const disconnect = vi.fn(() => Promise.resolve(true));
+    const dropbox = Object.assign(Object.create(base.dropbox) as NonNullable<AppServices['dropbox']>, {
+      watch,
+      disconnect,
+      connected: () => Promise.resolve(true),
+    });
+    const composed = { ...base, dropbox };
+    if (composed.sync === null) {
+      throw new Error('No engine.');
+    }
+    const start = vi.spyOn(composed.sync, 'start').mockReturnValue(undefined);
+    const syncNow = vi.spyOn(composed.sync, 'sync').mockResolvedValue({} as SyncReport);
+
+    // Act
+    const context = createAppContext(composed, { storage, systemPrefersDark: false });
+    const unsubscribe = start.mock.calls[0]?.[0].onRemoteChanged?.(() => undefined);
+    unsubscribe?.();
+    await context.stores.whereKept.getState().load();
+    await context.stores.whereKept.getState().disconnectDropbox();
+
+    // Assert
+    expect(context.stores.session.getState()).toMatchObject({ throughFolder: true, throughDropbox: true });
+    expect(vaultOpen(context.stores.session.getState())).toBe(true);
+    expect(watch).toHaveBeenCalledOnce();
+    expect(stopWatching).toHaveBeenCalledOnce();
+    expect(disconnect).toHaveBeenCalledOnce();
+    await vi.waitFor(() => {
+      expect(syncNow).toHaveBeenCalled();
     });
   });
 });

@@ -13,7 +13,14 @@ function sizeOf(bytes: number | null | undefined): string {
   return bytes === null || bytes === undefined ? 'unknown' : formatBytes(bytes);
 }
 
-function headline({ status, pending }: SyncState): string {
+/** When a delayed sync goes on, as the User reads it: the hour and minute on this device's clock. */
+function timeOf(at: Date | undefined): string {
+  return at === undefined
+    ? 'shortly'
+    : `at ${at.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}`;
+}
+
+function headline({ status, pending, retryAt }: SyncState): string {
   switch (status) {
     case 'idle':
       return 'Not synced yet.';
@@ -25,6 +32,9 @@ function headline({ status, pending }: SyncState): string {
       return `Offline: ${changes(pending)} ${pending === 1 ? 'waits' : 'wait'} to upload.`;
     case 'synced':
       return pending === 0 ? 'Synced.' : `Synced, ${changes(pending)} waiting.`;
+    case 'delayed':
+      // UC-57 AF-02: the drive asked Mosaic to slow down, and sync waits at least as long as it asked.
+      return `Sync delayed: Dropbox asked Mosaic to wait. It goes on ${timeOf(retryAt)}${pending === 0 ? '' : `, ${changes(pending)} waiting`}.`;
     case 'failing':
       return pending === 0 ? 'Sync failed.' : `Sync failed: ${changes(pending)} waiting.`;
     case 'moved':
@@ -50,6 +60,12 @@ function explain(failure: SyncFailure): string {
       return 'The server answered in a way this version does not understand: sync will try again.';
     case 'folder-unreachable':
       return `${folderUnreachableText(failure.folder ?? 'missing')} Changes stay on this device until it is back.`;
+    case 'drive-signed-out':
+      return `The ${failure.drive ?? 'Dropbox'} sign-in expired or was revoked: connect ${failure.drive ?? 'Dropbox'} again in the settings. Changes stay on this device, and nothing is deleted.`;
+    case 'drive-not-connected':
+      return `${failure.drive ?? 'Dropbox'} is not connected on this device: connect it again in the settings to sync. Changes stay on this device.`;
+    case 'drive-full':
+      return `Your ${failure.drive ?? 'Dropbox'} is full: free some space there and Mosaic syncs again. Changes stay on this device.`;
     case 'folder-locked':
       return `The remote folder is locked by ${failure.holder ?? 'another program'}: changes stay on this device and go at the next sync.`;
   }

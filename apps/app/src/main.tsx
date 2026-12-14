@@ -8,12 +8,14 @@ import { createRoot } from 'react-dom/client';
 import { createBrowserRouter } from 'react-router';
 
 import { App } from './app/App';
+import { returnFromDropbox } from './app/dropbox-return';
 import { askWhereToKeep, pathAfterAnswer } from './app/first-open';
 import { createAppContext } from './app/compose';
 import { appRoutes } from './app/routes';
 import { buildConfig } from './platform/build-config';
 import { listenForDeepLinks } from './platform/deep-link';
 import { detectPlatform, type PlatformKind } from './platform/detect';
+import { createDropboxConnector, dropboxContents, dropboxSetup } from './platform/dropbox-connector';
 import { keepingAtStart } from './platform/keeping-choice';
 import { createAppServices, type PlatformAdapters } from './platform/services';
 import { version } from './platform/version';
@@ -28,6 +30,14 @@ async function loadPlatform(kind: PlatformKind): Promise<PlatformAdapters> {
       // An insecure page has no lock manager.
       locks: (navigator as { locks?: LockManager }).locks,
       google: {
+        origin: window.location.origin,
+        storage: sessionStorage,
+        assign: (url) => {
+          window.location.assign(url);
+        },
+      },
+      // Dropbox is connected through its page and a redirect back to the app (UC-57), as Google signs in.
+      dropbox: {
         origin: window.location.origin,
         storage: sessionStorage,
         assign: (url) => {
@@ -49,6 +59,20 @@ const darkScheme = window.matchMedia('(prefers-color-scheme: dark)');
 const root = document.getElementById('root');
 const reactRoot = root === null ? null : createRoot(root);
 
+// Back from Dropbox's page (UC-57, the web version): the code is exchanged for the tokens before anything else, and the
+// app opens where the connection was asked.
+const dropbox = dropboxSetup(buildConfig, platform.fetch, () => platform.openSecureStorage());
+const dropboxReturn = await returnFromDropbox({
+  pathname: window.location.pathname,
+  search: window.location.search,
+  session: sessionStorage,
+  preferences: localStorage,
+  setup: dropbox,
+});
+if (dropboxReturn !== null) {
+  window.history.replaceState(null, '', dropboxReturn.path);
+}
+
 // How this device keeps the vault (UC-54): the answer kept, an existing install's server, or asked now, before the app
 // is composed with it.
 let keeping = await keepingAtStart({
@@ -65,6 +89,13 @@ if (keeping === null) {
     render: (screen) => {
       reactRoot?.render(<StrictMode>{screen}</StrictMode>);
     },
+    dropbox: (() => {
+      const connector = createDropboxConnector(dropbox, platform.dropboxAuthorization);
+      return dropbox === null || connector === null
+        ? null
+        : { connect: () => connector.connect('first-open'), contents: () => dropboxContents(dropbox) };
+    })(),
+    dropboxProblem: dropboxReturn?.purpose === 'first-open' ? dropboxReturn.problem : null,
   });
   keeping = answer.keeping;
   const opened = `${window.location.pathname}${window.location.search}`;
@@ -112,6 +143,14 @@ const context = createAppContext(services, {
         },
       }),
 });
+// Back from Dropbox's page to go on with a move, or to follow one (UC-57): the move goes on to Dropbox, or this device
+// follows the vault there. Connecting again needs nothing more: the settings read the tokens kept.
+if (dropboxReturn?.connected === true && dropboxReturn.purpose === 'move') {
+  void context.stores.move?.getState().dropboxConnected();
+}
+if (dropboxReturn?.connected === true && dropboxReturn.purpose === 'follow') {
+  void context.stores.movedVault.getState().followToDropbox();
+}
 darkScheme.addEventListener('change', (event) => {
   context.stores.theme.getState().systemChanged(event.matches);
 });

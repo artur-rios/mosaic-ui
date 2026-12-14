@@ -1,4 +1,11 @@
-import type { AccountsClient, DeviceSession, Keeping, SyncState, VaultMove } from '@mosaic/core';
+import {
+  DropboxPortTakenError,
+  type AccountsClient,
+  type DeviceSession,
+  type Keeping,
+  type SyncState,
+  type VaultMove,
+} from '@mosaic/core';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
@@ -19,6 +26,7 @@ const TO_SERVER: VaultMove = {
 };
 const TO_DEVICE: VaultMove = { ...TO_SERVER, kind: 'Device', address: null };
 const TO_FOLDER: VaultMove = { ...TO_SERVER, kind: 'Folder', address: '/home/ada/Sync' };
+const TO_DROPBOX: VaultMove = { ...TO_SERVER, kind: 'Dropbox', address: null };
 const SESSION: DeviceSession = {
   accountId: 'account',
   deviceId: 'there',
@@ -35,6 +43,9 @@ function setup(
     problem?: string | null;
     agent?: boolean;
     folders?: Pick<MovedVaultService, 'canFollowToFolder' | 'chooseFolder'>;
+    dropbox?: Partial<
+      Pick<MovedVaultService, 'canFollowToDropbox' | 'dropboxConnected' | 'connectDropbox' | 'joinDropbox'>
+    >;
   } = {},
 ) {
   const sync = createStore<SyncStoreState>()(() => ({
@@ -55,7 +66,12 @@ function setup(
     canFollowToFolder: false,
     chooseFolder: () => Promise.resolve({ kind: 'cancelled' }),
     joinFolder: vi.fn(() => Promise.resolve<FollowOutcome>('unlock')),
+    canFollowToDropbox: false,
+    dropboxConnected: () => Promise.resolve(false),
+    connectDropbox: () => Promise.resolve(),
+    joinDropbox: vi.fn(() => Promise.resolve<FollowOutcome>('joined')),
     ...options.folders,
+    ...options.dropbox,
   };
   const followed: (Keeping | null)[] = [];
   const store = createMovedVaultStore({
@@ -191,5 +207,83 @@ describe('MovedVault (UC-55 step 5, AF-05)', () => {
     expect(await screen.findByText(/The vault was moved to the folder \/home\/ada\/Sync/u)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Keep a copy on this device' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Choose that folder…' })).toBeNull();
+  });
+});
+
+describe('MovedVault, to Dropbox (UC-57)', () => {
+  it('given the vault moved to Dropbox and Dropbox not connected here, when followed, then Dropbox is connected and this device joins there', async () => {
+    // Arrange
+    const user = userEvent.setup();
+    const connectDropbox = vi.fn(() => Promise.resolve());
+    const { service, followed } = setup({
+      kept: TO_DROPBOX,
+      dropbox: { canFollowToDropbox: true, connectDropbox },
+    });
+
+    // Act
+    await user.click(await screen.findByRole('button', { name: 'Connect Dropbox' }));
+
+    // Assert
+    await vi.waitFor(() => {
+      expect(followed).toEqual([{ kind: 'dropbox' }]);
+    });
+    expect(connectDropbox).toHaveBeenCalledOnce();
+    expect(service.joinDropbox).toHaveBeenCalledOnce();
+  });
+
+  it('given Dropbox connected here already, when followed, then this device joins without connecting again', async () => {
+    // Arrange
+    const user = userEvent.setup();
+    const connectDropbox = vi.fn(() => Promise.resolve());
+    const { followed } = setup({
+      kept: TO_DROPBOX,
+      dropbox: { canFollowToDropbox: true, dropboxConnected: () => Promise.resolve(true), connectDropbox },
+    });
+
+    // Act
+    await user.click(await screen.findByRole('button', { name: 'Connect Dropbox' }));
+
+    // Assert
+    await vi.waitFor(() => {
+      expect(followed).toEqual([{ kind: 'dropbox' }]);
+    });
+    expect(connectDropbox).not.toHaveBeenCalled();
+  });
+
+  it('given joining fails, when followed, then it says why', async () => {
+    // Arrange
+    const user = userEvent.setup();
+    setup({
+      kept: TO_DROPBOX,
+      dropbox: {
+        canFollowToDropbox: true,
+        connectDropbox: () => Promise.reject(new DropboxPortTakenError()),
+      },
+    });
+
+    // Act
+    await user.click(await screen.findByRole('button', { name: 'Connect Dropbox' }));
+
+    // Assert
+    expect((await screen.findByRole('alert')).textContent).toBe(new DropboxPortTakenError().message);
+  });
+
+  it('given a build without the Dropbox app key, when the vault moved to Dropbox, then it says so and offers to keep or remove it', async () => {
+    // Act
+    setup({ kept: TO_DROPBOX });
+
+    // Assert
+    expect(await screen.findByText(/Dropbox is not configured in this build of Mosaic/u)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Keep a copy on this device' })).toBeTruthy();
+  });
+
+  it('given an agent device, when the vault moved to Dropbox, then it pairs again from a full device', async () => {
+    // Act
+    setup({ kept: TO_DROPBOX, agent: true, dropbox: { canFollowToDropbox: true } });
+
+    // Assert
+    expect(
+      await screen.findByText('The vault was moved to Dropbox. Pair this device again from a full device there.'),
+    ).toBeTruthy();
   });
 });

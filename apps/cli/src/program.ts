@@ -32,6 +32,13 @@ import {
 } from './commands/init';
 import { KeptInFolderError } from './commands/folder';
 import {
+  dropboxConnect,
+  dropboxDisconnect,
+  formatDropboxConnect,
+  formatDropboxDisconnect,
+  KeptInDropboxError,
+} from './commands/dropbox';
+import {
   cancelMove,
   followMove,
   formatCancelMove,
@@ -307,24 +314,27 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
   program
     .command('init')
     .description(
-      'choose where this CLI keeps your data: on this computer only, through a folder the Mosaic app here shares, or through a Mosaic server; asked at a terminal when --keep is omitted',
+      'choose where this CLI keeps your data: on this computer only, through a folder the Mosaic app here shares, through Dropbox, or through a Mosaic server; asked at a terminal when --keep is omitted',
     )
     .option(
       '--keep <where>',
-      'device: on this computer only, never synced; folder: through a folder on this computer; server: through a Mosaic server',
+      "device: on this computer only, never synced; folder: through a folder on this computer; dropbox: through Mosaic's own folder in your Dropbox; server: through a Mosaic server",
     )
     .option('--server <url>', "with --keep server: the server's address (default: the configured server)")
     .option('--folder <path>', 'with --keep folder: the folder to sync through, outside the vault folder')
     .option(
       '--passphrase-stdin',
-      'with --keep folder and an empty folder: read the new vault passphrase from standard input',
+      'with --keep folder or dropbox and nothing there yet: read the new vault passphrase from standard input',
     )
-    .option('--yes', 'with --keep folder and an empty folder: create the vault without asking')
+    .option('--yes', 'with --keep folder or dropbox and nothing there yet: create the vault without asking')
+    .option('--dropbox-code <code>', 'with --keep dropbox: the code Dropbox showed after you allowed Mosaic')
     .addHelpText(
       'after',
       [
         '',
-        'Dropbox and OneDrive come later. A server is checked before it is kept: one that does not answer exits 6,',
+        'Dropbox prints an address to open: allow Mosaic, then paste the code Dropbox shows, or, without a terminal,',
+        'run `mosaic init --keep dropbox --dropbox-code <code>` with it. A build without a Dropbox app key exits 3.',
+        'OneDrive comes later. A server is checked before it is kept: one that does not answer exits 6,',
         'one that is not Mosaic exits 8. Another command run before `mosaic init`, with no vault here, exits 9.',
         'A folder must be empty, or hold a vault the Mosaic app made there, which is joined next with `mosaic vault',
         'unlock` or `mosaic pair`. In an empty folder the CLI makes the vault, its passphrase and its recovery key,',
@@ -334,6 +344,8 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         '  mosaic init',
         '  mosaic init --keep device',
         '  mosaic init --keep folder --folder ~/Sync/Mosaic',
+        '  mosaic init --keep dropbox',
+        '  printf "%s\\n" "$PASSPHRASE" | mosaic init --json --no-input --yes --keep dropbox --dropbox-code "$CODE" --passphrase-stdin',
         '  mosaic init --json --no-input --keep server --server https://mosaic.example.org',
       ].join('\n'),
     )
@@ -579,11 +591,11 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
   const moving = program
     .command('move')
     .description(
-      'move the vault to another remote: to a Mosaic server, to a folder on this computer, or to this computer only',
+      'move the vault to another remote: to a Mosaic server, to a folder on this computer, to Dropbox, or to this computer only',
     )
     .option(
       '--keep <where>',
-      'server: to a Mosaic server; folder: to a folder on this computer; device: to this computer only, never synced',
+      "server: to a Mosaic server; folder: to a folder on this computer; dropbox: to Mosaic's own folder in your Dropbox; device: to this computer only, never synced",
     )
     .option('--server <url>', "with --keep server: the server's address")
     .option('--folder <path>', 'with --keep folder: the folder, empty, outside the vault folder')
@@ -595,19 +607,22 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     )
     .option('--code <code>', 'the code from your authenticator app or email, when that account asks for one')
     .option('--recovery-code <code>', 'a recovery code, in place of --code')
+    .option('--dropbox-code <code>', 'with --keep dropbox: the code Dropbox showed after you allowed Mosaic')
     .option('--yes', 'move without asking; needed with --no-input or without a terminal')
     .addHelpText(
       'after',
       [
         '',
         'The vault on the server left is never deleted. Stopped midway, `mosaic move` there again goes on from where it',
-        'was. A vault kept on this computer gets a passphrase and a recovery key, printed once. Dropbox and OneDrive',
-        'come later. The account or the folder there already holding a vault exits 8; an agent device cannot move it.',
+        'was. A vault kept on this computer gets a passphrase and a recovery key, printed once. Dropbox is connected',
+        'first, the code it shows taken at a terminal or with --dropbox-code (without it, exit 2). OneDrive comes later.',
+        'The account, the folder or Dropbox there already holding a vault exits 8; an agent device cannot move it.',
         '',
         'Examples:',
         '  mosaic move --keep server --server https://mosaic.example.org --email me@example.org',
         '  printf "%s\\n" "$PASSWORD" | mosaic move --json --no-input --yes --keep server --server https://mosaic.example.org --email me@example.org --password-stdin',
         '  mosaic move --keep folder --folder ~/Sync/Mosaic --yes',
+        '  mosaic move --keep dropbox --yes',
         '  mosaic move --keep device --yes',
       ].join('\n'),
     )
@@ -652,6 +667,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     )
     .option('--code <code>', 'the code from your authenticator app or email, when that account asks for one')
     .option('--recovery-code <code>', 'a recovery code, in place of --code')
+    .option('--dropbox-code <code>', 'moved to Dropbox: the code Dropbox showed after you allowed Mosaic')
     .option('--keep-copy', 'moved to another device: keep a copy on this computer only')
     .option('--remove', 'moved to another device: remove the vault from this computer')
     .option('--yes', 'remove without asking; needed with --no-input or without a terminal')
@@ -675,6 +691,53 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         output.warning(code, message);
       });
       output.result(report, formatFollow);
+    });
+
+  const dropbox = program
+    .command('dropbox')
+    .description('connect this CLI to Dropbox, or disconnect it, when the vault syncs through Dropbox');
+
+  dropbox
+    .command('connect')
+    .description(
+      'connect Dropbox: open the address printed, allow Mosaic into its own folder there, and paste the code Dropbox shows',
+    )
+    .option('--code <code>', 'the code Dropbox showed for the connection the previous command started')
+    .addHelpText(
+      'after',
+      [
+        '',
+        'At a terminal, the code is asked for. Without one, the address goes out as the `dropbox-connect` warning,',
+        'and `mosaic dropbox connect --code <code>` finishes. Mosaic reaches only its own folder in your Dropbox;',
+        "the tokens stay in this computer's keychain. A build without a Dropbox app key exits 3.",
+        '',
+        'Examples:',
+        '  mosaic dropbox connect',
+        '  mosaic dropbox connect --json --no-input --code "$CODE"',
+      ].join('\n'),
+    )
+    .action(async (options: { code?: string }) => {
+      const { input } = program.opts<{ input: boolean }>();
+      const report = await dropboxConnect(services, { ...options, input }, (code, message) => {
+        output.warning(code, message);
+      });
+      output.result(report, formatDropboxConnect);
+    });
+
+  dropbox
+    .command('disconnect')
+    .description(
+      "disconnect Dropbox: revoke this computer's access when Dropbox answers, and forget it here in any case; the vault stays here, unsynced",
+    )
+    .addHelpText(
+      'after',
+      ['', 'Examples:', '  mosaic dropbox disconnect', '  mosaic dropbox disconnect --json'].join('\n'),
+    )
+    .action(async () => {
+      const report = await dropboxDisconnect(services, (code, message) => {
+        output.warning(code, message);
+      });
+      output.result(report, formatDropboxDisconnect);
     });
 
   const sync = program
@@ -4105,6 +4168,9 @@ function withoutVault(error: unknown, services: Services): unknown {
   }
   if (services.keeping.kind === 'folder') {
     return new KeptInFolderError('there is no account');
+  }
+  if (services.keeping.kind === 'dropbox') {
+    return new KeptInDropboxError('there is no account');
   }
   return services.keeping.kind === 'device' ? new KeptOnThisComputerError('there is no account') : error;
 }

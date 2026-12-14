@@ -7,13 +7,17 @@ import type { PlatformAdapters } from '../platform/services';
 import { FirstOpenScreen } from '../screens/FirstOpenScreen';
 import { SIGN_IN_PATH, UNLOCK_VAULT_PATH } from '../screens/SignInScreen';
 import { VAULT_SETUP_PATH } from '../screens/paths';
-import { createKeepingStore } from '../stores/keeping-store';
+import { createKeepingStore, type FirstOpenDropbox } from '../stores/keeping-store';
 import { THEME_PREFERENCE_KEY, type PreferenceStorage } from '../stores/theme-store';
 import { applyTheme, parseThemePreference, resolveTheme } from '../theme/theme';
 
 export interface AskWhereToKeepOptions {
   platform: Pick<PlatformAdapters, 'kind' | 'fetch' | 'vaultFolders' | 'remoteFolders'>;
   buildConfig: Pick<BuildConfig, 'serverUrl'>;
+  /** Connecting Dropbox (UC-57); none in a build without its app key. */
+  dropbox?: FirstOpenDropbox | null;
+  /** Why connecting Dropbox did not work, when the web version came back from Dropbox's page without it. */
+  dropboxProblem?: string | null;
   /** Where the answer and the theme preference are kept. */
   preferences: PreferenceStorage;
   systemPrefersDark: boolean;
@@ -40,6 +44,8 @@ export function askWhereToKeep({
   preferences,
   systemPrefersDark,
   render,
+  dropbox = null,
+  dropboxProblem = null,
   checkServer = (address) => checkMosaicServer(address, { fetch: platform.fetch }),
 }: AskWhereToKeepOptions): Promise<FirstOpenAnswer> {
   applyTheme(resolveTheme(parseThemePreference(preferences.getItem(THEME_PREFERENCE_KEY)), systemPrefersDark));
@@ -50,6 +56,8 @@ export function askWhereToKeep({
       checkServer,
       folders: platform.vaultFolders ?? null,
       remoteFolders: platform.remoteFolders ?? null,
+      dropbox,
+      dropboxProblem,
       onKept: (keeping) => {
         keepKeeping(preferences, keeping);
         resolve({ keeping, remoteContents: store.getState().remoteContents });
@@ -63,7 +71,8 @@ export function askWhereToKeep({
  * Where the app opens once the question is answered (UC-54 step 4): a server's device goes on to sign in or register
  * (UC-01 to UC-03) when it was opened at its home; any other address it was opened at, such as an invitation's or a
  * password reset's link, opens as it was. A vault kept on the device opens where it was opened, the Today dashboard at
- * its home. Through a folder (UC-56), the vault is created in an empty one, and unlocked or paired in one holding it.
+ * its home. Through a folder (UC-56) or Dropbox (UC-57), the vault is created in an empty one, and unlocked or paired in
+ * one holding it.
  */
 export function pathAfterAnswer(
   keeping: Keeping,
@@ -73,8 +82,9 @@ export function pathAfterAnswer(
   if (opened !== '/') {
     return opened;
   }
-  if (keeping.kind === 'folder') {
-    // UC-56: an empty folder gets the vault created in it; one holding a vault is joined, with the passphrase or pairing.
+  if (keeping.kind === 'folder' || keeping.kind === 'dropbox') {
+    // UC-56, UC-57: an empty folder gets the vault created in it; one holding a vault is joined, with the passphrase or
+    // pairing.
     return remoteContents === 'empty' ? VAULT_SETUP_PATH : UNLOCK_VAULT_PATH;
   }
   return keeping.kind === 'server' ? SIGN_IN_PATH : opened;

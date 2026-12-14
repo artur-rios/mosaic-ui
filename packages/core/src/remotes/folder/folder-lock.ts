@@ -1,7 +1,7 @@
 import { toHex } from '../../encoding';
 import { MosaicError } from '../../errors';
 import { systemClock, type Clock } from '../../platform/clock';
-import type { VaultStore } from '../../storage/vault-store';
+import type { RemoteFiles } from '../remote-files';
 
 // The short lock of a folder remote (UC-56 step 3, AF-02, FR-SY-24): every write to the folder takes it, so a check of
 // an item's current revision and the write it allows are one step for every program sharing the folder. The lock is a
@@ -88,7 +88,7 @@ export class FolderLock {
   private readonly wait: (ms: number) => Promise<void>;
 
   constructor(
-    private readonly files: VaultStore,
+    private readonly files: RemoteFiles,
     private readonly options: FolderLockOptions = {},
   ) {
     this.clock = options.clock ?? systemClock;

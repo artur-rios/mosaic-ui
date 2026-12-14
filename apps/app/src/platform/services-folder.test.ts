@@ -15,6 +15,7 @@ const BUILD: BuildConfig = {
   googleDesktopClientId: null,
   googleDesktopClientSecret: null,
   dropboxAppKey: null,
+  dropboxTestApiUrl: null,
   microsoftClientId: null,
 };
 

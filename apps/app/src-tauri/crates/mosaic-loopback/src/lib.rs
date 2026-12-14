@@ -1,5 +1,6 @@
 //! The loopback redirect of a sign-in in the system browser (RFC 8252 §7.3), for the installed desktop apps: Google
-//! Sign-In (UC-03) and, later, the drives. The app listens on a port of 127.0.0.1 that the system chooses, sends the
+//! Sign-In (UC-03) and Dropbox (UC-57). The app listens on a port of 127.0.0.1, one the system chooses for Google or
+//! the fixed one Dropbox's console registers (its redirect addresses must match exactly, port included), sends the
 //! person's browser to the provider's authorization page with that address as its redirect, and reads the one
 //! request the provider redirects the browser to: its query holds the authorization code, or why there is none. The
 //! app's page then checks the state and exchanges the code; nothing here reads or keeps them.
@@ -35,6 +36,8 @@ pub enum LoopbackError {
     TimedOut,
     /// The authorization page is not one the app signs in through.
     InvalidUrl,
+    /// The fixed port is in use by another program: the sign-in cannot be answered on it.
+    PortTaken,
     /// The listener, or the browser, could not be used.
     Failed,
 }
@@ -44,6 +47,7 @@ impl fmt::Display for LoopbackError {
         formatter.write_str(match self {
             LoopbackError::TimedOut => "timed-out",
             LoopbackError::InvalidUrl => "invalid-url",
+            LoopbackError::PortTaken => "port-taken",
             LoopbackError::Failed => "failed",
         })
     }
@@ -62,6 +66,16 @@ impl LoopbackRedirect {
     pub fn bind() -> Result<Self, LoopbackError> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(|_| LoopbackError::Failed)?;
         let port = listener.local_addr().map_err(|_| LoopbackError::Failed)?.port();
+        Ok(LoopbackRedirect { listener, port })
+    }
+
+    /// Listens on `port` of 127.0.0.1, for a provider whose redirect address names it (Dropbox): `PortTaken` when
+    /// another program holds it.
+    pub fn bind_port(port: u16) -> Result<Self, LoopbackError> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).map_err(|error| match error.kind() {
+            io::ErrorKind::AddrInUse | io::ErrorKind::PermissionDenied => LoopbackError::PortTaken,
+            _ => LoopbackError::Failed,
+        })?;
         Ok(LoopbackRedirect { listener, port })
     }
 
@@ -238,6 +252,35 @@ mod tests {
     }
 
     #[test]
+    fn given_a_free_port_when_bound_to_it_then_the_redirect_uri_names_that_port() {
+        // Arrange
+        let free = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+
+        // Act
+        let redirect = LoopbackRedirect::bind_port(free).unwrap();
+
+        // Assert
+        assert_eq!(redirect.redirect_uri(), format!("http://127.0.0.1:{free}/"));
+    }
+
+    #[test]
+    fn given_another_program_holds_the_port_when_bound_to_it_then_the_port_is_taken() {
+        // Arrange
+        let other = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = other.local_addr().unwrap().port();
+
+        // Act
+        let result = LoopbackRedirect::bind_port(port);
+
+        // Assert
+        assert_eq!(result.err(), Some(LoopbackError::PortTaken));
+    }
+
+    #[test]
     fn given_no_redirect_when_the_deadline_passes_then_it_timed_out() {
         // Arrange
         let redirect = LoopbackRedirect::bind().unwrap();
@@ -300,6 +343,7 @@ mod tests {
         let codes: Vec<String> = [
             LoopbackError::TimedOut,
             LoopbackError::InvalidUrl,
+            LoopbackError::PortTaken,
             LoopbackError::Failed,
         ]
         .iter()
@@ -307,7 +351,11 @@ mod tests {
         .collect();
 
         // Assert
-        assert_eq!(codes, ["\"timed-out\"", "\"invalid-url\"", "\"failed\""]);
+        assert_eq!(
+            codes,
+            ["\"timed-out\"", "\"invalid-url\"", "\"port-taken\"", "\"failed\""]
+        );
+        assert_eq!(LoopbackError::PortTaken.to_string(), "port-taken");
         assert_eq!(LoopbackError::TimedOut.to_string(), "timed-out");
         assert_eq!(LoopbackError::InvalidUrl.to_string(), "invalid-url");
         assert_eq!(LoopbackError::Failed.to_string(), "failed");

@@ -25,6 +25,7 @@ import {
   MemorySecureStorage,
   MemoryVaultStore,
   unlockedVault,
+  FakeDropbox,
 } from '@mosaic/core/testing';
 import { describe, expect, it } from 'vitest';
 
@@ -4061,6 +4062,63 @@ const SERVER_REACHED: Partial<Services> = {
     closeAccount: () => Promise.reject(new Error('closed')),
   }),
 };
+
+describe('mosaic dropbox (UC-57)', () => {
+  it('given dropbox --help, when run, then lists connect and disconnect', async () => {
+    // Act
+    const result = await mosaic(['dropbox', '--help']);
+    const connect = await mosaic(['dropbox', 'connect', '--help']);
+
+    // Assert
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain('connect');
+    expect(result.stdout).toContain('disconnect');
+    expect(connect.stdout).toContain('--code <code>');
+  });
+
+  it('given a build without the Dropbox app key, when dropbox connect runs, then it exits 3 naming the build', async () => {
+    // Arrange
+    const storage = new MemorySecureStorage();
+    const services = createFakeServices({
+      chooseSecureStorage: () => Promise.resolve({ keychain: 'available', backend: 'keychain', storage }),
+    });
+
+    // Act
+    const result = await mosaic(['dropbox', 'connect', '--json', '--no-input'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(3);
+    expect(result.stderr).toContain('dropbox-not-configured');
+  });
+
+  it('given --json and no terminal, when dropbox connect runs, then it prints the address and how to finish', async () => {
+    // Arrange
+    const storage = new MemorySecureStorage();
+    const fake = new FakeDropbox();
+    const services = createFakeServices({
+      chooseSecureStorage: () => Promise.resolve({ keychain: 'available', backend: 'keychain', storage }),
+      dropbox: { appKey: fake.appKey, fetch: fake.fetch },
+    });
+
+    // Act
+    const result = await mosaic(['dropbox', 'connect', '--json', '--no-input'], services);
+    const report = JSON.parse(result.stdout) as { connected: boolean; url: string; next: string[] };
+    const code = fake.authorizeUrl(report.url).code;
+    const finished = await mosaic(['dropbox', 'connect', '--code', code], services);
+    const disconnected = await mosaic(['dropbox', 'disconnect'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(0);
+    expect(report).toMatchObject({ connected: false, next: ['mosaic dropbox connect --code <code>'] });
+    expect(result.stderr).toContain('dropbox-connect');
+    expect(finished).toMatchObject({
+      exitCode: 0,
+      stdout: 'Dropbox is connected: the next command syncs through it.\n',
+    });
+    expect(disconnected.exitCode).toBe(0);
+    expect(disconnected.stdout).toContain('Dropbox is disconnected');
+  });
+});
 
 describe('mosaic init and a CLI with no vault (UC-54)', () => {
   it('given init --help, when run, then lists --keep, --server and the exit codes', async () => {

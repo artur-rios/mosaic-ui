@@ -18,7 +18,7 @@ import {
 import { UsageError } from '../output';
 import { requireSecureStorage } from '../platform/secure-storage';
 import { SERVER_URL_OVERRIDE, type Services } from '../services';
-import { keptFolder, openFolder } from './folder';
+import { keptFiles, openKept } from './kept-remote';
 import { deviceSessionsIn } from './session';
 
 type Warn = (code: string, message: string) => void;
@@ -73,11 +73,12 @@ export class DeviceRemovalCancelledError extends MosaicError {
 
 /** The account's devices, through the server, with this CLI's session renewed as needed. */
 async function management(services: Services, warn: Warn): Promise<DeviceManagement> {
-  const folderPath = keptFolder(services.keeping);
-  if (folderPath !== null) {
-    // Through a folder (UC-56), the devices are its signed device list, which this CLI reads and, removing, signs.
+  const kept = keptFiles(services.keeping);
+  if (kept !== null) {
+    // Through a folder (UC-56) or Dropbox (UC-57), the devices are its signed device list, which this CLI reads and,
+    // removing, signs.
     const storage = requireSecureStorage(await services.chooseSecureStorage(warn));
-    const { remote } = openFolder(services, storage, folderPath);
+    const { remote } = openKept(services, storage, kept);
     return new DeviceManagement({ remote: () => remote });
   }
   const { sessions: anonymous, vaultRemote } = services;
