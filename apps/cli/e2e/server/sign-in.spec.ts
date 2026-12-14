@@ -73,7 +73,7 @@ test('given two-factor authentication and no terminal, when the CLI signs in wit
   const waiting = await run(['sign-in', '--email', email, '--password-stdin'], PASSWORD);
   const resent = await run(['sign-in', '--resend-code']);
   const answered = await run(['sign-in', '--code', '246810']);
-  const again = await run(['sign-in', '--code', '246810']);
+  const again = await run(['sign-in', '--resend-code']);
 
   // Assert
   expect(waiting.exitCode).toBe(2);

@@ -66,6 +66,7 @@ async function files(cli: Cli): Promise<Record<string, string>> {
 
 interface ConflictsReport {
   files: { path: string; kind: string; copies: { path: string; device: string; date: string }[] }[];
+  outOfDate: boolean;
 }
 
 async function conflicts(cli: Cli): Promise<ConflictsReport> {
@@ -103,6 +104,7 @@ test('given the same line changed on two CLIs, when they sync, then one conflict
   const copy = `Plan (conflict copy from Mosaic CLI on Linux, ${date}).md`;
   const expected = {
     files: [{ path: 'Plan.md', kind: 'note', copies: [{ path: copy, device: 'Mosaic CLI on Linux', date }] }],
+    outOfDate: false,
   };
   expect(onSecond).toEqual(expected);
   expect(onFirst).toEqual(expected);
@@ -119,8 +121,8 @@ test('given the same line changed on two CLIs, when they sync, then one conflict
 
   // Assert
   expect(deleted.exitCode).toBe(0);
-  expect(afterSecond).toEqual({ files: [] });
-  expect(afterFirst).toEqual({ files: [] });
+  expect(afterSecond).toEqual({ files: [], outOfDate: false });
+  expect(afterFirst).toEqual({ files: [], outOfDate: false });
   expect(await files(first)).toEqual({ 'Plan.md': 'milk\nwhite bread\n' });
 });
 
@@ -136,6 +138,6 @@ test('given different lines changed on two CLIs, when they sync, then both chang
   // Assert
   for (const cli of [first, second]) {
     expect(await files(cli)).toEqual({ 'Plan.md': 'A\nb\nC\n' });
-    expect(await conflicts(cli)).toEqual({ files: [] });
+    expect(await conflicts(cli)).toEqual({ files: [], outOfDate: false });
   }
 });
