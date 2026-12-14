@@ -973,6 +973,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   through a server `--email`, `--password-stdin`, `--code`, `--recovery-code`, the password and the passphrase on two
   lines of standard input); at a terminal it asks how. Its `--json` result says `joined`, with the pairing, sign-in
   and unlock reports when it joined.
+- The CLI does what the app does (FR-CL-02, UC-70): `mosaic register` registers with an invitation, its code or
+  link, a name, an email and a password from standard input, the privacy notice accepted with
+  `--accept-privacy-notice` (UC-01); `mosaic issue list` lists a project's issues, open, closed or all, and
+  `mosaic issue delete` moves one to the Trash; `mosaic note list` lists the notes by path and `mosaic note show`
+  prints one's text; `mosaic drawing rename|move` and `mosaic attachment rename|move` rename and move drawings and
+  files, their embeds and links following.
 
 ### Changed
 

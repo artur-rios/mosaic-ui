@@ -68,6 +68,9 @@ export type SignInAccounts = Pick<
   'signIn' | 'verifyTwoFactor' | 'resendTwoFactorCode' | 'signInWithGoogle'
 >;
 
+/** The server's registration endpoints (UC-01): an invitation checked, then the account registered with it. */
+export type RegisterAccounts = Pick<AccountsClient, 'checkInvitation' | 'register'>;
+
 /** The server's session endpoints the CLI renews its device session with (UC-05). */
 export type SessionAccounts = Pick<AccountsClient, 'renewSession'>;
 
@@ -131,6 +134,8 @@ export interface Services {
   readonly devicePlatform: DevicePlatform;
   /** The server's account endpoints, or null when there is no server. */
   readonly accounts: (() => SignInAccounts) | null;
+  /** The server's registration endpoints (UC-01); null when there is no server. */
+  readonly registration: (() => RegisterAccounts) | null;
   /** The server's password-reset endpoints, or null when there is no server. */
   readonly passwordReset: (() => PasswordResetAccounts) | null;
   /** The server's session endpoints, or null when there is no server. */
@@ -272,6 +277,7 @@ export function createNodeServices(options: NodeServicesOptions): Services {
     checkServer: (address) => checkMosaicServer(address, { fetch: options.fetch }),
     devicePlatform: options.platform === 'win32' ? 'Windows' : 'Linux',
     accounts: accountsClient,
+    registration: accountsClient,
     passwordReset: accountsClient,
     sessions: accountsClient,
     signedIn: serverUrl === null ? null : (session) => new AccountsClient(authenticated(serverUrl, session)),

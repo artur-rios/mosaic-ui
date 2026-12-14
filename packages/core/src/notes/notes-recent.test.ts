@@ -268,3 +268,26 @@ describe('Notes recent notes (UC-38)', () => {
     expect(recent.map((note) => note.path)).toEqual(['b.md']);
   });
 });
+
+describe('Notes listed (FR-CL-02, UC-70)', () => {
+  it('given notes in folders, one in the Trash, a drawing, an attachment and a hidden note, when the notes are listed, then the notes in the vault folder come by path, each with its item and title', async () => {
+    // Arrange
+    const [laptop] = await laptopAndPhone();
+    await write(laptop, 'Work/Plan.md', 'plan', 1);
+    await write(laptop, 'Index.md', 'index', 2);
+    await write(laptop, 'Deleted.md', 'gone', 3);
+    await laptop.notes.trash('Deleted.md');
+    await laptop.notes.createDrawing({ name: 'Plan', folder: '' });
+    await laptop.engine.save({ kind: 'attachment', name: 'photo.png', body: new Uint8Array([1, 2]) });
+    await laptop.engine.save({ kind: 'note', name: '.hidden/Secret.md', body: encoder.encode('x') });
+
+    // Act
+    const listed = await laptop.notes.notes();
+
+    // Assert
+    expect(listed).toEqual([
+      { path: 'Index.md', itemId: await laptop.items.itemAt('Index.md'), title: 'Index' },
+      { path: 'Work/Plan.md', itemId: await laptop.items.itemAt('Work/Plan.md'), title: 'Plan' },
+    ]);
+  });
+});

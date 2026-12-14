@@ -26,6 +26,7 @@ export function createFakeServices(overrides: Partial<Services> = {}): Services 
     devicePlatform: 'Linux',
     // A server whose account endpoints are not expected: the commands that reach them pass their own.
     accounts: null,
+    registration: null,
     passwordReset: null,
     sessions: null,
     signedIn: null,

@@ -28,7 +28,12 @@ import { exitCodeFor } from '../output';
 import { createFakeServices } from '../testing';
 import {
   addIssueSubtask,
+  closeIssue,
   createIssue,
+  deleteIssue,
+  formatIssueDeleted,
+  formatIssues,
+  listIssues,
   editIssue,
   formatIssueChanged,
   formatIssueCreated,
@@ -322,8 +327,101 @@ describe('mosaic issue create (UC-61, FR-CL-08)', () => {
   });
 });
 
-describe('mosaic issue create on an agent device (UC-61 actors, §7)', () => {
-  it('given an agent device given an issue project, when it creates an issue there, then it is numbered and uploaded', async () => {
+describe('mosaic issue list (FR-CL-02, UC-70)', () => {
+  it('given open and closed issues in two issue projects and a task, when listed, then the open issues of every issue project come, each with its reference; --state picks closed or all; --project one project', async () => {
+    // Arrange
+    const vault = await unlockedVault();
+    const cli = await withProjects(vault);
+    await createProject(cli.services, quiet, { kind: 'issue', name: 'Web', key: 'web' });
+    await createIssue(cli.services, quiet, issue({ title: 'Fix the login' }));
+    await createIssue(cli.services, quiet, issue({ title: 'Add dark mode' }));
+    await createIssue(cli.services, quiet, issue({ project: 'web', title: 'Speed up the page' }));
+    await closeIssue(cli.services, quiet, { issue: 'app#2', notPlanned: false });
+
+    // Act
+    const open = await listIssues(cli.services, quiet, {});
+    const closed = await listIssues(cli.services, quiet, { state: 'closed' });
+    const all = await listIssues(cli.services, quiet, { project: 'app', state: 'all' });
+
+    // Assert
+    const references = (report: { issues: { reference: string | null }[] }) =>
+      report.issues.map((each) => each.reference);
+    expect(references(open)).toEqual(['app#1', 'web#1']);
+    expect(references(closed)).toEqual(['app#2']);
+    expect(references(all)).toEqual(['app#1', 'app#2']);
+    expect(open.issues.every((each) => each.kind === 'Issue')).toBe(true);
+    expect(formatIssues(open)).toMatch(/^app#1\s+To do\s+-\s+Fix the login\nweb#1 /u);
+  });
+
+  it.each([
+    [{ state: 'shut' }, 'usage'],
+    [{ project: 'home' }, 'issue-project-not-issue'],
+    [{ project: 'nope' }, 'project-not-found'],
+  ])('given %j, when listed, then it is refused (%s)', async (given, code) => {
+    // Arrange
+    const vault = await unlockedVault();
+    const cli = await withProjects(vault);
+
+    // Act
+    const act = listIssues(cli.services, quiet, given);
+
+    // Assert
+    await expect(act).rejects.toMatchObject({ code });
+  });
+
+  it('given no issue, when listed as text, then it says how to create one', () => {
+    // Act + Assert
+    expect(formatIssues({ issues: [] })).toBe(
+      'No issues: create one with `mosaic issue create <project> --title <title>`.',
+    );
+  });
+});
+
+describe('mosaic issue delete (UC-50, FR-CL-02, UC-70)', () => {
+  it('given an issue, when deleted by its reference, then it goes to the Trash, is uploaded, and the list no longer has it', async () => {
+    // Arrange
+    const vault = await unlockedVault();
+    const cli = await withProjects(vault);
+    await createIssue(cli.services, quiet, issue({ title: 'Fix the login' }));
+
+    // Act
+    const report = await deleteIssue(cli.services, quiet, { issue: 'app#1' });
+
+    // Assert
+    expect(report).toMatchObject({ issue: { reference: 'app#1', title: 'Fix the login' }, synced: true });
+    expect(report.trashedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/u);
+    expect((await listIssues(cli.services, quiet, { state: 'all' })).issues).toEqual([]);
+    expect(formatIssueDeleted(report)).toBe('Moved issue app#1 to the Trash, and uploaded it.');
+  });
+
+  it('given a task, when deleted as an issue, then it is not found', async () => {
+    // Arrange
+    const vault = await unlockedVault();
+    const cli = await withProjects(vault);
+
+    // Act
+    const act = deleteIssue(cli.services, quiet, { issue: 'home#1' });
+
+    // Assert
+    expect(await codeOf(act)).toEqual({ code: 'issue-not-found', exit: 2 });
+  });
+
+  it('given an agent device, when it deletes an issue, then it is refused naming the rule, exit 8', async () => {
+    // Arrange
+    const vault = await unlockedVault();
+    await withProjects(vault);
+    const agent = await deviceOf(vault, { agent: true });
+
+    // Act
+    const act = deleteIssue(agent.services, quiet, { issue: 'app#1' });
+
+    // Assert
+    expect(await codeOf(act)).toEqual({ code: 'agent-device-refused', exit: 8 });
+  });
+});
+
+describe('mosaic issue create and list on an agent device (UC-61 actors, §7, UC-70)', () => {
+  it('given an agent device given an issue project, when it creates an issue there and lists them, then it is numbered, uploaded and listed', async () => {
     // Arrange
     const vault = await unlockedVault();
     const full = await deviceOf(vault);
@@ -358,10 +456,12 @@ describe('mosaic issue create on an agent device (UC-61 actors, §7)', () => {
     // Act
     const report = await createIssue(agent.services, quiet, issue({ labels: ['ops'] }));
     const onFull = await listTasks(full.services, quiet, { project: 'app' });
+    const onAgent = await listIssues(agent.services, quiet, { project: 'app' });
 
     // Assert
     expect(report).toMatchObject({ created: 'issue', synced: true, workItem: { reference: 'app#7' } });
     expect(onFull.tasks.map((each) => each.reference)).toEqual(['app#7']);
+    expect(onAgent.issues.map((each) => each.reference)).toEqual(['app#7']);
   });
 
   it('given an agent device, when it links a note to an issue, then it is refused as an agent, exit 8', async () => {

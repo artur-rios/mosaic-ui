@@ -789,6 +789,8 @@ mosaic --help
 mosaic about --json
 mosaic sign-in --email ada@example.com
 mosaic sign-in --google
+mosaic register --invitation "https://<web host>/invitation?code=…"
+printf '%s\n' "$PASSWORD" | mosaic register --json --no-input --invitation "$CODE" --name Ada --email ada@example.com --password-stdin --accept-privacy-notice
 printf %s "$PASSWORD" | mosaic sign-in --json --no-input --email ada@example.com --password-stdin --code 123456
 mosaic forgot-password --email ada@example.com
 mosaic reset-password --token 'https://<web host>/reset-password?token=…'
@@ -839,6 +841,8 @@ mosaic note pin Projects/Plan --json
 mosaic note unpin Projects/Plan
 mosaic note pinned
 mosaic note conflicts --json
+mosaic note list --folder Projects
+mosaic note show Projects/Idea --json
 mosaic drawing create Plan --folder Sketches --json
 mosaic drawing list
 mosaic drawing export Sketches/Plan --format png
@@ -848,6 +852,10 @@ mosaic note move Idea Projects --json
 mosaic note rename Projects/Idea Plan
 mosaic folder rename Projects Work --json
 mosaic folder move Work Archive
+mosaic drawing rename Sketches/Plan Route
+mosaic drawing move Sketches/Route Archive --json
+mosaic attachment rename attachments/sketch.png floor.png
+mosaic attachment move attachments/floor.png Archive
 mosaic note delete Projects/Idea --json
 mosaic drawing delete Sketches/Plan
 mosaic attachment delete attachments/sketch.png
@@ -882,6 +890,8 @@ mosaic task from-line House/Plans 4 --project home
 mosaic issue create app --title "Fix the login" --label bug --due 2026-12-20
 mosaic issue create app --title "Sync conflicts" --draft --json
 mosaic issue show app#12
+mosaic issue list --project app --state all --json
+mosaic issue delete app#12
 mosaic issue edit app#12 --due 2026-12-20 --due-time 18:00 --add-label ui
 mosaic issue edit app#12 --project web --json
 mosaic issue subtask check app#12 1
@@ -958,6 +968,16 @@ you sign in there, the browser comes back to a port of this computer and the CLI
 registers with an invitation's code where Mosaic is invite-only. It needs you at a browser, so it fails under
 `--no-input` or without a terminal, and in a build without the Google desktop client (`VITE_GOOGLE_DESKTOP_CLIENT_ID`
 and `VITE_GOOGLE_DESKTOP_CLIENT_SECRET`).
+
+`mosaic register` registers with an invitation as the app does (UC-01) and signs the CLI in as the new account's
+first device: `--invitation` takes the invitation's code or the link of Heimdall's invitation email, which is
+checked first (one that cannot be used exits 8, `invitation-unusable`, before anything else is asked), then `--name`,
+`--email`, the password from standard input with `--password-stdin` and `--accept-privacy-notice` (the notice is at
+`/privacy` on Mosaic's web pages). At a terminal each value missing is asked, the password twice without echo; with
+`--no-input` a value missing exits 2 naming its option, before anything is sent. Fields the server refuses exit 8
+saying why (`registration-refused`), and an email that has an account already exits 8 (`already-registered`): sign in
+instead (`--json`: `{"accountId","deviceId","hasVault"}`). The new account has no vault: create it in the app, then
+join it with `mosaic vault unlock` or `mosaic init`.
 
 `mosaic forgot-password` asks the server to email a link to reset a forgotten password; it answers the same whether
 or not the address has an account (`--json`: `{"requested":true}`). `mosaic reset-password` sets the new password
@@ -1200,6 +1220,13 @@ on any device or by another app, are removed first and that uploaded. An unreach
 with a `sync-pending` warning, and the list as this device last synced it with a `notes-out-of-date` warning. An agent
 device cannot pin notes.
 
+`mosaic note list [--folder <folder>]` lists the vault folder's notes by path, those in a folder and its subfolders
+with `--folder`, after one sync (`--json`: `{"notes":[{"path","itemId","title"}]}`, `itemId` null for a file another
+app put there not synced yet); files and folders whose name starts with a period are left out. `mosaic note show
+<note>` prints a note's text as its file holds it, for reading or piping (`--json`: `{"itemId","path","title","text"}`;
+no such note exits 2, `note-not-found`). Unreachable, both answer from this device with a `notes-out-of-date` warning.
+An agent device cannot list or read notes.
+
 `mosaic drawing create <name>` makes an empty Excalidraw drawing, `<name>.excalidraw`, at the vault folder's top or in
 `--folder`, named as a note is (exit 2, `name-invalid`, when it cannot be), and syncs once (`--json`:
 `{"itemId","path","synced"}`). `mosaic drawing list` lists the vault's drawings by path after one sync (`--json`:
@@ -1220,13 +1247,14 @@ export drawings.
 device has it (`--json`: `{"itemId","path","synced"}`). `mosaic note rename <note> <name>` and
 `mosaic note move <note> <folder>` rename a note in its folder or move it into another (`/` is the vault's top, a new
 folder is made); `mosaic folder rename <folder> <name>` and `mosaic folder move <folder> <to>` do the same for a
-folder and everything in it. Each is the same item under its new name, and every link and embed to what moved, in
+folder and everything in it, and `mosaic drawing rename|move <drawing> …` and `mosaic attachment rename|move <file> …`
+for a drawing (`.excalidraw` added to a new name without it) and a file added to notes (its new name taken whole). Each is the same item under its new name, and every link and embed to what moved, in
 every note, is rewritten to follow it, only its link text changing; then it syncs once (`--json`:
 `{"kind","from","to","moved":[{"from","to"}],"updated","links","synced"}`, `updated` being the notes whose links
 changed). A name that cannot be used or is taken there exits 2 (`name-invalid`, `folder-name-invalid`), as do a folder
 moved into itself or a folder inside it (`folder-into-itself`) and a path that is not there (`note-not-found`,
-`entry-not-found`). An unreachable server leaves the change waiting with a `sync-pending` warning. An agent device
-cannot organize notes.
+`drawing-not-found`, `entry-not-found`). An unreachable server leaves the change waiting with a `sync-pending` warning.
+An agent device cannot organize notes.
 
 `mosaic note conflicts` lists, after one sync, the notes, drawings and files that have conflict copies beside them
 (UC-16): when two devices changed the same lines of a note, or the same drawing or file, the device that merged kept
@@ -1371,6 +1399,15 @@ project's open milestones, by its title, ignoring case, or its id; a closed one 
 `--project`, the issue leaves its milestone behind, unless `--milestone` gives one of the new project's. `mosaic issue
 show` prints `Milestone Beta`, `(closed)` after a closed one, and every task's JSON gains `"milestone":{"id","title",
 "closed"}|null`.
+
+`mosaic issue list [--project <key>] [--state open|closed|all]` lists the issues of every issue project, or of one,
+open ones by default, after one sync: each with its reference (a draft with the start of its id), its column, its due
+date and its title (`--json`: `{"issues":[...]}`, each as `issue show` gives it). A normal project exits 2
+(`issue-project-not-issue`) and one not there `project-not-found`; unreachable, it lists them as this device last
+synced them with a `projects-out-of-date` warning. `mosaic issue delete <issue>` moves an issue to the Trash, where
+`mosaic trash restore` brings it back, and syncs once (`--json`: `{"issue","trashedAt","synced"}`); unreachable, it
+uploads at the next sync. An agent device lists its projects' issues only, and cannot delete them (exit 8,
+`agent-device-refused`).
 
 `mosaic issue close <issue> [--not-planned]` closes an issue, as completed or as not planned, at the end of its board's
 last column; on a closed issue it changes the reason, where it is (UC-63). `mosaic issue reopen <issue>` reopens it, at

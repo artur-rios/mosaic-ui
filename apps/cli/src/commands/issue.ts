@@ -1,7 +1,15 @@
-import { LinkedNoteNotFoundError, MosaicError, type CloseReason, type Task, type WorkItems } from '@mosaic/core';
+import {
+  IssueProjectNotIssueError,
+  LinkedNoteNotFoundError,
+  MosaicError,
+  ProjectNotFoundError,
+  type CloseReason,
+  type Task,
+  type WorkItems,
+} from '@mosaic/core';
 
 import type { Services } from '../services';
-import { describeError } from '../output';
+import { describeError, UsageError } from '../output';
 import { uploaded } from './note';
 import { settled, vaultProjectsOver } from './project';
 import { openSync, SyncOfflineError } from './sync';
@@ -9,6 +17,8 @@ import {
   addSubtask,
   AS_ISSUE,
   changeWorkItem,
+  deleteTask,
+  dueOf,
   DRAFT_ISSUE,
   descriptionOf,
   estimateOf,
@@ -24,6 +34,9 @@ import {
   requireKeys,
   setSubtaskDone,
   showTask,
+  stateOf,
+  taskReportOf,
+  titleOf,
   type EditTaskOptions,
   type SubtaskAction,
   type SubtaskChangedReport,
@@ -456,4 +469,104 @@ export function formatIssueState(report: IssueStateReport): string {
     return `${first} is closed as ${reason} now, no longer as ${reasonText(report.from.closeReason)}${upload}`;
   }
   return `Closed ${name} as ${reason}, in ${column}${upload}`;
+}
+
+/** `mosaic issue list`'s options: an issue project, every one when absent, and which issues, the open ones by default. */
+export interface ListIssuesOptions {
+  project?: string;
+  /** open, closed or all. */
+  state?: string;
+}
+
+/** `mosaic issue list --json`'s shape (FR-CL-02, UC-70): each issue as `mosaic issue show` gives it. */
+export interface IssuesReport {
+  issues: TaskReport[];
+}
+
+const ISSUE_STATES = ['open', 'closed', 'all'] as const;
+
+/**
+ * `mosaic issue list` (FR-CL-02, UC-70): the issues of the issue project --project names, or of every issue project,
+ * board column by column, the open ones unless --state says closed or all, after one sync; unreachable, as this device
+ * last synced them, a warning saying so. A normal project holds tasks: it is refused. An agent device lists its
+ * projects' issues.
+ */
+export async function listIssues(services: Services, warn: Warn, options: ListIssuesOptions): Promise<IssuesReport> {
+  const state = (options.state ?? 'open').trim().toLowerCase();
+  if (!(ISSUE_STATES as readonly string[]).includes(state)) {
+    throw new UsageError('--state must be open, closed or all.');
+  }
+  return overTasks(services, warn, async ({ projects, workItems }) => {
+    let listed = (await projects.list()).filter((project) => project.kind === 'Issue');
+    if (options.project !== undefined) {
+      const project = await projects.get(options.project);
+      if (project === null) {
+        throw new ProjectNotFoundError();
+      }
+      if (project.kind !== 'Issue') {
+        throw new IssueProjectNotIssueError();
+      }
+      listed = [project];
+    }
+    const issues: TaskReport[] = [];
+    for (const project of listed) {
+      const board = await workItems.taskBoard(project.id);
+      for (const column of board?.columns ?? []) {
+        for (const task of column.tasks) {
+          const issue = taskReportOf(task, project, board);
+          if (issue.kind === 'Issue' && (state === 'all' || issue.done === (state === 'closed'))) {
+            issues.push(issue);
+          }
+        }
+      }
+    }
+    return { issues };
+  });
+}
+
+export function formatIssues(report: IssuesReport): string {
+  if (report.issues.length === 0) {
+    return 'No issues: create one with `mosaic issue create <project> --title <title>`.';
+  }
+  const rows = report.issues.map((issue) => [
+    issue.reference ?? issue.id.slice(0, 8),
+    issue.column.name,
+    dueOf(issue) ?? '-',
+  ]);
+  const widths = [0, 1, 2].map((column) => Math.max(...rows.map((row) => (row[column] ?? '').length)));
+  return report.issues
+    .map((issue, index) => {
+      const cells = (rows[index] ?? []).map((cell, column) => cell.padEnd(widths[column] ?? 0));
+      const title = issue.reference === null ? titleOf(issue) : issue.title;
+      return `${cells.join('  ')}  ${title}${stateOf(issue)}`;
+    })
+    .join('\n');
+}
+
+/** `mosaic issue delete --json`'s shape (UC-50, FR-CL-02). */
+export interface IssueDeletedReport {
+  /** The issue as it was. */
+  issue: TaskReport;
+  /** When it went to the Trash, ISO 8601. */
+  trashedAt: string;
+  synced: boolean;
+}
+
+/**
+ * `mosaic issue delete` (UC-50, FR-CL-02, UC-70): the issue `<issue>` names, by its reference, `app#12`, or its id, to
+ * the Trash, as `mosaic task delete` does a task, after one sync, then one sync to upload it; its number is never given
+ * again. No confirmation: the Trash is the undo. An agent device deletes no work item: it is refused.
+ */
+export async function deleteIssue(
+  services: Services,
+  warn: Warn,
+  options: { issue: string },
+): Promise<IssueDeletedReport> {
+  const { task, trashedAt, synced } = await deleteTask(services, warn, { task: options.issue }, AS_ISSUE);
+  return { issue: task, trashedAt, synced };
+}
+
+export function formatIssueDeleted(report: IssueDeletedReport): string {
+  const done = `Moved ${issueName(report.issue)} to the Trash`;
+  return report.synced ? `${done}, and uploaded it.` : `${done}; it uploads at the next sync.`;
 }

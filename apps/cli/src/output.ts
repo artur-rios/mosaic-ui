@@ -108,6 +108,10 @@ const CODE_EXIT: Readonly<Record<string, number>> = {
   'credentials-wrong': EXIT_CODES.remoteRefused,
   'two-factor-code-wrong': EXIT_CODES.remoteRefused,
   'sign-in-refused': EXIT_CODES.remoteRefused,
+  // UC-01: an invitation that cannot be used, an email registered already, fields the server refused.
+  'invitation-unusable': EXIT_CODES.remoteRefused,
+  'already-registered': EXIT_CODES.remoteRefused,
+  'registration-refused': EXIT_CODES.remoteRefused,
   'too-many-attempts': EXIT_CODES.remoteRefused,
   'remote-conflict': EXIT_CODES.remoteRefused,
   'remote-refused': EXIT_CODES.remoteRefused,

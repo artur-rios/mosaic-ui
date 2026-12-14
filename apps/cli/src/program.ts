@@ -71,6 +71,7 @@ import {
 } from './commands/history';
 import { IMAGE_FORMATS, type ImageFormat } from './drawings/drawing-assets';
 import { formatRenewSession, renewSession } from './commands/session';
+import { formatRegister, register, type RegisterOptions } from './commands/register';
 import { formatSignIn, signIn, type SignInOptions } from './commands/sign-in';
 import { formatSignOut, signOut, type SignOutOptions } from './commands/sign-out';
 import { addToToday, formatToday, formatTodayChanged, removeFromToday, today } from './commands/today';
@@ -148,6 +149,14 @@ import {
   setTemplatesFolder,
   formatNotePinned,
   formatPinnedNotes,
+  formatNotes,
+  formatNoteShown,
+  listNotes,
+  showNote,
+  moveAttachment,
+  moveDrawing,
+  renameAttachment,
+  renameDrawing,
   pinNote,
   pinnedNotes,
   noteConflicts,
@@ -187,9 +196,12 @@ import {
   addIssueSubtask,
   closeIssue,
   createIssue,
+  deleteIssue,
   editIssue,
   formatIssueChanged,
   formatIssueCreated,
+  formatIssueDeleted,
+  formatIssues,
   formatIssueShown,
   formatIssueState,
   formatIssueSubtaskChanged,
@@ -197,6 +209,7 @@ import {
   removeIssueSubtask,
   renameIssueSubtask,
   reopenIssue,
+  listIssues,
   setIssueSubtaskDone,
   showIssue,
 } from './commands/issue';
@@ -494,6 +507,42 @@ export function createProgram(services: Services, output: Output, streams: Strea
         output.warning(code, message);
       });
       output.result(report, formatCloseAccount);
+    });
+
+  program
+    .command('register')
+    .description("register with an invitation and sign this CLI in as the new account's first device (UC-01)")
+    .option('--invitation <code-or-link>', "the invitation's code, or the link of the invitation email")
+    .option('--name <name>', 'your name')
+    .option('--email <email>', 'your email')
+    .option('--password-stdin', 'read the password from standard input instead of asking for it twice')
+    .option(
+      '--accept-privacy-notice',
+      "accept the privacy notice, at /privacy on Mosaic's web pages, without being asked",
+    )
+    .addHelpText(
+      'after',
+      [
+        '',
+        'The invitation is checked first: one that is invalid, used, revoked or expired ends it, exit 8',
+        '(invitation-unusable). At a terminal each value missing is asked, the password twice without echo; with',
+        '--no-input or without a terminal a value missing fails naming its option, before anything is sent. Fields the',
+        'server refuses exit 8 saying why (registration-refused); an email registered already exits 8',
+        '(already-registered): sign in instead. The new account has no vault: create it in the Mosaic app, then run',
+        '`mosaic vault unlock`.',
+        '',
+        'Examples:',
+        '  mosaic register --invitation "https://<web host>/invitation?code=…"',
+        '  printf "%s\\n" "$PASSWORD" | mosaic register --json --no-input --invitation "$CODE" --name Ada \\',
+        '    --email ada@example.com --password-stdin --accept-privacy-notice',
+      ].join('\n'),
+    )
+    .action(async (options: Omit<RegisterOptions, 'input'>) => {
+      const { input } = program.opts<{ input: boolean }>();
+      const report = await register(services, { ...options, input }, (code, message) => {
+        output.warning(code, message);
+      });
+      output.result(report, formatRegister);
     });
 
   program
@@ -1578,7 +1627,10 @@ export function createProgram(services: Services, output: Output, streams: Strea
     .description(
       'write a note: in $VISUAL or $EDITOR, or from a file or standard input; saved only if it changed, then synced once (UC-19)',
     )
-    .argument('<note>', 'the note\'s path in the vault folder, "/"-separated; ".md" and the case are optional')
+    .argument(
+      '<note>',
+      'the note\'s path in the vault folder, "/"-separated, ".md" and the case optional, or its id or at least its first 8 characters',
+    )
     .option('--from <file>', "take the note's new text from this file instead of an editor")
     .option('--stdin', "take the note's new text from standard input instead of an editor")
     .addHelpText(
@@ -1631,7 +1683,10 @@ export function createProgram(services: Services, output: Output, streams: Strea
   note
     .command('attach')
     .description("add a file to the vault and embed it at a note's end, then sync once to upload both (UC-23)")
-    .argument('<note>', 'the note\'s path in the vault folder, "/"-separated; ".md" and the case are optional')
+    .argument(
+      '<note>',
+      'the note\'s path in the vault folder, "/"-separated, ".md" and the case optional, or its id or at least its first 8 characters',
+    )
     .argument('<file>', 'the file to add, on this computer')
     .addHelpText(
       'after',
@@ -1682,7 +1737,10 @@ export function createProgram(services: Services, output: Output, streams: Strea
   note
     .command('links')
     .description("list a note's links and embeds, each with the file it leads to or that nothing is there (UC-21)")
-    .argument('<note>', 'the note\'s path in the vault folder, "/"-separated; ".md" and the case are optional')
+    .argument(
+      '<note>',
+      'the note\'s path in the vault folder, "/"-separated, ".md" and the case optional, or its id or at least its first 8 characters',
+    )
     .addHelpText(
       'after',
       [...linksHelp, '', 'Examples:', '  mosaic note links Index', '  mosaic note links Index --json'].join('\n'),
@@ -1703,7 +1761,10 @@ export function createProgram(services: Services, output: Output, streams: Strea
   note
     .command('backlinks')
     .description('list the notes linking to a note, with the line of each link (UC-21)')
-    .argument('<note>', 'the note\'s path in the vault folder, "/"-separated; ".md" and the case are optional')
+    .argument(
+      '<note>',
+      'the note\'s path in the vault folder, "/"-separated, ".md" and the case optional, or its id or at least its first 8 characters',
+    )
     .addHelpText(
       'after',
       [
@@ -1807,7 +1868,10 @@ export function createProgram(services: Services, output: Output, streams: Strea
   note
     .command('rename')
     .description('rename a note in its folder; links to it in other notes follow, then sync once (UC-20)')
-    .argument('<note>', 'the note\'s path in the vault folder, "/"-separated; ".md" and the case are optional')
+    .argument(
+      '<note>',
+      'the note\'s path in the vault folder, "/"-separated, ".md" and the case optional, or its id or at least its first 8 characters',
+    )
     .argument('<name>', 'its new name; ".md" is added when missing')
     .addHelpText(
       'after',
@@ -1827,7 +1891,10 @@ export function createProgram(services: Services, output: Output, streams: Strea
   note
     .command('move')
     .description('move a note into another folder; links to it in other notes follow, then sync once (UC-20)')
-    .argument('<note>', 'the note\'s path in the vault folder, "/"-separated; ".md" and the case are optional')
+    .argument(
+      '<note>',
+      'the note\'s path in the vault folder, "/"-separated, ".md" and the case optional, or its id or at least its first 8 characters',
+    )
     .argument('<folder>', 'the folder it goes in, "/"-separated, made if missing; "/" is the top of the vault')
     .addHelpText(
       'after',
@@ -1847,7 +1914,10 @@ export function createProgram(services: Services, output: Output, streams: Strea
   note
     .command('delete')
     .description('move a note to the Trash, then sync once so every device does (UC-50)')
-    .argument('<note>', 'the note\'s path in the vault folder, "/"-separated; ".md" and the case are optional')
+    .argument(
+      '<note>',
+      'the note\'s path in the vault folder, "/"-separated, ".md" and the case optional, or its id or at least its first 8 characters',
+    )
     .addHelpText(
       'after',
       [
@@ -1874,7 +1944,10 @@ export function createProgram(services: Services, output: Output, streams: Strea
   note
     .command('pin')
     .description('pin a note, so the Today dashboard and every device list it among the pinned notes (UC-24)')
-    .argument('<note>', 'the note\'s path in the vault folder, "/"-separated; ".md" and the case are optional')
+    .argument(
+      '<note>',
+      'the note\'s path in the vault folder, "/"-separated, ".md" and the case optional, or its id or at least its first 8 characters',
+    )
     .addHelpText(
       'after',
       [...pinHelp, '', 'Examples:', '  mosaic note pin Projects/Plan', '  mosaic note unpin Projects/Plan --json'].join(
@@ -1888,13 +1961,57 @@ export function createProgram(services: Services, output: Output, streams: Strea
   note
     .command('unpin')
     .description('unpin a note, so it leaves the pinned notes on every device (UC-24)')
-    .argument('<note>', 'the note\'s path in the vault folder, "/"-separated; ".md" and the case are optional')
+    .argument(
+      '<note>',
+      'the note\'s path in the vault folder, "/"-separated, ".md" and the case optional, or its id or at least its first 8 characters',
+    )
     .addHelpText(
       'after',
       [...pinHelp, '', 'Examples:', '  mosaic note unpin Projects/Plan', '  mosaic note pinned'].join('\n'),
     )
     .action(async (given: string) => {
       output.result(await pinNote(services, warnOf, { note: given, pinned: false }), formatNotePinned);
+    });
+
+  note
+    .command('list')
+    .description("list the vault's notes by path, after one sync (FR-CL-02)")
+    .option('--folder <folder>', 'only the notes in this folder and its subfolders, in any case')
+    .addHelpText(
+      'after',
+      [
+        '',
+        "It syncs once first; unreachable, the notes are this device's, a warning saying so. Files and folders whose name",
+        'starts with a period are left out. An agent device keeps no personal notes: it is refused.',
+        '',
+        'Examples:',
+        '  mosaic note list',
+        '  mosaic note list --folder Work --json',
+      ].join('\n'),
+    )
+    .action(async (options: { folder?: string }) => {
+      output.result(await listNotes(services, warnOf, options), formatNotes);
+    });
+
+  note
+    .command('show')
+    .description("print a note's text, after one sync (FR-CL-02)")
+    .argument('<note>', 'the note: its path, ".md" and the case optional, or its id or at least its first 8 characters')
+    .addHelpText(
+      'after',
+      [
+        '',
+        'The text is printed as the file holds it, for reading or piping. It syncs once first; unreachable, the note is',
+        "this device's, a warning saying so. `mosaic note edit` changes it. An agent device keeps no personal notes: it is",
+        'refused.',
+        '',
+        'Examples:',
+        '  mosaic note show Work/Plan',
+        '  mosaic note show Work/Plan --json',
+      ].join('\n'),
+    )
+    .action(async (given: string) => {
+      output.result(await showNote(services, warnOf, { note: given }), formatNoteShown);
     });
 
   note
@@ -1994,7 +2111,10 @@ export function createProgram(services: Services, output: Output, streams: Strea
   drawing
     .command('export')
     .description('export a drawing as a PNG or SVG image on this computer, after one sync (UC-27)')
-    .argument('<drawing>', 'the drawing, "/"-separated, ".excalidraw" optional, in any case')
+    .argument(
+      '<drawing>',
+      'the drawing, "/"-separated, ".excalidraw" optional, in any case, or its id or at least its first 8 characters',
+    )
     .addOption(
       new Option('--format <format>', 'the image format: a PNG at twice its size, or an SVG')
         .choices(IMAGE_FORMATS)
@@ -2034,9 +2154,58 @@ export function createProgram(services: Services, output: Output, streams: Strea
     });
 
   drawing
+    .command('rename')
+    .description('rename a drawing in its folder; embeds of it in the notes follow, then sync once (UC-20)')
+    .argument(
+      '<drawing>',
+      'the drawing, "/"-separated, ".excalidraw" optional, in any case, or its id or at least its first 8 characters',
+    )
+    .argument('<name>', 'its new name; ".excalidraw" is added when missing')
+    .addHelpText(
+      'after',
+      [
+        '',
+        ...organizeHelp,
+        '',
+        'Examples:',
+        '  mosaic drawing rename Sketch Plan',
+        '  mosaic drawing rename Work/Sketch Plan --json',
+      ].join('\n'),
+    )
+    .action(async (given: string, name: string) => {
+      output.result(await renameDrawing(services, warnOf, { drawing: given, name }), formatOrganized);
+    });
+
+  drawing
+    .command('move')
+    .description('move a drawing into another folder; embeds of it in the notes follow, then sync once (UC-20)')
+    .argument(
+      '<drawing>',
+      'the drawing, "/"-separated, ".excalidraw" optional, in any case, or its id or at least its first 8 characters',
+    )
+    .argument('<folder>', 'the folder it goes in, "/"-separated, made if missing; "/" is the top of the vault')
+    .addHelpText(
+      'after',
+      [
+        '',
+        ...organizeHelp,
+        '',
+        'Examples:',
+        '  mosaic drawing move Sketch Drawings',
+        '  mosaic drawing move Drawings/Sketch / --json',
+      ].join('\n'),
+    )
+    .action(async (given: string, folder: string) => {
+      output.result(await moveDrawing(services, warnOf, { drawing: given, folder }), formatOrganized);
+    });
+
+  drawing
     .command('delete')
     .description('move a drawing to the Trash, then sync once so every device does (UC-50)')
-    .argument('<drawing>', 'the drawing, "/"-separated, ".excalidraw" optional, in any case')
+    .argument(
+      '<drawing>',
+      'the drawing, "/"-separated, ".excalidraw" optional, in any case, or its id or at least its first 8 characters',
+    )
     .addHelpText(
       'after',
       [
@@ -2057,9 +2226,60 @@ export function createProgram(services: Services, output: Output, streams: Strea
     .description("the vault's attachments: the images, PDFs and other files added to notes (UC-23)");
 
   attachment
+    .command('rename')
+    .description(
+      'rename an attachment in its folder, its new name taken whole; links to it follow, then sync once (UC-20)',
+    )
+    .argument(
+      '<file>',
+      'the file\'s path in the vault folder, "/"-separated, in any case, or its id or at least its first 8 characters',
+    )
+    .argument('<name>', 'its new name, with its extension')
+    .addHelpText(
+      'after',
+      [
+        '',
+        ...organizeHelp,
+        '',
+        'Examples:',
+        '  mosaic attachment rename attachments/scan.png receipt.png',
+        '  mosaic attachment rename attachments/scan.png receipt.png --json',
+      ].join('\n'),
+    )
+    .action(async (given: string, name: string) => {
+      output.result(await renameAttachment(services, warnOf, { file: given, name }), formatOrganized);
+    });
+
+  attachment
+    .command('move')
+    .description('move an attachment into another folder; links to it in the notes follow, then sync once (UC-20)')
+    .argument(
+      '<file>',
+      'the file\'s path in the vault folder, "/"-separated, in any case, or its id or at least its first 8 characters',
+    )
+    .argument('<folder>', 'the folder it goes in, "/"-separated, made if missing; "/" is the top of the vault')
+    .addHelpText(
+      'after',
+      [
+        '',
+        ...organizeHelp,
+        '',
+        'Examples:',
+        '  mosaic attachment move scan.png Attachments',
+        '  mosaic attachment move Attachments/scan.png / --json',
+      ].join('\n'),
+    )
+    .action(async (given: string, folder: string) => {
+      output.result(await moveAttachment(services, warnOf, { file: given, folder }), formatOrganized);
+    });
+
+  attachment
     .command('delete')
     .description('move an attachment to the Trash, then sync once so every device does (UC-50)')
-    .argument('<file>', 'the file\'s path in the vault folder, "/"-separated, in any case; not a note or a drawing')
+    .argument(
+      '<file>',
+      'the file\'s path in the vault folder, "/"-separated, in any case, or its id or at least its first 8 characters; not a note or a drawing',
+    )
     .addHelpText(
       'after',
       [
@@ -2102,7 +2322,10 @@ export function createProgram(services: Services, output: Output, streams: Strea
   folder
     .command('rename')
     .description('rename a folder, everything in it with it; links to all of it follow, then sync once (UC-20)')
-    .argument('<folder>', 'the folder\'s path in the vault folder, "/"-separated, in any case')
+    .argument(
+      '<folder>',
+      'the folder\'s path in the vault folder, "/"-separated, in any case, or its id or at least its first 8 characters',
+    )
     .argument('<name>', 'its new name')
     .addHelpText(
       'after',
@@ -2122,7 +2345,10 @@ export function createProgram(services: Services, output: Output, streams: Strea
   folder
     .command('move')
     .description('move a folder, everything in it with it, into another; links follow, then sync once (UC-20)')
-    .argument('<folder>', 'the folder\'s path in the vault folder, "/"-separated, in any case')
+    .argument(
+      '<folder>',
+      'the folder\'s path in the vault folder, "/"-separated, in any case, or its id or at least its first 8 characters',
+    )
     .argument('<to>', 'the folder it goes in, made if missing; "/" is the top of the vault; never itself or inside it')
     .addHelpText(
       'after',
@@ -2143,7 +2369,10 @@ export function createProgram(services: Services, output: Output, streams: Strea
   folder
     .command('delete')
     .description('move a folder and everything in it to the Trash, as one, then sync once so every device does (UC-50)')
-    .argument('<folder>', 'the folder\'s path in the vault folder, "/"-separated, in any case')
+    .argument(
+      '<folder>',
+      'the folder\'s path in the vault folder, "/"-separated, in any case, or its id or at least its first 8 characters',
+    )
     .addHelpText(
       'after',
       [
@@ -2532,6 +2761,48 @@ export function createProgram(services: Services, output: Output, streams: Strea
       'once first, so the issue is the one every device left, then once more to upload the change; unreachable, the',
       'change is made here and uploads at the next `mosaic sync`, a warning saying so.',
     ].join('\n');
+
+  issue
+    .command('list')
+    .description('list the open issues of the issue projects, or of one, after one sync (FR-CL-02)')
+    .option('--project <project>', "the issue project's key (default: every issue project)")
+    .option('--state <state>', 'open, closed or all (default: open)')
+    .addHelpText(
+      'after',
+      [
+        '',
+        'Each issue comes with its reference, app#12 (a draft with the start of its id), its board column, its due date',
+        'and its title, board column by board column. It syncs once first; unreachable, it lists them as this device',
+        'last synced them, a warning saying so. A normal project holds tasks: `mosaic task list` lists them.',
+        '',
+        'Examples:',
+        '  mosaic issue list',
+        '  mosaic issue list --project app --state all --json',
+      ].join('\n'),
+    )
+    .action(async (options: { project?: string; state?: string }) => {
+      output.result(await listIssues(services, warnOf, options), formatIssues);
+    });
+
+  issue
+    .command('delete')
+    .description('move an issue to the Trash, then sync once so every device does (UC-50)')
+    .argument(...issueArgument)
+    .addHelpText(
+      'after',
+      issueHelp([
+        'Nothing is asked: `mosaic trash restore` brings it back within 30 days, its number kept. An agent device',
+        'deletes no work item.',
+        '',
+        'Examples:',
+        '  mosaic issue delete app#12',
+        '  mosaic issue delete app#12 --json',
+        '',
+      ]),
+    )
+    .action(async (given: string) => {
+      output.result(await deleteIssue(services, warnOf, { issue: given }), formatIssueDeleted);
+    });
 
   issue
     .command('show')
@@ -3431,7 +3702,10 @@ export function createProgram(services: Services, output: Output, streams: Strea
     .description(
       "turn a note's unticked checklist line into a task, or an issue, link the line to it, then sync once (UC-37)",
     )
-    .argument('<note>', "the note's path in the vault, with or without .md")
+    .argument(
+      '<note>',
+      "the note's path in the vault, with or without .md, or its id or at least its first 8 characters",
+    )
     .argument('<line>', "the line's number in the note, 1 for the first: an unticked checklist line, - [ ] text")
     .option(
       '--project <key>',

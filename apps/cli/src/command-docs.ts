@@ -17,6 +17,10 @@ export const COMMAND_DOCS: Readonly<Record<string, CommandDoc>> = {
     read: true,
   },
   'account close': { json: '{"closed"}' },
+  'drawing rename': { json: '{"kind","from","to","moved":[{"from","to"}],"updated":[…],"links","synced"}' },
+  'drawing move': { json: '{"kind","from","to","moved":[{"from","to"}],"updated":[…],"links","synced"}' },
+  'attachment rename': { json: '{"kind","from","to","moved":[{"from","to"}],"updated":[…],"links","synced"}' },
+  'attachment move': { json: '{"kind","from","to","moved":[{"from","to"}],"updated":[…],"links","synced"}' },
   'attachment delete': { json: '{"kind","path","trashedAt","files":[…],"folders":[…],"unpinned","synced"}' },
   calendar: { json: '{"from","to","entries":[…]}', read: true },
   'calendar refresh': { json: '{"refreshed":[{"subscription","error"}]}' },
@@ -146,6 +150,13 @@ export const COMMAND_DOCS: Readonly<Record<string, CommandDoc>> = {
   'issue reopen': {
     json: '{"issue":{"id","project","column","position","title","description","startDate","dueDate","dueTime","tags":[…],"estimate","done","links":[…],"subtasks":[…],"recurrence","plannedFor","kind","number","reference","closeReason","milestone"},"action","changed","from":{"column","closeReason"},"synced"}',
   },
+  'issue list': {
+    json: '{"issues":[{"id","project","column","position","title","description","startDate","dueDate","dueTime","tags":[…],"estimate","done","links":[…],"subtasks":[…],"recurrence","plannedFor","kind","number","reference","closeReason","milestone"}]}',
+    read: true,
+  },
+  'issue delete': {
+    json: '{"issue":{"id","project","column","position","title","description","startDate","dueDate","dueTime","tags":[…],"estimate","done","links":[…],"subtasks":[…],"recurrence","plannedFor","kind","number","reference","closeReason","milestone"},"trashedAt","synced"}',
+  },
   'issue show': {
     json: '{"issue":{"id","project","column","position","title","description","startDate","dueDate","dueTime","tags":[…],"estimate","done","links":[…],"subtasks":[…],"recurrence","plannedFor","kind","number","reference","closeReason","milestone"},"focusSessions"}',
     read: true,
@@ -207,6 +218,8 @@ export const COMMAND_DOCS: Readonly<Record<string, CommandDoc>> = {
   },
   'note move': { json: '{"kind","from","to","moved":[{"from","to"}],"updated":[…],"links","synced"}' },
   'note pin': { json: '{"itemId","path","pinned","changed","synced"}' },
+  'note list': { json: '{"notes":[{"path","itemId","title"}]}', read: true },
+  'note show': { json: '{"itemId","path","title","text"}', read: true },
   'note pinned': { json: '{"notes":[{"itemId","path","title"}]}', read: true },
   'note rename': { json: '{"kind","from","to","moved":[{"from","to"}],"updated":[…],"links","synced"}' },
   'note search': { json: '{"tag","total","results":[{"path","title","context","line"}]}', read: true },
@@ -241,6 +254,7 @@ export const COMMAND_DOCS: Readonly<Record<string, CommandDoc>> = {
   'project rename': {
     json: '{"project":{"id","kind","name","key","inbox","openWorkItems"},"previous":{"name","key"},"synced"}',
   },
+  register: { json: '{"accountId","deviceId","hasVault"}' },
   'reset-password': { json: '{"passwordChanged","vaultPassphraseChanged"}' },
   'session renew': { json: '{"accountId","deviceId","accessTokenExpiresAt","renewalTokenExpiresAt"}' },
   'sign-in': { json: '{"accountId","deviceId","hasVault"}' },
