@@ -79,6 +79,7 @@ describe('createAppServices: a vault synced through a folder (UC-56)', () => {
       services.addDevice,
       services.joinByPairing,
       services.deviceManagement,
+      services.keyReplacement,
     ]) {
       expect(service).not.toBeNull();
     }

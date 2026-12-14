@@ -8,7 +8,7 @@ import { deferredKeyReplacement, type KeyReplacement, type KeyReplacementOutcome
 export interface DeviceManagementOptions {
   /** Where the account's devices are: the server, a folder or a drive. */
   remote: () => Remote;
-  /** What replaces the keys a removed device held (UC-59); deferred until then. */
+  /** What replaces the keys a removed device held (UC-59): the KeyReplacer on a full device; deferred otherwise. */
   keyReplacement?: KeyReplacement;
 }
 

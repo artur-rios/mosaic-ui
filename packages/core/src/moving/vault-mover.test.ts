@@ -24,6 +24,7 @@ import { randomKey } from '../vault/vault-crypto';
 import { VaultKeyStore } from '../vault/vault-keys';
 import {
   MoveItemTooLargeError,
+  MoveNotPossibleError,
   MoveOverQuotaError,
   MovePassphraseRequiredError,
   VaultExistsThereError,
@@ -232,6 +233,23 @@ describe('VaultMover, from a server to another server (UC-55)', () => {
     // Assert
     await expect(moving).rejects.toBeInstanceOf(VaultExistsThereError);
     expect(target.itemCount).toBe(0);
+  });
+
+  it('given keys due after a device was removed, when the vault is moved, then it asks to replace the keys first and sends nothing (UC-59)', async () => {
+    // Arrange
+    const { old, laptop, target, source, to } = await serverVault();
+    const phone = crypto.randomUUID();
+    old.addDevice(listed(phone, 'Phone', new Uint8Array(32)));
+    await old.removeDevice(phone);
+
+    // Act
+    const moving = laptop.mover.move(source, to);
+
+    // Assert
+    await expect(moving).rejects.toBeInstanceOf(MoveNotPossibleError);
+    await expect(moving).rejects.toThrow(/^Replace the keys first/);
+    expect(target.hasVault).toBe(false);
+    expect(old.moved).toBeNull();
   });
 
   it("given a vault over the new account's quota, when it is moved, then it says by how much and stops before recording (AF-03)", async () => {

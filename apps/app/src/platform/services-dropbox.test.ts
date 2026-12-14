@@ -76,6 +76,7 @@ describe('createAppServices: a vault synced through Dropbox (UC-57)', () => {
       services.addDevice,
       services.joinByPairing,
       services.deviceManagement,
+      services.keyReplacement,
       services.vaultPassphraseChange,
       services.vaultRecovery,
     ]) {

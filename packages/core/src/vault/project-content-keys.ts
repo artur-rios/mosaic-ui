@@ -4,7 +4,8 @@ import { AgentDeviceRefusedError } from '../accounts/errors';
 import { fromBase64, sameBytes, toBase64 } from '../encoding';
 import { VaultLockedError } from '../pairing/errors';
 import type { SecureStorage } from '../platform/secure-storage';
-import { RemoteContentKeyTakenError } from '../remotes/errors';
+import { loadOrCreateDeviceKeys } from '../crypto/device-keys';
+import { KeyReplacementHeldError, RemoteContentKeyTakenError } from '../remotes/errors';
 import type { Remote, WrappedContentKey } from '../remotes/remote';
 import type { RecordStore } from '../storage/record-store';
 import { contentKeyUpload } from '../storage/schema';
@@ -14,8 +15,10 @@ import { createContentKey } from './content-keys';
 import { inboxContentKey, inboxIdentity, type InboxIdentity } from './inbox-keys';
 import { nextOccurrenceId } from './occurrence-ids';
 import { pomodoroSettingsId } from './pomodoro-settings-id';
+import { openSealedKey } from './sealed-keys';
 import { openContentKey } from './unlock-vault';
-import { VaultKeyStore, type VaultKeys } from './vault-keys';
+import { wrapContentKey } from './vault-crypto';
+import { latestKeyOf, VaultKeyStore, type VaultKeys } from './vault-keys';
 
 /** What refuses an agent device a project (UC-28 AF-04, the System Requirements Document §7). */
 export const AGENT_CANNOT_CREATE_PROJECTS = 'An agent device cannot create projects. Use a full device.';
@@ -228,10 +231,22 @@ export class ProjectContentKeys implements ContentKeySync {
    */
   async push(remote: Remote): Promise<void> {
     const uploads = await this.options.uploads();
-    for (const key of await uploads.list()) {
+    const vault = await new VaultKeyStore(await this.options.storage()).load();
+    for (const queued of await uploads.list()) {
+      // Wrapped again by the vault key held now (UC-59): one made before a key replacement reached this device goes up
+      // under the new vault key, never under the one a removed device holds.
+      const raw = vault?.contentKeys.get(queued.keyId);
+      const key =
+        vault === null || raw === undefined
+          ? queued
+          : { ...queued, wrappedKey: await wrapContentKey(vault.vaultKey, queued.keyId, queued.kind, raw) };
       try {
         await remote.putContentKey(key);
       } catch (error) {
+        if (error instanceof KeyReplacementHeldError) {
+          // Another device is replacing the keys (UC-59): the key waits, and goes up once it is done.
+          return;
+        }
         if (!(error instanceof RemoteContentKeyTakenError) || !(await this.heldAlready(remote, key))) {
           throw error;
         }
@@ -263,24 +278,160 @@ export class ProjectContentKeys implements ContentKeySync {
     return this.serialized(async () => {
       const storage = await this.options.storage();
       const store = new VaultKeyStore(storage);
-      const vault = await store.load();
-      if (vault === null) {
-        return null;
+      const held = await store.load();
+      if (held === null) {
+        return this.pullSealed(remote, storage);
       }
+      let vault = held;
+      const listed = await remote.listContentKeys();
       const contentKeys = new Map(vault.contentKeys);
-      for (const wrapped of await remote.listContentKeys()) {
+      const unopened: WrappedContentKey[] = [];
+      for (const wrapped of listed) {
         if (contentKeys.has(wrapped.keyId)) {
           continue;
         }
         const key = await openContentKey(vault.vaultKey, wrapped).catch(() => null);
-        if (key !== null) {
+        if (key === null) {
+          unopened.push(wrapped);
+        } else {
           contentKeys.set(wrapped.keyId, key);
         }
       }
-      if (contentKeys.size !== vault.contentKeys.size) {
-        await store.save({ ...vault, contentKeys });
+      // A key the vault key held here does not open may be wrapped by a newer one (UC-59 step 6): another device replaced
+      // the vault key and sealed the new one to this device. It is taken only when it opens the remote's keys.
+      const newer = unopened.length === 0 ? null : await this.newerVaultKey(remote, storage, vault, unopened);
+      if (newer !== null) {
+        vault = { ...vault, vaultKey: newer.vaultKey, vaultKeyVersion: newer.version };
+        for (const wrapped of unopened) {
+          const key = await openContentKey(vault.vaultKey, wrapped).catch(() => null);
+          if (key !== null) {
+            contentKeys.set(wrapped.keyId, key);
+          }
+        }
       }
-      return { keys: contentKeys, personalKeyId: vault.personalKeyId };
+      // What a key replacement replaced (UC-59): each successor this device holds, and a replaced key the remote no
+      // longer lists, retired, forgotten here.
+      const successors = new Map(vault.successors ?? []);
+      for (const key of listed) {
+        if (key.replaces !== undefined && contentKeys.has(key.keyId)) {
+          successors.set(key.replaces, key.keyId);
+        }
+      }
+      for (const [replaced] of successors) {
+        if (!listed.some((key) => key.keyId === replaced)) {
+          contentKeys.delete(replaced);
+        }
+      }
+      const personalKeyId = contentKeys.has(latestKeyOf(vault.personalKeyId, successors))
+        ? latestKeyOf(vault.personalKeyId, successors)
+        : vault.personalKeyId;
+      const next: VaultKeys = {
+        ...vault,
+        personalKeyId,
+        contentKeys,
+        projectKeys: new Map(
+          [...vault.projectKeys].map(([project, keyId]) => [project, latestKeyOf(keyId, successors)]),
+        ),
+        successors,
+      };
+      if (!contentKeys.has(personalKeyId)) {
+        return {
+          keys: vault.contentKeys,
+          personalKeyId: vault.personalKeyId,
+          successors: vault.successors ?? new Map(),
+        };
+      }
+      if (changed(held, next)) {
+        await store.save(next);
+      }
+      return { keys: contentKeys, personalKeyId, successors };
+    });
+  }
+
+  /**
+   * The vault key sealed to this device by a key replacement (UC-59 step 6), when it is of a newer version than the one
+   * held and opens one of `unopened`; null otherwise.
+   */
+  private async newerVaultKey(
+    remote: Remote,
+    storage: SecureStorage,
+    vault: VaultKeys,
+    unopened: readonly WrappedContentKey[],
+  ): Promise<{ vaultKey: Uint8Array; version: number } | null> {
+    const sealed = await remote.sealedKeys();
+    if (sealed.vaultKey === null || sealed.vaultKeyVersion <= (vault.vaultKeyVersion ?? 1)) {
+      return null;
+    }
+    const device = await loadOrCreateDeviceKeys(storage);
+    const vaultKey = await openSealedKey(
+      sealed.vaultKey,
+      { kind: 'VaultKey' },
+      { publicKey: device.encryptionPublicKey, privateKey: device.encryptionPrivateKey },
+    ).catch(() => null);
+    if (vaultKey === null) {
+      return null;
+    }
+    for (const wrapped of unopened) {
+      if ((await openContentKey(vaultKey, wrapped).catch(() => null)) !== null) {
+        return { vaultKey, version: sealed.vaultKeyVersion };
+      }
+    }
+    return null;
+  }
+
+  /**
+   * An agent device's keys (UC-59 step 6): the successors of its projects' keys a key replacement sealed to it, added to
+   * those it holds; answers its keys now. Null on a device holding no keys.
+   */
+  private async pullSealed(remote: Remote, storage: SecureStorage): Promise<ContentKeyRing | null> {
+    const store = new AgentKeyStore(storage);
+    const agent = await store.load();
+    if (agent === null) {
+      return null;
+    }
+    const contentKeys = new Map(agent.contentKeys);
+    const successors = new Map(agent.successors ?? []);
+    const sealed = await remote.sealedKeys();
+    const device = await loadOrCreateDeviceKeys(storage);
+    // Every key sealed to this device is one of its projects' (UC-59 step 3): a successor of a key it holds, or of one
+    // retired since, when it missed a replacement while offline (its seal names no key it holds any more).
+    for (const key of sealed.contentKeys) {
+      if (contentKeys.has(key.keyId)) {
+        continue;
+      }
+      const opened = await openSealedKey(
+        key.sealedKey,
+        { kind: 'ContentKey', keyId: key.keyId, contentKeyKind: key.kind },
+        { publicKey: device.encryptionPublicKey, privateKey: device.encryptionPrivateKey },
+      ).catch(() => null);
+      if (opened !== null) {
+        contentKeys.set(key.keyId, opened);
+        if (key.replaces !== null) {
+          successors.set(key.replaces, key.keyId);
+        }
+      }
+    }
+    if (contentKeys.size !== agent.contentKeys.size) {
+      await store.save({ contentKeys, successors });
+    }
+    return { keys: contentKeys, personalKeyId: null, successors };
+  }
+
+  /**
+   * Changes the vault's keys this full device holds with `change`, in the one queue every change to them goes through, so
+   * a key replacement (UC-59) and a key read from the remote meanwhile both stay; answers the keys now. VaultLockedError
+   * on a device without the vault's keys.
+   */
+  updateVaultKeys(change: (vault: VaultKeys) => VaultKeys | Promise<VaultKeys>): Promise<VaultKeys> {
+    return this.serialized(async () => {
+      const store = new VaultKeyStore(await this.options.storage());
+      const vault = await store.load();
+      if (vault === null) {
+        throw new VaultLockedError();
+      }
+      const next = await change(vault);
+      await store.save(next);
+      return next;
     });
   }
 
@@ -305,4 +456,15 @@ export class ProjectContentKeys implements ContentKeySync {
     this.chain = next.catch(() => undefined);
     return next;
   }
+}
+
+/** Whether `next` holds other keys than `held`: a key added or forgotten, a successor, or a new vault key. */
+function changed(held: VaultKeys, next: VaultKeys): boolean {
+  return (
+    held.contentKeys.size !== next.contentKeys.size ||
+    [...next.contentKeys.keys()].some((id) => !held.contentKeys.has(id)) ||
+    (held.successors?.size ?? 0) !== (next.successors?.size ?? 0) ||
+    held.personalKeyId !== next.personalKeyId ||
+    !sameBytes(held.vaultKey, next.vaultKey)
+  );
 }

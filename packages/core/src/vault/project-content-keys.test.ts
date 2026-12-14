@@ -138,7 +138,7 @@ describe("a project's content key (UC-28 step 3, FR-VK-15)", () => {
     // Assert
     await expect(act).rejects.toThrow(AgentDeviceRefusedError);
     await expect(act).rejects.toThrow('An agent device cannot create projects. Use a full device.');
-    expect(await agent.pull(vault.remote)).toBeNull();
+    expect((await agent.pull(vault.remote))?.personalKeyId).toBeNull();
     expect(await new RecordStoreContentKeyUploads(records.store).list()).toEqual([]);
   });
 

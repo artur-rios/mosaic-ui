@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { toBase64 } from '../encoding';
 import { MemorySecureStorage } from '../testing/memory-secure-storage';
-import { VAULT_KEYS_SECRET, VaultKeyStore, type VaultKeys } from './vault-keys';
+import { latestKeyOf, VAULT_KEYS_SECRET, VaultKeyStore, type VaultKeys } from './vault-keys';
 
 const PERSONAL = 'a1111111-0000-4000-8000-000000000000';
 const PROJECT_KEY = 'b2222222-0000-4000-8000-000000000000';
@@ -40,6 +40,38 @@ describe('VaultKeyStore', () => {
     // Assert
     expect(loaded).toEqual(keys());
     expect(await storage.get(VAULT_KEYS_SECRET)).not.toBeNull();
+  });
+
+  it('given keys replaced (UC-59), when saved and loaded, then the vault key version and the successors stay', async () => {
+    // Arrange
+    const store = new VaultKeyStore(new MemorySecureStorage());
+    const replaced = {
+      ...keys(),
+      vaultKeyVersion: 3,
+      successors: new Map([[PROJECT_KEY, 'c3333333-0000-4000-8000-000000000000']]),
+    };
+
+    // Act
+    await store.save(replaced);
+    const loaded = await store.load();
+
+    // Assert
+    expect(loaded).toEqual(replaced);
+  });
+
+  it('given a chain of successors, when the latest key of the first is asked, then it is the last', () => {
+    // Act
+    const latest = latestKeyOf(
+      'a',
+      new Map([
+        ['a', 'b'],
+        ['b', 'c'],
+      ]),
+    );
+
+    // Assert
+    expect(latest).toBe('c');
+    expect(latestKeyOf('x', new Map([['a', 'b']]))).toBe('x');
   });
 
   it('given keys saved, when cleared, then answers true once and none are left', async () => {

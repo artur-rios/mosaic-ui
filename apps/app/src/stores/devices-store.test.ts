@@ -98,7 +98,7 @@ describe('createDevicesStore', () => {
     const status = listed(store.getState().status);
     expect(status.list.devices.map((each) => each.id)).toEqual(['laptop']);
     expect(status.confirming).toBeNull();
-    expect(status.removal).toEqual({
+    expect(status.removal).toMatchObject({
       name: 'Device phone',
       replacement: { state: 'deferred', keysDue: { vaultKey: true, contentKeyIds: [] } },
     });

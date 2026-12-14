@@ -4,6 +4,7 @@ import {
   CalendarSubscriptions,
   DeviceSessionStore,
   folderUnreachableText,
+  KeyReplacer,
   MosaicError,
   MovedVaultRecord,
   NotSignedInError,
@@ -179,6 +180,8 @@ export interface OpenedSync {
   contentKeys: ProjectContentKeys;
   /** The secure storage holding the session and the keys. */
   storage: SecureStorage;
+  /** The remote the engine syncs with. */
+  remote: () => Remote;
   /** The data folder the items and the vault folder are in. */
   folder: DataFolder;
   /**
@@ -220,6 +223,7 @@ function opening(
     items,
     contentKeys,
     storage,
+    remote,
     folder,
     sessions,
     close: () => {
@@ -394,10 +398,8 @@ function reportOf(done: EngineReport, items: number): SyncReport {
  */
 export async function syncNow(services: Services, warn: Warn): Promise<SyncReport> {
   requireSyncing(services, 'it does not sync');
-  const { engine, items, contentKeys, folder, close } = await openSync(services, warn, 'sync', {
-    scan: true,
-    syncFirst: false,
-  });
+  const opened = await openSync(services, warn, 'sync', { scan: true, syncFirst: false });
+  const { engine, items, contentKeys, folder, close } = opened;
   try {
     const done = await engine.sync();
     await new CalendarSubscriptions({
@@ -423,9 +425,59 @@ export async function syncNow(services: Services, warn: Warn): Promise<SyncRepor
     if (failure !== null) {
       throw failureError(failure, done.pending);
     }
+    await keysDueAfterSync(opened, warn);
     return reportOf(done, (await items.states()).length);
   } finally {
     close();
+  }
+}
+
+/**
+ * UC-59 step 2 on a full device: keys due from a removal are found at a sync. An agent device's are replaced without
+ * asking, and a replacement this CLI started goes on (AF-01); the vault key waits for `mosaic keys replace`, which asks
+ * for the passphrase. Said on standard error; the sync's own result stands whatever becomes of it.
+ */
+async function keysDueAfterSync(opened: OpenedSync, warn: Warn): Promise<void> {
+  if ((await new VaultKeyStore(opened.storage).load()) === null) {
+    return;
+  }
+  const replacer = new KeyReplacer({
+    remote: opened.remote,
+    storage: () => Promise.resolve(opened.storage),
+    keys: opened.contentKeys,
+    sync: opened.engine,
+  });
+  try {
+    const status = await replacer.status();
+    if (!status.pending) {
+      return;
+    }
+    if (status.claim !== null) {
+      warn(
+        'key-replacement-held',
+        `${status.claim.deviceName ?? 'Another device'} is replacing the keys removed devices held.`,
+      );
+      return;
+    }
+    if (status.needsPassphrase) {
+      warn(
+        'keys-due',
+        "A removed device held the vault's keys, which are due to be replaced: run `mosaic keys replace`, which asks for the vault passphrase.",
+      );
+      return;
+    }
+    const result = await replacer.run();
+    warn(
+      result.state === 'replaced' ? 'keys-replaced' : 'keys-due',
+      result.state === 'replaced'
+        ? `The keys a removed device held are replaced, ${String(result.reEncrypted)} items re-encrypted.`
+        : 'Keys removed devices held are still due to be replaced: run `mosaic keys replace`.',
+    );
+  } catch {
+    warn(
+      'keys-due',
+      'Keys removed devices held are due to be replaced, which could not be done now: run `mosaic keys replace`.',
+    );
   }
 }
 

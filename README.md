@@ -448,7 +448,7 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   agent device warns that it will reach every file of the folder (FR-RM-06). Each device makes its own identifier,
   the vault's keys are sealed only to devices the list names, and every device checks the list's signature (a full
   device also its MAC, keyed from the vault key) before it believes it. Devices are listed and removed (UC-14) through
-  the folder; renaming does not exist; replacing the keys of a removed device (FR-DV-09) comes with UC-59. A folder
+  the folder; renaming does not exist; the keys a removed device held are replaced as on a server (UC-59). A folder
   that is gone, cannot be read, is no longer permitted, or no longer holds the vault (a drive's empty mount point)
   fails the sync with that reason (AF-03): the changes wait, and nothing is read as deleted. A folder keeps no
   tombstones, so a synced item missing from its listing is removed here only when that listing was complete: the vault
@@ -483,6 +483,29 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   the changes queued (AF-05; exit 8, `drive-full`). Dropbox is a move's source and target (UC-55), and a device follows a
   move into Dropbox after connecting it. The tests never reach Dropbox: the core's fake (`FakeDropbox`) answers its
   HTTP API, and the end-to-end suite serves it on `127.0.0.1:4182` to a build made with `VITE_DROPBOX_TEST_API_URL`.
+- Replacing the keys after removing a device (UC-59, FR-DV-09, FR-VK-19 to FR-VK-22), on a server, a folder and
+  Dropbox, from the app and the CLI. Removing a device makes the keys it held due: an agent device's projects' keys, or,
+  for a full device, the vault key and every content key, with any still due from an earlier removal. A full device
+  replaces them: an agent device's at once, without asking; the vault key after the vault passphrase, which opens the
+  vault's envelope before a new vault key is made, wrapped by the passphrase (a fresh salt) and by a new recovery key,
+  shown once. Nothing is kept or sent until the User says they saved it (AF-03: the next start asks again). Then the
+  new content keys, wrapped by the new vault key, and the new vault key are sealed to the remaining devices that hold
+  them, the items under the old keys are re-encrypted, uploaded and signed by this device ("Re-encrypting: n of m"), a
+  revision keeping its change time and its history its author and time, and each old key is retired once nothing the
+  vault keeps uses it (history stays readable); the remote refuses to retire one in use. A revision the devices
+  rejected under an old key (UC-15 AF-08) is never re-signed: the version this device kept is re-encrypted over it,
+  and an item of which no version was ever accepted goes from the remote, through the Trash. One replacement at a time: the
+  device claims it for 2 minutes, renewed every 30 seconds while it runs, and another full device says who is at it.
+  What it does is kept in secure storage from the confirmation on, so a replacement interrupted, or paused offline,
+  goes on at the next start or when the connection returns, sending nothing twice (AF-01, AF-04); a change another
+  device made meanwhile under an old key is merged and re-encrypted before that key goes (AF-02). The other devices
+  take the new keys at their next sync (the server's `KeysChanged`, or the folder's `sealed/<device>` files, whose new
+  vault key also checks the device list's MAC: a MAC that fails without a newer vault key sealed to the device is a
+  tampered list), and re-encrypt what they had not sent yet. In the app, the device list offers it after a removal and
+  a notice in the shell leads to Replace the keys (`/keys/replace`) while keys are due; once done it offers to change
+  the vault passphrase and reminds to change the account password (FR-VK-22). A move of the vault waits until no key
+  is due ("Replace the keys first"). Through a folder or Dropbox, the replacement removes the removed device's
+  `sealed/<device>` and seals the new keys only to the devices still listed, so its old keys open nothing written after.
 - Picking up outside changes (UC-17, FR-SY-17, BR-13): other apps (Obsidian, a text editor, a file manager, a sync
   client) may change the vault folder of the Windows, Linux and Android apps. The app compares the folder with its
   index when it starts on an open vault, when the vault is unlocked, when it comes back to the foreground (the window's
@@ -774,6 +797,8 @@ mosaic pair --code 7KQM-4WXD --name "Build box"
 mosaic device add
 mosaic device list --json
 mosaic device remove <id> --yes
+printf %s "$PASSPHRASE" | mosaic device remove <id> --yes --json --no-input --passphrase-stdin
+mosaic keys replace
 mosaic sync --json
 mosaic sync status
 mosaic move --keep server --server https://mosaic.example.org --email ada@example.com
@@ -1039,12 +1064,27 @@ devices.
 
 `mosaic device list` lists the account's devices still signed in, this one marked, with each one's id, platform,
 client, kind, an agent device's projects, sign-in date and last activity, and says when keys removed devices held are
-due to be replaced (`--json`: `{"devices":[…],"keysDue":{"vaultKey","contentKeyIds"}}`). `mosaic device remove <id>`
+due to be replaced, or which device is replacing them (`--json`:
+`{"devices":[…],"keysDue":{"vaultKey","contentKeyIds","retiringKeyIds","claim"}}`). `mosaic device remove <id>`
 removes another device: its session ends and its keys are revoked, and it removes what it holds of the account when
 it next reaches the server. It asks first at a terminal, or takes `--yes`; under `--no-input` without `--yes` it fails
-naming it. It refuses this CLI (use `mosaic sign-out`) and an agent device. Replacing the keys the removed device held
-comes with a later version: until then it says so, and suggests `mosaic vault change-passphrase` and changing the
-account password if the device was lost or stolen.
+naming it. It refuses this CLI (use `mosaic sign-out`) and an agent device. From a CLI holding the vault key, the keys
+the removed device held are then replaced (UC-59): an agent device's at once; a full device's with the vault
+passphrase, asked without echo (and checked before anything is removed) or read with `--passphrase-stdin`. At a
+terminal the new recovery key is shown once and `Saved it? Replace the keys now [y/N]` asked: anything but yes
+replaces nothing and the keys stay due (AF-03). With `--yes`, the recovery key is in the result instead, its one
+showing, as `mosaic init` does. Without a passphrase (`--no-input`), the keys stay due. Progress goes to stderr
+(`Re-encrypted n of m items.`). `--json`: `{"removed","deviceId","name","keyReplacement","keysDue","reEncrypted",
+"recoveryKey"}`, `keyReplacement` one of `none`, `replaced`, `replaced-elsewhere`, `retiring`, `paused`,
+`passphrase-needed` and `deferred` (a CLI holding no vault key). It reminds to change the account password if the
+device was lost or stolen.
+
+`mosaic keys replace` replaces the keys due from earlier removals, on a CLI holding the vault key, the same way, and
+goes on with a replacement it started (AF-01, AF-04); an agent device's keys need no passphrase (`--json`:
+`{"keyReplacement","vaultKey","reEncrypted","recoveryKey"}`). Another device replacing them exits 8
+(`key-replacement-held`); unreachable, it reports `paused`, the recovery key with it, and goes on at the next run. An
+agent device is refused. `mosaic sync` on a full device replaces an agent device's keys due without asking, and says
+when the vault key waits for `mosaic keys replace`.
 
 `mosaic sync` syncs the vault once: it downloads every other device's change since the last sync, checks each
 signature against the account's devices (a device removed since only on what it uploaded before its removal),

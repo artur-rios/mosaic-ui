@@ -11,7 +11,8 @@ import { assertBuilt, mosaic, temporaryFolders } from '../mosaic';
 // UC-14 through the built executable: two CLIs signed in to an account whose vault another device created; one lists
 // the devices and removes the other, which finds itself signed out at its next command, its session and keys gone from
 // its key file (step 5). Removing needs --yes without a terminal (FR-CL-10); this CLI itself is refused, pointing to
-// `mosaic sign-out` (AF-01); a device the account does not have is not found (AF-02). Nothing secret is in the output.
+// `mosaic sign-out` (AF-01); a device the account does not have is not found (AF-02). This CLI holds no vault key,
+// so the keys the removed one held stay due (UC-59). Nothing secret is in the output.
 
 const PASSWORD = 'correct horse battery';
 const PASSPHRASE = 'a long and quiet river at night';
@@ -50,7 +51,7 @@ async function listed(cli: { home: string; env: Record<string, string> }) {
   expect(result.exitCode).toBe(0);
   return JSON.parse(result.stdout) as {
     devices: DeviceListed[];
-    keysDue: { vaultKey: boolean; contentKeyIds: string[] } | null;
+    keysDue: { vaultKey: boolean; contentKeyIds: string[]; retiringKeyIds: string[]; claim: unknown } | null;
   };
 }
 
@@ -63,7 +64,7 @@ test('given two CLIs of an account with a vault, when one removes the other, the
   const before = await listed(remover);
   expect(before.devices).toHaveLength(3);
   expect(before.devices.filter((device) => device.current).map((device) => device.id)).toEqual([remover.deviceId]);
-  expect(before.keysDue).toEqual({ vaultKey: false, contentKeyIds: [] });
+  expect(before.keysDue).toEqual({ vaultKey: false, contentKeyIds: [], retiringKeyIds: [], claim: null });
   const text = await mosaic(['device', 'list'], remover.home, { env: remover.env });
   expect(text.stdout).toContain('(this device)');
   expect(text.stdout).toContain(`  id: ${removed.deviceId}`);
@@ -75,15 +76,24 @@ test('given two CLIs of an account with a vault, when one removes the other, the
 
   // Assert
   expect(result.exitCode).toBe(0);
-  expect(JSON.parse(result.stdout)).toMatchObject({
+  // This CLI holds no vault key, so the keys stay due for a full device to replace (UC-59): the vault key and, as a
+  // full device held them, every content key.
+  const report = JSON.parse(result.stdout) as { keysDue: { contentKeyIds: string[] } };
+  expect(report).toMatchObject({
     removed: true,
     deviceId: removed.deviceId,
     keyReplacement: 'deferred',
-    keysDue: { vaultKey: true, contentKeyIds: [] },
+    keysDue: { vaultKey: true },
   });
+  expect(report.keysDue.contentKeyIds.length).toBeGreaterThan(0);
   const after = await listed(remover);
   expect(after.devices.map((device) => device.id)).not.toContain(removed.deviceId);
-  expect(after.keysDue).toEqual({ vaultKey: true, contentKeyIds: [] });
+  expect(after.keysDue).toEqual({
+    vaultKey: true,
+    contentKeyIds: report.keysDue.contentKeyIds,
+    retiringKeyIds: [],
+    claim: null,
+  });
   // The removed CLI's next command finds its session ended, and removes what it held of the account.
   const renew = await mosaic(['session', 'renew', '--json'], removed.home, { env: removed.env });
   expect(renew.exitCode).toBe(7);

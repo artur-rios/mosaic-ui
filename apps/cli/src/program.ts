@@ -20,6 +20,7 @@ import {
   removeDevice,
   type RemoveDeviceOptions,
 } from './commands/devices';
+import { formatReplaceKeys, replaceKeys, type ReplaceKeysOptions } from './commands/keys';
 import {
   formatInit,
   init,
@@ -570,22 +571,73 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
       'remove another device of this account: its session ends and its keys are revoked; to remove this one, use `mosaic sign-out`',
     )
     .argument('<id>', 'the device to remove, as `mosaic device list` shows its id')
-    .option('--yes', 'remove it without asking; needed with --no-input or without a terminal')
+    .option(
+      '--yes',
+      'remove it without asking, and replace the vault key without asking whether its new recovery key was saved: it is in the result; needed with --no-input or without a terminal',
+    )
+    .option(
+      '--passphrase-stdin',
+      'read the vault passphrase from standard input, to replace the keys a removed full device held; without it it is asked at a terminal, without echo',
+    )
     .addHelpText(
       'after',
       [
         '',
+        "From a full device, the keys the removed device held are replaced (UC-59): an agent device's projects' keys at once;",
+        "a full device's vault key with the vault passphrase and a new recovery key, shown once. Without a passphrase",
+        '(--no-input), they stay due: replace them later with `mosaic keys replace`.',
+        '',
         'Examples:',
         '  mosaic device remove 4f1c2a7e-0000-4000-8000-000000000000',
-        '  mosaic device remove 4f1c2a7e-0000-4000-8000-000000000000 --yes --json --no-input',
+        '  printf %s "$PASSPHRASE" | mosaic device remove 4f1c2a7e-0000-4000-8000-000000000000 --yes --json --no-input --passphrase-stdin',
       ].join('\n'),
     )
-    .action(async (deviceId: string, options: Pick<RemoveDeviceOptions, 'yes'>) => {
+    .action(async (deviceId: string, options: Pick<RemoveDeviceOptions, 'yes' | 'passphraseStdin'>) => {
       const { input } = program.opts<{ input: boolean }>();
-      const report = await removeDevice(services, { deviceId, yes: options.yes, input }, (code, message) => {
+      const report = await removeDevice(
+        services,
+        { deviceId, yes: options.yes, passphraseStdin: options.passphraseStdin, input },
+        (code, message) => {
+          output.warning(code, message);
+        },
+      );
+      output.result(report, formatRemoveDevice);
+    });
+
+  program
+    .command('keys')
+    .description("the vault's keys")
+    .command('replace')
+    .description(
+      "replace the keys removed devices held that are due, from this full device: the vault key with the vault passphrase and a new recovery key, projects' keys without asking; a replacement stopped midway goes on",
+    )
+    .option(
+      '--yes',
+      'replace the vault key without asking whether its new recovery key was saved: it is in the result; needed with --no-input or without a terminal',
+    )
+    .option(
+      '--passphrase-stdin',
+      'read the vault passphrase from standard input; without it it is asked at a terminal, without echo',
+    )
+    .addHelpText(
+      'after',
+      [
+        '',
+        'The items are re-encrypted with the new keys, and the old keys retired. Another device replacing them now exits 8;',
+        'unreachable, the replacement pauses, keeps what it did, and goes on at the next run.',
+        'If you lose both the vault passphrase and the recovery key, nobody can open the vault again.',
+        '',
+        'Examples:',
+        '  mosaic keys replace',
+        '  printf %s "$PASSPHRASE" | mosaic keys replace --json --no-input --yes --passphrase-stdin',
+      ].join('\n'),
+    )
+    .action(async (options: Omit<ReplaceKeysOptions, 'input' | 'limits'>) => {
+      const { input } = program.opts<{ input: boolean }>();
+      const report = await replaceKeys(services, { ...options, input }, (code, message) => {
         output.warning(code, message);
       });
-      output.result(report, formatRemoveDevice);
+      output.result(report, formatReplaceKeys);
     });
 
   const moving = program

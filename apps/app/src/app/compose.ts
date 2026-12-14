@@ -40,6 +40,7 @@ import { createVaultScanStore } from '../stores/vault-scan-store';
 import { createVaultUnlockStore } from '../stores/vault-unlock-store';
 import { createChangePassphraseStore } from '../stores/change-passphrase-store';
 import { createDevicesStore } from '../stores/devices-store';
+import { createKeyReplacementStore } from '../stores/key-replacement-store';
 import { createDrawingsStore } from '../stores/drawings-store';
 import { createTodayStore } from '../stores/today-store';
 import { createVaultRecoveryStore } from '../stores/vault-recovery-store';
@@ -176,6 +177,16 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
   });
   // Managing the account's devices (UC-14), from the account screen.
   const devices = createDevicesStore({ management: services.deviceManagement });
+  // Replacing the keys a removed device held (UC-59): read after a removal here, and once the vault syncs after the
+  // app starts or the vault is unlocked; an agent device's keys are replaced then without asking.
+  const keyReplacement = createKeyReplacementStore({ replacement: services.keyReplacement });
+  devices.subscribe((state, previous) => {
+    const removal = state.status.state === 'listed' ? state.status.removal : null;
+    const before = previous.status.state === 'listed' ? previous.status.removal : null;
+    if (removal !== null && removal !== before && removal.replacement.state !== 'none') {
+      void keyReplacement.getState().check();
+    }
+  });
   // The vault's notes (UC-18): read again whenever a sync brought other devices' changes.
   const notes = createNotesStore({
     notes: services.notes,
@@ -405,6 +416,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     vaultRecovery.getState().reset();
     pairDevice.getState().cancel();
     devices.getState().forget();
+    keyReplacement.getState().forget();
     notes.getState().forget();
     search.getState().forget();
     drawing.getState().forget();
@@ -507,6 +519,16 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     void sessionAlarm?.start();
     void subscriptionRefresher?.start();
   }
+  // Keys due are read at the first sync after the app starts or the vault is unlocked (UC-59 step 2, AF-01).
+  let keysChecked = false;
+  engine?.subscribe((state) => {
+    if (state.status === 'locked') {
+      keysChecked = false;
+    } else if (state.status === 'synced' && !keysChecked) {
+      keysChecked = true;
+      void keyReplacement.getState().check();
+    }
+  });
   // A sync that finished may have brought other devices' events: their reminders are decided again.
   let remindedAfter: number | null = null;
   engine?.subscribe((state) => {
@@ -583,6 +605,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
       addDevice,
       pairDevice,
       devices,
+      keyReplacement,
       sync,
       notes,
       search,

@@ -95,11 +95,25 @@ export async function openVaultKeys(remote: Remote, vaultKey: Uint8Array): Promi
     }
     // Which project uses which key, the projects' own records say (System Requirements Document §4.10,
     // `Project.ContentKeyId`) once they sync (UC-15): the remote's keys do not.
-    return { vaultKey, personalKeyId, contentKeys, projectKeys: new Map() };
+    const successors = successorsOf(wrappedKeys);
+    return {
+      vaultKey,
+      personalKeyId,
+      contentKeys,
+      projectKeys: new Map(),
+      ...(successors.size === 0 ? {} : { successors }),
+    };
   } catch (error) {
     wipe(...contentKeys.values());
     throw error;
   }
+}
+
+/** Each key a key replacement replaced (UC-59), with its successor, as the remote's keys name them. */
+export function successorsOf(keys: readonly WrappedContentKey[]): Map<string, string> {
+  return new Map(
+    keys.flatMap((key) => (key.replaces === undefined ? [] : [[key.replaces, key.keyId] as [string, string]])),
+  );
 }
 
 /**
@@ -107,7 +121,8 @@ export async function openVaultKeys(remote: Remote, vaultKey: Uint8Array): Promi
  * guess: taking a project's key for the personal one would let that project's agents read the personal items.
  */
 function personalKeyOf(keys: readonly WrappedContentKey[]): string {
-  const personal = keys.filter((key) => key.kind === 'Personal');
+  // A personal key a key replacement replaced (UC-59) stays listed until it is retired: its successor is the one.
+  const personal = keys.filter((key) => key.kind === 'Personal' && !keys.some((other) => other.replaces === key.keyId));
   const [only] = personal;
   if (personal.length !== 1 || only === undefined) {
     throw new PersonalKeyUnknownError();

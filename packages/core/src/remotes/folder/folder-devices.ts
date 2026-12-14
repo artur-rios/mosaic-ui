@@ -79,6 +79,12 @@ export class DeviceListUntrustedError extends MosaicError {
   }
 }
 
+/**
+ * The device list's MAC does not hold with the vault key this device holds (UC-59): either another device replaced the
+ * vault key, and this one picks up the new one to check it again, or the list was tampered with.
+ */
+export class DeviceListMacError extends DeviceListUntrustedError {}
+
 const PLATFORMS: readonly string[] = ['Android', 'Linux', 'Windows', 'Web'];
 const CLIENTS: readonly string[] = ['App', 'Cli'];
 const KINDS: readonly string[] = ['Full', 'Agent'];
@@ -155,7 +161,12 @@ function bodyJson(list: FolderDeviceList): string {
       name: device.name,
       signingPublicKey: toBase64(device.signingPublicKey),
     })),
-    keysDue: list.keysDue,
+    keysDue: {
+      vaultKey: list.keysDue.vaultKey,
+      contentKeyIds: list.keysDue.contentKeyIds,
+      // The keys a key replacement gave a successor and has not retired yet (UC-59 step 5).
+      ...((list.keysDue.retiringKeyIds?.length ?? 0) === 0 ? {} : { retiringKeyIds: list.keysDue.retiringKeyIds }),
+    },
   });
 }
 
@@ -232,7 +243,11 @@ function parseBody(text: string): FolderDeviceList {
     devices,
     removed,
     former,
-    keysDue: { vaultKey: due.vaultKey, contentKeyIds: stringsOf(due.contentKeyIds) },
+    keysDue: {
+      vaultKey: due.vaultKey,
+      contentKeyIds: stringsOf(due.contentKeyIds),
+      ...(due.retiringKeyIds === undefined ? {} : { retiringKeyIds: stringsOf(due.retiringKeyIds) }),
+    },
   };
 }
 
@@ -310,7 +325,7 @@ export async function openDeviceList(bytes: Uint8Array, vaultKey: Uint8Array | n
       const mac = bytesOf(file.mac);
       const expected = sodium.crypto_generichash(32, input, key);
       if (mac.length !== expected.length || !sodium.memcmp(mac, expected)) {
-        throw new DeviceListUntrustedError();
+        throw new DeviceListMacError();
       }
     } finally {
       key.fill(0);

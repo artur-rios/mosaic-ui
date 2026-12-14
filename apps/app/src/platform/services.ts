@@ -32,6 +32,7 @@ import {
   joinProjectWorkItems,
   Milestones,
   JoinByPairing,
+  KeyReplacer,
   NoteIndex,
   LiveSignOut,
   VaultScan,
@@ -369,6 +370,11 @@ export interface AppServices {
    */
   readonly deviceManagement: (() => DeviceManagement) | null;
   /**
+   * Replacing the keys a removed device held (UC-59): after a removal, and at start or unlock when keys are due. Null
+   * for a vault kept on the device, and where there is no sync.
+   */
+  readonly keyReplacement: (() => KeyReplacer) | null;
+  /**
    * Signing this device out (UC-06): the server ends its session, then its session and keys leave secure storage, the
    * account details kept for the account screen leave its records, and the keys read from it are forgotten, so the
    * next sign-in makes new ones. Without a server, only the local part.
@@ -653,20 +659,21 @@ export function createAppServices({
   });
   // The vault's sync (UC-15) on the configured server: its records in the device's SQLite, its keys in secure storage.
   // Kept on the device, the same engine keeps the items and numbers the issues, and never asks for a remote.
+  // Authenticated, on the same client: a refused access token is renewed and the request sent again (AF-06).
+  const syncRemote = () => {
+    if (throughFiles) {
+      return filesRemote();
+    }
+    if (serverUrl === null) {
+      throw new VaultKeptOnDeviceError();
+    }
+    return serverRemote(serverUrl);
+  };
   const sync =
     serverUrl === null && !keptOnDevice && !throughFiles
       ? null
       : new SyncEngine({
-          // Authenticated, on the same client: a refused access token is renewed and the request sent again (AF-06).
-          remote: () => {
-            if (throughFiles) {
-              return filesRemote();
-            }
-            if (serverUrl === null) {
-              throw new VaultKeptOnDeviceError();
-            }
-            return serverRemote(serverUrl);
-          },
+          remote: syncRemote,
           keptOnDevice,
           items: syncItems,
           keys: async () => storedKeyRing(await secureStorage()),
@@ -677,6 +684,12 @@ export function createAppServices({
             await new MovedVaultRecord(await recordStore()).save(moved);
           },
         });
+  // Replacing the keys a removed device held (UC-59): on a device syncing with a server, a folder or Dropbox; never on
+  // a vault kept on the device, which has no other device. An agent device holds no vault key and is refused.
+  const keyReplacer =
+    sync === null || keptOnDevice
+      ? null
+      : new KeyReplacer({ remote: syncRemote, storage: secureStorage, keys: projectKeys, sync });
   // The vault's Inbox (FR-PJ-03): made by a full device once it holds the vault's keys, after the first sync.
   const inbox = sync === null ? null : new VaultInbox({ keys: projectKeys, items: syncItems, sync });
   const syncOrNone = sync === null || inbox === null ? undefined : syncHandOff(sync, inbox);
@@ -1177,12 +1190,13 @@ export function createAppServices({
           },
     saveFile: platform.saveFile ?? null,
     deviceManagement: throughFiles
-      ? () => new DeviceManagement({ remote: () => filesRemote() })
+      ? () => new DeviceManagement({ remote: () => filesRemote(), keyReplacement: keyReplacer ?? undefined })
       : serverUrl === null
         ? null
         : () =>
             // Authenticated, on the same client: the access token is renewed first when it has expired.
-            new DeviceManagement({ remote: () => serverRemote(serverUrl) }),
+            new DeviceManagement({ remote: () => serverRemote(serverUrl), keyReplacement: keyReplacer ?? undefined }),
+    keyReplacement: keyReplacer === null ? null : () => keyReplacer,
     signOut: async () =>
       new SignOut({
         storage: await secureStorage(),

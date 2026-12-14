@@ -103,6 +103,63 @@ export interface WrappedContentKey {
   keyId: string;
   kind: ContentKeyKind;
   wrappedKey: Uint8Array;
+  /**
+   * The key this one replaces (UC-59 step 3): a key a removed device held, kept until nothing uses it. Absent for a key
+   * made otherwise.
+   */
+  replaces?: string;
+}
+
+/** The full device replacing the vault's keys (UC-59), until its claim expires unless it renews it. */
+export interface KeyReplacementClaim {
+  deviceId: string;
+  /** Its name, as the device list shows it; null when the remote does not say. */
+  deviceName: string | null;
+  expiresAt: Date;
+}
+
+/** How long a claim on the key replacement holds; its holder renews it well before (UC-59). */
+export const KEY_REPLACEMENT_CLAIM_MS = 2 * 60_000;
+
+/**
+ * A key sealed to a remaining device by a key replacement (UC-59 step 3, FR-VK-18): the new vault key to a full device
+ * (`contentKeyId` null), a project key's successor to an agent device that held the key it replaces.
+ */
+export interface KeySeal {
+  deviceId: string;
+  contentKeyId: string | null;
+  sealedKey: Uint8Array;
+}
+
+/**
+ * The vault key's replacement (UC-59 steps 2–3), stored at once or not at all: both envelopes around the new vault key,
+ * every content key the vault keeps wrapped again by it, a successor (`replaces`) for each key due, and the keys sealed
+ * to the remaining devices, over the vault key version it replaces.
+ */
+export interface VaultKeyReplacement {
+  /** The version of the vault key replaced, as the device read it. */
+  vaultKeyVersion: number;
+  envelopes: VaultEnvelopes;
+  contentKeys: WrappedContentKey[];
+  seals: KeySeal[];
+}
+
+/** A content key a key replacement sealed to this device (UC-59 step 6): an agent device's project's successor. */
+export interface SealedContentKey {
+  keyId: string;
+  kind: ContentKeyKind;
+  sealedKey: Uint8Array;
+  /** The key it replaces; null for one sealed otherwise. */
+  replaces: string | null;
+}
+
+/** What the remote holds sealed to this device (UC-59 step 6): the vault key, for a full device, and content keys. */
+export interface SealedToDevice {
+  /** The vault key version now, which a sealed vault key is of. */
+  vaultKeyVersion: number;
+  /** The vault key sealed to it; null when none is. */
+  vaultKey: Uint8Array | null;
+  contentKeys: SealedContentKey[];
 }
 
 /**
@@ -182,8 +239,8 @@ export interface Remote {
   createVault(vault: NewVault): Promise<void>;
   /** The vault's envelopes, or null when the remote holds no vault yet. */
   getEnvelopes(): Promise<VaultEnvelopes | null>;
-  /** Replaces both envelopes of a vault that exists, once its vault key is replaced (UC-59). */
-  putEnvelopes(envelopes: VaultEnvelopes): Promise<void>;
+  /** The version of the vault key the envelopes hold (UC-59): 1 until a key replacement; 0 when there is no vault. */
+  vaultKeyVersion(): Promise<number>;
   /**
    * Replaces the passphrase envelope alone (UC-12 step 4, UC-13 step 3, FR-VK-11) with `envelope`, if the remote still
    * holds `replaced`, the one the device read and opened, compared by its wrapped key; the recovery envelope and the
@@ -192,15 +249,43 @@ export interface Remote {
    */
   replacePassphraseEnvelope(envelope: VaultEnvelope, replaced: VaultEnvelope): Promise<void>;
 
-  /** Every content key, sorted by identifier. */
+  /** Every content key, sorted by identifier, each naming the key it `replaces`, if any. */
   listContentKeys(): Promise<WrappedContentKey[]>;
   /**
    * Stores a content key, replacing one with the same identifier; a Mosaic server stores only a project's (UC-28) and
-   * refuses another key under an identifier it holds, with RemoteContentKeyTakenError.
+   * refuses another key under an identifier it holds, with RemoteContentKeyTakenError. With `replaces`, the successor of a
+   * project key due that a removed agent device held (UC-59 step 3): only the claim's holder stores one
+   * (KeyReplacementNotClaimedError), for a key due without a successor (ContentKeyNotDueError).
    */
   putContentKey(key: WrappedContentKey): Promise<void>;
-  /** Removes a content key; answers whether there was one. */
-  deleteContentKey(keyId: string): Promise<boolean>;
+
+  /**
+   * Claims the key replacement for this full device, or renews its claim (UC-59, FR-VK-21): one device replaces the
+   * vault's keys at a time. KeyReplacementHeldError, naming the holder, while another device's claim lasts.
+   */
+  claimKeyReplacement(): Promise<KeyReplacementClaim>;
+  /** Lets this device's claim go; nothing when it holds none. */
+  releaseKeyReplacement(): Promise<void>;
+  /**
+   * Stores the vault key's replacement (UC-59 steps 2–3) at once, and answers the new version. VaultKeyVersionChangedError
+   * when another replaced it meanwhile, ContentKeysChangedError when a key was made or a device paired since the device
+   * read them, KeyReplacementNotClaimedError without the claim: nothing is stored then. The same replacement again answers
+   * the version it stored.
+   */
+  replaceVaultKey(replacement: VaultKeyReplacement): Promise<number>;
+  /**
+   * Seals keys to the remaining device `deviceId` (UC-59 step 3): the vault key to a full device, successors to an agent
+   * device that held the keys they replace. DeviceNotFoundError for a device the vault does not list, a removed one
+   * included.
+   */
+  sealKeys(deviceId: string, seals: readonly Omit<KeySeal, 'deviceId'>[]): Promise<void>;
+  /**
+   * Retires a replaced content key (UC-59 step 5) once nothing the vault keeps is encrypted with it: answers whether it
+   * was there. ContentKeyInUseError while an item kept still names it; ContentKeyNotDueError for a key with no successor.
+   */
+  retireContentKey(keyId: string): Promise<boolean>;
+  /** What is sealed to this device now (UC-59 step 6). */
+  sealedKeys(): Promise<SealedToDevice>;
 
   /**
    * The account's devices (UC-14 step 1, FR-DV-01): each device still signed in, the earliest first, the one asking

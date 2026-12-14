@@ -7,9 +7,8 @@ import { createVaultFor } from './support/vault';
 
 // UC-14, managing devices, through the web app, mosaic-api and the fake Heimdall: an account whose vault another device
 // created has two browser devices signed in, each in a browser context of its own. One opens its devices from the
-// account screen, sees the others with this one marked, and removes the second: it says the device is signed out and,
-// honestly, that replacing the vault's keys comes with a later version, offering the passphrase change and reminding
-// of the password. The removed device learns it live, through its hub connection, without doing anything: it says
+// account screen, sees the others with this one marked, and removes the second: it says the device is signed out and
+// that the vault's keys it held are to be replaced now, with the vault passphrase (UC-59), and reminds of the password. The removed device learns it live, through its hub connection, without doing anything: it says
 // why, shows the sign-in, and holds nothing of the account after a reload (step 5). The device in use cannot remove
 // itself: it is pointed to signing out (AF-01). The service worker is kept out, as the other journeys do.
 
@@ -71,9 +70,9 @@ test('given two browser devices of an account with a vault, when one removes the
   const said = page.getByRole('status').filter({ hasText: 'is removed: it is signed out.' });
   await expect(said).toBeVisible();
   await expect(said).toContainText(
-    "The removed device held the vault's keys; replacing them comes with a later version.",
+    "The removed device held the vault's keys. Replace them now, with the vault passphrase, so that it cannot open what changes from now on.",
   );
-  await expect(said.getByRole('link', { name: 'Change the vault passphrase' })).toBeVisible();
+  await expect(said.getByRole('link', { name: 'Replace the keys' })).toBeVisible();
   await expect(said).toContainText('If the device was lost or stolen, also change your account password');
   await expect(devices.getByRole('listitem')).toHaveCount(2);
   // Step 5: the removed device is told through its hub connection, and signs out without doing anything.

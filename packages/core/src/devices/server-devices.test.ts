@@ -86,7 +86,7 @@ describe('ServerRemote devices', () => {
       encryptionPublicKey: new Uint8Array(32).fill(6),
     });
     expect(list.devices[1]?.projects).toEqual([PROJECT]);
-    expect(list.keysDue).toEqual({ vaultKey: false, contentKeyIds: [PROJECT] });
+    expect(list.keysDue).toEqual({ vaultKey: false, contentKeyIds: [PROJECT], retiringKeyIds: [], claim: null });
   });
 
   it('given an agent device asks, when the devices are listed, then there are no keys due for it', async () => {
@@ -214,7 +214,10 @@ describe('ServerRemote devices', () => {
         authorization: 'Bearer access-token',
       },
     ]);
-    expect(removed).toEqual({ deviceId: AGENT, keysDue: { vaultKey: true, contentKeyIds: [] } });
+    expect(removed).toEqual({
+      deviceId: AGENT,
+      keysDue: { vaultKey: true, contentKeyIds: [], retiringKeyIds: [], claim: null },
+    });
   });
 
   it.each([

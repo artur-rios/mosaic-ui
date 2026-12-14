@@ -300,6 +300,13 @@ const CODE_EXIT: Readonly<Record<string, number>> = {
   'calendar-feed-not-calendar': EXIT_CODES.remoteRefused,
   'calendar-feed-too-many-events': EXIT_CODES.remoteRefused,
   'remote-content-key-taken': EXIT_CODES.remoteRefused,
+  // Replacing the keys removed devices held (UC-59): another device is at it, or its keys or devices changed meanwhile,
+  // exit 8; the remote could not be reached, exit 6; the new recovery key was not saved, so nothing changed, exit 1.
+  'key-replacement-held': EXIT_CODES.remoteRefused,
+  'key-replacement-not-claimed': EXIT_CODES.remoteRefused,
+  'vault-key-version-changed': EXIT_CODES.remoteRefused,
+  'content-keys-changed': EXIT_CODES.remoteRefused,
+  'key-replacement-paused': EXIT_CODES.remoteUnreachable,
 };
 
 export function exitCodeFor(code: string): number {

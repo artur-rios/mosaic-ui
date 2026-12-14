@@ -5,9 +5,17 @@ import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
 import { HistoryPanel } from '../screens/HistoryPanel';
-import { ACCOUNT_PATH, NOTES_PATH, PROJECTS_PATH, SETTINGS_PATH, TRASH_PATH } from '../screens/paths';
+import {
+  ACCOUNT_PATH,
+  KEY_REPLACEMENT_PATH,
+  NOTES_PATH,
+  PROJECTS_PATH,
+  SETTINGS_PATH,
+  TRASH_PATH,
+} from '../screens/paths';
 import { SIGN_IN_PATH } from '../screens/SignInScreen';
 import type { CloseAccountState } from '../stores/close-account-store';
+import type { KeyReplacementState } from '../stores/key-replacement-store';
 import { hasAccount, vaultOpen, type SessionState } from '../stores/session-store';
 import { parseThemePreference } from '../theme/theme';
 import { useAppContext } from './context';
@@ -61,6 +69,26 @@ function AccountClosedNotice({ store }: { store: StoreApi<CloseAccountState> }) 
       it. The vault folders on your devices stay as plain files.
     </p>
   ) : null;
+}
+
+/**
+ * UC-59: keys a removed device held are due, or their replacement paused or waits; the notice leads to replacing them,
+ * on every screen but that one.
+ */
+function KeyReplacementNotice({ store }: { store: StoreApi<KeyReplacementState> }) {
+  const status = useStore(store, (state) => state.status);
+  const { pathname } = useLocation();
+  if (pathname === KEY_REPLACEMENT_PATH || (status.state !== 'due' && status.state !== 'replacing')) {
+    return null;
+  }
+  return (
+    <p role="status" className="shell-notice">
+      {status.state === 'replacing'
+        ? 'The keys of a removed device are being replaced.'
+        : 'A removed device held keys that are due to be replaced.'}{' '}
+      <Link to={KEY_REPLACEMENT_PATH}>{status.state === 'replacing' ? 'See the progress' : 'Replace now'}</Link>
+    </p>
+  );
 }
 
 /** Where the sync state shows on a device that syncs: a vault kept on this device says it does not (UC-54). */
@@ -138,6 +166,7 @@ export function Layout() {
       </header>
       {/* The vault was moved by another device (UC-55 step 5): where it went, and how this device follows it. */}
       <MovedVault store={stores.movedVault} />
+      <KeyReplacementNotice store={stores.keyReplacement} />
       {/* The sync region also says what the last comparison of the vault folder found (UC-17 AF-02, AF-03). */}
       {keptOnDevice ? (
         <KeptOnDevice>

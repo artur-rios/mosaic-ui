@@ -9,7 +9,7 @@ import type { DevicesState, DevicesStatus } from '../stores/devices-store';
 import { createHistoryStore, type HistoryState } from '../stores/history-store';
 import type { SignOutState } from '../stores/sign-out-store';
 import { DevicesScreen } from './DevicesScreen';
-import { CHANGE_PASSPHRASE_PATH, DEVICES_PATH } from './paths';
+import { DEVICES_PATH, KEY_REPLACEMENT_PATH } from './paths';
 
 function device(id: string, overrides: Partial<AccountDevice> = {}): AccountDevice {
   return {
@@ -75,7 +75,7 @@ function show(status: DevicesStatus, historyStore?: StoreApi<HistoryState>) {
           <DevicesScreen store={store} signOut={signOut} {...(historyStore === undefined ? {} : { historyStore })} />
         ),
       },
-      { path: CHANGE_PASSPHRASE_PATH, element: <h1>Change the vault passphrase</h1> },
+      { path: KEY_REPLACEMENT_PATH, element: <h1>Replace the keys</h1> },
     ],
     { initialEntries: [DEVICES_PATH] },
   );
@@ -202,30 +202,39 @@ describe('DevicesScreen', () => {
     expect(screen.getByText('An agent device cannot remove devices. Use a full device.')).toBeTruthy();
   });
 
-  it("given a full device removed, when shown, then it says the vault's keys are to be replaced later, and offers the passphrase change and a password reminder (step 4)", async () => {
+  it("given a full device removed, when shown, then it asks to replace the vault's keys with the passphrase, and reminds of the password (step 4, UC-59)", async () => {
     // Arrange
+    const keysDue = { vaultKey: true, contentKeyIds: ['personal'], retiringKeyIds: [], claim: null };
     const { router } = show(
-      listed({
-        removal: { name: 'Phone', replacement: { state: 'deferred', keysDue: { vaultKey: true, contentKeyIds: [] } } },
-      }),
+      listed({ removal: { name: 'Phone', replacement: { state: 'passphrase-needed', keysDue } } }),
     );
     const said = screen.getByRole('status');
 
     // Act
-    await userEvent.click(within(said).getByRole('link', { name: 'Change the vault passphrase' }));
+    await userEvent.click(within(said).getByRole('link', { name: 'Replace the keys' }));
 
     // Assert
     expect(said.textContent).toContain('Phone is removed: it is signed out.');
     expect(said.textContent).toContain(
-      "The removed device held the vault's keys; replacing them comes with a later version.",
+      "The removed device held the vault's keys. Replace them now, with the vault passphrase, so that it cannot open what changes from now on.",
     );
     expect(said.textContent).toContain(
       'If the device was lost or stolen, also change your account password, so it cannot be used to sign in again.',
     );
-    expect(router.state.location.pathname).toBe(CHANGE_PASSPHRASE_PATH);
+    expect(router.state.location.pathname).toBe(KEY_REPLACEMENT_PATH);
   });
 
-  it("given an agent device removed, when shown, then it says its projects' keys are to be replaced later", () => {
+  it('given an agent device removed and its keys replaced, when shown, then it says so', () => {
+    // Act
+    show(listed({ removal: { name: 'Claude', replacement: { state: 'replaced' } } }));
+
+    // Assert
+    expect(screen.getByRole('status').textContent).toContain(
+      'The keys it held are replaced: it cannot read what changes from now on.',
+    );
+  });
+
+  it("given an agent device removed while offline, when shown, then its projects' keys are due, with the way to replace them", () => {
     // Act
     show(
       listed({
@@ -238,8 +247,9 @@ describe('DevicesScreen', () => {
 
     // Assert
     expect(screen.getByRole('status').textContent).toContain(
-      "The removed device held its projects' keys; replacing them comes with a later version.",
+      "The removed device held its projects' keys, which are due to be replaced.",
     );
+    expect(screen.getByRole('link', { name: 'Replace the keys' })).toBeTruthy();
   });
 
   it('given a device removed from an account without keys due, when shown, then no replacement is spoken of', () => {
@@ -247,8 +257,8 @@ describe('DevicesScreen', () => {
     show(listed({ removal: { name: 'Phone', replacement: { state: 'none' } } }));
 
     // Assert
-    expect(screen.getByRole('status').textContent).not.toContain('replacing them');
-    expect(screen.queryByRole('link', { name: 'Change the vault passphrase' })).toBeNull();
+    expect(screen.getByRole('status').textContent).not.toContain('due to be replaced');
+    expect(screen.queryByRole('link', { name: 'Replace the keys' })).toBeNull();
   });
 
   it.each([

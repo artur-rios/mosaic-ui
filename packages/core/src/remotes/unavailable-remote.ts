@@ -3,9 +3,11 @@ import { NotAvailableYetError } from '../errors';
 import type {
   ChangeFeed,
   ItemRevision,
+  KeyReplacementClaim,
   Remote,
   RemoteKind,
   RemoteStorage,
+  SealedToDevice,
   VaultEnvelopes,
   VaultMove,
   WrappedContentKey,
@@ -43,7 +45,7 @@ export abstract class UnavailableRemote implements Remote {
     return this.notYet();
   }
 
-  putEnvelopes(): Promise<void> {
+  vaultKeyVersion(): Promise<number> {
     return this.notYet();
   }
 
@@ -59,7 +61,27 @@ export abstract class UnavailableRemote implements Remote {
     return this.notYet();
   }
 
-  deleteContentKey(): Promise<boolean> {
+  claimKeyReplacement(): Promise<KeyReplacementClaim> {
+    return this.notYet();
+  }
+
+  releaseKeyReplacement(): Promise<void> {
+    return this.notYet();
+  }
+
+  replaceVaultKey(): Promise<number> {
+    return this.notYet();
+  }
+
+  sealKeys(): Promise<void> {
+    return this.notYet();
+  }
+
+  retireContentKey(): Promise<boolean> {
+    return this.notYet();
+  }
+
+  sealedKeys(): Promise<SealedToDevice> {
     return this.notYet();
   }
 

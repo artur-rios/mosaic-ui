@@ -16,6 +16,7 @@ import { createImageExportStore } from '../stores/image-export-store';
 import { createNotesStore } from '../stores/notes-store';
 import { createSearchStore } from '../stores/search-store';
 import { createDevicesStore } from '../stores/devices-store';
+import { createKeyReplacementStore, type KeyReplacementState } from '../stores/key-replacement-store';
 import { createPairDeviceStore } from '../stores/pair-device-store';
 import type { PasswordResetState } from '../stores/password-reset-store';
 import type { RegistrationState } from '../stores/registration-store';
@@ -72,6 +73,7 @@ function renderApp(
   taskLink: StoreApi<TaskLinkState> = createTaskLinkStore({ workItems: null, sync: null }),
   today: StoreApi<TodayState> = createTodayStore({ today: null, sync: null }),
   calendar: StoreApi<CalendarState> = createCalendarStore({ calendar: null, sync: null }),
+  keyReplacement: StoreApi<KeyReplacementState> = createKeyReplacementStore({ replacement: null }),
 ) {
   const values = new Map<string, string>();
   const theme = createThemeStore({
@@ -142,6 +144,7 @@ function renderApp(
           addDevice: createAddDeviceStore({ addDevice: null }),
           pairDevice: createPairDeviceStore({ join: null, device: { name: 'Web', platform: 'Web' } }),
           devices: createDevicesStore({ management: null }),
+          keyReplacement,
           sync: createSyncStore(null),
           notes,
           search: createSearchStore({ notes: null, web: true }),
@@ -183,6 +186,44 @@ function renderApp(
 }
 
 describe('App', () => {
+  it('given keys of a removed device due, when a screen is shown, then a notice leads to replacing them (UC-59)', async () => {
+    // Arrange
+    const keyReplacement = createKeyReplacementStore({
+      replacement: () => ({
+        status: () =>
+          Promise.resolve({
+            pending: true,
+            resumable: false,
+            needsPassphrase: true,
+            keysDue: { vaultKey: true, contentKeyIds: [] },
+            claim: null,
+          }),
+        prepare: () => Promise.reject(new Error('Not expected.')),
+        run: () => Promise.reject(new Error('Not expected.')),
+      }),
+    });
+    await keyReplacement.getState().check();
+    const { router } = renderApp(
+      '/privacy',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      keyReplacement,
+    );
+
+    // Act
+    await userEvent.click(await screen.findByRole('link', { name: 'Replace now' }));
+
+    // Assert
+    expect(router.state.location.pathname).toBe('/keys/replace');
+    expect(await screen.findByRole('heading', { name: 'Replace the keys' })).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'Replace now' })).toBeNull();
+  });
+
   it('given the root path, when opened, then shows the home screen with the version', async () => {
     // Act
     renderApp('/');

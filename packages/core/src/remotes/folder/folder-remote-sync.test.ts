@@ -10,7 +10,7 @@ import { NodeVaultStore } from '../../node/node-vault-store';
 import type { VaultStore } from '../../storage/vault-store';
 import { FakeClock } from '../../testing/fake-clock';
 import { MemoryVaultStore } from '../../testing/memory-vault-store';
-import { sampleVault } from '../../testing/sample-vault';
+import { SAMPLE_PERSONAL_KEY_ID, sampleVault } from '../../testing/sample-vault';
 import { newDeviceKeys } from '../../testing/unlocked-vault';
 import { randomKey } from '../../vault/vault-crypto';
 import { FolderUnreachableError, RemoteConflictError, VaultMovedElsewhereError, VaultMovedError } from '../errors';
@@ -349,7 +349,7 @@ describe('FolderRemote device list (UC-56 step 5, UC-14)', () => {
 
     // Assert
     expect(list.devices.map((device) => [device.id, device.kind, device.current])).toEqual([['app', 'Full', true]]);
-    expect(list.keysDue).toEqual({ vaultKey: false, contentKeyIds: [] });
+    expect(list.keysDue).toEqual({ vaultKey: false, contentKeyIds: [], retiringKeyIds: [], claim: null });
   });
 
   it('given a vault created before its keys were kept (UC-09), when the creating device first syncs, then it lists itself', async () => {
@@ -413,10 +413,11 @@ describe('FolderRemote device list (UC-56 step 5, UC-14)', () => {
     const again = await app.removeDevice('cli');
 
     // Assert
-    expect(removed).toEqual({ deviceId: 'cli', keysDue: { vaultKey: true, contentKeyIds: [] } });
+    // A full device held the vault key and every key the vault keeps (UC-59).
+    expect(removed).toEqual({ deviceId: 'cli', keysDue: { vaultKey: true, contentKeyIds: [SAMPLE_PERSONAL_KEY_ID] } });
     expect(again).toEqual(removed);
     expect(list.devices.map((device) => device.id)).toEqual(['app']);
-    expect(list.keysDue).toEqual({ vaultKey: true, contentKeyIds: [] });
+    expect(list.keysDue).toMatchObject({ vaultKey: true, contentKeyIds: [SAMPLE_PERSONAL_KEY_ID] });
     expect(list.removedSigners).toMatchObject([{ id: 'cli', revisions: [written] }]);
   });
 

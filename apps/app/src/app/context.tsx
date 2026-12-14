@@ -14,6 +14,7 @@ import type { TaskState } from '../stores/task-store';
 import type { ChangePassphraseState } from '../stores/change-passphrase-store';
 import type { CloseAccountState } from '../stores/close-account-store';
 import type { DevicesState } from '../stores/devices-store';
+import type { KeyReplacementState } from '../stores/key-replacement-store';
 import type { CalendarState } from '../stores/calendar-store';
 import type { FocusHistoryState } from '../stores/focus-history-store';
 import type { PomodoroState } from '../stores/pomodoro-store';
@@ -66,6 +67,7 @@ export interface AppStores {
   addDevice: StoreApi<AddDeviceState>;
   pairDevice: StoreApi<PairDeviceState>;
   devices: StoreApi<DevicesState>;
+  keyReplacement: StoreApi<KeyReplacementState>;
   sync: StoreApi<SyncStoreState>;
   notes: StoreApi<NotesState>;
   /** The vault's search (UC-22). */

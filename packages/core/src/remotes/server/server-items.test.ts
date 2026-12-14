@@ -6,6 +6,7 @@ import {
   QuotaExceededError,
   RemoteBadResponseError,
   RemoteConflictError,
+  RemoteContentKeyUnknownError,
   RemoteItemDeletedError,
   RemoteItemNotTrashedError,
   RemoteUnauthorizedError,
@@ -147,6 +148,18 @@ describe('ServerRemote.putItem', () => {
     );
 
     await expect(remote.putItem(UPLOAD)).rejects.toBeInstanceOf(AgentDeviceRefusedError);
+  });
+
+  it('given a content key a key replacement replaced, when refused, then fails as an unknown content key (UC-59 AF-02)', async () => {
+    const { remote } = remoteAnswering(json(400, { data: null, errors: ['The vault has no such content key.'] }));
+
+    await expect(remote.putItem(UPLOAD)).rejects.toBeInstanceOf(RemoteContentKeyUnknownError);
+  });
+
+  it('given another bad request, when refused, then fails as the refusal it is', async () => {
+    const { remote } = remoteAnswering(json(400, { data: null, errors: ['Something else.'] }));
+
+    await expect(remote.putItem(UPLOAD)).rejects.toMatchObject({ serverErrors: ['Something else.'] });
   });
 
   it('given an item deleted permanently, when uploaded over, then fails as deleted (UC-52)', async () => {

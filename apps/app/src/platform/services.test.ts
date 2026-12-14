@@ -1344,6 +1344,8 @@ describe('createAppServices: managing devices (UC-14)', () => {
 
     // Assert
     expect(list).toEqual({ devices: [], keysDue: null, removedSigners: [] });
+    // A removal hands its keys to the key replacement (UC-59).
+    expect(services.keyReplacement).not.toBeNull();
     expect(fetch.mock.calls[0]?.[0]).toBe('https://mosaic-api.example.com/api/devices');
     expect(new Headers(fetch.mock.calls[0]?.[1].headers).get('authorization')).toBe('Bearer access');
   });
@@ -1418,6 +1420,7 @@ describe('createAppServices: managing devices (UC-14)', () => {
 
     // Assert
     expect(services.deviceManagement).toBeNull();
+    expect(services.keyReplacement).toBeNull();
     expect(services.liveSignOut).toBeNull();
   });
 

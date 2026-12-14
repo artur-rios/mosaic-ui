@@ -110,7 +110,7 @@ describe('listDevices', () => {
         expect.objectContaining({ id: 'phone', current: false }),
         expect.objectContaining({ id: 'agent', kind: 'Agent', projects: ['project-1'] }),
       ],
-      keysDue: { vaultKey: false, contentKeyIds: [] },
+      keysDue: { vaultKey: false, contentKeyIds: [], retiringKeyIds: [], claim: null },
     });
   });
 
@@ -145,13 +145,13 @@ describe('listDevices', () => {
     expect(text).not.toContain('replaced');
   });
 
-  it('given keys of removed devices due, when the list is printed, then it says they wait for a later version', () => {
+  it('given keys of removed devices due, when the list is printed, then it says to replace them (UC-59)', () => {
     // Act
     const text = formatDeviceList({ devices: [], keysDue: { vaultKey: true, contentKeyIds: [] } });
 
     // Assert
     expect(text).toContain(
-      "The vault's keys, which removed devices held, are due to be replaced; replacing them comes with a later version.",
+      "The vault's keys, which removed devices held, are due to be replaced: run `mosaic keys replace` on a full device.",
     );
   });
 
@@ -187,12 +187,13 @@ describe('removeDevice', () => {
     const report = await removeDevice(services, { deviceId: 'phone', yes: true, input: false }, warn);
 
     // Assert
+    // This CLI holds no vault key: the keys stay due for a full device (UC-59).
     expect(report).toEqual({
       removed: true,
       deviceId: 'phone',
       name: 'Phone',
       keyReplacement: 'deferred',
-      keysDue: { vaultKey: true, contentKeyIds: [] },
+      keysDue: { vaultKey: true, contentKeyIds: [], retiringKeyIds: [] },
     });
     expect((await remote.listDevices()).devices.map((each) => each.id)).toEqual(['laptop', 'agent']);
   });
@@ -288,7 +289,7 @@ describe('removeDevice', () => {
     expect(exitCodeFor('device-not-found')).toBe(8);
   });
 
-  it('given an agent device removed, when it is printed, then its projects keys are said to wait for a later version', async () => {
+  it('given an agent device removed from a CLI holding no vault key, when it is printed, then its projects keys are said to be due', async () => {
     // Arrange
     const { services } = await setup();
 
@@ -297,8 +298,9 @@ describe('removeDevice', () => {
 
     // Assert
     expect(text).toContain('Removed Claude: it is signed out, and removes its keys when it next reaches the server.');
-    expect(text).toContain("The removed device held its projects' keys; replacing them comes with a later version.");
-    expect(text).toContain('`mosaic vault change-passphrase`');
+    expect(text).toContain(
+      "The removed device held its projects' keys, which are due to be replaced: run `mosaic keys replace` on a full device.",
+    );
     expect(text).toContain(
       'If the device was lost or stolen, also change your account password, so it cannot be used to sign in again.',
     );

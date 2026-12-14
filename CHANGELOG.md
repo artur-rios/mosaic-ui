@@ -944,9 +944,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   (`drive-signed-out`, `drive-not-connected`), 8 (`drive-full`, `dropbox-sign-in-failed`), 3
   (`dropbox-not-configured`, `kept-in-dropbox`) and 2 (`dropbox-code-needed`). Builds name Mosaic's Dropbox app with
   `VITE_DROPBOX_APP_KEY`; without it, Dropbox says it is not configured in this build.
+- Replacing the keys after removing a device (UC-59), on a server, a folder and Dropbox, in the app and the CLI: an
+  agent device's projects' keys are replaced at once; a full device's vault key and every content key after the vault
+  passphrase, with a new recovery key shown once, nothing sent until it is saved. The items are re-encrypted ("n of
+  m"), keeping their change times and history, and the old keys retired once unused; a revision the devices rejected
+  under an old key gives way to the version they kept, or goes when none was ever accepted. One device replaces them at
+  a time; one interrupted or offline goes on where it stopped; the other devices take the new keys at their next sync.
+  The app offers it after a removal and in a notice while keys are due (Replace the keys), then offers the passphrase
+  change and reminds of the account password. The CLI's `mosaic device remove` replaces them (`--passphrase-stdin`,
+  the recovery key in the result with `--yes`), `mosaic keys replace` replaces keys still due, and `mosaic sync`
+  replaces an agent device's. Exit statuses: 8 (`key-replacement-held`, `content-keys-changed`,
+  `vault-key-version-changed`), 6 (`key-replacement-paused`).
 
 ### Changed
 
+- Removing a device no longer says replacing its keys comes with a later version: the keys are replaced, or due for
+  a full device to replace (UC-59). Moving the vault waits until no key is due ("Replace the keys first").
 - The first-open question, the move and `mosaic init` and `mosaic move` offer Dropbox, where they said it came later
   (UC-57).
 

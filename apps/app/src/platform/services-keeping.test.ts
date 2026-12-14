@@ -75,6 +75,8 @@ describe('createAppServices: where the data is kept (UC-54)', () => {
     expect(services.vaultUnlock).toBeNull();
     expect(services.addDevice).toBeNull();
     expect(services.deviceManagement).toBeNull();
+    // No other device holds its keys: none is ever due (UC-59).
+    expect(services.keyReplacement).toBeNull();
   });
 
   it("given the vault kept on the device, when opened, then the device holds the vault's keys with no passphrase, and the Inbox with its columns and Board view", async () => {

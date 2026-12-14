@@ -2,8 +2,13 @@ import { describe, expect, it } from 'vitest';
 
 import { AgentDeviceRefusedError, TooManyAttemptsError } from '../../accounts/errors';
 import { SERVER_MESSAGES } from '../../accounts/server-messages';
-import { NotAvailableYetError } from '../../errors';
 import {
+  ContentKeyInUseError,
+  ContentKeyNotDueError,
+  ContentKeysChangedError,
+  KeyReplacementHeldError,
+  KeyReplacementNotClaimedError,
+  VaultKeyVersionChangedError,
   RemoteBadResponseError,
   RemoteContentKeyTakenError,
   RemoteEnvelopeChangedError,
@@ -12,7 +17,6 @@ import {
   RemoteVaultExistsError,
 } from '../errors';
 import { VaultNotFoundError } from '../../vault/errors';
-import type { Remote } from '../remote';
 import { ServerClient } from './server-client';
 import { ServerRemote } from './server-remote';
 import { SAMPLE_PERSONAL_KEY_ID, sampleEnvelope, sampleEnvelopes, sampleVault } from '../../testing/sample-vault';
@@ -561,23 +565,260 @@ describe('ServerRemote', () => {
       await expect(act).rejects.toThrow(RemoteBadResponseError);
     },
   );
+});
 
-  it.each<[string, (remote: Remote) => Promise<unknown>, string]>([
-    ['putEnvelopes', (remote) => remote.putEnvelopes(sampleEnvelopes()), 'UC-59'],
-    ['deleteContentKey', (remote) => remote.deleteContentKey('key'), 'UC-59'],
+/** A signed-in remote answering `status` and `body`, recording each request with its body as JSON, bytes included. */
+function replying(status: number, body: unknown): { remote: ServerRemote; sent: SentRequest[] } {
+  const sent: SentRequest[] = [];
+  const client = new ServerClient({
+    baseUrl: 'https://mosaic-api.example.net',
+    accessToken: () => Promise.resolve('access-token'),
+    fetch: (url, init) => {
+      const raw = init.body;
+      const text =
+        raw === undefined || raw === null
+          ? null
+          : typeof raw === 'string'
+            ? raw
+            : new TextDecoder().decode(raw as Uint8Array);
+      sent.push({
+        method: init.method ?? 'GET',
+        url,
+        authorization: new Headers(init.headers).get('authorization'),
+        body: text === null || text === '' ? null : (JSON.parse(text) as unknown),
+      });
+      return Promise.resolve(new Response(JSON.stringify(body), { status }));
+    },
+  });
+  return { remote: new ServerRemote(client), sent };
+}
+
+const refused = (message: string) => ({ data: null, errors: [message], success: false });
+
+describe('ServerRemote replacing keys (UC-59)', () => {
+  const claim = {
+    deviceId: 'd1111111-0000-4000-8000-000000000000',
+    deviceName: 'Laptop',
+    expiresAt: '2026-12-14T10:02:00Z',
+  };
+
+  it('given no other claim, when the key replacement is claimed, then puts /api/keys/replacement-claim and answers the claim', async () => {
+    // Arrange
+    const { remote, sent } = replying(200, { data: claim, messages: [], success: true });
+
+    // Act
+    const answer = await remote.claimKeyReplacement();
+
+    // Assert
+    expect(sent[0]).toMatchObject({ method: 'PUT', url: 'https://mosaic-api.example.net/api/keys/replacement-claim' });
+    expect(answer).toEqual({ deviceId: claim.deviceId, deviceName: 'Laptop', expiresAt: new Date(claim.expiresAt) });
+  });
+
+  it('given another device holds the claim, when claimed, then fails as held naming that device', async () => {
+    // Arrange
+    const { remote } = replying(409, {
+      data: claim,
+      errors: [SERVER_MESSAGES.keyReplacementHeldElsewhere],
+      success: false,
+    });
+
+    // Act
+    const act = remote.claimKeyReplacement();
+
+    // Assert
+    await expect(act).rejects.toThrow(KeyReplacementHeldError);
+    await expect(act).rejects.toMatchObject({ claim: { deviceName: 'Laptop' } });
+  });
+
+  it('given an agent device, when it claims, then fails as an agent device refused', async () => {
+    // Arrange
+    const { remote } = replying(403, refused(SERVER_MESSAGES.agentDeviceCannotReplaceKeys));
+
+    // Act
+    const act = remote.claimKeyReplacement();
+
+    // Assert
+    await expect(act).rejects.toThrow(AgentDeviceRefusedError);
+  });
+
+  it('given a claim, when released, then deletes /api/keys/replacement-claim', async () => {
+    // Arrange
+    const { remote, sent } = replying(200, { data: {}, messages: [], success: true });
+
+    // Act
+    await remote.releaseKeyReplacement();
+
+    // Assert
+    expect(sent[0]).toMatchObject({
+      method: 'DELETE',
+      url: 'https://mosaic-api.example.net/api/keys/replacement-claim',
+    });
+  });
+
+  it('given a vault key replacement, when stored, then puts its envelopes, keys and seals in base64 to /api/vault/envelopes and answers the new version', async () => {
+    // Arrange
+    const { remote, sent } = replying(200, { data: { vaultKeyVersion: 2 }, messages: [], success: true });
+
+    // Act
+    const version = await remote.replaceVaultKey({
+      vaultKeyVersion: 1,
+      envelopes: sampleEnvelopes(),
+      contentKeys: [
+        { keyId: 'k1', kind: 'Personal', wrappedKey: new Uint8Array([1]) },
+        { keyId: 'k2', kind: 'Personal', wrappedKey: new Uint8Array([2]), replaces: 'k1' },
+      ],
+      seals: [{ deviceId: 'd1', contentKeyId: null, sealedKey: new Uint8Array([3]) }],
+    });
+
+    // Assert
+    expect(version).toBe(2);
+    expect(sent[0]).toMatchObject({
+      method: 'PUT',
+      url: 'https://mosaic-api.example.net/api/vault/envelopes',
+      body: {
+        vaultKeyVersion: 1,
+        contentKeys: [
+          { id: 'k1', kind: 'Personal', wrappedKey: 'AQ==' },
+          { id: 'k2', kind: 'Personal', wrappedKey: 'Ag==', replaces: 'k1' },
+        ],
+        sealedKeys: [{ deviceId: 'd1', sealedKey: 'Aw==' }],
+      },
+    });
+  });
+
+  it.each<[string, Error]>([
+    [SERVER_MESSAGES.vaultKeyVersionChanged, new VaultKeyVersionChangedError()],
+    [SERVER_MESSAGES.contentKeysChanged, new ContentKeysChangedError()],
+    [SERVER_MESSAGES.keyReplacementNotClaimed, new KeyReplacementNotClaimedError()],
+    [SERVER_MESSAGES.vaultKeyNotDue, new ContentKeyNotDueError()],
   ])(
-    'given the server contract is not defined yet, when calling %s, then fails naming %s',
-    async (_method, call, useCase) => {
+    'given the server refuses with "%s", when the vault key is replaced, then fails as that refusal',
+    async (message, error) => {
       // Arrange
-      const { remote, urls } = remoteAnswering({});
+      const { remote } = replying(409, refused(message));
 
       // Act
-      const act = call(remote);
+      const act = remote.replaceVaultKey({
+        vaultKeyVersion: 1,
+        envelopes: sampleEnvelopes(),
+        contentKeys: [],
+        seals: [],
+      });
 
       // Assert
-      await expect(act).rejects.toThrow(NotAvailableYetError);
-      await expect(act).rejects.toMatchObject({ useCase });
-      expect(urls).toEqual([]);
+      await expect(act).rejects.toThrow(error.constructor);
     },
   );
+
+  it('given a successor of a project key, when put, then sends the key it replaces', async () => {
+    // Arrange
+    const { remote, sent } = replying(201, { data: { created: true }, messages: [], success: true });
+
+    // Act
+    await remote.putContentKey({ keyId: 'k2', kind: 'Project', wrappedKey: new Uint8Array([2]), replaces: 'k1' });
+
+    // Assert
+    expect(sent[0]?.body).toEqual({ kind: 'Project', wrappedKey: 'Ag==', replaces: 'k1' });
+  });
+
+  it('given a successor of a key that is not due, when put, then fails as not due', async () => {
+    // Arrange
+    const { remote } = replying(409, refused(SERVER_MESSAGES.contentKeyNotDue));
+
+    // Act
+    const act = remote.putContentKey({ keyId: 'k2', kind: 'Project', wrappedKey: new Uint8Array([2]), replaces: 'k1' });
+
+    // Assert
+    await expect(act).rejects.toThrow(ContentKeyNotDueError);
+  });
+
+  it('given seals for a device, when sealed, then puts them to /api/devices/{id}/keys', async () => {
+    // Arrange
+    const { remote, sent } = replying(200, { data: { deviceId: 'd2', sealed: 1 }, messages: [], success: true });
+
+    // Act
+    await remote.sealKeys('d2', [{ contentKeyId: 'k2', sealedKey: new Uint8Array([4]) }]);
+
+    // Assert
+    expect(sent[0]).toMatchObject({
+      method: 'PUT',
+      url: 'https://mosaic-api.example.net/api/devices/d2/keys',
+      body: { keys: [{ contentKeyId: 'k2', sealedKey: 'BA==' }] },
+    });
+  });
+
+  it('given a removed device, when keys are sealed to it, then fails as no such device', async () => {
+    // Arrange
+    const { remote } = replying(404, refused(SERVER_MESSAGES.deviceNotFound));
+
+    // Act
+    const act = remote.sealKeys('d2', []);
+
+    // Assert
+    await expect(act).rejects.toMatchObject({ code: 'device-not-found' });
+  });
+
+  it('given a replaced key no item uses, when retired, then deletes /api/keys/{id} and answers true', async () => {
+    // Arrange
+    const { remote, sent } = replying(200, { data: { id: 'k1', retired: true }, messages: [], success: true });
+
+    // Act
+    const retired = await remote.retireContentKey('k1');
+
+    // Assert
+    expect(retired).toBe(true);
+    expect(sent[0]).toMatchObject({ method: 'DELETE', url: 'https://mosaic-api.example.net/api/keys/k1' });
+  });
+
+  it('given a key an item still uses, when retired, then fails as in use', async () => {
+    // Arrange
+    const { remote } = replying(409, refused(SERVER_MESSAGES.contentKeyInUse));
+
+    // Act
+    const act = remote.retireContentKey('k1');
+
+    // Assert
+    await expect(act).rejects.toThrow(ContentKeyInUseError);
+  });
+
+  it('given a key the vault no longer has, when retired, then answers false', async () => {
+    // Arrange
+    const { remote } = replying(404, refused(SERVER_MESSAGES.contentKeyNotFound));
+
+    // Act
+    const retired = await remote.retireContentKey('k1');
+
+    // Assert
+    expect(retired).toBe(false);
+  });
+
+  it('given keys sealed to the device, when read, then answers the vault key and the content keys with what they replace', async () => {
+    // Arrange
+    const { remote } = replying(200, {
+      data: {
+        vaultKeyVersion: 2,
+        contentKeys: [{ id: 'k2', kind: 'Project', wrappedKey: 'AQ==', replaces: 'k1' }],
+        sealedKeys: [
+          { kind: 'VaultKey', sealedKey: 'AQ==' },
+          { kind: 'ContentKey', contentKeyId: 'k2', contentKeyKind: 'Project', replaces: 'k1', sealedKey: 'Ag==' },
+        ],
+      },
+      messages: [],
+      success: true,
+    });
+
+    // Act
+    const sealed = await remote.sealedKeys();
+    const keys = await remote.listContentKeys();
+    const version = await remote.vaultKeyVersion();
+
+    // Assert
+    expect(sealed).toEqual({
+      vaultKeyVersion: 2,
+      vaultKey: new Uint8Array([1]),
+      contentKeys: [{ keyId: 'k2', kind: 'Project', sealedKey: new Uint8Array([2]), replaces: 'k1' }],
+    });
+    expect(keys).toEqual([{ keyId: 'k2', kind: 'Project', wrappedKey: new Uint8Array([1]), replaces: 'k1' }]);
+    expect(version).toBe(2);
+  });
 });

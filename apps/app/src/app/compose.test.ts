@@ -21,6 +21,8 @@ import {
   type Notes,
   type PomodoroSessions,
   type Projects,
+  type AccountDevice,
+  type KeyReplacer,
 } from '@mosaic/core';
 import { FakeLiveConnection, MemoryRemote, MemorySecureStorage, MemoryVaultStore } from '@mosaic/core/testing';
 import { describe, expect, it, vi } from 'vitest';
@@ -50,6 +52,23 @@ function services(overrides: Partial<AppServices> = {}): AppServices {
 }
 
 const storage = { getItem: () => null, setItem: () => undefined };
+
+/** A full device of the account's list, as the server lists it. */
+function listedDevice(id: string): AccountDevice {
+  return {
+    id,
+    name: `Device ${id}`,
+    platform: 'Linux',
+    client: 'App',
+    kind: 'Full',
+    projects: null,
+    signedInAt: new Date(0),
+    lastActiveAt: new Date(0),
+    current: false,
+    encryptionPublicKey: new Uint8Array(32),
+    signingPublicKey: new Uint8Array(32),
+  };
+}
 
 /** The values of the event form open. */
 function valuesOf(open: EventFormOpen | null): EventFormValues {
@@ -1445,6 +1464,48 @@ describe('createAppContext: managing devices (UC-14)', () => {
 
     // Assert
     expect(context.stores.eventForm.getState().available).toBe(false);
+  });
+
+  it('given a removal whose vault key needs the passphrase, when the device is removed, then the key replacement is read (UC-59)', async () => {
+    // Arrange
+    const remote = new MemoryRemote();
+    remote.addDevice({ ...listedDevice('laptop'), current: true });
+    remote.addDevice(listedDevice('phone'));
+    const management = new DeviceManagement({
+      remote: () => remote,
+      keyReplacement: { afterRemoval: (keysDue) => Promise.resolve({ state: 'passphrase-needed', keysDue }) },
+    });
+    const status = vi.fn(() =>
+      Promise.resolve({
+        pending: true,
+        resumable: false,
+        needsPassphrase: true,
+        keysDue: { vaultKey: true, contentKeyIds: [] },
+        claim: null,
+      }),
+    );
+    const replacer = { status } as unknown as KeyReplacer;
+    const context = createAppContext(services({ deviceManagement: () => management, keyReplacement: () => replacer }), {
+      storage,
+      systemPrefersDark: false,
+    });
+    const devices = context.stores.devices;
+    await devices.getState().load();
+    const shown = devices.getState().status;
+    const phone = shown.state === 'listed' ? shown.list.devices[1] : undefined;
+    if (phone === undefined) {
+      throw new Error('Expected the phone listed.');
+    }
+    devices.getState().askToRemove(phone);
+
+    // Act
+    await devices.getState().confirm();
+
+    // Assert
+    await vi.waitFor(() => {
+      expect(context.stores.keyReplacement.getState().status).toMatchObject({ state: 'due', needsPassphrase: true });
+    });
+    expect(status).toHaveBeenCalled();
   });
 
   it('given a server, when composed, then the devices store manages the devices through it', async () => {

@@ -222,16 +222,17 @@ export function describeRemoteContract(name: string, create: () => Promise<Remot
       expect(envelopes).toBeNull();
     });
 
-    it('given envelopes, when replaced, then answers the latest', async () => {
+    it('given no vault, then a vault, when the vault key version is read, then answers 0, then 1 (UC-59)', async () => {
       // Arrange
       const remote = await create();
-      await remote.putEnvelopes(sampleEnvelopes(1));
+      const before = await remote.vaultKeyVersion();
 
       // Act
-      await remote.putEnvelopes(sampleEnvelopes(2));
+      await remote.createVault(sampleVault());
 
       // Assert
-      expect(await remote.getEnvelopes()).toEqual(sampleEnvelopes(2));
+      expect(before).toBe(0);
+      expect(await remote.vaultKeyVersion()).toBe(1);
     });
 
     it('given no vault, when one is created, then holds its envelopes and its content keys', async () => {
@@ -355,7 +356,7 @@ export function describeRemoteContract(name: string, create: () => Promise<Remot
       ]);
     });
 
-    it('given a content key, when deleted, then answers true and it is no longer listed', async () => {
+    it('given a key made for a project, when listed, then it names no key it replaces (UC-59)', async () => {
       // Arrange
       const remote = await create();
       await remote.putContentKey({
@@ -365,13 +366,12 @@ export function describeRemoteContract(name: string, create: () => Promise<Remot
       });
 
       // Act
-      const deleted = await remote.deleteContentKey('a1111111-0000-4000-8000-000000000000');
-      const deletedAgain = await remote.deleteContentKey('a1111111-0000-4000-8000-000000000000');
+      const keys = await remote.listContentKeys();
 
       // Assert
-      expect(deleted).toBe(true);
-      expect(deletedAgain).toBe(false);
-      expect(await remote.listContentKeys()).toEqual([]);
+      expect(keys).toEqual([
+        { keyId: 'a1111111-0000-4000-8000-000000000000', kind: 'Project', wrappedKey: new Uint8Array([1]) },
+      ]);
     });
   });
 }
