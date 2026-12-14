@@ -19,7 +19,7 @@ import { describe, expect, it } from 'vitest';
 
 import { createAddDeviceStore } from './add-device-store';
 
-async function setUp(options: { projects?: string[]; locked?: boolean } = {}) {
+async function setUp(options: { projects?: string[]; locked?: boolean; listing?: Promise<string[]> } = {}) {
   const vault = await unlockedVault();
   const clock = new FakeClock(new Date('2026-12-04T12:00:00Z'));
   const pairing = new MemoryPairing({ clock });
@@ -27,7 +27,7 @@ async function setUp(options: { projects?: string[]; locked?: boolean } = {}) {
   const adding = new AddDevice({
     host: () => pairing,
     keys: () => Promise.resolve(keys),
-    projects: { list: () => Promise.resolve(options.projects ?? []) },
+    projects: { list: () => options.listing ?? Promise.resolve(options.projects ?? []) },
   });
   const store = createAddDeviceStore({ addDevice: () => adding });
   return { store, pairing, clock };
@@ -75,6 +75,21 @@ describe('createAddDeviceStore', () => {
       projects: [{ projectId: 'project-a', contentKeyId: PROJECT_A_KEY_ID }],
       problem: null,
     });
+  });
+
+  it('given the projects still being listed, when a full device is opened meanwhile, then the code stays shown once they are listed', async () => {
+    // Arrange
+    let listed: (projects: string[]) => void = () => undefined;
+    const { store } = await setUp({ listing: new Promise((resolve) => (listed = resolve)) });
+    const starting = store.getState().start();
+
+    // Act
+    await store.getState().open('Full');
+    listed(['project-a']);
+    await starting;
+
+    // Assert
+    expect(store.getState().status.state).toBe('showing');
   });
 
   it('given a device without the vault keys, when started, then it says to unlock first', async () => {

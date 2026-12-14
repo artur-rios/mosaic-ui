@@ -143,11 +143,17 @@ export function createAddDeviceStore({ addDevice }: AddDeviceStoreOptions): Stor
           set({ status: { state: 'failed', problem: { kind: 'no-server' } } });
           return;
         }
+        // Listing the projects can take a moment: a pairing opened meanwhile is not undone when they arrive.
+        const before = get().status;
         try {
           const projects = await addDevice().pairableProjects();
-          set({ status: { state: 'choosing', projects, problem: null } });
+          if (get().status === before) {
+            set({ status: { state: 'choosing', projects, problem: null } });
+          }
         } catch (error) {
-          set({ status: { state: 'failed', problem: problemOf(error) } });
+          if (get().status === before) {
+            set({ status: { state: 'failed', problem: problemOf(error) } });
+          }
         }
       },
 
