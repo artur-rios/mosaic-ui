@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
 import { NotAvailableYetError } from '../errors';
-import { DropboxRemote } from './dropbox/dropbox-remote';
 import { OneDriveRemote } from './onedrive/onedrive-remote';
 import type { Remote } from './remote';
 import { sampleEnvelope, sampleEnvelopes, sampleVault } from '../testing/sample-vault';
@@ -35,7 +34,6 @@ const calls: [string, (remote: Remote) => Promise<unknown>][] = [
 ];
 
 describe.each<[string, () => Remote, string, string, string]>([
-  ['DropboxRemote', () => new DropboxRemote(), 'dropbox', 'UC-57', 'Syncing through Dropbox'],
   ['OneDriveRemote', () => new OneDriveRemote(), 'onedrive', 'UC-58', 'Syncing through OneDrive'],
 ])('%s', (_name, create, kind, useCase, feature) => {
   it(`given the skeleton, when asked, then is of the ${kind} kind`, () => {

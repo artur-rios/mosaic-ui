@@ -26,7 +26,7 @@ import type {
   SealedKeyUpload,
 } from '../../pairing/pairing-remote';
 import { systemClock, type Clock } from '../../platform/clock';
-import type { VaultStore } from '../../storage/vault-store';
+import type { RemoteFiles } from '../remote-files';
 import { randomUuid } from '../../vault/content-keys';
 import { RemoteBadResponseError } from '../errors';
 import type { FolderRemote } from './folder-remote';
@@ -191,7 +191,8 @@ function decodeAnswer(raw: Uint8Array): Answer {
 
 /** Both sides of a pairing through a folder remote: the unlocked full device that adds another, and the one joining. */
 export class FolderPairing implements PairingHost, PairingGuest {
-  readonly remoteKind = 'folder';
+  /** The remote the pairing's files are in: a folder (UC-56) or Dropbox (UC-57), which the agent warning names. */
+  readonly remoteKind: 'folder' | 'dropbox';
 
   private readonly clock: Clock;
   private readonly lifetimeMs: number;
@@ -200,10 +201,11 @@ export class FolderPairing implements PairingHost, PairingGuest {
   private readonly seen = new Map<string, Uint8Array>();
 
   constructor(
-    private readonly files: VaultStore,
+    private readonly files: RemoteFiles,
     private readonly remote: FolderRemote,
     options: FolderPairingOptions = {},
   ) {
+    this.remoteKind = remote.kind;
     this.clock = options.clock ?? systemClock;
     this.lifetimeMs = options.lifetimeMs ?? LIFETIME_MS;
     this.newDeviceId = options.newDeviceId ?? randomUuid;

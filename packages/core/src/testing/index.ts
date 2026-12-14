@@ -14,3 +14,5 @@ export * from './sample-vault';
 export * from './secure-storage-contract';
 export * from './unlocked-vault';
 export * from './vault-store-contract';
+export * from './fake-dropbox';
+export * from './fake-dropbox-client';

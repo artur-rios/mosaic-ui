@@ -10,9 +10,14 @@ import type { OpenedPairing, PairingDeviceKind, PairingHost, PairingState, Seale
  * though it decrypts only its projects. Shown before the code; null for the server, which hands it its projects alone.
  */
 export function agentReachWarning(remoteKind: RemoteKind): string | null {
-  return remoteKind === 'server'
-    ? null
-    : "This agent device will reach every file of the vault's folder or drive, but it can decrypt only its projects.";
+  switch (remoteKind) {
+    case 'server':
+      return null;
+    case 'dropbox':
+      return "This agent device will reach every file of Mosaic's folder in Dropbox, but it can decrypt only its projects.";
+    default:
+      return "This agent device will reach every file of the vault's folder or drive, but it can decrypt only its projects.";
+  }
 }
 
 export interface AddDeviceOptions {

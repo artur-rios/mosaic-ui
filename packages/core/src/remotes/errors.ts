@@ -220,3 +220,60 @@ export function folderUnreachableText(reason: FolderUnreachableReason): string {
       return 'The remote folder no longer holds the vault: is its drive mounted?';
   }
 }
+
+// A drive's own answers (UC-57, UC-58): the drive limits the requests (AF-02), its sign-in ended (AF-03), the User
+// disconnected it (AF-04), or the account is full (AF-05). Each fails the sync as a whole with the changes queued, and
+// none is ever read as an item deleted: nothing is listed when they are raised.
+
+/** The drives Mosaic syncs through, by the name the User reads. */
+export type DriveName = 'Dropbox' | 'OneDrive';
+
+/**
+ * The drive limits the requests (FR-SY-26, AF-02): nothing is asked of it again before `retryAt`, at least as long as it
+ * asked to wait, and the sync state shows the sync as delayed. Unavailable, as an offline remote is: the changes wait.
+ */
+export class DriveRateLimitedError extends RemoteUnavailableError {
+  constructor(
+    readonly drive: DriveName,
+    readonly retryAt: Date,
+  ) {
+    super();
+    // Its own code, so the CLI and the app tell it from being offline; it stays unavailable to the sync engine.
+    (this as { code: string }).code = 'drive-rate-limited';
+    this.message = `${drive} asked Mosaic to slow down: syncing goes on at ${retryAt.toISOString()}.`;
+  }
+}
+
+/** The drive's sign-in expired or was revoked (AF-03): the User connects it again; the changes wait on the device. */
+export class DriveSignInExpiredError extends MosaicError {
+  constructor(
+    readonly drive: DriveName,
+    options?: ErrorOptions,
+  ) {
+    super(
+      'drive-signed-out',
+      `The ${drive} sign-in expired or was revoked: connect ${drive} again. Your changes wait on this device.`,
+      options,
+    );
+  }
+}
+
+/** The User disconnected the drive (AF-04, FR-RM-07): the vault stays on the device, unsynced, until it is connected again. */
+export class DriveNotConnectedError extends MosaicError {
+  constructor(readonly drive: DriveName) {
+    super(
+      'drive-not-connected',
+      `${drive} is not connected on this device: connect it again to sync. Your changes wait on this device.`,
+    );
+  }
+}
+
+/** The drive's account is full (AF-05): its storage error, the sync failing, the changes waiting. */
+export class DriveFullError extends MosaicError {
+  constructor(readonly drive: DriveName) {
+    super(
+      'drive-full',
+      `Your ${drive} is full: free some space there, and Mosaic syncs again. Your changes wait on this device.`,
+    );
+  }
+}

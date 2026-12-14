@@ -1,6 +1,6 @@
 import { toHex } from '../../encoding';
 import { MosaicError } from '../../errors';
-import type { VaultStore } from '../../storage/vault-store';
+import type { RemoteFiles } from '../remote-files';
 import { FolderUnreachableError } from '../errors';
 
 // Choosing the folder a vault syncs through (UC-56 step 1): never the vault folder, inside it or holding it, since the
@@ -56,7 +56,7 @@ export type RemoteFolderContents = 'empty' | 'vault';
  * remove it (FolderUnreachableError otherwise), and what it holds. RemoteFolderNotEmptyError for a folder holding other
  * files, or a remote whose vault was never finished.
  */
-export async function inspectRemoteFolder(files: VaultStore): Promise<RemoteFolderContents> {
+export async function inspectRemoteFolder(files: RemoteFiles): Promise<RemoteFolderContents> {
   const state = (await files.folderState?.()) ?? 'ready';
   if (state !== 'ready') {
     throw new FolderUnreachableError(state);

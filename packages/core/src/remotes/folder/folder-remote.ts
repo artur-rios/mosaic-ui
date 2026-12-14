@@ -16,7 +16,7 @@ import { PairingFinishedError } from '../../pairing/errors';
 import { sameBytes, sha256Hex, toHex } from '../../encoding';
 import { systemClock, type Clock } from '../../platform/clock';
 import { VaultFileNotFoundError } from '../../storage/errors';
-import type { VaultStore } from '../../storage/vault-store';
+import type { RemoteFiles } from '../remote-files';
 import { purgeDue } from '../../trash/trash';
 import { VaultNotFoundError } from '../../vault/errors';
 import {
@@ -67,9 +67,10 @@ import {
 import { FolderLock } from './folder-lock';
 
 // A folder remote (UC-56, FR-RM-02, FR-RM-04): the vault's encrypted items, envelopes, content keys and signed device
-// list as files in a folder the user picked, which the desktop app and the CLI on one computer share. Its file I/O is a
-// VaultStore rooted at that folder, whose writes are atomic (a temporary file, then a rename), so a reader never sees half
-// a file. Layout 1, every JSON file carrying `"format": 1`:
+// list as files in a folder the user picked, which the desktop app and the CLI on one computer share. Its file I/O is
+// RemoteFiles: a VaultStore rooted at that folder, whose writes are atomic (a temporary file, then a rename), so a reader
+// never sees half a file; or Mosaic's app folder on Dropbox (UC-57, dropbox/dropbox-files.ts), whose uploads are whole.
+// The same logic keeps both, layout 1, every JSON file carrying `"format": 1`:
 //
 //   items/<n>-<random> one file per item revision: its number, one above its base's, and 128 random bits (folder-files.ts)
 //   keys/<key id>     each content key: its kind and the key wrapped by the vault key
@@ -122,6 +123,11 @@ export interface FolderSelf {
 }
 
 export interface FolderRemoteOptions {
+  /**
+   * Which remote the files are: a folder on the computer (UC-56), or Mosaic's app folder on Dropbox (UC-57), whose files
+   * the same logic keeps in the same layout.
+   */
+  kind?: 'folder' | 'dropbox';
   clock?: Clock;
   /** Waits while another program holds the lock; tests pass one that moves a fake clock. */
   wait?: (ms: number) => Promise<void>;
@@ -185,7 +191,7 @@ function emptyList(): FolderDeviceList {
 }
 
 export class FolderRemote implements Remote {
-  readonly kind = 'folder';
+  readonly kind: 'folder' | 'dropbox';
 
   private readonly clock: Clock;
   private readonly lock: FolderLock;
@@ -197,9 +203,10 @@ export class FolderRemote implements Remote {
   private pendingFormer: FormerDevice[] = [];
 
   constructor(
-    private readonly files: VaultStore,
+    private readonly files: RemoteFiles,
     private readonly options: FolderRemoteOptions = {},
   ) {
+    this.kind = options.kind ?? 'folder';
     this.clock = options.clock ?? systemClock;
     this.lock = new FolderLock(files, {
       clock: this.clock,
@@ -264,7 +271,15 @@ export class FolderRemote implements Remote {
           throw new RemoteConflictError(now);
         }
         const revision = newRevision(upload.baseRevision);
-        await this.files.write(`${ITEMS}/${revision}`, encodeItemFile(upload));
+        // Made only where no file is (Dropbox's `add`), so an upload never replaces another's revision: one already there
+        // under the same name is a conflict.
+        const path = `${ITEMS}/${revision}`;
+        const bytes = encodeItemFile(upload);
+        if (this.files.create === undefined) {
+          await this.files.write(path, bytes);
+        } else if (!(await this.files.create(path, bytes))) {
+          throw new RemoteConflictError(now);
+        }
         for (const older of files.get(upload.itemId) ?? []) {
           await this.files.delete(`${ITEMS}/${older}`);
         }
@@ -591,12 +606,21 @@ export class FolderRemote implements Remote {
     });
   }
 
-  /** What the folder holds; a folder has no quota and no item limit of Mosaic's (UC-55 AF-03). */
+  /**
+   * What the folder holds (UC-55 AF-03). A folder has no quota and no item limit of Mosaic's; a drive's quota is what the
+   * vault holds there and the space its account has left.
+   */
   storage(): Promise<RemoteStorage> {
     return guard(async () => {
       await this.reachable();
       const all = await this.files.list();
-      return { storedBytes: all.reduce((sum, entry) => sum + entry.size, 0), quotaBytes: null, itemBytes: null };
+      const storedBytes = all.reduce((sum, entry) => sum + entry.size, 0);
+      const space = await this.files.space?.();
+      const quotaBytes =
+        space === undefined || space.allocated === null
+          ? null
+          : Math.max(0, space.allocated - space.used) + storedBytes;
+      return { storedBytes, quotaBytes, itemBytes: null };
     });
   }
 
