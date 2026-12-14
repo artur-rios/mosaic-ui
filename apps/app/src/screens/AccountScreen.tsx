@@ -112,7 +112,8 @@ function AccountBody({ status, retry }: { status: AccountStatus; retry: () => vo
  * The account screen (UC-07): the identity's name and email, the creation date, the plan on a server with payments,
  * the storage used, and the links to the server's plans (UC-71), the privacy notice (FR-AC-16), the devices (UC-14), the
  * vault passphrase (UC-12), closing the account (UC-08) and the public pages (FR-BL-13). Only a vault kept on a server
- * has an account, and so plans: the shell offers this screen for no other. Offline, the details kept from before, said to be possibly out of date (AF-01).
+ * has an account, and so plans: the shell offers this screen for no other. Offline, the details kept from before, said
+ * to be possibly out of date (AF-01).
  */
 export function AccountScreen({ store }: { store: StoreApi<AccountState> }) {
   const status = useStore(store, (state) => state.status);

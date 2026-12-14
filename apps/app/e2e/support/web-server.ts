@@ -35,11 +35,11 @@ export interface WebServerOptions {
 
 /**
  * The web app as the suite's browser reaches it: the built files, with the public pages at their addresses and the
- * app's routes falling back to index.html as the web image does, and the server's paths forwarded to the mosaic-api container. One loopback
- * origin for both, so the app's server address is an http loopback one (the only plain-http address the app
- * accepts) and the browser needs no cross-origin permission. While mosaic-api is stopped, its paths answer 502,
- * as a proxy in front of a stopped server does. A WebSocket upgrade to the hub is forwarded too, so the app's live
- * connection (UC-14's sign-out of a removed device) uses WebSockets, as it does against the server itself.
+ * app's routes falling back to index.html as the web image does, and the server's paths forwarded to the mosaic-api
+ * container. One loopback origin for both, so the app's server address is an http loopback one (the only plain-http
+ * address the app accepts) and the browser needs no cross-origin permission. While mosaic-api is stopped, its paths
+ * answer 502, as a proxy in front of a stopped server does. A WebSocket upgrade to the hub is forwarded too, so the
+ * app's live connection (UC-14's sign-out of a removed device) uses WebSockets, as it does against the server itself.
  */
 export function startWebServer({ root, port, api }: WebServerOptions): Promise<Server> {
   const server = createServer((request, response) => {
