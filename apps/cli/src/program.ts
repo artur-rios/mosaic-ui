@@ -428,6 +428,10 @@ export function createProgram(services: Services, output: Output, streams: Strea
       'after',
       [
         '',
+        'An emailed code is typed at the terminal, on the command that asked for it: each sign-in emails a new code and',
+        "retires the one before. Without a terminal, --code takes your authenticator app's code, or --recovery-code a",
+        'recovery code (two-factor-code-needed, exit 2, when neither is given).',
+        '',
         'Examples:',
         '  mosaic sign-in --email ada@example.com',
         '  mosaic sign-in --google',

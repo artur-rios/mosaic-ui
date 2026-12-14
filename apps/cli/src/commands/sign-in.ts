@@ -54,6 +54,29 @@ function refusedFields(error: unknown): unknown {
   return error instanceof SignInRefusedError ? new SignInFieldsRefusedError(error) : error;
 }
 
+/**
+ * A challenge with no code to answer it and no terminal to ask for one, exit 2. There is no challenge kept between
+ * commands, its token a secret of the command's memory only, and each sign-in emails a new code and retires the one
+ * before: an emailed code can be answered only at a terminal, on the command that asked for it. From anywhere else
+ * the authenticator app's code (--code) or a recovery code (--recovery-code) answers it.
+ */
+class TwoFactorCodeNeededError extends MosaicError {
+  constructor(challenge: TwoFactorChallenge) {
+    const byApp = challenge.methods.includes('App');
+    const codes = byApp
+      ? 'pass --code with the code from your authenticator app, or --recovery-code'
+      : 'pass --recovery-code';
+    super(
+      'two-factor-code-needed',
+      challenge.methods.includes('Email')
+        ? 'This account asks for a second factor, and an emailed code needs a terminal: each sign-in emails a new code and ' +
+            'retires the one before, so one from an earlier command no longer works. Run `mosaic sign-in` at a terminal ' +
+            `without --password-stdin or --no-input to use it, or ${codes}.`
+        : `This account asks for a second factor: ${codes}.`,
+    );
+  }
+}
+
 /** An app or email code is read without the spaces it is often shown with; anything not digits is a recovery code. */
 function readCode(typed: string): { code: string } | { recoveryCode: string } {
   const digits = typed.replace(/\s+/gu, '');
@@ -79,10 +102,7 @@ export async function answerChallenge(
     return accounts.verifyTwoFactor({ challengeToken: challenge.challengeToken, ...answer, device });
   }
   if (ask === null) {
-    // There is no challenge kept between commands: the code comes with the same command.
-    throw new UsageError(
-      'This account asks for a second factor: pass --code with the code from your authenticator app or email, or --recovery-code.',
-    );
+    throw new TwoFactorCodeNeededError(challenge);
   }
   const byEmail = challenge.methods.includes('Email');
   const question = byEmail

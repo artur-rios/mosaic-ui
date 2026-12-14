@@ -960,8 +960,11 @@ mosaic sign-out --json
 
 `mosaic sign-in` signs the CLI in as a full device: it asks for the password without echo, or reads it from
 standard input with `--password-stdin`, never from an argument. When the account asks for a second factor, it asks
-for the code at a terminal, or takes `--code` or `--recovery-code` on the same command. `--no-input`, or input that
-is not a terminal, makes any command fail naming the option that is missing instead of asking.
+for the code at a terminal, or takes `--code` or `--recovery-code` on the same command. An emailed code works at a
+terminal only: each sign-in emails a new code and retires the one before, so a code from an earlier command no longer
+works. Without a terminal, `--code` takes the authenticator app's code and `--recovery-code` a recovery code; neither
+given exits 2 (`two-factor-code-needed`), saying so. `--no-input`, or input that is not a terminal, makes any command
+fail naming the option that is missing instead of asking.
 
 `mosaic sign-in --google` signs in with Google instead: it prints the address of Google's sign-in page, and once
 you sign in there, the browser comes back to a port of this computer and the CLI goes on. `--invitation-code`

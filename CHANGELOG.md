@@ -982,6 +982,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- A CLI sign-in challenged for a second factor without a terminal and without `--code` or `--recovery-code` exits 2
+  as `two-factor-code-needed`, where it was `usage`, saying that an emailed code needs a terminal (each sign-in emails
+  a new one and retires the one before) and naming the authenticator app's `--code` and `--recovery-code` (UC-70).
 - `mosaic pair` and `mosaic vault unlock` through a server end by naming `mosaic sync`, where they said syncing
   the vault's items was not available in this version yet.
 - An agent device naming a project it was not given, in any CLI command, by its key or in an issue's reference, is

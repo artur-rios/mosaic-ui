@@ -17,6 +17,7 @@ import {
 import { MemorySecureStorage } from '@mosaic/core/testing';
 import { describe, expect, it, vi } from 'vitest';
 
+import { exitCodeFor } from '../output';
 import type { Terminal } from '../platform/terminal';
 import type { GoogleSignInSource, SignInAccounts } from '../services';
 import { createFakeServices } from '../testing';
@@ -268,17 +269,37 @@ describe('sign-in: the two-factor challenge (AF-01)', () => {
     expect(fake.verifyTwoFactor).toHaveBeenCalledWith(expect.objectContaining({ recoveryCode: 'ABCD-EFGH' }));
   });
 
-  it('given no code and no terminal to ask, when challenged, then fails naming --code and keeps no session', async () => {
-    // Arrange
-    const { run, storage } = setup({ stdin: 'pw', result: CHALLENGE });
+  it.each<[string, SignInResult, string]>([
+    [
+      'the authenticator app or email',
+      CHALLENGE,
+      'This account asks for a second factor, and an emailed code needs a terminal: each sign-in emails a new code and retires the one before, so one from an earlier command no longer works. Run `mosaic sign-in` at a terminal without --password-stdin or --no-input to use it, or pass --code with the code from your authenticator app, or --recovery-code.',
+    ],
+    [
+      'the email only',
+      { kind: 'challenge', challengeToken: 'challenge', methods: ['Email'] },
+      'This account asks for a second factor, and an emailed code needs a terminal: each sign-in emails a new code and retires the one before, so one from an earlier command no longer works. Run `mosaic sign-in` at a terminal without --password-stdin or --no-input to use it, or pass --recovery-code.',
+    ],
+    [
+      'the authenticator app only',
+      { kind: 'challenge', challengeToken: 'challenge', methods: ['App'] },
+      'This account asks for a second factor: pass --code with the code from your authenticator app, or --recovery-code.',
+    ],
+  ])(
+    'given no code and no terminal to ask, when challenged by %s, then fails saying which codes work from here, exit 2, and keeps no session',
+    async (_methods, challenge, message) => {
+      // Arrange
+      const { run, storage } = setup({ stdin: 'pw', result: challenge });
 
-    // Act
-    const act = run(OPTIONS);
+      // Act
+      const error: unknown = await run(OPTIONS).catch((caught: unknown) => caught);
 
-    // Assert
-    await expect(act).rejects.toMatchObject({ code: 'usage', message: expect.stringContaining('--code') as unknown });
-    expect(await new DeviceSessionStore(storage).load()).toBeNull();
-  });
+      // Assert
+      expect(error).toMatchObject({ code: 'two-factor-code-needed', message });
+      expect(exitCodeFor('two-factor-code-needed')).toBe(2);
+      expect(await new DeviceSessionStore(storage).load()).toBeNull();
+    },
+  );
 
   it('given the password on standard input, when challenged without a code, then fails naming --code: standard input is spent', async () => {
     // Arrange
@@ -288,7 +309,10 @@ describe('sign-in: the two-factor challenge (AF-01)', () => {
     const act = run(OPTIONS);
 
     // Assert
-    await expect(act).rejects.toMatchObject({ code: 'usage', message: expect.stringContaining('--code') as unknown });
+    await expect(act).rejects.toMatchObject({
+      code: 'two-factor-code-needed',
+      message: expect.stringContaining('--code') as unknown,
+    });
     expect(asked).toEqual([]);
   });
 
