@@ -60,8 +60,8 @@ async function agentOnAFolder() {
     PASSPHRASE,
   );
   expect(init.exitCode, init.stderr).toBe(0);
-  const website = await projectMade(full, 'Website', 'WEB', 'Draft the home page');
-  await projectMade(full, 'API', 'API', 'Write the endpoints');
+  const website = await projectMade(full, 'Website', 'web', 'Draft the home page');
+  await projectMade(full, 'API', 'api', 'Write the endpoints');
   const agent = await freshCli();
   expect((await agent.run(['init', '--keep', 'folder', '--folder', remote])).exitCode).toBe(0);
   const adding = mosaicInTerminal(['device', 'add', '--kind', 'agent', '--project', website, '--json'], full.home, {
@@ -89,12 +89,12 @@ test('given an agent CLI with one project, when a full CLI gives it another and 
   const before = await agent.run(['task', 'list']);
 
   // Act
-  const given = await full.run(['device', 'projects', agentId, '--add', 'API']);
+  const given = await full.run(['device', 'projects', agentId, '--add', 'api']);
   const afterGiven = await agent.run(['task', 'list']);
-  const taken = await full.run(['device', 'projects', agentId, '--remove', 'WEB']);
+  const taken = await full.run(['device', 'projects', agentId, '--remove', 'web']);
   const synced = await agent.run(['sync']);
   const afterTaken = await agent.run(['task', 'list']);
-  const refused = await agent.run(['task', 'list', '--project', 'WEB']);
+  const refused = await agent.run(['task', 'list', '--project', 'web']);
   const fullStill = await full.run(['task', 'list']);
 
   // Assert
@@ -141,7 +141,7 @@ test('given an agent CLI with one project, when a full CLI takes it without anyb
   const { full, agent, agentId } = await agentOnAFolder();
 
   // Act
-  const taken = await full.run(['device', 'projects', agentId, '--remove', 'WEB']);
+  const taken = await full.run(['device', 'projects', agentId, '--remove', 'web']);
   const synced = await agent.run(['sync']);
   const listed = await agent.run(['task', 'list']);
 

@@ -83,8 +83,8 @@ async function agentGiven(full: Cli, projectId: string): Promise<Cli> {
 async function agentOfTheAccount(page: Page) {
   const { email } = await oneDevice(page);
   const full = await fullCli(email);
-  const website = await projectMade(full, 'Website', 'WEB', 'Draft the home page');
-  await projectMade(full, 'API', 'API', 'Write the endpoints');
+  const website = await projectMade(full, 'Website', 'web', 'Draft the home page');
+  await projectMade(full, 'API', 'api', 'Write the endpoints');
   const agent = await agentGiven(full, website);
   expect((await agent.run(['sync'])).exitCode).toBe(0);
   // The browser has the projects once its sync brought them.
@@ -130,7 +130,7 @@ test('given an agent device with one project, when the browser gives it another 
   await expect(taken).toContainText('Taken away: Website.', LIVE);
   const synced = await agent.run(['sync']);
   const afterTaken = await agent.run(['task', 'list']);
-  const refused = await agent.run(['task', 'list', '--project', 'WEB']);
+  const refused = await agent.run(['task', 'list', '--project', 'web']);
   const fullStill = await full.run(['task', 'list']);
 
   // Assert

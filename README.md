@@ -812,7 +812,7 @@ mosaic device add
 mosaic device list --json
 mosaic device remove <id> --yes
 printf %s "$PASSPHRASE" | mosaic device remove <id> --yes --json --no-input --passphrase-stdin
-mosaic device projects <id> --add WEB --remove API --json
+mosaic device projects <id> --add web --remove api --json
 mosaic keys replace
 mosaic sync --json
 mosaic sync status

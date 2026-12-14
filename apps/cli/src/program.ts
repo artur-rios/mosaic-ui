@@ -635,7 +635,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         '',
         'Examples:',
         '  mosaic device projects 4f1c2a7e-0000-4000-8000-000000000000',
-        '  mosaic device projects 4f1c2a7e-0000-4000-8000-000000000000 --add WEB --remove API --json',
+        '  mosaic device projects 4f1c2a7e-0000-4000-8000-000000000000 --add web --remove api --json',
       ].join('\n'),
     )
     .action(async (deviceId: string, options: { add: string[]; remove: string[] }) => {
