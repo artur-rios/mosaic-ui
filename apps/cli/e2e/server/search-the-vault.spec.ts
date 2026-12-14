@@ -103,9 +103,10 @@ test('given two CLIs of a vault, when one searches the notes and lists the tags,
       { tag: 'work', notes: 1 },
       { tag: 'work/plan', notes: 1 },
     ],
+    outOfDate: false,
   });
   expect(none.exitCode).toBe(0);
-  expect(JSON.parse(none.stdout)).toEqual({ tag: null, total: 0, results: [] });
+  expect(JSON.parse(none.stdout)).toEqual({ tag: null, total: 0, results: [], outOfDate: false });
   expect((JSON.parse(outside.stdout) as { results: { path: string }[] }).results.map((r) => r.path)).toEqual([
     'Outside.md',
   ]);

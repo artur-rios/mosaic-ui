@@ -963,6 +963,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   unsent changes there are lost, and refuses to work in it. Taking its last project offers to remove the device
   instead. Exit statuses: 8 (`agent-last-project`, `project-key-replaced`, `full-device-has-no-projects`), 1
   (`agent-projects-cancelled`). `mosaic device list --json` gains `projectNames`.
+- Every CLI command's help gives the shape of its `--json` result and of its errors, and examples, the commands that
+  hold others and the CLI itself included; `mosaic help <command> <subcommand>` gives a subcommand's help, where it
+  gave its command's (UC-70).
+- A CLI read's `--json` result says whether it answered from this device's data because the remote could not be
+  reached: `"outOfDate":true`, with the warning on stderr as before, `false` when the sync finished (UC-70 AF-05).
 
 ### Changed
 

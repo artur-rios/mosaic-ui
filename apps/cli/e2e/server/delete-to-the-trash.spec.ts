@@ -123,8 +123,8 @@ test('given two CLIs of a vault, when one deletes a note, a drawing, an attachme
   expect((await filesIn(two.trash)).length).toBe(4);
   const links = JSON.parse((await two.run(['note', 'links', 'Index'])).stdout) as { links: { target: unknown }[] };
   expect(links.links.map((link) => link.target)).toEqual([null]);
-  expect(JSON.parse((await two.run(['note', 'pinned'])).stdout)).toEqual({ notes: [] });
-  expect(JSON.parse((await two.run(['drawing', 'list'])).stdout)).toEqual({ drawings: [] });
+  expect(JSON.parse((await two.run(['note', 'pinned'])).stdout)).toEqual({ notes: [], outOfDate: false });
+  expect(JSON.parse((await two.run(['drawing', 'list'])).stdout)).toEqual({ drawings: [], outOfDate: false });
   expect(JSON.parse((await two.run(['note', 'search', 'roadmap'])).stdout)).toMatchObject({ total: 0 });
 });
 

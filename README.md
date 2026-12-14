@@ -1724,6 +1724,13 @@ account finds its session ended at its next contact, and removes its session, it
 status 0, or `{"error":{"code","message"}}` on stderr and a non-zero status. Warnings go to stderr, so stdout holds the
 result alone.
 
+Every command's help, `mosaic <command> --help` or `mosaic help <command> [<subcommand>…]`, gives examples, the shape
+of its `--json` result, and the error's. A read (a list, `show`, `today`, `calendar`, `account`, the history) syncs
+once first; when the server, the folder or Dropbox cannot be reached, it answers from this device's data all the same,
+exit 0, with a warning on stderr (`projects-out-of-date`, `notes-out-of-date`, …) and `"outOfDate":true` in its
+`--json` result, `false` when the sync finished (UC-70 AF-05). The wait for the remote is the usual one: 15 seconds a
+request.
+
 An item is given by its id, whole or by at least its first 8 characters, in any case (FR-CL-05): a task, an issue (or
 its reference, `app#12`), a comment, a milestone, a view, an event, a subscribed calendar, a change in the history, a
 Trash entry, a device, and a note, drawing, attachment or folder besides its path. A shorter start is refused naming

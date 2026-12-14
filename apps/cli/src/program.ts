@@ -271,6 +271,7 @@ import { changePassphrase, formatChangePassphrase, type ChangePassphraseOptions 
 import { formatRecoverVault, recoverVault, type RecoverVaultOptions } from './commands/recover';
 import { indexRebuild } from './commands/index-rebuild';
 import { formatIndexRebuilt } from './commands/vault-scan';
+import { COMMAND_DOCS, MORE_EXAMPLES, type CommandDoc } from './command-docs';
 import { EXIT_CODES, Output, UsageError, type Streams } from './output';
 import type { Services } from './services';
 
@@ -288,7 +289,7 @@ function wantsJson(argv: readonly string[]): boolean {
   return (end === -1 ? argv : argv.slice(0, end)).includes('--json');
 }
 
-function createProgram(services: Services, output: Output, streams: Streams): Command {
+export function createProgram(services: Services, output: Output, streams: Streams): Command {
   const program = new Command('mosaic')
     .description("Mosaic's command-line interface: a device of its own, for people and agents.")
     .option('--json', 'answer in JSON: the result on stdout, errors and warnings on stderr')
@@ -4259,7 +4260,89 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
       output.result(report, formatRenewSession);
     });
 
+  documented(program, []);
+  program.hook('preAction', (_program, command) => {
+    output.reading = COMMAND_DOCS[pathOf(command).join(' ')]?.read === true;
+  });
   return program;
+}
+
+/** The words that run `command`, the CLI's own name left out: `['issue', 'comment', 'edit']`. */
+function pathOf(command: Command): string[] {
+  const path: string[] = [];
+  let at = command;
+  while (at.parent !== null) {
+    path.unshift(at.name());
+    at = at.parent;
+  }
+  return path;
+}
+
+/**
+ * Adds to the help of `command` and of every command under it what it answers with --json and the error shape
+ * (FR-CL-03, NFR-24), and examples to those that held none (UC-70 step 3).
+ */
+function documented(command: Command, path: string[]): void {
+  const name = path.join(' ');
+  const examples = MORE_EXAMPLES[name];
+  if (examples !== undefined) {
+    command.addHelpText('after', ['', 'Examples:', ...examples.map((example) => `  ${example}`)].join('\n'));
+  }
+  const doc = COMMAND_DOCS[name];
+  if (doc !== undefined) {
+    command.addHelpText('after', jsonHelp(doc));
+  }
+  for (const sub of command.commands) {
+    documented(sub, [...path, sub.name()]);
+  }
+}
+
+const HELP_WIDTH = 100;
+
+function jsonHelp(doc: CommandDoc): string {
+  return [
+    '',
+    'JSON (--json):',
+    ...wrapped(doc.json),
+    ...(doc.read === true
+      ? [
+          '  with "outOfDate": true when it answered from this device\'s data, the sync not having finished (a warning',
+          '  on stderr says why), false otherwise.',
+        ]
+      : []),
+    'On failure, on stderr, with a non-zero exit status:',
+    '  {"error":{"code","message"}}, with "matches":[{"id","kind","title"}] when what was given names more than',
+    '  one item.',
+  ].join('\n');
+}
+
+/** A shape on lines of at most HELP_WIDTH characters, cut after a comma, each line after the first indented more. */
+function wrapped(shape: string): string[] {
+  const lines: string[] = [];
+  let line = '';
+  for (const part of shape.split(/(?<=,)/u)) {
+    const indent = lines.length === 0 ? 2 : 4;
+    if (line !== '' && indent + line.length + part.length > HELP_WIDTH) {
+      lines.push(`${' '.repeat(indent)}${line}`);
+      line = '';
+    }
+    line += part;
+  }
+  lines.push(`${' '.repeat(lines.length === 0 ? 2 : 4)}${line}`);
+  return lines;
+}
+
+/**
+ * `mosaic help <command> [<subcommand>…]`, said as `mosaic <command> [<subcommand>…] --help`: commander's own help
+ * command takes one word, so `mosaic help issue comment` would print `issue`'s help.
+ */
+function helpSaid(argv: readonly string[]): readonly string[] {
+  const end = argv.includes('--') ? argv.indexOf('--') : argv.length;
+  const at = argv.findIndex((arg, index) => index < end && !arg.startsWith('-'));
+  if (at < 0 || argv[at] !== 'help' || !argv.slice(at + 1, end).some((arg) => !arg.startsWith('-'))) {
+    return argv;
+  }
+  return [...argv.slice(0, at), ...argv.slice(at + 1, end), '--help', ...argv.slice(end)];
 }
 
 /**
@@ -4287,7 +4370,7 @@ export async function run(argv: readonly string[], { services, streams }: RunOpt
   const output = new Output(streams, wantsJson(argv));
   const program = createProgram(services, output, streams);
   try {
-    await program.parseAsync(argv, { from: 'user' });
+    await program.parseAsync(helpSaid(argv), { from: 'user' });
     return EXIT_CODES.ok;
   } catch (error) {
     if (!(error instanceof CommanderError)) {

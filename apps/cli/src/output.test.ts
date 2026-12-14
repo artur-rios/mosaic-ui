@@ -153,6 +153,55 @@ describe('Output with an ambiguous id (FR-CL-05, UC-70 AF-03)', () => {
   });
 });
 
+describe('Output for a read (FR-CL-09, UC-70 AF-05)', () => {
+  it.each([
+    ['projects-out-of-date', true],
+    ['notes-out-of-date', true],
+    ['sync-failing', true],
+    ['sync-delayed', true],
+    ['key-file', false],
+  ])('given the warning %s, when a read answers in JSON, then outOfDate is %s', (code, outOfDate) => {
+    // Arrange
+    const { output, stdout } = capture(true);
+    output.reading = true;
+
+    // Act
+    output.warning(code, 'Something.');
+    output.result({ tasks: [] }, () => 'text');
+
+    // Assert
+    expect(JSON.parse(stdout.join(''))).toEqual({ tasks: [], outOfDate });
+  });
+
+  it('given no warning, when a read answers, then outOfDate is false; a command that is not a read has no such field', () => {
+    // Arrange
+    const read = capture(true);
+    read.output.reading = true;
+    const write = capture(true);
+
+    // Act
+    read.output.result({ tasks: [] }, () => 'text');
+    write.output.warning('projects-out-of-date', 'Something.');
+    write.output.result({ synced: false }, () => 'text');
+
+    // Assert
+    expect(JSON.parse(read.stdout.join(''))).toEqual({ tasks: [], outOfDate: false });
+    expect(JSON.parse(write.stdout.join(''))).toEqual({ synced: false });
+  });
+
+  it('given text mode, when a read answers, then its text is unchanged', () => {
+    // Arrange
+    const { output, stdout } = capture(false);
+    output.reading = true;
+
+    // Act
+    output.result({ tasks: [] }, () => 'No tasks.');
+
+    // Assert
+    expect(stdout).toEqual(['No tasks.\n']);
+  });
+});
+
 describe('describeError', () => {
   it('given a Mosaic error, when described, then answers its code and message', () => {
     // Act

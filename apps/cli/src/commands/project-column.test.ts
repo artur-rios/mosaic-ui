@@ -26,6 +26,7 @@ import {
 } from '@mosaic/core/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { run } from '../program';
 import { createFakeServices } from '../testing';
 import { createProject } from './project';
 import {
@@ -366,6 +367,51 @@ describe('mosaic project column list', () => {
 
     // Assert
     await expect(act).rejects.toThrow(VaultLockedError);
+  });
+});
+
+describe('a read answering from this device (UC-70 AF-05, FR-CL-09)', () => {
+  async function inJson(services: Parameters<typeof run>[1]['services'], argv: string[]) {
+    const stdout: string[] = [];
+    const stderr: string[] = [];
+    const exitCode = await run(argv, {
+      services,
+      streams: { stdout: (text) => stdout.push(text), stderr: (text) => stderr.push(text) },
+    });
+    return { exitCode, stdout: stdout.join(''), stderr: stderr.join('') };
+  }
+
+  it('given the server unreachable, when the columns are listed in JSON, then they come from this device, exit 0, with a warning and outOfDate true; reachable, outOfDate is false', async () => {
+    // Arrange
+    const vault = await unlockedVault();
+    const cli = await withHome(vault);
+    vault.remote.failNext('listChanges', new RemoteUnavailableError());
+
+    // Act
+    const offline = await inJson(cli.services, ['project', 'column', 'list', 'home', '--json']);
+    const online = await inJson(cli.services, ['project', 'column', 'list', 'home', '--json']);
+
+    // Assert
+    expect(offline.exitCode).toBe(0);
+    expect(JSON.parse(offline.stdout)).toMatchObject({ project: { key: 'home' }, outOfDate: true });
+    expect(offline.stderr).toContain('"code":"projects-out-of-date"');
+    expect(online.exitCode).toBe(0);
+    expect(JSON.parse(online.stdout)).toMatchObject({ project: { key: 'home' }, outOfDate: false });
+  });
+
+  it('given the server unreachable, when a column is added in JSON, then its result has no outOfDate: it is not a read', async () => {
+    // Arrange
+    const vault = await unlockedVault();
+    const cli = await withHome(vault);
+    vault.remote.failNext('listChanges', new RemoteUnavailableError());
+    vault.remote.failNext('putItem', new RemoteUnavailableError());
+
+    // Act
+    const added = await inJson(cli.services, ['project', 'column', 'add', 'home', 'Review', '--json']);
+
+    // Assert
+    expect(added.exitCode).toBe(0);
+    expect(JSON.parse(added.stdout)).not.toHaveProperty('outOfDate');
   });
 });
 

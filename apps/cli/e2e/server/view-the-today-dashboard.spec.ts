@@ -114,6 +114,7 @@ test('given two CLIs of a vault, when one adds due tasks and changes notes, then
     'due',
     'focus',
     'milestones',
+    'outOfDate',
     'pinnedNotes',
     'planned',
     'recentNotes',
@@ -161,5 +162,6 @@ test('given a CLI holding an agent device keys, when it prints today’s dashboa
     pinnedNotes: null,
     focus: null,
     milestones: [],
+    outOfDate: false,
   });
 });

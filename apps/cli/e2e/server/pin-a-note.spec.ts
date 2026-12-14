@@ -75,9 +75,15 @@ test('given two CLIs of a vault, when one pins a note, renames it and the other 
     changed: true,
     synced: true,
   });
-  expect(JSON.parse(listedThere.stdout)).toEqual({ notes: [{ itemId, path: 'Work/Plan.md', title: 'Plan' }] });
+  expect(JSON.parse(listedThere.stdout)).toEqual({
+    notes: [{ itemId, path: 'Work/Plan.md', title: 'Plan' }],
+    outOfDate: false,
+  });
   expect(renamed.exitCode).toBe(0);
-  expect(JSON.parse(followed.stdout)).toEqual({ notes: [{ itemId, path: 'Work/Roadmap.md', title: 'Roadmap' }] });
+  expect(JSON.parse(followed.stdout)).toEqual({
+    notes: [{ itemId, path: 'Work/Roadmap.md', title: 'Roadmap' }],
+    outOfDate: false,
+  });
   expect(JSON.parse(unpinned.stdout)).toEqual({
     itemId,
     path: 'Work/Roadmap.md',
@@ -85,10 +91,10 @@ test('given two CLIs of a vault, when one pins a note, renames it and the other 
     changed: true,
     synced: true,
   });
-  expect(JSON.parse(listedHere.stdout)).toEqual({ notes: [] });
+  expect(JSON.parse(listedHere.stdout)).toEqual({ notes: [], outOfDate: false });
   expect(JSON.parse(again.stdout)).toMatchObject({ path: 'Idea.md', pinned: true, synced: true });
-  expect(JSON.parse(afterDelete.stdout)).toEqual({ notes: [] });
-  expect(JSON.parse(afterDeleteThere.stdout)).toEqual({ notes: [] });
+  expect(JSON.parse(afterDelete.stdout)).toEqual({ notes: [], outOfDate: false });
+  expect(JSON.parse(afterDeleteThere.stdout)).toEqual({ notes: [], outOfDate: false });
   const results = [pinned, listedThere, renamed, followed, unpinned, listedHere, again, afterDelete, afterDeleteThere];
   for (const result of results) {
     expect(result.exitCode).toBe(0);

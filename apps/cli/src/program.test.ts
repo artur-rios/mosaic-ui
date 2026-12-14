@@ -33,7 +33,9 @@ import { makeInbox } from './commands/project';
 import type { TaskReport, TasksReport } from './commands/task';
 import { DataFolderUnusableError } from './platform/errors';
 import { EXIT_CODES } from './output';
-import { run } from './program';
+import { COMMAND_DOCS } from './command-docs';
+import { Output } from './output';
+import { createProgram, run } from './program';
 import type { Terminal } from './platform/terminal';
 import { createFakeServices } from './testing';
 import type { Services, SignInAccounts } from './services';
@@ -1301,6 +1303,7 @@ describe('mosaic today (UC-38 AF-04)', () => {
       'due',
       'focus',
       'milestones',
+      'outOfDate',
       'pinnedNotes',
       'planned',
       'recentNotes',
@@ -1577,7 +1580,7 @@ describe('mosaic calendar unsubscribe (UC-44)', () => {
     expect(removed.exitCode).toBe(0);
     expect(JSON.parse(removed.stdout)).toMatchObject({ subscription: { name: 'Team' }, synced: true });
     expect(removed.stdout).not.toContain('private-0f3a');
-    expect(JSON.parse(listed.stdout)).toEqual({ subscriptions: [] });
+    expect(JSON.parse(listed.stdout)).toEqual({ subscriptions: [], outOfDate: false });
     expect((JSON.parse(read.stdout) as { entries: unknown[] }).entries).toEqual([]);
   });
 
@@ -1853,7 +1856,7 @@ describe('mosaic focus pause, resume and stop (UC-46)', () => {
     });
     expect(JSON.parse(resumed.stdout)).toMatchObject({ session: { state: 'running', pausedAt: null } });
     expect(stopped.stdout).toBe('Stopped the focus session, and uploaded it.\n');
-    expect(JSON.parse(shown.stdout)).toEqual({ session: null, completed: [], offer: null });
+    expect(JSON.parse(shown.stdout)).toEqual({ session: null, completed: [], offer: null, outOfDate: false });
   });
 
   it.each([
@@ -2228,6 +2231,7 @@ describe('mosaic note (UC-18)', () => {
     });
     expect(JSON.parse(listed.stdout)).toEqual({
       notes: [{ itemId: report.itemId, path: 'Work/Plan.md', title: 'Plan' }],
+      outOfDate: false,
     });
     expect(again.stdout).toBe('Work/Plan.md was already pinned.\n');
     expect(unpinned.stdout).toBe('Unpinned Work/Plan.md and uploaded the change.\n');
@@ -2255,6 +2259,7 @@ describe('mosaic note (UC-18)', () => {
           copies: [{ path: 'Plan (conflict copy from Phone, 2026-12-05).md', device: 'Phone', date: '2026-12-05' }],
         },
       ],
+      outOfDate: false,
     });
     expect(text.stdout).toContain('  Plan.md\n    Plan (conflict copy from Phone, 2026-12-05).md\n');
     expect(help.stdout).toContain('Usage: mosaic note conflicts [options]');
@@ -2291,7 +2296,10 @@ describe('mosaic note (UC-18)', () => {
       type: 'excalidraw',
       elements: [],
     });
-    expect(JSON.parse(listed.stdout)).toEqual({ drawings: [{ path: 'Work/Plan.excalidraw', itemId: report.itemId }] });
+    expect(JSON.parse(listed.stdout)).toEqual({
+      drawings: [{ path: 'Work/Plan.excalidraw', itemId: report.itemId }],
+      outOfDate: false,
+    });
     expect(taken.exitCode).toBe(EXIT_CODES.usage);
     expect(JSON.parse(taken.stderr)).toMatchObject({ error: { code: 'name-invalid' } });
     expect(shown.stdout).toBe('Drawings:\n  Work/Plan.excalidraw\n');
@@ -2509,7 +2517,7 @@ describe('mosaic note (UC-18)', () => {
     });
     expect(text.stdout).toBe('1 note matches with #work:\nPlan.md\n  line 1: The launch plan. **#Work**\n');
     expect(none.stdout).toBe('No notes match.\n');
-    expect(JSON.parse(tags.stdout)).toEqual({ tags: [{ tag: 'work', notes: 1 }] });
+    expect(JSON.parse(tags.stdout)).toEqual({ tags: [{ tag: 'work', notes: 1 }], outOfDate: false });
   });
 
   it('given neither words nor a tag, when note search runs with --json, then it fails as usage and exits 2', async () => {
@@ -4333,5 +4341,79 @@ describe('mosaic move (UC-55)', () => {
     // Assert: past the confirmation, on to the server this fake has none of.
     expect(result.stderr).not.toContain('"code":"usage"');
     expect(result.stderr).toContain('"code":"no-server"');
+  });
+});
+
+/** Every command's path, as `mosaic <path>` runs it, and whether it runs anything itself or only holds others. */
+function commandPaths(): { path: string[]; runs: boolean }[] {
+  const streams = { stdout: () => undefined, stderr: () => undefined };
+  const program = createProgram(createFakeServices(), new Output(streams, false), streams);
+  const found: { path: string[]; runs: boolean }[] = [];
+  const walk = (command: (typeof program.commands)[number], path: string[]) => {
+    found.push({ path, runs: command.commands.length === 0 || runsItself(command) });
+    for (const sub of command.commands) {
+      walk(sub, [...path, sub.name()]);
+    }
+  };
+  walk(program, []);
+  return found;
+}
+
+function runsItself(command: object): boolean {
+  return (command as { _actionHandler: unknown })._actionHandler !== null;
+}
+
+describe('mosaic help on every command (FR-CL-03, NFR-24, UC-70)', () => {
+  const paths = commandPaths();
+
+  it('given the command tree, when walked, then every command that runs something documents its JSON shape, and no shape names a command that is not there', () => {
+    // Arrange
+    const running = paths.filter((each) => each.runs && each.path.length > 0).map((each) => each.path.join(' '));
+
+    // Act
+    const undocumented = running.filter((path) => COMMAND_DOCS[path] === undefined);
+    const stray = Object.keys(COMMAND_DOCS).filter((path) => !running.includes(path));
+
+    // Assert
+    expect(undocumented).toEqual([]);
+    expect(stray).toEqual([]);
+  });
+
+  it.each(paths.map((each) => [each.path.join(' ') || '(mosaic)', each] as const))(
+    'given %s --help, when run, then prints its examples, and for a command that runs something its JSON shape and the error shape',
+    async (_name, { path, runs }) => {
+      // Act
+      const result = await mosaic([...path, '--help']);
+
+      // Assert
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout).toContain('Examples:');
+      if (runs && path.length > 0) {
+        const doc = COMMAND_DOCS[path.join(' ')];
+        expect(result.stdout).toContain('JSON (--json):');
+        expect(result.stdout.replace(/\n {4}/gu, '')).toContain(doc?.json);
+        expect(result.stdout).toContain('{"error":{"code","message"}}');
+      }
+    },
+  );
+
+  it.each(paths.filter((each) => each.path.length > 0).map((each) => [each.path.join(' '), each.path] as const))(
+    'given mosaic help %s, when run, then prints the same help as its --help',
+    async (_name, path) => {
+      // Act
+      const help = await mosaic(['help', ...path]);
+      const option = await mosaic([...path, '--help']);
+
+      // Assert
+      expect(help).toEqual(option);
+    },
+  );
+
+  it('given a read in JSON mode, when its help is printed, then it says the result carries outOfDate', async () => {
+    // Act
+    const result = await mosaic(['task', 'list', '--help']);
+
+    // Assert
+    expect(result.stdout).toContain('"outOfDate"');
   });
 });

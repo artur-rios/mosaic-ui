@@ -3,7 +3,8 @@ import { AmbiguousIdError, MosaicError, type IdMatch, type Notification } from '
 // The CLI's one output convention (FR-CL-03, NFR-24). With --json, a command's result is one JSON document on
 // stdout and its exit status is 0; a failure is `{"error":{"code","message"}}` on stderr with a non-zero status
 // from EXIT_CODES, `matches` added when a text named more than one item (FR-CL-05: `[{"id","kind","title"}]`);
-// warnings and notifications are JSON lines on stderr too, so stdout only ever holds the result.
+// a read's result carries `outOfDate`, true when it answered from this device's data because its sync did not finish
+// (FR-CL-09); warnings and notifications are JSON lines on stderr too, so stdout only ever holds the result.
 // Without --json the same goes out as text. A message never holds a key, a token or a file's content: errors
 // other than Mosaic's own are reported without their details.
 
@@ -355,6 +356,11 @@ export interface Streams {
   stderr: (text: string) => void;
 }
 
+/** The warnings that say a command answered from this device's data, its sync not finished (FR-CL-09, AF-05). */
+function saysOutOfDate(code: string): boolean {
+  return code.endsWith('-out-of-date') || code === 'sync-failing' || code === 'sync-delayed';
+}
+
 /** The matches of an ambiguity as text: one per line, the kinds in a column. */
 function matchLines(matches: readonly IdMatch[]): string {
   const width = Math.max(...matches.map((match) => match.kind.length));
@@ -362,14 +368,26 @@ function matchLines(matches: readonly IdMatch[]): string {
 }
 
 export class Output {
+  /** Whether the command run is a read, whose JSON result says whether it may be out of date (FR-CL-09). */
+  reading = false;
+  private outOfDate = false;
+
   constructor(
     private readonly streams: Streams,
     readonly json: boolean,
   ) {}
 
-  /** The command's result: JSON on stdout, or `text(value)` without --json. */
+  /** The command's result: JSON on stdout, or `text(value)` without --json; a read's with `outOfDate`. */
   result<T>(value: T, text: (value: T) => string): void {
-    this.streams.stdout(`${this.json ? JSON.stringify(value) : text(value)}\n`);
+    if (!this.json) {
+      this.streams.stdout(`${text(value)}\n`);
+      return;
+    }
+    const answered =
+      this.reading && typeof value === 'object' && value !== null && !Array.isArray(value)
+        ? { ...value, outOfDate: this.outOfDate }
+        : value;
+    this.streams.stdout(`${JSON.stringify(answered)}\n`);
   }
 
   /** Writes the error on stderr and answers the exit status for it. */
@@ -387,6 +405,9 @@ export class Output {
   }
 
   warning(code: string, message: string): void {
+    if (saysOutOfDate(code)) {
+      this.outOfDate = true;
+    }
     this.streams.stderr(this.json ? `${JSON.stringify({ warning: { code, message } })}\n` : `warning: ${message}\n`);
   }
 
