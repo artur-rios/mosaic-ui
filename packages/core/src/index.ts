@@ -2,6 +2,7 @@ export * from './accounts/account';
 export * from './accounts/accounts-client';
 export * from './accounts/close-account';
 export * from './accounts/device-session-store';
+export * from './accounts/pending-challenge-store';
 export * from './accounts/device-sessions';
 export * from './accounts/errors';
 export * from './accounts/google-oauth';

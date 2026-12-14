@@ -110,6 +110,8 @@ const CODE_EXIT: Readonly<Record<string, number>> = {
   'sign-in-refused': EXIT_CODES.remoteRefused,
   // UC-02 AF-01 without a terminal: a code to pass with the command.
   'two-factor-code-needed': EXIT_CODES.usage,
+  // A challenge kept between commands that expired or a newer sign-in replaced: sign in again.
+  'sign-in-ended': EXIT_CODES.remoteRefused,
   // UC-01: an invitation that cannot be used, an email registered already, fields the server refused.
   'invitation-unusable': EXIT_CODES.remoteRefused,
   'already-registered': EXIT_CODES.remoteRefused,

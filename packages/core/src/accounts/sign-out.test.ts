@@ -12,6 +12,7 @@ import { InvalidServerAddressError } from '../remotes/server/server-client';
 import { MemorySecureStorage } from '../testing/memory-secure-storage';
 import type { DeviceSession } from './accounts-client';
 import { DEVICE_SESSION_SECRET, DeviceSessionStore } from './device-session-store';
+import { PENDING_CHALLENGE_SECRET } from './pending-challenge-store';
 import { NotSignedInError, PendingChangesError, SessionEndedError, TooManyAttemptsError } from './errors';
 import { AGENT_KEYS_SECRET } from '../vault/agent-keys';
 import { VAULT_KEYS_SECRET } from '../vault/vault-keys';
@@ -262,7 +263,7 @@ describe('SignOut.pendingChanges', () => {
 });
 
 describe('SIGN_OUT_SECRETS', () => {
-  it("given a signed-in device, when the secrets sign-out removes are listed, then they are its session, its keys, the vault's keys, an agent's keys and a key replacement under way", () => {
+  it("given a signed-in device, when the secrets sign-out removes are listed, then they are its session, its keys, the vault's keys, an agent's keys, a key replacement under way and a sign-in's challenge kept", () => {
     // Assert
     expect(SIGN_OUT_SECRETS).toEqual([
       DEVICE_SESSION_SECRET,
@@ -270,6 +271,7 @@ describe('SIGN_OUT_SECRETS', () => {
       VAULT_KEYS_SECRET,
       AGENT_KEYS_SECRET,
       KEY_REPLACEMENT_SECRET,
+      PENDING_CHALLENGE_SECRET,
     ]);
   });
 });

@@ -810,14 +810,9 @@ and asks for it to be written down), approving a pairing and signing in with Goo
 (`mosaic device add` and `mosaic sign-in --google` do both at a terminal), drawing on a canvas (`mosaic drawing create`
 makes an empty drawing, `mosaic drawing export` draws one), and the device's own appearance (theme, writing mode, the
 roadmap's place). Renaming a device, setting up two-factor sign-in and showing the recovery key again are in neither
-the app nor the CLI. Not in either yet: syncing through OneDrive (UC-58) and plans and billing (UC-71 to UC-77). Known
-gaps of the CLI:
-
-- A second factor's emailed code can be answered at a terminal only: each sign-in emails a new code and retires the one
-  before, and the CLI keeps no sign-in between commands. Without a terminal, use the authenticator app's code
-  (`--code`) or a recovery code (`--recovery-code`).
-- Diagrams inside a quote or a list are drawn by the app but not found by `mosaic diagram`, which reads the note's
-  top-level ` ```mermaid ` blocks.
+the app nor the CLI. Not in either yet: syncing through OneDrive (UC-58) and plans and billing (UC-71 to UC-77). A
+known gap of the CLI: diagrams inside a quote or a list are drawn by the app but not found by `mosaic diagram`, which
+reads the note's top-level ` ```mermaid ` blocks.
 
 ```bash
 mosaic --version
@@ -828,6 +823,8 @@ mosaic sign-in --google
 mosaic register --invitation "https://<web host>/invitation?code=…"
 printf '%s\n' "$PASSWORD" | mosaic register --json --no-input --invitation "$CODE" --name Ada --email ada@example.com --password-stdin --accept-privacy-notice
 printf %s "$PASSWORD" | mosaic sign-in --json --no-input --email ada@example.com --password-stdin --code 123456
+mosaic sign-in --code 123456 --json
+mosaic sign-in --resend-code
 mosaic forgot-password --email ada@example.com
 mosaic reset-password --token 'https://<web host>/reset-password?token=…'
 mosaic session renew --json
@@ -999,11 +996,16 @@ mosaic sign-out --json
 
 `mosaic sign-in` signs the CLI in as a full device: it asks for the password without echo, or reads it from
 standard input with `--password-stdin`, never from an argument. When the account asks for a second factor, it asks
-for the code at a terminal, or takes `--code` or `--recovery-code` on the same command. An emailed code works at a
-terminal only: each sign-in emails a new code and retires the one before, so a code from an earlier command no longer
-works. Without a terminal, `--code` takes the authenticator app's code and `--recovery-code` a recovery code; neither
-given exits 2 (`two-factor-code-needed`), saying so. `--no-input`, or input that is not a terminal, makes any command
-fail naming the option that is missing instead of asking.
+for the code at a terminal, Enter alone emailing a new one, or takes `--code` or `--recovery-code` on the same command.
+Without a terminal (or with the password on standard input) and without either, the sign-in waits on this device for
+its code and exits 2 (`two-factor-code-needed`): its challenge is kept in the keychain or the key file, beside the
+device session, since each sign-in emails a new code and retires the one before. `mosaic sign-in --code <code>` or
+`--recovery-code <code>`, given alone, answers it, the emailed code included, and `mosaic sign-in --resend-code` emails
+a new code (`--json`: `{"resent":true}`). A wrong code leaves it to try again (exit 8, `two-factor-code-wrong`); one that
+expired or that a newer sign-in replaced exits 8 (`sign-in-ended`) and is removed: sign in again. It is removed too once
+answered, when a new sign-in starts, and at sign-out; its token is never printed. At a terminal nothing is kept.
+`--no-input`, or input that is not a terminal, makes any command fail naming the option that is missing instead of
+asking.
 
 `mosaic sign-in --google` signs in with Google instead: it prints the address of Google's sign-in page, and once
 you sign in there, the browser comes back to a port of this computer and the CLI goes on. `--invitation-code`

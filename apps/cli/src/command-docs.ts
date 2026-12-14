@@ -259,7 +259,7 @@ export const COMMAND_DOCS: Readonly<Record<string, CommandDoc>> = {
   register: { json: '{"accountId","deviceId","hasVault"}' },
   'reset-password': { json: '{"passwordChanged","vaultPassphraseChanged"}' },
   'session renew': { json: '{"accountId","deviceId","accessTokenExpiresAt","renewalTokenExpiresAt"}' },
-  'sign-in': { json: '{"accountId","deviceId","hasVault"}' },
+  'sign-in': { json: '{"accountId","deviceId","hasVault"}, or with --resend-code {"resent":true}' },
   'sign-out': { json: '{"signedOut","serverSession"}' },
   sync: { json: '{"status","pulled","pushed","merged","conflictCopies","rejected","pending","items"}' },
   'sync status': {

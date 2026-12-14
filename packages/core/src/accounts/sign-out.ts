@@ -12,6 +12,7 @@ import { InvalidServerAddressError } from '../remotes/server/server-client';
 import { AGENT_KEYS_SECRET } from '../vault/agent-keys';
 import { VAULT_KEYS_SECRET } from '../vault/vault-keys';
 import { DEVICE_SESSION_SECRET, DeviceSessionStore } from './device-session-store';
+import { PENDING_CHALLENGE_SECRET } from './pending-challenge-store';
 import { NotSignedInError, PendingChangesError, SessionEndedError, TooManyAttemptsError } from './errors';
 
 /**
@@ -42,6 +43,7 @@ export const SIGN_OUT_SECRETS: readonly string[] = [
   VAULT_KEYS_SECRET,
   AGENT_KEYS_SECRET,
   KEY_REPLACEMENT_SECRET,
+  PENDING_CHALLENGE_SECRET,
 ];
 
 /**

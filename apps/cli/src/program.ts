@@ -424,6 +424,7 @@ export function createProgram(services: Services, output: Output, streams: Strea
     )
     .option('--code <code>', 'the code from your authenticator app or email, when the account asks for one')
     .option('--recovery-code <code>', 'one of your recovery codes, instead of --code')
+    .option('--resend-code', 'email a new code for the sign-in waiting for one, then answer it with --code')
     .option('--google', 'sign in with Google in a browser instead of a password; needs a terminal')
     .option(
       '--invitation-code <code>',
@@ -433,13 +434,18 @@ export function createProgram(services: Services, output: Output, streams: Strea
       'after',
       [
         '',
-        'An emailed code is typed at the terminal, on the command that asked for it: each sign-in emails a new code and',
-        "retires the one before. Without a terminal, --code takes your authenticator app's code, or --recovery-code a",
-        'recovery code (two-factor-code-needed, exit 2, when neither is given).',
+        'At a terminal a second factor is asked for, Enter alone emailing a new code. Without one, and without --code or',
+        '--recovery-code, the sign-in waits on this device for its code, in the keychain or the key file, and exits 2',
+        '(two-factor-code-needed): `mosaic sign-in --code <code>` or `--recovery-code <code>` answers it, the emailed code',
+        'included, and `mosaic sign-in --resend-code` emails a new one. One that expired, or that a newer sign-in replaced,',
+        'exits 8 (sign-in-ended): sign in again.',
         '',
         'Examples:',
         '  mosaic sign-in --email ada@example.com',
         '  mosaic sign-in --google',
+        '  printf %s "$PASSWORD" | mosaic sign-in --json --no-input --email ada@example.com --password-stdin',
+        '  mosaic sign-in --code 123456 --json',
+        '  mosaic sign-in --resend-code',
         '  printf %s "$PASSWORD" | mosaic sign-in --json --no-input --email ada@example.com --password-stdin --code 123456',
       ].join('\n'),
     )
