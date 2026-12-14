@@ -8,7 +8,12 @@ describe('readBuildConfig', () => {
     const config = readBuildConfig({ VITE_MOSAIC_API_URL: 'https://mosaic-api.example.net' });
 
     // Assert
-    expect(config).toEqual({ serverUrl: 'https://mosaic-api.example.net', googleClient: null });
+    expect(config).toEqual({
+      serverUrl: 'https://mosaic-api.example.net',
+      googleClient: null,
+      dropboxAppKey: null,
+      dropboxTestApiUrl: null,
+    });
   });
 
   it.each([{}, { VITE_MOSAIC_API_URL: '' }, { VITE_MOSAIC_API_URL: '   ' }])(
@@ -18,7 +23,7 @@ describe('readBuildConfig', () => {
       const config = readBuildConfig(env);
 
       // Assert
-      expect(config).toEqual({ serverUrl: null, googleClient: null });
+      expect(config).toEqual({ serverUrl: null, googleClient: null, dropboxAppKey: null, dropboxTestApiUrl: null });
     },
   );
 
@@ -43,4 +48,24 @@ describe('readBuildConfig', () => {
       expect(config.googleClient).toBeNull();
     },
   );
+
+  it("given Dropbox's app key and a test build's fake at build time, when read, then connects Dropbox with them (UC-57)", () => {
+    // Act
+    const config = readBuildConfig({
+      VITE_DROPBOX_APP_KEY: ' dropbox-key ',
+      VITE_DROPBOX_TEST_API_URL: 'http://127.0.0.1:4180',
+    });
+
+    // Assert
+    expect(config.dropboxAppKey).toBe('dropbox-key');
+    expect(config.dropboxTestApiUrl).toBe('http://127.0.0.1:4180');
+  });
+
+  it('given a test Dropbox address off this computer, when read, then it is ignored', () => {
+    // Act
+    const config = readBuildConfig({ VITE_DROPBOX_TEST_API_URL: 'http://dropbox.example.com' });
+
+    // Assert
+    expect(config.dropboxTestApiUrl).toBeNull();
+  });
 });

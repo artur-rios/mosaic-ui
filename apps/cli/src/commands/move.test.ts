@@ -268,12 +268,23 @@ describe('mosaic move (UC-55)', () => {
     expect(await new VaultKeyStore(storage).load()).not.toBeNull();
   });
 
-  it('given Dropbox, when the vault is moved there, then it comes later', async () => {
+  it('given a build without the Dropbox app key, when the vault is moved to Dropbox, then Dropbox is not configured', async () => {
     // Arrange
     const { services } = await cliOnServer();
 
     // Act
     const moving = move(services, { keep: 'dropbox', input: false }, warn);
+
+    // Assert
+    await expect(moving).rejects.toMatchObject({ code: 'dropbox-not-configured' });
+  });
+
+  it('given OneDrive, when the vault is moved there, then it comes later', async () => {
+    // Arrange
+    const { services } = await cliOnServer();
+
+    // Act
+    const moving = move(services, { keep: 'onedrive', input: false }, warn);
 
     // Assert
     await expect(moving).rejects.toMatchObject({ code: 'not-available-yet' });

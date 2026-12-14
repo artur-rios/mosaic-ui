@@ -30,12 +30,14 @@ export const EXIT_CODES = {
   secureStorage: 5,
   /**
    * The remote cannot be reached, or did not answer in time; or the remote folder is gone, unreadable, no longer
-   * permitted or without its vault, or stayed locked by the app (UC-56 AF-02, AF-03).
+   * permitted or without its vault, or stayed locked by the app (UC-56 AF-02, AF-03); or Dropbox asked Mosaic to slow
+   * down (`drive-rate-limited`, UC-57 AF-02).
    */
   remoteUnreachable: 6,
   /**
    * The remote refused the device session, the session has ended, the CLI is not signed in, a sign-in's challenge
-   * expired, or the server does not know the account's email yet (UC-08): sign in again.
+   * expired, or the server does not know the account's email yet (UC-08): sign in again. Or Dropbox's sign-in expired
+   * or was revoked, or Dropbox is not connected here (UC-57 AF-03, AF-04): `mosaic dropbox connect`.
    */
   signInNeeded: 7,
   /**
@@ -70,6 +72,16 @@ const CODE_EXIT: Readonly<Record<string, number>> = {
   'no-move': EXIT_CODES.usage,
   'kept-on-device': EXIT_CODES.notAvailableYet,
   'kept-in-folder': EXIT_CODES.notAvailableYet,
+  'kept-in-dropbox': EXIT_CODES.notAvailableYet,
+  'dropbox-not-configured': EXIT_CODES.notAvailableYet,
+  'dropbox-code-needed': EXIT_CODES.usage,
+  'dropbox-sign-in-cancelled': EXIT_CODES.remoteRefused,
+  'dropbox-sign-in-failed': EXIT_CODES.remoteRefused,
+  'dropbox-route-error': EXIT_CODES.remoteRefused,
+  'drive-rate-limited': EXIT_CODES.remoteUnreachable,
+  'drive-signed-out': EXIT_CODES.signInNeeded,
+  'drive-not-connected': EXIT_CODES.signInNeeded,
+  'drive-full': EXIT_CODES.remoteRefused,
   'remote-folder-overlaps-vault': EXIT_CODES.usage,
   'remote-folder-not-empty': EXIT_CODES.remoteRefused,
   'remote-device-list-untrusted': EXIT_CODES.remoteRefused,

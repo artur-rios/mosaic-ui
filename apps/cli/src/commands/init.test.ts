@@ -180,11 +180,11 @@ describe('mosaic init (UC-54)', () => {
     // Assert
     expect(error).toMatchObject({
       code: 'usage',
-      message: 'Where to keep the data is missing: pass --keep device, --keep folder or --keep server.',
+      message: 'Where to keep the data is missing: pass --keep device, --keep folder, --keep dropbox or --keep server.',
     });
   });
 
-  it.each(['dropbox', 'onedrive'])('given --keep %s, when run, then it says it comes later', async (keep) => {
+  it.each(['onedrive'])('given --keep %s, when run, then it says it comes later', async (keep) => {
     // Arrange
     const { services } = await freshCli();
 
@@ -204,7 +204,7 @@ describe('mosaic init (UC-54)', () => {
     const error = await init(services, { keep: 'cloud', input: false }, warn).catch((caught: unknown) => caught);
 
     // Assert
-    expect(error).toMatchObject({ code: 'usage', message: '--keep must be device, folder or server.' });
+    expect(error).toMatchObject({ code: 'usage', message: '--keep must be device, folder, dropbox or server.' });
   });
 
   it('given --server with --keep device, when run, then it is a usage error', async () => {
@@ -220,9 +220,9 @@ describe('mosaic init (UC-54)', () => {
     expect(error).toMatchObject({ code: 'usage', message: 'Pass --server with --keep server.' });
   });
 
-  it('given a terminal, when init asks, then the later ways are listed, and an answer of one asks again', async () => {
+  it('given a terminal and a build without Dropbox, when init asks, then the ways not offered are listed, and an answer of one asks again', async () => {
     // Arrange
-    const { services, asked, kept } = await freshCli({ answers: ['3', '1'] });
+    const { services, asked, kept } = await freshCli({ answers: ['3', '4', '1'] });
 
     // Act
     const report = await init(services, { input: true }, warn);
@@ -235,13 +235,14 @@ describe('mosaic init (UC-54)', () => {
         'Where should Mosaic keep your data?',
         '  1. On this computer only: no account, and it does not sync.',
         '  2. A folder on this computer: the Mosaic app here syncs with this CLI through it, no account.',
-        '  3. Dropbox: comes later.',
+        '  3. Dropbox: not configured in this build.',
         '  4. OneDrive: comes later.',
         '  5. A Mosaic server: an account, and your devices in sync.',
         'Choose 1, 2 or 5: ',
       ].join('\n'),
     );
-    expect(asked[1]).toContain('Dropbox comes later.');
+    expect(asked[1]).toContain('Dropbox is not configured in this build of Mosaic.');
+    expect(asked[2]).toContain('OneDrive comes later.');
   });
 
   it('given a terminal, when the server is chosen, then its address is asked, the configured one by default', async () => {

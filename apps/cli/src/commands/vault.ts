@@ -11,7 +11,7 @@ import {
 import { UsageError } from '../output';
 import { requireSecureStorage } from '../platform/secure-storage';
 import { SERVER_URL_OVERRIDE, type Services } from '../services';
-import { keptFolder, openFolder } from './folder';
+import { keptFiles, openKept } from './kept-remote';
 import { inboxOnUnlocking } from './project';
 import { deviceSessionsIn } from './session';
 
@@ -97,10 +97,10 @@ export async function unlockVault(
  * as the device it names itself, which adds itself to the folder's device list at its first sync (UC-10 step 5).
  */
 async function unlocking(services: Services, warn: Warn): Promise<VaultUnlock> {
-  const folderPath = keptFolder(services.keeping);
-  if (folderPath !== null) {
+  const kept = keptFiles(services.keeping);
+  if (kept !== null) {
     const storage = requireSecureStorage(await services.chooseSecureStorage(warn));
-    const { remote } = openFolder(services, storage, folderPath);
+    const { remote } = openKept(services, storage, kept);
     return new VaultUnlock({
       remote: () => remote,
       keys: async () => {

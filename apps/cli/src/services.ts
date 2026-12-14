@@ -32,6 +32,7 @@ import {
   type Remote,
   type ServerCheck,
   type VaultStore,
+  dropboxFetch,
 } from '@mosaic/core';
 import { NodeVaultStore, openNodeSqlite } from '@mosaic/core/node';
 
@@ -101,6 +102,12 @@ export interface OtherServer {
   vaultRemote: (session: SessionTokens) => Remote;
 }
 
+/** Mosaic's Dropbox app as this build reaches it (UC-57): its key, and the fetch the SDK sends its requests with. */
+export interface CliDropbox {
+  appKey: string;
+  fetch: FetchLike;
+}
+
 /** What the commands reach the platform through, so their tests can stand in for it. */
 export interface Services {
   readonly version: string;
@@ -155,6 +162,8 @@ export interface Services {
   readonly pendingUploads: PendingUploads;
   /** Google sign-in with the build's desktop client, or null when the build has none. */
   readonly google: GoogleSignInSource | null;
+  /** Dropbox with the build's app key (UC-57), or null when the build names none: Dropbox is not configured in it. */
+  readonly dropbox: CliDropbox | null;
   /** Standard input: a person to ask, or data. */
   readonly terminal: Terminal;
   /** Where `mosaic note edit` takes a note's text from: the editor, a file or standard input (UC-19 AF-03). */
@@ -194,6 +203,8 @@ export interface NodeServicesOptions {
   fetch?: FetchLike;
   /** Google's desktop client: the build's by default. */
   googleClient?: GoogleClient | null;
+  /** Dropbox's app key and a test build's fake: the build's by default. */
+  dropbox?: { appKey: string | null; testApiUrl: string | null };
   /** The working folder: the process's by default. */
   cwd?: () => string;
 }
@@ -225,6 +236,10 @@ export function createNodeServices(options: NodeServicesOptions): Services {
       : () => (accounts ??= new AccountsClient(new ServerClient({ baseUrl: serverUrl, fetch: options.fetch })));
   const googleClient = options.googleClient === undefined ? buildConfig.googleClient : options.googleClient;
   const fetch: FetchLike = options.fetch ?? ((url, init) => globalThis.fetch(url, init));
+  const dropboxBuild = options.dropbox ?? {
+    appKey: buildConfig.dropboxAppKey,
+    testApiUrl: buildConfig.dropboxTestApiUrl,
+  };
   let renderer: RenderDrawing | undefined;
   // A client of its own for each use: its requests carry the access token, renewed with the anonymous client's renewal.
   const authenticated = (baseUrl: string, session: SessionTokens) =>
@@ -305,6 +320,11 @@ export function createNodeServices(options: NodeServicesOptions): Services {
         }
       },
     },
+    // Dropbox's requests go to Dropbox, or, in a test build, to the suite's fake on this computer.
+    dropbox:
+      dropboxBuild.appKey === null
+        ? null
+        : { appKey: dropboxBuild.appKey, fetch: dropboxFetch(fetch, dropboxBuild.testApiUrl) },
     google:
       googleClient === null
         ? null

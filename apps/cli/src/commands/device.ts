@@ -22,7 +22,7 @@ import {
 import { UsageError } from '../output';
 import { requireSecureStorage } from '../platform/secure-storage';
 import { SERVER_URL_OVERRIDE, type Services } from '../services';
-import { keptFolder, openFolder } from './folder';
+import { keptFiles, openKept } from './kept-remote';
 import { deviceSessionsIn } from './session';
 
 /** `mosaic device add`'s options, as commander parses them. */
@@ -99,15 +99,15 @@ export async function addDevice(services: Services, options: AddDeviceOptions, w
       'Adding a device needs you at a terminal to approve it: run `mosaic device add` at a terminal without --no-input. No option approves it for you.',
     );
   }
-  const folderPath = keptFolder(services.keeping);
-  if (folderPath === null && (anonymous === null || pairingHost === null)) {
+  const kept = keptFiles(services.keeping);
+  if (kept === null && (anonymous === null || pairingHost === null)) {
     throw new MosaicError(
       'no-server',
       `This CLI has no server to pair through: set ${SERVER_URL_OVERRIDE} to the server's address.`,
     );
   }
   const storage = requireSecureStorage(await services.chooseSecureStorage(warn));
-  if (folderPath === null && (await new DeviceSessionStore(storage).load()) === null) {
+  if (kept === null && (await new DeviceSessionStore(storage).load()) === null) {
     throw new NotSignedInError();
   }
   const vaultKeys = new VaultKeyStore(storage);
@@ -115,9 +115,10 @@ export async function addDevice(services: Services, options: AddDeviceOptions, w
     throw new AgentDeviceRefusedError('An agent device cannot add devices. Add it from a full device.');
   }
   let host: PairingHost;
-  if (folderPath !== null) {
-    // Through a folder (UC-56 step 5), the pairing is files there, and the device joins its signed device list.
-    host = openFolder(services, storage, folderPath).pairing;
+  if (kept !== null) {
+    // Through a folder (UC-56 step 5) or Dropbox (UC-57), the pairing is files there, and the device joins its signed
+    // device list.
+    host = openKept(services, storage, kept).pairing;
   } else if (anonymous !== null && pairingHost !== null) {
     host = pairingHost(deviceSessionsIn(services, storage, (renewalToken) => anonymous().renewSession(renewalToken)));
   } else {

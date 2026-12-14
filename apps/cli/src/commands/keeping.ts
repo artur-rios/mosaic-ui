@@ -1,6 +1,7 @@
 import { MosaicError } from '@mosaic/core';
 
 import type { Services } from '../services';
+import { KeptInDropboxError } from './dropbox';
 import { KeptInFolderError } from './folder';
 
 // How this CLI keeps the vault (UC-54), as the commands that need a vault or a server check it.
@@ -29,6 +30,9 @@ export function requireServerKeeping(services: Services, what: string): void {
   }
   if (services.keeping?.kind === 'folder') {
     throw new KeptInFolderError(what);
+  }
+  if (services.keeping?.kind === 'dropbox') {
+    throw new KeptInDropboxError(what);
   }
 }
 
