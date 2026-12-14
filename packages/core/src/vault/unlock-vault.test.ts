@@ -78,7 +78,7 @@ async function tamper(remote: MemoryRemote, change: (envelopes: VaultEnvelopes) 
     throw new Error('The remote holds no vault.');
   }
   change(envelopes);
-  await remote.putEnvelopes(envelopes);
+  remote.setEnvelopes(envelopes);
   remote.calls.length = 0;
 }
 
@@ -258,7 +258,7 @@ describe('VaultUnlock', () => {
     const other = await createdElsewhere(remote);
     const [stored] = await remote.listContentKeys();
     if (stored === undefined) return;
-    await remote.deleteContentKey(stored.keyId);
+    remote.forgetContentKey(stored.keyId);
     await remote.putContentKey({ ...stored, keyId: 'e5555555-0000-4000-8000-000000000000' });
     remote.calls.length = 0;
 
@@ -427,7 +427,7 @@ describe('VaultUnlock', () => {
         { keyId, kind: 'Personal', wrappedKey: await wrapContentKey(vaultKey, keyId, 'Personal', await randomKey()) },
       ],
     });
-    await remote.deleteContentKey(keyId);
+    remote.forgetContentKey(keyId);
 
     // Act
     const act = unlock.unlock(PASSPHRASE);

@@ -200,7 +200,7 @@ describe("SyncEngine and a project's content key (UC-28)", () => {
     await laptop.engine.save({ ...project, contentKeyId: NEW_PROJECT });
     await laptop.engine.save({ ...project, contentKeyId: NEW_PROJECT });
     await laptop.engine.sync();
-    await vault.remote.deleteContentKey(NEW_PROJECT);
+    vault.remote.forgetContentKey(NEW_PROJECT);
 
     // Act
     const report = await phone.engine.sync();

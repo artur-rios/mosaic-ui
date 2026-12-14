@@ -12,6 +12,7 @@ import { DrawingScreen } from '../screens/DrawingScreen';
 import { DrawingsScreen } from '../screens/DrawingsScreen';
 import { GOOGLE_CALLBACK_PATH, GoogleCallbackScreen } from '../screens/GoogleCallbackScreen';
 import { HomeScreen } from '../screens/HomeScreen';
+import { KeyReplacementScreen } from '../screens/KeyReplacementScreen';
 import { MilestonesScreen } from '../screens/MilestonesScreen';
 import { InvitationScreen, VAULT_SETUP_PATH } from '../screens/InvitationScreen';
 import { NotFoundScreen } from '../screens/NotFoundScreen';
@@ -28,6 +29,7 @@ import {
   drawingPathOf,
   DRAWINGS_PATH,
   FOCUS_HISTORY_PATH,
+  KEY_REPLACEMENT_PATH,
   milestonesPathOf,
   POMODORO_SETTINGS_PATH,
   NOTES_PATH,
@@ -60,7 +62,7 @@ import { RecoverVaultScreen } from '../screens/RecoverVaultScreen';
 import { VaultSetupScreen } from '../screens/VaultSetupScreen';
 import { parseCalendarDate, parseCalendarView, type CalendarView } from '../calendar/periods';
 import { parseFocusSelection, selectionParams, type FocusSelection } from '../pomodoro/focus-periods';
-import { vaultOpen } from '../stores/session-store';
+import { hasAccount, vaultOpen } from '../stores/session-store';
 import { useAppContext } from './context';
 import { Layout } from './Layout';
 
@@ -202,6 +204,12 @@ function AddDeviceRoute() {
 function PairDeviceRoute() {
   const { stores } = useAppContext();
   return <PairDeviceScreen store={stores.pairDevice} />;
+}
+
+function KeyReplacementRoute() {
+  const { stores } = useAppContext();
+  const account = useStore(stores.session, hasAccount);
+  return <KeyReplacementScreen store={stores.keyReplacement} account={account} />;
 }
 
 function DevicesRoute() {
@@ -400,6 +408,7 @@ export const appRoutes: RouteObject[] = [
       { path: CHANGE_PASSPHRASE_PATH, element: <ChangePassphraseRoute /> },
       { path: RECOVER_VAULT_PATH, element: <RecoverVaultRoute /> },
       { path: DEVICES_PATH, element: <DevicesRoute /> },
+      { path: KEY_REPLACEMENT_PATH, element: <KeyReplacementRoute /> },
       { path: ADD_DEVICE_PATH, element: <AddDeviceRoute /> },
       { path: PAIR_DEVICE_PATH, element: <PairDeviceRoute /> },
       { path: NOTES_PATH, element: <NotesRoute /> },

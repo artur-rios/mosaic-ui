@@ -18,6 +18,13 @@ export interface VaultKeys {
   contentKeys: ReadonlyMap<string, Uint8Array>;
   /** Each project's content key identifier, by the project's identifier. */
   projectKeys: ReadonlyMap<string, string>;
+  /** The vault key's version (UC-59): 1, or absent, until a key replacement replaced it. */
+  vaultKeyVersion?: number;
+  /**
+   * Each content key a key replacement replaced, with its successor (UC-59): a change waiting under the one goes up under
+   * the other. Absent: none.
+   */
+  successors?: ReadonlyMap<string, string>;
 }
 
 interface StoredKeys {
@@ -26,6 +33,46 @@ interface StoredKeys {
   personalKeyId: string;
   contentKeys: Record<string, string>;
   projectKeys: Record<string, string>;
+  vaultKeyVersion?: number;
+  successors?: Record<string, string>;
+}
+
+/** The successors a stored record names, each a text; TypeError otherwise. */
+export function readSuccessors(value: unknown): Map<string, string> {
+  if (value === undefined) {
+    return new Map();
+  }
+  if (typeof value !== 'object' || value === null) {
+    throw new TypeError('A list of successors is missing.');
+  }
+  return new Map(
+    Object.entries(value).map(([id, next]) => {
+      if (typeof next !== 'string') {
+        throw new TypeError("A key's successor is missing.");
+      }
+      return [id, next];
+    }),
+  );
+}
+
+/** `successors` as a record to store; absent when there are none. */
+export function storedSuccessors(
+  successors: ReadonlyMap<string, string> | undefined,
+): Record<string, string> | undefined {
+  return successors === undefined || successors.size === 0 ? undefined : Object.fromEntries(successors);
+}
+
+/** The latest successor of `keyId` (UC-59): itself when none replaced it, following a key replaced twice to the last. */
+export function latestKeyOf(keyId: string, successors: ReadonlyMap<string, string> | undefined): string {
+  let current = keyId;
+  for (let hops = 0; hops < 64; hops += 1) {
+    const next = successors?.get(current);
+    if (next === undefined) {
+      return current;
+    }
+    current = next;
+  }
+  return current;
 }
 
 function key(text: unknown): Uint8Array {
@@ -64,7 +111,19 @@ function read(stored: string): VaultKeys | null {
     if (!contentKeys.has(keys.personalKeyId)) {
       return null;
     }
-    return { vaultKey: key(keys.vaultKey), personalKeyId: keys.personalKeyId, contentKeys, projectKeys };
+    const version = keys.vaultKeyVersion ?? 1;
+    if (!Number.isSafeInteger(version) || version < 1) {
+      return null;
+    }
+    const successors = readSuccessors(keys.successors);
+    return {
+      vaultKey: key(keys.vaultKey),
+      personalKeyId: keys.personalKeyId,
+      contentKeys,
+      projectKeys,
+      ...(version === 1 ? {} : { vaultKeyVersion: version }),
+      ...(successors.size === 0 ? {} : { successors }),
+    };
   } catch {
     return null;
   }
@@ -87,6 +146,8 @@ export class VaultKeyStore {
       personalKeyId: keys.personalKeyId,
       contentKeys: Object.fromEntries([...keys.contentKeys].map(([id, value]) => [id, toBase64(value)])),
       projectKeys: Object.fromEntries(keys.projectKeys),
+      ...((keys.vaultKeyVersion ?? 1) === 1 ? {} : { vaultKeyVersion: keys.vaultKeyVersion }),
+      ...(storedSuccessors(keys.successors) === undefined ? {} : { successors: storedSuccessors(keys.successors) }),
     };
     await this.storage.set(VAULT_KEYS_SECRET, JSON.stringify(stored));
   }

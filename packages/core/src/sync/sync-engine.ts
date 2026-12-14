@@ -14,6 +14,7 @@ import {
   ItemTooLargeError,
   QuotaExceededError,
   RemoteConflictError,
+  RemoteContentKeyUnknownError,
   RemoteItemDeletedError,
   RemoteItemNotTrashedError,
   RemoteTimeoutError,
@@ -28,6 +29,7 @@ import { FolderLockedError } from '../remotes/folder/folder-lock';
 import type { LiveConnection, Unsubscribe } from '../remotes/live-connection';
 import { revisionNumber, type ItemRevision, type Remote, type VaultMove } from '../remotes/remote';
 import { randomUuid } from '../vault/content-keys';
+import { latestKeyOf } from '../vault/vault-keys';
 import { conflictCopyDate, conflictCopyPath } from '../notes/conflict-copies';
 import { isDraftIssue, issueCounterOf, takeIssueNumber, withNextNumber } from '../projects/issue-numbers';
 import { readWorkItemRecord } from '../projects/work-item-records';
@@ -39,6 +41,8 @@ import {
   deletedWithProject,
   holdingProject,
   ISSUE_COUNTER_KIND,
+  PROJECT_KIND,
+  readProjectRecord,
   readRecordProject,
   WORK_ITEM_KIND,
   MILESTONE_KIND,
@@ -80,6 +84,11 @@ export interface ContentKeyRing {
   keys: ReadonlyMap<string, Uint8Array>;
   /** The key of items outside a project, which a new item uses unless it names one; null on an agent device. */
   personalKeyId: string | null;
+  /**
+   * Each key a key replacement replaced, with its successor (UC-59): a change waiting under the one goes up under the
+   * other, and a project's records under either belong to it. Absent: none.
+   */
+  successors?: ReadonlyMap<string, string>;
 }
 
 /**
@@ -465,6 +474,11 @@ function isFolderFailure(
   );
 }
 
+/** Whether a key replacement re-encrypts `item` (UC-59): not one on its way to deletion, nor one rejected here. */
+function rekeyable(item: LocalItem): boolean {
+  return item.deleting !== true && item.rejection === null;
+}
+
 /** `item` with the change time `revisedAt` (UC-38), or with none when it is unknown. */
 function revised(item: LocalItem, revisedAt: Date | undefined): LocalItem {
   const copy = { ...item };
@@ -540,6 +554,8 @@ export class SyncEngine {
   private readonly laterKeys = new Map<string, Uint8Array>();
   /** Whether this run read the remote's keys already: once per run. */
   private keysPulled = false;
+  /** Whether the remote said its keys changed (UC-59 `KeysChanged`): the next run reads them first. */
+  private keysChanged = false;
   private current: SyncState = { status: 'idle', pending: 0, rejected: 0, failure: null, lastSyncedAt: null };
   private running: Promise<SyncReport> | null = null;
   /** Work that no sync may run beside (`exclusive`), which a sync starting meanwhile waits for. */
@@ -1096,6 +1112,11 @@ export class SyncEngine {
         live.on('ItemsChanged', () => {
           this.syncSoon();
         }),
+        // A key replacement stored new keys (UC-59 step 6): the next sync reads them before anything else.
+        live.on('KeysChanged', () => {
+          this.keysChanged = true;
+          this.syncSoon();
+        }),
         // The vault was moved (UC-55 step 5): the sync finds where, and stops.
         live.on('VaultMoved', () => {
           this.syncSoon();
@@ -1308,7 +1329,7 @@ export class SyncEngine {
     let retryAt: Date | undefined;
     let done = nothing();
     try {
-      done = this.keptOnDevice ? await this.onDevice() : await work(ring, device);
+      done = this.keptOnDevice ? await this.onDevice() : await work(await this.withNewKeys(ring), device);
     } catch (error) {
       if (error instanceof VaultMovedError) {
         this.movedTo = error.move;
@@ -1544,7 +1565,7 @@ export class SyncEngine {
       }
     }
     if (rejection === null && plaintext !== null) {
-      const projectKeyId = await this.projectKeyOf(plaintext);
+      const projectKeyId = await this.lineageKeyOf(await this.projectKeyOf(plaintext), revision.contentKeyId);
       rejection =
         checkProjectChange(revision, plaintext.kind, devices.devices, devices.removedSigners) ??
         checkWorkItemProject(revision, plaintext.kind, projectKeyId, devices.devices, devices.removedSigners) ??
@@ -1606,6 +1627,18 @@ export class SyncEngine {
       return null;
     }
     return (await (await this.options.items()).get(projectId))?.contentKeyId ?? null;
+  }
+
+  /**
+   * `held`, a project's key as this device holds its record, or `named`, the key a revision names, when a key replacement
+   * made one the other's successor (UC-59): the project's records belong to it under either while they are re-encrypted.
+   */
+  private async lineageKeyOf(held: string | null, named: string): Promise<string | null> {
+    if (held === null || held === named) {
+      return held;
+    }
+    const successors = (await this.options.keys())?.successors;
+    return latestKeyOf(held, successors) === latestKeyOf(named, successors) ? named : held;
   }
 
   /**
@@ -1867,6 +1900,7 @@ export class SyncEngine {
   private async pushWith(ring: ContentKeyRing, device: SigningDevice, work: Work): Promise<void> {
     // The projects' keys made here first (UC-28): the remote refuses an item under a key it does not hold.
     await this.options.contentKeys?.push(this.options.remote());
+    await this.followReplacedKeys();
     await this.followMovedWorkItems(ring);
     await this.pruneHistory(ring);
     const items = await this.options.items();
@@ -1888,6 +1922,92 @@ export class SyncEngine {
         }
       }
     }
+  }
+
+  /** The ring, read again from the remote first when it said its keys changed (UC-59 `KeysChanged`). */
+  private async withNewKeys(ring: ContentKeyRing): Promise<ContentKeyRing> {
+    if (!this.keysChanged || this.options.contentKeys === undefined) {
+      return ring;
+    }
+    this.keysChanged = false;
+    this.keysPulled = true;
+    return (await this.options.contentKeys.pull(this.options.remote())) ?? ring;
+  }
+
+  /**
+   * Puts each change waiting under a key a key replacement replaced (UC-59, AF-02) under its successor, before it goes
+   * up: the remote refuses the replaced key, and the removed device holds it. Its content and its change time stay as
+   * they were.
+   */
+  private async followReplacedKeys(): Promise<void> {
+    const ring = await this.options.keys();
+    const successors = ring?.successors;
+    if (successors === undefined || successors.size === 0) {
+      return;
+    }
+    const items = await this.options.items();
+    for (const state of await items.pending()) {
+      if (latestKeyOf(state.contentKeyId, successors) !== state.contentKeyId) {
+        await this.rekey(state.itemId, successors, ring?.personalKeyId != null);
+      }
+    }
+  }
+
+  /**
+   * Puts `itemId` under the latest successor of its key, as `followReplacedKeys` does; answers whether it did. With
+   * `records`, a full device's, a project's record naming a replaced key as the project's is changed to name its
+   * successor, that field alone, so the project's new records go under it on every device.
+   */
+  private async rekey(itemId: string, successors: ReadonlyMap<string, string>, records = false): Promise<boolean> {
+    const items = await this.options.items();
+    let done = false;
+    await this.locked(itemId, async () => {
+      const now = await items.get(itemId);
+      if (now === null || now.deleting === true) {
+        return;
+      }
+      const latest = latestKeyOf(now.contentKeyId, successors);
+      const named = records && now.kind === PROJECT_KIND ? readProjectRecord(now.body)?.contentKeyId : undefined;
+      const project = named === undefined ? named : latestKeyOf(named, successors);
+      if (latest === now.contentKeyId && project === named) {
+        return;
+      }
+      const body =
+        project === named || project === undefined
+          ? now.body
+          : changeRecord(now.body, { contentKeyId: project }, this.clock.now().getTime());
+      await items.put({ ...now, body, contentKeyId: latest, pending: true, failure: null });
+      done = true;
+    });
+    return done;
+  }
+
+  /**
+   * How many items this device holds under one of `keyIds` (UC-59 step 4): what a key replacement re-encrypts, the Trash
+   * included; one waiting for its permanent deletion, or whose last download was rejected, is not counted.
+   */
+  async countUnderKeys(keyIds: ReadonlySet<string>): Promise<number> {
+    const items = await this.options.items();
+    return (await items.all()).filter((item) => keyIds.has(item.contentKeyId) && rekeyable(item)).length;
+  }
+
+  /**
+   * Re-encrypts, for a key replacement (UC-59 step 4), up to `limit` items held under a key `successors` replaced: each
+   * is queued under the latest successor, its content and its change times as they were, and goes up with the next push,
+   * signed by this device. Answers how many it queued.
+   */
+  async rekeyReplaced(successors: ReadonlyMap<string, string>, limit: number): Promise<number> {
+    const items = await this.options.items();
+    let queued = 0;
+    for (const item of await items.all()) {
+      if (queued >= limit) {
+        break;
+      }
+      if (successors.has(item.contentKeyId) && rekeyable(item) && (await this.rekey(item.itemId, successors, true))) {
+        queued += 1;
+      }
+    }
+    return queued;
   }
 
   /**
@@ -2509,6 +2629,20 @@ export class SyncEngine {
     }
     if (error instanceof AgentDeviceRefusedError) {
       await this.fail(local, 'agent-refused');
+      return 'next';
+    }
+    if (error instanceof RemoteContentKeyUnknownError) {
+      // Its key was replaced meanwhile (UC-59 AF-02): the successor is read, and the change goes up under it next.
+      const ring = await this.options.contentKeys?.pull(this.options.remote());
+      this.keysPulled = true;
+      if (
+        ring?.successors !== undefined &&
+        (await this.rekey(local.itemId, ring.successors, ring.personalKeyId !== null))
+      ) {
+        this.schedulePush();
+        return 'next';
+      }
+      await this.fail(local, 'key-unknown');
       return 'next';
     }
     throw error;

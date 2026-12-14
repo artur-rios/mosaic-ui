@@ -9,7 +9,7 @@ import type { DevicesProblem, DevicesState, ShownRemoval } from '../stores/devic
 import type { HistoryState } from '../stores/history-store';
 import type { SignOutState } from '../stores/sign-out-store';
 import { HistoryButton } from './HistoryPanel';
-import { CHANGE_PASSPHRASE_PATH } from './paths';
+import { KEY_REPLACEMENT_PATH } from './paths';
 
 // The app speaks English: its dates read the same on every device.
 const DATE = new Intl.DateTimeFormat('en', { dateStyle: 'long' });
@@ -44,21 +44,28 @@ function describeDevice(device: AccountDevice): string {
   return `${device.platform} · ${client} · ${kind}`;
 }
 
-/** Step 4: what became of the removed device's keys, said honestly while their replacement waits for UC-59. */
+/** Step 4: what became of the removed device's keys (UC-59): replaced, or due, with the way to replace them. */
 function KeysSaid({ replacement }: { replacement: KeyReplacementOutcome }) {
   switch (replacement.state) {
     case 'none':
       return null;
     case 'replaced':
       return <p>The keys it held are replaced: it cannot read what changes from now on.</p>;
+    case 'passphrase-needed':
+      return (
+        <p>
+          The removed device held the vault&apos;s keys. Replace them now, with the vault passphrase, so that it cannot
+          open what changes from now on. <Link to={KEY_REPLACEMENT_PATH}>Replace the keys</Link>
+        </p>
+      );
     case 'deferred':
       return (
         <p>
           {replacement.keysDue.vaultKey
-            ? "The removed device held the vault's keys; replacing them comes with a later version."
-            : "The removed device held its projects' keys; replacing them comes with a later version."}{' '}
-          Until then, a copy it kept can still open what it could open before. You can{' '}
-          <Link to={CHANGE_PASSPHRASE_PATH}>Change the vault passphrase</Link> meanwhile.
+            ? "The removed device held the vault's keys, which are due to be replaced."
+            : "The removed device held its projects' keys, which are due to be replaced."}{' '}
+          Until they are, a copy it kept can still open what it could open before.{' '}
+          <Link to={KEY_REPLACEMENT_PATH}>Replace the keys</Link>
         </p>
       );
   }

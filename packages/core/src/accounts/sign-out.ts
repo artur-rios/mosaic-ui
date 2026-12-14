@@ -1,3 +1,4 @@
+import { KEY_REPLACEMENT_SECRET } from '../vault/key-replacement-state';
 import { DEVICE_KEYS_SECRET } from '../crypto/device-keys';
 import type { SecureStorage } from '../platform/secure-storage';
 import {
@@ -40,6 +41,7 @@ export const SIGN_OUT_SECRETS: readonly string[] = [
   DEVICE_KEYS_SECRET,
   VAULT_KEYS_SECRET,
   AGENT_KEYS_SECRET,
+  KEY_REPLACEMENT_SECRET,
 ];
 
 /**

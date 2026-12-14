@@ -1,10 +1,10 @@
 import {
   AgentDeviceRefusedError,
-  anyKeyDue,
   CurrentDeviceRemovalError,
   currentDevice,
   DeviceManagement,
   DeviceSessionStore,
+  keyReplacementPending,
   MosaicError,
   NotSignedInError,
   SERVER_MESSAGES,
@@ -12,13 +12,26 @@ import {
   type DeviceClient,
   type DeviceKind,
   type DevicePlatform,
+  type KeyReplacement,
+  type KeyReplacer,
   type KeysDue,
+  VaultKeyStore,
 } from '@mosaic/core';
 
 import { UsageError } from '../output';
 import { requireSecureStorage } from '../platform/secure-storage';
 import { SERVER_URL_OVERRIDE, type Services } from '../services';
+import {
+  carryOutReplacement,
+  KeyReplacementCancelledError,
+  keyReplacementText,
+  keyReplacerOf,
+  prepareReplacement,
+  type KeyReplacementReport,
+  type ReplaceKeysOptions,
+} from './keys';
 import { keptFiles, openKept } from './kept-remote';
+import { openSync } from './sync';
 import { deviceSessionsIn } from './session';
 
 type Warn = (code: string, message: string) => void;
@@ -50,15 +63,22 @@ export interface RemoveDeviceReport {
   removed: true;
   deviceId: string;
   name: string;
-  /** `deferred` until a later version replaces the keys (UC-59), `none` when no key was due. */
-  keyReplacement: 'none' | 'deferred' | 'replaced';
+  /**
+   * What became of the keys it held (UC-59), as `mosaic keys replace` says it; `deferred` when they stay due for a full
+   * device to replace (this CLI is not one, or the remote could not be reached), `none` when no key was due.
+   */
+  keyReplacement: KeyReplacementReport['keyReplacement'] | 'deferred';
   keysDue: KeysDue;
+  /** The items re-encrypted with the new keys, once replaced. */
+  reEncrypted?: number;
+  /** The vault's new recovery key, with --yes only: its one showing (UC-09's convention). */
+  recoveryKey?: string;
 }
 
 /** `mosaic device remove`'s options, as commander parses them. */
-export interface RemoveDeviceOptions {
+export interface RemoveDeviceOptions extends Omit<ReplaceKeysOptions, 'input'> {
   deviceId: string;
-  /** Remove without asking (FR-CL-10). */
+  /** Remove without asking (FR-CL-10), and replace the vault key without asking whether its recovery key was saved. */
   yes?: boolean;
   /** False with --no-input: never ask (FR-CL-10). */
   input: boolean;
@@ -72,14 +92,14 @@ export class DeviceRemovalCancelledError extends MosaicError {
 }
 
 /** The account's devices, through the server, with this CLI's session renewed as needed. */
-async function management(services: Services, warn: Warn): Promise<DeviceManagement> {
+async function management(services: Services, warn: Warn, keyReplacement?: KeyReplacement): Promise<DeviceManagement> {
   const kept = keptFiles(services.keeping);
   if (kept !== null) {
     // Through a folder (UC-56) or Dropbox (UC-57), the devices are its signed device list, which this CLI reads and,
     // removing, signs.
     const storage = requireSecureStorage(await services.chooseSecureStorage(warn));
     const { remote } = openKept(services, storage, kept);
-    return new DeviceManagement({ remote: () => remote });
+    return new DeviceManagement({ remote: () => remote, keyReplacement });
   }
   const { sessions: anonymous, vaultRemote } = services;
   if (anonymous === null || vaultRemote === null) {
@@ -94,7 +114,24 @@ async function management(services: Services, warn: Warn): Promise<DeviceManagem
   }
   // A session found ended (this device was removed meanwhile) takes its keys and details with it (UC-14 step 5).
   const sessions = deviceSessionsIn(services, storage, (renewalToken) => anonymous().renewSession(renewalToken));
-  return new DeviceManagement({ remote: () => vaultRemote(sessions) });
+  return new DeviceManagement({ remote: () => vaultRemote(sessions), keyReplacement });
+}
+
+/** The key replacement of this CLI when it is a full device of a vault that syncs (UC-59); null otherwise. */
+async function replacingHere(
+  services: Services,
+  warn: Warn,
+  options: RemoveDeviceOptions,
+): Promise<{ replacer: KeyReplacer; close: () => void } | null> {
+  if (services.keeping?.kind === 'device') {
+    return null;
+  }
+  const storage = requireSecureStorage(await services.chooseSecureStorage(warn));
+  if ((await new VaultKeyStore(storage).load()) === null) {
+    return null;
+  }
+  const opened = await openSync(services, warn, 'replace keys', { syncFirst: false });
+  return { replacer: keyReplacerOf(opened, options.limits), close: opened.close };
 }
 
 function reportOf(device: AccountDevice): DeviceReport {
@@ -158,8 +195,7 @@ export async function removeDevice(
   if (deviceId === '') {
     throw new UsageError('Name the device to remove by its id, as `mosaic device list` shows it.');
   }
-  const devices = await management(services, warn);
-  const { list, device } = await devices.find(deviceId);
+  const { list, device } = await (await management(services, warn)).find(deviceId);
   if (device.current) {
     throw new CurrentDeviceRemovalError(
       "This is the device you are using: sign it out with `mosaic sign-out` instead. Removing is for the account's other devices.",
@@ -171,20 +207,53 @@ export async function removeDevice(
   if (options.yes !== true) {
     await confirm(services, options, device);
   }
-  const { removed, replacement } = await devices.remove(device, list);
-  return {
-    removed: true,
-    deviceId: removed.deviceId,
-    name: device.name,
-    keyReplacement: replacement.state,
-    keysDue: removed.keysDue,
-  };
+  // UC-59: this CLI, a full device, replaces the keys the removed one held: a full device's with the vault passphrase,
+  // asked (and checked) before anything is removed; an agent device's at once, without asking.
+  const replacing = await replacingHere(services, warn, options);
+  try {
+    const made =
+      replacing !== null && device.kind === 'Full'
+        ? await prepareReplacement(replacing.replacer, services, options, warn)
+        : null;
+    const { removed, replacement } = await (await management(services, warn, replacing?.replacer)).remove(device, list);
+    const report = {
+      removed: true as const,
+      deviceId: removed.deviceId,
+      name: device.name,
+      keysDue: removed.keysDue,
+    };
+    if (replacement.state !== 'passphrase-needed' || made === null) {
+      await made?.discard();
+      return { ...report, keyReplacement: replacement.state };
+    }
+    try {
+      const replaced = await carryOutReplacement(made, services, options, warn);
+      return {
+        ...report,
+        keyReplacement: replaced.keyReplacement,
+        reEncrypted: replaced.reEncrypted,
+        ...(replaced.recoveryKey === undefined ? {} : { recoveryKey: replaced.recoveryKey }),
+      };
+    } catch (error) {
+      // The device is removed either way; its keys stay due for `mosaic keys replace` (AF-03).
+      if (error instanceof KeyReplacementCancelledError) {
+        return { ...report, keyReplacement: 'passphrase-needed' };
+      }
+      throw error;
+    }
+  } finally {
+    replacing?.close();
+  }
 }
 
 function keysDueText(keys: KeysDue): string {
+  const claim = keys.claim ?? null;
+  if (claim !== null && claim.expiresAt > new Date()) {
+    return `${claim.deviceName ?? 'Another device'} is replacing the keys removed devices held.`;
+  }
   return keys.vaultKey
-    ? "The vault's keys, which removed devices held, are due to be replaced; replacing them comes with a later version."
-    : "Projects' keys, which removed agent devices held, are due to be replaced; replacing them comes with a later version.";
+    ? "The vault's keys, which removed devices held, are due to be replaced: run `mosaic keys replace` on a full device."
+    : "Projects' keys, which removed agent devices held, are due to be replaced: run `mosaic keys replace` on a full device.";
 }
 
 export function formatDeviceList(report: DeviceListReport): string {
@@ -200,7 +269,7 @@ export function formatDeviceList(report: DeviceListReport): string {
   if (report.devices.length === 0) {
     lines.push('No device of this account is signed in.');
   }
-  if (report.keysDue !== null && anyKeyDue(report.keysDue)) {
+  if (report.keysDue !== null && keyReplacementPending(report.keysDue)) {
     lines.push('', keysDueText(report.keysDue));
   }
   return lines.join('\n');
@@ -211,9 +280,18 @@ export function formatRemoveDevice(report: RemoveDeviceReport): string {
   if (report.keyReplacement === 'deferred') {
     lines.push(
       report.keysDue.vaultKey
-        ? "The removed device held the vault's keys; replacing them comes with a later version."
-        : "The removed device held its projects' keys; replacing them comes with a later version.",
-      'Meanwhile you can change the vault passphrase with `mosaic vault change-passphrase`.',
+        ? "The removed device held the vault's keys, which are due to be replaced: run `mosaic keys replace` on a full device."
+        : "The removed device held its projects' keys, which are due to be replaced: run `mosaic keys replace` on a full device.",
+      'Until they are, a copy it kept can still open what it could open before.',
+    );
+  } else if (report.keyReplacement !== 'none') {
+    lines.push(
+      ...keyReplacementText({
+        keyReplacement: report.keyReplacement,
+        vaultKey: report.keysDue.vaultKey,
+        reEncrypted: report.reEncrypted ?? 0,
+        ...(report.recoveryKey === undefined ? {} : { recoveryKey: report.recoveryKey }),
+      }),
     );
   }
   lines.push(

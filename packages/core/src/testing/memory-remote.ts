@@ -6,10 +6,20 @@ import {
   type RemovedDevice,
   type RemovedSigner,
 } from '../devices/devices';
+import { AgentDeviceRefusedError } from '../accounts/errors';
+import { SERVER_MESSAGES } from '../accounts/server-messages';
 import { CurrentDeviceRemovalError, DeviceNotFoundError } from '../devices/errors';
 import { sameBytes } from '../encoding';
+import { systemClock, type Clock } from '../platform/clock';
 import {
+  ContentKeyInUseError,
+  ContentKeyNotDueError,
+  ContentKeysChangedError,
+  KeyReplacementHeldError,
+  KeyReplacementNotClaimedError,
+  VaultKeyVersionChangedError,
   RemoteConflictError,
+  RemoteContentKeyUnknownError,
   RemoteEnvelopeChangedError,
   RemoteItemDeletedError,
   RemoteItemNotTrashedError,
@@ -17,19 +27,24 @@ import {
   VaultMovedElsewhereError,
   VaultMovedError,
 } from '../remotes/errors';
-import type {
-  ChangeFeed,
-  ItemRevision,
-  ItemUpload,
-  NewVault,
-  Remote,
-  RemoteKind,
-  RemoteStorage,
-  VaultEnvelope,
-  VaultEnvelopes,
-  VaultMove,
-  VaultMoveTarget,
-  WrappedContentKey,
+import {
+  KEY_REPLACEMENT_CLAIM_MS,
+  type ChangeFeed,
+  type ItemRevision,
+  type ItemUpload,
+  type KeyReplacementClaim,
+  type KeySeal,
+  type NewVault,
+  type Remote,
+  type SealedToDevice,
+  type VaultKeyReplacement,
+  type RemoteKind,
+  type RemoteStorage,
+  type VaultEnvelope,
+  type VaultEnvelopes,
+  type VaultMove,
+  type VaultMoveTarget,
+  type WrappedContentKey,
 } from '../remotes/remote';
 import { VaultNotFoundError } from '../vault/errors';
 
@@ -42,6 +57,10 @@ const MOVED_REFUSES: readonly RemoteMethod[] = [
   'deleteItem',
   'putContentKey',
   'replacePassphraseEnvelope',
+  'claimKeyReplacement',
+  'replaceVaultKey',
+  'sealKeys',
+  'retireContentKey',
 ];
 
 export interface RecordedCall {
@@ -50,8 +69,23 @@ export interface RecordedCall {
 }
 
 function copyKey(key: WrappedContentKey): WrappedContentKey {
-  return { keyId: key.keyId, kind: key.kind, wrappedKey: key.wrappedKey.slice() };
+  return {
+    keyId: key.keyId,
+    kind: key.kind,
+    wrappedKey: key.wrappedKey.slice(),
+    ...(key.replaces === undefined ? {} : { replaces: key.replaces }),
+  };
 }
+
+function copyDue(due: KeysDue): KeysDue {
+  return {
+    vaultKey: due.vaultKey,
+    contentKeyIds: [...due.contentKeyIds],
+    retiringKeyIds: [...(due.retiringKeyIds ?? [])],
+  };
+}
+
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 function copyEnvelopes(envelopes: VaultEnvelopes): VaultEnvelopes {
   const copy = (envelope: VaultEnvelope): VaultEnvelope => ({
@@ -85,7 +119,19 @@ export class MemoryRemote implements Remote {
   private readonly failures = new Map<RemoteMethod, Error[]>();
   private envelopes: VaultEnvelopes | null = null;
   private readonly devices: AccountDevice[] = [];
-  private keysDue: KeysDue = { vaultKey: false, contentKeyIds: [] };
+  private keysDue: KeysDue = { vaultKey: false, contentKeyIds: [], retiringKeyIds: [] };
+  /** The keys sealed to each device by key replacements (UC-59), by device. */
+  private readonly seals = new Map<string, KeySeal[]>();
+  private claim: { deviceId: string; expiresAt: Date } | null = null;
+  private version = 0;
+  /** The last vault key replacement stored, which the same one again answers (UC-59). */
+  private replaced: VaultEnvelopes | null = null;
+  /**
+   * The device calling, as its session says to the server (UC-59): set by `as`; otherwise the device marked current.
+   */
+  private caller: string | null = null;
+  /** The remote's clock, which claims expire by (UC-59). */
+  clock: Clock = systemClock;
   private readonly removedSigners: RemovedSigner[] = [];
   private formerDevices: RemovedSigner[] = [];
   private move: VaultMove | null = null;
@@ -133,6 +179,10 @@ export class MemoryRemote implements Remote {
     return this.call('putItem', [upload], () => {
       if (this.deleted.has(upload.itemId)) {
         throw new RemoteItemDeletedError();
+      }
+      if (this.successorOf(upload.contentKeyId) !== undefined) {
+        // As the server: a key a key replacement replaced takes no more items (UC-59).
+        throw new RemoteContentKeyUnknownError();
       }
       const current = this.items.get(upload.itemId)?.item.revision ?? null;
       if (upload.baseRevision !== current) {
@@ -185,6 +235,7 @@ export class MemoryRemote implements Remote {
         throw new RemoteVaultExistsError();
       }
       this.envelopes = copyEnvelopes(vault.envelopes);
+      this.version = 1;
       for (const key of vault.contentKeys) {
         this.keys.set(key.keyId, copyKey(key));
       }
@@ -198,10 +249,8 @@ export class MemoryRemote implements Remote {
     return this.call('getEnvelopes', [], () => (this.envelopes === null ? null : copyEnvelopes(this.envelopes)));
   }
 
-  putEnvelopes(envelopes: VaultEnvelopes): Promise<void> {
-    return this.call('putEnvelopes', [envelopes], () => {
-      this.envelopes = copyEnvelopes(envelopes);
-    });
+  vaultKeyVersion(): Promise<number> {
+    return this.call('vaultKeyVersion', [], () => (this.envelopes === null ? 0 : this.version));
   }
 
   replacePassphraseEnvelope(envelope: VaultEnvelope, replaced: VaultEnvelope): Promise<void> {
@@ -224,12 +273,287 @@ export class MemoryRemote implements Remote {
 
   putContentKey(key: WrappedContentKey): Promise<void> {
     return this.call('putContentKey', [key], () => {
+      if (key.replaces === undefined) {
+        this.keys.set(key.keyId, copyKey(key));
+        return;
+      }
+      // A successor (UC-59 step 3), as the server stores one: by the claim's holder, for a project key due without one.
+      this.requireClaim();
+      const replaced = key.replaces;
+      const existing = this.keys.get(key.keyId);
+      if (existing?.replaces === replaced) {
+        return;
+      }
+      if (
+        existing !== undefined ||
+        key.kind !== 'Project' ||
+        !this.keysDue.contentKeyIds.some((id) => same(id, replaced)) ||
+        this.successorOf(replaced) !== undefined
+      ) {
+        throw new ContentKeyNotDueError();
+      }
       this.keys.set(key.keyId, copyKey(key));
+      this.keysDue = {
+        ...this.keysDue,
+        contentKeyIds: this.keysDue.contentKeyIds.filter((id) => !same(id, replaced)),
+        retiringKeyIds: [...(this.keysDue.retiringKeyIds ?? []), replaced].sort(),
+      };
     });
   }
 
-  deleteContentKey(keyId: string): Promise<boolean> {
-    return this.call('deleteContentKey', [keyId], () => this.keys.delete(keyId));
+  claimKeyReplacement(): Promise<KeyReplacementClaim> {
+    return this.call('claimKeyReplacement', [], () => {
+      const caller = this.callerDevice();
+      if (caller?.kind === 'Agent') {
+        throw new AgentDeviceRefusedError(SERVER_MESSAGES.agentDeviceCannotReplaceKeys);
+      }
+      const id = caller?.id ?? this.callerId();
+      const now = this.clock.now();
+      if (this.claim !== null && !same(this.claim.deviceId, id) && this.claim.expiresAt > now) {
+        throw new KeyReplacementHeldError(this.claimOutput(this.claim));
+      }
+      this.claim = { deviceId: id, expiresAt: new Date(now.getTime() + KEY_REPLACEMENT_CLAIM_MS) };
+      return this.claimOutput(this.claim);
+    });
+  }
+
+  releaseKeyReplacement(): Promise<void> {
+    return this.call('releaseKeyReplacement', [], () => {
+      if (this.claim !== null && same(this.claim.deviceId, this.callerId())) {
+        this.claim = null;
+      }
+    });
+  }
+
+  /** Stores a vault key's replacement as the server does (UC-59 steps 2–3): checked whole, then at once. */
+  replaceVaultKey(replacement: VaultKeyReplacement): Promise<number> {
+    return this.call('replaceVaultKey', [replacement], () => {
+      if (this.callerDevice()?.kind === 'Agent') {
+        throw new AgentDeviceRefusedError(SERVER_MESSAGES.agentDeviceCannotReplaceKeys);
+      }
+      if (this.envelopes === null) {
+        throw new VaultNotFoundError();
+      }
+      if (replacement.vaultKeyVersion !== this.version) {
+        const again =
+          replacement.vaultKeyVersion + 1 === this.version &&
+          this.replaced !== null &&
+          sameBytes(this.replaced.passphrase.wrappedKey, replacement.envelopes.passphrase.wrappedKey);
+        if (again) {
+          return this.version;
+        }
+        throw new VaultKeyVersionChangedError();
+      }
+      this.requireClaim();
+      if (!this.keysDue.vaultKey) {
+        throw new ContentKeyNotDueError();
+      }
+      this.checkReplacement(replacement);
+      for (const key of replacement.contentKeys) {
+        // A key wrapped again keeps the key it replaced, if any: only a successor names one in the replacement.
+        const kept = this.keys.get(key.keyId)?.replaces;
+        this.keys.set(
+          key.keyId,
+          copyKey(key.replaces === undefined && kept !== undefined ? { ...key, replaces: kept } : key),
+        );
+      }
+      const replaced = replacement.contentKeys.flatMap((key) => (key.replaces === undefined ? [] : [key.replaces]));
+      for (const seal of replacement.seals) {
+        this.seal(seal);
+        // As the server's grants do: an agent device holds the successors sealed to it.
+        const agent = this.devices.find((device) => same(device.id, seal.deviceId) && device.kind === 'Agent');
+        if (agent !== undefined && seal.contentKeyId !== null) {
+          agent.projects = [...new Set([...(agent.projects ?? []), seal.contentKeyId])].sort();
+        }
+      }
+      this.envelopes = copyEnvelopes(replacement.envelopes);
+      this.replaced = copyEnvelopes(replacement.envelopes);
+      this.version += 1;
+      this.keysDue = {
+        vaultKey: false,
+        contentKeyIds: [],
+        retiringKeyIds: [...new Set([...(this.keysDue.retiringKeyIds ?? []), ...replaced])].sort(),
+      };
+      return this.version;
+    });
+  }
+
+  sealKeys(deviceId: string, seals: readonly Omit<KeySeal, 'deviceId'>[]): Promise<void> {
+    return this.call('sealKeys', [deviceId, seals], () => {
+      this.requireClaim();
+      const device = this.devices.find((each) => same(each.id, deviceId));
+      if (device === undefined) {
+        throw new DeviceNotFoundError();
+      }
+      for (const seal of seals) {
+        this.seal({ ...seal, deviceId: device.id });
+      }
+      if (device.kind === 'Agent') {
+        // As the server's grants do: the agent device holds the successors sealed to it, beside the keys they replace.
+        const sealed = seals.flatMap((seal) => (seal.contentKeyId === null ? [] : [seal.contentKeyId]));
+        device.projects = [...new Set([...(device.projects ?? []), ...sealed])].sort();
+      }
+    });
+  }
+
+  retireContentKey(keyId: string): Promise<boolean> {
+    return this.call('retireContentKey', [keyId], () => {
+      this.requireClaim();
+      if (!this.keys.has(keyId)) {
+        return false;
+      }
+      if (this.successorOf(keyId) === undefined) {
+        throw new ContentKeyNotDueError();
+      }
+      if ([...this.items.values()].some(({ item }) => same(item.contentKeyId, keyId))) {
+        throw new ContentKeyInUseError();
+      }
+      this.keys.delete(keyId);
+      for (const [device, seals] of this.seals) {
+        this.seals.set(
+          device,
+          seals.filter((seal) => seal.contentKeyId === null || !same(seal.contentKeyId, keyId)),
+        );
+      }
+      for (const device of this.devices) {
+        if (device.projects !== null) {
+          device.projects = device.projects.filter((id) => !same(id, keyId));
+        }
+      }
+      this.keysDue = {
+        ...this.keysDue,
+        retiringKeyIds: (this.keysDue.retiringKeyIds ?? []).filter((id) => !same(id, keyId)),
+      };
+      return true;
+    });
+  }
+
+  sealedKeys(): Promise<SealedToDevice> {
+    return this.call('sealedKeys', [], () => {
+      const seals = this.seals.get(this.callerId().toLowerCase()) ?? [];
+      const vaultKey = seals.find((seal) => seal.contentKeyId === null);
+      return {
+        vaultKeyVersion: this.version,
+        vaultKey: vaultKey?.sealedKey.slice() ?? null,
+        contentKeys: seals.flatMap((seal) => {
+          const key = seal.contentKeyId === null ? undefined : this.keys.get(seal.contentKeyId);
+          return key === undefined
+            ? []
+            : [{ keyId: key.keyId, kind: key.kind, sealedKey: seal.sealedKey.slice(), replaces: key.replaces ?? null }];
+        }),
+      };
+    });
+  }
+
+  /** The same remote as the device `deviceId` calls it (UC-59): its claim, its seals, and it marked current. */
+  as(deviceId: string): Remote {
+    return new Proxy(this, {
+      get: (target, property, receiver) => {
+        const value: unknown = Reflect.get(target, property, receiver);
+        if (typeof value !== 'function' || property === 'as') {
+          return value;
+        }
+        return (...args: unknown[]) => {
+          target.caller = deviceId;
+          try {
+            return (value as (...a: unknown[]) => unknown).apply(target, args);
+          } finally {
+            target.caller = null;
+          }
+        };
+      },
+    });
+  }
+
+  /** Puts `envelopes` in place of the vault's, as no device would: a test's tampering. Recorded as no call. */
+  setEnvelopes(envelopes: VaultEnvelopes): void {
+    this.envelopes = copyEnvelopes(envelopes);
+  }
+
+  /** Removes the content key `keyId`, as no device would: a test's remote losing it. Recorded as no call. */
+  forgetContentKey(keyId: string): boolean {
+    return this.keys.delete(keyId);
+  }
+
+  /** The keys sealed to `deviceId`, as stored (UC-59). */
+  sealedTo(deviceId: string): KeySeal[] {
+    return (this.seals.get(deviceId.toLowerCase()) ?? []).map((seal) => ({ ...seal }));
+  }
+
+  /** Whether `keyId` was given a successor and not retired yet (UC-59). */
+  isReplaced(keyId: string): boolean {
+    return this.successorOf(keyId) !== undefined;
+  }
+
+  private successorOf(keyId: string): WrappedContentKey | undefined {
+    return [...this.keys.values()].find((key) => key.replaces !== undefined && same(key.replaces, keyId));
+  }
+
+  private callerId(): string {
+    return this.caller ?? this.devices.find((device) => device.current)?.id ?? 'device';
+  }
+
+  private callerDevice(): AccountDevice | undefined {
+    const id = this.callerId();
+    return this.devices.find((device) => same(device.id, id));
+  }
+
+  private claimOutput(claim: { deviceId: string; expiresAt: Date }): KeyReplacementClaim {
+    const name = this.devices.find((device) => same(device.id, claim.deviceId))?.name ?? null;
+    return { deviceId: claim.deviceId, deviceName: name, expiresAt: new Date(claim.expiresAt) };
+  }
+
+  private requireClaim(): void {
+    const claim = this.claim;
+    if (claim === null || !same(claim.deviceId, this.callerId()) || claim.expiresAt <= this.clock.now()) {
+      throw new KeyReplacementNotClaimedError();
+    }
+  }
+
+  private seal(seal: KeySeal): void {
+    const id = seal.deviceId.toLowerCase();
+    const others = (this.seals.get(id) ?? []).filter((each) =>
+      seal.contentKeyId === null
+        ? each.contentKeyId !== null
+        : each.contentKeyId === null || !same(each.contentKeyId, seal.contentKeyId),
+    );
+    this.seals.set(id, [...others, { ...seal, sealedKey: seal.sealedKey.slice() }]);
+  }
+
+  /** As the server's VaultKeyReplacement.Check: every key wrapped again, each key due given one successor, every device sealed to. */
+  private checkReplacement(replacement: VaultKeyReplacement): void {
+    const live = [...this.keys.keys()];
+    const rewrapped = replacement.contentKeys.filter((key) => key.replaces === undefined);
+    const successors = replacement.contentKeys.filter((key) => key.replaces !== undefined);
+    const covered = (id: string) => rewrapped.some((key) => same(key.keyId, id));
+    if (rewrapped.length !== live.length || !live.every(covered)) {
+      throw new ContentKeysChangedError();
+    }
+    const due = this.keysDue.contentKeyIds.filter((id) => this.successorOf(id) === undefined);
+    for (const successor of successors) {
+      const replaced = successor.replaces ?? '';
+      const old = this.keys.get(replaced);
+      if (this.keys.has(successor.keyId) || old?.kind !== successor.kind) {
+        throw new ContentKeysChangedError();
+      }
+    }
+    if (!due.every((id) => successors.some((key) => same(key.replaces ?? '', id)))) {
+      throw new ContentKeysChangedError();
+    }
+    for (const device of this.devices) {
+      const sealed = replacement.seals.filter((seal) => same(seal.deviceId, device.id));
+      if (device.kind === 'Full' && !sealed.some((seal) => seal.contentKeyId === null)) {
+        throw new ContentKeysChangedError();
+      }
+      if (device.kind === 'Agent') {
+        const owed = successors.filter((key) => (device.projects ?? []).some((id) => same(id, key.replaces ?? '')));
+        if (
+          !owed.every((key) => sealed.some((seal) => seal.contentKeyId !== null && same(seal.contentKeyId, key.keyId)))
+        ) {
+          throw new ContentKeysChangedError();
+        }
+      }
+    }
   }
 
   /** Gives the account `device`, as signing it in would; mark one `current`, the device asking. */
@@ -238,11 +562,18 @@ export class MemoryRemote implements Remote {
   }
 
   listDevices(): Promise<DeviceList> {
-    return this.call('listDevices', [], () => ({
-      devices: this.devices.map((device) => ({ ...device })),
-      keysDue: { vaultKey: this.keysDue.vaultKey, contentKeyIds: [...this.keysDue.contentKeyIds] },
-      removedSigners: [...this.removedSigners, ...this.formerDevices].map((signer) => ({ ...signer })),
-    }));
+    return this.call('listDevices', [], () => {
+      const live = this.claim !== null && this.claim.expiresAt > this.clock.now() ? this.claim : null;
+      return {
+        devices: this.devices.map((device) => ({
+          ...device,
+          projects: device.projects === null ? null : [...device.projects],
+          current: this.caller === null ? device.current : same(device.id, this.caller),
+        })),
+        keysDue: { ...copyDue(this.keysDue), claim: live === null ? null : this.claimOutput(live) },
+        removedSigners: [...this.removedSigners, ...this.formerDevices].map((signer) => ({ ...signer })),
+      };
+    });
   }
 
   /** Removes another device as the server does: the current one and unknown ones are refused. */
@@ -252,7 +583,7 @@ export class MemoryRemote implements Remote {
       if (device === undefined) {
         throw new DeviceNotFoundError();
       }
-      if (device.current) {
+      if (this.caller === null ? device.current : same(device.id, this.caller)) {
         throw new CurrentDeviceRemovalError();
       }
       this.devices.splice(this.devices.indexOf(device), 1);
@@ -263,13 +594,17 @@ export class MemoryRemote implements Remote {
         signingPublicKey: device.signingPublicKey,
         removedAtRevision: this.sequence,
       });
-      if (device.kind === 'Full') {
-        this.keysDue = { vaultKey: true, contentKeyIds: [] };
-      } else if (!this.keysDue.vaultKey) {
-        const ids = new Set([...this.keysDue.contentKeyIds, ...(device.projects ?? [])]);
-        this.keysDue = { vaultKey: false, contentKeyIds: [...ids].sort() };
-      }
-      return { deviceId, keysDue: { ...this.keysDue, contentKeyIds: [...this.keysDue.contentKeyIds] } };
+      this.seals.delete(device.id.toLowerCase());
+      // As the server does (UC-59): a full device held the vault key and every key the vault keeps; an agent device its
+      // projects'. A key given a successor already is not due again.
+      const current = (ids: readonly string[]) => ids.filter((id) => this.successorOf(id) === undefined);
+      const held = device.kind === 'Full' ? [...this.keys.keys()] : (device.projects ?? []);
+      this.keysDue = {
+        ...this.keysDue,
+        vaultKey: this.keysDue.vaultKey || device.kind === 'Full',
+        contentKeyIds: [...new Set([...this.keysDue.contentKeyIds, ...current(held)])].sort(),
+      };
+      return { deviceId, keysDue: copyDue(this.keysDue) };
     });
   }
 

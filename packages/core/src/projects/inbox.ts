@@ -59,12 +59,17 @@ export class VaultInbox {
   }
 
   private async ensureNow(): Promise<boolean> {
+    const items = await this.options.items();
+    // Looked for first, so a device holding the Inbox under the identifiers of a vault key since replaced (UC-59) makes
+    // no key from the new one.
+    if (await holdsAnInbox(items)) {
+      return false;
+    }
     const identity = await this.options.keys.inbox();
     if (identity === null) {
       return false;
     }
-    const items = await this.options.items();
-    if ((await items.get(identity.projectId)) !== null || (await holdsAnInbox(items))) {
+    if ((await items.get(identity.projectId)) !== null) {
       return false;
     }
     const { projectId, keyId: contentKeyId } = identity;

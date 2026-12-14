@@ -1,4 +1,5 @@
 import type { DeviceClient, DevicePlatform } from '../accounts/accounts-client';
+import type { KeyReplacementClaim } from '../remotes/remote';
 
 // The account's devices (UC-14, FR-DV-01, FR-DV-05) as every remote carries them: the server in its tables (System
 // Requirements Document §5.4), a folder or a drive as a signed device list (FR-DV-08, UC-56 to UC-58).
@@ -33,8 +34,18 @@ export interface AccountDevice {
  */
 export interface KeysDue {
   vaultKey: boolean;
-  /** The content keys due, sorted; empty when the vault key is due, which covers them all. */
+  /**
+   * The content keys due without a successor yet, sorted: a removed agent device's projects' keys and, with the vault
+   * key, every key the vault kept when the full device was removed (UC-59).
+   */
   contentKeyIds: string[];
+  /**
+   * The keys due that have a successor already, not retired yet (UC-59 step 5): the replacement re-encrypts what they
+   * encrypt and retires them. Absent: none.
+   */
+  retiringKeyIds?: string[];
+  /** The device replacing the keys now, while its claim lasts (UC-59); absent or null when none is. */
+  claim?: KeyReplacementClaim | null;
 }
 
 export const NO_KEYS_DUE: KeysDue = { vaultKey: false, contentKeyIds: [] };
@@ -42,6 +53,22 @@ export const NO_KEYS_DUE: KeysDue = { vaultKey: false, contentKeyIds: [] };
 /** Whether any key is due to be replaced. */
 export function anyKeyDue(keys: KeysDue): boolean {
   return keys.vaultKey || keys.contentKeyIds.length > 0;
+}
+
+/**
+ * Whether a key replacement has work left (UC-59): keys due, or keys replaced and not retired yet, which a full device
+ * finishes, whichever started it.
+ */
+export function keyReplacementPending(keys: KeysDue): boolean {
+  return anyKeyDue(keys) || (keys.retiringKeyIds?.length ?? 0) > 0;
+}
+
+/** The claim on the key replacement held by another device than `deviceId` at `now`; null when none is. */
+export function claimedElsewhere(keys: KeysDue, deviceId: string, now: Date): KeyReplacementClaim | null {
+  const claim = keys.claim ?? null;
+  return claim !== null && claim.deviceId.toLowerCase() !== deviceId.toLowerCase() && claim.expiresAt > now
+    ? claim
+    : null;
 }
 
 /**

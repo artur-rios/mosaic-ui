@@ -75,6 +75,21 @@ export const SERVER_MESSAGES = {
   agentDeviceCannotCreateKey:
     'An agent device cannot create content keys: it cannot create projects. Use a full device.',
   contentKeyTaken: 'The vault already has another content key with this identifier.',
+  // UC-59: replacing the keys a removed device held.
+  keyReplacementHeldElsewhere: "Another device of the account is replacing the vault's keys. Wait until it is done.",
+  keyReplacementNotClaimed:
+    'Claim the key replacement first: only the device replacing the keys stores, seals or retires them.',
+  agentDeviceCannotReplaceKeys: "An agent device cannot replace the vault's keys. Use a full device.",
+  vaultKeyVersionChanged:
+    'The vault key was replaced meanwhile by another device. Nothing changed: read the keys again.',
+  contentKeysChanged:
+    "The vault's content keys changed meanwhile. Nothing changed: read them again and wrap every one.",
+  vaultKeyNotDue:
+    'The vault key is not due to be replaced: no full device was removed. Replace the content keys due instead.',
+  contentKeyNotDue: 'That content key is not due to be replaced, or has a successor already.',
+  contentKeyNotFound: 'The vault has no such content key.',
+  contentKeyNotReplaced: 'Only a content key that has a successor is retired.',
+  contentKeyInUse: 'The content key still encrypts an item the vault keeps: re-encrypt it with its successor first.',
   currentDeviceCannotBeRemoved:
     "This is the device you are using. Sign it out instead: removing is for the account's other devices.",
   deviceNotFound: 'This account has no such device.',

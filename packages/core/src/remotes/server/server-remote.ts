@@ -4,16 +4,22 @@ import { DEFAULT_RETRY_AFTER_SECONDS } from '../../accounts/accounts-client';
 import { AgentDeviceRefusedError, TooManyAttemptsError } from '../../accounts/errors';
 import { SERVER_MESSAGES } from '../../accounts/server-messages';
 import { fromBase64, toBase64 } from '../../encoding';
-import { NotAvailableYetError } from '../../errors';
 import { VaultNotFoundError } from '../../vault/errors';
 import {
+  ContentKeyInUseError,
+  ContentKeyNotDueError,
+  ContentKeysChangedError,
   ItemTooLargeError,
+  KeyReplacementHeldError,
+  KeyReplacementNotClaimedError,
+  VaultKeyVersionChangedError,
   QuotaExceededError,
   RemoteBadResponseError,
   RemoteConflictError,
   RemoteItemDeletedError,
   RemoteItemNotTrashedError,
   RemoteContentKeyTakenError,
+  RemoteContentKeyUnknownError,
   RemoteEnvelopeChangedError,
   RemoteRefusedError,
   RemoteVaultExistsError,
@@ -26,8 +32,12 @@ import {
   type ChangeFeed,
   type ItemRevision,
   type ItemUpload,
+  type KeyReplacementClaim,
+  type KeySeal,
   type NewVault,
   type Remote,
+  type SealedToDevice,
+  type VaultKeyReplacement,
   type RemoteStorage,
   type VaultEnvelope,
   type VaultEnvelopes,
@@ -120,6 +130,13 @@ function uploadRefusal(answer: Exchange): Error {
       return new RemoteItemDeletedError();
     case 403:
       return new AgentDeviceRefusedError();
+    case 400: {
+      const refusal = ServerClient.refusal(answer);
+      // A key a key replacement replaced (UC-59): the device reads its successor and sends the change under it.
+      return refusal.serverErrors.includes(SERVER_MESSAGES.contentKeyNotFound)
+        ? new RemoteContentKeyUnknownError()
+        : refusal;
+    }
     default:
       return ServerClient.refusal(answer);
   }
@@ -218,16 +235,107 @@ function parseContentKeys(json: unknown): WrappedContentKey[] {
   }
   return keys
     .map((key: unknown) => {
-      const { id, kind, wrappedKey } = (key ?? {}) as { id?: unknown; kind?: unknown; wrappedKey?: unknown };
+      const { id, kind, wrappedKey, replaces } = (key ?? {}) as {
+        id?: unknown;
+        kind?: unknown;
+        wrappedKey?: unknown;
+        replaces?: unknown;
+      };
       if (typeof id !== 'string') {
         throw new TypeError("A content key's identifier is missing.");
       }
       if (!isContentKeyKind(kind)) {
         throw new TypeError("A content key's kind is not one there is.");
       }
-      return { keyId: id, kind, wrappedKey: bytes(wrappedKey) };
+      // A key replacement's successor (UC-59) names the key it replaces.
+      return { keyId: id, kind, wrappedKey: bytes(wrappedKey), ...(typeof replaces === 'string' ? { replaces } : {}) };
     })
     .sort((a, b) => (a.keyId < b.keyId ? -1 : a.keyId > b.keyId ? 1 : 0));
+}
+
+function parseClaim(data: Record<string, unknown>): KeyReplacementClaim {
+  const { deviceId, deviceName, expiresAt } = data;
+  const at = typeof expiresAt === 'string' ? new Date(expiresAt) : null;
+  if (typeof deviceId !== 'string' || at === null || Number.isNaN(at.getTime())) {
+    throw new RemoteBadResponseError();
+  }
+  return { deviceId, deviceName: typeof deviceName === 'string' ? deviceName : null, expiresAt: at };
+}
+
+function parseVaultKeyVersion(json: unknown): number {
+  const version = (json as { data?: { vaultKeyVersion?: unknown } | null } | null)?.data?.vaultKeyVersion;
+  if (typeof version !== 'number' || !Number.isSafeInteger(version) || version < 0) {
+    throw new TypeError('The answer has no vault key version.');
+  }
+  return version;
+}
+
+function parseSealedToDevice(json: unknown): SealedToDevice {
+  const data = (json as { data?: { sealedKeys?: unknown } | null } | null)?.data;
+  const sealed = data?.sealedKeys;
+  if (!Array.isArray(sealed)) {
+    throw new TypeError('The answer has no sealed keys.');
+  }
+  const result: SealedToDevice = { vaultKeyVersion: parseVaultKeyVersion(json), vaultKey: null, contentKeys: [] };
+  for (const value of sealed) {
+    const grant = (value ?? {}) as Record<string, unknown>;
+    if (grant.kind === 'VaultKey') {
+      result.vaultKey = bytes(grant.sealedKey);
+      continue;
+    }
+    if (typeof grant.contentKeyId !== 'string' || !isContentKeyKind(grant.contentKeyKind)) {
+      throw new TypeError('A sealed key is not one there is.');
+    }
+    result.contentKeys.push({
+      keyId: grant.contentKeyId,
+      kind: grant.contentKeyKind,
+      sealedKey: bytes(grant.sealedKey),
+      replaces: typeof grant.replaces === 'string' ? grant.replaces : null,
+    });
+  }
+  return result;
+}
+
+function sealBody(seal: Omit<KeySeal, 'deviceId'> & { deviceId?: string }) {
+  return {
+    ...(seal.deviceId === undefined ? {} : { deviceId: seal.deviceId }),
+    ...(seal.contentKeyId === null ? {} : { contentKeyId: seal.contentKeyId }),
+    sealedKey: toBase64(seal.sealedKey),
+  };
+}
+
+/** A refusal of the key replacement's endpoints (UC-59) as the error the replacement acts on; anything else as it is. */
+function keyReplacementRefusal(error: unknown): unknown {
+  if (!(error instanceof RemoteRefusedError)) {
+    return error;
+  }
+  const said = (message: string) => error.serverErrors.includes(message);
+  if (said(SERVER_MESSAGES.keyReplacementNotClaimed)) {
+    return new KeyReplacementNotClaimedError();
+  }
+  if (said(SERVER_MESSAGES.vaultKeyVersionChanged)) {
+    return new VaultKeyVersionChangedError();
+  }
+  if (said(SERVER_MESSAGES.contentKeysChanged)) {
+    return new ContentKeysChangedError();
+  }
+  if (said(SERVER_MESSAGES.contentKeyInUse)) {
+    return new ContentKeyInUseError();
+  }
+  if (
+    said(SERVER_MESSAGES.contentKeyNotDue) ||
+    said(SERVER_MESSAGES.vaultKeyNotDue) ||
+    said(SERVER_MESSAGES.contentKeyNotReplaced)
+  ) {
+    return new ContentKeyNotDueError();
+  }
+  if (agentRefused(error, SERVER_MESSAGES.agentDeviceCannotReplaceKeys)) {
+    return new AgentDeviceRefusedError(SERVER_MESSAGES.agentDeviceCannotReplaceKeys);
+  }
+  if (error.status === 404 && said(SERVER_MESSAGES.vaultNotFound)) {
+    return new VaultNotFoundError();
+  }
+  return translateDeviceRefusal(error);
 }
 
 /** The refusal `answer` stands for: the vault's move (UC-55), or the server's refusal as it is. */
@@ -242,10 +350,6 @@ function parseMoveAnswer(json: unknown): VaultMove {
 
 function agentRefused(error: unknown, message: string): boolean {
   return error instanceof RemoteRefusedError && error.status === 403 && error.serverErrors.includes(message);
-}
-
-function notYet<T>(feature: string, useCase: string): Promise<T> {
-  return Promise.reject(new NotAvailableYetError(feature, useCase));
 }
 
 /**
@@ -416,8 +520,9 @@ export class ServerRemote implements Remote {
     }
   }
 
-  putEnvelopes(): Promise<void> {
-    return notYet("Replacing the vault's envelopes on a Mosaic server", 'UC-59');
+  /** `GET /api/keys`'s vault key version (UC-59): 1 until a key replacement, 0 for an account without a vault. */
+  vaultKeyVersion(): Promise<number> {
+    return this.client.request('GET', 'api/keys', { parse: parseVaultKeyVersion });
   }
 
   /**
@@ -468,12 +573,24 @@ export class ServerRemote implements Remote {
   async putContentKey(key: WrappedContentKey): Promise<void> {
     try {
       await this.client.request('PUT', `api/keys/${encodeURIComponent(key.keyId)}`, {
-        body: { kind: key.kind, wrappedKey: toBase64(key.wrappedKey) },
+        body: {
+          kind: key.kind,
+          wrappedKey: toBase64(key.wrappedKey),
+          // A successor (UC-59 step 3), over the vault key version it is wrapped by.
+          ...(key.replaces === undefined ? {} : { replaces: key.replaces }),
+        },
         parse: parseKeyStored,
       });
     } catch (error) {
       if (!(error instanceof RemoteRefusedError)) {
         throw error;
+      }
+      if (key.replaces !== undefined) {
+        throw keyReplacementRefusal(error);
+      }
+      if (error.status === 409 && error.serverErrors.includes(SERVER_MESSAGES.keyReplacementHeldElsewhere)) {
+        // Another device is replacing the keys (UC-59): a new key waits until it is done.
+        throw new KeyReplacementHeldError({ deviceId: '', deviceName: null, expiresAt: new Date(0) });
       }
       if (error.status === 409 && error.serverErrors.includes(SERVER_MESSAGES.contentKeyTaken)) {
         throw new RemoteContentKeyTakenError();
@@ -488,8 +605,95 @@ export class ServerRemote implements Remote {
     }
   }
 
-  deleteContentKey(): Promise<boolean> {
-    return notYet('Retiring a replaced content key on a Mosaic server', 'UC-59');
+  /**
+   * `PUT /api/keys/replacement-claim` (UC-59): claims or renews the key replacement for this device. 409 is
+   * KeyReplacementHeldError, naming the device holding it; 403 AgentDeviceRefusedError.
+   */
+  async claimKeyReplacement(): Promise<KeyReplacementClaim> {
+    const answer = await this.client.exchange('PUT', 'api/keys/replacement-claim', {
+      body: new TextEncoder().encode('{}'),
+      contentType: 'application/json',
+    });
+    if (answer.status === 409) {
+      throw new KeyReplacementHeldError(parseClaim(answerData(answer)));
+    }
+    if (answer.status !== 200) {
+      throw keyReplacementRefusal(refusalOf(answer));
+    }
+    return parseClaim(answerData(answer));
+  }
+
+  /** `DELETE /api/keys/replacement-claim` (UC-59): lets this device's claim go. */
+  async releaseKeyReplacement(): Promise<void> {
+    try {
+      await this.client.request('DELETE', 'api/keys/replacement-claim', { parse: () => undefined });
+    } catch (error) {
+      throw keyReplacementRefusal(error);
+    }
+  }
+
+  /**
+   * `PUT /api/vault/envelopes` (UC-59 steps 2–3): the vault key's replacement, stored at once; answers the new version.
+   * Only wrapped and sealed keys travel.
+   */
+  async replaceVaultKey(replacement: VaultKeyReplacement): Promise<number> {
+    try {
+      return await this.client.request('PUT', 'api/vault/envelopes', {
+        body: {
+          vaultKeyVersion: replacement.vaultKeyVersion,
+          passphraseEnvelope: envelopeBody(replacement.envelopes.passphrase),
+          recoveryEnvelope: envelopeBody(replacement.envelopes.recovery),
+          contentKeys: replacement.contentKeys.map((key) => ({
+            id: key.keyId,
+            kind: key.kind,
+            wrappedKey: toBase64(key.wrappedKey),
+            ...(key.replaces === undefined ? {} : { replaces: key.replaces }),
+          })),
+          sealedKeys: replacement.seals.map((seal) => sealBody(seal)),
+        },
+        parse: parseVaultKeyVersion,
+      });
+    } catch (error) {
+      throw keyReplacementRefusal(error);
+    }
+  }
+
+  /** `PUT /api/devices/{id}/keys` (UC-59 step 3): seals keys to a remaining device. 404 is DeviceNotFoundError. */
+  async sealKeys(deviceId: string, seals: readonly Omit<KeySeal, 'deviceId'>[]): Promise<void> {
+    try {
+      await this.client.request('PUT', `api/devices/${encodeURIComponent(deviceId)}/keys`, {
+        body: { keys: seals.map((seal) => sealBody(seal)) },
+        parse: () => undefined,
+      });
+    } catch (error) {
+      throw keyReplacementRefusal(error);
+    }
+  }
+
+  /**
+   * `DELETE /api/keys/{id}` (UC-59 step 5): retires a replaced key; answers whether this call retired it. 409 is
+   * ContentKeyInUseError while an item still names it; a key the vault has not, false.
+   */
+  async retireContentKey(keyId: string): Promise<boolean> {
+    try {
+      return await this.client.request('DELETE', `api/keys/${encodeURIComponent(keyId)}`, {
+        parse: (json) => (json as { data?: { retired?: unknown } | null } | null)?.data?.retired === true,
+      });
+    } catch (error) {
+      if (
+        error instanceof RemoteRefusedError &&
+        error.status === 404 &&
+        error.serverErrors.includes(SERVER_MESSAGES.contentKeyNotFound)
+      ) {
+        return false;
+      }
+      throw keyReplacementRefusal(error);
+    }
+  }
+
+  /** `GET /api/keys`'s keys sealed to this device (UC-59 step 6), with the vault key version now. */
+  sealedKeys(): Promise<SealedToDevice> {
+    return this.client.request('GET', 'api/keys', { parse: parseSealedToDevice });
   }
 
   /**

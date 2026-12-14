@@ -3,7 +3,9 @@ import { RemoteBadResponseError } from '../errors';
 import {
   isContentKeyKind,
   VAULT_MOVE_KINDS,
+  type KeyReplacementClaim,
   type ItemRevision,
+  type SealedToDevice,
   type VaultMove,
   type VaultEnvelope,
   type VaultEnvelopes,
@@ -167,22 +169,32 @@ function parseEnvelope(value: unknown): VaultEnvelope {
 }
 
 /** Both envelopes as one JSON file: each its wrapped key and salt in base64, and its Argon2id limits. */
-export function encodeEnvelopes(envelopes: VaultEnvelopes): Uint8Array {
+export function encodeEnvelopes(envelopes: VaultEnvelopes, vaultKeyVersion = 1): Uint8Array {
   return new TextEncoder().encode(
     JSON.stringify({
       format: FORMAT,
       passphrase: envelopeJson(envelopes.passphrase),
       recovery: envelopeJson(envelopes.recovery),
+      // The vault key's version (UC-59): absent in a file written before the first key replacement, which is 1.
+      ...(vaultKeyVersion === 1 ? {} : { vaultKeyVersion }),
     }),
   );
 }
 
 export function decodeEnvelopes(bytes: Uint8Array): VaultEnvelopes {
-  const { format, passphrase, recovery } = parseJson(bytes);
-  if (format !== FORMAT) {
+  return decodeVersionedEnvelopes(bytes).envelopes;
+}
+
+/** The envelopes a file holds, and the version of the vault key they hold (UC-59): 1 when the file does not say. */
+export function decodeVersionedEnvelopes(bytes: Uint8Array): { envelopes: VaultEnvelopes; vaultKeyVersion: number } {
+  const { format, passphrase, recovery, vaultKeyVersion } = parseJson(bytes);
+  if (format !== FORMAT || (vaultKeyVersion !== undefined && !isLimit(vaultKeyVersion))) {
     throw new RemoteBadResponseError();
   }
-  return { passphrase: parseEnvelope(passphrase), recovery: parseEnvelope(recovery) };
+  return {
+    envelopes: { passphrase: parseEnvelope(passphrase), recovery: parseEnvelope(recovery) },
+    vaultKeyVersion: vaultKeyVersion ?? 1,
+  };
 }
 
 /** A content key as its file holds it: everything but its identifier, which is the file's name. */
@@ -191,17 +203,89 @@ export type ContentKeyFile = Omit<WrappedContentKey, 'keyId'>;
 /** A content key as one JSON file: its kind, and its wrapped key in base64. */
 export function encodeContentKeyFile(key: ContentKeyFile): Uint8Array {
   return new TextEncoder().encode(
-    JSON.stringify({ format: FORMAT, kind: key.kind, wrappedKey: toBase64(key.wrappedKey) }),
+    JSON.stringify({
+      format: FORMAT,
+      kind: key.kind,
+      wrappedKey: toBase64(key.wrappedKey),
+      // A key replacement's successor (UC-59) names the key it replaces.
+      ...(key.replaces === undefined ? {} : { replaces: key.replaces }),
+    }),
   );
 }
 
 /** The content key a file holds; RemoteBadResponseError when it is not a key file this build can read. */
 export function decodeContentKeyFile(bytes: Uint8Array): ContentKeyFile {
-  const { format, kind, wrappedKey } = parseJson(bytes);
-  if (format !== FORMAT || !isContentKeyKind(kind) || !isString(wrappedKey)) {
+  const { format, kind, wrappedKey, replaces } = parseJson(bytes);
+  if (
+    format !== FORMAT ||
+    !isContentKeyKind(kind) ||
+    !isString(wrappedKey) ||
+    !(replaces === undefined || isString(replaces))
+  ) {
     throw new RemoteBadResponseError();
   }
-  return { kind, wrappedKey: decodeBase64(wrappedKey) };
+  return { kind, wrappedKey: decodeBase64(wrappedKey), ...(replaces === undefined ? {} : { replaces }) };
+}
+
+/**
+ * What a key replacement sealed to one device (UC-59 step 3), as `sealed/<device id>`: the new vault key for a full
+ * device, the successors of its projects' keys for an agent device. Only that device opens them.
+ */
+export function encodeSealedFile(sealed: SealedToDevice): Uint8Array {
+  return new TextEncoder().encode(
+    JSON.stringify({
+      format: FORMAT,
+      vaultKeyVersion: sealed.vaultKeyVersion,
+      vaultKey: sealed.vaultKey === null ? null : toBase64(sealed.vaultKey),
+      contentKeys: sealed.contentKeys.map((key) => ({
+        keyId: key.keyId,
+        kind: key.kind,
+        sealedKey: toBase64(key.sealedKey),
+        replaces: key.replaces,
+      })),
+    }),
+  );
+}
+
+/** What a sealed file holds; RemoteBadResponseError when it is not one this build can read. */
+export function decodeSealedFile(bytes: Uint8Array): SealedToDevice {
+  const { format, vaultKeyVersion, vaultKey, contentKeys } = parseJson(bytes);
+  if (format !== FORMAT || !isLimit(vaultKeyVersion) || !isNullableString(vaultKey) || !Array.isArray(contentKeys)) {
+    throw new RemoteBadResponseError();
+  }
+  return {
+    vaultKeyVersion,
+    vaultKey: vaultKey === null ? null : decodeBase64(vaultKey),
+    contentKeys: contentKeys.map((value: unknown) => {
+      const { keyId, kind, sealedKey, replaces } = (value ?? {}) as Record<string, unknown>;
+      if (!isString(keyId) || !isContentKeyKind(kind) || !isString(sealedKey) || !isNullableString(replaces)) {
+        throw new RemoteBadResponseError();
+      }
+      return { keyId, kind, sealedKey: decodeBase64(sealedKey), replaces };
+    }),
+  };
+}
+
+/** The key replacement's claim (UC-59) as `vault/key-replacement`: the device holding it, and until when. */
+export function encodeClaim(claim: KeyReplacementClaim): Uint8Array {
+  return new TextEncoder().encode(
+    JSON.stringify({
+      format: FORMAT,
+      deviceId: claim.deviceId,
+      deviceName: claim.deviceName,
+      expiresAt: claim.expiresAt.toISOString(),
+    }),
+  );
+}
+
+/** The claim a file holds; RemoteBadResponseError when it is not one this build can read. */
+export function decodeClaim(bytes: Uint8Array): KeyReplacementClaim {
+  const { format, deviceId, deviceName, expiresAt } = parseJson(bytes);
+  const date = isString(expiresAt) ? parseDate(expiresAt) : null;
+  if (format !== FORMAT || !isString(deviceId) || !isNullableString(deviceName) || date === null) {
+    throw new RemoteBadResponseError();
+  }
+  return { deviceId, deviceName, expiresAt: date };
 }
 
 /** The move record (UC-55 step 4) as one JSON file: where the vault went, when, and by which device. */

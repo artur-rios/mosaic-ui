@@ -107,7 +107,21 @@ function parseFormerDevice(json: unknown): RemovedSigner {
 
 function parseKeysDue(json: unknown): KeysDue {
   const due = record(json, 'key replacement');
-  return { vaultKey: due.vaultKey === true, contentKeyIds: identifiers(due.contentKeyIds, 'content key identifiers') };
+  const claim = due.claim === null || due.claim === undefined ? null : record(due.claim, 'claim');
+  return {
+    vaultKey: due.vaultKey === true,
+    contentKeyIds: identifiers(due.contentKeyIds, 'content key identifiers'),
+    retiringKeyIds:
+      due.retiringKeyIds === undefined ? [] : identifiers(due.retiringKeyIds, 'retiring content key identifiers'),
+    claim:
+      claim === null
+        ? null
+        : {
+            deviceId: text(claim, 'deviceId'),
+            deviceName: typeof claim.deviceName === 'string' ? claim.deviceName : null,
+            expiresAt: date(claim, 'expiresAt'),
+          },
+  };
 }
 
 /** `GET /api/devices`'s answer. */

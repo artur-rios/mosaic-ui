@@ -14,13 +14,20 @@ import { CurrentDeviceRemovalError, DeviceNotFoundError } from '../../devices/er
 import { MosaicError } from '../../errors';
 import { PairingFinishedError } from '../../pairing/errors';
 import { sameBytes, sha256Hex, toHex } from '../../encoding';
+import { openSealedKey } from '../../vault/sealed-keys';
 import { systemClock, type Clock } from '../../platform/clock';
 import { VaultFileNotFoundError } from '../../storage/errors';
 import type { RemoteFiles } from '../remote-files';
 import { purgeDue } from '../../trash/trash';
 import { VaultNotFoundError } from '../../vault/errors';
 import {
+  ContentKeyInUseError,
+  ContentKeyNotDueError,
+  ContentKeysChangedError,
   FolderUnreachableError,
+  KeyReplacementHeldError,
+  KeyReplacementNotClaimedError,
+  VaultKeyVersionChangedError,
   RemoteBadResponseError,
   RemoteConflictError,
   RemoteEnvelopeChangedError,
@@ -34,17 +41,23 @@ import type {
   FormerDevice,
   ItemRevision,
   ItemUpload,
+  KeyReplacementClaim,
+  KeySeal,
   NewVault,
   Remote,
   RemoteStorage,
+  SealedContentKey,
+  SealedToDevice,
   VaultEnvelope,
   VaultEnvelopes,
+  VaultKeyReplacement,
   VaultMove,
   VaultMoveTarget,
   WrappedContentKey,
 } from '../remote';
-import { revisionNumber } from '../remote';
+import { KEY_REPLACEMENT_CLAIM_MS, revisionNumber } from '../remote';
 import {
+  DeviceListMacError,
   DeviceListUntrustedError,
   openDeviceList,
   signDeviceList,
@@ -52,15 +65,20 @@ import {
   type FolderDeviceList,
 } from './folder-devices';
 import {
+  decodeClaim,
   decodeContentKeyFile,
   decodeEnvelopes,
   decodeItemFile,
   decodeItemHeader,
   decodeMove,
+  decodeSealedFile,
+  decodeVersionedEnvelopes,
+  encodeClaim,
   encodeContentKeyFile,
   encodeEnvelopes,
   encodeItemFile,
   encodeMove,
+  encodeSealedFile,
   itemHeaderLength,
   type ItemHeader,
 } from './folder-files';
@@ -73,8 +91,12 @@ import { FolderLock } from './folder-lock';
 // The same logic keeps both, layout 1, every JSON file carrying `"format": 1`:
 //
 //   items/<n>-<random> one file per item revision: its number, one above its base's, and 128 random bits (folder-files.ts)
-//   keys/<key id>     each content key: its kind and the key wrapped by the vault key
-//   vault/envelopes   the passphrase and recovery envelopes: the folder holds a vault while it is there
+//   keys/<key id>     each content key: its kind, the key wrapped by the vault key and, for a key replacement's
+//                     successor (UC-59), the key it replaces
+//   sealed/<device>   the keys a key replacement sealed to one device (UC-59): the vault key, or an agent's successors
+//   vault/envelopes   the passphrase and recovery envelopes, and the vault key's version once it was replaced (UC-59):
+//                     the folder holds a vault while it is there
+//   vault/key-replacement  the claim of the full device replacing the keys (UC-59), until it expires
 //   vault/devices     the signed device list (folder-devices.ts)
 //   vault/purged      the day, by UTC, of the last purge of the Trash (FR-TR-07), as YYYY-MM-DD
 //   vault/moved       where the vault was moved (UC-55), once it was
@@ -94,6 +116,8 @@ const PURGED = 'vault/purged';
 const DEVICES = 'vault/devices';
 const MOVED = 'vault/moved';
 const KEYS = 'keys';
+const SEALED = 'sealed';
+const CLAIM = 'vault/key-replacement';
 const IDENTIFIER = /^[A-Za-z0-9-]{1,64}$/u;
 const REVISION = /^[1-9][0-9]{0,14}-[0-9a-f]{32}$/u;
 
@@ -118,8 +142,15 @@ export interface FolderSelf {
   encryptionPublicKey: Uint8Array;
   signingPublicKey: Uint8Array;
   signingPrivateKey: Uint8Array;
+  /**
+   * Its X25519 private key, which opens what a key replacement sealed to it (UC-59); absent where it is not given, and
+   * nothing sealed is opened then.
+   */
+  encryptionPrivateKey?: Uint8Array;
   /** The vault key a full device holds, which the device list's MAC is made and checked with; null otherwise. */
   vaultKey: Uint8Array | null;
+  /** The version of that vault key (UC-59): 1 when absent. */
+  vaultKeyVersion?: number;
 }
 
 export interface FolderRemoteOptions {
@@ -156,6 +187,20 @@ function keyPath(keyId: string): string {
     throw new InvalidIdentifierError();
   }
   return `${KEYS}/${keyId}`;
+}
+
+function sealedPath(deviceId: string): string {
+  if (!IDENTIFIER.test(deviceId)) {
+    throw new InvalidIdentifierError();
+  }
+  return `${SEALED}/${deviceId}`;
+}
+
+/** The key replacement's refusal of an agent device, or a device without the vault key (UC-59). */
+function refuseAgent(self: FolderSelf | null): asserts self is FolderSelf & { vaultKey: Uint8Array } {
+  if (self?.kind !== 'Full' || self.vaultKey === null) {
+    throw new AgentDeviceRefusedError(SERVER_MESSAGES.agentDeviceCannotReplaceKeys);
+  }
 }
 
 /** An item revision as a listing holds it: its header, its file's name and when the file was written. */
@@ -199,6 +244,8 @@ export class FolderRemote implements Remote {
   private readonly headers = new Map<string, ItemHeader>();
   /** The newest device list version this remote has accepted, which a device never goes back from. */
   private listVersion = 0;
+  /** The vault key the device list read last was checked with (UC-59): a list is written back with the same. */
+  private listKey: Uint8Array | null = null;
   /** The devices of the remote the vault came from, kept from its creation until the device list is first written. */
   private pendingFormer: FormerDevice[] = [];
 
@@ -376,10 +423,11 @@ export class FolderRemote implements Remote {
     });
   }
 
-  putEnvelopes(envelopes: VaultEnvelopes): Promise<void> {
+  /** The vault key's version the envelopes say (UC-59): 1 until a key replacement; 0 when the folder holds no vault. */
+  vaultKeyVersion(): Promise<number> {
     return guard(async () => {
       await this.reachable();
-      await this.lock.hold(() => this.files.write(ENVELOPES, encodeEnvelopes(envelopes)));
+      return this.versionNow();
     });
   }
 
@@ -394,11 +442,14 @@ export class FolderRemote implements Remote {
         if ((await this.files.stat(ENVELOPES)) === null) {
           throw new VaultNotFoundError();
         }
-        const current = decodeEnvelopes(await this.files.read(ENVELOPES));
+        const { envelopes: current, vaultKeyVersion } = decodeVersionedEnvelopes(await this.files.read(ENVELOPES));
         if (!sameBytes(current.passphrase.wrappedKey, replaced.wrappedKey)) {
           throw new RemoteEnvelopeChangedError();
         }
-        await this.files.write(ENVELOPES, encodeEnvelopes({ passphrase: envelope, recovery: current.recovery }));
+        await this.files.write(
+          ENVELOPES,
+          encodeEnvelopes({ passphrase: envelope, recovery: current.recovery }, vaultKeyVersion),
+        );
       });
     });
   }
@@ -421,15 +472,311 @@ export class FolderRemote implements Remote {
     return guard(async () => {
       const path = keyPath(key.keyId);
       await this.reachable();
-      await this.lock.hold(() => this.files.write(path, encodeContentKeyFile(key)));
+      if (key.replaces === undefined) {
+        await this.lock.hold(() => this.files.write(path, encodeContentKeyFile(key)));
+        return;
+      }
+      // A successor of a project key due (UC-59 step 3): by the claim's holder, for a key due without one.
+      const self = await this.self();
+      refuseAgent(self);
+      const replaced = key.replaces;
+      await this.lock.hold(async () => {
+        await this.refuseMoved();
+        await this.requireClaim(self);
+        if ((await this.files.stat(path)) !== null) {
+          if (decodeContentKeyFile(await this.files.read(path)).replaces === replaced) {
+            return;
+          }
+          throw new ContentKeyNotDueError();
+        }
+        const list = (await this.readList(self)) ?? emptyList();
+        const keys = await this.keyFiles();
+        if (
+          key.kind !== 'Project' ||
+          list.keysDue.vaultKey ||
+          !list.keysDue.contentKeyIds.includes(replaced) ||
+          keys.some((each) => each.replaces === replaced)
+        ) {
+          throw new ContentKeyNotDueError();
+        }
+        await this.files.write(path, encodeContentKeyFile(key));
+        await this.writeList(
+          {
+            ...list,
+            keysDue: {
+              vaultKey: false,
+              contentKeyIds: list.keysDue.contentKeyIds.filter((id) => id !== replaced),
+              retiringKeyIds: [...new Set([...(list.keysDue.retiringKeyIds ?? []), replaced])].sort(),
+            },
+          },
+          self,
+        );
+      });
     });
   }
 
-  deleteContentKey(keyId: string): Promise<boolean> {
+  /**
+   * Claims the key replacement for this full device, or renews its claim (UC-59): `vault/key-replacement`, written under
+   * the lock, names it until it expires. KeyReplacementHeldError while another device's claim lasts.
+   */
+  claimKeyReplacement(): Promise<KeyReplacementClaim> {
+    return guard(async () => {
+      await this.checked();
+      const self = await this.self();
+      refuseAgent(self);
+      return this.lock.hold(async () => {
+        await this.refuseMoved();
+        const now = this.clock.now();
+        const held = await this.readClaim();
+        if (held !== null && held.deviceId !== self.id && held.expiresAt > now) {
+          throw new KeyReplacementHeldError(held);
+        }
+        const claim = {
+          deviceId: self.id,
+          deviceName: self.name,
+          expiresAt: new Date(now.getTime() + KEY_REPLACEMENT_CLAIM_MS),
+        };
+        await this.files.write(CLAIM, encodeClaim(claim));
+        return claim;
+      });
+    });
+  }
+
+  /** Lets this device's claim go (UC-59): its file is removed; another device's stays. */
+  releaseKeyReplacement(): Promise<void> {
+    return guard(async () => {
+      await this.reachable();
+      const self = await this.self();
+      if (self === null) {
+        return;
+      }
+      await this.lock.hold(async () => {
+        if ((await this.readClaim())?.deviceId === self.id) {
+          await this.files.delete(CLAIM);
+        }
+      });
+    });
+  }
+
+  /**
+   * Stores the vault key's replacement (UC-59 steps 2–3) under the lock, so no other program sees half of it: the content
+   * keys wrapped by the new vault key and the successors first, then what is sealed to each remaining device (a removed
+   * device's sealed file deleted), then the envelopes, and the device list last, its MAC made with the new vault key,
+   * which this device opens from its own seal. A device that reads the list with the former vault key finds the
+   * envelopes newer and its own seal there. The same replacement again writes it all again, so one cut short completes.
+   */
+  replaceVaultKey(replacement: VaultKeyReplacement): Promise<number> {
+    return guard(async () => {
+      await this.checked();
+      const self = await this.self();
+      refuseAgent(self);
+      return this.lock.hold(async () => {
+        await this.refuseMoved();
+        if ((await this.files.stat(ENVELOPES)) === null) {
+          throw new VaultNotFoundError();
+        }
+        const current = decodeVersionedEnvelopes(await this.files.read(ENVELOPES));
+        const next = replacement.vaultKeyVersion + 1;
+        const again =
+          current.vaultKeyVersion === next &&
+          sameBytes(current.envelopes.passphrase.wrappedKey, replacement.envelopes.passphrase.wrappedKey);
+        if (!again && current.vaultKeyVersion !== replacement.vaultKeyVersion) {
+          throw new VaultKeyVersionChangedError();
+        }
+        await this.requireClaim(self);
+        const own = replacement.seals.find((seal) => seal.deviceId === self.id && seal.contentKeyId === null);
+        const newKey = own === undefined ? null : await this.openOwn(self, own.sealedKey);
+        if (newKey === null) {
+          throw new ContentKeysChangedError();
+        }
+        const list = (await this.readList(self)) ?? emptyList();
+        const keys = await this.keyFiles();
+        if (!again) {
+          if (!list.keysDue.vaultKey) {
+            throw new ContentKeyNotDueError();
+          }
+          checkReplacement(replacement, keys, list);
+        }
+        for (const key of replacement.contentKeys) {
+          // A key wrapped again keeps the key it replaced, if any: only a successor names one in the replacement.
+          const kept = keys.find((each) => each.keyId === key.keyId)?.replaces;
+          await this.files.write(
+            keyPath(key.keyId),
+            encodeContentKeyFile(key.replaces === undefined && kept !== undefined ? { ...key, replaces: kept } : key),
+          );
+        }
+        const successors = replacement.contentKeys.filter((key) => key.replaces !== undefined);
+        for (const device of list.devices) {
+          const sealed = replacement.seals.filter((seal) => seal.deviceId === device.id);
+          const held = await this.readSealed(device.id);
+          await this.writeSealed(device.id, {
+            vaultKeyVersion: next,
+            vaultKey: sealed.find((seal) => seal.contentKeyId === null)?.sealedKey ?? null,
+            contentKeys: mergeSealed(
+              held?.contentKeys ?? [],
+              sealed.flatMap((seal) => {
+                const key = successors.find((each) => each.keyId === seal.contentKeyId);
+                return key === undefined
+                  ? []
+                  : [{ keyId: key.keyId, kind: key.kind, sealedKey: seal.sealedKey, replaces: key.replaces ?? null }];
+              }),
+            ),
+          });
+        }
+        await this.forgetSealedOfOthers(list);
+        await this.files.write(ENVELOPES, encodeEnvelopes(replacement.envelopes, next));
+        const replaced = successors.map((key) => key.replaces ?? '');
+        await this.writeList(
+          {
+            ...list,
+            devices: list.devices.map((device) =>
+              device.kind === 'Agent' && device.projects !== null
+                ? { ...device, projects: withSuccessors(device.projects, successors) }
+                : device,
+            ),
+            keysDue: {
+              vaultKey: false,
+              contentKeyIds: [],
+              retiringKeyIds: [...new Set([...(list.keysDue.retiringKeyIds ?? []), ...replaced])].sort(),
+            },
+          },
+          self,
+          newKey,
+        );
+        return next;
+      });
+    });
+  }
+
+  /**
+   * Seals keys to the remaining device `deviceId` (UC-59 step 3) into its `sealed/<device>` file: an agent device's
+   * successors join its projects on the device list, beside the keys they replace until those are retired.
+   * DeviceNotFoundError for a device the list does not name, a removed one included.
+   */
+  sealKeys(deviceId: string, seals: readonly Omit<KeySeal, 'deviceId'>[]): Promise<void> {
+    return guard(async () => {
+      await this.checked();
+      const self = await this.self();
+      refuseAgent(self);
+      await this.lock.hold(async () => {
+        await this.refuseMoved();
+        await this.requireClaim(self);
+        const list = (await this.readList(self)) ?? emptyList();
+        const device = list.devices.find((each) => each.id === deviceId);
+        if (device === undefined) {
+          throw new DeviceNotFoundError();
+        }
+        const keys = await this.keyFiles();
+        const added: SealedContentKey[] = seals.flatMap((seal) => {
+          const key = keys.find((each) => each.keyId === seal.contentKeyId);
+          return key === undefined
+            ? []
+            : [{ keyId: key.keyId, kind: key.kind, sealedKey: seal.sealedKey, replaces: key.replaces ?? null }];
+        });
+        const held = await this.readSealed(deviceId);
+        const vaultKey = seals.find((seal) => seal.contentKeyId === null)?.sealedKey ?? held?.vaultKey ?? null;
+        await this.writeSealed(deviceId, {
+          vaultKeyVersion: await this.versionNow(),
+          vaultKey,
+          contentKeys: mergeSealed(held?.contentKeys ?? [], added),
+        });
+        if (device.kind === 'Agent' && added.length > 0) {
+          await this.writeList(
+            {
+              ...list,
+              devices: list.devices.map((each) =>
+                each.id === deviceId
+                  ? {
+                      ...each,
+                      projects: [...new Set([...(each.projects ?? []), ...added.map((key) => key.keyId)])].sort(),
+                    }
+                  : each,
+              ),
+            },
+            self,
+          );
+        }
+      });
+    });
+  }
+
+  /**
+   * Retires a replaced content key (UC-59 step 5) under the lock, once no item's current revision names it: the older
+   * revision files that still do are deleted first, then its key file, its seals, and its place on the device list.
+   * ContentKeyInUseError while an item names it; ContentKeyNotDueError for a key with no successor.
+   */
+  retireContentKey(keyId: string): Promise<boolean> {
     return guard(async () => {
       const path = keyPath(keyId);
+      await this.checked();
+      const self = await this.self();
+      refuseAgent(self);
+      return this.lock.hold(async () => {
+        await this.refuseMoved();
+        await this.requireClaim(self);
+        const list = (await this.readList(self)) ?? emptyList();
+        const there = (await this.files.stat(path)) !== null;
+        if (there) {
+          const keys = await this.keyFiles();
+          if (!keys.some((key) => key.replaces === keyId)) {
+            throw new ContentKeyNotDueError();
+          }
+          const { current, files } = await this.listing();
+          if ([...current.values()].some((listed) => listed.contentKeyId === keyId)) {
+            throw new ContentKeyInUseError();
+          }
+          // What an interrupted upload left beside an item's current revision, still under the key, goes with it.
+          for (const revisions of files.values()) {
+            for (const revision of revisions) {
+              if (this.headers.get(revision)?.contentKeyId === keyId) {
+                await this.files.delete(`${ITEMS}/${revision}`);
+              }
+            }
+          }
+          await this.files.delete(path);
+        }
+        for (const entry of await this.files.list(SEALED)) {
+          const held = decodeSealedFile(await this.files.read(entry.path));
+          if (held.contentKeys.some((key) => key.keyId === keyId)) {
+            await this.files.write(
+              entry.path,
+              encodeSealedFile({ ...held, contentKeys: held.contentKeys.filter((key) => key.keyId !== keyId) }),
+            );
+          }
+        }
+        const listed =
+          (list.keysDue.retiringKeyIds ?? []).includes(keyId) ||
+          list.devices.some((device) => device.projects?.includes(keyId) === true);
+        if (listed) {
+          await this.writeList(
+            {
+              ...list,
+              devices: list.devices.map((device) =>
+                device.projects === null
+                  ? device
+                  : { ...device, projects: device.projects.filter((id) => id !== keyId) },
+              ),
+              keysDue: {
+                ...list.keysDue,
+                retiringKeyIds: (list.keysDue.retiringKeyIds ?? []).filter((id) => id !== keyId),
+              },
+            },
+            self,
+          );
+        }
+        return there;
+      });
+    });
+  }
+
+  /** What a key replacement sealed to this device (UC-59 step 6), as its `sealed/<device>` file holds it. */
+  sealedKeys(): Promise<SealedToDevice> {
+    return guard(async () => {
       await this.reachable();
-      return this.lock.hold(() => this.files.delete(path));
+      const self = await this.self();
+      const version = await this.versionNow();
+      const held = self === null ? null : await this.readSealed(self.id);
+      return held ?? { vaultKeyVersion: version, vaultKey: null, contentKeys: [] };
     });
   }
 
@@ -471,7 +818,16 @@ export class FolderRemote implements Remote {
         })),
         ...list.former.map((device) => formerSigner(device)),
       ];
-      return { devices, keysDue: self?.kind === 'Full' ? list.keysDue : null, removedSigners };
+      if (self?.kind !== 'Full') {
+        return { devices, keysDue: null, removedSigners };
+      }
+      const claim = await this.readClaim();
+      const live = claim !== null && claim.expiresAt > this.clock.now() ? claim : null;
+      return {
+        devices,
+        keysDue: { ...list.keysDue, retiringKeyIds: list.keysDue.retiringKeyIds ?? [], claim: live },
+        removedSigners,
+      };
     });
   }
 
@@ -505,13 +861,18 @@ export class FolderRemote implements Remote {
           .filter((listed) => listed.deviceId === deviceId)
           .map((listed) => listed.revision)
           .sort();
-        const keysDue: KeysDue =
-          device.kind === 'Full' || list.keysDue.vaultKey
-            ? { vaultKey: true, contentKeyIds: [] }
-            : {
-                vaultKey: false,
-                contentKeyIds: [...new Set([...list.keysDue.contentKeyIds, ...(device.projects ?? [])])].sort(),
-              };
+        // A full device held the vault key and every key the vault keeps; an agent device its projects' (UC-59). A key
+        // given a successor already is not due again.
+        const keys = await this.keyFiles();
+        const live = keys.filter((key) => !keys.some((other) => other.replaces === key.keyId)).map((key) => key.keyId);
+        const held = device.kind === 'Full' ? live : (device.projects ?? []).filter((id) => live.includes(id));
+        const keysDue: KeysDue = {
+          ...list.keysDue,
+          vaultKey: list.keysDue.vaultKey || device.kind === 'Full',
+          contentKeyIds: [...new Set([...list.keysDue.contentKeyIds, ...held])].sort(),
+        };
+        // Nothing sealed to it stays (UC-59): it is no longer one of the vault's devices.
+        await this.files.delete(sealedPath(deviceId)).catch(() => false);
         await this.writeList(
           {
             ...list,
@@ -622,6 +983,94 @@ export class FolderRemote implements Remote {
           : Math.max(0, space.allocated - space.used) + storedBytes;
       return { storedBytes, quotaBytes, itemBytes: null };
     });
+  }
+
+  // Key replacement (UC-59) --------------------------------------------------------------------------------------------
+
+  /** The vault key's version the envelopes say: 0 without a vault. */
+  private async versionNow(): Promise<number> {
+    if ((await this.files.stat(ENVELOPES)) === null) {
+      return 0;
+    }
+    return decodeVersionedEnvelopes(await this.files.read(ENVELOPES)).vaultKeyVersion;
+  }
+
+  private async readClaim(): Promise<KeyReplacementClaim | null> {
+    if ((await this.files.stat(CLAIM)) === null) {
+      return null;
+    }
+    return decodeClaim(await this.files.read(CLAIM));
+  }
+
+  /** KeyReplacementNotClaimedError unless this device holds a claim that lasts. */
+  private async requireClaim(self: FolderSelf): Promise<void> {
+    const claim = await this.readClaim();
+    if (claim?.deviceId !== self.id || claim.expiresAt <= this.clock.now()) {
+      throw new KeyReplacementNotClaimedError();
+    }
+  }
+
+  /** Every content key file, with its identifier. */
+  private async keyFiles(): Promise<WrappedContentKey[]> {
+    const keys: WrappedContentKey[] = [];
+    for (const entry of await this.files.list(KEYS)) {
+      keys.push({
+        keyId: entry.path.slice(KEYS.length + 1),
+        ...decodeContentKeyFile(await this.files.read(entry.path)),
+      });
+    }
+    return keys;
+  }
+
+  private async readSealed(deviceId: string): Promise<SealedToDevice | null> {
+    const path = sealedPath(deviceId);
+    if ((await this.files.stat(path)) === null) {
+      return null;
+    }
+    return decodeSealedFile(await this.files.read(path));
+  }
+
+  private async writeSealed(deviceId: string, sealed: SealedToDevice): Promise<void> {
+    await this.files.write(sealedPath(deviceId), encodeSealedFile(sealed));
+  }
+
+  /** Deletes what is sealed to a device the list no longer names (UC-59): a removed device's keys, above all. */
+  private async forgetSealedOfOthers(list: FolderDeviceList): Promise<void> {
+    for (const entry of await this.files.list(SEALED)) {
+      const deviceId = entry.path.slice(SEALED.length + 1);
+      if (!list.devices.some((device) => device.id === deviceId)) {
+        await this.files.delete(entry.path);
+      }
+    }
+  }
+
+  /** The vault key sealed to this device in `sealed`; null when it does not open with its key pair. */
+  private async openOwn(self: FolderSelf, sealed: Uint8Array): Promise<Uint8Array | null> {
+    if (self.encryptionPrivateKey === undefined) {
+      return null;
+    }
+    return openSealedKey(
+      sealed,
+      { kind: 'VaultKey' },
+      { publicKey: self.encryptionPublicKey, privateKey: self.encryptionPrivateKey },
+    ).catch(() => null);
+  }
+
+  /**
+   * The vault key that replaced the one this device holds (UC-59), when the envelopes say a newer version than its own
+   * and its sealed file holds that version's key; null otherwise. Only then is a device list whose MAC failed checked
+   * again: never accepted without its MAC.
+   */
+  private async newerVaultKey(self: FolderSelf): Promise<Uint8Array | null> {
+    const version = await this.versionNow();
+    if (version <= (self.vaultKeyVersion ?? 1)) {
+      return null;
+    }
+    const sealed = await this.readSealed(self.id);
+    if (sealed?.vaultKey == null || sealed.vaultKeyVersion !== version) {
+      return null;
+    }
+    return this.openOwn(self, sealed.vaultKey);
   }
 
   // Checks ----------------------------------------------------------------------------------------------------------
@@ -768,9 +1217,26 @@ export class FolderRemote implements Remote {
   /** The device list, checked as this device checks it; null when the folder holds none yet. */
   private async readList(self: FolderSelf | null): Promise<FolderDeviceList | null> {
     if ((await this.files.stat(DEVICES)) === null) {
+      this.listKey = null;
       return null;
     }
-    const { list } = await openDeviceList(await this.files.read(DEVICES), self?.vaultKey ?? null);
+    const bytes = await this.files.read(DEVICES);
+    let key = self?.vaultKey ?? null;
+    let opened;
+    try {
+      opened = await openDeviceList(bytes, key);
+    } catch (error) {
+      // A MAC that fails with the vault key held (UC-59): if the envelopes are newer and this device's seal holds the
+      // newer key, the list is checked again with it; otherwise, or if it fails again, the list is tampered with.
+      const newer = error instanceof DeviceListMacError && self !== null ? await this.newerVaultKey(self) : null;
+      if (newer === null) {
+        throw error;
+      }
+      key = newer;
+      opened = await openDeviceList(bytes, key);
+    }
+    this.listKey = key;
+    const { list } = opened;
     if (list.version < this.listVersion) {
       throw new DeviceListUntrustedError();
     }
@@ -778,14 +1244,22 @@ export class FolderRemote implements Remote {
     return list;
   }
 
-  /** Writes `list` one version on, signed by `self`, a full device on it. */
-  private async writeList(list: FolderDeviceList, self: FolderSelf): Promise<FolderDeviceList> {
-    if (self.vaultKey === null) {
+  /**
+   * Writes `list` one version on, signed by `self`, a full device on it, its MAC made with `vaultKey`: by default the key
+   * the list was read with, the newer one once a key replacement replaced the vault key this device holds (UC-59).
+   */
+  private async writeList(
+    list: FolderDeviceList,
+    self: FolderSelf,
+    vaultKey: Uint8Array | null = this.listKey ?? self.vaultKey,
+  ): Promise<FolderDeviceList> {
+    if (self.vaultKey === null || vaultKey === null) {
       throw new AgentDeviceRefusedError(SERVER_MESSAGES.agentDeviceCannotRemove);
     }
     const next = { ...list, version: list.version + 1 };
-    await this.files.write(DEVICES, await signDeviceList(next, self, self.vaultKey));
+    await this.files.write(DEVICES, await signDeviceList(next, self, vaultKey));
     this.listVersion = next.version;
+    this.listKey = vaultKey;
     return next;
   }
 
@@ -849,5 +1323,59 @@ export class FolderRemote implements Remote {
       this.pendingFormer = [];
       return written;
     });
+  }
+}
+
+/** `projects` with the successor of each key it names beside it (UC-59): an agent device's, once sealed to it. */
+function withSuccessors(projects: readonly string[], successors: readonly WrappedContentKey[]): string[] {
+  const added = successors.filter((key) => key.replaces !== undefined && projects.includes(key.replaces));
+  return [...new Set([...projects, ...added.map((key) => key.keyId)])].sort();
+}
+
+/** The sealed keys `held`, each of `added` in place of one with its identifier. */
+function mergeSealed(held: readonly SealedContentKey[], added: readonly SealedContentKey[]): SealedContentKey[] {
+  return [...held.filter((key) => !added.some((each) => each.keyId === key.keyId)), ...added];
+}
+
+/**
+ * Checks a vault key's replacement against the folder as the server does (UC-59): every key file wrapped again, a
+ * successor for each key due, none for another, and the new keys sealed to every remaining device that needs them.
+ * ContentKeysChangedError otherwise: a key made, or a device paired, since the device read them.
+ */
+function checkReplacement(
+  replacement: VaultKeyReplacement,
+  keys: readonly WrappedContentKey[],
+  list: FolderDeviceList,
+): void {
+  const rewrapped = replacement.contentKeys.filter((key) => key.replaces === undefined);
+  const successors = replacement.contentKeys.filter((key) => key.replaces !== undefined);
+  if (rewrapped.length !== keys.length || !keys.every((key) => rewrapped.some((each) => each.keyId === key.keyId))) {
+    throw new ContentKeysChangedError();
+  }
+  for (const successor of successors) {
+    const old = keys.find((key) => key.keyId === successor.replaces);
+    if (
+      keys.some((key) => key.keyId === successor.keyId) ||
+      old?.kind !== successor.kind ||
+      keys.some((key) => key.replaces === old.keyId)
+    ) {
+      throw new ContentKeysChangedError();
+    }
+  }
+  const due = list.keysDue.contentKeyIds.filter((id) => keys.some((key) => key.keyId === id));
+  if (!due.every((id) => successors.some((key) => key.replaces === id))) {
+    throw new ContentKeysChangedError();
+  }
+  for (const device of list.devices) {
+    const sealed = replacement.seals.filter((seal) => seal.deviceId === device.id);
+    if (device.kind === 'Full' && !sealed.some((seal) => seal.contentKeyId === null)) {
+      throw new ContentKeysChangedError();
+    }
+    if (device.kind === 'Agent') {
+      const owed = successors.filter((key) => device.projects?.includes(key.replaces ?? '') === true);
+      if (!owed.every((key) => sealed.some((seal) => seal.contentKeyId === key.keyId))) {
+        throw new ContentKeysChangedError();
+      }
+    }
   }
 }

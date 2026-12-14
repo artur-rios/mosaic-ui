@@ -1,6 +1,6 @@
 import { DeviceSessionStore } from '../accounts/device-session-store';
 import { loadOrCreateDeviceKeys } from '../crypto/device-keys';
-import type { DeviceKind } from '../devices/devices';
+import { keyReplacementPending, type DeviceKind } from '../devices/devices';
 import { LocalDeviceStore } from '../keeping/device-vault';
 import type { Keeping } from '../keeping/keeping';
 import type { SecureStorage } from '../platform/secure-storage';
@@ -13,6 +13,7 @@ import { plaintextOf, sealUpload, type UploadingDevice } from '../sync/item-seal
 import type { ContentKeySync, SyncEngine } from '../sync/sync-engine';
 import { contentHash, type LocalItem, type SyncItems } from '../sync/sync-items';
 import { checkNewPassphrase } from '../vault/create-vault';
+import { KeyReplacementStore } from '../vault/key-replacement-state';
 import { formatRecoveryKey, generateRecoveryKey } from '../vault/recovery-key';
 import {
   DEFAULT_ARGON2ID_LIMITS,
@@ -176,6 +177,7 @@ export class VaultMover {
    */
   async check(source: MoveSource, target: MoveTarget): Promise<MoveCheck> {
     await this.keys();
+    await this.noKeysDue(source);
     if (target.kind === 'device') {
       return { items: (await movable(await this.options.items())).length, bytes: 0, resuming: false };
     }
@@ -369,6 +371,21 @@ export class VaultMover {
       throw new MoveNotPossibleError('Unlock the vault on this device first: only a full device moves it.');
     }
     return keys;
+  }
+
+  /**
+   * UC-59: keys a removed device held are replaced before the vault moves, so that the new remote never holds what that
+   * device could still open. A replacement this device has under way counts as well.
+   */
+  private async noKeysDue(source: MoveSource): Promise<void> {
+    const replacing = (await new KeyReplacementStore(await this.options.storage()).load()) !== null;
+    const keysDue = source.kind === 'device' ? null : (await source.remote.listDevices()).keysDue;
+    const due = keysDue !== null && keyReplacementPending(keysDue);
+    if (replacing || due) {
+      throw new MoveNotPossibleError(
+        'Replace the keys first: a device was removed, and the keys it held are replaced before the vault moves.',
+      );
+    }
   }
 
   /** Whether the vault `there` is the one this device started moving there (AF-02). */

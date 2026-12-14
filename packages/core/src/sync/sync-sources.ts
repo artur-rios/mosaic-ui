@@ -14,10 +14,20 @@ import type { ContentKeyRing, SigningDevice, SyncEngine } from './sync-engine';
 export async function storedKeyRing(storage: SecureStorage): Promise<ContentKeyRing | null> {
   const vault = await new VaultKeyStore(storage).load();
   if (vault !== null) {
-    return { keys: vault.contentKeys, personalKeyId: vault.personalKeyId };
+    return {
+      keys: vault.contentKeys,
+      personalKeyId: vault.personalKeyId,
+      ...(vault.successors === undefined ? {} : { successors: vault.successors }),
+    };
   }
   const agent = await new AgentKeyStore(storage).load();
-  return agent === null ? null : { keys: agent.contentKeys, personalKeyId: null };
+  return agent === null
+    ? null
+    : {
+        keys: agent.contentKeys,
+        personalKeyId: null,
+        ...(agent.successors === undefined ? {} : { successors: agent.successors }),
+      };
 }
 
 /**

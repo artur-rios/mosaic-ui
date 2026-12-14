@@ -24,11 +24,20 @@ const calls: [string, (remote: Remote) => Promise<unknown>][] = [
   ['deleteItem', (remote) => remote.deleteItem('item')],
   ['createVault', (remote) => remote.createVault(sampleVault())],
   ['getEnvelopes', (remote) => remote.getEnvelopes()],
-  ['putEnvelopes', (remote) => remote.putEnvelopes(sampleEnvelopes())],
+  ['vaultKeyVersion', (remote) => remote.vaultKeyVersion()],
   ['replacePassphraseEnvelope', (remote) => remote.replacePassphraseEnvelope(sampleEnvelope(2), sampleEnvelope(1))],
   ['listContentKeys', (remote) => remote.listContentKeys()],
   ['putContentKey', (remote) => remote.putContentKey({ keyId: 'key', kind: 'Project', wrappedKey: new Uint8Array() })],
-  ['deleteContentKey', (remote) => remote.deleteContentKey('key')],
+  ['claimKeyReplacement', (remote) => remote.claimKeyReplacement()],
+  ['releaseKeyReplacement', (remote) => remote.releaseKeyReplacement()],
+  [
+    'replaceVaultKey',
+    (remote) =>
+      remote.replaceVaultKey({ vaultKeyVersion: 1, envelopes: sampleEnvelopes(), contentKeys: [], seals: [] }),
+  ],
+  ['sealKeys', (remote) => remote.sealKeys('device', [])],
+  ['retireContentKey', (remote) => remote.retireContentKey('key')],
+  ['sealedKeys', (remote) => remote.sealedKeys()],
   ['listDevices', (remote) => remote.listDevices()],
   ['removeDevice', (remote) => remote.removeDevice('device')],
 ];

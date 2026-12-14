@@ -40,7 +40,9 @@ export function folderSelf(
       encryptionPublicKey: keys.encryptionPublicKey,
       signingPublicKey: keys.signingPublicKey,
       signingPrivateKey: keys.signingPrivateKey,
+      encryptionPrivateKey: keys.encryptionPrivateKey,
       vaultKey: vault?.vaultKey ?? null,
+      vaultKeyVersion: vault?.vaultKeyVersion ?? 1,
     };
   };
 }

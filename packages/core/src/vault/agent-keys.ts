@@ -1,3 +1,4 @@
+import { readSuccessors, storedSuccessors } from './vault-keys';
 import { fromBase64, toBase64 } from '../encoding';
 import type { SecureStorage } from '../platform/secure-storage';
 import { KEY_BYTES } from './vault-crypto';
@@ -11,16 +12,19 @@ export const AGENT_KEYS_SECRET = 'mosaic.agent-keys';
  */
 export interface AgentKeys {
   contentKeys: ReadonlyMap<string, Uint8Array>;
+  /** Each of its keys a key replacement replaced, with the successor sealed to it (UC-59). Absent: none. */
+  successors?: ReadonlyMap<string, string>;
 }
 
 interface StoredKeys {
   format: 1;
   contentKeys: Record<string, string>;
+  successors?: Record<string, string>;
 }
 
 function read(stored: string): AgentKeys | null {
   try {
-    const keys = JSON.parse(stored) as { format?: unknown; contentKeys?: unknown };
+    const keys = JSON.parse(stored) as { format?: unknown; contentKeys?: unknown; successors?: unknown };
     if (keys.format !== 1 || typeof keys.contentKeys !== 'object' || keys.contentKeys === null) {
       return null;
     }
@@ -33,7 +37,8 @@ function read(stored: string): AgentKeys | null {
         return [id, key] as const;
       }),
     );
-    return contentKeys.size === 0 ? null : { contentKeys };
+    const successors = readSuccessors(keys.successors);
+    return contentKeys.size === 0 ? null : { contentKeys, ...(successors.size === 0 ? {} : { successors }) };
   } catch {
     return null;
   }
@@ -53,6 +58,7 @@ export class AgentKeyStore {
     const stored: StoredKeys = {
       format: 1,
       contentKeys: Object.fromEntries([...keys.contentKeys].map(([id, value]) => [id, toBase64(value)])),
+      ...(storedSuccessors(keys.successors) === undefined ? {} : { successors: storedSuccessors(keys.successors) }),
     };
     await this.storage.set(AGENT_KEYS_SECRET, JSON.stringify(stored));
   }

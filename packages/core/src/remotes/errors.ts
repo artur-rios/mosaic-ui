@@ -1,4 +1,4 @@
-import type { VaultMove } from './remote';
+import type { KeyReplacementClaim, VaultMove } from './remote';
 import { MosaicError } from '../errors';
 
 // What a remote answers when it does not do what was asked. A message never quotes a request or a response:
@@ -275,5 +275,63 @@ export class DriveFullError extends MosaicError {
       'drive-full',
       `Your ${drive} is full: free some space there, and Mosaic syncs again. Your changes wait on this device.`,
     );
+  }
+}
+
+/** Another full device is replacing the vault's keys (UC-59, FR-VK-21): this one waits until it is done. */
+export class KeyReplacementHeldError extends MosaicError {
+  constructor(readonly claim: KeyReplacementClaim) {
+    super(
+      'key-replacement-held',
+      `${claim.deviceName ?? 'Another device'} is replacing the vault's keys. Wait until it is done, then try again.`,
+    );
+  }
+}
+
+/** This device no longer holds the key replacement's claim (UC-59): it expired, and another device may hold it. */
+export class KeyReplacementNotClaimedError extends MosaicError {
+  constructor() {
+    super('key-replacement-not-claimed', "This device no longer holds the key replacement's claim. Start it again.");
+  }
+}
+
+/** The vault key was replaced meanwhile by another device (UC-59): nothing of this replacement was stored. */
+export class VaultKeyVersionChangedError extends MosaicError {
+  constructor() {
+    super('vault-key-version-changed', 'The vault key was replaced meanwhile on another device. Nothing changed here.');
+  }
+}
+
+/**
+ * The vault's content keys or devices changed since the device read them (UC-59): a key was made, or a device paired.
+ * Nothing of this replacement was stored; the device reads them again.
+ */
+export class ContentKeysChangedError extends MosaicError {
+  constructor() {
+    super('content-keys-changed', "The vault's keys or devices changed meanwhile. Nothing changed: read them again.");
+  }
+}
+
+/** The content key is not due to be replaced, or has a successor already (UC-59). */
+export class ContentKeyNotDueError extends MosaicError {
+  constructor() {
+    super('content-key-not-due', 'That content key is not due to be replaced, or has a successor already.');
+  }
+}
+
+/** An item the vault keeps is still encrypted with the content key (UC-59 step 5): it is re-encrypted first. */
+export class ContentKeyInUseError extends MosaicError {
+  constructor() {
+    super('content-key-in-use', 'An item the vault keeps is still encrypted with this content key.');
+  }
+}
+
+/**
+ * The remote does not take an item under this content key (UC-59): a key replacement gave it a successor, which the
+ * device reads, and the change goes up under that one.
+ */
+export class RemoteContentKeyUnknownError extends MosaicError {
+  constructor() {
+    super('remote-content-key-unknown', 'The remote no longer takes items under this content key: it was replaced.');
   }
 }

@@ -101,6 +101,9 @@ export function projectTaskPathOf(key: string, taskId: string): string {
 /** The account's devices (UC-14), from the account screen: the list, and removing another device. */
 export const DEVICES_PATH = '/devices';
 
+/** Replacing the keys a removed device held (UC-59): after a removal, or from the notice when keys are due. */
+export const KEY_REPLACEMENT_PATH = '/keys/replace';
+
 /** The Trash (UC-51): what was deleted, with the days left before the purge, and restoring it. */
 export const TRASH_PATH = '/trash';
 

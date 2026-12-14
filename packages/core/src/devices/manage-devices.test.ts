@@ -53,7 +53,7 @@ describe('DeviceManagement', () => {
       ['laptop', true],
       ['phone', false],
     ]);
-    expect(list.keysDue).toEqual({ vaultKey: false, contentKeyIds: [] });
+    expect(list.keysDue).toMatchObject({ vaultKey: false, contentKeyIds: [] });
   });
 
   it('given another full device, when it is removed, then it is off the list and the vault key replacement is deferred', async () => {
@@ -65,8 +65,8 @@ describe('DeviceManagement', () => {
     const removal = await management.remove(at(list, 1), list);
 
     // Assert
-    expect(removal.removed).toEqual({ deviceId: 'phone', keysDue: { vaultKey: true, contentKeyIds: [] } });
-    expect(removal.replacement).toEqual({ state: 'deferred', keysDue: { vaultKey: true, contentKeyIds: [] } });
+    expect(removal.removed).toMatchObject({ deviceId: 'phone', keysDue: { vaultKey: true, contentKeyIds: [] } });
+    expect(removal.replacement).toMatchObject({ state: 'deferred', keysDue: { vaultKey: true, contentKeyIds: [] } });
     expect((await management.list()).devices.map((each) => each.id)).toEqual(['laptop']);
   });
 
@@ -80,7 +80,7 @@ describe('DeviceManagement', () => {
     const removal = await management.remove(agent, list);
 
     // Assert
-    expect(removal.replacement).toEqual({
+    expect(removal.replacement).toMatchObject({
       state: 'deferred',
       keysDue: { vaultKey: false, contentKeyIds: ['project-1', 'project-2'] },
     });
