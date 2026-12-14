@@ -6,6 +6,7 @@ import type { Keeping } from '../keeping/keeping';
 import type { SecureStorage } from '../platform/secure-storage';
 import { RemoteConflictError, RemoteVaultExistsError } from '../remotes/errors';
 import type { FormerDevice, NewVault, Remote, VaultEnvelopes, WrappedContentKey } from '../remotes/remote';
+import { keepingOfHome, moveKindOf, type RemoteHome } from '../remotes/remote-home';
 import type { RecordStore } from '../storage/record-store';
 import { encryptedItemSize } from '../sync/item-envelope';
 import { plaintextOf, sealUpload, type UploadingDevice } from '../sync/item-seal';
@@ -48,27 +49,21 @@ export type MoveSource =
       /** This device's name, which the new remote's devices show its history by. */
       deviceName: string;
     }
-  | {
-      kind: 'server' | 'folder';
-      /** A server's address, or a folder's path. */
-      address: string;
+  | (RemoteHome & {
       remote: Remote;
       /**
        * Ends this device's session there once the vault left it (step 4), best effort: the session alone, never the keys
-       * or the data, which the vault keeps. Nothing for a folder.
+       * or the data, which the vault keeps. Nothing for a folder or Dropbox.
        */
       end: () => Promise<void>;
-    };
+    });
 
 /**
  * Where the vault goes: a Mosaic server this device signed in to for the move (step 1), a folder on the computer (UC-56),
  * or this device alone (AF-05).
  */
 export type MoveTarget =
-  | {
-      kind: 'server' | 'folder';
-      /** A server's address, or a folder's absolute path. */
-      address: string;
+  | (RemoteHome & {
       remote: Remote;
       /**
        * This device as the new remote knows it, with the same signing key: its identifier on a new server; in a folder,
@@ -79,16 +74,16 @@ export type MoveTarget =
       adopt: () => Promise<void>;
       /** Forgets the session there (the move is cancelled); nothing for a folder. */
       forget: () => Promise<void>;
-    }
+    })
   | { kind: 'device' };
 
-/** The move record's kind of a target (UC-55 step 4). */
-function moveKind(target: Exclude<MoveTarget, { kind: 'device' }>): 'Server' | 'Folder' {
-  return target.kind === 'server' ? 'Server' : 'Folder';
+function placeOf(where: MoveSource | Exclude<MoveTarget, { kind: 'device' }>): MoveUnderWay['source'] {
+  return where.kind === 'device' ? { kind: 'device' } : homeOf(where);
 }
 
-function placeOf(where: MoveSource | Exclude<MoveTarget, { kind: 'device' }>): MoveUnderWay['source'] {
-  return where.kind === 'device' ? { kind: 'device' } : { kind: where.kind, address: where.address };
+/** The home of a source or a target, as the records keep it. */
+function homeOf(where: RemoteHome): RemoteHome {
+  return where.kind === 'dropbox' ? { kind: 'dropbox', address: null } : { kind: where.kind, address: where.address };
 }
 
 export interface MoveProgress {
@@ -263,7 +258,7 @@ export class VaultMover {
         throw error instanceof RemoteVaultExistsError ? new VaultExistsThereError() : error;
       }
       under = {
-        destination: { kind: target.kind, address: target.address },
+        destination: homeOf(target),
         source: placeOf(source),
         ...(source.kind === 'device' ? { madeEnvelope: envelopeMark(vault.envelopes.passphrase) } : {}),
         startedAt: Date.now(),
@@ -272,7 +267,7 @@ export class VaultMover {
       this.prepared = null;
     } else if (under === null) {
       await records.save({
-        destination: { kind: target.kind, address: target.address },
+        destination: homeOf(target),
         source: placeOf(source),
         startedAt: Date.now(),
       });
@@ -288,7 +283,7 @@ export class VaultMover {
         await this.uploadAll(records, keys, target, sent, onProgress);
         if (source.kind !== 'device') {
           // Step 4: the remote left keeps the record; recording it again answers the same (idempotent).
-          await source.remote.recordMove({ kind: moveKind(target), address: target.address });
+          await source.remote.recordMove({ kind: moveKindOf(target), address: target.address });
         }
         const uploads = await records.uploads();
         const map = new Map<string, { revision: string; uploaded: LocalItem }>();
@@ -318,11 +313,7 @@ export class VaultMover {
       }
       await target.adopt();
       await records.clear();
-      return {
-        keeping:
-          target.kind === 'server' ? { kind: 'server', url: target.address } : { kind: 'folder', path: target.address },
-        items: done,
-      };
+      return { keeping: keepingOfHome(target), items: done };
     } finally {
       wipe(keys.vaultKey, ...keys.contentKeys.values());
     }
@@ -390,12 +381,12 @@ export class VaultMover {
   }
 
   /**
-   * The vault as the new remote stores it (step 2). In a folder, this device is on the device list under the identifier
-   * it goes on with, so it is no former device there.
+   * The vault as the new remote stores it (step 2). In a folder or Dropbox, this device is on the device list under the
+   * identifier it goes on with, so it is no former device there.
    */
   private async newVault(source: MoveSource, target: Exclude<MoveTarget, { kind: 'device' }>): Promise<NewVault> {
     const vault = await this.vaultFrom(source);
-    if (target.kind !== 'folder') {
+    if (target.kind === 'server') {
       return vault;
     }
     const own = target.device.id.toLowerCase();

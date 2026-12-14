@@ -3,6 +3,7 @@ import { eq } from 'drizzle-orm';
 import type { RecordStore } from '../storage/record-store';
 import { appSetting, moveUpload } from '../storage/schema';
 import type { VaultEnvelope, VaultMove, VaultMoveKind } from '../remotes/remote';
+import type { RemoteHome } from '../remotes/remote-home';
 import { fromBase64, toBase64 } from '../encoding';
 
 // What a device keeps of a move of the vault (UC-55) in its records: the move under way, so an interrupted one resumes at
@@ -12,14 +13,17 @@ import { fromBase64, toBase64 } from '../encoding';
 const MOVE_KEY = 'mosaic.move';
 const MOVED_KEY = 'mosaic.vault-moved';
 
-/** Where a move goes: a Mosaic server at its address, a folder at its path (UC-56), or this device alone (AF-05). */
-export type MoveDestination = { kind: 'server' | 'folder'; address: string } | { kind: 'device' };
+/**
+ * Where a move goes: a Mosaic server at its address, a folder at its path (UC-56), Dropbox (UC-57), or this device alone
+ * (AF-05).
+ */
+export type MoveDestination = RemoteHome | { kind: 'device' };
 
 /** A move under way on this device. */
 export interface MoveUnderWay {
   destination: MoveDestination;
-  /** Where the vault was: this device alone, or the server or the folder at `address`. */
-  source: { kind: 'device' } | { kind: 'server' | 'folder'; address: string };
+  /** Where the vault was: this device alone, or its home before the move. */
+  source: { kind: 'device' } | RemoteHome;
   /**
    * The passphrase envelope's wrapped key this device made for the vault there (a device-only vault's move): the vault
    * it finds there on resuming is its own when it holds it. Absent for a server's vault, whose envelopes it copied.

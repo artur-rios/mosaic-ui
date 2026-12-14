@@ -7,10 +7,12 @@ import { LocalDeviceStore } from './device-vault';
 /**
  * How this device keeps the vault (UC-54, FR-RM-01): on this device only, never synced and unencrypted (FR-VK-23),
  * through a Mosaic server at an address, or through a folder on the computer that the desktop app and the CLI share
- * (UC-56), at its absolute path. Dropbox and OneDrive are asked about but not chosen yet: UC-57 and UC-58 bring them. A
- * setting of the device, never synced; changing it is UC-55's.
+ * (UC-56), at its absolute path, or through Mosaic's app folder in the Dropbox account this device connected (UC-57),
+ * whose tokens are in secure storage. OneDrive is asked about but not chosen yet: UC-58 brings it. A setting of the
+ * device, never synced; changing it is UC-55's.
  */
-export type Keeping = { kind: 'device' } | { kind: 'server'; url: string } | { kind: 'folder'; path: string };
+export type Keeping =
+  { kind: 'device' } | { kind: 'server'; url: string } | { kind: 'folder'; path: string } | { kind: 'dropbox' };
 
 /** The name the answer is kept under among the device's settings. */
 export const KEEPING_SETTING = 'mosaic.keeping';
@@ -24,6 +26,8 @@ export function serializeKeeping(keeping: Keeping): string {
       return JSON.stringify({ kind: 'server', url: keeping.url });
     case 'folder':
       return JSON.stringify({ kind: 'folder', path: keeping.path });
+    case 'dropbox':
+      return JSON.stringify({ kind: 'dropbox' });
   }
 }
 
@@ -50,6 +54,9 @@ export function parseKeeping(stored: string | null): Keeping | null {
   }
   if (kind === 'folder' && typeof path === 'string' && path.trim() !== '') {
     return { kind: 'folder', path };
+  }
+  if (kind === 'dropbox') {
+    return { kind: 'dropbox' };
   }
   return null;
 }

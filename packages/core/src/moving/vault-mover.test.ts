@@ -5,12 +5,15 @@ import { loadOrCreateDeviceKeys } from '../crypto/device-keys';
 import type { AccountDevice } from '../devices/devices';
 import { createDeviceVault, LocalDeviceStore } from '../keeping/device-vault';
 import { QuotaExceededError } from '../remotes/errors';
+import { DropboxRemote } from '../remotes/dropbox/dropbox-remote';
 import { FolderRemote } from '../remotes/folder/folder-remote';
 import { verifyRevision } from '../sync/revision-signature';
 import { SyncEngine } from '../sync/sync-engine';
 import { RecordStoreSyncItems } from '../sync/sync-items';
 import { storedKeyRing, storedSigningDevice } from '../sync/sync-sources';
 import { FakeClock } from '../testing/fake-clock';
+import { FakeDropbox } from '../testing/fake-dropbox';
+import { fakeDropboxClient } from '../testing/fake-dropbox-client';
 import { createMemoryRecordStore } from '../testing/memory-record-store';
 import { MemoryRemote } from '../testing/memory-remote';
 import { MemorySecureStorage } from '../testing/memory-secure-storage';
@@ -645,5 +648,148 @@ describe('VaultMover, to and from a folder on the computer (UC-55, UC-56)', () =
 
     // Assert
     await expect(moving).rejects.toBeInstanceOf(VaultExistsThereError);
+  });
+});
+
+describe('VaultMover, to and from Dropbox (UC-55, UC-57)', () => {
+  /** A Dropbox remote, in a new account of `fake`, whose device is `laptop`, under `id`, holding the vault key. */
+  async function dropboxOf(laptop: Awaited<ReturnType<typeof device>>, id: string, fake = new FakeDropbox()) {
+    const { client, accountId } = await fakeDropboxClient(fake);
+    const remote = new DropboxRemote(client, {
+      self: async () => ({
+        id,
+        name: 'Laptop',
+        platform: 'Linux',
+        client: 'App',
+        kind: 'Full',
+        projects: null,
+        encryptionPublicKey: laptop.own.encryptionPublicKey,
+        signingPublicKey: laptop.own.signingPublicKey,
+        signingPrivateKey: laptop.own.signingPrivateKey,
+        vaultKey: (await new VaultKeyStore(laptop.storage).load())?.vaultKey ?? null,
+      }),
+    });
+    const to: MoveTarget = {
+      kind: 'dropbox',
+      address: null,
+      remote,
+      device: { id, signingPrivateKey: laptop.own.signingPrivateKey },
+      adopt: () => new LocalDeviceStore(laptop.storage).keep(id),
+      forget: () => Promise.resolve(),
+    };
+    return { fake, accountId, remote, to };
+  }
+
+  it('given a vault on a server, when it is moved to Dropbox, then the server records Dropbox and the app folder holds the vault', async () => {
+    // Arrange
+    const { old, laptop, source } = await serverVault();
+    const { fake, accountId, remote, to } = await dropboxOf(laptop, laptop.id);
+
+    // Act
+    const done = await laptop.mover.move(source, to);
+
+    // Assert
+    expect(done).toEqual({ keeping: { kind: 'dropbox' }, items: 2 });
+    expect(old.moved).toMatchObject({ kind: 'Dropbox', address: null });
+    expect(await new LocalDeviceStore(laptop.storage).load()).toBe(laptop.id);
+    expect((await remote.listDevices()).devices.map((each) => each.id)).toEqual([laptop.id]);
+    expect(fake.paths(accountId).filter((path) => path.startsWith('/items/')).length).toBe(2);
+  });
+
+  it('given a vault kept on the device, when it is moved to Dropbox, then Dropbox holds it under new envelopes', async () => {
+    // Arrange
+    const storage = new MemorySecureStorage();
+    const { deviceId } = await createDeviceVault(storage);
+    const laptop = await device(null, 'Laptop', storage);
+    await laptop.engine.save({ kind: 'note', name: 'Plans.md', body: TEXT.encode('# Plans\n') });
+    const { remote, to } = await dropboxOf(laptop, deviceId);
+    const source: MoveSource = { kind: 'device', deviceId, deviceName: 'Laptop' };
+
+    // Act
+    await laptop.mover.prepareKeys(source, 'correct horse battery', 'correct horse battery');
+    const done = await laptop.mover.move(source, to);
+
+    // Assert
+    expect(done).toEqual({ keeping: { kind: 'dropbox' }, items: 1 });
+    expect(await remote.getEnvelopes()).not.toBeNull();
+  });
+
+  it('given a vault in Dropbox, when it is moved to a server, then the app folder records the move for the other devices', async () => {
+    // Arrange
+    const { laptop, source: serverSource } = await serverVault();
+    const { remote, to } = await dropboxOf(laptop, laptop.id);
+    await laptop.mover.move(serverSource, to);
+    const target = new MemoryRemote();
+    const newId = crypto.randomUUID();
+    target.addDevice(listed(newId, 'Laptop', laptop.own.signingPublicKey, true));
+    const source: MoveSource = { kind: 'dropbox', address: null, remote, end: () => Promise.resolve() };
+
+    // Act
+    const done = await laptop.mover.move(source, {
+      kind: 'server',
+      address: NEW_SERVER,
+      remote: target,
+      device: { id: newId, signingPrivateKey: laptop.own.signingPrivateKey },
+      adopt: () => Promise.resolve(),
+      forget: () => Promise.resolve(),
+    });
+
+    // Assert
+    expect(done.keeping).toEqual({ kind: 'server', url: NEW_SERVER });
+    expect(await remote.getMove()).toMatchObject({ kind: 'Server', address: NEW_SERVER });
+    expect(target.itemCount).toBe(2);
+  });
+
+  it('given a vault in Dropbox, when it is moved to a folder, then Dropbox records the folder', async () => {
+    // Arrange
+    const { laptop, source: serverSource } = await serverVault();
+    const { remote, to } = await dropboxOf(laptop, laptop.id);
+    await laptop.mover.move(serverSource, to);
+    const files = new MemoryVaultStore();
+    const folder = new FolderRemote(files, { self: () => remote.self() });
+    const source: MoveSource = { kind: 'dropbox', address: null, remote, end: () => Promise.resolve() };
+
+    // Act
+    const done = await laptop.mover.move(source, {
+      kind: 'folder',
+      address: '/home/ada/Sync/Mosaic',
+      remote: folder,
+      device: { id: laptop.id, signingPrivateKey: laptop.own.signingPrivateKey },
+      adopt: () => Promise.resolve(),
+      forget: () => Promise.resolve(),
+    });
+
+    // Assert
+    expect(done.keeping).toEqual({ kind: 'folder', path: '/home/ada/Sync/Mosaic' });
+    expect(await remote.getMove()).toMatchObject({ kind: 'Folder', address: '/home/ada/Sync/Mosaic' });
+    expect((await files.list('items')).length).toBe(2);
+  });
+
+  it('given a vault in Dropbox, when it is moved to this device, then the app folder records it', async () => {
+    // Arrange
+    const { laptop, source: serverSource } = await serverVault();
+    const { remote, to } = await dropboxOf(laptop, laptop.id);
+    await laptop.mover.move(serverSource, to);
+    const source: MoveSource = { kind: 'dropbox', address: null, remote, end: () => Promise.resolve() };
+
+    // Act
+    const done = await laptop.mover.move(source, { kind: 'device' });
+
+    // Assert
+    expect(done.keeping).toEqual({ kind: 'device' });
+    expect(await remote.getMove()).toMatchObject({ kind: 'Device', address: null });
+  });
+
+  it('given a Dropbox account too full for the vault, when it is moved there, then it is refused saying how much is over (AF-03)', async () => {
+    // Arrange
+    const { laptop, source } = await serverVault();
+    const { fake, accountId, to } = await dropboxOf(laptop, laptop.id);
+    fake.setAllocation(accountId, 10);
+
+    // Act
+    const moving = laptop.mover.move(source, to);
+
+    // Assert
+    await expect(moving).rejects.toBeInstanceOf(MoveOverQuotaError);
   });
 });

@@ -41,6 +41,14 @@ describe('parseKeeping', () => {
     expect(parsed).toEqual({ kind: 'folder', path: '/home/ada/Sync/Mosaic' });
   });
 
+  it('given a Dropbox answer serialized, when parsed, then answers it (UC-57)', () => {
+    // Act
+    const parsed = parseKeeping(serializeKeeping({ kind: 'dropbox' }));
+
+    // Assert
+    expect(parsed).toEqual({ kind: 'dropbox' });
+  });
+
   it.each([
     null,
     '',
