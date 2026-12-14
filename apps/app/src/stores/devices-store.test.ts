@@ -1,15 +1,20 @@
 import {
   AgentDeviceRefusedError,
+  AgentLastProjectError,
   DeviceManagement,
+  KeyReplacementHeldError,
   NotSignedInError,
   RemoteTimeoutError,
   RemoteUnauthorizedError,
   RemoteUnavailableError,
   TooManyAttemptsError,
   type AccountDevice,
+  type AgentProjects,
+  type AgentProjectsProgress,
+  type AgentProjectsResult,
 } from '@mosaic/core';
 import { MemoryRemote } from '@mosaic/core/testing';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { createDevicesStore, type DevicesProblem, type DevicesStatus } from './devices-store';
 
@@ -221,5 +226,138 @@ describe('createDevicesStore', () => {
     // Assert
     expect(dismissed).toBeNull();
     expect(store.getState().status).toEqual({ state: 'loading' });
+  });
+});
+
+describe('createDevicesStore changing an agent device’s projects (UC-60)', () => {
+  const AGENT = device('agent', { name: 'Claude', client: 'Cli', kind: 'Agent', projects: ['key-web'] });
+  const CHOICES = {
+    projects: [
+      { id: 'p-web', name: 'Website', contentKeyId: 'key-web' },
+      { id: 'p-api', name: 'API', contentKeyId: 'key-api' },
+    ],
+  };
+
+  function withProjects(change: AgentProjects['change']) {
+    const remote = new MemoryRemote();
+    for (const each of [device('laptop', { current: true }), AGENT]) {
+      remote.addDevice(each);
+    }
+    const management = new DeviceManagement({ remote: () => remote });
+    const changes = vi.fn(change);
+    const store = createDevicesStore({
+      management: () => management,
+      agentProjects: () => ({ change: changes }) as unknown as AgentProjects,
+      projectChoices: () => Promise.resolve(CHOICES),
+    });
+    return { store, changes, remote };
+  }
+
+  const done = (result: Partial<AgentProjectsResult> = {}): Promise<AgentProjectsResult> =>
+    Promise.resolve({ deviceId: 'agent', added: [], removed: [], replacements: [], ...result });
+
+  it('given an agent device, when its projects are to be changed, then its projects are chosen already', async () => {
+    // Arrange
+    const { store } = withProjects(() => done());
+    await store.getState().load();
+
+    // Act
+    store.getState().changeProjects(AGENT);
+
+    // Assert
+    expect(listed(store.getState().status).changing).toMatchObject({ chosen: ['key-web'], lastProject: false });
+  });
+
+  it('given projects chosen, when saved, then the ones added and taken are changed, with progress, and the change is said', async () => {
+    // Arrange
+    const progress: AgentProjectsProgress = { removal: 1, removals: 1, keyId: 'key-web', step: null };
+    let during: unknown = null;
+    const { store, changes } = withProjects((_deviceId, _change, onProgress) => {
+      onProgress?.(progress);
+      during = listed(store.getState().status).changing?.progress;
+      return done({
+        added: ['key-api'],
+        removed: ['key-web'],
+        replacements: [{ keyId: 'key-web', state: 'replaced' }],
+      });
+    });
+    await store.getState().load();
+    store.getState().changeProjects(AGENT);
+    store.getState().toggleProject('key-api');
+    store.getState().toggleProject('key-web');
+
+    // Act
+    await store.getState().saveProjects();
+
+    // Assert
+    expect(changes).toHaveBeenCalledWith('agent', { add: ['key-api'], remove: ['key-web'] }, expect.any(Function));
+    expect(during).toEqual(progress);
+    const status = listed(store.getState().status);
+    expect(status.changing).toBeNull();
+    expect(status.projectsChanged).toMatchObject({ name: 'Claude', result: { removed: ['key-web'] } });
+  });
+
+  it('given no project left chosen, when saved, then removing the device instead is offered and nothing changes (AF-01)', async () => {
+    // Arrange
+    const { store, changes } = withProjects(() => done());
+    await store.getState().load();
+    store.getState().changeProjects(AGENT);
+    store.getState().toggleProject('key-web');
+
+    // Act
+    await store.getState().saveProjects();
+    store.getState().removeInstead();
+
+    // Assert
+    expect(changes).not.toHaveBeenCalled();
+    const status = listed(store.getState().status);
+    expect(status.changing).toBeNull();
+    expect(status.confirming?.id).toBe('agent');
+  });
+
+  it('given the User declines to remove it, when cancelled, then nothing changes (AF-01)', async () => {
+    // Arrange
+    const { store, changes } = withProjects(() => done());
+    await store.getState().load();
+    store.getState().changeProjects(AGENT);
+    store.getState().toggleProject('key-web');
+    await store.getState().saveProjects();
+
+    // Act
+    store.getState().cancelProjects();
+
+    // Assert
+    expect(changes).not.toHaveBeenCalled();
+    expect(listed(store.getState().status)).toMatchObject({ changing: null, confirming: null });
+  });
+
+  it.each<[string, Error, Partial<DevicesStatus>]>([
+    ['its last project, said by the remote', new AgentLastProjectError(), {}],
+    ['the server unreachable', new RemoteUnavailableError({ cause: new TypeError('fetch failed') }), {}],
+    [
+      'another device replacing the keys',
+      new KeyReplacementHeldError({ deviceId: 'phone', deviceName: 'Phone', expiresAt: new Date() }),
+      {},
+    ],
+  ])('given %s, when saved, then it is said and nothing changes', async (_case, error) => {
+    // Arrange
+    const { store } = withProjects(() => Promise.reject(error));
+    await store.getState().load();
+    store.getState().changeProjects(AGENT);
+    store.getState().toggleProject('key-api');
+
+    // Act
+    await store.getState().saveProjects();
+
+    // Assert
+    const status = listed(store.getState().status);
+    if (error instanceof AgentLastProjectError) {
+      expect(status.changing?.lastProject).toBe(true);
+    } else if (error instanceof KeyReplacementHeldError) {
+      expect(status.problem).toEqual({ kind: 'keys-being-replaced', deviceName: 'Phone' });
+    } else {
+      expect(status.problem).toEqual({ kind: 'offline' });
+    }
+    expect(status.projectsChanged).toBeNull();
   });
 });
