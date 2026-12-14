@@ -9,7 +9,6 @@ import {
   directFeedSource,
   MosaicError,
   RecordStoreSyncItems,
-  noProjects,
   obtainGoogleIdTokenWithCode,
   parseKeeping,
   serializeKeeping,
@@ -36,6 +35,7 @@ import {
 } from '@mosaic/core';
 import { NodeVaultStore, openNodeSqlite } from '@mosaic/core/node';
 
+import { listProjects } from './commands/project';
 import { buildConfig, type GoogleClient } from './build-config';
 import type { DrawingImages, RenderDrawing } from './drawings/drawing-assets';
 import { loadRenderer } from './drawings/load-renderer';
@@ -147,7 +147,7 @@ export interface Services {
   readonly pairingHost: ((session: SessionTokens) => PairingHost) | null;
   /** The Mosaic server at an address checked first (UC-55): the one a vault is moved to. */
   readonly serverAt: (address: string) => OtherServer;
-  /** The projects on this device, which an agent device is paired with: none until projects exist (M-04). */
+  /** The projects of the vault on this device, which an agent device is paired with (UC-11 AF-07). */
   readonly projects: DeviceProjects;
   /** The server's pairing endpoints as a new device reaches them (UC-11): anonymous. Null when there is no server. */
   readonly pairingGuest: (() => PairingGuest) | null;
@@ -280,7 +280,10 @@ export function createNodeServices(options: NodeServicesOptions): Services {
         vaultRemote: (session) => new ServerRemote(authenticated(address, session)),
       };
     },
-    projects: noProjects,
+    // The vault's projects, as `mosaic project list` reads them after a sync (UC-11 AF-07).
+    projects: {
+      list: async () => (await listProjects(services, () => undefined)).projects.map((project) => project.id),
+    },
     pairingGuest:
       serverUrl === null
         ? null
