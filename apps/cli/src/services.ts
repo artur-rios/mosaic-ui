@@ -1,13 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { mkdir, realpath, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 
 import {
   AccountsClient,
   checkMosaicServer,
   createRecordStore,
   directFeedSource,
-  FolderUnreachableError,
   MosaicError,
   RecordStoreSyncItems,
   noProjects,
@@ -177,8 +176,8 @@ export interface Services {
    */
   folderFiles(path: string): VaultStore;
   /**
-   * The absolute path of the folder `typed` names, from the working folder, its links resolved; FolderUnreachableError
-   * when there is no folder there.
+   * The absolute path of the folder `typed` names, from the working folder, its links resolved up to the nearest folder
+   * that exists: a folder not made yet is opened, and found missing, after the check against the vault folder.
    */
   resolveFolder(typed: string): Promise<string>;
   /** The CLI's vault folder, which a remote folder is never inside or around (UC-56 step 1), its links resolved. */
@@ -371,10 +370,21 @@ export function createNodeServices(options: NodeServicesOptions): Services {
     folderFiles: (path) => new NodeVaultStore(path, { makesRoot: false }),
     async resolveFolder(typed) {
       const absolute = resolve((options.cwd ?? (() => process.cwd()))(), typed);
-      try {
-        return await realpath(absolute);
-      } catch (error) {
-        throw new FolderUnreachableError('missing', { cause: error });
+      // Links followed up to the nearest folder that exists: one not made yet is still checked against the vault
+      // folder, then found missing when it is opened (UC-56 AF-03).
+      const rest: string[] = [];
+      let folder = absolute;
+      for (;;) {
+        try {
+          return join(await realpath(folder), ...rest);
+        } catch {
+          const parent = dirname(folder);
+          if (parent === folder) {
+            return absolute;
+          }
+          rest.unshift(basename(folder));
+          folder = parent;
+        }
       }
     },
     async vaultFolderPath() {

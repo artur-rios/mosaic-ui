@@ -1,4 +1,4 @@
-import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { appSetting, bundledMigrations, RecordStoreSyncItems, type FetchLike } from '@mosaic/core';
@@ -416,5 +416,21 @@ describe('createNodeServices', () => {
 
     // Assert
     expect(node.google).toBeNull();
+  });
+
+  it('given a folder typed relative to the working folder, when resolved, then it is absolute, links followed, and one not made yet is resolved as typed (UC-56)', async () => {
+    // Arrange
+    const cwd = await temporaryFolder();
+    const { dataDir, services: node } = await services({ cwd: () => cwd });
+
+    // Act
+    const existing = await node.resolveFolder('.');
+    const missing = await node.resolveFolder(dataDir);
+    const vault = await node.vaultFolderPath();
+
+    // Assert
+    expect(existing).toBe(await realpath(cwd));
+    expect(missing).toBe(dataDir);
+    expect(vault).toBe(join(dataDir, 'vault'));
   });
 });
