@@ -979,9 +979,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `mosaic issue delete` moves one to the Trash; `mosaic note list` lists the notes by path and `mosaic note show`
   prints one's text; `mosaic drawing rename|move` and `mosaic attachment rename|move` rename and move drawings and
   files, their embeds and links following.
+- `mosaic diagram list <note>` lists a note's Mermaid diagrams, and `mosaic diagram export <note> --format
+png|svg|mmd` writes one on this computer: its source, or its image as the app exports it, drawn inside the
+  executable by the same renderer as the app's, which moved to the core (`@mosaic/core/diagrams`) for it (UC-27,
+  FR-DG-07, UC-70).
+- The README says how to install the CLI from a release's files, what it leaves to the app, and its known gaps.
 
 ### Changed
 
+- A fenced code block in a note with Windows line breaks is taken as code, as with Unix ones: the links, headings,
+  tags and checklist lines inside it are no longer read as the note's.
 - A CLI sign-in challenged for a second factor without a terminal and without `--code` or `--recovery-code` exits 2
   as `two-factor-code-needed`, where it was `usage`, saying that an emailed code needs a terminal (each sign-in emails
   a new one and retires the one before) and naming the authenticator app's `--code` and `--recovery-code` (UC-70).

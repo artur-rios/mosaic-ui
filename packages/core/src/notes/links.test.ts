@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   applyLinkEdits,
   CONTEXT_REACH,
+  fencedBlocks,
   fileNameKeys,
   linkContext,
   linkEdits,
@@ -551,5 +552,19 @@ describe('linkContext (FR-NO-12)', () => {
 
     // Assert
     expect(context).toEqual({ line: 2, text: '[[Idea]]', start: 0, end: 8 });
+  });
+});
+
+describe('fencedBlocks', () => {
+  it('given a note with Windows line breaks, when read, then its fences are found as with Unix ones', () => {
+    // Arrange
+    const unix = '# Plan\n\n```ts\nconst a = 1;\n```\n\nText';
+
+    // Act
+    const windows = fencedBlocks(unix.replaceAll('\n', '\r\n'));
+
+    // Assert
+    expect(fencedBlocks(unix)).toEqual([[8, 30]]);
+    expect(windows).toEqual([[10, 35]]);
   });
 });

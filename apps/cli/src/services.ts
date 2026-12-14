@@ -37,7 +37,7 @@ import { NodeVaultStore, openNodeSqlite } from '@mosaic/core/node';
 
 import { listProjects } from './commands/project';
 import { buildConfig, type GoogleClient } from './build-config';
-import type { DrawingImages, RenderDrawing } from './drawings/drawing-assets';
+import type { DiagramImages, DrawingImages, Renderer } from './drawings/drawing-assets';
 import { loadRenderer } from './drawings/load-renderer';
 import { seaDrawingAssets } from './drawings/sea-assets';
 import { resolveDataDir } from './platform/data-dir';
@@ -180,6 +180,8 @@ export interface Services {
   readonly noteInput: NoteInput;
   /** What `mosaic drawing export` draws a drawing's image with (UC-27). */
   readonly drawingImages: DrawingImages;
+  /** What `mosaic diagram export` draws a note's Mermaid diagrams as images with (UC-27, FR-DG-07). */
+  readonly diagramImages: DiagramImages;
   /** Where `mosaic drawing export` writes the image, on this computer. */
   readonly outputFiles: OutputFiles;
   /**
@@ -250,7 +252,7 @@ export function createNodeServices(options: NodeServicesOptions): Services {
     appKey: buildConfig.dropboxAppKey,
     testApiUrl: buildConfig.dropboxTestApiUrl,
   };
-  let renderer: RenderDrawing | undefined;
+  let renderer: Renderer | undefined;
   // A client of its own for each use: its requests carry the access token, renewed with the anonymous client's renewal.
   const authenticated = (baseUrl: string, session: SessionTokens) =>
     new ServerClient({
@@ -356,7 +358,14 @@ export function createNodeServices(options: NodeServicesOptions): Services {
       // The renderer, with jsdom, Excalidraw and resvg, is loaded by this command alone (src/drawings/load-renderer.ts).
       render(scene, format) {
         renderer ??= loadRenderer();
-        return renderer(scene, format, seaDrawingAssets());
+        return renderer.renderDrawing(scene, format, seaDrawingAssets());
+      },
+    },
+    diagramImages: {
+      // Pele, which draws Mermaid diagrams, is in the same renderer: only these two commands load it.
+      render(text, format) {
+        renderer ??= loadRenderer();
+        return renderer.renderDiagram(text, format, seaDrawingAssets());
       },
     },
     outputFiles: createNodeOutputFiles({ cwd: options.cwd ?? (() => process.cwd()) }),

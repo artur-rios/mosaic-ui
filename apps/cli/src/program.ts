@@ -157,6 +157,11 @@ import {
   moveDrawing,
   renameAttachment,
   renameDrawing,
+  DIAGRAM_FORMATS,
+  exportDiagram,
+  formatDiagramExported,
+  formatDiagrams,
+  listDiagrams,
   pinNote,
   pinnedNotes,
   noteConflicts,
@@ -2225,6 +2230,79 @@ export function createProgram(services: Services, output: Output, streams: Strea
       output.result(await deleteDrawing(services, warnOf, { drawing: given }), formatDeleted);
     });
 
+  const diagram = program
+    .command('diagram')
+    .description("a note's Mermaid diagrams, its ```mermaid blocks: listed, and exported as images or as their source");
+
+  diagram
+    .command('list')
+    .description("list a note's Mermaid diagrams by number, after one sync (UC-70)")
+    .argument('<note>', 'the note: its path, ".md" and the case optional, or its id or at least its first 8 characters')
+    .addHelpText(
+      'after',
+      [
+        '',
+        'Each diagram comes with its number, which `mosaic diagram export --number` takes, the line of its opening',
+        'fence and its type. An agent device keeps no personal notes: it is refused.',
+        '',
+        'Examples:',
+        '  mosaic diagram list Work/Plan',
+        '  mosaic diagram list Work/Plan --json',
+      ].join('\n'),
+    )
+    .action(async (given: string) => {
+      output.result(await listDiagrams(services, warnOf, { note: given }), formatDiagrams);
+    });
+
+  diagram
+    .command('export')
+    .description(
+      "export one of a note's Mermaid diagrams as a PNG or SVG image, or as its source, after one sync (UC-27)",
+    )
+    .argument('<note>', 'the note: its path, ".md" and the case optional, or its id or at least its first 8 characters')
+    .addOption(
+      new Option('--format <format>', "a PNG at twice its size, an SVG, or the diagram's source as it is (.mmd)")
+        .choices(DIAGRAM_FORMATS)
+        .makeOptionMandatory(),
+    )
+    .option(
+      '--number <n>',
+      'which of its diagrams, from 1 (see `mosaic diagram list`); needed when it has more than one',
+    )
+    .option(
+      '-o, --output <file>',
+      "where to write it; the note's name, the diagram's number when it has several, and the format's extension, here",
+    )
+    .option('--force', 'replace a file already there')
+    .addHelpText(
+      'after',
+      [
+        '',
+        'An image is drawn as the app exports it, light, on its background: an SVG, or a PNG at twice its size with its',
+        "text in this executable's own fonts. It is made here: nothing is fetched. --format mmd writes the diagram's",
+        'source as the note holds it, which every Mermaid tool opens. A file already where it would go is never replaced',
+        'without --force: it exits 2. A diagram the renderer cannot draw exits 4 with the reason, and nothing is',
+        'written. An agent device keeps no personal notes: it is refused.',
+        '',
+        'Examples:',
+        '  mosaic diagram export Work/Plan --format png',
+        '  mosaic diagram export Work/Plan --number 2 --format svg --output ~/plan.svg --json',
+        '  mosaic diagram export Work/Plan --number 2 --format mmd',
+      ].join('\n'),
+    )
+    .action(async (given: string, options: { format: string; number?: string; output?: string; force?: boolean }) => {
+      output.result(
+        await exportDiagram(services, warnOf, {
+          note: given,
+          format: options.format,
+          ...(options.number === undefined ? {} : { number: options.number }),
+          ...(options.output === undefined ? {} : { output: options.output }),
+          force: options.force === true,
+        }),
+        formatDiagramExported,
+      );
+    });
+
   const attachment = program
     .command('attachment')
     .description("the vault's attachments: the images, PDFs and other files added to notes (UC-23)");
@@ -4199,7 +4277,10 @@ export function createProgram(services: Services, output: Output, streams: Strea
   trash
     .command('restore')
     .description('put an entry of the Trash back where it was, then sync once so every device does (UC-51)')
-    .argument('<entry>', 'its id from `mosaic trash list`, or the path it was deleted from, "/"-separated, in any case')
+    .argument(
+      '<entry>',
+      'its id from `mosaic trash list`, or at least its first 8 characters, or the path it was deleted from, "/"-separated, in any case',
+    )
     .option(
       '--project <issue-project-key>',
       'for an issue whose issue project is gone for good: the issue project it goes into (UC-51 AF-05)',
@@ -4240,7 +4321,10 @@ export function createProgram(services: Services, output: Output, streams: Strea
   trash
     .command('delete')
     .description('delete an entry of the Trash permanently, on every device, then sync once (UC-52)')
-    .argument('<entry>', 'its id from `mosaic trash list`, or the path it was deleted from, "/"-separated, in any case')
+    .argument(
+      '<entry>',
+      'its id from `mosaic trash list`, or at least its first 8 characters, or the path it was deleted from, "/"-separated, in any case',
+    )
     .option('--yes', 'delete it without asking; needed with --no-input or without a terminal')
     .addHelpText(
       'after',

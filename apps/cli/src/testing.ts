@@ -50,6 +50,7 @@ export function createFakeServices(overrides: Partial<Services> = {}): Services 
       readStdin: () => Promise.reject(new Error('Standard input was read.')),
     },
     drawingImages: { render: () => Promise.reject(new Error('An image was drawn.')) },
+    diagramImages: { render: () => Promise.reject(new Error('A diagram was drawn.')) },
     outputFiles: { write: () => Promise.reject(new Error('A file was written.')) },
     feedSource: () => ({
       throughServer: false,

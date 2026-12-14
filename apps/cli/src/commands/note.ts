@@ -9,6 +9,7 @@ import {
   isDrawingPath,
   NoteIndex,
   MosaicError,
+  mermaidBlocks,
   NoteDocument,
   noteTitle,
   noteForLink,
@@ -37,7 +38,7 @@ import {
   type VaultStore,
 } from '@mosaic/core';
 
-import type { ImageFormat } from '../drawings/drawing-assets';
+import { IMAGE_FORMATS, type ImageFormat } from '../drawings/drawing-assets';
 import { describeError, UsageError } from '../output';
 import type { Services } from '../services';
 import { openSync } from './sync';
@@ -519,6 +520,142 @@ export async function exportDrawing(
   } finally {
     close();
   }
+}
+
+/** The formats a Mermaid diagram exports to: its image, or its source as it is (`.mmd`). */
+export const DIAGRAM_FORMATS = [...IMAGE_FORMATS, 'mmd'] as const;
+export type DiagramFormat = (typeof DIAGRAM_FORMATS)[number];
+
+/** `mosaic diagram list --json`'s shape (UC-70): a note's Mermaid diagrams, in order. */
+export interface DiagramsReport {
+  path: string;
+  /** Each diagram's number, the line of its opening fence, and its type, the first word of its text. */
+  diagrams: { number: number; line: number; type: string }[];
+}
+
+/** `mosaic diagram export --json`'s shape (UC-70): the bytes are never in it. */
+export interface DiagramExportedReport {
+  path: string;
+  number: number;
+  format: DiagramFormat;
+  /** Where the file was written on this computer: its full path. */
+  output: string;
+  bytes: number;
+}
+
+export interface ExportDiagramOptions {
+  /** The note: its path, `.md` and the case optional, or its id. */
+  note: string;
+  /** Which of its diagrams, from 1; needed when it has more than one. */
+  number?: string;
+  format: string;
+  /** Where to write the file, relative to the working folder; the note's name, its number and the format by default. */
+  output?: string;
+  force: boolean;
+}
+
+/** No Mermaid diagram of the note has the number given, or it has none. */
+export class DiagramNotFoundError extends MosaicError {
+  constructor(message: string) {
+    super('diagram-not-found', message);
+  }
+}
+
+/** A diagram whose text the renderer cannot draw (UC-27 AF-01): nothing is exported. */
+export class DiagramNotDrawnError extends MosaicError {
+  constructor(message: string) {
+    super('diagram-not-drawn', message);
+  }
+}
+
+function diagramType(text: string): string {
+  const first = text.split('\n').find((line) => line.trim() !== '' && !line.trim().startsWith('%%')) ?? '';
+  return first.trim().split(/\s/u, 1)[0] ?? '';
+}
+
+/**
+ * `mosaic diagram list` (UC-70, FR-CL-02): a note's Mermaid diagrams, its ```mermaid blocks as the app draws them, by
+ * number, after one sync. An agent device keeps no personal notes: it is refused.
+ */
+export function listDiagrams(services: Services, warn: Warn, options: { note: string }): Promise<DiagramsReport> {
+  return readingNotes(services, warn, 'read notes', async (notes, vault, items) => {
+    const opened = await notes.open(await findNote(vault, options.note, items));
+    return {
+      path: opened.path,
+      diagrams: mermaidBlocks(opened.document.text).map(({ number, line, text }) => ({
+        number,
+        line,
+        type: diagramType(text),
+      })),
+    };
+  });
+}
+
+export function formatDiagrams(report: DiagramsReport): string {
+  return report.diagrams.length === 0
+    ? `${report.path} has no Mermaid diagram.`
+    : report.diagrams.map((each) => `${String(each.number)}  line ${String(each.line)}  ${each.type}`).join('\n');
+}
+
+/**
+ * `mosaic diagram export` (UC-27, FR-DG-07, UC-70): one of a note's Mermaid diagrams as a file on this computer, after one
+ * sync: its source as it is (`mmd`), or its image as the app's export draws it, light (`svg`, or `png` at twice its
+ * size), drawn inside the executable. A diagram the renderer cannot draw is not exported (AF-01, exit 4), and a file
+ * already at the output is replaced only with --force: in both cases nothing is written. An agent device keeps no
+ * personal notes: it is refused.
+ */
+export function exportDiagram(
+  services: Services,
+  warn: Warn,
+  options: ExportDiagramOptions,
+): Promise<DiagramExportedReport> {
+  const format = DIAGRAM_FORMATS.find((each) => each === options.format.trim().toLowerCase());
+  if (format === undefined) {
+    return Promise.reject(new UsageError('--format is png, svg or mmd.'));
+  }
+  const wanted = options.number === undefined ? null : Number(options.number);
+  if (wanted !== null && (!Number.isInteger(wanted) || wanted < 1)) {
+    return Promise.reject(
+      new UsageError('--number is a whole number from 1: `mosaic diagram list <note>` lists them.'),
+    );
+  }
+  return readingNotes(services, warn, 'export diagrams', async (notes, vault, items) => {
+    const opened = await notes.open(await findNote(vault, options.note, items));
+    const blocks = mermaidBlocks(opened.document.text);
+    if (blocks.length === 0) {
+      throw new DiagramNotFoundError(`${opened.path} has no Mermaid diagram.`);
+    }
+    const held = `${opened.path} holds ${plural(blocks.length, 'Mermaid diagram')}`;
+    if (wanted === null && blocks.length > 1) {
+      throw new DiagramNotFoundError(
+        `${held}: pass --number 1 to ${String(blocks.length)} (\`mosaic diagram list\` lists them).`,
+      );
+    }
+    const block = blocks[(wanted ?? 1) - 1];
+    if (block === undefined) {
+      throw new DiagramNotFoundError(`${held}: there is no diagram ${String(wanted)}.`);
+    }
+    let bytes: Uint8Array;
+    if (format === 'mmd') {
+      bytes = new TextEncoder().encode(block.text);
+    } else {
+      const drawn = await services.diagramImages.render(block.text, format);
+      if ('error' in drawn) {
+        throw new DiagramNotDrawnError(
+          `Diagram ${String(block.number)} of ${opened.path} cannot be drawn, so it cannot be exported: ${drawn.error}`,
+        );
+      }
+      bytes = drawn.image;
+    }
+    const name = noteTitle(opened.path);
+    const fallback = `${name}${blocks.length > 1 ? ` ${String(block.number)}` : ''}.${format}`;
+    const output = await services.outputFiles.write(options.output ?? fallback, bytes, { force: options.force });
+    return { path: opened.path, number: block.number, format, output, bytes: bytes.length };
+  });
+}
+
+export function formatDiagramExported(report: DiagramExportedReport): string {
+  return `Exported diagram ${String(report.number)} of ${report.path} as ${report.output} (${plural(report.bytes, 'byte')}).`;
 }
 
 /**

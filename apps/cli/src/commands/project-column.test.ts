@@ -473,6 +473,8 @@ describe('an agent device running what only a full device runs (UC-70 AF-04, FR-
     [['drawing', 'move', 'Sketch', 'Work']],
     [['attachment', 'rename', 'scan.png', 'receipt.png']],
     [['attachment', 'move', 'scan.png', 'Work']],
+    [['diagram', 'list', 'Plan']],
+    [['diagram', 'export', 'Plan', '--format', 'mmd']],
     [['drawing', 'list']],
     [['drawing', 'create', 'Sketch']],
     [['attachment', 'delete', 'scan.png']],

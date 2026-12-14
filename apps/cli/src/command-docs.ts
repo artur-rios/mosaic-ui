@@ -44,6 +44,8 @@ export const COMMAND_DOCS: Readonly<Record<string, CommandDoc>> = {
   'device remove': {
     json: '{"removed","deviceId","name","keyReplacement","keysDue":{"vaultKey","contentKeyIds":[…],"retiringKeyIds"?:[…]|null,"claim"?},"reEncrypted"?,"recoveryKey"?}',
   },
+  'diagram list': { json: '{"path","diagrams":[{"number","line","type"}]}', read: true },
+  'diagram export': { json: '{"path","number","format","output","bytes"}' },
   'drawing create': { json: '{"itemId","path","synced"}' },
   'drawing delete': { json: '{"kind","path","trashedAt","files":[…],"folders":[…],"unpinned","synced"}' },
   'drawing export': { json: '{"path","format","output","bytes"}' },
@@ -369,8 +371,9 @@ export const COMMAND_DOCS: Readonly<Record<string, CommandDoc>> = {
 export const MORE_EXAMPLES: Readonly<Record<string, readonly string[]>> = {
   '': ['mosaic init', 'mosaic today --json', 'mosaic task list --project home', 'mosaic help issue comment'],
   about: ['mosaic about', 'mosaic about --json'],
-  attachment: ['mosaic attachment delete Attachments/scan.png'],
+  attachment: ['mosaic attachment delete Attachments/scan.png', 'mosaic attachment move Attachments/scan.png Archive'],
   device: ['mosaic device list', 'mosaic device add --kind agent --project <projectId>'],
+  diagram: ['mosaic diagram list Work/Plan', 'mosaic diagram export Work/Plan --number 2 --format png'],
   drawing: ['mosaic drawing list', 'mosaic drawing export Sketches/Plan --format png'],
   dropbox: ['mosaic dropbox connect', 'mosaic dropbox disconnect --json'],
   event: ['mosaic event add Standup --start 2027-01-04T09:00 --end 2027-01-04T09:15', 'mosaic event show 3f2a91c4'],

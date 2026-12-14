@@ -32,6 +32,23 @@ export interface DrawingAssets {
 /** src/drawings/render.ts's renderDrawing: the scene as an image in `format`, drawn with `assets`. */
 export type RenderDrawing = (scene: DrawingScene, format: ImageFormat, assets: DrawingAssets) => Promise<Uint8Array>;
 
+/** A Mermaid diagram drawn (UC-27, FR-DG-07): its image's bytes, or why its text cannot be drawn. */
+export type DiagramImage = { image: Uint8Array } | { error: string };
+
+/** src/drawings/render.ts's renderDiagram: a Mermaid diagram's text as an image in `format`. */
+export type RenderDiagram = (text: string, format: ImageFormat, assets: DrawingAssets) => Promise<DiagramImage>;
+
+/** What the renderer bundle exports. */
+export interface Renderer {
+  renderDrawing: RenderDrawing;
+  renderDiagram: RenderDiagram;
+}
+
+/** Draws a Mermaid diagram's text as an image. */
+export interface DiagramImages {
+  render(text: string, format: ImageFormat): Promise<DiagramImage>;
+}
+
 /** Draws a drawing's scene as an image. */
 export interface DrawingImages {
   render(scene: DrawingScene, format: ImageFormat): Promise<Uint8Array>;

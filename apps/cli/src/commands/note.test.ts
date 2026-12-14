@@ -32,7 +32,7 @@ import { indexRebuild } from './index-rebuild';
 import { listTrash } from './trash';
 import { formatIndexRebuilt } from './vault-scan';
 import { createFakeServices } from '../testing';
-import type { DrawingImages } from '../drawings/drawing-assets';
+import type { DiagramImages, DrawingImages } from '../drawings/drawing-assets';
 import type { NoteInput } from '../platform/note-input';
 import { OutputExistsError, type OutputFiles } from '../platform/output-files';
 import type { Services, SignedInAccounts } from '../services';
@@ -90,6 +90,10 @@ import {
   moveDrawing,
   renameAttachment,
   renameDrawing,
+  exportDiagram,
+  formatDiagramExported,
+  formatDiagrams,
+  listDiagrams,
 } from './note';
 
 const KEY_ID = 'c3333333-0000-4000-8000-000000000000';
@@ -2220,6 +2224,181 @@ describe('exportDrawing (UC-27, FR-DG-08)', () => {
 
     // Assert
     await expect(act).rejects.toBeInstanceOf(VaultLockedError);
+  });
+});
+
+describe('diagram list and diagram export (UC-27, FR-DG-07, FR-CL-02, UC-70)', () => {
+  const PLAN = [
+    '# Plan',
+    '',
+    '```mermaid',
+    'flowchart LR',
+    '  A --> B',
+    '```',
+    '',
+    '```mermaid',
+    'pie title Time',
+    '  "Work" : 8',
+    '```',
+    '',
+  ].join('\n');
+
+  /** The diagram images, faked: an image of a few bytes, or the error given. */
+  function diagramsDrawn(error?: string) {
+    const render = vi.fn<DiagramImages['render']>(() =>
+      Promise.resolve(error === undefined ? { image: new Uint8Array([7, 8, 9]) } : { error }),
+    );
+    const written = vi.fn<OutputFiles['write']>((path) => Promise.resolve(`/home/user/${path}`));
+    return { render, written, services: { diagramImages: { render }, outputFiles: { write: written } } };
+  }
+
+  async function withPlan(error?: string) {
+    const drawn = diagramsDrawn(error);
+    const env = await setup({ services: drawn.services });
+    await env.cli.engine.save({ kind: 'note', name: 'Work/Plan.md', body: encoder.encode(PLAN) });
+    await env.cli.engine.sync();
+    return { ...env, render: drawn.render, written: drawn.written };
+  }
+
+  it('given a note with two diagrams, when its diagrams are listed, then each comes with its number, line and type', async () => {
+    // Arrange
+    const { services } = await withPlan();
+
+    // Act
+    const report = await listDiagrams(services, warn, { note: 'work/plan' });
+
+    // Assert
+    expect(report).toEqual({
+      path: 'Work/Plan.md',
+      diagrams: [
+        { number: 1, line: 3, type: 'flowchart' },
+        { number: 2, line: 8, type: 'pie' },
+      ],
+    });
+    expect(formatDiagrams(report)).toBe('1  line 3  flowchart\n2  line 8  pie');
+    expect(formatDiagrams({ path: 'Idea.md', diagrams: [] })).toBe('Idea.md has no Mermaid diagram.');
+  });
+
+  it('given --format mmd, when a diagram is exported, then its source is written as it is in the note, without drawing it', async () => {
+    // Arrange
+    const { services, render, written } = await withPlan();
+
+    // Act
+    const report = await exportDiagram(services, warn, { note: 'Work/Plan', number: '2', format: 'mmd', force: false });
+
+    // Assert
+    expect(render).not.toHaveBeenCalled();
+    expect(written).toHaveBeenCalledWith('Plan 2.mmd', encoder.encode('pie title Time\n  "Work" : 8\n'), {
+      force: false,
+    });
+    expect(report).toEqual({
+      path: 'Work/Plan.md',
+      number: 2,
+      format: 'mmd',
+      output: '/home/user/Plan 2.mmd',
+      bytes: 28,
+    });
+    expect(formatDiagramExported(report)).toBe(
+      'Exported diagram 2 of Work/Plan.md as /home/user/Plan 2.mmd (28 bytes).',
+    );
+  });
+
+  it('given a note with one diagram, when exported as PNG with --output and --force, then it is drawn and written there', async () => {
+    // Arrange
+    const drawn = diagramsDrawn();
+    const { cli, services } = await setup({ services: drawn.services });
+    await cli.engine.save({
+      kind: 'note',
+      name: 'Flow.md',
+      body: encoder.encode('```mermaid\nflowchart LR\n  A --> B\n```\n'),
+    });
+
+    // Act
+    const report = await exportDiagram(services, warn, {
+      note: 'Flow',
+      format: 'png',
+      output: 'out/flow.png',
+      force: true,
+    });
+
+    // Assert
+    expect(drawn.render).toHaveBeenCalledWith('flowchart LR\n  A --> B\n', 'png');
+    expect(drawn.written).toHaveBeenCalledWith('out/flow.png', new Uint8Array([7, 8, 9]), { force: true });
+    expect(report).toMatchObject({ path: 'Flow.md', number: 1, format: 'png', bytes: 3 });
+  });
+
+  it.each([
+    [
+      'several diagrams and no --number',
+      { note: 'Work/Plan', format: 'svg' },
+      'diagram-not-found',
+      'holds 2 Mermaid diagrams: pass --number',
+    ],
+    [
+      'a number past the last',
+      { note: 'Work/Plan', number: '3', format: 'svg' },
+      'diagram-not-found',
+      'holds 2 Mermaid diagrams',
+    ],
+    ['a number that is not one', { note: 'Work/Plan', number: 'two', format: 'svg' }, 'usage', '--number'],
+    ['a format it has not', { note: 'Work/Plan', number: '1', format: 'jpeg' }, 'usage', 'png, svg or mmd'],
+    ['a note that is not there', { note: 'Nothing', number: '1', format: 'svg' }, 'note-not-found', ''],
+  ])('given %s, when exported, then it is refused and nothing is written', async (_case, options, code, said) => {
+    // Arrange
+    const { services, written } = await withPlan();
+
+    // Act
+    const error: unknown = await exportDiagram(services, warn, { force: false, ...options }).catch(
+      (caught: unknown) => caught,
+    );
+
+    // Assert
+    expect(error).toMatchObject({ code, message: expect.stringContaining(said) as string });
+    expect(written).not.toHaveBeenCalled();
+  });
+
+  it('given a note with no diagram, when exported, then it says so', async () => {
+    // Arrange
+    const { cli, services } = await setup({ services: diagramsDrawn().services });
+    await cli.engine.save({ kind: 'note', name: 'Idea.md', body: encoder.encode('Just words.') });
+
+    // Act
+    const act = exportDiagram(services, warn, { note: 'Idea', format: 'png', force: false });
+
+    // Assert
+    await expect(act).rejects.toMatchObject({ code: 'diagram-not-found', message: 'Idea.md has no Mermaid diagram.' });
+  });
+
+  it("given a diagram whose text cannot be drawn, when exported as an image, then it fails with the renderer's reason, exit 4, and nothing is written (UC-27 AF-01)", async () => {
+    // Arrange
+    const { services, written } = await withPlan('Parse error on line 2');
+
+    // Act
+    const error: unknown = await exportDiagram(services, warn, {
+      note: 'Work/Plan',
+      number: '1',
+      format: 'svg',
+      force: false,
+    }).catch((caught: unknown) => caught);
+
+    // Assert
+    expect(error).toMatchObject({
+      code: 'diagram-not-drawn',
+      message: 'Diagram 1 of Work/Plan.md cannot be drawn, so it cannot be exported: Parse error on line 2',
+    });
+    expect(exitCodeFor('diagram-not-drawn')).toBe(4);
+    expect(written).not.toHaveBeenCalled();
+  });
+
+  it('given an agent device, when diagrams are listed or exported, then it is refused', async () => {
+    // Arrange
+    const { services } = await setup({ holds: 'agent', services: diagramsDrawn().services });
+
+    // Act + Assert
+    await expect(listDiagrams(services, warn, { note: 'Plan' })).rejects.toBeInstanceOf(AgentDeviceRefusedError);
+    await expect(exportDiagram(services, warn, { note: 'Plan', format: 'mmd', force: false })).rejects.toBeInstanceOf(
+      AgentDeviceRefusedError,
+    );
   });
 });
 

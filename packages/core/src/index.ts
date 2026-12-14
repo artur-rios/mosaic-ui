@@ -51,6 +51,7 @@ export * from './notes/entry-names';
 export * from './notes/headings';
 export * from './notes/note-index';
 export * from './notes/links';
+export * from './notes/mermaid-blocks';
 export * from './notes/note-document';
 export * from './notes/notes';
 export * from './notes/vault-scan';

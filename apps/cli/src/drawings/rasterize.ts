@@ -141,3 +141,87 @@ export async function rasterize(
     resvg.free();
   }
 }
+
+/** The fonts a Mermaid diagram's PNG is drawn with (UC-27, UC-70): the CLI's sans-serif and monospace ones. */
+const DIAGRAM_FONTS = {
+  sans: 'Liberation/LiberationSans-Regular.woff2',
+  mono: 'Cascadia/CascadiaCode-Regular.woff2',
+} as const;
+
+/** `var(--name)` or `var(--name, fallback)`, its fallback holding no parenthesis (Pele's never do). */
+const VARIABLE = /var\(\s*(--[\w-]+)\s*(?:,\s*([^()]*?))?\s*\)/gu;
+
+/**
+ * A Mermaid diagram's SVG as resvg can draw it. Its colors and font are CSS custom properties, the theme's set on the
+ * outer element and read by Pele's, which resvg does not resolve: each `var()` is written out as its value, the font
+ * families named as the CLI's fonts name themselves (`sans`, else `mono` for Pele's monospace text). Nothing else
+ * changes.
+ */
+export function diagramForResvg(svg: string, sans: string, mono: string): string {
+  const declared = new Map<string, string>();
+  for (const [, name, value] of svg.matchAll(/(--[\w-]+)\s*:\s*([^;"]*)/gu)) {
+    if (name !== undefined && value !== undefined && !declared.has(name)) {
+      declared.set(name, value.trim());
+    }
+  }
+  const resolve = (text: string, depth = 0): string =>
+    depth > 8
+      ? text
+      : text.replace(VARIABLE, (_whole, name: string, fallback: string | undefined) =>
+          resolve(declared.get(name) ?? fallback ?? '', depth + 1),
+        );
+  const quoted = (family: string) => `'${family}'`;
+  return svg
+    .replace(/\sstyle="([^"]*)"/gu, (_whole, style: string) => {
+      const kept = style
+        .split(';')
+        .filter((declaration) => !declaration.trim().startsWith('--'))
+        .map((declaration) => {
+          const [property = '', ...value] = declaration.split(':');
+          const resolved = resolve(value.join(':'));
+          if (property.trim() === 'font-family') {
+            return `font-family:${quoted(resolved.includes('monospace') ? mono : sans)}`;
+          }
+          return value.length === 0 ? declaration : `${property}:${resolved}`;
+        });
+      return ` style="${kept.join(';').replaceAll('"', "'")}"`;
+    })
+    .replace(/(\s[a-z-]+=")([^"]*var\([^"]*)(")/gu, (_whole, before: string, value: string, after: string) => {
+      const resolved = resolve(value);
+      return before.trim() === 'font-family="'
+        ? `${before}${resolved.includes('monospace') ? mono : sans}${after}`
+        : `${before}${resolved}${after}`;
+    })
+    .replace(/(\sfont-family=")([^"]*)(")/gu, (_whole, before: string, list: string, after: string) =>
+      list.includes('monospace') ? `${before}${mono}${after}` : `${before}${sans}${after}`,
+    );
+}
+
+/** A Mermaid diagram's SVG (UC-27, FR-DG-07) as a PNG at twice its size, its text in the CLI's own fonts. */
+export async function rasterizeDiagram(svg: string, assets: DrawingAssets): Promise<Uint8Array> {
+  await loadResvg(assets);
+  const sansFile = await assets.trueTypeFont(DIAGRAM_FONTS.sans);
+  const monoFile = await assets.trueTypeFont(DIAGRAM_FONTS.mono);
+  const sans = (sansFile === null ? null : trueTypeFamily(sansFile)) ?? 'Liberation Sans';
+  const mono = (monoFile === null ? null : trueTypeFamily(monoFile)) ?? sans;
+  const resvg = new Resvg(diagramForResvg(svg, sans, mono), {
+    fitTo: { mode: 'zoom', value: PNG_SCALE },
+    font: {
+      fontBuffers: [sansFile, monoFile].filter((file) => file !== null),
+      loadSystemFonts: false,
+      defaultFontFamily: sans,
+      sansSerifFamily: sans,
+      monospaceFamily: mono,
+    },
+  });
+  try {
+    const image = resvg.render();
+    try {
+      return image.asPng();
+    } finally {
+      image.free();
+    }
+  } finally {
+    resvg.free();
+  }
+}

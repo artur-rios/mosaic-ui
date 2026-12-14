@@ -783,6 +783,42 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
 
 ## The CLI
 
+`mosaic` is the vault at a terminal, for people and for scripts and agents: what the app does, with every value an
+option and a `--json` result (FR-CL-02). Each release of the app attaches the CLI for Linux and Windows:
+
+| File                                    | Holds                                                                |
+| --------------------------------------- | -------------------------------------------------------------------- |
+| `mosaic-cli-<version>-linux-x64.tar.gz` | `mosaic` and the keychain's add-on `keyring.linux-x64-gnu.node`      |
+| `mosaic-cli-<version>-windows-x64.zip`  | `mosaic.exe` and the keychain's add-on `keyring.win32-x64-msvc.node` |
+
+Extract it into a folder of its own, keep the add-on beside the executable, and put that folder on your `PATH`:
+
+```bash
+mkdir -p ~/.local/lib/mosaic-cli
+tar -xzf mosaic-cli-<version>-linux-x64.tar.gz -C ~/.local/lib/mosaic-cli
+chmod +x ~/.local/lib/mosaic-cli/mosaic
+echo 'export PATH="$HOME/.local/lib/mosaic-cli:$PATH"' >> ~/.profile   # then open a new terminal
+mosaic init
+```
+
+On Windows, extract the zip into a folder such as `%LOCALAPPDATA%\Programs\mosaic-cli` and add that folder to your
+`Path`. `mosaic init` then asks where the data is kept and joins the vault (see below); `mosaic --help` lists every
+command, and `mosaic help <command> <subcommand>` gives one's options, its `--json` shape, its errors and examples.
+
+What the CLI leaves to the app, on purpose: creating a vault on a server account (the app shows the recovery key once
+and asks for it to be written down), approving a pairing and signing in with Google, which need a person at a screen
+(`mosaic device add` and `mosaic sign-in --google` do both at a terminal), drawing on a canvas (`mosaic drawing create`
+makes an empty drawing, `mosaic drawing export` draws one), and the device's own appearance (theme, writing mode, the
+roadmap's place). Renaming a device, setting up two-factor sign-in and showing the recovery key again are in neither
+the app nor the CLI. Not in either yet: syncing through OneDrive (UC-58) and plans and billing (UC-71 to UC-77). Known
+gaps of the CLI:
+
+- A second factor's emailed code can be answered at a terminal only: each sign-in emails a new code and retires the one
+  before, and the CLI keeps no sign-in between commands. Without a terminal, use the authenticator app's code
+  (`--code`) or a recovery code (`--recovery-code`).
+- Diagrams inside a quote or a list are drawn by the app but not found by `mosaic diagram`, which reads the note's
+  top-level ` ```mermaid ` blocks.
+
 ```bash
 mosaic --version
 mosaic --help
@@ -847,6 +883,9 @@ mosaic drawing create Plan --folder Sketches --json
 mosaic drawing list
 mosaic drawing export Sketches/Plan --format png
 mosaic drawing export Sketches/Plan --format svg --output ~/plan.svg --json
+mosaic diagram list Projects/Plan
+mosaic diagram export Projects/Plan --format png
+mosaic diagram export Projects/Plan --number 2 --format mmd --output flow.mmd --json
 mosaic folder create Projects
 mosaic note move Idea Projects --json
 mosaic note rename Projects/Idea Plan
@@ -1245,6 +1284,18 @@ as the CLI holds no CJK font (an SVG keeps the text, in the fonts of whatever sh
 is never replaced without `--force` (exit 2, `output-exists`); a file that is not a valid drawing exits 4
 (`drawing-invalid`) and no drawing at that path exits 2 (`drawing-not-found`), writing nothing. An agent device cannot
 export drawings.
+
+`mosaic diagram list <note>` lists a note's Mermaid diagrams, its ` ```mermaid ` blocks, by number, after one sync
+(`--json`: `{"path","diagrams":[{"number","line","type"}]}`, `line` being its opening fence's and `type` its first
+word). `mosaic diagram export <note> [--number <n>] --format png|svg|mmd [--output <file>] [--force]` writes one on
+this computer (UC-27, FR-DG-07): `mmd` its source as the note holds it, which every Mermaid tool opens; `svg` and `png`
+its image as the app exports it, light, on its background, the PNG at twice its size with its text in the
+executable's own fonts, drawn inside the executable with nothing fetched. `--number` is needed when the note holds
+more than one; `--output` is the note's name, with the diagram's number when it holds several, and the format's
+extension in the working folder without it (`--json`: `{"path","number","format","output","bytes"}`). A diagram the
+renderer cannot draw exits 4 (`diagram-not-drawn`) with its reason; a note without that diagram exits 2
+(`diagram-not-found`), and a file already at the output without `--force` exits 2 (`output-exists`): nothing is written
+in each case. An agent device cannot read diagrams.
 
 `mosaic folder create <path>` makes an empty folder in the vault folder, its parents with it, and syncs once so every
 device has it (`--json`: `{"itemId","path","synced"}`). `mosaic note rename <note> <name>` and

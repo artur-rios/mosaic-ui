@@ -175,6 +175,8 @@ const CODE_EXIT: Readonly<Record<string, number>> = {
   'output-exists': EXIT_CODES.usage,
   'output-unwritable': EXIT_CODES.usage,
   'drawing-invalid': EXIT_CODES.localData,
+  'diagram-not-found': EXIT_CODES.usage,
+  'diagram-not-drawn': EXIT_CODES.localData,
   'history-entry-not-found': EXIT_CODES.usage,
   'history-entry-ambiguous': EXIT_CODES.usage,
   'history-device-not-found': EXIT_CODES.usage,

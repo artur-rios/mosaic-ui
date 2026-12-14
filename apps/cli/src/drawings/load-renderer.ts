@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import * as nodeSea from 'node:sea';
 import { compileFunction } from 'node:vm';
 
-import { SEA_KEYS, type RenderDrawing } from './drawing-assets';
+import { SEA_KEYS, type Renderer } from './drawing-assets';
 import { DrawingExportUnavailableError, type SeaAssets } from './sea-assets';
 
 // `mosaic drawing export`'s renderer (src/drawings/render.ts), loaded by that command alone (UC-27). It brings jsdom,
@@ -36,21 +36,21 @@ function builtinsOnly(filename: string): NodeJS.Require {
   });
 }
 
-/** The renderer the running executable holds. */
-export function loadRenderer(sea: SeaAssets = nodeSea): RenderDrawing {
+/** The renderer the running executable holds: its drawings' and its Mermaid diagrams' images. */
+export function loadRenderer(sea: SeaAssets = nodeSea): Renderer {
   if (!sea.isSea()) {
     throw new DrawingExportUnavailableError();
   }
   const code = new TextDecoder().decode(sea.getAsset(SEA_KEYS.renderer));
   const filename = join(dirname(process.execPath), SEA_KEYS.renderer);
-  const module = { exports: {} as { renderDrawing?: RenderDrawing } };
+  const module = { exports: {} as Partial<Renderer> };
   const run = compileFunction(code, ['exports', 'require', 'module', '__filename', '__dirname'], { filename }) as (
     ...args: [typeof module.exports, NodeJS.Require, typeof module, string, string]
   ) => void;
   run(module.exports, builtinsOnly(filename), module, filename, dirname(filename));
-  const { renderDrawing } = module.exports;
-  if (renderDrawing === undefined) {
+  const { renderDrawing, renderDiagram } = module.exports;
+  if (renderDrawing === undefined || renderDiagram === undefined) {
     throw new DrawingExportUnavailableError();
   }
-  return renderDrawing;
+  return { renderDrawing, renderDiagram };
 }
