@@ -8,6 +8,7 @@ import {
   Milestones,
   MosaicError,
   ProjectNotFoundError,
+  TakenAwayProjectsRecord,
   Projects,
   ProjectViews,
   recordStoreLastViews,
@@ -195,6 +196,8 @@ export function vaultProjectsOver({ engine, items, contentKeys, folder, storage 
     projectWorkItems: joinProjectWorkItems(workItems.project, milestones.project),
     views,
     history,
+    // A project a full device took from this agent device is refused, saying why (UC-60 step 5, FR-CL-12).
+    takenAway: () => new TakenAwayProjectsRecord(() => Promise.resolve(folder.store)).list(),
   });
   // The issues' threads (UC-64): each comment this device's, its writer named from the device list.
   const comments = new Comments({

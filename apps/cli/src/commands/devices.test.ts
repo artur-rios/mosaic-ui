@@ -103,6 +103,7 @@ describe('listDevices', () => {
           client: 'Cli',
           kind: 'Full',
           projects: null,
+          projectNames: null,
           signedInAt: '2026-12-01T10:00:00.000Z',
           lastActiveAt: '2026-12-05T09:30:00.000Z',
           current: true,
