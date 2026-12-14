@@ -16,10 +16,14 @@ import { createStore, type StoreApi } from 'zustand/vanilla';
 
 import type { DeviceIdentity } from '../platform/device';
 import type { MoveBlock, VaultMoveService } from '../platform/vault-move';
+import { remoteFolderProblemText, type RemoteFolderChoice } from './keeping-store';
 import { createRegistrationStore, type RegistrationState } from './registration-store';
 import { createSignInStore, type SignInState } from './sign-in-store';
 
-/** The ways of keeping the data a vault may move to; Dropbox, OneDrive and a folder come later (UC-56 to UC-58). */
+/**
+ * The ways of keeping the data a vault may move to: a folder on this computer only in the Windows and Linux apps
+ * (UC-56); Dropbox and OneDrive come later (UC-57, UC-58).
+ */
 export type MoveTargetChoice = 'server' | 'device' | 'dropbox' | 'onedrive' | 'folder';
 
 /** Where the move is, step by step (UC-55). */
@@ -27,6 +31,8 @@ export type MoveStep =
   | { step: 'closed' }
   /** The target choice. */
   | { step: 'choose'; later: MoveTargetChoice | null }
+  /** Step 1 for a folder on this computer (UC-56): the folder, picked with the system's dialog. */
+  | { step: 'folder'; picking: boolean; problem: string | null }
   /** Step 1: the server's address, checked. */
   | { step: 'address'; checking: boolean; problem: string | null }
   /** Step 1: signing in, or registering with an invitation, on that server. */
@@ -50,6 +56,8 @@ export interface MoveState {
   status: MoveStep;
   /** Why this device does not move the vault now: an agent device, or a locked vault; null when it does. */
   blocked: MoveBlock;
+  /** Whether a folder on this computer is offered as a target (the Windows and Linux apps). */
+  folderOffered: boolean;
   /** A move stopped midway, which goes on from where it was (AF-02): its server; null when none is under way. */
   underWay: string | null;
   /** The sign-in on the server the vault moves to (step 1). */
@@ -61,6 +69,8 @@ export interface MoveState {
   open: () => void;
   choose: (target: MoveTargetChoice) => void;
   checkAddress: (address: string) => Promise<void>;
+  /** Picks the folder to move the vault to (UC-56). */
+  chooseFolder: () => Promise<void>;
   choosePassphrase: (passphrase: string, repeated: string) => Promise<void>;
   recoveryKeyNoted: () => Promise<void>;
   start: () => Promise<void>;
@@ -196,6 +206,7 @@ export function createMoveStore({ move, deviceKeys, device, onDone }: MoveStoreO
     return {
       status: { step: 'closed' },
       blocked: move === null ? 'locked' : null,
+      folderOffered: move?.canMoveToFolder ?? false,
       underWay: null,
       signIn: null,
       registration: null,
@@ -217,12 +228,16 @@ export function createMoveStore({ move, deviceKeys, device, onDone }: MoveStoreO
         if (move === null) {
           return;
         }
-        if (target === 'dropbox' || target === 'onedrive' || target === 'folder') {
+        if (target === 'dropbox' || target === 'onedrive' || (target === 'folder' && !move.canMoveToFolder)) {
           set({ status: { step: 'choose', later: target } });
           return;
         }
+        if (target === 'folder') {
+          set({ status: { step: 'folder', picking: false, problem: null } });
+          return;
+        }
         if (target === 'device') {
-          if (move.from !== 'server') {
+          if (move.from === 'device') {
             set({ status: { step: 'choose', later: null } });
             return;
           }
@@ -265,6 +280,28 @@ export function createMoveStore({ move, deviceKeys, device, onDone }: MoveStoreO
           return;
         }
         accountStores(address);
+      },
+
+      async chooseFolder() {
+        const { status } = get();
+        if (move === null || status.step !== 'folder' || status.picking) {
+          return;
+        }
+        set({ status: { step: 'folder', picking: true, problem: null } });
+        const choice = await move.chooseFolder().catch((): RemoteFolderChoice => ({ kind: 'unusable', folder: null }));
+        switch (choice.kind) {
+          case 'cancelled':
+            set({ status: { step: 'folder', picking: false, problem: null } });
+            return;
+          case 'chosen':
+            // On to step 2, as once signed in to a server: the passphrase from this device, else what the move sends.
+            await signedIn(choice.folder);
+            return;
+          default:
+            set({
+              status: { step: 'folder', picking: false, problem: remoteFolderProblemText(choice.kind, choice.folder) },
+            });
+        }
       },
 
       async choosePassphrase(passphrase, repeated) {

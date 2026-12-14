@@ -8,7 +8,7 @@ import { HistoryPanel } from '../screens/HistoryPanel';
 import { ACCOUNT_PATH, NOTES_PATH, PROJECTS_PATH, SETTINGS_PATH, TRASH_PATH } from '../screens/paths';
 import { SIGN_IN_PATH } from '../screens/SignInScreen';
 import type { CloseAccountState } from '../stores/close-account-store';
-import { vaultOpen, type SessionState } from '../stores/session-store';
+import { hasAccount, vaultOpen, type SessionState } from '../stores/session-store';
 import { parseThemePreference } from '../theme/theme';
 import { useAppContext } from './context';
 import { SignOutButton, SignOutNotices } from './SignOut';
@@ -83,6 +83,8 @@ export function Layout() {
   const choose = useStore(stores.theme, (state) => state.choose);
   const signedIn = useStore(stores.session, (state) => state.signedIn);
   const keptOnDevice = useStore(stores.session, (state) => state.keptOnDevice);
+  const throughFolder = useStore(stores.session, (state) => state.throughFolder);
+  const account = useStore(stores.session, hasAccount);
   const open = useStore(stores.session, vaultOpen);
 
   return (
@@ -105,8 +107,8 @@ export function Layout() {
             <Link to={SETTINGS_PATH} className="shell-settings">
               Settings
             </Link>
-            {/* A vault kept on this device has no account to show or sign out of (UC-54). */}
-            {keptOnDevice ? null : (
+            {/* A vault kept on this device or synced through a folder has no account to show or sign out of. */}
+            {!account ? null : (
               <>
                 <Link to={ACCOUNT_PATH} className="shell-account">
                   Account
@@ -141,7 +143,7 @@ export function Layout() {
         <KeptOnDevice>
           <VaultScanStatus store={stores.vaultScan} />
         </KeptOnDevice>
-      ) : signedIn ? (
+      ) : signedIn || throughFolder ? (
         <SyncStatus store={stores.sync}>
           <VaultScanStatus store={stores.vaultScan} />
         </SyncStatus>

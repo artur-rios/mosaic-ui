@@ -1,4 +1,5 @@
 import {
+  FolderUnreachableError,
   AgentDeviceRefusedError,
   NotSignedInError,
   PassphraseEmptyError,
@@ -11,6 +12,7 @@ import {
   VaultKeysNotKeptError,
   type PreparedVault,
   type VaultCreation,
+  type FolderUnreachableReason,
 } from '@mosaic/core';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
@@ -21,6 +23,8 @@ export type VaultSetupProblem =
   | { kind: 'passphrase-mismatch' }
   /** AF-05: the device cannot reach the server; turning on sync needs a connection. */
   | { kind: 'offline' }
+  /** The folder the vault syncs through cannot be reached (UC-56 AF-03), and why. */
+  | { kind: 'folder-unreachable'; reason: FolderUnreachableReason }
   | { kind: 'agent-device' }
   /** The device's session has ended, or it holds none. */
   | { kind: 'not-signed-in' }
@@ -72,6 +76,9 @@ function problemOf(error: unknown): VaultSetupProblem {
     return { kind: 'passphrase-mismatch' };
   }
   // The server client says an unreachable server with the network's error as the cause; a 5xx has none.
+  if (error instanceof FolderUnreachableError) {
+    return { kind: 'folder-unreachable', reason: error.reason };
+  }
   if (error instanceof RemoteTimeoutError || (error instanceof RemoteUnavailableError && error.cause !== undefined)) {
     return { kind: 'offline' };
   }

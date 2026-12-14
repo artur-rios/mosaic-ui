@@ -916,6 +916,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   script tells a moved vault apart from a refusal.
 - Former devices (UC-55): a vault moved to a server keeps the history entries and comments its old devices signed,
   named "<name> (before the move)".
+- Syncing through a folder on this computer (UC-56): the Windows and Linux apps' first-open question and
+  `mosaic init --keep folder --folder <path>` keep the vault, encrypted, in a folder apart from the vault folder,
+  creating it in an empty folder or joining the one there, with no account. The app watches the folder and the CLI
+  syncs at each command. Writes take a short lock in the folder (stale after 30 seconds, waited for up to about a
+  minute, then the sync fails naming the program holding it); revision files are named `<number>-<128 random bits>`,
+  so an older file put back is refused as a rollback; a folder that is gone, unreadable or no longer holding the vault
+  fails the sync with the reason and deletes nothing here. Devices join with the passphrase or by pairing through the
+  folder, the app and the CLI each adding the other, every device checking the folder's signed device list; the
+  `mosaic device list` and `remove` commands and the app's devices screen work through it. A folder is a move's source and target
+  (`mosaic move --keep folder --folder <path>`, Settings › Where the data is kept), and a device follows a move into
+  a folder. The CLI's exit statuses: 3 (`kept-in-folder`) for a command that needs an account, 2
+  (`remote-folder-overlaps-vault`), 8 (`remote-folder-not-empty`, `remote-device-list-untrusted`) and 6
+  (`remote-folder-locked`).
 
 ### Changed
 

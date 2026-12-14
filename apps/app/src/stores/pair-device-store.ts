@@ -1,4 +1,5 @@
 import {
+  FolderUnreachableError,
   AgentDeviceMustBeCliError,
   PairingAlreadyRequestedError,
   PairingCodeInvalidError,
@@ -13,6 +14,7 @@ import {
   isPairingCode,
   type JoinByPairing,
   type PairingDeviceKind,
+  type FolderUnreachableReason,
 } from '@mosaic/core';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
@@ -37,6 +39,8 @@ export type PairDeviceProblem =
   | { kind: 'too-many-attempts'; retryAfterSeconds: number }
   /** NFR-14: pairing needs a connection. */
   | { kind: 'offline' }
+  /** The folder the vault syncs through cannot be reached (UC-56 AF-03), and why. */
+  | { kind: 'folder-unreachable'; reason: FolderUnreachableReason }
   | { kind: 'unavailable' }
   | { kind: 'no-server' };
 
@@ -91,6 +95,9 @@ function problemOf(error: unknown): PairDeviceProblem {
   }
   if (error instanceof TooManyAttemptsError) {
     return { kind: 'too-many-attempts', retryAfterSeconds: error.retryAfterSeconds };
+  }
+  if (error instanceof FolderUnreachableError) {
+    return { kind: 'folder-unreachable', reason: error.reason };
   }
   if (error instanceof RemoteTimeoutError || (error instanceof RemoteUnavailableError && error.cause !== undefined)) {
     return { kind: 'offline' };

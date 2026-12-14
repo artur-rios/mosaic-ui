@@ -56,6 +56,12 @@ export interface ChangeFeed {
   cursor: string;
   /** Whether more changes follow this page: the next listChanges from `cursor` answers them. Absent: none. */
   more?: boolean;
+  /**
+   * True when `changes` is every item the remote holds, read whole from a remote that was checked to hold the vault
+   * (UC-56: a folder keeps no tombstone): an item a device synced that is not among them was deleted permanently. Absent
+   * otherwise, and on a page that lists only what changed, which says nothing of the items it does not name.
+   */
+  complete?: true;
 }
 
 /**
@@ -221,4 +227,20 @@ export interface Remote {
   recordMove(target: VaultMoveTarget): Promise<VaultMove>;
   /** What the account stores here and the limits it is held to (UC-55 AF-03). */
   storage(): Promise<RemoteStorage>;
+
+  /**
+   * Purges the Trash where no server does it (UC-53 AF-03, FR-TR-07): a folder or a drive deletes every item trashed more
+   * than 30 days before `now`, at most once a day, as a full device syncs. Answers the items purged, or null when the
+   * day's purge already ran. Absent on a server, which purges on its own.
+   */
+  purgeExpiredTrash?(now: Date): Promise<string[] | null>;
+}
+
+/**
+ * A revision's number, which orders an item's revisions (FR-SY-24): a server's revision is its number; a folder's or a
+ * drive's starts with it, before a dash and random hex (UC-56). NaN for any other.
+ */
+export function revisionNumber(revision: string): number {
+  const dash = revision.indexOf('-');
+  return Number(dash === -1 ? revision : revision.slice(0, dash));
 }

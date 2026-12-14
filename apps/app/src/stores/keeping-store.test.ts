@@ -2,7 +2,13 @@ import type { Keeping, ServerCheck } from '@mosaic/core';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { PlatformKind } from '../platform/detect';
-import { createKeepingStore, type VaultFolderChoice, type VaultFolderPicker } from './keeping-store';
+import {
+  createKeepingStore,
+  type RemoteFolderChoice,
+  type RemoteFolderPicker,
+  type VaultFolderChoice,
+  type VaultFolderPicker,
+} from './keeping-store';
 
 const HOSTED = 'https://mosaic-api.example.com';
 
@@ -16,11 +22,18 @@ function picker(overrides: Partial<VaultFolderPicker> = {}): VaultFolderPicker {
   };
 }
 
+function remotePicker(choice: RemoteFolderChoice = { kind: 'chosen', folder: '/home/ada/Sync', contents: 'empty' }) {
+  const choose = vi.fn((): Promise<RemoteFolderChoice> => Promise.resolve(choice));
+  const picker: RemoteFolderPicker = { choose };
+  return { picker, choose };
+}
+
 interface Setup {
   platform?: PlatformKind;
   serverUrl?: string | null;
   check?: (address: string) => Promise<ServerCheck>;
   folders?: VaultFolderPicker | null;
+  remoteFolders?: RemoteFolderPicker | null;
 }
 
 function setup({
@@ -29,6 +42,7 @@ function setup({
   check = (address: string): Promise<ServerCheck> =>
     Promise.resolve({ outcome: 'mosaic', url: address, version: '1.0.0' }),
   folders = null,
+  remoteFolders = null,
 }: Setup = {}) {
   const kept: Keeping[] = [];
   const checkServer = vi.fn(check);
@@ -37,6 +51,7 @@ function setup({
     serverUrl,
     checkServer,
     folders,
+    remoteFolders,
     onKept: (keeping) => kept.push(keeping),
   });
   return { store, kept, checkServer };
@@ -70,7 +85,7 @@ describe('keeping store: the question (UC-54 step 1)', () => {
     expect(store.getState().address).toBe(HOSTED);
   });
 
-  it.each(['folder', 'dropbox', 'onedrive'] as const)(
+  it.each(['dropbox', 'onedrive'] as const)(
     'given %s, which comes later, when picked, then it is not chosen',
     (option) => {
       // Arrange
@@ -290,5 +305,96 @@ describe('keeping store: the vault folder (step 2, AF-02)', () => {
     // Assert
     expect(store.getState().unusableFolder).toBeNull();
     expect(kept).toEqual([{ kind: 'device' }]);
+  });
+});
+
+describe('keeping store: a folder on this computer (UC-56 step 1)', () => {
+  async function atRemoteFolder(remoteFolders: RemoteFolderPicker) {
+    const setupDone = setup({ platform: 'desktop', folders: picker(), remoteFolders });
+    setupDone.store.getState().select('folder');
+    await setupDone.store.getState().submit();
+    await setupDone.store.getState().keepDefaultFolder();
+    return setupDone;
+  }
+
+  it('given the Windows or Linux app, when the folder is answered, then the vault folder comes first, then the folder to sync through', async () => {
+    // Arrange
+    const { store, kept } = setup({ platform: 'desktop', folders: picker(), remoteFolders: remotePicker().picker });
+    store.getState().select('folder');
+    await store.getState().submit();
+
+    // Act
+    await store.getState().keepDefaultFolder();
+
+    // Assert
+    expect(store.getState().step).toBe('remote');
+    expect(kept).toEqual([]);
+  });
+
+  it.each(['empty', 'vault'] as const)(
+    'given a folder that is usable and %s, when chosen, then the vault is kept through it',
+    async (contents) => {
+      // Arrange
+      const { picker: remoteFolders } = remotePicker({ kind: 'chosen', folder: '/home/ada/Sync', contents });
+      const { store, kept } = await atRemoteFolder(remoteFolders);
+
+      // Act
+      await store.getState().chooseRemoteFolder();
+
+      // Assert
+      expect(kept).toEqual([{ kind: 'folder', path: '/home/ada/Sync' }]);
+      expect(store.getState()).toMatchObject({ step: 'kept', remoteContents: contents });
+    },
+  );
+
+  it.each([
+    [{ kind: 'overlaps', folder: '/home/ada/Documents' }, 'overlaps'],
+    [{ kind: 'not-empty', folder: '/home/ada/Downloads' }, 'not-empty'],
+    [{ kind: 'unusable', folder: '/mnt/read-only' }, 'unusable'],
+  ] as const)('given %o, when chosen, then says why and asks for another', async (choice, problem) => {
+    // Arrange
+    const { store, kept } = await atRemoteFolder(remotePicker(choice).picker);
+
+    // Act
+    await store.getState().chooseRemoteFolder();
+
+    // Assert
+    expect(store.getState()).toMatchObject({
+      step: 'remote',
+      remoteProblem: problem,
+      remoteProblemFolder: choice.folder,
+      pickingFolder: false,
+    });
+    expect(kept).toEqual([]);
+  });
+
+  it('given the picker cancelled or failing, when a folder is chosen, then nothing is kept', async () => {
+    // Arrange
+    const choose = vi
+      .fn<() => Promise<RemoteFolderChoice>>()
+      .mockResolvedValueOnce({ kind: 'cancelled' })
+      .mockRejectedValueOnce(new Error('no dialog'));
+    const { store, kept } = await atRemoteFolder({ choose });
+
+    // Act
+    await store.getState().chooseRemoteFolder();
+    const afterCancel = store.getState().remoteProblem;
+    await store.getState().chooseRemoteFolder();
+
+    // Assert
+    expect(afterCancel).toBeNull();
+    expect(store.getState()).toMatchObject({ step: 'remote', remoteProblem: 'unusable', remoteProblemFolder: null });
+    expect(kept).toEqual([]);
+  });
+
+  it('given an app with no folder picker, when the folder is picked, then it is not chosen', () => {
+    // Arrange
+    const { store } = setup({ platform: 'desktop', folders: picker() });
+
+    // Act
+    store.getState().select('folder');
+
+    // Assert
+    expect(store.getState().option).toBeNull();
   });
 });

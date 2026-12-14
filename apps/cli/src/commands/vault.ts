@@ -1,5 +1,6 @@
 import {
   DeviceSessionStore,
+  LocalDeviceStore,
   MosaicError,
   NotSignedInError,
   VaultKeyStore,
@@ -10,6 +11,7 @@ import {
 import { UsageError } from '../output';
 import { requireSecureStorage } from '../platform/secure-storage';
 import { SERVER_URL_OVERRIDE, type Services } from '../services';
+import { keptFolder, openFolder } from './folder';
 import { inboxOnUnlocking } from './project';
 import { deviceSessionsIn } from './session';
 
@@ -61,22 +63,7 @@ export async function unlockVault(
   options: UnlockVaultOptions,
   warn: Warn,
 ): Promise<UnlockVaultReport> {
-  const { sessions: anonymous, vaultRemote } = services;
-  if (anonymous === null || vaultRemote === null) {
-    throw new MosaicError(
-      'no-server',
-      `This CLI has no server to unlock the vault from: set ${SERVER_URL_OVERRIDE} to the server's address.`,
-    );
-  }
-  const storage = requireSecureStorage(await services.chooseSecureStorage(warn));
-  if ((await new DeviceSessionStore(storage).load()) === null) {
-    throw new NotSignedInError();
-  }
-  const sessions = deviceSessionsIn(services, storage, (renewalToken) => anonymous().renewSession(renewalToken));
-  const unlock = new VaultUnlock({
-    remote: () => vaultRemote(sessions),
-    keys: () => Promise.resolve(new VaultKeyStore(storage)),
-  });
+  const unlock = await unlocking(services, warn);
   if (await unlock.holdsKeys()) {
     return { unlocked: true, alreadyUnlocked: true };
   }
@@ -103,6 +90,42 @@ export async function unlockVault(
       warn(error.code, 'This passphrase does not open the vault. Try again.');
     }
   }
+}
+
+/**
+ * The vault's unlocking: from the server this CLI is signed in to, or from the folder it syncs through (UC-56 step 5),
+ * as the device it names itself, which adds itself to the folder's device list at its first sync (UC-10 step 5).
+ */
+async function unlocking(services: Services, warn: Warn): Promise<VaultUnlock> {
+  const folderPath = keptFolder(services.keeping);
+  if (folderPath !== null) {
+    const storage = requireSecureStorage(await services.chooseSecureStorage(warn));
+    const { remote } = openFolder(services, storage, folderPath);
+    return new VaultUnlock({
+      remote: () => remote,
+      keys: async () => {
+        // The identifier this device names itself by in the folder, made before its keys are kept.
+        await new LocalDeviceStore(storage).ensure();
+        return new VaultKeyStore(storage);
+      },
+    });
+  }
+  const { sessions: anonymous, vaultRemote } = services;
+  if (anonymous === null || vaultRemote === null) {
+    throw new MosaicError(
+      'no-server',
+      `This CLI has no server to unlock the vault from: set ${SERVER_URL_OVERRIDE} to the server's address.`,
+    );
+  }
+  const storage = requireSecureStorage(await services.chooseSecureStorage(warn));
+  if ((await new DeviceSessionStore(storage).load()) === null) {
+    throw new NotSignedInError();
+  }
+  const sessions = deviceSessionsIn(services, storage, (renewalToken) => anonymous().renewSession(renewalToken));
+  return new VaultUnlock({
+    remote: () => vaultRemote(sessions),
+    keys: () => Promise.resolve(new VaultKeyStore(storage)),
+  });
 }
 
 async function attempt(unlock: VaultUnlock, passphrase: string): Promise<void> {

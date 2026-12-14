@@ -21,12 +21,13 @@ import {
   type PomodoroSessions,
   type Projects,
 } from '@mosaic/core';
-import { FakeLiveConnection, MemoryRemote, MemorySecureStorage } from '@mosaic/core/testing';
+import { FakeLiveConnection, MemoryRemote, MemorySecureStorage, MemoryVaultStore } from '@mosaic/core/testing';
 import { describe, expect, it, vi } from 'vitest';
 
 import { createAppServices, type AppServices } from '../platform/services';
 import { memoryPlatform } from '../platform/testing/memory-platform';
 import type { EventFormOpen, EventFormValues } from '../stores/event-form-store';
+import { vaultOpen } from '../stores/session-store';
 import { projectsDevice } from '../stores/testing/projects';
 import { createAppContext } from './compose';
 
@@ -1663,5 +1664,70 @@ describe('createAppContext: a vault kept on this device (UC-54)', () => {
 
     // Assert
     expect(context.stores.session.getState().keptOnDevice).toBe(false);
+  });
+});
+
+describe('createAppContext: a vault synced through a folder (UC-56)', () => {
+  function folderServices() {
+    const watchers = new Set<() => void>();
+    const base = createAppServices({
+      version: '0.1.0',
+      buildConfig: {
+        serverUrl: 'https://api.example.com',
+        googleClientId: null,
+        googleDesktopClientId: null,
+        googleDesktopClientSecret: null,
+        dropboxAppKey: null,
+        microsoftClientId: null,
+      },
+      keeping: { kind: 'folder', path: '/home/ada/Sync' },
+      platform: memoryPlatform('desktop', {
+        remoteFolders: {
+          choose: () => Promise.resolve({ kind: 'cancelled' }),
+          open: () => new MemoryVaultStore(),
+          watch: (_, onChange) => {
+            watchers.add(onChange);
+            return Promise.resolve(() => watchers.delete(onChange));
+          },
+        },
+      }),
+    });
+    return { services: base, watchers };
+  }
+
+  it('given the vault kept through a folder, when composed, then the vault is open with no account, sync is shown, and its engine starts watching the folder', async () => {
+    // Arrange
+    const { services: folder, watchers } = folderServices();
+    if (folder.sync === null) {
+      throw new Error('No engine.');
+    }
+    const start = vi.spyOn(folder.sync, 'start').mockReturnValue(undefined);
+
+    // Act
+    const context = createAppContext(folder, { storage, systemPrefersDark: false });
+
+    // Assert
+    expect(context.stores.session.getState()).toMatchObject({
+      signedIn: false,
+      keptOnDevice: false,
+      throughFolder: true,
+    });
+    expect(vaultOpen(context.stores.session.getState())).toBe(true);
+    expect(context.stores.sync.getState().available).toBe(true);
+    expect(start).toHaveBeenCalledOnce();
+    const triggers = start.mock.calls[0]?.[0];
+    const changed = vi.fn();
+    const unsubscribe = triggers?.onRemoteChanged?.(changed);
+    await vi.waitFor(() => {
+      expect(watchers.size).toBe(1);
+    });
+    for (const watcher of watchers) {
+      watcher();
+    }
+    unsubscribe?.();
+    expect(changed).toHaveBeenCalledOnce();
+    await vi.waitFor(() => {
+      expect(watchers.size).toBe(0);
+    });
   });
 });

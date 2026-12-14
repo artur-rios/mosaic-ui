@@ -26,9 +26,11 @@ import {
   KeptOnThisComputerError,
   NoVaultError,
   requireServerKeeping,
+  requireSyncing,
   serverAnswered,
   type InitOptions,
 } from './commands/init';
+import { KeptInFolderError } from './commands/folder';
 import {
   cancelMove,
   followMove,
@@ -305,20 +307,33 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
   program
     .command('init')
     .description(
-      'choose where this CLI keeps your data: on this computer only, or through a Mosaic server; asked at a terminal when --keep is omitted',
+      'choose where this CLI keeps your data: on this computer only, through a folder the Mosaic app here shares, or through a Mosaic server; asked at a terminal when --keep is omitted',
     )
-    .option('--keep <where>', 'device: on this computer only, never synced; server: through a Mosaic server')
+    .option(
+      '--keep <where>',
+      'device: on this computer only, never synced; folder: through a folder on this computer; server: through a Mosaic server',
+    )
     .option('--server <url>', "with --keep server: the server's address (default: the configured server)")
+    .option('--folder <path>', 'with --keep folder: the folder to sync through, outside the vault folder')
+    .option(
+      '--passphrase-stdin',
+      'with --keep folder and an empty folder: read the new vault passphrase from standard input',
+    )
+    .option('--yes', 'with --keep folder and an empty folder: create the vault without asking')
     .addHelpText(
       'after',
       [
         '',
         'Dropbox and OneDrive come later. A server is checked before it is kept: one that does not answer exits 6,',
         'one that is not Mosaic exits 8. Another command run before `mosaic init`, with no vault here, exits 9.',
+        'A folder must be empty, or hold a vault the Mosaic app made there, which is joined next with `mosaic vault',
+        'unlock` or `mosaic pair`. In an empty folder the CLI makes the vault, its passphrase and its recovery key,',
+        'printed once. Through a folder, every command syncs with it first: the CLI watches nothing between commands.',
         '',
         'Examples:',
         '  mosaic init',
         '  mosaic init --keep device',
+        '  mosaic init --keep folder --folder ~/Sync/Mosaic',
         '  mosaic init --json --no-input --keep server --server https://mosaic.example.org',
       ].join('\n'),
     )
@@ -483,7 +498,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     )
     .action(async (options: Omit<PairOptions, 'input'>) => {
       const { input } = program.opts<{ input: boolean }>();
-      requireServerKeeping(services, 'it joins no other vault');
+      requireSyncing(services, 'it joins no other vault');
       const report = await pair(services, { ...options, input }, (code, message) => {
         output.warning(code, message);
       });
@@ -564,10 +579,14 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
   const moving = program
     .command('move')
     .description(
-      'move the vault to another remote: from this computer or a server to a Mosaic server, or from a server to this computer only',
+      'move the vault to another remote: to a Mosaic server, to a folder on this computer, or to this computer only',
     )
-    .option('--keep <where>', 'server: to a Mosaic server; device: to this computer only, never synced')
+    .option(
+      '--keep <where>',
+      'server: to a Mosaic server; folder: to a folder on this computer; device: to this computer only, never synced',
+    )
     .option('--server <url>', "with --keep server: the server's address")
+    .option('--folder <path>', 'with --keep folder: the folder, empty, outside the vault folder')
     .option('--email <email>', "your account's email on that server")
     .option('--password-stdin', 'read the password from standard input (its first line, with --passphrase-stdin)')
     .option(
@@ -582,12 +601,13 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
       [
         '',
         'The vault on the server left is never deleted. Stopped midway, `mosaic move` there again goes on from where it',
-        'was. A vault kept on this computer gets a passphrase and a recovery key, printed once. Dropbox, OneDrive and a',
-        'folder come later. The account there already holding a vault exits 8; an agent device cannot move the vault.',
+        'was. A vault kept on this computer gets a passphrase and a recovery key, printed once. Dropbox and OneDrive',
+        'come later. The account or the folder there already holding a vault exits 8; an agent device cannot move it.',
         '',
         'Examples:',
         '  mosaic move --keep server --server https://mosaic.example.org --email me@example.org',
         '  printf "%s\\n" "$PASSWORD" | mosaic move --json --no-input --yes --keep server --server https://mosaic.example.org --email me@example.org --password-stdin',
+        '  mosaic move --keep folder --folder ~/Sync/Mosaic --yes',
         '  mosaic move --keep device --yes',
       ].join('\n'),
     )
@@ -4082,6 +4102,9 @@ function withoutVault(error: unknown, services: Services): unknown {
   }
   if (services.keeping === null) {
     return new NoVaultError();
+  }
+  if (services.keeping.kind === 'folder') {
+    return new KeptInFolderError('there is no account');
   }
   return services.keeping.kind === 'device' ? new KeptOnThisComputerError('there is no account') : error;
 }

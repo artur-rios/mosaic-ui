@@ -186,3 +186,37 @@ export class VaultMovedElsewhereError extends MosaicError {
     this.move = move;
   }
 }
+
+/**
+ * Why a folder remote cannot be reached (UC-56 AF-03): the folder is gone (deleted, moved, a drive no longer mounted), it
+ * cannot be read, it is no longer permitted, or it no longer holds the vault (an empty mount point).
+ */
+export type FolderUnreachableReason = 'missing' | 'unreadable' | 'no-permission' | 'no-vault';
+
+/**
+ * A folder remote that cannot be reached (UC-56 AF-03): unavailable, as an offline server is, so the changes wait; the
+ * sync state says why, and nothing of the folder is read as deleted.
+ */
+export class FolderUnreachableError extends RemoteUnavailableError {
+  readonly reason: FolderUnreachableReason;
+
+  constructor(reason: FolderUnreachableReason, options?: ErrorOptions) {
+    super(options);
+    this.reason = reason;
+    this.message = folderUnreachableText(reason);
+  }
+}
+
+/** What the User reads of a folder remote that cannot be reached. */
+export function folderUnreachableText(reason: FolderUnreachableReason): string {
+  switch (reason) {
+    case 'missing':
+      return 'The remote folder is gone: it was moved or deleted, or its drive is not mounted.';
+    case 'unreadable':
+      return 'The remote folder cannot be read.';
+    case 'no-permission':
+      return 'Mosaic is no longer allowed to read the remote folder.';
+    case 'no-vault':
+      return 'The remote folder no longer holds the vault: is its drive mounted?';
+  }
+}

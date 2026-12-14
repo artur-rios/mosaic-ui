@@ -33,16 +33,30 @@ describe('parseKeeping', () => {
     expect(parsed).toEqual({ kind: 'server', url: 'https://mosaic.example.com' });
   });
 
-  it.each([null, '', 'not json', '{"kind":"folder"}', '{"kind":"server"}', '{"kind":"server","url":""}', '[]'])(
-    'given %j, when parsed, then answers null: the question is asked',
-    (stored) => {
-      // Act
-      const parsed = parseKeeping(stored);
+  it('given a folder answer serialized, when parsed, then answers it with its path (UC-56)', () => {
+    // Act
+    const parsed = parseKeeping(serializeKeeping({ kind: 'folder', path: '/home/ada/Sync/Mosaic' }));
 
-      // Assert
-      expect(parsed).toBeNull();
-    },
-  );
+    // Assert
+    expect(parsed).toEqual({ kind: 'folder', path: '/home/ada/Sync/Mosaic' });
+  });
+
+  it.each([
+    null,
+    '',
+    'not json',
+    '{"kind":"folder"}',
+    '{"kind":"folder","path":" "}',
+    '{"kind":"server"}',
+    '{"kind":"server","url":""}',
+    '[]',
+  ])('given %j, when parsed, then answers null: the question is asked', (stored) => {
+    // Act
+    const parsed = parseKeeping(stored);
+
+    // Assert
+    expect(parsed).toBeNull();
+  });
 });
 
 describe('keepingOfExistingInstall', () => {

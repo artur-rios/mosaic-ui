@@ -2,9 +2,11 @@ import {
   AgentKeyStore,
   DeviceSessionStore,
   JoinByPairing,
+  LocalDeviceStore,
   loadOrCreateDeviceKeys,
   MosaicError,
   normalizePairingCode,
+  NotSignedInError,
   VaultKeyStore,
   type PairingDeviceKind,
 } from '@mosaic/core';
@@ -12,6 +14,7 @@ import {
 import { UsageError } from '../output';
 import { requireSecureStorage } from '../platform/secure-storage';
 import { SERVER_URL_OVERRIDE, type Services } from '../services';
+import { keptFolder, openFolder } from './folder';
 import { inboxOnUnlocking } from './project';
 
 /** `mosaic pair`'s options, as commander parses them. */
@@ -27,7 +30,8 @@ export interface PairOptions {
 /** `mosaic pair --json`'s shape: kept within a major version (NFR-24). Nothing secret is in it. */
 export interface PairReport {
   paired: true;
-  accountId: string;
+  /** The account joined; null through a folder (UC-56), which has none. */
+  accountId: string | null;
   deviceId: string;
   deviceKind: PairingDeviceKind;
   /** An agent device's projects' content key identifiers, whose keys it holds; empty for a full device. */
@@ -65,7 +69,8 @@ function until(expiresAt: Date): string {
  */
 export async function pair(services: Services, options: PairOptions, warn: Warn): Promise<PairReport> {
   const { pairingGuest, pairedRemote, terminal } = services;
-  if (pairingGuest === null || pairedRemote === null) {
+  const folderPath = keptFolder(services.keeping);
+  if (folderPath === null && (pairingGuest === null || pairedRemote === null)) {
     throw new MosaicError(
       'no-server',
       `This CLI has no server to pair through: set ${SERVER_URL_OVERRIDE} to the server's address.`,
@@ -89,11 +94,36 @@ export async function pair(services: Services, options: PairOptions, warn: Warn)
   if ((await sessions.load()) !== null) {
     throw new AlreadySignedInError();
   }
+  // Through a folder (UC-56 step 5), the pairing is files there, and this device makes its own identifier.
+  const folder = folderPath === null ? null : openFolder(services, storage, folderPath);
+  if (folder !== null && (await new LocalDeviceStore(storage).load()) !== null) {
+    throw new MosaicError(
+      'already-paired',
+      'This CLI is already a device of the vault in this folder: it does not pair again.',
+    );
+  }
   const joining = new JoinByPairing({
-    guest: pairingGuest,
+    guest: () => {
+      if (folder !== null) {
+        return folder.pairing;
+      }
+      if (pairingGuest === null) {
+        throw new NotSignedInError();
+      }
+      return pairingGuest();
+    },
     deviceKeys: () => loadOrCreateDeviceKeys(storage),
     saveSession: (session) => sessions.save(session),
-    remoteFor: pairedRemote,
+    saveDeviceId: (deviceId) => new LocalDeviceStore(storage).keep(deviceId),
+    remoteFor: (session) => {
+      if (folder !== null) {
+        return folder.remote;
+      }
+      if (session === null || pairedRemote === null) {
+        throw new NotSignedInError();
+      }
+      return pairedRemote(session);
+    },
     vaultKeys: () => Promise.resolve(new VaultKeyStore(storage)),
     agentKeys: () => Promise.resolve(new AgentKeyStore(storage)),
     wait: services.wait,
@@ -122,5 +152,8 @@ export function formatPair(report: PairReport): string {
     report.deviceKind === 'Full'
       ? "as a full device. It holds the vault's keys, so it does not ask for the passphrase."
       : `as an agent device with the keys of ${String(report.contentKeyIds.length)} projects.`;
+  if (report.accountId === null) {
+    return `Paired: this device is ${report.deviceId} in the vault synced through this folder, ${as}\nRun \`mosaic sync\`.`;
+  }
   return `Paired: this device is ${report.deviceId} in account ${report.accountId}, ${as}\nSyncing the vault's items is not available in this version yet.`;
 }

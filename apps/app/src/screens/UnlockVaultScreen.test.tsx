@@ -106,7 +106,7 @@ describe('UnlockVaultScreen', () => {
     expect(screen.getByText('Enter the vault passphrase.')).toBeTruthy();
   });
 
-  it.each<[VaultUnlockProblem['kind'], RegExp]>([
+  it.each<[Exclude<VaultUnlockProblem, { kind: 'folder-unreachable' }>['kind'], RegExp]>([
     ['offline', /^Unlocking the vault on this device the first time needs a connection to the server/u],
     ['agent-device', /^An agent device cannot unlock the vault/u],
     ['not-signed-in', /^This device is not signed in/u],
@@ -121,6 +121,16 @@ describe('UnlockVaultScreen', () => {
     // Assert
     expect(screen.getByRole('alert').textContent).toMatch(said);
     expect(screen.getByLabelText('Vault passphrase').getAttribute('aria-invalid')).toBeNull();
+  });
+
+  it('given the folder the vault syncs through unmounted, when shown, then says so (UC-56 AF-03)', () => {
+    // Act
+    show({ state: 'entering', problem: { kind: 'folder-unreachable', reason: 'missing' } });
+
+    // Assert
+    expect(screen.getByRole('alert').textContent).toBe(
+      'The remote folder is gone: it was moved or deleted, or its drive is not mounted.',
+    );
   });
 
   it('given the account has no vault, when shown, then links to creating it', async () => {

@@ -3,7 +3,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { appDataDir, documentDir, homeDir } from '@tauri-apps/api/path';
 import { save } from '@tauri-apps/plugin-dialog';
-import { exists, lstat, mkdir, open, readDir, readFile, remove, rename, writeFile } from '@tauri-apps/plugin-fs';
+import { exists, lstat, mkdir, open, readDir, readFile, remove, rename, watch, writeFile } from '@tauri-apps/plugin-fs';
 import { fetch } from '@tauri-apps/plugin-http';
 import {
   cancel,
@@ -16,6 +16,9 @@ import { check } from '@tauri-apps/plugin-updater';
 
 import type { PreferenceStorage } from '../../stores/theme-store';
 import type { TauriModules } from './tauri-platform';
+
+/** How long the folder remote's watcher gathers changes before it tells of them, in milliseconds. */
+const REMOTE_WATCH_DELAY_MS = 1000;
 
 export function loadTauriModules(preferences: PreferenceStorage): TauriModules {
   return {
@@ -62,6 +65,8 @@ export function loadTauriModules(preferences: PreferenceStorage): TauriModules {
     saveDialog: (options) => save(options),
     // The place the save dialog answered, which it let the page write (the fs plugin's scope): replaced, as the User chose.
     writeChosenFile: (path, data) => writeFile(path, data),
+    // The folder the vault syncs through (UC-56), watched with what is in it; the changes of a second go as one.
+    watch: (path, onChange) => watch(path, onChange, { recursive: true, delayMs: REMOTE_WATCH_DELAY_MS }),
     preferences,
   };
 }

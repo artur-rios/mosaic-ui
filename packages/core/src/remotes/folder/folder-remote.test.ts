@@ -6,7 +6,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { NodeVaultStore } from '../../node/node-vault-store';
 import { MemoryVaultStore } from '../../testing/memory-vault-store';
 import { describeRemoteContract } from '../../testing/remote-contract';
-import { NotAvailableYetError } from '../../errors';
 import { RemoteBadResponseError, RemoteUnavailableError } from '../errors';
 import type { ItemUpload } from '../remote';
 import { encodeItemFile } from './folder-files';
@@ -48,27 +47,7 @@ describe('FolderRemote', () => {
     expect(remote.kind).toBe('folder');
   });
 
-  it.each([
-    ['listed', (remote: FolderRemote) => remote.listDevices()],
-    ['removed', (remote: FolderRemote) => remote.removeDevice()],
-  ])(
-    'given a folder vault, when its devices are %s, then it is not available until its signed device list (UC-56)',
-    async (_case, act) => {
-      // Arrange
-      const remote = new FolderRemote(new MemoryVaultStore());
-
-      // Act
-      const attempt = act(remote);
-
-      // Assert
-      await expect(attempt).rejects.toBeInstanceOf(NotAvailableYetError);
-      await expect(attempt).rejects.toThrow(
-        "Managing a folder vault's devices is not available yet: it comes with UC-56.",
-      );
-    },
-  );
-
-  it('given uploads, when stored, then each revision is a file under a random name, the older one removed', async () => {
+  it('given uploads, when stored, then each revision is a file under its number and a random name, the older one removed', async () => {
     // Arrange
     const files = new MemoryVaultStore();
     const remote = new FolderRemote(files);
@@ -80,7 +59,8 @@ describe('FolderRemote', () => {
     // Assert
     const paths = (await files.list()).map((entry) => entry.path);
     expect(paths).toEqual([`items/${second}`]);
-    expect(second).toMatch(/^[0-9a-f]{32}$/u);
+    expect(first).toMatch(/^1-[0-9a-f]{32}$/u);
+    expect(second).toMatch(/^2-[0-9a-f]{32}$/u);
     expect(paths.join()).not.toContain(upload.itemId);
   });
 
@@ -89,7 +69,7 @@ describe('FolderRemote', () => {
     const files = new MemoryVaultStore();
     const remote = new FolderRemote(files);
     const first = await remote.putItem(upload);
-    const second = '00000000000000000000000000000002';
+    const second = '2-00000000000000000000000000000002';
     await files.write(
       `items/${second}`,
       encodeItemFile({ ...upload, baseRevision: first, content: new Uint8Array([9]) }),
@@ -110,12 +90,12 @@ describe('FolderRemote', () => {
     const files = new MemoryVaultStore({ now: () => now });
     const remote = new FolderRemote(files);
     await files.write(
-      'items/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+      'items/1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
       encodeItemFile({ ...upload, content: new Uint8Array([1]) }),
     );
     now = new Date('2027-01-14T10:00:00Z');
     await files.write(
-      'items/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      'items/1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
       encodeItemFile({ ...upload, content: new Uint8Array([2]) }),
     );
 
@@ -123,14 +103,14 @@ describe('FolderRemote', () => {
     const current = await remote.getItem(upload.itemId);
 
     // Assert
-    expect(current?.revision).toBe('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
+    expect(current?.revision).toBe('1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
   });
 
   it('given a broken item file, when the items are read, then fails as a bad response', async () => {
     // Arrange
     const files = new MemoryVaultStore();
     const remote = new FolderRemote(files);
-    await files.write('items/cccccccccccccccccccccccccccccccc', new Uint8Array([1, 2]));
+    await files.write('items/1-cccccccccccccccccccccccccccccccc', new Uint8Array([1, 2]));
 
     // Act
     const act = remote.listChanges(null);
@@ -239,7 +219,7 @@ describe('FolderRemote purging the Trash (UC-53 AF-03, FR-TR-07)', () => {
     const remote = new FolderRemote(files);
     const first = await stored(remote, 1, ago(31));
     await files.write(
-      'items/00000000000000000000000000000002',
+      'items/2-00000000000000000000000000000002',
       encodeItemFile({ ...upload, itemId: id(1), baseRevision: first, trashedAt: ago(31) }),
     );
 

@@ -5,18 +5,26 @@ import { VaultKeyStore } from '../vault/vault-keys';
 import { LocalDeviceStore } from './device-vault';
 
 /**
- * How this device keeps the vault (UC-54, FR-RM-01): on this device only, never synced and unencrypted (FR-VK-23), or
- * through a Mosaic server at an address. A folder, Dropbox and OneDrive are asked about but not chosen yet: UC-56 to
- * UC-58 bring them. A setting of the device, never synced; changing it is UC-55's.
+ * How this device keeps the vault (UC-54, FR-RM-01): on this device only, never synced and unencrypted (FR-VK-23),
+ * through a Mosaic server at an address, or through a folder on the computer that the desktop app and the CLI share
+ * (UC-56), at its absolute path. Dropbox and OneDrive are asked about but not chosen yet: UC-57 and UC-58 bring them. A
+ * setting of the device, never synced; changing it is UC-55's.
  */
-export type Keeping = { kind: 'device' } | { kind: 'server'; url: string };
+export type Keeping = { kind: 'device' } | { kind: 'server'; url: string } | { kind: 'folder'; path: string };
 
 /** The name the answer is kept under among the device's settings. */
 export const KEEPING_SETTING = 'mosaic.keeping';
 
 /** The answer as it is kept. */
 export function serializeKeeping(keeping: Keeping): string {
-  return JSON.stringify(keeping.kind === 'device' ? { kind: 'device' } : { kind: 'server', url: keeping.url });
+  switch (keeping.kind) {
+    case 'device':
+      return JSON.stringify({ kind: 'device' });
+    case 'server':
+      return JSON.stringify({ kind: 'server', url: keeping.url });
+    case 'folder':
+      return JSON.stringify({ kind: 'folder', path: keeping.path });
+  }
 }
 
 /** The answer kept as `stored`; null when there is none, or none this version can read, so the question is asked. */
@@ -33,12 +41,15 @@ export function parseKeeping(stored: string | null): Keeping | null {
   if (typeof value !== 'object' || value === null) {
     return null;
   }
-  const { kind, url } = value as { kind?: unknown; url?: unknown };
+  const { kind, url, path } = value as { kind?: unknown; url?: unknown; path?: unknown };
   if (kind === 'device') {
     return { kind: 'device' };
   }
   if (kind === 'server' && typeof url === 'string' && url.trim() !== '') {
     return { kind: 'server', url };
+  }
+  if (kind === 'folder' && typeof path === 'string' && path.trim() !== '') {
+    return { kind: 'folder', path };
   }
   return null;
 }

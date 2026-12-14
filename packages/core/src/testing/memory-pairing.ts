@@ -242,7 +242,7 @@ export class MemoryPairing implements PairingHost, PairingGuest {
       pairing.status = 'Claimed';
       pairing.claimToken = null;
       pairing.sealedKeys = null;
-      return { status: 'Claimed', session, deviceKind: pairing.deviceKind, sealedKeys };
+      return { status: 'Claimed', session, deviceId: session.deviceId, deviceKind: pairing.deviceKind, sealedKeys };
     });
   }
 

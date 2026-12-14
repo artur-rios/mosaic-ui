@@ -14,11 +14,14 @@ import {
   RemoteTimeoutError,
   RemoteUnauthorizedError,
   RemoteUnavailableError,
+  FolderUnreachableError,
+  type FolderUnreachableReason,
   SubscriptionRequiredError,
   VaultMovedError,
 } from '../remotes/errors';
+import { FolderLockedError } from '../remotes/folder/folder-lock';
 import type { LiveConnection, Unsubscribe } from '../remotes/live-connection';
-import type { ItemRevision, Remote, VaultMove } from '../remotes/remote';
+import { revisionNumber, type ItemRevision, type Remote, type VaultMove } from '../remotes/remote';
 import { randomUuid } from '../vault/content-keys';
 import { conflictCopyDate, conflictCopyPath } from '../notes/conflict-copies';
 import { isDraftIssue, issueCounterOf, takeIssueNumber, withNextNumber } from '../projects/issue-numbers';
@@ -105,7 +108,7 @@ export type SyncStatus = 'idle' | 'synced' | 'syncing' | 'offline' | 'failing' |
  * Why sync fails: an item's upload refused, the session found ended, or an answer from the remote this version does not
  * understand (`unexpected`), which a retry or an update may cure.
  */
-export type SyncFailureReason = UploadFailure | 'signed-out' | 'unexpected';
+export type SyncFailureReason = UploadFailure | 'signed-out' | 'unexpected' | 'folder-unreachable' | 'folder-locked';
 
 export interface SyncFailure {
   reason: SyncFailureReason;
@@ -116,6 +119,10 @@ export interface SyncFailure {
   itemBytes?: number | null;
   /** Whether the server takes payments, so the app offers its plans (UC-72, UC-73). */
   paymentsEnabled?: boolean;
+  /** Why a folder remote cannot be reached (UC-56 AF-03), with `folder-unreachable`. */
+  folder?: FolderUnreachableReason;
+  /** The program holding a folder remote's lock (UC-56 AF-02), with `folder-locked`. */
+  holder?: string;
 }
 
 export interface SyncState {
@@ -339,9 +346,9 @@ function isRollback(revision: ItemRevision, local: LocalItem | null): boolean {
   if (local?.revision === null || local?.revision === undefined) {
     return false;
   }
-  const held = Number(local.revision);
-  const base = revision.baseRevision === null ? null : Number(revision.baseRevision);
-  return !(Number(revision.revision) > held) || base === null || !(base >= held);
+  const held = revisionNumber(local.revision);
+  const base = revision.baseRevision === null ? null : revisionNumber(revision.baseRevision);
+  return !(revisionNumber(revision.revision) > held) || base === null || !(base >= held);
 }
 
 export interface SyncEngineOptions {
@@ -382,6 +389,11 @@ export interface SyncTriggers {
   live?: LiveConnection | null;
   /** Registers a handler for the network coming back (the browser's `online` event); answers what unregisters it. */
   onOnline?: (handler: () => void) => Unsubscribe;
+  /**
+   * Registers a handler for the remote changing under the device: a folder remote's watcher (UC-56), which has no live
+   * connection to announce other programs' changes; answers what unregisters it.
+   */
+  onRemoteChanged?: (handler: () => void) => Unsubscribe;
 }
 
 export const DEFAULT_SYNC_RETRY_MS = 30_000;
@@ -412,6 +424,11 @@ function isSignedOut(error: unknown): boolean {
 
 function isOffline(error: unknown): boolean {
   return error instanceof RemoteUnavailableError || error instanceof RemoteTimeoutError;
+}
+
+/** A folder remote that cannot be reached or stays locked (UC-56 AF-02, AF-03): failing with why, the changes queued. */
+function isFolderFailure(error: unknown): error is FolderUnreachableError | FolderLockedError {
+  return error instanceof FolderUnreachableError || error instanceof FolderLockedError;
 }
 
 /** `item` with the change time `revisedAt` (UC-38), or with none when it is unknown. */
@@ -1039,7 +1056,7 @@ export class SyncEngine {
       return;
     }
     this.started = true;
-    const { live, onOnline } = triggers;
+    const { live, onOnline, onRemoteChanged } = triggers;
     if (live !== undefined && live !== null) {
       this.triggers.push(
         live.on('ItemsChanged', () => {
@@ -1059,6 +1076,13 @@ export class SyncEngine {
     if (onOnline !== undefined) {
       this.triggers.push(
         onOnline(() => {
+          this.syncSoon();
+        }),
+      );
+    }
+    if (onRemoteChanged !== undefined) {
+      this.triggers.push(
+        onRemoteChanged(() => {
           this.syncSoon();
         }),
       );
@@ -1168,6 +1192,12 @@ export class SyncEngine {
 
   private readonly fullSync = async (ring: ContentKeyRing, device: SigningDevice): Promise<Work> => {
     const work = nothing();
+    // Where no server purges the Trash (a folder or a drive), a full device does, at most once a day, before it reads
+    // the feed, which then no longer lists what went (UC-53 AF-03, FR-TR-07). An agent device never does (§7).
+    const remote = this.options.remote();
+    if (ring.personalKeyId !== null && remote.purgeExpiredTrash !== undefined) {
+      await remote.purgeExpiredTrash(this.clock.now());
+    }
     await this.pullWith(ring, work);
     await this.pushWith(ring, device, work);
     await this.pullRestored(ring, work);
@@ -1251,7 +1281,13 @@ export class SyncEngine {
         });
         return { ...done, pending: state.pending, state };
       }
-      if (error instanceof Offline || isOffline(error)) {
+      if (error instanceof FolderUnreachableError) {
+        status = 'failing';
+        failed = { reason: 'folder-unreachable', folder: error.reason };
+      } else if (error instanceof FolderLockedError) {
+        status = 'failing';
+        failed = { reason: 'folder-locked', holder: error.holder };
+      } else if (error instanceof Offline || isOffline(error)) {
         status = 'offline';
       } else if (isSignedOut(error)) {
         status = 'failing';
@@ -1310,6 +1346,11 @@ export class SyncEngine {
     const deferred: string[] = [];
     for (;;) {
       const feed = await remote.listChanges(cursor);
+      if (feed.complete === true) {
+        // Every item the remote holds, read whole (UC-56: a folder keeps no tombstone): what this device synced and it
+        // no longer lists was deleted permanently there, by another device or the purge.
+        await this.removeUnlisted(new Set(feed.changes.map((change) => change.itemId)));
+      }
       for (const change of feed.changes) {
         const local = await items.get(change.itemId);
         if (change.deleted === true) {
@@ -2089,6 +2130,9 @@ export class SyncEngine {
           // Another device took this number first (AF-03): the counter is read again.
           continue;
         }
+        if (isFolderFailure(error)) {
+          throw error;
+        }
         if (isOffline(error)) {
           throw new Offline();
         }
@@ -2228,6 +2272,19 @@ export class SyncEngine {
    * item stays deleted. Without such a change, the item goes, and any other change of it waiting is dropped. The
    * listeners hear either, so an editor holding it closes, or follows the kept item.
    */
+  /**
+   * Removes, as deleted permanently, every item this device synced that `listed`, a remote's whole listing, does not
+   * name; an item never uploaded stays, and one changed here since comes back as a new item (FR-SY-28).
+   */
+  private async removeUnlisted(listed: ReadonlySet<string>): Promise<void> {
+    const items = await this.options.items();
+    for (const state of await items.states()) {
+      if (state.revision !== null && !listed.has(state.itemId)) {
+        await this.removeDeleted(state.itemId);
+      }
+    }
+  }
+
   private async removeDeleted(itemId: string): Promise<void> {
     const items = await this.options.items();
     const { removed, kept } = await this.locked(itemId, async () => {
@@ -2366,6 +2423,9 @@ export class SyncEngine {
   }
 
   private async refused(local: LocalItem, error: unknown): Promise<'next' | 'stop'> {
+    if (isFolderFailure(error)) {
+      throw error;
+    }
     if (isOffline(error)) {
       throw new Offline();
     }

@@ -3,6 +3,7 @@ import { createStore, type StoreApi } from 'zustand/vanilla';
 
 import type { DeviceIdentity } from '../platform/device';
 import type { FollowOutcome, MovedVaultService } from '../platform/vault-move';
+import { remoteFolderProblemText } from './keeping-store';
 import { createSignInStore, type SignInState } from './sign-in-store';
 import type { SyncStoreState } from './sync-store';
 
@@ -27,6 +28,10 @@ export interface MovedVaultState {
   status: MovedVaultStatus;
   /** Signing in to the new server (step 5). */
   signIn: StoreApi<SignInState> | null;
+  /** Whether this app follows a move to a folder on this computer, by choosing it (UC-56): Windows and Linux. */
+  canFollowToFolder: boolean;
+  /** Picks the folder the vault was moved to, and follows it there (UC-56). */
+  followToFolder: () => Promise<void>;
   load: () => Promise<void>;
   /** Takes the move the sync found (step 5). */
   found: (move: VaultMove) => void;
@@ -106,7 +111,38 @@ export function createMovedVaultStore({
       agent: false,
       status: { state: 'idle' },
       signIn: null,
+      canFollowToFolder: follow?.canFollowToFolder ?? false,
       found,
+
+      async followToFolder() {
+        const move = get().moved;
+        if (follow === null || move?.kind !== 'Folder' || move.address === null || get().status.state === 'busy') {
+          return;
+        }
+        const path = move.address;
+        set({ status: { state: 'busy' } });
+        try {
+          const choice = await follow.chooseFolder();
+          if (choice.kind === 'cancelled') {
+            set({ status: { state: 'idle' } });
+            return;
+          }
+          if (choice.kind !== 'chosen') {
+            set({ status: { state: 'failed', problem: remoteFolderProblemText(choice.kind, choice.folder) } });
+            return;
+          }
+          if (choice.folder !== path || choice.contents !== 'vault') {
+            set({
+              status: { state: 'failed', problem: `That is not the folder the vault was moved to: choose ${path}.` },
+            });
+            return;
+          }
+          const outcome = await follow.joinFolder(path);
+          onFollowed({ kind: 'folder', path }, outcome);
+        } catch (error) {
+          set({ status: { state: 'failed', problem: problemOf(error) } });
+        }
+      },
 
       async load() {
         if (follow === null) {

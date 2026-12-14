@@ -34,6 +34,11 @@ export interface VaultStore {
   /** Removes the file; answers whether there was one. A folder is not a file: it answers false and stays. */
   delete(path: string): Promise<boolean>;
   /**
+   * Creates the file only when nothing is at `path`, in one step no other program can come between (UC-56: a folder
+   * remote's lock); answers false, changing nothing, when a file is already there. A store without it holds no lock.
+   */
+  create?(path: string, content: Uint8Array): Promise<boolean>;
+  /**
    * Moves a file, creating the destination's folders. VaultFileNotFoundError when there is no file at `from`,
    * VaultPathTakenError when `to` is taken; neither changes anything.
    */

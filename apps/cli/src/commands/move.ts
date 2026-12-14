@@ -35,6 +35,7 @@ import { requireSecureStorage } from '../platform/secure-storage';
 import type { OtherServer, Services } from '../services';
 import { forgetAccount } from './account-data';
 import { NoVaultError } from './keeping';
+import { checkFolder, openFolder } from './folder';
 import { scanVault } from './vault-scan';
 import { answerChallenge, cliDevice, passwordFrom, type SignInOptions } from './sign-in';
 import { openDeviceSync, openingSync, openSync, type OpenedSync } from './sync';
@@ -46,10 +47,12 @@ export const MOVE_SESSION_SECRET = 'mosaic.move-session';
 
 /** `mosaic move`'s options, as commander parses them. */
 export interface MoveOptions {
-  /** Where to keep the data now: `device` or `server`. */
+  /** Where to keep the data now: `device`, `folder` or `server`. */
   keep?: string;
   /** With `--keep server`: the server's address. */
   server?: string;
+  /** With `--keep folder`: the folder on this computer (UC-56). */
+  folder?: string;
   email?: string;
   /** Read the password from standard input; with --passphrase-stdin too, the password is its first line. */
   passwordStdin?: boolean;
@@ -75,7 +78,7 @@ export interface MoveReport {
 
 /** `mosaic move status --json`'s shape: the move under way on this computer, and the move found on the server left. */
 export interface MoveStatusReport {
-  underWay: { address: string | null; from: 'device' | 'server'; uploaded: number } | null;
+  underWay: { address: string | null; from: 'device' | 'server' | 'folder'; uploaded: number } | null;
   moved: VaultMove | null;
 }
 
@@ -98,18 +101,18 @@ export interface FollowReport {
   outcome: 'joined' | 'signed-in' | 'kept-copy' | 'removed';
 }
 
-const LATER: Readonly<Record<string, string>> = { dropbox: 'Dropbox', onedrive: 'OneDrive', folder: 'A folder' };
+const LATER: Readonly<Record<string, string>> = { dropbox: 'Dropbox', onedrive: 'OneDrive' };
 
-function kindOf(keep: string | undefined): 'device' | 'server' {
+function kindOf(keep: string | undefined): 'device' | 'server' | 'folder' {
   const kind = keep?.trim().toLowerCase() ?? '';
-  if (kind === 'device' || kind === 'server') {
+  if (kind === 'device' || kind === 'server' || kind === 'folder') {
     return kind;
   }
   const later = LATER[kind];
   if (later !== undefined) {
     throw new MosaicError('not-available-yet', `Moving the vault to ${later} comes later.`);
   }
-  throw new UsageError('Where to move the vault is missing: pass --keep device or --keep server.');
+  throw new UsageError('Where to move the vault is missing: pass --keep device, --keep folder or --keep server.');
 }
 
 function stripped(address: string): string {
@@ -223,9 +226,17 @@ async function endOwnSession(services: Services, storage: SecureStorage): Promis
     .catch(() => undefined);
 }
 
-/** Where the vault is now: this computer alone, or the server this CLI is signed in to. */
+/** Where the vault is now: this computer alone, the server this CLI is signed in to, or a folder (UC-56). */
 function sourceOf(services: Services, opened: OpenedSync, deviceId: string | null): MoveSource {
   const keeping = services.keeping;
+  if (keeping?.kind === 'folder') {
+    return {
+      kind: 'folder',
+      address: keeping.path,
+      remote: openFolder(services, opened.storage, keeping.path).remote,
+      end: () => Promise.resolve(),
+    };
+  }
   if (keeping?.kind === 'server') {
     const { sessions } = opened;
     const { vaultRemote } = services;
@@ -258,6 +269,9 @@ export async function move(services: Services, options: MoveOptions, warn: Warn)
   if (options.server !== undefined && kind !== 'server') {
     throw new UsageError('Pass --server with --keep server.');
   }
+  if (options.folder !== undefined && kind !== 'folder') {
+    throw new UsageError('Pass --folder with --keep folder.');
+  }
   const current = services.keeping;
   if (current === null) {
     throw new NoVaultError();
@@ -273,11 +287,12 @@ export async function move(services: Services, options: MoveOptions, warn: Warn)
       services,
       options.yes,
       options.input,
-      `Move the vault from ${current.url} to this computer only? Your other devices stop syncing with it.`,
+      `Move the vault from ${current.kind === 'server' ? current.url : current.path} to this computer only? Your other devices stop syncing with it.`,
     );
     const opened = await openSync(services, warn, 'move the vault', { scan: true });
     try {
-      const done = await moverOf(opened).move(sourceOf(services, opened, null), { kind: 'device' });
+      const local = current.kind === 'folder' ? await new LocalDeviceStore(storage).load() : null;
+      const done = await moverOf(opened).move(sourceOf(services, opened, local), { kind: 'device' });
       await new DeviceSessionStore(storage).clear();
       await services.keepKeeping(done.keeping);
       return { keeping: done.keeping, items: done.items };
@@ -287,10 +302,139 @@ export async function move(services: Services, options: MoveOptions, warn: Warn)
   }
 
   const ask = options.input && services.terminal.interactive;
-  let address = stripped(options.server ?? (ask ? await services.terminal.ask('Server address: ') : ''));
-  if (address === '') {
-    throw new UsageError('The server address is missing: pass --server.');
+  const opened =
+    current.kind === 'device'
+      ? await openDeviceSync(services, storage)
+      : await openSync(services, warn, 'move the vault');
+  try {
+    // What other apps changed in the vault folder goes too (UC-17).
+    await scanVault(opened, warn);
+    const mover = moverOf(opened);
+    const local = current.kind === 'server' ? null : await new LocalDeviceStore(storage).load();
+    const source = sourceOf(services, opened, local);
+    const { password, passphrase } = await stdinLines(services, options);
+    const own = await loadOrCreateDeviceKeys(storage);
+    const under = await mover.underWay();
+    let address: string;
+    let target: Exclude<MoveTarget, { kind: 'device' }>;
+    if (kind === 'folder') {
+      const typed =
+        options.folder?.trim() ?? (ask ? (await services.terminal.ask('Folder to move the vault to: ')).trim() : '');
+      if (typed === '') {
+        throw new UsageError('The folder is missing: pass --folder.');
+      }
+      const checked = await checkFolder(services, typed);
+      address = checked.path;
+      if (current.kind === 'folder' && current.path === address) {
+        throw new MoveNotPossibleError(`This CLI syncs its vault through ${address} already.`);
+      }
+      refuseOtherMove(under, 'folder', address);
+      // This CLI goes on in the folder under the identifier its history names: the server's, or its own.
+      const id = current.kind === 'server' ? ((await new DeviceSessionStore(storage).load())?.deviceId ?? null) : local;
+      if (id === null) {
+        throw new NotSignedInError();
+      }
+      target = {
+        kind: 'folder',
+        address,
+        remote: openFolder(services, storage, address, { joined: false, identifier: () => Promise.resolve(id) }).remote,
+        device: { id, signingPrivateKey: own.signingPrivateKey },
+        adopt: async () => {
+          await new LocalDeviceStore(storage).keep(id);
+          await new DeviceSessionStore(storage).clear();
+        },
+        forget: () => Promise.resolve(),
+      };
+    } else {
+      address = stripped(options.server ?? (ask ? await services.terminal.ask('Server address: ') : ''));
+      if (address === '') {
+        throw new UsageError('The server address is missing: pass --server.');
+      }
+      address = await checkedServer(services, address);
+      if (current.kind === 'server' && stripped(current.url) === address) {
+        throw new MoveNotPossibleError(`This CLI keeps its vault through ${address} already.`);
+      }
+      refuseOtherMove(under, 'server', address);
+      const server = services.serverAt(address);
+      const store = new DeviceSessionStore(storage, MOVE_SESSION_SECRET);
+      let session = under === null ? null : await store.load();
+      if (session === null) {
+        session = await signInThere(services, server, storage, options, password, warn);
+        await store.save(session);
+      }
+      const sessions = sessionsThere(server, store);
+      target = {
+        kind: 'server',
+        address,
+        remote: server.vaultRemote(sessions),
+        device: { id: session.deviceId, signingPrivateKey: own.signingPrivateKey },
+        adopt: async () => {
+          const there = await store.load();
+          if (there !== null) {
+            await new DeviceSessionStore(storage).save(there);
+          }
+          await store.clear();
+        },
+        forget: async () => {
+          await server
+            .signedIn(sessions)
+            .signOut()
+            .catch(() => undefined);
+          await store.clear();
+        },
+      };
+    }
+
+    // AF-01 and AF-03 before anything is sent, or asked.
+    const check = await mover.check(source, target);
+    let recoveryKey: string | undefined;
+    if (source.kind === 'device' && !check.resuming) {
+      let chosen = passphrase;
+      let repeated = passphrase;
+      if (chosen === undefined) {
+        if (!ask) {
+          throw new UsageError(
+            `The vault needs a passphrase ${kind === 'folder' ? 'in a folder' : 'on a server'}: pass it on standard input with --passphrase-stdin.`,
+          );
+        }
+        chosen = await services.terminal.ask('New vault passphrase: ', { hidden: true });
+        repeated = await services.terminal.ask('Repeat the new vault passphrase: ', { hidden: true });
+      }
+      recoveryKey = await mover.prepareKeys(source, chosen, repeated ?? '');
+    }
+    await confirm(
+      services,
+      options.yes,
+      options.input,
+      `Move the vault, ${String(check.items)} items, to ${address}? Your other devices stop syncing until they connect there.`,
+    );
+    let told = -1;
+    const there = kind === 'folder' ? 'in the folder' : 'on the new server';
+    const done = await mover.move(source, target, ({ done: sent, total }) => {
+      const step = total === 0 ? 10 : Math.floor((sent * 10) / total);
+      if (step !== told) {
+        told = step;
+        warn('move-progress', `${String(sent)} of ${String(total)} items ${there}.`);
+      }
+    });
+    await services.keepKeeping(done.keeping);
+    return { keeping: done.keeping, items: done.items, ...(recoveryKey === undefined ? {} : { recoveryKey }) };
+  } finally {
+    opened.close();
   }
+}
+
+/** A move under way elsewhere is cancelled first (AF-02). */
+function refuseOtherMove(under: MoveUnderWay | null, kind: 'server' | 'folder', address: string): void {
+  if (under !== null && (under.destination.kind !== kind || under.destination.address !== address)) {
+    throw new MoveNotPossibleError(
+      `A move to ${under.destination.kind === 'device' ? 'this computer' : under.destination.address} is under way: cancel it with \`mosaic move cancel\` first.`,
+    );
+  }
+}
+
+/** The server at `address` once it answers as Mosaic (step 1, UC-54 AF-03): its address as it answers. */
+async function checkedServer(services: Services, address: string): Promise<string> {
   const check = await services.checkServer(address);
   switch (check.outcome) {
     case 'invalid-address':
@@ -306,95 +450,7 @@ export async function move(services: Services, options: MoveOptions, warn: Warn)
         `${check.url} answers, but not as a Mosaic server: check the address.`,
       );
     case 'mosaic':
-      address = check.url;
-      break;
-  }
-  if (current.kind === 'server' && stripped(current.url) === address) {
-    throw new MoveNotPossibleError(`This CLI keeps its vault through ${address} already.`);
-  }
-
-  const opened =
-    current.kind === 'device'
-      ? await openDeviceSync(services, storage)
-      : await openSync(services, warn, 'move the vault');
-  try {
-    // What other apps changed in the vault folder goes too (UC-17).
-    await scanVault(opened, warn);
-    const mover = moverOf(opened);
-    const under = await mover.underWay();
-    if (under !== null && (under.destination.kind !== 'server' || under.destination.address !== address)) {
-      throw new MoveNotPossibleError(
-        `A move to ${under.destination.kind === 'server' ? under.destination.address : 'this computer'} is under way: cancel it with \`mosaic move cancel\` first.`,
-      );
-    }
-    const local = current.kind === 'device' ? await new LocalDeviceStore(storage).load() : null;
-    const source = sourceOf(services, opened, local);
-    const { password, passphrase } = await stdinLines(services, options);
-    const server = services.serverAt(address);
-    const store = new DeviceSessionStore(storage, MOVE_SESSION_SECRET);
-    let session = under === null ? null : await store.load();
-    if (session === null) {
-      session = await signInThere(services, server, storage, options, password, warn);
-      await store.save(session);
-    }
-    const own = await loadOrCreateDeviceKeys(storage);
-    const sessions = sessionsThere(server, store);
-    const target: Extract<MoveTarget, { kind: 'server' }> = {
-      kind: 'server',
-      address,
-      remote: server.vaultRemote(sessions),
-      device: { id: session.deviceId, signingPrivateKey: own.signingPrivateKey },
-      adopt: async () => {
-        const there = await store.load();
-        if (there !== null) {
-          await new DeviceSessionStore(storage).save(there);
-        }
-        await store.clear();
-      },
-      forget: async () => {
-        await server
-          .signedIn(sessions)
-          .signOut()
-          .catch(() => undefined);
-        await store.clear();
-      },
-    };
-
-    // AF-01 and AF-03 before anything is sent, or asked.
-    const check = await mover.check(source, target);
-    let recoveryKey: string | undefined;
-    if (source.kind === 'device' && !check.resuming) {
-      let chosen = passphrase;
-      let repeated = passphrase;
-      if (chosen === undefined) {
-        if (!ask) {
-          throw new UsageError(
-            'The vault needs a passphrase on a server: pass it on standard input with --passphrase-stdin.',
-          );
-        }
-        chosen = await services.terminal.ask('New vault passphrase: ', { hidden: true });
-        repeated = await services.terminal.ask('Repeat the new vault passphrase: ', { hidden: true });
-      }
-      recoveryKey = await mover.prepareKeys(source, chosen, repeated ?? '');
-    }
-    await confirm(
-      services,
-      options.yes,
-      options.input,
-      `Move the vault, ${String(check.items)} items, to ${address}? Your other devices stop syncing until they connect there.`,
-    );
-    let told = -1;
-    const done = await mover.move(source, target, ({ done: sent, total }) => {
-      const step = total === 0 ? 10 : Math.floor((sent * 10) / total);
-      if (step !== told) {
-        told = step;
-        warn('move-progress', `${String(sent)} of ${String(total)} items on the new server.`);
-      }
-    });
-    await services.keepKeeping(done.keeping);
-    return { keeping: done.keeping, items: done.items, ...(recoveryKey === undefined ? {} : { recoveryKey }) };
-  } finally {
-    opened.close();
+      return check.url;
   }
 }
 
@@ -410,7 +466,7 @@ export async function moveStatus(services: Services): Promise<MoveStatusReport> 
         under === null
           ? null
           : {
-              address: under.destination.kind === 'server' ? under.destination.address : null,
+              address: under.destination.kind === 'device' ? null : under.destination.address,
               from: under.source.kind,
               uploaded: (await records.uploads()).size,
             },
@@ -540,6 +596,9 @@ export async function followMove(services: Services, options: FollowOptions, war
     return { keeping: null, outcome: 'removed' };
   }
 
+  if (moved.kind === 'Folder' && moved.address !== null) {
+    return followToFolder(services, storage, moved.address, options, warn);
+  }
   if (moved.kind !== 'Server' || moved.address === null) {
     throw new UsageError(
       'The vault was moved to another device: keep a copy with --keep-copy, or remove it with --remove --yes.',
@@ -591,11 +650,71 @@ export async function followMove(services: Services, options: FollowOptions, war
   return { keeping, outcome: joined ? 'joined' : 'signed-in' };
 }
 
+/**
+ * Follows the vault to the folder at `path` on this computer (UC-55 step 5, UC-56): this CLI goes on there under the
+ * identifier its history names, and joins with the keys it holds when the folder lists it among its former devices and
+ * they open the vault there, else with the passphrase, or later with `mosaic vault unlock` or `mosaic pair`.
+ */
+async function followToFolder(
+  services: Services,
+  storage: SecureStorage,
+  path: string,
+  options: FollowOptions,
+  warn: Warn,
+): Promise<FollowReport> {
+  const { contents } = await checkFolder(services, path);
+  if (contents !== 'vault') {
+    throw new MoveNotPossibleError(
+      `The folder ${path} holds no vault: it was moved again, or its drive is not mounted.`,
+    );
+  }
+  const old = await new DeviceSessionStore(storage).load();
+  const formerId = old?.deviceId ?? (await new LocalDeviceStore(storage).load());
+  const { passphrase } = await stdinLines(services, { passphraseStdin: options.passphraseStdin });
+  // The session on the server left ends, best effort: it answers nothing for this vault any more.
+  if (old !== null) {
+    await endOwnSession(services, storage);
+    await new DeviceSessionStore(storage).clear();
+  }
+  const id = formerId ?? (await new LocalDeviceStore(storage).ensure());
+  await new LocalDeviceStore(storage).keep(id);
+  const keeping: Keeping = { kind: 'folder', path };
+  await services.keepKeeping(keeping);
+  const { remote } = openFolder(services, storage, path);
+  // Keys that are not this vault's fail the device list's check there: they open nothing.
+  let joined = formerId !== null && (await joinsWithHeldKeys(remote, storage, formerId).catch(() => false));
+  if (!joined) {
+    await new VaultKeyStore(storage).clear();
+    if (passphrase !== undefined) {
+      try {
+        await new VaultUnlock({ remote: () => remote, keys: () => Promise.resolve(new VaultKeyStore(storage)) }).unlock(
+          passphrase,
+        );
+        joined = true;
+      } catch (error) {
+        if (!(error instanceof VaultSecretWrongError)) {
+          throw error;
+        }
+        warn(error.code, 'This passphrase does not open the vault there: unlock it with `mosaic vault unlock`.');
+      }
+    }
+  }
+  const opened = await openingSync(services, storage);
+  try {
+    await joinMovedVault(opened.engine, new MovedVaultRecord(opened.folder.store));
+  } finally {
+    opened.close();
+  }
+  return { keeping, outcome: joined ? 'joined' : 'signed-in' };
+}
+
 export function formatMove(report: MoveReport): string {
   const where =
     report.keeping.kind === 'device'
       ? 'The vault is kept on this computer only now: it no longer syncs, and your other devices stop syncing with it.'
-      : `The vault was moved to ${report.keeping.url}, ${String(report.items)} items. Your other devices connect to it there.`;
+      : report.keeping.kind === 'folder'
+        ? `The vault was moved to the folder ${report.keeping.path}, ${String(report.items)} items. The Mosaic app on this computer connects to it there.`
+        : `The vault was moved to ${report.keeping.url}, ${String(report.items)} items. Your other devices connect to it there.`;
   return report.recoveryKey === undefined
     ? where
     : `${where}\n\nRecovery key, shown once. Write it down and keep it safe:\n\n  ${report.recoveryKey}\n\nIf you lose both the vault passphrase and the recovery key, nobody can open the vault again: not you, and not Mosaic.`;
@@ -629,9 +748,11 @@ export function formatCancelMove(report: MoveCancelled): string {
 export function formatFollow(report: FollowReport): string {
   switch (report.outcome) {
     case 'joined':
-      return `This computer syncs the vault through ${report.keeping?.kind === 'server' ? report.keeping.url : 'its new server'} now. Run \`mosaic sync\`.`;
+      return `This computer syncs the vault through ${report.keeping?.kind === 'server' ? report.keeping.url : report.keeping?.kind === 'folder' ? `the folder ${report.keeping.path}` : 'its new server'} now. Run \`mosaic sync\`.`;
     case 'signed-in':
-      return 'Signed in there. Unlock the vault with `mosaic vault unlock`, `mosaic vault recover`, or join it from another device with `mosaic pair`.';
+      return report.keeping?.kind === 'folder'
+        ? 'Connected to the folder. Unlock the vault with `mosaic vault unlock`, or join it from the app with `mosaic pair`.'
+        : 'Signed in there. Unlock the vault with `mosaic vault unlock`, `mosaic vault recover`, or join it from another device with `mosaic pair`.';
     case 'kept-copy':
       return 'This computer keeps its own copy of the vault now: it does not sync.';
     case 'removed':

@@ -46,10 +46,11 @@ export class MemorySyncItems implements SyncItems {
   }
 
   async states(): Promise<LocalItemState[]> {
-    return (await this.all()).map(({ itemId, kind, name, pending, rejection, failure }) => ({
+    return (await this.all()).map(({ itemId, kind, name, revision, pending, rejection, failure }) => ({
       itemId,
       kind,
       name,
+      revision,
       pending,
       rejection,
       failure,

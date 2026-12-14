@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
 import type { PlatformKind } from '../platform/detect';
-import { createKeepingStore, type VaultFolderPicker } from '../stores/keeping-store';
+import { createKeepingStore, type RemoteFolderPicker, type VaultFolderPicker } from '../stores/keeping-store';
 import { BROWSER_WARNING, FirstOpenScreen, WEB_SERVER_HINT } from './FirstOpenScreen';
 
 const HOSTED = 'https://mosaic-api.example.com';
@@ -14,6 +14,7 @@ interface Setup {
   serverUrl?: string | null;
   check?: (address: string) => Promise<ServerCheck>;
   folders?: VaultFolderPicker | null;
+  remoteFolders?: RemoteFolderPicker | null;
 }
 
 function show({
@@ -21,6 +22,7 @@ function show({
   check = (address: string): Promise<ServerCheck> =>
     Promise.resolve({ outcome: 'mosaic', url: address, version: '1.0.0' }),
   folders = null,
+  remoteFolders = null,
 }: Setup = {}) {
   const kept: Keeping[] = [];
   const store = createKeepingStore({
@@ -28,6 +30,7 @@ function show({
     serverUrl: HOSTED,
     checkServer: check,
     folders,
+    remoteFolders,
     onKept: (keeping) => kept.push(keeping),
   });
   render(<FirstOpenScreen store={store} />);
@@ -44,7 +47,11 @@ const desktopFolders: VaultFolderPicker = {
 describe('FirstOpenScreen (UC-54)', () => {
   it('given the desktop app, when shown, then asks where to keep the data as a radio group, the later ways listed but not selectable', () => {
     // Act
-    show({ platform: 'desktop', folders: desktopFolders });
+    show({
+      platform: 'desktop',
+      folders: desktopFolders,
+      remoteFolders: { choose: () => Promise.resolve({ kind: 'cancelled' }) },
+    });
 
     // Assert
     expect(screen.getByRole('heading', { name: 'Where should Mosaic keep your data?' })).toBeTruthy();
@@ -58,14 +65,12 @@ describe('FirstOpenScreen (UC-54)', () => {
       'onedrive',
       'server',
     ]);
-    for (const name of ['A folder on this computer', 'Dropbox', 'OneDrive']) {
+    for (const name of ['Dropbox', 'OneDrive']) {
       const radio = screen.getByRole('radio', { name });
       expect(radio).toHaveProperty('disabled', true);
       expect(radio.getAttribute('aria-describedby')).not.toBeNull();
     }
-    expect(
-      screen.getByText('Sync with Mosaic on this computer through a folder you pick. It comes later.'),
-    ).toBeTruthy();
+    expect(screen.getByRole('radio', { name: 'A folder on this computer' })).toHaveProperty('disabled', false);
     expect(screen.getByRole('radio', { name: 'On this device only' })).toHaveProperty('disabled', false);
     expect(screen.getByRole('radio', { name: 'A Mosaic server' })).toHaveProperty('disabled', false);
   });
@@ -193,5 +198,37 @@ describe('FirstOpenScreen (UC-54)', () => {
     await user.click(screen.getByRole('button', { name: 'Use /home/ada/Documents/Mosaic' }));
     expect(kept).toEqual([{ kind: 'device' }]);
     expect(screen.getByRole('status').textContent).toBe('Opening Mosaic…');
+  });
+
+  it('given the desktop app, when a folder on this computer is answered, then the folder to sync through is asked after the vault folder, and one inside the vault folder refused (UC-56)', async () => {
+    // Arrange
+    let answer = 0;
+    const remoteFolders: RemoteFolderPicker = {
+      choose: () => {
+        answer += 1;
+        return Promise.resolve(
+          answer === 1
+            ? { kind: 'overlaps', folder: '/home/ada/Documents/Mosaic/sync' }
+            : { kind: 'chosen', folder: '/home/ada/Sync', contents: 'empty' },
+        );
+      },
+    };
+    const { kept, user } = show({ platform: 'desktop', folders: desktopFolders, remoteFolders });
+    await user.click(screen.getByRole('radio', { name: 'A folder on this computer' }));
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await user.click(await screen.findByRole('button', { name: 'Use /home/ada/Documents/Mosaic' }));
+    const heading = await screen.findByRole('heading', { name: 'Which folder should Mosaic sync through?' });
+    expect(document.activeElement).toBe(heading);
+
+    // Act
+    await user.click(screen.getByRole('button', { name: 'Choose the folder…' }));
+    const refused = screen.getByRole('alert').textContent;
+    await user.click(screen.getByRole('button', { name: 'Choose the folder…' }));
+
+    // Assert
+    expect(refused).toBe(
+      '/home/ada/Documents/Mosaic/sync is the vault folder, inside it or holds it. Choose a folder apart from the vault folder.',
+    );
+    expect(kept).toEqual([{ kind: 'folder', path: '/home/ada/Sync' }]);
   });
 });

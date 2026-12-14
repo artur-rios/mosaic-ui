@@ -26,7 +26,7 @@ import { createTaskStore } from '../stores/task-store';
 import { createPasswordResetStore } from '../stores/password-reset-store';
 import { createRegistrationStore } from '../stores/registration-store';
 import { createSearchStore } from '../stores/search-store';
-import { createSessionStore } from '../stores/session-store';
+import { createSessionStore, vaultOpen } from '../stores/session-store';
 import { createAddDeviceStore } from '../stores/add-device-store';
 import { createPairDeviceStore } from '../stores/pair-device-store';
 import { createSignInStore } from '../stores/sign-in-store';
@@ -74,6 +74,8 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
   const { server } = services;
   // A vault kept on this device only (UC-54): open from the start, with no account, never syncing.
   const keptOnDevice = services.keeping?.kind === 'device';
+  // A vault synced through a folder on this computer (UC-56): open from the start, with no account, syncing.
+  const throughFolder = services.remoteFolder !== null;
   const home = createHomeStore({
     serverUrl: services.serverUrl,
     keptOnDevice,
@@ -88,7 +90,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
   void update.getState().check();
   const device = describeDevice(services.platform, environment.userAgent ?? '');
   // Whether the device is signed in, and whether a renewal found its session ended; signing in resumes it.
-  const session = createSessionStore({ keptOnDevice });
+  const session = createSessionStore({ keptOnDevice, throughFolder });
   // Whether the device starts signed in: the header offers to sign out rather than in. A secure storage that cannot be
   // read reads as signed out; signing in says why.
   void services
@@ -466,6 +468,35 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     void sessionAlarm?.start();
     void subscriptionRefresher?.start();
   }
+  // Through a folder, the engine syncs at start, at every change saved here, and when the folder changes under it: the
+  // other programs syncing it (the CLI, another app) have no live connection to announce theirs.
+  const remoteFolder = services.remoteFolder;
+  if (remoteFolder !== null) {
+    engine?.start({
+      onRemoteChanged: (handler) => {
+        let stopped = false;
+        let stop: (() => void) | null = null;
+        // A folder that cannot be watched is still synced at every change here and at start.
+        void remoteFolder.watch(handler).then(
+          (unwatch) => {
+            if (stopped) {
+              unwatch();
+            } else {
+              stop = unwatch;
+            }
+          },
+          () => undefined,
+        );
+        return () => {
+          stopped = true;
+          stop?.();
+        };
+      },
+    });
+    void reminders?.start();
+    void sessionAlarm?.start();
+    void subscriptionRefresher?.start();
+  }
   // A sync that finished may have brought other devices' events: their reminders are decided again.
   let remindedAfter: number | null = null;
   engine?.subscribe((state) => {
@@ -500,7 +531,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     }
   });
   if (services.vaultScan !== null) {
-    if (keptOnDevice || session.getState().signedIn) {
+    if (vaultOpen(session.getState())) {
       scanVault();
     }
     session.subscribe((state, previous) => {

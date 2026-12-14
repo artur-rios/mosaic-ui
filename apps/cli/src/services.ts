@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, realpath, writeFile } from 'node:fs/promises';
+import { basename, dirname, join, resolve } from 'node:path';
 
 import {
   AccountsClient,
@@ -170,6 +170,18 @@ export interface Services {
   readonly feedSource: () => CalendarFeedSource;
   openDataFolder(): Promise<DataFolder>;
   chooseSecureStorage(warn: (code: string, message: string) => void): Promise<SecureStorageChoice>;
+  /**
+   * A folder on this computer that a vault syncs through (UC-56), as a store of its files: never made, so one that is
+   * gone stays gone (AF-03).
+   */
+  folderFiles(path: string): VaultStore;
+  /**
+   * The absolute path of the folder `typed` names, from the working folder, its links resolved up to the nearest folder
+   * that exists: a folder not made yet is opened, and found missing, after the check against the vault folder.
+   */
+  resolveFolder(typed: string): Promise<string>;
+  /** The CLI's vault folder, which a remote folder is never inside or around (UC-56 step 1), its links resolved. */
+  vaultFolderPath(): Promise<string>;
 }
 
 export interface NodeServicesOptions {
@@ -353,6 +365,31 @@ export function createNodeServices(options: NodeServicesOptions): Services {
           sqlite.close();
         },
       };
+    },
+
+    folderFiles: (path) => new NodeVaultStore(path, { makesRoot: false }),
+    async resolveFolder(typed) {
+      const absolute = resolve((options.cwd ?? (() => process.cwd()))(), typed);
+      // Links followed up to the nearest folder that exists: one not made yet is still checked against the vault
+      // folder, then found missing when it is opened (UC-56 AF-03).
+      const rest: string[] = [];
+      let folder = absolute;
+      for (;;) {
+        try {
+          return join(await realpath(folder), ...rest);
+        } catch {
+          const parent = dirname(folder);
+          if (parent === folder) {
+            return absolute;
+          }
+          rest.unshift(basename(folder));
+          folder = parent;
+        }
+      }
+    },
+    async vaultFolderPath() {
+      const folder = join(dataDir(), 'vault');
+      return realpath(folder).catch(() => resolve(folder));
     },
 
     chooseSecureStorage(warn) {

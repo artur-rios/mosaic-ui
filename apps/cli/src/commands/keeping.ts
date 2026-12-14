@@ -1,6 +1,7 @@
 import { MosaicError } from '@mosaic/core';
 
 import type { Services } from '../services';
+import { KeptInFolderError } from './folder';
 
 // How this CLI keeps the vault (UC-54), as the commands that need a vault or a server check it.
 
@@ -21,8 +22,18 @@ export class KeptOnThisComputerError extends MosaicError {
   }
 }
 
-/** Refuses what needs a server when the vault is kept on this computer only (UC-54). */
+/** Refuses what needs a server when the vault is kept on this computer only (UC-54), or synced through a folder (UC-56). */
 export function requireServerKeeping(services: Services, what: string): void {
+  if (services.keeping?.kind === 'device') {
+    throw new KeptOnThisComputerError(what);
+  }
+  if (services.keeping?.kind === 'folder') {
+    throw new KeptInFolderError(what);
+  }
+}
+
+/** Refuses what syncs when the vault is kept on this computer only (UC-54): a folder (UC-56) and a server sync. */
+export function requireSyncing(services: Services, what: string): void {
   if (services.keeping?.kind === 'device') {
     throw new KeptOnThisComputerError(what);
   }

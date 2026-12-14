@@ -211,3 +211,33 @@ export function fakeVaultFolderCommands(
   };
   return Object.assign(invoke, { kept: () => folder });
 }
+
+/**
+ * The shell's remote folder commands (src-tauri/src/remote_folder.rs): the folder kept, what the dialog answers, and the
+ * vault folder the page named for the overlap check.
+ */
+export function fakeRemoteFolderCommands(
+  next: Invoke,
+  { picked = { kind: 'cancelled' } }: { picked?: Record<string, unknown> } = {},
+): Invoke & { kept: () => string | null; vaultNamed: () => unknown } {
+  let folder: string | null = null;
+  let vaultNamed: unknown = undefined;
+  const invoke: Invoke = (command, args) => {
+    switch (command) {
+      case 'remote_folder':
+        return Promise.resolve(folder);
+      case 'forget_remote_folder':
+        folder = null;
+        return Promise.resolve(null);
+      case 'choose_remote_folder':
+        vaultNamed = (args as { vault?: unknown } | undefined)?.vault;
+        if (picked.kind === 'chosen') {
+          folder = String(picked.folder);
+        }
+        return Promise.resolve(picked);
+      default:
+        return next(command, args);
+    }
+  };
+  return Object.assign(invoke, { kept: () => folder, vaultNamed: () => vaultNamed });
+}

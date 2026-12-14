@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { lstat, mkdir, open, readdir, readFile, rename, rm, rmdir, unlink } from 'node:fs/promises';
+import { link, lstat, mkdir, open, readdir, readFile, rename, rm, rmdir, unlink } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 
 import { VaultFileNotFoundError, VaultFolderGoneError, VaultPathTakenError } from '../storage/errors';
@@ -76,6 +76,58 @@ export class NodeVaultStore implements VaultStore {
       await rm(temporary, { force: true });
       throw error;
     }
+  }
+
+  async create(path: string, content: Uint8Array): Promise<boolean> {
+    const full = this.resolve(path);
+    await this.makeFolders(join(full, '..'));
+    if (await this.isFolder(full)) {
+      throw new VaultPathTakenError();
+    }
+    // Written beside it first, then linked in place: a link fails when a file is there, so the file appears whole or not
+    // at all, and no other program creating it at the same moment can both succeed.
+    const temporary = join(full, '..', `${TEMPORARY_PREFIX}${randomBytes(8).toString('hex')}`);
+    try {
+      const handle = await open(temporary, 'wx');
+      try {
+        await handle.writeFile(content);
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+      try {
+        await link(temporary, full);
+        return true;
+      } catch (error) {
+        if (errorCode(error) === 'EEXIST') {
+          return false;
+        }
+        // A file system without links (FAT, exFAT on a removable drive): created exclusively in place instead, which a
+        // reader may see empty for a moment.
+        return await this.createInPlace(full, content);
+      }
+    } finally {
+      await rm(temporary, { force: true });
+    }
+  }
+
+  private async createInPlace(full: string, content: Uint8Array): Promise<boolean> {
+    let handle;
+    try {
+      handle = await open(full, 'wx');
+    } catch (error) {
+      if (errorCode(error) === 'EEXIST') {
+        return false;
+      }
+      throw error;
+    }
+    try {
+      await handle.writeFile(content);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    return true;
   }
 
   async list(folder?: string): Promise<VaultEntry[]> {

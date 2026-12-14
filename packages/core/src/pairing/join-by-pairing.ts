@@ -19,10 +19,18 @@ export interface JoinByPairingOptions {
   guest: () => PairingGuest;
   /** This device's key pairs, made now when it has none (step 3), and kept in secure storage. */
   deviceKeys: () => Promise<DeviceKeys>;
-  /** Keeps the device session the claim answers (FR-AC-09). */
+  /** Keeps the device session the claim answers (FR-AC-09), when a server answers one. */
   saveSession: (session: DeviceSession) => Promise<void>;
-  /** The remote as the new device, signed in with `session`, reads it: a full device reads the content keys there. */
-  remoteFor: (session: DeviceSession) => Remote;
+  /**
+   * Keeps the identifier this device made itself, where no server gives a session (a folder or a drive, UC-56): it is
+   * what the vault's device list names it by.
+   */
+  saveDeviceId?: (deviceId: string) => Promise<void>;
+  /**
+   * The remote as the new device, signed in with `session` (null where there is none), reads it: a full device reads
+   * the content keys there.
+   */
+  remoteFor: (session: DeviceSession | null) => Remote;
   vaultKeys: () => Promise<VaultKeyStore>;
   agentKeys: () => Promise<AgentKeyStore>;
   sync?: VaultSyncHandOff;
@@ -51,9 +59,12 @@ export interface PendingPairing {
   fingerprint: string;
 }
 
-/** A device that joined: its account, itself, what it is, and an agent device's projects' content key identifiers. */
+/**
+ * A device that joined: its account (null in a folder or a drive, which has none), itself, what it is, and an agent
+ * device's projects' content key identifiers.
+ */
 export interface JoinedDevice {
-  accountId: string;
+  accountId: string | null;
   deviceId: string;
   deviceKind: PairingDeviceKind;
   contentKeyIds: string[];
@@ -107,24 +118,32 @@ export class JoinByPairing {
         if (claim.deviceKind !== pending.deviceKind) {
           throw new SealedKeyUnreadableError();
         }
-        return this.keep(claim.session, claim.deviceKind, claim.sealedKeys);
+        return this.keep(claim.session, claim.deviceId, claim.deviceKind, claim.sealedKeys);
       }
       await this.wait(this.interval);
     }
   }
 
   private async keep(
-    session: DeviceSession,
+    session: DeviceSession | null,
+    deviceId: string,
     deviceKind: PairingDeviceKind,
     grants: readonly SealedKeyGrant[],
   ): Promise<JoinedDevice> {
     const deviceKeys = await this.options.deviceKeys();
     const own = { publicKey: deviceKeys.encryptionPublicKey, privateKey: deviceKeys.encryptionPrivateKey };
-    const joined = { accountId: session.accountId, deviceId: session.deviceId, deviceKind };
+    const joined = { accountId: session?.accountId ?? null, deviceId, deviceKind };
+    const identify = async () => {
+      if (session !== null) {
+        await this.options.saveSession(session);
+      } else {
+        await this.options.saveDeviceId?.(deviceId);
+      }
+    };
     if (deviceKind === 'Full') {
       const vault = await this.openFull(session, grants, own);
       try {
-        await this.options.saveSession(session);
+        await identify();
         await (await this.options.vaultKeys()).save(vault);
       } finally {
         wipe(vault.vaultKey, ...vault.contentKeys.values());
@@ -134,7 +153,7 @@ export class JoinByPairing {
     }
     const contentKeys = await openAgent(grants, own);
     try {
-      await this.options.saveSession(session);
+      await identify();
       await (await this.options.agentKeys()).save({ contentKeys });
     } finally {
       wipe(...contentKeys.values());
@@ -145,7 +164,7 @@ export class JoinByPairing {
 
   /** The vault key sealed to this device, and every content key it opens, read from the remote as this device. */
   private async openFull(
-    session: DeviceSession,
+    session: DeviceSession | null,
     grants: readonly SealedKeyGrant[],
     own: { publicKey: Uint8Array; privateKey: Uint8Array },
   ) {

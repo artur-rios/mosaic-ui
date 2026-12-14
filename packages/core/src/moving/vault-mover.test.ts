@@ -5,6 +5,7 @@ import { loadOrCreateDeviceKeys } from '../crypto/device-keys';
 import type { AccountDevice } from '../devices/devices';
 import { createDeviceVault, LocalDeviceStore } from '../keeping/device-vault';
 import { QuotaExceededError } from '../remotes/errors';
+import { FolderRemote } from '../remotes/folder/folder-remote';
 import { verifyRevision } from '../sync/revision-signature';
 import { SyncEngine } from '../sync/sync-engine';
 import { RecordStoreSyncItems } from '../sync/sync-items';
@@ -131,7 +132,7 @@ async function serverVault() {
   const forget = vi.fn(() => Promise.resolve());
   const end = vi.fn(() => Promise.resolve());
   const source: MoveSource = { kind: 'server', address: OLD_SERVER, remote: old, end };
-  const to: Extract<MoveTarget, { kind: 'server' }> = {
+  const to: Exclude<MoveTarget, { kind: 'device' }> = {
     kind: 'server',
     address: NEW_SERVER,
     remote: target,
@@ -507,5 +508,142 @@ describe('the other devices of a moved vault (UC-55 step 5)', () => {
 
     // Assert
     expect(named).toEqual({ name: 'Laptop (before the move)', kind: 'Full' });
+  });
+});
+
+describe('VaultMover, to and from a folder on the computer (UC-55, UC-56)', () => {
+  const FOLDER = '/home/ada/Sync/Mosaic';
+
+  /** A folder remote whose device is `laptop`, under `id`, holding the vault key. */
+  function folderOf(laptop: Awaited<ReturnType<typeof device>>, id: string, files = new MemoryVaultStore()) {
+    const remote = new FolderRemote(files, {
+      self: async () => ({
+        id,
+        name: 'Laptop',
+        platform: 'Linux',
+        client: 'App',
+        kind: 'Full',
+        projects: null,
+        encryptionPublicKey: laptop.own.encryptionPublicKey,
+        signingPublicKey: laptop.own.signingPublicKey,
+        signingPrivateKey: laptop.own.signingPrivateKey,
+        vaultKey: (await new VaultKeyStore(laptop.storage).load())?.vaultKey ?? null,
+      }),
+    });
+    const adopt = vi.fn(() => new LocalDeviceStore(laptop.storage).keep(id));
+    const to: MoveTarget = {
+      kind: 'folder',
+      address: FOLDER,
+      remote,
+      device: { id, signingPrivateKey: laptop.own.signingPrivateKey },
+      adopt,
+      forget: () => Promise.resolve(),
+    };
+    return { files, remote, to, adopt };
+  }
+
+  it('given a vault kept on the device, when it is moved to a folder, then the folder holds it, lists this device under its identifier and keeps it', async () => {
+    // Arrange
+    const storage = new MemorySecureStorage();
+    const { deviceId } = await createDeviceVault(storage);
+    const laptop = await device(null, 'Laptop', storage);
+    await laptop.engine.save({ kind: 'note', name: 'Plans.md', body: TEXT.encode('# Plans\n') });
+    const { files, remote, to } = folderOf(laptop, deviceId);
+    const source: MoveSource = { kind: 'device', deviceId, deviceName: 'Laptop' };
+
+    // Act
+    await laptop.mover.prepareKeys(source, 'correct horse battery', 'correct horse battery');
+    const done = await laptop.mover.move(source, to);
+
+    // Assert
+    expect(done).toEqual({ keeping: { kind: 'folder', path: FOLDER }, items: 1 });
+    expect(await new LocalDeviceStore(storage).load()).toBe(deviceId);
+    const list = await remote.listDevices();
+    expect(list.devices.map((each) => [each.id, each.current])).toEqual([[deviceId, true]]);
+    expect(list.removedSigners).toEqual([]);
+    expect((await files.list('items')).length).toBe(1);
+    expect((await laptop.items.all()).every((item) => item.revision !== null)).toBe(true);
+  });
+
+  it('given a vault on a server, when it is moved to a folder, then the server records the folder, its devices come as former devices, and this device goes on under its identifier', async () => {
+    // Arrange
+    const { old, laptop, source, end } = await serverVault();
+    const other = await loadOrCreateDeviceKeys(new MemorySecureStorage());
+    old.addDevice(listed('phone', 'Phone', other.signingPublicKey));
+    const { remote, to, adopt } = folderOf(laptop, laptop.id);
+
+    // Act
+    const done = await laptop.mover.move(source, to);
+
+    // Assert
+    expect(done.keeping).toEqual({ kind: 'folder', path: FOLDER });
+    expect(old.moved).toMatchObject({ kind: 'Folder', address: FOLDER });
+    expect(end).toHaveBeenCalledOnce();
+    expect(adopt).toHaveBeenCalledOnce();
+    expect(await new LocalDeviceStore(laptop.storage).load()).toBe(laptop.id);
+    const list = await remote.listDevices();
+    expect(list.devices.map((each) => each.id)).toEqual([laptop.id]);
+    expect(list.removedSigners.map((signer) => [signer.id, signer.former])).toEqual([['phone', true]]);
+  });
+
+  it('given a vault in a folder, when it is moved to a server, then the folder records it and every program finds it', async () => {
+    // Arrange
+    const { laptop, source: serverSource, keys } = await serverVault();
+    const { files, remote, to: toFolder } = folderOf(laptop, laptop.id);
+    await laptop.mover.move(serverSource, toFolder);
+    const target = new MemoryRemote();
+    const newId = crypto.randomUUID();
+    target.addDevice(listed(newId, 'Laptop', laptop.own.signingPublicKey, true));
+    const source: MoveSource = { kind: 'folder', address: FOLDER, remote, end: () => Promise.resolve() };
+    const toServer: MoveTarget = {
+      kind: 'server',
+      address: NEW_SERVER,
+      remote: target,
+      device: { id: newId, signingPrivateKey: laptop.own.signingPrivateKey },
+      adopt: () => Promise.resolve(),
+      forget: () => Promise.resolve(),
+    };
+
+    // Act
+    const done = await laptop.mover.move(source, toServer);
+
+    // Assert
+    expect(done).toEqual({ keeping: { kind: 'server', url: NEW_SERVER }, items: 2 });
+    expect(await new FolderRemote(files).getMove()).toMatchObject({ kind: 'Server', address: NEW_SERVER });
+    expect(await new LocalDeviceStore(laptop.storage).load()).toBeNull();
+    expect((await target.listContentKeys()).map((key) => key.keyId).sort()).toEqual(
+      [...keys.contentKeys.keys()].sort(),
+    );
+    expect(target.itemCount).toBe(2);
+  });
+
+  it('given a vault in a folder, when it is moved to this device, then the folder records it and the device keeps its identifier', async () => {
+    // Arrange
+    const { laptop, source: serverSource } = await serverVault();
+    const { files, remote, to } = folderOf(laptop, laptop.id);
+    await laptop.mover.move(serverSource, to);
+    const source: MoveSource = { kind: 'folder', address: FOLDER, remote, end: () => Promise.resolve() };
+
+    // Act
+    const done = await laptop.mover.move(source, { kind: 'device' });
+
+    // Assert
+    expect(done.keeping).toEqual({ kind: 'device' });
+    expect(await new FolderRemote(files).getMove()).toMatchObject({ kind: 'Device', address: null });
+    expect(await new LocalDeviceStore(laptop.storage).load()).toBe(laptop.id);
+  });
+
+  it('given a folder holding another vault, when a vault is moved there, then it is refused before anything is sent', async () => {
+    // Arrange
+    const { laptop, source } = await serverVault();
+    const files = new MemoryVaultStore();
+    await new FolderRemote(files).createVault(sampleVault(2));
+    const { to } = folderOf(laptop, laptop.id, files);
+
+    // Act
+    const moving = laptop.mover.move(source, to);
+
+    // Assert
+    await expect(moving).rejects.toBeInstanceOf(VaultExistsThereError);
   });
 });

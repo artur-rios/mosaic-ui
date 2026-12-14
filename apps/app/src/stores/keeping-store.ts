@@ -5,14 +5,13 @@ import type { PlatformKind } from '../platform/detect';
 
 /**
  * The ways to keep the data the first-open question lists (UC-54 step 1, FR-RM-01): a folder on this computer only in
- * the Windows and Linux apps (FR-RM-02). The folder, Dropbox and OneDrive are listed, not yet chosen: UC-56 to UC-58
- * bring them.
+ * the Windows and Linux apps (FR-RM-02, UC-56). Dropbox and OneDrive are listed, not yet chosen: UC-57 and UC-58 bring
+ * them.
  */
 export type KeepingOption = 'device' | 'folder' | 'dropbox' | 'onedrive' | 'server';
 
 /** The use case that makes each option of later chosen. */
 export const LATER: Readonly<Partial<Record<KeepingOption, string>>> = {
-  folder: 'UC-56',
   dropbox: 'UC-57',
   onedrive: 'UC-58',
 };
@@ -36,12 +35,50 @@ export interface VaultFolderPicker {
   readonly current: () => Promise<string>;
 }
 
+/**
+ * What choosing the folder to sync through answered (UC-56 step 1): chosen, holding nothing yet (a new vault) or a
+ * vault (joined); or refused: the vault folder, inside it or holding it, a folder holding other files, or one that
+ * cannot be read or written (null when the system did not say which).
+ */
+export type RemoteFolderChoice =
+  | { kind: 'chosen'; folder: string; contents: 'empty' | 'vault' }
+  | { kind: 'cancelled' }
+  | { kind: 'overlaps'; folder: string }
+  | { kind: 'not-empty'; folder: string }
+  | { kind: 'unusable'; folder: string | null };
+
+/** Choosing the folder to sync through on Windows and Linux (UC-56 step 1): the system's picker, through the shell. */
+export interface RemoteFolderPicker {
+  readonly choose: () => Promise<RemoteFolderChoice>;
+}
+
+/** Why the folder to sync through was refused. */
+export type RemoteFolderProblem = 'overlaps' | 'not-empty' | 'unusable';
+
+/** Why a folder to sync through was refused, in the User's words (UC-56 step 1). */
+export function remoteFolderProblemText(problem: RemoteFolderProblem, folder: string | null): string {
+  const named = folder ?? 'That folder';
+  switch (problem) {
+    case 'overlaps':
+      return `${named} is the vault folder, inside it or holds it. Choose a folder apart from the vault folder.`;
+    case 'not-empty':
+      return `${named} holds other files. Choose an empty folder, or the folder where Mosaic already keeps the vault.`;
+    case 'unusable':
+      return folder === null
+        ? 'Mosaic cannot read and write that folder. Choose another folder.'
+        : `Mosaic cannot read and write ${folder}. Choose another folder.`;
+  }
+}
+
 /** Why the question cannot be answered yet. */
 export type KeepingProblem = 'choose-one' | 'invalid-address' | 'no-answer' | 'not-mosaic';
 
 export interface KeepingState {
-  /** The question (step 1), then the vault folder on an installed app (step 2), then done. */
-  step: 'question' | 'folder' | 'kept';
+  /**
+   * The question (step 1), then the vault folder on an installed app (step 2), then, for a folder on this computer, the
+   * folder to sync through (UC-56), then done.
+   */
+  step: 'question' | 'folder' | 'remote' | 'kept';
   /** The options listed, in order: the folder only on Windows and Linux. */
   options: readonly KeepingOption[];
   /** The option picked; none at first. */
@@ -63,6 +100,12 @@ export interface KeepingState {
   pickingFolder: boolean;
   /** The folder that cannot be read or written (AF-02): '' when the system did not say which. */
   unusableFolder: string | null;
+  /** Why the folder to sync through was refused; null when it was not. */
+  remoteProblem: RemoteFolderProblem | null;
+  /** The folder refused, as the User reads it; null when the system did not say which. */
+  remoteProblemFolder: string | null;
+  /** What the folder to sync through held when chosen: nothing yet (the vault is created next) or a vault (joined). */
+  remoteContents: 'empty' | 'vault' | null;
   /** The answer, once given. */
   kept: Keeping | null;
   select: (option: KeepingOption) => void;
@@ -71,6 +114,8 @@ export interface KeepingState {
   submit: () => Promise<void>;
   keepDefaultFolder: () => Promise<void>;
   chooseFolder: () => Promise<void>;
+  /** Asks for the folder to sync through with the system's picker (UC-56 step 1). */
+  chooseRemoteFolder: () => Promise<void>;
 }
 
 export interface KeepingStoreOptions {
@@ -81,6 +126,8 @@ export interface KeepingStoreOptions {
   checkServer: (address: string) => Promise<ServerCheck>;
   /** The installed apps' vault folder picker; none on the web, where the vault is in the browser's storage. */
   folders: VaultFolderPicker | null;
+  /** The Windows and Linux apps' picker of the folder to sync through (UC-56); none elsewhere, which offer no folder. */
+  remoteFolders?: RemoteFolderPicker | null;
   /** Told the answer once it is complete: the app keeps it and opens. */
   onKept: (keeping: Keeping) => void;
 }
@@ -91,6 +138,7 @@ export function createKeepingStore({
   serverUrl,
   checkServer,
   folders,
+  remoteFolders = null,
   onKept,
 }: KeepingStoreOptions): StoreApi<KeepingState> {
   const options: KeepingOption[] =
@@ -108,8 +156,24 @@ export function createKeepingStore({
         set({ pickingFolder: false });
       } else if (choice.kind === 'unusable') {
         set({ pickingFolder: false, unusableFolder: choice.folder ?? '' });
+      } else if (answer?.kind === 'folder') {
+        // The vault folder is known: the folder to sync through is chosen apart from it (UC-56 step 1).
+        set({ step: 'remote', pickingFolder: false });
       } else if (answer !== null) {
         finish(answer);
+      }
+    };
+    const remoteAnswered = (choice: RemoteFolderChoice) => {
+      switch (choice.kind) {
+        case 'cancelled':
+          set({ pickingFolder: false });
+          return;
+        case 'chosen':
+          set({ remoteContents: choice.contents });
+          finish({ kind: 'folder', path: choice.folder });
+          return;
+        default:
+          set({ pickingFolder: false, remoteProblem: choice.kind, remoteProblemFolder: choice.folder });
       }
     };
     const pickWith = async (pick: () => Promise<VaultFolderChoice>) => {
@@ -132,9 +196,14 @@ export function createKeepingStore({
       defaultFolder: null,
       pickingFolder: false,
       unusableFolder: null,
+      remoteProblem: null,
+      remoteProblemFolder: null,
+      remoteContents: null,
       kept: null,
       select(option) {
-        if (LATER[option] === undefined && options.includes(option)) {
+        // A folder to sync through is offered where the shell can pick it and admit it (the Windows and Linux apps).
+        const offered = option !== 'folder' || (remoteFolders !== null && folders !== null);
+        if (LATER[option] === undefined && options.includes(option) && offered) {
           set({ option, problem: null, problemAddress: null });
         }
       },
@@ -163,6 +232,9 @@ export function createKeepingStore({
           }
           set({ checking: false });
           keeping = { kind: 'server', url: check.url };
+        } else if (option === 'folder') {
+          // The folder's path comes with step 'remote'; this marks the answer as one.
+          keeping = { kind: 'folder', path: '' };
         } else {
           keeping = { kind: 'device' };
         }
@@ -177,6 +249,15 @@ export function createKeepingStore({
       },
       keepDefaultFolder: () => (folders === null ? Promise.resolve() : pickWith(folders.useDefault)),
       chooseFolder: () => (folders === null ? Promise.resolve() : pickWith(folders.choose)),
+      async chooseRemoteFolder() {
+        if (remoteFolders === null || get().pickingFolder || get().step !== 'remote') {
+          return;
+        }
+        set({ pickingFolder: true, remoteProblem: null, remoteProblemFolder: null });
+        remoteAnswered(
+          await remoteFolders.choose().catch((): RemoteFolderChoice => ({ kind: 'unusable', folder: null })),
+        );
+      },
     };
   });
   return store;

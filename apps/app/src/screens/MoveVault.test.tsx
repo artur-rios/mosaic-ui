@@ -26,7 +26,7 @@ const SESSION: DeviceSession = {
 };
 
 /** A move service whose server answers as Mosaic, signs in at once, and moves `items` items. */
-function fakeMove(from: 'device' | 'server', overrides: Partial<VaultMoveService> = {}) {
+function fakeMove(from: 'device' | 'server' | 'folder', overrides: Partial<VaultMoveService> = {}) {
   let signedIn = false;
   let under: MoveUnderWay | null = null;
   let progress: ((progress: MoveProgress) => void) | null = null;
@@ -36,6 +36,8 @@ function fakeMove(from: 'device' | 'server', overrides: Partial<VaultMoveService
   } as unknown as AccountsClient;
   const move: VaultMoveService = {
     from,
+    canMoveToFolder: false,
+    chooseFolder: () => Promise.resolve({ kind: 'cancelled' }),
     blocked: () => Promise.resolve(null),
     noAnswer: (url) => `The server at ${url} does not answer: check the address and your connection.`,
     checkServer: (address) => Promise.resolve({ outcome: 'mosaic', url: address.trim(), version: '1.0.0' }),
@@ -58,7 +60,10 @@ function fakeMove(from: 'device' | 'server', overrides: Partial<VaultMoveService
       return new Promise((resolve) => {
         finish = () => {
           under = null;
-          resolve({ keeping: { kind: 'server', url: address }, items: 3 });
+          resolve({
+            keeping: address.startsWith('/') ? { kind: 'folder', path: address } : { kind: 'server', url: address },
+            items: 3,
+          });
         };
       });
     },
@@ -271,5 +276,77 @@ describe('cancelledMessage (UC-55 AF-02)', () => {
     expect(message).toBe(
       `The move was cancelled. The vault's keys and 120 items stay in that account on ${SERVER}. To move there again, close that account on that server first.`,
     );
+  });
+
+  it('given a vault on a server, when it is moved to a folder on this computer, then a folder inside the vault folder is refused, and the move goes to the one chosen (UC-56)', async () => {
+    // Arrange
+    const user = userEvent.setup();
+    const chooseFolder = vi
+      .fn<VaultMoveService['chooseFolder']>()
+      .mockResolvedValueOnce({ kind: 'overlaps', folder: '/home/ada/Documents/Mosaic/sync' })
+      .mockResolvedValueOnce({ kind: 'chosen', folder: '/home/ada/Sync', contents: 'empty' });
+    const fake = fakeMove('server', { canMoveToFolder: true, chooseFolder });
+    const { done } = renderMove(fake.move);
+    await user.click(await screen.findByRole('button', { name: 'Change where the data is kept' }));
+    await user.click(screen.getByRole('radio', { name: 'A folder on this computer' }));
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+
+    // Act
+    await user.click(await screen.findByRole('button', { name: 'Choose the folder…' }));
+    const refused = (await screen.findByRole('alert')).textContent;
+    await user.click(screen.getByRole('button', { name: 'Choose the folder…' }));
+    expect(await screen.findByText(/3 items, 2(\.0)? KB go to \/home\/ada\/Sync/u)).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Move the vault' }));
+    fake.finish();
+
+    // Assert
+    expect(refused).toBe(
+      '/home/ada/Documents/Mosaic/sync is the vault folder, inside it or holds it. Choose a folder apart from the vault folder.',
+    );
+    expect(await screen.findByText('The vault was moved to the folder /home/ada/Sync.')).toBeTruthy();
+    expect(done).toEqual([{ kind: 'folder', path: '/home/ada/Sync' }]);
+  });
+
+  it('given a vault kept on this device, when it is moved to a folder, then a passphrase is chosen first, as for a server', async () => {
+    // Arrange
+    const user = userEvent.setup();
+    const fake = fakeMove('device', {
+      canMoveToFolder: true,
+      chooseFolder: () => Promise.resolve({ kind: 'chosen', folder: '/home/ada/Sync', contents: 'empty' }),
+    });
+    renderMove(fake.move);
+    await user.click(await screen.findByRole('button', { name: 'Change where the data is kept' }));
+    await user.click(screen.getByRole('radio', { name: 'A folder on this computer' }));
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+
+    // Act
+    await user.click(await screen.findByRole('button', { name: 'Choose the folder…' }));
+
+    // Assert
+    expect(await screen.findByLabelText('Vault passphrase')).toBeTruthy();
+  });
+
+  it('given an app that cannot sync through a folder, when the targets are shown, then no folder is offered', async () => {
+    // Arrange
+    const user = userEvent.setup();
+    renderMove(fakeMove('server').move);
+
+    // Act
+    await user.click(await screen.findByRole('button', { name: 'Change where the data is kept' }));
+
+    // Assert
+    expect(screen.queryByRole('radio', { name: 'A folder on this computer' })).toBeNull();
+  });
+
+  it('given a vault in a folder, when it is moved, then this device only is offered among the targets', async () => {
+    // Arrange
+    const user = userEvent.setup();
+    renderMove(fakeMove('folder', { canMoveToFolder: true }).move);
+
+    // Act
+    await user.click(await screen.findByRole('button', { name: 'Change where the data is kept' }));
+
+    // Assert
+    expect(screen.getByRole('radio', { name: 'This device only' })).toBeTruthy();
   });
 });

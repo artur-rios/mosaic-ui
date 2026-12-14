@@ -14,7 +14,7 @@ export const EXIT_CODES = {
   usage: 2,
   /**
    * The command's behavior arrives with a later use case; or it needs a server, and the vault is kept on this computer
-   * only until it can be moved (UC-55).
+   * only, or synced through a folder (UC-56), until it is moved (UC-55).
    */
   notAvailableYet: 3,
   /**
@@ -28,7 +28,10 @@ export const EXIT_CODES = {
    * keys could not be kept, though its new passphrase is set.
    */
   secureStorage: 5,
-  /** The remote cannot be reached, or did not answer in time. */
+  /**
+   * The remote cannot be reached, or did not answer in time; or the remote folder is gone, unreadable, no longer
+   * permitted or without its vault, or stayed locked by the app (UC-56 AF-02, AF-03).
+   */
   remoteUnreachable: 6,
   /**
    * The remote refused the device session, the session has ended, the CLI is not signed in, a sign-in's challenge
@@ -66,6 +69,10 @@ const CODE_EXIT: Readonly<Record<string, number>> = {
   'move-not-possible': EXIT_CODES.usage,
   'no-move': EXIT_CODES.usage,
   'kept-on-device': EXIT_CODES.notAvailableYet,
+  'kept-in-folder': EXIT_CODES.notAvailableYet,
+  'remote-folder-overlaps-vault': EXIT_CODES.usage,
+  'remote-folder-not-empty': EXIT_CODES.remoteRefused,
+  'remote-device-list-untrusted': EXIT_CODES.remoteRefused,
   'not-mosaic-server': EXIT_CODES.remoteRefused,
   'data-folder-unusable': EXIT_CODES.localData,
   'migration-failed': EXIT_CODES.localData,
@@ -79,6 +86,7 @@ const CODE_EXIT: Readonly<Record<string, number>> = {
   'key-file-insecure': EXIT_CODES.secureStorage,
   'remote-unavailable': EXIT_CODES.remoteUnreachable,
   'remote-timeout': EXIT_CODES.remoteUnreachable,
+  'remote-folder-locked': EXIT_CODES.remoteUnreachable,
   'remote-unauthorized': EXIT_CODES.signInNeeded,
   'challenge-expired': EXIT_CODES.signInNeeded,
   'session-ended': EXIT_CODES.signInNeeded,

@@ -18,6 +18,7 @@ const TO_SERVER: VaultMove = {
   deviceName: 'Laptop',
 };
 const TO_DEVICE: VaultMove = { ...TO_SERVER, kind: 'Device', address: null };
+const TO_FOLDER: VaultMove = { ...TO_SERVER, kind: 'Folder', address: '/home/ada/Sync' };
 const SESSION: DeviceSession = {
   accountId: 'account',
   deviceId: 'there',
@@ -28,7 +29,14 @@ const SESSION: DeviceSession = {
 };
 const IDLE: SyncState = { status: 'idle', pending: 0, rejected: 0, failure: null, lastSyncedAt: null };
 
-function setup(options: { kept?: VaultMove | null; problem?: string | null; agent?: boolean } = {}) {
+function setup(
+  options: {
+    kept?: VaultMove | null;
+    problem?: string | null;
+    agent?: boolean;
+    folders?: Pick<MovedVaultService, 'canFollowToFolder' | 'chooseFolder'>;
+  } = {},
+) {
   const sync = createStore<SyncStoreState>()(() => ({
     available: true,
     state: IDLE,
@@ -44,6 +52,10 @@ function setup(options: { kept?: VaultMove | null; problem?: string | null; agen
     join: vi.fn(() => Promise.resolve<FollowOutcome>('joined')),
     keepCopy: vi.fn(() => Promise.resolve('kept-copy' as const)),
     remove: vi.fn(() => Promise.resolve('removed' as const)),
+    canFollowToFolder: false,
+    chooseFolder: () => Promise.resolve({ kind: 'cancelled' }),
+    joinFolder: vi.fn(() => Promise.resolve<FollowOutcome>('unlock')),
+    ...options.folders,
   };
   const followed: (Keeping | null)[] = [];
   const store = createMovedVaultStore({
@@ -146,5 +158,38 @@ describe('MovedVault (UC-55 step 5, AF-05)', () => {
 
     // Assert
     expect(await screen.findByText(/Pair this device again from a full device there\./u)).toBeTruthy();
+  });
+
+  it('given the vault moved to a folder on this computer, when this app chooses that folder, then it follows it there (UC-56)', async () => {
+    // Arrange
+    const user = userEvent.setup();
+    const chooseFolder = vi
+      .fn<MovedVaultService['chooseFolder']>()
+      .mockResolvedValueOnce({ kind: 'chosen', folder: '/home/ada/Other', contents: 'empty' })
+      .mockResolvedValueOnce({ kind: 'chosen', folder: '/home/ada/Sync', contents: 'vault' });
+    const { service, followed } = setup({ kept: TO_FOLDER, folders: { canFollowToFolder: true, chooseFolder } });
+
+    // Act
+    await user.click(await screen.findByRole('button', { name: 'Choose that folder…' }));
+    const refused = (await screen.findByRole('alert')).textContent;
+    await user.click(screen.getByRole('button', { name: 'Choose that folder…' }));
+
+    // Assert
+    expect(screen.getByText(/The vault was moved to the folder \/home\/ada\/Sync on this computer/u)).toBeTruthy();
+    expect(refused).toBe('That is not the folder the vault was moved to: choose /home/ada/Sync.');
+    await vi.waitFor(() => {
+      expect(followed).toEqual([{ kind: 'folder', path: '/home/ada/Sync' }]);
+    });
+    expect(service.joinFolder).toHaveBeenCalledExactlyOnceWith('/home/ada/Sync');
+  });
+
+  it('given the vault moved to a folder and an app that syncs through none, when shown, then it names the folder and offers keep or remove', async () => {
+    // Act
+    setup({ kept: TO_FOLDER });
+
+    // Assert
+    expect(await screen.findByText(/The vault was moved to the folder \/home\/ada\/Sync/u)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Keep a copy on this device' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Choose that folder…' })).toBeNull();
   });
 });

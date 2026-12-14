@@ -1,4 +1,4 @@
-import { formatBytes, type SyncFailure, type SyncState } from '@mosaic/core';
+import { folderUnreachableText, formatBytes, type SyncFailure, type SyncState } from '@mosaic/core';
 import type { ReactNode } from 'react';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
@@ -48,6 +48,10 @@ function explain(failure: SyncFailure): string {
       return "This device's session has ended: sign in again to sync.";
     case 'unexpected':
       return 'The server answered in a way this version does not understand: sync will try again.';
+    case 'folder-unreachable':
+      return `${folderUnreachableText(failure.folder ?? 'missing')} Changes stay on this device until it is back.`;
+    case 'folder-locked':
+      return `The remote folder is locked by ${failure.holder ?? 'another program'}: changes stay on this device and go at the next sync.`;
   }
 }
 

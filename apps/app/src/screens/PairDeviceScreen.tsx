@@ -1,3 +1,4 @@
+import { folderUnreachableText } from '@mosaic/core';
 import { useState } from 'react';
 import { Navigate } from 'react-router';
 import { useStore } from 'zustand';
@@ -25,6 +26,8 @@ function describeProblem(problem: PairDeviceProblem): string {
       return 'The keys this device received did not open. Nothing was kept: start again on the other device.';
     case 'too-many-attempts':
       return `Too many attempts. Wait ${String(problem.retryAfterSeconds)} seconds and try again.`;
+    case 'folder-unreachable':
+      return folderUnreachableText(problem.reason);
     case 'offline':
       return 'Pairing needs a connection to the server, and this device cannot reach it.';
     case 'unavailable':

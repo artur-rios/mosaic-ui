@@ -291,6 +291,7 @@ describe('ServerPairing', () => {
         renewalToken: 'renewal',
         renewalTokenExpiresAt: EXPIRES,
       },
+      deviceId: 'device',
       deviceKind: 'Agent',
       sealedKeys: [
         { kind: 'ContentKey', contentKeyId: KEY_ID, contentKeyKind: null, sealedKey: new Uint8Array([1, 2, 3]) },

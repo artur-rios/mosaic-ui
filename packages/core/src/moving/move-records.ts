@@ -12,14 +12,14 @@ import { fromBase64, toBase64 } from '../encoding';
 const MOVE_KEY = 'mosaic.move';
 const MOVED_KEY = 'mosaic.vault-moved';
 
-/** Where a move goes: a Mosaic server at its address, or this device alone (AF-05). */
-export type MoveDestination = { kind: 'server'; address: string } | { kind: 'device' };
+/** Where a move goes: a Mosaic server at its address, a folder at its path (UC-56), or this device alone (AF-05). */
+export type MoveDestination = { kind: 'server' | 'folder'; address: string } | { kind: 'device' };
 
 /** A move under way on this device. */
 export interface MoveUnderWay {
   destination: MoveDestination;
-  /** Where the vault was: this device alone, or the server at `address`. */
-  source: { kind: 'device' } | { kind: 'server'; address: string };
+  /** Where the vault was: this device alone, or the server or the folder at `address`. */
+  source: { kind: 'device' } | { kind: 'server' | 'folder'; address: string };
   /**
    * The passphrase envelope's wrapped key this device made for the vault there (a device-only vault's move): the vault
    * it finds there on resuming is its own when it holds it. Absent for a server's vault, whose envelopes it copied.
