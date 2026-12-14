@@ -24,6 +24,7 @@ import { requireServerKeeping } from './keeping';
 import { move } from './move';
 import { createNote } from './note';
 import { pair } from './pair';
+import { createProject } from './project';
 import { syncNow, syncStatus } from './sync';
 import { unlockVault } from './vault';
 
@@ -58,6 +59,7 @@ async function cli(remoteFolder: MemoryVaultStore, options: { stdin?: string; an
   const warnings: { code: string; message: string }[] = [];
   let keeping: Keeping | null = null;
   const answers = options.answers ?? [];
+  const asked: string[] = [];
   const services = (): Services =>
     createFakeServices({
       keeping,
@@ -87,14 +89,18 @@ async function cli(remoteFolder: MemoryVaultStore, options: { stdin?: string; an
         }),
       terminal: {
         interactive: answers.length > 0,
-        ask: () => Promise.resolve(answers.shift() ?? ''),
+        ask: (question) => {
+          asked.push(question);
+          return Promise.resolve(answers.shift() ?? '');
+        },
         readStdin: () => Promise.resolve(options.stdin ?? `${PASSPHRASE}\n`),
       },
+      reload: () => services(),
     });
   const told = (code: string, message: string) => {
     warnings.push({ code, message });
   };
-  return { storage, services, warnings, told };
+  return { storage, services, warnings, told, asked };
 }
 
 /** A folder where the CLI made a vault, and that CLI. */
@@ -148,6 +154,7 @@ describe('mosaic init --keep folder (UC-56 step 1)', () => {
     // Assert
     expect(report).toEqual({
       keeping: { kind: 'folder', path: FOLDER },
+      joined: false,
       next: ['mosaic vault unlock', 'mosaic pair'],
     });
   });
@@ -198,6 +205,165 @@ describe('mosaic init --keep folder (UC-56 step 1)', () => {
 
     // Assert
     expect(error).toMatchObject({ code: 'usage', message: expect.stringContaining('--passphrase-stdin') as string });
+  });
+});
+
+/** The app on this computer holding the vault's keys, its pairing opened for a device of `kind`. */
+async function appAdding(
+  remoteFolder: MemoryVaultStore,
+  first: { storage: MemorySecureStorage },
+  kind: 'Full' | 'Agent',
+) {
+  const desktop = app(remoteFolder);
+  const keys = await new VaultKeyStore(first.storage).load();
+  if (keys === null) {
+    throw new Error('The first CLI holds no keys.');
+  }
+  await new VaultKeyStore(desktop.storage).save(keys);
+  await new LocalDeviceStore(desktop.storage).ensure();
+  await desktop.remote.listChanges(null);
+  const adding = new AddDevice({
+    host: () => desktop.pairing,
+    keys: () => Promise.resolve(new VaultKeyStore(desktop.storage)),
+  });
+  const projectKeys = [...keys.contentKeys.keys()].filter((id) => id !== keys.personalKeyId);
+  const opened = await adding.open(kind, kind === 'Agent' ? projectKeys : []);
+  /** Approves the device once it asks, as the person does on the app. */
+  const approve = async () => {
+    let state = await adding.read(opened.pairingId);
+    while (state.status !== 'Requested') {
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      state = await adding.read(opened.pairingId);
+    }
+    await adding.approve(state);
+  };
+  return { code: opened.code, approve };
+}
+
+describe('mosaic init joining the vault (UC-70 step 2, FR-CL-06)', () => {
+  it('given a folder holding a vault and the passphrase on standard input, when init keeps it with --no-input, then this CLI joins as a full device and syncs', async () => {
+    // Arrange
+    const { remoteFolder, first } = await folderWithVault();
+    const second = await cli(remoteFolder);
+    const note = await createNote(first.services(), warn, { name: 'Groceries' });
+
+    // Act
+    const report = await init(
+      second.services(),
+      { keep: 'folder', folder: FOLDER, passphraseStdin: true, input: false },
+      warn,
+    );
+
+    // Assert
+    expect(report).toEqual({
+      keeping: { kind: 'folder', path: FOLDER },
+      joined: true,
+      next: [],
+      unlocked: { unlocked: true, alreadyUnlocked: false },
+    });
+    expect(note.synced).toBe(true);
+    expect((await syncNow(second.services(), warn)).status).toBe('synced');
+    expect((await listDevices(first.services(), warn)).devices).toHaveLength(2);
+  });
+
+  it.each([['Full' as const], ['Agent' as const]])(
+    'given a folder holding a vault and a %s pairing the app opened, when init keeps it with --pair-code, then this CLI joins as that kind of device',
+    async (kind) => {
+      // Arrange
+      const { remoteFolder, first } = await folderWithVault();
+      await createProject(first.services(), warn, { kind: 'normal', name: 'Garden' });
+      const { code, approve } = await appAdding(remoteFolder, first, kind);
+      const second = await cli(remoteFolder);
+
+      // Act
+      const joining = init(
+        second.services(),
+        { keep: 'folder', folder: FOLDER, pairCode: code, name: 'Build agent', input: false },
+        warn,
+      );
+      await approve();
+      const report = await joining;
+
+      // Assert
+      expect(report).toMatchObject({
+        keeping: { kind: 'folder', path: FOLDER },
+        joined: true,
+        next: [],
+        paired: { paired: true, accountId: null, deviceKind: kind },
+      });
+      expect(await new LocalDeviceStore(second.storage).load()).toBe(report.paired?.deviceId);
+      expect(await new VaultKeyStore(second.storage).load()).toEqual(kind === 'Full' ? expect.anything() : null);
+      expect((await syncNow(second.services(), warn)).status).toBe('synced');
+    },
+  );
+
+  it('given a folder holding a vault and a terminal, when init keeps it with no way of joining given, then it asks how, and joins with the passphrase typed', async () => {
+    // Arrange
+    const { remoteFolder } = await folderWithVault();
+    const second = await cli(remoteFolder, { answers: ['2', PASSPHRASE] });
+
+    // Act
+    const report = await init(second.services(), { keep: 'folder', folder: FOLDER, input: true }, warn);
+
+    // Assert
+    expect(second.asked[0]).toContain('How should this CLI join the vault?');
+    expect(second.asked[0]).toContain('pairing code');
+    expect(second.asked[0]).toContain('vault passphrase');
+    expect(report).toMatchObject({ joined: true, unlocked: { unlocked: true } });
+  });
+
+  it('given a folder holding a vault and a terminal, when the person answers later, then nothing is joined and the commands to join are named', async () => {
+    // Arrange
+    const { remoteFolder } = await folderWithVault();
+    const second = await cli(remoteFolder, { answers: ['3'] });
+
+    // Act
+    const report = await init(second.services(), { keep: 'folder', folder: FOLDER, input: true }, warn);
+
+    // Assert
+    expect(report).toEqual({
+      keeping: { kind: 'folder', path: FOLDER },
+      joined: false,
+      next: ['mosaic vault unlock', 'mosaic pair'],
+    });
+  });
+
+  it.each([
+    ['--email', { email: 'ada@example.com' }, '--keep server'],
+    ['--password-stdin', { passwordStdin: true }, '--keep server'],
+    ['--pair-code with --passphrase-stdin', { pairCode: 'ABCD-EFGH', passphraseStdin: true }, 'not both'],
+  ])(
+    'given a folder holding a vault and %s, when init keeps it, then it is a usage error, and nothing is joined',
+    async (_case, given, said) => {
+      // Arrange
+      const { remoteFolder } = await folderWithVault();
+      const second = await cli(remoteFolder);
+
+      // Act
+      const error = await init(
+        second.services(),
+        { keep: 'folder', folder: FOLDER, input: false, ...given },
+        warn,
+      ).catch((caught: unknown) => caught);
+
+      // Assert
+      expect(error).toMatchObject({ code: 'usage', message: expect.stringContaining(said) as string });
+      expect(await new VaultKeyStore(second.storage).load()).toBeNull();
+    },
+  );
+
+  it('given a vault kept on this computer, when init is given a pairing code, then it is a usage error: there is nothing to join', async () => {
+    // Arrange
+    const only = await cli(new MemoryVaultStore());
+
+    // Act
+    const error = await init(only.services(), { keep: 'device', pairCode: 'ABCD-EFGH', input: false }, warn).catch(
+      (caught: unknown) => caught,
+    );
+
+    // Assert
+    expect(error).toMatchObject({ code: 'usage', message: expect.stringContaining('--pair-code') as string });
+    expect(only.services().keeping).toBeNull();
   });
 });
 

@@ -277,6 +277,8 @@ describe('formatPair', () => {
 
     // Assert
     expect(text).toContain('Paired: this device is device in account account, as a full device.');
+    expect(text).toContain('Run `mosaic sync`.');
+    expect(text).not.toContain('not available');
   });
 
   it('given an agent device, when formatted, then says how many projects it holds', () => {

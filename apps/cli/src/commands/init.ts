@@ -18,7 +18,10 @@ import type { Services } from '../services';
 import { connectDropbox, dropboxConnected, openDropbox, requireDropbox } from './dropbox';
 import { checkFolder, openFolder } from './folder';
 import type { KeptFiles } from './kept-remote';
+import { formatPair, pair, type PairReport } from './pair';
+import { signIn, type SignInReport } from './sign-in';
 import { openDeviceSync, openFolderSyncAt } from './sync';
+import { unlockVault, type UnlockVaultReport } from './vault';
 
 export { KeptOnThisComputerError, NoVaultError, requireServerKeeping, requireSyncing } from './keeping';
 
@@ -38,6 +41,17 @@ export interface InitOptions {
   yes?: boolean;
   /** With `--keep dropbox`: the code Dropbox showed for the connection the previous `mosaic init` started (UC-57). */
   dropboxCode?: string;
+  /** Joins the vault there with the code another device shows, as the full or agent device it was opened for. */
+  pairCode?: string;
+  /** With --pair-code: this device's name in the device list. */
+  name?: string;
+  /** With --keep server: the account's email, to sign in before joining with the vault passphrase. */
+  email?: string;
+  /** With --email: the password on standard input, its first line when --passphrase-stdin takes the second. */
+  passwordStdin?: boolean;
+  /** With --email: the code of the account's second factor, or one of its recovery codes. */
+  code?: string;
+  recoveryCode?: string;
   /** False with --no-input: never ask (FR-CL-10). */
   input: boolean;
 }
@@ -48,7 +62,15 @@ export interface InitOptions {
  */
 export interface InitReport {
   keeping: Keeping;
+  /** Whether this CLI is a device of the vault now, holding its keys or a project's (UC-70 step 2). */
+  joined: boolean;
   next: string[];
+  /** Joined with a pairing code: the pairing, as `mosaic pair --json` gives it. */
+  paired?: PairReport;
+  /** Signed in to the server first: as `mosaic sign-in --json` gives it. */
+  signedIn?: SignInReport;
+  /** Joined with the vault passphrase: as `mosaic vault unlock --json` gives it. */
+  unlocked?: UnlockVaultReport;
   /** A vault made in an empty folder (UC-56): its recovery key, shown this once and never again (UC-09 step 4). */
   recoveryKey?: string;
   /** Dropbox's address to open, when its code is taken by the next command (UC-57): nothing is kept until then. */
@@ -56,6 +78,9 @@ export interface InitReport {
 }
 
 type Kind = 'device' | 'folder' | 'dropbox' | 'server';
+
+/** Where the data is kept, before joining: `next` the commands that join it, none when it is ready here. */
+type Kept = Omit<InitReport, 'joined' | 'paired' | 'signedIn' | 'unlocked'>;
 
 /** The ways of keeping the data that come later (UC-58): listed, never chosen. */
 const LATER: Readonly<Record<string, string>> = { onedrive: 'OneDrive' };
@@ -162,7 +187,7 @@ async function keepInFolder(
   storage: SecureStorage,
   options: InitOptions,
   ask: boolean,
-): Promise<InitReport> {
+): Promise<Kept> {
   const { path, contents } = await checkFolder(services, typed);
   const keeping: Keeping = { kind: 'folder', path };
   if (contents === 'vault') {
@@ -185,7 +210,7 @@ async function keepInDropbox(
   options: InitOptions,
   ask: boolean,
   warn: Warn,
-): Promise<InitReport> {
+): Promise<Kept> {
   requireDropbox(services);
   const keeping: Keeping = { kind: 'dropbox' };
   if (options.dropboxCode !== undefined || !(await dropboxConnected(storage))) {
@@ -216,7 +241,7 @@ async function createVaultThere(
   options: InitOptions,
   ask: boolean,
   where: string,
-): Promise<InitReport> {
+): Promise<Kept> {
   const keeping: Keeping = kept.kind === 'folder' ? { kind: 'folder', path: kept.path } : { kind: 'dropbox' };
   const { passphrase, repeated } = await newPassphrase(services, options, ask);
   await new LocalDeviceStore(storage).ensure();
@@ -273,7 +298,7 @@ async function answered(services: Services, storage: SecureStorage | null): Prom
 }
 
 /** The vault kept on this computer, made when it is not (UC-54 step 3, FR-VK-23): its keys and its Inbox. */
-async function keepOnDevice(services: Services, storage: SecureStorage): Promise<InitReport> {
+async function keepOnDevice(services: Services, storage: SecureStorage): Promise<Kept> {
   await createDeviceVault(storage);
   const opened = await openDeviceSync(services, storage);
   try {
@@ -291,7 +316,7 @@ async function keepOnDevice(services: Services, storage: SecureStorage): Promise
 }
 
 /** The server at `address`, once it answers as Mosaic (AF-03), kept; then what to run next (UC-01 to UC-03, UC-11). */
-async function keepOnServer(services: Services, address: string, storage: SecureStorage | null): Promise<InitReport> {
+async function keepOnServer(services: Services, address: string, storage: SecureStorage | null): Promise<Kept> {
   const check = await services.checkServer(address);
   switch (check.outcome) {
     case 'invalid-address':
@@ -325,6 +350,21 @@ async function keepOnServer(services: Services, address: string, storage: Secure
  */
 export async function init(services: Services, options: InitOptions, warn: Warn): Promise<InitReport> {
   const ask = options.input && services.terminal.interactive;
+  refuseJoiningMix(options);
+  if (options.keep?.trim().toLowerCase() === 'device' && joiningGiven(options)) {
+    throw new UsageError(
+      '--pair-code, --email and --password-stdin join a vault kept through a folder, Dropbox or a server: one kept on this computer only has no other device to join.',
+    );
+  }
+  const kept = await keep(services, options, ask, warn);
+  if (kept.next.length === 0 || kept.url !== undefined) {
+    return reported(kept, kept.url === undefined);
+  }
+  return join(services, options, ask, kept, warn);
+}
+
+/** Where the data is kept, as `mosaic init` answers it: the vault ready here, or what joins it next. */
+async function keep(services: Services, options: InitOptions, ask: boolean, warn: Warn): Promise<Kept> {
   let kind: Kind;
   if (options.keep !== undefined) {
     kind = kindOf(options.keep);
@@ -392,12 +432,164 @@ export async function init(services: Services, options: InitOptions, warn: Warn)
   }
 }
 
+/** The report: where the data is kept, whether this CLI joined, what joins next, then how it joined. */
+function reported(
+  kept: Kept,
+  joined: boolean,
+  how: Pick<InitReport, 'paired' | 'signedIn' | 'unlocked'> = {},
+): InitReport {
+  const { keeping, ...rest } = kept;
+  return { keeping, joined, ...rest, ...how };
+}
+
+/** Whether a way of joining the vault was given: a pairing code, or an account's email or password. */
+function joiningGiven(options: InitOptions): boolean {
+  return options.pairCode !== undefined || options.email !== undefined || options.passwordStdin === true;
+}
+
+/** A pairing code joins on its own: the passphrase, the email and the password are another way. */
+function refuseJoiningMix(options: InitOptions): void {
+  if (
+    options.pairCode !== undefined &&
+    (options.email !== undefined || options.passwordStdin === true || options.passphraseStdin === true)
+  ) {
+    throw new UsageError(
+      'Join with --pair-code, or with the vault passphrase (--passphrase-stdin, and --email with --password-stdin on a server), not both.',
+    );
+  }
+  if (options.name !== undefined && options.pairCode === undefined) {
+    throw new UsageError('Pass --name with --pair-code.');
+  }
+  if ((options.code !== undefined || options.recoveryCode !== undefined) && options.email === undefined) {
+    throw new UsageError('Pass --code or --recovery-code with --email.');
+  }
+}
+
+const HOW_TO_JOIN = [
+  'How should this CLI join the vault?',
+  '  1. With a pairing code another device shows: as the full or the agent device it is added as.',
+  '  2. With the vault passphrase: as a full device.',
+  '  3. Later: with `mosaic pair` or `mosaic vault unlock`.',
+  'Choose 1, 2 or 3 [3]: ',
+].join('\n');
+
+/** Asks how to join until answered: null for later, the answer given by just pressing Enter. */
+async function askHowToJoin(services: Services): Promise<'pairing' | 'passphrase' | null> {
+  let note = '';
+  for (;;) {
+    const typed = (await services.terminal.ask(`${note}${HOW_TO_JOIN}`)).trim().toLowerCase();
+    if (typed === '1') {
+      return 'pairing';
+    }
+    if (typed === '2') {
+      return 'passphrase';
+    }
+    if (typed === '3' || typed === '') {
+      return null;
+    }
+    note = 'Answer 1, 2 or 3.\n';
+  }
+}
+
+/** Services whose standard input holds `text`: one line of what came, read once, for each step that reads it. */
+function withStdin(services: Services, text: string): Services {
+  return { ...services, terminal: { ...services.terminal, readStdin: () => Promise.resolve(text) } };
+}
+
+/**
+ * Joins the vault kept where `kept` says (UC-70 step 2, FR-CL-06): with a pairing code, as the full or agent device
+ * the other device opened the pairing for; or with the vault passphrase as a full device, through a server signing in
+ * first with the email and password. At a terminal with no way given, it asks how; without one, and with none given,
+ * nothing is joined and `next` names the commands that join. A way given with a value it needs missing fails naming
+ * the option, before anything is sent. On standard input the password comes first and the passphrase second when
+ * both are read from it.
+ */
+async function join(
+  services: Services,
+  options: InitOptions,
+  ask: boolean,
+  kept: Kept,
+  warn: Warn,
+): Promise<InitReport> {
+  const server = kept.keeping.kind === 'server';
+  if (!server && (options.email !== undefined || options.passwordStdin === true)) {
+    throw new UsageError('Pass --email and --password-stdin with --keep server: a folder or Dropbox has no account.');
+  }
+  let how: 'pairing' | 'passphrase' | null =
+    options.pairCode !== undefined
+      ? 'pairing'
+      : options.email !== undefined || options.passwordStdin === true || options.passphraseStdin === true
+        ? 'passphrase'
+        : null;
+  if (how === null && ask) {
+    how = await askHowToJoin(services);
+  }
+  if (how === null) {
+    return reported(kept, false);
+  }
+  const reloaded = services.reload();
+  if (how === 'pairing') {
+    const paired = await pair(reloaded, { code: options.pairCode, name: options.name, input: options.input }, warn);
+    return reported({ ...kept, next: [] }, true, { paired });
+  }
+  if (!ask) {
+    const missing = server
+      ? [
+          options.email === undefined ? '--email' : null,
+          options.passwordStdin === true ? null : '--password-stdin',
+          options.passphraseStdin === true ? null : '--passphrase-stdin',
+        ]
+      : [options.passphraseStdin === true ? null : '--passphrase-stdin'];
+    const named = missing.filter((option) => option !== null);
+    if (named.length > 0) {
+      throw new UsageError(`Joining with the vault passphrase needs ${named.join(', ')}: nothing was joined.`);
+    }
+  }
+  const both = options.passwordStdin === true && options.passphraseStdin === true;
+  const stdin =
+    both || options.passwordStdin === true || options.passphraseStdin === true
+      ? await services.terminal.readStdin()
+      : '';
+  const [first = '', second = ''] = both ? stdin.split(/\r?\n/u) : [stdin, stdin];
+  let signedIn: SignInReport | undefined;
+  if (server) {
+    signedIn = await signIn(
+      withStdin(reloaded, first),
+      {
+        email: options.email,
+        passwordStdin: options.passwordStdin,
+        code: options.code,
+        recoveryCode: options.recoveryCode,
+        input: options.input,
+      },
+      warn,
+    );
+  }
+  const unlocked = await unlockVault(
+    withStdin(services.reload(), both ? second : first),
+    { passphraseStdin: options.passphraseStdin, input: options.input },
+    warn,
+  );
+  return reported({ ...kept, next: [] }, true, { ...(signedIn === undefined ? {} : { signedIn }), unlocked });
+}
+
 /** An address as a check answers it: without the slash it may end with. */
 function stripped(address: string): string {
   return address.trim().replace(/\/+$/u, '');
 }
 
 export function formatInit(report: InitReport): string {
+  const kept = formatKept(report);
+  if (report.paired !== undefined) {
+    return `${kept.split('\n')[0] ?? kept}\n${formatPair(report.paired)}`;
+  }
+  if (report.unlocked !== undefined) {
+    return `${kept.split('\n')[0] ?? kept}\nJoined the vault with its passphrase: this CLI holds its keys as a full device.`;
+  }
+  return kept;
+}
+
+function formatKept(report: InitReport): string {
   if (report.keeping.kind === 'device') {
     return 'Mosaic keeps your data on this computer only: it does not sync. The vault is ready, with its Inbox.';
   }

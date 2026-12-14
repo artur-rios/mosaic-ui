@@ -334,10 +334,28 @@ export function createProgram(services: Services, output: Output, streams: Strea
     .option('--folder <path>', 'with --keep folder: the folder to sync through, outside the vault folder')
     .option(
       '--passphrase-stdin',
-      'with --keep folder or dropbox and nothing there yet: read the new vault passphrase from standard input',
+      "read the vault passphrase from standard input: a new vault's in an empty folder or Dropbox; otherwise the one to join with, after the password with --password-stdin",
     )
     .option('--yes', 'with --keep folder or dropbox and nothing there yet: create the vault without asking')
     .option('--dropbox-code <code>', 'with --keep dropbox: the code Dropbox showed after you allowed Mosaic')
+    .option(
+      '--pair-code <code>',
+      'join the vault with the code another device shows, as the full or agent device it adds (UC-11)',
+    )
+    .option(
+      '--name <name>',
+      "with --pair-code: this device's name in the device list (default: Mosaic CLI on <platform>)",
+    )
+    .option(
+      '--email <email>',
+      "with --keep server: the account's email, to sign in, then join with the vault passphrase",
+    )
+    .option(
+      '--password-stdin',
+      'with --email: read the password from standard input, on its first line when --passphrase-stdin reads the second',
+    )
+    .option('--code <code>', 'with --email: the code of the second factor, when the account asks for one')
+    .option('--recovery-code <code>', "with --email: one of the account's recovery codes, instead of --code")
     .addHelpText(
       'after',
       [
@@ -350,6 +368,12 @@ export function createProgram(services: Services, output: Output, streams: Strea
         'unlock` or `mosaic pair`. In an empty folder the CLI makes the vault, its passphrase and its recovery key,',
         'printed once. Through a folder, every command syncs with it first: the CLI watches nothing between commands.',
         '',
+        'Then it joins the vault kept there (UC-70): with --pair-code, as the full or agent device the other device',
+        'adds; or with the vault passphrase as a full device, through a server signing in first (--email, the password',
+        'and the passphrase on two lines of standard input). At a terminal with neither given it asks how; with',
+        '--no-input it joins nothing, says "joined": false, and names the commands that join next. A way of joining',
+        'given without a value it needs fails naming the option, before anything is sent.',
+        '',
         'Examples:',
         '  mosaic init',
         '  mosaic init --keep device',
@@ -357,6 +381,9 @@ export function createProgram(services: Services, output: Output, streams: Strea
         '  mosaic init --keep dropbox',
         '  printf "%s\\n" "$PASSPHRASE" | mosaic init --json --no-input --yes --keep dropbox --dropbox-code "$CODE" --passphrase-stdin',
         '  mosaic init --json --no-input --keep server --server https://mosaic.example.org',
+        '  mosaic init --keep folder --folder ~/Sync/Mosaic --pair-code ABCD-EFGH --name "Build agent" --json --no-input',
+        '  printf "%s\\n%s\\n" "$PASSWORD" "$PASSPHRASE" | mosaic init --keep server --email ada@example.com \\',
+        '    --password-stdin --passphrase-stdin --json --no-input',
       ].join('\n'),
     )
     .action(async (options: Omit<InitOptions, 'input'>) => {

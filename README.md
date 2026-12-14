@@ -800,6 +800,8 @@ printf %s "$PASSPHRASE" | mosaic vault unlock --json --no-input --passphrase-std
 printf %s "$PASSPHRASE" | mosaic init --keep folder --folder ~/Sync/Mosaic --passphrase-stdin --yes --no-input
 mosaic init --keep dropbox
 printf %s "$PASSPHRASE" | mosaic init --keep dropbox --dropbox-code "$CODE" --passphrase-stdin --yes --no-input
+mosaic init --keep folder --folder ~/Sync/Mosaic --pair-code ABCD-EFGH --name "Build agent" --json --no-input
+printf '%s\n%s\n' "$PASSWORD" "$PASSPHRASE" | mosaic init --keep server --email ada@example.com --password-stdin --passphrase-stdin --json --no-input
 mosaic dropbox connect
 mosaic dropbox connect --code "$CODE" --json --no-input
 mosaic dropbox disconnect
@@ -1015,6 +1017,18 @@ Dropbox limiting the requests exits 6 (`drive-rate-limited`, with when to try ag
 connected exits 7 (`drive-signed-out`, `drive-not-connected`), a full Dropbox exits 8 (`drive-full`), the changes
 waiting in each case. A build without a Dropbox app key exits 3 (`dropbox-not-configured`); a code Dropbox does not
 accept exits 8 (`dropbox-sign-in-failed`).
+
+`mosaic init` then joins the vault kept there (UC-70 step 2, FR-CL-06), when this CLI is not one of its devices yet:
+with `--pair-code <code>`, the code another device shows (`--name` for this device's name), as the full or agent device
+that device adds; or with the vault passphrase as a full device, `--passphrase-stdin` through a folder or Dropbox, and
+through a server `--email` with the password and the passphrase on two lines of standard input (`--password-stdin
+--passphrase-stdin`; `--code` or `--recovery-code` when the account asks for a second factor). At a terminal with
+neither given it asks how (a pairing code, the passphrase, or later); with `--no-input` it joins nothing, answers
+`"joined":false`, and `next` names the commands that join (`mosaic pair`, `mosaic vault unlock`, `mosaic sign-in`). A
+way of joining given without a value it needs fails naming the option before anything is sent (exit 2). `--json`:
+`{"keeping","joined","next","paired"?,"signedIn"?,"unlocked"?,"recoveryKey"?,"url"?}`, each of `paired`, `signedIn`
+and `unlocked` as `mosaic pair`, `mosaic sign-in` and `mosaic vault unlock` answer it. A vault kept on this computer
+only has nothing to join: `--pair-code`, `--email` or `--password-stdin` with `--keep device` exits 2.
 
 `mosaic move` moves the vault (UC-55): `--keep server --server <url>` to a Mosaic server, `--keep folder --folder
 <path>` to an empty folder on this computer (UC-56), from this computer, the server or the folder it uses, or `--keep

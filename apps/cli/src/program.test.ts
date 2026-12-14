@@ -4165,7 +4165,7 @@ describe('mosaic init and a CLI with no vault (UC-54)', () => {
     // Assert
     expect(result).toEqual({
       exitCode: 0,
-      stdout: `${JSON.stringify({ keeping: { kind: 'device' }, next: [] })}\n`,
+      stdout: `${JSON.stringify({ keeping: { kind: 'device' }, joined: true, next: [] })}\n`,
       stderr: '',
     });
   });

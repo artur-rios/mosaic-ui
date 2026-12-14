@@ -43,6 +43,7 @@ test('given a CLI never set up, when init keeps the Mosaic server, then it names
   expect(init.exitCode).toBe(0);
   expect(JSON.parse(init.stdout)).toEqual({
     keeping: { kind: 'server', url: WEB_ORIGIN },
+    joined: false,
     next: ['mosaic sign-in', 'mosaic pair'],
   });
   expect(JSON.parse(await readFile(join(dataDir, 'keeping.json'), 'utf8'))).toEqual({

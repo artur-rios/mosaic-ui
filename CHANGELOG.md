@@ -968,9 +968,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   gave its command's (UC-70).
 - A CLI read's `--json` result says whether it answered from this device's data because the remote could not be
   reached: `"outOfDate":true`, with the warning on stderr as before, `false` when the sync finished (UC-70 AF-05).
+- `mosaic init` joins the vault once it keeps where the data is (UC-70 step 2): with a pairing code (`--pair-code`,
+  `--name`) as a full or agent device, or with the vault passphrase as a full device (`--passphrase-stdin`, and
+  through a server `--email`, `--password-stdin`, `--code`, `--recovery-code`, the password and the passphrase on two
+  lines of standard input); at a terminal it asks how. Its `--json` result says `joined`, with the pairing, sign-in
+  and unlock reports when it joined.
 
 ### Changed
 
+- `mosaic pair` and `mosaic vault unlock` through a server end by naming `mosaic sync`, where they said syncing
+  the vault's items was not available in this version yet.
 - An agent device naming a project it was not given, in any CLI command, by its key or in an issue's reference, is
   refused naming the rule, exit 8 (`agent-device-refused`), without saying whether that project exists: it said the
   project, or the issue, was not found, exit 2 (UC-70 AF-04).

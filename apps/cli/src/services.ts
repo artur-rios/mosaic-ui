@@ -120,6 +120,11 @@ export interface Services {
   readonly keeping: Keeping | null;
   /** Keeps the answer in the data folder, for the next commands. */
   keepKeeping(keeping: Keeping): Promise<void>;
+  /**
+   * The services as the next command would make them: the answer `keepKeeping` kept, and the server it names, read
+   * again. `mosaic init` joins the vault through them once it kept where the data is (UC-70 step 2).
+   */
+  reload(): Services;
   /** Whether an address answers as a Mosaic server (UC-54 AF-03). */
   checkServer(address: string): Promise<ServerCheck>;
   /** The platform this device registers as. */
@@ -263,6 +268,7 @@ export function createNodeServices(options: NodeServicesOptions): Services {
         throw new DataFolderUnusableError(folder, { cause: error });
       }
     },
+    reload: () => createNodeServices(options),
     checkServer: (address) => checkMosaicServer(address, { fetch: options.fetch }),
     devicePlatform: options.platform === 'win32' ? 'Windows' : 'Linux',
     accounts: accountsClient,

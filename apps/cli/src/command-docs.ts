@@ -118,7 +118,9 @@ export const COMMAND_DOCS: Readonly<Record<string, CommandDoc>> = {
   'index rebuild': {
     json: '{"files","added":[…],"changed":[…],"moved":[{"from","to"}],"trashed":[…],"forgotten":[…],"waiting":[…],"unreadable":[{"path","reason"}]}',
   },
-  init: { json: '{"keeping","next":[…],"recoveryKey"?,"url"?}' },
+  init: {
+    json: '{"keeping","joined","next":[…],"paired"?:{"paired","accountId","deviceId","deviceKind","contentKeyIds":[…],"fingerprint"},"signedIn"?:{"accountId","deviceId","hasVault"},"unlocked"?:{"unlocked","alreadyUnlocked"},"recoveryKey"?,"url"?}',
+  },
   'issue close': {
     json: '{"issue":{"id","project","column","position","title","description","startDate","dueDate","dueTime","tags":[…],"estimate","done","links":[…],"subtasks":[…],"recurrence","plannedFor","kind","number","reference","closeReason","milestone"},"action","changed","from":{"column","closeReason"},"synced"}',
   },
