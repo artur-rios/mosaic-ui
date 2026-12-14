@@ -1007,6 +1007,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `mosaic device add --kind agent --project <id>` now finds the vault's projects: it said "No project is on this
+  device." for every project, so no agent device could be added from the CLI.
 - Moving or ticking a task while a sync comes in now says where it went: it could say "0 of 0", from the board as it
   was before the move.
 - A task deleted from the Inbox now stays in the Trash: the next sync brought it back to the Inbox.
