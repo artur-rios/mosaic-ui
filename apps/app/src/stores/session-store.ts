@@ -16,10 +16,12 @@ export interface SessionState {
    */
   keptOnDevice: boolean;
   /**
-   * The vault syncs through a folder on this computer (UC-56): open with no session and no account, as one kept on the
+   * The vault syncs through a folder on this computer (UC-56), or through Dropbox (UC-57): open with no session and no account, as one kept on the
    * device, but syncing.
    */
   throughFolder: boolean;
+  /** Of those, the vault syncs through Dropbox (UC-57). */
+  throughDropbox: boolean;
   ended: boolean;
   /** Why the session ended; null while it has not. */
   endReason: SessionEndReason | null;
@@ -49,11 +51,13 @@ export function hasAccount(state: Pick<SessionState, 'keptOnDevice' | 'throughFo
 export function createSessionStore({
   keptOnDevice = false,
   throughFolder = false,
-}: { keptOnDevice?: boolean; throughFolder?: boolean } = {}): StoreApi<SessionState> {
+  throughDropbox = false,
+}: { keptOnDevice?: boolean; throughFolder?: boolean; throughDropbox?: boolean } = {}): StoreApi<SessionState> {
   return createStore<SessionState>()((set) => ({
     signedIn: false,
     keptOnDevice,
     throughFolder,
+    throughDropbox,
     ended: false,
     endReason: null,
     found(signedIn) {

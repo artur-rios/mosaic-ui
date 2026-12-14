@@ -117,6 +117,11 @@ function WhereKept({
   const platform = useStore(store, (state) => state.platform);
   const vaultFolder = useStore(store, (state) => state.vaultFolder);
   const load = useStore(store, (state) => state.load);
+  const dropboxConnected = useStore(store, (state) => state.dropboxConnected);
+  const dropboxBusy = useStore(store, (state) => state.dropboxBusy);
+  const dropboxMessage = useStore(store, (state) => state.dropboxMessage);
+  const disconnectDropbox = useStore(store, (state) => state.disconnectDropbox);
+  const connectDropbox = useStore(store, (state) => state.connectDropbox);
   const id = useId();
 
   useEffect(() => {
@@ -140,11 +145,29 @@ function WhereKept({
                 : 'On this device only: it does not sync.'
               : keeping.kind === 'folder'
                 ? `Through the folder ${keeping.path} on this computer`
-                : `Through the Mosaic server at ${keeping.url}`}
+                : keeping.kind === 'dropbox'
+                  ? dropboxConnected === false
+                    ? 'Through Dropbox, not connected on this device: the vault stays here, unsynced.'
+                    : "Through Dropbox, in Mosaic's own folder there"
+                  : `Through the Mosaic server at ${keeping.url}`}
         </dd>
         <dt>Vault folder</dt>
         <dd>{platform === 'web' ? "This browser's storage" : (vaultFolder ?? '…')}</dd>
       </dl>
+      {keeping?.kind === 'dropbox' && dropboxConnected !== null ? (
+        <div>
+          {dropboxConnected ? (
+            <button type="button" disabled={dropboxBusy} onClick={() => void disconnectDropbox()}>
+              Disconnect Dropbox
+            </button>
+          ) : (
+            <button type="button" disabled={dropboxBusy} onClick={() => void connectDropbox()}>
+              Connect Dropbox again
+            </button>
+          )}
+          {dropboxMessage === null ? null : <p role="status">{dropboxMessage}</p>}
+        </div>
+      ) : null}
       {move === undefined ? (
         <>
           <button type="button" disabled aria-describedby={`${id}-none`}>

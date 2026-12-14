@@ -37,6 +37,7 @@ import {
 
 import type { RemoteFolderChoice } from '../stores/keeping-store';
 import type { PlatformKind } from './detect';
+import type { DropboxConnector, DropboxPurpose } from './dropbox-connector';
 
 // Moving the vault to another remote in the app (UC-55), and following a move made elsewhere (step 5, AF-05): the core's
 // mover and the follow-up, over this device's records, keys and sessions. The session on the server a vault moves to
@@ -44,6 +45,22 @@ import type { PlatformKind } from './detect';
 
 /** Where the session on the server a vault moves to is kept until the move is done: beside this device's own. */
 export const MOVE_SESSION_SECRET = 'mosaic.move-session';
+
+/**
+ * The address a move to Dropbox goes by in the move's steps (UC-57): Dropbox has none of its own, the vault going to
+ * Mosaic's app folder in the account connected.
+ */
+export const DROPBOX_ADDRESS = 'dropbox:';
+
+/** Dropbox as a move's target or the place a move went (UC-57): where the build names an app key. */
+export interface MoveDropbox {
+  /** Sends the person to Dropbox's page; null where the platform cannot. */
+  connector: DropboxConnector | null;
+  /** Whether this device holds Dropbox's tokens. */
+  connected: () => Promise<boolean>;
+  /** The remote of Mosaic's app folder, this device in it under `identifier`. */
+  remote: (identifier: () => Promise<string | null>) => Remote;
+}
 
 /** Why this device does not move the vault now (step 1): only an unlocked full device does. */
 export type MoveBlock = 'agent' | 'locked' | null;
@@ -75,6 +92,8 @@ export interface VaultMoveParts {
    * moves to, or follows a move to. Null where the app syncs through no folder.
    */
   folderRemote?: ((path: string, identifier: () => Promise<string | null>) => Remote) | null;
+  /** Dropbox, to move the vault to or follow it there (UC-57); null when the build names no app key. */
+  dropbox?: MoveDropbox | null;
 }
 
 /** A server the vault moves to, or this device joins after a move: its endpoints, with a session kept in `store`. */
@@ -103,14 +122,36 @@ export class AppVaultMove {
     });
   }
 
-  /** Where the vault is now: this device alone, a server, or a folder on this computer. */
-  get from(): 'device' | 'server' | 'folder' | null {
+  /** Where the vault is now: this device alone, a server, a folder on this computer, or Dropbox. */
+  get from(): Keeping['kind'] | null {
     return this.parts.keeping?.kind ?? null;
   }
 
   /** Whether the vault can move to a folder on this computer: the Windows and Linux apps (UC-56). */
   get canMoveToFolder(): boolean {
     return (this.parts.chooseFolder ?? null) !== null && (this.parts.folderRemote ?? null) !== null;
+  }
+
+  /** Whether the vault can move to Dropbox: where the build names an app key and the platform can connect it (UC-57). */
+  get canMoveToDropbox(): boolean {
+    return (this.parts.dropbox?.connector ?? null) !== null;
+  }
+
+  /** Whether this device holds Dropbox's tokens: a move to Dropbox connects it first when it does not. */
+  async dropboxConnected(): Promise<boolean> {
+    return (await this.parts.dropbox?.connected().catch(() => false)) ?? false;
+  }
+
+  /**
+   * Step 1 for Dropbox (UC-57): connects it, in the system browser on an installed app; the web version leaves for
+   * Dropbox's page, and its return goes on with `purpose`.
+   */
+  async connectDropbox(purpose: DropboxPurpose = 'move'): Promise<void> {
+    const connector = this.parts.dropbox?.connector ?? null;
+    if (connector === null) {
+      throw new Error('This build cannot connect Dropbox.');
+    }
+    await connector.connect(purpose);
   }
 
   /** Step 1 for a folder (UC-56): picked in the system's dialog; the move goes to it once chosen. */
@@ -247,8 +288,8 @@ export class AppVaultMove {
     if (under?.destination.kind === 'server' && (await this.signedInThere())) {
       return this.mover.cancel(await this.target(under.destination.address));
     }
-    if (under?.destination.kind === 'folder') {
-      // A folder keeps no session to forget: the move's records go, what was copied there stays.
+    if (under?.destination.kind === 'folder' || under?.destination.kind === 'dropbox') {
+      // A folder or Dropbox keeps no session to forget: the move's records go, what was copied there stays.
       return this.mover.cancel();
     }
     if (under === null) {
@@ -295,6 +336,33 @@ export class AppVaultMove {
     };
   }
 
+  /**
+   * Dropbox as the move's target (UC-57): this device goes on in Mosaic's app folder under the identifier its history
+   * names, as in a folder, with the tokens connecting Dropbox kept.
+   */
+  private async dropboxTarget(storage: SecureStorage): Promise<Exclude<MoveTarget, { kind: 'device' }>> {
+    const dropbox = this.parts.dropbox ?? null;
+    if (dropbox === null) {
+      throw new Error('This build cannot reach Dropbox.');
+    }
+    const id =
+      (await new DeviceSessionStore(storage).load())?.deviceId ??
+      (await new LocalDeviceStore(storage).load()) ??
+      (await new LocalDeviceStore(storage).ensure());
+    const own = await loadOrCreateDeviceKeys(storage);
+    return {
+      kind: 'dropbox',
+      address: null,
+      remote: dropbox.remote(() => Promise.resolve(id)),
+      device: { id, signingPrivateKey: own.signingPrivateKey },
+      adopt: async () => {
+        await new LocalDeviceStore(storage).keep(id);
+        await new DeviceSessionStore(storage).clear();
+      },
+      forget: () => Promise.resolve(),
+    };
+  }
+
   private async source(): Promise<MoveSource> {
     const keeping = this.parts.keeping;
     const storage = await this.parts.secureStorage();
@@ -315,6 +383,10 @@ export class AppVaultMove {
         end: () => Promise.resolve(),
       };
     }
+    if (keeping?.kind === 'dropbox' && this.parts.currentRemote !== null) {
+      // Dropbox keeps no session of Mosaic's: its tokens stay, for connecting it again.
+      return { kind: 'dropbox', address: null, remote: this.parts.currentRemote(), end: () => Promise.resolve() };
+    }
     const id = await new LocalDeviceStore(storage).load();
     if (id === null) {
       throw new Error('This device holds no vault of its own.');
@@ -325,6 +397,9 @@ export class AppVaultMove {
   private async target(address: string): Promise<Exclude<MoveTarget, { kind: 'device' }>> {
     const storage = await this.parts.secureStorage();
     const under = await this.mover.underWay();
+    if (address === DROPBOX_ADDRESS) {
+      return this.dropboxTarget(storage);
+    }
     if (this.folders.has(address) || (under?.destination.kind === 'folder' && under.destination.address === address)) {
       return this.folderTarget(address, storage);
     }
@@ -361,6 +436,9 @@ export type VaultMoveService = Pick<
   | 'from'
   | 'canMoveToFolder'
   | 'chooseFolder'
+  | 'canMoveToDropbox'
+  | 'dropboxConnected'
+  | 'connectDropbox'
   | 'blocked'
   | 'noAnswer'
   | 'checkServer'
@@ -391,6 +469,10 @@ export type MovedVaultService = Pick<
   | 'canFollowToFolder'
   | 'chooseFolder'
   | 'joinFolder'
+  | 'canFollowToDropbox'
+  | 'dropboxConnected'
+  | 'connectDropbox'
+  | 'joinDropbox'
 >;
 
 /** Following a move made on another device (step 5, AF-05), as the moved-vault screen drives it. */
@@ -467,6 +549,46 @@ export class AppMovedVault {
     const id = former ?? (await new LocalDeviceStore(storage).ensure());
     await new LocalDeviceStore(storage).keep(id);
     const remote = open(path, () => Promise.resolve(id));
+    const joins = former !== null && (await joinsWithHeldKeys(remote, storage, former).catch(() => false));
+    if (!joins) {
+      await new VaultKeyStore(storage).clear();
+    }
+    await joinMovedVault(this.parts.sync, new MovedVaultRecord(await this.parts.recordStore()));
+    return joins ? 'joined' : 'unlock';
+  }
+
+  /** Whether this app follows a move to Dropbox: where the build names an app key (UC-57). */
+  get canFollowToDropbox(): boolean {
+    return this.move.canMoveToDropbox;
+  }
+
+  /** Whether this device holds Dropbox's tokens already. */
+  dropboxConnected(): Promise<boolean> {
+    return this.move.dropboxConnected();
+  }
+
+  /** Connects Dropbox to follow the move there: the web version comes back to the app, which follows it then. */
+  connectDropbox(): Promise<void> {
+    return this.move.connectDropbox('follow');
+  }
+
+  /**
+   * Step 5 for a move to Dropbox (UC-57), once connected: as for a folder, this device goes on in Mosaic's app folder
+   * under the identifier its history names, joining with the keys it holds when it is among the vault's former devices.
+   */
+  async joinDropbox(): Promise<FollowOutcome> {
+    const dropbox = this.parts.dropbox ?? null;
+    if (dropbox === null) {
+      throw new Error('This build cannot reach Dropbox.');
+    }
+    const storage = await this.parts.secureStorage();
+    const former =
+      (await new DeviceSessionStore(storage).load())?.deviceId ?? (await new LocalDeviceStore(storage).load());
+    await this.parts.endCurrentSession().catch(() => undefined);
+    await new DeviceSessionStore(storage).clear();
+    const id = former ?? (await new LocalDeviceStore(storage).ensure());
+    await new LocalDeviceStore(storage).keep(id);
+    const remote = dropbox.remote(() => Promise.resolve(id));
     const joins = former !== null && (await joinsWithHeldKeys(remote, storage, former).catch(() => false));
     if (!joins) {
       await new VaultKeyStore(storage).clear();

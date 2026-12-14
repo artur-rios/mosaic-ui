@@ -22,7 +22,7 @@ function describeOption(option: KeepingOption, inBrowser: boolean): string {
     case 'folder':
       return 'Sync with the Mosaic CLI on this computer, or with another app syncing that folder, through a folder you pick. No account; everything in it is end-to-end encrypted.';
     case 'dropbox':
-      return 'Sync your devices through your Dropbox. It comes later.';
+      return 'Sync your devices through your Dropbox: Mosaic keeps the vault, end-to-end encrypted, in its own folder there and reaches nothing else. No Mosaic account.';
     case 'onedrive':
       return 'Sync your devices through your OneDrive. It comes later.';
     case 'server':
@@ -57,6 +57,7 @@ function Question({ store }: { store: StoreApi<KeepingState> }) {
   const address = useStore(store, (state) => state.address);
   const addressEditable = useStore(store, (state) => state.addressEditable);
   const inBrowser = useStore(store, (state) => state.inBrowser);
+  const dropboxConfigured = useStore(store, (state) => state.dropboxConfigured);
   const checking = useStore(store, (state) => state.checking);
   const problem = useStore(store, (state) => state.problem);
   const problemAddress = useStore(store, (state) => state.problemAddress);
@@ -77,7 +78,7 @@ function Question({ store }: { store: StoreApi<KeepingState> }) {
       <p>You can change this later in the settings.</p>
       <fieldset role="radiogroup" aria-labelledby={`${id}-heading`}>
         {options.map((each) => {
-          const later = LATER[each] !== undefined;
+          const later = LATER[each] !== undefined || (each === 'dropbox' && !dropboxConfigured);
           return (
             <div key={each} className="field">
               <label>
@@ -95,7 +96,9 @@ function Question({ store }: { store: StoreApi<KeepingState> }) {
                 {LABELS[each]}
               </label>
               <p id={`${id}-${each}`} className="field-hint">
-                {describeOption(each, inBrowser)}
+                {each === 'dropbox' && !dropboxConfigured
+                  ? 'Dropbox is not configured in this build of Mosaic.'
+                  : describeOption(each, inBrowser)}
               </p>
               {each === 'device' && option === 'device' && inBrowser ? (
                 <p role="alert" className="field-error">
@@ -142,6 +145,39 @@ function Question({ store }: { store: StoreApi<KeepingState> }) {
         {option === 'device' && inBrowser ? 'Keep it in this browser' : 'Continue'}
       </button>
     </form>
+  );
+}
+
+/** Connecting Dropbox (UC-57 step 1): in the browser, Mosaic asking for its own folder there only. */
+function ConnectDropbox({ store }: { store: StoreApi<KeepingState> }) {
+  const connecting = useStore(store, (state) => state.connectingDropbox);
+  const problem = useStore(store, (state) => state.dropboxProblem);
+  const connectDropbox = useStore(store, (state) => state.connectDropbox);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const id = useId();
+
+  useEffect(() => {
+    heading.current?.focus();
+  }, []);
+
+  return (
+    <section aria-labelledby={`${id}-heading`}>
+      <h1 id={`${id}-heading`} ref={heading} tabIndex={-1}>
+        Connect your Dropbox
+      </h1>
+      <p>
+        Dropbox asks you to allow Mosaic into its own folder, Apps/Mosaic: Mosaic reaches nothing else in your Dropbox.
+        A new vault is created there, or the one already there is joined with its passphrase or from another device.
+      </p>
+      {problem === null ? null : (
+        <p role="alert" className="field-error">
+          {problem}
+        </p>
+      )}
+      <button type="button" disabled={connecting} onClick={() => void connectDropbox()}>
+        {connecting ? 'Connecting Dropbox…' : 'Connect Dropbox'}
+      </button>
+    </section>
   );
 }
 
@@ -229,6 +265,7 @@ export function FirstOpenScreen({ store }: { store: StoreApi<KeepingState> }) {
   return (
     <main className="shell-main first-open">
       {step === 'question' ? <Question store={store} /> : null}
+      {step === 'dropbox' ? <ConnectDropbox store={store} /> : null}
       {step === 'folder' ? <VaultFolder store={store} /> : null}
       {step === 'remote' ? <RemoteFolder store={store} /> : null}
       {step === 'kept' ? (

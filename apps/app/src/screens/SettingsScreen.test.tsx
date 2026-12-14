@@ -256,3 +256,33 @@ describe('SettingsScreen: rebuilding the index (UC-17 AF-01, FR-NO-19)', () => {
     expect(rebuildNoteIndex).toHaveBeenCalledOnce();
   });
 });
+
+describe('SettingsScreen, Dropbox (UC-57 AF-04)', () => {
+  it('given a vault in Dropbox connected here, when Disconnect Dropbox is pressed, then it says the vault stays unsynced and offers to connect again', async () => {
+    // Arrange
+    const user = userEvent.setup();
+    let connected = true;
+    const whereKept = createWhereKeptStore({
+      keeping: { kind: 'dropbox' },
+      platform: 'web',
+      vaultFolder: null,
+      dropbox: {
+        connected: () => Promise.resolve(connected),
+        disconnect: () => {
+          connected = false;
+          return Promise.resolve(true);
+        },
+        connect: () => Promise.resolve(),
+      },
+    });
+    render(<SettingsScreen whereKept={whereKept} notes={createNotesStore({ notes: null, sync: null })} />);
+
+    // Act
+    await user.click(await screen.findByRole('button', { name: 'Disconnect Dropbox' }));
+
+    // Assert
+    expect(await screen.findByRole('button', { name: 'Connect Dropbox again' })).toBeTruthy();
+    expect(screen.getByText(/Through Dropbox, not connected on this device/u)).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toContain('The vault stays here, unsynced');
+  });
+});

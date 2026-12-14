@@ -1,3 +1,4 @@
+import type { PreferenceStorage } from '../../stores/theme-store';
 import type { PlatformAdapters } from '../services';
 import { BrowserStorageUnavailableError } from '../errors';
 import { downloadFile, downloadVaultFile } from './download-file';
@@ -29,6 +30,12 @@ export interface WebPlatformOptions {
   startSqlWorker?: () => SqlWorkerPort;
   /** The page's origin, the tab's session storage and its navigation, for Google sign-in (UC-03). */
   google?: Omit<WebGoogleIdentityOptions, 'clientId'>;
+  /** The page's origin, the tab's session storage and its navigation, for connecting Dropbox (UC-57). */
+  dropbox?: {
+    origin: string;
+    storage: PreferenceStorage & { removeItem(key: string): void };
+    assign: (url: string) => void;
+  };
   /** The browser's locks, where it has them (a secure page); without them a tab serializes only its own renewals. */
   locks?: BrowserLocks;
 }
@@ -86,6 +93,9 @@ export function createWebPlatform(options: WebPlatformOptions): PlatformAdapters
     openVaultFile: downloadVaultFile,
     // An image the app made downloads (UC-27 step 2): a page cannot ask where to save it.
     saveFile: downloadFile,
+    ...(options.dropbox === undefined
+      ? {}
+      : { dropboxAuthorization: { kind: 'redirect' as const, ...options.dropbox } }),
     googleIdentity: ({ webClientId }) =>
       webClientId === null || options.google === undefined
         ? null

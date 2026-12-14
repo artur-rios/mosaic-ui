@@ -43,7 +43,7 @@ import { createDevicesStore } from '../stores/devices-store';
 import { createDrawingsStore } from '../stores/drawings-store';
 import { createTodayStore } from '../stores/today-store';
 import { createVaultRecoveryStore } from '../stores/vault-recovery-store';
-import { createWhereKeptStore } from '../stores/where-kept-store';
+import { createWhereKeptStore, type WhereKeptDropbox } from '../stores/where-kept-store';
 import { createMoveStore } from '../stores/move-store';
 import { createMovedVaultStore } from '../stores/moved-vault-store';
 import { keepKeeping } from '../platform/keeping-choice';
@@ -74,8 +74,10 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
   const { server } = services;
   // A vault kept on this device only (UC-54): open from the start, with no account, never syncing.
   const keptOnDevice = services.keeping?.kind === 'device';
-  // A vault synced through a folder on this computer (UC-56): open from the start, with no account, syncing.
-  const throughFolder = services.remoteFolder !== null;
+  // A vault synced through a folder on this computer (UC-56) or through Dropbox (UC-57): open from the start, with no
+  // account, syncing.
+  const throughDropbox = services.dropbox !== null;
+  const throughFolder = services.remoteFolder !== null || throughDropbox;
   const home = createHomeStore({
     serverUrl: services.serverUrl,
     keptOnDevice,
@@ -90,7 +92,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
   void update.getState().check();
   const device = describeDevice(services.platform, environment.userAgent ?? '');
   // Whether the device is signed in, and whether a renewal found its session ended; signing in resumes it.
-  const session = createSessionStore({ keptOnDevice, throughFolder });
+  const session = createSessionStore({ keptOnDevice, throughFolder, throughDropbox });
   // Whether the device starts signed in: the header offers to sign out rather than in. A secure storage that cannot be
   // read reads as signed out; signing in says why.
   void services
@@ -471,7 +473,15 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
   // Through a folder, the engine syncs at start, at every change saved here, and when the folder changes under it: the
   // other programs syncing it (the CLI, another app) have no live connection to announce theirs.
   const remoteFolder = services.remoteFolder;
-  if (remoteFolder !== null) {
+  const dropbox = services.dropbox;
+  if (dropbox !== null) {
+    // Through Dropbox, the long poll of Mosaic's app folder tells of the other devices' changes, which sync takes in at
+    // once (UC-57 step 4): on other online devices within seconds.
+    engine?.start({ onOnline: environment.onOnline, onRemoteChanged: (handler) => dropbox.watch(handler) });
+    void reminders?.start();
+    void sessionAlarm?.start();
+    void subscriptionRefresher?.start();
+  } else if (remoteFolder !== null) {
     engine?.start({
       onRemoteChanged: (handler) => {
         let stopped = false;
@@ -629,7 +639,26 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
         keeping: services.keeping,
         platform: services.platform,
         vaultFolder: services.vaultFolder,
+        dropbox: dropboxSettings(services),
+        // Connected again, the changes waiting go now; disconnected, the sync state says Dropbox is not connected.
+        onDropboxChanged: () => {
+          void sync.getState().syncNow();
+        },
       }),
     },
+  };
+}
+
+/** Dropbox as the settings manage it (UC-57 AF-03, AF-04): when the vault is kept through it. */
+function dropboxSettings(services: AppServices): WhereKeptDropbox | null {
+  const dropbox = services.dropbox;
+  if (dropbox === null) {
+    return null;
+  }
+  const connector = services.dropboxConnector;
+  return {
+    connected: () => dropbox.connected(),
+    disconnect: () => dropbox.disconnect(),
+    connect: connector === null ? null : () => connector.connect('reconnect'),
   };
 }

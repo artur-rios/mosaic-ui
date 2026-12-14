@@ -11,6 +11,7 @@ describe('readBuildConfig', () => {
       VITE_GOOGLE_DESKTOP_CLIENT_ID: ' google-desktop-client ',
       VITE_GOOGLE_DESKTOP_CLIENT_SECRET: 'google-desktop-secret',
       VITE_DROPBOX_APP_KEY: 'dropbox-key',
+      VITE_DROPBOX_TEST_API_URL: 'http://127.0.0.1:4180',
       VITE_MICROSOFT_CLIENT_ID: 'microsoft-client',
     };
 
@@ -24,6 +25,7 @@ describe('readBuildConfig', () => {
       googleDesktopClientId: 'google-desktop-client',
       googleDesktopClientSecret: 'google-desktop-secret',
       dropboxAppKey: 'dropbox-key',
+      dropboxTestApiUrl: 'http://127.0.0.1:4180',
       microsoftClientId: 'microsoft-client',
     });
   });
@@ -42,7 +44,19 @@ describe('readBuildConfig', () => {
       googleDesktopClientId: null,
       googleDesktopClientSecret: null,
       dropboxAppKey: null,
+      dropboxTestApiUrl: null,
       microsoftClientId: null,
     });
+  });
+
+  it('given a test Dropbox address that is not on this computer, when read, then it is ignored and Dropbox itself is reached', () => {
+    // Arrange
+    const env = { VITE_DROPBOX_APP_KEY: 'dropbox-key', VITE_DROPBOX_TEST_API_URL: 'https://dropbox.example.com' };
+
+    // Act
+    const config = readBuildConfig(env);
+
+    // Assert
+    expect(config.dropboxTestApiUrl).toBeNull();
   });
 });

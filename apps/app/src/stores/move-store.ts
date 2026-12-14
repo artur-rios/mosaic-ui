@@ -1,4 +1,5 @@
 import {
+  DriveRateLimitedError,
   formatBytes,
   MoveItemTooLargeError,
   MoveOverQuotaError,
@@ -11,18 +12,19 @@ import {
   type DeviceSession,
   type Keeping,
   type MoveCancelled,
+  type MoveUnderWay,
 } from '@mosaic/core';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
 import type { DeviceIdentity } from '../platform/device';
-import type { MoveBlock, VaultMoveService } from '../platform/vault-move';
+import { DROPBOX_ADDRESS, type MoveBlock, type VaultMoveService } from '../platform/vault-move';
 import { remoteFolderProblemText, type RemoteFolderChoice } from './keeping-store';
 import { createRegistrationStore, type RegistrationState } from './registration-store';
 import { createSignInStore, type SignInState } from './sign-in-store';
 
 /**
  * The ways of keeping the data a vault may move to: a folder on this computer only in the Windows and Linux apps
- * (UC-56); Dropbox and OneDrive come later (UC-57, UC-58).
+ * (UC-56), Dropbox where the build names its app key (UC-57); OneDrive comes later (UC-58).
  */
 export type MoveTargetChoice = 'server' | 'device' | 'dropbox' | 'onedrive' | 'folder';
 
@@ -33,6 +35,8 @@ export type MoveStep =
   | { step: 'choose'; later: MoveTargetChoice | null }
   /** Step 1 for a folder on this computer (UC-56): the folder, picked with the system's dialog. */
   | { step: 'folder'; picking: boolean; problem: string | null }
+  /** Step 1 for Dropbox (UC-57): connecting it, in the browser, when this device holds no tokens yet. */
+  | { step: 'dropbox'; connecting: boolean; problem: string | null }
   /** Step 1: the server's address, checked. */
   | { step: 'address'; checking: boolean; problem: string | null }
   /** Step 1: signing in, or registering with an invitation, on that server. */
@@ -58,6 +62,8 @@ export interface MoveState {
   blocked: MoveBlock;
   /** Whether a folder on this computer is offered as a target (the Windows and Linux apps). */
   folderOffered: boolean;
+  /** Whether Dropbox is offered as a target: the build names its app key, and the platform can connect it (UC-57). */
+  dropboxOffered: boolean;
   /** A move stopped midway, which goes on from where it was (AF-02): its server; null when none is under way. */
   underWay: string | null;
   /** The sign-in on the server the vault moves to (step 1). */
@@ -71,6 +77,10 @@ export interface MoveState {
   checkAddress: (address: string) => Promise<void>;
   /** Picks the folder to move the vault to (UC-56). */
   chooseFolder: () => Promise<void>;
+  /** Connects Dropbox to move the vault there (UC-57): the web version leaves for Dropbox's page. */
+  connectDropbox: () => Promise<void>;
+  /** Back from Dropbox's page with Dropbox connected (the web version): the move goes on to Dropbox. */
+  dropboxConnected: () => Promise<void>;
   choosePassphrase: (passphrase: string, repeated: string) => Promise<void>;
   recoveryKeyNoted: () => Promise<void>;
   start: () => Promise<void>;
@@ -88,7 +98,17 @@ export interface MoveStoreOptions {
   onDone: (keeping: Keeping) => void;
 }
 
-const LATER: Readonly<Record<string, string>> = { dropbox: 'Dropbox', onedrive: 'OneDrive', folder: 'A folder' };
+const LATER: Readonly<Record<string, string>> = { onedrive: 'OneDrive', folder: 'A folder' };
+
+/** Where a move goes, as the User reads it: Dropbox, or a server's address or a folder's path. */
+export function placeName(address: string): string {
+  return address === DROPBOX_ADDRESS ? 'Dropbox' : address;
+}
+
+/** Why connecting Dropbox did not work, in the User's words. */
+export function dropboxProblem(error: unknown): string {
+  return error instanceof MosaicError ? error.message : 'Dropbox could not be connected: try again.';
+}
 
 /** Why a move stopped, in the User's words. */
 export function moveProblem(error: unknown): string {
@@ -102,6 +122,9 @@ export function moveProblem(error: unknown): string {
   }
   if (error instanceof VaultMovedElsewhereError) {
     return 'The vault was moved from this server already, by another device: this device follows it instead.';
+  }
+  if (error instanceof DriveRateLimitedError) {
+    return 'Dropbox asked Mosaic to slow down. The vault stays where it is; the move goes on from where it stopped when you try again in a few minutes.';
   }
   if (error instanceof RemoteUnavailableError) {
     return 'The server cannot be reached. The vault stays where it is; the move goes on from where it stopped when you try again.';
@@ -198,15 +221,27 @@ export function createMoveStore({ move, deviceKeys, device, onDone }: MoveStoreO
         const under = await move.underWay().catch(() => null);
         set({
           status: { step: 'failed', address, problem: moveProblem(error), resumable: under !== null },
-          underWay: under?.destination.kind === 'server' ? under.destination.address : null,
+          underWay: underWayAddress(under),
         });
       }
+    }
+
+    async function toDropbox(): Promise<void> {
+      if (move === null) {
+        return;
+      }
+      if (await move.dropboxConnected()) {
+        await signedIn(DROPBOX_ADDRESS);
+        return;
+      }
+      set({ status: { step: 'dropbox', connecting: false, problem: null } });
     }
 
     return {
       status: { step: 'closed' },
       blocked: move === null ? 'locked' : null,
       folderOffered: move?.canMoveToFolder ?? false,
+      dropboxOffered: move?.canMoveToDropbox ?? false,
       underWay: null,
       signIn: null,
       registration: null,
@@ -217,7 +252,7 @@ export function createMoveStore({ move, deviceKeys, device, onDone }: MoveStoreO
         }
         const blocked = await move.blocked().catch((): MoveBlock => 'locked');
         const under = await move.underWay().catch(() => null);
-        set({ blocked, underWay: under?.destination.kind === 'server' ? under.destination.address : null });
+        set({ blocked, underWay: underWayAddress(under) });
       },
 
       open() {
@@ -228,8 +263,20 @@ export function createMoveStore({ move, deviceKeys, device, onDone }: MoveStoreO
         if (move === null) {
           return;
         }
-        if (target === 'dropbox' || target === 'onedrive' || (target === 'folder' && !move.canMoveToFolder)) {
+        if (
+          target === 'onedrive' ||
+          (target === 'folder' && !move.canMoveToFolder) ||
+          (target === 'dropbox' && !move.canMoveToDropbox)
+        ) {
           set({ status: { step: 'choose', later: target } });
+          return;
+        }
+        if (target === 'dropbox') {
+          if (move.from === 'dropbox') {
+            set({ status: { step: 'choose', later: null } });
+            return;
+          }
+          void toDropbox();
           return;
         }
         if (target === 'folder') {
@@ -304,6 +351,28 @@ export function createMoveStore({ move, deviceKeys, device, onDone }: MoveStoreO
         }
       },
 
+      async connectDropbox() {
+        const { status } = get();
+        if (move === null || status.step !== 'dropbox' || status.connecting) {
+          return;
+        }
+        set({ status: { step: 'dropbox', connecting: true, problem: null } });
+        try {
+          await move.connectDropbox('move');
+        } catch (error) {
+          set({ status: { step: 'dropbox', connecting: false, problem: dropboxProblem(error) } });
+          return;
+        }
+        await signedIn(DROPBOX_ADDRESS);
+      },
+
+      async dropboxConnected() {
+        if (move === null) {
+          return;
+        }
+        await signedIn(DROPBOX_ADDRESS);
+      },
+
       async choosePassphrase(passphrase, repeated) {
         const { status } = get();
         if (move === null || status.step !== 'passphrase' || status.busy) {
@@ -344,6 +413,14 @@ export function createMoveStore({ move, deviceKeys, device, onDone }: MoveStoreO
       async resume() {
         const address = get().underWay;
         if (move === null || address === null) {
+          return;
+        }
+        if (address === DROPBOX_ADDRESS) {
+          if (await move.dropboxConnected()) {
+            await confirm(address);
+          } else {
+            set({ status: { step: 'dropbox', connecting: false, problem: null } });
+          }
           return;
         }
         if (!(await move.signedInThere())) {
@@ -389,7 +466,21 @@ export function moveSummary(items: number, bytes: number): string {
   return `${items === 1 ? '1 item' : `${String(items)} items`}, ${formatBytes(bytes)}`;
 }
 
-/** What a later way of keeping the data says (UC-56 to UC-58). */
+/** What a way of keeping the data this app cannot offer says (UC-56 to UC-58). */
 export function laterText(target: MoveTargetChoice): string {
+  if (target === 'dropbox') {
+    return DROPBOX_NOT_CONFIGURED;
+  }
   return `${LATER[target] ?? 'That'} to keep the data in comes later.`;
+}
+
+/** What a build without Dropbox's app key says of Dropbox (UC-57). */
+export const DROPBOX_NOT_CONFIGURED = 'Dropbox is not configured in this build of Mosaic.';
+
+/** The address of a move under way that this app goes on with: a server's, or Dropbox's. */
+function underWayAddress(under: MoveUnderWay | null): string | null {
+  if (under?.destination.kind === 'dropbox') {
+    return DROPBOX_ADDRESS;
+  }
+  return under?.destination.kind === 'server' ? under.destination.address : null;
 }

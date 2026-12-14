@@ -1,9 +1,10 @@
-import type { Keeping, ServerCheck } from '@mosaic/core';
+import { DropboxPortTakenError, type Keeping, type ServerCheck } from '@mosaic/core';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { PlatformKind } from '../platform/detect';
 import {
   createKeepingStore,
+  type FirstOpenDropbox,
   type RemoteFolderChoice,
   type RemoteFolderPicker,
   type VaultFolderChoice,
@@ -34,6 +35,8 @@ interface Setup {
   check?: (address: string) => Promise<ServerCheck>;
   folders?: VaultFolderPicker | null;
   remoteFolders?: RemoteFolderPicker | null;
+  dropbox?: FirstOpenDropbox | null;
+  dropboxProblem?: string | null;
 }
 
 function setup({
@@ -43,6 +46,8 @@ function setup({
     Promise.resolve({ outcome: 'mosaic', url: address, version: '1.0.0' }),
   folders = null,
   remoteFolders = null,
+  dropbox = null,
+  dropboxProblem = null,
 }: Setup = {}) {
   const kept: Keeping[] = [];
   const checkServer = vi.fn(check);
@@ -52,6 +57,8 @@ function setup({
     checkServer,
     folders,
     remoteFolders,
+    dropbox,
+    dropboxProblem,
     onKept: (keeping) => kept.push(keeping),
   });
   return { store, kept, checkServer };
@@ -86,7 +93,7 @@ describe('keeping store: the question (UC-54 step 1)', () => {
   });
 
   it.each(['dropbox', 'onedrive'] as const)(
-    'given %s, which comes later, when picked, then it is not chosen',
+    'given %s, which this build does not offer, when picked, then it is not chosen',
     (option) => {
       // Arrange
       const { store } = setup({ platform: 'desktop', folders: picker() });
@@ -396,5 +403,89 @@ describe('keeping store: a folder on this computer (UC-56 step 1)', () => {
 
     // Assert
     expect(store.getState().option).toBeNull();
+  });
+});
+
+describe('keeping store: Dropbox (UC-57 step 1)', () => {
+  function connectable(contents: 'empty' | 'vault' = 'empty', connect = () => Promise.resolve()) {
+    const dropbox = { connect: vi.fn(connect), contents: vi.fn(() => Promise.resolve(contents)) };
+    return dropbox;
+  }
+
+  it('given a build with the Dropbox app key, when Dropbox is answered on the web, then it is connected and kept, with what the app folder holds', async () => {
+    // Arrange
+    const dropbox = connectable('vault');
+    const { store, kept } = setup({ dropbox });
+    store.getState().select('dropbox');
+
+    // Act
+    await store.getState().submit();
+    const asked = store.getState().step;
+    await store.getState().connectDropbox();
+
+    // Assert
+    expect(asked).toBe('dropbox');
+    expect(dropbox.connect).toHaveBeenCalledOnce();
+    expect(kept).toEqual([{ kind: 'dropbox' }]);
+    expect(store.getState().remoteContents).toBe('vault');
+  });
+
+  it('given the Windows or Linux app, when Dropbox is connected, then the vault folder is asked next, then the answer kept', async () => {
+    // Arrange
+    const { store, kept } = setup({ platform: 'desktop', folders: picker(), dropbox: connectable() });
+    store.getState().select('dropbox');
+    await store.getState().submit();
+
+    // Act
+    await store.getState().connectDropbox();
+    const step = store.getState().step;
+    await store.getState().keepDefaultFolder();
+
+    // Assert
+    expect(step).toBe('folder');
+    expect(kept).toEqual([{ kind: 'dropbox' }]);
+  });
+
+  it.each([
+    [new DropboxPortTakenError(), new DropboxPortTakenError().message],
+    [new Error('boom'), 'Dropbox could not be connected: try again.'],
+  ])(
+    'given connecting fails (%s), when Dropbox is connected, then it says why and stays to connect again',
+    async (error, said) => {
+      // Arrange
+      const { store, kept } = setup({ dropbox: connectable('empty', () => Promise.reject(error)) });
+      store.getState().select('dropbox');
+      await store.getState().submit();
+
+      // Act
+      await store.getState().connectDropbox();
+
+      // Assert
+      expect(store.getState().dropboxProblem).toBe(said);
+      expect(store.getState().step).toBe('dropbox');
+      expect(kept).toEqual([]);
+    },
+  );
+
+  it('given the web version back from Dropbox without it, when asked again, then Dropbox stays chosen with why', () => {
+    // Act
+    const { store } = setup({ dropbox: connectable(), dropboxProblem: 'Dropbox could not be connected: try again.' });
+
+    // Assert
+    expect(store.getState().step).toBe('dropbox');
+    expect(store.getState().option).toBe('dropbox');
+    expect(store.getState().dropboxProblem).toBe('Dropbox could not be connected: try again.');
+  });
+
+  it('given a build without the Dropbox app key, when Dropbox is connected anyway, then nothing happens', async () => {
+    // Arrange
+    const { store } = setup();
+
+    // Act
+    await store.getState().connectDropbox();
+
+    // Assert
+    expect(store.getState().dropboxConfigured).toBe(false);
+    expect(store.getState().step).toBe('question');
   });
 });

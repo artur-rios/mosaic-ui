@@ -2,26 +2,27 @@ import { useId, useState } from 'react';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
-import { laterText, moveSummary, type MoveState, type MoveTargetChoice } from '../stores/move-store';
+import { laterText, moveSummary, placeName, type MoveState, type MoveTargetChoice } from '../stores/move-store';
 import { Field } from './Field';
 import { RegistrationFormView } from './InvitationScreen';
 import { ChallengeForm, CredentialsForm } from './SignInScreen';
 
-/** Where the vault is kept now: this device alone, a server, or a folder on this computer (UC-56). */
-export type MovedFrom = 'device' | 'server' | 'folder' | null;
+/** Where the vault is kept now: this device alone, a server, a folder on this computer (UC-56), or Dropbox (UC-57). */
+export type MovedFrom = 'device' | 'server' | 'folder' | 'dropbox' | null;
 
-const TARGETS: readonly { target: MoveTargetChoice; label: string; later: boolean }[] = [
-  { target: 'server', label: 'A Mosaic server', later: false },
-  { target: 'device', label: 'This device only', later: false },
-  { target: 'dropbox', label: 'Dropbox (comes later)', later: true },
-  { target: 'onedrive', label: 'OneDrive (comes later)', later: true },
-  { target: 'folder', label: 'A folder on this computer', later: false },
+const TARGETS: readonly { target: MoveTargetChoice; label: string }[] = [
+  { target: 'server', label: 'A Mosaic server' },
+  { target: 'device', label: 'This device only' },
+  { target: 'dropbox', label: 'Dropbox' },
+  { target: 'onedrive', label: 'OneDrive (comes later)' },
+  { target: 'folder', label: 'A folder on this computer' },
 ];
 
 /** Step 1: where the vault goes. */
 function ChooseTarget({ store, from }: { store: StoreApi<MoveState>; from: MovedFrom }) {
   const status = useStore(store, (state) => state.status);
   const folderOffered = useStore(store, (state) => state.folderOffered);
+  const dropboxOffered = useStore(store, (state) => state.dropboxOffered);
   const choose = useStore(store, (state) => state.choose);
   const close = useStore(store, (state) => state.close);
   const [target, setTarget] = useState<MoveTargetChoice>('server');
@@ -42,7 +43,8 @@ function ChooseTarget({ store, from }: { store: StoreApi<MoveState>; from: Moved
         {TARGETS.filter(
           (option) =>
             (option.target !== 'device' || (from !== 'device' && from !== null)) &&
-            (option.target !== 'folder' || (folderOffered && from !== 'folder')),
+            (option.target !== 'folder' || (folderOffered && from !== 'folder')) &&
+            (option.target !== 'dropbox' || from !== 'dropbox'),
         ).map((option) => (
           <label key={option.target} className="radio">
             <input
@@ -54,7 +56,7 @@ function ChooseTarget({ store, from }: { store: StoreApi<MoveState>; from: Moved
                 setTarget(option.target);
               }}
             />
-            {option.label}
+            {option.target === 'dropbox' && !dropboxOffered ? 'Dropbox (not configured in this build)' : option.label}
           </label>
         ))}
       </fieldset>
@@ -84,6 +86,31 @@ function FolderTarget({ store }: { store: StoreApi<MoveState> }) {
       {status.problem === null ? null : <p role="alert">{status.problem}</p>}
       <button type="button" disabled={status.picking} onClick={() => void chooseFolder()}>
         Choose the folder…
+      </button>
+      <button type="button" onClick={close}>
+        Cancel
+      </button>
+    </div>
+  );
+}
+
+/** Step 1 for Dropbox (UC-57): connecting it in the browser, when this device holds no tokens yet. */
+function DropboxTarget({ store }: { store: StoreApi<MoveState> }) {
+  const status = useStore(store, (state) => state.status);
+  const connectDropbox = useStore(store, (state) => state.connectDropbox);
+  const close = useStore(store, (state) => state.close);
+  if (status.step !== 'dropbox') {
+    return null;
+  }
+  return (
+    <div>
+      <p>
+        The vault goes, encrypted, into Mosaic&apos;s own folder in your Dropbox: Mosaic reaches that folder only.
+        Connect your Dropbox account in the browser to go on.
+      </p>
+      {status.problem === null ? null : <p role="alert">{status.problem}</p>}
+      <button type="button" disabled={status.connecting} onClick={() => void connectDropbox()}>
+        {status.connecting ? 'Connecting Dropbox…' : 'Connect Dropbox'}
       </button>
       <button type="button" onClick={close}>
         Cancel
@@ -298,8 +325,8 @@ function Confirm({ store }: { store: StoreApi<MoveState> }) {
       ) : (
         <p>
           {status.resuming ? 'The move goes on: ' : ''}
-          {moveSummary(status.items, status.bytes)} go to {status.address}. Your other devices stop syncing until they
-          connect there. The vault where it is now is not deleted.
+          {moveSummary(status.items, status.bytes)} go to {placeName(status.address)}. Your other devices stop syncing
+          until they connect there. The vault where it is now is not deleted.
         </p>
       )}
       <button type="button" disabled={status.busy} onClick={() => void start()}>
@@ -351,7 +378,9 @@ function Outcome({ store }: { store: StoreApi<MoveState> }) {
             ? 'The vault is kept on this device only now.'
             : status.keeping.kind === 'folder'
               ? `The vault was moved to the folder ${status.keeping.path}.`
-              : `The vault was moved to ${status.keeping.url}.`}
+              : status.keeping.kind === 'dropbox'
+                ? 'The vault was moved to Dropbox.'
+                : `The vault was moved to ${status.keeping.url}.`}
         </p>
       );
     case 'cancelled':
@@ -416,7 +445,9 @@ export function MoveVault({ store, from, online }: { store: StoreApi<MoveState>;
         <>
           {underWay === null ? null : (
             <div>
-              <p role="status">A move of the vault to {underWay} stopped midway. It goes on from where it was.</p>
+              <p role="status">
+                A move of the vault to {placeName(underWay)} stopped midway. It goes on from where it was.
+              </p>
               <button type="button" disabled={why !== null} onClick={() => void resume()}>
                 Go on with the move
               </button>
@@ -442,6 +473,7 @@ export function MoveVault({ store, from, online }: { store: StoreApi<MoveState>;
       ) : null}
       <ChooseTarget store={store} from={from} />
       <FolderTarget store={store} />
+      <DropboxTarget store={store} />
       <ServerAddress store={store} />
       <Account store={store} />
       <Passphrase store={store} />

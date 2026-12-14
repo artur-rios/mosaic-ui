@@ -93,6 +93,25 @@ describe('createWebPlatform', () => {
   });
 });
 
+describe('createWebPlatform: Dropbox (UC-57)', () => {
+  it('given the page, when composed, then Dropbox is connected through its page and a redirect back, and without one not at all', () => {
+    // Arrange
+    const page = {
+      origin: 'https://mosaic.example.net',
+      storage: { getItem: () => null, setItem: () => undefined, removeItem: () => undefined },
+      assign: () => undefined,
+    };
+
+    // Act
+    const withPage = createWebPlatform({ storage: undefined, dropbox: page }).dropboxAuthorization;
+    const without = createWebPlatform({ storage: undefined }).dropboxAuthorization;
+
+    // Assert
+    expect(withPage).toMatchObject({ kind: 'redirect', origin: 'https://mosaic.example.net' });
+    expect(without).toBeUndefined();
+  });
+});
+
 describe('createWebPlatform: Google sign-in', () => {
   const google = {
     origin: 'https://mosaic.example.net',

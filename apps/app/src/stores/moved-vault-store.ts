@@ -32,6 +32,13 @@ export interface MovedVaultState {
   canFollowToFolder: boolean;
   /** Picks the folder the vault was moved to, and follows it there (UC-56). */
   followToFolder: () => Promise<void>;
+  /** Whether this app follows a move to Dropbox: the build names its app key (UC-57). */
+  canFollowToDropbox: boolean;
+  /**
+   * Follows the vault to Dropbox (UC-57): connects it first when this device holds no tokens (the web version leaves for
+   * Dropbox's page, and follows on its return), then joins it there.
+   */
+  followToDropbox: () => Promise<void>;
   load: () => Promise<void>;
   /** Takes the move the sync found (step 5). */
   found: (move: VaultMove) => void;
@@ -112,7 +119,24 @@ export function createMovedVaultStore({
       status: { state: 'idle' },
       signIn: null,
       canFollowToFolder: follow?.canFollowToFolder ?? false,
+      canFollowToDropbox: follow?.canFollowToDropbox ?? false,
       found,
+
+      async followToDropbox() {
+        if (follow === null || !follow.canFollowToDropbox || get().status.state === 'busy') {
+          return;
+        }
+        set({ status: { state: 'busy' } });
+        try {
+          if (!(await follow.dropboxConnected())) {
+            await follow.connectDropbox();
+          }
+          const outcome = await follow.joinDropbox();
+          onFollowed({ kind: 'dropbox' }, outcome);
+        } catch (error) {
+          set({ status: { state: 'failed', problem: problemOf(error) } });
+        }
+      },
 
       async followToFolder() {
         const move = get().moved;

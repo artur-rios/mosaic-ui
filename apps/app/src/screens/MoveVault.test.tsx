@@ -1,4 +1,5 @@
 import {
+  DropboxPortTakenError,
   MoveOverQuotaError,
   VaultExistsThereError,
   type AccountsClient,
@@ -11,7 +12,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { OtherServer, VaultMoveService } from '../platform/vault-move';
+import { DROPBOX_ADDRESS, type OtherServer, type VaultMoveService } from '../platform/vault-move';
 import { cancelledMessage, createMoveStore } from '../stores/move-store';
 import { MoveVault } from './MoveVault';
 
@@ -26,7 +27,7 @@ const SESSION: DeviceSession = {
 };
 
 /** A move service whose server answers as Mosaic, signs in at once, and moves `items` items. */
-function fakeMove(from: 'device' | 'server' | 'folder', overrides: Partial<VaultMoveService> = {}) {
+function fakeMove(from: 'device' | 'server' | 'folder' | 'dropbox', overrides: Partial<VaultMoveService> = {}) {
   let signedIn = false;
   let under: MoveUnderWay | null = null;
   let progress: ((progress: MoveProgress) => void) | null = null;
@@ -38,6 +39,9 @@ function fakeMove(from: 'device' | 'server' | 'folder', overrides: Partial<Vault
     from,
     canMoveToFolder: false,
     chooseFolder: () => Promise.resolve({ kind: 'cancelled' }),
+    canMoveToDropbox: false,
+    dropboxConnected: () => Promise.resolve(false),
+    connectDropbox: () => Promise.resolve(),
     blocked: () => Promise.resolve(null),
     noAnswer: (url) => `The server at ${url} does not answer: check the address and your connection.`,
     checkServer: (address) => Promise.resolve({ outcome: 'mosaic', url: address.trim(), version: '1.0.0' }),
@@ -61,7 +65,12 @@ function fakeMove(from: 'device' | 'server' | 'folder', overrides: Partial<Vault
         finish = () => {
           under = null;
           resolve({
-            keeping: address.startsWith('/') ? { kind: 'folder', path: address } : { kind: 'server', url: address },
+            keeping:
+              address === DROPBOX_ADDRESS
+                ? { kind: 'dropbox' }
+                : address.startsWith('/')
+                  ? { kind: 'folder', path: address }
+                  : { kind: 'server', url: address },
             items: 3,
           });
         };
@@ -146,18 +155,18 @@ describe('MoveVault (UC-55)', () => {
     expect(await screen.findByRole('button', { name: 'Move the vault' })).toBeTruthy();
   });
 
-  it('given Dropbox, when chosen, then it says it comes later', async () => {
+  it('given a build without the Dropbox app key, when Dropbox is chosen, then it says it is not configured (UC-57)', async () => {
     // Arrange
     const user = userEvent.setup();
     renderMove(fakeMove('server').move);
     await user.click(await screen.findByRole('button', { name: 'Change where the data is kept' }));
 
     // Act
-    await user.click(screen.getByRole('radio', { name: 'Dropbox (comes later)' }));
+    await user.click(screen.getByRole('radio', { name: 'Dropbox (not configured in this build)' }));
     await user.click(screen.getByRole('button', { name: 'Continue' }));
 
     // Assert
-    expect(await screen.findByText('Dropbox to keep the data in comes later.')).toBeTruthy();
+    expect(await screen.findByText('Dropbox is not configured in this build of Mosaic.')).toBeTruthy();
   });
 
   it('given the account there holds a vault, when the move is checked, then it is refused before anything is sent (AF-01)', async () => {
@@ -348,5 +357,115 @@ describe('cancelledMessage (UC-55 AF-02)', () => {
 
     // Assert
     expect(screen.getByRole('radio', { name: 'This device only' })).toBeTruthy();
+  });
+});
+
+describe('MoveVault to Dropbox (UC-57)', () => {
+  it('given a vault on a server and Dropbox not connected here, when moved to Dropbox, then Dropbox is connected first and the move goes there (UC-57)', async () => {
+    // Arrange
+    const user = userEvent.setup();
+    let connected = false;
+    const connectDropbox = vi.fn(() => {
+      connected = true;
+      return Promise.resolve();
+    });
+    const fake = fakeMove('server', {
+      canMoveToDropbox: true,
+      dropboxConnected: () => Promise.resolve(connected),
+      connectDropbox,
+    });
+    const { done } = renderMove(fake.move);
+    await user.click(await screen.findByRole('button', { name: 'Change where the data is kept' }));
+    await user.click(screen.getByRole('radio', { name: 'Dropbox' }));
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+
+    // Act
+    await user.click(await screen.findByRole('button', { name: 'Connect Dropbox' }));
+    await screen.findByText(/go to Dropbox\./u);
+    await user.click(screen.getByRole('button', { name: 'Move the vault' }));
+    fake.finish();
+
+    // Assert
+    expect(connectDropbox).toHaveBeenCalledWith('move');
+    expect(await screen.findByText('The vault was moved to Dropbox.')).toBeTruthy();
+    expect(done).toEqual([{ kind: 'dropbox' }]);
+  });
+
+  it('given Dropbox connected here already, when the vault is moved there, then it goes straight to what the move sends', async () => {
+    // Arrange
+    const user = userEvent.setup();
+    const connectDropbox = vi.fn(() => Promise.resolve());
+    renderMove(
+      fakeMove('server', { canMoveToDropbox: true, dropboxConnected: () => Promise.resolve(true), connectDropbox })
+        .move,
+    );
+    await user.click(await screen.findByRole('button', { name: 'Change where the data is kept' }));
+
+    // Act
+    await user.click(screen.getByRole('radio', { name: 'Dropbox' }));
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+
+    // Assert
+    expect(await screen.findByText(/3 items, 2(\.0)? KB go to Dropbox\./u)).toBeTruthy();
+    expect(connectDropbox).not.toHaveBeenCalled();
+  });
+
+  it('given connecting Dropbox fails, when the move is asked, then it says why and offers to connect again', async () => {
+    // Arrange
+    const user = userEvent.setup();
+    renderMove(
+      fakeMove('server', {
+        canMoveToDropbox: true,
+        connectDropbox: () => Promise.reject(new DropboxPortTakenError()),
+      }).move,
+    );
+    await user.click(await screen.findByRole('button', { name: 'Change where the data is kept' }));
+    await user.click(screen.getByRole('radio', { name: 'Dropbox' }));
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+
+    // Act
+    await user.click(await screen.findByRole('button', { name: 'Connect Dropbox' }));
+
+    // Assert
+    expect((await screen.findByRole('alert')).textContent).toBe(new DropboxPortTakenError().message);
+    expect(screen.getByRole('button', { name: 'Connect Dropbox' })).toBeTruthy();
+  });
+
+  it('given a vault in Dropbox, when it is moved, then Dropbox is not offered and this device only is', async () => {
+    // Arrange
+    const user = userEvent.setup();
+    renderMove(fakeMove('dropbox', { canMoveToDropbox: true }).move);
+
+    // Act
+    await user.click(await screen.findByRole('button', { name: 'Change where the data is kept' }));
+
+    // Assert
+    expect(screen.queryByRole('radio', { name: 'Dropbox' })).toBeNull();
+    expect(screen.getByRole('radio', { name: 'This device only' })).toBeTruthy();
+  });
+
+  it('given a move to Dropbox stopped midway, when shown, then it names Dropbox and goes on from there', async () => {
+    // Arrange
+    const user = userEvent.setup();
+    const under: MoveUnderWay = {
+      destination: { kind: 'dropbox', address: null },
+      source: { kind: 'server', address: SERVER },
+      startedAt: 0,
+    };
+    renderMove(
+      fakeMove('server', {
+        canMoveToDropbox: true,
+        dropboxConnected: () => Promise.resolve(true),
+        underWay: () => Promise.resolve(under),
+        check: () => Promise.resolve({ items: 3, bytes: 2048, resuming: true }),
+      }).move,
+    );
+
+    // Act
+    await screen.findByText('A move of the vault to Dropbox stopped midway. It goes on from where it was.');
+    await user.click(screen.getByRole('button', { name: 'Go on with the move' }));
+
+    // Assert
+    expect(await screen.findByText(/The move goes on: 3 items, 2(\.0)? KB go to Dropbox\./u)).toBeTruthy();
   });
 });
