@@ -486,7 +486,7 @@ describe("a view's settings and what it shows (UC-66 step 3, FR-VW-05, FR-TK-09)
     const vault = await unlockedVault();
     const clock = new FakeClock(new Date('2026-12-12T10:00:00.000Z'));
     let next = 0;
-    const ids = ['aaaa1111', 'aaaa2222', 'bbbb3333'];
+    const ids = ['aaaa1111-0001', 'aaaa1111-0002', 'bbbb3333-0003'];
     const laptop = await device(vault, clock);
     const projects = laptop.projects as unknown as { newId: () => string };
     projects.newId = () => `project-${String(next)}`;
@@ -498,9 +498,16 @@ describe("a view's settings and what it shows (UC-66 step 3, FR-VW-05, FR-TK-09)
     await laptop.views.add('home', { name: 'Three', type: 'List' });
 
     // Act, Assert
-    expect((await laptop.views.find('home', 'BBBB')).name).toBe('Three');
-    expect((await laptop.views.find('home', 'aaaa2222')).name).toBe('Two');
-    await expect(laptop.views.find('home', 'aaaa')).rejects.toBeInstanceOf(ViewAmbiguousError);
+    expect((await laptop.views.find('home', 'BBBB3333')).name).toBe('Three');
+    expect((await laptop.views.find('home', 'aaaa1111-0002')).name).toBe('Two');
+    await expect(laptop.views.find('home', 'aaaa1111')).rejects.toBeInstanceOf(ViewAmbiguousError);
+    await expect(laptop.views.find('home', 'aaaa1111')).rejects.toMatchObject({
+      matches: [
+        { id: 'aaaa1111-0001', kind: 'view', title: 'One' },
+        { id: 'aaaa1111-0002', kind: 'view', title: 'Two' },
+      ],
+    });
+    await expect(laptop.views.find('home', 'bbbb')).rejects.toMatchObject({ code: 'id-prefix-too-short' });
     await expect(laptop.views.find('home', 'zzz')).rejects.toBeInstanceOf(ViewNotFoundError);
   });
 });

@@ -901,7 +901,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         'Examples:',
         '  mosaic today',
         '  mosaic today --json',
-        '  mosaic today add 3f2a',
+        '  mosaic today add 3f2a91c4',
       ].join('\n'),
     )
     .action(async () => {
@@ -912,7 +912,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     [
       '',
       ...lines,
-      'The task is given by its id, or by the start of it that no other task shares, in any case, as `mosaic task list`',
+      'The task is given by its id, or by at least its first 8 characters that no other task shares, in any case, as `mosaic task list`',
       'shows it. It syncs once first, then once more to upload the change; unreachable, the change is made here and',
       'uploads at the next `mosaic sync`, a warning saying so.',
     ].join('\n');
@@ -920,7 +920,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
   todayCommand
     .command('add')
     .description('add an open task to today, so the dashboard lists it until it is done, then sync once (UC-39)')
-    .argument('<task>', 'the task: its id, or the start of it, as `mosaic task list` shows it')
+    .argument('<task>', 'the task: its id, or at least its first 8 characters, as `mosaic task list` shows it')
     .addHelpText(
       'after',
       todayTaskHelp([
@@ -929,7 +929,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         "projects' tasks.",
         '',
         'Examples:',
-        '  mosaic today add 3f2a',
+        '  mosaic today add 3f2a91c4',
         '  mosaic today add 3f2a91c4 --json',
         '',
       ]),
@@ -941,15 +941,15 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
   todayCommand
     .command('remove')
     .description('take a planned task off today: its plan is deleted, then sync once (UC-39)')
-    .argument('<task>', 'the task: its id, or the start of it, as `mosaic task list` shows it')
+    .argument('<task>', 'the task: its id, or at least its first 8 characters, as `mosaic task list` shows it')
     .addHelpText(
       'after',
       todayTaskHelp([
         'A task not planned is refused, exit 2. A task due today or overdue stays listed, as due.',
         '',
         'Examples:',
-        '  mosaic today remove 3f2a',
-        '  mosaic today remove 3f2a --json',
+        '  mosaic today remove 3f2a91c4',
+        '  mosaic today remove 3f2a91c4 --json',
         '',
       ]),
     )
@@ -1042,7 +1042,10 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
   focusCommand
     .command('start')
     .description('start a focus session, alone or for a task, then sync once (UC-45)')
-    .argument('[task]', 'the task it is for: its id, or the start of it, as `mosaic task list` shows it')
+    .argument(
+      '[task]',
+      'the task it is for: its id, or at least its first 8 characters, as `mosaic task list` shows it',
+    )
     .option('--yes', 'stop the session on without asking; needed with --no-input or without a terminal')
     .addHelpText(
       'after',
@@ -1058,8 +1061,8 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         '',
         'Examples:',
         '  mosaic focus start',
-        '  mosaic focus start 3f2a',
-        '  mosaic focus start 3f2a --yes --json --no-input',
+        '  mosaic focus start 3f2a91c4',
+        '  mosaic focus start 3f2a91c4 --yes --json --no-input',
         '',
       ].join('\n'),
     )
@@ -1308,7 +1311,10 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
   calendarCommand
     .command('refresh')
     .description('fetch the subscribed calendars again after one sync, or the one given (UC-43)')
-    .argument('[subscription]', 'the subscribed calendar: its name, its id or the start of it (default: all)')
+    .argument(
+      '[subscription]',
+      'the subscribed calendar: its name, its id or at least its first 8 characters (default: all)',
+    )
     .addHelpText(
       'after',
       [
@@ -1334,7 +1340,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
   calendarCommand
     .command('unsubscribe')
     .description('remove a subscribed calendar and its events, on every device, then sync once (UC-44)')
-    .argument('<subscription>', 'the subscribed calendar: its name, its id or the start of it')
+    .argument('<subscription>', 'the subscribed calendar: its name, its id or at least its first 8 characters')
     .option('--yes', 'remove it without asking; needed with --no-input or without a terminal')
     .addHelpText(
       'after',
@@ -1428,7 +1434,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
       event
         .command('edit')
         .description('change an event, or one occurrence of a repeating one, then sync once (UC-41)')
-        .argument('<event>', 'the event: its id or the start of it')
+        .argument('<event>', 'the event: its id or at least its first 8 characters')
         .option('--title <title>', 'its new title'),
     ),
   )
@@ -1441,9 +1447,9 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         'as its times given for that occurrence move it. --repeat goes with the whole series only.',
         '',
         'Examples:',
-        '  mosaic event edit 3f2a --place "Room 4"',
-        '  mosaic event edit 3f2a --occurrence 2027-01-11T09:00 --this --start 2027-01-11T10:00 --end 2027-01-11T10:15',
-        '  mosaic event edit 3f2a --repeat none',
+        '  mosaic event edit 3f2a91c4 --place "Room 4"',
+        '  mosaic event edit 3f2a91c4 --occurrence 2027-01-11T09:00 --this --start 2027-01-11T10:00 --end 2027-01-11T10:15',
+        '  mosaic event edit 3f2a91c4 --repeat none',
         '',
       ].join('\n'),
     )
@@ -1455,7 +1461,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     event
       .command('delete')
       .description('move an event to the Trash, or remove one occurrence of a repeating one, then sync once (UC-41)')
-      .argument('<event>', 'the event: its id or the start of it'),
+      .argument('<event>', 'the event: its id or at least its first 8 characters'),
   )
     .addHelpText(
       'after',
@@ -1465,8 +1471,8 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         'and --this, that occurrence alone is removed, and the others stay; with --series, the whole event goes.',
         '',
         'Examples:',
-        '  mosaic event delete 3f2a',
-        '  mosaic event delete 3f2a --occurrence 2027-01-11T09:00 --this',
+        '  mosaic event delete 3f2a91c4',
+        '  mosaic event delete 3f2a91c4 --occurrence 2027-01-11T09:00 --this',
         '',
       ].join('\n'),
     )
@@ -1477,7 +1483,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
   event
     .command('show')
     .description('show an event, or one occurrence of a repeating one, after one sync (UC-41)')
-    .argument('<event>', 'the event: its id or the start of it')
+    .argument('<event>', 'the event: its id or at least its first 8 characters')
     .option('--occurrence <start>', 'an occurrence, by its original start')
     .addHelpText(
       'after',
@@ -1488,8 +1494,8 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         'notes, reminders, changed} with --occurrence.',
         '',
         'Examples:',
-        '  mosaic event show 3f2a',
-        '  mosaic event show 3f2a --occurrence 2027-01-11 --json',
+        '  mosaic event show 3f2a91c4',
+        '  mosaic event show 3f2a91c4 --occurrence 2027-01-11 --json',
         '',
       ].join('\n'),
     )
@@ -2481,13 +2487,13 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
 
   const issueArgument = [
     '<issue>',
-    'the issue: its reference, <project-key>#<number> as app#12, or its id or the start of it, as a draft has no number',
+    'the issue: its reference, <project-key>#<number> as app#12, or its id or at least its first 8 characters, as a draft has no number',
   ] as const;
   const issueHelp = (lines: string[]) =>
     [
       '',
       ...lines,
-      'The issue is given by its reference, app#12, its project key in any case, or by its id or the start of it that',
+      'The issue is given by its reference, app#12, its project key in any case, or by its id or at least its first 8 characters that',
       'no other issue shares, as a draft is, which has no number yet: `mosaic task list --json` gives each id. It syncs',
       'once first, so the issue is the one every device left, then once more to upload the change; unreachable, the',
       'change is made here and uploads at the next `mosaic sync`, a warning saying so.',
@@ -2750,7 +2756,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
 
   const commentArgument = [
     '<comment>',
-    'the comment: its id or the start of it, as `mosaic issue comments` lists it',
+    'the comment: its id or at least its first 8 characters, as `mosaic issue comments` lists it',
   ] as const;
   const commentText = (lines: string[]) =>
     [
@@ -2811,7 +2817,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         '',
         'Examples:',
         '  mosaic issue comment edit 3f2a91c4 "I can take this tomorrow."',
-        '  mosaic issue comment edit 3f2a --body-file review.md --json',
+        '  mosaic issue comment edit 3f2a91c4 --body-file review.md --json',
         '',
       ]),
     )
@@ -2844,7 +2850,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         '',
         'Examples:',
         '  mosaic issue comment delete 3f2a91c4',
-        '  mosaic issue comment delete 3f2a --yes --json --no-input',
+        '  mosaic issue comment delete 3f2a91c4 --yes --json --no-input',
         '',
       ].join('\n'),
     )
@@ -2887,13 +2893,13 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
   const projectKeyArgument = ['<project-key>', 'the key of the issue project it belongs to'] as const;
   const milestoneArgument = [
     '<milestone>',
-    'the milestone: its title, ignoring case, or its id or the start of it, as `mosaic milestone list` shows it',
+    'the milestone: its title, ignoring case, or its id or at least its first 8 characters, as `mosaic milestone list` shows it',
   ] as const;
   const milestoneHelp = (lines: string[]) =>
     [
       '',
       ...lines,
-      'The milestone is given by its project and its title, in any case, or its id or the start of it. It syncs once',
+      'The milestone is given by its project and its title, in any case, or its id or at least its first 8 characters. It syncs once',
       'first, so the milestones are the ones every device left, then once more to upload the change; unreachable, the',
       'change is made here and uploads at the next `mosaic sync`, a warning saying so. With --json: {milestone, action,',
       'changed, synced}, the milestone as `mosaic milestone list` gives each.',
@@ -3063,7 +3069,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         '',
         'It goes to the Trash for 30 days, and every issue that had it has none now, a change in its history.',
         '`mosaic trash restore <id>` brings it back, to none of those issues. The milestone is given by its project and',
-        'its title, in any case, or its id or the start of it. It syncs once first, then once more to upload the',
+        'its title, in any case, or its id or at least its first 8 characters. It syncs once first, then once more to upload the',
         'deletion. With --json: {milestone, trashedAt, issues, synced}, issues the number it was cleared from. An agent',
         'device is refused, exit 8: it deletes no milestones.',
         '',
@@ -3087,13 +3093,13 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
   const viewProjectArgument = ['<project-key>', 'the key of the project it belongs to'] as const;
   const viewArgument = [
     '<view>',
-    'the view: its name, ignoring case, or its id or the start of it, as `mosaic view list` shows it',
+    'the view: its name, ignoring case, or its id or at least its first 8 characters, as `mosaic view list` shows it',
   ] as const;
   const viewHelp = (lines: string[]) =>
     [
       '',
       ...lines,
-      'The view is given by its project and its name, in any case, or its id or the start of it. It syncs once first, so',
+      'The view is given by its project and its name, in any case, or its id or at least its first 8 characters. It syncs once first, so',
       'the views are the ones every device left, then once more to upload the change; unreachable, the change is made',
       'here and uploads at the next `mosaic sync`, a warning saying so. With --json: {view, action, changed, previous,',
       'synced}, the view as `mosaic view list` gives each, previous its name and type before. An agent device manages its',
@@ -3295,7 +3301,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         '',
         'The work items stay: a view only shows them. A project keeps at least 1 view: deleting its last is refused. A',
         'device that last showed it opens the project on its first view. The view is given by its project and its name,',
-        'in any case, or its id or the start of it. It syncs once first, then once more to upload the deletion. With',
+        'in any case, or its id or at least its first 8 characters. It syncs once first, then once more to upload the deletion. With',
         '--json: {view, deletedAt, synced}. An agent device is refused, exit 8: it deletes no views.',
         '',
         'Examples:',
@@ -3448,12 +3454,15 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
       );
     });
 
-  const taskArgument = ['<task>', 'the task: its id, or the start of it, as `mosaic task list` shows it'] as const;
+  const taskArgument = [
+    '<task>',
+    'the task: its id, or at least its first 8 characters, as `mosaic task list` shows it',
+  ] as const;
   const taskHelp = (lines: string[]) =>
     [
       '',
       ...lines,
-      'The task is given by its id, or by the start of it that no other task shares, in any case: `mosaic task list`',
+      'The task is given by its id, or by at least its first 8 characters that no other task shares, in any case: `mosaic task list`',
       'shows the start of each, `mosaic task list --json` the whole. It syncs once first, so the task is the one every',
       'device left, then once more to upload the change; unreachable, the change is made here and uploads at the next',
       '`mosaic sync`, a warning saying so.',
@@ -3474,7 +3483,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         '',
         'Examples:',
         '  mosaic task show 3f2a91c4',
-        '  mosaic task show 3f2a --json',
+        '  mosaic task show 3f2a91c4 --json',
       ].join('\n'),
     )
     .action(async (given: string) => {
@@ -3517,8 +3526,8 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         '',
         'Examples:',
         '  mosaic task edit 3f2a91c4 --due 2026-12-12 --add-tag diy',
-        '  mosaic task edit 3f2a --title "Paint the hall twice" --no-due --no-due-time --json',
-        '  mosaic task edit 3f2a --project garden --link Garden/Bulbs',
+        '  mosaic task edit 3f2a91c4 --title "Paint the hall twice" --no-due --no-due-time --json',
+        '  mosaic task edit 3f2a91c4 --project garden --link Garden/Bulbs',
         '',
       ]),
     )
@@ -3585,8 +3594,8 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
       'after',
       subtaskHelp([
         'Examples:',
-        '  mosaic task subtask add 3f2a "Buy paint"',
-        '  mosaic task subtask add 3f2a Sand --at 1',
+        '  mosaic task subtask add 3f2a91c4 "Buy paint"',
+        '  mosaic task subtask add 3f2a91c4 Sand --at 1',
         '',
       ]),
     )
@@ -3610,7 +3619,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
       .description(`${done ? 'tick' : 'untick'} a line of a task's checklist, then sync once (UC-33)`)
       .argument(...taskArgument)
       .argument(...subtaskArgument)
-      .addHelpText('after', subtaskHelp(['Examples:', `  mosaic task subtask ${name} 3f2a 2`, '']))
+      .addHelpText('after', subtaskHelp(['Examples:', `  mosaic task subtask ${name} 3f2a91c4 2`, '']))
       .action(async (given: string, line: string) => {
         output.result(
           await setSubtaskDone(services, warnOf, { task: given, subtask: line, done }),
@@ -3625,7 +3634,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     .argument(...taskArgument)
     .argument(...subtaskArgument)
     .argument('<text>', 'its new text')
-    .addHelpText('after', subtaskHelp(['Examples:', '  mosaic task subtask rename 3f2a 1 "Buy white paint"', '']))
+    .addHelpText('after', subtaskHelp(['Examples:', '  mosaic task subtask rename 3f2a91c4 1 "Buy white paint"', '']))
     .action(async (given: string, line: string, text: string) => {
       output.result(await renameSubtask(services, warnOf, { task: given, subtask: line, text }), formatSubtaskChanged);
     });
@@ -3636,7 +3645,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     .argument(...taskArgument)
     .argument(...subtaskArgument)
     .requiredOption('--to <position>', 'its new place: 1 for the first')
-    .addHelpText('after', subtaskHelp(['Examples:', '  mosaic task subtask move 3f2a 3 --to 1', '']))
+    .addHelpText('after', subtaskHelp(['Examples:', '  mosaic task subtask move 3f2a91c4 3 --to 1', '']))
     .action(async (given: string, line: string, options: { to: string }) => {
       output.result(
         await moveSubtask(services, warnOf, { task: given, subtask: line, to: options.to }),
@@ -3649,7 +3658,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     .description("remove a line from a task's checklist, then sync once (UC-33)")
     .argument(...taskArgument)
     .argument(...subtaskArgument)
-    .addHelpText('after', subtaskHelp(['Examples:', '  mosaic task subtask remove 3f2a 2 --json', '']))
+    .addHelpText('after', subtaskHelp(['Examples:', '  mosaic task subtask remove 3f2a91c4 2 --json', '']))
     .action(async (given: string, line: string) => {
       output.result(await removeSubtask(services, warnOf, { task: given, subtask: line }), formatSubtaskChanged);
     });
@@ -3669,8 +3678,8 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         "completed, and moved out of it reopens (UC-63). An agent device moves its projects' tasks.",
         '',
         'Examples:',
-        '  mosaic task move 3f2a --column Doing --to 1',
-        '  mosaic task move 3f2a --to 3 --json',
+        '  mosaic task move 3f2a91c4 --column Doing --to 1',
+        '  mosaic task move 3f2a91c4 --to 3 --json',
         '',
       ]),
     )
@@ -3698,7 +3707,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         "does; closed already, it keeps its reason. An agent device marks its projects' tasks done.",
         '',
         'Examples:',
-        '  mosaic task done 3f2a',
+        '  mosaic task done 3f2a91c4',
         '',
       ]),
     )
@@ -3717,7 +3726,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         "`mosaic issue reopen` does. An agent device reopens its projects' tasks.",
         '',
         'Examples:',
-        '  mosaic task reopen 3f2a --json',
+        '  mosaic task reopen 3f2a91c4 --json',
         '',
       ]),
     )
@@ -3744,11 +3753,11 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         "task is completed. Only tasks repeat, never issues. An agent device makes its projects' tasks repeat.",
         '',
         'Examples:',
-        '  mosaic task repeat 3f2a --weekdays mon,wed',
-        '  mosaic task repeat 3f2a --day-of-month 31',
-        '  mosaic task repeat 3f2a --every 2 --unit weeks --json',
-        '  mosaic task repeat 3f2a --after-completion 3',
-        '  mosaic task repeat 3f2a --stop',
+        '  mosaic task repeat 3f2a91c4 --weekdays mon,wed',
+        '  mosaic task repeat 3f2a91c4 --day-of-month 31',
+        '  mosaic task repeat 3f2a91c4 --every 2 --unit weeks --json',
+        '  mosaic task repeat 3f2a91c4 --after-completion 3',
+        '  mosaic task repeat 3f2a91c4 --stop',
         '',
       ]),
     )
@@ -3793,7 +3802,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         "due date is refused. An agent device moves its projects' tasks.",
         '',
         'Examples:',
-        '  mosaic task reschedule 3f2a 2026-12-10',
+        '  mosaic task reschedule 3f2a91c4 2026-12-10',
         '  mosaic task reschedule 3f2a91c4 2026-12-14 --json',
         '',
       ]),
@@ -3814,7 +3823,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         '',
         'Examples:',
         '  mosaic task delete 3f2a91c4',
-        '  mosaic task delete 3f2a --json',
+        '  mosaic task delete 3f2a91c4 --json',
         '',
       ]),
     )
@@ -4086,7 +4095,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
   history
     .command('task')
     .description("list a task's history, newest first, after one sync (UC-69)")
-    .argument('<task>', 'the task: its id or the start of it, as `mosaic task list` shows it')
+    .argument('<task>', 'the task: its id or at least its first 8 characters, as `mosaic task list` shows it')
     .option(...limitOption)
     .addHelpText('after', historyListHelp('', ['mosaic history task 4f1c2a7e', 'mosaic history task 4f1c2a7e --json']))
     .action((given: string, options: { limit?: string }) => listHistory({ kind: 'task', task: given }, options));
@@ -4094,7 +4103,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
   history
     .command('issue')
     .description("list an issue's history with its comments', newest first, after one sync (UC-69)")
-    .argument('<issue>', 'the issue: its reference, as app#12, or its id or the start of it')
+    .argument('<issue>', 'the issue: its reference, as app#12, or its id or at least its first 8 characters')
     .option(...limitOption)
     .addHelpText(
       'after',
@@ -4133,7 +4142,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     .command('view')
     .description("list a project view's history, newest first, after one sync (UC-69)")
     .argument('<project-key>', 'the key of the project it belongs to')
-    .argument('<view>', 'the view: its name, ignoring case, or its id or the start of it')
+    .argument('<view>', 'the view: its name, ignoring case, or its id or at least its first 8 characters')
     .option(...limitOption)
     .addHelpText('after', historyListHelp('', ['mosaic history view app Board', 'mosaic history view app Plan --json']))
     .action((projectKey: string, given: string, options: { limit?: string }) =>
@@ -4145,7 +4154,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     .description("list a device's changes across the vault, newest first, each naming its item, after one sync (UC-69)")
     .argument(
       '<device>',
-      'the device: its name, ignoring case, or its id or the start of it, as `mosaic device list` shows it',
+      'the device: its name, ignoring case, or its id or at least its first 8 characters, as `mosaic device list` shows it',
     )
     .option(...limitOption)
     .addHelpText(
@@ -4170,7 +4179,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     .description(
       'undo a change of the history on a full device, recorded as a change of its own, then sync once (UC-69)',
     )
-    .argument('<entry-id>', 'the change: its id or the start of it, as `mosaic history` lists it')
+    .argument('<entry-id>', 'the change: its id or at least its first 8 characters, as `mosaic history` lists it')
     .option(
       '--anyway',
       'restore the fields changed since the change too (AF-01); without it, the undo is refused naming them',

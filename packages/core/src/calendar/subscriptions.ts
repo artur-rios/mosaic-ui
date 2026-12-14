@@ -1,4 +1,5 @@
 import { MosaicError } from '../errors';
+import { AmbiguousIdError, matchingIds, type IdMatch } from '../id-prefix';
 import { systemClock, type Clock } from '../platform/clock';
 import type { ItemChangeInput, PermanentDeletion } from '../sync/sync-engine';
 import type { LocalItem } from '../sync/sync-items';
@@ -70,9 +71,13 @@ export class SubscriptionNotFoundError extends MosaicError {
 }
 
 /** The start of an id, or a name, given is several subscriptions'. */
-export class SubscriptionAmbiguousError extends MosaicError {
-  constructor(given: string, count: number) {
-    super('subscription-ambiguous', `${String(count)} subscribed calendars match “${given}”: give more of the id.`);
+export class SubscriptionAmbiguousError extends AmbiguousIdError {
+  constructor(given: string, matches: readonly IdMatch[]) {
+    super(
+      'subscription-ambiguous',
+      `${String(matches.length)} subscribed calendars match “${given}”: give more of the id.`,
+      matches,
+    );
   }
 }
 
@@ -196,13 +201,16 @@ export class CalendarSubscriptions {
     const wanted = given.trim().toLowerCase();
     const all = await this.list();
     const exact = all.filter((each) => each.id.toLowerCase() === wanted || each.name.toLowerCase() === wanted);
-    const found = exact.length > 0 ? exact : all.filter((each) => each.id.toLowerCase().startsWith(wanted));
+    const found = exact.length > 0 ? exact : matchingIds(all, given, (each) => each.id);
     const [only] = found;
     if (wanted === '' || only === undefined) {
       throw new SubscriptionNotFoundError();
     }
     if (found.length > 1) {
-      throw new SubscriptionAmbiguousError(given.trim(), found.length);
+      throw new SubscriptionAmbiguousError(
+        given.trim(),
+        found.map((each) => ({ id: each.id, kind: 'subscription', title: each.name })),
+      );
     }
     return only;
   }

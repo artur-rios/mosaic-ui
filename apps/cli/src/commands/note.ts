@@ -40,6 +40,7 @@ import type { ImageFormat } from '../drawings/drawing-assets';
 import { describeError, UsageError } from '../output';
 import type { Services } from '../services';
 import { openSync } from './sync';
+import { pathOrId, type VaultEntryItem } from './vault-entry';
 
 type Warn = (code: string, message: string) => void;
 
@@ -450,8 +451,7 @@ export async function exportDrawing(
   try {
     await requireVault(storage, 'export drawings');
     await pulled(engine, warn);
-    const drawings = (await notesOver(folder, NO_SAVE, items).drawings()).map((drawing) => drawing.path);
-    const path = findDrawing(drawings, options.drawing);
+    const path = await findDrawing(await notesOver(folder, NO_SAVE, items).drawings(), options.drawing);
     const scene = parseDrawing(await folder.vault.read(path));
     const image = await services.drawingImages.render(scene, options.format);
     const name = (path.split('/').at(-1) ?? path).replace(/\.excalidraw$/iu, '');
@@ -464,8 +464,23 @@ export async function exportDrawing(
   }
 }
 
-/** The drawing `given` names among `drawings`: its exact path, else the one that matches it in any case, `.excalidraw` optional. */
-function findDrawing(drawings: string[], given: string): string {
+/**
+ * The drawing `given` names among `drawings`: its exact path, else the one that matches it in any case, `.excalidraw`
+ * optional; or its id, whole or by at least its first 8 characters (FR-CL-05).
+ */
+function findDrawing(drawings: readonly { path: string; itemId: string | null }[], given: string): Promise<string> {
+  const items = drawings.flatMap(({ path, itemId }) => (itemId === null ? [] : [{ path, itemId }]));
+  return pathOrId(given, items, 'drawing', () =>
+    Promise.resolve(
+      drawingAt(
+        drawings.map((drawing) => drawing.path),
+        given,
+      ),
+    ),
+  );
+}
+
+function drawingAt(drawings: string[], given: string): string {
   const wanted = given.replace(/\\/gu, '/').replace(/^\/+/u, '');
   const withExtension = /\.excalidraw$/iu.test(wanted) ? wanted : `${wanted}.excalidraw`;
   if (drawings.includes(withExtension)) {
@@ -483,8 +498,21 @@ function findDrawing(drawings: string[], given: string): string {
   );
 }
 
-/** The note `given` names: its exact path, else the one path that matches it in any case, `.md` optional. */
-export async function findNote(vault: VaultStore, given: string): Promise<string> {
+/** The vault's files that are items, each with its path: what a note, drawing or attachment is found among by its id. */
+export interface VaultFiles {
+  files(): Promise<VaultEntryItem[]>;
+}
+
+/**
+ * The note `given` names: its exact path, else the one path that matches it in any case, `.md` optional; or its id,
+ * whole or by at least its first 8 characters (FR-CL-05).
+ */
+export async function findNote(vault: VaultStore, given: string, items: VaultFiles): Promise<string> {
+  const notes = (await items.files()).filter((file) => /\.md$/iu.test(file.path));
+  return pathOrId(given, notes, 'note', () => noteAt(vault, given));
+}
+
+async function noteAt(vault: VaultStore, given: string): Promise<string> {
   const wanted = given.replace(/\\/gu, '/').replace(/^\/+/u, '');
   const withExtension = /\.md$/iu.test(wanted) ? wanted : `${wanted}.md`;
   const notes = (await vault.list()).map((entry) => entry.path).filter((path) => /\.md$/iu.test(path));
@@ -527,7 +555,7 @@ export async function editNote(services: Services, warn: Warn, options: EditNote
   const { engine, items, storage, folder, close } = await openSync(services, warn, 'sync notes', { scan: true });
   try {
     await requireVault(storage, 'edit notes');
-    const path = await findNote(folder.vault, options.note);
+    const path = await findNote(folder.vault, options.note, items);
     const notes = notesOver(folder, engine, items);
     const opened = await notes.open(path);
     const given =
@@ -581,7 +609,7 @@ export async function attachToNote(
   });
   try {
     await requireVault(storage, 'add files to notes');
-    const note = await findNote(folder.vault, options.note);
+    const note = await findNote(folder.vault, options.note, items);
     const name = options.file.replace(/\\/gu, '/').split('/').pop() ?? '';
     const content = await services.noteInput.readFile(options.file);
     const itemLimit = await accountItemLimit(services, storage, sessions, folder);
@@ -678,13 +706,13 @@ async function organizing<T, R>(
   services: Services,
   warn: Warn,
   action: string,
-  work: (notes: Notes, vault: VaultStore) => Promise<T>,
+  work: (notes: Notes, vault: VaultStore, items: RecordStoreSyncItems) => Promise<T>,
   report: (result: T, engine: SyncEngine) => Promise<R>,
 ): Promise<R> {
   const { engine, items, storage, folder, close } = await openSync(services, warn, 'sync notes', { scan: true });
   try {
     await requireVault(storage, action);
-    return await report(await work(notesOver(folder, engine, items), folder.vault), engine);
+    return await report(await work(notesOver(folder, engine, items), folder.vault, items), engine);
   } finally {
     close();
   }
@@ -695,7 +723,7 @@ function organizedReport(
   services: Services,
   warn: Warn,
   action: string,
-  work: (notes: Notes, vault: VaultStore) => Promise<OrganizeResult>,
+  work: (notes: Notes, vault: VaultStore, items: RecordStoreSyncItems) => Promise<OrganizeResult>,
 ): Promise<OrganizedReport> {
   return organizing(services, warn, action, work, async (result, engine) => {
     const subject = result.kind === 'folder' ? 'folder' : 'note';
@@ -716,8 +744,15 @@ function folderOf(path: string): string {
   return path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
 }
 
-/** The folder `given` names, spelled as the vault spells it: one that is a file, or nothing, is not found. */
-async function findFolder(notes: Notes, given: string): Promise<string> {
+/**
+ * The folder `given` names, spelled as the vault spells it, or by its id, whole or by at least its first 8 characters
+ * (FR-CL-05): one that is a file, or nothing, is not found.
+ */
+async function findFolder(notes: Notes, given: string, items: RecordStoreSyncItems): Promise<string> {
+  return pathOrId(given, await items.folders(), 'folder', () => folderAt(notes, given));
+}
+
+async function folderAt(notes: Notes, given: string): Promise<string> {
   const entry = await notes.entry(given).catch((error: unknown) => {
     throw error instanceof EntryNotFoundError
       ? new EntryNotFoundError(`No folder in the vault folder is at “${given}”.`)
@@ -752,8 +787,8 @@ export function renameNote(
   warn: Warn,
   options: { note: string; name: string },
 ): Promise<OrganizedReport> {
-  return organizedReport(services, warn, 'rename notes', async (notes, vault) =>
-    notes.rename(await findNote(vault, options.note), options.name),
+  return organizedReport(services, warn, 'rename notes', async (notes, vault, items) =>
+    notes.rename(await findNote(vault, options.note, items), options.name),
   );
 }
 
@@ -763,8 +798,8 @@ export function moveNote(
   warn: Warn,
   options: { note: string; folder: string },
 ): Promise<OrganizedReport> {
-  return organizedReport(services, warn, 'move notes', async (notes, vault) =>
-    notes.move(await findNote(vault, options.note), options.folder),
+  return organizedReport(services, warn, 'move notes', async (notes, vault, items) =>
+    notes.move(await findNote(vault, options.note, items), options.folder),
   );
 }
 
@@ -774,8 +809,8 @@ export function renameFolder(
   warn: Warn,
   options: { folder: string; name: string },
 ): Promise<OrganizedReport> {
-  return organizedReport(services, warn, 'rename folders', async (notes) =>
-    notes.rename(await findFolder(notes, options.folder), options.name),
+  return organizedReport(services, warn, 'rename folders', async (notes, _vault, items) =>
+    notes.rename(await findFolder(notes, options.folder, items), options.name),
   );
 }
 
@@ -785,8 +820,8 @@ export function moveFolder(
   warn: Warn,
   options: { folder: string; to: string },
 ): Promise<OrganizedReport> {
-  return organizedReport(services, warn, 'move folders', async (notes) =>
-    notes.move(await findFolder(notes, options.folder), options.to),
+  return organizedReport(services, warn, 'move folders', async (notes, _vault, items) =>
+    notes.move(await findFolder(notes, options.folder, items), options.to),
   );
 }
 
@@ -798,13 +833,13 @@ function deletedReport(
   services: Services,
   warn: Warn,
   action: string,
-  find: (notes: Notes, vault: VaultStore) => Promise<string>,
+  find: (notes: Notes, vault: VaultStore, items: RecordStoreSyncItems) => Promise<string>,
 ): Promise<DeletedReport> {
   return organizing(
     services,
     warn,
     action,
-    async (notes, vault) => notes.trash(await find(notes, vault)),
+    async (notes, vault, items) => notes.trash(await find(notes, vault, items)),
     async (result, engine) => ({
       kind: result.kind,
       path: result.path,
@@ -817,8 +852,16 @@ function deletedReport(
   );
 }
 
-/** The attachment `given` names: a file of the vault that is neither a note nor a drawing, its path in any case. */
-async function findAttachment(notes: Notes, given: string): Promise<string> {
+/**
+ * The attachment `given` names: a file of the vault that is neither a note nor a drawing, its path in any case, or its
+ * id, whole or by at least its first 8 characters (FR-CL-05).
+ */
+async function findAttachment(notes: Notes, given: string, items: VaultFiles): Promise<string> {
+  const attachments = (await items.files()).filter((file) => !/\.md$/iu.test(file.path) && !isDrawingPath(file.path));
+  return pathOrId(given, attachments, 'attachment', () => attachmentAt(notes, given));
+}
+
+async function attachmentAt(notes: Notes, given: string): Promise<string> {
   const notFound = new EntryNotFoundError(`No attachment in the vault folder is at “${given}”.`);
   const entry = await notes.entry(given).catch((error: unknown) => {
     throw error instanceof EntryNotFoundError ? notFound : error;
@@ -838,27 +881,28 @@ async function findAttachment(notes: Notes, given: string): Promise<string> {
  * Trash area, its pin released; links to it stay as written and lead nowhere. No confirmation: the Trash is the undo.
  */
 export function deleteNote(services: Services, warn: Warn, options: { note: string }): Promise<DeletedReport> {
-  return deletedReport(services, warn, 'delete notes', (_notes, vault) => findNote(vault, options.note));
+  return deletedReport(services, warn, 'delete notes', (_notes, vault, items) => findNote(vault, options.note, items));
 }
 
 /** `mosaic drawing delete` (UC-50): a drawing to the Trash, by its path, `.excalidraw` and the case optional. */
 export function deleteDrawing(services: Services, warn: Warn, options: { drawing: string }): Promise<DeletedReport> {
   return deletedReport(services, warn, 'delete drawings', async (notes) =>
-    findDrawing(
-      (await notes.drawings()).map((drawing) => drawing.path),
-      options.drawing,
-    ),
+    findDrawing(await notes.drawings(), options.drawing),
   );
 }
 
 /** `mosaic attachment delete` (UC-50): a file added to notes (an image, a PDF, any other file) to the Trash. */
 export function deleteAttachment(services: Services, warn: Warn, options: { file: string }): Promise<DeletedReport> {
-  return deletedReport(services, warn, 'delete attachments', (notes) => findAttachment(notes, options.file));
+  return deletedReport(services, warn, 'delete attachments', (notes, _vault, items) =>
+    findAttachment(notes, options.file, items),
+  );
 }
 
 /** `mosaic folder delete` (UC-50 AF-01): a folder and everything in it to the Trash, as one entry there. */
 export function deleteFolder(services: Services, warn: Warn, options: { folder: string }): Promise<DeletedReport> {
-  return deletedReport(services, warn, 'delete folders', (notes) => findFolder(notes, options.folder));
+  return deletedReport(services, warn, 'delete folders', (notes, _vault, items) =>
+    findFolder(notes, options.folder, items),
+  );
 }
 
 /** `mosaic note templates` (FR-NO-03): the templates folder and its templates, read from the data folder only. */
@@ -921,13 +965,13 @@ async function readingNotes<R>(
   services: Services,
   warn: Warn,
   action: string,
-  read: (notes: Notes, vault: VaultStore) => Promise<R>,
+  read: (notes: Notes, vault: VaultStore, items: RecordStoreSyncItems) => Promise<R>,
 ): Promise<R> {
   const { engine, items, storage, folder, close } = await openSync(services, warn, 'sync notes', { scan: true });
   try {
     await requireVault(storage, action);
     await pulled(engine, warn);
-    return await read(notesOver(folder, NO_SAVE, items), folder.vault);
+    return await read(notesOver(folder, NO_SAVE, items), folder.vault, items);
   } finally {
     close();
   }
@@ -940,7 +984,9 @@ function readingLinks<R>(
   given: string,
   read: (notes: Notes, path: string) => Promise<R>,
 ): Promise<R> {
-  return readingNotes(services, warn, 'read notes', async (notes, vault) => read(notes, await findNote(vault, given)));
+  return readingNotes(services, warn, 'read notes', async (notes, vault, items) =>
+    read(notes, await findNote(vault, given, items)),
+  );
 }
 
 /** The `--limit` given: a whole number from 1. */
@@ -1017,7 +1063,7 @@ export async function pinNote(
   try {
     await requireVault(storage, options.pinned ? 'pin notes' : 'unpin notes');
     await engine.pull();
-    const path = await findNote(folder.vault, options.note);
+    const path = await findNote(folder.vault, options.note, items);
     const change = await notesOver(folder, engine, items).setPinned(path, options.pinned);
     return { ...change, synced: await uploaded(engine, warn, 'saved', 'pin') };
   } finally {

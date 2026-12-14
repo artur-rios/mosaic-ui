@@ -1,8 +1,9 @@
 import { AgentDeviceRefusedError } from '../accounts/errors';
+import { matchingIds } from '../id-prefix';
 import { SERVER_MESSAGES } from '../accounts/server-messages';
 import type { Remote } from '../remotes/remote';
 import { currentDevice, type AccountDevice, type DeviceList, type RemovedDevice } from './devices';
-import { CurrentDeviceRemovalError, DeviceNotFoundError } from './errors';
+import { CurrentDeviceRemovalError, DeviceAmbiguousError, DeviceNotFoundError } from './errors';
 import { deferredKeyReplacement, type KeyReplacement, type KeyReplacementOutcome } from './key-replacement';
 
 export interface DeviceManagementOptions {
@@ -36,12 +37,24 @@ export class DeviceManagement {
     return this.options.remote().listDevices();
   }
 
-  /** The device list and the device `deviceId` in it; DeviceNotFoundError when the account has no such device. */
+  /**
+   * The device list and the device `deviceId` names in it: its id, or a start of it of at least 8 characters, in any case
+   * (FR-CL-05). DeviceNotFoundError when the account has no such device; DeviceAmbiguousError, listing them, when more
+   * than one id starts with it.
+   */
   async find(deviceId: string): Promise<{ list: DeviceList; device: AccountDevice }> {
     const list = await this.list();
-    const device = list.devices.find((each) => each.id === deviceId);
+    const exact = list.devices.find((each) => each.id === deviceId);
+    const found = exact === undefined ? matchingIds(list.devices, deviceId, (each) => each.id) : [exact];
+    const [device] = found;
     if (device === undefined) {
       throw new DeviceNotFoundError();
+    }
+    if (found.length > 1) {
+      throw new DeviceAmbiguousError(
+        deviceId.trim(),
+        found.map((each) => ({ id: each.id, kind: 'device', title: each.name })),
+      );
     }
     return { list, device };
   }

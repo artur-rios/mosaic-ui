@@ -2185,6 +2185,35 @@ describe('deleting to the Trash (UC-50, FR-CL-02)', () => {
     expect(await paths(cli.vault)).toEqual(['A.md']);
   });
 
+  it('given a note, a drawing, an attachment and a folder, when each is deleted by the first 8 characters of its id, then each goes to the Trash; by 4, it is refused naming the rule (FR-CL-05)', async () => {
+    // Arrange
+    const { cli, services } = await holding({
+      'Work/Plan.md': '',
+      'Sketch.excalidraw': '{}',
+      'scan.png': 'png',
+      'Keep.md': '',
+    });
+    const items = new RecordStoreSyncItems(cli.store, { vault: cli.vault });
+    const idOf = async (path: string) => ((await items.itemAt(path)) ?? '').slice(0, 8);
+    const folder = (await createFolder(services, warn, 'Archive')).itemId.slice(0, 8);
+    const [note, drawing, file] = [await idOf('Work/Plan.md'), await idOf('Sketch.excalidraw'), await idOf('scan.png')];
+    const keep = (await idOf('Keep.md')).slice(0, 4);
+
+    // Act
+    const reports = [
+      await deleteNote(services, warn, { note }),
+      await deleteDrawing(services, warn, { drawing }),
+      await deleteAttachment(services, warn, { file }),
+      await deleteFolder(services, warn, { folder }),
+    ];
+    const short = deleteNote(services, warn, { note: keep });
+
+    // Assert
+    expect(reports.map((report) => report.path)).toEqual(['Work/Plan.md', 'Sketch.excalidraw', 'scan.png', 'Archive']);
+    await expect(short).rejects.toMatchObject({ code: 'id-prefix-too-short' });
+    expect(await paths(cli.vault)).toEqual(['Keep.md']);
+  });
+
   it.each([
     ['a note', () => deleteNote, { note: 'Nothing' }, 'note-not-found'],
     ['a note given a drawing', () => deleteNote, { note: 'Sketch.excalidraw' }, 'note-not-found'],

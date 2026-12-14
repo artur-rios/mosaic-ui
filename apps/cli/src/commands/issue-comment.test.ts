@@ -254,7 +254,7 @@ describe('mosaic issue comment edit and delete (UC-64 step 4, FR-IS-14, FR-CL-10
     const written = await addComment(laptop.services, quiet, { issue: 'app#1', body: 'Frist' });
 
     // Act
-    const edited = await editComment(phone.services, quiet, { comment: written.comment.id.slice(0, 6), body: 'First' });
+    const edited = await editComment(phone.services, quiet, { comment: written.comment.id.slice(0, 8), body: 'First' });
     const thread = await listComments(laptop.services, quiet, { issue: 'app#1' });
 
     // Assert

@@ -691,7 +691,7 @@ describe('finding comments', () => {
     const laptop = await device(vault, clock, { name: 'Laptop' });
     await issueProject(laptop, 'ops', 'Ops', PROJECT_A_KEY_ID);
     const issue = await laptop.workItems.createIssue({ project: 'ops', title: 'Rotate the keys' });
-    const ids = ['abcd0001-0000-4000-8000-000000000000', 'abcd0002-0000-4000-8000-000000000000'];
+    const ids = ['abcd0000-0001-4000-8000-000000000000', 'abcd0000-0002-4000-8000-000000000000'];
     const comments = new Comments({
       items: () => Promise.resolve(laptop.items),
       sync: laptop.engine,
@@ -704,8 +704,15 @@ describe('finding comments', () => {
     await comments.add(issue.id, 'Two');
 
     // Act & Assert
-    await expect(comments.find('ABCD')).rejects.toBeInstanceOf(CommentAmbiguousError);
-    expect((await comments.find('abcd0002')).body).toBe('Two');
+    await expect(comments.find('ABCD0000')).rejects.toBeInstanceOf(CommentAmbiguousError);
+    await expect(comments.find('abcd0000')).rejects.toMatchObject({
+      matches: [
+        { id: 'abcd0000-0001-4000-8000-000000000000', kind: 'comment', title: 'One' },
+        { id: 'abcd0000-0002-4000-8000-000000000000', kind: 'comment', title: 'Two' },
+      ],
+    });
+    await expect(comments.find('abcd')).rejects.toMatchObject({ code: 'id-prefix-too-short' });
+    expect((await comments.find('abcd0000-0002')).body).toBe('Two');
     expect((await comments.of(issue.id)).map((comment) => comment.device.name)).toEqual([
       'another device',
       'another device',

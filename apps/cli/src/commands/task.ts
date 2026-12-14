@@ -504,7 +504,7 @@ export async function taskFromLine(
   const opened = await openSync(services, warn, 'sync tasks');
   try {
     await requireVault(opened.storage, 'turn checklist lines into tasks');
-    const path = await findNote(opened.folder.vault, options.note);
+    const path = await findNote(opened.folder.vault, options.note, opened.items);
     const notes = notesOver(opened.folder, opened.engine, opened.items);
     const line = checklistLineAt((await notes.open(path)).document.text, number - 1);
     if (line === null) {

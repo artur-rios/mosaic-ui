@@ -30,6 +30,7 @@ export * from './devices/manage-devices';
 export * from './encoding';
 export * from './sizes';
 export * from './errors';
+export * from './id-prefix';
 export * from './history/history-records';
 export * from './history/item-history';
 export * from './history/history-errors';

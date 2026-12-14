@@ -1334,8 +1334,8 @@ describe('mosaic today (UC-38 AF-04)', () => {
     expect([group, add, remove].map((result) => result.exitCode)).toEqual([0, 0, 0]);
     expect(group.stdout).toContain('add <task>');
     expect(group.stdout).toContain('remove <task>');
-    expect(add.stdout).toContain('mosaic today add 3f2a');
-    expect(remove.stdout).toContain('mosaic today remove 3f2a --json');
+    expect(add.stdout).toContain('mosaic today add 3f2a91c4');
+    expect(remove.stdout).toContain('mosaic today remove 3f2a91c4 --json');
   });
 
   it('given a task, when added to today, added again, removed and removed again, then each says what it did, the refusals exit 2 (UC-39)', async () => {
@@ -1617,7 +1617,7 @@ describe('mosaic focus (UC-45)', () => {
     expect(group.stdout).toContain('An agent device is refused, exit 8');
     expect(start.stdout).toContain('--yes');
     expect(start.stdout).toContain('never notifies');
-    expect(start.stdout).toContain('mosaic focus start 3f2a --yes --json --no-input');
+    expect(start.stdout).toContain('mosaic focus start 3f2a91c4 --yes --json --no-input');
   });
 
   it('given no session, when focus start then focus run with --json, then the session runs, exit 0, and shows', async () => {
@@ -1985,7 +1985,7 @@ describe('mosaic event (UC-41)', () => {
     expect(add.stdout).toContain('this CLI notifies none');
     expect(add.stdout).toContain('exit 8');
     expect(edit.stdout).toMatch(/--occurrence <start>[\s\S]*--this[\s\S]*--series/u);
-    expect(remove.stdout).toContain('mosaic event delete 3f2a --occurrence 2027-01-11T09:00 --this');
+    expect(remove.stdout).toContain('mosaic event delete 3f2a91c4 --occurrence 2027-01-11T09:00 --this');
     expect(show.stdout).toContain('--occurrence <start>');
   });
 
@@ -3528,7 +3528,7 @@ describe('mosaic task (UC-32)', () => {
     expect(comment.stdout).toContain('mosaic issue comment app#12 "I can take this."');
     expect(edit.stdout).toContain('mosaic issue comment edit 3f2a91c4 "I can take this tomorrow."');
     expect(remove.stdout).toContain('--yes');
-    expect(remove.stdout).toContain('mosaic issue comment delete 3f2a --yes --json --no-input');
+    expect(remove.stdout).toContain('mosaic issue comment delete 3f2a91c4 --yes --json --no-input');
     expect(list.stdout).toContain('mosaic issue comments app#12 --json');
   });
 
@@ -3897,9 +3897,9 @@ describe('mosaic task (UC-32)', () => {
     }
     expect(move.stdout).toContain('--column <name>');
     expect(move.stdout).toContain('--to <position>');
-    expect(move.stdout).toContain('mosaic task move 3f2a --column Doing --to 1');
-    expect(done.stdout).toContain('mosaic task done 3f2a');
-    expect(reopen.stdout).toContain('mosaic task reopen 3f2a --json');
+    expect(move.stdout).toContain('mosaic task move 3f2a91c4 --column Doing --to 1');
+    expect(done.stdout).toContain('mosaic task done 3f2a91c4');
+    expect(reopen.stdout).toContain('mosaic task reopen 3f2a91c4 --json');
   });
 
   it('given a task, when moved, done and reopened, then each says what it did and exits 0 (UC-34)', async () => {
@@ -3951,8 +3951,8 @@ describe('mosaic task (UC-32)', () => {
     ]) {
       expect(repeat.stdout).toContain(option);
     }
-    expect(repeat.stdout).toContain('mosaic task repeat 3f2a --weekdays mon,wed');
-    expect(repeat.stdout).toContain('mosaic task repeat 3f2a --stop');
+    expect(repeat.stdout).toContain('mosaic task repeat 3f2a91c4 --weekdays mon,wed');
+    expect(repeat.stdout).toContain('mosaic task repeat 3f2a91c4 --stop');
   });
 
   it('given a task, when made to repeat, shown and stopped, then each says what it did and exits 0 (UC-35)', async () => {
@@ -4004,7 +4004,7 @@ describe('mosaic task (UC-32)', () => {
     expect([group, help].map((result) => result.exitCode)).toEqual([0, 0]);
     expect(group.stdout).toContain('reschedule');
     expect(help.stdout).toContain('<date>');
-    expect(help.stdout).toContain('mosaic task reschedule 3f2a 2026-12-10');
+    expect(help.stdout).toContain('mosaic task reschedule 3f2a91c4 2026-12-10');
     expect(help.stdout).toContain('mosaic task edit --due');
   });
 

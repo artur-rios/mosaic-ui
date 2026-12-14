@@ -1,4 +1,4 @@
-import { MosaicError, NotAvailableYetError, RemoteUnavailableError } from '@mosaic/core';
+import { AmbiguousIdError, MosaicError, NotAvailableYetError, RemoteUnavailableError } from '@mosaic/core';
 import { describe, expect, it } from 'vitest';
 
 import { EXIT_CODES, Output, UsageError, describeError, exitCodeFor } from './output';
@@ -93,6 +93,63 @@ describe('Output', () => {
     // Assert
     expect(json.stderr).toEqual(['{"notification":{"title":"Focus session finished","body":"Take a break."}}\n']);
     expect(text.stderr).toEqual(['Focus session finished: Take a break.\n', 'Synced\n']);
+  });
+});
+
+describe('Output with an ambiguous id (FR-CL-05, UC-70 AF-03)', () => {
+  const ambiguous = new AmbiguousIdError(
+    'task-ambiguous',
+    '2 tasks have an id starting with “abcd0000”: give more of it.',
+    [
+      { id: 'abcd0000-0001-4000-8000-000000000000', kind: 'task', title: 'Paint' },
+      { id: 'abcd0000-0002-4000-8000-000000000000', kind: 'issue', title: 'Fix the login' },
+    ],
+  );
+
+  it('given JSON mode, when the error is written, then the error object lists the matches and the status is a usage one', () => {
+    // Arrange
+    const { output, stderr } = capture(true);
+
+    // Act
+    const exit = output.error(ambiguous);
+
+    // Assert
+    expect(exit).toBe(EXIT_CODES.usage);
+    expect(JSON.parse(stderr.join(''))).toEqual({
+      error: {
+        code: 'task-ambiguous',
+        message: '2 tasks have an id starting with “abcd0000”: give more of it.',
+        matches: [
+          { id: 'abcd0000-0001-4000-8000-000000000000', kind: 'task', title: 'Paint' },
+          { id: 'abcd0000-0002-4000-8000-000000000000', kind: 'issue', title: 'Fix the login' },
+        ],
+      },
+    });
+  });
+
+  it('given text mode, when the error is written, then each match follows on a line of its own', () => {
+    // Arrange
+    const { output, stderr } = capture(false);
+
+    // Act
+    output.error(ambiguous);
+
+    // Assert
+    expect(stderr.join('')).toBe(
+      [
+        'error: 2 tasks have an id starting with “abcd0000”: give more of it.',
+        '  abcd0000-0001-4000-8000-000000000000  task   Paint',
+        '  abcd0000-0002-4000-8000-000000000000  issue  Fix the login',
+        '',
+      ].join('\n'),
+    );
+  });
+
+  it('given a prefix too short, when its exit status is asked for, then it is a usage error', () => {
+    // Act & Assert
+    expect(exitCodeFor('id-prefix-too-short')).toBe(EXIT_CODES.usage);
+    expect(exitCodeFor('trash-entry-ambiguous')).toBe(EXIT_CODES.usage);
+    expect(exitCodeFor('entry-ambiguous')).toBe(EXIT_CODES.usage);
   });
 });
 

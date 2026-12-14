@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { IdPrefixTooShortError } from '../id-prefix';
 
 import { AgentDeviceRefusedError } from '../accounts/errors';
 import { loadOrCreateDeviceKeys } from '../crypto/device-keys';
@@ -366,7 +367,7 @@ describe('WorkItems.findTask (UC-33: a task by its id or the start of it)', () =
     const clock = new FakeClock(new Date('2026-12-08T10:00:00.000Z'));
     const laptop = await device(vault, clock);
     await laptop.inbox.ensure();
-    const ids = ['abcd1111-0000-4000-8000-000000000000', 'abcd2222-0000-4000-8000-000000000000'];
+    const ids = ['abcd1234-1111-4000-8000-000000000000', 'abcd1234-2222-4000-8000-000000000000'];
     const made = new WorkItems({
       items: () => Promise.resolve(laptop.items),
       sync: laptop.engine,
@@ -379,11 +380,19 @@ describe('WorkItems.findTask (UC-33: a task by its id or the start of it)', () =
     await made.createTask({ title: 'Two' });
 
     // Act
-    const finding = laptop.workItems.findTask('abcd');
+    const finding = laptop.workItems.findTask('abcd1234');
+    const tooShort = laptop.workItems.findTask('abcd');
 
     // Assert
     await expect(finding).rejects.toBeInstanceOf(TaskAmbiguousError);
-    await expect(finding).rejects.toThrow('2 tasks have an id starting with “abcd”: give more of it.');
+    await expect(finding).rejects.toThrow('2 tasks have an id starting with “abcd1234”: give more of it.');
+    await expect(finding).rejects.toMatchObject({
+      matches: [
+        { id: 'abcd1234-1111-4000-8000-000000000000', kind: 'task', title: 'One' },
+        { id: 'abcd1234-2222-4000-8000-000000000000', kind: 'task', title: 'Two' },
+      ],
+    });
+    await expect(tooShort).rejects.toBeInstanceOf(IdPrefixTooShortError);
   });
 
   it('given no task with the id, when found, then it is refused', async () => {

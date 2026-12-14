@@ -863,7 +863,15 @@ describe('finding an issue (UC-62 step 1, FR-IS-03)', () => {
     await laptop.workItems.createIssue({ project: 'app', title: 'Two' });
 
     // Act & Assert
-    await expect(laptop.workItems.findIssue('abcd')).rejects.toBeInstanceOf(IssueAmbiguousError);
+    const finding = laptop.workItems.findIssue('ABCD0000');
+    await expect(finding).rejects.toBeInstanceOf(IssueAmbiguousError);
+    await expect(finding).rejects.toMatchObject({
+      matches: [
+        { id: 'abcd0000-0000-4000-8000-000000000001', kind: 'issue', title: 'One' },
+        { id: 'abcd0000-0000-4000-8000-000000000002', kind: 'issue', title: 'Two' },
+      ],
+    });
+    await expect(laptop.workItems.findIssue('abcd')).rejects.toMatchObject({ code: 'id-prefix-too-short' });
   });
 });
 

@@ -267,7 +267,79 @@ describe('findTrashEntry (UC-51 step 2)', () => {
 
     // Assert
     expect(find).toThrow(TrashEntryAmbiguousError);
-    expect(find).toThrow('2 items in the Trash were at “OLD.md”: give the identifier of the one to restore.');
+    expect(find).toThrow('2 items in the Trash match “OLD.md”: give the identifier of the one to restore.');
+  });
+
+  it("given entries named by the start of their ids (FR-CL-05), when found, then 8 characters name one, a start two share lists both, a path and another entry's id start list both, and fewer than 8 name the rule", () => {
+    // Arrange
+    const note = (id: string, path: string) => ({
+      id,
+      kind: 'note',
+      path,
+      trashedAt: T,
+      files: [path],
+      folders: [],
+      items: [{ itemId: id, kind: 'note', path }],
+    });
+    const listed = [
+      note('abcd0000-0001-4000-8000-000000000000', 'One.md'),
+      note('abcd0000-0002-4000-8000-000000000000', 'Two.md'),
+      note('ef123456-0003-4000-8000-000000000000', 'ef123456'),
+      note('99990000-0004-4000-8000-000000000000', 'Four.md'),
+    ];
+
+    // Act
+    const one = findTrashEntry(listed, 'abcd0000-0002');
+    const shared = () => findTrashEntry(listed, 'ABCD0000');
+    const pathAndId = () => findTrashEntry(listed, '99990000');
+    const samePathAndId = findTrashEntry(listed, 'ef123456');
+    const short = () => findTrashEntry(listed, 'abcd');
+
+    // Assert
+    expect(one.path).toBe('Two.md');
+    expect(shared).toThrow(TrashEntryAmbiguousError);
+    expect(shared).toThrow(
+      expect.objectContaining({
+        matches: [
+          { id: 'abcd0000-0001-4000-8000-000000000000', kind: 'note', title: 'One.md' },
+          { id: 'abcd0000-0002-4000-8000-000000000000', kind: 'note', title: 'Two.md' },
+        ],
+      }),
+    );
+    expect(pathAndId).not.toThrow();
+    expect(samePathAndId.id).toBe('ef123456-0003-4000-8000-000000000000');
+    expect(short).toThrow(expect.objectContaining({ code: 'id-prefix-too-short' }));
+  });
+
+  it("given a path that is one entry's and the start of another's id, when found, then it is refused listing both (FR-CL-05)", () => {
+    // Arrange
+    const note = (id: string, path: string) => ({
+      id,
+      kind: 'note',
+      path,
+      trashedAt: T,
+      files: [path],
+      folders: [],
+      items: [{ itemId: id, kind: 'note', path }],
+    });
+    const listed = [
+      note('11112222-0001-4000-8000-000000000000', 'abcd0000'),
+      note('abcd0000-0002-4000-8000-000000000000', 'Two.md'),
+    ];
+
+    // Act
+    const find = () => findTrashEntry(listed, 'abcd0000');
+
+    // Assert
+    expect(find).toThrow(
+      expect.objectContaining({
+        code: 'trash-entry-ambiguous',
+        matches: [
+          { id: '11112222-0001-4000-8000-000000000000', kind: 'note', title: 'abcd0000' },
+          { id: 'abcd0000-0002-4000-8000-000000000000', kind: 'note', title: 'Two.md' },
+        ],
+      }),
+    );
   });
 
   it('given an entry to delete permanently, when a file deleted with its folder or a shared path is given, then the refusal says to delete (UC-52)', () => {
@@ -277,7 +349,7 @@ describe('findTrashEntry (UC-51 step 2)', () => {
 
     // Assert
     expect(inFolder).toThrow('“Work/Idea.md” went to the Trash with the folder “Work”: delete the folder.');
-    expect(ambiguous).toThrow('2 items in the Trash were at “OLD.md”: give the identifier of the one to delete.');
+    expect(ambiguous).toThrow('2 items in the Trash match “OLD.md”: give the identifier of the one to delete.');
   });
 
   it('given a project in the Trash (UC-31), when found by its name in any case, then answers it; by one of its records, then refuses, naming the project', () => {

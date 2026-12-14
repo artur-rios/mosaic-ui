@@ -966,6 +966,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- The CLI takes an id by at least its first 8 characters (FR-CL-05): a shorter start is refused naming the rule, exit 2
+  (`id-prefix-too-short`), where any start no other item shared was taken. Every kind of item is given this way,
+  notes, drawings, attachments, folders, Trash entries and devices included, besides their path or name; a text that
+  names more than one item, by a path, a name or the start of an id, is refused listing each (`matches` in the
+  `--json` error, one line each in text), as is a path naming one item and the start of an id naming another.
 - Removing a device no longer says replacing its keys comes with a later version: the keys are replaced, or due for
   a full device to replace (UC-59). Moving the vault waits until no key is due ("Replace the keys first").
 - An agent device's Change projects is no longer "not available in this version yet" (UC-60).

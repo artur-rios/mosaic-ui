@@ -36,6 +36,7 @@ import { AgentKeyStore } from '../vault/agent-keys';
 import { AGENT_CANNOT_UNDO, ProjectContentKeys, RecordStoreContentKeyUploads } from '../vault/project-content-keys';
 import { VaultKeyStore } from '../vault/vault-keys';
 import {
+  HistoryEntryAmbiguousError,
   HistoryChangedSinceError,
   HistoryItemGoneError,
   HistoryItemInTrashError,
@@ -501,6 +502,54 @@ describe("a device's changes (UC-69 step 1, FR-HI-03) and agent devices (AF-04)"
     // Assert
     await expect(undoing).rejects.toThrow(new AgentDeviceRefusedError(AGENT_CANNOT_UNDO));
     expect(await titleOf(agent, issue.id)).toBe('Rotate the keys now');
+  });
+});
+
+describe('a change named by the start of its id (FR-CL-05, UC-70 AF-03)', () => {
+  it('given two changes whose ids share their first 8 characters, when found or undone by them, then it is refused listing both; a shorter start names the rule', async () => {
+    // Arrange
+    const { laptop, clock } = await setUp();
+    const task = await laptop.workItems.createTask({ project: 'home', title: 'Paint' });
+    later(clock);
+    await laptop.workItems.editTask(task.id, { title: 'Paint the hall' });
+    const ids = ['abcd0000-0001-4000-8000-000000000000', 'abcd0000-0002-4000-8000-000000000000'];
+    // The device's own entries, given ids that share their first 8 characters.
+    const review = new HistoryReview({
+      history: () => ({
+        all: async () => (await laptop.history.all()).map((entry, index) => ({ ...entry, id: ids[index] ?? entry.id })),
+      }),
+      items: () => Promise.resolve(laptop.items),
+      devices: (deviceId) => laptop.engine.deviceOf(deviceId),
+      device: () => Promise.resolve({ id: laptop.id }),
+      keys: { requireFullDevice: () => Promise.resolve() },
+      targets: () => ({
+        workItems: laptop.workItems,
+        milestones: laptop.milestones,
+        projects: laptop.projects,
+        views: laptop.views,
+        comments: laptop.comments,
+        trash: laptop.trash,
+      }),
+      clock,
+    });
+
+    // Act
+    const finding = review.find('ABCD0000');
+    const undoing = review.undo('abcd0000');
+    const short = review.find('abcd');
+
+    // Assert
+    await expect(finding).rejects.toBeInstanceOf(HistoryEntryAmbiguousError);
+    await expect(finding).rejects.toMatchObject({
+      code: 'history-entry-ambiguous',
+      matches: [
+        { id: ids[0], kind: 'change', title: expect.stringMatching(/^2026-12-12T\d\d:\d\d:\d\d\.\d{3}Z: /u) as string },
+        { id: ids[1], kind: 'change', title: expect.stringMatching(/^2026-12-12T/u) as string },
+      ],
+    });
+    await expect(undoing).rejects.toBeInstanceOf(HistoryEntryAmbiguousError);
+    await expect(short).rejects.toMatchObject({ code: 'id-prefix-too-short' });
+    expect(await titleOf(laptop, task.id)).toBe('Paint the hall');
   });
 });
 

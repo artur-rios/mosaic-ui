@@ -1,6 +1,7 @@
 import { AgentDeviceRefusedError, NotSignedInError } from '../accounts/errors';
 import type { DeviceKind } from '../devices/devices';
 import { MosaicError } from '../errors';
+import { AmbiguousIdError, matchingIds, titleOfText, type IdMatch } from '../id-prefix';
 import { HistoryNothingToUndoError } from '../history/history-errors';
 import { NO_HISTORY, type HistoryRecorder } from '../history/item-history';
 import { systemClock, type Clock } from '../platform/clock';
@@ -48,9 +49,13 @@ export class CommentNotFoundError extends MosaicError {
 }
 
 /** The start of an id given is the start of more than one comment's. */
-export class CommentAmbiguousError extends MosaicError {
-  constructor(given: string, count: number) {
-    super('comment-ambiguous', `${String(count)} comments have an id starting with “${given}”: give more of it.`);
+export class CommentAmbiguousError extends AmbiguousIdError {
+  constructor(given: string, matches: readonly IdMatch[]) {
+    super(
+      'comment-ambiguous',
+      `${String(matches.length)} comments have an id starting with “${given}”: give more of it.`,
+      matches,
+    );
   }
 }
 
@@ -157,17 +162,17 @@ export class Comments {
    * thread. CommentNotFoundError when none has it; CommentAmbiguousError when more than one id starts with it.
    */
   async find(given: string): Promise<Comment> {
-    const wanted = given.trim().toLowerCase();
-    const held = await this.held();
-    const exact = held.find(({ item }) => item.itemId.toLowerCase() === wanted);
-    const found =
-      exact === undefined ? held.filter(({ item }) => item.itemId.toLowerCase().startsWith(wanted)) : [exact];
+    const found = matchingIds(await this.held(), given, ({ item }) => item.itemId);
     const [only] = found;
-    if (wanted === '' || only === undefined) {
+    if (only === undefined) {
       throw new CommentNotFoundError();
     }
     if (found.length > 1) {
-      throw new CommentAmbiguousError(given.trim(), found.length);
+      const shown = await this.shown(found);
+      throw new CommentAmbiguousError(
+        given.trim(),
+        shown.map((comment) => ({ id: comment.id, kind: 'comment', title: titleOfText(comment.body) })),
+      );
     }
     const [comment] = await this.shown([only]);
     if (comment === undefined) {

@@ -866,16 +866,16 @@ mosaic task create "Paint the hall" --project home --due 2026-12-12 --due-time 1
 mosaic task create "Plan the trip" --link Travel/Lisbon --subtask "Book flights" --subtask "Book a hotel"
 mosaic task list --project home
 mosaic task show 3f2a91c4
-mosaic task edit 3f2a --title "Paint the hall twice" --due 2026-12-13 --add-tag paint --json
-mosaic task edit 3f2a --project garden
-mosaic task subtask check 3f2a 1
-mosaic task subtask add 3f2a "Sand the walls" --at 1
-mosaic task move 3f2a --column Doing --to 1
-mosaic task done 3f2a
-mosaic task reopen 3f2a --json
-mosaic task repeat 3f2a --weekdays mon,wed
-mosaic task repeat 3f2a --stop
-mosaic task reschedule 3f2a 2026-12-10
+mosaic task edit 3f2a91c4 --title "Paint the hall twice" --due 2026-12-13 --add-tag paint --json
+mosaic task edit 3f2a91c4 --project garden
+mosaic task subtask check 3f2a91c4 1
+mosaic task subtask add 3f2a91c4 "Sand the walls" --at 1
+mosaic task move 3f2a91c4 --column Doing --to 1
+mosaic task done 3f2a91c4
+mosaic task reopen 3f2a91c4 --json
+mosaic task repeat 3f2a91c4 --weekdays mon,wed
+mosaic task repeat 3f2a91c4 --stop
+mosaic task reschedule 3f2a91c4 2026-12-10
 mosaic task from-line House/Plans 4 --project home
 mosaic issue create app --title "Fix the login" --label bug --due 2026-12-20
 mosaic issue create app --title "Sync conflicts" --draft --json
@@ -888,8 +888,8 @@ mosaic issue reopen app#12 --json
 mosaic issue comment app#12 "I can take this."
 mosaic issue comment app#12 --body-file review.md --json
 mosaic issue comments app#12
-mosaic issue comment edit 7c1e "I can take it today."
-mosaic issue comment delete 7c1e --yes
+mosaic issue comment edit 7c1e05b8 "I can take it today."
+mosaic issue comment delete 7c1e05b8 --yes
 mosaic milestone list app
 mosaic milestone create app --title "Beta" --due 2027-01-15
 mosaic milestone edit app beta --title "Beta 1" --json
@@ -905,13 +905,13 @@ mosaic view type home "Due soon" table
 mosaic view rename home "Due soon" "This week"
 mosaic view delete home "This week"
 mosaic trash restore "Fix the login" --project web
-mosaic task delete 3f2a
+mosaic task delete 3f2a91c4
 mosaic today
 mosaic today --json
-mosaic today add 3f2a
-mosaic today remove 3f2a --json
+mosaic today add 3f2a91c4
+mosaic today remove 3f2a91c4 --json
 mosaic focus
-mosaic focus start 3f2a --yes --json
+mosaic focus start 3f2a91c4 --yes --json
 mosaic focus pause
 mosaic focus resume --json
 mosaic focus stop
@@ -928,9 +928,9 @@ mosaic calendar refresh Team --json
 mosaic calendar unsubscribe Team --yes --json
 mosaic event add Standup --start 2027-01-04T09:00 --end 2027-01-04T09:15 --remind 10m
 mosaic event add Gym --start 2027-01-04T18:00 --repeat weekly --on mon,wed --until 2027-03-01
-mosaic event edit 3f2a --occurrence 2027-01-11T09:00 --this --start 2027-01-11T10:00 --end 2027-01-11T10:15
-mosaic event delete 3f2a --occurrence 2027-01-11T09:00 --this
-mosaic event show 3f2a --json
+mosaic event edit 3f2a91c4 --occurrence 2027-01-11T09:00 --this --start 2027-01-11T10:00 --end 2027-01-11T10:15
+mosaic event delete 3f2a91c4 --occurrence 2027-01-11T09:00 --this
+mosaic event show 3f2a91c4 --json
 mosaic trash list
 mosaic trash restore Archive
 mosaic trash restore Projects/Idea.md --json
@@ -1335,8 +1335,8 @@ project it creates a task instead and says so (AF-06, `"created":"task"`). Refus
 so is a project not there (`project-not-found`). An agent device creates issues in its projects, and links no notes.
 
 `mosaic issue show <issue>`, `mosaic issue edit <issue>` and `mosaic issue subtask ...` show and change an issue as the
-app does (UC-62). `<issue>` is its reference, `app#12`, the project key in any case, or its id or the start of it that
-no other issue shares, as a draft is given, which has no number yet; one no issue has exits 2 (`issue-not-found`,
+app does (UC-62). `<issue>` is its reference, `app#12`, the project key in any case, or its id or at least its first 8
+characters that no other issue shares, as a draft is given, which has no number yet; one no issue has exits 2 (`issue-not-found`,
 `issue-ambiguous`), and so does a task's id. A reference addresses the issue numbered so in that project now: an issue
 moved away is no longer `app#12`. Each syncs once first, then once more to upload the change. `mosaic issue show` prints
 it as `task show` does a task, its labels as labels (`--json`: `{"issue","focusSessions"}`). `mosaic issue edit <issue>`
@@ -1379,7 +1379,7 @@ characters of id, device, `(agent device)` for an agent's, time, when it was edi
 comment` takes it, the same text leaving it as it is (`--json`: `{"comment","changed","synced"}`), and `mosaic issue
 comment delete <comment>` deletes it for good, asking at a terminal first, and needing `--yes` with `--no-input` or
 without a terminal (exit 2 naming it); its text stays in the issue's history (`--json`: `{"comment","synced"}`, the
-comment as it was). `<comment>` is its id or the start of it no other comment shares (`comment-not-found`,
+comment as it was). `<comment>` is its id or at least its first 8 characters no other comment shares (`comment-not-found`,
 `comment-ambiguous`: exit 2). Writing reports `{"issue","comment","synced"}`. Each syncs once first and once after; an
 empty comment exits 2 (`comment-body-required`), and so does one over 65,536 characters (`comment-body-too-long`).
 Unreachable, the change waits on this device with a `sync-pending` warning. An agent device comments on its projects'
@@ -1395,7 +1395,7 @@ open). `mosaic milestone create <project> --title <title> [--description <markdo
 for none) or `--description-file`, and `--due` or `--no-due`; nothing given exits 2. `mosaic milestone close` and
 `mosaic milestone reopen` close and reopen it, whatever its issues, which stay as they are. Each syncs once first and
 once after (`--json`: `{"milestone","action":"created"|"edited"|"closed"|"reopened","changed","synced"}`).
-`<milestone>` is its title, in any case, or its id or the start of it (`milestone-not-found`, `milestone-ambiguous`:
+`<milestone>` is its title, in any case, or its id or at least its first 8 characters (`milestone-not-found`, `milestone-ambiguous`:
 exit 2); `<project>` is an issue project's key (`project-not-found`, `milestone-project-not-issue`: exit 2). A title
 empty, over 200 characters or another milestone's in the project ignoring case exits 2 (`milestone-title-required`,
 `milestone-title-too-long`, `milestone-title-taken`), and so does a date that is not `YYYY-MM-DD`
@@ -1427,7 +1427,7 @@ a board's under each of its columns, a table's as a table of its fields, a roadm
 others apart (the app draws its timeline; a roadmap ignores its grouping, as it does its sorting), each under its group
 when grouped (`--json`: `{"view","groups":[{"name","workItems"}],"undated","fields",
 "count"}`, each work item as `mosaic task list --json` gives it). `mosaic view delete <project> <view>` deletes it, its
-work items staying (`--json`: `{"view","deletedAt","synced"}`). `<view>` is its name, in any case, or its id or the
+work items staying (`--json`: `{"view","deletedAt","synced"}`). `<view>` is its name, in any case, or its id or at least its
 start of it (`view-not-found`, `view-ambiguous`: exit 2). A name empty, over 50 characters or another view's of the
 project ignoring case exits 2 (`view-name-required`, `view-name-too-long`, `view-name-taken`), and so do a type there is
 not (`view-type-invalid`), a 21st view (`view-limit-reached`), deleting the last one (`view-minimum-reached`), a filter
@@ -1437,7 +1437,7 @@ with a `sync-pending` warning. An agent device lists, shows, adds, renames, rety
 its `delete` is refused naming the rule (exit 8, `agent-device-refused`).
 
 `mosaic task show <task>`, `mosaic task edit <task>`, `mosaic task subtask ...` and `mosaic task delete <task>` change a
-task as the app does (UC-33). `<task>` is its id, or the start of it that no other task shares, in any case: `mosaic
+task as the app does (UC-33). `<task>` is its id, or at least its first 8 characters that no other task shares, in any case: `mosaic
 task list` shows the first 8 characters of each first on its line, and `--json` the whole id. A start no task has
 exits 2 (`task-not-found`), and so does one several share (`task-ambiguous`). Each syncs once first, so the task is
 the one every device left, then once more to upload the change. `mosaic task show <task>` prints the task with every
@@ -1599,7 +1599,7 @@ reads it, then saves the subscription, the first unused color by default, and sy
 `{"subscription":{"id","name","color","fetched","refreshedAt","outOfDate","failure"},"synced"}`). `mosaic calendar
 subscriptions [--show-address]` lists them after one sync (`--json`: `{"subscriptions":[…]}`); the private address is
 printed only with `--show-address`, never in a warning or an error. `mosaic calendar refresh [<subscription>]` fetches
-them all again, or the one given by name, id or the start of it (`--json`: `{"refreshed":[{"subscription","error"}]}`,
+them all again, or the one given by name, id or at least its first 8 characters (`--json`: `{"refreshed":[{"subscription","error"}]}`,
 the error `{"code","message"}` or null); one that fails keeps its events, with a `calendar-subscription-out-of-date`
 warning, and the one given that fails exits with its error. An empty or long name, a color not of the palette, an
 address that is not http(s) and an unknown subscription exit 2; an address that cannot be reached or does not answer in
@@ -1623,7 +1623,7 @@ agent device is refused (`agent-device-refused`, exit 8).
 `--repeat daily|weekly|monthly|yearly|none` with `--every <n>`, `--on mon,wed` (weekly; its own day by default) and
 `--until <date>` or `--count <n>` (up to 999). `mosaic event edit <event>` changes the flags given, and `--title`;
 `mosaic event delete <event>` moves the event to the Trash, its reminders with it; `mosaic event show <event>` prints it.
-An event is given by its id or the start of it. With `--occurrence <start>`, its original start as `mosaic calendar
+An event is given by its id or at least its first 8 characters. With `--occurrence <start>`, its original start as `mosaic calendar
 --json` gives it, its day or its local time, `edit` and `delete` take `--this` for that occurrence alone (changed on its
 own, or skipped) or `--series` for the whole series, moved as the occurrence's times given move it; `show` prints the
 occurrence. Each syncs once first and once after (`--json`: `{"event":{"id","title","allDay","start","end","place",
@@ -1723,6 +1723,15 @@ account finds its session ended at its next contact, and removes its session, it
 `--json`, before or after the command, makes every answer machine-readable: the result as JSON on stdout and exit
 status 0, or `{"error":{"code","message"}}` on stderr and a non-zero status. Warnings go to stderr, so stdout holds the
 result alone.
+
+An item is given by its id, whole or by at least its first 8 characters, in any case (FR-CL-05): a task, an issue (or
+its reference, `app#12`), a comment, a milestone, a view, an event, a subscribed calendar, a change in the history, a
+Trash entry, a device, and a note, drawing, attachment or folder besides its path. A shorter start is refused naming
+the rule (`id-prefix-too-short`, exit 2). A text that names more than one item, by a path, a name or the start of an
+id, is refused listing each one on a line of its own, with `--json`
+`{"error":{"code","message","matches":[{"id","kind","title"}]}}` (exit 2, `<kind>-ambiguous`, `entry-ambiguous` for
+the vault's files and folders): so is a path naming one item and the start of an id naming another, while the path
+and the id of the same item name it.
 
 | Exit status | Meaning                                                                                                         |
 | ----------- | --------------------------------------------------------------------------------------------------------------- |

@@ -21,6 +21,7 @@ import { VaultKeyStore } from '../vault/vault-keys';
 import { VaultInbox } from './inbox';
 import { MAX_MILESTONE_TITLE_LENGTH, readMilestoneRecord } from './milestone-records';
 import {
+  MilestoneAmbiguousError,
   MilestoneClosedError,
   MilestoneDateInvalidError,
   MilestoneNotFoundError,
@@ -86,7 +87,11 @@ const NO_NOTES = {
 async function device(
   vault: UnlockedVault,
   clock: FakeClock,
-  { name = 'Device', agentKeys }: { name?: string; agentKeys?: Map<string, Uint8Array> } = {},
+  {
+    name = 'Device',
+    agentKeys,
+    newId,
+  }: { name?: string; agentKeys?: Map<string, Uint8Array>; newId?: () => string } = {},
 ): Promise<Device> {
   const storage = new MemorySecureStorage();
   if (agentKeys === undefined) {
@@ -128,6 +133,7 @@ async function device(
     clock,
     retryMs: 60_000,
     pushDelayMs: 60_000,
+    ...(newId === undefined ? {} : { newId }),
   });
   closers.push(() => {
     void engine.stop();
@@ -146,6 +152,7 @@ async function device(
     workItems: () => workItems,
     history,
     clock,
+    ...(newId === undefined ? {} : { newId }),
   });
   const workItems: WorkItems = new WorkItems({
     items: () => Promise.resolve(items),
@@ -416,6 +423,44 @@ describe("a project's milestones (UC-65 steps 1 and 2, FR-IS-07, FR-IS-10, AF-04
     expect((await laptop.milestones.find('ops', beta.id.slice(0, 8))).id).toBe(beta.id);
     await expect(laptop.milestones.find('ops', 'Gamma')).rejects.toBeInstanceOf(MilestoneNotFoundError);
     await expect(laptop.milestones.find('app', 'Beta')).rejects.toBeInstanceOf(MilestoneNotFoundError);
+  });
+});
+
+describe('a milestone by the start of its id (FR-CL-05, UC-70 AF-03)', () => {
+  it('given two milestones whose ids share their first 8 characters, when found by them, then it is refused listing both; a shorter start names the rule', async () => {
+    // Arrange
+    const vault = await unlockedVault();
+    const clock = new FakeClock(new Date('2026-12-12T10:00:00.000Z'));
+    // Every item made once the project is there gets the next of abcd0000-0001-…, abcd0000-0002-…: history entries too.
+    let fixed = 0;
+    const laptop = await device(vault, clock, {
+      newId: () =>
+        fixed === 0 ? crypto.randomUUID() : `abcd0000-${String(fixed++).padStart(4, '0')}-4000-8000-000000000000`,
+    });
+    const ops = await issueProject(laptop, 'ops', 'Ops', PROJECT_A_KEY_ID);
+    fixed = 1;
+    const beta = await laptop.milestones.create('ops', { title: 'Beta' });
+    const launch = await laptop.milestones.create('ops', { title: 'Launch' });
+
+    // Act
+    const ambiguous = laptop.milestones.find('ops', 'ABCD0000');
+    const short = laptop.milestones.find('ops', 'abcd');
+    const one = await laptop.milestones.find('ops', launch.id);
+    const forIssue = laptop.milestones.forIssue(ops, 'abcd0000', null);
+
+    // Assert
+    await expect(ambiguous).rejects.toBeInstanceOf(MilestoneAmbiguousError);
+    await expect(ambiguous).rejects.toMatchObject({
+      code: 'milestone-ambiguous',
+      matches: [
+        { id: beta.id, kind: 'milestone', title: 'Beta' },
+        { id: launch.id, kind: 'milestone', title: 'Launch' },
+      ],
+    });
+    expect(beta.id.startsWith('abcd0000-')).toBe(true);
+    await expect(short).rejects.toMatchObject({ code: 'id-prefix-too-short' });
+    expect(one.title).toBe('Launch');
+    await expect(forIssue).rejects.toBeInstanceOf(MilestoneAmbiguousError);
   });
 });
 

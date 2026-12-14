@@ -1,4 +1,5 @@
 import { MosaicError } from '../errors';
+import { AmbiguousIdError, type IdMatch } from '../id-prefix';
 
 // What reviewing and undoing an item's history refuses (UC-69, FR-HI-02 to FR-HI-04), each saying why. What the item
 // itself refuses of the value an undo would restore (a title now taken, a deleted milestone, a removed column) is the
@@ -12,12 +13,19 @@ export class HistoryEntryNotFoundError extends MosaicError {
 }
 
 /** More than one entry's id starts with what was given. */
-export class HistoryEntryAmbiguousError extends MosaicError {
+export class HistoryEntryAmbiguousError extends AmbiguousIdError {
+  readonly count: number;
+
   constructor(
     readonly given: string,
-    readonly count: number,
+    matches: readonly IdMatch[],
   ) {
-    super('history-entry-ambiguous', `${String(count)} changes have an id starting with "${given}": give more of it.`);
+    super(
+      'history-entry-ambiguous',
+      `${String(matches.length)} changes have an id starting with "${given}": give more of it.`,
+      matches,
+    );
+    this.count = matches.length;
   }
 }
 

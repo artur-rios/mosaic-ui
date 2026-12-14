@@ -1,4 +1,5 @@
 import { MosaicError } from '../errors';
+import { AmbiguousIdError, type IdMatch } from '../id-prefix';
 
 // A task's fields as the User gives them (UC-32 step 2, FR-TK-01 to FR-TK-07), checked before it is saved (step 3):
 // each refusal names the field it is about, so the app says it under that field and the CLI says why.
@@ -184,9 +185,13 @@ export class TaskNotFoundError extends MosaicError {
 }
 
 /** UC-33: the start of an id given is the start of more than one task's. */
-export class TaskAmbiguousError extends MosaicError {
-  constructor(given: string, count: number) {
-    super('task-ambiguous', `${String(count)} tasks have an id starting with “${given}”: give more of it.`);
+export class TaskAmbiguousError extends AmbiguousIdError {
+  constructor(given: string, matches: readonly IdMatch[]) {
+    super(
+      'task-ambiguous',
+      `${String(matches.length)} tasks have an id starting with “${given}”: give more of it.`,
+      matches,
+    );
   }
 }
 
@@ -204,9 +209,13 @@ export class IssueNotFoundError extends MosaicError {
 }
 
 /** UC-62: the start of an id given is the start of more than one issue's. */
-export class IssueAmbiguousError extends MosaicError {
-  constructor(given: string, count: number) {
-    super('issue-ambiguous', `${String(count)} issues have an id starting with “${given}”: give more of it.`);
+export class IssueAmbiguousError extends AmbiguousIdError {
+  constructor(given: string, matches: readonly IdMatch[]) {
+    super(
+      'issue-ambiguous',
+      `${String(matches.length)} issues have an id starting with “${given}”: give more of it.`,
+      matches,
+    );
   }
 }
 
