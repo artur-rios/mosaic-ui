@@ -1,4 +1,5 @@
 import { MosaicError } from '../errors';
+import { AmbiguousIdError, matchingIds, type IdMatch } from '../id-prefix';
 import type { DeletedPermanently } from '../notes/notes';
 import { systemClock, type Clock } from '../platform/clock';
 import { daysBetween, WEEKDAYS } from '../projects/recurrence';
@@ -134,9 +135,13 @@ export class EventNotFoundError extends MosaicError {
 }
 
 /** The start of an id given is the start of several events' ids. */
-export class EventAmbiguousError extends MosaicError {
-  constructor(given: string, count: number) {
-    super('event-ambiguous', `${String(count)} events have ids starting “${given}”: give more of it.`);
+export class EventAmbiguousError extends AmbiguousIdError {
+  constructor(given: string, matches: readonly IdMatch[]) {
+    super(
+      'event-ambiguous',
+      `${String(matches.length)} events have ids starting “${given}”: give more of it.`,
+      matches,
+    );
   }
 }
 
@@ -382,17 +387,17 @@ export class Events {
 
   /** The event `given` names: its id, or the start of it, in any case. EventNotFoundError, EventAmbiguousError. */
   async find(given: string): Promise<CalendarEvent> {
-    const wanted = given.trim().toLowerCase();
-    const held = await this.held();
-    const exact = held.find(({ item }) => item.itemId.toLowerCase() === wanted);
-    const found =
-      exact === undefined ? held.filter(({ item }) => item.itemId.toLowerCase().startsWith(wanted)) : [exact];
+    const found = matchingIds(await this.held(), given, ({ item }) => item.itemId);
     const [only] = found;
-    if (wanted === '' || only === undefined) {
+    if (only === undefined) {
       throw new EventNotFoundError();
     }
     if (found.length > 1) {
-      throw new EventAmbiguousError(given.trim(), found.length);
+      const events = found.map((held) => this.eventOf(held));
+      throw new EventAmbiguousError(
+        given.trim(),
+        events.map((event) => ({ id: event.id, kind: 'event', title: event.title })),
+      );
     }
     return this.eventOf(only);
   }

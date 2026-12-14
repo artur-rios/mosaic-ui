@@ -14,16 +14,19 @@ const nonInteractiveTerminal: Terminal = {
 
 /** Services over the core's fakes, for the commands' unit tests (the Testing Specification, §3). */
 export function createFakeServices(overrides: Partial<Services> = {}): Services {
-  return {
+  const services: Services = {
     version: '0.1.0',
     serverUrl: 'https://mosaic-api.example.net',
     // A CLI set up to keep its vault through that server (UC-54), as every command's test but `mosaic init`'s expects.
     keeping: { kind: 'server', url: 'https://mosaic-api.example.net' },
     keepKeeping: () => Promise.resolve(),
+    // The same services: a test whose CLI keeps an answer passes its own.
+    reload: () => services,
     checkServer: () => Promise.reject(new Error('A server was checked.')),
     devicePlatform: 'Linux',
     // A server whose account endpoints are not expected: the commands that reach them pass their own.
     accounts: null,
+    registration: null,
     passwordReset: null,
     sessions: null,
     signedIn: null,
@@ -47,6 +50,7 @@ export function createFakeServices(overrides: Partial<Services> = {}): Services 
       readStdin: () => Promise.reject(new Error('Standard input was read.')),
     },
     drawingImages: { render: () => Promise.reject(new Error('An image was drawn.')) },
+    diagramImages: { render: () => Promise.reject(new Error('A diagram was drawn.')) },
     outputFiles: { write: () => Promise.reject(new Error('A file was written.')) },
     feedSource: () => ({
       throughServer: false,
@@ -72,4 +76,5 @@ export function createFakeServices(overrides: Partial<Services> = {}): Services 
       Promise.resolve({ keychain: 'unavailable', backend: 'none', storage: null }),
     ...overrides,
   };
+  return services;
 }

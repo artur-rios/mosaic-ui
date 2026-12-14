@@ -1,4 +1,5 @@
 import { MosaicError } from '../errors';
+import { AmbiguousIdError, ID_PREFIX_LENGTH, matchingIds, type IdMatch } from '../id-prefix';
 import { sameEntryName } from '../notes/entry-names';
 import type { ProjectKind } from '../projects/project-records';
 import { FOLDER_KIND, VAULT_FILE_KINDS, type ItemSummary } from '../sync/sync-items';
@@ -243,11 +244,12 @@ export class TrashEntryNotFoundError extends MosaicError {
 export type TrashAction = 'restore' | 'delete';
 
 /** The path given is that of more than one entry of the Trash: deleted there more than once. */
-export class TrashEntryAmbiguousError extends MosaicError {
-  constructor(given: string, count: number, action: TrashAction = 'restore') {
+export class TrashEntryAmbiguousError extends AmbiguousIdError {
+  constructor(given: string, matches: readonly IdMatch[], action: TrashAction = 'restore') {
     super(
       'trash-entry-ambiguous',
-      `${String(count)} items in the Trash were at “${given}”: give the identifier of the one to ${action}.`,
+      `${String(matches.length)} items in the Trash match “${given}”: give the identifier of the one to ${action}.`,
+      matches,
     );
   }
 }
@@ -303,12 +305,20 @@ export function findTrashEntry(
   }
   const wanted = given.replace(/\\/gu, '/').replace(/^\/+|\/+$/gu, '');
   const byName = entries.filter((entry) => sameEntryName(entry.path, wanted));
-  if (byName.length > 1) {
-    throw new TrashEntryAmbiguousError(wanted, byName.length, action);
+  // By the start of its id too (FR-CL-05): a path and an id start naming different entries is ambiguous.
+  const byPrefix =
+    byName.length === 0 || id.length >= ID_PREFIX_LENGTH ? matchingIds(entries, given, (entry) => entry.id) : [];
+  const found = [...byName, ...byPrefix.filter((entry) => !byName.includes(entry))];
+  if (found.length > 1) {
+    throw new TrashEntryAmbiguousError(
+      wanted,
+      found.map((entry) => ({ id: entry.id, kind: entry.kind, title: entry.path })),
+      action,
+    );
   }
-  const [found] = byName;
-  if (found !== undefined) {
-    return found;
+  const [only] = found;
+  if (only !== undefined) {
+    return only;
   }
   for (const entry of entries) {
     const inner = entry.items.find((item) => item.itemId.toLowerCase() === id || sameEntryName(item.path, wanted));

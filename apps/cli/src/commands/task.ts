@@ -504,7 +504,7 @@ export async function taskFromLine(
   const opened = await openSync(services, warn, 'sync tasks');
   try {
     await requireVault(opened.storage, 'turn checklist lines into tasks');
-    const path = await findNote(opened.folder.vault, options.note);
+    const path = await findNote(opened.folder.vault, options.note, opened.items);
     const notes = notesOver(opened.folder, opened.engine, opened.items);
     const line = checklistLineAt((await notes.open(path)).document.text, number - 1);
     if (line === null) {
@@ -858,18 +858,19 @@ export async function deleteTask(
   services: Services,
   warn: Warn,
   options: { task: string },
+  as: Addressing = AS_TASK,
 ): Promise<TaskDeletedReport> {
   return overTasks(
     services,
     warn,
     async ({ opened, projects, workItems }) => {
-      const found = await workItems.findTask(options.task);
+      const found = await as.find(workItems, options.task);
       const report = await reported(projects, workItems, found);
       const { trashedAt } = await workItems.deleteTask(found.id);
       return {
         task: report,
         trashedAt: trashedAt.toISOString(),
-        synced: await uploaded(opened.engine, warn, 'deleted', 'task'),
+        synced: await uploaded(opened.engine, warn, 'deleted', as.noun),
       };
     },
     (opened) => refuseAgent(opened, AGENT_CANNOT_DELETE_WORK_ITEMS),

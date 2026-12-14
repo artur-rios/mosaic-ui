@@ -1,3 +1,4 @@
+import { matchingIds } from '../id-prefix';
 import type { DeviceKind } from '../devices/devices';
 import { isNotePath } from '../notes/entry-names';
 import { systemClock, type Clock } from '../platform/clock';
@@ -499,15 +500,20 @@ export class HistoryReview {
 
   /** The one of `kept` whose id is `given` or starts with it, in any case. */
   private named(kept: readonly HistoryEntry[], given: string): HistoryEntry {
-    const wanted = given.trim().toLowerCase();
-    const exact = kept.find((entry) => entry.id.toLowerCase() === wanted);
-    const found = exact === undefined ? kept.filter((entry) => entry.id.toLowerCase().startsWith(wanted)) : [exact];
+    const found = matchingIds(kept, given, (entry) => entry.id);
     const [only] = found;
-    if (wanted === '' || only === undefined) {
+    if (only === undefined) {
       throw new HistoryEntryNotFoundError();
     }
     if (found.length > 1) {
-      throw new HistoryEntryAmbiguousError(given.trim(), found.length);
+      throw new HistoryEntryAmbiguousError(
+        given.trim(),
+        found.map((entry) => ({
+          id: entry.id,
+          kind: 'change',
+          title: `${new Date(entry.at).toISOString()}: ${Object.keys(entry.changes).join(', ')}`,
+        })),
+      );
     }
     return only;
   }

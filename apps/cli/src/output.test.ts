@@ -1,4 +1,4 @@
-import { MosaicError, NotAvailableYetError, RemoteUnavailableError } from '@mosaic/core';
+import { AmbiguousIdError, MosaicError, NotAvailableYetError, RemoteUnavailableError } from '@mosaic/core';
 import { describe, expect, it } from 'vitest';
 
 import { EXIT_CODES, Output, UsageError, describeError, exitCodeFor } from './output';
@@ -93,6 +93,112 @@ describe('Output', () => {
     // Assert
     expect(json.stderr).toEqual(['{"notification":{"title":"Focus session finished","body":"Take a break."}}\n']);
     expect(text.stderr).toEqual(['Focus session finished: Take a break.\n', 'Synced\n']);
+  });
+});
+
+describe('Output with an ambiguous id (FR-CL-05, UC-70 AF-03)', () => {
+  const ambiguous = new AmbiguousIdError(
+    'task-ambiguous',
+    '2 tasks have an id starting with “abcd0000”: give more of it.',
+    [
+      { id: 'abcd0000-0001-4000-8000-000000000000', kind: 'task', title: 'Paint' },
+      { id: 'abcd0000-0002-4000-8000-000000000000', kind: 'issue', title: 'Fix the login' },
+    ],
+  );
+
+  it('given JSON mode, when the error is written, then the error object lists the matches and the status is a usage one', () => {
+    // Arrange
+    const { output, stderr } = capture(true);
+
+    // Act
+    const exit = output.error(ambiguous);
+
+    // Assert
+    expect(exit).toBe(EXIT_CODES.usage);
+    expect(JSON.parse(stderr.join(''))).toEqual({
+      error: {
+        code: 'task-ambiguous',
+        message: '2 tasks have an id starting with “abcd0000”: give more of it.',
+        matches: [
+          { id: 'abcd0000-0001-4000-8000-000000000000', kind: 'task', title: 'Paint' },
+          { id: 'abcd0000-0002-4000-8000-000000000000', kind: 'issue', title: 'Fix the login' },
+        ],
+      },
+    });
+  });
+
+  it('given text mode, when the error is written, then each match follows on a line of its own', () => {
+    // Arrange
+    const { output, stderr } = capture(false);
+
+    // Act
+    output.error(ambiguous);
+
+    // Assert
+    expect(stderr.join('')).toBe(
+      [
+        'error: 2 tasks have an id starting with “abcd0000”: give more of it.',
+        '  abcd0000-0001-4000-8000-000000000000  task   Paint',
+        '  abcd0000-0002-4000-8000-000000000000  issue  Fix the login',
+        '',
+      ].join('\n'),
+    );
+  });
+
+  it('given a prefix too short, when its exit status is asked for, then it is a usage error', () => {
+    // Act & Assert
+    expect(exitCodeFor('id-prefix-too-short')).toBe(EXIT_CODES.usage);
+    expect(exitCodeFor('trash-entry-ambiguous')).toBe(EXIT_CODES.usage);
+    expect(exitCodeFor('entry-ambiguous')).toBe(EXIT_CODES.usage);
+  });
+});
+
+describe('Output for a read (FR-CL-09, UC-70 AF-05)', () => {
+  it.each([
+    ['projects-out-of-date', true],
+    ['notes-out-of-date', true],
+    ['sync-failing', true],
+    ['sync-delayed', true],
+    ['key-file', false],
+  ])('given the warning %s, when a read answers in JSON, then outOfDate is %s', (code, outOfDate) => {
+    // Arrange
+    const { output, stdout } = capture(true);
+    output.reading = true;
+
+    // Act
+    output.warning(code, 'Something.');
+    output.result({ tasks: [] }, () => 'text');
+
+    // Assert
+    expect(JSON.parse(stdout.join(''))).toEqual({ tasks: [], outOfDate });
+  });
+
+  it('given no warning, when a read answers, then outOfDate is false; a command that is not a read has no such field', () => {
+    // Arrange
+    const read = capture(true);
+    read.output.reading = true;
+    const write = capture(true);
+
+    // Act
+    read.output.result({ tasks: [] }, () => 'text');
+    write.output.warning('projects-out-of-date', 'Something.');
+    write.output.result({ synced: false }, () => 'text');
+
+    // Assert
+    expect(JSON.parse(read.stdout.join(''))).toEqual({ tasks: [], outOfDate: false });
+    expect(JSON.parse(write.stdout.join(''))).toEqual({ synced: false });
+  });
+
+  it('given text mode, when a read answers, then its text is unchanged', () => {
+    // Arrange
+    const { output, stdout } = capture(false);
+    output.reading = true;
+
+    // Act
+    output.result({ tasks: [] }, () => 'No tasks.');
+
+    // Assert
+    expect(stdout).toEqual(['No tasks.\n']);
   });
 });
 

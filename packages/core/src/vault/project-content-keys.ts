@@ -60,6 +60,13 @@ export const AGENT_TASKS_IN_ITS_PROJECTS = 'An agent device creates tasks in its
  * What refuses an agent device a move of an issue to a project it was not given (UC-62 AF-04, §7, FR-CL-12): it holds
  * none of those, so any project it does not hold is one.
  */
+/**
+ * What refuses an agent device a project it was not given, named anywhere (UC-70 AF-04, FR-CL-12): it holds its own
+ * projects only, so it cannot know whether the project exists, and says nothing of it.
+ */
+export const AGENT_NOT_ITS_PROJECT =
+  "That project is not one of this agent device's projects: an agent device works in its own projects only. `mosaic project list` lists them.";
+
 export const AGENT_ISSUES_IN_ITS_PROJECTS =
   'An agent device moves issues between its own projects only: it was not given that one. Pick one of its projects.';
 

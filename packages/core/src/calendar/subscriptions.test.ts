@@ -21,6 +21,7 @@ import {
   CalendarSubscriptions,
   SubscriptionNameRequiredError,
   SubscriptionNameTooLongError,
+  SubscriptionAmbiguousError,
   SubscriptionNotFoundError,
 } from './subscriptions';
 
@@ -518,6 +519,38 @@ describe('CalendarSubscriptions.find', () => {
     // Assert
     expect(found.map(({ id }) => id)).toEqual([team.id, team.id, team.id]);
     await expect(laptop.subscriptions.find('nothing')).rejects.toBeInstanceOf(SubscriptionNotFoundError);
+    await expect(laptop.subscriptions.find(team.id.slice(0, 4))).rejects.toMatchObject({
+      code: 'id-prefix-too-short',
+    });
+  });
+
+  it('given two subscriptions whose ids share their first 8 characters, when that start is given, then it is refused listing both (FR-CL-05)', async () => {
+    // Arrange
+    const { laptop, provider } = await setUp();
+    const ids = ['abcd0000-0001-4000-8000-000000000000', 'abcd0000-0002-4000-8000-000000000000'];
+    const subscriptions = new CalendarSubscriptions({
+      items: () => Promise.resolve(laptop.items),
+      sync: laptop.engine,
+      keys: { requireFullDevice: () => Promise.resolve() },
+      feeds: () => Promise.resolve(laptop.feeds),
+      source: () => provider,
+      timeZone: ZONE,
+      newId: () => ids.shift() ?? crypto.randomUUID(),
+    });
+    await subscriptions.subscribe({ name: 'Team', address: ADDRESS });
+    await subscriptions.subscribe({ name: 'Family', address: ADDRESS });
+
+    // Act
+    const finding = subscriptions.find('abcd0000');
+
+    // Assert
+    await expect(finding).rejects.toBeInstanceOf(SubscriptionAmbiguousError);
+    await expect(finding).rejects.toMatchObject({
+      matches: [
+        { id: 'abcd0000-0002-4000-8000-000000000000', kind: 'subscription', title: 'Family' },
+        { id: 'abcd0000-0001-4000-8000-000000000000', kind: 'subscription', title: 'Team' },
+      ],
+    });
   });
 });
 

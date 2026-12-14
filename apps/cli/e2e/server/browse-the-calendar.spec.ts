@@ -109,7 +109,7 @@ test('given two CLIs of a vault, when one gives tasks due dates, then the other 
   expect(text.stderr).not.toMatch(/Pay rent|Fix the tap|Far away|Someday/u);
   expect(json.exitCode).toBe(0);
   const report = JSON.parse(json.stdout) as CalendarJson;
-  expect(Object.keys(report).sort()).toEqual(['entries', 'from', 'to']);
+  expect(Object.keys(report).sort()).toEqual(['entries', 'from', 'outOfDate', 'to']);
   expect(report).toMatchObject({ from: today, to: dayFromToday(7) });
   expect(
     report.entries.map((entry) => [entry.kind, entry.title, entry.project.key, entry.date, entry.time, entry.done]),

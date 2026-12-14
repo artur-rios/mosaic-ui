@@ -18,7 +18,7 @@ import { MemorySecureStorage } from '../testing/memory-secure-storage';
 import { MemoryVaultStore } from '../testing/memory-vault-store';
 import { PROJECT_A_KEY_ID, PROJECT_B_KEY_ID, unlockedVault, type UnlockedVault } from '../testing/unlocked-vault';
 import { AgentKeyStore } from '../vault/agent-keys';
-import { ProjectContentKeys, RecordStoreContentKeyUploads } from '../vault/project-content-keys';
+import { AGENT_NOT_ITS_PROJECT, ProjectContentKeys, RecordStoreContentKeyUploads } from '../vault/project-content-keys';
 import { VaultKeyStore } from '../vault/vault-keys';
 import { VaultInbox } from './inbox';
 import { isDraftIssue } from './issue-numbers';
@@ -863,7 +863,15 @@ describe('finding an issue (UC-62 step 1, FR-IS-03)', () => {
     await laptop.workItems.createIssue({ project: 'app', title: 'Two' });
 
     // Act & Assert
-    await expect(laptop.workItems.findIssue('abcd')).rejects.toBeInstanceOf(IssueAmbiguousError);
+    const finding = laptop.workItems.findIssue('ABCD0000');
+    await expect(finding).rejects.toBeInstanceOf(IssueAmbiguousError);
+    await expect(finding).rejects.toMatchObject({
+      matches: [
+        { id: 'abcd0000-0000-4000-8000-000000000001', kind: 'issue', title: 'One' },
+        { id: 'abcd0000-0000-4000-8000-000000000002', kind: 'issue', title: 'Two' },
+      ],
+    });
+    await expect(laptop.workItems.findIssue('abcd')).rejects.toMatchObject({ code: 'id-prefix-too-short' });
   });
 });
 
@@ -953,6 +961,20 @@ describe('issues edited on an agent device (UC-62 AF-04, §7)', () => {
     await expect(moving).rejects.toBeInstanceOf(AgentDeviceRefusedError);
     await expect(moving).rejects.toThrow('An agent device moves issues between its own projects only');
     expect(await issueOn(agent, issue.id)).toMatchObject({ projectId: ops, number: 1 });
+  });
+
+  it('given an agent device, when it finds an issue by a reference whose project it was not given, then it is refused naming the rule, saying nothing of whether it exists (UC-70 AF-04)', async () => {
+    // Arrange
+    const { agent } = await withAgent();
+
+    // Act
+    const other = agent.workItems.findIssue('secret#1');
+    const own = agent.workItems.findIssue('ops#99');
+
+    // Assert
+    await expect(other).rejects.toBeInstanceOf(AgentDeviceRefusedError);
+    await expect(other).rejects.toThrow(AGENT_NOT_ITS_PROJECT);
+    await expect(own).rejects.toBeInstanceOf(IssueNotFoundError);
   });
 
   it("given an agent device's revision moving an issue to a project outside its own, when a full device syncs, then it is rejected", async () => {

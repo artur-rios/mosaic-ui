@@ -26,6 +26,7 @@ import {
 } from '@mosaic/core/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { run } from '../program';
 import { createFakeServices } from '../testing';
 import { createProject } from './project';
 import {
@@ -366,6 +367,147 @@ describe('mosaic project column list', () => {
 
     // Assert
     await expect(act).rejects.toThrow(VaultLockedError);
+  });
+});
+
+describe('a read answering from this device (UC-70 AF-05, FR-CL-09)', () => {
+  async function inJson(services: Parameters<typeof run>[1]['services'], argv: string[]) {
+    const stdout: string[] = [];
+    const stderr: string[] = [];
+    const exitCode = await run(argv, {
+      services,
+      streams: { stdout: (text) => stdout.push(text), stderr: (text) => stderr.push(text) },
+    });
+    return { exitCode, stdout: stdout.join(''), stderr: stderr.join('') };
+  }
+
+  it('given the server unreachable, when the columns are listed in JSON, then they come from this device, exit 0, with a warning and outOfDate true; reachable, outOfDate is false', async () => {
+    // Arrange
+    const vault = await unlockedVault();
+    const cli = await withHome(vault);
+    vault.remote.failNext('listChanges', new RemoteUnavailableError());
+
+    // Act
+    const offline = await inJson(cli.services, ['project', 'column', 'list', 'home', '--json']);
+    const online = await inJson(cli.services, ['project', 'column', 'list', 'home', '--json']);
+
+    // Assert
+    expect(offline.exitCode).toBe(0);
+    expect(JSON.parse(offline.stdout)).toMatchObject({ project: { key: 'home' }, outOfDate: true });
+    expect(offline.stderr).toContain('"code":"projects-out-of-date"');
+    expect(online.exitCode).toBe(0);
+    expect(JSON.parse(online.stdout)).toMatchObject({ project: { key: 'home' }, outOfDate: false });
+  });
+
+  it('given the server unreachable, when a column is added in JSON, then its result has no outOfDate: it is not a read', async () => {
+    // Arrange
+    const vault = await unlockedVault();
+    const cli = await withHome(vault);
+    vault.remote.failNext('listChanges', new RemoteUnavailableError());
+    vault.remote.failNext('putItem', new RemoteUnavailableError());
+
+    // Act
+    const added = await inJson(cli.services, ['project', 'column', 'add', 'home', 'Review', '--json']);
+
+    // Assert
+    expect(added.exitCode).toBe(0);
+    expect(JSON.parse(added.stdout)).not.toHaveProperty('outOfDate');
+  });
+});
+
+describe('an agent device naming a project not its own (UC-70 AF-04, FR-CL-12)', () => {
+  const OWN_PROJECTS = "not one of this agent device's projects";
+  const COLUMNS = "An agent device cannot change a board's columns";
+  it.each([
+    [['project', 'column', 'list', 'home'], OWN_PROJECTS],
+    [['project', 'column', 'add', 'home', 'Review'], COLUMNS],
+    [['project', 'column', 'rename', 'home', 'To do', 'Next'], COLUMNS],
+    [['project', 'column', 'move', 'home', 'To do', '--to', '2'], COLUMNS],
+    [['project', 'column', 'remove', 'home', 'To do'], COLUMNS],
+    [['task', 'list', '--project', 'home'], OWN_PROJECTS],
+    [['task', 'create', 'Paint', '--project', 'home'], OWN_PROJECTS],
+    [['issue', 'create', 'home', '--title', 'Fix the tap'], OWN_PROJECTS],
+    [['issue', 'show', 'home#1'], OWN_PROJECTS],
+    [['issue', 'list', '--project', 'home'], OWN_PROJECTS],
+    [['milestone', 'list', 'home'], OWN_PROJECTS],
+    [['milestone', 'create', 'home', '--title', 'Beta'], OWN_PROJECTS],
+    [['view', 'list', 'home'], OWN_PROJECTS],
+    [['view', 'show', 'home', 'Board'], OWN_PROJECTS],
+    [['view', 'add', 'home', '--name', 'Soon', '--type', 'list'], OWN_PROJECTS],
+    [['history', 'project', 'home'], OWN_PROJECTS],
+  ])(
+    'given %j, when run in JSON, then it is refused naming the rule, exit 8, without saying whether the project exists',
+    async (argv, rule) => {
+      // Arrange
+      const vault = await unlockedVault();
+      await withHome(vault);
+      const agent = await deviceOf(vault, { agent: true });
+      const stderr: string[] = [];
+
+      // Act
+      const exitCode = await run([...argv, '--json', '--no-input'], {
+        services: agent.services,
+        streams: { stdout: () => undefined, stderr: (text) => stderr.push(text) },
+      });
+
+      // Assert
+      const lines = stderr.join('').trim().split('\n');
+      const { error } = JSON.parse(lines.at(-1) ?? '{}') as { error: { code: string; message: string } };
+      expect({ exitCode, code: error.code }).toEqual({ exitCode: 8, code: 'agent-device-refused' });
+      expect(error.message).toContain(rule);
+      expect(error.message).not.toMatch(/not found|no project/iu);
+    },
+  );
+});
+
+describe('an agent device running what only a full device runs (UC-70 AF-04, FR-CL-12)', () => {
+  it.each([
+    [['note', 'create', 'Ideas']],
+    [['note', 'search', 'plan']],
+    [['note', 'tags']],
+    [['note', 'pinned']],
+    [['issue', 'delete', 'home#1']],
+    [['note', 'list']],
+    [['note', 'show', 'Plan']],
+    [['drawing', 'rename', 'Sketch', 'Plan']],
+    [['drawing', 'move', 'Sketch', 'Work']],
+    [['attachment', 'rename', 'scan.png', 'receipt.png']],
+    [['attachment', 'move', 'scan.png', 'Work']],
+    [['diagram', 'list', 'Plan']],
+    [['diagram', 'export', 'Plan', '--format', 'mmd']],
+    [['drawing', 'list']],
+    [['drawing', 'create', 'Sketch']],
+    [['attachment', 'delete', 'scan.png']],
+    [['folder', 'create', 'Work']],
+    [['project', 'create', '--kind', 'normal', 'Garden']],
+    [['project', 'rename', 'home', '--name', 'House']],
+    [['project', 'delete', 'home', '--yes']],
+    [['focus']],
+    [['calendar']],
+    [['event', 'add', 'Standup', '--start', '2027-01-04T09:00', '--end', '2027-01-04T09:15']],
+    [['calendar', 'subscriptions']],
+    [['trash', 'list']],
+    [['vault', 'change-passphrase', '--passphrase-stdin']],
+    [['keys', 'replace']],
+    [['history', 'undo', 'abcd0000']],
+  ])('given %j, when run in JSON, then it is refused naming the rule, exit 8', async (argv) => {
+    // Arrange
+    const vault = await unlockedVault();
+    await withHome(vault);
+    const agent = await deviceOf(vault, { agent: true });
+    const stderr: string[] = [];
+
+    // Act
+    const exitCode = await run([...argv, '--json', '--no-input'], {
+      services: agent.services,
+      streams: { stdout: () => undefined, stderr: (text) => stderr.push(text) },
+    });
+
+    // Assert
+    const lines = stderr.join('').trim().split('\n');
+    const { error } = JSON.parse(lines.at(-1) ?? '{}') as { error: { code: string; message: string } };
+    expect({ exitCode, code: error.code }).toEqual({ exitCode: 8, code: 'agent-device-refused' });
+    expect(error.message).toMatch(/agent device/iu);
   });
 });
 

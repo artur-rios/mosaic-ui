@@ -62,6 +62,36 @@ test('given two-factor authentication, when the CLI signs in with --code, then t
   expect(JSON.parse(result.stdout)).toMatchObject({ hasVault: false });
 });
 
+test('given two-factor authentication and no terminal, when the CLI signs in without a code, then the sign-in waits for it, a new code can be emailed, and a later command answers it (AF-01, UC-70)', async () => {
+  // Arrange
+  const { home, env } = await environment();
+  const email = `two-factor.${randomUUID()}@example.com`;
+  const run = (args: string[], input?: string) =>
+    mosaic([...args, '--json', '--no-input'], home, { env, ...(input === undefined ? {} : { input }) });
+
+  // Act
+  const waiting = await run(['sign-in', '--email', email, '--password-stdin'], PASSWORD);
+  const resent = await run(['sign-in', '--resend-code']);
+  const answered = await run(['sign-in', '--code', '246810']);
+  const again = await run(['sign-in', '--resend-code']);
+
+  // Assert
+  expect(waiting.exitCode).toBe(2);
+  expect(JSON.parse(waiting.stderr.trim().split('\n').pop() ?? '')).toMatchObject({
+    error: { code: 'two-factor-code-needed', message: expect.stringContaining('mosaic sign-in --code') as unknown },
+  });
+  expect(resent.exitCode, resent.stderr).toBe(0);
+  expect(JSON.parse(resent.stdout)).toEqual({ resent: true });
+  expect(answered.exitCode, answered.stderr).toBe(0);
+  expect(JSON.parse(answered.stdout)).toMatchObject({ hasVault: false });
+  // The challenge is spent once answered: nothing waits any more.
+  expect(again.exitCode).toBe(2);
+  expect(again.stderr).toContain('No sign-in is waiting for a code');
+  for (const result of [waiting, resent, answered, again]) {
+    expect(`${result.stdout}${result.stderr}`).not.toMatch(/challenge-[0-9a-f]{8}/u);
+  }
+});
+
 test('given a wrong password, when the CLI signs in, then it says so and exits 8 (AF-02)', async () => {
   // Arrange
   const { home, env } = await environment();

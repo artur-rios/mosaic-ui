@@ -1,4 +1,10 @@
-import { MosaicError } from '@mosaic/core';
+import {
+  AGENT_NOT_ITS_PROJECT,
+  AgentDeviceRefusedError,
+  AgentKeyStore,
+  MosaicError,
+  VaultKeyStore,
+} from '@mosaic/core';
 import { Command, CommanderError, Option } from 'commander';
 
 import { about, formatAbout } from './commands/about';
@@ -65,6 +71,7 @@ import {
 } from './commands/history';
 import { IMAGE_FORMATS, type ImageFormat } from './drawings/drawing-assets';
 import { formatRenewSession, renewSession } from './commands/session';
+import { formatRegister, register, type RegisterOptions } from './commands/register';
 import { formatSignIn, signIn, type SignInOptions } from './commands/sign-in';
 import { formatSignOut, signOut, type SignOutOptions } from './commands/sign-out';
 import { addToToday, formatToday, formatTodayChanged, removeFromToday, today } from './commands/today';
@@ -142,6 +149,19 @@ import {
   setTemplatesFolder,
   formatNotePinned,
   formatPinnedNotes,
+  formatNotes,
+  formatNoteShown,
+  listNotes,
+  showNote,
+  moveAttachment,
+  moveDrawing,
+  renameAttachment,
+  renameDrawing,
+  DIAGRAM_FORMATS,
+  exportDiagram,
+  formatDiagramExported,
+  formatDiagrams,
+  listDiagrams,
   pinNote,
   pinnedNotes,
   noteConflicts,
@@ -181,9 +201,12 @@ import {
   addIssueSubtask,
   closeIssue,
   createIssue,
+  deleteIssue,
   editIssue,
   formatIssueChanged,
   formatIssueCreated,
+  formatIssueDeleted,
+  formatIssues,
   formatIssueShown,
   formatIssueState,
   formatIssueSubtaskChanged,
@@ -191,6 +214,7 @@ import {
   removeIssueSubtask,
   renameIssueSubtask,
   reopenIssue,
+  listIssues,
   setIssueSubtaskDone,
   showIssue,
 } from './commands/issue';
@@ -271,6 +295,7 @@ import { changePassphrase, formatChangePassphrase, type ChangePassphraseOptions 
 import { formatRecoverVault, recoverVault, type RecoverVaultOptions } from './commands/recover';
 import { indexRebuild } from './commands/index-rebuild';
 import { formatIndexRebuilt } from './commands/vault-scan';
+import { COMMAND_DOCS, MORE_EXAMPLES, type CommandDoc } from './command-docs';
 import { EXIT_CODES, Output, UsageError, type Streams } from './output';
 import type { Services } from './services';
 
@@ -288,7 +313,7 @@ function wantsJson(argv: readonly string[]): boolean {
   return (end === -1 ? argv : argv.slice(0, end)).includes('--json');
 }
 
-function createProgram(services: Services, output: Output, streams: Streams): Command {
+export function createProgram(services: Services, output: Output, streams: Streams): Command {
   const program = new Command('mosaic')
     .description("Mosaic's command-line interface: a device of its own, for people and agents.")
     .option('--json', 'answer in JSON: the result on stdout, errors and warnings on stderr')
@@ -327,10 +352,28 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     .option('--folder <path>', 'with --keep folder: the folder to sync through, outside the vault folder')
     .option(
       '--passphrase-stdin',
-      'with --keep folder or dropbox and nothing there yet: read the new vault passphrase from standard input',
+      "read the vault passphrase from standard input: a new vault's in an empty folder or Dropbox; otherwise the one to join with, after the password with --password-stdin",
     )
     .option('--yes', 'with --keep folder or dropbox and nothing there yet: create the vault without asking')
     .option('--dropbox-code <code>', 'with --keep dropbox: the code Dropbox showed after you allowed Mosaic')
+    .option(
+      '--pair-code <code>',
+      'join the vault with the code another device shows, as the full or agent device it adds (UC-11)',
+    )
+    .option(
+      '--name <name>',
+      "with --pair-code: this device's name in the device list (default: Mosaic CLI on <platform>)",
+    )
+    .option(
+      '--email <email>',
+      "with --keep server: the account's email, to sign in, then join with the vault passphrase",
+    )
+    .option(
+      '--password-stdin',
+      'with --email: read the password from standard input, on its first line when --passphrase-stdin reads the second',
+    )
+    .option('--code <code>', 'with --email: the code of the second factor, when the account asks for one')
+    .option('--recovery-code <code>', "with --email: one of the account's recovery codes, instead of --code")
     .addHelpText(
       'after',
       [
@@ -343,6 +386,12 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         'unlock` or `mosaic pair`. In an empty folder the CLI makes the vault, its passphrase and its recovery key,',
         'printed once. Through a folder, every command syncs with it first: the CLI watches nothing between commands.',
         '',
+        'Then it joins the vault kept there (UC-70): with --pair-code, as the full or agent device the other device',
+        'adds; or with the vault passphrase as a full device, through a server signing in first (--email, the password',
+        'and the passphrase on two lines of standard input). At a terminal with neither given it asks how; with',
+        '--no-input it joins nothing, says "joined": false, and names the commands that join next. A way of joining',
+        'given without a value it needs fails naming the option, before anything is sent.',
+        '',
         'Examples:',
         '  mosaic init',
         '  mosaic init --keep device',
@@ -350,6 +399,9 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         '  mosaic init --keep dropbox',
         '  printf "%s\\n" "$PASSPHRASE" | mosaic init --json --no-input --yes --keep dropbox --dropbox-code "$CODE" --passphrase-stdin',
         '  mosaic init --json --no-input --keep server --server https://mosaic.example.org',
+        '  mosaic init --keep folder --folder ~/Sync/Mosaic --pair-code ABCD-EFGH --name "Build agent" --json --no-input',
+        '  printf "%s\\n%s\\n" "$PASSWORD" "$PASSPHRASE" | mosaic init --keep server --email ada@example.com \\',
+        '    --password-stdin --passphrase-stdin --json --no-input',
       ].join('\n'),
     )
     .action(async (options: Omit<InitOptions, 'input'>) => {
@@ -372,6 +424,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     )
     .option('--code <code>', 'the code from your authenticator app or email, when the account asks for one')
     .option('--recovery-code <code>', 'one of your recovery codes, instead of --code')
+    .option('--resend-code', 'email a new code for the sign-in waiting for one, then answer it with --code')
     .option('--google', 'sign in with Google in a browser instead of a password; needs a terminal')
     .option(
       '--invitation-code <code>',
@@ -381,9 +434,18 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
       'after',
       [
         '',
+        'At a terminal a second factor is asked for, Enter alone emailing a new code. Without one, and without --code or',
+        '--recovery-code, the sign-in waits on this device for its code, in the keychain or the key file, and exits 2',
+        '(two-factor-code-needed): `mosaic sign-in --code <code>` or `--recovery-code <code>` answers it, the emailed code',
+        'included, and `mosaic sign-in --resend-code` emails a new one. One that expired, or that a newer sign-in replaced,',
+        'exits 8 (sign-in-ended): sign in again.',
+        '',
         'Examples:',
         '  mosaic sign-in --email ada@example.com',
         '  mosaic sign-in --google',
+        '  printf %s "$PASSWORD" | mosaic sign-in --json --no-input --email ada@example.com --password-stdin',
+        '  mosaic sign-in --code 123456 --json',
+        '  mosaic sign-in --resend-code',
         '  printf %s "$PASSWORD" | mosaic sign-in --json --no-input --email ada@example.com --password-stdin --code 123456',
       ].join('\n'),
     )
@@ -460,6 +522,42 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         output.warning(code, message);
       });
       output.result(report, formatCloseAccount);
+    });
+
+  program
+    .command('register')
+    .description("register with an invitation and sign this CLI in as the new account's first device (UC-01)")
+    .option('--invitation <code-or-link>', "the invitation's code, or the link of the invitation email")
+    .option('--name <name>', 'your name')
+    .option('--email <email>', 'your email')
+    .option('--password-stdin', 'read the password from standard input instead of asking for it twice')
+    .option(
+      '--accept-privacy-notice',
+      "accept the privacy notice, at /privacy on Mosaic's web pages, without being asked",
+    )
+    .addHelpText(
+      'after',
+      [
+        '',
+        'The invitation is checked first: one that is invalid, used, revoked or expired ends it, exit 8',
+        '(invitation-unusable). At a terminal each value missing is asked, the password twice without echo; with',
+        '--no-input or without a terminal a value missing fails naming its option, before anything is sent. Fields the',
+        'server refuses exit 8 saying why (registration-refused); an email registered already exits 8',
+        '(already-registered): sign in instead. The new account has no vault: create it in the Mosaic app, then run',
+        '`mosaic vault unlock`.',
+        '',
+        'Examples:',
+        '  mosaic register --invitation "https://<web host>/invitation?code=…"',
+        '  printf "%s\\n" "$PASSWORD" | mosaic register --json --no-input --invitation "$CODE" --name Ada \\',
+        '    --email ada@example.com --password-stdin --accept-privacy-notice',
+      ].join('\n'),
+    )
+    .action(async (options: Omit<RegisterOptions, 'input'>) => {
+      const { input } = program.opts<{ input: boolean }>();
+      const report = await register(services, { ...options, input }, (code, message) => {
+        output.warning(code, message);
+      });
+      output.result(report, formatRegister);
     });
 
   program
@@ -901,7 +999,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         'Examples:',
         '  mosaic today',
         '  mosaic today --json',
-        '  mosaic today add 3f2a',
+        '  mosaic today add 3f2a91c4',
       ].join('\n'),
     )
     .action(async () => {
@@ -912,7 +1010,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     [
       '',
       ...lines,
-      'The task is given by its id, or by the start of it that no other task shares, in any case, as `mosaic task list`',
+      'The task is given by its id, or by at least its first 8 characters that no other task shares, in any case, as `mosaic task list`',
       'shows it. It syncs once first, then once more to upload the change; unreachable, the change is made here and',
       'uploads at the next `mosaic sync`, a warning saying so.',
     ].join('\n');
@@ -920,7 +1018,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
   todayCommand
     .command('add')
     .description('add an open task to today, so the dashboard lists it until it is done, then sync once (UC-39)')
-    .argument('<task>', 'the task: its id, or the start of it, as `mosaic task list` shows it')
+    .argument('<task>', 'the task: its id, or at least its first 8 characters, as `mosaic task list` shows it')
     .addHelpText(
       'after',
       todayTaskHelp([
@@ -929,7 +1027,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         "projects' tasks.",
         '',
         'Examples:',
-        '  mosaic today add 3f2a',
+        '  mosaic today add 3f2a91c4',
         '  mosaic today add 3f2a91c4 --json',
         '',
       ]),
@@ -941,15 +1039,15 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
   todayCommand
     .command('remove')
     .description('take a planned task off today: its plan is deleted, then sync once (UC-39)')
-    .argument('<task>', 'the task: its id, or the start of it, as `mosaic task list` shows it')
+    .argument('<task>', 'the task: its id, or at least its first 8 characters, as `mosaic task list` shows it')
     .addHelpText(
       'after',
       todayTaskHelp([
         'A task not planned is refused, exit 2. A task due today or overdue stays listed, as due.',
         '',
         'Examples:',
-        '  mosaic today remove 3f2a',
-        '  mosaic today remove 3f2a --json',
+        '  mosaic today remove 3f2a91c4',
+        '  mosaic today remove 3f2a91c4 --json',
         '',
       ]),
     )
@@ -1042,7 +1140,10 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
   focusCommand
     .command('start')
     .description('start a focus session, alone or for a task, then sync once (UC-45)')
-    .argument('[task]', 'the task it is for: its id, or the start of it, as `mosaic task list` shows it')
+    .argument(
+      '[task]',
+      'the task it is for: its id, or at least its first 8 characters, as `mosaic task list` shows it',
+    )
     .option('--yes', 'stop the session on without asking; needed with --no-input or without a terminal')
     .addHelpText(
       'after',
@@ -1058,8 +1159,8 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         '',
         'Examples:',
         '  mosaic focus start',
-        '  mosaic focus start 3f2a',
-        '  mosaic focus start 3f2a --yes --json --no-input',
+        '  mosaic focus start 3f2a91c4',
+        '  mosaic focus start 3f2a91c4 --yes --json --no-input',
         '',
       ].join('\n'),
     )
@@ -1308,7 +1409,10 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
   calendarCommand
     .command('refresh')
     .description('fetch the subscribed calendars again after one sync, or the one given (UC-43)')
-    .argument('[subscription]', 'the subscribed calendar: its name, its id or the start of it (default: all)')
+    .argument(
+      '[subscription]',
+      'the subscribed calendar: its name, its id or at least its first 8 characters (default: all)',
+    )
     .addHelpText(
       'after',
       [
@@ -1334,7 +1438,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
   calendarCommand
     .command('unsubscribe')
     .description('remove a subscribed calendar and its events, on every device, then sync once (UC-44)')
-    .argument('<subscription>', 'the subscribed calendar: its name, its id or the start of it')
+    .argument('<subscription>', 'the subscribed calendar: its name, its id or at least its first 8 characters')
     .option('--yes', 'remove it without asking; needed with --no-input or without a terminal')
     .addHelpText(
       'after',
@@ -1428,7 +1532,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
       event
         .command('edit')
         .description('change an event, or one occurrence of a repeating one, then sync once (UC-41)')
-        .argument('<event>', 'the event: its id or the start of it')
+        .argument('<event>', 'the event: its id or at least its first 8 characters')
         .option('--title <title>', 'its new title'),
     ),
   )
@@ -1441,9 +1545,9 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         'as its times given for that occurrence move it. --repeat goes with the whole series only.',
         '',
         'Examples:',
-        '  mosaic event edit 3f2a --place "Room 4"',
-        '  mosaic event edit 3f2a --occurrence 2027-01-11T09:00 --this --start 2027-01-11T10:00 --end 2027-01-11T10:15',
-        '  mosaic event edit 3f2a --repeat none',
+        '  mosaic event edit 3f2a91c4 --place "Room 4"',
+        '  mosaic event edit 3f2a91c4 --occurrence 2027-01-11T09:00 --this --start 2027-01-11T10:00 --end 2027-01-11T10:15',
+        '  mosaic event edit 3f2a91c4 --repeat none',
         '',
       ].join('\n'),
     )
@@ -1455,7 +1559,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     event
       .command('delete')
       .description('move an event to the Trash, or remove one occurrence of a repeating one, then sync once (UC-41)')
-      .argument('<event>', 'the event: its id or the start of it'),
+      .argument('<event>', 'the event: its id or at least its first 8 characters'),
   )
     .addHelpText(
       'after',
@@ -1465,8 +1569,8 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         'and --this, that occurrence alone is removed, and the others stay; with --series, the whole event goes.',
         '',
         'Examples:',
-        '  mosaic event delete 3f2a',
-        '  mosaic event delete 3f2a --occurrence 2027-01-11T09:00 --this',
+        '  mosaic event delete 3f2a91c4',
+        '  mosaic event delete 3f2a91c4 --occurrence 2027-01-11T09:00 --this',
         '',
       ].join('\n'),
     )
@@ -1477,7 +1581,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
   event
     .command('show')
     .description('show an event, or one occurrence of a repeating one, after one sync (UC-41)')
-    .argument('<event>', 'the event: its id or the start of it')
+    .argument('<event>', 'the event: its id or at least its first 8 characters')
     .option('--occurrence <start>', 'an occurrence, by its original start')
     .addHelpText(
       'after',
@@ -1488,8 +1592,8 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         'notes, reminders, changed} with --occurrence.',
         '',
         'Examples:',
-        '  mosaic event show 3f2a',
-        '  mosaic event show 3f2a --occurrence 2027-01-11 --json',
+        '  mosaic event show 3f2a91c4',
+        '  mosaic event show 3f2a91c4 --occurrence 2027-01-11 --json',
         '',
       ].join('\n'),
     )
@@ -1538,7 +1642,10 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     .description(
       'write a note: in $VISUAL or $EDITOR, or from a file or standard input; saved only if it changed, then synced once (UC-19)',
     )
-    .argument('<note>', 'the note\'s path in the vault folder, "/"-separated; ".md" and the case are optional')
+    .argument(
+      '<note>',
+      'the note\'s path in the vault folder, "/"-separated, ".md" and the case optional, or its id or at least its first 8 characters',
+    )
     .option('--from <file>', "take the note's new text from this file instead of an editor")
     .option('--stdin', "take the note's new text from standard input instead of an editor")
     .addHelpText(
@@ -1591,7 +1698,10 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
   note
     .command('attach')
     .description("add a file to the vault and embed it at a note's end, then sync once to upload both (UC-23)")
-    .argument('<note>', 'the note\'s path in the vault folder, "/"-separated; ".md" and the case are optional')
+    .argument(
+      '<note>',
+      'the note\'s path in the vault folder, "/"-separated, ".md" and the case optional, or its id or at least its first 8 characters',
+    )
     .argument('<file>', 'the file to add, on this computer')
     .addHelpText(
       'after',
@@ -1642,7 +1752,10 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
   note
     .command('links')
     .description("list a note's links and embeds, each with the file it leads to or that nothing is there (UC-21)")
-    .argument('<note>', 'the note\'s path in the vault folder, "/"-separated; ".md" and the case are optional')
+    .argument(
+      '<note>',
+      'the note\'s path in the vault folder, "/"-separated, ".md" and the case optional, or its id or at least its first 8 characters',
+    )
     .addHelpText(
       'after',
       [...linksHelp, '', 'Examples:', '  mosaic note links Index', '  mosaic note links Index --json'].join('\n'),
@@ -1663,7 +1776,10 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
   note
     .command('backlinks')
     .description('list the notes linking to a note, with the line of each link (UC-21)')
-    .argument('<note>', 'the note\'s path in the vault folder, "/"-separated; ".md" and the case are optional')
+    .argument(
+      '<note>',
+      'the note\'s path in the vault folder, "/"-separated, ".md" and the case optional, or its id or at least its first 8 characters',
+    )
     .addHelpText(
       'after',
       [
@@ -1767,7 +1883,10 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
   note
     .command('rename')
     .description('rename a note in its folder; links to it in other notes follow, then sync once (UC-20)')
-    .argument('<note>', 'the note\'s path in the vault folder, "/"-separated; ".md" and the case are optional')
+    .argument(
+      '<note>',
+      'the note\'s path in the vault folder, "/"-separated, ".md" and the case optional, or its id or at least its first 8 characters',
+    )
     .argument('<name>', 'its new name; ".md" is added when missing')
     .addHelpText(
       'after',
@@ -1787,7 +1906,10 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
   note
     .command('move')
     .description('move a note into another folder; links to it in other notes follow, then sync once (UC-20)')
-    .argument('<note>', 'the note\'s path in the vault folder, "/"-separated; ".md" and the case are optional')
+    .argument(
+      '<note>',
+      'the note\'s path in the vault folder, "/"-separated, ".md" and the case optional, or its id or at least its first 8 characters',
+    )
     .argument('<folder>', 'the folder it goes in, "/"-separated, made if missing; "/" is the top of the vault')
     .addHelpText(
       'after',
@@ -1807,7 +1929,10 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
   note
     .command('delete')
     .description('move a note to the Trash, then sync once so every device does (UC-50)')
-    .argument('<note>', 'the note\'s path in the vault folder, "/"-separated; ".md" and the case are optional')
+    .argument(
+      '<note>',
+      'the note\'s path in the vault folder, "/"-separated, ".md" and the case optional, or its id or at least its first 8 characters',
+    )
     .addHelpText(
       'after',
       [
@@ -1834,7 +1959,10 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
   note
     .command('pin')
     .description('pin a note, so the Today dashboard and every device list it among the pinned notes (UC-24)')
-    .argument('<note>', 'the note\'s path in the vault folder, "/"-separated; ".md" and the case are optional')
+    .argument(
+      '<note>',
+      'the note\'s path in the vault folder, "/"-separated, ".md" and the case optional, or its id or at least its first 8 characters',
+    )
     .addHelpText(
       'after',
       [...pinHelp, '', 'Examples:', '  mosaic note pin Projects/Plan', '  mosaic note unpin Projects/Plan --json'].join(
@@ -1848,13 +1976,57 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
   note
     .command('unpin')
     .description('unpin a note, so it leaves the pinned notes on every device (UC-24)')
-    .argument('<note>', 'the note\'s path in the vault folder, "/"-separated; ".md" and the case are optional')
+    .argument(
+      '<note>',
+      'the note\'s path in the vault folder, "/"-separated, ".md" and the case optional, or its id or at least its first 8 characters',
+    )
     .addHelpText(
       'after',
       [...pinHelp, '', 'Examples:', '  mosaic note unpin Projects/Plan', '  mosaic note pinned'].join('\n'),
     )
     .action(async (given: string) => {
       output.result(await pinNote(services, warnOf, { note: given, pinned: false }), formatNotePinned);
+    });
+
+  note
+    .command('list')
+    .description("list the vault's notes by path, after one sync (FR-CL-02)")
+    .option('--folder <folder>', 'only the notes in this folder and its subfolders, in any case')
+    .addHelpText(
+      'after',
+      [
+        '',
+        "It syncs once first; unreachable, the notes are this device's, a warning saying so. Files and folders whose name",
+        'starts with a period are left out. An agent device keeps no personal notes: it is refused.',
+        '',
+        'Examples:',
+        '  mosaic note list',
+        '  mosaic note list --folder Work --json',
+      ].join('\n'),
+    )
+    .action(async (options: { folder?: string }) => {
+      output.result(await listNotes(services, warnOf, options), formatNotes);
+    });
+
+  note
+    .command('show')
+    .description("print a note's text, after one sync (FR-CL-02)")
+    .argument('<note>', 'the note: its path, ".md" and the case optional, or its id or at least its first 8 characters')
+    .addHelpText(
+      'after',
+      [
+        '',
+        'The text is printed as the file holds it, for reading or piping. It syncs once first; unreachable, the note is',
+        "this device's, a warning saying so. `mosaic note edit` changes it. An agent device keeps no personal notes: it is",
+        'refused.',
+        '',
+        'Examples:',
+        '  mosaic note show Work/Plan',
+        '  mosaic note show Work/Plan --json',
+      ].join('\n'),
+    )
+    .action(async (given: string) => {
+      output.result(await showNote(services, warnOf, { note: given }), formatNoteShown);
     });
 
   note
@@ -1954,7 +2126,10 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
   drawing
     .command('export')
     .description('export a drawing as a PNG or SVG image on this computer, after one sync (UC-27)')
-    .argument('<drawing>', 'the drawing, "/"-separated, ".excalidraw" optional, in any case')
+    .argument(
+      '<drawing>',
+      'the drawing, "/"-separated, ".excalidraw" optional, in any case, or its id or at least its first 8 characters',
+    )
     .addOption(
       new Option('--format <format>', 'the image format: a PNG at twice its size, or an SVG')
         .choices(IMAGE_FORMATS)
@@ -1994,9 +2169,58 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     });
 
   drawing
+    .command('rename')
+    .description('rename a drawing in its folder; embeds of it in the notes follow, then sync once (UC-20)')
+    .argument(
+      '<drawing>',
+      'the drawing, "/"-separated, ".excalidraw" optional, in any case, or its id or at least its first 8 characters',
+    )
+    .argument('<name>', 'its new name; ".excalidraw" is added when missing')
+    .addHelpText(
+      'after',
+      [
+        '',
+        ...organizeHelp,
+        '',
+        'Examples:',
+        '  mosaic drawing rename Sketch Plan',
+        '  mosaic drawing rename Work/Sketch Plan --json',
+      ].join('\n'),
+    )
+    .action(async (given: string, name: string) => {
+      output.result(await renameDrawing(services, warnOf, { drawing: given, name }), formatOrganized);
+    });
+
+  drawing
+    .command('move')
+    .description('move a drawing into another folder; embeds of it in the notes follow, then sync once (UC-20)')
+    .argument(
+      '<drawing>',
+      'the drawing, "/"-separated, ".excalidraw" optional, in any case, or its id or at least its first 8 characters',
+    )
+    .argument('<folder>', 'the folder it goes in, "/"-separated, made if missing; "/" is the top of the vault')
+    .addHelpText(
+      'after',
+      [
+        '',
+        ...organizeHelp,
+        '',
+        'Examples:',
+        '  mosaic drawing move Sketch Drawings',
+        '  mosaic drawing move Drawings/Sketch / --json',
+      ].join('\n'),
+    )
+    .action(async (given: string, folder: string) => {
+      output.result(await moveDrawing(services, warnOf, { drawing: given, folder }), formatOrganized);
+    });
+
+  drawing
     .command('delete')
     .description('move a drawing to the Trash, then sync once so every device does (UC-50)')
-    .argument('<drawing>', 'the drawing, "/"-separated, ".excalidraw" optional, in any case')
+    .argument(
+      '<drawing>',
+      'the drawing, "/"-separated, ".excalidraw" optional, in any case, or its id or at least its first 8 characters',
+    )
     .addHelpText(
       'after',
       [
@@ -2012,14 +2236,138 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
       output.result(await deleteDrawing(services, warnOf, { drawing: given }), formatDeleted);
     });
 
+  const diagram = program
+    .command('diagram')
+    .description("a note's Mermaid diagrams, its ```mermaid blocks: listed, and exported as images or as their source");
+
+  diagram
+    .command('list')
+    .description("list a note's Mermaid diagrams by number, after one sync (UC-70)")
+    .argument('<note>', 'the note: its path, ".md" and the case optional, or its id or at least its first 8 characters')
+    .addHelpText(
+      'after',
+      [
+        '',
+        'Each diagram comes with its number, which `mosaic diagram export --number` takes, the line of its opening',
+        'fence and its type. An agent device keeps no personal notes: it is refused.',
+        '',
+        'Examples:',
+        '  mosaic diagram list Work/Plan',
+        '  mosaic diagram list Work/Plan --json',
+      ].join('\n'),
+    )
+    .action(async (given: string) => {
+      output.result(await listDiagrams(services, warnOf, { note: given }), formatDiagrams);
+    });
+
+  diagram
+    .command('export')
+    .description(
+      "export one of a note's Mermaid diagrams as a PNG or SVG image, or as its source, after one sync (UC-27)",
+    )
+    .argument('<note>', 'the note: its path, ".md" and the case optional, or its id or at least its first 8 characters')
+    .addOption(
+      new Option('--format <format>', "a PNG at twice its size, an SVG, or the diagram's source as it is (.mmd)")
+        .choices(DIAGRAM_FORMATS)
+        .makeOptionMandatory(),
+    )
+    .option(
+      '--number <n>',
+      'which of its diagrams, from 1 (see `mosaic diagram list`); needed when it has more than one',
+    )
+    .option(
+      '-o, --output <file>',
+      "where to write it; the note's name, the diagram's number when it has several, and the format's extension, here",
+    )
+    .option('--force', 'replace a file already there')
+    .addHelpText(
+      'after',
+      [
+        '',
+        'An image is drawn as the app exports it, light, on its background: an SVG, or a PNG at twice its size with its',
+        "text in this executable's own fonts. It is made here: nothing is fetched. --format mmd writes the diagram's",
+        'source as the note holds it, which every Mermaid tool opens. A file already where it would go is never replaced',
+        'without --force: it exits 2. A diagram the renderer cannot draw exits 4 with the reason, and nothing is',
+        'written. An agent device keeps no personal notes: it is refused.',
+        '',
+        'Examples:',
+        '  mosaic diagram export Work/Plan --format png',
+        '  mosaic diagram export Work/Plan --number 2 --format svg --output ~/plan.svg --json',
+        '  mosaic diagram export Work/Plan --number 2 --format mmd',
+      ].join('\n'),
+    )
+    .action(async (given: string, options: { format: string; number?: string; output?: string; force?: boolean }) => {
+      output.result(
+        await exportDiagram(services, warnOf, {
+          note: given,
+          format: options.format,
+          ...(options.number === undefined ? {} : { number: options.number }),
+          ...(options.output === undefined ? {} : { output: options.output }),
+          force: options.force === true,
+        }),
+        formatDiagramExported,
+      );
+    });
+
   const attachment = program
     .command('attachment')
     .description("the vault's attachments: the images, PDFs and other files added to notes (UC-23)");
 
   attachment
+    .command('rename')
+    .description(
+      'rename an attachment in its folder, its new name taken whole; links to it follow, then sync once (UC-20)',
+    )
+    .argument(
+      '<file>',
+      'the file\'s path in the vault folder, "/"-separated, in any case, or its id or at least its first 8 characters',
+    )
+    .argument('<name>', 'its new name, with its extension')
+    .addHelpText(
+      'after',
+      [
+        '',
+        ...organizeHelp,
+        '',
+        'Examples:',
+        '  mosaic attachment rename attachments/scan.png receipt.png',
+        '  mosaic attachment rename attachments/scan.png receipt.png --json',
+      ].join('\n'),
+    )
+    .action(async (given: string, name: string) => {
+      output.result(await renameAttachment(services, warnOf, { file: given, name }), formatOrganized);
+    });
+
+  attachment
+    .command('move')
+    .description('move an attachment into another folder; links to it in the notes follow, then sync once (UC-20)')
+    .argument(
+      '<file>',
+      'the file\'s path in the vault folder, "/"-separated, in any case, or its id or at least its first 8 characters',
+    )
+    .argument('<folder>', 'the folder it goes in, "/"-separated, made if missing; "/" is the top of the vault')
+    .addHelpText(
+      'after',
+      [
+        '',
+        ...organizeHelp,
+        '',
+        'Examples:',
+        '  mosaic attachment move scan.png Attachments',
+        '  mosaic attachment move Attachments/scan.png / --json',
+      ].join('\n'),
+    )
+    .action(async (given: string, folder: string) => {
+      output.result(await moveAttachment(services, warnOf, { file: given, folder }), formatOrganized);
+    });
+
+  attachment
     .command('delete')
     .description('move an attachment to the Trash, then sync once so every device does (UC-50)')
-    .argument('<file>', 'the file\'s path in the vault folder, "/"-separated, in any case; not a note or a drawing')
+    .argument(
+      '<file>',
+      'the file\'s path in the vault folder, "/"-separated, in any case, or its id or at least its first 8 characters; not a note or a drawing',
+    )
     .addHelpText(
       'after',
       [
@@ -2062,7 +2410,10 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
   folder
     .command('rename')
     .description('rename a folder, everything in it with it; links to all of it follow, then sync once (UC-20)')
-    .argument('<folder>', 'the folder\'s path in the vault folder, "/"-separated, in any case')
+    .argument(
+      '<folder>',
+      'the folder\'s path in the vault folder, "/"-separated, in any case, or its id or at least its first 8 characters',
+    )
     .argument('<name>', 'its new name')
     .addHelpText(
       'after',
@@ -2082,7 +2433,10 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
   folder
     .command('move')
     .description('move a folder, everything in it with it, into another; links follow, then sync once (UC-20)')
-    .argument('<folder>', 'the folder\'s path in the vault folder, "/"-separated, in any case')
+    .argument(
+      '<folder>',
+      'the folder\'s path in the vault folder, "/"-separated, in any case, or its id or at least its first 8 characters',
+    )
     .argument('<to>', 'the folder it goes in, made if missing; "/" is the top of the vault; never itself or inside it')
     .addHelpText(
       'after',
@@ -2103,7 +2457,10 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
   folder
     .command('delete')
     .description('move a folder and everything in it to the Trash, as one, then sync once so every device does (UC-50)')
-    .argument('<folder>', 'the folder\'s path in the vault folder, "/"-separated, in any case')
+    .argument(
+      '<folder>',
+      'the folder\'s path in the vault folder, "/"-separated, in any case, or its id or at least its first 8 characters',
+    )
     .addHelpText(
       'after',
       [
@@ -2481,17 +2838,59 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
 
   const issueArgument = [
     '<issue>',
-    'the issue: its reference, <project-key>#<number> as app#12, or its id or the start of it, as a draft has no number',
+    'the issue: its reference, <project-key>#<number> as app#12, or its id or at least its first 8 characters, as a draft has no number',
   ] as const;
   const issueHelp = (lines: string[]) =>
     [
       '',
       ...lines,
-      'The issue is given by its reference, app#12, its project key in any case, or by its id or the start of it that',
+      'The issue is given by its reference, app#12, its project key in any case, or by its id or at least its first 8 characters that',
       'no other issue shares, as a draft is, which has no number yet: `mosaic task list --json` gives each id. It syncs',
       'once first, so the issue is the one every device left, then once more to upload the change; unreachable, the',
       'change is made here and uploads at the next `mosaic sync`, a warning saying so.',
     ].join('\n');
+
+  issue
+    .command('list')
+    .description('list the open issues of the issue projects, or of one, after one sync (FR-CL-02)')
+    .option('--project <project>', "the issue project's key (default: every issue project)")
+    .option('--state <state>', 'open, closed or all (default: open)')
+    .addHelpText(
+      'after',
+      [
+        '',
+        'Each issue comes with its reference, app#12 (a draft with the start of its id), its board column, its due date',
+        'and its title, board column by board column. It syncs once first; unreachable, it lists them as this device',
+        'last synced them, a warning saying so. A normal project holds tasks: `mosaic task list` lists them.',
+        '',
+        'Examples:',
+        '  mosaic issue list',
+        '  mosaic issue list --project app --state all --json',
+      ].join('\n'),
+    )
+    .action(async (options: { project?: string; state?: string }) => {
+      output.result(await listIssues(services, warnOf, options), formatIssues);
+    });
+
+  issue
+    .command('delete')
+    .description('move an issue to the Trash, then sync once so every device does (UC-50)')
+    .argument(...issueArgument)
+    .addHelpText(
+      'after',
+      issueHelp([
+        'Nothing is asked: `mosaic trash restore` brings it back within 30 days, its number kept. An agent device',
+        'deletes no work item.',
+        '',
+        'Examples:',
+        '  mosaic issue delete app#12',
+        '  mosaic issue delete app#12 --json',
+        '',
+      ]),
+    )
+    .action(async (given: string) => {
+      output.result(await deleteIssue(services, warnOf, { issue: given }), formatIssueDeleted);
+    });
 
   issue
     .command('show')
@@ -2750,7 +3149,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
 
   const commentArgument = [
     '<comment>',
-    'the comment: its id or the start of it, as `mosaic issue comments` lists it',
+    'the comment: its id or at least its first 8 characters, as `mosaic issue comments` lists it',
   ] as const;
   const commentText = (lines: string[]) =>
     [
@@ -2811,7 +3210,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         '',
         'Examples:',
         '  mosaic issue comment edit 3f2a91c4 "I can take this tomorrow."',
-        '  mosaic issue comment edit 3f2a --body-file review.md --json',
+        '  mosaic issue comment edit 3f2a91c4 --body-file review.md --json',
         '',
       ]),
     )
@@ -2844,7 +3243,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         '',
         'Examples:',
         '  mosaic issue comment delete 3f2a91c4',
-        '  mosaic issue comment delete 3f2a --yes --json --no-input',
+        '  mosaic issue comment delete 3f2a91c4 --yes --json --no-input',
         '',
       ].join('\n'),
     )
@@ -2887,13 +3286,13 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
   const projectKeyArgument = ['<project-key>', 'the key of the issue project it belongs to'] as const;
   const milestoneArgument = [
     '<milestone>',
-    'the milestone: its title, ignoring case, or its id or the start of it, as `mosaic milestone list` shows it',
+    'the milestone: its title, ignoring case, or its id or at least its first 8 characters, as `mosaic milestone list` shows it',
   ] as const;
   const milestoneHelp = (lines: string[]) =>
     [
       '',
       ...lines,
-      'The milestone is given by its project and its title, in any case, or its id or the start of it. It syncs once',
+      'The milestone is given by its project and its title, in any case, or its id or at least its first 8 characters. It syncs once',
       'first, so the milestones are the ones every device left, then once more to upload the change; unreachable, the',
       'change is made here and uploads at the next `mosaic sync`, a warning saying so. With --json: {milestone, action,',
       'changed, synced}, the milestone as `mosaic milestone list` gives each.',
@@ -3063,7 +3462,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         '',
         'It goes to the Trash for 30 days, and every issue that had it has none now, a change in its history.',
         '`mosaic trash restore <id>` brings it back, to none of those issues. The milestone is given by its project and',
-        'its title, in any case, or its id or the start of it. It syncs once first, then once more to upload the',
+        'its title, in any case, or its id or at least its first 8 characters. It syncs once first, then once more to upload the',
         'deletion. With --json: {milestone, trashedAt, issues, synced}, issues the number it was cleared from. An agent',
         'device is refused, exit 8: it deletes no milestones.',
         '',
@@ -3087,13 +3486,13 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
   const viewProjectArgument = ['<project-key>', 'the key of the project it belongs to'] as const;
   const viewArgument = [
     '<view>',
-    'the view: its name, ignoring case, or its id or the start of it, as `mosaic view list` shows it',
+    'the view: its name, ignoring case, or its id or at least its first 8 characters, as `mosaic view list` shows it',
   ] as const;
   const viewHelp = (lines: string[]) =>
     [
       '',
       ...lines,
-      'The view is given by its project and its name, in any case, or its id or the start of it. It syncs once first, so',
+      'The view is given by its project and its name, in any case, or its id or at least its first 8 characters. It syncs once first, so',
       'the views are the ones every device left, then once more to upload the change; unreachable, the change is made',
       'here and uploads at the next `mosaic sync`, a warning saying so. With --json: {view, action, changed, previous,',
       'synced}, the view as `mosaic view list` gives each, previous its name and type before. An agent device manages its',
@@ -3295,7 +3694,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         '',
         'The work items stay: a view only shows them. A project keeps at least 1 view: deleting its last is refused. A',
         'device that last showed it opens the project on its first view. The view is given by its project and its name,',
-        'in any case, or its id or the start of it. It syncs once first, then once more to upload the deletion. With',
+        'in any case, or its id or at least its first 8 characters. It syncs once first, then once more to upload the deletion. With',
         '--json: {view, deletedAt, synced}. An agent device is refused, exit 8: it deletes no views.',
         '',
         'Examples:',
@@ -3391,7 +3790,10 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     .description(
       "turn a note's unticked checklist line into a task, or an issue, link the line to it, then sync once (UC-37)",
     )
-    .argument('<note>', "the note's path in the vault, with or without .md")
+    .argument(
+      '<note>',
+      "the note's path in the vault, with or without .md, or its id or at least its first 8 characters",
+    )
     .argument('<line>', "the line's number in the note, 1 for the first: an unticked checklist line, - [ ] text")
     .option(
       '--project <key>',
@@ -3448,12 +3850,15 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
       );
     });
 
-  const taskArgument = ['<task>', 'the task: its id, or the start of it, as `mosaic task list` shows it'] as const;
+  const taskArgument = [
+    '<task>',
+    'the task: its id, or at least its first 8 characters, as `mosaic task list` shows it',
+  ] as const;
   const taskHelp = (lines: string[]) =>
     [
       '',
       ...lines,
-      'The task is given by its id, or by the start of it that no other task shares, in any case: `mosaic task list`',
+      'The task is given by its id, or by at least its first 8 characters that no other task shares, in any case: `mosaic task list`',
       'shows the start of each, `mosaic task list --json` the whole. It syncs once first, so the task is the one every',
       'device left, then once more to upload the change; unreachable, the change is made here and uploads at the next',
       '`mosaic sync`, a warning saying so.',
@@ -3474,7 +3879,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         '',
         'Examples:',
         '  mosaic task show 3f2a91c4',
-        '  mosaic task show 3f2a --json',
+        '  mosaic task show 3f2a91c4 --json',
       ].join('\n'),
     )
     .action(async (given: string) => {
@@ -3517,8 +3922,8 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         '',
         'Examples:',
         '  mosaic task edit 3f2a91c4 --due 2026-12-12 --add-tag diy',
-        '  mosaic task edit 3f2a --title "Paint the hall twice" --no-due --no-due-time --json',
-        '  mosaic task edit 3f2a --project garden --link Garden/Bulbs',
+        '  mosaic task edit 3f2a91c4 --title "Paint the hall twice" --no-due --no-due-time --json',
+        '  mosaic task edit 3f2a91c4 --project garden --link Garden/Bulbs',
         '',
       ]),
     )
@@ -3585,8 +3990,8 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
       'after',
       subtaskHelp([
         'Examples:',
-        '  mosaic task subtask add 3f2a "Buy paint"',
-        '  mosaic task subtask add 3f2a Sand --at 1',
+        '  mosaic task subtask add 3f2a91c4 "Buy paint"',
+        '  mosaic task subtask add 3f2a91c4 Sand --at 1',
         '',
       ]),
     )
@@ -3610,7 +4015,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
       .description(`${done ? 'tick' : 'untick'} a line of a task's checklist, then sync once (UC-33)`)
       .argument(...taskArgument)
       .argument(...subtaskArgument)
-      .addHelpText('after', subtaskHelp(['Examples:', `  mosaic task subtask ${name} 3f2a 2`, '']))
+      .addHelpText('after', subtaskHelp(['Examples:', `  mosaic task subtask ${name} 3f2a91c4 2`, '']))
       .action(async (given: string, line: string) => {
         output.result(
           await setSubtaskDone(services, warnOf, { task: given, subtask: line, done }),
@@ -3625,7 +4030,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     .argument(...taskArgument)
     .argument(...subtaskArgument)
     .argument('<text>', 'its new text')
-    .addHelpText('after', subtaskHelp(['Examples:', '  mosaic task subtask rename 3f2a 1 "Buy white paint"', '']))
+    .addHelpText('after', subtaskHelp(['Examples:', '  mosaic task subtask rename 3f2a91c4 1 "Buy white paint"', '']))
     .action(async (given: string, line: string, text: string) => {
       output.result(await renameSubtask(services, warnOf, { task: given, subtask: line, text }), formatSubtaskChanged);
     });
@@ -3636,7 +4041,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     .argument(...taskArgument)
     .argument(...subtaskArgument)
     .requiredOption('--to <position>', 'its new place: 1 for the first')
-    .addHelpText('after', subtaskHelp(['Examples:', '  mosaic task subtask move 3f2a 3 --to 1', '']))
+    .addHelpText('after', subtaskHelp(['Examples:', '  mosaic task subtask move 3f2a91c4 3 --to 1', '']))
     .action(async (given: string, line: string, options: { to: string }) => {
       output.result(
         await moveSubtask(services, warnOf, { task: given, subtask: line, to: options.to }),
@@ -3649,7 +4054,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     .description("remove a line from a task's checklist, then sync once (UC-33)")
     .argument(...taskArgument)
     .argument(...subtaskArgument)
-    .addHelpText('after', subtaskHelp(['Examples:', '  mosaic task subtask remove 3f2a 2 --json', '']))
+    .addHelpText('after', subtaskHelp(['Examples:', '  mosaic task subtask remove 3f2a91c4 2 --json', '']))
     .action(async (given: string, line: string) => {
       output.result(await removeSubtask(services, warnOf, { task: given, subtask: line }), formatSubtaskChanged);
     });
@@ -3669,8 +4074,8 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         "completed, and moved out of it reopens (UC-63). An agent device moves its projects' tasks.",
         '',
         'Examples:',
-        '  mosaic task move 3f2a --column Doing --to 1',
-        '  mosaic task move 3f2a --to 3 --json',
+        '  mosaic task move 3f2a91c4 --column Doing --to 1',
+        '  mosaic task move 3f2a91c4 --to 3 --json',
         '',
       ]),
     )
@@ -3698,7 +4103,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         "does; closed already, it keeps its reason. An agent device marks its projects' tasks done.",
         '',
         'Examples:',
-        '  mosaic task done 3f2a',
+        '  mosaic task done 3f2a91c4',
         '',
       ]),
     )
@@ -3717,7 +4122,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         "`mosaic issue reopen` does. An agent device reopens its projects' tasks.",
         '',
         'Examples:',
-        '  mosaic task reopen 3f2a --json',
+        '  mosaic task reopen 3f2a91c4 --json',
         '',
       ]),
     )
@@ -3744,11 +4149,11 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         "task is completed. Only tasks repeat, never issues. An agent device makes its projects' tasks repeat.",
         '',
         'Examples:',
-        '  mosaic task repeat 3f2a --weekdays mon,wed',
-        '  mosaic task repeat 3f2a --day-of-month 31',
-        '  mosaic task repeat 3f2a --every 2 --unit weeks --json',
-        '  mosaic task repeat 3f2a --after-completion 3',
-        '  mosaic task repeat 3f2a --stop',
+        '  mosaic task repeat 3f2a91c4 --weekdays mon,wed',
+        '  mosaic task repeat 3f2a91c4 --day-of-month 31',
+        '  mosaic task repeat 3f2a91c4 --every 2 --unit weeks --json',
+        '  mosaic task repeat 3f2a91c4 --after-completion 3',
+        '  mosaic task repeat 3f2a91c4 --stop',
         '',
       ]),
     )
@@ -3793,7 +4198,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         "due date is refused. An agent device moves its projects' tasks.",
         '',
         'Examples:',
-        '  mosaic task reschedule 3f2a 2026-12-10',
+        '  mosaic task reschedule 3f2a91c4 2026-12-10',
         '  mosaic task reschedule 3f2a91c4 2026-12-14 --json',
         '',
       ]),
@@ -3814,7 +4219,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
         '',
         'Examples:',
         '  mosaic task delete 3f2a91c4',
-        '  mosaic task delete 3f2a --json',
+        '  mosaic task delete 3f2a91c4 --json',
         '',
       ]),
     )
@@ -3878,7 +4283,10 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
   trash
     .command('restore')
     .description('put an entry of the Trash back where it was, then sync once so every device does (UC-51)')
-    .argument('<entry>', 'its id from `mosaic trash list`, or the path it was deleted from, "/"-separated, in any case')
+    .argument(
+      '<entry>',
+      'its id from `mosaic trash list`, or at least its first 8 characters, or the path it was deleted from, "/"-separated, in any case',
+    )
     .option(
       '--project <issue-project-key>',
       'for an issue whose issue project is gone for good: the issue project it goes into (UC-51 AF-05)',
@@ -3919,7 +4327,10 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
   trash
     .command('delete')
     .description('delete an entry of the Trash permanently, on every device, then sync once (UC-52)')
-    .argument('<entry>', 'its id from `mosaic trash list`, or the path it was deleted from, "/"-separated, in any case')
+    .argument(
+      '<entry>',
+      'its id from `mosaic trash list`, or at least its first 8 characters, or the path it was deleted from, "/"-separated, in any case',
+    )
     .option('--yes', 'delete it without asking; needed with --no-input or without a terminal')
     .addHelpText(
       'after',
@@ -4086,7 +4497,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
   history
     .command('task')
     .description("list a task's history, newest first, after one sync (UC-69)")
-    .argument('<task>', 'the task: its id or the start of it, as `mosaic task list` shows it')
+    .argument('<task>', 'the task: its id or at least its first 8 characters, as `mosaic task list` shows it')
     .option(...limitOption)
     .addHelpText('after', historyListHelp('', ['mosaic history task 4f1c2a7e', 'mosaic history task 4f1c2a7e --json']))
     .action((given: string, options: { limit?: string }) => listHistory({ kind: 'task', task: given }, options));
@@ -4094,7 +4505,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
   history
     .command('issue')
     .description("list an issue's history with its comments', newest first, after one sync (UC-69)")
-    .argument('<issue>', 'the issue: its reference, as app#12, or its id or the start of it')
+    .argument('<issue>', 'the issue: its reference, as app#12, or its id or at least its first 8 characters')
     .option(...limitOption)
     .addHelpText(
       'after',
@@ -4133,7 +4544,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     .command('view')
     .description("list a project view's history, newest first, after one sync (UC-69)")
     .argument('<project-key>', 'the key of the project it belongs to')
-    .argument('<view>', 'the view: its name, ignoring case, or its id or the start of it')
+    .argument('<view>', 'the view: its name, ignoring case, or its id or at least its first 8 characters')
     .option(...limitOption)
     .addHelpText('after', historyListHelp('', ['mosaic history view app Board', 'mosaic history view app Plan --json']))
     .action((projectKey: string, given: string, options: { limit?: string }) =>
@@ -4145,7 +4556,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     .description("list a device's changes across the vault, newest first, each naming its item, after one sync (UC-69)")
     .argument(
       '<device>',
-      'the device: its name, ignoring case, or its id or the start of it, as `mosaic device list` shows it',
+      'the device: its name, ignoring case, or its id or at least its first 8 characters, as `mosaic device list` shows it',
     )
     .option(...limitOption)
     .addHelpText(
@@ -4170,7 +4581,7 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
     .description(
       'undo a change of the history on a full device, recorded as a change of its own, then sync once (UC-69)',
     )
-    .argument('<entry-id>', 'the change: its id or the start of it, as `mosaic history` lists it')
+    .argument('<entry-id>', 'the change: its id or at least its first 8 characters, as `mosaic history` lists it')
     .option(
       '--anyway',
       'restore the fields changed since the change too (AF-01); without it, the undo is refused naming them',
@@ -4250,7 +4661,89 @@ function createProgram(services: Services, output: Output, streams: Streams): Co
       output.result(report, formatRenewSession);
     });
 
+  documented(program, []);
+  program.hook('preAction', (_program, command) => {
+    output.reading = COMMAND_DOCS[pathOf(command).join(' ')]?.read === true;
+  });
   return program;
+}
+
+/** The words that run `command`, the CLI's own name left out: `['issue', 'comment', 'edit']`. */
+function pathOf(command: Command): string[] {
+  const path: string[] = [];
+  let at = command;
+  while (at.parent !== null) {
+    path.unshift(at.name());
+    at = at.parent;
+  }
+  return path;
+}
+
+/**
+ * Adds to the help of `command` and of every command under it what it answers with --json and the error shape
+ * (FR-CL-03, NFR-24), and examples to those that held none (UC-70 step 3).
+ */
+function documented(command: Command, path: string[]): void {
+  const name = path.join(' ');
+  const examples = MORE_EXAMPLES[name];
+  if (examples !== undefined) {
+    command.addHelpText('after', ['', 'Examples:', ...examples.map((example) => `  ${example}`)].join('\n'));
+  }
+  const doc = COMMAND_DOCS[name];
+  if (doc !== undefined) {
+    command.addHelpText('after', jsonHelp(doc));
+  }
+  for (const sub of command.commands) {
+    documented(sub, [...path, sub.name()]);
+  }
+}
+
+const HELP_WIDTH = 100;
+
+function jsonHelp(doc: CommandDoc): string {
+  return [
+    '',
+    'JSON (--json):',
+    ...wrapped(doc.json),
+    ...(doc.read === true
+      ? [
+          '  with "outOfDate": true when it answered from this device\'s data, the sync not having finished (a warning',
+          '  on stderr says why), false otherwise.',
+        ]
+      : []),
+    'On failure, on stderr, with a non-zero exit status:',
+    '  {"error":{"code","message"}}, with "matches":[{"id","kind","title"}] when what was given names more than',
+    '  one item.',
+  ].join('\n');
+}
+
+/** A shape on lines of at most HELP_WIDTH characters, cut after a comma, each line after the first indented more. */
+function wrapped(shape: string): string[] {
+  const lines: string[] = [];
+  let line = '';
+  for (const part of shape.split(/(?<=,)/u)) {
+    const indent = lines.length === 0 ? 2 : 4;
+    if (line !== '' && indent + line.length + part.length > HELP_WIDTH) {
+      lines.push(`${' '.repeat(indent)}${line}`);
+      line = '';
+    }
+    line += part;
+  }
+  lines.push(`${' '.repeat(lines.length === 0 ? 2 : 4)}${line}`);
+  return lines;
+}
+
+/**
+ * `mosaic help <command> [<subcommand>…]`, said as `mosaic <command> [<subcommand>…] --help`: commander's own help
+ * command takes one word, so `mosaic help issue comment` would print `issue`'s help.
+ */
+function helpSaid(argv: readonly string[]): readonly string[] {
+  const end = argv.includes('--') ? argv.indexOf('--') : argv.length;
+  const at = argv.findIndex((arg, index) => index < end && !arg.startsWith('-'));
+  if (at < 0 || argv[at] !== 'help' || !argv.slice(at + 1, end).some((arg) => !arg.startsWith('-'))) {
+    return argv;
+  }
+  return [...argv.slice(0, at), ...argv.slice(at + 1, end), '--help', ...argv.slice(end)];
 }
 
 /**
@@ -4273,16 +4766,35 @@ function withoutVault(error: unknown, services: Services): unknown {
   return services.keeping.kind === 'device' ? new KeptOnThisComputerError('there is no account') : error;
 }
 
+/**
+ * A project not found, on an agent device, which holds its own projects only: refused naming the rule, exit 8
+ * (UC-70 AF-04, FR-CL-12). It cannot know whether the project exists, so it does not say it is not found.
+ */
+async function onAgentDevice(error: unknown, services: Services): Promise<unknown> {
+  if (!(error instanceof MosaicError) || error.code !== 'project-not-found') {
+    return error;
+  }
+  const { storage } = await services.chooseSecureStorage(() => undefined);
+  if (
+    storage === null ||
+    (await new VaultKeyStore(storage).load()) !== null ||
+    (await new AgentKeyStore(storage).load()) === null
+  ) {
+    return error;
+  }
+  return new AgentDeviceRefusedError(AGENT_NOT_ITS_PROJECT);
+}
+
 /** Runs the CLI on its arguments (without the executable and script) and answers its exit status. */
 export async function run(argv: readonly string[], { services, streams }: RunOptions): Promise<number> {
   const output = new Output(streams, wantsJson(argv));
   const program = createProgram(services, output, streams);
   try {
-    await program.parseAsync(argv, { from: 'user' });
+    await program.parseAsync(helpSaid(argv), { from: 'user' });
     return EXIT_CODES.ok;
   } catch (error) {
     if (!(error instanceof CommanderError)) {
-      return output.error(withoutVault(error, services));
+      return output.error(await onAgentDevice(withoutVault(error, services), services));
     }
     if (DONE.has(error.code) || (error.code === 'commander.help' && error.exitCode === 0)) {
       return EXIT_CODES.ok;

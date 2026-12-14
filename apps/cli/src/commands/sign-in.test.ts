@@ -5,7 +5,12 @@ import {
   DeviceSessionStore,
   GoogleSignInCancelledError,
   InviteOnlyError,
+  PENDING_CHALLENGE_SECRET,
+  PendingChallengeStore,
+  RemoteUnavailableError,
+  TooManyAttemptsError,
   type GoogleSignIn,
+  type TwoFactorChallenge,
   SignInRefusedError,
   TwoFactorCodeWrongError,
   type ChallengeAnswer,
@@ -17,6 +22,7 @@ import {
 import { MemorySecureStorage } from '@mosaic/core/testing';
 import { describe, expect, it, vi } from 'vitest';
 
+import { exitCodeFor } from '../output';
 import type { Terminal } from '../platform/terminal';
 import type { GoogleSignInSource, SignInAccounts } from '../services';
 import { createFakeServices } from '../testing';
@@ -268,17 +274,39 @@ describe('sign-in: the two-factor challenge (AF-01)', () => {
     expect(fake.verifyTwoFactor).toHaveBeenCalledWith(expect.objectContaining({ recoveryCode: 'ABCD-EFGH' }));
   });
 
-  it('given no code and no terminal to ask, when challenged, then fails naming --code and keeps no session', async () => {
-    // Arrange
-    const { run, storage } = setup({ stdin: 'pw', result: CHALLENGE });
+  it.each<[string, SignInResult, string]>([
+    [
+      'the authenticator app or email',
+      CHALLENGE,
+      'This account asks for a second factor, and this sign-in waits for it on this device: run `mosaic sign-in --code <code>` with the code from your authenticator app or the one just emailed to you, or `--recovery-code <code>`. `mosaic sign-in --resend-code` emails a new code.',
+    ],
+    [
+      'the email only',
+      { kind: 'challenge', challengeToken: 'challenge', methods: ['Email'] },
+      'This account asks for a second factor, and this sign-in waits for it on this device: run `mosaic sign-in --code <code>` with the code just emailed to you, or `--recovery-code <code>`. `mosaic sign-in --resend-code` emails a new code.',
+    ],
+    [
+      'the authenticator app only',
+      { kind: 'challenge', challengeToken: 'challenge', methods: ['App'] },
+      'This account asks for a second factor, and this sign-in waits for it on this device: run `mosaic sign-in --code <code>` with the code from your authenticator app, or `--recovery-code <code>`.',
+    ],
+  ])(
+    'given no code and no terminal to ask, when challenged by %s, then the challenge is kept, its token in no message, and it exits 2 naming the commands that answer it',
+    async (_methods, challenge, message) => {
+      // Arrange
+      const { run, storage } = setup({ stdin: 'pw', result: challenge });
 
-    // Act
-    const act = run(OPTIONS);
+      // Act
+      const error: unknown = await run(OPTIONS).catch((caught: unknown) => caught);
 
-    // Assert
-    await expect(act).rejects.toMatchObject({ code: 'usage', message: expect.stringContaining('--code') as unknown });
-    expect(await new DeviceSessionStore(storage).load()).toBeNull();
-  });
+      // Assert
+      expect(error).toMatchObject({ code: 'two-factor-code-needed', message });
+      expect((error as Error).message).not.toContain('challenge-token');
+      expect(exitCodeFor('two-factor-code-needed')).toBe(2);
+      expect(await new PendingChallengeStore(storage).load()).toEqual(challenge);
+      expect(await new DeviceSessionStore(storage).load()).toBeNull();
+    },
+  );
 
   it('given the password on standard input, when challenged without a code, then fails naming --code: standard input is spent', async () => {
     // Arrange
@@ -288,7 +316,10 @@ describe('sign-in: the two-factor challenge (AF-01)', () => {
     const act = run(OPTIONS);
 
     // Assert
-    await expect(act).rejects.toMatchObject({ code: 'usage', message: expect.stringContaining('--code') as unknown });
+    await expect(act).rejects.toMatchObject({
+      code: 'two-factor-code-needed',
+      message: expect.stringContaining('--code') as unknown,
+    });
     expect(asked).toEqual([]);
   });
 
@@ -380,6 +411,193 @@ describe('sign-in: the two-factor challenge (AF-01)', () => {
 
     // Assert
     await expect(act).rejects.toBeInstanceOf(ChallengeExpiredError);
+  });
+});
+
+describe('sign-in: a challenge kept between commands (UC-02 AF-01, UC-70)', () => {
+  const KEPT: TwoFactorChallenge = { kind: 'challenge', challengeToken: 'kept-token', methods: ['App', 'Email'] };
+
+  async function waiting(accounts: Partial<SignInAccounts> = {}, interactive = false) {
+    const env = setup({ accounts, interactive, stdin: 'pw' });
+    await new PendingChallengeStore(env.storage).save(KEPT);
+    return env;
+  }
+
+  it.each([
+    ['--code', { code: '123 456' }, { code: '123456' }],
+    ['--recovery-code', { recoveryCode: 'RECO-VERY' }, { recoveryCode: 'RECO-VERY' }],
+  ])(
+    'given a kept challenge, when %s alone answers it, then the device signs in, keeps its session and the challenge is gone',
+    async (_option, given, sent) => {
+      // Arrange
+      const { run, fake, storage } = await waiting();
+
+      // Act
+      const report = await run(given);
+
+      // Assert
+      expect(fake.signIn).not.toHaveBeenCalled();
+      expect(fake.verifyTwoFactor).toHaveBeenCalledWith(
+        expect.objectContaining({ challengeToken: 'kept-token', ...sent }),
+      );
+      expect(report).toEqual({ accountId: 'account', deviceId: 'device', hasVault: false });
+      expect(await new DeviceSessionStore(storage).load()).toEqual(session);
+      expect(await new PendingChallengeStore(storage).load()).toBeNull();
+    },
+  );
+
+  it('given a kept challenge, when --resend-code runs, then a new code is emailed for it, it stays kept, and the report holds no token', async () => {
+    // Arrange
+    const { run, fake, storage } = await waiting();
+
+    // Act
+    const report = await run({ resendCode: true });
+
+    // Assert
+    expect(fake.resendTwoFactorCode).toHaveBeenCalledWith('kept-token');
+    expect(report).toEqual({ resent: true });
+    expect(JSON.stringify(report)).not.toContain('kept-token');
+    expect(formatSignIn(report)).toBe(
+      'If this sign-in is still waiting for a code, a new one is on its way to your email: answer it with `mosaic sign-in --code <code>`.',
+    );
+    expect(await new PendingChallengeStore(storage).load()).toEqual(KEPT);
+  });
+
+  it('given a kept challenge, when a wrong code answers it, then it fails as a wrong code, exit 8, and the challenge stays kept to try again', async () => {
+    // Arrange
+    const { run, storage } = await waiting({ verifyTwoFactor: () => Promise.reject(new TwoFactorCodeWrongError()) });
+
+    // Act
+    const act = run({ code: '000000' });
+
+    // Assert
+    await expect(act).rejects.toMatchObject({ code: 'two-factor-code-wrong' });
+    expect(exitCodeFor('two-factor-code-wrong')).toBe(8);
+    expect(await new PendingChallengeStore(storage).load()).toEqual(KEPT);
+  });
+
+  it('given a kept challenge and the server unreachable, when answered, then it fails as unreachable and the challenge stays kept', async () => {
+    // Arrange
+    const { run, storage } = await waiting({ verifyTwoFactor: () => Promise.reject(new RemoteUnavailableError()) });
+
+    // Act
+    const act = run({ code: '123456' });
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(RemoteUnavailableError);
+    expect(await new PendingChallengeStore(storage).load()).toEqual(KEPT);
+  });
+
+  it.each<[string, Partial<SignInAccounts>, Partial<SignInOptions>, string]>([
+    [
+      'expired or replaced, answered',
+      { verifyTwoFactor: () => Promise.reject(new ChallengeExpiredError()) },
+      { code: '1' },
+      'sign-in-ended',
+    ],
+    [
+      'expired or replaced, resent',
+      { resendTwoFactorCode: () => Promise.reject(new ChallengeExpiredError()) },
+      { resendCode: true },
+      'sign-in-ended',
+    ],
+    [
+      'refused',
+      { verifyTwoFactor: () => Promise.reject(new TooManyAttemptsError(60)) },
+      { code: '1' },
+      'too-many-attempts',
+    ],
+  ])(
+    'given a kept challenge %s, when the server ends it, then it fails, exit 8, and the challenge is gone',
+    async (_case, accounts, given, code) => {
+      // Arrange
+      const { run, storage } = await waiting(accounts);
+
+      // Act
+      const error: unknown = await run(given).catch((caught: unknown) => caught);
+
+      // Assert
+      expect(error).toMatchObject({ code });
+      expect(exitCodeFor(code)).toBe(8);
+      expect(await new PendingChallengeStore(storage).load()).toBeNull();
+    },
+  );
+
+  it('given an ended kept challenge, when answered, then the message says to sign in again', async () => {
+    // Arrange
+    const { run } = await waiting({ verifyTwoFactor: () => Promise.reject(new ChallengeExpiredError()) });
+
+    // Act
+    const act = run({ code: '123456' });
+
+    // Assert
+    await expect(act).rejects.toMatchObject({
+      message:
+        'This sign-in has expired, or a newer sign-in replaced it: sign in again with `mosaic sign-in --email <email>`.',
+    });
+  });
+
+  it('given a kept challenge, when a new sign-in starts, then the old challenge is gone, replaced by the new one when it is challenged too', async () => {
+    // Arrange
+    const signedIn = await waiting();
+    const challenged = await waiting();
+    const newer: TwoFactorChallenge = { kind: 'challenge', challengeToken: 'newer', methods: ['Email'] };
+    challenged.fake.signIn.mockResolvedValue(newer);
+
+    // Act
+    await signedIn.run({ ...OPTIONS });
+    await challenged.run({ ...OPTIONS }).catch(() => undefined);
+
+    // Assert
+    expect(await new PendingChallengeStore(signedIn.storage).load()).toBeNull();
+    expect(await new PendingChallengeStore(challenged.storage).load()).toEqual(newer);
+  });
+
+  it('given a terminal, when challenged and answered there, then nothing is ever kept', async () => {
+    // Arrange
+    const { run, storage } = setup({
+      interactive: true,
+      answers: ['ada@example.com', 'pw', '123456'],
+      result: CHALLENGE,
+    });
+    const set = vi.spyOn(storage, 'set');
+
+    // Act
+    await run({});
+
+    // Assert
+    expect(set.mock.calls.map(([name]) => name)).not.toContain(PENDING_CHALLENGE_SECRET);
+  });
+
+  it.each<[string, Partial<SignInOptions>]>([
+    ['--resend-code with no challenge kept', { resendCode: true }],
+    ['--resend-code with --code', { resendCode: true, code: '1' }],
+    ['--resend-code with --email', { resendCode: true, email: 'ada@example.com' }],
+  ])('given %s, when run, then it is a usage error, exit 2', async (_case, given) => {
+    // Arrange
+    const { run } = setup();
+
+    // Act
+    const error: unknown = await run(given).catch((caught: unknown) => caught);
+
+    // Assert
+    expect(exitCodeFor((error as { code: string }).code)).toBe(2);
+  });
+
+  it('given a kept challenge emailed to nobody, when --resend-code runs, then it is a usage error naming the codes that answer it', async () => {
+    // Arrange
+    const { run, fake, storage } = setup();
+    await new PendingChallengeStore(storage).save({ kind: 'challenge', challengeToken: 't', methods: ['App'] });
+
+    // Act
+    const act = run({ resendCode: true });
+
+    // Assert
+    await expect(act).rejects.toMatchObject({
+      code: 'usage',
+      message: expect.stringContaining('authenticator app') as string,
+    });
+    expect(fake.resendTwoFactorCode).not.toHaveBeenCalled();
   });
 });
 

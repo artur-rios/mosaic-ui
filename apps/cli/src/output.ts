@@ -1,8 +1,10 @@
-import { MosaicError, type Notification } from '@mosaic/core';
+import { AmbiguousIdError, MosaicError, type IdMatch, type Notification } from '@mosaic/core';
 
 // The CLI's one output convention (FR-CL-03, NFR-24). With --json, a command's result is one JSON document on
 // stdout and its exit status is 0; a failure is `{"error":{"code","message"}}` on stderr with a non-zero status
-// from EXIT_CODES; warnings and notifications are JSON lines on stderr too, so stdout only ever holds the result.
+// from EXIT_CODES, `matches` added when a text named more than one item (FR-CL-05: `[{"id","kind","title"}]`);
+// a read's result carries `outOfDate`, true when it answered from this device's data because its sync did not finish
+// (FR-CL-09); warnings and notifications are JSON lines on stderr too, so stdout only ever holds the result.
 // Without --json the same goes out as text. A message never holds a key, a token or a file's content: errors
 // other than Mosaic's own are reported without their details.
 
@@ -106,12 +108,23 @@ const CODE_EXIT: Readonly<Record<string, number>> = {
   'credentials-wrong': EXIT_CODES.remoteRefused,
   'two-factor-code-wrong': EXIT_CODES.remoteRefused,
   'sign-in-refused': EXIT_CODES.remoteRefused,
+  // UC-02 AF-01 without a terminal: a code to pass with the command.
+  'two-factor-code-needed': EXIT_CODES.usage,
+  // A challenge kept between commands that expired or a newer sign-in replaced: sign in again.
+  'sign-in-ended': EXIT_CODES.remoteRefused,
+  // UC-01: an invitation that cannot be used, an email registered already, fields the server refused.
+  'invitation-unusable': EXIT_CODES.remoteRefused,
+  'already-registered': EXIT_CODES.remoteRefused,
+  'registration-refused': EXIT_CODES.remoteRefused,
   'too-many-attempts': EXIT_CODES.remoteRefused,
   'remote-conflict': EXIT_CODES.remoteRefused,
   'remote-refused': EXIT_CODES.remoteRefused,
   'remote-bad-response': EXIT_CODES.remoteRefused,
   'google-sign-in-failed': EXIT_CODES.remoteRefused,
   'agent-device-refused': EXIT_CODES.remoteRefused,
+  // FR-CL-05: an id given by fewer than 8 of its first characters, or a text naming more than one note or file.
+  'id-prefix-too-short': EXIT_CODES.usage,
+  'entry-ambiguous': EXIT_CODES.usage,
   'reauthentication-failed': EXIT_CODES.remoteRefused,
   'account-email-unknown': EXIT_CODES.signInNeeded,
   'google-sign-in-cancelled': EXIT_CODES.remoteRefused,
@@ -145,6 +158,7 @@ const CODE_EXIT: Readonly<Record<string, number>> = {
   'recovered-keys-not-kept': EXIT_CODES.secureStorage,
   'current-device-removal': EXIT_CODES.remoteRefused,
   'device-not-found': EXIT_CODES.remoteRefused,
+  'device-ambiguous': EXIT_CODES.usage,
   'quota-exceeded': EXIT_CODES.remoteRefused,
   'item-too-large': EXIT_CODES.remoteRefused,
   // The same limit, met before the file is copied rather than at its upload: the same status (UC-23 AF-01).
@@ -163,6 +177,8 @@ const CODE_EXIT: Readonly<Record<string, number>> = {
   'output-exists': EXIT_CODES.usage,
   'output-unwritable': EXIT_CODES.usage,
   'drawing-invalid': EXIT_CODES.localData,
+  'diagram-not-found': EXIT_CODES.usage,
+  'diagram-not-drawn': EXIT_CODES.localData,
   'history-entry-not-found': EXIT_CODES.usage,
   'history-entry-ambiguous': EXIT_CODES.usage,
   'history-device-not-found': EXIT_CODES.usage,
@@ -327,9 +343,18 @@ export class UsageError extends MosaicError {
 export interface ErrorDescription {
   code: string;
   message: string;
+  /** The items a text named when it named more than one (FR-CL-05, UC-70 AF-03). */
+  matches?: IdMatch[];
 }
 
 export function describeError(error: unknown): ErrorDescription {
+  if (error instanceof AmbiguousIdError) {
+    return {
+      code: error.code,
+      message: error.message,
+      matches: error.matches.map(({ id, kind, title }) => ({ id, kind, title })),
+    };
+  }
   if (error instanceof MosaicError) {
     return { code: error.code, message: error.message };
   }
@@ -341,25 +366,58 @@ export interface Streams {
   stderr: (text: string) => void;
 }
 
+/** The warnings that say a command answered from this device's data, its sync not finished (FR-CL-09, AF-05). */
+function saysOutOfDate(code: string): boolean {
+  return code.endsWith('-out-of-date') || code === 'sync-failing' || code === 'sync-delayed';
+}
+
+/** The matches of an ambiguity as text: one per line, the kinds in a column. */
+function matchLines(matches: readonly IdMatch[]): string {
+  const width = Math.max(...matches.map((match) => match.kind.length));
+  return matches.map((match) => `  ${match.id}  ${match.kind.padEnd(width)}  ${match.title}\n`).join('');
+}
+
 export class Output {
+  /** Whether the command run is a read, whose JSON result says whether it may be out of date (FR-CL-09). */
+  reading = false;
+  private outOfDate = false;
+
   constructor(
     private readonly streams: Streams,
     readonly json: boolean,
   ) {}
 
-  /** The command's result: JSON on stdout, or `text(value)` without --json. */
+  /** The command's result: JSON on stdout, or `text(value)` without --json; a read's with `outOfDate`. */
   result<T>(value: T, text: (value: T) => string): void {
-    this.streams.stdout(`${this.json ? JSON.stringify(value) : text(value)}\n`);
+    if (!this.json) {
+      this.streams.stdout(`${text(value)}\n`);
+      return;
+    }
+    const answered =
+      this.reading && typeof value === 'object' && value !== null && !Array.isArray(value)
+        ? { ...value, outOfDate: this.outOfDate }
+        : value;
+    this.streams.stdout(`${JSON.stringify(answered)}\n`);
   }
 
   /** Writes the error on stderr and answers the exit status for it. */
   error(error: unknown): number {
     const described = describeError(error);
-    this.streams.stderr(this.json ? `${JSON.stringify({ error: described })}\n` : `error: ${described.message}\n`);
+    if (this.json) {
+      this.streams.stderr(`${JSON.stringify({ error: described })}\n`);
+    } else {
+      const { matches } = described;
+      this.streams.stderr(
+        `error: ${described.message}\n${matches === undefined || matches.length === 0 ? '' : matchLines(matches)}`,
+      );
+    }
     return exitCodeFor(described.code);
   }
 
   warning(code: string, message: string): void {
+    if (saysOutOfDate(code)) {
+      this.outOfDate = true;
+    }
     this.streams.stderr(this.json ? `${JSON.stringify({ warning: { code, message } })}\n` : `warning: ${message}\n`);
   }
 

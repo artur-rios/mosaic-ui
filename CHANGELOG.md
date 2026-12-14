@@ -963,9 +963,50 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   unsent changes there are lost, and refuses to work in it. Taking its last project offers to remove the device
   instead. Exit statuses: 8 (`agent-last-project`, `project-key-replaced`, `full-device-has-no-projects`), 1
   (`agent-projects-cancelled`). `mosaic device list --json` gains `projectNames`.
+- Every CLI command's help gives the shape of its `--json` result and of its errors, and examples, the commands that
+  hold others and the CLI itself included; `mosaic help <command> <subcommand>` gives a subcommand's help, where it
+  gave its command's (UC-70).
+- A CLI read's `--json` result says whether it answered from this device's data because the remote could not be
+  reached: `"outOfDate":true`, with the warning on stderr as before, `false` when the sync finished (UC-70 AF-05).
+- `mosaic init` joins the vault once it keeps where the data is (UC-70 step 2): with a pairing code (`--pair-code`,
+  `--name`) as a full or agent device, or with the vault passphrase as a full device (`--passphrase-stdin`, and
+  through a server `--email`, `--password-stdin`, `--code`, `--recovery-code`, the password and the passphrase on two
+  lines of standard input); at a terminal it asks how. Its `--json` result says `joined`, with the pairing, sign-in
+  and unlock reports when it joined.
+- The CLI does what the app does (FR-CL-02, UC-70): `mosaic register` registers with an invitation, its code or
+  link, a name, an email and a password from standard input, the privacy notice accepted with
+  `--accept-privacy-notice` (UC-01); `mosaic issue list` lists a project's issues, open, closed or all, and
+  `mosaic issue delete` moves one to the Trash; `mosaic note list` lists the notes by path and `mosaic note show`
+  prints one's text; `mosaic drawing rename|move` and `mosaic attachment rename|move` rename and move drawings and
+  files, their embeds and links following.
+- `mosaic diagram list <note>` lists a note's Mermaid diagrams, and `mosaic diagram export <note> --format
+png|svg|mmd` writes one on this computer: its source, or its image as the app exports it, drawn inside the
+  executable by the same renderer as the app's, which moved to the core (`@mosaic/core/diagrams`) for it (UC-27,
+  FR-DG-07, UC-70).
+- The README says how to install the CLI from a release's files, what it leaves to the app, and its known gap.
+- A CLI sign-in challenged for a second factor without a terminal, and without `--code` or `--recovery-code`, waits on
+  the device for its code (UC-02 AF-01, UC-70): its challenge is kept in the keychain or the key file and it exits 2
+  (`two-factor-code-needed`); `mosaic sign-in --code` or `--recovery-code` alone answers it, an emailed code included,
+  and `mosaic sign-in --resend-code` emails a new one. An expired or replaced one exits 8 (`sign-in-ended`). Each
+  sign-in emails a new code and retires the one before, so the emailed code could be used at a terminal only.
 
 ### Changed
 
+- A fenced code block in a note with Windows line breaks is taken as code, as with Unix ones: the links, headings,
+  tags and checklist lines inside it are no longer read as the note's.
+- A CLI command that signs in and is challenged for a second factor it was given no code for fails as
+  `two-factor-code-needed` (exit 2, as before), where it was `usage`; `mosaic move` names `mosaic sign-in`, which waits
+  for an emailed code, to sign in first.
+- `mosaic pair` and `mosaic vault unlock` through a server end by naming `mosaic sync`, where they said syncing
+  the vault's items was not available in this version yet.
+- An agent device naming a project it was not given, in any CLI command, by its key or in an issue's reference, is
+  refused naming the rule, exit 8 (`agent-device-refused`), without saying whether that project exists: it said the
+  project, or the issue, was not found, exit 2 (UC-70 AF-04).
+- The CLI takes an id by at least its first 8 characters (FR-CL-05): a shorter start is refused naming the rule, exit 2
+  (`id-prefix-too-short`), where any start no other item shared was taken. Every kind of item is given this way,
+  notes, drawings, attachments, folders, Trash entries and devices included, besides their path or name; a text that
+  names more than one item, by a path, a name or the start of an id, is refused listing each (`matches` in the
+  `--json` error, one line each in text), as is a path naming one item and the start of an id naming another.
 - Removing a device no longer says replacing its keys comes with a later version: the keys are replaced, or due for
   a full device to replace (UC-59). Moving the vault waits until no key is due ("Replace the keys first").
 - An agent device's Change projects is no longer "not available in this version yet" (UC-60).

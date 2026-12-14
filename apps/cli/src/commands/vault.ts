@@ -142,5 +142,5 @@ async function attempt(unlock: VaultUnlock, passphrase: string): Promise<void> {
 export function formatUnlockVault(report: UnlockVaultReport): string {
   return report.alreadyUnlocked
     ? 'The vault is already unlocked on this device.'
-    : "The vault is unlocked: this device keeps its keys, so it does not ask for the passphrase again.\nSyncing the vault's items is not available in this version yet.";
+    : 'The vault is unlocked: this device keeps its keys, so it does not ask for the passphrase again.\nRun `mosaic sync`.';
 }

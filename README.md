@@ -783,13 +783,48 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
 
 ## The CLI
 
+`mosaic` is the vault at a terminal, for people and for scripts and agents: what the app does, with every value an
+option and a `--json` result (FR-CL-02). Each release of the app attaches the CLI for Linux and Windows:
+
+| File                                    | Holds                                                                |
+| --------------------------------------- | -------------------------------------------------------------------- |
+| `mosaic-cli-<version>-linux-x64.tar.gz` | `mosaic` and the keychain's add-on `keyring.linux-x64-gnu.node`      |
+| `mosaic-cli-<version>-windows-x64.zip`  | `mosaic.exe` and the keychain's add-on `keyring.win32-x64-msvc.node` |
+
+Extract it into a folder of its own, keep the add-on beside the executable, and put that folder on your `PATH`:
+
+```bash
+mkdir -p ~/.local/lib/mosaic-cli
+tar -xzf mosaic-cli-<version>-linux-x64.tar.gz -C ~/.local/lib/mosaic-cli
+chmod +x ~/.local/lib/mosaic-cli/mosaic
+echo 'export PATH="$HOME/.local/lib/mosaic-cli:$PATH"' >> ~/.profile   # then open a new terminal
+mosaic init
+```
+
+On Windows, extract the zip into a folder such as `%LOCALAPPDATA%\Programs\mosaic-cli` and add that folder to your
+`Path`. `mosaic init` then asks where the data is kept and joins the vault (see below); `mosaic --help` lists every
+command, and `mosaic help <command> <subcommand>` gives one's options, its `--json` shape, its errors and examples.
+
+What the CLI leaves to the app, on purpose: creating a vault on a server account (the app shows the recovery key once
+and asks for it to be written down), approving a pairing and signing in with Google, which need a person at a screen
+(`mosaic device add` and `mosaic sign-in --google` do both at a terminal), drawing on a canvas (`mosaic drawing create`
+makes an empty drawing, `mosaic drawing export` draws one), and the device's own appearance (theme, writing mode, the
+roadmap's place). Renaming a device, setting up two-factor sign-in and showing the recovery key again are in neither
+the app nor the CLI. Not in either yet: syncing through OneDrive (UC-58) and plans and billing (UC-71 to UC-77). A
+known gap of the CLI: diagrams inside a quote or a list are drawn by the app but not found by `mosaic diagram`, which
+reads the note's top-level ` ```mermaid ` blocks.
+
 ```bash
 mosaic --version
 mosaic --help
 mosaic about --json
 mosaic sign-in --email ada@example.com
 mosaic sign-in --google
+mosaic register --invitation "https://<web host>/invitation?code=…"
+printf '%s\n' "$PASSWORD" | mosaic register --json --no-input --invitation "$CODE" --name Ada --email ada@example.com --password-stdin --accept-privacy-notice
 printf %s "$PASSWORD" | mosaic sign-in --json --no-input --email ada@example.com --password-stdin --code 123456
+mosaic sign-in --code 123456 --json
+mosaic sign-in --resend-code
 mosaic forgot-password --email ada@example.com
 mosaic reset-password --token 'https://<web host>/reset-password?token=…'
 mosaic session renew --json
@@ -800,6 +835,8 @@ printf %s "$PASSPHRASE" | mosaic vault unlock --json --no-input --passphrase-std
 printf %s "$PASSPHRASE" | mosaic init --keep folder --folder ~/Sync/Mosaic --passphrase-stdin --yes --no-input
 mosaic init --keep dropbox
 printf %s "$PASSPHRASE" | mosaic init --keep dropbox --dropbox-code "$CODE" --passphrase-stdin --yes --no-input
+mosaic init --keep folder --folder ~/Sync/Mosaic --pair-code ABCD-EFGH --name "Build agent" --json --no-input
+printf '%s\n%s\n' "$PASSWORD" "$PASSPHRASE" | mosaic init --keep server --email ada@example.com --password-stdin --passphrase-stdin --json --no-input
 mosaic dropbox connect
 mosaic dropbox connect --code "$CODE" --json --no-input
 mosaic dropbox disconnect
@@ -837,15 +874,24 @@ mosaic note pin Projects/Plan --json
 mosaic note unpin Projects/Plan
 mosaic note pinned
 mosaic note conflicts --json
+mosaic note list --folder Projects
+mosaic note show Projects/Idea --json
 mosaic drawing create Plan --folder Sketches --json
 mosaic drawing list
 mosaic drawing export Sketches/Plan --format png
 mosaic drawing export Sketches/Plan --format svg --output ~/plan.svg --json
+mosaic diagram list Projects/Plan
+mosaic diagram export Projects/Plan --format png
+mosaic diagram export Projects/Plan --number 2 --format mmd --output flow.mmd --json
 mosaic folder create Projects
 mosaic note move Idea Projects --json
 mosaic note rename Projects/Idea Plan
 mosaic folder rename Projects Work --json
 mosaic folder move Work Archive
+mosaic drawing rename Sketches/Plan Route
+mosaic drawing move Sketches/Route Archive --json
+mosaic attachment rename attachments/sketch.png floor.png
+mosaic attachment move attachments/floor.png Archive
 mosaic note delete Projects/Idea --json
 mosaic drawing delete Sketches/Plan
 mosaic attachment delete attachments/sketch.png
@@ -866,20 +912,22 @@ mosaic task create "Paint the hall" --project home --due 2026-12-12 --due-time 1
 mosaic task create "Plan the trip" --link Travel/Lisbon --subtask "Book flights" --subtask "Book a hotel"
 mosaic task list --project home
 mosaic task show 3f2a91c4
-mosaic task edit 3f2a --title "Paint the hall twice" --due 2026-12-13 --add-tag paint --json
-mosaic task edit 3f2a --project garden
-mosaic task subtask check 3f2a 1
-mosaic task subtask add 3f2a "Sand the walls" --at 1
-mosaic task move 3f2a --column Doing --to 1
-mosaic task done 3f2a
-mosaic task reopen 3f2a --json
-mosaic task repeat 3f2a --weekdays mon,wed
-mosaic task repeat 3f2a --stop
-mosaic task reschedule 3f2a 2026-12-10
+mosaic task edit 3f2a91c4 --title "Paint the hall twice" --due 2026-12-13 --add-tag paint --json
+mosaic task edit 3f2a91c4 --project garden
+mosaic task subtask check 3f2a91c4 1
+mosaic task subtask add 3f2a91c4 "Sand the walls" --at 1
+mosaic task move 3f2a91c4 --column Doing --to 1
+mosaic task done 3f2a91c4
+mosaic task reopen 3f2a91c4 --json
+mosaic task repeat 3f2a91c4 --weekdays mon,wed
+mosaic task repeat 3f2a91c4 --stop
+mosaic task reschedule 3f2a91c4 2026-12-10
 mosaic task from-line House/Plans 4 --project home
 mosaic issue create app --title "Fix the login" --label bug --due 2026-12-20
 mosaic issue create app --title "Sync conflicts" --draft --json
 mosaic issue show app#12
+mosaic issue list --project app --state all --json
+mosaic issue delete app#12
 mosaic issue edit app#12 --due 2026-12-20 --due-time 18:00 --add-label ui
 mosaic issue edit app#12 --project web --json
 mosaic issue subtask check app#12 1
@@ -888,8 +936,8 @@ mosaic issue reopen app#12 --json
 mosaic issue comment app#12 "I can take this."
 mosaic issue comment app#12 --body-file review.md --json
 mosaic issue comments app#12
-mosaic issue comment edit 7c1e "I can take it today."
-mosaic issue comment delete 7c1e --yes
+mosaic issue comment edit 7c1e05b8 "I can take it today."
+mosaic issue comment delete 7c1e05b8 --yes
 mosaic milestone list app
 mosaic milestone create app --title "Beta" --due 2027-01-15
 mosaic milestone edit app beta --title "Beta 1" --json
@@ -905,13 +953,13 @@ mosaic view type home "Due soon" table
 mosaic view rename home "Due soon" "This week"
 mosaic view delete home "This week"
 mosaic trash restore "Fix the login" --project web
-mosaic task delete 3f2a
+mosaic task delete 3f2a91c4
 mosaic today
 mosaic today --json
-mosaic today add 3f2a
-mosaic today remove 3f2a --json
+mosaic today add 3f2a91c4
+mosaic today remove 3f2a91c4 --json
 mosaic focus
-mosaic focus start 3f2a --yes --json
+mosaic focus start 3f2a91c4 --yes --json
 mosaic focus pause
 mosaic focus resume --json
 mosaic focus stop
@@ -928,9 +976,9 @@ mosaic calendar refresh Team --json
 mosaic calendar unsubscribe Team --yes --json
 mosaic event add Standup --start 2027-01-04T09:00 --end 2027-01-04T09:15 --remind 10m
 mosaic event add Gym --start 2027-01-04T18:00 --repeat weekly --on mon,wed --until 2027-03-01
-mosaic event edit 3f2a --occurrence 2027-01-11T09:00 --this --start 2027-01-11T10:00 --end 2027-01-11T10:15
-mosaic event delete 3f2a --occurrence 2027-01-11T09:00 --this
-mosaic event show 3f2a --json
+mosaic event edit 3f2a91c4 --occurrence 2027-01-11T09:00 --this --start 2027-01-11T10:00 --end 2027-01-11T10:15
+mosaic event delete 3f2a91c4 --occurrence 2027-01-11T09:00 --this
+mosaic event show 3f2a91c4 --json
 mosaic trash list
 mosaic trash restore Archive
 mosaic trash restore Projects/Idea.md --json
@@ -948,14 +996,32 @@ mosaic sign-out --json
 
 `mosaic sign-in` signs the CLI in as a full device: it asks for the password without echo, or reads it from
 standard input with `--password-stdin`, never from an argument. When the account asks for a second factor, it asks
-for the code at a terminal, or takes `--code` or `--recovery-code` on the same command. `--no-input`, or input that
-is not a terminal, makes any command fail naming the option that is missing instead of asking.
+for the code at a terminal, Enter alone emailing a new one, or takes `--code` or `--recovery-code` on the same command.
+Without a terminal (or with the password on standard input) and without either, the sign-in waits on this device for
+its code and exits 2 (`two-factor-code-needed`): its challenge is kept in the keychain or the key file, beside the
+device session, since each sign-in emails a new code and retires the one before. `mosaic sign-in --code <code>` or
+`--recovery-code <code>`, given alone, answers it, the emailed code included, and `mosaic sign-in --resend-code` emails
+a new code (`--json`: `{"resent":true}`). A wrong code leaves it to try again (exit 8, `two-factor-code-wrong`); one that
+expired or that a newer sign-in replaced exits 8 (`sign-in-ended`) and is removed: sign in again. It is removed too once
+answered, when a new sign-in starts, and at sign-out; its token is never printed. At a terminal nothing is kept.
+`--no-input`, or input that is not a terminal, makes any command fail naming the option that is missing instead of
+asking.
 
 `mosaic sign-in --google` signs in with Google instead: it prints the address of Google's sign-in page, and once
 you sign in there, the browser comes back to a port of this computer and the CLI goes on. `--invitation-code`
 registers with an invitation's code where Mosaic is invite-only. It needs you at a browser, so it fails under
 `--no-input` or without a terminal, and in a build without the Google desktop client (`VITE_GOOGLE_DESKTOP_CLIENT_ID`
 and `VITE_GOOGLE_DESKTOP_CLIENT_SECRET`).
+
+`mosaic register` registers with an invitation as the app does (UC-01) and signs the CLI in as the new account's
+first device: `--invitation` takes the invitation's code or the link of Heimdall's invitation email, which is
+checked first (one that cannot be used exits 8, `invitation-unusable`, before anything else is asked), then `--name`,
+`--email`, the password from standard input with `--password-stdin` and `--accept-privacy-notice` (the notice is at
+`/privacy` on Mosaic's web pages). At a terminal each value missing is asked, the password twice without echo; with
+`--no-input` a value missing exits 2 naming its option, before anything is sent. Fields the server refuses exit 8
+saying why (`registration-refused`), and an email that has an account already exits 8 (`already-registered`): sign in
+instead (`--json`: `{"accountId","deviceId","hasVault"}`). The new account has no vault: create it in the app, then
+join it with `mosaic vault unlock` or `mosaic init`.
 
 `mosaic forgot-password` asks the server to email a link to reset a forgotten password; it answers the same whether
 or not the address has an account (`--json`: `{"requested":true}`). `mosaic reset-password` sets the new password
@@ -1016,6 +1082,18 @@ connected exits 7 (`drive-signed-out`, `drive-not-connected`), a full Dropbox ex
 waiting in each case. A build without a Dropbox app key exits 3 (`dropbox-not-configured`); a code Dropbox does not
 accept exits 8 (`dropbox-sign-in-failed`).
 
+`mosaic init` then joins the vault kept there (UC-70 step 2, FR-CL-06), when this CLI is not one of its devices yet:
+with `--pair-code <code>`, the code another device shows (`--name` for this device's name), as the full or agent device
+that device adds; or with the vault passphrase as a full device, `--passphrase-stdin` through a folder or Dropbox, and
+through a server `--email` with the password and the passphrase on two lines of standard input (`--password-stdin
+--passphrase-stdin`; `--code` or `--recovery-code` when the account asks for a second factor). At a terminal with
+neither given it asks how (a pairing code, the passphrase, or later); with `--no-input` it joins nothing, answers
+`"joined":false`, and `next` names the commands that join (`mosaic pair`, `mosaic vault unlock`, `mosaic sign-in`). A
+way of joining given without a value it needs fails naming the option before anything is sent (exit 2). `--json`:
+`{"keeping","joined","next","paired"?,"signedIn"?,"unlocked"?,"recoveryKey"?,"url"?}`, each of `paired`, `signedIn`
+and `unlocked` as `mosaic pair`, `mosaic sign-in` and `mosaic vault unlock` answer it. A vault kept on this computer
+only has nothing to join: `--pair-code`, `--email` or `--password-stdin` with `--keep device` exits 2.
+
 `mosaic move` moves the vault (UC-55): `--keep server --server <url>` to a Mosaic server, `--keep folder --folder
 <path>` to an empty folder on this computer (UC-56), from this computer, the server or the folder it uses, or `--keep
 device` from that server or folder to this computer alone, and `--keep dropbox` to Dropbox (UC-57), connected first as
@@ -1070,7 +1148,7 @@ that is already signed in is refused: sign it out first. An unknown, expired, de
 under `--no-input` without `--code` it fails naming it.
 
 `mosaic device add` adds a device from a CLI that holds the vault's keys: `--kind full` (the default) or `--kind agent`
-with a `--project <projectId>` for each of its projects (none exist yet, so an agent device cannot be added). It prints
+with a `--project <projectId>` for each of its projects, as `mosaic project list --json` gives their ids. It prints
 the code to type on the new device, waits until a device asks, prints its name, platform, kind and security code, and
 asks `Approve this device? [y/N]`: approve only if the new device shows the same security code. Approving is always
 asked at a terminal: under `--no-input` or without a terminal it fails, and no option approves for you (`--json`:
@@ -1186,6 +1264,13 @@ on any device or by another app, are removed first and that uploaded. An unreach
 with a `sync-pending` warning, and the list as this device last synced it with a `notes-out-of-date` warning. An agent
 device cannot pin notes.
 
+`mosaic note list [--folder <folder>]` lists the vault folder's notes by path, those in a folder and its subfolders
+with `--folder`, after one sync (`--json`: `{"notes":[{"path","itemId","title"}]}`, `itemId` null for a file another
+app put there not synced yet); files and folders whose name starts with a period are left out. `mosaic note show
+<note>` prints a note's text as its file holds it, for reading or piping (`--json`: `{"itemId","path","title","text"}`;
+no such note exits 2, `note-not-found`). Unreachable, both answer from this device with a `notes-out-of-date` warning.
+An agent device cannot list or read notes.
+
 `mosaic drawing create <name>` makes an empty Excalidraw drawing, `<name>.excalidraw`, at the vault folder's top or in
 `--folder`, named as a note is (exit 2, `name-invalid`, when it cannot be), and syncs once (`--json`:
 `{"itemId","path","synced"}`). `mosaic drawing list` lists the vault's drawings by path after one sync (`--json`:
@@ -1202,17 +1287,30 @@ is never replaced without `--force` (exit 2, `output-exists`); a file that is no
 (`drawing-invalid`) and no drawing at that path exits 2 (`drawing-not-found`), writing nothing. An agent device cannot
 export drawings.
 
+`mosaic diagram list <note>` lists a note's Mermaid diagrams, its ` ```mermaid ` blocks, by number, after one sync
+(`--json`: `{"path","diagrams":[{"number","line","type"}]}`, `line` being its opening fence's and `type` its first
+word). `mosaic diagram export <note> [--number <n>] --format png|svg|mmd [--output <file>] [--force]` writes one on
+this computer (UC-27, FR-DG-07): `mmd` its source as the note holds it, which every Mermaid tool opens; `svg` and `png`
+its image as the app exports it, light, on its background, the PNG at twice its size with its text in the
+executable's own fonts, drawn inside the executable with nothing fetched. `--number` is needed when the note holds
+more than one; `--output` is the note's name, with the diagram's number when it holds several, and the format's
+extension in the working folder without it (`--json`: `{"path","number","format","output","bytes"}`). A diagram the
+renderer cannot draw exits 4 (`diagram-not-drawn`) with its reason; a note without that diagram exits 2
+(`diagram-not-found`), and a file already at the output without `--force` exits 2 (`output-exists`): nothing is written
+in each case. An agent device cannot read diagrams.
+
 `mosaic folder create <path>` makes an empty folder in the vault folder, its parents with it, and syncs once so every
 device has it (`--json`: `{"itemId","path","synced"}`). `mosaic note rename <note> <name>` and
 `mosaic note move <note> <folder>` rename a note in its folder or move it into another (`/` is the vault's top, a new
 folder is made); `mosaic folder rename <folder> <name>` and `mosaic folder move <folder> <to>` do the same for a
-folder and everything in it. Each is the same item under its new name, and every link and embed to what moved, in
+folder and everything in it, and `mosaic drawing rename|move <drawing> …` and `mosaic attachment rename|move <file> …`
+for a drawing (`.excalidraw` added to a new name without it) and a file added to notes (its new name taken whole). Each is the same item under its new name, and every link and embed to what moved, in
 every note, is rewritten to follow it, only its link text changing; then it syncs once (`--json`:
 `{"kind","from","to","moved":[{"from","to"}],"updated","links","synced"}`, `updated` being the notes whose links
 changed). A name that cannot be used or is taken there exits 2 (`name-invalid`, `folder-name-invalid`), as do a folder
 moved into itself or a folder inside it (`folder-into-itself`) and a path that is not there (`note-not-found`,
-`entry-not-found`). An unreachable server leaves the change waiting with a `sync-pending` warning. An agent device
-cannot organize notes.
+`drawing-not-found`, `entry-not-found`). An unreachable server leaves the change waiting with a `sync-pending` warning.
+An agent device cannot organize notes.
 
 `mosaic note conflicts` lists, after one sync, the notes, drawings and files that have conflict copies beside them
 (UC-16): when two devices changed the same lines of a note, or the same drawing or file, the device that merged kept
@@ -1335,8 +1433,8 @@ project it creates a task instead and says so (AF-06, `"created":"task"`). Refus
 so is a project not there (`project-not-found`). An agent device creates issues in its projects, and links no notes.
 
 `mosaic issue show <issue>`, `mosaic issue edit <issue>` and `mosaic issue subtask ...` show and change an issue as the
-app does (UC-62). `<issue>` is its reference, `app#12`, the project key in any case, or its id or the start of it that
-no other issue shares, as a draft is given, which has no number yet; one no issue has exits 2 (`issue-not-found`,
+app does (UC-62). `<issue>` is its reference, `app#12`, the project key in any case, or its id or at least its first 8
+characters that no other issue shares, as a draft is given, which has no number yet; one no issue has exits 2 (`issue-not-found`,
 `issue-ambiguous`), and so does a task's id. A reference addresses the issue numbered so in that project now: an issue
 moved away is no longer `app#12`. Each syncs once first, then once more to upload the change. `mosaic issue show` prints
 it as `task show` does a task, its labels as labels (`--json`: `{"issue","focusSessions"}`). `mosaic issue edit <issue>`
@@ -1357,6 +1455,15 @@ project's open milestones, by its title, ignoring case, or its id; a closed one 
 `--project`, the issue leaves its milestone behind, unless `--milestone` gives one of the new project's. `mosaic issue
 show` prints `Milestone Beta`, `(closed)` after a closed one, and every task's JSON gains `"milestone":{"id","title",
 "closed"}|null`.
+
+`mosaic issue list [--project <key>] [--state open|closed|all]` lists the issues of every issue project, or of one,
+open ones by default, after one sync: each with its reference (a draft with the start of its id), its column, its due
+date and its title (`--json`: `{"issues":[...]}`, each as `issue show` gives it). A normal project exits 2
+(`issue-project-not-issue`) and one not there `project-not-found`; unreachable, it lists them as this device last
+synced them with a `projects-out-of-date` warning. `mosaic issue delete <issue>` moves an issue to the Trash, where
+`mosaic trash restore` brings it back, and syncs once (`--json`: `{"issue","trashedAt","synced"}`); unreachable, it
+uploads at the next sync. An agent device lists its projects' issues only, and cannot delete them (exit 8,
+`agent-device-refused`).
 
 `mosaic issue close <issue> [--not-planned]` closes an issue, as completed or as not planned, at the end of its board's
 last column; on a closed issue it changes the reason, where it is (UC-63). `mosaic issue reopen <issue>` reopens it, at
@@ -1379,7 +1486,7 @@ characters of id, device, `(agent device)` for an agent's, time, when it was edi
 comment` takes it, the same text leaving it as it is (`--json`: `{"comment","changed","synced"}`), and `mosaic issue
 comment delete <comment>` deletes it for good, asking at a terminal first, and needing `--yes` with `--no-input` or
 without a terminal (exit 2 naming it); its text stays in the issue's history (`--json`: `{"comment","synced"}`, the
-comment as it was). `<comment>` is its id or the start of it no other comment shares (`comment-not-found`,
+comment as it was). `<comment>` is its id or at least its first 8 characters no other comment shares (`comment-not-found`,
 `comment-ambiguous`: exit 2). Writing reports `{"issue","comment","synced"}`. Each syncs once first and once after; an
 empty comment exits 2 (`comment-body-required`), and so does one over 65,536 characters (`comment-body-too-long`).
 Unreachable, the change waits on this device with a `sync-pending` warning. An agent device comments on its projects'
@@ -1395,7 +1502,7 @@ open). `mosaic milestone create <project> --title <title> [--description <markdo
 for none) or `--description-file`, and `--due` or `--no-due`; nothing given exits 2. `mosaic milestone close` and
 `mosaic milestone reopen` close and reopen it, whatever its issues, which stay as they are. Each syncs once first and
 once after (`--json`: `{"milestone","action":"created"|"edited"|"closed"|"reopened","changed","synced"}`).
-`<milestone>` is its title, in any case, or its id or the start of it (`milestone-not-found`, `milestone-ambiguous`:
+`<milestone>` is its title, in any case, or its id or at least its first 8 characters (`milestone-not-found`, `milestone-ambiguous`:
 exit 2); `<project>` is an issue project's key (`project-not-found`, `milestone-project-not-issue`: exit 2). A title
 empty, over 200 characters or another milestone's in the project ignoring case exits 2 (`milestone-title-required`,
 `milestone-title-too-long`, `milestone-title-taken`), and so does a date that is not `YYYY-MM-DD`
@@ -1427,7 +1534,7 @@ a board's under each of its columns, a table's as a table of its fields, a roadm
 others apart (the app draws its timeline; a roadmap ignores its grouping, as it does its sorting), each under its group
 when grouped (`--json`: `{"view","groups":[{"name","workItems"}],"undated","fields",
 "count"}`, each work item as `mosaic task list --json` gives it). `mosaic view delete <project> <view>` deletes it, its
-work items staying (`--json`: `{"view","deletedAt","synced"}`). `<view>` is its name, in any case, or its id or the
+work items staying (`--json`: `{"view","deletedAt","synced"}`). `<view>` is its name, in any case, or its id or at least its
 start of it (`view-not-found`, `view-ambiguous`: exit 2). A name empty, over 50 characters or another view's of the
 project ignoring case exits 2 (`view-name-required`, `view-name-too-long`, `view-name-taken`), and so do a type there is
 not (`view-type-invalid`), a 21st view (`view-limit-reached`), deleting the last one (`view-minimum-reached`), a filter
@@ -1437,7 +1544,7 @@ with a `sync-pending` warning. An agent device lists, shows, adds, renames, rety
 its `delete` is refused naming the rule (exit 8, `agent-device-refused`).
 
 `mosaic task show <task>`, `mosaic task edit <task>`, `mosaic task subtask ...` and `mosaic task delete <task>` change a
-task as the app does (UC-33). `<task>` is its id, or the start of it that no other task shares, in any case: `mosaic
+task as the app does (UC-33). `<task>` is its id, or at least its first 8 characters that no other task shares, in any case: `mosaic
 task list` shows the first 8 characters of each first on its line, and `--json` the whole id. A start no task has
 exits 2 (`task-not-found`), and so does one several share (`task-ambiguous`). Each syncs once first, so the task is
 the one every device left, then once more to upload the change. `mosaic task show <task>` prints the task with every
@@ -1599,7 +1706,7 @@ reads it, then saves the subscription, the first unused color by default, and sy
 `{"subscription":{"id","name","color","fetched","refreshedAt","outOfDate","failure"},"synced"}`). `mosaic calendar
 subscriptions [--show-address]` lists them after one sync (`--json`: `{"subscriptions":[…]}`); the private address is
 printed only with `--show-address`, never in a warning or an error. `mosaic calendar refresh [<subscription>]` fetches
-them all again, or the one given by name, id or the start of it (`--json`: `{"refreshed":[{"subscription","error"}]}`,
+them all again, or the one given by name, id or at least its first 8 characters (`--json`: `{"refreshed":[{"subscription","error"}]}`,
 the error `{"code","message"}` or null); one that fails keeps its events, with a `calendar-subscription-out-of-date`
 warning, and the one given that fails exits with its error. An empty or long name, a color not of the palette, an
 address that is not http(s) and an unknown subscription exit 2; an address that cannot be reached or does not answer in
@@ -1623,7 +1730,7 @@ agent device is refused (`agent-device-refused`, exit 8).
 `--repeat daily|weekly|monthly|yearly|none` with `--every <n>`, `--on mon,wed` (weekly; its own day by default) and
 `--until <date>` or `--count <n>` (up to 999). `mosaic event edit <event>` changes the flags given, and `--title`;
 `mosaic event delete <event>` moves the event to the Trash, its reminders with it; `mosaic event show <event>` prints it.
-An event is given by its id or the start of it. With `--occurrence <start>`, its original start as `mosaic calendar
+An event is given by its id or at least its first 8 characters. With `--occurrence <start>`, its original start as `mosaic calendar
 --json` gives it, its day or its local time, `edit` and `delete` take `--this` for that occurrence alone (changed on its
 own, or skipped) or `--series` for the whole series, moved as the occurrence's times given move it; `show` prints the
 occurrence. Each syncs once first and once after (`--json`: `{"event":{"id","title","allDay","start","end","place",
@@ -1723,6 +1830,27 @@ account finds its session ended at its next contact, and removes its session, it
 `--json`, before or after the command, makes every answer machine-readable: the result as JSON on stdout and exit
 status 0, or `{"error":{"code","message"}}` on stderr and a non-zero status. Warnings go to stderr, so stdout holds the
 result alone.
+
+Every command's help, `mosaic <command> --help` or `mosaic help <command> [<subcommand>…]`, gives examples, the shape
+of its `--json` result, and the error's. A read (a list, `show`, `today`, `calendar`, `account`, the history) syncs
+once first; when the server, the folder or Dropbox cannot be reached, it answers from this device's data all the same,
+exit 0, with a warning on stderr (`projects-out-of-date`, `notes-out-of-date`, …) and `"outOfDate":true` in its
+`--json` result, `false` when the sync finished (UC-70 AF-05). The wait for the remote is the usual one: 15 seconds a
+request.
+
+An agent device works in the projects it was given only: naming another project, by its key or in an issue's
+reference, is refused naming that rule (`agent-device-refused`, exit 8), with no word of whether that project exists,
+and so is any command only a full device runs (notes, drawings, the calendar, Pomodoro, the Trash, the vault's
+passphrase, devices and keys).
+
+An item is given by its id, whole or by at least its first 8 characters, in any case (FR-CL-05): a task, an issue (or
+its reference, `app#12`), a comment, a milestone, a view, an event, a subscribed calendar, a change in the history, a
+Trash entry, a device, and a note, drawing, attachment or folder besides its path. A shorter start is refused naming
+the rule (`id-prefix-too-short`, exit 2). A text that names more than one item, by a path, a name or the start of an
+id, is refused listing each one on a line of its own, with `--json`
+`{"error":{"code","message","matches":[{"id","kind","title"}]}}` (exit 2, `<kind>-ambiguous`, `entry-ambiguous` for
+the vault's files and folders): so is a path naming one item and the start of an id naming another, while the path
+and the id of the same item name it.
 
 | Exit status | Meaning                                                                                                         |
 | ----------- | --------------------------------------------------------------------------------------------------------------- |

@@ -153,8 +153,6 @@ export function formatPair(report: PairReport): string {
     report.deviceKind === 'Full'
       ? "as a full device. It holds the vault's keys, so it does not ask for the passphrase."
       : `as an agent device with the keys of ${String(report.contentKeyIds.length)} projects.`;
-  if (report.accountId === null) {
-    return `Paired: this device is ${report.deviceId} in the vault synced through this folder, ${as}\nRun \`mosaic sync\`.`;
-  }
-  return `Paired: this device is ${report.deviceId} in account ${report.accountId}, ${as}\nSyncing the vault's items is not available in this version yet.`;
+  const where = report.accountId === null ? 'the vault synced through this folder' : `account ${report.accountId}`;
+  return `Paired: this device is ${report.deviceId} in ${where}, ${as}\nRun \`mosaic sync\`.`;
 }

@@ -100,7 +100,11 @@ export interface SignedIn {
 /** Heimdall asked for a second factor (UC-02 AF-01): the challenge to answer, and how it can be answered. */
 export interface TwoFactorChallenge {
   kind: 'challenge';
-  /** A secret for the length of the sign-in: kept in memory only, never stored or logged. */
+  /**
+   * A secret for the length of the sign-in, never printed or logged: kept in memory only, except by a CLI signing in
+   * without a terminal, which keeps it in secure storage until the challenge is answered or ends (PendingChallengeStore,
+   * the owner's decision of 2026-12-14).
+   */
   challengeToken: string;
   methods: TwoFactorMethod[];
 }

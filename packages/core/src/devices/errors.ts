@@ -1,4 +1,5 @@
 import { MosaicError } from '../errors';
+import { AmbiguousIdError, type IdMatch } from '../id-prefix';
 
 /** The device to remove is the one asking (UC-14 AF-01): it signs out instead (UC-06). */
 export class CurrentDeviceRemovalError extends MosaicError {
@@ -13,6 +14,17 @@ export class CurrentDeviceRemovalError extends MosaicError {
 export class DeviceNotFoundError extends MosaicError {
   constructor() {
     super('device-not-found', 'This account has no such device. It may have been removed already.');
+  }
+}
+
+/** The start of an id given is the start of more than one device's (FR-CL-05): they are listed. */
+export class DeviceAmbiguousError extends AmbiguousIdError {
+  constructor(given: string, matches: readonly IdMatch[]) {
+    super(
+      'device-ambiguous',
+      `${String(matches.length)} devices have an id starting with “${given}”: give more of it.`,
+      matches,
+    );
   }
 }
 

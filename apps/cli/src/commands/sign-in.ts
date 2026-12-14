@@ -1,7 +1,9 @@
 import {
+  ChallengeExpiredError,
   DeviceSessionStore,
   loadOrCreateDeviceKeys,
   MosaicError,
+  PendingChallengeStore,
   randomToken,
   SignInRefusedError,
   TwoFactorCodeWrongError,
@@ -26,6 +28,8 @@ export interface SignInOptions {
   google?: boolean;
   /** The invitation's code, to register with Google where the server is invite-only. */
   invitationCode?: string;
+  /** Email a new code for the sign-in waiting for one (UC-02 AF-01). */
+  resendCode?: boolean;
   /** False with --no-input: never ask (FR-CL-10). */
   input: boolean;
 }
@@ -36,6 +40,11 @@ export interface SignInReport {
   deviceId: string;
   /** Whether the account has a vault: to unlock (UC-10) when it has, to create (UC-09) when not. */
   hasVault: boolean;
+}
+
+/** `mosaic sign-in --resend-code --json`'s shape: a new code was asked for; nothing secret is in it. */
+export interface CodeResentReport {
+  resent: true;
 }
 
 /** How many codes a person may type at one challenge before the command gives up. */
@@ -52,6 +61,46 @@ class SignInFieldsRefusedError extends MosaicError {
 
 function refusedFields(error: unknown): unknown {
   return error instanceof SignInRefusedError ? new SignInFieldsRefusedError(error) : error;
+}
+
+/**
+ * A challenge with no code to answer it and no terminal to ask for one, exit 2. `mosaic sign-in` keeps the challenge
+ * for the next command (PendingChallengeStore, the owner's decision of 2026-12-14), as each sign-in emails a new code
+ * and retires the one before: `mosaic sign-in --code` answers it, `--resend-code` emails a new code. A command that
+ * signs in on its way (`mosaic move`) keeps nothing: it takes the authenticator app's code or a recovery code, or
+ * `mosaic sign-in` first. The token is never in the message.
+ */
+class TwoFactorCodeNeededError extends MosaicError {
+  constructor(challenge: TwoFactorChallenge, kept: boolean) {
+    const byApp = challenge.methods.includes('App');
+    const byEmail = challenge.methods.includes('Email');
+    let message: string;
+    if (kept) {
+      const code = byApp
+        ? `the code from your authenticator app${byEmail ? ' or the one just emailed to you' : ''}`
+        : 'the code just emailed to you';
+      message =
+        'This account asks for a second factor, and this sign-in waits for it on this device: run ' +
+        `\`mosaic sign-in --code <code>\` with ${code}, or \`--recovery-code <code>\`.` +
+        (byEmail ? ' `mosaic sign-in --resend-code` emails a new code.' : '');
+    } else {
+      message =
+        `This account asks for a second factor: pass ${byApp ? '--code with the code from your authenticator app, or ' : ''}` +
+        '--recovery-code. For an emailed code, sign in first with `mosaic sign-in`, which waits for it, then run this again.';
+    }
+    super('two-factor-code-needed', message);
+  }
+}
+
+/** The challenge kept between commands has expired, or a newer sign-in replaced it (UC-02 AF-05): sign in again. */
+class SignInEndedError extends MosaicError {
+  constructor(cause: unknown) {
+    super(
+      'sign-in-ended',
+      'This sign-in has expired, or a newer sign-in replaced it: sign in again with `mosaic sign-in --email <email>`.',
+      { cause },
+    );
+  }
 }
 
 /** An app or email code is read without the spaces it is often shown with; anything not digits is a recovery code. */
@@ -72,6 +121,7 @@ export async function answerChallenge(
   options: SignInOptions,
   ask: ((question: string) => Promise<string>) | null,
   warn: Warn,
+  keep?: (challenge: TwoFactorChallenge) => Promise<void>,
 ): Promise<SignedIn> {
   const given = options.code ?? options.recoveryCode;
   if (given !== undefined) {
@@ -79,10 +129,8 @@ export async function answerChallenge(
     return accounts.verifyTwoFactor({ challengeToken: challenge.challengeToken, ...answer, device });
   }
   if (ask === null) {
-    // There is no challenge kept between commands: the code comes with the same command.
-    throw new UsageError(
-      'This account asks for a second factor: pass --code with the code from your authenticator app or email, or --recovery-code.',
-    );
+    await keep?.(challenge);
+    throw new TwoFactorCodeNeededError(challenge, keep !== undefined);
   }
   const byEmail = challenge.methods.includes('Email');
   const question = byEmail
@@ -181,9 +229,29 @@ async function signInWithGoogle(
  * challenge is answered on the same command: a code given with --code or --recovery-code, or typed at the terminal.
  * The password is asked without echo, or read from standard input; it is never an argument and never kept.
  */
-export async function signIn(services: Services, options: SignInOptions, warn: Warn): Promise<SignInReport> {
+export async function signIn(
+  services: Services,
+  options: SignInOptions & { resendCode: true },
+  warn: Warn,
+): Promise<CodeResentReport>;
+export async function signIn(services: Services, options: SignInOptions, warn: Warn): Promise<SignInReport>;
+export async function signIn(
+  services: Services,
+  options: SignInOptions,
+  warn: Warn,
+): Promise<SignInReport | CodeResentReport>;
+export async function signIn(
+  services: Services,
+  options: SignInOptions,
+  warn: Warn,
+): Promise<SignInReport | CodeResentReport> {
   if (options.code !== undefined && options.recoveryCode !== undefined) {
     throw new UsageError('Pass --code or --recovery-code, not both.');
+  }
+  const answering = options.code !== undefined || options.recoveryCode !== undefined;
+  const signingIn = options.email !== undefined || options.passwordStdin === true || options.google === true;
+  if (options.resendCode === true && (answering || signingIn)) {
+    throw new UsageError('Pass --resend-code alone: it emails a new code for the sign-in waiting for one.');
   }
   if (options.invitationCode !== undefined && options.google !== true) {
     throw new UsageError('Pass --invitation-code with --google.');
@@ -199,6 +267,12 @@ export async function signIn(services: Services, options: SignInOptions, warn: W
   }
   // Secrets need somewhere to go before anything is asked: without it, nothing is.
   const storage = requireSecureStorage(await services.chooseSecureStorage(warn));
+  const kept = new PendingChallengeStore(storage);
+  if (options.resendCode === true || (answering && !signingIn && (await kept.load()) !== null)) {
+    return continueSignIn(services, services.accounts(), storage, kept, options);
+  }
+  // A new sign-in: a challenge kept from an earlier one is spent by it.
+  await kept.clear();
   const { terminal } = services;
   const ask = options.input && terminal.interactive ? terminal.ask.bind(terminal) : null;
 
@@ -225,10 +299,59 @@ export async function signIn(services: Services, options: SignInOptions, warn: W
     // Standard input is spent once the password came from it: a code has to come with the command.
     const askCode = options.passwordStdin === true ? null : ask;
     const signedIn =
-      result.kind === 'challenge' ? await answerChallenge(accounts, result, device, options, askCode, warn) : result;
+      result.kind === 'challenge'
+        ? await answerChallenge(accounts, result, device, options, askCode, warn, (challenge) => kept.save(challenge))
+        : result;
     return await signedInReport(storage, signedIn);
   } catch (error) {
     throw refusedFields(error);
+  }
+}
+
+/** The refusals that leave a kept challenge to try again: a wrong code, and a server that could not be reached. */
+const KEEPS_THE_CHALLENGE = new Set(['two-factor-code-wrong', 'remote-unavailable', 'remote-timeout', 'usage']);
+
+/**
+ * The sign-in a challenge kept by an earlier `mosaic sign-in` waits for (UC-02 AF-01, the owner's decision of
+ * 2026-12-14): --code or --recovery-code answers it, which signs the device in and spends it; --resend-code emails a
+ * new code for it. A wrong code, or a server out of reach, leaves it to try again; a challenge the server says has
+ * expired or was replaced by a newer sign-in, or refuses otherwise, is removed, and the sign-in starts again.
+ */
+async function continueSignIn(
+  services: Services,
+  accounts: SignInAccounts,
+  storage: SecureStorage,
+  kept: PendingChallengeStore,
+  options: SignInOptions,
+): Promise<SignInReport | CodeResentReport> {
+  const challenge = await kept.load();
+  if (challenge === null) {
+    throw new UsageError('No sign-in is waiting for a code: sign in with `mosaic sign-in --email <email>` first.');
+  }
+  try {
+    if (options.resendCode === true) {
+      if (!challenge.methods.includes('Email')) {
+        throw new UsageError(
+          "This sign-in's second factor is not emailed: answer it with --code and the code from your authenticator app, or --recovery-code.",
+        );
+      }
+      await accounts.resendTwoFactorCode(challenge.challengeToken);
+      return { resent: true };
+    }
+    const device = cliDevice(services, await loadOrCreateDeviceKeys(storage));
+    const answer =
+      options.code === undefined
+        ? { recoveryCode: (options.recoveryCode ?? '').trim() }
+        : { code: options.code.replace(/\s+/gu, '') };
+    const signedIn = await accounts.verifyTwoFactor({ challengeToken: challenge.challengeToken, ...answer, device });
+    await kept.clear();
+    return await signedInReport(storage, signedIn);
+  } catch (error) {
+    if (error instanceof MosaicError && KEEPS_THE_CHALLENGE.has(error.code)) {
+      throw error;
+    }
+    await kept.clear();
+    throw error instanceof ChallengeExpiredError ? new SignInEndedError(error) : refusedFields(error);
   }
 }
 
@@ -236,7 +359,10 @@ export async function signIn(services: Services, options: SignInOptions, warn: W
  * The sign-in for people. A vault is created in the app, which shows the recovery key once and asks for it to be
  * written down (UC-09), never here: the CLI joins a vault that exists with its passphrase (FR-CL-06, UC-70, UC-10).
  */
-export function formatSignIn(report: SignInReport): string {
+export function formatSignIn(report: SignInReport | CodeResentReport): string {
+  if ('resent' in report) {
+    return 'If this sign-in is still waiting for a code, a new one is on its way to your email: answer it with `mosaic sign-in --code <code>`.';
+  }
   const next = report.hasVault
     ? 'This account has a vault: unlock it on this device with `mosaic vault unlock`.'
     : 'This account has no vault yet: create it in the Mosaic app, then join it from here with `mosaic vault unlock`.';

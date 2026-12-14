@@ -1,4 +1,6 @@
 import {
+  DeviceAmbiguousError,
+  matchingIds,
   AGENT_CANNOT_UNDO,
   HISTORY_PAGE,
   HistoryChangedSinceError,
@@ -288,15 +290,17 @@ export async function deviceHistory(
         named.push(id);
       }
     }
-    const matching = named.length > 0 ? named : seen.filter((id) => id.toLowerCase().startsWith(wanted));
+    const matching = named.length > 0 ? named : matchingIds(seen, options.device, (id) => id);
     const [deviceId] = matching;
     if (wanted === '' || deviceId === undefined) {
       throw new HistoryDeviceNotFoundError();
     }
     if (matching.length > 1) {
-      throw new UsageError(
-        `${String(matching.length)} devices are named or have an id starting with "${options.device.trim()}": give more of its id.`,
-      );
+      const matches = [];
+      for (const id of matching) {
+        matches.push({ id, kind: 'device', title: (await opened.engine.deviceOf(id)).name });
+      }
+      throw new DeviceAmbiguousError(options.device.trim(), matches);
     }
     const page = await review.deviceChanges(deviceId, { limit });
     const device = page.entries[0]?.device ?? {

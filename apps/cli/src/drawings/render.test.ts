@@ -1,10 +1,12 @@
 import { inflateSync } from 'node:zlib';
 
 import type { DrawingScene } from '@mosaic/core';
+import { DIAGRAM_COLORS, renderMermaidImage } from '@mosaic/core/diagrams';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { packageDrawingAssets } from '../../scripts/drawing-assets';
-import { renderDrawing } from './render';
+import { diagramForResvg } from './rasterize';
+import { renderDiagram, renderDrawing } from './render';
 
 // Excalidraw and resvg as the executable runs them, under jsdom, with the fonts it holds: slower than the other tests.
 vi.setConfig({ testTimeout: 60_000 });
@@ -186,5 +188,57 @@ describe('renderDrawing (UC-27, FR-DG-08)', () => {
     expect(network).not.toHaveBeenCalled();
     expect(svg).not.toMatch(/<iframe|<foreignObject/u);
     expect(svg).toContain('https://example.com/page');
+  });
+});
+
+describe('renderDiagram (UC-27, FR-DG-07, UC-70)', () => {
+  const FLOWCHART = 'flowchart LR\n  A[Start] --> B{Ready?}\n  B -->|yes| C[Done]\n';
+
+  it('given a Mermaid diagram, when exported as SVG, then it is the SVG the app exports, light', async () => {
+    // Act
+    const drawn = await renderDiagram(FLOWCHART, 'svg', packageDrawingAssets());
+
+    // Assert
+    const app = renderMermaidImage(FLOWCHART, 'light');
+    expect('svg' in app && 'image' in drawn ? decoder.decode(drawn.image) : null).toBe('svg' in app ? app.svg : '');
+  });
+
+  it('given a Mermaid diagram, when exported as PNG, then it is a PNG at twice the SVG size with the diagram drawn', async () => {
+    // Arrange
+    const app = renderMermaidImage(FLOWCHART, 'light');
+
+    // Act
+    const drawn = await renderDiagram(FLOWCHART, 'png', packageDrawingAssets());
+
+    // Assert
+    const png = 'image' in drawn ? drawn.image : new Uint8Array();
+    expect([...png.subarray(0, 8)]).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const { width, height } = 'svg' in app ? app : { width: 0, height: 0 };
+    expect(pngSize(png)).toEqual({ width: Math.ceil(width * 2), height: Math.ceil(height * 2) });
+    expect(pixelVariety(png)).toBeGreaterThan(16);
+  });
+
+  it('given text that is no diagram, when exported, then it answers why, as the app shows it, and draws nothing', async () => {
+    // Act
+    const drawn = await renderDiagram('flowchart LR\n  A -->', 'png', packageDrawingAssets());
+
+    // Assert
+    const app = renderMermaidImage('flowchart LR\n  A -->', 'light');
+    expect(drawn).toEqual({ error: 'error' in app ? app.error : '' });
+  });
+
+  it("given a diagram's SVG, when made ready for resvg, then its colors are the light theme's, written out, and its text is in the font given", () => {
+    // Arrange
+    const app = renderMermaidImage(FLOWCHART, 'light');
+
+    // Act
+    const ready = diagramForResvg('svg' in app ? app.svg : '', 'Liberation Sans', 'Cascadia Code');
+
+    // Assert
+    expect(ready).not.toContain('var(');
+    expect(ready).toContain(`fill="${DIAGRAM_COLORS.light.fg}"`);
+    expect(ready).toContain(`stroke="${DIAGRAM_COLORS.light.line}"`);
+    expect(ready).toMatch(/font-family:'Liberation Sans'/u);
+    expect(ready).not.toContain('system-ui');
   });
 });

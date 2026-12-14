@@ -243,6 +243,13 @@ export interface VaultDrawing {
 }
 
 /** A note opened for writing (UC-19): its path, its item (null for a file another app wrote) and its file. */
+/** A note of the vault folder, as the notes are listed: its path, its item (null before the index has it) and title. */
+export interface VaultNote {
+  path: string;
+  itemId: string | null;
+  title: string;
+}
+
 export interface OpenedNote {
   path: string;
   itemId: string | null;
@@ -932,6 +939,17 @@ export class Notes {
   }
 
   /** The vault's drawings (FR-CL-02), hidden files left out, by path, each with its item. */
+  /** The vault folder's notes, by path, each with its item and its title, its name without `.md` (FR-CL-02). */
+  async notes(): Promise<VaultNote[]> {
+    const vault = await this.options.vault();
+    const index = new Map((await (await this.options.items()).files()).map((file) => [file.path, file.itemId]));
+    return (await vault.list())
+      .map((entry) => entry.path)
+      .filter((path) => isNotePath(path) && isShownPath(path))
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+      .map((path) => ({ path, itemId: index.get(path) ?? null, title: noteTitle(path) }));
+  }
+
   async drawings(): Promise<VaultDrawing[]> {
     const vault = await this.options.vault();
     const index = new Map((await (await this.options.items()).files()).map((file) => [file.path, file.itemId]));

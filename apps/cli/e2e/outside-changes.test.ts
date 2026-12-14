@@ -144,7 +144,7 @@ describe('outside changes (UC-17)', () => {
     // Assert
     expect(trash.exitCode).toBe(0);
     expect(warningsOf(trash.stderr).map((line) => line.warning.code)).toEqual(['vault-folder-unavailable']);
-    expect(JSON.parse(trash.stdout)).toEqual({ entries: [] });
+    expect(JSON.parse(trash.stdout)).toEqual({ entries: [], outOfDate: false });
     expect(created.exitCode).toBe(4);
     expect(JSON.parse(created.stderr.trim().split('\n').pop() ?? '')).toMatchObject({
       error: { code: 'vault-folder-gone' },

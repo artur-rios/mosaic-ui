@@ -1,4 +1,5 @@
 import { MosaicError } from '../errors';
+import { AmbiguousIdError, type IdMatch } from '../id-prefix';
 import { byPosition } from './board-columns';
 import { numberedProjectName, sameProjectName } from './project-names';
 import { VIEW_TYPES, type ProjectKind, type ViewType } from './project-records';
@@ -111,9 +112,13 @@ export class ViewNotFoundError extends MosaicError {
 }
 
 /** The start of an id given is the start of more than one view's. */
-export class ViewAmbiguousError extends MosaicError {
-  constructor(given: string, count: number) {
-    super('view-ambiguous', `${String(count)} views have an id starting with “${given}”: give more of it.`);
+export class ViewAmbiguousError extends AmbiguousIdError {
+  constructor(given: string, matches: readonly IdMatch[]) {
+    super(
+      'view-ambiguous',
+      `${String(matches.length)} views have an id starting with “${given}”: give more of it.`,
+      matches,
+    );
   }
 }
 

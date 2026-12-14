@@ -1,8 +1,9 @@
 import type { DrawingScene } from '@mosaic/core';
+import { renderMermaidImage } from '@mosaic/core/diagrams';
 
 import { openBrowser } from './browser';
-import type { DrawingAssets, ImageFormat } from './drawing-assets';
-import { rasterize } from './rasterize';
+import type { DiagramImage, DrawingAssets, ImageFormat } from './drawing-assets';
+import { rasterize, rasterizeDiagram } from './rasterize';
 
 // `mosaic drawing export`'s images (UC-27, FR-DG-08), loaded by that command alone: Excalidraw draws the scene as an
 // SVG, as the app's export does, with the fonts it uses inlined; resvg draws that SVG as a PNG at twice its size. This
@@ -49,4 +50,16 @@ export async function renderDrawing(
 ): Promise<Uint8Array> {
   const svg = await drawingSvg(scene, assets);
   return format === 'svg' ? new TextEncoder().encode(svg) : rasterize(svg, openBrowser().fontFaces, assets);
+}
+
+/**
+ * A Mermaid diagram's text as an image in `format` (UC-27, FR-DG-07): drawn by Pele, as the app draws it, light, on its
+ * background; an SVG's UTF-8, or a PNG at twice its size. Text that is no diagram answers why, as the app shows it.
+ */
+export async function renderDiagram(text: string, format: ImageFormat, assets: DrawingAssets): Promise<DiagramImage> {
+  const drawn = renderMermaidImage(text, 'light');
+  if ('error' in drawn) {
+    return { error: drawn.error };
+  }
+  return { image: format === 'svg' ? new TextEncoder().encode(drawn.svg) : await rasterizeDiagram(drawn.svg, assets) };
 }

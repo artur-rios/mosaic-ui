@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { AgentDeviceRefusedError } from '../accounts/errors';
 import { MemoryRemote } from '../testing/memory-remote';
 import type { AccountDevice, DeviceList } from './devices';
-import { CurrentDeviceRemovalError, DeviceNotFoundError } from './errors';
+import { CurrentDeviceRemovalError, DeviceAmbiguousError, DeviceNotFoundError } from './errors';
 import { deferredKeyReplacement, type KeyReplacement } from './key-replacement';
 import { DeviceManagement } from './manage-devices';
 
@@ -141,6 +141,32 @@ describe('DeviceManagement', () => {
     expect(found.device.name).toBe('Device phone');
     expect(found.list.devices).toHaveLength(2);
     await expect(missing).rejects.toBeInstanceOf(DeviceNotFoundError);
+  });
+
+  it('given devices whose ids share their first 8 characters, when one is looked up by the start of its id, then 8 characters name one, a start two share lists both, and fewer name the rule (FR-CL-05)', async () => {
+    // Arrange
+    const { management } = managing([
+      device('abcd0000-0001-4000-8000-000000000000', { current: true, name: 'Laptop' }),
+      device('abcd0000-0002-4000-8000-000000000000', { name: 'Phone' }),
+      device('ef123456-0003-4000-8000-000000000000', { name: 'Build box' }),
+    ]);
+
+    // Act
+    const one = await management.find('EF123456');
+    const shared = management.find('abcd0000');
+    const short = management.find('ef12');
+
+    // Assert
+    expect(one.device.name).toBe('Build box');
+    await expect(shared).rejects.toBeInstanceOf(DeviceAmbiguousError);
+    await expect(shared).rejects.toMatchObject({
+      code: 'device-ambiguous',
+      matches: [
+        { id: 'abcd0000-0001-4000-8000-000000000000', kind: 'device', title: 'Laptop' },
+        { id: 'abcd0000-0002-4000-8000-000000000000', kind: 'device', title: 'Phone' },
+      ],
+    });
+    await expect(short).rejects.toMatchObject({ code: 'id-prefix-too-short' });
   });
 
   it('given a key replacement that replaces the keys, when a device is removed, then the removal says so', async () => {

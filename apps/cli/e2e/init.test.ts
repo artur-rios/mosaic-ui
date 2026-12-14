@@ -57,7 +57,7 @@ describe('mosaic init (UC-54)', () => {
     const synced = await cli.run(['sync', '--json']);
 
     // Assert
-    expect(init).toMatchObject({ exitCode: 0, stdout: '{"keeping":{"kind":"device"},"next":[]}\n' });
+    expect(init).toMatchObject({ exitCode: 0, stdout: '{"keeping":{"kind":"device"},"joined":true,"next":[]}\n' });
     expect(JSON.parse(await readFile(join(cli.dataDir, 'keeping.json'), 'utf8'))).toEqual({ kind: 'device' });
     expect(task.exitCode).toBe(0);
     // Nothing is said of a sync: there is none (only the key file's warning, without a keychain in CI's container).

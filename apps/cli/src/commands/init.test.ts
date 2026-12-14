@@ -1,5 +1,9 @@
 import {
   DeviceSessionStore,
+  SessionEndedError,
+  VaultCreation,
+  type SignIn,
+  type SignInResult,
   LocalDeviceStore,
   randomKey,
   VaultKeyStore,
@@ -7,7 +11,7 @@ import {
   type RecordStore,
   type ServerCheck,
 } from '@mosaic/core';
-import { createMemoryRecordStore, MemorySecureStorage, MemoryVaultStore } from '@mosaic/core/testing';
+import { createMemoryRecordStore, MemoryRemote, MemorySecureStorage, MemoryVaultStore } from '@mosaic/core/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { exitCodeFor } from '../output';
@@ -95,7 +99,7 @@ describe('mosaic init (UC-54)', () => {
     const report = await init(services, { keep: 'device', input: false }, warn);
 
     // Assert
-    expect(report).toEqual({ keeping: { kind: 'device' }, next: [] });
+    expect(report).toEqual({ keeping: { kind: 'device' }, joined: true, next: [] });
     expect(kept).toEqual([{ kind: 'device' }]);
     expect(await new VaultKeyStore(storage).load()).not.toBeNull();
     expect(await new LocalDeviceStore(storage).load()).toMatch(/^[0-9a-f-]{36}$/u);
@@ -115,6 +119,7 @@ describe('mosaic init (UC-54)', () => {
     expect(checkServer).toHaveBeenCalledWith('https://mosaic.example.org');
     expect(report).toEqual({
       keeping: { kind: 'server', url: 'https://mosaic.example.org' },
+      joined: false,
       next: ['mosaic sign-in', 'mosaic pair'],
     });
     expect(kept).toEqual([{ kind: 'server', url: 'https://mosaic.example.org' }]);
@@ -274,7 +279,7 @@ describe('mosaic init (UC-54)', () => {
     const report = await init(services, { keep: 'server', input: false }, warn);
 
     // Assert
-    expect(report).toEqual({ keeping: { kind: 'server', url: HOSTED }, next: [] });
+    expect(report).toEqual({ keeping: { kind: 'server', url: HOSTED }, joined: true, next: [] });
     expect(formatInit(report)).toBe(
       `Mosaic keeps your data through the Mosaic server at ${HOSTED}.\nThis CLI is signed in there already.`,
     );
@@ -315,9 +320,25 @@ describe('mosaic init (UC-54)', () => {
     expect(await new LocalDeviceStore(storage).load()).toBe(id);
   });
 
+  it('given a vault joined with its passphrase through a server, when formatted, then says where and that it joined, naming nothing next', () => {
+    // Act
+    const text = formatInit({
+      keeping: { kind: 'server', url: HOSTED },
+      joined: true,
+      next: [],
+      signedIn: { accountId: 'a', deviceId: 'd', hasVault: true },
+      unlocked: { unlocked: true, alreadyUnlocked: false },
+    });
+
+    // Assert
+    expect(text).toBe(
+      `Mosaic keeps your data through the Mosaic server at ${HOSTED}.\nJoined the vault with its passphrase: this CLI holds its keys as a full device.`,
+    );
+  });
+
   it('given the device-only answer, when formatted, then says it does not sync', () => {
     // Act + Assert
-    expect(formatInit({ keeping: { kind: 'device' }, next: [] })).toBe(
+    expect(formatInit({ keeping: { kind: 'device' }, joined: true, next: [] })).toBe(
       'Mosaic keeps your data on this computer only: it does not sync. The vault is ready, with its Inbox.',
     );
   });
@@ -332,4 +353,95 @@ describe('mosaic init (UC-54)', () => {
     );
     expect(exitCodeFor(error.code)).toBe(9);
   });
+});
+
+describe('mosaic init --keep server joining the vault (UC-70 step 2, FR-CL-06)', () => {
+  const PASSPHRASE = 'a long and quiet river';
+
+  /** A server whose account has a vault made elsewhere, and a fresh CLI keeping through it, `stdin` its input. */
+  async function serverWithVault(stdin: string) {
+    const remote = new MemoryRemote();
+    const elsewhere = new VaultKeyStore(new MemorySecureStorage());
+    const creation = new VaultCreation({
+      remote: () => remote,
+      keys: () => Promise.resolve(elsewhere),
+      limits: { opsLimit: 1, memLimit: 8192 },
+    });
+    await (await creation.prepare(PASSPHRASE, PASSPHRASE)).store();
+    const signedIn = vi.fn<(signIn: SignIn) => Promise<SignInResult>>(() =>
+      Promise.resolve({
+        kind: 'signed-in',
+        hasVault: true,
+        session: {
+          accountId: 'account',
+          deviceId: 'device',
+          accessToken: 'access',
+          accessTokenExpiresAt: '2999-01-01T00:00:00Z',
+          renewalToken: 'renewal',
+          renewalTokenExpiresAt: '2999-01-01T00:00:00Z',
+        },
+      }),
+    );
+    const cli = await freshCli({
+      overrides: {
+        accounts: () => ({
+          signIn: signedIn,
+          verifyTwoFactor: () => Promise.reject(new Error('A code was sent.')),
+          resendTwoFactorCode: () => Promise.reject(new Error('A code was resent.')),
+          signInWithGoogle: () => Promise.reject(new Error('Google was used.')),
+        }),
+        sessions: () => ({ renewSession: () => Promise.reject(new SessionEndedError()) }),
+        vaultRemote: () => remote,
+        terminal: {
+          interactive: false,
+          ask: () => Promise.reject(new Error('Asked.')),
+          readStdin: () => Promise.resolve(stdin),
+        },
+      },
+    });
+    return { ...cli, signedIn, created: await elsewhere.load() };
+  }
+
+  it('given the email, the password and the passphrase on two lines of standard input, when init keeps the server with --no-input, then it signs in and joins as a full device', async () => {
+    // Arrange
+    const { services, storage, signedIn, created } = await serverWithVault(`the password\n${PASSPHRASE}\n`);
+
+    // Act
+    const report = await init(
+      services,
+      { keep: 'server', email: 'ada@example.com', passwordStdin: true, passphraseStdin: true, input: false },
+      warn,
+    );
+
+    // Assert
+    expect(report).toEqual({
+      keeping: { kind: 'server', url: HOSTED },
+      joined: true,
+      next: [],
+      signedIn: { accountId: 'account', deviceId: 'device', hasVault: true },
+      unlocked: { unlocked: true, alreadyUnlocked: false },
+    });
+    expect(signedIn.mock.calls[0]?.[0]).toMatchObject({ email: 'ada@example.com', password: 'the password' });
+    expect((await new VaultKeyStore(storage).load())?.vaultKey).toEqual(created?.vaultKey);
+  });
+
+  it.each([
+    [{ passphraseStdin: true }, '--email, --password-stdin'],
+    [{ email: 'ada@example.com', passwordStdin: true }, '--passphrase-stdin'],
+  ])(
+    'given %j with --no-input, when init keeps the server, then it fails naming %s before signing in',
+    async (given, named) => {
+      // Arrange
+      const { services, signedIn } = await serverWithVault('');
+
+      // Act
+      const error = await init(services, { keep: 'server', input: false, ...given }, warn).catch(
+        (caught: unknown) => caught,
+      );
+
+      // Assert
+      expect(error).toMatchObject({ code: 'usage', message: expect.stringContaining(named) as string });
+      expect(signedIn).not.toHaveBeenCalled();
+    },
+  );
 });

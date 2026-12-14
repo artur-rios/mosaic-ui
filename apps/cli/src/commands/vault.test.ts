@@ -387,5 +387,6 @@ describe('formatUnlockVault', () => {
 
     // Assert
     expect(text).toContain(said);
+    expect(text).not.toContain('not available');
   });
 });

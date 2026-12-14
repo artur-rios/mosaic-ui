@@ -134,6 +134,7 @@ test('given an empty app folder, when one CLI makes the vault there and another 
   expect(await dropboxPaths(account)).toContain('/vault/envelopes');
   expect(JSON.parse(joined.stdout)).toEqual({
     keeping: { kind: 'dropbox' },
+    joined: false,
     next: ['mosaic vault unlock', 'mosaic pair'],
   });
   expect(unlocked.exitCode, unlocked.stderr).toBe(0);

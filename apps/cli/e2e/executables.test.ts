@@ -60,7 +60,7 @@ describe('the bundles (UC-27, NFR-19)', () => {
     },
   );
 
-  it("given the CLI's bundle, when read, then it holds none of the renderer: the other commands start without it", async () => {
+  it("given the CLI's bundle, when read, then it holds none of the renderer, Pele included: the other commands start without it", async () => {
     // Act
     const code = await readFile(join(dist, 'mosaic.cjs'), 'utf8');
 
@@ -68,5 +68,15 @@ describe('the bundles (UC-27, NFR-19)', () => {
     expect(code).not.toContain('ASSETS_FALLBACK_URL');
     expect(code).not.toContain('class JSDOM');
     expect(code).not.toContain('new Resvg(');
+    expect(code).not.toContain('aria-roledescription');
+  });
+
+  it('given the renderer bundle, when read, then it holds Pele, which draws the Mermaid diagrams (UC-27, UC-70)', async () => {
+    // Act
+    const code = await readFile(join(dist, 'drawing-export.cjs'), 'utf8');
+
+    // Assert
+    expect(code).toContain('aria-roledescription');
+    expect(code).toContain('exports.renderDiagram');
   });
 });

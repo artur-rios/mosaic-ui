@@ -111,7 +111,7 @@ test('given a note and a folder deleted on one CLI, when another lists the Trash
     folders: ['Work'],
     synced: true,
   });
-  expect(JSON.parse(empty.stdout)).toEqual({ entries: [] });
+  expect(JSON.parse(empty.stdout)).toEqual({ entries: [], outOfDate: false });
   for (const cli of [one, two]) {
     expect(await filesIn(cli.vault)).toEqual(['Plan.md', 'Work/Deep/Later.md', 'Work/Idea.md']);
     expect(await filesIn(cli.trash)).toEqual([]);

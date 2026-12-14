@@ -51,7 +51,8 @@ export function fencedBlocks(text: string): Range[] {
   let offset = 0;
   for (const line of text.split('\n')) {
     const end = offset + line.length;
-    const fence = FENCE.exec(line);
+    // A Windows line break's carriage return is not part of the fence's line.
+    const fence = FENCE.exec(line.endsWith('\r') ? line.slice(0, -1) : line);
     if (open === null) {
       const marker = fence?.[1];
       if (marker !== undefined && !(marker.startsWith('`') && (fence?.[2] ?? '').includes('`'))) {

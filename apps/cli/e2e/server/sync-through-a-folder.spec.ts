@@ -74,6 +74,7 @@ test('given an empty folder, when one CLI makes the vault there and another join
   expect(init.recoveryKey).toMatch(/\S{20,}/u);
   expect(JSON.parse(joined.stdout)).toEqual({
     keeping: { kind: 'folder', path: remote },
+    joined: false,
     next: ['mosaic vault unlock', 'mosaic pair'],
   });
   expect(unlocked.exitCode, unlocked.stderr).toBe(0);

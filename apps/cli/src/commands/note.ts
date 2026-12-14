@@ -9,7 +9,9 @@ import {
   isDrawingPath,
   NoteIndex,
   MosaicError,
+  mermaidBlocks,
   NoteDocument,
+  noteTitle,
   noteForLink,
   parseDrawing,
   Notes,
@@ -36,10 +38,11 @@ import {
   type VaultStore,
 } from '@mosaic/core';
 
-import type { ImageFormat } from '../drawings/drawing-assets';
+import { IMAGE_FORMATS, type ImageFormat } from '../drawings/drawing-assets';
 import { describeError, UsageError } from '../output';
 import type { Services } from '../services';
 import { openSync } from './sync';
+import { pathOrId, type VaultEntryItem } from './vault-entry';
 
 type Warn = (code: string, message: string) => void;
 
@@ -422,6 +425,62 @@ export async function createDrawing(
   }
 }
 
+/** `mosaic note list --json`'s shape (FR-CL-02, UC-70): the vault's notes by path. */
+export interface NotesReport {
+  notes: { path: string; itemId: string | null; title: string }[];
+}
+
+/**
+ * `mosaic note list` (FR-CL-02, UC-70): the vault's notes by path, each with its item and title, those in --folder and
+ * its subfolders only when given, after one sync; unreachable, as this device holds them, a warning saying so. An agent
+ * device keeps no personal notes: it is refused.
+ */
+export function listNotes(services: Services, warn: Warn, options: { folder?: string }): Promise<NotesReport> {
+  const folder = (options.folder ?? '')
+    .replace(/\\/gu, '/')
+    .replace(/^\/+|\/+$/gu, '')
+    .toLowerCase();
+  return readingNotes(services, warn, 'read notes', async (notes) => ({
+    notes: (await notes.notes()).filter((note) => folder === '' || note.path.toLowerCase().startsWith(`${folder}/`)),
+  }));
+}
+
+export function formatNotes(report: NotesReport): string {
+  return report.notes.length === 0
+    ? 'No notes: create one with `mosaic note create <name>`.'
+    : report.notes.map((note) => note.path).join('\n');
+}
+
+/** `mosaic note show --json`'s shape (FR-CL-02, UC-70): the note's text as its file holds it. */
+export interface NoteShownReport {
+  itemId: string | null;
+  path: string;
+  title: string;
+  text: string;
+}
+
+/**
+ * `mosaic note show` (FR-CL-02, UC-70): the text of the note `<note>` names, by its path, `.md` and the case optional,
+ * or its id, after one sync; unreachable, as this device holds it, a warning saying so. An agent device keeps no
+ * personal notes: it is refused.
+ */
+export function showNote(services: Services, warn: Warn, options: { note: string }): Promise<NoteShownReport> {
+  return readingNotes(services, warn, 'read notes', async (notes, vault, items) => {
+    const opened = await notes.open(await findNote(vault, options.note, items));
+    return {
+      itemId: opened.itemId ?? (await items.itemAt(opened.path)),
+      path: opened.path,
+      title: noteTitle(opened.path),
+      text: opened.document.text,
+    };
+  });
+}
+
+/** The note's text, its one line break at the end left to the terminal. */
+export function formatNoteShown(report: NoteShownReport): string {
+  return report.text.replace(/\r?\n$/u, '');
+}
+
 /** `mosaic drawing list` (FR-CL-02: drawings are listed): the vault's drawings by path, after one sync. Agents refused. */
 export async function listDrawings(services: Services, warn: Warn): Promise<DrawingsReport> {
   const { engine, items, storage, folder, close } = await openSync(services, warn, 'sync drawings', { scan: true });
@@ -450,8 +509,7 @@ export async function exportDrawing(
   try {
     await requireVault(storage, 'export drawings');
     await pulled(engine, warn);
-    const drawings = (await notesOver(folder, NO_SAVE, items).drawings()).map((drawing) => drawing.path);
-    const path = findDrawing(drawings, options.drawing);
+    const path = await findDrawing(await notesOver(folder, NO_SAVE, items).drawings(), options.drawing);
     const scene = parseDrawing(await folder.vault.read(path));
     const image = await services.drawingImages.render(scene, options.format);
     const name = (path.split('/').at(-1) ?? path).replace(/\.excalidraw$/iu, '');
@@ -464,8 +522,159 @@ export async function exportDrawing(
   }
 }
 
-/** The drawing `given` names among `drawings`: its exact path, else the one that matches it in any case, `.excalidraw` optional. */
-function findDrawing(drawings: string[], given: string): string {
+/** The formats a Mermaid diagram exports to: its image, or its source as it is (`.mmd`). */
+export const DIAGRAM_FORMATS = [...IMAGE_FORMATS, 'mmd'] as const;
+export type DiagramFormat = (typeof DIAGRAM_FORMATS)[number];
+
+/** `mosaic diagram list --json`'s shape (UC-70): a note's Mermaid diagrams, in order. */
+export interface DiagramsReport {
+  path: string;
+  /** Each diagram's number, the line of its opening fence, and its type, the first word of its text. */
+  diagrams: { number: number; line: number; type: string }[];
+}
+
+/** `mosaic diagram export --json`'s shape (UC-70): the bytes are never in it. */
+export interface DiagramExportedReport {
+  path: string;
+  number: number;
+  format: DiagramFormat;
+  /** Where the file was written on this computer: its full path. */
+  output: string;
+  bytes: number;
+}
+
+export interface ExportDiagramOptions {
+  /** The note: its path, `.md` and the case optional, or its id. */
+  note: string;
+  /** Which of its diagrams, from 1; needed when it has more than one. */
+  number?: string;
+  format: string;
+  /** Where to write the file, relative to the working folder; the note's name, its number and the format by default. */
+  output?: string;
+  force: boolean;
+}
+
+/** No Mermaid diagram of the note has the number given, or it has none. */
+export class DiagramNotFoundError extends MosaicError {
+  constructor(message: string) {
+    super('diagram-not-found', message);
+  }
+}
+
+/** A diagram whose text the renderer cannot draw (UC-27 AF-01): nothing is exported. */
+export class DiagramNotDrawnError extends MosaicError {
+  constructor(message: string) {
+    super('diagram-not-drawn', message);
+  }
+}
+
+function diagramType(text: string): string {
+  const first = text.split('\n').find((line) => line.trim() !== '' && !line.trim().startsWith('%%')) ?? '';
+  return first.trim().split(/\s/u, 1)[0] ?? '';
+}
+
+/**
+ * `mosaic diagram list` (UC-70, FR-CL-02): a note's Mermaid diagrams, its ```mermaid blocks as the app draws them, by
+ * number, after one sync. An agent device keeps no personal notes: it is refused.
+ */
+export function listDiagrams(services: Services, warn: Warn, options: { note: string }): Promise<DiagramsReport> {
+  return readingNotes(services, warn, 'read notes', async (notes, vault, items) => {
+    const opened = await notes.open(await findNote(vault, options.note, items));
+    return {
+      path: opened.path,
+      diagrams: mermaidBlocks(opened.document.text).map(({ number, line, text }) => ({
+        number,
+        line,
+        type: diagramType(text),
+      })),
+    };
+  });
+}
+
+export function formatDiagrams(report: DiagramsReport): string {
+  return report.diagrams.length === 0
+    ? `${report.path} has no Mermaid diagram.`
+    : report.diagrams.map((each) => `${String(each.number)}  line ${String(each.line)}  ${each.type}`).join('\n');
+}
+
+/**
+ * `mosaic diagram export` (UC-27, FR-DG-07, UC-70): one of a note's Mermaid diagrams as a file on this computer, after one
+ * sync: its source as it is (`mmd`), or its image as the app's export draws it, light (`svg`, or `png` at twice its
+ * size), drawn inside the executable. A diagram the renderer cannot draw is not exported (AF-01, exit 4), and a file
+ * already at the output is replaced only with --force: in both cases nothing is written. An agent device keeps no
+ * personal notes: it is refused.
+ */
+export function exportDiagram(
+  services: Services,
+  warn: Warn,
+  options: ExportDiagramOptions,
+): Promise<DiagramExportedReport> {
+  const format = DIAGRAM_FORMATS.find((each) => each === options.format.trim().toLowerCase());
+  if (format === undefined) {
+    return Promise.reject(new UsageError('--format is png, svg or mmd.'));
+  }
+  const wanted = options.number === undefined ? null : Number(options.number);
+  if (wanted !== null && (!Number.isInteger(wanted) || wanted < 1)) {
+    return Promise.reject(
+      new UsageError('--number is a whole number from 1: `mosaic diagram list <note>` lists them.'),
+    );
+  }
+  return readingNotes(services, warn, 'export diagrams', async (notes, vault, items) => {
+    const opened = await notes.open(await findNote(vault, options.note, items));
+    const blocks = mermaidBlocks(opened.document.text);
+    if (blocks.length === 0) {
+      throw new DiagramNotFoundError(`${opened.path} has no Mermaid diagram.`);
+    }
+    const held = `${opened.path} holds ${plural(blocks.length, 'Mermaid diagram')}`;
+    if (wanted === null && blocks.length > 1) {
+      throw new DiagramNotFoundError(
+        `${held}: pass --number 1 to ${String(blocks.length)} (\`mosaic diagram list\` lists them).`,
+      );
+    }
+    const block = blocks[(wanted ?? 1) - 1];
+    if (block === undefined) {
+      throw new DiagramNotFoundError(`${held}: there is no diagram ${String(wanted)}.`);
+    }
+    let bytes: Uint8Array;
+    if (format === 'mmd') {
+      bytes = new TextEncoder().encode(block.text);
+    } else {
+      const drawn = await services.diagramImages.render(block.text, format);
+      if ('error' in drawn) {
+        throw new DiagramNotDrawnError(
+          `Diagram ${String(block.number)} of ${opened.path} cannot be drawn, so it cannot be exported: ${drawn.error}`,
+        );
+      }
+      bytes = drawn.image;
+    }
+    const name = noteTitle(opened.path);
+    const fallback = `${name}${blocks.length > 1 ? ` ${String(block.number)}` : ''}.${format}`;
+    const output = await services.outputFiles.write(options.output ?? fallback, bytes, { force: options.force });
+    return { path: opened.path, number: block.number, format, output, bytes: bytes.length };
+  });
+}
+
+export function formatDiagramExported(report: DiagramExportedReport): string {
+  return `Exported diagram ${String(report.number)} of ${report.path} as ${report.output} (${plural(report.bytes, 'byte')}).`;
+}
+
+/**
+ * The drawing `given` names among `drawings`: its exact path, else the one that matches it in any case, `.excalidraw`
+ * optional; or its id, whole or by at least its first 8 characters (FR-CL-05).
+ */
+function findDrawing(drawings: readonly { path: string; itemId: string | null }[], given: string): Promise<string> {
+  const items = drawings.flatMap(({ path, itemId }) => (itemId === null ? [] : [{ path, itemId }]));
+  return pathOrId(given, items, 'drawing', () =>
+    Promise.resolve(
+      drawingAt(
+        drawings.map((drawing) => drawing.path),
+        given,
+      ),
+    ),
+  );
+}
+
+function drawingAt(drawings: string[], given: string): string {
   const wanted = given.replace(/\\/gu, '/').replace(/^\/+/u, '');
   const withExtension = /\.excalidraw$/iu.test(wanted) ? wanted : `${wanted}.excalidraw`;
   if (drawings.includes(withExtension)) {
@@ -483,8 +692,21 @@ function findDrawing(drawings: string[], given: string): string {
   );
 }
 
-/** The note `given` names: its exact path, else the one path that matches it in any case, `.md` optional. */
-export async function findNote(vault: VaultStore, given: string): Promise<string> {
+/** The vault's files that are items, each with its path: what a note, drawing or attachment is found among by its id. */
+export interface VaultFiles {
+  files(): Promise<VaultEntryItem[]>;
+}
+
+/**
+ * The note `given` names: its exact path, else the one path that matches it in any case, `.md` optional; or its id,
+ * whole or by at least its first 8 characters (FR-CL-05).
+ */
+export async function findNote(vault: VaultStore, given: string, items: VaultFiles): Promise<string> {
+  const notes = (await items.files()).filter((file) => /\.md$/iu.test(file.path));
+  return pathOrId(given, notes, 'note', () => noteAt(vault, given));
+}
+
+async function noteAt(vault: VaultStore, given: string): Promise<string> {
   const wanted = given.replace(/\\/gu, '/').replace(/^\/+/u, '');
   const withExtension = /\.md$/iu.test(wanted) ? wanted : `${wanted}.md`;
   const notes = (await vault.list()).map((entry) => entry.path).filter((path) => /\.md$/iu.test(path));
@@ -527,7 +749,7 @@ export async function editNote(services: Services, warn: Warn, options: EditNote
   const { engine, items, storage, folder, close } = await openSync(services, warn, 'sync notes', { scan: true });
   try {
     await requireVault(storage, 'edit notes');
-    const path = await findNote(folder.vault, options.note);
+    const path = await findNote(folder.vault, options.note, items);
     const notes = notesOver(folder, engine, items);
     const opened = await notes.open(path);
     const given =
@@ -581,7 +803,7 @@ export async function attachToNote(
   });
   try {
     await requireVault(storage, 'add files to notes');
-    const note = await findNote(folder.vault, options.note);
+    const note = await findNote(folder.vault, options.note, items);
     const name = options.file.replace(/\\/gu, '/').split('/').pop() ?? '';
     const content = await services.noteInput.readFile(options.file);
     const itemLimit = await accountItemLimit(services, storage, sessions, folder);
@@ -678,13 +900,13 @@ async function organizing<T, R>(
   services: Services,
   warn: Warn,
   action: string,
-  work: (notes: Notes, vault: VaultStore) => Promise<T>,
+  work: (notes: Notes, vault: VaultStore, items: RecordStoreSyncItems) => Promise<T>,
   report: (result: T, engine: SyncEngine) => Promise<R>,
 ): Promise<R> {
   const { engine, items, storage, folder, close } = await openSync(services, warn, 'sync notes', { scan: true });
   try {
     await requireVault(storage, action);
-    return await report(await work(notesOver(folder, engine, items), folder.vault), engine);
+    return await report(await work(notesOver(folder, engine, items), folder.vault, items), engine);
   } finally {
     close();
   }
@@ -695,10 +917,17 @@ function organizedReport(
   services: Services,
   warn: Warn,
   action: string,
-  work: (notes: Notes, vault: VaultStore) => Promise<OrganizeResult>,
+  work: (notes: Notes, vault: VaultStore, items: RecordStoreSyncItems) => Promise<OrganizeResult>,
 ): Promise<OrganizedReport> {
   return organizing(services, warn, action, work, async (result, engine) => {
-    const subject = result.kind === 'folder' ? 'folder' : 'note';
+    const subject =
+      result.kind === 'folder'
+        ? 'folder'
+        : result.kind === 'note'
+          ? 'note'
+          : isDrawingPath(result.to)
+            ? 'drawing'
+            : 'file';
     const done = folderOf(result.from) === folderOf(result.to) ? 'renamed' : 'moved';
     return {
       kind: result.kind,
@@ -716,8 +945,15 @@ function folderOf(path: string): string {
   return path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
 }
 
-/** The folder `given` names, spelled as the vault spells it: one that is a file, or nothing, is not found. */
-async function findFolder(notes: Notes, given: string): Promise<string> {
+/**
+ * The folder `given` names, spelled as the vault spells it, or by its id, whole or by at least its first 8 characters
+ * (FR-CL-05): one that is a file, or nothing, is not found.
+ */
+async function findFolder(notes: Notes, given: string, items: RecordStoreSyncItems): Promise<string> {
+  return pathOrId(given, await items.folders(), 'folder', () => folderAt(notes, given));
+}
+
+async function folderAt(notes: Notes, given: string): Promise<string> {
   const entry = await notes.entry(given).catch((error: unknown) => {
     throw error instanceof EntryNotFoundError
       ? new EntryNotFoundError(`No folder in the vault folder is at “${given}”.`)
@@ -752,8 +988,8 @@ export function renameNote(
   warn: Warn,
   options: { note: string; name: string },
 ): Promise<OrganizedReport> {
-  return organizedReport(services, warn, 'rename notes', async (notes, vault) =>
-    notes.rename(await findNote(vault, options.note), options.name),
+  return organizedReport(services, warn, 'rename notes', async (notes, vault, items) =>
+    notes.rename(await findNote(vault, options.note, items), options.name),
   );
 }
 
@@ -763,8 +999,56 @@ export function moveNote(
   warn: Warn,
   options: { note: string; folder: string },
 ): Promise<OrganizedReport> {
-  return organizedReport(services, warn, 'move notes', async (notes, vault) =>
-    notes.move(await findNote(vault, options.note), options.folder),
+  return organizedReport(services, warn, 'move notes', async (notes, vault, items) =>
+    notes.move(await findNote(vault, options.note, items), options.folder),
+  );
+}
+
+/**
+ * `mosaic drawing rename` (UC-20, FR-CL-02): a drawing's new name in its folder, `.excalidraw` added when missing, the
+ * same item renamed; every embed of it in the notes follows. Then one sync.
+ */
+export function renameDrawing(
+  services: Services,
+  warn: Warn,
+  options: { drawing: string; name: string },
+): Promise<OrganizedReport> {
+  const name = /\.excalidraw$/iu.test(options.name.trim()) ? options.name : `${options.name.trim()}.excalidraw`;
+  return organizedReport(services, warn, 'rename drawings', async (notes) =>
+    notes.rename(await findDrawing(await notes.drawings(), options.drawing), name),
+  );
+}
+
+/** `mosaic drawing move` (UC-20, FR-CL-02): a drawing into another folder (`/`: the vault's top); its embeds follow. */
+export function moveDrawing(
+  services: Services,
+  warn: Warn,
+  options: { drawing: string; folder: string },
+): Promise<OrganizedReport> {
+  return organizedReport(services, warn, 'move drawings', async (notes) =>
+    notes.move(await findDrawing(await notes.drawings(), options.drawing), options.folder),
+  );
+}
+
+/** `mosaic attachment rename` (UC-20, FR-CL-02): a file added to notes renamed, its new name taken whole; links follow. */
+export function renameAttachment(
+  services: Services,
+  warn: Warn,
+  options: { file: string; name: string },
+): Promise<OrganizedReport> {
+  return organizedReport(services, warn, 'rename attachments', async (notes, _vault, items) =>
+    notes.rename(await findAttachment(notes, options.file, items), options.name),
+  );
+}
+
+/** `mosaic attachment move` (UC-20, FR-CL-02): a file added to notes into another folder; the links to it follow. */
+export function moveAttachment(
+  services: Services,
+  warn: Warn,
+  options: { file: string; folder: string },
+): Promise<OrganizedReport> {
+  return organizedReport(services, warn, 'move attachments', async (notes, _vault, items) =>
+    notes.move(await findAttachment(notes, options.file, items), options.folder),
   );
 }
 
@@ -774,8 +1058,8 @@ export function renameFolder(
   warn: Warn,
   options: { folder: string; name: string },
 ): Promise<OrganizedReport> {
-  return organizedReport(services, warn, 'rename folders', async (notes) =>
-    notes.rename(await findFolder(notes, options.folder), options.name),
+  return organizedReport(services, warn, 'rename folders', async (notes, _vault, items) =>
+    notes.rename(await findFolder(notes, options.folder, items), options.name),
   );
 }
 
@@ -785,8 +1069,8 @@ export function moveFolder(
   warn: Warn,
   options: { folder: string; to: string },
 ): Promise<OrganizedReport> {
-  return organizedReport(services, warn, 'move folders', async (notes) =>
-    notes.move(await findFolder(notes, options.folder), options.to),
+  return organizedReport(services, warn, 'move folders', async (notes, _vault, items) =>
+    notes.move(await findFolder(notes, options.folder, items), options.to),
   );
 }
 
@@ -798,13 +1082,13 @@ function deletedReport(
   services: Services,
   warn: Warn,
   action: string,
-  find: (notes: Notes, vault: VaultStore) => Promise<string>,
+  find: (notes: Notes, vault: VaultStore, items: RecordStoreSyncItems) => Promise<string>,
 ): Promise<DeletedReport> {
   return organizing(
     services,
     warn,
     action,
-    async (notes, vault) => notes.trash(await find(notes, vault)),
+    async (notes, vault, items) => notes.trash(await find(notes, vault, items)),
     async (result, engine) => ({
       kind: result.kind,
       path: result.path,
@@ -817,8 +1101,16 @@ function deletedReport(
   );
 }
 
-/** The attachment `given` names: a file of the vault that is neither a note nor a drawing, its path in any case. */
-async function findAttachment(notes: Notes, given: string): Promise<string> {
+/**
+ * The attachment `given` names: a file of the vault that is neither a note nor a drawing, its path in any case, or its
+ * id, whole or by at least its first 8 characters (FR-CL-05).
+ */
+async function findAttachment(notes: Notes, given: string, items: VaultFiles): Promise<string> {
+  const attachments = (await items.files()).filter((file) => !/\.md$/iu.test(file.path) && !isDrawingPath(file.path));
+  return pathOrId(given, attachments, 'attachment', () => attachmentAt(notes, given));
+}
+
+async function attachmentAt(notes: Notes, given: string): Promise<string> {
   const notFound = new EntryNotFoundError(`No attachment in the vault folder is at “${given}”.`);
   const entry = await notes.entry(given).catch((error: unknown) => {
     throw error instanceof EntryNotFoundError ? notFound : error;
@@ -838,27 +1130,28 @@ async function findAttachment(notes: Notes, given: string): Promise<string> {
  * Trash area, its pin released; links to it stay as written and lead nowhere. No confirmation: the Trash is the undo.
  */
 export function deleteNote(services: Services, warn: Warn, options: { note: string }): Promise<DeletedReport> {
-  return deletedReport(services, warn, 'delete notes', (_notes, vault) => findNote(vault, options.note));
+  return deletedReport(services, warn, 'delete notes', (_notes, vault, items) => findNote(vault, options.note, items));
 }
 
 /** `mosaic drawing delete` (UC-50): a drawing to the Trash, by its path, `.excalidraw` and the case optional. */
 export function deleteDrawing(services: Services, warn: Warn, options: { drawing: string }): Promise<DeletedReport> {
   return deletedReport(services, warn, 'delete drawings', async (notes) =>
-    findDrawing(
-      (await notes.drawings()).map((drawing) => drawing.path),
-      options.drawing,
-    ),
+    findDrawing(await notes.drawings(), options.drawing),
   );
 }
 
 /** `mosaic attachment delete` (UC-50): a file added to notes (an image, a PDF, any other file) to the Trash. */
 export function deleteAttachment(services: Services, warn: Warn, options: { file: string }): Promise<DeletedReport> {
-  return deletedReport(services, warn, 'delete attachments', (notes) => findAttachment(notes, options.file));
+  return deletedReport(services, warn, 'delete attachments', (notes, _vault, items) =>
+    findAttachment(notes, options.file, items),
+  );
 }
 
 /** `mosaic folder delete` (UC-50 AF-01): a folder and everything in it to the Trash, as one entry there. */
 export function deleteFolder(services: Services, warn: Warn, options: { folder: string }): Promise<DeletedReport> {
-  return deletedReport(services, warn, 'delete folders', (notes) => findFolder(notes, options.folder));
+  return deletedReport(services, warn, 'delete folders', (notes, _vault, items) =>
+    findFolder(notes, options.folder, items),
+  );
 }
 
 /** `mosaic note templates` (FR-NO-03): the templates folder and its templates, read from the data folder only. */
@@ -921,13 +1214,13 @@ async function readingNotes<R>(
   services: Services,
   warn: Warn,
   action: string,
-  read: (notes: Notes, vault: VaultStore) => Promise<R>,
+  read: (notes: Notes, vault: VaultStore, items: RecordStoreSyncItems) => Promise<R>,
 ): Promise<R> {
   const { engine, items, storage, folder, close } = await openSync(services, warn, 'sync notes', { scan: true });
   try {
     await requireVault(storage, action);
     await pulled(engine, warn);
-    return await read(notesOver(folder, NO_SAVE, items), folder.vault);
+    return await read(notesOver(folder, NO_SAVE, items), folder.vault, items);
   } finally {
     close();
   }
@@ -940,7 +1233,9 @@ function readingLinks<R>(
   given: string,
   read: (notes: Notes, path: string) => Promise<R>,
 ): Promise<R> {
-  return readingNotes(services, warn, 'read notes', async (notes, vault) => read(notes, await findNote(vault, given)));
+  return readingNotes(services, warn, 'read notes', async (notes, vault, items) =>
+    read(notes, await findNote(vault, given, items)),
+  );
 }
 
 /** The `--limit` given: a whole number from 1. */
@@ -1017,7 +1312,7 @@ export async function pinNote(
   try {
     await requireVault(storage, options.pinned ? 'pin notes' : 'unpin notes');
     await engine.pull();
-    const path = await findNote(folder.vault, options.note);
+    const path = await findNote(folder.vault, options.note, items);
     const change = await notesOver(folder, engine, items).setPinned(path, options.pinned);
     return { ...change, synced: await uploaded(engine, warn, 'saved', 'pin') };
   } finally {

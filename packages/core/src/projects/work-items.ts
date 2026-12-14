@@ -1,4 +1,5 @@
 import { AgentDeviceRefusedError } from '../accounts/errors';
+import { matchingIds, type IdMatch } from '../id-prefix';
 import { isNotePath } from '../notes/entry-names';
 import type { DeletedPermanently } from '../notes/notes';
 import { systemClock, type Clock } from '../platform/clock';
@@ -22,6 +23,7 @@ import {
   AGENT_CANNOT_LINK_NOTES,
   AGENT_CANNOT_USE_TRASH,
   AGENT_ISSUES_IN_ITS_PROJECTS,
+  AGENT_NOT_ITS_PROJECT,
   AGENT_TASKS_IN_ITS_PROJECTS,
   AGENT_TASKS_MOVE_IN_ITS_PROJECTS,
 } from '../vault/project-content-keys';
@@ -867,17 +869,13 @@ export class WorkItems {
    * out of the Trash. TaskNotFoundError when none has it; TaskAmbiguousError when more than one id starts with it.
    */
   async findTask(given: string): Promise<Task> {
-    const wanted = given.trim().toLowerCase();
-    const held = await this.held();
-    const exact = held.find(({ item }) => item.itemId.toLowerCase() === wanted);
-    const found =
-      exact === undefined ? held.filter(({ item }) => item.itemId.toLowerCase().startsWith(wanted)) : [exact];
+    const found = matchingIds(await this.held(), given, ({ item }) => item.itemId);
     const [only] = found;
-    if (wanted === '' || only === undefined) {
+    if (only === undefined) {
       throw new TaskNotFoundError();
     }
     if (found.length > 1) {
-      throw new TaskAmbiguousError(given.trim(), found.length);
+      throw new TaskAmbiguousError(given.trim(), await this.matchesOf(found));
     }
     return this.shown(only);
   }
@@ -895,20 +893,32 @@ export class WorkItems {
     let found: Held[];
     if (reference !== null) {
       const project = await this.options.projects().get(reference[1] ?? '');
+      if (project === null && !(await this.onFullDevice())) {
+        throw new AgentDeviceRefusedError(AGENT_NOT_ITS_PROJECT);
+      }
       const number = Number(reference[2]);
       found = issues.filter(({ record }) => record.project === project?.id && record.number === number);
     } else {
-      const exact = issues.find(({ item }) => item.itemId.toLowerCase() === wanted);
-      found = exact === undefined ? issues.filter(({ item }) => item.itemId.toLowerCase().startsWith(wanted)) : [exact];
+      found = matchingIds(issues, given, ({ item }) => item.itemId);
     }
     const [only] = found;
     if (wanted === '' || only === undefined) {
       throw new IssueNotFoundError();
     }
     if (found.length > 1) {
-      throw new IssueAmbiguousError(given.trim(), found.length);
+      throw new IssueAmbiguousError(given.trim(), await this.matchesOf(found));
     }
     return this.shown(only);
+  }
+
+  /** The work items `found`, as an ambiguity lists them (FR-CL-05): id, kind and title. */
+  private async matchesOf(found: readonly Held[]): Promise<IdMatch[]> {
+    const matches: IdMatch[] = [];
+    for (const held of found) {
+      const task = await this.shown(held);
+      matches.push({ id: task.id, kind: held.record.kind === 'Issue' ? 'issue' : 'task', title: task.title });
+    }
+    return matches;
   }
 
   /**

@@ -1,3 +1,4 @@
+import { matchingIds } from '../id-prefix';
 import { eq } from 'drizzle-orm';
 
 import { AgentDeviceRefusedError } from '../accounts/errors';
@@ -312,14 +313,12 @@ export class ProjectViews {
     if (byName !== undefined) {
       return byName;
     }
-    const start = wanted.toLowerCase();
-    const byId = start === '' ? [] : views.filter((view) => view.id.toLowerCase().startsWith(start));
-    const exact = byId.find((view) => view.id.toLowerCase() === start);
-    if (exact !== undefined) {
-      return exact;
-    }
+    const byId = matchingIds(views, wanted, (view) => view.id);
     if (byId.length > 1) {
-      throw new ViewAmbiguousError(wanted, byId.length);
+      throw new ViewAmbiguousError(
+        wanted,
+        byId.map((view) => ({ id: view.id, kind: 'view', title: view.name })),
+      );
     }
     const [found] = byId;
     if (found === undefined) {

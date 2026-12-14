@@ -316,7 +316,11 @@ describe('mosaic init --keep dropbox (UC-57 steps 1 to 3)', () => {
     const report = await init(second.services(), { keep: 'dropbox', input: false }, warn);
 
     // Assert
-    expect(report).toEqual({ keeping: { kind: 'dropbox' }, next: ['mosaic vault unlock', 'mosaic pair'] });
+    expect(report).toEqual({
+      keeping: { kind: 'dropbox' },
+      joined: false,
+      next: ['mosaic vault unlock', 'mosaic pair'],
+    });
   });
 });
 

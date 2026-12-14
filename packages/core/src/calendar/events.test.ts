@@ -259,7 +259,7 @@ describe('Events.find (UC-41)', () => {
     // Arrange
     const { laptop } = await setUp();
     let next = 0;
-    const ids = ['aaaa1111-0000-4000-8000-000000000000', 'aaaa2222-0000-4000-8000-000000000000'];
+    const ids = ['aaaa1111-1111-4000-8000-000000000000', 'aaaa1111-2222-4000-8000-000000000000'];
     const events = new Events({
       items: () => Promise.resolve(laptop.items),
       sync: laptop.engine,
@@ -271,9 +271,16 @@ describe('Events.find (UC-41)', () => {
     await events.create({ ...STANDUP, title: 'Retro', repeat: null });
 
     // Act and Assert
-    expect((await events.find('aaaa2')).title).toBe('Retro');
-    expect((await events.find(' AAAA1111-0000-4000-8000-000000000000 ')).title).toBe('Standup');
-    await expect(events.find('aaaa')).rejects.toBeInstanceOf(EventAmbiguousError);
+    expect((await events.find('aaaa1111-2')).title).toBe('Retro');
+    expect((await events.find(' AAAA1111-1111-4000-8000-000000000000 ')).title).toBe('Standup');
+    await expect(events.find('aaaa1111')).rejects.toBeInstanceOf(EventAmbiguousError);
+    await expect(events.find('aaaa1111')).rejects.toMatchObject({
+      matches: [
+        { id: 'aaaa1111-1111-4000-8000-000000000000', kind: 'event', title: 'Standup' },
+        { id: 'aaaa1111-2222-4000-8000-000000000000', kind: 'event', title: 'Retro' },
+      ],
+    });
+    await expect(events.find('aaaa')).rejects.toMatchObject({ code: 'id-prefix-too-short' });
     await expect(events.find('bbbb')).rejects.toBeInstanceOf(EventNotFoundError);
     await expect(events.find('')).rejects.toBeInstanceOf(EventNotFoundError);
   });

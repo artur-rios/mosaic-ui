@@ -100,6 +100,6 @@ test('given two CLIs showing a subscribed calendar, when one unsubscribes, then 
   expect(removed.stdout + removed.stderr).not.toContain(feed.hostAddress);
   expect(entries(first.stdout)).toEqual([]);
   expect(synced.exitCode).toBe(0);
-  expect(JSON.parse(listed.stdout)).toEqual({ subscriptions: [] });
+  expect(JSON.parse(listed.stdout)).toEqual({ subscriptions: [], outOfDate: false });
   expect(entries(second.stdout)).toEqual([]);
 });

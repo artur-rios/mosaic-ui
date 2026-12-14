@@ -1,5 +1,6 @@
 import { AgentDeviceRefusedError } from '../accounts/errors';
 import { MosaicError } from '../errors';
+import { AmbiguousIdError, matchingIds, type IdMatch } from '../id-prefix';
 import { HistoryNothingToUndoError, HistoryProjectGoneError } from '../history/history-errors';
 import { canonicalJson } from '../history/history-records';
 import { NO_HISTORY, type HistoryRecorder } from '../history/item-history';
@@ -124,9 +125,13 @@ export class MilestoneNotFoundError extends TaskFieldError {
 }
 
 /** The start of an id given is the start of more than one milestone's. */
-export class MilestoneAmbiguousError extends MosaicError {
-  constructor(given: string, count: number) {
-    super('milestone-ambiguous', `${String(count)} milestones have an id starting with “${given}”: give more of it.`);
+export class MilestoneAmbiguousError extends AmbiguousIdError {
+  constructor(given: string, matches: readonly IdMatch[]) {
+    super(
+      'milestone-ambiguous',
+      `${String(matches.length)} milestones have an id starting with “${given}”: give more of it.`,
+      matches,
+    );
   }
 }
 
@@ -479,7 +484,8 @@ export class Milestones {
     const own = held.filter(({ record }) => record.project === projectId);
     const found =
       own.find(({ item }) => item.itemId.toLowerCase() === wanted) ??
-      own.find(({ item, record }) => foldTitle(titles.get(item.itemId) ?? record.title) === foldTitle(given.trim()));
+      own.find(({ item, record }) => foldTitle(titles.get(item.itemId) ?? record.title) === foldTitle(given.trim())) ??
+      this.byPrefix(own, titles, given);
     if (found === undefined) {
       if (held.some(({ item }) => item.itemId.toLowerCase() === wanted)) {
         throw new MilestoneOfAnotherProjectError();
@@ -948,19 +954,33 @@ export class Milestones {
   /** The one of `held` that `given` names: its id, or the start of it, in any case, or its title ignoring case. */
   private named(held: readonly Held[], titles: ReadonlyMap<string, string>, given: string): Held {
     const wanted = given.trim().toLowerCase();
-    const exact =
-      held.find(({ item }) => item.itemId.toLowerCase() === wanted) ??
-      held.find(({ item, record }) => foldTitle(titles.get(item.itemId) ?? record.title) === foldTitle(given.trim()));
     const found =
-      exact === undefined ? held.filter(({ item }) => item.itemId.toLowerCase().startsWith(wanted)) : [exact];
-    const [only] = found;
-    if (wanted === '' || only === undefined) {
+      held.find(({ item }) => item.itemId.toLowerCase() === wanted) ??
+      held.find(({ item, record }) => foldTitle(titles.get(item.itemId) ?? record.title) === foldTitle(given.trim())) ??
+      this.byPrefix(held, titles, given);
+    if (wanted === '' || found === undefined) {
       throw new MilestoneNotFoundError();
     }
+    return found;
+  }
+
+  /**
+   * The one of `held` whose id starts with `given`, of at least 8 characters (FR-CL-05); undefined when none does.
+   * MilestoneAmbiguousError, listing them, when more than one does; IdPrefixTooShortError for a shorter start.
+   */
+  private byPrefix(held: readonly Held[], titles: ReadonlyMap<string, string>, given: string): Held | undefined {
+    const found = matchingIds(held, given, ({ item }) => item.itemId);
     if (found.length > 1) {
-      throw new MilestoneAmbiguousError(given.trim(), found.length);
+      throw new MilestoneAmbiguousError(
+        given.trim(),
+        found.map(({ item, record }) => ({
+          id: item.itemId,
+          kind: 'milestone',
+          title: titles.get(item.itemId) ?? record.title,
+        })),
+      );
     }
-    return only;
+    return found[0];
   }
 
   /** The issue project with the key or identifier `keyOrId`: ProjectNotFoundError, MilestoneProjectNotIssueError. */

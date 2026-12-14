@@ -94,6 +94,7 @@ test("given two CLIs of a vault, when one lists a note's links and backlinks, th
       },
       { syntax: 'wikilink', embed: false, path: 'Later', subpath: null, display: null, target: null, line: 2 },
     ],
+    outOfDate: false,
   });
   expect(backlinks.exitCode).toBe(0);
   expect(JSON.parse(backlinks.stdout)).toMatchObject({

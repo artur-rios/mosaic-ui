@@ -32,7 +32,7 @@ import { indexRebuild } from './index-rebuild';
 import { listTrash } from './trash';
 import { formatIndexRebuilt } from './vault-scan';
 import { createFakeServices } from '../testing';
-import type { DrawingImages } from '../drawings/drawing-assets';
+import type { DiagramImages, DrawingImages } from '../drawings/drawing-assets';
 import type { NoteInput } from '../platform/note-input';
 import { OutputExistsError, type OutputFiles } from '../platform/output-files';
 import type { Services, SignedInAccounts } from '../services';
@@ -82,6 +82,18 @@ import {
   formatDeleted,
   formatNoteConflicts,
   noteConflicts,
+  formatNotes,
+  formatNoteShown,
+  listNotes,
+  showNote,
+  moveAttachment,
+  moveDrawing,
+  renameAttachment,
+  renameDrawing,
+  exportDiagram,
+  formatDiagramExported,
+  formatDiagrams,
+  listDiagrams,
 } from './note';
 
 const KEY_ID = 'c3333333-0000-4000-8000-000000000000';
@@ -863,6 +875,94 @@ describe('organizing the vault (UC-20)', () => {
     expect(await paths(env.cli.vault)).toEqual(['Hidden idea.md']);
     expect(warned).toHaveBeenCalledExactlyOnceWith('sync-pending', expect.stringContaining('next sync') as string);
     expect(JSON.stringify(warned.mock.calls)).not.toMatch(/secret|Secret|Hidden/u);
+  });
+});
+
+describe('organizing drawings and attachments (UC-20, FR-CL-02, UC-70)', () => {
+  async function withFiles() {
+    const env = await setup();
+    await env.cli.engine.save({ kind: 'drawing', name: 'Sketch.excalidraw', body: encoder.encode('{}') });
+    await env.cli.engine.save({ kind: 'attachment', name: 'scan.png', body: new Uint8Array([1]) });
+    await env.cli.engine.save({
+      kind: 'note',
+      name: 'Index.md',
+      body: encoder.encode('![[Sketch.excalidraw]] ![[scan.png]]'),
+    });
+    await env.cli.engine.sync();
+    await env.phone.engine.sync();
+    return env;
+  }
+
+  it('given a drawing, when renamed without its extension, then it keeps .excalidraw, the embed follows, and the phone has it', async () => {
+    // Arrange
+    const { cli, phone, services } = await withFiles();
+
+    // Act
+    const report = await renameDrawing(services, warn, { drawing: 'sketch', name: 'Plan' });
+
+    // Assert
+    expect(report).toMatchObject({
+      kind: 'file',
+      from: 'Sketch.excalidraw',
+      to: 'Plan.excalidraw',
+      links: 1,
+      synced: true,
+    });
+    expect(new TextDecoder().decode(await cli.vault.read('Index.md'))).toContain('![[Plan.excalidraw]]');
+    await phone.engine.sync();
+    expect((await phone.vault.list()).map((entry) => entry.path).sort()).toEqual([
+      'Index.md',
+      'Plan.excalidraw',
+      'scan.png',
+    ]);
+  });
+
+  it('given a drawing and an attachment, when each is moved into a folder, then each goes there and the embeds follow', async () => {
+    // Arrange
+    const { cli, services } = await withFiles();
+
+    // Act
+    const drawing = await moveDrawing(services, warn, { drawing: 'Sketch', folder: 'Drawings' });
+    const file = await moveAttachment(services, warn, { file: 'scan.png', folder: 'Attachments' });
+
+    // Assert
+    expect(drawing).toMatchObject({ from: 'Sketch.excalidraw', to: 'Drawings/Sketch.excalidraw', synced: true });
+    expect(file).toMatchObject({ from: 'scan.png', to: 'Attachments/scan.png', synced: true });
+    expect((await cli.vault.list()).map((entry) => entry.path).sort()).toEqual([
+      'Attachments/scan.png',
+      'Drawings/Sketch.excalidraw',
+      'Index.md',
+    ]);
+  });
+
+  it('given an attachment, when renamed, then its new name is taken whole', async () => {
+    // Arrange
+    const { services } = await withFiles();
+
+    // Act
+    const report = await renameAttachment(services, warn, { file: 'scan.png', name: 'receipt.png' });
+
+    // Assert
+    expect(report).toMatchObject({ from: 'scan.png', to: 'receipt.png', synced: true });
+  });
+
+  it.each([
+    ['a note as a drawing', () => renameDrawing, { drawing: 'Index', name: 'X' }, 'drawing-not-found'],
+    ['a drawing as an attachment', () => moveAttachment, { file: 'Sketch.excalidraw', folder: 'X' }, 'entry-not-found'],
+    ['an attachment name taken', () => renameAttachment, { file: 'scan.png', name: 'Index.md' }, 'name-invalid'],
+  ])('given %s, when organized, then it is refused (%s)', async (_case, command, options, code) => {
+    // Arrange
+    const { services } = await withFiles();
+
+    // Act
+    const act = (command() as (s: Services, w: typeof warn, o: typeof options) => Promise<unknown>)(
+      services,
+      warn,
+      options,
+    );
+
+    // Assert
+    await expect(act).rejects.toMatchObject({ code });
   });
 });
 
@@ -1853,6 +1953,79 @@ describe('createDrawing (UC-26)', () => {
   });
 });
 
+describe('note list and note show (FR-CL-02, UC-70)', () => {
+  it('given notes made here and on the phone, a drawing and a file, when listed, then each note is listed by path with its item and title, and --folder keeps those in a folder', async () => {
+    // Arrange
+    const { cli, phone, services } = await setup();
+    await createNote(services, warn, { name: 'Plan', folder: 'Work' });
+    await phone.engine.save({ kind: 'note', name: 'Index.md', body: encoder.encode('# Index') });
+    await phone.engine.sync();
+    await createDrawing(services, warn, { name: 'Sketch', folder: '' });
+
+    // Act
+    const all = await listNotes(services, warn, {});
+    const work = await listNotes(services, warn, { folder: 'work/' });
+
+    // Assert
+    const items = new RecordStoreSyncItems(cli.store, { vault: cli.vault });
+    expect(all).toEqual({
+      notes: [
+        { path: 'Index.md', itemId: await items.itemAt('Index.md'), title: 'Index' },
+        { path: 'Work/Plan.md', itemId: await items.itemAt('Work/Plan.md'), title: 'Plan' },
+      ],
+    });
+    expect(work.notes.map((note) => note.path)).toEqual(['Work/Plan.md']);
+    expect(formatNotes(all)).toBe('Index.md\nWork/Plan.md');
+    expect(formatNotes({ notes: [] })).toBe('No notes: create one with `mosaic note create <name>`.');
+  });
+
+  it('given a note, when shown by its path or by the start of its id, then its text comes as it is, with its item and title', async () => {
+    // Arrange
+    const { cli, services } = await setup();
+    await savedNote(cli, 'Work/Plan.md', '# Plan\n\n- [ ] Paint\n');
+    const itemId = (await new RecordStoreSyncItems(cli.store, { vault: cli.vault }).itemAt('Work/Plan.md')) ?? '';
+
+    // Act
+    const byPath = await showNote(services, warn, { note: 'work/plan' });
+    const byId = await showNote(services, warn, { note: itemId.slice(0, 8) });
+
+    // Assert
+    expect(byPath).toEqual({ itemId, path: 'Work/Plan.md', title: 'Plan', text: '# Plan\n\n- [ ] Paint\n' });
+    expect(byId).toEqual(byPath);
+    expect(formatNoteShown(byPath)).toBe('# Plan\n\n- [ ] Paint');
+  });
+
+  it.each([
+    ['a note that is not there', { note: 'Nothing' }, 'note-not-found'],
+    ['a drawing', { note: 'Sketch.excalidraw' }, 'note-not-found'],
+  ])('given %s, when shown, then it fails as not found', async (_case, options, code) => {
+    // Arrange
+    const { services } = await setup();
+    await createDrawing(services, warn, { name: 'Sketch', folder: '' });
+
+    // Act
+    const act = showNote(services, warn, options);
+
+    // Assert
+    await expect(act).rejects.toMatchObject({ code });
+  });
+
+  it('given an agent device, when notes are listed or shown, then it is refused', async () => {
+    // Arrange
+    const { services } = await setup({ holds: 'agent' });
+
+    // Act + Assert
+    await expect(listNotes(services, warn, {})).rejects.toBeInstanceOf(AgentDeviceRefusedError);
+    await expect(showNote(services, warn, { note: 'Plan' })).rejects.toBeInstanceOf(AgentDeviceRefusedError);
+  });
+});
+
+/** A note at `path` holding `text`, saved and synced on `cli`. */
+async function savedNote(cli: { engine: SyncEngine }, path: string, text: string): Promise<void> {
+  await cli.engine.save({ kind: 'note', name: path, body: encoder.encode(text) });
+  await cli.engine.sync();
+}
+
 describe('listDrawings (FR-CL-02)', () => {
   it('given drawings made here and on the phone, when listed, then each is listed by path with its item after a sync', async () => {
     // Arrange
@@ -2054,6 +2227,181 @@ describe('exportDrawing (UC-27, FR-DG-08)', () => {
   });
 });
 
+describe('diagram list and diagram export (UC-27, FR-DG-07, FR-CL-02, UC-70)', () => {
+  const PLAN = [
+    '# Plan',
+    '',
+    '```mermaid',
+    'flowchart LR',
+    '  A --> B',
+    '```',
+    '',
+    '```mermaid',
+    'pie title Time',
+    '  "Work" : 8',
+    '```',
+    '',
+  ].join('\n');
+
+  /** The diagram images, faked: an image of a few bytes, or the error given. */
+  function diagramsDrawn(error?: string) {
+    const render = vi.fn<DiagramImages['render']>(() =>
+      Promise.resolve(error === undefined ? { image: new Uint8Array([7, 8, 9]) } : { error }),
+    );
+    const written = vi.fn<OutputFiles['write']>((path) => Promise.resolve(`/home/user/${path}`));
+    return { render, written, services: { diagramImages: { render }, outputFiles: { write: written } } };
+  }
+
+  async function withPlan(error?: string) {
+    const drawn = diagramsDrawn(error);
+    const env = await setup({ services: drawn.services });
+    await env.cli.engine.save({ kind: 'note', name: 'Work/Plan.md', body: encoder.encode(PLAN) });
+    await env.cli.engine.sync();
+    return { ...env, render: drawn.render, written: drawn.written };
+  }
+
+  it('given a note with two diagrams, when its diagrams are listed, then each comes with its number, line and type', async () => {
+    // Arrange
+    const { services } = await withPlan();
+
+    // Act
+    const report = await listDiagrams(services, warn, { note: 'work/plan' });
+
+    // Assert
+    expect(report).toEqual({
+      path: 'Work/Plan.md',
+      diagrams: [
+        { number: 1, line: 3, type: 'flowchart' },
+        { number: 2, line: 8, type: 'pie' },
+      ],
+    });
+    expect(formatDiagrams(report)).toBe('1  line 3  flowchart\n2  line 8  pie');
+    expect(formatDiagrams({ path: 'Idea.md', diagrams: [] })).toBe('Idea.md has no Mermaid diagram.');
+  });
+
+  it('given --format mmd, when a diagram is exported, then its source is written as it is in the note, without drawing it', async () => {
+    // Arrange
+    const { services, render, written } = await withPlan();
+
+    // Act
+    const report = await exportDiagram(services, warn, { note: 'Work/Plan', number: '2', format: 'mmd', force: false });
+
+    // Assert
+    expect(render).not.toHaveBeenCalled();
+    expect(written).toHaveBeenCalledWith('Plan 2.mmd', encoder.encode('pie title Time\n  "Work" : 8\n'), {
+      force: false,
+    });
+    expect(report).toEqual({
+      path: 'Work/Plan.md',
+      number: 2,
+      format: 'mmd',
+      output: '/home/user/Plan 2.mmd',
+      bytes: 28,
+    });
+    expect(formatDiagramExported(report)).toBe(
+      'Exported diagram 2 of Work/Plan.md as /home/user/Plan 2.mmd (28 bytes).',
+    );
+  });
+
+  it('given a note with one diagram, when exported as PNG with --output and --force, then it is drawn and written there', async () => {
+    // Arrange
+    const drawn = diagramsDrawn();
+    const { cli, services } = await setup({ services: drawn.services });
+    await cli.engine.save({
+      kind: 'note',
+      name: 'Flow.md',
+      body: encoder.encode('```mermaid\nflowchart LR\n  A --> B\n```\n'),
+    });
+
+    // Act
+    const report = await exportDiagram(services, warn, {
+      note: 'Flow',
+      format: 'png',
+      output: 'out/flow.png',
+      force: true,
+    });
+
+    // Assert
+    expect(drawn.render).toHaveBeenCalledWith('flowchart LR\n  A --> B\n', 'png');
+    expect(drawn.written).toHaveBeenCalledWith('out/flow.png', new Uint8Array([7, 8, 9]), { force: true });
+    expect(report).toMatchObject({ path: 'Flow.md', number: 1, format: 'png', bytes: 3 });
+  });
+
+  it.each([
+    [
+      'several diagrams and no --number',
+      { note: 'Work/Plan', format: 'svg' },
+      'diagram-not-found',
+      'holds 2 Mermaid diagrams: pass --number',
+    ],
+    [
+      'a number past the last',
+      { note: 'Work/Plan', number: '3', format: 'svg' },
+      'diagram-not-found',
+      'holds 2 Mermaid diagrams',
+    ],
+    ['a number that is not one', { note: 'Work/Plan', number: 'two', format: 'svg' }, 'usage', '--number'],
+    ['a format it has not', { note: 'Work/Plan', number: '1', format: 'jpeg' }, 'usage', 'png, svg or mmd'],
+    ['a note that is not there', { note: 'Nothing', number: '1', format: 'svg' }, 'note-not-found', ''],
+  ])('given %s, when exported, then it is refused and nothing is written', async (_case, options, code, said) => {
+    // Arrange
+    const { services, written } = await withPlan();
+
+    // Act
+    const error: unknown = await exportDiagram(services, warn, { force: false, ...options }).catch(
+      (caught: unknown) => caught,
+    );
+
+    // Assert
+    expect(error).toMatchObject({ code, message: expect.stringContaining(said) as string });
+    expect(written).not.toHaveBeenCalled();
+  });
+
+  it('given a note with no diagram, when exported, then it says so', async () => {
+    // Arrange
+    const { cli, services } = await setup({ services: diagramsDrawn().services });
+    await cli.engine.save({ kind: 'note', name: 'Idea.md', body: encoder.encode('Just words.') });
+
+    // Act
+    const act = exportDiagram(services, warn, { note: 'Idea', format: 'png', force: false });
+
+    // Assert
+    await expect(act).rejects.toMatchObject({ code: 'diagram-not-found', message: 'Idea.md has no Mermaid diagram.' });
+  });
+
+  it("given a diagram whose text cannot be drawn, when exported as an image, then it fails with the renderer's reason, exit 4, and nothing is written (UC-27 AF-01)", async () => {
+    // Arrange
+    const { services, written } = await withPlan('Parse error on line 2');
+
+    // Act
+    const error: unknown = await exportDiagram(services, warn, {
+      note: 'Work/Plan',
+      number: '1',
+      format: 'svg',
+      force: false,
+    }).catch((caught: unknown) => caught);
+
+    // Assert
+    expect(error).toMatchObject({
+      code: 'diagram-not-drawn',
+      message: 'Diagram 1 of Work/Plan.md cannot be drawn, so it cannot be exported: Parse error on line 2',
+    });
+    expect(exitCodeFor('diagram-not-drawn')).toBe(4);
+    expect(written).not.toHaveBeenCalled();
+  });
+
+  it('given an agent device, when diagrams are listed or exported, then it is refused', async () => {
+    // Arrange
+    const { services } = await setup({ holds: 'agent', services: diagramsDrawn().services });
+
+    // Act + Assert
+    await expect(listDiagrams(services, warn, { note: 'Plan' })).rejects.toBeInstanceOf(AgentDeviceRefusedError);
+    await expect(exportDiagram(services, warn, { note: 'Plan', format: 'mmd', force: false })).rejects.toBeInstanceOf(
+      AgentDeviceRefusedError,
+    );
+  });
+});
+
 describe('formatDrawingExported', () => {
   it('given an export, when shown, then it says which drawing went where, and as what', () => {
     expect(
@@ -2183,6 +2531,35 @@ describe('deleting to the Trash (UC-50, FR-CL-02)', () => {
     expect(drawing).toMatchObject({ kind: 'file', path: 'Sketch.excalidraw', synced: true });
     expect(attachment).toMatchObject({ kind: 'file', path: 'attachments/Scan.PNG', synced: true });
     expect(await paths(cli.vault)).toEqual(['A.md']);
+  });
+
+  it('given a note, a drawing, an attachment and a folder, when each is deleted by the first 8 characters of its id, then each goes to the Trash; by 4, it is refused naming the rule (FR-CL-05)', async () => {
+    // Arrange
+    const { cli, services } = await holding({
+      'Work/Plan.md': '',
+      'Sketch.excalidraw': '{}',
+      'scan.png': 'png',
+      'Keep.md': '',
+    });
+    const items = new RecordStoreSyncItems(cli.store, { vault: cli.vault });
+    const idOf = async (path: string) => ((await items.itemAt(path)) ?? '').slice(0, 8);
+    const folder = (await createFolder(services, warn, 'Archive')).itemId.slice(0, 8);
+    const [note, drawing, file] = [await idOf('Work/Plan.md'), await idOf('Sketch.excalidraw'), await idOf('scan.png')];
+    const keep = (await idOf('Keep.md')).slice(0, 4);
+
+    // Act
+    const reports = [
+      await deleteNote(services, warn, { note }),
+      await deleteDrawing(services, warn, { drawing }),
+      await deleteAttachment(services, warn, { file }),
+      await deleteFolder(services, warn, { folder }),
+    ];
+    const short = deleteNote(services, warn, { note: keep });
+
+    // Assert
+    expect(reports.map((report) => report.path)).toEqual(['Work/Plan.md', 'Sketch.excalidraw', 'scan.png', 'Archive']);
+    await expect(short).rejects.toMatchObject({ code: 'id-prefix-too-short' });
+    expect(await paths(cli.vault)).toEqual(['Keep.md']);
   });
 
   it.each([
