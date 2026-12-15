@@ -11,10 +11,15 @@ import { about, formatAbout } from './commands/about';
 import { account, formatAccount } from './commands/account';
 import { formatPlans, plans } from './commands/plans';
 import {
+  changePlan,
+  formatChangePlan,
+  formatKeepPlan,
   formatSubscribe,
   formatSubscription,
+  keepPlan,
   subscribe as subscribeToPlan,
   subscription as showSubscription,
+  type ChangePlanOptions,
 } from './commands/subscribe';
 import { closeAccount, formatCloseAccount, type CloseAccountOptions } from './commands/close-account';
 import {
@@ -525,17 +530,80 @@ export function createProgram(services: Services, output: Output, streams: Strea
       output.result(report, formatSubscribe);
     });
 
-  program
+  const subscriptionCommand = program
     .command('subscription')
     .description(
-      "show the account's subscription: its plan, period, status and when it renews, or that syncing needs one",
+      "show the account's subscription: its plan, period, status and when it renews, a change scheduled for the renewal, or that syncing needs one",
     )
-    .addHelpText('after', ['', 'Examples:', '  mosaic subscription', '  mosaic subscription --json'].join('\n'))
+    .addHelpText(
+      'after',
+      [
+        '',
+        'Examples:',
+        '  mosaic subscription',
+        '  mosaic subscription --json',
+        '  mosaic subscription change sync-pro --period yearly',
+        '  mosaic subscription keep',
+      ].join('\n'),
+    )
     .action(async () => {
       const report = await showSubscription(services, (code, message) => {
         output.warning(code, message);
       });
       output.result(report, formatSubscription);
+    });
+
+  subscriptionCommand
+    .command('change')
+    .description(
+      'change the plan: shows when the change applies and what Paddle charges, then asks to confirm; a bigger plan applies at once, a smaller one, or monthly from yearly, at the renewal',
+    )
+    .argument('<plan>', 'sync, sync-plus or sync-pro, as `mosaic plans` lists them')
+    .requiredOption('--period <period>', 'monthly or yearly')
+    .option('--yes', 'change without asking to confirm; needed with --no-input or without a terminal')
+    .addHelpText(
+      'after',
+      [
+        '',
+        'A change that makes nothing smaller is charged by Paddle at once, for the rest of the period, and applies once',
+        'Paddle confirms it. Any other, and any change paid with Pix, is scheduled for the renewal: nothing is charged',
+        'now, and `mosaic subscription keep` keeps your plan until then. With Pix, Paddle asks you to authorize the new',
+        'amount at the renewal. A smaller plan your data does not fit is refused, saying how much to delete, exit 8',
+        '(data-too-large); other refusals exit 8 too (payment-declined, change-scheduled, renewal-in-progress, …), and',
+        'Paddle out of reach exits 6 (paddle-unavailable).',
+        '',
+        'Examples:',
+        '  mosaic subscription change sync-pro --period yearly',
+        '  mosaic subscription change sync --period monthly --json --no-input --yes',
+      ].join('\n'),
+    )
+    .action(async (plan: string, options: Pick<ChangePlanOptions, 'period' | 'yes'>) => {
+      const { input } = program.opts<{ input: boolean }>();
+      const report = await changePlan(services, { ...options, plan, input }, (code, message) => {
+        output.warning(code, message);
+      });
+      output.result(report, formatChangePlan);
+    });
+
+  subscriptionCommand
+    .command('keep')
+    .description('keep your plan: clears a change scheduled for the renewal; with none scheduled, nothing changes')
+    .addHelpText(
+      'after',
+      [
+        '',
+        'Paddle out of reach exits 6 (paddle-unavailable), and the change stays scheduled.',
+        '',
+        'Examples:',
+        '  mosaic subscription keep',
+        '  mosaic subscription keep --json',
+      ].join('\n'),
+    )
+    .action(async () => {
+      const report = await keepPlan(services, (code, message) => {
+        output.warning(code, message);
+      });
+      output.result(report, formatKeepPlan);
     });
 
   const accountCommand = program

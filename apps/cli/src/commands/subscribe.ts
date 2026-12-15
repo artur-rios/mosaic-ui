@@ -1,13 +1,20 @@
 import {
   BILLING_PERIODS,
+  formatBytes,
+  formatCharge,
   isCheckoutUrl,
   MosaicError,
+  PLAN_CATALOG,
   PLAN_LABELS,
   PLAN_NAMES,
   RemoteBadResponseError,
   type AccountSubscription,
   type BillingPeriod,
+  type PlanChangePreview,
+  type PlanChangeTiming,
+  type PlanCharge,
   type PlanName,
+  type SubscriptionView,
 } from '@mosaic/core';
 
 import { UsageError } from '../output';
@@ -42,6 +49,45 @@ export interface SubscribeReport {
 
 /** `mosaic subscription --json`'s shape: the server, whether it takes payments, and the account's subscription. */
 export type SubscriptionReport = AccountSubscription & { server: string };
+
+export interface ChangePlanOptions {
+  /** The plan as typed, as for `mosaic subscribe`. */
+  plan: string;
+  /** `monthly` or `yearly`, any case. */
+  period: string;
+  /** Change without asking to confirm. */
+  yes?: boolean;
+  /** False with --no-input: nobody is asked, so --yes is needed. */
+  input: boolean;
+}
+
+/**
+ * `mosaic subscription change --json`'s shape: the server, the plan and period moved to, when it applies, what Paddle
+ * charges now and from the renewal, and the subscription with its scheduled change (null for a change at once).
+ */
+export interface ChangePlanReport {
+  server: string;
+  plan: PlanName;
+  period: BillingPeriod;
+  when: PlanChangeTiming;
+  effectiveAt: string | null;
+  chargeNow: PlanCharge | null;
+  renewal: PlanCharge | null;
+  subscription: SubscriptionView | null;
+}
+
+/** `mosaic subscription keep --json`'s shape: the server, and the subscription without a scheduled change. */
+export interface KeepPlanReport {
+  server: string;
+  subscription: SubscriptionView | null;
+}
+
+/** The User did not confirm the change of plan at the terminal: nothing changed. */
+export class PlanChangeCancelledError extends MosaicError {
+  constructor() {
+    super('plan-change-cancelled', 'Nothing changed.');
+  }
+}
 
 /** The plan named as typed, or null for none of them. */
 function planOf(typed: string): PlanName | null {
@@ -137,10 +183,130 @@ export function formatSubscription(report: SubscriptionReport): string {
       'Subscribe with `mosaic subscribe <plan> --period monthly|yearly`; `mosaic plans` lists the plans.',
     ].join('\n');
   }
+  const scheduled = current.scheduledChange;
   return [
     `Plan: ${choiceText(current.plan, current.period)} (${STATUS_TEXT[current.status]}).`,
     ...(current.currentPeriodEndsAt === null
       ? []
       : [`${current.status === 'Cancelled' ? 'Ends' : 'Renews'}: ${current.currentPeriodEndsAt}`]),
+    ...(scheduled === null
+      ? []
+      : [
+          `Changes to ${choiceText(scheduled.plan, scheduled.period)} ${scheduled.effectiveAt === null ? 'at the renewal' : `on ${scheduled.effectiveAt}`}.`,
+          ...(scheduled.excessBytes === null
+            ? []
+            : [
+                `Your data is ${formatBytes(scheduled.excessBytes)} more than ${PLAN_LABELS[scheduled.plan]} holds: delete at least ${formatBytes(scheduled.excessBytes)} before then, or keep your plan: \`mosaic subscription keep\`.`,
+              ]),
+        ]),
   ].join('\n');
+}
+
+/** The Pix mandate authorizes one amount (UC-73 AF-01): a changed amount is authorized again at the renewal. */
+const PIX_RENEWAL =
+  'At the renewal, Paddle asks you to authorize the new amount with Pix; until you do, the subscription shows as past due.';
+
+const EACH: Readonly<Record<BillingPeriod, string>> = { Monthly: 'each month', Yearly: 'each year' };
+
+function storageOf(plan: PlanName): number {
+  return PLAN_CATALOG.find((offer) => offer.plan === plan)?.storageBytes ?? 0;
+}
+
+/** What a previewed change does, as the CLI asks about it (UC-73 step 1). */
+function previewText(preview: PlanChangePreview, current: SubscriptionView | null): string[] {
+  const now =
+    preview.chargeNow === null ? 'nothing is charged now' : `${formatCharge(preview.chargeNow)} is charged now`;
+  const then = preview.renewal === null ? '' : `, then ${formatCharge(preview.renewal)} ${EACH[preview.period]}`;
+  const from = preview.renewal?.at ?? null;
+  const lines = [
+    preview.when === 'Now'
+      ? `Applies now: ${now}${then}${from === null ? '' : ` from ${from}`}.`
+      : `Applies at the renewal${preview.effectiveAt === null ? '' : ` on ${preview.effectiveAt}`}: ${now}${then}.`,
+  ];
+  if (current?.paysWithPix === true) {
+    lines.push(PIX_RENEWAL);
+  } else if (
+    preview.when === 'Renewal' &&
+    preview.period === 'Monthly' &&
+    current?.period === 'Yearly' &&
+    storageOf(preview.plan) > storageOf(current.plan)
+  ) {
+    lines.push(`To get the space now, change to ${choiceText(preview.plan, 'Yearly')}.`);
+  }
+  return lines;
+}
+
+/**
+ * `mosaic subscription change <plan> --period monthly|yearly` (UC-73): the server previews the change, which a person at
+ * a terminal confirms (or --yes does), then makes it: at once, charged by Paddle and applied by its notification, or
+ * scheduled for the renewal. Without a terminal, or with --no-input, and without --yes, it fails naming --yes before
+ * anything is sent (FR-CL-10). A refusal names why, exit 8 (`data-too-large` says how much to delete, AF-02); Paddle
+ * out of reach is exit 6.
+ */
+export async function changePlan(
+  services: Services,
+  options: ChangePlanOptions,
+  warn: Warn,
+): Promise<ChangePlanReport> {
+  const plan = planOf(options.plan);
+  if (plan === null) {
+    throw new UsageError(`Name a plan: ${PLAN_NAMES.map((name) => name.toLowerCase()).join(', ')}.`);
+  }
+  const period = periodOf(options.period);
+  if (period === null) {
+    throw new UsageError('Pass --period monthly or --period yearly.');
+  }
+  const ask = options.yes !== true;
+  if (ask && (!options.input || !services.terminal.interactive)) {
+    throw new UsageError('Changing the plan asks you to confirm. Pass --yes to change it without asking.');
+  }
+  const { billing, server } = await billingOf(services, warn, 'there is no plan to change');
+  const current = ask ? (await billing.read()).subscription : null;
+  const preview = await billing.previewChange(plan, period);
+  if (ask) {
+    const answer = await services.terminal.ask(
+      [...previewText(preview, current), `Change to ${choiceText(plan, period)}? [y/N] `].join('\n'),
+    );
+    if (!/^y(es)?$/iu.test(answer.trim())) {
+      throw new PlanChangeCancelledError();
+    }
+  }
+  const made = await billing.changePlan(plan, period);
+  return {
+    server,
+    plan: made.plan,
+    period: made.period,
+    when: made.when,
+    effectiveAt: made.effectiveAt,
+    chargeNow: made.when === 'Now' ? preview.chargeNow : null,
+    renewal: preview.renewal,
+    subscription: made.subscription,
+  };
+}
+
+export function formatChangePlan(report: ChangePlanReport): string {
+  const choice = choiceText(report.plan, report.period);
+  if (report.when === 'Now') {
+    return [
+      `Asked Paddle to change the plan to ${choice}${report.chargeNow === null ? '' : `, charging ${formatCharge(report.chargeNow)}`}.`,
+      'The plan changes once Paddle confirms it: `mosaic subscription` shows it.',
+    ].join('\n');
+  }
+  return [
+    `Scheduled: ${choice} from ${report.effectiveAt ?? 'the renewal'}. Nothing is charged now.`,
+    'Until then your plan stays as it is; `mosaic subscription keep` keeps it.',
+  ].join('\n');
+}
+
+/** `mosaic subscription keep` (UC-73 AF-04): keeps the plan, clearing a scheduled change; nothing scheduled is the same. */
+export async function keepPlan(services: Services, warn: Warn): Promise<KeepPlanReport> {
+  const { billing, server } = await billingOf(services, warn, 'there is no plan to keep');
+  return { server, subscription: await billing.keepPlan() };
+}
+
+export function formatKeepPlan(report: KeepPlanReport): string {
+  const current = report.subscription;
+  return current === null
+    ? 'There is no subscription, so there is no change to clear.'
+    : `Your plan stays ${choiceText(current.plan, current.period)}: no change is scheduled.`;
 }
