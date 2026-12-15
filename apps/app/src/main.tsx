@@ -20,7 +20,6 @@ import { keepingAtStart } from './platform/keeping-choice';
 import { createAppServices, type PlatformAdapters } from './platform/services';
 import { version } from './platform/version';
 import { browserStorage, createWebPlatform } from './platform/web/web-platform';
-import type { CheckoutBrowser } from './platform/web/web-checkout';
 
 async function loadPlatform(kind: PlatformKind): Promise<PlatformAdapters> {
   if (kind === 'web') {
@@ -29,7 +28,7 @@ async function loadPlatform(kind: PlatformKind): Promise<PlatformAdapters> {
       indexedDB: globalThis.indexedDB,
       subtle: globalThis.crypto.subtle,
       // Paddle's checkout opens in a tab of its own (UC-72).
-      checkout: window as unknown as CheckoutBrowser,
+      checkout: window,
       // An insecure page has no lock manager.
       locks: (navigator as { locks?: LockManager }).locks,
       google: {
