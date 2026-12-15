@@ -20,6 +20,7 @@ import { Link } from 'react-router';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
+import { endedStateOf, SubscriptionEnded } from '../app/SubscriptionEnded';
 import { PlansTable } from '../public-pages/PlansTable';
 import type { BillingState, ChangeFailure, PlanProposal } from '../stores/billing-store';
 import type { PlansState, PlansStatus } from '../stores/plans-store';
@@ -451,6 +452,8 @@ function Subscribe({
   const error = useStore(billing, (state) => state.error);
   const subscribe = useStore(billing, (state) => state.subscribe);
   const closedCheckout = useStore(billing, (state) => state.closedCheckout);
+  const vaultDeletesAt = useStore(billing, (state) => state.vaultDeletesAt);
+  const vaultDeletedAt = useStore(billing, (state) => state.vaultDeletedAt);
 
   const subscription = status.state === 'loaded' ? status.subscription : null;
   if (live && subscription !== null) {
@@ -465,13 +468,19 @@ function Subscribe({
       </section>
     );
   }
+  // The subscription ended (UC-76): what that left, and subscribing again (AF-01).
+  const ended = endedStateOf({ status, live, vaultDeletesAt, vaultDeletedAt });
   return (
     <section aria-labelledby="subscription-heading">
-      <h2 id="subscription-heading">Subscribe</h2>
-      <p>
-        Syncing through this server needs a plan. Until you subscribe, the vault keeps working on this device, and your
-        changes wait here to sync.
-      </p>
+      <h2 id="subscription-heading">{ended.kind === 'none' ? 'Subscribe' : 'Subscribe again'}</h2>
+      {ended.kind === 'none' ? (
+        <p>
+          Syncing through this server needs a plan. Until you subscribe, the vault keeps working on this device, and
+          your changes wait here to sync.
+        </p>
+      ) : (
+        <SubscriptionEnded ended={ended} onPlans />
+      )}
       <p>The payment is made in Paddle&apos;s checkout, which opens apart from Mosaic: Mosaic never sees your card.</p>
       {pending === null ? null : (
         <div role="status">

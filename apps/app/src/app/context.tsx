@@ -40,6 +40,7 @@ import type { MoveState } from '../stores/move-store';
 import type { MovedVaultState } from '../stores/moved-vault-store';
 import type { BillingState } from '../stores/billing-store';
 import type { PlansState } from '../stores/plans-store';
+import type { UploadAgainState } from '../stores/upload-again-store';
 import type { ThemeState } from '../stores/theme-store';
 import type { EventFormState } from '../stores/event-form-store';
 import type { TodayState } from '../stores/today-store';
@@ -121,6 +122,8 @@ export interface AppStores {
   whereKept: StoreApi<WhereKeptState>;
   /** Moving the vault to another remote (UC-55); null without a vault on this device. */
   move: StoreApi<MoveState> | null;
+  /** Uploading the vault again after the server deleted it (UC-76). */
+  uploadAgain: StoreApi<UploadAgainState>;
   /** Following a move made on another device (UC-55 step 5, AF-05). */
   movedVault: StoreApi<MovedVaultState>;
   vaultScan: StoreApi<VaultScanState>;

@@ -191,6 +191,11 @@ export interface NewVault {
   contentKeys: WrappedContentKey[];
   /** The devices of the remote the vault is moved from (UC-55 step 2); none for a vault made here. */
   formerDevices?: FormerDevice[];
+  /**
+   * The vault key's version the envelopes hold, when a device uploads a vault the server deleted (UC-76): the version
+   * every device of the vault holds. Absent for a new vault, which starts at 1.
+   */
+  vaultKeyVersion?: number;
 }
 
 /** Where a vault was moved (UC-55): another Mosaic server, a device of its own, or a folder or drive (UC-56 to UC-58). */

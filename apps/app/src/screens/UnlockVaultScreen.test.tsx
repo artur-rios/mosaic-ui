@@ -144,6 +144,17 @@ describe('UnlockVaultScreen', () => {
     expect(router.state.location.pathname).toBe(VAULT_SETUP_PATH);
   });
 
+  it('given a vault the server deleted (UC-76), when shown, then it says to upload it from a device that holds it, and offers no new vault', () => {
+    // Act
+    show({ state: 'entering', problem: { kind: 'vault-deleted' } });
+
+    // Assert
+    expect(screen.getByRole('alert').textContent).toBe(
+      'The server deleted this vault after its subscription ended. Upload it again from a device that holds it, and this device joins it; without one, closing the account starts over.',
+    );
+    expect(within(screen.getByRole('alert')).queryByRole('link', { name: 'Create the vault' })).toBeNull();
+  });
+
   it("given the device holds the keys, when shown, then goes on to the vault's home", async () => {
     // Act
     const { router } = show({ state: 'unlocked' });

@@ -7,6 +7,7 @@ import {
   VaultCreation,
   VaultKeyStore,
   type DeviceProjects,
+  VaultDeletedError,
 } from '@mosaic/core';
 import { MemoryRemote, MemorySecureStorage, sampleVault } from '@mosaic/core/testing';
 import { describe, expect, it } from 'vitest';
@@ -150,6 +151,7 @@ describe('createVaultSetupStore', () => {
       new AgentDeviceRefusedError('An agent device cannot create the vault. Use a full device.'),
       'agent-device',
     ],
+    ['a vault the server deleted (UC-76)', new VaultDeletedError(null), 'vault-deleted'],
     ['a session that ended', new RemoteUnauthorizedError(), 'not-signed-in'],
     ['a server failing', new RemoteUnavailableError(), 'unavailable'],
     ['a refusal', new RemoteRefusedError(400, ['An envelope is not one Mosaic makes.']), 'unavailable'],

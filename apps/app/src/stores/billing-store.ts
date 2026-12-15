@@ -77,6 +77,13 @@ export interface BillingState {
   changeError: ChangeFailure | null;
   /** When the first payment was made, as the server last read it: the refund window counts from it (UC-74 AF-02). */
   firstPaidAt: string | null;
+  /**
+   * When the server deletes the vault, once the subscription ended (UC-76 step 1), as last read; null while it is live,
+   * or after the deletion.
+   */
+  vaultDeletesAt: string | null;
+  /** When the server deleted the vault after the subscription ended (UC-76 step 3), as last read; null otherwise. */
+  vaultDeletedAt: string | null;
   /** The page of Paddle's portal being opened now, before it shows (UC-74 step 1). */
   portalOpening: PortalLink | null;
   /** Why the portal did not open, by code; null when it did, or none was asked for. */
@@ -215,6 +222,9 @@ export function createBillingStore({
       set({
         status: { state: 'loaded', paymentsEnabled: answer.paymentsEnabled, subscription: answer.subscription },
         firstPaidAt: answer.firstPaidAt,
+        // Subscribed again (AF-01), the deletion date goes; the deletion itself stays until the vault is uploaded again.
+        vaultDeletesAt: live ? null : (answer.vaultDeletesAt ?? null),
+        vaultDeletedAt: answer.vaultDeletedAt ?? null,
         live,
         ...(live ? { pending: null, error: null } : {}),
         ...(changed ? { pendingChange: null } : {}),
@@ -229,8 +239,14 @@ export function createBillingStore({
 
     /** Shows `subscription` as the server answered it, keeping whether payments are on and the first payment. */
     const showSubscription = (subscription: SubscriptionView | null) => {
-      const { status, firstPaidAt } = get();
-      show({ paymentsEnabled: status.state === 'loaded' ? status.paymentsEnabled : true, subscription, firstPaidAt });
+      const { status, firstPaidAt, vaultDeletesAt, vaultDeletedAt } = get();
+      show({
+        paymentsEnabled: status.state === 'loaded' ? status.paymentsEnabled : true,
+        subscription,
+        firstPaidAt,
+        vaultDeletesAt,
+        vaultDeletedAt,
+      });
     };
 
     const load = async () => {
@@ -284,6 +300,8 @@ export function createBillingStore({
       pendingChange: null,
       changeError: null,
       firstPaidAt: null,
+      vaultDeletesAt: null,
+      vaultDeletedAt: null,
       portalOpening: null,
       portalError: null,
       portalFellBack: false,
@@ -325,6 +343,11 @@ export function createBillingStore({
         // The message carries the subscription alone: a paid one first told live (just paid for) is read once more
         // for its first payment, which the window to ask for a refund counts from (UC-74 AF-02).
         if (subscription?.source === 'Paddle' && get().firstPaidAt === null) {
+          void load();
+          return;
+        }
+        // Nor does it carry when the server deletes the vault (UC-76 step 1): an ended one is read once more for it.
+        if (subscription !== null && !subscription.active && get().vaultDeletesAt === null) {
           void load();
         }
       },
@@ -435,6 +458,8 @@ export function createBillingStore({
           pendingChange: null,
           changeError: null,
           firstPaidAt: null,
+          vaultDeletesAt: null,
+          vaultDeletedAt: null,
           portalOpening: null,
           portalError: null,
           portalFellBack: false,

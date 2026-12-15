@@ -119,5 +119,8 @@ export const KEY_REPLACEMENT_PATH = '/keys/replace';
 /** The Trash (UC-51): what was deleted, with the days left before the purge, and restoring it. */
 export const TRASH_PATH = '/trash';
 
+/** Uploading the vault again after the server deleted it (UC-76): from the sync status, on a full device. */
+export const UPLOAD_AGAIN_PATH = '/vault/upload-again';
+
 /** This device's settings (UC-19 step 4): how notes open for writing and the formatting toolbar. */
 export const SETTINGS_PATH = '/settings';

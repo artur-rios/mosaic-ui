@@ -1,3 +1,4 @@
+import { SERVER_MESSAGES } from '../../accounts/server-messages';
 import { MosaicError } from '../../errors';
 import {
   RemoteBadResponseError,
@@ -5,6 +6,7 @@ import {
   RemoteTimeoutError,
   RemoteUnauthorizedError,
   RemoteUnavailableError,
+  VaultDeletedError,
   VaultMovedError,
 } from '../errors';
 import { movedIn } from './server-move';
@@ -85,6 +87,20 @@ function parseBaseUrl(baseUrl: string): URL {
   return url;
 }
 
+/** The deletion a 410 answer tells of (UC-76): the vault-deleted message, with when; null for any other answer. */
+function deletedIn(status: number, text: string): VaultDeletedError | null {
+  if (status !== 410 || !serverErrors(text).includes(SERVER_MESSAGES.vaultDeleted)) {
+    return null;
+  }
+  try {
+    const at = (JSON.parse(text) as { data?: { vaultDeletedAt?: unknown } | null } | null)?.data?.vaultDeletedAt;
+    const date = typeof at === 'string' ? new Date(at) : null;
+    return new VaultDeletedError(date === null || Number.isNaN(date.getTime()) ? null : date);
+  } catch {
+    return new VaultDeletedError(null);
+  }
+}
+
 function serverErrors(body: string): string[] {
   try {
     const parsed: unknown = JSON.parse(body);
@@ -147,6 +163,11 @@ export class ServerClient {
       const moved = movedIn(answer.status, text);
       if (moved !== null) {
         throw new VaultMovedError(moved);
+      }
+      // The vault was deleted after its subscription ended (UC-76 step 3): its feed, envelopes and keys answer so.
+      const deleted = deletedIn(answer.status, text);
+      if (deleted !== null) {
+        throw deleted;
       }
       throw new RemoteRefusedError(
         answer.status,

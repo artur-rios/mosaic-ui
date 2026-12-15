@@ -8,6 +8,7 @@ import {
   RemoteUnauthorizedError,
   RemoteUnavailableError,
   SessionEndedError,
+  VaultDeletedError,
   VaultNotFoundError,
   VaultSecretWrongError,
   WrappedKeyUnreadableError,
@@ -27,6 +28,8 @@ export type VaultUnlockProblem =
   | { kind: 'folder-unreachable'; reason: FolderUnreachableReason }
   /** The account has no vault yet: it is created instead (UC-09). */
   | { kind: 'no-vault' }
+  /** The server deleted the vault after its subscription ended (UC-76): a device that holds it uploads it again. */
+  | { kind: 'vault-deleted' }
   | { kind: 'agent-device' }
   /** The device's session has ended, or it holds none. */
   | { kind: 'not-signed-in' }
@@ -81,6 +84,9 @@ function problemOf(error: unknown): VaultUnlockProblem {
   }
   if (error instanceof VaultNotFoundError) {
     return { kind: 'no-vault' };
+  }
+  if (error instanceof VaultDeletedError) {
+    return { kind: 'vault-deleted' };
   }
   if (error instanceof AgentDeviceRefusedError) {
     return { kind: 'agent-device' };

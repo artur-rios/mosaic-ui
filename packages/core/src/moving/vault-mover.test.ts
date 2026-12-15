@@ -4,7 +4,7 @@ import { DeviceSessionStore } from '../accounts/device-session-store';
 import { loadOrCreateDeviceKeys } from '../crypto/device-keys';
 import type { AccountDevice } from '../devices/devices';
 import { createDeviceVault, LocalDeviceStore } from '../keeping/device-vault';
-import { QuotaExceededError } from '../remotes/errors';
+import { QuotaExceededError, RemoteVaultExistsError } from '../remotes/errors';
 import { DropboxRemote } from '../remotes/dropbox/dropbox-remote';
 import { FolderRemote } from '../remotes/folder/folder-remote';
 import { verifyRevision } from '../sync/revision-signature';
@@ -28,7 +28,10 @@ import {
   MoveOverQuotaError,
   MoveSubscriptionRequiredError,
   MovePassphraseRequiredError,
+  UploadAgainSubscriptionRequiredError,
   VaultExistsThereError,
+  VaultNotDeletedError,
+  VaultUploadedElsewhereError,
 } from './errors';
 import { joinMovedVault, joinsWithHeldKeys, keepMovedVaultCopy } from './follow-move';
 import { MovedVaultRecord, MoveRecords } from './move-records';
@@ -826,5 +829,86 @@ describe('VaultMover, to and from Dropbox (UC-55, UC-57)', () => {
 
     // Assert
     await expect(moving).rejects.toBeInstanceOf(MoveOverQuotaError);
+  });
+});
+
+describe('VaultMover, uploading a deleted vault again (UC-76)', () => {
+  const PASSPHRASE = 'a long enough passphrase';
+
+  /** A vault the laptop synced with two notes, which the server then deleted, and the laptop found deleted. */
+  async function deletedVault(vaultKeyVersion?: number) {
+    const { keys, remote } = await unlockedVault();
+    const laptop = await device(remote, 'Laptop');
+    await new VaultKeyStore(laptop.storage).save(vaultKeyVersion === undefined ? keys : { ...keys, vaultKeyVersion });
+    await laptop.engine.save({ kind: 'note', name: 'Plans.md', body: TEXT.encode('# Plans\n') });
+    await laptop.engine.save({ kind: 'note', name: 'Ideas.md', body: TEXT.encode('# Ideas\n') });
+    await laptop.engine.sync();
+    remote.deleteVault(new Date('2027-01-14T03:00:00Z'));
+    await laptop.engine.sync();
+    const target = { remote, device: { id: laptop.id, signingPrivateKey: laptop.own.signingPrivateKey } };
+    return { remote, laptop, target };
+  }
+
+  it('given a vault the server deleted, when the laptop uploads it again, then the server holds it at the version the laptop holds, with a new recovery key, and it syncs', async () => {
+    // Arrange
+    const { remote, laptop, target } = await deletedVault(3);
+    expect(laptop.engine.state.status).toBe('deleted');
+    const progress: number[] = [];
+
+    // Act
+    const recoveryKey = await laptop.mover.prepareUploadAgain(PASSPHRASE, PASSPHRASE);
+    const done = await laptop.mover.uploadAgain(target, ({ done: count }) => progress.push(count));
+
+    // Assert
+    expect(recoveryKey).toMatch(/\S/u);
+    expect(done).toEqual({ items: 2 });
+    expect(remote.hasVault).toBe(true);
+    expect(remote.itemCount).toBe(2);
+    expect(await remote.vaultKeyVersion()).toBe(3);
+    expect(progress).toContain(2);
+    const synced = await laptop.engine.sync();
+    expect(synced).toMatchObject({ pulled: 0, pushed: 0, state: { status: 'synced' } });
+    expect(synced.uploadedAgain).toBeUndefined();
+  });
+
+  it('given no subscription that accepts uploads, when the vault is uploaded again, then nothing is sent', async () => {
+    // Arrange
+    const { remote, laptop, target } = await deletedVault();
+    remote.quota = { ...remote.quota, subscriptionRequired: true };
+    await laptop.mover.prepareUploadAgain(PASSPHRASE, PASSPHRASE);
+
+    // Act
+    const uploading = laptop.mover.uploadAgain(target);
+
+    // Assert
+    await expect(uploading).rejects.toBeInstanceOf(UploadAgainSubscriptionRequiredError);
+    expect(remote.hasVault).toBe(false);
+  });
+
+  it('given another device uploaded it first, when the laptop uploads it again, then nothing more is sent and it is told so', async () => {
+    // Arrange
+    const { remote, laptop, target } = await deletedVault();
+    await laptop.mover.prepareUploadAgain(PASSPHRASE, PASSPHRASE);
+    remote.failNext('createVault', new RemoteVaultExistsError());
+    const before = remote.calls.length;
+
+    // Act
+    const uploading = laptop.mover.uploadAgain(target);
+
+    // Assert
+    await expect(uploading).rejects.toBeInstanceOf(VaultUploadedElsewhereError);
+    expect(remote.calls.slice(before).filter((call) => call.method === 'putItem')).toEqual([]);
+  });
+
+  it('given the server holds the vault, when it is checked for an upload again, then there is nothing to upload', async () => {
+    // Arrange
+    const { remote, laptop, target } = await deletedVault();
+    await remote.createVault(sampleVault());
+
+    // Act
+    const checking = laptop.mover.checkUploadAgain(target);
+
+    // Assert
+    await expect(checking).rejects.toBeInstanceOf(VaultNotDeletedError);
   });
 });

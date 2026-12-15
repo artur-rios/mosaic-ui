@@ -9,19 +9,23 @@ import {
   SessionEndedError,
   SubscriptionRequiredError,
   SyncEngine,
+  DeletedVaultRecord,
   VaultKeyStore,
   VaultLockedError,
   storedKeyRing,
   storedSigningDevice,
   type AccountDevice,
+  type AccountSubscription,
   type RecordStore,
 } from '@mosaic/core';
 import { createMemoryRecordStore, MemoryRemote, MemorySecureStorage, MemoryVaultStore } from '@mosaic/core/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { exitCodeFor } from '../output';
+import type { Services } from '../services';
 import { createFakeServices } from '../testing';
 import { formatSync, formatSyncStatus, syncNow, syncStatus } from './sync';
+import { formatUploadAgain, uploadVaultAgain } from './upload-again';
 
 const KEY_ID = 'c3333333-0000-4000-8000-000000000000';
 const CLI_ID = 'c0ffee00-0000-4000-8000-000000000001';
@@ -307,5 +311,110 @@ describe('formatSync', () => {
         unreadable: [],
       }),
     ).toBe(['3 items on this device; 2 changes wait to upload.', 'Big: larger than the item limit.'].join('\n'));
+  });
+});
+
+describe('ending the subscription (UC-76)', () => {
+  /** The account's subscription as the server reads it, the CLI's other services as `setup` made them. */
+  function withSubscription(services: Services, read: AccountSubscription): Services {
+    return {
+      ...services,
+      billing: () => ({
+        read: () => Promise.resolve(read),
+        startCheckout: () => Promise.reject(new Error('Not expected.')),
+        previewChange: () => Promise.reject(new Error('Not expected.')),
+        changePlan: () => Promise.reject(new Error('Not expected.')),
+        keepPlan: () => Promise.reject(new Error('Not expected.')),
+        openPortal: () => Promise.reject(new Error('Not expected.')),
+      }),
+    };
+  }
+
+  it('given an ended subscription, when the CLI syncs, then it fails with subscription-ended, exit 8, saying when the server deletes its copy', async () => {
+    // Arrange
+    const { cli, remote, services } = await setup();
+    await cli.engine.save(note('n', 'x'));
+    remote.failNext('putItem', new SubscriptionRequiredError(false));
+    const ended = withSubscription(services, {
+      paymentsEnabled: true,
+      subscription: {
+        source: 'Paddle',
+        plan: 'Sync',
+        period: 'Monthly',
+        status: 'Ended',
+        active: false,
+        currentPeriodEndsAt: '2027-01-15T12:00:00+00:00',
+        scheduledChange: null,
+        paysWithPix: false,
+      },
+      firstPaidAt: null,
+      vaultDeletesAt: '2027-02-14T12:00:00+00:00',
+      vaultDeletedAt: null,
+    });
+
+    // Act
+    const act = syncNow(ended, warn);
+
+    // Assert
+    await expect(act).rejects.toMatchObject({ code: 'subscription-ended' });
+    await expect(act).rejects.toThrow(
+      /syncing stopped: 1 change waits on this computer, and your data stays here\. The server deletes its copy of the vault on 2027-02-14\./u,
+    );
+    expect(exitCodeFor('subscription-ended')).toBe(8);
+  });
+
+  it('given a vault the server deleted, when the CLI syncs, then it fails with vault-deleted, exit 8, and stays stopped', async () => {
+    // Arrange
+    const { cli, remote, services } = await setup();
+    await cli.engine.save(note('Kept', 'x'));
+    remote.deleteVault(new Date('2027-02-14T03:00:00Z'));
+
+    // Act
+    const act = syncNow(services, warn);
+
+    // Assert
+    await expect(act).rejects.toMatchObject({ code: 'vault-deleted' });
+    await expect(syncNow(services, warn)).rejects.toThrow(
+      /deleted its copy of the vault on 2027-02-14.*`mosaic vault upload-again`/u,
+    );
+    expect(await new DeletedVaultRecord(cli.store).load()).not.toBeNull();
+    expect(exitCodeFor('vault-deleted')).toBe(8);
+  });
+
+  it('given a deleted vault, when the CLI uploads it again with a new passphrase, then a new recovery key is shown once and it syncs again', async () => {
+    // Arrange
+    const { cli, remote, services } = await setup();
+    await cli.engine.save(note('Kept', 'x'));
+    await cli.engine.sync();
+    remote.deleteVault(new Date('2027-02-14T03:00:00Z'));
+    await expect(syncNow(services, warn)).rejects.toMatchObject({ code: 'vault-deleted' });
+    const typing: Services = {
+      ...services,
+      terminal: { ...services.terminal, readStdin: () => Promise.resolve('correct horse battery staple\n') },
+    };
+
+    // Act
+    const report = await uploadVaultAgain(typing, { yes: true, passphraseStdin: true, input: false }, warn);
+    const synced = await syncNow(services, warn);
+
+    // Assert
+    expect(report.items).toBe(1);
+    expect(formatUploadAgain(report)).toContain(report.recoveryKey);
+    expect(formatUploadAgain(report)).toContain('the old one no longer works');
+    expect(synced.status).toBe('synced');
+    expect(await new DeletedVaultRecord(cli.store).load()).toBeNull();
+  });
+
+  it('given a vault the server holds, when the CLI uploads it again, then it is refused with vault-not-deleted and nothing is asked', async () => {
+    // Arrange
+    const { cli, services } = await setup();
+    await cli.engine.save(note('Kept', 'x'));
+    await cli.engine.sync();
+
+    // Act
+    const act = uploadVaultAgain(services, { yes: true, input: false }, warn);
+
+    // Assert
+    await expect(act).rejects.toMatchObject({ code: 'vault-not-deleted' });
   });
 });

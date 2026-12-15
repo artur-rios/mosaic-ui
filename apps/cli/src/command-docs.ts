@@ -235,7 +235,7 @@ export const COMMAND_DOCS: Readonly<Record<string, CommandDoc>> = {
   },
   subscribe: { json: '{"server","plan","period","transactionId","checkoutUrl","browserOpened"}' },
   subscription: {
-    json: '{"server","paymentsEnabled","subscription":{"source","plan","period","status","active","currentPeriodEndsAt","scheduledChange":{"plan","period","effectiveAt","excessBytes"}|null,"paysWithPix"}|null,"firstPaidAt"}',
+    json: '{"server","paymentsEnabled","subscription":{"source","plan","period","status","active","currentPeriodEndsAt","scheduledChange":{"plan","period","effectiveAt","excessBytes"}|null,"paysWithPix"}|null,"firstPaidAt","vaultDeletesAt","vaultDeletedAt"}',
   },
   'subscription change': {
     json: '{"server","plan","period","when","effectiveAt","chargeNow":{"amountMinor","currency","at"}|null,"renewal":{"amountMinor","currency","at"}|null,"subscription":{…}|null}',
@@ -358,6 +358,7 @@ export const COMMAND_DOCS: Readonly<Record<string, CommandDoc>> = {
   'vault change-passphrase': { json: '{"changed"}' },
   'vault recover': { json: '{"recovered"}' },
   'vault unlock': { json: '{"unlocked","alreadyUnlocked"}' },
+  'vault upload-again': { json: '{"items","recoveryKey"}' },
   'view add': {
     json: '{"view":{"id","project","name","type","position","filter","filters","sorting","grouping","columns":["number"|"due"|"title"|"state"|"column"|"start"|"tags"|"milestone"|"estimate"]|null},"action","changed","previous":{"name","type"}|null,"synced"}',
   },

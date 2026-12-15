@@ -12,6 +12,9 @@ import {
   MovedVaultRecord,
   ServerClient,
   ServerRemote,
+  MoveNotPossibleError,
+  NotSignedInError,
+  storedSigningDevice,
   VaultKeyStore,
   VaultMover,
   type Argon2idLimits,
@@ -30,6 +33,8 @@ import {
   type Remote,
   type SecureStorage,
   type ServerCheck,
+  type UploadAgainCheck,
+  type UploadAgainTarget,
   type SyncEngine,
   type SyncItems,
   type VaultMove,
@@ -165,6 +170,37 @@ export class AppVaultMove {
       this.folders.add(choice.folder);
     }
     return choice;
+  }
+
+  /**
+   * Before uploading the vault again (UC-76): the server deleted it, a subscription accepts uploads, and it fits. Answers
+   * what goes up.
+   */
+  async checkUploadAgain(): Promise<UploadAgainCheck> {
+    return this.mover.checkUploadAgain(await this.uploadAgainTarget());
+  }
+
+  /** The keys of the vault uploaded again: the passphrase, chosen twice, and a new recovery key, answered once. */
+  prepareUploadAgain(passphrase: string, repeated: string): Promise<string> {
+    return this.mover.prepareUploadAgain(passphrase, repeated);
+  }
+
+  /** Uploads the vault again (UC-76), every item with `onProgress` told; the other devices catch up by themselves. */
+  async uploadAgain(onProgress?: (progress: MoveProgress) => void): Promise<{ items: number }> {
+    return this.mover.uploadAgain(await this.uploadAgainTarget(), onProgress);
+  }
+
+  /** The server the vault is kept through, and this device there, as it signs what it uploads. */
+  private async uploadAgainTarget(): Promise<UploadAgainTarget> {
+    const remote = this.parts.currentRemote;
+    if (remote === null || this.parts.keeping?.kind !== 'server') {
+      throw new MoveNotPossibleError('This vault is not kept on a Mosaic server.');
+    }
+    const device = await storedSigningDevice(await this.parts.secureStorage());
+    if (device === null) {
+      throw new NotSignedInError();
+    }
+    return { remote: remote(), device };
   }
 
   /** Whether this device moves the vault now: an agent device never does, and a locked one unlocks first. */
@@ -452,6 +488,12 @@ export type VaultMoveService = Pick<
   | 'moveToDevice'
   | 'cancel'
   | 'forgetTarget'
+>;
+
+/** Uploading the vault again after the server deleted it (UC-76), as its store uses it: AppVaultMove, or a fake. */
+export type UploadAgainService = Pick<
+  AppVaultMove,
+  'blocked' | 'checkUploadAgain' | 'prepareUploadAgain' | 'uploadAgain'
 >;
 
 /** What this device does once it found the vault moved (UC-55 step 5, AF-05). */

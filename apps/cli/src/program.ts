@@ -73,6 +73,12 @@ import {
   type FollowOptions,
   type MoveOptions,
 } from './commands/move';
+import {
+  formatUploadAgain,
+  UPLOAD_AGAIN_WARNING,
+  uploadVaultAgain,
+  type UploadAgainOptions,
+} from './commands/upload-again';
 import { formatPair, pair, type PairOptions } from './commands/pair';
 import {
   deviceHistory,
@@ -1118,6 +1124,8 @@ export function createProgram(services: Services, output: Output, streams: Strea
       [
         '',
         'Unreachable, it exits 6 and the changes wait on this device for the next sync.',
+        'Once the subscription ended it exits 8 (subscription-ended), saying when the server deletes its copy of the',
+        'vault; once it deleted it, 8 too (vault-deleted): upload it again with `mosaic vault upload-again`.',
         '',
         'Examples:',
         '  mosaic sync',
@@ -4631,6 +4639,42 @@ export function createProgram(services: Services, output: Output, streams: Strea
         output.warning(code, message);
       });
       output.result(report, formatRecoverVault);
+    });
+
+  vault
+    .command('upload-again')
+    .description(
+      'upload the vault again from this full device after the server deleted it, once a subscription accepts uploads again (UC-76)',
+    )
+    .option('--yes', 'upload without asking to confirm; needed with --no-input or without a terminal')
+    .option(
+      '--passphrase-stdin',
+      'read the new vault passphrase from standard input; without it it is asked twice at a terminal, without echo',
+    )
+    .addHelpText(
+      'after',
+      [
+        '',
+        'The server deletes the vault 30 days after its subscription ended. This device holds it still, and uploads',
+        'everything it holds:',
+        '',
+        UPLOAD_AGAIN_WARNING,
+        '',
+        'The first device to upload it wins; another one is refused (vault-uploaded-elsewhere) and syncs with it. Without',
+        'a subscription it exits 8 (upload-again-subscription-required); a vault the server holds exits 8 too',
+        '(vault-not-deleted).',
+        '',
+        'Examples:',
+        '  mosaic vault upload-again',
+        '  printf %s "$PASSPHRASE" | mosaic vault upload-again --yes --json --no-input --passphrase-stdin',
+      ].join('\n'),
+    )
+    .action(async (options: Omit<UploadAgainOptions, 'input'>) => {
+      const { input } = program.opts<{ input: boolean }>();
+      const report = await uploadVaultAgain(services, { ...options, input }, (code, message) => {
+        output.warning(code, message);
+      });
+      output.result(report, formatUploadAgain);
     });
 
   const history = program

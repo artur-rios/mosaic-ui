@@ -13,6 +13,7 @@ import {
   RemoteUnavailableError,
   SessionEndedError,
   TooManyAttemptsError,
+  VaultDeletedError,
   VaultNotFoundError,
   VaultSecretWrongError,
   WrappedKeyUnreadableError,
@@ -37,6 +38,8 @@ export type VaultRecoveryProblem =
   /** The new passphrase is set on the server, but this device could not keep the keys: it unlocks with it (UC-10). */
   | { kind: 'not-kept' }
   | { kind: 'no-vault' }
+  /** The server deleted the vault after its subscription ended (UC-76): a device that holds it uploads it again. */
+  | { kind: 'vault-deleted' }
   | { kind: 'agent-device' }
   /** The device's session has ended, or it holds none. */
   | { kind: 'not-signed-in' }
@@ -100,6 +103,9 @@ function problemOf(error: unknown): VaultRecoveryProblem {
   }
   if (error instanceof VaultNotFoundError) {
     return { kind: 'no-vault' };
+  }
+  if (error instanceof VaultDeletedError) {
+    return { kind: 'vault-deleted' };
   }
   if (error instanceof AgentDeviceRefusedError) {
     return { kind: 'agent-device' };

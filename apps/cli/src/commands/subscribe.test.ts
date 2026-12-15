@@ -238,6 +238,44 @@ describe('subscribe', () => {
 });
 
 describe('subscription', () => {
+  it('given an ended subscription (UC-76), when read, then it says syncing stopped, the data stays, and the day the server deletes its copy', async () => {
+    // Arrange
+    const ended: AccountSubscription = {
+      paymentsEnabled: true,
+      subscription: { ...CURRENT, status: 'Ended', active: false },
+      firstPaidAt: null,
+      vaultDeletesAt: '2027-02-14T12:00:00+00:00',
+      vaultDeletedAt: null,
+    };
+    const { services } = await setup({ read: () => Promise.resolve(ended) });
+
+    // Act
+    const report = await subscription(services, () => undefined);
+    const text = formatSubscription(report);
+
+    // Assert
+    expect(report.vaultDeletesAt).toBe('2027-02-14T12:00:00+00:00');
+    expect(text).toContain('(ended).');
+    expect(text).toContain('The subscription ended, so syncing stopped. Your data stays on this computer.');
+    expect(text).toContain('The server deletes its copy of the vault on 2027-02-14.');
+    expect(text).toContain('mosaic subscribe <plan> --period monthly|yearly');
+    expect(text).toContain('`mosaic move`');
+  });
+
+  it('given a vault the server deleted and a subscription live again (UC-76), when read, then it says to upload the vault again', async () => {
+    // Arrange
+    const { services } = await setup({
+      read: () => Promise.resolve({ ...LIVE, vaultDeletesAt: null, vaultDeletedAt: '2027-02-14T03:00:00Z' }),
+    });
+
+    // Act
+    const text = formatSubscription(await subscription(services, () => undefined));
+
+    // Assert
+    expect(text).toContain('The server deleted its copy of the vault on 2027-02-14');
+    expect(text).toContain('Upload it again from a full device with `mosaic vault upload-again`.');
+  });
+
   it('given a live subscription, when read, then it is reported with its plan and when it renews', async () => {
     // Arrange
     const { services } = await setup({ read: () => Promise.resolve(LIVE) });

@@ -765,3 +765,92 @@ describe('managing billing', () => {
     });
   });
 });
+
+describe('ending the subscription (UC-76)', () => {
+  const ENDED: SubscriptionView = { ...ACTIVE, status: 'Ended', active: false };
+  const ENDED_ANSWER: AccountSubscription = {
+    paymentsEnabled: true,
+    subscription: ENDED,
+    firstPaidAt: '2026-12-10T09:00:00Z',
+    vaultDeletesAt: '2027-02-14T12:00:00+00:00',
+    vaultDeletedAt: null,
+  };
+
+  it('given an ended subscription, when loaded, then the day the server deletes the vault is kept', async () => {
+    // Arrange
+    const { store, answers } = setup();
+    answers.splice(0, answers.length, ENDED_ANSWER);
+
+    // Act
+    await store.getState().load();
+
+    // Assert
+    expect(store.getState().live).toBe(false);
+    expect(store.getState().vaultDeletesAt).toBe('2027-02-14T12:00:00+00:00');
+    expect(store.getState().vaultDeletedAt).toBeNull();
+  });
+
+  it('given an ended subscription, when subscribed again (AF-01), then no deletion date is kept', async () => {
+    // Arrange
+    const { store, answers } = setup();
+    answers.splice(0, answers.length, ENDED_ANSWER, { ...LIVE, vaultDeletesAt: null, vaultDeletedAt: null });
+    await store.getState().load();
+
+    // Act
+    await store.getState().load();
+
+    // Assert
+    expect(store.getState().live).toBe(true);
+    expect(store.getState().vaultDeletesAt).toBeNull();
+  });
+
+  it('given a vault the server deleted, when loaded, then when it was deleted is kept', async () => {
+    // Arrange
+    const { store, answers } = setup();
+    answers.splice(0, answers.length, {
+      ...ENDED_ANSWER,
+      vaultDeletesAt: null,
+      vaultDeletedAt: '2027-02-14T03:00:00Z',
+    });
+
+    // Act
+    await store.getState().load();
+
+    // Assert
+    expect(store.getState().vaultDeletedAt).toBe('2027-02-14T03:00:00Z');
+  });
+
+  it('given a live subscription, when the hub tells it ended, then the account is read once for the deletion date', async () => {
+    // Arrange
+    const { store, answers, read } = setup();
+    answers.splice(0, answers.length, LIVE);
+    await store.getState().load();
+    answers.splice(0, answers.length, ENDED_ANSWER);
+    read.mockClear();
+
+    // Act
+    store.getState().changed({ subscription: ENDED });
+    await vi.waitFor(() => {
+      expect(store.getState().vaultDeletesAt).toBe(ENDED_ANSWER.vaultDeletesAt);
+    });
+    store.getState().changed({ subscription: ENDED });
+
+    // Assert
+    expect(read).toHaveBeenCalledOnce();
+    expect(store.getState().live).toBe(false);
+  });
+
+  it('given a deletion date kept, when the device signs out, then it is forgotten', async () => {
+    // Arrange
+    const { store, answers } = setup();
+    answers.splice(0, answers.length, ENDED_ANSWER);
+    await store.getState().load();
+
+    // Act
+    store.getState().forget();
+
+    // Assert
+    expect(store.getState().vaultDeletesAt).toBeNull();
+    expect(store.getState().vaultDeletedAt).toBeNull();
+  });
+});

@@ -194,6 +194,34 @@ export function formatSubscription(report: SubscriptionReport, now = Date.now())
     return `The server at ${report.server} takes no payments, so there is nothing to subscribe to.`;
   }
   const current = report.subscription;
+  // The server deleted the vault after the subscription ended (UC-76 step 3): uploaded again from a full device.
+  const deleted =
+    (report.vaultDeletedAt ?? null) === null
+      ? []
+      : [
+          `The server deleted its copy of the vault on ${dayText(report.vaultDeletedAt ?? '')}, after the subscription ended. Your data stays on this computer.`,
+          current?.active === true
+            ? 'Upload it again from a full device with `mosaic vault upload-again`.'
+            : 'Subscribe again, then upload it again from a full device with `mosaic vault upload-again`.',
+        ];
+  const deletesAt = report.vaultDeletesAt ?? null;
+  if (!current?.active && (deleted.length > 0 || deletesAt !== null || current?.status === 'Ended')) {
+    // The subscription ended (UC-76 step 2): what stopped, what stays, and the day the server deletes its copy.
+    return [
+      ...(current === null
+        ? []
+        : [`Plan: ${choiceText(current.plan, current.period)} (${STATUS_TEXT[current.status]}).`]),
+      ...(deleted.length > 0
+        ? deleted
+        : [
+            'The subscription ended, so syncing stopped. Your data stays on this computer.',
+            deletesAt === null
+              ? 'The server deletes its copy of the vault 30 days after the end.'
+              : `The server deletes its copy of the vault on ${dayText(deletesAt)}.`,
+            'Subscribe again with `mosaic subscribe <plan> --period monthly|yearly`, or move the vault with `mosaic move` before then.',
+          ]),
+    ].join('\n');
+  }
   if (!current?.active) {
     return [
       ...(current === null
@@ -221,7 +249,14 @@ export function formatSubscription(report: SubscriptionReport, now = Date.now())
               ]),
         ]),
     ...(refund === null ? [] : [refundText(refund)]),
+    ...deleted,
   ].join('\n');
+}
+
+/** A date the server sent, as the day it falls on, in UTC. */
+function dayText(value: string): string {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toISOString().slice(0, 10);
 }
 
 /** The Pix mandate authorizes one amount (UC-73 AF-01): a changed amount is authorized again at the renewal. */

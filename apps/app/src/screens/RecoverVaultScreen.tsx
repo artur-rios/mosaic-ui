@@ -31,6 +31,8 @@ function describeProblem(problem: VaultRecoveryProblem): string {
       return "The new vault passphrase is set, but this device could not keep the vault's keys. Unlock the vault with the new passphrase.";
     case 'no-vault':
       return 'This account has no vault yet. Nothing changed.';
+    case 'vault-deleted':
+      return 'The server deleted this vault after its subscription ended. Upload it again from a device that holds it, and this device joins it; without one, closing the account starts over.';
     case 'agent-device':
       return "An agent device cannot recover the vault. It receives only its projects' keys, through pairing.";
     case 'not-signed-in':

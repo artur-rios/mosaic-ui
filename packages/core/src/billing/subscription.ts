@@ -53,6 +53,13 @@ export interface AccountSubscription {
   subscription: SubscriptionView | null;
   /** When the first payment was made, which starts the 14-day refund window (BR-68); null before one. */
   firstPaidAt: string | null;
+  /**
+   * When the server deletes the vault, once the subscription ended (UC-76 step 1): its end plus the retention. Null while
+   * a subscription is live, or after the deletion.
+   */
+  vaultDeletesAt?: string | null;
+  /** When the server deleted the vault after the subscription ended (UC-76 step 3); null while it holds it. */
+  vaultDeletedAt?: string | null;
 }
 
 /** A checkout the server started (UC-72 step 2): Paddle's transaction and the checkout's address, which the app opens. */
@@ -173,6 +180,8 @@ export function parseAccountSubscription(json: unknown): AccountSubscription {
     paymentsEnabled: flag(data, 'paymentsEnabled'),
     subscription: parseSubscriptionView(data.subscription),
     firstPaidAt: optionalText(data, 'firstPaidAt'),
+    vaultDeletesAt: optionalText(data, 'vaultDeletesAt'),
+    vaultDeletedAt: optionalText(data, 'vaultDeletedAt'),
   };
 }
 

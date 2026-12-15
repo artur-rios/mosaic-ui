@@ -6,6 +6,7 @@ import {
   folderUnreachableText,
   KeyReplacer,
   MosaicError,
+  DeletedVaultRecord,
   MovedVaultRecord,
   NotSignedInError,
   ProjectContentKeys,
@@ -38,6 +39,7 @@ import { keptFiles, openKept, type KeptFiles } from './kept-remote';
 import { NoVaultError, requireSyncing } from './keeping';
 import { reasonText, scanVault, vaultScanOver } from './vault-scan';
 import { deviceSessionsIn } from './session';
+import { subscription } from './subscribe';
 
 type Warn = (code: string, message: string) => void;
 
@@ -216,6 +218,12 @@ function opening(
     // The vault was moved (UC-55 step 5): this device no longer syncs with its server, and keeps where it went.
     movedAway,
     onMoved: (move) => new MovedVaultRecord(folder.store).save(move),
+    // The server deleted the vault after its subscription ended (UC-76): kept, so every sync stops at once until the
+    // vault is uploaded again.
+    deletion: {
+      load: () => new DeletedVaultRecord(folder.store).load(),
+      save: (deletion) => new DeletedVaultRecord(folder.store).save(deletion),
+    },
     // Projects taken from this agent device (UC-60 step 5): refused from then on, and what was lost said once, by the
     // command whose sync dropped them, or else by the next one.
     onProjectsTakenAway: async (taken) => {
@@ -439,6 +447,9 @@ export async function syncNow(services: Services, warn: Warn): Promise<SyncRepor
     if (status === 'moved' && done.state.moved !== undefined) {
       throw new VaultMovedAwayError(done.state.moved);
     }
+    if (status === 'deleted') {
+      throw deletedError(done.state.deletedAt ?? null, done.state.uploadedAgain === true);
+    }
     if (status === 'locked') {
       throw new VaultLockedError();
     }
@@ -448,6 +459,9 @@ export async function syncNow(services: Services, warn: Warn): Promise<SyncRepor
     if (status === 'delayed') {
       throw new SyncDelayedError(done.pending, done.state.retryAt);
     }
+    if (failure?.reason === 'subscription-required') {
+      throw (await endedError(services, done.pending, warn)) ?? failureError(failure, done.pending);
+    }
     if (failure !== null) {
       throw failureError(failure, done.pending);
     }
@@ -456,6 +470,54 @@ export async function syncNow(services: Services, warn: Warn): Promise<SyncRepor
   } finally {
     close();
   }
+}
+
+/** A date the server sent, as `mosaic subscription` prints dates: the day, in UTC. */
+function dayOf(value: Date | string): string {
+  const date = typeof value === 'string' ? new Date(value) : value;
+  return Number.isNaN(date.getTime()) ? String(value) : date.toISOString().slice(0, 10);
+}
+
+/**
+ * The server deleted the vault after its subscription ended (UC-76 step 3): nothing syncs until a full device uploads it
+ * again; an agent device, once it is up again, waits to be given its projects again (UC-60).
+ */
+function deletedError(deletedAt: Date | null, uploadedAgain: boolean): MosaicError {
+  if (uploadedAgain) {
+    return new MosaicError(
+      'vault-uploaded-again',
+      'The vault was deleted from the server and uploaded again: give this device its projects again from a full device (`mosaic device projects <id> --add <project>`, or Account › Devices in the app), and it syncs.',
+    );
+  }
+  return new MosaicError(
+    'vault-deleted',
+    `The server deleted its copy of the vault${deletedAt === null ? '' : ` on ${dayOf(deletedAt)}`}, after the subscription ended. Your data stays on this computer: subscribe again, then upload it again from a full device with \`mosaic vault upload-again\`.`,
+  );
+}
+
+/**
+ * Syncing refused for want of a subscription, when the account's subscription ended (UC-76 step 2): what stopped, that
+ * the data stays, and the day the server deletes its copy. Null when it never had one, or the account cannot be read.
+ */
+async function endedError(services: Services, pending: number, warn: Warn): Promise<MosaicError | null> {
+  const read = await subscription(services, warn).catch(() => null);
+  if (read === null || read.subscription?.active === true) {
+    return null;
+  }
+  const deletesAt = read.vaultDeletesAt ?? null;
+  if (deletesAt === null && read.subscription?.status !== 'Ended') {
+    return null;
+  }
+  return new MosaicError(
+    'subscription-ended',
+    [
+      `The subscription ended, so syncing stopped: ${changes(pending)} ${pending === 1 ? 'waits' : 'wait'} on this computer, and your data stays here.`,
+      deletesAt === null
+        ? 'The server deletes its copy of the vault 30 days after the end.'
+        : `The server deletes its copy of the vault on ${dayOf(deletesAt)}.`,
+      'Subscribe again with `mosaic subscribe <plan> --period monthly|yearly`, or move the vault with `mosaic move` before then.',
+    ].join(' '),
+  );
 }
 
 /**

@@ -13,6 +13,7 @@ import { createStore, type StoreApi } from 'zustand/vanilla';
 
 import { PLANS_PATH } from '../screens/paths';
 import type { BillingState } from '../stores/billing-store';
+import { endedStateOf, SubscriptionEnded } from './SubscriptionEnded';
 import type { SyncStoreState } from '../stores/sync-store';
 
 function changes(count: number): string {
@@ -30,7 +31,7 @@ function timeOf(at: Date | undefined): string {
     : `at ${at.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}`;
 }
 
-function headline({ status, pending, retryAt }: SyncState): string {
+function headline({ status, pending, retryAt, uploadedAgain }: SyncState): string {
   switch (status) {
     case 'idle':
       return 'Not synced yet.';
@@ -49,6 +50,11 @@ function headline({ status, pending, retryAt }: SyncState): string {
       return pending === 0 ? 'Sync failed.' : `Sync failed: ${changes(pending)} waiting.`;
     case 'moved':
       return 'The vault was moved: this device no longer syncs here.';
+    case 'deleted':
+      // An agent device after the vault went up again (UC-76): its projects' keys went with the deletion.
+      return uploadedAgain === true
+        ? 'The vault was deleted from the server and uploaded again. Give this device its projects again from a full device (Account › Devices › Change projects), and it syncs.'
+        : 'The server deleted its copy of the vault: this device no longer syncs.';
   }
 }
 
@@ -120,9 +126,11 @@ function downgradeWarning(subscription: SubscriptionView | null): string | null 
 }
 
 /** A billing store with nothing read, for a sync status shown without one. */
-const NO_BILLING = createStore<Pick<BillingState, 'status' | 'live'>>()(() => ({
+const NO_BILLING = createStore<Pick<BillingState, 'status' | 'live' | 'vaultDeletesAt' | 'vaultDeletedAt'>>()(() => ({
   status: { state: 'idle' },
   live: false,
+  vaultDeletesAt: null,
+  vaultDeletedAt: null,
 }));
 
 /**
@@ -138,7 +146,7 @@ export function SyncStatus({
   children,
 }: {
   store: StoreApi<SyncStoreState>;
-  billing?: StoreApi<Pick<BillingState, 'status' | 'live'>>;
+  billing?: StoreApi<Pick<BillingState, 'status' | 'live' | 'vaultDeletesAt' | 'vaultDeletedAt'>>;
   children?: ReactNode;
 }) {
   const available = useStore(store, (state) => state.available);
@@ -146,21 +154,32 @@ export function SyncStatus({
   const syncNow = useStore(store, (current) => current.syncNow);
   const billingStatus = useStore(billing ?? NO_BILLING, (current) => current.status);
   const live = useStore(billing ?? NO_BILLING, (current) => current.live);
+  const vaultDeletesAt = useStore(billing ?? NO_BILLING, (current) => current.vaultDeletesAt);
+  const vaultDeletedAt = useStore(billing ?? NO_BILLING, (current) => current.vaultDeletedAt);
 
   if (!available) {
     return null;
   }
+  // The subscription ended (UC-76): its notice says what stopped and what to do, in place of the plans' link.
+  const ended =
+    state.uploadedAgain === true
+      ? ({ kind: 'none' } as const)
+      : endedStateOf({ status: billingStatus, live, vaultDeletesAt, vaultDeletedAt }, state.status === 'deleted');
+  const endedShown = ended.kind !== 'none';
+  const failure = endedShown && state.failure?.reason === 'subscription-required' ? null : state.failure;
   const needsPlan =
+    !endedShown &&
     state.failure?.reason !== 'subscription-required' &&
     billingStatus.state === 'loaded' &&
     billingStatus.paymentsEnabled &&
     !live;
   const warning = downgradeWarning(billingStatus.state === 'loaded' ? billingStatus.subscription : null);
-  const plans = needsPlan || warning !== null ? (plansOf(state.failure) ?? 'See plans') : plansOf(state.failure);
+  const plans = needsPlan || warning !== null ? (plansOf(failure) ?? 'See plans') : plansOf(failure);
   return (
     <section aria-label="Sync" aria-live="polite" className="sync-status" data-status={state.status}>
       <span className="sync-status-headline">{headline(state)}</span>
-      {state.failure === null ? null : <span className="sync-status-failure"> {explain(state.failure)}</span>}
+      {failure === null ? null : <span className="sync-status-failure"> {explain(failure)}</span>}
+      <SubscriptionEnded ended={ended} />
       {needsPlan ? (
         <span className="sync-status-failure">
           {' '}
