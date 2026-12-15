@@ -30,6 +30,11 @@ export interface SignInOptions {
   invitationCode?: string;
   /** Email a new code for the sign-in waiting for one (UC-02 AF-01). */
   resendCode?: boolean;
+  /**
+   * Sign in as the server's owner (UC-77): the server asks Heimdall without a scope and accepts the Scope Admin of
+   * Mosaic's scope only. Never tried when a User's sign-in fails.
+   */
+  owner?: boolean;
   /** False with --no-input: never ask (FR-CL-10). */
   input: boolean;
 }
@@ -103,6 +108,11 @@ class SignInEndedError extends MosaicError {
   }
 }
 
+/** `owner: true` on the owner's sign-in and its challenge, and nothing on a User's. */
+function ownerOf(owner: boolean | undefined): { owner?: true } {
+  return owner === true ? { owner: true } : {};
+}
+
 /** An app or email code is read without the spaces it is often shown with; anything not digits is a recovery code. */
 function readCode(typed: string): { code: string } | { recoveryCode: string } {
   const digits = typed.replace(/\s+/gu, '');
@@ -126,7 +136,12 @@ export async function answerChallenge(
   const given = options.code ?? options.recoveryCode;
   if (given !== undefined) {
     const answer = options.code === undefined ? { recoveryCode: given.trim() } : { code: given.replace(/\s+/gu, '') };
-    return accounts.verifyTwoFactor({ challengeToken: challenge.challengeToken, ...answer, device });
+    return accounts.verifyTwoFactor({
+      challengeToken: challenge.challengeToken,
+      ...answer,
+      device,
+      ...ownerOf(options.owner),
+    });
   }
   if (ask === null) {
     await keep?.(challenge);
@@ -146,7 +161,12 @@ export async function answerChallenge(
       continue;
     }
     try {
-      return await accounts.verifyTwoFactor({ challengeToken: challenge.challengeToken, ...readCode(typed), device });
+      return await accounts.verifyTwoFactor({
+        challengeToken: challenge.challengeToken,
+        ...readCode(typed),
+        device,
+        ...ownerOf(options.owner),
+      });
     } catch (error) {
       if (!(error instanceof TwoFactorCodeWrongError) || attempt >= CODE_ATTEMPTS) {
         throw error;
@@ -227,7 +247,8 @@ async function signInWithGoogle(
  * Signs the CLI in as a full device of the account with an email and a password (UC-02): its keys are made, or
  * reused, in the keychain or the opted-in key file, and its device session is kept there too. Heimdall's two-factor
  * challenge is answered on the same command: a code given with --code or --recovery-code, or typed at the terminal.
- * The password is asked without echo, or read from standard input; it is never an argument and never kept.
+ * The password is asked without echo, or read from standard input; it is never an argument and never kept. With
+ * --owner it is the server's owner's sign-in (UC-77), an explicit choice the challenge kept carries too.
  */
 export async function signIn(
   services: Services,
@@ -255,6 +276,11 @@ export async function signIn(
   }
   if (options.invitationCode !== undefined && options.google !== true) {
     throw new UsageError('Pass --invitation-code with --google.');
+  }
+  if (options.owner === true && (options.google === true || options.resendCode === true)) {
+    throw new UsageError(
+      "The server's owner signs in with an email and a password: pass --owner without --google or --resend-code.",
+    );
   }
   if (services.accounts === null) {
     throw new MosaicError(
@@ -295,12 +321,14 @@ export async function signIn(
   const device = cliDevice(services, await loadOrCreateDeviceKeys(storage));
   try {
     const accounts = services.accounts();
-    const result = await accounts.signIn({ email, password, device });
+    const result = await accounts.signIn({ email, password, device, ...ownerOf(options.owner) });
     // Standard input is spent once the password came from it: a code has to come with the command.
     const askCode = options.passwordStdin === true ? null : ask;
     const signedIn =
       result.kind === 'challenge'
-        ? await answerChallenge(accounts, result, device, options, askCode, warn, (challenge) => kept.save(challenge))
+        ? await answerChallenge(accounts, result, device, options, askCode, warn, (challenge) =>
+            kept.save(challenge, { owner: options.owner === true }),
+          )
         : result;
     return await signedInReport(storage, signedIn);
   } catch (error) {
@@ -343,7 +371,13 @@ async function continueSignIn(
       options.code === undefined
         ? { recoveryCode: (options.recoveryCode ?? '').trim() }
         : { code: options.code.replace(/\s+/gu, '') };
-    const signedIn = await accounts.verifyTwoFactor({ challengeToken: challenge.challengeToken, ...answer, device });
+    // The kept challenge says whether it is the owner's sign-in's, whatever this command was given.
+    const signedIn = await accounts.verifyTwoFactor({
+      challengeToken: challenge.challengeToken,
+      ...answer,
+      device,
+      ...ownerOf(challenge.owner),
+    });
     await kept.clear();
     return await signedInReport(storage, signedIn);
   } catch (error) {

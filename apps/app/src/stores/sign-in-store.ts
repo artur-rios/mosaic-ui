@@ -52,6 +52,8 @@ export type SignInStatus =
 export interface Credentials {
   email: string;
   password: string;
+  /** Sign in as the server's owner (UC-77): an explicit choice, carried to the challenge's answer too. */
+  owner?: boolean;
 }
 
 export interface CodeAnswer {
@@ -115,7 +117,7 @@ export function createSignInStore({
   saveSession,
   device,
 }: SignInStoreOptions): StoreApi<SignInState> {
-  let challenge: { token: string; device: DeviceDescription } | null = null;
+  let challenge: { token: string; device: DeviceDescription; owner: boolean } | null = null;
 
   return createStore<SignInState>()((set, get) => {
     async function signedIn(result: SignedIn) {
@@ -132,7 +134,7 @@ export function createSignInStore({
     return {
       status: accounts === null ? { state: 'no-server' } : CREDENTIALS,
 
-      async submit({ email, password }) {
+      async submit({ email, password, owner }) {
         const { status } = get();
         if (accounts === null || status.state !== 'credentials' || status.submitting) {
           return;
@@ -147,9 +149,14 @@ export function createSignInStore({
             encryptionPublicKey: keys.encryptionPublicKey,
             signingPublicKey: keys.signingPublicKey,
           };
-          const result = await accounts().signIn({ email, password, device: description });
+          const result = await accounts().signIn({
+            email,
+            password,
+            device: description,
+            ...(owner === true ? { owner: true } : {}),
+          });
           if (result.kind === 'challenge') {
-            challenge = { token: result.challengeToken, device: description };
+            challenge = { token: result.challengeToken, device: description, owner: owner === true };
             set({
               status: {
                 state: 'challenge',
@@ -190,6 +197,7 @@ export function createSignInStore({
               challengeToken: challenge.token,
               ...(recovery ? { recoveryCode: value } : { code: value }),
               device: challenge.device,
+              ...(challenge.owner ? { owner: true } : {}),
             }),
           );
         } catch (error) {

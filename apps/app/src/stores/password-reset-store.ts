@@ -28,7 +28,7 @@ export type RecoveryStatus =
   | { state: 'no-server' }
   | FormStatus
   /** The server answered, as it does whether or not the address has an account: a link may be on its way. */
-  | { state: 'requested' };
+  | { state: 'requested'; owner?: true };
 
 /** Steps 3–5: the link's page, where the new password is chosen. */
 export type ResetStatus =
@@ -45,7 +45,8 @@ export interface PasswordResetState {
   /** Shows the email form afresh, for a new request. */
   openRecovery: () => void;
   /** Asks for an email with a link (steps 1–2); settles once `recovery` says how that went. */
-  request: (email: string) => Promise<void>;
+  /** With `owner`, the server's owner asks (UC-77): Heimdall emails a link to its own reset page. */
+  request: (email: string, options?: { owner?: boolean }) => Promise<void>;
   /** Opens the link's page with the token it carries (step 3), or says the link does not work without one. */
   openLink: (token: string | null) => void;
   /** Sets the new password with the link's token (step 4); settles once `reset` says how that went. */
@@ -87,15 +88,20 @@ export function createPasswordResetStore({ accounts }: PasswordResetStoreOptions
       }
     },
 
-    async request(email) {
+    async request(email, options = {}) {
       const { recovery } = get();
       if (accounts === null || recovery.state !== 'form' || recovery.submitting) {
         return;
       }
       set({ recovery: { ...FORM, submitting: true } });
       try {
-        await accounts().requestPasswordReset(email.trim());
-        set({ recovery: { state: 'requested' } });
+        if (options.owner === true) {
+          await accounts().requestPasswordReset(email.trim(), { owner: true });
+          set({ recovery: { state: 'requested', owner: true } });
+        } else {
+          await accounts().requestPasswordReset(email.trim());
+          set({ recovery: { state: 'requested' } });
+        }
       } catch (error) {
         if (error instanceof PasswordResetRefusedError) {
           set({ recovery: { ...FORM, fieldErrors: { ...error.fields } } });

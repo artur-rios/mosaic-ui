@@ -47,7 +47,9 @@ interface Setup {
 function setup({ interactive = false, answers = [], stdin = '', accounts = {}, server = true }: Setup = {}) {
   const { terminal, asked } = fakeTerminal(interactive, answers, stdin);
   const fake = {
-    requestPasswordReset: vi.fn<(email: string) => Promise<void>>(() => Promise.resolve()),
+    requestPasswordReset: vi.fn<(email: string, options?: { owner?: boolean }) => Promise<void>>(() =>
+      Promise.resolve(),
+    ),
     resetPassword: vi.fn<(token: string, newPassword: string) => Promise<void>>(() => Promise.resolve()),
   };
   const services = createFakeServices({
@@ -71,6 +73,21 @@ describe('mosaic forgot-password (UC-04 steps 1–2)', () => {
     // Assert
     expect(fake.requestPasswordReset).toHaveBeenCalledWith('ada@example.com');
     expect(report).toEqual({ requested: true });
+  });
+
+  it("given --owner, when run, then asks for the owner's link and says Heimdall emails it to its own page (UC-77)", async () => {
+    // Arrange
+    const { services, fake } = setup();
+
+    // Act
+    const report = await forgotPassword(services, forgot({ email: 'owner@example.com', owner: true }));
+
+    // Assert
+    expect(fake.requestPasswordReset).toHaveBeenCalledWith('owner@example.com', { owner: true });
+    expect(report).toEqual({ requested: true, owner: true });
+    expect(formatForgotPassword(report)).toBe(
+      "If this is the owner's email, Heimdall is emailing a link to its own page: set the new password there. The vault passphrase does not change.",
+    );
   });
 
   it('given a terminal and no --email, when run, then asks for the email', async () => {

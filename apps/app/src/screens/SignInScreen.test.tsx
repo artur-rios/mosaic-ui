@@ -277,7 +277,7 @@ describe('SignInScreen: Google (UC-03)', () => {
       { initialEntries: [SIGN_IN_PATH] },
     );
     render(<RouterProvider router={router} />);
-    return google;
+    return { ...google, submit: parts.submit };
   }
 
   it('given Google is offered, when chosen, then it starts without a code and comes back to the sign-in screen', async () => {
@@ -289,6 +289,21 @@ describe('SignInScreen: Google (UC-03)', () => {
 
     // Assert
     expect(start).toHaveBeenCalledWith({ invitationCode: null, returnTo: SIGN_IN_PATH });
+  });
+
+  it("given signing in as the server's owner chosen, when submitted, then it says so and Google is not offered (UC-77)", async () => {
+    // Arrange
+    const { submit } = showWithGoogle(CREDENTIALS);
+    const user = userEvent.setup();
+
+    // Act
+    await user.click(screen.getByRole('checkbox', { name: "Sign in as the server's owner" }));
+    await user.type(screen.getByLabelText('Email'), 'owner@example.com');
+    await user.type(screen.getByLabelText('Password'), 'the owner password{Enter}');
+
+    // Assert
+    expect(submit).toHaveBeenCalledWith({ email: 'owner@example.com', password: 'the owner password', owner: true });
+    expect(screen.queryByRole('button', { name: 'Continue with Google' })).toBeNull();
   });
 
   it("given the password's two-factor challenge, when shown, then Google is not offered beside it", () => {

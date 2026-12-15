@@ -28,6 +28,17 @@ describe('PendingChallengeStore', () => {
     expect(await storage.get(PENDING_CHALLENGE_SECRET)).not.toBeNull();
   });
 
+  it("given the owner's sign-in's challenge kept, when loaded, then it says it is the owner's", async () => {
+    // Arrange
+    const store = new PendingChallengeStore(new MemorySecureStorage());
+
+    // Act
+    await store.save(CHALLENGE, { owner: true });
+
+    // Assert
+    expect(await store.load()).toEqual({ ...CHALLENGE, owner: true });
+  });
+
   it('given a challenge kept, when a newer one is kept, then only the newer is', async () => {
     // Arrange
     const store = new PendingChallengeStore(new MemorySecureStorage());

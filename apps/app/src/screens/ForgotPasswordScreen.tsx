@@ -21,6 +21,10 @@ export function describePasswordResetProblem(problem: PasswordResetProblem): str
 
 export const NO_SERVER_TO_RESET = 'This app has no server to reset a password with.';
 
+/** What the server's owner is told (UC-77): Heimdall emails the link, to its own page, not Mosaic's. */
+export const OWNER_RESET_REQUESTED =
+  "If this is the owner's email, Heimdall is emailing a link to its own page: set the new password there. The vault passphrase does not change.";
+
 export interface ForgotPasswordScreenProps {
   store: StoreApi<PasswordResetState>;
 }
@@ -34,6 +38,7 @@ export function ForgotPasswordScreen({ store }: ForgotPasswordScreenProps) {
   const request = useStore(store, (state) => state.request);
   const openRecovery = useStore(store, (state) => state.openRecovery);
   const [email, setEmail] = useState('');
+  const [owner, setOwner] = useState(false);
 
   useEffect(() => {
     openRecovery();
@@ -46,8 +51,9 @@ export function ForgotPasswordScreen({ store }: ForgotPasswordScreenProps) {
       {recovery.state === 'requested' ? (
         <>
           <p role="status" aria-live="polite">
-            If this email has a Mosaic account, a link to reset its password is on its way. Open it to choose a new
-            password.
+            {recovery.owner === true
+              ? OWNER_RESET_REQUESTED
+              : 'If this email has a Mosaic account, a link to reset its password is on its way. Open it to choose a new password.'}
           </p>
           <Link to={SIGN_IN_PATH}>Back to sign in</Link>
         </>
@@ -59,7 +65,7 @@ export function ForgotPasswordScreen({ store }: ForgotPasswordScreenProps) {
           noValidate
           onSubmit={(event) => {
             event.preventDefault();
-            void request(email);
+            void (owner ? request(email, { owner: true }) : request(email));
           }}
         >
           <p>Enter the email you sign in with, and we will email you a link to choose a new password.</p>
@@ -71,6 +77,16 @@ export function ForgotPasswordScreen({ store }: ForgotPasswordScreenProps) {
             error={recovery.fieldErrors.email}
             onChange={setEmail}
           />
+          <label className="checkbox">
+            <input
+              type="checkbox"
+              checked={owner}
+              onChange={(event) => {
+                setOwner(event.target.checked);
+              }}
+            />
+            I am the server&apos;s owner
+          </label>
           {recovery.problem === null ? null : <p role="alert">{describePasswordResetProblem(recovery.problem)}</p>}
           <button type="submit" disabled={recovery.submitting}>
             {recovery.submitting ? 'Sending…' : 'Email me a link'}

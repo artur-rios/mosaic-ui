@@ -11,7 +11,9 @@ import { createPasswordResetStore, type PasswordResetStoreOptions } from './pass
 const TOKEN = 'Zk3qT9vLm2Xp8RwB4nC7yH1sD6fJ0gK5aE2uV9iO3tQ8rW1z';
 
 function setup(overrides: Partial<PasswordResetStoreOptions> = {}) {
-  const requestPasswordReset = vi.fn<(email: string) => Promise<void>>(() => Promise.resolve());
+  const requestPasswordReset = vi.fn<(email: string, options?: { owner?: boolean }) => Promise<void>>(() =>
+    Promise.resolve(),
+  );
   const resetPassword = vi.fn<(token: string, newPassword: string) => Promise<void>>(() => Promise.resolve());
   const store = createPasswordResetStore({
     accounts: () => ({ requestPasswordReset, resetPassword }),
@@ -48,6 +50,18 @@ describe('password-reset store: asking for a link (steps 1–2)', () => {
     // Assert
     expect(requestPasswordReset).toHaveBeenCalledWith('ada@example.com');
     expect(store.getState().recovery).toEqual({ state: 'requested' });
+  });
+
+  it("given the server's owner, when a link is asked for, then the server is told and the answer says so (UC-77)", async () => {
+    // Arrange
+    const { store, requestPasswordReset } = setup();
+
+    // Act
+    await store.getState().request('owner@example.com', { owner: true });
+
+    // Assert
+    expect(requestPasswordReset).toHaveBeenCalledWith('owner@example.com', { owner: true });
+    expect(store.getState().recovery).toEqual({ state: 'requested', owner: true });
   });
 
   it('given a request under way, when the link is asked for again, then the server is asked once', async () => {
