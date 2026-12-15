@@ -1,8 +1,13 @@
 import {
   BILLING_PERIODS,
   formatByteSize,
+  formatBytes,
+  formatCharge,
   PLAN_LABELS,
+  planChangeRefusalText,
   type BillingPeriod,
+  type PlanChangePreview,
+  type PlanChangeRefusal,
   type PlanName,
   type ServerOffer,
   type SubscriptionView,
@@ -13,7 +18,7 @@ import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
 import { PlansTable } from '../public-pages/PlansTable';
-import type { BillingState } from '../stores/billing-store';
+import type { BillingState, ChangeFailure, PlanProposal } from '../stores/billing-store';
 import type { PlansState, PlansStatus } from '../stores/plans-store';
 import { PRICES_PATH, REFUND_POLICY_PATH, TERMS_PATH } from './paths';
 
@@ -30,7 +35,7 @@ function limitText(bytes: number | null): string {
 
 /** Why a checkout did not open, by the error's code (UC-72 AF-02, AF-04, AF-05): nothing was charged. */
 const CHECKOUT_FAILURES: Readonly<Record<string, string>> = {
-  'subscription-exists': 'This account already has a plan. Changing the plan comes later.',
+  'subscription-exists': 'This account already has a plan. Change the plan instead.',
   'payments-disabled': 'This server takes no payments, so there is no plan to subscribe to.',
   'checkout-unavailable': 'The checkout cannot be opened now: Paddle cannot be reached. Try again later.',
   'too-many-attempts': 'Too many checkouts were started. Wait a while and try again.',
@@ -67,9 +72,241 @@ function CurrentPlan({ subscription }: { subscription: SubscriptionView }) {
   );
 }
 
+function dateText(at: string | null): string | null {
+  const date = at === null ? null : new Date(at);
+  return date === null || Number.isNaN(date.getTime()) ? null : date.toLocaleDateString();
+}
+
+/** The Pix mandate authorizes one amount (UC-73 AF-01): a changed amount is authorized again at the renewal. */
+const PIX_RENEWAL =
+  'At the renewal, Paddle asks you to authorize the new amount with Pix; until you do, the subscription shows as past due.';
+
+/** Why a change of plan, its preview or keeping the plan failed, by the error's code; nothing changed. */
+const CHANGE_FAILURES: Readonly<Record<string, string>> = {
+  'too-many-attempts': 'Too many changes of plan were asked for. Wait a while and try again.',
+  'remote-unavailable': 'The server cannot be reached. Nothing changed. Try again when it is back.',
+  'remote-timeout': 'The server cannot be reached. Nothing changed. Try again when it is back.',
+  'payments-disabled': 'This server takes no payments, so there is no plan to change.',
+  'agent-device-refused': 'An agent device cannot change the plan. Use a full device.',
+};
+
+const REFUSALS = new Set<string>([
+  'plan-invalid',
+  'no-paid-subscription',
+  'grant',
+  'subscription-past-due',
+  'subscription-cancelled',
+  'change-scheduled',
+  'plan-current',
+  'data-too-large',
+  'renewal-in-progress',
+  'payment-declined',
+  'paddle-unavailable',
+  'plan-change-unavailable',
+]);
+
+function changeFailureText({ code, plan, excessBytes }: ChangeFailure): string {
+  if (code === 'data-too-large' && plan !== null && excessBytes !== null) {
+    return `Your data does not fit ${PLAN_LABELS[plan]}: delete at least ${formatBytes(excessBytes)} first, then change the plan.`;
+  }
+  if (REFUSALS.has(code)) {
+    return planChangeRefusalText(code as PlanChangeRefusal, excessBytes);
+  }
+  return CHANGE_FAILURES[code] ?? 'The plan could not be changed. Nothing changed. Try again later.';
+}
+
+function storageOf(offer: ServerOffer, plan: PlanName): number {
+  return offer.plans.find((candidate) => candidate.plan === plan)?.storageBytes ?? 0;
+}
+
+const EACH: Readonly<Record<BillingPeriod, string>> = { Monthly: 'each month', Yearly: 'each year' };
+
+/** What a previewed change does (step 1): when it applies, what is charged now and from then, Pix's own step. */
+function Confirmation({
+  offer,
+  subscription,
+  proposal,
+  preview,
+  billing,
+}: {
+  offer: ServerOffer;
+  subscription: SubscriptionView;
+  proposal: PlanProposal;
+  preview: PlanChangePreview;
+  billing: StoreApi<BillingState>;
+}) {
+  const changing = useStore(billing, (state) => state.changing);
+  const confirmChange = useStore(billing, (state) => state.confirmChange);
+  const cancelProposal = useStore(billing, (state) => state.cancelProposal);
+  const now =
+    preview.chargeNow === null ? 'nothing is charged now' : `${formatCharge(preview.chargeNow)} is charged now`;
+  const renewal = preview.renewal === null ? null : formatCharge(preview.renewal);
+  const renewsOn = dateText(preview.renewal?.at ?? preview.effectiveAt);
+  const effectiveOn = dateText(preview.effectiveAt);
+  const then =
+    renewal === null
+      ? ''
+      : preview.when === 'Now'
+        ? `, then ${renewal} ${EACH[preview.period]}${renewsOn === null ? '' : ` from ${renewsOn}`}`
+        : `, then ${renewal} ${EACH[preview.period]}`;
+  // A bigger plan that waits only for its shorter period: the longer one gets the space at once (D).
+  const longerNow =
+    preview.when === 'Renewal' &&
+    !subscription.paysWithPix &&
+    preview.period === 'Monthly' &&
+    subscription.period === 'Yearly' &&
+    storageOf(offer, preview.plan) > storageOf(offer, subscription.plan);
+  return (
+    <div role="group" aria-label="Confirm the change">
+      <p>Change to {choiceText(proposal.plan, proposal.period)}?</p>
+      <p>
+        {preview.when === 'Now'
+          ? `Applies now: ${now}${then}.`
+          : `Applies at the renewal${effectiveOn === null ? '' : ` on ${effectiveOn}`}: ${now}${then}.`}
+      </p>
+      {subscription.paysWithPix ? <p>{PIX_RENEWAL}</p> : null}
+      {longerNow ? <p>To get the space now, change to {choiceText(preview.plan, 'Yearly')}.</p> : null}
+      <button
+        type="button"
+        disabled={changing}
+        onClick={() => {
+          void confirmChange();
+        }}
+      >
+        Confirm
+      </button>
+      <button type="button" disabled={changing} onClick={cancelProposal}>
+        Cancel
+      </button>
+    </div>
+  );
+}
+
+/** Why the plan cannot be changed here, for a subscription that is not an active paid one; null when it can. */
+function unchangeable(subscription: SubscriptionView): string | null {
+  if (subscription.source === 'Grant') {
+    return "This plan was given by the server's owner, who changes it.";
+  }
+  switch (subscription.status) {
+    case 'PastDue':
+      return 'Paddle is retrying a payment. Change the plan once it is paid.';
+    case 'Cancelled':
+      return 'The subscription is cancelled: it ends with the period paid, and its plan cannot be changed.';
+    default:
+      return null;
+  }
+}
+
+/**
+ * Changing the plan (UC-73): every other plan and period (step 1), the preview to confirm, a change at once waited for
+ * (step 2), or a scheduled one with Keep my plan (AF-04) and how much to delete before it (AF-03).
+ */
+function ChangePlan({
+  offer,
+  subscription,
+  billing,
+}: {
+  offer: ServerOffer;
+  subscription: SubscriptionView;
+  billing: StoreApi<BillingState>;
+}) {
+  const proposal = useStore(billing, (state) => state.proposal);
+  const changing = useStore(billing, (state) => state.changing);
+  const pendingChange = useStore(billing, (state) => state.pendingChange);
+  const changeError = useStore(billing, (state) => state.changeError);
+  const propose = useStore(billing, (state) => state.propose);
+  const keep = useStore(billing, (state) => state.keep);
+
+  const reason = unchangeable(subscription);
+  if (reason !== null) {
+    return <p>{reason}</p>;
+  }
+  const scheduled = subscription.scheduledChange;
+  const failure = changeError === null ? null : <p role="alert">{changeFailureText(changeError)}</p>;
+  if (scheduled !== null) {
+    const on = dateText(scheduled.effectiveAt);
+    return (
+      <section aria-labelledby="change-heading">
+        <h3 id="change-heading">Scheduled change</h3>
+        <p>
+          Changes to {choiceText(scheduled.plan, scheduled.period)}
+          {on === null ? ' at the renewal' : ` on ${on}`}. Until then, your plan stays as it is.
+        </p>
+        {scheduled.excessBytes === null ? null : (
+          <p role="alert">
+            Your data is {formatBytes(scheduled.excessBytes)} more than {PLAN_LABELS[scheduled.plan]} holds: delete at
+            least {formatBytes(scheduled.excessBytes)}
+            {on === null ? '' : ` before ${on}`}, or keep your plan. Otherwise, uploads stop at the renewal until the
+            data fits.
+          </p>
+        )}
+        {failure}
+        <button
+          type="button"
+          disabled={changing}
+          onClick={() => {
+            void keep();
+          }}
+        >
+          Keep my plan
+        </button>
+      </section>
+    );
+  }
+  return (
+    <section aria-labelledby="change-heading">
+      <h3 id="change-heading">Change the plan</h3>
+      <p>
+        A bigger plan applies at once, charging the difference for the rest of the period. A smaller plan, or monthly
+        from yearly, applies at the renewal.
+      </p>
+      {pendingChange === null ? null : (
+        <p role="status">
+          Waiting for Paddle to confirm the change to {choiceText(pendingChange.plan, pendingChange.period)}. This
+          updates on its own once it is confirmed.
+        </p>
+      )}
+      {failure}
+      {proposal === null ? null : proposal.preview === null ? (
+        <p role="status">Asking what the change to {choiceText(proposal.plan, proposal.period)} would do…</p>
+      ) : (
+        <Confirmation
+          offer={offer}
+          subscription={subscription}
+          proposal={proposal}
+          preview={proposal.preview}
+          billing={billing}
+        />
+      )}
+      <ul className="subscribe-choices">
+        {offer.plans.map(({ plan }) => (
+          <li key={plan}>
+            {BILLING_PERIODS.filter((period) => plan !== subscription.plan || period !== subscription.period).map(
+              (period) => (
+                <button
+                  key={period}
+                  type="button"
+                  aria-label={`Change to ${choiceText(plan, period)}`}
+                  disabled={changing || proposal !== null || pendingChange !== null}
+                  onClick={() => {
+                    void propose(plan, period);
+                  }}
+                >
+                  {choiceText(plan, period)}
+                </button>
+              ),
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 /**
  * Subscribing (UC-72): that syncing needs a plan, a Subscribe per plan and period (step 1), the payment pending once the
- * checkout opened (step 4) and why one did not open; or, with a plan, the plan and no Subscribe (AF-04).
+ * checkout opened (step 4) and why one did not open; or, with a plan, the plan, no Subscribe (AF-04), and changing it
+ * (UC-73).
  */
 function Subscribe({ offer, billing }: { offer: ServerOffer; billing: StoreApi<BillingState> }) {
   const status = useStore(billing, (state) => state.status);
@@ -86,6 +323,7 @@ function Subscribe({ offer, billing }: { offer: ServerOffer; billing: StoreApi<B
       <section aria-labelledby="subscription-heading">
         <h2 id="subscription-heading">Your subscription</h2>
         <CurrentPlan subscription={subscription} />
+        <ChangePlan offer={offer} subscription={subscription} billing={billing} />
       </section>
     );
   }

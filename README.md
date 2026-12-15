@@ -800,6 +800,21 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   waiting, and the plans stay offered. With a live plan or a grant, Account › Plans shows it and no Subscribe (AF-04).
   Moving the vault to a server that takes payments, from an account there with no plan, is refused before anything is
   sent (`move-subscription-required`).
+- Changing the plan (UC-73, FR-BL-05 to FR-BL-07): with an active paid plan, Account › Plans offers Change to every
+  other plan and period. A click asks the server what the change would do (`POST /api/subscription/change/preview`)
+  and shows it to confirm: "Applies now: $7.00 is charged now, then $15.00 each month from …" for a change that makes
+  nothing smaller (a bigger plan, or yearly from monthly), or "Applies at the renewal on …: nothing is charged now, then
+  …" for one that makes anything smaller (a smaller plan, or monthly from yearly), in Paddle's currency, tax included.
+  A plan paid with Pix changes at the renewal in either direction, and the confirmation says so: "At the renewal,
+  Paddle asks you to authorize the new amount with Pix; until you do, the subscription shows as past due." A bigger
+  plan, monthly, from a yearly one waits for the renewal too, and the confirmation adds "To get the space now, change
+  to <plan>, yearly." Confirmed (`POST /api/subscription/change`), a change at once waits for Paddle as a payment does,
+  until `SubscriptionChanged` shows the plan; a scheduled one shows "Changes to <plan> on <date>" with Keep my plan
+  (`DELETE /api/subscription/change`, AF-04). A smaller plan the data does not fit is refused, saying how much to
+  delete first (AF-02); should the data outgrow a scheduled one, Account › Plans and the sync status say how much to
+  delete before the renewal, from the server's warning days (AF-03), and after it the full quota says how much to
+  delete to sync again. The sync status's See bigger plans opens Account › Plans. A grant, a past-due plan and a
+  cancelled one offer no Change, saying why.
 - The checkout page, `/checkout` on the web host, is Paddle's default payment link: Paddle names it with `_ptxn` set
   to the transaction. It reads Paddle's environment and client token from the server (`GET /api/server`'s
   `checkout`), loads Paddle.js, which opens the checkout for `_ptxn`, and says plainly when the checkout was paid,
@@ -846,7 +861,7 @@ and asks for it to be written down), approving a pairing and signing in with Goo
 (`mosaic device add` and `mosaic sign-in --google` do both at a terminal), drawing on a canvas (`mosaic drawing create`
 makes an empty drawing, `mosaic drawing export` draws one), and the device's own appearance (theme, writing mode, the
 roadmap's place). Renaming a device, setting up two-factor sign-in and showing the recovery key again are in neither
-the app nor the CLI. Not in either yet: syncing through OneDrive (UC-58) and subscribing and billing (UC-72 to UC-77). A
+the app nor the CLI. Not in either yet: syncing through OneDrive (UC-58), billing in Paddle's portal (UC-74) and the owner's grants (UC-77). A
 known gap of the CLI: diagrams inside a quote or a list are drawn by the app but not found by `mosaic diagram`, which
 reads the note's top-level ` ```mermaid ` blocks.
 
@@ -1094,7 +1109,18 @@ grant is refused, naming why (`subscription-exists`, exit 8, AF-04); a server wi
 (`payments-disabled`); Paddle out of reach exits 6 (`checkout-unavailable`); too many checkouts exit 8
 (`too-many-attempts`), and an agent device is refused. `mosaic subscription` shows the account's subscription: its plan,
 period, status and when it renews or ends, or that syncing needs a plan. `--json`:
-`{"server","paymentsEnabled","subscription":{"source","plan","period","status","active","currentPeriodEndsAt","scheduledChange","paysWithPix"}|null}`.
+`{"server","paymentsEnabled","subscription":{"source","plan","period","status","active","currentPeriodEndsAt","scheduledChange","paysWithPix"}|null}`,
+with a scheduled change and, when the data outgrew it, how much to delete before the renewal.
+`mosaic subscription change <plan> --period monthly|yearly` changes the plan (UC-73): it shows when the change applies
+and what Paddle charges, then asks to confirm; without a terminal or with `--no-input`, `--yes` is needed, or it exits
+2 before anything is sent. A change that makes nothing smaller is charged by Paddle at once and applies once Paddle
+confirms it; any other, and any change paid with Pix, is scheduled for the renewal. `--json`:
+`{"server","plan","period","when","effectiveAt","chargeNow","renewal","subscription"}`, `when` `Now` or `Renewal` and
+the amounts `{"amountMinor","currency","at"}`. A smaller plan the data does not fit exits 8 saying how much to delete
+(`data-too-large`, AF-02); the other refusals exit 8 too (`payment-declined`, `change-scheduled`,
+`renewal-in-progress`, `plan-current`, `subscription-past-due`, …), and Paddle out of reach exits 6
+(`paddle-unavailable`). `mosaic subscription keep` keeps the plan, clearing a scheduled change (AF-04); `--json`:
+`{"server","subscription"}`.
 Until the plan is live, `mosaic sync` exits 8 (`subscription-required`) and the changes wait on this computer; the
 next sync after the payment sends them.
 

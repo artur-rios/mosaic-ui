@@ -235,7 +235,13 @@ export const COMMAND_DOCS: Readonly<Record<string, CommandDoc>> = {
   },
   subscribe: { json: '{"server","plan","period","transactionId","checkoutUrl","browserOpened"}' },
   subscription: {
-    json: '{"server","paymentsEnabled","subscription":{"source","plan","period","status","active","currentPeriodEndsAt","scheduledChange":{"plan","period","effectiveAt"}|null,"paysWithPix"}|null}',
+    json: '{"server","paymentsEnabled","subscription":{"source","plan","period","status","active","currentPeriodEndsAt","scheduledChange":{"plan","period","effectiveAt","excessBytes"}|null,"paysWithPix"}|null}',
+  },
+  'subscription change': {
+    json: '{"server","plan","period","when","effectiveAt","chargeNow":{"amountMinor","currency","at"}|null,"renewal":{"amountMinor","currency","at"}|null,"subscription":{…}|null}',
+  },
+  'subscription keep': {
+    json: '{"server","subscription":{"source","plan","period","status","active","currentPeriodEndsAt","scheduledChange","paysWithPix"}|null}',
   },
   'project column add': {
     json: '{"column":{"id","name","position","workItems"},"synced","project":{"id","key","name"},"columns":[{"id","name","position","workItems"}]}',

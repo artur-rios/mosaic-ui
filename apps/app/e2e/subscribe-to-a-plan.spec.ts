@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 
-import { expect, test, type Browser, type Page } from '@playwright/test';
+import { expect, test, type Browser } from '@playwright/test';
 
 import { E2E_PADDLE } from './support/environment';
-import { openApp } from './support/first-open';
 import { createNote, editorOf, openNote, openNotes, PASSPHRASE, syncStatus } from './support/notes';
+import { createVaultWithoutPlan, fakePaddleCheckout, KEYS_MADE, signIn } from './support/paid-server';
 import { PAID_ORIGIN } from './support/web-origin';
 
 // UC-72, subscribing to a plan, against the suite's server that takes payments (support/environment.ts): its own
@@ -18,66 +18,6 @@ import { PAID_ORIGIN } from './support/web-origin';
 // device of the account reads it from the server.
 
 test.use({ serviceWorkers: 'block' });
-
-const PASSWORD = 'correct horse battery';
-const PADDLE_JS = 'https://cdn.paddle.com/paddle/v2/paddle.js';
-const KEYS_MADE = { timeout: 30_000 };
-
-/**
- * The journeys' Paddle.js: Paddle.Initialize opens the checkout for the page's `_ptxn`, as Paddle.js does for the
- * default payment link, as a Pay button in the page; paying calls the binding that pays at the fake Paddle, then tells
- * the page `checkout.completed`, as Paddle's checkout does.
- */
-const FAKE_PADDLE_JS = `
-window.Paddle = {
-  environment: 'production',
-  Environment: { set(environment) { window.Paddle.environment = environment; } },
-  Initialize({ token, eventCallback }) {
-    const transaction = new URLSearchParams(window.location.search).get('_ptxn');
-    const checkout = document.createElement('section');
-    checkout.setAttribute('aria-label', "Paddle's checkout");
-    checkout.dataset.environment = window.Paddle.environment;
-    checkout.dataset.token = token;
-    const pay = document.createElement('button');
-    pay.textContent = 'Pay';
-    pay.addEventListener('click', async () => {
-      await window.mosaicE2ePay(transaction);
-      eventCallback({ name: 'checkout.completed' });
-    });
-    checkout.append(pay);
-    document.body.append(checkout);
-  },
-};
-`;
-
-/** The fake Paddle, as the suite's global setup started it. */
-function paddleUrl(): string {
-  const url = process.env.MOSAIC_E2E_PADDLE_URL;
-  if (url === undefined) {
-    throw new Error('MOSAIC_E2E_PADDLE_URL is not set: run the journeys through the suite.');
-  }
-  return url;
-}
-
-async function signIn(page: Page, email: string, landing: RegExp) {
-  await openApp(page, `${PAID_ORIGIN}/sign-in`);
-  await page.getByLabel('Email').fill(email);
-  await page.getByLabel('Password').fill(PASSWORD);
-  await page.getByRole('button', { name: 'Sign in' }).click();
-  await expect(page).toHaveURL(landing);
-}
-
-/** The vault's keys, created on the paid server: its first sync, the Inbox's, is refused for want of a plan. */
-async function createVaultWithoutPlan(page: Page, email: string) {
-  await signIn(page, email, /\/vault\/new$/u);
-  await page.getByLabel('Vault passphrase', { exact: true }).fill(PASSPHRASE);
-  await page.getByLabel('Repeat the vault passphrase').fill(PASSPHRASE);
-  await page.getByRole('button', { name: "Create the vault's keys" }).click();
-  await expect(page.getByLabel('Recovery key', { exact: true })).toBeVisible(KEYS_MADE);
-  await page.getByRole('checkbox', { name: 'I saved the recovery key somewhere safe' }).check();
-  await page.getByRole('button', { name: 'Turn on sync' }).click();
-  await expect(page.getByRole('heading', { name: 'Your vault is ready' })).toBeVisible();
-}
 
 /** A second device of `email`'s account, on the paid server, holding the vault's keys, on the notes area. */
 async function secondDevice(browser: Browser, email: string) {
@@ -99,13 +39,7 @@ test('given a User of a server that takes payments, when they subscribe and pay 
   request,
 }) => {
   // Arrange
-  await context.route(PADDLE_JS, (route) =>
-    route.fulfill({ status: 200, contentType: 'text/javascript', body: FAKE_PADDLE_JS }),
-  );
-  await context.exposeFunction('mosaicE2ePay', async (transactionId: string) => {
-    const paid = await request.post(`${paddleUrl()}/transactions/${transactionId}/pay`);
-    expect(paid.status()).toBe(200);
-  });
+  await fakePaddleCheckout(context, request);
   const email = `known.${randomUUID()}@example.com`;
   await createVaultWithoutPlan(page, email);
   const status = syncStatus(page);

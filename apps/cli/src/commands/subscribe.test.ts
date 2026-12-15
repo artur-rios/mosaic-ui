@@ -1,19 +1,34 @@
 import {
   CheckoutUnavailableError,
   DeviceSessionStore,
+  formatCharge,
   PaymentsDisabledError,
+  PlanChangeRefusedError,
   SessionEndedError,
   SubscriptionExistsError,
   type AccountSubscription,
   type DeviceSession,
+  type PlanChangeMade,
+  type PlanChangePreview,
+  type SubscriptionView,
 } from '@mosaic/core';
 import { MemorySecureStorage } from '@mosaic/core/testing';
 import { describe, expect, it, vi } from 'vitest';
 
 import { exitCodeFor } from '../output';
+import type { Terminal } from '../platform/terminal';
 import type { CliBilling, Services, SessionTokens } from '../services';
 import { createFakeServices } from '../testing';
-import { formatSubscribe, formatSubscription, subscribe, subscription } from './subscribe';
+import {
+  changePlan,
+  formatChangePlan,
+  formatKeepPlan,
+  formatSubscribe,
+  formatSubscription,
+  keepPlan,
+  subscribe,
+  subscription,
+} from './subscribe';
 
 const STORED: DeviceSession = {
   accountId: 'account',
@@ -27,19 +42,18 @@ const STORED: DeviceSession = {
 const TXN = 'txn_01hv8wptq8987qeep44cyrewp9';
 const CHECKOUT_URL = `https://mosaic.example.com/checkout?_ptxn=${TXN}`;
 
-const LIVE: AccountSubscription = {
-  paymentsEnabled: true,
-  subscription: {
-    source: 'Paddle',
-    plan: 'SyncPlus',
-    period: 'Yearly',
-    status: 'Active',
-    active: true,
-    currentPeriodEndsAt: '2027-12-15T12:00:00+00:00',
-    scheduledChange: null,
-    paysWithPix: false,
-  },
+const CURRENT: SubscriptionView = {
+  source: 'Paddle',
+  plan: 'SyncPlus',
+  period: 'Yearly',
+  status: 'Active',
+  active: true,
+  currentPeriodEndsAt: '2027-12-15T12:00:00+00:00',
+  scheduledChange: null,
+  paysWithPix: false,
 };
+
+const LIVE: AccountSubscription = { paymentsEnabled: true, subscription: CURRENT };
 
 async function setup(billing: Partial<CliBilling> = {}, overrides: Partial<Services> = {}) {
   const storage = new MemorySecureStorage();
@@ -51,9 +65,39 @@ async function setup(billing: Partial<CliBilling> = {}, overrides: Partial<Servi
   const read = vi.fn(
     billing.read ?? (() => Promise.resolve<AccountSubscription>({ paymentsEnabled: true, subscription: null })),
   );
+  const previewChange = vi.fn(
+    billing.previewChange ??
+      ((): Promise<PlanChangePreview> =>
+        Promise.resolve({
+          plan: 'SyncPro',
+          period: 'Yearly',
+          when: 'Now',
+          effectiveAt: null,
+          chargeNow: { amountMinor: 46700, currency: 'USD', at: null },
+          renewal: { amountMinor: 15000, currency: 'USD', at: '2027-12-15T12:00:00+00:00' },
+        })),
+  );
+  const change = vi.fn(
+    billing.changePlan ??
+      ((): Promise<PlanChangeMade> =>
+        Promise.resolve({ plan: 'SyncPro', period: 'Yearly', when: 'Now', effectiveAt: null, subscription: null })),
+  );
+  const keep = vi.fn(billing.keepPlan ?? ((): Promise<SubscriptionView | null> => Promise.resolve(CURRENT)));
   const opened: string[] = [];
   const services = createFakeServices({
     billing: (session: SessionTokens) => ({
+      previewChange: async (plan, period) => {
+        tokens.push(await session.accessToken());
+        return previewChange(plan, period);
+      },
+      changePlan: async (plan, period) => {
+        tokens.push(await session.accessToken());
+        return change(plan, period);
+      },
+      keepPlan: async () => {
+        tokens.push(await session.accessToken());
+        return keep();
+      },
       startCheckout: async (plan, period) => {
         tokens.push(await session.accessToken());
         return startCheckout(plan, period);
@@ -71,7 +115,7 @@ async function setup(billing: Partial<CliBilling> = {}, overrides: Partial<Servi
     },
     ...overrides,
   });
-  return { services, startCheckout, read, tokens, opened };
+  return { services, startCheckout, read, previewChange, change, keep, tokens, opened };
 }
 
 describe('subscribe', () => {
@@ -217,5 +261,208 @@ describe('subscription', () => {
 
     // Assert
     expect(formatSubscription(report)).toContain('takes no payments');
+  });
+});
+
+function terminalAnswering(answer: string) {
+  const ask = vi.fn<Terminal['ask']>(() => Promise.resolve(answer));
+  const terminal: Terminal = { interactive: true, ask, readStdin: () => Promise.resolve('') };
+  return { terminal, ask };
+}
+
+describe('subscription change (UC-73)', () => {
+  it('given an upgrade confirmed at the terminal, when changed, then the preview is asked about and Paddle charges it at once', async () => {
+    // Arrange
+    const { terminal, ask } = terminalAnswering('y');
+    const { services, previewChange, change, read } = await setup({ read: () => Promise.resolve(LIVE) }, { terminal });
+
+    // Act
+    const report = await changePlan(services, { plan: 'sync-pro', period: 'yearly', input: true }, () => undefined);
+
+    // Assert
+    expect(previewChange).toHaveBeenCalledWith('SyncPro', 'Yearly');
+    expect(change).toHaveBeenCalledWith('SyncPro', 'Yearly');
+    expect(read).toHaveBeenCalledOnce();
+    const charged = formatCharge({ amountMinor: 46700, currency: 'USD', at: null });
+    expect(ask.mock.calls[0]?.[0]).toContain(`Applies now: ${charged} is charged now`);
+    expect(ask.mock.calls[0]?.[0]).toContain('Change to Sync Pro, yearly? [y/N]');
+    expect(report).toMatchObject({ plan: 'SyncPro', period: 'Yearly', when: 'Now', chargeNow: { amountMinor: 46700 } });
+    expect(formatChangePlan(report)).toContain('once Paddle confirms it');
+  });
+
+  it('given a change paid with Pix, when it is asked about, then it says Paddle asks to authorize the new amount (AF-01)', async () => {
+    // Arrange
+    const { terminal, ask } = terminalAnswering('n');
+    const pix: AccountSubscription = {
+      paymentsEnabled: true,
+      subscription: { ...CURRENT, paysWithPix: true },
+    };
+    const { services, change } = await setup(
+      {
+        read: () => Promise.resolve(pix),
+        previewChange: () =>
+          Promise.resolve({
+            plan: 'SyncPro',
+            period: 'Yearly',
+            when: 'Renewal',
+            effectiveAt: '2027-12-15T12:00:00+00:00',
+            chargeNow: null,
+            renewal: { amountMinor: 74900, currency: 'BRL', at: '2027-12-15T12:00:00+00:00' },
+          }),
+      },
+      { terminal },
+    );
+
+    // Act
+    const act = changePlan(services, { plan: 'syncpro', period: 'Yearly', input: true }, () => undefined);
+
+    // Assert
+    await expect(act).rejects.toMatchObject({ code: 'plan-change-cancelled' });
+    expect(ask.mock.calls[0]?.[0]).toContain('Paddle asks you to authorize the new amount with Pix');
+    expect(change).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['no terminal', { input: true }],
+    ['--no-input', { input: false }],
+  ])(
+    'given %s and no --yes, when the plan is changed, then it fails naming --yes before anything is sent',
+    async (_, options) => {
+      // Arrange
+      const { services, previewChange, change } = await setup();
+
+      // Act
+      const act = changePlan(services, { plan: 'sync', period: 'monthly', ...options }, () => undefined);
+
+      // Assert
+      await expect(act).rejects.toThrow('Pass --yes to change it without asking.');
+      await expect(act).rejects.toSatisfy((error: { code: string }) => exitCodeFor(error.code) === 2);
+      expect(previewChange).not.toHaveBeenCalled();
+      expect(change).not.toHaveBeenCalled();
+    },
+  );
+
+  it('given --yes, when a downgrade is changed, then it is scheduled without asking', async () => {
+    // Arrange
+    const scheduled: SubscriptionView = {
+      ...CURRENT,
+      scheduledChange: { plan: 'Sync', period: 'Yearly', effectiveAt: '2027-12-15T12:00:00+00:00', excessBytes: null },
+    };
+    const { services } = await setup({
+      read: () => Promise.resolve(LIVE),
+      changePlan: () =>
+        Promise.resolve({
+          plan: 'Sync',
+          period: 'Yearly',
+          when: 'Renewal',
+          effectiveAt: '2027-12-15T12:00:00+00:00',
+          subscription: scheduled,
+        }),
+    });
+
+    // Act
+    const report = await changePlan(
+      services,
+      { plan: 'sync', period: 'yearly', yes: true, input: false },
+      () => undefined,
+    );
+
+    // Assert
+    expect(report.when).toBe('Renewal');
+    expect(formatChangePlan(report)).toContain('Scheduled: Sync, yearly from 2027-12-15T12:00:00+00:00.');
+    expect(formatChangePlan(report)).toContain('mosaic subscription keep');
+  });
+
+  it('given data that does not fit the smaller plan, when changed, then it fails saying how much to delete, exit 8 (AF-02)', async () => {
+    // Arrange
+    const { services, change } = await setup({
+      previewChange: () =>
+        Promise.reject(
+          new PlanChangeRefusedError('data-too-large', {
+            storedBytes: 1100 * 1024 ** 2,
+            quotaBytes: 1024 ** 3,
+            excessBytes: 76 * 1024 ** 2,
+          }),
+        ),
+    });
+
+    // Act
+    const act = changePlan(services, { plan: 'sync', period: 'monthly', yes: true, input: false }, () => undefined);
+
+    // Assert
+    await expect(act).rejects.toThrow('delete at least 76 MB first');
+    await expect(act).rejects.toSatisfy((error: { code: string }) => exitCodeFor(error.code) === 8);
+    expect(change).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['payment-declined', 8],
+    ['change-scheduled', 8],
+    ['renewal-in-progress', 8],
+    ['paddle-unavailable', 6],
+  ] as const)('given the server refuses with %s, when changed, then it exits %i', async (code, exit) => {
+    // Arrange
+    const { services } = await setup({ changePlan: () => Promise.reject(new PlanChangeRefusedError(code)) });
+
+    // Act
+    const act = changePlan(services, { plan: 'sync-pro', period: 'yearly', yes: true, input: false }, () => undefined);
+
+    // Assert
+    await expect(act).rejects.toSatisfy((error: { code: string }) => exitCodeFor(error.code) === exit);
+  });
+
+  it.each([
+    ['gold', 'monthly', 'Name a plan'],
+    ['sync', 'weekly', 'Pass --period monthly or --period yearly.'],
+  ])('given %s %s, when changed, then it is a usage error', async (plan, period, text) => {
+    // Arrange
+    const { services } = await setup();
+
+    // Act
+    const act = changePlan(services, { plan, period, yes: true, input: false }, () => undefined);
+
+    // Assert
+    await expect(act).rejects.toThrow(text);
+  });
+});
+
+describe('subscription keep (UC-73 AF-04)', () => {
+  it('given a scheduled change, when the plan is kept, then the server clears it', async () => {
+    // Arrange
+    const { services, keep } = await setup();
+
+    // Act
+    const report = await keepPlan(services, () => undefined);
+
+    // Assert
+    expect(keep).toHaveBeenCalledOnce();
+    expect(report.subscription?.scheduledChange).toBeNull();
+    expect(formatKeepPlan(report)).toBe('Your plan stays Sync Plus, yearly: no change is scheduled.');
+  });
+});
+
+describe('subscription with a scheduled change', () => {
+  it('given a scheduled downgrade the data outgrew, when read, then it says when and how much to delete (AF-03)', async () => {
+    // Arrange
+    const scheduled: AccountSubscription = {
+      paymentsEnabled: true,
+      subscription: {
+        ...CURRENT,
+        scheduledChange: {
+          plan: 'Sync',
+          period: 'Yearly',
+          effectiveAt: '2027-12-15T12:00:00+00:00',
+          excessBytes: 300 * 1024 ** 2,
+        },
+      },
+    };
+    const { services } = await setup({ read: () => Promise.resolve(scheduled) });
+
+    // Act
+    const text = formatSubscription(await subscription(services, () => undefined));
+
+    // Assert
+    expect(text).toContain('Changes to Sync, yearly on 2027-12-15T12:00:00+00:00.');
+    expect(text).toContain('delete at least 300 MB before then, or keep your plan: `mosaic subscription keep`.');
   });
 });

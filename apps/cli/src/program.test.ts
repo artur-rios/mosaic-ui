@@ -676,6 +676,9 @@ describe('mosaic subscribe and mosaic subscription (UC-72)', () => {
       billing: () => ({
         startCheckout,
         read: () => Promise.resolve({ paymentsEnabled: true, subscription: null }),
+        previewChange: () => Promise.reject(new Error('Not asked.')),
+        changePlan: () => Promise.reject(new Error('Not asked.')),
+        keepPlan: () => Promise.reject(new Error('Not asked.')),
       }),
       openUrl: (url) => {
         opened.push(url);
