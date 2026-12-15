@@ -28,6 +28,7 @@ import {
   MoveItemTooLargeError,
   MoveNotPossibleError,
   MoveOverQuotaError,
+  MoveSubscriptionRequiredError,
   MovePassphraseRequiredError,
   NoMoveError,
   VaultExistsThereError,
@@ -173,7 +174,8 @@ export class VaultMover {
 
   /**
    * Step 1, AF-01 and AF-03, before anything is sent: the account there holds no vault, or the one this device started
-   * moving there; and the vault fits its quota and its item limit. Answers what the move sends.
+   * moving there; it has a plan, on a server that takes payments (UC-72); and the vault fits its quota and its item
+   * limit. Answers what the move sends.
    */
   async check(source: MoveSource, target: MoveTarget): Promise<MoveCheck> {
     await this.keys();
@@ -187,9 +189,12 @@ export class VaultMover {
     if (there !== null && !resuming) {
       throw new VaultExistsThereError();
     }
+    const storage = await target.remote.storage();
+    if (storage.subscriptionRequired === true) {
+      throw new MoveSubscriptionRequiredError();
+    }
     const items = await movable(await this.options.items());
     const uploads = await records.uploads();
-    const storage = await target.remote.storage();
     let bytes = 0;
     for (const item of items) {
       const size = encryptedItemSize(plaintextOf(item));

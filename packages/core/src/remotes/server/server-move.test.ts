@@ -197,6 +197,34 @@ describe('ServerRemote and a moved vault (UC-55)', () => {
     const storage = await remote.storage();
 
     // Assert
-    expect(storage).toEqual({ storedBytes: 10, quotaBytes: 100, itemBytes: 50 });
+    expect(storage).toEqual({ storedBytes: 10, quotaBytes: 100, itemBytes: 50, subscriptionRequired: false });
   });
+
+  it.each<[string, unknown, boolean]>([
+    ['payments and no plan', { plan: null, renewsAt: null }, true],
+    ['payments and a plan', { plan: 'Sync', renewsAt: '2027-01-15T12:00:00Z' }, false],
+    ['no payments', null, false],
+  ])(
+    'given an account there with %s, when its storage is read for a move, then it says whether the server stores nothing until it subscribes',
+    async (_, plan, required) => {
+      // Arrange
+      const { remote, sent } = remoteAnswering([
+        200,
+        {
+          data: {
+            createdAt: '2026-12-01T00:00:00Z',
+            plan,
+            storage: { storedBytes: 0, quotaBytes: null, itemBytes: null },
+          },
+        },
+      ]);
+
+      // Act
+      const storage = await remote.storage();
+
+      // Assert
+      expect(sent.map((request) => request.url)).toEqual(['https://mosaic-api.example.net/api/accounts/me']);
+      expect(storage).toEqual({ storedBytes: 0, quotaBytes: null, itemBytes: null, subscriptionRequired: required });
+    },
+  );
 });

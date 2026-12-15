@@ -1,6 +1,7 @@
 import {
   DropboxPortTakenError,
   MoveOverQuotaError,
+  MoveSubscriptionRequiredError,
   VaultExistsThereError,
   type AccountsClient,
   type DeviceSession,
@@ -194,6 +195,21 @@ describe('MoveVault (UC-55)', () => {
 
     // Assert
     expect((await screen.findByRole('alert')).textContent).toContain('3.0 MB more than that account has room for');
+  });
+
+  it('given a server that takes payments and an account there without a plan, when the move is checked, then it says a plan is needed there and moves nothing (UC-72)', async () => {
+    // Arrange
+    const user = userEvent.setup();
+    const check = vi.fn(() => Promise.reject(new MoveSubscriptionRequiredError()));
+    const { move } = fakeMove('server', { check });
+    renderMove(move);
+
+    // Act
+    await signInThere(user);
+
+    // Assert
+    expect((await screen.findByRole('alert')).textContent).toBe(new MoveSubscriptionRequiredError().message);
+    expect((await screen.findByRole('alert')).textContent).toContain('Subscribe to a plan there first');
   });
 
   it('given a move stopped midway, when shown, then it offers to go on, and cancelling says what stays there (AF-02)', async () => {

@@ -36,6 +36,19 @@ export class MoveOverQuotaError extends MosaicError {
   }
 }
 
+/**
+ * The new server takes payments and the account there has no plan (UC-55 with UC-72): it would store none of the
+ * vault, so nothing is sent. Subscribing there first lets the move go on.
+ */
+export class MoveSubscriptionRequiredError extends MosaicError {
+  constructor() {
+    super(
+      'move-subscription-required',
+      'That server needs a plan to store the vault, and the account there has none, so nothing was sent. Subscribe to a plan there first, or choose another remote.',
+    );
+  }
+}
+
 /** An item is larger than the new remote's item limit (AF-03): the move stops before recording. */
 export class MoveItemTooLargeError extends MosaicError {
   constructor(
