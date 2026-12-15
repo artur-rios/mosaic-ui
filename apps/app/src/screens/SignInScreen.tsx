@@ -34,14 +34,17 @@ interface FormProps {
    * server, as moving the vault does (UC-55).
    */
   links?: boolean;
+  /** Told when signing in as the server's owner is chosen or not, so Google is offered only when it is not. */
+  onOwnerChange?: (owner: boolean) => void;
 }
 
 /** Step 1: the email and the password. The password lives in this form only, until it is sent. */
-export function CredentialsForm({ store, links = true }: FormProps) {
+export function CredentialsForm({ store, links = true, onOwnerChange }: FormProps) {
   const status = useStore(store, (state) => state.status);
   const submit = useStore(store, (state) => state.submit);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [owner, setOwner] = useState(false);
 
   if (status.state !== 'credentials') {
     return null;
@@ -55,7 +58,7 @@ export function CredentialsForm({ store, links = true }: FormProps) {
       noValidate
       onSubmit={(event) => {
         event.preventDefault();
-        void submit({ email, password });
+        void submit(owner ? { email, password, owner: true } : { email, password });
       }}
     >
       <Field
@@ -74,6 +77,20 @@ export function CredentialsForm({ store, links = true }: FormProps) {
         error={fieldErrors.password}
         onChange={setPassword}
       />
+      {links ? (
+        // The owner's sign-in (UC-77) is chosen, never a fallback of a User's that failed.
+        <label className="checkbox">
+          <input
+            type="checkbox"
+            checked={owner}
+            onChange={(event) => {
+              setOwner(event.target.checked);
+              onOwnerChange?.(event.target.checked);
+            }}
+          />
+          Sign in as the server&apos;s owner
+        </label>
+      ) : null}
       {problem === null ? null : <p role="alert">{describeProblem(problem)}</p>}
       <button type="submit" disabled={submitting}>
         {submitting ? 'Signing in…' : 'Sign in'}
@@ -176,6 +193,7 @@ export interface SignInScreenProps {
  */
 export function SignInScreen({ store, google }: SignInScreenProps) {
   const status = useStore(store, (state) => state.status);
+  const [owner, setOwner] = useState(false);
 
   if (status.state === 'signed-in') {
     return <Navigate to={status.hasVault ? UNLOCK_VAULT_PATH : VAULT_SETUP_PATH} replace />;
@@ -185,8 +203,9 @@ export function SignInScreen({ store, google }: SignInScreenProps) {
     <section className="sign-in">
       <h1>Sign in to Mosaic</h1>
       {status.state === 'no-server' ? <p role="alert">This app has no server to sign in to.</p> : null}
-      <CredentialsForm store={store} />
-      {google === undefined || status.state !== 'credentials' ? null : (
+      <CredentialsForm store={store} onOwnerChange={setOwner} />
+      {/* The server's owner signs in with a password only: no Google path (UC-77). */}
+      {google === undefined || status.state !== 'credentials' || owner ? null : (
         <GoogleSignIn store={google} invitationCode={null} returnTo={SIGN_IN_PATH} />
       )}
       <ChallengeForm store={store} />

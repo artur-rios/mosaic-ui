@@ -9,7 +9,7 @@ import { FORGOT_PASSWORD_PATH, ForgotPasswordScreen } from './ForgotPasswordScre
 import { SIGN_IN_PATH } from './paths';
 
 function show(recovery: RecoveryStatus) {
-  const request = vi.fn<(email: string) => Promise<void>>(() => Promise.resolve());
+  const request = vi.fn<(email: string, options?: { owner?: boolean }) => Promise<void>>(() => Promise.resolve());
   const openRecovery = vi.fn<() => void>();
   const store = createStore<PasswordResetState>()(() => ({
     recovery,
@@ -54,6 +54,29 @@ describe('ForgotPasswordScreen (UC-04 steps 1–2)', () => {
 
     // Assert
     expect(request).toHaveBeenCalledWith('ada@example.com');
+  });
+
+  it("given the server's owner chosen, when submitted, then asks for the owner's link (UC-77)", async () => {
+    // Arrange
+    const { request } = show(FORM);
+    const user = userEvent.setup();
+
+    // Act
+    await user.click(screen.getByRole('checkbox', { name: "I am the server's owner" }));
+    await user.type(screen.getByLabelText('Email'), 'owner@example.com{Enter}');
+
+    // Assert
+    expect(request).toHaveBeenCalledWith('owner@example.com', { owner: true });
+  });
+
+  it("given the owner's request answered, when shown, then says Heimdall emails a link to its own page", () => {
+    // Act
+    show({ state: 'requested', owner: true });
+
+    // Assert
+    expect(screen.getByRole('status').textContent).toBe(
+      "If this is the owner's email, Heimdall is emailing a link to its own page: set the new password there. The vault passphrase does not change.",
+    );
   });
 
   it('given the request answered, when shown, then says a link may be on its way, whoever the address belongs to', () => {

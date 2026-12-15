@@ -414,6 +414,61 @@ describe('sign-in: the two-factor challenge (AF-01)', () => {
   });
 });
 
+describe("sign-in: the server's owner (UC-77)", () => {
+  it("given --owner, when run, then the sign-in says it is the owner's and the device keeps its session", async () => {
+    // Arrange
+    const { run, fake, storage } = setup({ stdin: 'pw' });
+
+    // Act
+    await run({ ...OPTIONS, owner: true });
+
+    // Assert
+    expect(fake.signIn).toHaveBeenCalledWith(expect.objectContaining({ email: 'ada@example.com', owner: true }));
+    expect(await new DeviceSessionStore(storage).load()).toEqual(session);
+  });
+
+  it("given no --owner, when run, then the sign-in is a User's and never says owner", async () => {
+    // Arrange
+    const { run, fake } = setup({ stdin: 'pw' });
+
+    // Act
+    await run(OPTIONS);
+
+    // Assert
+    expect(fake.signIn.mock.calls[0]?.[0]).not.toHaveProperty('owner');
+  });
+
+  it("given --owner and a challenge kept, when a later --code answers it, then the answer is the owner's too", async () => {
+    // Arrange
+    const { run, fake, storage } = setup({ stdin: 'pw', result: CHALLENGE });
+    await expect(run({ ...OPTIONS, owner: true })).rejects.toThrow();
+
+    // Act
+    await run({ code: '123456' });
+
+    // Assert
+    expect(await new PendingChallengeStore(storage).load()).toBeNull();
+    expect(fake.verifyTwoFactor).toHaveBeenCalledWith(
+      expect.objectContaining({ challengeToken: 'challenge', code: '123456', owner: true }),
+    );
+  });
+
+  it.each([[{ google: true }], [{ resendCode: true }]])(
+    'given --owner with %o, when run, then it is a usage error: the owner signs in with a password',
+    async (given) => {
+      // Arrange
+      const { run, fake } = setup({ stdin: 'pw' });
+
+      // Act
+      const act = run({ owner: true, ...given });
+
+      // Assert
+      await expect(act).rejects.toThrow(/--owner without --google or --resend-code/u);
+      expect(fake.signIn).not.toHaveBeenCalled();
+    },
+  );
+});
+
 describe('sign-in: a challenge kept between commands (UC-02 AF-01, UC-70)', () => {
   const KEPT: TwoFactorChallenge = { kind: 'challenge', challengeToken: 'kept-token', methods: ['App', 'Email'] };
 

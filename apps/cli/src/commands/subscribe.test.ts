@@ -288,6 +288,26 @@ describe('subscription', () => {
     expect(formatSubscription(report)).toContain('Plan: Sync Plus, yearly (active).');
   });
 
+  it("given a grant, when formatted, then it says the server's owner granted it and when it ends, never that it renews", () => {
+    // Arrange
+    const grant = {
+      ...CURRENT,
+      source: 'Grant' as const,
+      plan: 'SyncPro' as const,
+      period: null,
+      currentPeriodEndsAt: '2099-12-31T23:59:59+00:00',
+    };
+    const report = { server: 'https://mosaic-api.example.net', ...LIVE, subscription: grant, firstPaidAt: null };
+
+    // Act
+    const until = formatSubscription(report);
+    const forever = formatSubscription({ ...report, subscription: { ...grant, currentPeriodEndsAt: null } });
+
+    // Assert
+    expect(until).toBe("Plan: Sync Pro, granted by the server's owner.\nEnds: 2099-12-31");
+    expect(forever).toBe("Plan: Sync Pro, granted by the server's owner.\nNo end.");
+  });
+
   it('given no subscription on a server with payments, when read, then it says syncing needs a plan and how to subscribe', async () => {
     // Arrange
     const { services } = await setup();

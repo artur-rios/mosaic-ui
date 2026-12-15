@@ -525,6 +525,40 @@ describe('AccountsClient.signInWithGoogle', () => {
   });
 });
 
+describe('AccountsClient owner sign-in', () => {
+  it("given the owner's choice, when signed in and the challenge answered, then both carry owner and a User's sign-in does not", async () => {
+    // Arrange
+    const { client, requests } = accounts(() =>
+      answer(200, { data: { ...session, requiresTwoFactor: false, hasVault: false } }),
+    );
+
+    // Act
+    await client.signIn({ ...signIn, owner: true });
+    await client.verifyTwoFactor({ challengeToken: 'challenge', code: '123456', device, owner: true });
+    await client.signIn(signIn);
+    await client.verifyTwoFactor({ challengeToken: 'challenge', code: '123456', device });
+
+    // Assert
+    expect(bodyOf(requests[0]?.init).owner).toBe(true);
+    expect(bodyOf(requests[1]?.init).owner).toBe(true);
+    expect('owner' in bodyOf(requests[2]?.init)).toBe(false);
+    expect('owner' in bodyOf(requests[3]?.init)).toBe(false);
+  });
+
+  it("given the owner's choice, when a reset is asked for, then the email goes with owner", async () => {
+    // Arrange
+    const { client, requests } = accounts(() =>
+      answer(200, { data: {}, messages: [SERVER_MESSAGES.passwordResetRequested] }),
+    );
+
+    // Act
+    await client.requestPasswordReset('owner@example.com', { owner: true });
+
+    // Assert
+    expect(bodyOf(requests[0]?.init)).toEqual({ email: 'owner@example.com', owner: true });
+  });
+});
+
 describe('AccountsClient.requestPasswordReset', () => {
   it('given an email, when a reset is asked for, then posts only the email, anonymously', async () => {
     // Arrange

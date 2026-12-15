@@ -94,7 +94,7 @@ export class PlanChangeCancelledError extends MosaicError {
 }
 
 /** The plan named as typed, or null for none of them. */
-function planOf(typed: string): PlanName | null {
+export function planOf(typed: string): PlanName | null {
   const wanted = typed.toLowerCase().replace(/[-_\s]/gu, '');
   return PLAN_NAMES.find((plan) => plan.toLowerCase() === wanted) ?? null;
 }
@@ -229,6 +229,14 @@ export function formatSubscription(report: SubscriptionReport, now = Date.now())
         : [`Plan: ${choiceText(current.plan, current.period)} (${STATUS_TEXT[current.status]}).`]),
       `Syncing through this server needs a plan: changes stay on this computer until you subscribe.`,
       'Subscribe with `mosaic subscribe <plan> --period monthly|yearly`; `mosaic plans` lists the plans.',
+    ].join('\n');
+  }
+  if (current.source === 'Grant') {
+    // A grant (UC-77): the owner gave it, so nothing renews, is paid or refunded; it ends on its day, or never.
+    return [
+      `Plan: ${PLAN_LABELS[current.plan]}, granted by the server's owner.`,
+      current.currentPeriodEndsAt === null ? 'No end.' : `Ends: ${dayText(current.currentPeriodEndsAt)}`,
+      ...deleted,
     ].join('\n');
   }
   const scheduled = current.scheduledChange;

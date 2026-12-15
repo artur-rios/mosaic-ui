@@ -58,7 +58,13 @@ function AccountDetailsList({ details }: { details: AccountDetails }) {
         <>
           <dt>Plan</dt>
           <dd>{plan.plan === null ? 'No plan yet' : PLAN_LABELS[plan.plan]}</dd>
-          {plan.renewsAt === null ? null : (
+          {plan.granted === true ? (
+            // A grant never renews (UC-77): it ends on its day, or has no end.
+            <>
+              <dt>Granted by the server&apos;s owner</dt>
+              <dd>{plan.renewsAt === null ? 'No end' : `Ends ${formatDate(plan.renewsAt)}`}</dd>
+            </>
+          ) : plan.renewsAt === null ? null : (
             <>
               <dt>Renews</dt>
               <dd>{formatDate(plan.renewsAt)}</dd>

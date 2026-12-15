@@ -209,6 +209,19 @@ describe('sign-in store: the two-factor challenge (AF-01)', () => {
     expect(store.getState().status).toEqual({ state: 'signed-in', hasVault: false });
   });
 
+  it("given the owner's sign-in, when its challenge is answered, then both say they are the owner's (UC-77)", async () => {
+    // Arrange
+    const { store, signIn, verifyTwoFactor } = setup({}, CHALLENGE);
+    await store.getState().submit({ ...CREDENTIALS, owner: true });
+
+    // Act
+    await store.getState().verify({ code: '123456', recovery: false });
+
+    // Assert
+    expect(signIn).toHaveBeenCalledWith(expect.objectContaining({ owner: true }));
+    expect(verifyTwoFactor).toHaveBeenCalledWith(expect.objectContaining({ challengeToken: 'challenge', owner: true }));
+  });
+
   it('given a recovery code, when verified, then sends it as a recovery code', async () => {
     // Arrange
     const { store, verifyTwoFactor } = await atChallenge();

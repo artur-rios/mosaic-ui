@@ -269,6 +269,20 @@ describe('formatAccount', () => {
     expect(text).toContain('Email:    not known yet: it shows after the next sign-in');
   });
 
+  it("given a plan the server's owner granted, when formatted, then it says it ends, or has no end, and never renews", () => {
+    // Act
+    const until = formatAccount({
+      ...report,
+      plan: { plan: 'SyncPlus', renewsAt: '2099-12-31T23:59:59+00:00', granted: true },
+    });
+    const forever = formatAccount({ ...report, plan: { plan: 'Sync', renewsAt: null, granted: true } });
+
+    // Assert
+    expect(until).toContain("Plan:     Sync Plus, granted by the server's owner, ends 2099-12-31");
+    expect(forever).toContain("Plan:     Sync, granted by the server's owner, no end");
+    expect(until).not.toContain('renews');
+  });
+
   it('given a plan that renews, when formatted, then shows the plan and its renewal date', () => {
     // Act
     const text = formatAccount({ ...report, plan: { plan: 'SyncPro', renewsAt: '2027-01-01T00:00:00+00:00' } });

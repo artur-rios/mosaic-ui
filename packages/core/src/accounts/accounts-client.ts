@@ -72,6 +72,11 @@ export interface SignIn {
   email: string;
   password: string;
   device: DeviceDescription;
+  /**
+   * Sign in as the server's owner (UC-77): the server asks Heimdall without a scope and accepts a Scope Admin of
+   * Mosaic's scope only. An explicit choice, never tried after a User's sign-in fails.
+   */
+  owner?: boolean;
 }
 
 /**
@@ -117,6 +122,13 @@ export interface ChallengeAnswer {
   code?: string;
   recoveryCode?: string;
   device: DeviceDescription;
+  /** Whether the challenge is the owner's sign-in's (`SignIn.owner`), whose token the server then accepts. */
+  owner?: boolean;
+}
+
+/** `owner: true` for the owner's sign-in and recovery, and nothing at all otherwise, as before UC-77. */
+function ownerFlag(owner: boolean | undefined): { owner?: true } {
+  return owner === true ? { owner: true } : {};
 }
 
 /** How long to wait when the server refused for too many attempts without saying. */
@@ -436,7 +448,12 @@ export class AccountsClient {
     try {
       return await this.client.request('POST', 'api/auth/login', {
         authenticated: false,
-        body: { email: signIn.email, password: signIn.password, device: deviceBody(signIn.device) },
+        body: {
+          email: signIn.email,
+          password: signIn.password,
+          device: deviceBody(signIn.device),
+          ...ownerFlag(signIn.owner),
+        },
         parse: parseSignIn,
       });
     } catch (error) {
@@ -476,6 +493,7 @@ export class AccountsClient {
           code: answer.code ?? null,
           recoveryCode: answer.recoveryCode ?? null,
           device: deviceBody(answer.device),
+          ...ownerFlag(answer.owner),
         },
         parse: parseVerified,
       });
@@ -486,13 +504,14 @@ export class AccountsClient {
 
   /**
    * Asks for an email with a link to reset the password (UC-04 steps 1–2). The server answers alike whether or not
-   * the address has an account, so this settles alike too: nothing says whether a link went out.
+   * the address has an account, so this settles alike too: nothing says whether a link went out. With `owner`, the
+   * server asks Heimdall without a scope, and Heimdall emails the owner a link to its own reset page (UC-77).
    */
-  async requestPasswordReset(email: string): Promise<void> {
+  async requestPasswordReset(email: string, options: { owner?: boolean } = {}): Promise<void> {
     try {
       await this.client.request('POST', 'api/auth/password-recovery', {
         authenticated: false,
-        body: { email },
+        body: { email, ...ownerFlag(options.owner) },
         parse: () => undefined,
       });
     } catch (error) {

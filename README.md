@@ -848,6 +848,14 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   (UC-08); no new vault is offered over the deleted one. An agent device stops syncing, and once the vault is up again
   says "Give this device its projects again from a full device (Account › Devices › Change projects)" (UC-60): the
   deletion took its projects' keys.
+- Granting a plan (UC-77): the server's owner, Heimdall's Scope Admin of Mosaic's scope, signs in with "Sign in as the
+  server's owner" ticked on the sign-in screen (`owner: true`, carried to the two-factor answer; Google is not offered
+  while it is ticked), and asks for a password reset with "I am the server's owner" on the forgot-password screen, which
+  says Heimdall emails a link to its own page. It is a choice, never tried after a User's sign-in failed. The owner
+  grants plans with the CLI (`mosaic admin grant`). A granted plan shows on Account › Plans as "Your plan: Sync Plus,
+  granted by the server's owner. Ends on <date>." (or "No end."), and on Account as "Granted by the server's owner:
+  Ends <date>" or "No end", never as a renewal; `SubscriptionChanged` tells the account's devices of a grant or its
+  removal live, and a removed grant ends as any subscription does (UC-76).
 - The checkout page, `/checkout` on the web host, is Paddle's default payment link: Paddle names it with `_ptxn` set
   to the transaction. It reads Paddle's environment and client token from the server (`GET /api/server`'s
   `checkout`), loads Paddle.js, which opens the checkout for `_ptxn`, and says plainly when the checkout was paid,
@@ -910,6 +918,9 @@ printf %s "$PASSWORD" | mosaic sign-in --json --no-input --email ada@example.com
 mosaic sign-in --code 123456 --json
 mosaic sign-in --resend-code
 mosaic forgot-password --email ada@example.com
+mosaic sign-in --owner --email grace@example.com
+printf %s "$PASSWORD" | mosaic admin grant ada@example.com --plan sync-plus --until 2099-12-31 --json --no-input --password-stdin
+mosaic admin grant ada@example.com --remove
 mosaic reset-password --token 'https://<web host>/reset-password?token=…'
 mosaic session renew --json
 mosaic account --json
@@ -1114,7 +1125,24 @@ or not the address has an account (`--json`: `{"requested":true}`). `mosaic rese
 with that link, or the token it carries, given with `--token` or pasted at a terminal; the new password is asked
 twice without echo, or read from standard input with `--password-stdin` (`--json`:
 `{"passwordChanged":true,"vaultPassphraseChanged":false}`). Only the sign-in password changes: the vault's
-passphrase stays as it was.
+passphrase stays as it was. The server's owner adds `--owner`: Heimdall emails a link to its own reset page
+(`--json`: `{"requested":true,"owner":true}`).
+
+The server's owner, Heimdall's Scope Admin of Mosaic's scope, signs in with `mosaic sign-in --owner`, then
+`mosaic vault unlock` to use the vault as any account does; granting needs no vault. `--owner` is an explicit choice:
+a User's sign-in that fails is never tried as the owner's, and it goes without `--google` and `--resend-code`. A kept
+challenge remembers it. `mosaic admin grant <email> --plan sync|sync-plus|sync-pro [--until YYYY-MM-DD]` grants the
+account that email names a plan for free, until the end of that day (UTC) or with no end, replacing a grant it had or a
+paid subscription that ended (`--json`:
+`{"server","email","granted":true,"plan","endsAt","replaced","subscription"}`); `--remove` ends its grant now, as any
+subscription ends (UC-76) (`--json`: `{"server","email","removed":true,"vaultDeletesAt","subscription"}`). Every
+request asks for the owner's password again, without echo, or reads it with `--password-stdin`, and takes `--code` or
+`--recovery-code` when the identity asks for a second factor (at a terminal the code is asked, three times at most):
+the server checks it with Heimdall each time, and the device session alone grants nothing. Refusals exit 8: `not-owner`
+for anyone but the owner, `credentials-wrong`, `code-wrong`, `account-not-found`, `email-ambiguous`,
+`paid-subscription-live` (cancel the paid subscription first), `no-grant` and `agent-device-refused`; `grant-end-past`
+and a malformed `--until` exit 2, and `paddle-unavailable` and `grant-unavailable` exit 6. `mosaic account` and
+`mosaic subscription` show a grant as granted by the server's owner, with its end or "no end", never as a renewal.
 
 The commands that reach the server renew the CLI's session as they need, with the renewal token kept with its
 keys. `mosaic session renew` renews it now, for a scheduled job that keeps an idle CLI signed in (`--json`:
@@ -2033,7 +2061,9 @@ and served on `127.0.0.1:4183` with its checkout page, and the journeys stand in
 Paddle notify the server, signed as Paddle signs. They stand in for Paddle's customer portal too (UC-74), at the
 sandbox portal's address, whose Cancel subscription has the fake Paddle schedule the cancellation and notify the
 server, and the journeys of an ended subscription (UC-76) have it refund the first payment in full and notify the
-server (`POST /_e2e/subscriptions/{id}/refund`). mosaic-api comes from, in order:
+server (`POST /_e2e/subscriptions/{id}/refund`). The fake Heimdall's administrators sign in without a scope (UC-77):
+`owner.` addresses are the Scope Admin of Mosaic's scope, and a User of it too, and `other-owner.` ones a Scope Admin of
+another scope. mosaic-api comes from, in order:
 
 | Variable             | What it does                                                                                        |
 | -------------------- | --------------------------------------------------------------------------------------------------- |
