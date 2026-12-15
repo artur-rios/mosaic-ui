@@ -83,3 +83,30 @@ export class NoMoveError extends MosaicError {
     super('no-move', 'No move of the vault is under way on this device.');
   }
 }
+
+/** The server holds the vault (UC-76): it was not deleted, or another device uploaded it again already. */
+export class VaultNotDeletedError extends MosaicError {
+  constructor() {
+    super('vault-not-deleted', 'The server holds this vault: there is nothing to upload again.');
+  }
+}
+
+/** Another device uploaded the deleted vault again first (UC-76): this device syncs with that one, and nothing was sent. */
+export class VaultUploadedElsewhereError extends MosaicError {
+  constructor() {
+    super(
+      'vault-uploaded-elsewhere',
+      'Another device uploaded the vault again first, so nothing was sent: this device syncs with it.',
+    );
+  }
+}
+
+/** Uploading the deleted vault again needs a subscription that accepts uploads (UC-76 AF-01): nothing was sent. */
+export class UploadAgainSubscriptionRequiredError extends MosaicError {
+  constructor() {
+    super(
+      'upload-again-subscription-required',
+      'Uploading the vault again needs an active subscription, so nothing was sent. Subscribe first.',
+    );
+  }
+}

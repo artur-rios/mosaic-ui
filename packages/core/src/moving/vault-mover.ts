@@ -4,7 +4,12 @@ import { keyReplacementPending, type DeviceKind } from '../devices/devices';
 import { LocalDeviceStore } from '../keeping/device-vault';
 import type { Keeping } from '../keeping/keeping';
 import type { SecureStorage } from '../platform/secure-storage';
-import { RemoteConflictError, RemoteVaultExistsError } from '../remotes/errors';
+import {
+  RemoteConflictError,
+  RemoteVaultExistsError,
+  SubscriptionRequiredError,
+  VaultDeletedError,
+} from '../remotes/errors';
 import type { FormerDevice, NewVault, Remote, VaultEnvelopes, WrappedContentKey } from '../remotes/remote';
 import { keepingOfHome, moveKindOf, type RemoteHome } from '../remotes/remote-home';
 import type { RecordStore } from '../storage/record-store';
@@ -31,7 +36,10 @@ import {
   MoveSubscriptionRequiredError,
   MovePassphraseRequiredError,
   NoMoveError,
+  UploadAgainSubscriptionRequiredError,
   VaultExistsThereError,
+  VaultNotDeletedError,
+  VaultUploadedElsewhereError,
 } from './errors';
 import { envelopeMark, MoveRecords, sameMark, type MoveUnderWay } from './move-records';
 
@@ -158,9 +166,36 @@ async function movable(items: SyncItems): Promise<LocalItem[]> {
   return (await items.all()).filter((item) => item.deleting !== true);
 }
 
+/** What uploading a deleted vault again (UC-76) sends: checked before anything is. */
+export interface UploadAgainCheck {
+  items: number;
+  bytes: number;
+}
+
+/** The server the vault is uploaded again to (UC-76): its remote, and this device there. */
+export interface UploadAgainTarget {
+  remote: Remote;
+  device: UploadingDevice;
+}
+
+/** Notes, in memory, which items an upload sent and as what: `uploadAll` keeps them in a move's records. */
+class UploadNotes {
+  private readonly kept = new Map<string, { revision: string; hash: string }>();
+
+  uploads(): Promise<Map<string, { revision: string; hash: string }>> {
+    return Promise.resolve(new Map(this.kept));
+  }
+
+  uploaded(itemId: string, revision: string, hash: string): Promise<void> {
+    this.kept.set(itemId, { revision, hash });
+    return Promise.resolve();
+  }
+}
+
 /**
  * Moves the vault from where it is to another remote (UC-55). One move at a time, on an unlocked full device; the
- * vault stays where it was, and syncs there, until the move ends (AF-02).
+ * vault stays where it was, and syncs there, until the move ends (AF-02). It also uploads the vault again to the server
+ * that deleted it after its subscription ended (UC-76), as a move to that same server.
  */
 export class VaultMover {
   private prepared: { vault: NewVault; recoveryKey: string } | null = null;
@@ -241,6 +276,107 @@ export class VaultMover {
       return this.prepared.recoveryKey;
     } finally {
       wipe(secret, recovery, keys.vaultKey, ...keys.contentKeys.values());
+    }
+  }
+
+  /**
+   * Before uploading the vault again (UC-76): the server deleted it, and a subscription there accepts uploads again;
+   * the vault fits the plan. Answers what goes up.
+   */
+  async checkUploadAgain(target: UploadAgainTarget): Promise<UploadAgainCheck> {
+    await this.keys().then((keys) => {
+      wipe(keys.vaultKey, ...keys.contentKeys.values());
+    });
+    try {
+      await target.remote.getEnvelopes();
+      throw new VaultNotDeletedError();
+    } catch (error) {
+      if (!(error instanceof VaultDeletedError)) {
+        throw error;
+      }
+    }
+    const storage = await target.remote.storage();
+    if (storage.subscriptionRequired === true) {
+      throw new UploadAgainSubscriptionRequiredError();
+    }
+    const items = await movable(await this.options.items());
+    let bytes = 0;
+    for (const item of items) {
+      const size = encryptedItemSize(plaintextOf(item));
+      if (storage.itemBytes !== null && size > storage.itemBytes) {
+        throw new MoveItemTooLargeError(item.name, size, storage.itemBytes);
+      }
+      bytes += size;
+    }
+    if (storage.quotaBytes !== null && bytes > storage.quotaBytes - storage.storedBytes) {
+      throw new MoveOverQuotaError(bytes, Math.max(0, storage.quotaBytes - storage.storedBytes));
+    }
+    return { items: items.length, bytes };
+  }
+
+  /**
+   * The keys of the vault uploaded again (UC-76): the passphrase, chosen twice, and a new recovery key wrap the vault key
+   * this device holds, at the version it holds, which every device of the vault holds; its content keys are wrapped as
+   * they are. The recovery key from before no longer opens the vault there. Answers the new one, shown once.
+   */
+  async prepareUploadAgain(passphrase: string, repeated: string): Promise<string> {
+    checkNewPassphrase(passphrase, repeated);
+    const keys = await this.keys();
+    const limits = this.options.limits ?? DEFAULT_ARGON2ID_LIMITS;
+    const secret = passphraseBytes(passphrase);
+    const recovery = await generateRecoveryKey();
+    try {
+      const vault: NewVault = {
+        envelopes: {
+          passphrase: await wrapVaultKey(keys.vaultKey, secret, 'passphrase', limits),
+          recovery: await wrapVaultKey(keys.vaultKey, recovery, 'recovery', limits),
+        },
+        contentKeys: await this.wrapped(keys, []),
+        vaultKeyVersion: keys.vaultKeyVersion ?? 1,
+      };
+      this.prepared = { vault, recoveryKey: formatRecoveryKey(recovery) };
+      return this.prepared.recoveryKey;
+    } finally {
+      wipe(secret, recovery, keys.vaultKey, ...keys.contentKeys.values());
+    }
+  }
+
+  /**
+   * Uploads the vault the server deleted again (UC-76), with the keys `prepareUploadAgain` made: the vault, then every
+   * item with `onProgress` told of each, then, with no sync beside it, what changed meanwhile, and this device syncs with
+   * it. The other devices find it at their next sync and catch up by themselves. Another device that uploaded it first
+   * is VaultUploadedElsewhereError, and nothing is sent. Interrupted after the vault went up, the sync sends what is left.
+   */
+  async uploadAgain(
+    target: UploadAgainTarget,
+    onProgress?: (progress: MoveProgress) => void,
+  ): Promise<{ items: number }> {
+    await this.checkUploadAgain(target);
+    if (this.prepared === null) {
+      throw new MovePassphraseRequiredError();
+    }
+    try {
+      await target.remote.createVault(this.prepared.vault);
+    } catch (error) {
+      if (error instanceof RemoteVaultExistsError) {
+        throw new VaultUploadedElsewhereError();
+      }
+      throw error instanceof SubscriptionRequiredError ? new UploadAgainSubscriptionRequiredError() : error;
+    }
+    this.prepared = null;
+    const keys = await this.keys();
+    try {
+      const notes = new UploadNotes();
+      const sent = new Map<string, { revision: string; uploaded: LocalItem }>();
+      await this.uploadAll(notes, keys, target, sent, onProgress);
+      const done = await this.options.engine.exclusive(async () => {
+        await this.uploadAll(notes, keys, target, sent, onProgress);
+        await this.options.engine.uploadedAgain(sent);
+        return sent.size;
+      });
+      return { items: done };
+    } finally {
+      wipe(keys.vaultKey, ...keys.contentKeys.values());
     }
   }
 
@@ -463,9 +599,9 @@ export class VaultMover {
 
   /** Uploads every item not uploaded as it is now, noting each, `onProgress` told as they go. */
   private async uploadAll(
-    records: MoveRecords,
+    records: Pick<MoveRecords, 'uploads' | 'uploaded'>,
     keys: VaultKeys,
-    target: Exclude<MoveTarget, { kind: 'device' }>,
+    target: { remote: Remote; device: UploadingDevice },
     sent: Map<string, { revision: string; uploaded: LocalItem }>,
     onProgress?: (progress: MoveProgress) => void,
   ): Promise<void> {
