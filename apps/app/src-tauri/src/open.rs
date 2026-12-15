@@ -39,3 +39,15 @@ pub fn open_vault_file<R: Runtime>(app: AppHandle<R>, path: String) -> Result<()
 pub fn open_vault_file<R: Runtime>(_app: AppHandle<R>, _path: String) -> Result<(), OpenError> {
     Err(OpenError::Failed)
 }
+
+/// `open_checkout`: opens Paddle's checkout in the system's browser (UC-72 step 3), on every platform. The page passes
+/// the address the server answered; crates/mosaic-open opens only an https address of a Paddle transaction, and
+/// refuses any other (`invalid-url`). A failure is answered as its code only.
+#[tauri::command]
+pub fn open_checkout<R: Runtime>(app: AppHandle<R>, url: String) -> Result<(), OpenError> {
+    use tauri_plugin_opener::OpenerExt;
+    let checkout = mosaic_open::checkout::checkout_url(&url)?;
+    app.opener()
+        .open_url(checkout, None::<&str>)
+        .map_err(|_| OpenError::Failed)
+}
