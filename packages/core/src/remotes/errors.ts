@@ -188,7 +188,7 @@ export class VaultDeletedError extends MosaicError {
   constructor(deletedAt: Date | null) {
     super(
       'vault-deleted',
-      "The server deleted this vault's copy after the subscription ended. The data stays on this device.",
+      'The server deleted this vault after its subscription ended. Upload it again from a device that holds it.',
     );
     this.deletedAt = deletedAt;
   }

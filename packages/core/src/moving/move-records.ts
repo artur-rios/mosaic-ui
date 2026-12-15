@@ -1,5 +1,6 @@
 import { eq } from 'drizzle-orm';
 
+import type { VaultDeletion, VaultDeletionMark } from '../sync/sync-engine';
 import type { RecordStore } from '../storage/record-store';
 import { appSetting, moveUpload } from '../storage/schema';
 import type { VaultEnvelope, VaultMove, VaultMoveKind } from '../remotes/remote';
@@ -12,6 +13,7 @@ import { fromBase64, toBase64 } from '../encoding';
 
 const MOVE_KEY = 'mosaic.move';
 const MOVED_KEY = 'mosaic.vault-moved';
+const DELETED_KEY = 'mosaic.vault-deleted';
 
 /**
  * Where a move goes: a Mosaic server at its address, a folder at its path (UC-56), Dropbox (UC-57), or this device alone
@@ -123,6 +125,36 @@ export class MovedVaultRecord {
 
   async clear(): Promise<void> {
     await write(this.store, MOVED_KEY, null);
+  }
+}
+
+/**
+ * That the server deleted the vault after its subscription ended (UC-76 step 3), as this device found it, in its records:
+ * the sync engine's mark, kept across restarts until the vault is uploaded again.
+ */
+export class DeletedVaultRecord implements VaultDeletionMark {
+  constructor(private readonly store: RecordStore) {}
+
+  async load(): Promise<VaultDeletion | null> {
+    const text = await read(this.store, DELETED_KEY);
+    if (text === null) {
+      return null;
+    }
+    try {
+      const { deletedAt } = JSON.parse(text) as { deletedAt: string | null };
+      const date = deletedAt === null ? null : new Date(deletedAt);
+      return { deletedAt: date === null || Number.isNaN(date.getTime()) ? null : date };
+    } catch {
+      return { deletedAt: null };
+    }
+  }
+
+  async save(deletion: VaultDeletion | null): Promise<void> {
+    await write(
+      this.store,
+      DELETED_KEY,
+      deletion === null ? null : JSON.stringify({ deletedAt: deletion.deletedAt?.toISOString() ?? null }),
+    );
   }
 }
 
