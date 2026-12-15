@@ -671,6 +671,37 @@ describe('managing billing', () => {
     expect(onLive).not.toHaveBeenCalled();
   });
 
+  it('given a paid subscription told live before its first payment was read, when it arrives, then the account is read for it once (AF-02)', async () => {
+    // Arrange
+    const { store, answers, read } = setup();
+    await store.getState().load();
+    answers.splice(0, answers.length, LIVE);
+    read.mockClear();
+
+    // Act
+    store.getState().changed({ subscription: ACTIVE });
+    await vi.waitFor(() => {
+      expect(store.getState().firstPaidAt).toBe(LIVE.firstPaidAt);
+    });
+    store.getState().changed({ subscription: { ...ACTIVE, status: 'Cancelled' } });
+
+    // Assert
+    expect(read).toHaveBeenCalledOnce();
+  });
+
+  it('given a grant told live, when it arrives, then no first payment is looked for', async () => {
+    // Arrange
+    const { store, read } = setup();
+    await store.getState().load();
+    read.mockClear();
+
+    // Act
+    store.getState().changed({ subscription: { ...ACTIVE, source: 'Grant', period: null } });
+
+    // Assert
+    expect(read).not.toHaveBeenCalled();
+  });
+
   it('given an account, when loaded, then the first payment is kept to count the refund window from (AF-02)', async () => {
     // Arrange
     const { store } = await subscribed();

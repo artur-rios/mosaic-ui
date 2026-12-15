@@ -322,6 +322,11 @@ export function createBillingStore({
           return;
         }
         showSubscription(subscription);
+        // The message carries the subscription alone: a paid one first told live (just paid for) is read once more
+        // for its first payment, which the window to ask for a refund counts from (UC-74 AF-02).
+        if (subscription?.source === 'Paddle' && get().firstPaidAt === null) {
+          void load();
+        }
       },
       closedCheckout() {
         stopWaiting();
