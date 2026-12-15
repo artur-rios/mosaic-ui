@@ -75,7 +75,10 @@ export type SignInAccounts = Pick<
 export type RegisterAccounts = Pick<AccountsClient, 'checkInvitation' | 'register'>;
 
 /** The account's subscription on the server, and starting a checkout for a plan (UC-72). */
-export type CliBilling = Pick<BillingClient, 'read' | 'startCheckout' | 'previewChange' | 'changePlan' | 'keepPlan'>;
+export type CliBilling = Pick<
+  BillingClient,
+  'read' | 'startCheckout' | 'previewChange' | 'changePlan' | 'keepPlan' | 'openPortal'
+>;
 
 /** The server's session endpoints the CLI renews its device session with (UC-05). */
 export type SessionAccounts = Pick<AccountsClient, 'renewSession'>;

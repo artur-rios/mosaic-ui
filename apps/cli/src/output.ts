@@ -183,6 +183,8 @@ const CODE_EXIT: Readonly<Record<string, number>> = {
   'payment-declined': EXIT_CODES.remoteRefused,
   'paddle-unavailable': EXIT_CODES.remoteUnreachable,
   'plan-change-unavailable': EXIT_CODES.remoteUnreachable,
+  // Managing billing (UC-74): Paddle out of reach; an account without a paid subscription is no-paid-subscription.
+  'portal-unavailable': EXIT_CODES.remoteUnreachable,
   'content-key-unavailable': EXIT_CODES.remoteRefused,
   'name-invalid': EXIT_CODES.usage,
   'folder-name-invalid': EXIT_CODES.usage,
