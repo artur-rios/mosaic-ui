@@ -23,6 +23,7 @@ import {
   FolderUnreachableError,
   type FolderUnreachableReason,
   SubscriptionRequiredError,
+  VaultDeletedError,
   VaultMovedError,
 } from '../remotes/errors';
 import { FolderLockedError } from '../remotes/folder/folder-lock';
@@ -126,9 +127,12 @@ export interface SigningDevice {
  * The sync state the app shows (UC-15 step 5): synced, syncing, offline with changes queued (AF-02), failing with why
  * (AF-04, AF-05, AF-09, AF-10, or a session that ended), locked while the vault's keys are not on the device, or moved:
  * the vault was moved to another remote (UC-55 step 5), and the device no longer syncs with this one. Delayed: a drive
- * limits the requests (UC-57 AF-02), and the sync goes on at `retryAt`, with the changes queued.
+ * limits the requests (UC-57 AF-02), and the sync goes on at `retryAt`, with the changes queued. Deleted: the server
+ * deleted the vault after its subscription ended (UC-76 step 3); the data stays here, and syncing goes on once a device
+ * uploads the vault again.
  */
-export type SyncStatus = 'idle' | 'synced' | 'syncing' | 'offline' | 'delayed' | 'failing' | 'locked' | 'moved';
+export type SyncStatus =
+  'idle' | 'synced' | 'syncing' | 'offline' | 'delayed' | 'failing' | 'locked' | 'moved' | 'deleted';
 
 /**
  * Why sync fails: an item's upload refused, the session found ended, or an answer from the remote this version does not
@@ -176,6 +180,16 @@ export interface SyncState {
   moved?: VaultMove;
   /** When a delayed sync goes on (UC-57 AF-02): no sooner than the drive asked. Absent otherwise. */
   retryAt?: Date;
+  /**
+   * When the server deleted the vault, while the status is `deleted` (UC-76 step 3); null when it did not say. Absent
+   * otherwise.
+   */
+  deletedAt?: Date | null;
+  /**
+   * With `deleted` on an agent device: a full device uploaded the vault again, without this device's projects, whose keys
+   * went with the deletion. It syncs again once a full device gives it its projects again (UC-60). Absent otherwise.
+   */
+  uploadedAgain?: true;
 }
 
 /** What one sync did. */
@@ -195,6 +209,11 @@ export interface SyncReport {
   state: SyncState;
   /** The projects taken from this agent device that this sync dropped (UC-60 step 5). Absent: none. */
   takenAway?: TakenAwayProjects;
+  /**
+   * Whether this sync found the vault uploaded again by another device after the server deleted it (UC-76), and synced
+   * with it from the start. Absent: it did not.
+   */
+  uploadedAgain?: true;
 }
 
 /** A project taken from an agent device, as it knew it when it dropped its items (UC-60 step 5). */
@@ -426,6 +445,11 @@ export interface SyncEngineOptions {
   /** Told once when a sync finds the vault moved, so the device keeps where it went (UC-55 step 5). */
   onMoved?: (move: VaultMove) => Promise<void> | void;
   /**
+   * Where the device keeps that the server deleted the vault (UC-76 step 3), across restarts: while it is kept, a sync
+   * first asks the server whether the vault was uploaded again, and syncs with it from the start once it was.
+   */
+  deletion?: VaultDeletionMark;
+  /**
    * Told when an agent device dropped the items of projects taken from it (UC-60 step 5), before they are forgotten, so
    * it refuses those projects from then on and says once what was lost.
    */
@@ -471,9 +495,27 @@ const DEVICE_LIST_MAX_AGE_MS = 60_000;
 
 type Work = Omit<SyncReport, 'state' | 'pending' | 'takenAway'>;
 
+/** That the server deleted the vault (UC-76 step 3), and when, as the device keeps it. */
+export interface VaultDeletion {
+  deletedAt: Date | null;
+}
+
+/** Keeps a VaultDeletion across restarts: null when the server holds the vault, as far as the device knows. */
+export interface VaultDeletionMark {
+  load(): Promise<VaultDeletion | null>;
+  save(deletion: VaultDeletion | null): Promise<void>;
+}
+
 const nothing = (): Work => ({ pulled: 0, pushed: 0, merged: 0, conflictCopies: 0, rejected: 0 });
 
 class Offline extends Error {}
+
+/** An agent device found the vault uploaded again with none of its projects given to it yet (UC-76, UC-60). */
+class NoProjectsYet extends Error {
+  constructor(readonly deletedAt: Date | null) {
+    super("The vault was uploaded again without this agent device's projects.");
+  }
+}
 class SignedOut extends Error {}
 
 /** The device session is gone: refused by the server, found ended at its renewal, or never there. */
@@ -608,6 +650,8 @@ export class SyncEngine {
   private started = false;
   /** Where the vault was moved (UC-55): from then on nothing syncs with the remote. */
   private movedTo: VaultMove | null = null;
+  /** That the server deleted the vault (UC-76), as last kept; undefined until read from the mark. */
+  private deletion: VaultDeletion | null | undefined = undefined;
   private triggers: Unsubscribe[] = [];
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private pushTimer: ReturnType<typeof setTimeout> | undefined;
@@ -919,6 +963,31 @@ export class SyncEngine {
    * Either way the feed is read again from the start, and what was learnt of the remote left is forgotten.
    */
   async rebase(uploads: ReadonlyMap<string, { revision: string; uploaded: LocalItem }> | null): Promise<void> {
+    const items = await this.forget(uploads);
+    this.movedTo = null;
+    await this.publish({
+      status: 'idle',
+      pending: await items.countPending(),
+      rejected: 0,
+      failure: null,
+      lastSyncedAt: null,
+    });
+    delete this.current.moved;
+  }
+
+  /**
+   * The device uploaded the vault again after the server deleted it (UC-76), with `uploads` there: its items take their
+   * revisions there, as after a move (`rebase`), and the deletion is no longer kept. Call it within `exclusive`.
+   */
+  async uploadedAgain(uploads: ReadonlyMap<string, { revision: string; uploaded: LocalItem }>): Promise<void> {
+    await this.rebase(uploads);
+    await this.keepDeletion(null);
+  }
+
+  /** What `rebase` does to the items, the feed's cursor and what was learnt of the remote; answers the items. */
+  private async forget(
+    uploads: ReadonlyMap<string, { revision: string; uploaded: LocalItem }> | null,
+  ): Promise<SyncItems> {
     const items = await this.options.items();
     for (const held of await items.all()) {
       await this.locked(held.itemId, async () => {
@@ -957,15 +1026,66 @@ export class SyncEngine {
     this.failureDetails.clear();
     this.deviceList = null;
     this.itemLimit = null;
-    this.movedTo = null;
-    await this.publish({
-      status: 'idle',
-      pending: await items.countPending(),
-      rejected: 0,
-      failure: null,
-      lastSyncedAt: null,
-    });
-    delete this.current.moved;
+    return items;
+  }
+
+  /** That the server deleted the vault, as the device keeps it (UC-76); null while it holds the vault. */
+  private async deletionKept(): Promise<VaultDeletion | null> {
+    if (this.deletion === undefined) {
+      this.deletion = (await this.options.deletion?.load()) ?? null;
+    }
+    return this.deletion;
+  }
+
+  private async keepDeletion(deletion: VaultDeletion | null): Promise<void> {
+    this.deletion = deletion;
+    await this.options.deletion?.save(deletion);
+  }
+
+  /**
+   * Syncs as `work` does, once the vault is on the remote. While the device keeps that the server deleted it (UC-76), the
+   * feed says whether a device uploaded it again: still deleted, the sync stops with VaultDeletedError; uploaded again,
+   * every item forgets its revision and keeps its merge base, the feed is read from the start, as joining a moved vault
+   * does (`rebase(null)`), and what the device that uploaded it lacked, held here and not listed, goes up as new.
+   */
+  private async syncWith(
+    ring: ContentKeyRing,
+    device: SigningDevice,
+    work: (ring: ContentKeyRing, device: SigningDevice) => Promise<Work>,
+  ): Promise<Work & { uploadedAgain?: true }> {
+    const deletion = await this.deletionKept();
+    if (deletion === null) {
+      return work(await this.withNewKeys(ring), device);
+    }
+    const remote = this.options.remote();
+    await remote.listChanges(null);
+    // An agent device's projects went with the deletion: it waits for a full device to give them again (UC-60), rather
+    // than take every project as taken from it.
+    if (ring.personalKeyId === null && (await remote.sealedKeys()).projects?.length === 0) {
+      throw new NoProjectsYet(deletion.deletedAt);
+    }
+    const now = await this.withNewKeys(ring);
+    const caughtUp = nothing();
+    const items = await this.forget(null);
+    await this.pullWith(now, caughtUp);
+    for (const held of await items.all()) {
+      await this.locked(held.itemId, async () => {
+        const item = await items.get(held.itemId);
+        if (item !== null && item.revision === null && !item.pending && item.deleting !== true) {
+          await items.put({ ...item, pending: true });
+        }
+      });
+    }
+    await this.keepDeletion(null);
+    const done = await work(now, device);
+    return {
+      pulled: caughtUp.pulled + done.pulled,
+      pushed: caughtUp.pushed + done.pushed,
+      merged: caughtUp.merged + done.merged,
+      conflictCopies: caughtUp.conflictCopies + done.conflictCopies,
+      rejected: caughtUp.rejected + done.rejected,
+      uploadedAgain: true,
+    };
   }
 
   /**
@@ -1251,6 +1371,7 @@ export class SyncEngine {
       !this.started ||
       this.keptOnDevice ||
       status === 'moved' ||
+      status === 'deleted' ||
       (status !== 'offline' && status !== 'failing' && status !== 'delayed' && pending === 0)
     ) {
       return;
@@ -1378,10 +1499,32 @@ export class SyncEngine {
     let status: SyncStatus = 'synced';
     let failed: SyncFailure | null = null;
     let retryAt: Date | undefined;
-    let done = nothing();
+    let done: Work & { uploadedAgain?: true } = nothing();
     try {
-      done = this.keptOnDevice ? await this.onDevice() : await work(await this.withNewKeys(ring), device);
+      done = this.keptOnDevice ? await this.onDevice() : await this.syncWith(ring, device, work);
     } catch (error) {
+      if (error instanceof NoProjectsYet) {
+        const state = await this.publish({
+          status: 'deleted',
+          deletedAt: error.deletedAt,
+          uploadedAgain: true,
+          pending: await items.countPending(),
+          failure: null,
+        });
+        return { ...done, pending: state.pending, state };
+      }
+      if (error instanceof VaultDeletedError) {
+        // Deleted after its subscription ended (UC-76 step 3): the data stays here, and nothing goes up until a device
+        // uploads the vault again.
+        await this.keepDeletion({ deletedAt: error.deletedAt });
+        const state = await this.publish({
+          status: 'deleted',
+          deletedAt: error.deletedAt,
+          pending: await items.countPending(),
+          failure: null,
+        });
+        return { ...done, pending: state.pending, state };
+      }
       if (error instanceof VaultMovedError) {
         this.movedTo = error.move;
         await this.options.onMoved?.(error.move);
@@ -1458,6 +1601,14 @@ export class SyncEngine {
 
   private async publish(change: Partial<SyncState>): Promise<SyncState> {
     this.current = { ...this.current, ...change };
+    if (this.current.status !== 'deleted') {
+      delete this.current.deletedAt;
+    }
+    if (this.current.status !== 'deleted' || change.status === 'deleted') {
+      if (change.uploadedAgain === undefined) {
+        delete this.current.uploadedAgain;
+      }
+    }
     this.emit();
     return Promise.resolve(this.current);
   }

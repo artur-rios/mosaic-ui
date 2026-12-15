@@ -32,6 +32,7 @@ import {
   RemoteItemNotTrashedError,
   RemoteVaultExistsError,
   VaultMovedElsewhereError,
+  VaultDeletedError,
   VaultMovedError,
 } from '../remotes/errors';
 import {
@@ -57,6 +58,9 @@ import {
 import { VaultNotFoundError } from '../vault/errors';
 
 type RemoteMethod = Exclude<keyof Remote, 'kind'>;
+
+/** What a server that deleted the vault (UC-76 step 3) answers 410: the feed, the envelopes and the keys. */
+const DELETED_REFUSES: readonly RemoteMethod[] = ['listChanges', 'getEnvelopes', 'listContentKeys', 'sealedKeys'];
 
 /** What a moved vault's remote answers with the move (UC-55 step 5): the feed and every write. */
 const MOVED_REFUSES: readonly RemoteMethod[] = [
@@ -143,6 +147,8 @@ export class MemoryRemote implements Remote {
   private readonly removedSigners: RemovedSigner[] = [];
   private formerDevices: RemovedSigner[] = [];
   private move: VaultMove | null = null;
+  /** When the server deleted the vault after its subscription ended (UC-76); null while it holds it. */
+  private deletedAt: Date | null = null;
   private sequence = 0;
   /** What the account stores here and its limits (UC-55 AF-03): set it to hold the account to a quota. */
   quota: Omit<RemoteStorage, 'storedBytes'> = { quotaBytes: null, itemBytes: null };
@@ -252,7 +258,9 @@ export class MemoryRemote implements Remote {
         throw new RemoteVaultExistsError();
       }
       this.envelopes = copyEnvelopes(vault.envelopes);
-      this.version = 1;
+      // A vault uploaded again after its deletion (UC-76) keeps the key version its devices hold.
+      this.version = vault.vaultKeyVersion ?? 1;
+      this.deletedAt = null;
       for (const key of vault.contentKeys) {
         this.keys.set(key.keyId, copyKey(key));
       }
@@ -740,6 +748,27 @@ export class MemoryRemote implements Remote {
     }));
   }
 
+  /**
+   * Deletes the vault as the server's job does 30 days after its subscription ended (UC-76 step 3): its items, keys and
+   * envelopes go, the devices stay, and the feed, the envelopes and the keys answer the deletion until a device uploads
+   * the vault again (`createVault`). The sequence goes on, as the account's revision counter does.
+   */
+  deleteVault(deletedAt: Date): void {
+    this.items.clear();
+    this.deleted.clear();
+    this.keys.clear();
+    this.seals.clear();
+    // The keys sealed to agent devices went with the content keys: they hold no project.
+    for (const device of this.devices) {
+      if (device.kind === 'Agent') {
+        device.projects = [];
+      }
+    }
+    this.envelopes = null;
+    this.version = 0;
+    this.deletedAt = deletedAt;
+  }
+
   /** The vault's move, as recorded (UC-55); null while it was not. */
   get moved(): VaultMove | null {
     return this.move;
@@ -760,6 +789,9 @@ export class MemoryRemote implements Remote {
     // Moved (UC-55 step 5): as the server, every sync and write answers the move; reads stay served.
     if (this.move !== null && MOVED_REFUSES.includes(method)) {
       return Promise.reject(new VaultMovedError({ ...this.move }));
+    }
+    if (this.deletedAt !== null && DELETED_REFUSES.includes(method)) {
+      return Promise.reject(new VaultDeletedError(new Date(this.deletedAt)));
     }
     const failure = this.failures.get(method)?.shift();
     return new Promise((resolve) => {

@@ -177,6 +177,23 @@ export class VaultMovedError extends MosaicError {
   }
 }
 
+/**
+ * The server deleted the vault 30 days after its subscription ended (UC-76 step 3): it answers no feed and no envelopes
+ * until a device that holds the vault uploads it again. The device keeps its data, and stops syncing until then.
+ */
+export class VaultDeletedError extends MosaicError {
+  /** When the server deleted it. */
+  readonly deletedAt: Date | null;
+
+  constructor(deletedAt: Date | null) {
+    super(
+      'vault-deleted',
+      "The server deleted this vault's copy after the subscription ended. The data stays on this device.",
+    );
+    this.deletedAt = deletedAt;
+  }
+}
+
 /** Another move of the vault was recorded already (UC-55): a vault moves from a remote once. */
 export class VaultMovedElsewhereError extends MosaicError {
   readonly move: VaultMove;

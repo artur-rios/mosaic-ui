@@ -471,7 +471,8 @@ export class ServerRemote implements Remote {
   /**
    * `POST /api/vault` (UC-09 step 4): the server keeps the envelopes and the content keys per account, as sent, and
    * refuses a second vault with 409, which is RemoteVaultExistsError (AF-03), and an agent device with 403, which is
-   * AgentDeviceRefusedError. Only wrapped keys travel: the body holds
+   * AgentDeviceRefusedError. A vault the server deleted (UC-76) is uploaded again the same way, with its key version,
+   * refused with 402, SubscriptionRequiredError, until a subscription accepts uploads. Only wrapped keys travel: the body holds
    * nothing the server could read.
    */
   async createVault(vault: NewVault): Promise<void> {
@@ -496,12 +497,18 @@ export class ServerRemote implements Remote {
                   signingPublicKey: toBase64(device.signingPublicKey),
                 })),
               }),
+          // A vault the server deleted, uploaded again (UC-76): at the key version its devices hold.
+          ...(vault.vaultKeyVersion === undefined ? {} : { vaultKeyVersion: vault.vaultKeyVersion }),
         },
         parse: parseCreated,
       });
     } catch (error) {
       if (error instanceof RemoteRefusedError && error.status === 409) {
         throw new RemoteVaultExistsError();
+      }
+      // A deleted vault goes up again only into a live subscription (UC-76).
+      if (error instanceof RemoteRefusedError && error.status === 402) {
+        throw new SubscriptionRequiredError(true);
       }
       if (agentRefused(error, SERVER_MESSAGES.agentDeviceCannotCreateVault)) {
         throw new AgentDeviceRefusedError(SERVER_MESSAGES.agentDeviceCannotCreateVault);
@@ -513,7 +520,8 @@ export class ServerRemote implements Remote {
   /**
    * `GET /api/vault` (UC-10 step 2): the account's envelopes as the vault's creation stored them, or null when the
    * account has no vault (404). An agent device is refused with 403, which is AgentDeviceRefusedError: it never receives
-   * the vault key. A 404 for another reason, such as an account that no longer exists, is refused as it is.
+   * the vault key. A 404 for another reason, such as an account that no longer exists, is refused as it is. A vault the
+   * server deleted after its subscription ended is VaultDeletedError (UC-76), not null: it is uploaded again, not made.
    */
   async getEnvelopes(): Promise<VaultEnvelopes | null> {
     try {

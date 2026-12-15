@@ -15,6 +15,8 @@ import {
   RemoteRefusedError,
   RemoteUnavailableError,
   RemoteVaultExistsError,
+  SubscriptionRequiredError,
+  VaultDeletedError,
 } from '../errors';
 import { VaultNotFoundError } from '../../vault/errors';
 import { ServerClient } from './server-client';
@@ -115,6 +117,28 @@ describe('ServerRemote.createVault', () => {
     await expect(act).rejects.toThrow(reason);
   });
 
+  it('given a vault the server deleted, when a device uploads it again, then sends the vault key version it holds', async () => {
+    // Arrange
+    const { remote, sent } = signedInRemote(201, CREATED);
+
+    // Act
+    await remote.createVault({ ...sampleVault(), vaultKeyVersion: 3 });
+
+    // Assert
+    expect(sent[0]?.body).toMatchObject({ vaultKeyVersion: 3 });
+  });
+
+  it('given no subscription, when a deleted vault is uploaded again, then fails as needing one', async () => {
+    // Arrange
+    const { remote } = signedInRemote(402, { errors: [SERVER_MESSAGES.subscriptionRequiredToUpload] });
+
+    // Act
+    const act = remote.createVault({ ...sampleVault(), vaultKeyVersion: 1 });
+
+    // Assert
+    await expect(act).rejects.toThrow(SubscriptionRequiredError);
+  });
+
   it("given another refusal, when the vault is created, then fails as refused with the server's reason", async () => {
     // Arrange
     const reason = 'An envelope is not one Mosaic makes.';
@@ -206,6 +230,32 @@ describe('ServerRemote.getEnvelopes', () => {
 
     // Assert
     expect(envelopes).toBeNull();
+  });
+
+  it('given a vault the server deleted, when its envelopes are read, then fails as deleted with when, not as no vault', async () => {
+    // Arrange
+    const { remote } = readingRemote(410, {
+      data: { vaultDeletedAt: '2027-01-14T03:00:00+00:00' },
+      errors: [SERVER_MESSAGES.vaultDeleted],
+    });
+
+    // Act
+    const act = remote.getEnvelopes();
+
+    // Assert
+    await expect(act).rejects.toThrow(VaultDeletedError);
+    await expect(act).rejects.toMatchObject({ deletedAt: new Date('2027-01-14T03:00:00Z') });
+  });
+
+  it('given a vault the server deleted, when the feed is read, then fails as deleted', async () => {
+    // Arrange
+    const { remote } = readingRemote(410, { data: { vaultDeletedAt: null }, errors: [SERVER_MESSAGES.vaultDeleted] });
+
+    // Act
+    const act = remote.listChanges('12');
+
+    // Assert
+    await expect(act).rejects.toMatchObject({ code: 'vault-deleted', deletedAt: null });
   });
 
   it('given the account no longer exists, when its envelopes are read, then fails as refused rather than answer no vault', async () => {

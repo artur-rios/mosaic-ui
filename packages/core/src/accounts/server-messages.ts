@@ -53,6 +53,9 @@ export const SERVER_MESSAGES = {
   closeUnavailable: 'The account cannot be closed right now. Nothing was deleted. Try again later.',
   agentDeviceCannotCreateVault: 'An agent device cannot create the vault. Use a full device.',
   vaultNotFound: 'This account has no vault yet. Create it in the Mosaic app.',
+  vaultDeleted:
+    'The server deleted this vault after its subscription ended. Upload it again from a device that holds it.',
+  subscriptionRequiredToUpload: 'Uploading the vault again needs an active subscription. Subscribe first.',
   agentDeviceCannotReadVault:
     "An agent device cannot read the vault's envelopes. It receives only its projects' keys, through pairing.",
   passphraseEnvelopeReplaced:

@@ -78,7 +78,37 @@ describe('parseAccountSubscription', () => {
       paymentsEnabled: true,
       subscription: { ...VIEW, plan: 'SyncPlus', period: 'Monthly', active: true },
       firstPaidAt: null,
+      vaultDeletesAt: null,
+      vaultDeletedAt: null,
     });
+  });
+
+  it('given an ended subscription, when the answer is read, then it has when the server deletes the vault', () => {
+    // Act
+    const read = parseAccountSubscription({
+      data: {
+        paymentsEnabled: true,
+        subscription: { ...VIEW, status: 'Ended', active: false },
+        firstPaidAt: null,
+        vaultDeletesAt: '2027-01-14T12:00:00+00:00',
+        vaultDeletedAt: null,
+      },
+    });
+
+    // Assert
+    expect(read.subscription?.status).toBe('Ended');
+    expect(read.vaultDeletesAt).toBe('2027-01-14T12:00:00+00:00');
+    expect(read.vaultDeletedAt).toBeNull();
+  });
+
+  it('given a vault the server deleted, when the answer is read, then it has when', () => {
+    // Act
+    const read = parseAccountSubscription({
+      data: { paymentsEnabled: true, subscription: null, vaultDeletedAt: '2027-01-14T03:00:00+00:00' },
+    });
+
+    // Assert
+    expect(read.vaultDeletedAt).toBe('2027-01-14T03:00:00+00:00');
   });
 
   it('given an account whose first payment was made, when the answer is read, then it has when', () => {
@@ -187,7 +217,13 @@ describe('BillingClient', () => {
     const read = await billing.read();
 
     // Assert
-    expect(read).toEqual({ paymentsEnabled: true, subscription: null, firstPaidAt: null });
+    expect(read).toEqual({
+      paymentsEnabled: true,
+      subscription: null,
+      firstPaidAt: null,
+      vaultDeletesAt: null,
+      vaultDeletedAt: null,
+    });
     expect(sent).toEqual([
       {
         method: 'GET',
