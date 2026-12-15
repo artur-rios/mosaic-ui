@@ -1034,6 +1034,13 @@ png|svg|mmd` writes one on this computer: its source, or its image as the app ex
   to be given its projects again. In the CLI, `mosaic sync` exits 8 with `subscription-ended` or `vault-deleted`,
   `mosaic subscription` says the same and its `--json` gains `vaultDeletesAt` and `vaultDeletedAt`, and
   `mosaic vault upload-again [--yes] [--passphrase-stdin] [--json]` uploads the vault again.
+- Granting a plan (UC-77): the server's owner signs in with "Sign in as the server's owner" in the app, or
+  `mosaic sign-in --owner`, and asks for a password reset with "I am the server's owner" or
+  `mosaic forgot-password --owner`, which Heimdall answers with a link to its own page. `mosaic admin grant <email>
+--plan <plan> [--until <day>]` grants an account a plan for free, until that day or with no end, and `--remove` ends
+  its grant; each asks for the owner's password again, and its code when there is one. A grant shows as granted by the
+  server's owner, with its end or none, on Account › Plans, on Account, and in `mosaic account` and
+  `mosaic subscription`, never as a renewal, and the account's devices are told of it live.
 
 ### Changed
 
