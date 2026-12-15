@@ -7,12 +7,18 @@
 //   - POST /transactions creates a draft transaction for the one price it names, keeping its custom data, and
 //     answers its checkout address as Paddle does: the default payment link (PADDLE_CHECKOUT_URL) with `_ptxn` set.
 //   - POST /subscriptions/{id}/cancel answers 200.
+//   - PATCH /subscriptions/{id}/preview previews a change of its price (UC-73), the same every time: 700 US cents
+//     charged now for `prorated_immediately`, nothing for `do_not_bill`, and the new price's catalog amount from the
+//     renewal, at the period's end.
+//   - PATCH /subscriptions/{id} changes its price, and notifies the server of it, as Paddle does, with
+//     subscription.updated: the period unchanged.
 //
 // The checkout (the journeys' fake Paddle.js) pays a transaction with POST /transactions/{id}/pay, which is not
 // Paddle's: Paddle then notifies the server as its notification destination does, signed with the destination's
 // secret (PADDLE_NOTIFICATION_SECRET) as `Paddle-Signature: ts=…;h1=…`, with transaction.completed and then
 // subscription.created, each carrying the transaction's custom data. A subscription's period runs a month from now.
-// GET /_e2e/transactions answers the transactions' request bodies, for the journeys to read what Mosaic sent.
+// GET /_e2e/transactions answers the transactions' request bodies, and GET /_e2e/transactions/{id}/patches the bodies
+// of the PATCHes of the subscription its payment created, for the journeys to read what Mosaic sent.
 import { Buffer } from 'node:buffer';
 import { createHmac, randomBytes } from 'node:crypto';
 import { createServer, request as send } from 'node:http';
@@ -38,6 +44,36 @@ function timestamp(date) {
 
 /** The transactions created, by id: their request bodies, and whether they were paid. */
 const transactions = new Map();
+
+/** The subscriptions created by paying, by id: their transaction, price, period, custom data and PATCH bodies. */
+const subscriptions = new Map();
+
+/** The catalog's monthly price in US cents of each plan (a year costs ten months), as the prices' ids name them. */
+const MONTHLY_CENTS = { sync: 400, syncplus: 800, syncpro: 1500 };
+
+/** The amount of `price` (`pri_e2e_<plan>_<period>`) in US cents. */
+function centsOf(price) {
+  const [, plan, period] = /^pri_e2e_([a-z]+)_([a-z]+)$/u.exec(price) ?? [];
+  const monthly = MONTHLY_CENTS[plan] ?? 0;
+  return period === 'yearly' ? monthly * 10 : monthly;
+}
+
+/** The subscription entity as the subscription.* events carry it. */
+function subscriptionEntity(id, subscription) {
+  return {
+    id,
+    status: 'active',
+    customer_id: 'ctm_01hv6y1jedq4p1n0yqn5ba3ky4',
+    transaction_id: subscription.transactionId,
+    first_billed_at: subscription.period.starts_at,
+    canceled_at: null,
+    paused_at: null,
+    current_billing_period: subscription.period,
+    scheduled_change: null,
+    items: [{ status: 'active', quantity: 1, price: { id: subscription.price } }],
+    custom_data: subscription.customData,
+  };
+}
 
 function answer(response, status, body) {
   response.writeHead(status, { 'content-type': 'application/json' });
@@ -106,19 +142,16 @@ async function pay(id, transaction) {
     payments: [{ status: 'captured', method_details: { type: 'card' } }],
     custom_data: customData,
   });
-  await notify('subscription.created', {
-    id: subscriptionId,
-    status: 'active',
-    customer_id: 'ctm_01hv6y1jedq4p1n0yqn5ba3ky4',
-    transaction_id: id,
-    first_billed_at: timestamp(now),
-    canceled_at: null,
-    paused_at: null,
-    current_billing_period: period,
-    scheduled_change: null,
-    items: [{ status: 'active', quantity: 1, price: { id: price } }],
-    custom_data: customData,
-  });
+  const subscription = { transactionId: id, price, period, customData, patches: [] };
+  subscriptions.set(subscriptionId, subscription);
+  await notify('subscription.created', subscriptionEntity(subscriptionId, subscription));
+}
+
+/** The one price a PATCH's `items` names, or null when it names another number of them. */
+function patchedPrice(body) {
+  return Array.isArray(body.items) && body.items.length === 1 && typeof body.items[0]?.price_id === 'string'
+    ? body.items[0].price_id
+    : null;
 }
 
 const server = createServer((request, response) => {
@@ -134,6 +167,12 @@ const server = createServer((request, response) => {
       transaction.paid = true;
       await pay(paying[1], transaction);
       answer(response, 200, { data: { id: paying[1], status: 'completed' } });
+      return;
+    }
+    const patchesOf = /^\/_e2e\/transactions\/(txn_[a-z0-9]{26})\/patches$/u.exec(url.pathname);
+    if (request.method === 'GET' && patchesOf !== null) {
+      const subscription = [...subscriptions.values()].find((candidate) => candidate.transactionId === patchesOf[1]);
+      answer(response, 200, { data: subscription?.patches ?? [] });
       return;
     }
     if (request.method === 'GET' && url.pathname === '/_e2e/transactions') {
@@ -160,6 +199,43 @@ const server = createServer((request, response) => {
       checkout.searchParams.set('_ptxn', id);
       answer(response, 201, {
         data: { id, status: 'draft', custom_data: body.custom_data ?? null, checkout: { url: checkout.toString() } },
+      });
+      return;
+    }
+    const patching = /^\/subscriptions\/(sub_[a-z0-9]{26})(\/preview)?$/u.exec(url.pathname);
+    if (request.method === 'PATCH' && patching !== null) {
+      const subscription = subscriptions.get(patching[1]);
+      const body = JSON.parse(await readBody(request));
+      const price = patchedPrice(body);
+      if (subscription === undefined) {
+        answer(response, 404, { error: { type: 'request_error', code: 'entity_not_found' } });
+        return;
+      }
+      if (price === null) {
+        answer(response, 400, { error: { type: 'request_error', code: 'invalid_field' } });
+        return;
+      }
+      const now = body.proration_billing_mode === 'prorated_immediately';
+      if (patching[2] === '/preview') {
+        answer(response, 200, {
+          data: {
+            currency_code: 'USD',
+            next_billed_at: subscription.period.ends_at,
+            update_summary: {
+              result: { action: now ? 'charge' : 'credit', amount: now ? '700' : '0', currency_code: 'USD' },
+            },
+            recurring_transaction_details: { totals: { grand_total: String(centsOf(price)), currency_code: 'USD' } },
+          },
+        });
+        return;
+      }
+      subscription.patches.push(body);
+      subscription.price = price;
+      const updatedAt = timestamp(new Date());
+      answer(response, 200, { data: { ...subscriptionEntity(patching[1], subscription), updated_at: updatedAt } });
+      // Answered already: a notification the server refuses is only logged.
+      await notify('subscription.updated', subscriptionEntity(patching[1], subscription)).catch((error) => {
+        stdout.write(`fake Paddle could not notify: ${String(error)}\n`);
       });
       return;
     }
