@@ -3,12 +3,16 @@
 //! finds it in the vault folder, and refuses what is not a file of the vault (a path that climbs out of the folder, or
 //! a link leading out of it) and what the system would run rather than show (a program, an installer, a script).
 //!
+//! It also says which address of Paddle's checkout the apps open in the system's browser (UC-72): [`checkout`].
+//!
 //! A failure is answered as a code, as the keychain's are.
 
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
 use serde::Serialize;
+
+pub mod checkout;
 
 /// Extensions of files the system runs rather than shows. @mosaic/core's isProgramFile lists the same
 /// (packages/core/src/notes/attachments.ts): the page refuses them first, and the shell again rather than trust it.
@@ -82,6 +86,8 @@ pub enum OpenError {
     NotFound,
     /// The vault folder, or the system's opener, could not be used.
     Failed,
+    /// The address is not one of Paddle's checkout that the apps open (UC-72): see [`checkout::checkout_url`].
+    InvalidUrl,
 }
 
 impl fmt::Display for OpenError {
@@ -91,6 +97,7 @@ impl fmt::Display for OpenError {
             OpenError::Program => "program",
             OpenError::NotFound => "not-found",
             OpenError::Failed => "failed",
+            OpenError::InvalidUrl => "invalid-url",
         })
     }
 }
@@ -306,6 +313,7 @@ mod tests {
             OpenError::Program,
             OpenError::NotFound,
             OpenError::Failed,
+            OpenError::InvalidUrl,
         ]
         .iter()
         .map(|error| serde_json::to_string(error).unwrap())
@@ -314,7 +322,13 @@ mod tests {
         // Assert
         assert_eq!(
             codes,
-            ["\"invalid-path\"", "\"program\"", "\"not-found\"", "\"failed\""]
+            [
+                "\"invalid-path\"",
+                "\"program\"",
+                "\"not-found\"",
+                "\"failed\"",
+                "\"invalid-url\""
+            ]
         );
         assert_eq!(OpenError::Program.to_string(), "program");
     }

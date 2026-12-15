@@ -832,8 +832,12 @@ export class ServerRemote implements Remote {
     }
   }
 
-  /** `GET /api/accounts/me`'s storage (UC-55 AF-03): what the account stores, its quota and its item limit. */
+  /**
+   * `GET /api/accounts/me`'s storage (UC-55 AF-03): what the account stores, its quota and its item limit; and whether
+   * the server stores nothing until the account subscribes, its plan being none on a server with payments.
+   */
   async storage(): Promise<RemoteStorage> {
-    return (await this.client.request('GET', 'api/accounts/me', { parse: parseAccount })).storage;
+    const account = await this.client.request('GET', 'api/accounts/me', { parse: parseAccount });
+    return { ...account.storage, subscriptionRequired: account.plan !== null && account.plan.plan === null };
   }
 }

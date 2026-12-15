@@ -38,6 +38,7 @@ import type { VaultScanState } from '../stores/vault-scan-store';
 import type { WhereKeptState } from '../stores/where-kept-store';
 import type { MoveState } from '../stores/move-store';
 import type { MovedVaultState } from '../stores/moved-vault-store';
+import type { BillingState } from '../stores/billing-store';
 import type { PlansState } from '../stores/plans-store';
 import type { ThemeState } from '../stores/theme-store';
 import type { EventFormState } from '../stores/event-form-store';
@@ -61,6 +62,8 @@ export interface AppStores {
   signOut: StoreApi<SignOutState>;
   account: StoreApi<AccountState>;
   plans: StoreApi<PlansState>;
+  /** The account's subscription and subscribing to a plan (UC-72). */
+  billing: StoreApi<BillingState>;
   closeAccount: StoreApi<CloseAccountState>;
   vaultSetup: StoreApi<VaultSetupState>;
   vaultUnlock: StoreApi<VaultUnlockState>;

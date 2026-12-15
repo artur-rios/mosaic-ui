@@ -3,6 +3,7 @@ import {
   formatBytes,
   MoveItemTooLargeError,
   MoveOverQuotaError,
+  MoveSubscriptionRequiredError,
   MovePassphraseRequiredError,
   MosaicError,
   RemoteUnavailableError,
@@ -115,6 +116,7 @@ export function moveProblem(error: unknown): string {
   if (
     error instanceof VaultExistsThereError ||
     error instanceof MoveOverQuotaError ||
+    error instanceof MoveSubscriptionRequiredError ||
     error instanceof MoveItemTooLargeError ||
     error instanceof MovePassphraseRequiredError
   ) {

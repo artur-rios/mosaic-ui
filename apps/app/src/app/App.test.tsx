@@ -16,6 +16,7 @@ import { createImageExportStore } from '../stores/image-export-store';
 import { createNotesStore } from '../stores/notes-store';
 import { createSearchStore } from '../stores/search-store';
 import { createDevicesStore } from '../stores/devices-store';
+import { createBillingStore } from '../stores/billing-store';
 import { createPlansStore } from '../stores/plans-store';
 import { createKeyReplacementStore, type KeyReplacementState } from '../stores/key-replacement-store';
 import { createPairDeviceStore } from '../stores/pair-device-store';
@@ -138,6 +139,7 @@ function renderApp(
           signOut,
           account,
           plans: createPlansStore({ offer: null }),
+          billing: createBillingStore({ billing: null, openCheckout: null, onLive: () => undefined }),
           closeAccount,
           vaultSetup: createVaultSetupStore({ creation: null }),
           vaultUnlock: createVaultUnlockStore({ unlock: null }),

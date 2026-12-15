@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { RemoteBadResponseError, RemoteTimeoutError, RemoteUnavailableError } from '../remotes/errors';
 import { ServerClient, type FetchLike } from '../remotes/server/server-client';
-import { parseServerOffer, ServerOfferClient } from './server-offer';
+import { parseServerCheckout, parseServerOffer, ServerOfferClient } from './server-offer';
 
 const PAID = {
   data: {
@@ -159,5 +159,31 @@ describe('ServerOfferClient', () => {
 
     // Assert
     await expect(reading).rejects.toBeInstanceOf(RemoteBadResponseError);
+  });
+});
+
+describe('parseServerCheckout', () => {
+  it("given a server with payments, when its answer is read, then it has Paddle's environment and client token", () => {
+    // Act
+    const checkout = parseServerCheckout({
+      data: { ...PAID.data, checkout: { environment: 'sandbox', clientToken: 'test_7d279f61a3499fed520f7cd8c08' } },
+    });
+
+    // Assert
+    expect(checkout).toEqual({ environment: 'sandbox', clientToken: 'test_7d279f61a3499fed520f7cd8c08' });
+  });
+
+  it('given a server without payments, when its answer is read, then there is no checkout', () => {
+    expect(parseServerCheckout(FREE)).toBeNull();
+    expect(parseServerCheckout({ data: { ...FREE.data, checkout: null } })).toBeNull();
+  });
+
+  it.each([
+    ['an unknown environment', { environment: 'staging', clientToken: 'test_abc' }],
+    ['a token of another kind', { environment: 'production', clientToken: 'pdl_live_apikey_01' }],
+    ['a token with markup', { environment: 'production', clientToken: 'live_<script>' }],
+    ['no token', { environment: 'production' }],
+  ])('given %s, when the answer is read, then it is refused', (_, checkout) => {
+    expect(() => parseServerCheckout({ data: { ...PAID.data, checkout } })).toThrow(TypeError);
   });
 });

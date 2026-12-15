@@ -16,6 +16,7 @@ import { TauriFsVaultStore, type FsApi } from './tauri-fs-vault-store';
 import { TauriNotifier, TauriReminderScheduler, type NotificationPlugin } from './tauri-notifier';
 import { TauriSecureStorage } from './tauri-secure-storage';
 import { openTauriSqlExecutor } from './tauri-sql-executor';
+import { tauriCheckoutOpener } from './tauri-checkout';
 
 /** What the Tauri implementations reach the shell through: the plugins' functions (tauri-modules.ts). */
 export interface TauriModules {
@@ -245,6 +246,8 @@ export function createTauriPlatform(kind: 'desktop' | 'android', tauri: TauriMod
       kind: 'prompt',
       authorize: async (authorizationUrl) => String(await tauri.invoke('dropbox_authorize', { authorizationUrl })),
     },
+    // Paddle's checkout opens in the system's browser (UC-72 step 3), the shell checking its address.
+    checkout: tauriCheckoutOpener(tauri.invoke),
     // Android's updates come from where it was installed from.
     ...(kind === 'desktop' ? { updater: tauri.updater } : {}),
   };

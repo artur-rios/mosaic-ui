@@ -30,6 +30,8 @@ export function createFakeServices(overrides: Partial<Services> = {}): Services 
     passwordReset: null,
     sessions: null,
     serverOffer: null,
+    billing: null,
+    openUrl: () => Promise.reject(new Error('A browser was opened.')),
     signedIn: null,
     vaultRemote: null,
     pairingHost: null,

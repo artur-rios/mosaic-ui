@@ -6,6 +6,7 @@ import { createMemoryRouter, RouterProvider } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import { createStore } from 'zustand/vanilla';
 
+import type { BillingState } from '../stores/billing-store';
 import type { PlansState, PlansStatus } from '../stores/plans-store';
 import { PlansScreen } from './PlansScreen';
 import { PLANS_PATH } from './paths';
@@ -51,7 +52,7 @@ describe('PlansScreen', () => {
       'Sync Pro100 GB200 MB$15 / R$74,90$150 / R$749,00',
     ]);
     expect(screen.getByText(/Prices in US dollars are before tax/u)).toBeTruthy();
-    // Subscribing comes later (UC-72): nothing here offers it yet.
+    // Without the account's subscription (a screen shown without one), nothing offers to subscribe.
     expect(screen.queryByRole('button')).toBeNull();
   });
 
@@ -120,5 +121,130 @@ describe('PlansScreen', () => {
       'This vault is not kept on a Mosaic server, so there are no plans to show.',
     );
     expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  describe('subscribing (UC-72)', () => {
+    const ACTIVE = {
+      source: 'Paddle',
+      plan: 'SyncPlus',
+      period: 'Yearly',
+      status: 'Active',
+      active: true,
+      currentPeriodEndsAt: '2027-12-15T12:00:00+00:00',
+      scheduledChange: null,
+      paysWithPix: false,
+    } as const;
+
+    function billingOf(state: Partial<BillingState>) {
+      const subscribe = vi.fn(() => Promise.resolve());
+      const closedCheckout = vi.fn();
+      const load = vi.fn(() => Promise.resolve());
+      const store = createStore<BillingState>()(() => ({
+        status: { state: 'loaded', paymentsEnabled: true, subscription: null },
+        live: false,
+        pending: null,
+        starting: null,
+        error: null,
+        load,
+        subscribe,
+        changed: () => undefined,
+        closedCheckout,
+        forget: () => undefined,
+        ...state,
+      }));
+      return { store, subscribe, closedCheckout, load };
+    }
+
+    function showWith(billing: ReturnType<typeof billingOf>) {
+      const plans = createStore<PlansState>()(() => ({
+        status: { state: 'loaded', offer: PAID },
+        load: () => Promise.resolve(),
+      }));
+      const router = createMemoryRouter(
+        [{ path: PLANS_PATH, element: <PlansScreen store={plans} billing={billing.store} /> }],
+        { initialEntries: [PLANS_PATH] },
+      );
+      render(<RouterProvider router={router} />);
+    }
+
+    it('given an account without a plan, when shown, then it says syncing needs one and offers each plan by period (step 1)', async () => {
+      // Arrange
+      const billing = billingOf({});
+      const user = userEvent.setup();
+
+      // Act
+      showWith(billing);
+      await user.click(screen.getByRole('button', { name: 'Subscribe to Sync Plus, yearly' }));
+
+      // Assert
+      expect(billing.load).toHaveBeenCalled();
+      expect(screen.getByText(/Syncing through this server needs a plan/u).textContent).toContain(
+        'the vault keeps working on this device',
+      );
+      expect(screen.getAllByRole('button', { name: /^Subscribe to / }).map((button) => button.textContent)).toEqual([
+        'Sync, monthly',
+        'Sync, yearly',
+        'Sync Plus, monthly',
+        'Sync Plus, yearly',
+        'Sync Pro, monthly',
+        'Sync Pro, yearly',
+      ]);
+      expect(billing.subscribe).toHaveBeenCalledWith('SyncPlus', 'Yearly');
+    });
+
+    it('given a payment pending, when shown, then it says so, still offers the plans, and the User can say the checkout was closed (step 4, AF-01)', async () => {
+      // Arrange
+      const billing = billingOf({ pending: { plan: 'Sync', period: 'Monthly', since: 0 } });
+      const user = userEvent.setup();
+
+      // Act
+      showWith(billing);
+      await user.click(screen.getByRole('button', { name: 'I closed the checkout without paying' }));
+
+      // Assert
+      expect(screen.getByText(/Waiting for Paddle to confirm the payment for Sync, monthly/u)).toBeTruthy();
+      expect(screen.getAllByRole('button', { name: /^Subscribe to / })).toHaveLength(6);
+      expect(billing.closedCheckout).toHaveBeenCalledOnce();
+    });
+
+    it('given a live subscription, when shown, then it shows the plan and offers no Subscribe (AF-04)', () => {
+      // Act
+      showWith(billingOf({ status: { state: 'loaded', paymentsEnabled: true, subscription: ACTIVE }, live: true }));
+
+      // Assert
+      expect(screen.getByText(/Your plan: Sync Plus, yearly/u)).toBeTruthy();
+      expect(screen.queryByRole('button', { name: /^Subscribe to / })).toBeNull();
+      expect(screen.queryByText(/needs a plan/u)).toBeNull();
+    });
+
+    it('given a checkout starting, when shown, then the Subscribe buttons wait', () => {
+      // Act
+      showWith(billingOf({ starting: { plan: 'Sync', period: 'Monthly' } }));
+
+      // Assert
+      for (const button of screen.getAllByRole('button', { name: /^Subscribe to / })) {
+        expect(button).toHaveProperty('disabled', true);
+      }
+      expect(screen.getByRole('status').textContent).toBe('Opening the checkout…');
+    });
+
+    it.each([
+      ['subscription-exists', 'This account already has a plan.'],
+      ['payments-disabled', 'This server takes no payments'],
+      ['checkout-unavailable', 'Paddle cannot be reached'],
+      ['too-many-attempts', 'Too many checkouts were started'],
+      ['remote-unavailable', 'The server cannot be reached'],
+      ['checkout-not-opened', 'The checkout could not be opened on this device'],
+      ['unexpected', 'The checkout could not be started'],
+    ])(
+      'given the checkout could not start (%s), when shown, then it says why and nothing was charged',
+      (code, text) => {
+        // Act
+        showWith(billingOf({ error: code }));
+
+        // Assert
+        expect(screen.getByRole('alert').textContent).toContain(text);
+      },
+    );
   });
 });

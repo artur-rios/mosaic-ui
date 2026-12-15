@@ -781,11 +781,31 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
 - Reading the plans and policies (UC-71, FR-BL-13): Account › Plans (`/account/plans`) asks the server what it offers,
   without a session (`GET /api/server`). A server with payments shows its plans, Sync, Sync Plus and Sync Pro, each
   with its storage, its largest item and its monthly and yearly prices in US dollars (before tax, which Paddle adds)
-  and Brazilian reais, linked to the prices, terms and refund policy; there is no subscribe button yet (UC-72). A
+  and Brazilian reais, linked to the prices, terms and refund policy, with a Subscribe per plan and period (UC-72). A
   server without payments says it has no plans and shows its limits, the storage per account and the largest item,
   "No limit" where it sets none (AF-01). A server that cannot be reached shows "The plans cannot be shown now", with
   Try again (AF-02). A vault kept on the device, in a folder or in Dropbox has no server, and no plans to show. The
   sign-in and account screens link the public pages, which the app also shows at the same paths.
+- Subscribing to a plan (UC-72, FR-BL-01, BR-67): on a server that takes payments, an account without a live plan is
+  told plainly that syncing needs one, in the sync status (with See plans) and in Account › Plans; the vault keeps
+  working on the device, and its changes wait there. Subscribe, per plan and period, asks the server to start Paddle's
+  checkout (`POST /api/subscription/checkout`, which sends Paddle the account's public identifier and nothing else)
+  and opens it: the web version in a new tab (the same tab when the browser blocks it), the installed apps in the
+  system's browser through the shell's `open_checkout`, which opens only an `https` address with no user name and a
+  single Paddle transaction (`crates/mosaic-open`). The card or Pix is entered in Paddle's checkout only. The app then
+  shows the payment as waiting until the server's `SubscriptionChanged` arrives, or a read of the subscription
+  (`GET /api/subscription`, on reconnecting and every 5 seconds while waiting, for up to an hour) finds it active; it
+  then shows the plan, and sync resumes at once, so the changes the server refused for want of a plan go up. Closing
+  the checkout or a failed payment changes nothing (AF-01, AF-02): "I closed the checkout without paying" stops the
+  waiting, and the plans stay offered. With a live plan or a grant, Account › Plans shows it and no Subscribe (AF-04).
+  Moving the vault to a server that takes payments, from an account there with no plan, is refused before anything is
+  sent (`move-subscription-required`).
+- The checkout page, `/checkout` on the web host, is Paddle's default payment link: Paddle names it with `_ptxn` set
+  to the transaction. It reads Paddle's environment and client token from the server (`GET /api/server`'s
+  `checkout`), loads Paddle.js, which opens the checkout for `_ptxn`, and says plainly when the checkout was paid,
+  closed or failed, and when there is nothing to pay (no `_ptxn`), no payments, or the server or Paddle cannot be
+  reached. It is a page of its own (`apps/app/checkout.html`, `apps/app/src/checkout/`), with a policy of its own: only
+  it admits Paddle.js and Paddle's checkout frame (`apps/app/web/nginx.conf`).
 - The public pages, `/features`, `/prices`, `/terms`, `/refund-policy` and `/privacy`, are written at build time from
   the app's own components (`apps/app/src/public-pages`, by the Vite plugin `apps/app/scripts/public-pages.ts`) into
   `dist/pages/`, as static HTML with no script, each linked to the others; `npm run dev` serves them too. The plans'
@@ -793,9 +813,9 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   requirements' table: sizes in powers of 1024, shown as GB and MB as the app shows every size. The terms, refund
   policy and privacy notice say only what the requirements fix, each with a note that the owner's full text replaces
   it before the hosted service opens. The privacy notice is the one the registration screen shows (FR-AC-14).
-- The web version's image (`apps/app/web/Dockerfile`, built from the repository's root) serves the app, `/healthz`
-  and the public pages: `/features`, `/prices`, `/terms`, `/refund-policy` and `/privacy`, from the build's
-  `pages/`.
+- The web version's image (`apps/app/web/Dockerfile`, built from the repository's root) serves the app, `/healthz`,
+  the public pages: `/features`, `/prices`, `/terms`, `/refund-policy` and `/privacy`, from the build's `pages/`, and
+  the checkout page, `/checkout`.
 
 ## The CLI
 
@@ -1066,6 +1086,18 @@ Brazilian reais; without, that it has no plans, and its limits (AF-01). `--json`
 sizes in bytes, prices in cents and centavos, `limits` null with payments and each limit null for none. A server that
 cannot be reached exits 6 (AF-02); a vault kept on this computer, in a folder or in Dropbox has no plans (exit 3).
 
+`mosaic subscribe <plan> --period monthly|yearly` subscribes the account to a plan on the CLI's server (UC-72): `sync`,
+`sync-plus` or `sync-pro`. The server starts Paddle's checkout, and the CLI prints its address, opening it in the
+browser at a terminal (not with `--json`, `--no-input` or `--no-browser`); the card or Pix is entered there only.
+`--json`: `{"server","plan","period","transactionId","checkoutUrl","browserOpened"}`. An account with a live plan or a
+grant is refused, naming why (`subscription-exists`, exit 8, AF-04); a server without payments exits 8
+(`payments-disabled`); Paddle out of reach exits 6 (`checkout-unavailable`); too many checkouts exit 8
+(`too-many-attempts`), and an agent device is refused. `mosaic subscription` shows the account's subscription: its plan,
+period, status and when it renews or ends, or that syncing needs a plan. `--json`:
+`{"server","paymentsEnabled","subscription":{"source","plan","period","status","active","currentPeriodEndsAt","scheduledChange","paysWithPix"}|null}`.
+Until the plan is live, `mosaic sync` exits 8 (`subscription-required`) and the changes wait on this computer; the
+next sync after the payment sends them.
+
 `mosaic vault unlock` joins the vault of the account the CLI is signed in to as a full device, with the vault
 passphrase chosen when the vault was created in the app: it asks for it without echo (again after a wrong one, up to
 three times), or reads it from standard input with `--passphrase-stdin`, never from an argument. The envelopes and the
@@ -1129,8 +1161,9 @@ the first line and the passphrase the second). It asks to confirm unless `--yes`
 progress on stderr as "n of m", and prints the recovery key once, to stdout only (`--json`:
 `{"keeping","items","recoveryKey"}`, `recoveryKey` only then); the answer in `keeping.json` becomes the new one.
 `MOSAIC_CLI_SERVER_URL` overrides that answer, so unset it after a move. An account that holds a vault exits 8
-(`vault-exists-there`), and so do a quota or an item limit too small (`move-over-quota`, `move-item-too-large`); an
-agent device is refused. Stopped midway, `mosaic move` to the same server goes on from where it was; `mosaic move
+(`vault-exists-there`), and so do a quota or an item limit too small (`move-over-quota`, `move-item-too-large`) and,
+on a server that takes payments, an account there without a plan (`move-subscription-required`), each before anything
+is sent; an agent device is refused. Stopped midway, `mosaic move` to the same server goes on from where it was; `mosaic move
 status` shows a move under way and a move found, and `mosaic move cancel` says what stays on the new server. Another
 CLI of the vault finds the move at its next sync, which exits 10 (`vault-moved`) naming where the vault went;
 `mosaic move follow` signs in there, or connects Dropbox (`--dropbox-code <code>`), and joins it (with the keys it holds when they open it there, else unlocked with
@@ -1913,7 +1946,11 @@ npx playwright test      # the app's end-to-end journeys
 
 The app's end-to-end suite (`playwright.config.ts`, `apps/app/e2e/`) needs Docker, git and Playwright's Chromium
 (`npx playwright install --with-deps chromium`). It builds mosaic-api's image from source and runs it with
-PostgreSQL and a fake Heimdall in containers, which stop when the run ends. mosaic-api comes from, in order:
+PostgreSQL and a fake Heimdall in containers, which stop when the run ends. A third mosaic-api takes payments, with a
+fake Paddle (`apps/app/e2e/support/fake-paddle.mjs`, reached through `MOSAIC_PADDLE_TEST_API_URL`, which the server
+honours in its E2E environment alone), for the journeys that subscribe to a plan (UC-72): the app is built for it too
+and served on `127.0.0.1:4183` with its checkout page, and the journeys stand in for Paddle.js, whose Pay has the fake
+Paddle notify the server, signed as Paddle signs. mosaic-api comes from, in order:
 
 | Variable             | What it does                                                                                        |
 | -------------------- | --------------------------------------------------------------------------------------------------- |

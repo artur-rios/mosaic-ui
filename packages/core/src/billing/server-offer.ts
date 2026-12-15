@@ -101,6 +101,30 @@ export function parseServerOffer(json: unknown): ServerOffer {
   };
 }
 
+/** What the web host's checkout page opens Paddle's checkout with (UC-72 step 3): both public. */
+export interface ServerCheckout {
+  environment: 'sandbox' | 'production';
+  /** Paddle's client-side token, `test_…` or `live_…`. */
+  clientToken: string;
+}
+
+const CLIENT_TOKEN = /^(?:test|live)_[A-Za-z\d]{1,64}$/u;
+
+/** Reads `GET /api/server`'s `checkout`: null without payments; TypeError when it is not what the contract says. */
+export function parseServerCheckout(json: unknown): ServerCheckout | null {
+  const data = record(record(json, 'answer').data, 'data');
+  if (data.checkout === null || data.checkout === undefined) {
+    return null;
+  }
+  const checkout = record(data.checkout, 'checkout');
+  const environment = oneOf<ServerCheckout['environment']>(checkout, 'environment', ['sandbox', 'production']);
+  const { clientToken } = checkout;
+  if (typeof clientToken !== 'string' || !CLIENT_TOKEN.test(clientToken)) {
+    throw new TypeError("The answer's client token is not Paddle's.");
+  }
+  return { environment, clientToken };
+}
+
 /**
  * A server's offer (UC-71 step 3): anonymous, so any device reads it, signed in or not. A server that cannot be reached
  * fails with RemoteUnavailableError or RemoteTimeoutError (AF-02), an answer that is not an offer with

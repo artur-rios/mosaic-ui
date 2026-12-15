@@ -799,6 +799,31 @@ describe('SyncEngine', () => {
     await phone.engine.stop();
   });
 
+  it('given uploads refused for want of a subscription, when the server announces SubscriptionChanged, then the waiting changes go up (UC-72 step 5)', async () => {
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const live = new FakeLiveConnection();
+    await laptop.engine.save(note('Waiting', 'for a plan'));
+    shared.remote.failNext('putItem', new SubscriptionRequiredError(true));
+    expect((await laptop.engine.sync()).state).toMatchObject({ status: 'failing', pending: 1 });
+    laptop.engine.start({ live });
+    await vi.waitFor(() => {
+      expect(laptop.engine.state.status).toBe('synced');
+    });
+    shared.remote.failNext('putItem', new SubscriptionRequiredError(true));
+    await laptop.engine.save(note('Second', 'also waiting'));
+    await vi.waitFor(() => {
+      expect(laptop.engine.state).toMatchObject({ status: 'failing', pending: 1 });
+    });
+
+    live.emit('SubscriptionChanged', { subscription: { status: 'Active', active: true } });
+
+    await vi.waitFor(() => {
+      expect(laptop.engine.state).toMatchObject({ status: 'synced', pending: 0 });
+    });
+    await laptop.engine.stop();
+  });
+
   it('given a started engine, when its remote folder changes under it, then it syncs and stops listening once stopped', async () => {
     const shared = await vault();
     const laptop = await device(shared, 'Laptop');

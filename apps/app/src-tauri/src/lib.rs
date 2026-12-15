@@ -58,6 +58,7 @@ pub fn run() {
             google::google_authorize,
             dropbox::dropbox_authorize,
             open::open_vault_file,
+            open::open_checkout,
             vault_folder::vault_folder,
             vault_folder::choose_vault_folder,
             vault_folder::forget_vault_folder,

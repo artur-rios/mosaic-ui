@@ -68,6 +68,8 @@ const CODE_EXIT: Readonly<Record<string, number>> = {
   'vault-moved-elsewhere': EXIT_CODES.vaultMoved,
   'vault-exists-there': EXIT_CODES.remoteRefused,
   'move-over-quota': EXIT_CODES.remoteRefused,
+  // The new server takes payments and the account there has no plan (UC-55 with UC-72): refused as a quota is.
+  'move-subscription-required': EXIT_CODES.remoteRefused,
   'move-item-too-large': EXIT_CODES.remoteRefused,
   'move-passphrase-required': EXIT_CODES.usage,
   'move-not-possible': EXIT_CODES.usage,
@@ -164,6 +166,10 @@ const CODE_EXIT: Readonly<Record<string, number>> = {
   // The same limit, met before the file is copied rather than at its upload: the same status (UC-23 AF-01).
   'attachment-too-large': EXIT_CODES.remoteRefused,
   'subscription-required': EXIT_CODES.remoteRefused,
+  // Subscribing (UC-72): a server without payments, a plan already live (AF-04), Paddle out of reach (AF-02).
+  'payments-disabled': EXIT_CODES.remoteRefused,
+  'subscription-exists': EXIT_CODES.remoteRefused,
+  'checkout-unavailable': EXIT_CODES.remoteUnreachable,
   'content-key-unavailable': EXIT_CODES.remoteRefused,
   'name-invalid': EXIT_CODES.usage,
   'folder-name-invalid': EXIT_CODES.usage,

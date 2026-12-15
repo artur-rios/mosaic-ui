@@ -233,6 +233,10 @@ export const COMMAND_DOCS: Readonly<Record<string, CommandDoc>> = {
   plans: {
     json: '{"server","paymentsEnabled","usdBeforeTax","plans":[{"plan","name","storageBytes","itemBytes","prices":[{"period","usdCents","brlCents"}]}],"limits":{"quotaBytes","itemBytes"}|null}',
   },
+  subscribe: { json: '{"server","plan","period","transactionId","checkoutUrl","browserOpened"}' },
+  subscription: {
+    json: '{"server","paymentsEnabled","subscription":{"source","plan","period","status","active","currentPeriodEndsAt","scheduledChange":{"plan","period","effectiveAt"}|null,"paysWithPix"}|null}',
+  },
   'project column add': {
     json: '{"column":{"id","name","position","workItems"},"synced","project":{"id","key","name"},"columns":[{"id","name","position","workItems"}]}',
   },

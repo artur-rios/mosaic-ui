@@ -10,6 +10,12 @@ import { Command, CommanderError, Option } from 'commander';
 import { about, formatAbout } from './commands/about';
 import { account, formatAccount } from './commands/account';
 import { formatPlans, plans } from './commands/plans';
+import {
+  formatSubscribe,
+  formatSubscription,
+  subscribe as subscribeToPlan,
+  subscription as showSubscription,
+} from './commands/subscribe';
 import { closeAccount, formatCloseAccount, type CloseAccountOptions } from './commands/close-account';
 import {
   forgotPassword,
@@ -486,6 +492,50 @@ export function createProgram(services: Services, output: Output, streams: Strea
     .addHelpText('after', ['', 'Examples:', '  mosaic plans', '  mosaic plans --json'].join('\n'))
     .action(async () => {
       output.result(await plans(services), formatPlans);
+    });
+
+  program
+    .command('subscribe')
+    .description(
+      "subscribe to a plan of the server this CLI keeps its vault through: prints the address of Paddle's checkout, where you pay, and opens it in your browser at a terminal",
+    )
+    .argument('<plan>', 'sync, sync-plus or sync-pro, as `mosaic plans` lists them')
+    .requiredOption('--period <period>', 'monthly or yearly')
+    .option('--no-browser', 'print the address only, without opening a browser')
+    .addHelpText(
+      'after',
+      [
+        '',
+        "The card or Pix is entered in Paddle's checkout only: Mosaic never sees it. The plan starts once Paddle confirms",
+        'the payment; `mosaic subscription` shows it, and sync goes on then. With --json, or without a terminal, no',
+        'browser is opened. An account whose plan is live is refused, exit 8 (subscription-exists); a server without',
+        'payments, exit 8 (payments-disabled); Paddle out of reach, exit 6 (checkout-unavailable).',
+        '',
+        'Examples:',
+        '  mosaic subscribe sync-plus --period yearly',
+        '  mosaic subscribe sync --period monthly --json',
+      ].join('\n'),
+    )
+    .action(async (plan: string, options: { period: string; browser: boolean }) => {
+      const { input } = program.opts<{ input: boolean }>();
+      const openBrowser = options.browser && input && !output.json && services.terminal.interactive;
+      const report = await subscribeToPlan(services, { plan, period: options.period, openBrowser }, (code, message) => {
+        output.warning(code, message);
+      });
+      output.result(report, formatSubscribe);
+    });
+
+  program
+    .command('subscription')
+    .description(
+      "show the account's subscription: its plan, period, status and when it renews, or that syncing needs one",
+    )
+    .addHelpText('after', ['', 'Examples:', '  mosaic subscription', '  mosaic subscription --json'].join('\n'))
+    .action(async () => {
+      const report = await showSubscription(services, (code, message) => {
+        output.warning(code, message);
+      });
+      output.result(report, formatSubscription);
     });
 
   const accountCommand = program

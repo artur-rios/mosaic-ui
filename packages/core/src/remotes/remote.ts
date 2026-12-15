@@ -217,6 +217,11 @@ export interface RemoteStorage {
   storedBytes: number;
   quotaBytes: number | null;
   itemBytes: number | null;
+  /**
+   * Whether the remote stores no upload of the account until it subscribes: a server that takes payments, whose account
+   * has no plan (UC-72, FR-BL-02). Absent for none.
+   */
+  subscriptionRequired?: boolean;
 }
 
 export interface Remote {

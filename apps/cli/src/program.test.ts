@@ -13,6 +13,7 @@ import {
   ResetLinkUnusableError,
   SERVER_MESSAGES,
   SessionEndedError,
+  SubscriptionExistsError,
   VaultKeyStore,
   type AccountDetails,
   type AccountDevice,
@@ -649,6 +650,131 @@ describe('mosaic sign-out (UC-06)', () => {
       error: { code: 'sign-out-cancelled', message: 'Nothing was signed out.' },
     });
     expect(await new DeviceSessionStore(storage).load()).toEqual(stored);
+  });
+});
+
+describe('mosaic subscribe and mosaic subscription (UC-72)', () => {
+  const stored: DeviceSession = {
+    accountId: 'account',
+    deviceId: 'device',
+    accessToken: 'access-1',
+    accessTokenExpiresAt: '2999-01-01T00:00:00Z',
+    renewalToken: 'renewal-1',
+    renewalTokenExpiresAt: '2999-01-01T00:00:00Z',
+  };
+  const checkout = {
+    transactionId: 'txn_01hv8wptq8987qeep44cyrewp9',
+    checkoutUrl: 'https://mosaic.example.com/checkout?_ptxn=txn_01hv8wptq8987qeep44cyrewp9',
+  };
+
+  async function billingServices(startCheckout: () => Promise<typeof checkout>, interactive = true) {
+    const storage = new MemorySecureStorage();
+    await new DeviceSessionStore(storage).save(stored);
+    const opened: string[] = [];
+    const services = createFakeServices({
+      sessions: () => ({ renewSession: () => Promise.reject(new SessionEndedError()) }),
+      billing: () => ({
+        startCheckout,
+        read: () => Promise.resolve({ paymentsEnabled: true, subscription: null }),
+      }),
+      openUrl: (url) => {
+        opened.push(url);
+        return Promise.resolve(true);
+      },
+      terminal: {
+        interactive,
+        ask: () => Promise.reject(new Error('Asked.')),
+        readStdin: () => Promise.resolve(''),
+      },
+      chooseSecureStorage: () => Promise.resolve({ keychain: 'available', backend: 'keychain', storage }),
+    });
+    return { services, opened };
+  }
+
+  it('given subscribe --help, when run, then describes it with its JSON shape, its refusals and examples', async () => {
+    // Act
+    const result = await mosaic(['subscribe', '--help']);
+
+    // Assert
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain('"checkoutUrl"');
+    expect(result.stdout).toContain('subscription-exists');
+    expect(result.stdout).toContain('mosaic subscribe sync-plus --period yearly');
+  });
+
+  it('given a plan and --json, when subscribe runs at a terminal, then prints the checkout and opens no browser', async () => {
+    // Arrange
+    const { services, opened } = await billingServices(() => Promise.resolve(checkout));
+
+    // Act
+    const result = await mosaic(['subscribe', 'sync-plus', '--period', 'yearly', '--json'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({
+      server: 'https://mosaic-api.example.net',
+      plan: 'SyncPlus',
+      period: 'Yearly',
+      ...checkout,
+      browserOpened: false,
+    });
+    expect(opened).toEqual([]);
+  });
+
+  it.each<[string[], boolean, string[]]>([
+    [[], true, [checkout.checkoutUrl]],
+    [['--no-browser'], true, []],
+    [[], false, []],
+  ])(
+    'given %j at a terminal %s, when subscribe runs, then the browser opens only at a terminal',
+    async (flags, interactive, expected) => {
+      // Arrange
+      const { services, opened } = await billingServices(() => Promise.resolve(checkout), interactive);
+
+      // Act
+      const result = await mosaic(['subscribe', 'sync', '--period', 'monthly', ...flags], services);
+
+      // Assert
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout).toContain(checkout.checkoutUrl);
+      expect(opened).toEqual(expected);
+    },
+  );
+
+  it('given no period, when subscribe runs, then it is a usage error', async () => {
+    // Act
+    const result = await mosaic(['subscribe', 'sync', '--json']);
+
+    // Assert
+    expect(result.exitCode).toBe(EXIT_CODES.usage);
+  });
+
+  it('given a live plan, when subscribe runs, then it refuses naming why and exits 8 (AF-04)', async () => {
+    // Arrange
+    const { services } = await billingServices(() => Promise.reject(new SubscriptionExistsError()));
+
+    // Act
+    const result = await mosaic(['subscribe', 'sync', '--period', 'monthly', '--json'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(EXIT_CODES.remoteRefused);
+    expect(JSON.parse(result.stderr)).toMatchObject({ error: { code: 'subscription-exists' } });
+  });
+
+  it('given no plan, when subscription runs with --json, then prints that there is none', async () => {
+    // Arrange
+    const { services } = await billingServices(() => Promise.resolve(checkout));
+
+    // Act
+    const result = await mosaic(['subscription', '--json'], services);
+
+    // Assert
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({
+      server: 'https://mosaic-api.example.net',
+      paymentsEnabled: true,
+      subscription: null,
+    });
   });
 });
 

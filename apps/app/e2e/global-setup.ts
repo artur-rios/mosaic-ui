@@ -4,7 +4,9 @@
 // mosaic-api container by its id (MOSAIC_E2E_API_CONTAINER), to stop it, the fake Heimdall's mailbox by its
 // address (MOSAIC_E2E_HEIMDALL_URL), to open the links it mails, and the fake calendar provider by its address
 // (MOSAIC_E2E_CALENDAR_URL), to publish the feeds they subscribe to (UC-43). The suite's fake Dropbox (UC-57) answers on
-// its own loopback port, which the app is built to reach in place of Dropbox's API: support/fake-dropbox.ts.
+// its own loopback port, which the app is built to reach in place of Dropbox's API: support/fake-dropbox.ts. A third
+// server takes payments (UC-72): the app is built a second time for its own loopback origin, and the journeys pay
+// through the fake Paddle at its address (MOSAIC_E2E_PADDLE_URL).
 import type { Server } from 'node:http';
 import { join } from 'node:path';
 
@@ -15,11 +17,13 @@ import { DROPBOX_ORIGIN, E2E_DROPBOX_APP_KEY } from './support/fake-dropbox';
 import { startFakeDropboxServer } from './support/fake-dropbox-server';
 import { E2E_GOOGLE_CLIENT_ID } from './support/fake-google';
 import { mosaicApiImage, mosaicApiSource } from './support/mosaic-api-image';
-import { SECOND_ORIGIN, SECOND_PORT, WEB_ORIGIN, WEB_PORT } from './support/web-origin';
+import { PAID_ORIGIN, PAID_PORT, SECOND_ORIGIN, SECOND_PORT, WEB_ORIGIN, WEB_PORT } from './support/web-origin';
 import { startWebServer } from './support/web-server';
 
 const APP_ROOT = join(import.meta.dirname, '..');
 const BUILD = join(import.meta.dirname, '.build', 'dist');
+/** The app built for the paid server's origin (UC-72): the server address is compiled into the bundle. */
+const PAID_BUILD = join(import.meta.dirname, '.build', 'dist-paid');
 
 function close(server: Server): Promise<void> {
   return new Promise((resolve) => {
@@ -46,6 +50,14 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
       logLevel: 'warn',
       build: { outDir: BUILD, emptyOutDir: true },
     });
+    process.env.VITE_MOSAIC_API_URL = PAID_ORIGIN;
+    await build({
+      root: APP_ROOT,
+      configFile: join(APP_ROOT, 'vite.config.ts'),
+      logLevel: 'warn',
+      build: { outDir: PAID_BUILD, emptyOutDir: true },
+    });
+    process.env.VITE_MOSAIC_API_URL = WEB_ORIGIN;
     const server = await startWebServer({
       root: BUILD,
       port: WEB_PORT,
@@ -57,14 +69,22 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
       port: SECOND_PORT,
       api: { host: environment.secondApi.getHost(), port: environment.secondApi.getMappedPort(8080) },
     });
+    // The paid server (UC-72), with the app built for it and its checkout page.
+    const paid = await startWebServer({
+      root: PAID_BUILD,
+      port: PAID_PORT,
+      api: { host: environment.paidApi.getHost(), port: environment.paidApi.getMappedPort(8080) },
+    });
     const dropbox = await startFakeDropboxServer();
     process.env.MOSAIC_E2E_SECOND_SERVER_URL = SECOND_ORIGIN;
     process.env.MOSAIC_E2E_API_CONTAINER = environment.api.getId();
     process.env.MOSAIC_E2E_HEIMDALL_URL = `http://${environment.heimdall.getHost()}:${environment.heimdall.getMappedPort(8080)}`;
     process.env.MOSAIC_E2E_CALENDAR_URL = `http://${environment.calendar.getHost()}:${environment.calendar.getMappedPort(8080)}`;
+    process.env.MOSAIC_E2E_PADDLE_URL = `http://${environment.paddle.getHost()}:${environment.paddle.getMappedPort(8080)}`;
     return async () => {
       await close(server);
       await close(second);
+      await close(paid);
       await close(dropbox);
       await stopServerEnvironment(environment);
     };

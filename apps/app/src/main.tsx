@@ -27,6 +27,8 @@ async function loadPlatform(kind: PlatformKind): Promise<PlatformAdapters> {
       storage: browserStorage(navigator),
       indexedDB: globalThis.indexedDB,
       subtle: globalThis.crypto.subtle,
+      // Paddle's checkout opens in a tab of its own (UC-72).
+      checkout: window,
       // An insecure page has no lock manager.
       locks: (navigator as { locks?: LockManager }).locks,
       google: {

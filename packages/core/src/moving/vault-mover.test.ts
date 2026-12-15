@@ -26,6 +26,7 @@ import {
   MoveItemTooLargeError,
   MoveNotPossibleError,
   MoveOverQuotaError,
+  MoveSubscriptionRequiredError,
   MovePassphraseRequiredError,
   VaultExistsThereError,
 } from './errors';
@@ -263,6 +264,22 @@ describe('VaultMover, from a server to another server (UC-55)', () => {
     // Assert
     await expect(moving).rejects.toBeInstanceOf(MoveOverQuotaError);
     await expect(moving).rejects.toThrow(/more than that account has room for/);
+    expect(target.hasVault).toBe(false);
+    expect(old.moved).toBeNull();
+  });
+
+  it('given a new server that takes payments and an account there without a plan, when the move is checked, then it is refused before anything is sent', async () => {
+    // Arrange
+    const { old, laptop, target, source, to } = await serverVault();
+    target.quota = { quotaBytes: null, itemBytes: null, subscriptionRequired: true };
+
+    // Act
+    const checking = laptop.mover.check(source, to);
+
+    // Assert
+    await expect(checking).rejects.toBeInstanceOf(MoveSubscriptionRequiredError);
+    await expect(checking).rejects.toThrow(/needs a plan/);
+    expect(target.calls.map((call) => call.method)).not.toContain('putItem');
     expect(target.hasVault).toBe(false);
     expect(old.moved).toBeNull();
   });

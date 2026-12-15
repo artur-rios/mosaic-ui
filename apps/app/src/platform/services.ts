@@ -1,6 +1,7 @@
 import {
   ANOTHER_DEVICE,
   AccountsClient,
+  BillingClient,
   ServerOfferClient,
   AccountView,
   AddDevice,
@@ -113,6 +114,7 @@ import type { RemoteFolders } from './remote-folders';
 import { AppMovedVault, AppVaultMove, type VaultMoveParts } from './vault-move';
 import type { Updater } from '../stores/update-store';
 import type { BuildConfig } from './build-config';
+import type { CheckoutOpener } from './checkout';
 import type { PlatformKind } from './detect';
 import { describeDevice } from './device';
 import type { GoogleClients, GoogleIdentity } from './google-identity';
@@ -177,6 +179,11 @@ export interface PlatformAdapters {
    * apps, a download on the web. Answers false when the User cancelled.
    */
   saveFile?: (file: FileToSave) => Promise<boolean>;
+  /**
+   * Opens Paddle's checkout (UC-72 step 3): a tab of the browser on the web, the system's browser in the installed apps.
+   * Absent where no checkout can be opened.
+   */
+  checkout?: CheckoutOpener;
 }
 
 /**
@@ -229,6 +236,13 @@ export interface AppServices {
    * Null without a server: a vault kept on the device, a folder or a drive has no plans.
    */
   readonly serverOffer: (() => ServerOfferClient) | null;
+  /**
+   * The account's subscription on the server the vault is kept through, and starting a checkout for a plan (UC-72), on
+   * the same client with the device session. Null without a server.
+   */
+  readonly billing: (() => BillingClient) | null;
+  /** Prepares where Paddle's checkout shows (UC-72 step 3); null where the platform opens none. */
+  readonly openCheckout: CheckoutOpener | null;
   /**
    * How this platform obtains a Google ID token (UC-03); null without a server, or when the build names no Google
    * client for this platform: Google sign-in is then not offered.
@@ -1157,6 +1171,8 @@ export function createAppServices({
     server: serverUrl === null ? null : () => serverRemote(serverUrl),
     accounts: serverUrl === null ? null : () => accountsOf(serverUrl),
     serverOffer: serverUrl === null ? null : () => new ServerOfferClient(serverClient(serverUrl)),
+    billing: serverUrl === null ? null : () => new BillingClient(serverClient(serverUrl)),
+    openCheckout: platform.checkout ?? null,
     googleIdentity:
       serverUrl === null
         ? null

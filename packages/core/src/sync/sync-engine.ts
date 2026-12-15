@@ -1142,8 +1142,9 @@ export class SyncEngine {
   }
 
   /**
-   * Keeps the device in sync: a sync now, at every `ItemsChanged` and (re)connection of `live`, when the network returns,
-   * shortly after every save, and every `retryMs` while offline, failing or with changes queued.
+   * Keeps the device in sync: a sync now, at every `ItemsChanged`, `SubscriptionChanged` and (re)connection of `live`,
+   * when the network returns, shortly after every save, and every `retryMs` while offline, failing or with changes
+   * queued.
    */
   start(triggers: SyncTriggers): void {
     if (this.started) {
@@ -1163,6 +1164,10 @@ export class SyncEngine {
         }),
         // The vault was moved (UC-55 step 5): the sync finds where, and stops.
         live.on('VaultMoved', () => {
+          this.syncSoon();
+        }),
+        // The account's subscription changed (UC-72 step 5): the changes its absence held back go up at once.
+        live.on('SubscriptionChanged', () => {
           this.syncSoon();
         }),
         live.onStateChange((state) => {
