@@ -830,6 +830,24 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   Within 14 days of the first payment, Ask for a refund says until when a refund can be asked of Paddle, the merchant of
   record, through its receipt or paddle.net, and links the refund policy (AF-02); the installed apps open paddle.net
   through the shell's `open_buyer_support`, which opens that host only.
+- Ending a subscription (UC-76, FR-BL-09, FR-BL-10): once the subscription ended (its period over after a
+  cancellation, a full refund of the first payment, or a grant's end), `GET /api/subscription` names `vaultDeletesAt`,
+  and the sync status and Account › Plans say "Your subscription ended, so syncing stopped. Your data stays on this
+  device. The server deletes its copy of the vault on <date>", with Subscribe again (Account › Plans, AF-01) and Move
+  the vault (Settings, UC-55). `SubscriptionChanged` tells it live; the date comes from the subscription read again.
+  Once the server deleted the vault, it answers `410` with the deletion's message: the device stops syncing, keeps
+  that across restarts (the `mosaic.vault-deleted` setting), and offers Upload the vault again
+  (`/vault/upload-again`), from an unlocked full device with a subscription live again. That screen says first that
+  the vault goes up under a passphrase chosen now with a new recovery key, that the old recovery key stops working,
+  that the new one is shown once, and that the other devices catch up by themselves; then the passphrase twice, the
+  recovery key with "I saved the recovery key somewhere safe", and the items going up, "n of m" (`POST /api/vault`
+  with `vaultKeyVersion`, the version this device holds). The first device to upload it wins; another one is told so
+  and syncs with it. The vault key and the content keys stay the ones the devices hold. Every other full device, at
+  its next sync, reads what the server holds again and sends what it has that the server lacks. A device signing in
+  afterwards is told to upload it from a device that holds it, and that without one closing the account starts over
+  (UC-08); no new vault is offered over the deleted one. An agent device stops syncing, and once the vault is up again
+  says "Give this device its projects again from a full device (Account › Devices › Change projects)" (UC-60): the
+  deletion took its projects' keys.
 - The checkout page, `/checkout` on the web host, is Paddle's default payment link: Paddle names it with `_ptxn` set
   to the transaction. It reads Paddle's environment and client token from the server (`GET /api/server`'s
   `checkout`), loads Paddle.js, which opens the checkout for `_ptxn`, and says plainly when the checkout was paid,
@@ -910,6 +928,8 @@ mosaic vault change-passphrase
 printf '%s\n%s\n' "$CURRENT" "$NEW" | mosaic vault change-passphrase --json --no-input --passphrase-stdin
 mosaic vault recover
 printf '%s\n%s\n' "$RECOVERY_KEY" "$NEW" | mosaic vault recover --json --no-input --passphrase-stdin
+mosaic vault upload-again
+printf %s "$PASSPHRASE" | mosaic vault upload-again --yes --json --no-input --passphrase-stdin
 mosaic pair --code 7KQM-4WXD --name "Build box"
 mosaic device add
 mosaic device list --json
@@ -1147,6 +1167,16 @@ subscription portal` say until when a refund can be asked of Paddle (AF-02); `mo
 `firstPaidAt`.
 Until the plan is live, `mosaic sync` exits 8 (`subscription-required`) and the changes wait on this computer; the
 next sync after the payment sends them.
+Once the subscription ended (UC-76), `mosaic sync` exits 8 with `subscription-ended`, saying the day the server deletes
+its copy of the vault, and `mosaic subscription` says the same, its `--json` with `vaultDeletesAt`; subscribe again or
+`mosaic move` before then. Once deleted, `mosaic sync` exits 8 with `vault-deleted` until the vault is uploaded again,
+and on an agent device, after that, with `vault-uploaded-again` until a full device gives it its projects again
+(`mosaic device projects <id> --add <project>`). `mosaic vault upload-again [--yes] [--passphrase-stdin]` uploads it
+from this full device once a subscription is live again: it says first that the old recovery key stops working, that
+the new one is shown once and that the other devices catch up by themselves, asks for the new passphrase twice without
+echo (or reads it from standard input), asks to confirm, and prints the new recovery key once. `--json`:
+`{"items","recoveryKey"}`. Another device that uploaded it first exits 8 (`vault-uploaded-elsewhere`), as do no
+subscription (`upload-again-subscription-required`) and a vault the server holds (`vault-not-deleted`).
 
 `mosaic vault unlock` joins the vault of the account the CLI is signed in to as a full device, with the vault
 passphrase chosen when the vault was created in the app: it asks for it without echo (again after a wrong one, up to
@@ -2002,7 +2032,8 @@ honours in its E2E environment alone), for the journeys that subscribe to a plan
 and served on `127.0.0.1:4183` with its checkout page, and the journeys stand in for Paddle.js, whose Pay has the fake
 Paddle notify the server, signed as Paddle signs. They stand in for Paddle's customer portal too (UC-74), at the
 sandbox portal's address, whose Cancel subscription has the fake Paddle schedule the cancellation and notify the
-server. mosaic-api comes from, in order:
+server, and the journeys of an ended subscription (UC-76) have it refund the first payment in full and notify the
+server (`POST /_e2e/subscriptions/{id}/refund`). mosaic-api comes from, in order:
 
 | Variable             | What it does                                                                                        |
 | -------------------- | --------------------------------------------------------------------------------------------------- |

@@ -1025,6 +1025,15 @@ png|svg|mmd` writes one on this computer: its source, or its image as the app ex
   payment method, and within 14 days of the first payment the app says until when a refund can be asked of Paddle.
   `mosaic subscription portal [--cancel|--payment-method] [--no-browser] [--json]` does the same in the CLI, and
   `mosaic subscription --json` gains `firstPaidAt`.
+- Ending a subscription (UC-76): once it ended, the sync status and Account › Plans say syncing stopped, that the data
+  stays on the device, and the day the server deletes its copy, with Subscribe again and Move the vault. Once the server
+  deleted it, the device stops syncing for good, across restarts, and Upload the vault again puts it back from a full
+  device under a new passphrase and recovery key, after saying the old key stops working, the new one shows once and
+  the other devices catch up by themselves; they do, each sending what the server lacks. A device signing in afterwards
+  is told to upload it from a device that holds it, or to close the account to start over, and an agent device is told
+  to be given its projects again. In the CLI, `mosaic sync` exits 8 with `subscription-ended` or `vault-deleted`,
+  `mosaic subscription` says the same and its `--json` gains `vaultDeletesAt` and `vaultDeletedAt`, and
+  `mosaic vault upload-again [--yes] [--passphrase-stdin] [--json]` uploads the vault again.
 
 ### Changed
 
