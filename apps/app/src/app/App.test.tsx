@@ -16,6 +16,7 @@ import { createImageExportStore } from '../stores/image-export-store';
 import { createNotesStore } from '../stores/notes-store';
 import { createSearchStore } from '../stores/search-store';
 import { createDevicesStore } from '../stores/devices-store';
+import { createPlansStore } from '../stores/plans-store';
 import { createKeyReplacementStore, type KeyReplacementState } from '../stores/key-replacement-store';
 import { createPairDeviceStore } from '../stores/pair-device-store';
 import type { PasswordResetState } from '../stores/password-reset-store';
@@ -136,6 +137,7 @@ function renderApp(
           session,
           signOut,
           account,
+          plans: createPlansStore({ offer: null }),
           closeAccount,
           vaultSetup: createVaultSetupStore({ creation: null }),
           vaultUnlock: createVaultUnlockStore({ unlock: null }),
@@ -768,6 +770,30 @@ describe('Viewing the account (UC-07)', () => {
     // Assert
     expect(await screen.findByRole('link', { name: 'Sign in' })).toBeTruthy();
     expect(screen.queryByRole('link', { name: 'Account' })).toBeNull();
+  });
+
+  it.each([
+    ['/features', 'Features'],
+    ['/prices', 'Prices'],
+    ['/terms', 'Terms of service'],
+    ['/refund-policy', 'Refund policy'],
+  ])('given the public page %s, when opened in the app, then it shows it (UC-71)', async (path, heading) => {
+    // Act
+    renderApp(path);
+
+    // Assert
+    expect(await screen.findByRole('heading', { level: 1, name: heading })).toBeTruthy();
+  });
+
+  it('given the plans path without a server, when opened, then it says there are no plans to show (UC-71)', async () => {
+    // Act
+    renderApp('/account/plans');
+
+    // Assert
+    expect(await screen.findByRole('heading', { name: 'Plans' })).toBeTruthy();
+    expect(
+      await screen.findByText('This vault is not kept on a Mosaic server, so there are no plans to show.'),
+    ).toBeTruthy();
   });
 
   it('given the privacy path, when opened, then shows the privacy notice (FR-AC-16)', async () => {

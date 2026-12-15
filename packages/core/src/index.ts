@@ -8,6 +8,8 @@ export * from './accounts/errors';
 export * from './accounts/google-oauth';
 export * from './accounts/server-messages';
 export * from './accounts/sign-out';
+export * from './billing/plans';
+export * from './billing/server-offer';
 export * from './calendar/calendar';
 export * from './calendar/calendar-feed';
 export * from './calendar/calendar-feeds';

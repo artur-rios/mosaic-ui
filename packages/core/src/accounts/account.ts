@@ -1,22 +1,11 @@
 import { eq } from 'drizzle-orm';
 
+import { PLAN_NAMES, type PlanName } from '../billing/plans';
 import { systemClock, type Clock } from '../platform/clock';
 import { RemoteTimeoutError, RemoteUnavailableError } from '../remotes/errors';
 import { NotSignedInError } from './errors';
 import type { RecordStore } from '../storage/record-store';
 import { appSetting } from '../storage/schema';
-
-/** The hosted server's plans (System Requirements Document §4.9.1). */
-export type PlanName = 'Sync' | 'SyncPlus' | 'SyncPro';
-
-const PLAN_NAMES: readonly PlanName[] = ['Sync', 'SyncPlus', 'SyncPro'];
-
-/** The plans' names as people read them. */
-export const PLAN_LABELS: Readonly<Record<PlanName, string>> = {
-  Sync: 'Sync',
-  SyncPlus: 'Sync Plus',
-  SyncPro: 'Sync Pro',
-};
 
 /** The account's plan on a server that takes payments: none until the account subscribes, or is granted one. */
 export interface AccountPlan {

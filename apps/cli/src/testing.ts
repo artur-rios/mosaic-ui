@@ -29,6 +29,7 @@ export function createFakeServices(overrides: Partial<Services> = {}): Services 
     registration: null,
     passwordReset: null,
     sessions: null,
+    serverOffer: null,
     signedIn: null,
     vaultRemote: null,
     pairingHost: null,

@@ -13,6 +13,7 @@ import {
   parseKeeping,
   serializeKeeping,
   ServerClient,
+  ServerOfferClient,
   ServerPairing,
   ServerRemote,
   vaultFile,
@@ -140,6 +141,8 @@ export interface Services {
   readonly passwordReset: (() => PasswordResetAccounts) | null;
   /** The server's session endpoints, or null when there is no server. */
   readonly sessions: (() => SessionAccounts) | null;
+  /** What the server offers (UC-71): its plans, or its limits; anonymous. Null when there is no server. */
+  readonly serverOffer: (() => Pick<ServerOfferClient, 'read'>) | null;
   /**
    * The server's endpoints that carry the device session, its access token taken from `session`; null when there is
    * no server.
@@ -282,6 +285,10 @@ export function createNodeServices(options: NodeServicesOptions): Services {
     registration: accountsClient,
     passwordReset: accountsClient,
     sessions: accountsClient,
+    serverOffer:
+      serverUrl === null
+        ? null
+        : () => new ServerOfferClient(new ServerClient({ baseUrl: serverUrl, fetch: options.fetch })),
     signedIn: serverUrl === null ? null : (session) => new AccountsClient(authenticated(serverUrl, session)),
     vaultRemote: serverUrl === null ? null : (session) => new ServerRemote(authenticated(serverUrl, session)),
     pairingHost: serverUrl === null ? null : (session) => new ServerPairing(authenticated(serverUrl, session)),

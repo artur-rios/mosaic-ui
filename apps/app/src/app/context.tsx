@@ -38,6 +38,7 @@ import type { VaultScanState } from '../stores/vault-scan-store';
 import type { WhereKeptState } from '../stores/where-kept-store';
 import type { MoveState } from '../stores/move-store';
 import type { MovedVaultState } from '../stores/moved-vault-store';
+import type { PlansState } from '../stores/plans-store';
 import type { ThemeState } from '../stores/theme-store';
 import type { EventFormState } from '../stores/event-form-store';
 import type { TodayState } from '../stores/today-store';
@@ -59,6 +60,7 @@ export interface AppStores {
   session: StoreApi<SessionState>;
   signOut: StoreApi<SignOutState>;
   account: StoreApi<AccountState>;
+  plans: StoreApi<PlansState>;
   closeAccount: StoreApi<CloseAccountState>;
   vaultSetup: StoreApi<VaultSetupState>;
   vaultUnlock: StoreApi<VaultUnlockState>;

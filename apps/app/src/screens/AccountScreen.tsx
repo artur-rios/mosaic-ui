@@ -5,11 +5,13 @@ import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
 import type { AccountState, AccountStatus } from '../stores/account-store';
+import { PublicPagesLinks } from './PublicPageScreen';
 import {
   ADD_DEVICE_PATH,
   CHANGE_PASSPHRASE_PATH,
   CLOSE_ACCOUNT_PATH,
   DEVICES_PATH,
+  PLANS_PATH,
   PRIVACY_PATH,
   SIGN_IN_PATH,
 } from './paths';
@@ -108,8 +110,10 @@ function AccountBody({ status, retry }: { status: AccountStatus; retry: () => vo
 
 /**
  * The account screen (UC-07): the identity's name and email, the creation date, the plan on a server with payments,
- * the storage used, and the links to the privacy notice (FR-AC-16), the devices (UC-14), the vault passphrase (UC-12)
- * and closing the account (UC-08). Offline, the details kept from before, said to be possibly out of date (AF-01).
+ * the storage used, and the links to the server's plans (UC-71), the privacy notice (FR-AC-16), the devices (UC-14), the
+ * vault passphrase (UC-12), closing the account (UC-08) and the public pages (FR-BL-13). Only a vault kept on a server
+ * has an account, and so plans: the shell offers this screen for no other. Offline, the details kept from before, said
+ * to be possibly out of date (AF-01).
  */
 export function AccountScreen({ store }: { store: StoreApi<AccountState> }) {
   const status = useStore(store, (state) => state.status);
@@ -131,6 +135,9 @@ export function AccountScreen({ store }: { store: StoreApi<AccountState> }) {
       <nav aria-label="Account">
         <ul className="account-links">
           <li>
+            <Link to={PLANS_PATH}>Plans</Link>
+          </li>
+          <li>
             <Link to={PRIVACY_PATH}>Privacy notice</Link>
           </li>
           <li>
@@ -147,6 +154,7 @@ export function AccountScreen({ store }: { store: StoreApi<AccountState> }) {
           </li>
         </ul>
       </nav>
+      <PublicPagesLinks />
     </section>
   );
 }

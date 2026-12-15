@@ -69,6 +69,8 @@ describe('createAppServices: a vault synced through a folder (UC-56)', () => {
     expect(services.serverUrl).toBeNull();
     expect(services.server).toBeNull();
     expect(services.accounts).toBeNull();
+    // No server, no plans (UC-71): the account screen, which offers them, is not shown either.
+    expect(services.serverOffer).toBeNull();
     expect(services.session).toBeNull();
     expect(services.openDeviceVault).toBeNull();
     expect(services.sync).not.toBeNull();

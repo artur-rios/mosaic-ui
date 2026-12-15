@@ -190,6 +190,36 @@ describe('createAppServices', () => {
     expect(services.accounts?.()).toBe(services.accounts?.());
   });
 
+  it("given a configured server, when its offer is read, then it asks the server's plans without a token (UC-71)", async () => {
+    // Arrange
+    const answer = { data: { paymentsEnabled: false, plans: [], limits: { quotaBytes: null, itemBytes: null } } };
+    const fetch = vi.fn<FetchLike>(() => Promise.resolve(new Response(JSON.stringify(answer), { status: 200 })));
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: BUILD,
+      platform: memoryPlatform('web', { fetch }),
+    });
+
+    // Act
+    const offer = await services.serverOffer?.().read();
+
+    // Assert
+    expect(offer?.paymentsEnabled).toBe(false);
+    expect(fetch).toHaveBeenCalledWith('https://mosaic-api.example.com/api/server', expect.anything());
+  });
+
+  it('given no configured server, when composed, then there are no plans to read (UC-71)', () => {
+    // Act
+    const services = createAppServices({
+      version: '0.1.0',
+      buildConfig: { ...BUILD, serverUrl: null },
+      platform: memoryPlatform(),
+    });
+
+    // Assert
+    expect(services.serverOffer).toBeNull();
+  });
+
   it('given no configured server, when composed, then has no account endpoints', () => {
     // Act
     const services = createAppServices({

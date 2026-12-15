@@ -22,8 +22,20 @@ export const RESET_PASSWORD_PATH = '/reset-password';
 /** The account screen (UC-07). */
 export const ACCOUNT_PATH = '/account';
 
-/** The privacy notice, which the account screen links (FR-AC-16). */
+/** The privacy notice, which the account screen links (FR-AC-16): the public page's address too (FR-BL-13). */
 export const PRIVACY_PATH = '/privacy';
+
+/** The plans of the server the vault is kept through (UC-71), from the account screen. */
+export const PLANS_PATH = '/account/plans';
+
+/**
+ * The public pages (UC-71, FR-BL-13): the app shows them at the addresses the web host serves them at, so the same link
+ * works in the app, offline too, and on the web host, where a visitor without JavaScript gets the static page.
+ */
+export const FEATURES_PATH = '/features';
+export const PRICES_PATH = '/prices';
+export const TERMS_PATH = '/terms';
+export const REFUND_POLICY_PATH = '/refund-policy';
 
 /** Closing the account (UC-08), from the account screen; the web version's Google re-authentication returns here. */
 export const CLOSE_ACCOUNT_PATH = '/account/close';

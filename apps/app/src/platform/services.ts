@@ -1,6 +1,7 @@
 import {
   ANOTHER_DEVICE,
   AccountsClient,
+  ServerOfferClient,
   AccountView,
   AddDevice,
   AgentKeyStore,
@@ -223,6 +224,11 @@ export interface AppServices {
   readonly server: (() => ServerRemote) | null;
   /** The configured server's account endpoints (UC-01 onwards), on the same client; null without a server. */
   readonly accounts: (() => AccountsClient) | null;
+  /**
+   * What the server the vault is kept through offers (UC-71): its plans, or its limits; anonymous, on the same client.
+   * Null without a server: a vault kept on the device, a folder or a drive has no plans.
+   */
+  readonly serverOffer: (() => ServerOfferClient) | null;
   /**
    * How this platform obtains a Google ID token (UC-03); null without a server, or when the build names no Google
    * client for this platform: Google sign-in is then not offered.
@@ -1144,6 +1150,7 @@ export function createAppServices({
     vaultFolder: platform.vaultFolders?.current ?? null,
     server: serverUrl === null ? null : () => serverRemote(serverUrl),
     accounts: serverUrl === null ? null : () => accountsOf(serverUrl),
+    serverOffer: serverUrl === null ? null : () => new ServerOfferClient(serverClient(serverUrl)),
     googleIdentity:
       serverUrl === null
         ? null
