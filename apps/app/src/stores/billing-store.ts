@@ -1,9 +1,11 @@
 import {
   isMosaicError,
   parseSubscriptionChanged,
+  PlanChangeRefusedError,
   type AccountSubscription,
   type BillingClient,
   type BillingPeriod,
+  type PlanChangePreview,
   type PlanName,
   type SubscriptionView,
 } from '@mosaic/core';
@@ -33,6 +35,28 @@ export interface PendingPayment {
   since: number;
 }
 
+/** A change of plan the User picked, with what it would do once the server previewed it (UC-73 step 1). */
+export interface PlanProposal {
+  plan: PlanName;
+  period: BillingPeriod;
+  /** Null while the server is asked. */
+  preview: PlanChangePreview | null;
+}
+
+/** A change asked of Paddle at once, waiting for its notification to show the plan (UC-73 step 2). */
+export interface PendingChange {
+  plan: PlanName;
+  period: BillingPeriod;
+  since: number;
+}
+
+/** Why the last change, preview or keep failed: the error's code, the plan it was for, and how much to delete. */
+export interface ChangeFailure {
+  code: string;
+  plan: PlanName | null;
+  excessBytes: number | null;
+}
+
 export interface BillingState {
   status: BillingStatus;
   /** Whether the account's subscription accepts uploads now (FR-BL-02): its plan shows, and no Subscribe (AF-04). */
@@ -42,6 +66,14 @@ export interface BillingState {
   starting: { plan: PlanName; period: BillingPeriod } | null;
   /** Why the last subscribe did not open a checkout, by code; null when it did, or none was asked for. */
   error: string | null;
+  /** The change of plan being considered (UC-73); null when none is. */
+  proposal: PlanProposal | null;
+  /** A change of plan confirmed and being sent, or a scheduled one being kept. */
+  changing: boolean;
+  /** A change asked of Paddle at once, until the subscription shows it. */
+  pendingChange: PendingChange | null;
+  /** Why the last change of plan, its preview or keeping the plan failed; null otherwise. */
+  changeError: ChangeFailure | null;
   /** Reads the subscription: at sign-in, on reconnecting, and while a payment is pending. */
   load: () => Promise<void>;
   /** Opens Paddle's checkout for `plan` and `period` (UC-72 steps 2 and 3); settles once it is open, or why not. */
@@ -50,6 +82,14 @@ export interface BillingState {
   changed: (payload: unknown) => void;
   /** The User closed the checkout, or it failed, without paying (AF-01, AF-02): the plans are offered again. */
   closedCheckout: () => void;
+  /** Asks what a change to `plan` and `period` would do (UC-73 step 1); the proposal holds it, or the error says why not. */
+  propose: (plan: PlanName, period: BillingPeriod) => Promise<void>;
+  /** The User did not confirm the change. */
+  cancelProposal: () => void;
+  /** Makes the proposed change: at once, waited for until the subscription shows it, or scheduled (steps 2 and 3). */
+  confirmChange: () => Promise<void>;
+  /** Keeps the plan, clearing a scheduled change (AF-04). */
+  keep: () => Promise<void>;
   /** Forgets the subscription: the device signed out. */
   forget: () => void;
 }
@@ -73,7 +113,7 @@ const WINDOW_TIMERS: BillingTimers = {
 
 export interface BillingStoreOptions {
   /** The account's subscription on the server; null when the vault is not kept on one. */
-  billing: (() => Pick<BillingClient, 'read' | 'startCheckout'>) | null;
+  billing: (() => Pick<BillingClient, 'read' | 'startCheckout' | 'previewChange' | 'changePlan' | 'keepPlan'>) | null;
   /**
    * Prepares where the checkout shows, at the User's click (a browser opens a tab only then), before the server
    * answers; null where no checkout can be opened.
@@ -88,10 +128,19 @@ function codeOf(error: unknown): string {
   return isMosaicError(error) ? error.code : 'unexpected';
 }
 
+function changeFailure(error: unknown, plan: PlanName | null): ChangeFailure {
+  return {
+    code: codeOf(error),
+    plan,
+    excessBytes: error instanceof PlanChangeRefusedError ? error.excessBytes : null,
+  };
+}
+
 /**
  * Subscribing to a plan (UC-72): the account's subscription, the checkout opened for a plan, and the payment pending
  * until the subscription arrives, live (`SubscriptionChanged`) or read again (on reconnecting, and every few seconds
- * while pending). Closing the checkout, or a payment that fails, changes nothing (AF-01, AF-02).
+ * while pending). Closing the checkout, or a payment that fails, changes nothing (AF-01, AF-02). Changing the plan
+ * (UC-73): its preview, the change confirmed, a change at once waited for as a payment is, and keeping the plan.
  */
 export function createBillingStore({
   billing,
@@ -103,6 +152,8 @@ export function createBillingStore({
     let poll: number | null = null;
     // Each read starts a new turn: only the latest one's answer shows.
     let turn = 0;
+    // Each proposal too: a preview the User moved on from does not show.
+    let proposals = 0;
 
     const stopWaiting = () => {
       if (poll !== null) {
@@ -111,19 +162,37 @@ export function createBillingStore({
       }
     };
 
-    /** Shows `answer`; a pending payment whose subscription is now live ends, and sync goes on at once. */
+    /** Whether `subscription` shows the change asked of Paddle at once. */
+    const shows = (subscription: SubscriptionView | null, change: PendingChange) =>
+      subscription?.plan === change.plan && subscription.period === change.period;
+
+    /**
+     * Shows `answer`; a pending payment whose subscription is now live ends, and sync goes on at once; a pending change
+     * the subscription now shows ends too.
+     */
     const show = (answer: AccountSubscription) => {
       const live = answer.subscription?.active === true;
       const wasPending = get().pending !== null;
+      const change = get().pendingChange;
+      const changed = change !== null && shows(answer.subscription, change);
       set({
         status: { state: 'loaded', paymentsEnabled: answer.paymentsEnabled, subscription: answer.subscription },
         live,
         ...(live ? { pending: null, error: null } : {}),
+        ...(changed ? { pendingChange: null } : {}),
       });
-      if (live && wasPending) {
+      if ((live && wasPending) || changed) {
         stopWaiting();
+      }
+      if (live && wasPending) {
         onLive();
       }
+    };
+
+    /** Shows `subscription` as the server answered it, keeping whether payments are on. */
+    const showSubscription = (subscription: SubscriptionView | null) => {
+      const { status } = get();
+      show({ paymentsEnabled: status.state === 'loaded' ? status.paymentsEnabled : true, subscription });
     };
 
     const load = async () => {
@@ -148,17 +217,18 @@ export function createBillingStore({
       }
     };
 
+    /** Reads the subscription every few seconds while a payment or a change at once is pending, for an hour at most. */
     const waitForPayment = () => {
       stopWaiting();
       poll = timers.setInterval(() => {
-        const pending = get().pending;
-        if (pending === null) {
+        const since = get().pending?.since ?? get().pendingChange?.since;
+        if (since === undefined) {
           stopWaiting();
           return;
         }
-        if (timers.now - pending.since >= PENDING_TIMEOUT_MS) {
+        if (timers.now - since >= PENDING_TIMEOUT_MS) {
           stopWaiting();
-          set({ pending: null });
+          set({ pending: null, pendingChange: null });
           return;
         }
         void load();
@@ -171,6 +241,10 @@ export function createBillingStore({
       pending: null,
       starting: null,
       error: null,
+      proposal: null,
+      changing: false,
+      pendingChange: null,
+      changeError: null,
       load,
       async subscribe(plan, period) {
         if (billing === null || openCheckout === null || get().starting !== null) {
@@ -202,17 +276,86 @@ export function createBillingStore({
           void load();
           return;
         }
-        const { status } = get();
-        show({ paymentsEnabled: status.state === 'loaded' ? status.paymentsEnabled : true, subscription });
+        showSubscription(subscription);
       },
       closedCheckout() {
         stopWaiting();
         set({ pending: null });
       },
+      async propose(plan, period) {
+        if (billing === null || get().changing) {
+          return;
+        }
+        const mine = ++proposals;
+        set({ proposal: { plan, period, preview: null }, changeError: null });
+        try {
+          const preview = await billing().previewChange(plan, period);
+          if (mine === proposals) {
+            set({ proposal: { plan, period, preview } });
+          }
+        } catch (error) {
+          if (mine === proposals) {
+            set({ proposal: null, changeError: changeFailure(error, plan) });
+          }
+        }
+      },
+      cancelProposal() {
+        proposals += 1;
+        set({ proposal: null });
+      },
+      async confirmChange() {
+        const proposal = get().proposal;
+        if (billing === null || proposal?.preview == null || get().changing) {
+          return;
+        }
+        const { plan, period } = proposal;
+        set({ changing: true, changeError: null });
+        try {
+          const made = await billing().changePlan(plan, period);
+          set({ changing: false, proposal: null });
+          if (made.when === 'Now') {
+            const change = { plan, period, since: timers.now };
+            const { status } = get();
+            // Paddle's notification may have arrived over the hub before the server's answer did.
+            if (!shows(status.state === 'loaded' ? status.subscription : null, change)) {
+              set({ pendingChange: change });
+              waitForPayment();
+            }
+          } else {
+            showSubscription(made.subscription);
+          }
+        } catch (error) {
+          set({ changing: false, proposal: null, changeError: changeFailure(error, plan) });
+        }
+      },
+      async keep() {
+        if (billing === null || get().changing) {
+          return;
+        }
+        set({ changing: true, changeError: null, proposal: null });
+        try {
+          const subscription = await billing().keepPlan();
+          set({ changing: false });
+          showSubscription(subscription);
+        } catch (error) {
+          set({ changing: false, changeError: changeFailure(error, null) });
+        }
+      },
       forget() {
         stopWaiting();
         turn += 1;
-        set({ status: { state: 'idle' }, live: false, pending: null, starting: null, error: null });
+        proposals += 1;
+        set({
+          status: { state: 'idle' },
+          live: false,
+          pending: null,
+          starting: null,
+          error: null,
+          proposal: null,
+          changing: false,
+          pendingChange: null,
+          changeError: null,
+        });
       },
     };
   });

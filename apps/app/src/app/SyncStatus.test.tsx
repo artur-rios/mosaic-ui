@@ -28,6 +28,14 @@ function billingIn(status: BillingStatus, live = false) {
     changed: () => undefined,
     closedCheckout: () => undefined,
     forget: () => undefined,
+    proposal: null,
+    changing: false,
+    pendingChange: null,
+    changeError: null,
+    propose: () => Promise.resolve(),
+    cancelProposal: () => undefined,
+    confirmChange: () => Promise.resolve(),
+    keep: () => Promise.resolve(),
   }));
 }
 
@@ -65,24 +73,92 @@ describe('SyncStatus', () => {
     expect(shown()).toContain(text);
   });
 
-  it('given a full quota on a server that takes payments, when shown, then names the use and the quota, and the plans are not offered yet (AF-04)', () => {
+  it('given a full quota on a server that takes payments, when shown, then names the use and the quota, and links to bigger plans (AF-04, UC-73)', () => {
     // Act
     render(
-      <SyncStatus
-        store={
-          storeIn({
-            status: 'failing',
-            pending: 1,
-            failure: { reason: 'quota-exceeded', storedBytes: 1_500_000, quotaBytes: 2_000_000, paymentsEnabled: true },
-          }).store
-        }
-      />,
+      <MemoryRouter>
+        <SyncStatus
+          store={
+            storeIn({
+              status: 'failing',
+              pending: 1,
+              failure: {
+                reason: 'quota-exceeded',
+                storedBytes: 1_500_000,
+                quotaBytes: 2_000_000,
+                paymentsEnabled: true,
+              },
+            }).store
+          }
+        />
+      </MemoryRouter>,
     );
 
     // Assert
     expect(shown()).toContain('The storage quota is full (1.4 MB of 1.9 MB used): changes stay on this device.');
-    const plans = screen.getByRole('button', { name: 'See bigger plans' });
-    expect(plans).toHaveProperty('disabled', true);
+    expect(screen.getByRole('link', { name: 'See bigger plans' }).getAttribute('href')).toBe(PLANS_PATH);
+  });
+
+  it('given more stored than a smaller plan holds after its renewal, when shown, then it says how much to delete (UC-73 AF-03)', () => {
+    // Act
+    render(
+      <MemoryRouter>
+        <SyncStatus
+          store={
+            storeIn({
+              status: 'failing',
+              pending: 1,
+              failure: {
+                reason: 'quota-exceeded',
+                storedBytes: 2_500_000,
+                quotaBytes: 2_000_000,
+                paymentsEnabled: true,
+              },
+            }).store
+          }
+        />
+      </MemoryRouter>,
+    );
+
+    // Assert
+    expect(shown()).toContain(
+      'The storage quota is full (2.4 MB of 1.9 MB used): delete at least 488 KB to sync again. Changes stay on this device.',
+    );
+  });
+
+  it('given a scheduled downgrade the data outgrew, when shown, then it warns how much to delete before the renewal (UC-73 AF-03)', () => {
+    // Arrange
+    const renews = '2027-01-15T12:00:00+00:00';
+    const billing = billingIn(
+      {
+        state: 'loaded',
+        paymentsEnabled: true,
+        subscription: {
+          source: 'Paddle',
+          plan: 'SyncPlus',
+          period: 'Monthly',
+          status: 'Active',
+          active: true,
+          currentPeriodEndsAt: renews,
+          scheduledChange: { plan: 'Sync', period: 'Monthly', effectiveAt: renews, excessBytes: 300 * 1024 ** 2 },
+          paysWithPix: false,
+        },
+      },
+      true,
+    );
+
+    // Act
+    render(
+      <MemoryRouter>
+        <SyncStatus store={storeIn({ status: 'synced' }).store} billing={billing} />
+      </MemoryRouter>,
+    );
+
+    // Assert
+    expect(shown()).toContain(
+      `Your data is 300 MB more than Sync holds: delete at least 300 MB before ${new Date(renews).toLocaleDateString()}, or keep your plan.`,
+    );
+    expect(screen.getByRole('link', { name: 'See plans' }).getAttribute('href')).toBe(PLANS_PATH);
   });
 
   it('given an item past the limit, when shown, then names it and the limit (AF-05)', () => {

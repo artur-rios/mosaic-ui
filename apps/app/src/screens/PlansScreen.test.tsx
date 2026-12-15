@@ -1,5 +1,5 @@
-import type { ServerOffer } from '@mosaic/core';
-import { PLAN_CATALOG } from '@mosaic/core';
+import type { PlanChangePreview, ServerOffer, SubscriptionView } from '@mosaic/core';
+import { formatCharge, PLAN_CATALOG } from '@mosaic/core';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
@@ -139,6 +139,10 @@ describe('PlansScreen', () => {
       const subscribe = vi.fn(() => Promise.resolve());
       const closedCheckout = vi.fn();
       const load = vi.fn(() => Promise.resolve());
+      const propose = vi.fn(() => Promise.resolve());
+      const cancelProposal = vi.fn();
+      const confirmChange = vi.fn(() => Promise.resolve());
+      const keep = vi.fn(() => Promise.resolve());
       const store = createStore<BillingState>()(() => ({
         status: { state: 'loaded', paymentsEnabled: true, subscription: null },
         live: false,
@@ -150,9 +154,17 @@ describe('PlansScreen', () => {
         changed: () => undefined,
         closedCheckout,
         forget: () => undefined,
+        proposal: null,
+        changing: false,
+        pendingChange: null,
+        changeError: null,
+        propose,
+        cancelProposal,
+        confirmChange,
+        keep,
         ...state,
       }));
-      return { store, subscribe, closedCheckout, load };
+      return { store, subscribe, closedCheckout, load, propose, cancelProposal, confirmChange, keep };
     }
 
     function showWith(billing: ReturnType<typeof billingOf>) {
@@ -246,5 +258,213 @@ describe('PlansScreen', () => {
         expect(screen.getByRole('alert').textContent).toContain(text);
       },
     );
+  });
+
+  describe('changing the plan (UC-73)', () => {
+    const RENEWS = '2027-12-15T12:00:00+00:00';
+    const RENEWS_ON = new Date(RENEWS).toLocaleDateString();
+    const MB = 1024 ** 2;
+    const SUBSCRIPTION: SubscriptionView = {
+      source: 'Paddle',
+      plan: 'SyncPlus',
+      period: 'Yearly',
+      status: 'Active',
+      active: true,
+      currentPeriodEndsAt: RENEWS,
+      scheduledChange: null,
+      paysWithPix: false,
+    };
+
+    function billingWith(subscription: SubscriptionView, state: Partial<BillingState> = {}) {
+      const propose = vi.fn(() => Promise.resolve());
+      const cancelProposal = vi.fn();
+      const confirmChange = vi.fn(() => Promise.resolve());
+      const keep = vi.fn(() => Promise.resolve());
+      const store = createStore<BillingState>()(() => ({
+        status: { state: 'loaded', paymentsEnabled: true, subscription },
+        live: subscription.active,
+        pending: null,
+        starting: null,
+        error: null,
+        load: () => Promise.resolve(),
+        subscribe: () => Promise.resolve(),
+        changed: () => undefined,
+        closedCheckout: () => undefined,
+        forget: () => undefined,
+        proposal: null,
+        changing: false,
+        pendingChange: null,
+        changeError: null,
+        propose,
+        cancelProposal,
+        confirmChange,
+        keep,
+        ...state,
+      }));
+      const plans = createStore<PlansState>()(() => ({
+        status: { state: 'loaded', offer: PAID },
+        load: () => Promise.resolve(),
+      }));
+      const router = createMemoryRouter(
+        [{ path: PLANS_PATH, element: <PlansScreen store={plans} billing={store} /> }],
+        { initialEntries: [PLANS_PATH] },
+      );
+      render(<RouterProvider router={router} />);
+      return { propose, cancelProposal, confirmChange, keep };
+    }
+
+    function preview(overrides: Partial<PlanChangePreview>): PlanChangePreview {
+      return {
+        plan: 'SyncPro',
+        period: 'Yearly',
+        when: 'Now',
+        effectiveAt: null,
+        chargeNow: { amountMinor: 46700, currency: 'USD', at: null },
+        renewal: { amountMinor: 15000, currency: 'USD', at: RENEWS },
+        ...overrides,
+      };
+    }
+
+    function confirmation(): string {
+      return screen.getByRole('group', { name: 'Confirm the change' }).textContent;
+    }
+
+    it('given a live paid plan, when shown, then every other plan and period is offered as a change (step 1)', async () => {
+      // Arrange
+      const user = userEvent.setup();
+      const billing = billingWith(SUBSCRIPTION);
+
+      // Act
+      await user.click(screen.getByRole('button', { name: 'Change to Sync Pro, yearly' }));
+
+      // Assert
+      expect(screen.getAllByRole('button', { name: /^Change to / }).map((button) => button.textContent)).toEqual([
+        'Sync, monthly',
+        'Sync, yearly',
+        'Sync Plus, monthly',
+        'Sync Pro, monthly',
+        'Sync Pro, yearly',
+      ]);
+      expect(billing.propose).toHaveBeenCalledWith('SyncPro', 'Yearly');
+    });
+
+    it('given an upgrade previewed, when shown, then it says it applies now with what is charged, and confirms it', async () => {
+      // Arrange
+      const user = userEvent.setup();
+      const billing = billingWith(SUBSCRIPTION, {
+        proposal: { plan: 'SyncPro', period: 'Yearly', preview: preview({}) },
+      });
+
+      // Act
+      await user.click(screen.getByRole('button', { name: 'Confirm' }));
+
+      // Assert
+      expect(confirmation()).toContain(formatCharge({ amountMinor: 46700, currency: 'USD', at: null }));
+      expect(confirmation()).toContain('Applies now:');
+      expect(confirmation()).toContain(`each year from ${RENEWS_ON}`);
+      expect(billing.confirmChange).toHaveBeenCalledOnce();
+    });
+
+    it('given a downgrade previewed, when shown, then it says it applies at the renewal with nothing charged now', async () => {
+      // Arrange
+      const user = userEvent.setup();
+      const billing = billingWith(SUBSCRIPTION, {
+        proposal: {
+          plan: 'Sync',
+          period: 'Yearly',
+          preview: preview({ plan: 'Sync', when: 'Renewal', effectiveAt: RENEWS, chargeNow: null }),
+        },
+      });
+
+      // Act
+      await user.click(screen.getByRole('button', { name: 'Cancel' }));
+
+      // Assert
+      expect(confirmation()).toContain(`Applies at the renewal on ${RENEWS_ON}: nothing is charged now`);
+      expect(confirmation()).not.toContain('Pix');
+      expect(billing.cancelProposal).toHaveBeenCalledOnce();
+    });
+
+    it('given a plan paid with Pix, when a change is previewed, then it says Paddle asks to authorize the new amount (AF-01)', () => {
+      // Act
+      billingWith(
+        { ...SUBSCRIPTION, paysWithPix: true },
+        {
+          proposal: {
+            plan: 'SyncPro',
+            period: 'Yearly',
+            preview: preview({ when: 'Renewal', effectiveAt: RENEWS, chargeNow: null }),
+          },
+        },
+      );
+
+      // Assert
+      expect(confirmation()).toContain(
+        'At the renewal, Paddle asks you to authorize the new amount with Pix; until you do, the subscription shows as past due.',
+      );
+    });
+
+    it('given a bigger plan monthly from a yearly one, when previewed, then it waits for the renewal and says how to get the space now', () => {
+      // Act
+      billingWith(SUBSCRIPTION, {
+        proposal: {
+          plan: 'SyncPro',
+          period: 'Monthly',
+          preview: preview({ period: 'Monthly', when: 'Renewal', effectiveAt: RENEWS, chargeNow: null }),
+        },
+      });
+
+      // Assert
+      expect(confirmation()).toContain('To get the space now, change to Sync Pro, yearly.');
+    });
+
+    it('given a downgrade the data does not fit, when refused, then it says how much to delete first (AF-02)', () => {
+      // Act
+      billingWith(SUBSCRIPTION, { changeError: { code: 'data-too-large', plan: 'Sync', excessBytes: 300 * MB } });
+
+      // Assert
+      expect(screen.getByRole('alert').textContent).toContain('delete at least 300 MB');
+    });
+
+    it('given a change at once pending, when shown, then it waits for Paddle to confirm it (step 2)', () => {
+      // Act
+      billingWith(SUBSCRIPTION, { pendingChange: { plan: 'SyncPro', period: 'Yearly', since: 0 } });
+
+      // Assert
+      expect(screen.getByRole('status').textContent).toContain(
+        'Waiting for Paddle to confirm the change to Sync Pro, yearly',
+      );
+    });
+
+    it('given a scheduled downgrade the data outgrew, when shown, then it says when, how much to delete, and keeps the plan (AF-03, AF-04)', async () => {
+      // Arrange
+      const user = userEvent.setup();
+      const billing = billingWith({
+        ...SUBSCRIPTION,
+        scheduledChange: { plan: 'Sync', period: 'Yearly', effectiveAt: RENEWS, excessBytes: 12 * MB },
+      });
+
+      // Act
+      await user.click(screen.getByRole('button', { name: 'Keep my plan' }));
+
+      // Assert
+      expect(screen.getByText(new RegExp(`Changes to Sync, yearly on ${RENEWS_ON}`, 'u'))).toBeTruthy();
+      expect(screen.getByRole('alert').textContent).toContain('delete at least 12 MB');
+      expect(screen.queryByRole('button', { name: /^Change to / })).toBeNull();
+      expect(billing.keep).toHaveBeenCalledOnce();
+    });
+
+    it.each<[string, Partial<SubscriptionView>, string]>([
+      ['a grant', { source: 'Grant', period: null }, "given by the server's owner"],
+      ['a past-due plan', { status: 'PastDue' }, 'Change the plan once it is paid'],
+      ['a cancelled plan', { status: 'Cancelled' }, 'cannot be changed'],
+    ])('given %s, when shown, then no change is offered, and it says why', (_, overrides, text) => {
+      // Act
+      billingWith({ ...SUBSCRIPTION, ...overrides });
+
+      // Assert
+      expect(screen.queryByRole('button', { name: /^Change to / })).toBeNull();
+      expect(screen.getByText(new RegExp(text, 'u'))).toBeTruthy();
+    });
   });
 });
