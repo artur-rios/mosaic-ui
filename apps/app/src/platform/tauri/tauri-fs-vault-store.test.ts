@@ -198,13 +198,15 @@ describe('TauriFsVaultStore', () => {
     const root = join(await newFolder(), 'vault');
     const store = new TauriFsVaultStore(root, nodeFsApi(), { makesRoot: false });
 
-    // Act
-    const write = store.write('a/note.md', new Uint8Array([1]));
-    const folder = store.makeFolder('a');
+    // Act: both settle before either is looked at, so the second's rejection is never left unhandled meanwhile.
+    const [write, folder] = await Promise.allSettled([
+      store.write('a/note.md', new Uint8Array([1])),
+      store.makeFolder('a'),
+    ]);
 
     // Assert
-    await expect(write).rejects.toBeInstanceOf(VaultFolderGoneError);
-    await expect(folder).rejects.toBeInstanceOf(VaultFolderGoneError);
+    expect(write.status === 'rejected' && write.reason).toBeInstanceOf(VaultFolderGoneError);
+    expect(folder.status === 'rejected' && folder.reason).toBeInstanceOf(VaultFolderGoneError);
     expect(await store.folderState()).toBe('missing');
   });
 });

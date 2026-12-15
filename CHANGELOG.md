@@ -1056,6 +1056,8 @@ png|svg|mmd` writes one on this computer: its source, or its image as the app ex
 
 ### Fixed
 
+- _Add a device_ in the app now offers the vault's projects for an agent device: it offered none, so it always asked
+  for at least one project and no agent device could be added from the app.
 - `mosaic device add --kind agent --project <id>` now finds the vault's projects: it said "No project is on this
   device." for every project, so no agent device could be added from the CLI.
 - Moving or ticking a task while a sync comes in now says where it went: it could say "0 of 0", from the board as it

@@ -459,7 +459,7 @@ export interface AppServicesOptions {
   pendingUploads?: PendingUploads;
   /** The Argon2id limits of new vault envelopes: libsodium's moderate ones, or lighter ones in tests. */
   argon2idLimits?: Argon2idLimits;
-  /** The projects on this device, which an agent device is paired with: none until projects exist (M-04). */
+  /** The projects an agent device is paired with (UC-11 AF-07): the vault's when absent. */
   projects?: DeviceProjects;
   /** Waits between a new device's claims (UC-11); tests pass one that does not wait. */
   pairingWait?: (ms: number) => Promise<void>;
@@ -835,6 +835,12 @@ export function createAppServices({
           ...(vaultViews === null ? {} : { views: vaultViews }),
           ...(vaultHistory === null ? {} : { history: vaultHistory }),
         });
+  // The projects an agent device can be given when it is paired (UC-11 AF-07): the vault's, unless a test names them.
+  const pairableProjects: DeviceProjects | undefined =
+    deviceProjects ??
+    (vaultProjects === null
+      ? undefined
+      : { list: async () => (await vaultProjects.list()).map((project) => project.id) });
   // The issues' threads (UC-64): each comment this device writes is its own, signed and recorded in its history; the
   // writer of each is named, and an agent device marked, from the device list sync reads.
   const vaultComments: Comments | null =
@@ -1326,7 +1332,7 @@ export function createAppServices({
             // The pairing goes through files in the folder (UC-56): the device list, signed, names the device added.
             host: () => new FolderPairing(remoteFiles(), filesRemote()),
             keys: async () => new VaultKeyStore(await secureStorage()),
-            projects: deviceProjects,
+            projects: pairableProjects,
           })
       : serverUrl === null
         ? null
@@ -1335,7 +1341,7 @@ export function createAppServices({
               // Authenticated, on the same client: the access token is renewed first when it has expired.
               host: () => new ServerPairing(serverClient(serverUrl)),
               keys: async () => new VaultKeyStore(await secureStorage()),
-              projects: deviceProjects,
+              projects: pairableProjects,
             }),
     joinByPairing: throughFiles
       ? () =>
