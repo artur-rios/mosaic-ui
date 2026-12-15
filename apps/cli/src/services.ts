@@ -4,6 +4,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 
 import {
   AccountsClient,
+  BillingClient,
   checkMosaicServer,
   createRecordStore,
   directFeedSource,
@@ -48,6 +49,7 @@ import { defaultAddonEnvironment, loadKeyringAddon, type KeyringAddon } from './
 import { chooseSecureStorage, KEY_FILE_OPT_IN, type SecureStorageChoice } from './platform/secure-storage';
 import { createNodeNoteInput, type NoteInput } from './platform/note-input';
 import { createNodeOutputFiles, type OutputFiles } from './platform/output-files';
+import { openInBrowser } from './platform/open-url';
 import { createNodeTerminal, type Terminal } from './platform/terminal';
 import { version } from './version';
 
@@ -71,6 +73,9 @@ export type SignInAccounts = Pick<
 
 /** The server's registration endpoints (UC-01): an invitation checked, then the account registered with it. */
 export type RegisterAccounts = Pick<AccountsClient, 'checkInvitation' | 'register'>;
+
+/** The account's subscription on the server, and starting a checkout for a plan (UC-72). */
+export type CliBilling = Pick<BillingClient, 'read' | 'startCheckout'>;
 
 /** The server's session endpoints the CLI renews its device session with (UC-05). */
 export type SessionAccounts = Pick<AccountsClient, 'renewSession'>;
@@ -143,6 +148,16 @@ export interface Services {
   readonly sessions: (() => SessionAccounts) | null;
   /** What the server offers (UC-71): its plans, or its limits; anonymous. Null when there is no server. */
   readonly serverOffer: (() => Pick<ServerOfferClient, 'read'>) | null;
+  /**
+   * The account's subscription, and starting a checkout for a plan (UC-72), its requests carrying the access token taken
+   * from `session`; null when there is no server.
+   */
+  readonly billing: ((session: SessionTokens) => CliBilling) | null;
+  /**
+   * Opens an address in the system's browser (`xdg-open`, or Windows' URL handler), without waiting for it: Paddle's
+   * checkout (UC-72 step 3). Answers whether a browser could be started.
+   */
+  openUrl(url: string): Promise<boolean>;
   /**
    * The server's endpoints that carry the device session, its access token taken from `session`; null when there is
    * no server.
@@ -289,6 +304,8 @@ export function createNodeServices(options: NodeServicesOptions): Services {
       serverUrl === null
         ? null
         : () => new ServerOfferClient(new ServerClient({ baseUrl: serverUrl, fetch: options.fetch })),
+    billing: serverUrl === null ? null : (session) => new BillingClient(authenticated(serverUrl, session)),
+    openUrl: (url) => openInBrowser(url, options.platform),
     signedIn: serverUrl === null ? null : (session) => new AccountsClient(authenticated(serverUrl, session)),
     vaultRemote: serverUrl === null ? null : (session) => new ServerRemote(authenticated(serverUrl, session)),
     pairingHost: serverUrl === null ? null : (session) => new ServerPairing(authenticated(serverUrl, session)),
