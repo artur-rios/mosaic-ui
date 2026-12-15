@@ -64,6 +64,8 @@ test('given a signed-in CLI on a server that takes payments, when it subscribes 
     paymentsEnabled: true,
     subscription: null,
     firstPaidAt: null,
+    vaultDeletesAt: null,
+    vaultDeletedAt: null,
   });
 
   // Act

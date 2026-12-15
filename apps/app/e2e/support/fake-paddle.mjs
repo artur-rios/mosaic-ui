@@ -27,6 +27,11 @@
 // subscription.created, each carrying the transaction's custom data. A subscription's period runs a month from now.
 // GET /_e2e/transactions answers the transactions' request bodies, and GET /_e2e/transactions/{id}/patches the bodies
 // of the PATCHes of the subscription its payment created, for the journeys to read what Mosaic sent.
+//
+// A refund (UC-76) is asked with POST /_e2e/subscriptions/{id}/refund, which is not Paddle's: Paddle approves a full
+// refund of the subscription's first transaction and notifies the server with adjustment.created, as it does when its
+// support refunds a buyer. GET /_e2e/transactions/{id}/subscription answers the id of the subscription a transaction's
+// payment created.
 import { Buffer } from 'node:buffer';
 import { createHmac, randomBytes } from 'node:crypto';
 import { createServer, request as send } from 'node:http';
@@ -204,6 +209,36 @@ const server = createServer((request, response) => {
     if (request.method === 'GET' && patchesOf !== null) {
       const subscription = [...subscriptions.values()].find((candidate) => candidate.transactionId === patchesOf[1]);
       answer(response, 200, { data: subscription?.patches ?? [] });
+      return;
+    }
+    const subscriptionOf = /^\/_e2e\/transactions\/(txn_[a-z0-9]{26})\/subscription$/u.exec(url.pathname);
+    if (request.method === 'GET' && subscriptionOf !== null) {
+      const found = [...subscriptions.entries()].find(([, candidate]) => candidate.transactionId === subscriptionOf[1]);
+      answer(response, found === undefined ? 404 : 200, { data: found === undefined ? null : { id: found[0] } });
+      return;
+    }
+    const refunding = /^\/_e2e\/subscriptions\/(sub_[a-z0-9]{26})\/refund$/u.exec(url.pathname);
+    if (request.method === 'POST' && refunding !== null) {
+      const subscription = subscriptions.get(refunding[1]);
+      if (subscription === undefined) {
+        answer(response, 404, { error: { code: 'not_found' } });
+        return;
+      }
+      const adjustment = {
+        id: newId('adj'),
+        action: 'refund',
+        type: 'full',
+        status: 'approved',
+        transaction_id: subscription.transactionId,
+        subscription_id: refunding[1],
+        customer_id: CUSTOMER,
+        reason: 'The buyer asked for a refund.',
+        currency_code: 'USD',
+        totals: { total: String(centsOf(subscription.price)), currency_code: 'USD' },
+        created_at: timestamp(new Date()),
+      };
+      await notify('adjustment.created', adjustment);
+      answer(response, 200, { data: adjustment });
       return;
     }
     if (request.method === 'GET' && url.pathname === '/_e2e/portal-sessions') {

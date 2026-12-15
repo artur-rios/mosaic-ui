@@ -166,3 +166,31 @@ export async function portalSessions(request: APIRequestContext): Promise<unknow
   expect(answer.status()).toBe(200);
   return ((await answer.json()) as { data: unknown[] }).data;
 }
+
+/**
+ * Paddle refunds the first payment of the subscription that paying `transactionId` created, in full, as its support
+ * does when a buyer asks within 14 days (UC-74 AF-02), and tells the server: the subscription ends at once (UC-76).
+ */
+export async function refunded(request: APIRequestContext, transactionId: string): Promise<void> {
+  const found = await request.get(`${paddleUrl()}/_e2e/transactions/${transactionId}/subscription`);
+  expect(found.status()).toBe(200);
+  const { id } = ((await found.json()) as { data: { id: string } }).data;
+  const refund = await request.post(`${paddleUrl()}/_e2e/subscriptions/${id}/refund`);
+  expect(refund.status()).toBe(200);
+}
+
+/** The account's subscription each time the app read it from the server, as the server answered it, in order. */
+export function subscriptionsRead(page: Page): { vaultDeletesAt?: string | null }[] {
+  const read: { vaultDeletesAt?: string | null }[] = [];
+  page.on('response', (response) => {
+    if (response.request().method() === 'GET' && new URL(response.url()).pathname === '/api/subscription') {
+      void response
+        .json()
+        .then((body: { data?: { vaultDeletesAt?: string | null } }) => {
+          read.push(body.data ?? {});
+        })
+        .catch(() => undefined);
+    }
+  });
+  return read;
+}
