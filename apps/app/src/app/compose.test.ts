@@ -1,5 +1,6 @@
 import {
   DeviceManagement,
+  type BillingClient,
   type RemoteChange,
   type ScanReport,
   type SyncReport,
@@ -460,8 +461,10 @@ describe('createAppContext', () => {
 
     // Assert
     expect(context.stores.signOut.getState().status).toEqual({ state: 'signed-out', serverSession: 'ended' });
-    // Besides the account's details, read once signed in (UC-23 AF-01), the one request is the sign-out's.
-    expect(requests.filter(({ url }) => !url.endsWith('/api/accounts/me'))).toEqual([
+    // Besides the account's details (UC-23 AF-01) and its subscription (UC-72), read once signed in, the one request is
+    // the sign-out's.
+    const read = ['/api/accounts/me', '/api/subscription'];
+    expect(requests.filter(({ url }) => !read.some((path) => url.endsWith(path)))).toEqual([
       { url: 'https://api.example.com/api/sessions/current', method: 'DELETE' },
     ]);
     expect(await (await base.deviceSessions()).load()).toBeNull();
@@ -1024,6 +1027,52 @@ describe('createAppContext: managing devices (UC-14)', () => {
     sync.mockClear();
     connection.emit('ItemsChanged', { items: [] });
     expect(sync).not.toHaveBeenCalled();
+  });
+
+  it('given a device signed in, when composed, then the subscription is read, followed live, and forgotten once it signs out (UC-72)', async () => {
+    // Arrange
+    const connection = new FakeLiveConnection();
+    const base = createAppServices({
+      version: '0.1.0',
+      buildConfig: BUILD,
+      platform: memoryPlatform(),
+      liveConnection: () => connection,
+    });
+    await (await base.deviceSessions()).save(LIVE_SESSION);
+    const read = vi.fn(() => Promise.resolve({ paymentsEnabled: true, subscription: null }));
+    const billing = { read, startCheckout: vi.fn() } as unknown as BillingClient;
+    const context = createAppContext({ ...base, billing: () => billing }, { storage, systemPrefersDark: false });
+    await vi.waitFor(() => {
+      expect(connection.state).toBe('connected');
+    });
+    await vi.waitFor(() => {
+      expect(context.stores.billing.getState().status).toEqual({
+        state: 'loaded',
+        paymentsEnabled: true,
+        subscription: null,
+      });
+    });
+
+    // Act
+    connection.emit('SubscriptionChanged', {
+      subscription: {
+        source: 'Paddle',
+        plan: 'Sync',
+        period: 'Monthly',
+        status: 'Active',
+        active: true,
+        currentPeriodEndsAt: null,
+        scheduledChange: null,
+        paysWithPix: false,
+      },
+    });
+
+    // Assert
+    expect(context.stores.billing.getState().live).toBe(true);
+    context.stores.session.getState().signedOut();
+    expect(context.stores.billing.getState().status).toEqual({ state: 'idle' });
+    connection.emit('SubscriptionChanged', { subscription: null });
+    expect(context.stores.billing.getState().status).toEqual({ state: 'idle' });
   });
 
   it('given the device connected live, when the hub says another device removed it, then the app asks to sign in again saying so (step 5)', async () => {

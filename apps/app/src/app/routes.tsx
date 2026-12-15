@@ -171,7 +171,7 @@ function GoogleCallbackRoute() {
 
 function PlansRoute() {
   const { stores } = useAppContext();
-  return <PlansScreen store={stores.plans} />;
+  return <PlansScreen store={stores.plans} billing={stores.billing} />;
 }
 
 function AccountRoute() {

@@ -1,8 +1,11 @@
 import { folderUnreachableText, formatBytes, type SyncFailure, type SyncState } from '@mosaic/core';
 import type { ReactNode } from 'react';
+import { Link } from 'react-router';
 import { useStore } from 'zustand';
-import type { StoreApi } from 'zustand/vanilla';
+import { createStore, type StoreApi } from 'zustand/vanilla';
 
+import { PLANS_PATH } from '../screens/paths';
+import type { BillingState } from '../stores/billing-store';
 import type { SyncStoreState } from '../stores/sync-store';
 
 function changes(count: number): string {
@@ -71,40 +74,71 @@ function explain(failure: SyncFailure): string {
   }
 }
 
-/** The plans a failure offers on a server that takes payments: none are offered in the app before UC-72 and UC-73. */
-function plansOf(failure: SyncFailure | null): string | null {
+/**
+ * The plans a failure offers on a server that takes payments: subscribing (UC-72) on the plans screen; bigger plans come
+ * with UC-73, offered and not yet available.
+ */
+function plansOf(failure: SyncFailure | null): { label: string; available: boolean } | null {
   if (failure?.paymentsEnabled !== true) {
     return null;
   }
   switch (failure.reason) {
     case 'subscription-required':
-      return 'See plans';
+      return { label: 'See plans', available: true };
     case 'quota-exceeded':
     case 'item-too-large':
-      return 'See bigger plans';
+      return { label: 'See bigger plans', available: false };
     default:
       return null;
   }
 }
 
+/** A billing store with nothing read, for a sync status shown without one. */
+const NO_BILLING = createStore<Pick<BillingState, 'status' | 'live'>>()(() => ({
+  status: { state: 'idle' },
+  live: false,
+}));
+
 /**
  * The vault's sync state in the header (UC-15 step 5): synced, offline with changes waiting (AF-02), failing and why
- * (AF-04, AF-05, AF-09, AF-10), and revisions rejected (AF-08); and syncing now on demand. What it holds besides, the
- * vault folder's state (UC-17), follows.
+ * (AF-04, AF-05, AF-09, AF-10), and revisions rejected (AF-08); and syncing now on demand. On a server that takes
+ * payments, an account without a plan reads that syncing needs one, with a link to the plans (UC-72). What it holds
+ * besides, the vault folder's state (UC-17), follows.
  */
-export function SyncStatus({ store, children }: { store: StoreApi<SyncStoreState>; children?: ReactNode }) {
+export function SyncStatus({
+  store,
+  billing,
+  children,
+}: {
+  store: StoreApi<SyncStoreState>;
+  billing?: StoreApi<Pick<BillingState, 'status' | 'live'>>;
+  children?: ReactNode;
+}) {
   const available = useStore(store, (state) => state.available);
   const state = useStore(store, (current) => current.state);
   const syncNow = useStore(store, (current) => current.syncNow);
+  const billingStatus = useStore(billing ?? NO_BILLING, (current) => current.status);
+  const live = useStore(billing ?? NO_BILLING, (current) => current.live);
 
   if (!available) {
     return null;
   }
-  const plans = plansOf(state.failure);
+  const needsPlan =
+    state.failure?.reason !== 'subscription-required' &&
+    billingStatus.state === 'loaded' &&
+    billingStatus.paymentsEnabled &&
+    !live;
+  const plans = needsPlan ? { label: 'See plans', available: true } : plansOf(state.failure);
   return (
     <section aria-label="Sync" aria-live="polite" className="sync-status" data-status={state.status}>
       <span className="sync-status-headline">{headline(state)}</span>
       {state.failure === null ? null : <span className="sync-status-failure"> {explain(state.failure)}</span>}
+      {needsPlan ? (
+        <span className="sync-status-failure">
+          {' '}
+          Syncing through this server needs a plan: your changes stay on this device until you subscribe.
+        </span>
+      ) : null}
       {state.rejected === 0 ? null : (
         <span className="sync-status-rejected">
           {' '}
@@ -112,10 +146,12 @@ export function SyncStatus({ store, children }: { store: StoreApi<SyncStoreState
           signature does not hold for a device allowed to make them, or this device cannot open them.
         </span>
       )}
-      {plans === null ? null : (
-        // The plans come with UC-72 and UC-73: offered, not yet available.
+      {plans === null ? null : plans.available ? (
+        <Link to={PLANS_PATH}>{plans.label}</Link>
+      ) : (
+        // Bigger plans come with UC-73: offered, not yet available.
         <button type="button" disabled title="Not available yet">
-          {plans}
+          {plans.label}
         </button>
       )}
       {state.status === 'syncing' || state.status === 'locked' ? null : (

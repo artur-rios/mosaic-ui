@@ -3,6 +3,7 @@ import { AgentKeyStore, KEEPING_SETTING, SubscriptionRefresher, type DeviceSessi
 import { describeDevice } from '../platform/device';
 import type { AppServices } from '../platform/services';
 import { createAccountStore } from '../stores/account-store';
+import { createBillingStore } from '../stores/billing-store';
 import { createPlansStore } from '../stores/plans-store';
 import { createCloseAccountStore } from '../stores/close-account-store';
 import { createGoogleSignInStore } from '../stores/google-sign-in-store';
@@ -459,6 +460,16 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
   // a file added to a note is checked against before it is copied (UC-23 AF-01).
   const live = services.liveSignOut;
   const engine = services.sync;
+  // Subscribing to a plan (UC-72): the account's subscription, read at sign-in, again whenever the live connection
+  // returns, and told live as SubscriptionChanged; once a payment pending is live, the changes that waited sync at once.
+  const billing = createBillingStore({
+    billing: keptOnDevice || throughFolder ? null : services.billing,
+    openCheckout: services.openCheckout,
+    onLive: () => {
+      void sync.getState().syncNow();
+    },
+  });
+  let billingTriggers: (() => void)[] = [];
   session.subscribe((state, previous) => {
     if (state.signedIn === previous.signedIn) {
       return;
@@ -466,6 +477,24 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
     if (state.signedIn) {
       live?.().start();
       engine?.start({ live: services.live?.() ?? null, onOnline: environment.onOnline });
+      if (services.billing !== null && !keptOnDevice && !throughFolder) {
+        const connection = services.live?.() ?? null;
+        billingTriggers = [
+          ...(connection === null
+            ? []
+            : [
+                connection.on('SubscriptionChanged', (payload) => {
+                  billing.getState().changed(payload);
+                }),
+                connection.onStateChange((connected) => {
+                  if (connected === 'connected') {
+                    void billing.getState().load();
+                  }
+                }),
+              ]),
+        ];
+        void billing.getState().load();
+      }
       // The reminders missed in the last 15 minutes are notified, or Android's scheduled, and the next waited for.
       void reminders?.start();
       // A session's end missed in the last 15 minutes is notified, or Android's scheduled, and the end waited for.
@@ -475,6 +504,11 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
         void account.getState().load();
       }
     } else {
+      for (const stop of billingTriggers) {
+        stop();
+      }
+      billingTriggers = [];
+      billing.getState().forget();
       void live?.().stop();
       void engine?.stop();
       reminders?.stop();
@@ -606,6 +640,7 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
       signOut,
       account,
       plans,
+      billing,
       closeAccount,
       vaultSetup,
       vaultUnlock,

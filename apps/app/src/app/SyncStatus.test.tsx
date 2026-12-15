@@ -3,12 +3,32 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
+import { MemoryRouter } from 'react-router';
+import { createStore } from 'zustand/vanilla';
+
+import { PLANS_PATH } from '../screens/paths';
+import type { BillingState, BillingStatus } from '../stores/billing-store';
 import { createSyncStore } from '../stores/sync-store';
 import { SyncStatus } from './SyncStatus';
 
 function storeIn(state: Partial<SyncState>, sync = vi.fn(() => Promise.resolve({} as SyncReport))) {
   const full: SyncState = { status: 'synced', pending: 0, rejected: 0, failure: null, lastSyncedAt: null, ...state };
   return { store: createSyncStore({ state: full, subscribe: () => () => undefined, sync }), sync };
+}
+
+function billingIn(status: BillingStatus, live = false) {
+  return createStore<BillingState>()(() => ({
+    status,
+    live,
+    pending: null,
+    starting: null,
+    error: null,
+    load: () => Promise.resolve(),
+    subscribe: () => Promise.resolve(),
+    changed: () => undefined,
+    closedCheckout: () => undefined,
+    forget: () => undefined,
+  }));
 }
 
 function shown(): string {
@@ -87,17 +107,57 @@ describe('SyncStatus', () => {
     expect(screen.queryByRole('button', { name: /plans/u })).toBeNull();
   });
 
-  it('given no subscription, when shown, then says changes stay here and the plans are not offered yet (AF-10)', () => {
+  it('given no subscription, when shown, then says changes stay here and links to the plans (AF-10, UC-72)', () => {
     render(
-      <SyncStatus
-        store={
-          storeIn({ status: 'failing', failure: { reason: 'subscription-required', paymentsEnabled: true } }).store
-        }
-      />,
+      <MemoryRouter>
+        <SyncStatus
+          store={
+            storeIn({ status: 'failing', failure: { reason: 'subscription-required', paymentsEnabled: true } }).store
+          }
+        />
+      </MemoryRouter>,
     );
 
     expect(shown()).toContain('Syncing through this server needs an active subscription: changes stay on this device.');
-    expect(screen.getByRole('button', { name: 'See plans' })).toHaveProperty('disabled', true);
+    expect(screen.getByRole('link', { name: 'See plans' }).getAttribute('href')).toBe(PLANS_PATH);
+  });
+
+  it('given an account without a plan on a server with payments, when nothing failed yet, then it says plainly that syncing needs a plan (UC-72)', () => {
+    // Arrange
+    const billing = billingIn({ state: 'loaded', paymentsEnabled: true, subscription: null });
+
+    // Act
+    render(
+      <MemoryRouter>
+        <SyncStatus store={storeIn({ status: 'synced' }).store} billing={billing} />
+      </MemoryRouter>,
+    );
+
+    // Assert
+    expect(shown()).toContain(
+      'Syncing through this server needs a plan: your changes stay on this device until you subscribe.',
+    );
+    expect(screen.getByRole('link', { name: 'See plans' }).getAttribute('href')).toBe(PLANS_PATH);
+  });
+
+  it.each<[string, BillingStatus, boolean]>([
+    ['a live plan', { state: 'loaded', paymentsEnabled: true, subscription: null }, true],
+    ['a server without payments', { state: 'loaded', paymentsEnabled: false, subscription: null }, false],
+    ['nothing read yet', { state: 'idle' }, false],
+  ])('given %s, when shown, then it does not say a plan is needed', (_, status, live) => {
+    // Arrange
+    const billing = billingIn(status, live);
+
+    // Act
+    render(
+      <MemoryRouter>
+        <SyncStatus store={storeIn({ status: 'synced' }).store} billing={billing} />
+      </MemoryRouter>,
+    );
+
+    // Assert
+    expect(shown()).not.toContain('needs a plan');
+    expect(screen.queryByRole('link', { name: 'See plans' })).toBeNull();
   });
 
   it.each<[string, string]>([

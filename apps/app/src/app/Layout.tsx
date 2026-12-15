@@ -173,7 +173,7 @@ export function Layout() {
           <VaultScanStatus store={stores.vaultScan} />
         </KeptOnDevice>
       ) : signedIn || throughFolder ? (
-        <SyncStatus store={stores.sync}>
+        <SyncStatus store={stores.sync} billing={stores.billing}>
           <VaultScanStatus store={stores.vaultScan} />
         </SyncStatus>
       ) : null}
