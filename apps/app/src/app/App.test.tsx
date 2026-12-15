@@ -50,6 +50,7 @@ import { createChangePassphraseStore } from '../stores/change-passphrase-store';
 import { createVaultRecoveryStore } from '../stores/vault-recovery-store';
 import { createVaultScanStore } from '../stores/vault-scan-store';
 import { createMovedVaultStore } from '../stores/moved-vault-store';
+import { createUploadAgainStore } from '../stores/upload-again-store';
 import { createWhereKeptStore } from '../stores/where-kept-store';
 import { App } from './App';
 import { appRoutes } from './routes';
@@ -174,6 +175,7 @@ function renderApp(
           whereKept: createWhereKeptStore({ keeping: null, platform: 'web', vaultFolder: null }),
           vaultScan: createVaultScanStore({ scan: null }),
           move: null,
+          uploadAgain: createUploadAgainStore({ upload: null }),
           movedVault: createMovedVaultStore({
             moved: null,
             sync: createSyncStore(null),

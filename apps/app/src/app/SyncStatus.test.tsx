@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router';
 import { createStore } from 'zustand/vanilla';
 
-import { PLANS_PATH } from '../screens/paths';
+import { PLANS_PATH, SETTINGS_PATH, UPLOAD_AGAIN_PATH } from '../screens/paths';
 import type { BillingState, BillingStatus } from '../stores/billing-store';
 import { createSyncStore } from '../stores/sync-store';
 import { SyncStatus } from './SyncStatus';
@@ -16,7 +16,7 @@ function storeIn(state: Partial<SyncState>, sync = vi.fn(() => Promise.resolve({
   return { store: createSyncStore({ state: full, subscribe: () => () => undefined, sync }), sync };
 }
 
-function billingIn(status: BillingStatus, live = false) {
+function billingIn(status: BillingStatus, live = false, deletion: Partial<BillingState> = {}) {
   return createStore<BillingState>()(() => ({
     status,
     live,
@@ -37,6 +37,8 @@ function billingIn(status: BillingStatus, live = false) {
     confirmChange: () => Promise.resolve(),
     keep: () => Promise.resolve(),
     firstPaidAt: null,
+    vaultDeletesAt: null,
+    vaultDeletedAt: null,
     portalOpening: null,
     portalError: null,
     portalFellBack: false,
@@ -46,6 +48,7 @@ function billingIn(status: BillingStatus, live = false) {
     returned: () => undefined,
     opensBuyerSupport: false,
     openBuyerSupport: () => Promise.resolve(),
+    ...deletion,
   }));
 }
 
@@ -317,5 +320,111 @@ describe('SyncStatus', () => {
     // Assert
     const at = retryAt.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
     expect(shown()).toContain(`Sync delayed: Dropbox asked Mosaic to wait. It goes on at ${at}, 2 changes waiting.`);
+  });
+});
+
+describe('SyncStatus when the subscription ended (UC-76)', () => {
+  const ENDED = {
+    state: 'loaded',
+    paymentsEnabled: true,
+    subscription: {
+      source: 'Paddle',
+      plan: 'Sync',
+      period: 'Monthly',
+      status: 'Ended',
+      active: false,
+      currentPeriodEndsAt: '2027-01-15T12:00:00+00:00',
+      scheduledChange: null,
+      paysWithPix: false,
+    },
+  } as const;
+
+  it('given an ended subscription, when shown, then it says syncing stopped, the data stays, the day the server deletes its copy, and both ways out', () => {
+    // Arrange
+    const deletesAt = '2027-02-14T12:00:00+00:00';
+
+    // Act
+    render(
+      <MemoryRouter>
+        <SyncStatus
+          store={
+            storeIn({
+              status: 'failing',
+              pending: 2,
+              failure: { reason: 'subscription-required' },
+            }).store
+          }
+          billing={billingIn(ENDED, false, { vaultDeletesAt: deletesAt })}
+        />
+      </MemoryRouter>,
+    );
+
+    // Assert
+    const notice = screen.getByRole('status');
+    expect(notice.textContent).toContain(
+      'Your subscription ended, so syncing stopped. Your data stays on this device.',
+    );
+    expect(notice.textContent).toContain(
+      `The server deletes its copy of the vault on ${new Date(deletesAt).toLocaleDateString()}.`,
+    );
+    expect(within(notice).getByRole('link', { name: 'Subscribe again' }).getAttribute('href')).toBe(PLANS_PATH);
+    expect(within(notice).getByRole('link', { name: 'Move the vault' }).getAttribute('href')).toBe(SETTINGS_PATH);
+    expect(shown()).not.toContain('needs a plan');
+  });
+
+  it('given a vault the server deleted, when shown, then it says so and offers to subscribe again and upload it again', () => {
+    // Act
+    render(
+      <MemoryRouter>
+        <SyncStatus
+          store={storeIn({ status: 'deleted', pending: 0 }).store}
+          billing={billingIn(ENDED, false, { vaultDeletedAt: '2027-02-14T03:00:00Z' })}
+        />
+      </MemoryRouter>,
+    );
+
+    // Assert
+    expect(shown()).toContain('The server deleted its copy of the vault: this device no longer syncs.');
+    const notice = screen.getByRole('status');
+    expect(notice.textContent).toContain('Your data stays on this device.');
+    expect(within(notice).getByRole('link', { name: 'Subscribe again' }).getAttribute('href')).toBe(PLANS_PATH);
+    expect(within(notice).getByRole('link', { name: 'Upload the vault again' }).getAttribute('href')).toBe(
+      UPLOAD_AGAIN_PATH,
+    );
+  });
+
+  it('given a deleted vault and a subscription live again, when shown, then only uploading it again is offered', () => {
+    // Act
+    render(
+      <MemoryRouter>
+        <SyncStatus
+          store={storeIn({ status: 'deleted', pending: 0 }).store}
+          billing={billingIn(
+            { ...ENDED, subscription: { ...ENDED.subscription, status: 'Active', active: true } },
+            true,
+          )}
+        />
+      </MemoryRouter>,
+    );
+
+    // Assert
+    const notice = screen.getByRole('status');
+    expect(within(notice).queryByRole('link', { name: 'Subscribe again' })).toBeNull();
+    expect(within(notice).getByRole('link', { name: 'Upload the vault again' })).toBeTruthy();
+  });
+
+  it('given an agent device after the vault went up again, when shown, then it says to give it its projects again', () => {
+    // Act
+    render(
+      <MemoryRouter>
+        <SyncStatus store={storeIn({ status: 'deleted', pending: 0, uploadedAgain: true }).store} />
+      </MemoryRouter>,
+    );
+
+    // Assert
+    expect(shown()).toContain(
+      'Give this device its projects again from a full device (Account › Devices › Change projects), and it syncs.',
+    );
+    expect(screen.queryByRole('link', { name: 'Upload the vault again' })).toBeNull();
   });
 });

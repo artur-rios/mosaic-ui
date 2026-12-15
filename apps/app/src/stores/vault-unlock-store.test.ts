@@ -12,6 +12,7 @@ import {
   VaultKeyStore,
   VaultUnlock,
   WrappedKeyUnreadableError,
+  VaultDeletedError,
 } from '@mosaic/core';
 import { MemoryRemote, MemorySecureStorage } from '@mosaic/core/testing';
 import { describe, expect, it } from 'vitest';
@@ -160,6 +161,7 @@ describe('createVaultUnlockStore', () => {
     ['a server that does not answer in time', new RemoteTimeoutError(), 'offline'],
     ['a server error', new RemoteUnavailableError(), 'unavailable'],
     ['an agent device', new AgentDeviceRefusedError('An agent device cannot read the envelopes.'), 'agent-device'],
+    ['a vault the server deleted (UC-76)', new VaultDeletedError(null), 'vault-deleted'],
     ['an ended session', new SessionEndedError(), 'not-signed-in'],
     ['a refused session', new RemoteUnauthorizedError(), 'not-signed-in'],
     ['no session', new NotSignedInError(), 'not-signed-in'],

@@ -25,6 +25,8 @@ function describeProblem(problem: VaultUnlockProblem): string {
       return 'Unlocking the vault on this device the first time needs a connection to the server, and this device cannot reach it.';
     case 'no-vault':
       return 'There is no vault here yet.';
+    case 'vault-deleted':
+      return 'The server deleted this vault after its subscription ended. Upload it again from a device that holds it, and this device joins it; without one, closing the account starts over.';
     case 'agent-device':
       return "An agent device cannot unlock the vault. It receives only its projects' keys, through pairing.";
     case 'not-signed-in':

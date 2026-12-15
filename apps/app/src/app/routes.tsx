@@ -36,6 +36,7 @@ import {
   PAIR_DEVICE_PATH,
   POMODORO_PATH,
   PLANS_PATH,
+  UPLOAD_AGAIN_PATH,
   PRIVACY_PATH,
   FEATURES_PATH,
   PRICES_PATH,
@@ -51,6 +52,7 @@ import {
   TRASH_PATH,
 } from '../screens/paths';
 import { PlansScreen } from '../screens/PlansScreen';
+import { UploadAgainScreen } from '../screens/UploadAgainScreen';
 import { PublicPageScreen } from '../screens/PublicPageScreen';
 import { FORGOT_PASSWORD_PATH, ForgotPasswordScreen } from '../screens/ForgotPasswordScreen';
 import { RESET_PASSWORD_PATH, ResetPasswordScreen } from '../screens/ResetPasswordScreen';
@@ -172,6 +174,11 @@ function GoogleCallbackRoute() {
 function PlansRoute() {
   const { stores } = useAppContext();
   return <PlansScreen store={stores.plans} billing={stores.billing} />;
+}
+
+function UploadAgainRoute() {
+  const { stores } = useAppContext();
+  return <UploadAgainScreen store={stores.uploadAgain} />;
 }
 
 function AccountRoute() {
@@ -438,6 +445,7 @@ export const appRoutes: RouteObject[] = [
       { path: ACCOUNT_PATH, element: <AccountRoute /> },
       { path: CLOSE_ACCOUNT_PATH, element: <CloseAccountRoute /> },
       { path: PLANS_PATH, element: <PlansRoute /> },
+      { path: UPLOAD_AGAIN_PATH, element: <UploadAgainRoute /> },
       // The public pages (UC-71, FR-BL-13), at the addresses the web host serves their static copies at.
       { path: FEATURES_PATH, element: <PublicPageScreen slug="features" /> },
       { path: PRICES_PATH, element: <PublicPageScreen slug="prices" /> },

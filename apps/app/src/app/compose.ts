@@ -48,6 +48,7 @@ import { createTodayStore } from '../stores/today-store';
 import { createVaultRecoveryStore } from '../stores/vault-recovery-store';
 import { createWhereKeptStore, type WhereKeptDropbox } from '../stores/where-kept-store';
 import { createMoveStore } from '../stores/move-store';
+import { createUploadAgainStore } from '../stores/upload-again-store';
 import { createMovedVaultStore } from '../stores/moved-vault-store';
 import { keepKeeping } from '../platform/keeping-choice';
 import type { AppContextValue } from './context';
@@ -703,6 +704,15 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
                 environment.reload?.();
               },
             }),
+      // Uploading the vault again after the server deleted it (UC-76), from this device: once done, it syncs, and the
+      // subscription is read again, which no longer names a deletion.
+      uploadAgain: createUploadAgainStore({
+        upload: services.vaultMove === null || keptOnDevice || throughFolder ? null : services.vaultMove(device.name),
+        onDone: () => {
+          void billing.getState().load();
+          void sync.getState().syncNow();
+        },
+      }),
       movedVault: createMovedVaultStore({
         moved: services.movedVault?.() ?? null,
         sync,

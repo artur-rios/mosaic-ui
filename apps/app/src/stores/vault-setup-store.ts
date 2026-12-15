@@ -9,6 +9,7 @@ import {
   RemoteUnavailableError,
   RemoteVaultExistsError,
   SessionEndedError,
+  VaultDeletedError,
   VaultKeysNotKeptError,
   type PreparedVault,
   type VaultCreation,
@@ -26,6 +27,8 @@ export type VaultSetupProblem =
   /** The folder the vault syncs through cannot be reached (UC-56 AF-03), and why. */
   | { kind: 'folder-unreachable'; reason: FolderUnreachableReason }
   | { kind: 'agent-device' }
+  /** The server deleted the vault after its subscription ended (UC-76): a device that holds it uploads it again. */
+  | { kind: 'vault-deleted' }
   /** The device's session has ended, or it holds none. */
   | { kind: 'not-signed-in' }
   /** The server refused or failed for another reason; trying again later may work. */
@@ -84,6 +87,9 @@ function problemOf(error: unknown): VaultSetupProblem {
   }
   if (error instanceof AgentDeviceRefusedError) {
     return { kind: 'agent-device' };
+  }
+  if (error instanceof VaultDeletedError) {
+    return { kind: 'vault-deleted' };
   }
   if (
     error instanceof SessionEndedError ||

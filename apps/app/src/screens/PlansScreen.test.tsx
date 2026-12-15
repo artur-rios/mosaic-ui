@@ -1,6 +1,6 @@
 import type { PlanChangePreview, ServerOffer, SubscriptionView } from '@mosaic/core';
 import { formatCharge, PLAN_CATALOG } from '@mosaic/core';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
@@ -26,6 +26,8 @@ function show(status: PlansStatus) {
 /** A billing store's portal and refund state, none of it in use. */
 const NO_PORTAL = {
   firstPaidAt: null,
+  vaultDeletesAt: null,
+  vaultDeletedAt: null,
   portalOpening: null,
   portalError: null,
   portalFellBack: false,
@@ -193,6 +195,34 @@ describe('PlansScreen', () => {
       );
       render(<RouterProvider router={router} />);
     }
+
+    it('given a subscription that ended (UC-76), when shown, then it says syncing stopped, when the server deletes its copy, and offers subscribing again (AF-01)', () => {
+      // Arrange
+      const deletesAt = '2027-02-14T12:00:00+00:00';
+      const billing = billingOf({
+        status: {
+          state: 'loaded',
+          paymentsEnabled: true,
+          subscription: { ...ACTIVE, status: 'Ended', active: false },
+        },
+        vaultDeletesAt: deletesAt,
+      });
+
+      // Act
+      showWith(billing);
+
+      // Assert
+      expect(screen.getByRole('heading', { name: 'Subscribe again' })).toBeTruthy();
+      const notice = screen.getByRole('status');
+      expect(notice.textContent).toContain(
+        'Your subscription ended, so syncing stopped. Your data stays on this device.',
+      );
+      expect(notice.textContent).toContain(
+        `The server deletes its copy of the vault on ${new Date(deletesAt).toLocaleDateString()}.`,
+      );
+      expect(within(notice).getByRole('link', { name: 'Move the vault' })).toBeTruthy();
+      expect(screen.getAllByRole('button', { name: /^Subscribe to / }).length).toBeGreaterThan(0);
+    });
 
     it('given an account without a plan, when shown, then it says syncing needs one and offers each plan by period (step 1)', async () => {
       // Arrange

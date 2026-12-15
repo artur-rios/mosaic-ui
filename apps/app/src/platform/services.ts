@@ -55,6 +55,7 @@ import {
   Today,
   WorkItems,
   RecordStoreContentKeyUploads,
+  DeletedVaultRecord,
   MovedVaultRecord,
   RecordStoreSyncItems,
   RecordStoreAccountCache,
@@ -724,6 +725,14 @@ export function createAppServices({
           // The vault was moved (UC-55 step 5): kept, so the app says where it went until this device follows it.
           onMoved: async (moved) => {
             await new MovedVaultRecord(await recordStore()).save(moved);
+          },
+          // The server deleted the vault after its subscription ended (UC-76): kept across restarts, so the device
+          // stays stopped until the vault is uploaded again.
+          deletion: {
+            load: async () => new DeletedVaultRecord(await recordStore()).load(),
+            save: async (deletion) => {
+              await new DeletedVaultRecord(await recordStore()).save(deletion);
+            },
           },
         });
   // Replacing the keys a removed device held (UC-59): on a device syncing with a server, a folder or Dropbox; never on

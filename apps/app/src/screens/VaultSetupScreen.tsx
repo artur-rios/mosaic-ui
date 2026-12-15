@@ -31,6 +31,8 @@ function describeProblem(problem: VaultSetupProblem): string {
       return 'Turning on sync needs a connection to the server, and this device cannot reach it. Nothing was sent.';
     case 'agent-device':
       return 'An agent device cannot create the vault. Use a full device.';
+    case 'vault-deleted':
+      return 'The server deleted this vault after its subscription ended, so no new one is made over it. Upload it again from a device that holds it, and this device joins it; without one, closing the account starts over.';
     case 'not-signed-in':
       return 'This device is not signed in. Sign in to turn on sync.';
     case 'unavailable':
