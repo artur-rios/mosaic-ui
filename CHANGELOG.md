@@ -1010,11 +1010,21 @@ png|svg|mmd` writes one on this computer: its source, or its image as the app ex
   the subscription.
 - Moving the vault to a server that takes payments, from an account there without a plan, is refused before
   anything is sent (`move-subscription-required`, exit 8 in the CLI).
+- Changing the plan (UC-73): with an active paid plan, Account › Plans offers Change to every other plan and period,
+  shows the server's preview to confirm (whether it applies now or at the renewal, and what Paddle charges now and from
+  then, in Paddle's currency), with Pix's own step (the new amount is authorized at the renewal) and, for a bigger plan
+  monthly from yearly, how to get the space now. A change at once waits for Paddle's confirmation; a scheduled one
+  shows its date with Keep my plan. A smaller plan the data does not fit is refused, saying how much to delete, and a
+  scheduled one the data outgrew says so before the renewal, in Account › Plans and the sync status.
+  `mosaic subscription change <plan> --period monthly|yearly [--yes] [--json]` and `mosaic subscription keep [--json]`
+  do the same in the CLI.
 
 ### Changed
 
 - A fenced code block in a note with Windows line breaks is taken as code, as with Unix ones: the links, headings,
   tags and checklist lines inside it are no longer read as the note's.
+- The sync status's See bigger plans, after a full quota or an item past the item limit, opens Account › Plans, and a
+  full quota with more stored than the plan holds says how much to delete to sync again.
 - A CLI command that signs in and is challenged for a second factor it was given no code for fails as
   `two-factor-code-needed` (exit 2, as before), where it was `usage`; `mosaic move` names `mosaic sign-in`, which waits
   for an emailed code, to sign in first.
