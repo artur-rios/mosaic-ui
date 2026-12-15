@@ -1,11 +1,13 @@
+import { randomUUID } from 'node:crypto';
+
 import { expect, type BrowserContext, type APIRequestContext, type Page } from '@playwright/test';
 
 import { openApp } from './first-open';
-import { PASSPHRASE } from './notes';
+import { PASSPHRASE, syncStatus } from './notes';
 import { PAID_ORIGIN } from './web-origin';
 
 // The journeys on the suite's server that takes payments (support/environment.ts): its own mosaic-api with payments
-// on, which calls the fake Paddle (support/fake-paddle.mjs), and the app built for its origin (UC-72, UC-73).
+// on, which calls the fake Paddle (support/fake-paddle.mjs), and the app built for its origin (UC-72 to UC-74).
 
 export const PASSWORD = 'correct horse battery';
 export const KEYS_MADE = { timeout: 30_000 };
@@ -89,6 +91,78 @@ export async function fakePaddleCheckout(context: BrowserContext, request: APIRe
 /** The PATCH bodies the server sent the fake Paddle for the subscription that paying `transactionId` created. */
 export async function patchesOf(request: APIRequestContext, transactionId: string): Promise<unknown[]> {
   const answer = await request.get(`${paddleUrl()}/_e2e/transactions/${transactionId}/patches`);
+  expect(answer.status()).toBe(200);
+  return ((await answer.json()) as { data: unknown[] }).data;
+}
+
+/** A new account on the paid server, subscribed to Sync Plus, monthly, on Account › Plans: its paid transaction. */
+export async function subscribed(page: Page, context: BrowserContext, request: APIRequestContext): Promise<string> {
+  const paid = await fakePaddleCheckout(context, request);
+  await createVaultWithoutPlan(page, `known.${randomUUID()}@example.com`);
+  const status = syncStatus(page);
+  await expect(status).toContainText('Syncing through this server needs an active subscription', KEYS_MADE);
+  await status.getByRole('link', { name: 'See plans' }).click();
+  await expect(page).toHaveURL(/\/account\/plans$/u);
+  const opened = context.waitForEvent('page');
+  await page.getByRole('button', { name: 'Subscribe to Sync Plus, monthly' }).click();
+  const checkout = await opened;
+  await checkout.getByRole('region', { name: "Paddle's checkout" }).getByRole('button', { name: 'Pay' }).click();
+  await expect(checkout.getByRole('status')).toHaveText(/^Payment received\./u);
+  await checkout.close();
+  await expect(page.getByText(/^Your plan: Sync Plus, monthly \(active\)\./u)).toBeVisible();
+  const [transactionId] = paid;
+  if (transactionId === undefined) {
+    throw new Error('No transaction was paid.');
+  }
+  return transactionId;
+}
+
+/** The sandbox customer portal's address, where the journeys serve their stand-in for Paddle's portal (UC-74). */
+export const PADDLE_PORTAL = 'https://sandbox-customer-portal.paddle.com/**';
+
+/**
+ * The journeys' customer portal: a region named for Paddle's portal, saying which page the link opened, with a
+ * Cancel subscription button on a link to cancel, which cancels through the binding at the fake Paddle as the portal
+ * does: at the period's end.
+ */
+const FAKE_PORTAL = `<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8" /><title>Customer portal</title></head>
+  <body>
+    <section aria-label="Paddle's customer portal">
+      <p role="status"></p>
+    </section>
+    <script>
+      const action = new URLSearchParams(window.location.search).get('action');
+      const portal = document.querySelector('section');
+      portal.querySelector('p').textContent = action;
+      if (action === 'cancel_subscription') {
+        const cancel = document.createElement('button');
+        cancel.textContent = 'Cancel subscription';
+        cancel.addEventListener('click', async () => {
+          await window.mosaicE2ePortalCancel(window.location.href);
+          portal.querySelector('p').textContent = 'Subscription cancelled';
+        });
+        portal.append(cancel);
+      }
+    </script>
+  </body>
+</html>`;
+
+/** Serves the journeys' customer portal in `context`, whose Cancel subscription cancels at the fake Paddle. */
+export async function fakePaddlePortal(context: BrowserContext, request: APIRequestContext): Promise<void> {
+  await context.route(PADDLE_PORTAL, (route) =>
+    route.fulfill({ status: 200, contentType: 'text/html', body: FAKE_PORTAL }),
+  );
+  await context.exposeFunction('mosaicE2ePortalCancel', async (url: string) => {
+    const answer = await request.post(`${paddleUrl()}/_e2e/portal/cancel`, { data: { url } });
+    expect(answer.status()).toBe(200);
+  });
+}
+
+/** The bodies of the customer portal's sessions the server asked the fake Paddle for. */
+export async function portalSessions(request: APIRequestContext): Promise<unknown[]> {
+  const answer = await request.get(`${paddleUrl()}/_e2e/portal-sessions`);
   expect(answer.status()).toBe(200);
   return ((await answer.json()) as { data: unknown[] }).data;
 }
