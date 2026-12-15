@@ -166,6 +166,14 @@ const CODE_EXIT: Readonly<Record<string, number>> = {
   // The same limit, met before the file is copied rather than at its upload: the same status (UC-23 AF-01).
   'attachment-too-large': EXIT_CODES.remoteRefused,
   'subscription-required': EXIT_CODES.remoteRefused,
+  // UC-76: the subscription ended, the server deleted the vault, or an agent waits for its projects after the vault
+  // went up again; uploading it again refused.
+  'subscription-ended': EXIT_CODES.remoteRefused,
+  'vault-deleted': EXIT_CODES.remoteRefused,
+  'vault-uploaded-again': EXIT_CODES.remoteRefused,
+  'vault-not-deleted': EXIT_CODES.remoteRefused,
+  'vault-uploaded-elsewhere': EXIT_CODES.remoteRefused,
+  'upload-again-subscription-required': EXIT_CODES.remoteRefused,
   // Subscribing (UC-72): a server without payments, a plan already live (AF-04), Paddle out of reach (AF-02).
   'payments-disabled': EXIT_CODES.remoteRefused,
   'subscription-exists': EXIT_CODES.remoteRefused,

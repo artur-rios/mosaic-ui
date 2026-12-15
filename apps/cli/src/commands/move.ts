@@ -180,12 +180,12 @@ function stripped(address: string): string {
 }
 
 /** An unlocked full device moves the vault (step 1 and the brief): an agent device never does. */
-async function requireFullDevice(storage: SecureStorage): Promise<void> {
+export async function requireFullDevice(storage: SecureStorage, what = 'move the vault'): Promise<void> {
   if ((await new VaultKeyStore(storage).load()) !== null) {
     return;
   }
   if ((await new AgentKeyStore(storage).load()) !== null) {
-    throw new AgentDeviceRefusedError('An agent device cannot move the vault. Use a full device.');
+    throw new AgentDeviceRefusedError(`An agent device cannot ${what}. Use a full device.`);
   }
   throw new MosaicError(
     'vault-locked',
@@ -194,7 +194,12 @@ async function requireFullDevice(storage: SecureStorage): Promise<void> {
 }
 
 /** Asks to go on, unless --yes said so; without a terminal, --yes is needed. */
-async function confirm(services: Services, yes: boolean | undefined, input: boolean, question: string): Promise<void> {
+export async function confirm(
+  services: Services,
+  yes: boolean | undefined,
+  input: boolean,
+  question: string,
+): Promise<void> {
   if (yes === true) {
     return;
   }
@@ -208,7 +213,7 @@ async function confirm(services: Services, yes: boolean | undefined, input: bool
 }
 
 /** The password and, for a vault kept on this computer, the passphrase, as standard input holds them: one line each. */
-async function stdinLines(services: Services, options: { passwordStdin?: boolean; passphraseStdin?: boolean }) {
+export async function stdinLines(services: Services, options: { passwordStdin?: boolean; passphraseStdin?: boolean }) {
   if (options.passwordStdin !== true && options.passphraseStdin !== true) {
     return { password: undefined, passphrase: undefined };
   }
@@ -256,7 +261,7 @@ function sessionsThere(server: OtherServer, store: DeviceSessionStore): DeviceSe
   });
 }
 
-function moverOf(opened: OpenedSync): VaultMover {
+export function moverOf(opened: OpenedSync): VaultMover {
   return new VaultMover({
     engine: opened.engine,
     items: () => Promise.resolve(opened.items),
