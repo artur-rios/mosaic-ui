@@ -815,6 +815,21 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   delete before the renewal, from the server's warning days (AF-03), and after it the full quota says how much to
   delete to sync again. The sync status's See bigger plans opens Account › Plans. A grant, a past-due plan and a
   cancelled one offer no Change, saying why.
+- Managing billing in Paddle's customer portal (UC-74, FR-BL-08): with a paid plan, Account › Plans shows
+  Billing, with Manage billing, Update the payment method and Cancel the subscription (not once it is cancelled; a grant
+  shows none). Each click asks the server for a session of the portal (`POST /api/subscription/portal`, which asks
+  Paddle with Paddle's identifiers alone) and opens the page asked for as the checkout opens: the web version in a new
+  tab, the installed apps in the system's browser through the shell's `open_portal`, which opens only an `https`
+  address on Paddle's portal hosts (`customer-portal.paddle.com`, `sandbox-customer-portal.paddle.com`). The links are
+  never kept: they let whoever holds them into the portal for a while. A page Paddle gave no link to opens the
+  overview, saying "Paddle offered no direct link: choose it in the portal", and its button is no longer offered in
+  that session. The payment method, the invoices and cancelling are Paddle's: Mosaic never sees them. When the app
+  comes back into view after the portal, it reads the subscription again, and `SubscriptionChanged` tells it too: a
+  cancellation shows the plan cancelled, active until the end of the period paid (AF-01). A past-due plan points to
+  the payment method; a Pix plan with a change scheduled says Paddle asks to authorize the new amount at the renewal.
+  Within 14 days of the first payment, Ask for a refund says until when a refund can be asked of Paddle, the merchant of
+  record, through its receipt or paddle.net, and links the refund policy (AF-02); the installed apps open paddle.net
+  through the shell's `open_buyer_support`, which opens that host only.
 - The checkout page, `/checkout` on the web host, is Paddle's default payment link: Paddle names it with `_ptxn` set
   to the transaction. It reads Paddle's environment and client token from the server (`GET /api/server`'s
   `checkout`), loads Paddle.js, which opens the checkout for `_ptxn`, and says plainly when the checkout was paid,
@@ -1109,7 +1124,7 @@ grant is refused, naming why (`subscription-exists`, exit 8, AF-04); a server wi
 (`payments-disabled`); Paddle out of reach exits 6 (`checkout-unavailable`); too many checkouts exit 8
 (`too-many-attempts`), and an agent device is refused. `mosaic subscription` shows the account's subscription: its plan,
 period, status and when it renews or ends, or that syncing needs a plan. `--json`:
-`{"server","paymentsEnabled","subscription":{"source","plan","period","status","active","currentPeriodEndsAt","scheduledChange","paysWithPix"}|null}`,
+`{"server","paymentsEnabled","subscription":{"source","plan","period","status","active","currentPeriodEndsAt","scheduledChange","paysWithPix"}|null,"firstPaidAt"}`,
 with a scheduled change and, when the data outgrew it, how much to delete before the renewal.
 `mosaic subscription change <plan> --period monthly|yearly` changes the plan (UC-73): it shows when the change applies
 and what Paddle charges, then asks to confirm; without a terminal or with `--no-input`, `--yes` is needed, or it exits
@@ -1121,6 +1136,15 @@ the amounts `{"amountMinor","currency","at"}`. A smaller plan the data does not 
 `renewal-in-progress`, `plan-current`, `subscription-past-due`, …), and Paddle out of reach exits 6
 (`paddle-unavailable`). `mosaic subscription keep` keeps the plan, clearing a scheduled change (AF-04); `--json`:
 `{"server","subscription"}`.
+`mosaic subscription portal [--cancel|--payment-method]` manages billing in Paddle's customer portal (UC-74): it prints
+the portal's links, the page asked for first, opening it in the browser at a terminal (not with `--json`,
+`--no-input` or `--no-browser`). The links work for a while only and are never kept. `--json`:
+`{"server","overview","cancel","updatePaymentMethod","opened","browserOpened","refundUntil"}`. A page Paddle gave no
+link to gives the overview, with a `portal-link-missing` warning. Both flags at once exit 2; an account without a paid
+subscription exits 8 (`no-paid-subscription`), as does a server without payments (`payments-disabled`); Paddle out of
+reach exits 6 (`portal-unavailable`). Within 14 days of the first payment, `mosaic subscription` and `mosaic
+subscription portal` say until when a refund can be asked of Paddle (AF-02); `mosaic subscription --json` has
+`firstPaidAt`.
 Until the plan is live, `mosaic sync` exits 8 (`subscription-required`) and the changes wait on this computer; the
 next sync after the payment sends them.
 
@@ -1976,7 +2000,9 @@ PostgreSQL and a fake Heimdall in containers, which stop when the run ends. A th
 fake Paddle (`apps/app/e2e/support/fake-paddle.mjs`, reached through `MOSAIC_PADDLE_TEST_API_URL`, which the server
 honours in its E2E environment alone), for the journeys that subscribe to a plan (UC-72): the app is built for it too
 and served on `127.0.0.1:4183` with its checkout page, and the journeys stand in for Paddle.js, whose Pay has the fake
-Paddle notify the server, signed as Paddle signs. mosaic-api comes from, in order:
+Paddle notify the server, signed as Paddle signs. They stand in for Paddle's customer portal too (UC-74), at the
+sandbox portal's address, whose Cancel subscription has the fake Paddle schedule the cancellation and notify the
+server. mosaic-api comes from, in order:
 
 | Variable             | What it does                                                                                        |
 | -------------------- | --------------------------------------------------------------------------------------------------- |

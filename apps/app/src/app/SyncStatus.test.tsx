@@ -36,6 +36,16 @@ function billingIn(status: BillingStatus, live = false) {
     cancelProposal: () => undefined,
     confirmChange: () => Promise.resolve(),
     keep: () => Promise.resolve(),
+    firstPaidAt: null,
+    portalOpening: null,
+    portalError: null,
+    portalFellBack: false,
+    portalMissing: [],
+    portalOpened: false,
+    openPortal: () => Promise.resolve(),
+    returned: () => undefined,
+    opensBuyerSupport: false,
+    openBuyerSupport: () => Promise.resolve(),
   }));
 }
 

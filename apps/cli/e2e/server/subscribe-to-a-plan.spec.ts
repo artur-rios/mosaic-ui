@@ -59,7 +59,12 @@ test('given a signed-in CLI on a server that takes payments, when it subscribes 
   const { home, env, accountId } = await signedIn();
   const before = await mosaic(['subscription', '--json'], home, { env });
   expect(before.exitCode).toBe(0);
-  expect(JSON.parse(before.stdout)).toEqual({ server: PAID_ORIGIN, paymentsEnabled: true, subscription: null });
+  expect(JSON.parse(before.stdout)).toEqual({
+    server: PAID_ORIGIN,
+    paymentsEnabled: true,
+    subscription: null,
+    firstPaidAt: null,
+  });
 
   // Act
   const subscribed = await mosaic(['subscribe', 'sync', '--period', 'monthly', '--json'], home, { env });

@@ -66,6 +66,12 @@ export interface BrowserEnvironment {
    */
   onForeground?: (handler: () => void) => () => void;
   /**
+   * Registers a handler for the app coming back into view, on every platform, the browser included (the window's
+   * focus, the page made visible again): after Paddle's customer portal was opened, the subscription is read again then
+   * (UC-74).
+   */
+  onReturn?: (handler: () => void) => () => void;
+  /**
    * Opens the app again, composed anew: after the vault moved (UC-55), which changes how this device keeps it. Absent in
    * tests.
    */
@@ -462,9 +468,12 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
   const engine = services.sync;
   // Subscribing to a plan (UC-72): the account's subscription, read at sign-in, again whenever the live connection
   // returns, and told live as SubscriptionChanged; once a payment pending is live, the changes that waited sync at once.
+  // Paddle's customer portal (UC-74) opens as the checkout does, and the subscription is read again on coming back.
   const billing = createBillingStore({
     billing: keptOnDevice || throughFolder ? null : services.billing,
     openCheckout: services.openCheckout,
+    preparePortal: services.openPortal,
+    openBuyerSupport: services.openBuyerSupport,
     onLive: () => {
       void sync.getState().syncNow();
     },
@@ -480,6 +489,14 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
       if (services.billing !== null && !keptOnDevice && !throughFolder) {
         const connection = services.live?.() ?? null;
         billingTriggers = [
+          // Back from Paddle's customer portal: what was done there is read (UC-74), besides SubscriptionChanged.
+          ...(environment.onReturn === undefined
+            ? []
+            : [
+                environment.onReturn(() => {
+                  billing.getState().returned();
+                }),
+              ]),
           ...(connection === null
             ? []
             : [

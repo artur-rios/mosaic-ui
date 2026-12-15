@@ -14,9 +14,11 @@ import {
   changePlan,
   formatChangePlan,
   formatKeepPlan,
+  formatPortal,
   formatSubscribe,
   formatSubscription,
   keepPlan,
+  portal as openPortal,
   subscribe as subscribeToPlan,
   subscription as showSubscription,
   type ChangePlanOptions,
@@ -544,6 +546,7 @@ export function createProgram(services: Services, output: Output, streams: Strea
         '  mosaic subscription --json',
         '  mosaic subscription change sync-pro --period yearly',
         '  mosaic subscription keep',
+        '  mosaic subscription portal',
       ].join('\n'),
     )
     .action(async () => {
@@ -604,6 +607,46 @@ export function createProgram(services: Services, output: Output, streams: Strea
         output.warning(code, message);
       });
       output.result(report, formatKeepPlan);
+    });
+
+  subscriptionCommand
+    .command('portal')
+    .description(
+      "manage billing in Paddle's customer portal: prints its links, for the payment method, the invoices and cancelling, and opens the one asked for in your browser at a terminal",
+    )
+    .option('--cancel', 'give the link that cancels the subscription first, and open it')
+    .option('--payment-method', 'give the link that updates the payment method first, and open it')
+    .option('--no-browser', 'print the links only, without opening a browser')
+    .addHelpText(
+      'after',
+      [
+        '',
+        "The payment method, the invoices and cancelling are in Paddle's customer portal: Mosaic never sees them. The links",
+        'let whoever holds them into your portal for a short while: they are never kept, and running the command again gives',
+        'new ones. A cancellation keeps the plan until the end of the period paid; `mosaic subscription` shows it once',
+        'Paddle tells the server. Within 14 days of the first payment, it says how to ask Paddle for a refund. With --json,',
+        'or without a terminal, no browser is opened. A page Paddle gives no link to gives the overview, with a warning',
+        '(portal-link-missing). An account without a paid subscription is refused, exit 8 (no-paid-subscription); a server',
+        'without payments, exit 8 (payments-disabled); Paddle out of reach, exit 6 (portal-unavailable).',
+        '',
+        'Examples:',
+        '  mosaic subscription portal',
+        '  mosaic subscription portal --cancel',
+        '  mosaic subscription portal --payment-method --no-browser --json',
+      ].join('\n'),
+    )
+    .action(async (options: { cancel?: boolean; paymentMethod?: boolean; browser: boolean }) => {
+      if (options.cancel === true && options.paymentMethod === true) {
+        throw new UsageError('Pass --cancel or --payment-method, not both.');
+      }
+      const { input } = program.opts<{ input: boolean }>();
+      const openBrowser = options.browser && input && !output.json && services.terminal.interactive;
+      const link =
+        options.cancel === true ? 'cancel' : options.paymentMethod === true ? 'updatePaymentMethod' : 'overview';
+      const report = await openPortal(services, { link, openBrowser }, (code, message) => {
+        output.warning(code, message);
+      });
+      output.result(report, formatPortal);
     });
 
   const accountCommand = program

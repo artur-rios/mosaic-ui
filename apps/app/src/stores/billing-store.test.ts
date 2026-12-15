@@ -2,11 +2,13 @@ import {
   CheckoutUnavailableError,
   PaymentsDisabledError,
   PlanChangeRefusedError,
+  PortalUnavailableError,
   RemoteUnavailableError,
   SubscriptionExistsError,
   type AccountSubscription,
   type PlanChangeMade,
   type PlanChangePreview,
+  type PortalLinks,
   type SubscriptionView,
 } from '@mosaic/core';
 import { describe, expect, it, vi } from 'vitest';
@@ -27,11 +29,18 @@ const ACTIVE: SubscriptionView = {
   paysWithPix: false,
 };
 
-const NONE: AccountSubscription = { paymentsEnabled: true, subscription: null };
+const NONE: AccountSubscription = { paymentsEnabled: true, subscription: null, firstPaidAt: null };
 
 /** A plan change's calls, for tests of subscribing that never make them. */
-const NO_CHANGES = { previewChange: vi.fn(), changePlan: vi.fn(), keepPlan: vi.fn() };
-const LIVE: AccountSubscription = { paymentsEnabled: true, subscription: ACTIVE };
+const NO_CHANGES = { previewChange: vi.fn(), changePlan: vi.fn(), keepPlan: vi.fn(), openPortal: vi.fn() };
+const LIVE: AccountSubscription = { paymentsEnabled: true, subscription: ACTIVE, firstPaidAt: '2026-12-10T09:00:00Z' };
+
+const PORTAL = 'https://sandbox-customer-portal.paddle.com/cpl_01j7zbyqs3vah3aafp4jf62qaw';
+const PORTAL_LINKS: PortalLinks = {
+  overview: `${PORTAL}?action=overview&token=pga_x`,
+  cancel: `${PORTAL}?action=cancel_subscription&token=pga_x`,
+  updatePaymentMethod: `${PORTAL}?action=update_subscription_payment_method&token=pga_x`,
+};
 
 /** A clock whose timers run when the test says: nothing waits on the real time of day. */
 class ManualTimers {
@@ -87,6 +96,7 @@ function setup(overrides: Partial<BillingStoreOptions> = {}) {
     Promise.resolve({ plan: 'SyncPro', period: 'Monthly', when: 'Now', effectiveAt: null, subscription: null }),
   );
   const keepPlan = vi.fn((): Promise<SubscriptionView | null> => Promise.resolve(ACTIVE));
+  const openPortal = vi.fn((): Promise<PortalLinks> => Promise.resolve(PORTAL_LINKS));
   const shown: string[] = [];
   const cancelled: number[] = [];
   const prepare = vi.fn(() => ({
@@ -100,8 +110,9 @@ function setup(overrides: Partial<BillingStoreOptions> = {}) {
   }));
   const onLive = vi.fn();
   const store = createBillingStore({
-    billing: () => ({ read, startCheckout, previewChange, changePlan, keepPlan }),
+    billing: () => ({ read, startCheckout, previewChange, changePlan, keepPlan, openPortal }),
     openCheckout: prepare,
+    preparePortal: prepare,
     onLive,
     timers,
     ...overrides,
@@ -115,6 +126,7 @@ function setup(overrides: Partial<BillingStoreOptions> = {}) {
     previewChange,
     changePlan,
     keepPlan,
+    openPortal,
     shown,
     cancelled,
     prepare,
@@ -375,7 +387,11 @@ describe('changing the plan', () => {
     // Assert
     expect(store.getState().proposal).toBeNull();
     expect(store.getState().pendingChange).toMatchObject({ plan: 'SyncPro', period: 'Monthly' });
-    answers.splice(0, answers.length, { paymentsEnabled: true, subscription: { ...ACTIVE, plan: 'SyncPro' } });
+    answers.splice(0, answers.length, {
+      paymentsEnabled: true,
+      subscription: { ...ACTIVE, plan: 'SyncPro' },
+      firstPaidAt: null,
+    });
     const reads = read.mock.calls.length;
     timers.advance(PENDING_POLL_MS);
     await vi.waitFor(() => {
@@ -476,7 +492,7 @@ describe('changing the plan', () => {
   it('given a scheduled change, when the plan is kept, then the subscription shows none', async () => {
     // Arrange
     const { store, answers, keepPlan } = setup();
-    answers.splice(0, answers.length, { paymentsEnabled: true, subscription: SCHEDULED });
+    answers.splice(0, answers.length, { paymentsEnabled: true, subscription: SCHEDULED, firstPaidAt: null });
     await store.getState().load();
 
     // Act
@@ -491,7 +507,7 @@ describe('changing the plan', () => {
   it('given Paddle unreachable, when the plan is kept, then the change stays and the app says why', async () => {
     // Arrange
     const { store, answers, keepPlan } = setup();
-    answers.splice(0, answers.length, { paymentsEnabled: true, subscription: SCHEDULED });
+    answers.splice(0, answers.length, { paymentsEnabled: true, subscription: SCHEDULED, firstPaidAt: null });
     keepPlan.mockRejectedValueOnce(new PlanChangeRefusedError('paddle-unavailable'));
     await store.getState().load();
 
@@ -519,5 +535,233 @@ describe('changing the plan', () => {
     expect(store.getState().pendingChange).toBeNull();
     expect(store.getState().proposal).toBeNull();
     expect(timers.running).toBe(0);
+  });
+});
+
+describe('managing billing', () => {
+  async function subscribed(overrides: Partial<BillingStoreOptions> = {}) {
+    const test = setup(overrides);
+    test.answers.splice(0, test.answers.length, LIVE);
+    await test.store.getState().load();
+    return test;
+  }
+
+  it('given a paid subscription, when Manage billing is chosen, then the window is prepared first and the overview shown (UC-74 step 1)', async () => {
+    // Arrange
+    const { store, openPortal, prepare, shown } = await subscribed();
+
+    // Act
+    await store.getState().openPortal('overview');
+
+    // Assert
+    expect(prepare).toHaveBeenCalledOnce();
+    expect(openPortal).toHaveBeenCalledOnce();
+    expect(shown).toEqual([PORTAL_LINKS.overview]);
+    expect(store.getState().portalOpening).toBeNull();
+    expect(store.getState().portalOpened).toBe(true);
+    expect(store.getState().portalFellBack).toBe(false);
+    expect(store.getState().portalError).toBeNull();
+  });
+
+  it.each([
+    ['cancel', PORTAL_LINKS.cancel],
+    ['updatePaymentMethod', PORTAL_LINKS.updatePaymentMethod],
+  ] as const)(
+    'given a paid subscription, when %s is chosen, then a new session is asked for and its link shown',
+    async (link, url) => {
+      // Arrange
+      const { store, openPortal, shown } = await subscribed();
+      await store.getState().openPortal('overview');
+
+      // Act
+      await store.getState().openPortal(link);
+
+      // Assert
+      expect(openPortal).toHaveBeenCalledTimes(2);
+      expect(shown).toEqual([PORTAL_LINKS.overview, url]);
+    },
+  );
+
+  it('given Paddle gave no link to cancel, when cancelling is chosen, then the overview opens and cancelling is no longer offered', async () => {
+    // Arrange
+    const { store, openPortal, shown } = await subscribed();
+    openPortal.mockResolvedValueOnce({ ...PORTAL_LINKS, cancel: null });
+
+    // Act
+    await store.getState().openPortal('cancel');
+
+    // Assert
+    expect(shown).toEqual([PORTAL_LINKS.overview]);
+    expect(store.getState().portalFellBack).toBe(true);
+    expect(store.getState().portalMissing).toEqual(['cancel']);
+    await store.getState().openPortal('updatePaymentMethod');
+    expect(store.getState().portalFellBack).toBe(false);
+    expect(store.getState().portalMissing).toEqual(['cancel']);
+  });
+
+  it('given Paddle cannot be reached, when the portal is opened, then the window prepared is closed and the app says why', async () => {
+    // Arrange
+    const { store, openPortal, cancelled, shown } = await subscribed();
+    openPortal.mockRejectedValueOnce(new PortalUnavailableError());
+
+    // Act
+    await store.getState().openPortal('overview');
+
+    // Assert
+    expect(cancelled).toEqual([1]);
+    expect(shown).toEqual([]);
+    expect(store.getState().portalError).toBe('portal-unavailable');
+    expect(store.getState().portalOpened).toBe(false);
+  });
+
+  it('given the portal opening, when it is chosen again, then nothing more is asked', async () => {
+    // Arrange
+    const { store, openPortal } = await subscribed();
+
+    // Act
+    const first = store.getState().openPortal('overview');
+    const second = store.getState().openPortal('cancel');
+    await Promise.all([first, second]);
+
+    // Assert
+    expect(openPortal).toHaveBeenCalledOnce();
+  });
+
+  it('given the portal was opened, when the app returns to the foreground, then the subscription is read again', async () => {
+    // Arrange
+    const { store, read } = await subscribed();
+    await store.getState().openPortal('overview');
+    read.mockClear();
+
+    // Act
+    store.getState().returned();
+    await vi.waitFor(() => {
+      expect(read).toHaveBeenCalledOnce();
+    });
+
+    // Assert
+    expect(store.getState().live).toBe(true);
+  });
+
+  it('given the portal was not opened, when the app returns to the foreground, then nothing is read', async () => {
+    // Arrange
+    const { store, read } = await subscribed();
+    read.mockClear();
+
+    // Act
+    store.getState().returned();
+
+    // Assert
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('given the User cancelled in the portal, when Paddle tells the server, then the subscription shows cancelled and still live (AF-01)', async () => {
+    // Arrange
+    const { store, onLive } = await subscribed();
+    await store.getState().openPortal('cancel');
+
+    // Act
+    store.getState().changed({ subscription: { ...ACTIVE, status: 'Cancelled' } });
+
+    // Assert
+    const { status } = store.getState();
+    expect(status.state === 'loaded' ? status.subscription?.status : null).toBe('Cancelled');
+    expect(store.getState().live).toBe(true);
+    expect(store.getState().firstPaidAt).toBe(LIVE.firstPaidAt);
+    expect(onLive).not.toHaveBeenCalled();
+  });
+
+  it('given a paid subscription told live before its first payment was read, when it arrives, then the account is read for it once (AF-02)', async () => {
+    // Arrange
+    const { store, answers, read } = setup();
+    await store.getState().load();
+    answers.splice(0, answers.length, LIVE);
+    read.mockClear();
+
+    // Act
+    store.getState().changed({ subscription: ACTIVE });
+    await vi.waitFor(() => {
+      expect(store.getState().firstPaidAt).toBe(LIVE.firstPaidAt);
+    });
+    store.getState().changed({ subscription: { ...ACTIVE, status: 'Cancelled' } });
+
+    // Assert
+    expect(read).toHaveBeenCalledOnce();
+  });
+
+  it('given a grant told live, when it arrives, then no first payment is looked for', async () => {
+    // Arrange
+    const { store, read } = setup();
+    await store.getState().load();
+    read.mockClear();
+
+    // Act
+    store.getState().changed({ subscription: { ...ACTIVE, source: 'Grant', period: null } });
+
+    // Assert
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('given an account, when loaded, then the first payment is kept to count the refund window from (AF-02)', async () => {
+    // Arrange
+    const { store } = await subscribed();
+
+    // Assert
+    expect(store.getState().firstPaidAt).toBe('2026-12-10T09:00:00Z');
+  });
+
+  it("given the installed apps, when Paddle's buyer support site is asked for, then the platform opens it (AF-02)", async () => {
+    // Arrange
+    const openBuyerSupport = vi.fn(() => Promise.resolve(true));
+    const { store } = await subscribed({ openBuyerSupport });
+
+    // Act
+    await store.getState().openBuyerSupport();
+
+    // Assert
+    expect(store.getState().opensBuyerSupport).toBe(true);
+    expect(openBuyerSupport).toHaveBeenCalledOnce();
+  });
+
+  it("given the web, when the store is made, then Paddle's buyer support site is a plain link", async () => {
+    // Arrange
+    const { store } = await subscribed();
+
+    // Act
+    await store.getState().openBuyerSupport();
+
+    // Assert
+    expect(store.getState().opensBuyerSupport).toBe(false);
+  });
+
+  it('given no portal opener, when the portal is chosen, then nothing is asked', async () => {
+    // Arrange
+    const { store, openPortal } = await subscribed({ preparePortal: null });
+
+    // Act
+    await store.getState().openPortal('overview');
+
+    // Assert
+    expect(openPortal).not.toHaveBeenCalled();
+  });
+
+  it('given a device signing out, when it forgets, then nothing of the portal stays', async () => {
+    // Arrange
+    const { store, openPortal } = await subscribed();
+    openPortal.mockResolvedValueOnce({ ...PORTAL_LINKS, cancel: null });
+    await store.getState().openPortal('cancel');
+
+    // Act
+    store.getState().forget();
+
+    // Assert
+    expect(store.getState()).toMatchObject({
+      firstPaidAt: null,
+      portalOpening: null,
+      portalError: null,
+      portalFellBack: false,
+      portalMissing: [],
+      portalOpened: false,
+    });
   });
 });

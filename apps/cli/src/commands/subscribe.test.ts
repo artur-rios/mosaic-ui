@@ -1,6 +1,8 @@
 import {
   CheckoutUnavailableError,
   DeviceSessionStore,
+  NoPaidSubscriptionError,
+  PortalUnavailableError,
   formatCharge,
   PaymentsDisabledError,
   PlanChangeRefusedError,
@@ -10,6 +12,7 @@ import {
   type DeviceSession,
   type PlanChangeMade,
   type PlanChangePreview,
+  type PortalLinks,
   type SubscriptionView,
 } from '@mosaic/core';
 import { MemorySecureStorage } from '@mosaic/core/testing';
@@ -23,9 +26,11 @@ import {
   changePlan,
   formatChangePlan,
   formatKeepPlan,
+  formatPortal,
   formatSubscribe,
   formatSubscription,
   keepPlan,
+  portal,
   subscribe,
   subscription,
 } from './subscribe';
@@ -53,7 +58,7 @@ const CURRENT: SubscriptionView = {
   paysWithPix: false,
 };
 
-const LIVE: AccountSubscription = { paymentsEnabled: true, subscription: CURRENT };
+const LIVE: AccountSubscription = { paymentsEnabled: true, subscription: CURRENT, firstPaidAt: null };
 
 async function setup(billing: Partial<CliBilling> = {}, overrides: Partial<Services> = {}) {
   const storage = new MemorySecureStorage();
@@ -63,7 +68,8 @@ async function setup(billing: Partial<CliBilling> = {}, overrides: Partial<Servi
     billing.startCheckout ?? (() => Promise.resolve({ transactionId: TXN, checkoutUrl: CHECKOUT_URL })),
   );
   const read = vi.fn(
-    billing.read ?? (() => Promise.resolve<AccountSubscription>({ paymentsEnabled: true, subscription: null })),
+    billing.read ??
+      (() => Promise.resolve<AccountSubscription>({ paymentsEnabled: true, subscription: null, firstPaidAt: null })),
   );
   const previewChange = vi.fn(
     billing.previewChange ??
@@ -83,6 +89,7 @@ async function setup(billing: Partial<CliBilling> = {}, overrides: Partial<Servi
         Promise.resolve({ plan: 'SyncPro', period: 'Yearly', when: 'Now', effectiveAt: null, subscription: null })),
   );
   const keep = vi.fn(billing.keepPlan ?? ((): Promise<SubscriptionView | null> => Promise.resolve(CURRENT)));
+  const openPortal = vi.fn(billing.openPortal ?? ((): Promise<PortalLinks> => Promise.resolve(PORTAL_LINKS)));
   const opened: string[] = [];
   const services = createFakeServices({
     billing: (session: SessionTokens) => ({
@@ -106,6 +113,10 @@ async function setup(billing: Partial<CliBilling> = {}, overrides: Partial<Servi
         tokens.push(await session.accessToken());
         return read();
       },
+      openPortal: async () => {
+        tokens.push(await session.accessToken());
+        return openPortal();
+      },
     }),
     sessions: () => ({ renewSession: () => Promise.reject(new SessionEndedError()) }),
     chooseSecureStorage: () => Promise.resolve({ keychain: 'available', backend: 'keychain', storage }),
@@ -115,7 +126,7 @@ async function setup(billing: Partial<CliBilling> = {}, overrides: Partial<Servi
     },
     ...overrides,
   });
-  return { services, startCheckout, read, previewChange, change, keep, tokens, opened };
+  return { services, startCheckout, read, previewChange, change, keep, openPortal, tokens, opened };
 }
 
 describe('subscribe', () => {
@@ -254,13 +265,163 @@ describe('subscription', () => {
 
   it('given a server without payments, when read, then it says there is nothing to subscribe to', async () => {
     // Arrange
-    const { services } = await setup({ read: () => Promise.resolve({ paymentsEnabled: false, subscription: null }) });
+    const { services } = await setup({
+      read: () => Promise.resolve({ paymentsEnabled: false, subscription: null, firstPaidAt: null }),
+    });
 
     // Act
     const report = await subscription(services, () => undefined);
 
     // Assert
     expect(formatSubscription(report)).toContain('takes no payments');
+  });
+});
+
+const PORTAL = 'https://sandbox-customer-portal.paddle.com/cpl_01j7zbyqs3vah3aafp4jf62qaw';
+const PORTAL_LINKS: PortalLinks = {
+  overview: `${PORTAL}?action=overview&token=pga_x`,
+  cancel: `${PORTAL}?action=cancel_subscription&token=pga_x`,
+  updatePaymentMethod: `${PORTAL}?action=update_subscription_payment_method&token=pga_x`,
+};
+const PAID_AT = '2026-12-10T09:00:00Z';
+const NOW = Date.parse('2026-12-15T12:00:00Z');
+
+describe('subscription portal (UC-74)', () => {
+  it('given a paid subscription at a terminal, when the portal is asked for, then its overview is opened and every link printed', async () => {
+    // Arrange
+    const { services, openPortal, tokens, opened } = await setup({ read: () => Promise.resolve(LIVE) });
+
+    // Act
+    const report = await portal(services, { link: 'overview', openBrowser: true, now: () => NOW }, () => undefined);
+
+    // Assert
+    expect(openPortal).toHaveBeenCalledOnce();
+    expect(tokens).toEqual(['access-1', 'access-1']);
+    expect(opened).toEqual([PORTAL_LINKS.overview]);
+    expect(report).toEqual({
+      server: 'https://mosaic-api.example.net',
+      ...PORTAL_LINKS,
+      opened: 'overview',
+      browserOpened: true,
+      refundUntil: null,
+    });
+    const text = formatPortal(report);
+    expect(text).toContain(
+      `Open this address to manage billing in Paddle's customer portal:\n${PORTAL_LINKS.overview}`,
+    );
+    expect(text).toContain('It was opened in your browser.');
+    expect(text).toContain(`Cancel the subscription: ${PORTAL_LINKS.cancel}`);
+    expect(text).toContain(`Update the payment method: ${PORTAL_LINKS.updatePaymentMethod}`);
+    expect(text).not.toContain('refund');
+  });
+
+  it.each([
+    ['cancel', 'to cancel the subscription', PORTAL_LINKS.cancel],
+    ['updatePaymentMethod', 'to update the payment method', PORTAL_LINKS.updatePaymentMethod],
+  ] as const)(
+    'given --%s without a browser, when the portal is asked for, then its link is printed first',
+    async (link, what, url) => {
+      // Arrange
+      const { services, opened } = await setup({ read: () => Promise.resolve(LIVE) });
+
+      // Act
+      const report = await portal(services, { link, openBrowser: false, now: () => NOW }, () => undefined);
+
+      // Assert
+      expect(opened).toEqual([]);
+      expect(report.opened).toBe(link);
+      expect(report.browserOpened).toBe(false);
+      expect(formatPortal(report).split('\n').slice(0, 2)).toEqual([
+        `Open this address ${what} in Paddle's customer portal:`,
+        url,
+      ]);
+    },
+  );
+
+  it('given Paddle gave no link to cancel, when cancelling is asked for, then the overview is given with a warning', async () => {
+    // Arrange
+    const warnings: string[] = [];
+    const { services, opened } = await setup({
+      read: () => Promise.resolve(LIVE),
+      openPortal: () => Promise.resolve({ ...PORTAL_LINKS, cancel: null }),
+    });
+
+    // Act
+    const report = await portal(services, { link: 'cancel', openBrowser: true, now: () => NOW }, (code) => {
+      warnings.push(code);
+    });
+
+    // Assert
+    expect(warnings).toEqual(['portal-link-missing']);
+    expect(report.opened).toBe('overview');
+    expect(opened).toEqual([PORTAL_LINKS.overview]);
+    expect(formatPortal(report)).not.toContain('Cancel the subscription:');
+  });
+
+  it('given the first payment within 14 days, when the portal is asked for, then it says a refund can be asked of Paddle until when (AF-02)', async () => {
+    // Arrange
+    const { services } = await setup({ read: () => Promise.resolve({ ...LIVE, firstPaidAt: PAID_AT }) });
+
+    // Act
+    const report = await portal(services, { link: 'overview', openBrowser: false, now: () => NOW }, () => undefined);
+
+    // Assert
+    expect(report.refundUntil).toBe('2026-12-24T09:00:00.000Z');
+    expect(formatPortal(report)).toContain(
+      "Within 14 days of the first payment, until 2026-12-24T09:00:00.000Z, you can ask for a refund. Paddle sells the plans as the merchant of record, so you ask Paddle: through the link in the receipt Paddle emailed you, or at https://paddle.net. Once the first payment is refunded, the subscription ends. The refund policy is on Mosaic's public pages.",
+    );
+  });
+
+  it('given the first payment more than 14 days ago, when the portal is asked for, then no refund is offered', async () => {
+    // Arrange
+    const { services } = await setup({ read: () => Promise.resolve({ ...LIVE, firstPaidAt: PAID_AT }) });
+
+    // Act
+    const report = await portal(
+      services,
+      { link: 'overview', openBrowser: false, now: () => Date.parse('2026-12-24T09:00:00Z') },
+      () => undefined,
+    );
+
+    // Assert
+    expect(report.refundUntil).toBeNull();
+  });
+
+  it.each<[Error, string, number]>([
+    [new NoPaidSubscriptionError(), 'no-paid-subscription', 8],
+    [new PortalUnavailableError(), 'portal-unavailable', 6],
+  ])(
+    'given the server refuses (%s), when the portal is asked for, then it fails by code and exit status',
+    async (error, code, exit) => {
+      // Arrange
+      const { services, opened } = await setup({
+        read: () => Promise.resolve(LIVE),
+        openPortal: () => Promise.reject(error),
+      });
+
+      // Act
+      const asking = portal(services, { link: 'overview', openBrowser: true }, () => undefined);
+
+      // Assert
+      await expect(asking).rejects.toMatchObject({ code });
+      expect(exitCodeFor(code)).toBe(exit);
+      expect(opened).toEqual([]);
+    },
+  );
+});
+
+describe('subscription with a refund window (UC-74 AF-02)', () => {
+  it('given the first payment within 14 days, when read, then it says a refund can be asked of Paddle', async () => {
+    // Arrange
+    const { services } = await setup({ read: () => Promise.resolve({ ...LIVE, firstPaidAt: PAID_AT }) });
+
+    // Act
+    const report = await subscription(services, () => undefined);
+
+    // Assert
+    expect(report.firstPaidAt).toBe(PAID_AT);
+    expect(formatSubscription(report, NOW)).toContain('until 2026-12-24T09:00:00.000Z, you can ask for a refund');
+    expect(formatSubscription(report, Date.parse('2027-01-01T00:00:00Z'))).not.toContain('refund');
   });
 });
 
@@ -295,6 +456,7 @@ describe('subscription change (UC-73)', () => {
     const { terminal, ask } = terminalAnswering('n');
     const pix: AccountSubscription = {
       paymentsEnabled: true,
+      firstPaidAt: null,
       subscription: { ...CURRENT, paysWithPix: true },
     };
     const { services, change } = await setup(
@@ -446,6 +608,7 @@ describe('subscription with a scheduled change', () => {
     // Arrange
     const scheduled: AccountSubscription = {
       paymentsEnabled: true,
+      firstPaidAt: null,
       subscription: {
         ...CURRENT,
         scheduledChange: {

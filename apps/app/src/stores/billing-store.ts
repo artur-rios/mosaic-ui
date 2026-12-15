@@ -7,6 +7,7 @@ import {
   type BillingPeriod,
   type PlanChangePreview,
   type PlanName,
+  type PortalLink,
   type SubscriptionView,
 } from '@mosaic/core';
 import { createStore, type StoreApi } from 'zustand/vanilla';
@@ -74,6 +75,23 @@ export interface BillingState {
   pendingChange: PendingChange | null;
   /** Why the last change of plan, its preview or keeping the plan failed; null otherwise. */
   changeError: ChangeFailure | null;
+  /** When the first payment was made, as the server last read it: the refund window counts from it (UC-74 AF-02). */
+  firstPaidAt: string | null;
+  /** The page of Paddle's portal being opened now, before it shows (UC-74 step 1). */
+  portalOpening: PortalLink | null;
+  /** Why the portal did not open, by code; null when it did, or none was asked for. */
+  portalError: string | null;
+  /** Whether the last page asked for had no link of Paddle's, so its overview opened instead. */
+  portalFellBack: boolean;
+  /**
+   * The pages Paddle gave no link to in this session, which are no longer offered: only that is remembered, never a
+   * link.
+   */
+  portalMissing: readonly PortalLink[];
+  /** Whether the portal was opened: the subscription is read again when the app comes back to the foreground. */
+  portalOpened: boolean;
+  /** Whether this platform opens Paddle's buyer support site itself (the installed apps), rather than as a plain link. */
+  opensBuyerSupport: boolean;
   /** Reads the subscription: at sign-in, on reconnecting, and while a payment is pending. */
   load: () => Promise<void>;
   /** Opens Paddle's checkout for `plan` and `period` (UC-72 steps 2 and 3); settles once it is open, or why not. */
@@ -90,6 +108,15 @@ export interface BillingState {
   confirmChange: () => Promise<void>;
   /** Keeps the plan, clearing a scheduled change (AF-04). */
   keep: () => Promise<void>;
+  /**
+   * Opens `link` of Paddle's customer portal in a new session (UC-74 step 1), or its overview when Paddle gives no such
+   * link; settles once it is open, or why not.
+   */
+  openPortal: (link: PortalLink) => Promise<void>;
+  /** The app came back to the foreground: after the portal was opened, what was done there is read (AF-01). */
+  returned: () => void;
+  /** Opens Paddle's buyer support site, where a refund is asked (AF-02), where the platform opens it itself. */
+  openBuyerSupport: () => Promise<void>;
   /** Forgets the subscription: the device signed out. */
   forget: () => void;
 }
@@ -113,12 +140,18 @@ const WINDOW_TIMERS: BillingTimers = {
 
 export interface BillingStoreOptions {
   /** The account's subscription on the server; null when the vault is not kept on one. */
-  billing: (() => Pick<BillingClient, 'read' | 'startCheckout' | 'previewChange' | 'changePlan' | 'keepPlan'>) | null;
+  billing:
+    | (() => Pick<BillingClient, 'read' | 'startCheckout' | 'previewChange' | 'changePlan' | 'keepPlan' | 'openPortal'>)
+    | null;
   /**
    * Prepares where the checkout shows, at the User's click (a browser opens a tab only then), before the server
    * answers; null where no checkout can be opened.
    */
   openCheckout: CheckoutOpener | null;
+  /** Prepares where Paddle's customer portal shows, at the User's click, as a checkout's (UC-74); null where none can. */
+  preparePortal?: CheckoutOpener | null;
+  /** Opens Paddle's buyer support site in the system's browser (UC-74 AF-02); null where it is a plain link. */
+  openBuyerSupport?: (() => Promise<boolean>) | null;
   /** Told once a pending payment's subscription is live: sync uploads what waited for it (step 5). */
   onLive: () => void;
   timers?: BillingTimers;
@@ -141,10 +174,14 @@ function changeFailure(error: unknown, plan: PlanName | null): ChangeFailure {
  * until the subscription arrives, live (`SubscriptionChanged`) or read again (on reconnecting, and every few seconds
  * while pending). Closing the checkout, or a payment that fails, changes nothing (AF-01, AF-02). Changing the plan
  * (UC-73): its preview, the change confirmed, a change at once waited for as a payment is, and keeping the plan.
+ * Managing billing (UC-74): Paddle's customer portal opened from a new session each time, its links never kept, and the
+ * subscription read again when the app comes back from it.
  */
 export function createBillingStore({
   billing,
   openCheckout,
+  preparePortal = null,
+  openBuyerSupport = null,
   onLive,
   timers = WINDOW_TIMERS,
 }: BillingStoreOptions): StoreApi<BillingState> {
@@ -177,6 +214,7 @@ export function createBillingStore({
       const changed = change !== null && shows(answer.subscription, change);
       set({
         status: { state: 'loaded', paymentsEnabled: answer.paymentsEnabled, subscription: answer.subscription },
+        firstPaidAt: answer.firstPaidAt,
         live,
         ...(live ? { pending: null, error: null } : {}),
         ...(changed ? { pendingChange: null } : {}),
@@ -189,10 +227,10 @@ export function createBillingStore({
       }
     };
 
-    /** Shows `subscription` as the server answered it, keeping whether payments are on. */
+    /** Shows `subscription` as the server answered it, keeping whether payments are on and the first payment. */
     const showSubscription = (subscription: SubscriptionView | null) => {
-      const { status } = get();
-      show({ paymentsEnabled: status.state === 'loaded' ? status.paymentsEnabled : true, subscription });
+      const { status, firstPaidAt } = get();
+      show({ paymentsEnabled: status.state === 'loaded' ? status.paymentsEnabled : true, subscription, firstPaidAt });
     };
 
     const load = async () => {
@@ -245,6 +283,13 @@ export function createBillingStore({
       changing: false,
       pendingChange: null,
       changeError: null,
+      firstPaidAt: null,
+      portalOpening: null,
+      portalError: null,
+      portalFellBack: false,
+      portalMissing: [],
+      portalOpened: false,
+      opensBuyerSupport: openBuyerSupport !== null,
       load,
       async subscribe(plan, period) {
         if (billing === null || openCheckout === null || get().starting !== null) {
@@ -277,6 +322,11 @@ export function createBillingStore({
           return;
         }
         showSubscription(subscription);
+        // The message carries the subscription alone: a paid one first told live (just paid for) is read once more
+        // for its first payment, which the window to ask for a refund counts from (UC-74 AF-02).
+        if (subscription?.source === 'Paddle' && get().firstPaidAt === null) {
+          void load();
+        }
       },
       closedCheckout() {
         stopWaiting();
@@ -341,6 +391,35 @@ export function createBillingStore({
           set({ changing: false, changeError: changeFailure(error, null) });
         }
       },
+      async openPortal(link) {
+        if (billing === null || preparePortal === null || get().portalOpening !== null) {
+          return;
+        }
+        // The browser opens a window only at the click itself: it is prepared before the server is asked.
+        const prepared = preparePortal();
+        set({ portalOpening: link, portalError: null, portalFellBack: false });
+        try {
+          const links = await billing().openPortal();
+          const chosen = links[link];
+          if (chosen === null) {
+            const missing = get().portalMissing;
+            set({ portalMissing: missing.includes(link) ? missing : [...missing, link] });
+          }
+          await prepared.show(chosen ?? links.overview);
+          set({ portalOpening: null, portalOpened: true, portalFellBack: chosen === null });
+        } catch (error) {
+          prepared.cancel();
+          set({ portalOpening: null, portalError: codeOf(error) });
+        }
+      },
+      async openBuyerSupport() {
+        await openBuyerSupport?.();
+      },
+      returned() {
+        if (get().portalOpened) {
+          void load();
+        }
+      },
       forget() {
         stopWaiting();
         turn += 1;
@@ -355,6 +434,12 @@ export function createBillingStore({
           changing: false,
           pendingChange: null,
           changeError: null,
+          firstPaidAt: null,
+          portalOpening: null,
+          portalError: null,
+          portalFellBack: false,
+          portalMissing: [],
+          portalOpened: false,
         });
       },
     };

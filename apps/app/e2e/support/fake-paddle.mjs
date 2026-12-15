@@ -12,6 +12,14 @@
 //     renewal, at the period's end.
 //   - PATCH /subscriptions/{id} changes its price, and notifies the server of it, as Paddle does, with
 //     subscription.updated: the period unchanged.
+//   - POST /customers/{id}/portal-sessions creates a session of the customer portal (UC-74) for the subscriptions it
+//     names, which must be the customer's, answering its links as Paddle does: the overview, and each subscription's
+//     links to cancel it and to update its payment method, on the sandbox portal's host, each with its own token.
+//
+// The customer portal (the journeys' page at the sandbox portal's address) cancels with POST /_e2e/portal/cancel
+// {url}, which is not Paddle's: for a link to cancel that a session gave, Paddle schedules the cancellation at the
+// period's end and notifies the server with subscription.updated, the subscription still active. GET
+// /_e2e/portal-sessions answers the sessions' request bodies.
 //
 // The checkout (the journeys' fake Paddle.js) pays a transaction with POST /transactions/{id}/pay, which is not
 // Paddle's: Paddle then notifies the server as its notification destination does, signed with the destination's
@@ -48,6 +56,29 @@ const transactions = new Map();
 /** The subscriptions created by paying, by id: their transaction, price, period, custom data and PATCH bodies. */
 const subscriptions = new Map();
 
+/** The customer portal's sessions created: their request bodies, and the links they gave, by token. */
+const portalSessions = [];
+const portalLinks = new Map();
+
+/** The customer every payment makes: Paddle's id of the buyer. */
+const CUSTOMER = 'ctm_01hv6y1jedq4p1n0yqn5ba3ky4';
+
+/** The sandbox customer portal's host, where a session's links go. */
+const PORTAL = 'https://sandbox-customer-portal.paddle.com';
+
+/** A link of the portal's session `session`, for `action` on `subscriptionId` (or none), with its own token. */
+function portalLink(session, action, subscriptionId) {
+  const url = new URL(`${PORTAL}/${session}`);
+  url.searchParams.set('action', action);
+  if (subscriptionId !== null) {
+    url.searchParams.set('subscription_id', subscriptionId);
+  }
+  const token = newId('pga');
+  url.searchParams.set('token', token);
+  portalLinks.set(token, { action, subscriptionId });
+  return url.toString();
+}
+
 /** The catalog's monthly price in US cents of each plan (a year costs ten months), as the prices' ids name them. */
 const MONTHLY_CENTS = { sync: 400, syncplus: 800, syncpro: 1500 };
 
@@ -63,13 +94,13 @@ function subscriptionEntity(id, subscription) {
   return {
     id,
     status: 'active',
-    customer_id: 'ctm_01hv6y1jedq4p1n0yqn5ba3ky4',
+    customer_id: CUSTOMER,
     transaction_id: subscription.transactionId,
     first_billed_at: subscription.period.starts_at,
     canceled_at: null,
     paused_at: null,
     current_billing_period: subscription.period,
-    scheduled_change: null,
+    scheduled_change: subscription.scheduledChange ?? null,
     items: [{ status: 'active', quantity: 1, price: { id: subscription.price } }],
     custom_data: subscription.customData,
   };
@@ -134,7 +165,7 @@ async function pay(id, transaction) {
     id,
     status: 'completed',
     subscription_id: subscriptionId,
-    customer_id: 'ctm_01hv6y1jedq4p1n0yqn5ba3ky4',
+    customer_id: CUSTOMER,
     origin: 'web',
     billed_at: timestamp(now),
     billing_period: period,
@@ -175,6 +206,23 @@ const server = createServer((request, response) => {
       answer(response, 200, { data: subscription?.patches ?? [] });
       return;
     }
+    if (request.method === 'GET' && url.pathname === '/_e2e/portal-sessions') {
+      answer(response, 200, { data: portalSessions });
+      return;
+    }
+    if (request.method === 'POST' && url.pathname === '/_e2e/portal/cancel') {
+      const body = JSON.parse(await readBody(request));
+      const link = portalLinks.get(new URL(String(body.url)).searchParams.get('token') ?? '');
+      const subscription = link === undefined ? undefined : subscriptions.get(link.subscriptionId ?? '');
+      if (link?.action !== 'cancel_subscription' || subscription === undefined) {
+        answer(response, 404, { error: { code: 'not_found' } });
+        return;
+      }
+      subscription.scheduledChange = { action: 'cancel', effective_at: subscription.period.ends_at, resume_at: null };
+      await notify('subscription.updated', subscriptionEntity(link.subscriptionId, subscription));
+      answer(response, 200, { data: { scheduled_change: subscription.scheduledChange } });
+      return;
+    }
     if (request.method === 'GET' && url.pathname === '/_e2e/transactions') {
       answer(response, 200, { data: [...transactions.values()].map((transaction) => transaction.body) });
       return;
@@ -199,6 +247,34 @@ const server = createServer((request, response) => {
       checkout.searchParams.set('_ptxn', id);
       answer(response, 201, {
         data: { id, status: 'draft', custom_data: body.custom_data ?? null, checkout: { url: checkout.toString() } },
+      });
+      return;
+    }
+    const portal = /^\/customers\/(ctm_[a-z0-9]{26})\/portal-sessions$/u.exec(url.pathname);
+    if (request.method === 'POST' && portal !== null) {
+      const body = JSON.parse(await readBody(request));
+      const ids = Array.isArray(body.subscription_ids) ? body.subscription_ids : [];
+      if (portal[1] !== CUSTOMER || ids.some((id) => !subscriptions.has(id))) {
+        answer(response, 404, { error: { type: 'request_error', code: 'entity_not_found' } });
+        return;
+      }
+      portalSessions.push(body);
+      const session = newId('cpls');
+      const path = newId('cpl');
+      answer(response, 201, {
+        data: {
+          id: session,
+          customer_id: CUSTOMER,
+          urls: {
+            general: { overview: portalLink(path, 'overview', null) },
+            subscriptions: ids.map((id) => ({
+              id,
+              cancel_subscription: portalLink(path, 'cancel_subscription', id),
+              update_subscription_payment_method: portalLink(path, 'update_subscription_payment_method', id),
+            })),
+          },
+          created_at: timestamp(new Date()),
+        },
       });
       return;
     }

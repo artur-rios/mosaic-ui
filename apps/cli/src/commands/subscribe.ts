@@ -3,10 +3,13 @@ import {
   formatBytes,
   formatCharge,
   isCheckoutUrl,
+  isPortalUrl,
   MosaicError,
+  PADDLE_BUYER_SUPPORT_URL,
   PLAN_CATALOG,
   PLAN_LABELS,
   PLAN_NAMES,
+  refundWindowEnd,
   RemoteBadResponseError,
   type AccountSubscription,
   type BillingPeriod,
@@ -14,6 +17,7 @@ import {
   type PlanChangeTiming,
   type PlanCharge,
   type PlanName,
+  type PortalLink,
   type SubscriptionView,
 } from '@mosaic/core';
 
@@ -169,7 +173,23 @@ const STATUS_TEXT = {
   Ended: 'ended',
 } as const;
 
-export function formatSubscription(report: SubscriptionReport): string {
+/**
+ * Asking for a refund within 14 days of the first payment (UC-74 AF-02): of Paddle, the merchant of record. It says a
+ * refund can be asked for, never that one is given. The CLI knows the server's address, not the web version's, so it
+ * names where the refund policy is rather than linking it.
+ */
+function refundText(until: string): string {
+  return `Within 14 days of the first payment, until ${until}, you can ask for a refund. Paddle sells the plans as the merchant of record, so you ask Paddle: through the link in the receipt Paddle emailed you, or at ${PADDLE_BUYER_SUPPORT_URL}. Once the first payment is refunded, the subscription ends. The refund policy is on Mosaic's public pages.`;
+}
+
+/** When the refund window closes, as an ISO time, while it is open at `now`; null otherwise. */
+function refundUntil(account: AccountSubscription, now: number): string | null {
+  const end = refundWindowEnd(account);
+  return end !== null && now < end.getTime() ? end.toISOString() : null;
+}
+
+/** `now` is when the refund window is read, the computer's clock by default. */
+export function formatSubscription(report: SubscriptionReport, now = Date.now()): string {
   if (!report.paymentsEnabled) {
     return `The server at ${report.server} takes no payments, so there is nothing to subscribe to.`;
   }
@@ -184,6 +204,7 @@ export function formatSubscription(report: SubscriptionReport): string {
     ].join('\n');
   }
   const scheduled = current.scheduledChange;
+  const refund = refundUntil(report, now);
   return [
     `Plan: ${choiceText(current.plan, current.period)} (${STATUS_TEXT[current.status]}).`,
     ...(current.currentPeriodEndsAt === null
@@ -199,6 +220,7 @@ export function formatSubscription(report: SubscriptionReport): string {
                 `Your data is ${formatBytes(scheduled.excessBytes)} more than ${PLAN_LABELS[scheduled.plan]} holds: delete at least ${formatBytes(scheduled.excessBytes)} before then, or keep your plan: \`mosaic subscription keep\`.`,
               ]),
         ]),
+    ...(refund === null ? [] : [refundText(refund)]),
   ].join('\n');
 }
 
@@ -309,4 +331,88 @@ export function formatKeepPlan(report: KeepPlanReport): string {
   return current === null
     ? 'There is no subscription, so there is no change to clear.'
     : `Your plan stays ${choiceText(current.plan, current.period)}: no change is scheduled.`;
+}
+
+export interface PortalOptions {
+  /** The page of the portal to open: its overview, cancelling (`--cancel`) or the payment method (`--payment-method`). */
+  link: PortalLink;
+  /** Whether to open it in the browser: at a terminal, without `--json` or `--no-browser`. */
+  openBrowser: boolean;
+  /** The clock the refund window is read on; the computer's by default. */
+  now?: () => number;
+}
+
+/**
+ * `mosaic subscription portal --json`'s shape: the server, the portal's links (`cancel` and `updatePaymentMethod` null
+ * when Paddle gave none), the page given first and whether a browser was opened at it, and when the window to ask for a
+ * refund closes while it is open (null otherwise). The links work for a while only, and are never kept.
+ */
+export interface PortalReport {
+  server: string;
+  overview: string;
+  cancel: string | null;
+  updatePaymentMethod: string | null;
+  opened: PortalLink;
+  browserOpened: boolean;
+  refundUntil: string | null;
+}
+
+const PORTAL_PURPOSES: Readonly<Record<PortalLink, string>> = {
+  overview: 'to manage billing',
+  cancel: 'to cancel the subscription',
+  updatePaymentMethod: 'to update the payment method',
+};
+
+/**
+ * `mosaic subscription portal [--cancel|--payment-method]` (UC-74): the server asks Paddle for a session of its customer
+ * portal, with Paddle's identifiers alone, and the CLI prints its links, the page asked for first, opening it in the
+ * browser at a terminal. A page Paddle gave no link to gives the overview, with a warning (`portal-link-missing`). An
+ * account without a paid subscription is refused (`no-paid-subscription`, exit 8); Paddle out of reach is
+ * `portal-unavailable` (exit 6). Within 14 days of the first payment it says how to ask Paddle for a refund (AF-02).
+ */
+export async function portal(services: Services, options: PortalOptions, warn: Warn): Promise<PortalReport> {
+  const { billing, server } = await billingOf(services, warn, 'there is no billing to manage');
+  const account = await billing.read();
+  const links = await billing.openPortal();
+  let opened = options.link;
+  if (links[opened] === null) {
+    warn(
+      'portal-link-missing',
+      `Paddle gave no link ${PORTAL_PURPOSES[opened]}: open the portal's overview and choose it there.`,
+    );
+    opened = 'overview';
+  }
+  const url = links[opened] ?? links.overview;
+  if (!isPortalUrl(url)) {
+    throw new RemoteBadResponseError();
+  }
+  const browserOpened = options.openBrowser ? await services.openUrl(url) : false;
+  return {
+    server,
+    ...links,
+    opened,
+    browserOpened,
+    refundUntil: refundUntil(account, (options.now ?? Date.now)()),
+  };
+}
+
+const PORTAL_NAMES: Readonly<Record<PortalLink, string>> = {
+  overview: 'Manage billing',
+  cancel: 'Cancel the subscription',
+  updatePaymentMethod: 'Update the payment method',
+};
+
+export function formatPortal(report: PortalReport): string {
+  const others = (['overview', 'updatePaymentMethod', 'cancel'] as const).flatMap((link) => {
+    const url = report[link];
+    return link === report.opened || url === null ? [] : [`${PORTAL_NAMES[link]}: ${url}`];
+  });
+  return [
+    `Open this address ${PORTAL_PURPOSES[report.opened]} in Paddle's customer portal:`,
+    report[report.opened] ?? report.overview,
+    ...(report.browserOpened ? ['It was opened in your browser.'] : []),
+    ...(others.length === 0 ? [] : ['Its other pages:', ...others]),
+    'These links work for a short while only: run `mosaic subscription portal` again for new ones. What you change there reaches Mosaic from Paddle: `mosaic subscription` shows it.',
+    ...(report.refundUntil === null ? [] : [refundText(report.refundUntil)]),
+  ].join('\n');
 }

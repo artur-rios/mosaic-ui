@@ -1018,6 +1018,13 @@ png|svg|mmd` writes one on this computer: its source, or its image as the app ex
   scheduled one the data outgrew says so before the renewal, in Account › Plans and the sync status.
   `mosaic subscription change <plan> --period monthly|yearly [--yes] [--json]` and `mosaic subscription keep [--json]`
   do the same in the CLI.
+- Managing billing in Paddle's customer portal (UC-74): with a paid plan, Account › Plans offers Manage billing, Update
+  the payment method and Cancel the subscription, each opening that page of Paddle's portal from a session asked for at
+  the click, in a new tab or the system's browser, never keeping its links. Coming back reads the subscription again, so
+  a cancellation shows the plan cancelled until the end of the period paid. A past-due or Pix plan is pointed to the
+  payment method, and within 14 days of the first payment the app says until when a refund can be asked of Paddle.
+  `mosaic subscription portal [--cancel|--payment-method] [--no-browser] [--json]` does the same in the CLI, and
+  `mosaic subscription --json` gains `firstPaidAt`.
 
 ### Changed
 

@@ -8,11 +8,16 @@ import {
   CheckoutUnavailableError,
   formatCharge,
   isCheckoutUrl,
+  isPortalUrl,
+  NoPaidSubscriptionError,
   parseAccountSubscription,
   parseSubscriptionChanged,
   PaymentsDisabledError,
   PlanChangeRefusedError,
+  PortalUnavailableError,
+  refundWindowEnd,
   SubscriptionExistsError,
+  type AccountSubscription,
 } from './subscription';
 
 const TXN = 'txn_01hv8wptq8987qeep44cyrewp9';
@@ -72,7 +77,18 @@ describe('parseAccountSubscription', () => {
     expect(read).toEqual({
       paymentsEnabled: true,
       subscription: { ...VIEW, plan: 'SyncPlus', period: 'Monthly', active: true },
+      firstPaidAt: null,
     });
+  });
+
+  it('given an account whose first payment was made, when the answer is read, then it has when', () => {
+    // Act
+    const read = parseAccountSubscription({
+      data: { paymentsEnabled: true, subscription: VIEW, firstPaidAt: '2026-12-10T09:00:00+00:00' },
+    });
+
+    // Assert
+    expect(read.firstPaidAt).toBe('2026-12-10T09:00:00+00:00');
   });
 
   it('given an account without one, when the answer is read, then there is none', () => {
@@ -171,7 +187,7 @@ describe('BillingClient', () => {
     const read = await billing.read();
 
     // Assert
-    expect(read).toEqual({ paymentsEnabled: true, subscription: null });
+    expect(read).toEqual({ paymentsEnabled: true, subscription: null, firstPaidAt: null });
     expect(sent).toEqual([
       {
         method: 'GET',
@@ -404,5 +420,151 @@ describe('BillingClient plan changes', () => {
 
     // Assert
     await expect(changing).rejects.toMatchObject({ retryAfterSeconds: 90 });
+  });
+});
+
+const PORTAL = 'https://sandbox-customer-portal.paddle.com/cpl_01j7zbyqs3vah3aafp4jf62qaw';
+const SUB = 'sub_01hv8x29kz0t586xy6zn1a62ny';
+const OVERVIEW = `${PORTAL}?action=overview&token=pga_eyJhbGciOiJFZERTQSJ9`;
+const CANCEL = `${PORTAL}?action=cancel_subscription&subscription_id=${SUB}&token=pga_eyJhbGciOiJFZERTQSJ9`;
+const PAYMENT_METHOD = `${PORTAL}?action=update_subscription_payment_method&subscription_id=${SUB}&token=pga_x`;
+
+describe('isPortalUrl', () => {
+  it.each([
+    ['the sandbox portal', OVERVIEW],
+    ['the live portal', OVERVIEW.replace('sandbox-customer-portal', 'customer-portal')],
+  ])('given a link of %s, when it is checked, then it is opened', (_, url) => {
+    expect(isPortalUrl(url)).toBe(true);
+  });
+
+  it.each([
+    ['http', OVERVIEW.replace('https:', 'http:')],
+    ['another host', 'https://evil.example/cpl_1?action=overview'],
+    ['a host that only starts like the portal', 'https://customer-portal.paddle.com.evil.example/cpl_1'],
+    ['a host that only ends like the portal', 'https://evil-customer-portal.paddle.com/cpl_1'],
+    ['a user name', 'https://user:secret@customer-portal.paddle.com/cpl_1'],
+    ['a port', 'https://customer-portal.paddle.com:8443/cpl_1'],
+    ['a length past 4096', `${OVERVIEW}${'a'.repeat(4096)}`],
+    ['no link at all', 'not a link'],
+    ['another scheme', 'javascript:alert(1)//customer-portal.paddle.com'],
+  ])('given a link with %s, when it is checked, then it is never opened', (_, url) => {
+    expect(isPortalUrl(url)).toBe(false);
+  });
+});
+
+describe('refundWindowEnd', () => {
+  const account = (subscription: Partial<typeof VIEW> | null, firstPaidAt: string | null): AccountSubscription =>
+    parseAccountSubscription({
+      data: {
+        paymentsEnabled: true,
+        subscription: subscription === null ? null : { ...VIEW, ...subscription },
+        firstPaidAt,
+      },
+    });
+
+  it('given a paid subscription, when its refund window is asked, then it ends 14 days after the first payment', () => {
+    // Act
+    const end = refundWindowEnd(account({}, '2026-12-10T09:00:00Z'));
+
+    // Assert
+    expect(end?.toISOString()).toBe('2026-12-24T09:00:00.000Z');
+  });
+
+  it('given a subscription cancelled within its period, when its refund window is asked, then it still has one', () => {
+    expect(refundWindowEnd(account({ status: 'Cancelled' }, '2026-12-10T09:00:00Z'))).not.toBeNull();
+  });
+
+  it.each([
+    ['a grant', { source: 'Grant', period: null }, '2026-12-10T09:00:00Z'],
+    ['an ended subscription', { status: 'Ended', active: false }, '2026-12-10T09:00:00Z'],
+    ['no first payment', {}, null],
+    ['a first payment that is not a date', {}, 'yesterday'],
+  ])('given %s, when its refund window is asked, then there is none', (_, subscription, firstPaidAt) => {
+    expect(refundWindowEnd(account(subscription as Partial<typeof VIEW>, firstPaidAt))).toBeNull();
+  });
+
+  it('given no subscription, when its refund window is asked, then there is none', () => {
+    expect(refundWindowEnd(account(null, '2026-12-10T09:00:00Z'))).toBeNull();
+  });
+});
+
+describe('BillingClient portal', () => {
+  it('given a paid subscription, when the portal is opened, then nothing is sent and its links are answered', async () => {
+    // Arrange
+    const { billing, sent } = client(200, {
+      data: { overview: OVERVIEW, cancel: CANCEL, updatePaymentMethod: PAYMENT_METHOD },
+    });
+
+    // Act
+    const links = await billing.openPortal();
+
+    // Assert
+    expect(links).toEqual({ overview: OVERVIEW, cancel: CANCEL, updatePaymentMethod: PAYMENT_METHOD });
+    expect(sent).toEqual([
+      {
+        method: 'POST',
+        url: 'https://mosaic-api.example.com/api/subscription/portal',
+        body: null,
+        authorization: 'Bearer access-token',
+      },
+    ]);
+  });
+
+  it('given links Paddle did not answer or that are not the portal, when the portal is opened, then they are none', async () => {
+    // Arrange
+    const { billing } = client(200, {
+      data: { overview: OVERVIEW, cancel: null, updatePaymentMethod: 'https://evil.example/cpl_1' },
+    });
+
+    // Act
+    const links = await billing.openPortal();
+
+    // Assert
+    expect(links).toEqual({ overview: OVERVIEW, cancel: null, updatePaymentMethod: null });
+  });
+
+  it.each([
+    ['no overview', { data: { cancel: CANCEL } }],
+    ['an overview elsewhere', { data: { overview: 'https://evil.example/cpl_1' } }],
+    ['no JSON', 'not json'],
+  ])('given an answer with %s, when the portal is opened, then nothing is opened', async (_, body) => {
+    // Arrange
+    const { billing } = client(200, body);
+
+    // Act
+    const opening = billing.openPortal();
+
+    // Assert
+    await expect(opening).rejects.toBeInstanceOf(RemoteBadResponseError);
+  });
+
+  it.each<[number, new (...args: never[]) => Error]>([
+    [404, PaymentsDisabledError],
+    [409, NoPaidSubscriptionError],
+    [403, AgentDeviceRefusedError],
+    [503, PortalUnavailableError],
+    [500, RemoteUnavailableError],
+    [400, RemoteRefusedError],
+  ])('given the server answers %i, when the portal is opened, then it fails as it says', async (status, error) => {
+    // Arrange
+    const { billing } = client(status, { errors: ['refused'] });
+
+    // Act
+    const opening = billing.openPortal();
+
+    // Assert
+    await expect(opening).rejects.toBeInstanceOf(error);
+  });
+
+  it('given too many sessions, when another is opened, then it says how long to wait', async () => {
+    // Arrange
+    const { billing } = client(429, { errors: ['Too many attempts.'] }, { 'Retry-After': '90' });
+
+    // Act
+    const opening = billing.openPortal();
+
+    // Assert
+    await expect(opening).rejects.toBeInstanceOf(TooManyAttemptsError);
+    await expect(opening).rejects.toMatchObject({ retryAfterSeconds: 90 });
   });
 });

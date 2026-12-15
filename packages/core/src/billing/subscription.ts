@@ -10,7 +10,8 @@ import { BILLING_PERIODS, PLAN_NAMES, type BillingPeriod, type PlanName } from '
 // `SubscriptionChanged` and read with `GET /api/subscription`. No card, Pix key or other payment data passes through
 // Mosaic (BR-67): only the plan, the period and the checkout's address. Changing the plan (UC-73) is the server's too:
 // it previews what Paddle would charge, asks Paddle at once or schedules the change for the renewal, and keeps the
-// plan when asked.
+// plan when asked. Billing itself, the payment method, invoices and cancelling, is Paddle's customer portal (UC-74):
+// the server answers a session's links, which the apps open and never keep.
 
 /** Where a subscription comes from: Paddle, or a grant the Owner gave. */
 export type SubscriptionSource = 'Paddle' | 'Grant';
@@ -50,6 +51,8 @@ export interface SubscriptionView {
 export interface AccountSubscription {
   paymentsEnabled: boolean;
   subscription: SubscriptionView | null;
+  /** When the first payment was made, which starts the 14-day refund window (BR-68); null before one. */
+  firstPaidAt: string | null;
 }
 
 /** A checkout the server started (UC-72 step 2): Paddle's transaction and the checkout's address, which the app opens. */
@@ -166,7 +169,11 @@ export function parseSubscriptionView(json: unknown): SubscriptionView | null {
 /** Reads `GET /api/subscription`'s answer. */
 export function parseAccountSubscription(json: unknown): AccountSubscription {
   const data = record(record(json, 'answer').data, 'data');
-  return { paymentsEnabled: flag(data, 'paymentsEnabled'), subscription: parseSubscriptionView(data.subscription) };
+  return {
+    paymentsEnabled: flag(data, 'paymentsEnabled'),
+    subscription: parseSubscriptionView(data.subscription),
+    firstPaidAt: optionalText(data, 'firstPaidAt'),
+  };
 }
 
 /** Reads `SubscriptionChanged`'s payload (`{ subscription }`), as the hub sends it. */
@@ -400,9 +407,103 @@ function parseCheckout(json: unknown): CheckoutStarted {
   return { transactionId, checkoutUrl };
 }
 
+/** The hosts of Paddle's customer portal, live and sandbox (UC-74): no other host's link is ever opened as the portal. */
+export const PADDLE_PORTAL_HOSTS: readonly string[] = [
+  'customer-portal.paddle.com',
+  'sandbox-customer-portal.paddle.com',
+];
+
+/** The longest portal link opened: each carries a long token, still far shorter than this. */
+export const PORTAL_URL_MAX_LENGTH = 4096;
+
 /**
- * The account's subscription on the server (UC-72, UC-73), with the device session: reading it, starting a checkout
- * for a plan, and changing the plan. A server that cannot be reached fails with RemoteUnavailableError or
+ * Whether `url` is a link of Paddle's customer portal the apps open (UC-74 step 1): https on one of
+ * PADDLE_PORTAL_HOSTS, its default port, no user name or password, at most PORTAL_URL_MAX_LENGTH long.
+ */
+export function isPortalUrl(url: string): boolean {
+  if (url.length > PORTAL_URL_MAX_LENGTH) {
+    return false;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  return (
+    parsed.protocol === 'https:' &&
+    PADDLE_PORTAL_HOSTS.includes(parsed.hostname) &&
+    parsed.port === '' &&
+    parsed.username === '' &&
+    parsed.password === ''
+  );
+}
+
+/** Which page of the portal to open: its overview, cancelling the subscription, or updating its payment method. */
+export type PortalLink = 'overview' | 'cancel' | 'updatePaymentMethod';
+
+/**
+ * A session of Paddle's customer portal (UC-74 step 1): its links, each letting its holder into the account's portal for
+ * a while. They are opened at once and never kept. `cancel` and `updatePaymentMethod` are null when Paddle gave none.
+ */
+export interface PortalLinks {
+  overview: string;
+  cancel: string | null;
+  updatePaymentMethod: string | null;
+}
+
+/** The account has no paid subscription to manage in Paddle's portal (UC-74): none, a grant, or one that ended. */
+export class NoPaidSubscriptionError extends MosaicError {
+  constructor() {
+    super('no-paid-subscription', 'This account has no paid subscription to manage.');
+  }
+}
+
+/** Paddle cannot be reached now, or gave no usable link: the portal was not opened, and can be tried again later. */
+export class PortalUnavailableError extends MosaicError {
+  constructor() {
+    super(
+      'portal-unavailable',
+      "Paddle's customer portal cannot be opened now: Paddle cannot be reached. Try again later.",
+    );
+  }
+}
+
+function parsePortal(json: unknown): PortalLinks {
+  const data = dataOf(json);
+  const overview = optionalText(data, 'overview');
+  if (overview === null || !isPortalUrl(overview)) {
+    throw new TypeError("The answer has no link to Paddle's customer portal.");
+  }
+  const link = (name: string) => {
+    const value = optionalText(data, name);
+    return value !== null && isPortalUrl(value) ? value : null;
+  };
+  return { overview, cancel: link('cancel'), updatePaymentMethod: link('updatePaymentMethod') };
+}
+
+/** How long after the first payment a refund can be asked for (BR-68). */
+export const REFUND_WINDOW_DAYS = 14;
+
+/** Paddle's buyer support site, where a refund is asked of Paddle, the plans' merchant of record (UC-74 AF-02). */
+export const PADDLE_BUYER_SUPPORT_URL = 'https://paddle.net';
+
+/**
+ * When the window to ask for a refund closes (UC-74 AF-02): REFUND_WINDOW_DAYS after the first payment of a paid
+ * subscription that has not ended; null for a grant, an ended subscription, or before a first payment.
+ */
+export function refundWindowEnd(account: AccountSubscription): Date | null {
+  const { subscription, firstPaidAt } = account;
+  if (subscription?.source !== 'Paddle' || subscription.status === 'Ended' || firstPaidAt === null) {
+    return null;
+  }
+  const paidAt = Date.parse(firstPaidAt);
+  return Number.isNaN(paidAt) ? null : new Date(paidAt + REFUND_WINDOW_DAYS * 24 * 60 * 60 * 1000);
+}
+
+/**
+ * The account's subscription on the server (UC-72, UC-73, UC-74), with the device session: reading it, starting a
+ * checkout for a plan, changing the plan, and opening Paddle's customer portal. A server that cannot be reached fails with RemoteUnavailableError or
  * RemoteTimeoutError.
  */
 export class BillingClient {
@@ -477,6 +578,42 @@ export class BillingClient {
    */
   keepPlan(): Promise<SubscriptionView | null> {
     return this.planChange('DELETE', 'api/subscription/change', null, parseKept);
+  }
+
+  /**
+   * `POST /api/subscription/portal` (UC-74 step 1): a session of Paddle's customer portal for the account's paid
+   * subscription, which the server creates with Paddle's identifiers alone. PaymentsDisabledError (404),
+   * NoPaidSubscriptionError (409), PortalUnavailableError (503), AgentDeviceRefusedError (403), TooManyAttemptsError
+   * (429); an answer without a portal link is RemoteBadResponseError.
+   */
+  async openPortal(): Promise<PortalLinks> {
+    const answer = await this.client.exchange('POST', 'api/subscription/portal', { serverErrors: 'answer' });
+    switch (answer.status) {
+      case 200:
+        try {
+          return parsePortal(JSON.parse(new TextDecoder().decode(answer.body)));
+        } catch (error) {
+          throw new RemoteBadResponseError({ cause: error });
+        }
+      case 404:
+        throw new PaymentsDisabledError();
+      case 409:
+        throw new NoPaidSubscriptionError();
+      case 403:
+        throw new AgentDeviceRefusedError('An agent device cannot manage billing. Use a full device.');
+      case 503:
+        throw new PortalUnavailableError();
+      default: {
+        if (answer.status >= 500) {
+          throw new RemoteUnavailableError();
+        }
+        const refusal: RemoteRefusedError = ServerClient.refusal(answer);
+        if (answer.status === 429) {
+          throw new TooManyAttemptsError(refusal.retryAfterSeconds ?? 60);
+        }
+        throw refusal;
+      }
+    }
   }
 
   private async planChange<T>(

@@ -21,3 +21,13 @@ export class CheckoutNotOpenedError extends MosaicError {
     super('checkout-not-opened', 'The checkout could not be opened on this device.');
   }
 }
+
+/**
+ * The platform could not open Paddle's customer portal (UC-74): the link was refused, or no browser could be started. A
+ * portal shows where a checkout does, prepared the same way (a CheckoutOpener).
+ */
+export class PortalNotOpenedError extends MosaicError {
+  constructor() {
+    super('portal-not-opened', "Paddle's customer portal could not be opened on this device.");
+  }
+}

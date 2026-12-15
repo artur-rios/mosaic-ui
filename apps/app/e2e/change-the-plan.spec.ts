@@ -1,9 +1,6 @@
-import { randomUUID } from 'node:crypto';
+import { expect, test, type Page } from '@playwright/test';
 
-import { expect, test, type APIRequestContext, type BrowserContext, type Page } from '@playwright/test';
-
-import { syncStatus } from './support/notes';
-import { createVaultWithoutPlan, fakePaddleCheckout, KEYS_MADE, patchesOf } from './support/paid-server';
+import { patchesOf, subscribed } from './support/paid-server';
 
 // UC-73, changing the plan, against the suite's server that takes payments (support/environment.ts) and the fake
 // Paddle (support/fake-paddle.mjs). A User subscribes to Sync Plus, monthly, as in UC-72, and opens Account › Plans.
@@ -13,28 +10,6 @@ import { createVaultWithoutPlan, fakePaddleCheckout, KEYS_MADE, patchesOf } from
 // AF-04). Nothing depends on the day or hour: the renewal is a month from the payment, and the journeys read no date.
 
 test.use({ serviceWorkers: 'block' });
-
-/** A new account on the paid server, subscribed to Sync Plus, monthly, on Account › Plans: its paid transaction. */
-async function subscribed(page: Page, context: BrowserContext, request: APIRequestContext): Promise<string> {
-  const paid = await fakePaddleCheckout(context, request);
-  await createVaultWithoutPlan(page, `known.${randomUUID()}@example.com`);
-  const status = syncStatus(page);
-  await expect(status).toContainText('Syncing through this server needs an active subscription', KEYS_MADE);
-  await status.getByRole('link', { name: 'See plans' }).click();
-  await expect(page).toHaveURL(/\/account\/plans$/u);
-  const opened = context.waitForEvent('page');
-  await page.getByRole('button', { name: 'Subscribe to Sync Plus, monthly' }).click();
-  const checkout = await opened;
-  await checkout.getByRole('region', { name: "Paddle's checkout" }).getByRole('button', { name: 'Pay' }).click();
-  await expect(checkout.getByRole('status')).toHaveText(/^Payment received\./u);
-  await checkout.close();
-  await expect(page.getByText(/^Your plan: Sync Plus, monthly \(active\)\./u)).toBeVisible();
-  const [transactionId] = paid;
-  if (transactionId === undefined) {
-    throw new Error('No transaction was paid.');
-  }
-  return transactionId;
-}
 
 function confirmation(page: Page) {
   return page.getByRole('group', { name: 'Confirm the change' });
