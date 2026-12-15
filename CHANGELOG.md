@@ -997,6 +997,19 @@ png|svg|mmd` writes one on this computer: its source, or its image as the app ex
   content, written at build time from the app's components as static HTML that needs no JavaScript, linked to one
   another and from the sign-in and account screens; the terms, refund policy and privacy notice carry a note that the
   owner's full text replaces them. The plans' figures have one source in the core, tested against the requirements.
+- Subscribing to a plan (UC-72): on a server that takes payments, the sync status and Account › Plans say plainly
+  that syncing needs a plan, while the vault keeps working on the device, and Account › Plans offers Subscribe per plan
+  and period. It opens Paddle's checkout, in a new tab on the web and in the system's browser in the installed apps,
+  which open only an https address of a Paddle transaction; the card or Pix is entered there only. The app shows the
+  payment as waiting until the server announces the subscription or a read of it finds it active, then shows the plan
+  and resumes sync at once, so the changes refused for want of a plan go up. Closing the checkout or a failed payment
+  changes nothing, and a live plan or a grant shows instead of Subscribe. The web host serves the checkout page at
+  `/checkout`, Paddle's default payment link, under a policy of its own that alone admits Paddle.js.
+  `mosaic subscribe <plan> --period monthly|yearly [--json]` prints the checkout's address and opens it at a
+  terminal, refusing with exit 8 when a plan is live (`subscription-exists`); `mosaic subscription [--json]` shows
+  the subscription.
+- Moving the vault to a server that takes payments, from an account there without a plan, is refused before
+  anything is sent (`move-subscription-required`, exit 8 in the CLI).
 
 ### Changed
 
