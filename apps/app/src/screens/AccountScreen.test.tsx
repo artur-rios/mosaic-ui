@@ -112,6 +112,24 @@ describe('AccountScreen', () => {
     expect(detail('Renews')).toBe('January 1, 2027');
   });
 
+  it("given a plan the server's owner granted, when shown, then it says when it ends, or that it has none, and never renews", () => {
+    // Act
+    show(loaded({ plan: { plan: 'SyncPro', renewsAt: '2099-12-31T12:00:00+00:00', granted: true } }));
+
+    // Assert
+    expect(detail('Plan')).toBe('Sync Pro');
+    expect(detail("Granted by the server's owner")).toBe('Ends December 31, 2099');
+    expect(screen.queryByText('Renews', { selector: 'dt' })).toBeNull();
+  });
+
+  it("given a plan the server's owner granted with no end, when shown, then it says it has no end", () => {
+    // Act
+    show(loaded({ plan: { plan: 'Sync', renewsAt: null, granted: true } }));
+
+    // Assert
+    expect(detail("Granted by the server's owner")).toBe('No end');
+  });
+
   it('given a server with payments and no subscription, when shown, then says there is no plan yet', () => {
     // Act
     show(loaded({ plan: { plan: null, renewsAt: null } }));

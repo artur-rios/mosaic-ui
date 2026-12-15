@@ -66,6 +66,15 @@ const STATUS_TEXT: Readonly<Record<SubscriptionView['status'], string>> = {
 /** The account's live plan (UC-72 step 5, AF-04): nothing to subscribe to. */
 function CurrentPlan({ subscription }: { subscription: SubscriptionView }) {
   const endsAt = subscription.currentPeriodEndsAt === null ? null : new Date(subscription.currentPeriodEndsAt);
+  if (subscription.source === 'Grant') {
+    // A grant (UC-77): the server's owner gave it, so it never renews; it ends on its day, or never.
+    return (
+      <p>
+        Your plan: {PLAN_LABELS[subscription.plan]}, granted by the server&apos;s owner.
+        {endsAt === null || Number.isNaN(endsAt.getTime()) ? ' No end.' : ` Ends on ${endsAt.toLocaleDateString()}.`}
+      </p>
+    );
+  }
   return (
     <p>
       Your plan: {choiceText(subscription.plan, subscription.period)} ({STATUS_TEXT[subscription.status]}).

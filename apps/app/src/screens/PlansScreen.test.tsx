@@ -274,6 +274,26 @@ describe('PlansScreen', () => {
       expect(screen.queryByText(/needs a plan/u)).toBeNull();
     });
 
+    it("given a grant, when shown, then it says the server's owner granted it and when it ends, and offers no Subscribe", () => {
+      // Arrange
+      const grant = {
+        ...ACTIVE,
+        source: 'Grant' as const,
+        plan: 'SyncPro' as const,
+        period: null,
+        currentPeriodEndsAt: null,
+      };
+
+      // Act
+      showWith(billingOf({ status: { state: 'loaded', paymentsEnabled: true, subscription: grant }, live: true }));
+
+      // Assert
+      expect(screen.getByText("Your plan: Sync Pro, granted by the server's owner. No end.")).toBeTruthy();
+      expect(screen.queryByText(/Renews/u)).toBeNull();
+      expect(screen.queryByRole('button', { name: /^Subscribe to / })).toBeNull();
+      expect(screen.queryByRole('button', { name: /billing/iu })).toBeNull();
+    });
+
     it('given a checkout starting, when shown, then the Subscribe buttons wait', () => {
       // Act
       showWith(billingOf({ starting: { plan: 'Sync', period: 'Monthly' } }));

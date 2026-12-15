@@ -94,7 +94,15 @@ export function formatAccount(report: AccountReport): string {
   // A server without payments has no plans (FR-BL-14).
   if (report.plan !== null) {
     const plan = report.plan.plan === null ? 'no plan yet' : PLAN_LABELS[report.plan.plan];
-    lines.push(`Plan:     ${plan}${report.plan.renewsAt === null ? '' : `, renews ${day(report.plan.renewsAt)}`}`);
+    const { renewsAt } = report.plan;
+    // A grant never renews (UC-77): it ends on its day, or has no end.
+    const when =
+      report.plan.granted === true
+        ? `, granted by the server's owner, ${renewsAt === null ? 'no end' : `ends ${day(renewsAt)}`}`
+        : renewsAt === null
+          ? ''
+          : `, renews ${day(renewsAt)}`;
+    lines.push(`Plan:     ${plan}${when}`);
   }
   const { storedBytes, quotaBytes } = report.storage;
   lines.push(

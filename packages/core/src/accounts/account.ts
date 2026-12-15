@@ -12,6 +12,8 @@ export interface AccountPlan {
   plan: PlanName | null;
   /** When the plan renews or ends; null without a plan, or for a grant with no end. */
   renewsAt: string | null;
+  /** Present when the server's owner granted the plan (UC-77): it ends at `renewsAt`, and never renews. */
+  granted?: true;
 }
 
 /** What the account stores on the server, against its quota, and the largest item it may upload. */
@@ -79,7 +81,11 @@ function planOf(json: unknown): AccountPlan | null {
   if (name !== null && !PLAN_NAMES.includes(name as PlanName)) {
     throw new TypeError('The answer names an unknown plan.');
   }
-  return { plan: name as PlanName | null, renewsAt: optionalText(plan, 'renewsAt') };
+  return {
+    plan: name as PlanName | null,
+    renewsAt: optionalText(plan, 'renewsAt'),
+    ...(plan.granted === true ? { granted: true as const } : {}),
+  };
 }
 
 function detailsOf(data: Record<string, unknown>): AccountDetails {
