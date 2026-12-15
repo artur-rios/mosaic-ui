@@ -5,6 +5,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import {
   AccountsClient,
   BillingClient,
+  GrantsClient,
   checkMosaicServer,
   createRecordStore,
   directFeedSource,
@@ -79,6 +80,9 @@ export type CliBilling = Pick<
   BillingClient,
   'read' | 'startCheckout' | 'previewChange' | 'changePlan' | 'keepPlan' | 'openPortal'
 >;
+
+/** The owner's grants (UC-77): granting a plan to an account, and removing it. */
+export type CliGrants = Pick<GrantsClient, 'grant' | 'removeGrant'>;
 
 /** The server's session endpoints the CLI renews its device session with (UC-05). */
 export type SessionAccounts = Pick<AccountsClient, 'renewSession'>;
@@ -156,6 +160,8 @@ export interface Services {
    * from `session`; null when there is no server.
    */
   readonly billing: ((session: SessionTokens) => CliBilling) | null;
+  /** The owner's grants (UC-77), with the access token taken from `session`; null when there is no server. */
+  readonly grants: ((session: SessionTokens) => CliGrants) | null;
   /**
    * Opens an address in the system's browser (`xdg-open`, or Windows' URL handler), without waiting for it: Paddle's
    * checkout (UC-72 step 3). Answers whether a browser could be started.
@@ -308,6 +314,7 @@ export function createNodeServices(options: NodeServicesOptions): Services {
         ? null
         : () => new ServerOfferClient(new ServerClient({ baseUrl: serverUrl, fetch: options.fetch })),
     billing: serverUrl === null ? null : (session) => new BillingClient(authenticated(serverUrl, session)),
+    grants: serverUrl === null ? null : (session) => new GrantsClient(authenticated(serverUrl, session)),
     openUrl: (url) => openInBrowser(url, options.platform),
     signedIn: serverUrl === null ? null : (session) => new AccountsClient(authenticated(serverUrl, session)),
     vaultRemote: serverUrl === null ? null : (session) => new ServerRemote(authenticated(serverUrl, session)),

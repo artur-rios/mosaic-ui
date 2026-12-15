@@ -17,6 +17,9 @@ export const COMMAND_DOCS: Readonly<Record<string, CommandDoc>> = {
     read: true,
   },
   'account close': { json: '{"closed"}' },
+  'admin grant': {
+    json: '{"server","email","granted":true,"plan","endsAt","replaced","subscription"}, or with --remove {"server","email","removed":true,"vaultDeletesAt","subscription"}',
+  },
   'drawing rename': { json: '{"kind","from","to","moved":[{"from","to"}],"updated":[…],"links","synced"}' },
   'drawing move': { json: '{"kind","from","to","moved":[{"from","to"}],"updated":[…],"links","synced"}' },
   'attachment rename': { json: '{"kind","from","to","moved":[{"from","to"}],"updated":[…],"links","synced"}' },
@@ -93,7 +96,7 @@ export const COMMAND_DOCS: Readonly<Record<string, CommandDoc>> = {
   'folder delete': { json: '{"kind","path","trashedAt","files":[…],"folders":[…],"unpinned","synced"}' },
   'folder move': { json: '{"kind","from","to","moved":[{"from","to"}],"updated":[…],"links","synced"}' },
   'folder rename': { json: '{"kind","from","to","moved":[{"from","to"}],"updated":[…],"links","synced"}' },
-  'forgot-password': { json: '{"requested"}' },
+  'forgot-password': { json: '{"requested","owner"?}' },
   'history device': {
     json: '{"device":{"id","name","agent","removed","current"},"entries":[{"id","item","device","at","action","undoing","changes":[…],"comment","undoes","undoneBy"}],"more"}',
     read: true,
@@ -388,6 +391,7 @@ export const COMMAND_DOCS: Readonly<Record<string, CommandDoc>> = {
 export const MORE_EXAMPLES: Readonly<Record<string, readonly string[]>> = {
   '': ['mosaic init', 'mosaic today --json', 'mosaic task list --project home', 'mosaic help issue comment'],
   about: ['mosaic about', 'mosaic about --json'],
+  admin: ['mosaic admin grant grace@example.com --plan sync-plus --until 2099-12-31'],
   attachment: ['mosaic attachment delete Attachments/scan.png', 'mosaic attachment move Attachments/scan.png Archive'],
   device: ['mosaic device list', 'mosaic device add --kind agent --project <projectId>'],
   diagram: ['mosaic diagram list Work/Plan', 'mosaic diagram export Work/Plan --number 2 --format png'],

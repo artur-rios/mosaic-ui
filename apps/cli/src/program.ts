@@ -24,6 +24,7 @@ import {
   type ChangePlanOptions,
 } from './commands/subscribe';
 import { closeAccount, formatCloseAccount, type CloseAccountOptions } from './commands/close-account';
+import { adminGrant, formatAdminGrant, type GrantOptions } from './commands/admin';
 import {
   forgotPassword,
   formatForgotPassword,
@@ -450,6 +451,10 @@ export function createProgram(services: Services, output: Output, streams: Strea
       '--invitation-code <code>',
       "with --google: your invitation's code, to register where Mosaic is invite-only",
     )
+    .option(
+      '--owner',
+      "sign in as the server's owner, the Scope Admin of its Heimdall scope, to grant plans; never with --google",
+    )
     .addHelpText(
       'after',
       [
@@ -463,6 +468,7 @@ export function createProgram(services: Services, output: Output, streams: Strea
         'Examples:',
         '  mosaic sign-in --email ada@example.com',
         '  mosaic sign-in --google',
+        '  mosaic sign-in --owner --email owner@example.com',
         '  printf %s "$PASSWORD" | mosaic sign-in --json --no-input --email ada@example.com --password-stdin',
         '  mosaic sign-in --code 123456 --json',
         '  mosaic sign-in --resend-code',
@@ -738,11 +744,61 @@ export function createProgram(services: Services, output: Output, streams: Strea
       output.result(report, formatRegister);
     });
 
+  const adminCommand = program
+    .command('admin')
+    .description("the server's owner's commands: signed in with `mosaic sign-in --owner`");
+
+  adminCommand
+    .command('grant')
+    .description(
+      "as the server's owner, grant the account an email names a plan for free, until a day or with no end, or --remove its grant; asks for the owner's password every time",
+    )
+    .argument('<email>', 'the email the account signs in with')
+    .option('--plan <plan>', 'sync, sync-plus or sync-pro, as `mosaic plans` lists them')
+    .option('--until <day>', 'the last day of the grant, such as 2099-12-31; without it the grant has no end')
+    .option('--remove', "remove the account's grant instead: it ends now, and the server keeps the vault for a while")
+    .option(
+      '--password-stdin',
+      "read the owner's password from standard input; without it the password is asked at a terminal, without echo",
+    )
+    .option('--code <code>', "the code from the owner's authenticator app or email, when the identity asks for one")
+    .option('--recovery-code <code>', 'one of the recovery codes, instead of --code')
+    .addHelpText(
+      'after',
+      [
+        '',
+        'Sign in as the owner first: `mosaic sign-in --owner --email <owner email>`. The server checks the password with',
+        'Heimdall on every grant, and keeps nothing; the device session alone grants nothing.',
+        '',
+        'Examples:',
+        '  mosaic admin grant grace@example.com --plan sync-plus --until 2099-12-31',
+        '  mosaic admin grant grace@example.com --plan sync-pro',
+        '  mosaic admin grant grace@example.com --remove',
+        '  printf %s "$PASSWORD" | mosaic admin grant grace@example.com --plan sync --json --no-input --password-stdin',
+      ].join('\n'),
+    )
+    .action(async (email: string, options: Omit<GrantOptions, 'input'>) => {
+      const { input } = program.opts<{ input: boolean }>();
+      const report = await adminGrant(services, email, { ...options, input }, (code, message) => {
+        output.warning(code, message);
+      });
+      output.result(report, formatAdminGrant);
+    });
+
   program
     .command('forgot-password')
     .description('email yourself a link to reset a forgotten password; the answer is the same for any address')
     .option('--email <email>', 'the email you sign in with; asked when omitted at a terminal')
-    .addHelpText('after', ['', 'Examples:', '  mosaic forgot-password --email ada@example.com'].join('\n'))
+    .option('--owner', "as the server's owner: Heimdall emails a link to its own reset page")
+    .addHelpText(
+      'after',
+      [
+        '',
+        'Examples:',
+        '  mosaic forgot-password --email ada@example.com',
+        '  mosaic forgot-password --owner --email owner@example.com',
+      ].join('\n'),
+    )
     .action(async (options: Omit<ForgotPasswordOptions, 'input'>) => {
       const { input } = program.opts<{ input: boolean }>();
       output.result(await forgotPassword(services, { ...options, input }), formatForgotPassword);

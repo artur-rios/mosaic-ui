@@ -193,6 +193,19 @@ const CODE_EXIT: Readonly<Record<string, number>> = {
   'plan-change-unavailable': EXIT_CODES.remoteUnreachable,
   // Managing billing (UC-74): Paddle out of reach; an account without a paid subscription is no-paid-subscription.
   'portal-unavailable': EXIT_CODES.remoteUnreachable,
+  // Granting a plan (UC-77): the server's refusals, with Heimdall or the server out of reach. credentials-wrong,
+  // agent-device-refused, plan-invalid, payments-disabled and paddle-unavailable are mapped above; challenge-expired
+  // too, as signing in again (7), which for a grant means sending the password again.
+  'not-owner': EXIT_CODES.remoteRefused,
+  'code-wrong': EXIT_CODES.remoteRefused,
+  'account-not-found': EXIT_CODES.remoteRefused,
+  'email-ambiguous': EXIT_CODES.remoteRefused,
+  'paid-subscription-live': EXIT_CODES.remoteRefused,
+  'no-grant': EXIT_CODES.remoteRefused,
+  'grant-end-past': EXIT_CODES.usage,
+  'email-invalid': EXIT_CODES.usage,
+  'reauthentication-invalid': EXIT_CODES.usage,
+  'grant-unavailable': EXIT_CODES.remoteUnreachable,
   'content-key-unavailable': EXIT_CODES.remoteRefused,
   'name-invalid': EXIT_CODES.usage,
   'folder-name-invalid': EXIT_CODES.usage,
