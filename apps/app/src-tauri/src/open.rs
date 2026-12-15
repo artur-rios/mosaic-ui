@@ -51,3 +51,27 @@ pub fn open_checkout<R: Runtime>(app: AppHandle<R>, url: String) -> Result<(), O
         .open_url(checkout, None::<&str>)
         .map_err(|_| OpenError::Failed)
 }
+
+/// `open_portal`: opens Paddle's customer portal in the system's browser (UC-74 step 1), on every platform. The page
+/// passes a link the server answered; crates/mosaic-open opens only an https link on Paddle's portal hosts, and refuses
+/// any other (`invalid-url`). The link is never logged. A failure is answered as its code only.
+#[tauri::command]
+pub fn open_portal<R: Runtime>(app: AppHandle<R>, url: String) -> Result<(), OpenError> {
+    use tauri_plugin_opener::OpenerExt;
+    let portal = mosaic_open::paddle::portal_url(&url)?;
+    app.opener()
+        .open_url(portal, None::<&str>)
+        .map_err(|_| OpenError::Failed)
+}
+
+/// `open_buyer_support`: opens Paddle's buyer support site in the system's browser (UC-74 AF-02), where a refund is asked
+/// of Paddle, on every platform. crates/mosaic-open opens only https://paddle.net, and refuses any other address
+/// (`invalid-url`).
+#[tauri::command]
+pub fn open_buyer_support<R: Runtime>(app: AppHandle<R>, url: String) -> Result<(), OpenError> {
+    use tauri_plugin_opener::OpenerExt;
+    let support = mosaic_open::paddle::buyer_support_url(&url)?;
+    app.opener()
+        .open_url(support, None::<&str>)
+        .map_err(|_| OpenError::Failed)
+}

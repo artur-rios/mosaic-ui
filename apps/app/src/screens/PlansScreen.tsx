@@ -3,12 +3,15 @@ import {
   formatByteSize,
   formatBytes,
   formatCharge,
+  PADDLE_BUYER_SUPPORT_URL,
   PLAN_LABELS,
   planChangeRefusalText,
+  refundWindowEnd,
   type BillingPeriod,
   type PlanChangePreview,
   type PlanChangeRefusal,
   type PlanName,
+  type PortalLink,
   type ServerOffer,
   type SubscriptionView,
 } from '@mosaic/core';
@@ -303,12 +306,144 @@ function ChangePlan({
   );
 }
 
+/** Why Paddle's customer portal did not open, by the error's code (UC-74). */
+const PORTAL_FAILURES: Readonly<Record<string, string>> = {
+  'portal-unavailable': "Paddle's customer portal cannot be opened now: Paddle cannot be reached. Try again later.",
+  'portal-not-opened': "Paddle's customer portal could not be opened on this device.",
+  'too-many-attempts': 'The portal was opened too many times. Wait a while and try again.',
+  'remote-unavailable': 'The server cannot be reached. Try again when it is back.',
+  'remote-timeout': 'The server cannot be reached. Try again when it is back.',
+  'no-paid-subscription': 'This account has no paid subscription to manage.',
+  'payments-disabled': 'This server takes no payments, so there is no billing to manage.',
+  'agent-device-refused': 'An agent device cannot manage billing. Use a full device.',
+};
+
+/** The pages of the portal offered, and their buttons' names. */
+const PORTAL_PAGES: readonly { link: PortalLink; name: string }[] = [
+  { link: 'overview', name: 'Manage billing' },
+  { link: 'updatePaymentMethod', name: 'Update the payment method' },
+  { link: 'cancel', name: 'Cancel the subscription' },
+];
+
+/**
+ * Asking for a refund within 14 days of the first payment (UC-74 AF-02): of Paddle, the merchant of record, through its
+ * receipt or paddle.net, as the refund policy says. It says a refund can be asked for, never that one is given.
+ */
+function AskForRefund({ until, billing }: { until: Date; billing: StoreApi<BillingState> }) {
+  const opensBuyerSupport = useStore(billing, (state) => state.opensBuyerSupport);
+  const openBuyerSupport = useStore(billing, (state) => state.openBuyerSupport);
+  return (
+    <section aria-labelledby="refund-heading">
+      <h4 id="refund-heading">Ask for a refund</h4>
+      <p>
+        Within 14 days of the first payment, until {until.toLocaleDateString()}, you can ask for a refund. Paddle sells
+        the plans as the merchant of record, so you ask Paddle: through the link in the receipt Paddle emailed you, or
+        at{' '}
+        <a
+          href={PADDLE_BUYER_SUPPORT_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={(event) => {
+            // The installed apps open it in the system's browser, the shell checking it is paddle.net.
+            if (opensBuyerSupport) {
+              event.preventDefault();
+              void openBuyerSupport();
+            }
+          }}
+        >
+          paddle.net
+        </a>
+        . Once the first payment is refunded, the subscription ends. See the{' '}
+        <Link to={REFUND_POLICY_PATH}>refund policy</Link>.
+      </p>
+    </section>
+  );
+}
+
+/**
+ * Managing billing in Paddle's customer portal (UC-74): its overview, the payment method and cancelling, each from a
+ * session the server asks Paddle for at the click (step 1); a past-due or Pix subscription pointed to the payment
+ * method; and asking for a refund while the first payment is within 14 days (AF-02).
+ */
+function ManageBilling({
+  subscription,
+  billing,
+  now,
+}: {
+  subscription: SubscriptionView;
+  billing: StoreApi<BillingState>;
+  now: () => number;
+}) {
+  const opening = useStore(billing, (state) => state.portalOpening);
+  const portalError = useStore(billing, (state) => state.portalError);
+  const fellBack = useStore(billing, (state) => state.portalFellBack);
+  const missing = useStore(billing, (state) => state.portalMissing);
+  const firstPaidAt = useStore(billing, (state) => state.firstPaidAt);
+  const openPortal = useStore(billing, (state) => state.openPortal);
+
+  const refundUntil = refundWindowEnd({ paymentsEnabled: true, subscription, firstPaidAt });
+  const pages = PORTAL_PAGES.filter(
+    ({ link }) => !missing.includes(link) && !(link === 'cancel' && subscription.status === 'Cancelled'),
+  );
+  return (
+    <section aria-labelledby="billing-heading">
+      <h3 id="billing-heading">Billing</h3>
+      <p>
+        The payment method, the invoices and cancelling are in Paddle&apos;s customer portal, which opens apart from
+        Mosaic.
+      </p>
+      {subscription.status === 'PastDue' ? (
+        <p>Paddle is retrying a payment. Update the payment method so it goes through.</p>
+      ) : null}
+      {subscription.paysWithPix && subscription.scheduledChange !== null ? (
+        <p>
+          At the renewal, Paddle asks you to authorize the new amount with Pix: update the payment method then, or the
+          subscription shows as past due.
+        </p>
+      ) : null}
+      {opening === null ? null : <p role="status">Opening Paddle&apos;s customer portal…</p>}
+      {fellBack ? <p role="status">Paddle offered no direct link: choose it in the portal.</p> : null}
+      {portalError === null ? null : (
+        <p role="alert">
+          {PORTAL_FAILURES[portalError] ?? "Paddle's customer portal could not be opened. Try again later."}
+        </p>
+      )}
+      <ul className="subscribe-choices">
+        {pages.map(({ link, name }) => (
+          <li key={link}>
+            <button
+              type="button"
+              disabled={opening !== null}
+              onClick={() => {
+                void openPortal(link);
+              }}
+            >
+              {name}
+            </button>
+          </li>
+        ))}
+      </ul>
+      {refundUntil !== null && now() < refundUntil.getTime() ? (
+        <AskForRefund until={refundUntil} billing={billing} />
+      ) : null}
+    </section>
+  );
+}
+
 /**
  * Subscribing (UC-72): that syncing needs a plan, a Subscribe per plan and period (step 1), the payment pending once the
  * checkout opened (step 4) and why one did not open; or, with a plan, the plan, no Subscribe (AF-04), and changing it
  * (UC-73).
  */
-function Subscribe({ offer, billing }: { offer: ServerOffer; billing: StoreApi<BillingState> }) {
+function Subscribe({
+  offer,
+  billing,
+  now,
+}: {
+  offer: ServerOffer;
+  billing: StoreApi<BillingState>;
+  now: () => number;
+}) {
   const status = useStore(billing, (state) => state.status);
   const live = useStore(billing, (state) => state.live);
   const pending = useStore(billing, (state) => state.pending);
@@ -324,6 +459,9 @@ function Subscribe({ offer, billing }: { offer: ServerOffer; billing: StoreApi<B
         <h2 id="subscription-heading">Your subscription</h2>
         <CurrentPlan subscription={subscription} />
         <ChangePlan offer={offer} subscription={subscription} billing={billing} />
+        {subscription.source === 'Paddle' ? (
+          <ManageBilling subscription={subscription} billing={billing} now={now} />
+        ) : null}
       </section>
     );
   }
@@ -375,7 +513,15 @@ function Subscribe({ offer, billing }: { offer: ServerOffer; billing: StoreApi<B
   );
 }
 
-function Offer({ offer, billing }: { offer: ServerOffer; billing: StoreApi<BillingState> | undefined }) {
+function Offer({
+  offer,
+  billing,
+  now,
+}: {
+  offer: ServerOffer;
+  billing: StoreApi<BillingState> | undefined;
+  now: () => number;
+}) {
   if (!offer.paymentsEnabled) {
     // A self-hosted server (AF-01, FR-BL-14): no plans, only what it holds every account to.
     return (
@@ -398,7 +544,7 @@ function Offer({ offer, billing }: { offer: ServerOffer; billing: StoreApi<Billi
         See the <Link to={PRICES_PATH}>prices</Link>, the <Link to={TERMS_PATH}>terms</Link> and the{' '}
         <Link to={REFUND_POLICY_PATH}>refund policy</Link>.
       </p>
-      {billing === undefined ? null : <Subscribe offer={offer} billing={billing} />}
+      {billing === undefined ? null : <Subscribe offer={offer} billing={billing} now={now} />}
     </>
   );
 }
@@ -407,17 +553,19 @@ function PlansBody({
   status,
   retry,
   billing,
+  now,
 }: {
   status: PlansStatus;
   retry: () => void;
   billing: StoreApi<BillingState> | undefined;
+  now: () => number;
 }) {
   switch (status.state) {
     case 'idle':
     case 'loading':
       return <p role="status">Loading the plans…</p>;
     case 'loaded':
-      return <Offer offer={status.offer} billing={billing} />;
+      return <Offer offer={status.offer} billing={billing} now={now} />;
     case 'failed':
       if (status.code === 'no-server') {
         return <p role="alert">This vault is not kept on a Mosaic server, so there are no plans to show.</p>;
@@ -436,9 +584,18 @@ function PlansBody({
 /**
  * The plans of the server the vault is kept through (UC-71), from the account screen: with payments, the plans with
  * their storage, largest item and prices (step 3); without, no plans and the server's limits (AF-01); unreachable, that
- * they cannot be shown now (AF-02). With the account's subscription, subscribing to a plan (UC-72).
+ * they cannot be shown now (AF-02). With the account's subscription, subscribing to a plan (UC-72), changing it (UC-73)
+ * and managing its billing in Paddle's portal (UC-74). `now` is the clock the refund window is read on.
  */
-export function PlansScreen({ store, billing }: { store: StoreApi<PlansState>; billing?: StoreApi<BillingState> }) {
+export function PlansScreen({
+  store,
+  billing,
+  now = Date.now,
+}: {
+  store: StoreApi<PlansState>;
+  billing?: StoreApi<BillingState>;
+  now?: () => number;
+}) {
   const status = useStore(store, (state) => state.status);
   const load = useStore(store, (state) => state.load);
   const loadBilling = billing?.getState().load;
@@ -453,6 +610,7 @@ export function PlansScreen({ store, billing }: { store: StoreApi<PlansState>; b
       <h1 id="plans-heading">Plans</h1>
       <PlansBody
         billing={billing}
+        now={now}
         status={status}
         retry={() => {
           void load();

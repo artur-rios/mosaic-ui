@@ -59,6 +59,8 @@ pub fn run() {
             dropbox::dropbox_authorize,
             open::open_vault_file,
             open::open_checkout,
+            open::open_portal,
+            open::open_buyer_support,
             vault_folder::vault_folder,
             vault_folder::choose_vault_folder,
             vault_folder::forget_vault_folder,

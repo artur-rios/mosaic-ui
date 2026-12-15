@@ -96,8 +96,10 @@ export function createWebPlatform(options: WebPlatformOptions): PlatformAdapters
     openVaultFile: downloadVaultFile,
     // An image the app made downloads (UC-27 step 2): a page cannot ask where to save it.
     saveFile: downloadFile,
-    // Paddle's checkout opens in a tab of its own (UC-72 step 3).
-    ...(options.checkout === undefined ? {} : { checkout: webCheckoutOpener(options.checkout) }),
+    // Paddle's checkout opens in a tab of its own (UC-72 step 3), and so does its customer portal (UC-74 step 1).
+    ...(options.checkout === undefined
+      ? {}
+      : { checkout: webCheckoutOpener(options.checkout), portal: webCheckoutOpener(options.checkout) }),
     ...(options.dropbox === undefined
       ? {}
       : { dropboxAuthorization: { kind: 'redirect' as const, ...options.dropbox } }),

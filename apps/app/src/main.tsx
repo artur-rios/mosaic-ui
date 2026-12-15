@@ -111,6 +111,21 @@ const services = createAppServices({ version, buildConfig, keeping, platform, us
 // cannot be used leaves it locked: its screens say so.
 await services.openDeviceVault?.().catch(() => undefined);
 
+/** Calls `handler` when the app comes back into view: the window's focus, or the page made visible again. */
+function whenInView(handler: () => void): () => void {
+  const visible = () => {
+    if (document.visibilityState === 'visible') {
+      handler();
+    }
+  };
+  document.addEventListener('visibilitychange', visible);
+  window.addEventListener('focus', handler);
+  return () => {
+    document.removeEventListener('visibilitychange', visible);
+    window.removeEventListener('focus', handler);
+  };
+}
+
 const context = createAppContext(services, {
   storage: localStorage,
   systemPrefersDark: darkScheme.matches,
@@ -124,26 +139,12 @@ const context = createAppContext(services, {
       window.removeEventListener('online', handler);
     };
   },
+  // The subscription is read again when the app comes back into view after Paddle's customer portal (UC-74).
+  onReturn: whenInView,
   // The installed apps compare their vault folder with the index when they come back to the foreground (UC-17): another
   // app may have changed it meanwhile. Android's resume makes the page visible again. The browser's vault no other app
   // reaches.
-  ...(platform.kind === 'web'
-    ? {}
-    : {
-        onForeground: (handler: () => void) => {
-          const visible = () => {
-            if (document.visibilityState === 'visible') {
-              handler();
-            }
-          };
-          document.addEventListener('visibilitychange', visible);
-          window.addEventListener('focus', handler);
-          return () => {
-            document.removeEventListener('visibilitychange', visible);
-            window.removeEventListener('focus', handler);
-          };
-        },
-      }),
+  ...(platform.kind === 'web' ? {} : { onForeground: whenInView }),
 });
 // Back from Dropbox's page to go on with a move, or to follow one (UC-57): the move goes on to Dropbox, or this device
 // follows the vault there. Connecting again needs nothing more: the settings read the tokens kept.

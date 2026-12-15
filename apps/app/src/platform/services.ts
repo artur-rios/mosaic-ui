@@ -184,6 +184,15 @@ export interface PlatformAdapters {
    * Absent where no checkout can be opened.
    */
   checkout?: CheckoutOpener;
+  /**
+   * Opens Paddle's customer portal (UC-74 step 1), as a checkout opens. Absent where none can be opened.
+   */
+  portal?: CheckoutOpener;
+  /**
+   * Opens Paddle's buyer support site, where a refund is asked (UC-74 AF-02), answering whether it opened: the installed
+   * apps' system browser. Absent on the web, where it is a plain link.
+   */
+  buyerSupport?: () => Promise<boolean>;
 }
 
 /**
@@ -243,6 +252,10 @@ export interface AppServices {
   readonly billing: (() => BillingClient) | null;
   /** Prepares where Paddle's checkout shows (UC-72 step 3); null where the platform opens none. */
   readonly openCheckout: CheckoutOpener | null;
+  /** Prepares where Paddle's customer portal shows (UC-74 step 1); null where the platform opens none. */
+  readonly openPortal: CheckoutOpener | null;
+  /** Opens Paddle's buyer support site (UC-74 AF-02); null where it is a plain link, as on the web. */
+  readonly openBuyerSupport: (() => Promise<boolean>) | null;
   /**
    * How this platform obtains a Google ID token (UC-03); null without a server, or when the build names no Google
    * client for this platform: Google sign-in is then not offered.
@@ -1173,6 +1186,8 @@ export function createAppServices({
     serverOffer: serverUrl === null ? null : () => new ServerOfferClient(serverClient(serverUrl)),
     billing: serverUrl === null ? null : () => new BillingClient(serverClient(serverUrl)),
     openCheckout: platform.checkout ?? null,
+    openPortal: platform.portal ?? null,
+    openBuyerSupport: platform.buyerSupport ?? null,
     googleIdentity:
       serverUrl === null
         ? null

@@ -1075,6 +1075,68 @@ describe('createAppContext: managing devices (UC-14)', () => {
     expect(context.stores.billing.getState().status).toEqual({ state: 'idle' });
   });
 
+  it("given Paddle's customer portal opened, when the app comes back into view, then the subscription is read again until sign-out (UC-74)", async () => {
+    // Arrange
+    const connection = new FakeLiveConnection();
+    const base = createAppServices({
+      version: '0.1.0',
+      buildConfig: BUILD,
+      platform: memoryPlatform(),
+      liveConnection: () => connection,
+    });
+    await (await base.deviceSessions()).save(LIVE_SESSION);
+    const read = vi.fn(() => Promise.resolve({ paymentsEnabled: true, subscription: null, firstPaidAt: null }));
+    const openPortal = vi.fn(() =>
+      Promise.resolve({
+        overview: 'https://customer-portal.paddle.com/cpl_1',
+        cancel: null,
+        updatePaymentMethod: null,
+      }),
+    );
+    const billing = { read, startCheckout: vi.fn(), openPortal } as unknown as BillingClient;
+    const shown: string[] = [];
+    const returns = new Set<() => void>();
+    const context = createAppContext(
+      {
+        ...base,
+        billing: () => billing,
+        openPortal: () => ({
+          show: (url) => {
+            shown.push(url);
+            return Promise.resolve();
+          },
+          cancel: () => undefined,
+        }),
+      },
+      {
+        storage,
+        systemPrefersDark: false,
+        onReturn: (handler) => {
+          returns.add(handler);
+          return () => returns.delete(handler);
+        },
+      },
+    );
+    await vi.waitFor(() => {
+      expect(read).toHaveBeenCalled();
+    });
+    await context.stores.billing.getState().openPortal('overview');
+    read.mockClear();
+
+    // Act
+    for (const handler of returns) {
+      handler();
+    }
+
+    // Assert
+    expect(shown).toEqual(['https://customer-portal.paddle.com/cpl_1']);
+    await vi.waitFor(() => {
+      expect(read).toHaveBeenCalledOnce();
+    });
+    context.stores.session.getState().signedOut();
+    expect(returns.size).toBe(0);
+  });
+
   it('given the device connected live, when the hub says another device removed it, then the app asks to sign in again saying so (step 5)', async () => {
     // Arrange
     const connection = new FakeLiveConnection();

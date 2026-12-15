@@ -17,6 +17,7 @@ import { TauriNotifier, TauriReminderScheduler, type NotificationPlugin } from '
 import { TauriSecureStorage } from './tauri-secure-storage';
 import { openTauriSqlExecutor } from './tauri-sql-executor';
 import { tauriCheckoutOpener } from './tauri-checkout';
+import { tauriBuyerSupport, tauriPortalOpener } from './tauri-portal';
 
 /** What the Tauri implementations reach the shell through: the plugins' functions (tauri-modules.ts). */
 export interface TauriModules {
@@ -248,6 +249,9 @@ export function createTauriPlatform(kind: 'desktop' | 'android', tauri: TauriMod
     },
     // Paddle's checkout opens in the system's browser (UC-72 step 3), the shell checking its address.
     checkout: tauriCheckoutOpener(tauri.invoke),
+    // Paddle's customer portal and its buyer support site open there too (UC-74), the shell checking their hosts.
+    portal: tauriPortalOpener(tauri.invoke),
+    buyerSupport: tauriBuyerSupport(tauri.invoke),
     // Android's updates come from where it was installed from.
     ...(kind === 'desktop' ? { updater: tauri.updater } : {}),
   };
