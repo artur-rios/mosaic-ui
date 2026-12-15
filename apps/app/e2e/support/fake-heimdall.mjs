@@ -31,6 +31,13 @@
 // The journeys read the last link mailed to an address at GET /mailbox?email=…, which stands for their inbox and
 // is not Heimdall's. Each token sets one new password; an unknown or used one is refused with Heimdall's messages.
 // heimdall-down@ and busy@ answer the request as above.
+//
+// Heimdall's administrators sign in without a scope (UC-77): an address starting with owner. is the Scope Admin of
+// Mosaic's scope, the server's owner, and one starting with other-owner. a Scope Admin of another scope, each with the
+// password `correct horse battery`; any other address is refused as an administrator. An owner. address is also a
+// User of the scope, another identity with the same address and password, as the journeys' User whose email is the
+// owner's. An administrator's password recovery, without a scope, mails nothing the journeys read: Heimdall sends
+// administrators to its own reset page.
 import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign, verify as verifySignature } from 'node:crypto';
 import { createServer } from 'node:http';
 import { Buffer } from 'node:buffer';
@@ -59,6 +66,8 @@ const RECOVERY_CODE = 'RECO-VERY-CODE-2468';
 const people = new Map([
   ['taken@example.com', { password: KNOWN_PASSWORD, personId: randomUUID(), twoFactor: false, name: KNOWN_NAME }],
 ]);
+/** email → { password, personId, scopeIds }: Heimdall's administrators (owner., other-owner.). */
+const admins = new Map();
 const usedCodes = new Set();
 /** challenge token → personId, until the challenge is answered. */
 const challenges = new Map();
@@ -73,9 +82,10 @@ const resetTokens = new Map();
 /** email → the last reset link mailed to it: the journeys' inbox. */
 const mailbox = new Map();
 
-/** The person behind an address: one that registered, or one the address names (known., two-factor.). */
+/** The person behind an address: one that registered, or one the address names (known., two-factor., owner.). */
 function person(email) {
-  if (!people.has(email) && (email.startsWith('known.') || email.startsWith('two-factor.'))) {
+  const named = email.startsWith('known.') || email.startsWith('two-factor.') || email.startsWith('owner.');
+  if (!people.has(email) && named) {
     people.set(email, {
       password: KNOWN_PASSWORD,
       personId: randomUUID(),
@@ -86,15 +96,34 @@ function person(email) {
   return people.get(email);
 }
 
+/** The administrator behind an address: the owner of Mosaic's scope (owner.) or of another (other-owner.). */
+function admin(email) {
+  if (!admins.has(email) && (email.startsWith('owner.') || email.startsWith('other-owner.'))) {
+    admins.set(email, {
+      password: KNOWN_PASSWORD,
+      personId: randomUUID(),
+      scopeIds: email.startsWith('owner.') ? SCOPE_ID : randomUUID(),
+    });
+  }
+  return admins.get(email);
+}
+
+/** The administrator with this id, or undefined for a person of the scope. */
+function adminWithId(personId) {
+  return [...admins.values()].find((entry) => entry.personId === personId);
+}
+
 const base64url = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
 
 function token(personId) {
   const now = Math.floor(Date.now() / 1000);
   const header = base64url({ alg: 'ES256', kid, typ: 'JWT' });
+  const administrator = adminWithId(personId);
   const payload = base64url({
     id: personId,
-    role: '3',
-    scopeId: SCOPE_ID,
+    ...(administrator === undefined
+      ? { role: '3', scopeId: SCOPE_ID }
+      : { role: '2', ownedScopeIds: administrator.scopeIds }),
     name: 'E2E',
     iss: ISSUER,
     aud: AUDIENCE,
@@ -175,12 +204,14 @@ function signIn(body, response) {
     answer(response, 429, null, { errors: ['Too many requests.'], headers: { 'retry-after': '30' } });
     return;
   }
-  const someone = person(email);
-  if (body.scopeId !== SCOPE_ID || someone === undefined || someone.password !== body.password) {
+  // An administrator signs in without a scope (UC-77).
+  const someone = body.scopeId === undefined ? admin(email) : person(email);
+  const inScope = body.scopeId === undefined || body.scopeId === SCOPE_ID;
+  if (!inScope || someone === undefined || someone.password !== body.password) {
     answer(response, 401, null, { errors: ['Invalid credentials.'] });
     return;
   }
-  if (someone.twoFactor) {
+  if (someone.twoFactor === true) {
     const challengeToken = `challenge-${randomUUID()}`;
     challenges.set(challengeToken, someone.personId);
     answer(
@@ -300,6 +331,11 @@ function requestPasswordReset(body, response) {
     answer(response, 429, null, { errors: ['Too many requests.'], headers: { 'retry-after': '30' } });
     return;
   }
+  if (body.scopeId === undefined) {
+    // An administrator's recovery (UC-77): Heimdall mails a link to its own page, which no journey reads.
+    answer(response, 200, {}, { messages: ['If the email exists, a reset link has been sent.'] });
+    return;
+  }
   if (body.scopeId === SCOPE_ID && person(email) !== undefined) {
     const token = randomBytes(36).toString('base64url');
     resetTokens.set(token, { email, used: false });
@@ -372,6 +408,11 @@ function personRecord(id) {
   for (const [email, entry] of people) {
     if (entry.personId === id) {
       return { name: entry.name, email };
+    }
+  }
+  for (const [email, entry] of admins) {
+    if (entry.personId === id) {
+      return { name: 'Grace Hopper', email };
     }
   }
   return undefined;
