@@ -11,3 +11,10 @@ export const WEB_ORIGIN = `http://127.0.0.1:${WEB_PORT}`;
  */
 export const SECOND_PORT = 4181;
 export const SECOND_ORIGIN = `http://127.0.0.1:${SECOND_PORT}`;
+
+/**
+ * A server that takes payments (UC-72): its own mosaic-api, with payments on and the suite's fake Paddle, and the web
+ * app built for it, served on a loopback origin of its own with the checkout page. The journeys that subscribe use it.
+ */
+export const PAID_PORT = 4183;
+export const PAID_ORIGIN = `http://127.0.0.1:${PAID_PORT}`;

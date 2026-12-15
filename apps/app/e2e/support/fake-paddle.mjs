@@ -1,0 +1,179 @@
+// A stand-in for Paddle in the end-to-end suite (UC-72), run in its own container (support/environment.ts): the part
+// of Paddle Billing's API the paid mosaic-api calls, through MOSAIC_PADDLE_TEST_API_URL, which the server honours in
+// its E2E environment alone, and the payment a buyer makes in Paddle's checkout.
+//
+//   - Every API call needs the server's API key as its Bearer token (PADDLE_API_KEY); any other is refused with 403.
+//   - GET /event-types answers 200: the server's check that Paddle can be reached.
+//   - POST /transactions creates a draft transaction for the one price it names, keeping its custom data, and
+//     answers its checkout address as Paddle does: the default payment link (PADDLE_CHECKOUT_URL) with `_ptxn` set.
+//   - POST /subscriptions/{id}/cancel answers 200.
+//
+// The checkout (the journeys' fake Paddle.js) pays a transaction with POST /transactions/{id}/pay, which is not
+// Paddle's: Paddle then notifies the server as its notification destination does, signed with the destination's
+// secret (PADDLE_NOTIFICATION_SECRET) as `Paddle-Signature: ts=…;h1=…`, with transaction.completed and then
+// subscription.created, each carrying the transaction's custom data. A subscription's period runs a month from now.
+// GET /_e2e/transactions answers the transactions' request bodies, for the journeys to read what Mosaic sent.
+import { Buffer } from 'node:buffer';
+import { createHmac, randomBytes } from 'node:crypto';
+import { createServer, request as send } from 'node:http';
+import { env, stdout } from 'node:process';
+import { URL } from 'node:url';
+
+const API_KEY = env.PADDLE_API_KEY ?? '';
+const SECRET = env.PADDLE_NOTIFICATION_SECRET ?? '';
+const CHECKOUT_URL = env.PADDLE_CHECKOUT_URL ?? '';
+const NOTIFICATIONS_URL = env.PADDLE_NOTIFICATIONS_URL ?? '';
+
+const ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789';
+
+/** A Paddle identifier: the prefix and 26 lowercase letters and digits. */
+function newId(prefix) {
+  return `${prefix}_${[...randomBytes(26)].map((byte) => ALPHABET[byte % ALPHABET.length]).join('')}`;
+}
+
+/** Paddle's timestamps: RFC 3339 with microseconds. */
+function timestamp(date) {
+  return date.toISOString().replace(/\.(\d{3})Z$/u, '.$1000Z');
+}
+
+/** The transactions created, by id: their request bodies, and whether they were paid. */
+const transactions = new Map();
+
+function answer(response, status, body) {
+  response.writeHead(status, { 'content-type': 'application/json' });
+  response.end(body === undefined ? '' : JSON.stringify(body));
+}
+
+function readBody(request) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    request.on('data', (chunk) => chunks.push(chunk));
+    request.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    request.on('error', reject);
+  });
+}
+
+/** Posts `eventType` with `data` to the server, signed as Paddle signs a notification. */
+async function notify(eventType, data) {
+  const now = new Date();
+  const body = JSON.stringify({
+    event_id: newId('evt'),
+    event_type: eventType,
+    occurred_at: timestamp(now),
+    notification_id: newId('ntf'),
+    data,
+  });
+  const ts = String(Math.floor(now.getTime() / 1000));
+  const h1 = createHmac('sha256', SECRET).update(`${ts}:${body}`).digest('hex');
+  const status = await new Promise((resolve, reject) => {
+    const posted = send(
+      NOTIFICATIONS_URL,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'paddle-signature': `ts=${ts};h1=${h1}` },
+      },
+      (response) => {
+        response.resume();
+        response.on('end', () => resolve(response.statusCode ?? 0));
+      },
+    );
+    posted.on('error', reject);
+    posted.end(body);
+  });
+  if (status < 200 || status > 299) {
+    throw new Error(`The server answered ${String(status)} to ${eventType}`);
+  }
+}
+
+/** Pays `transaction`: Paddle completes it and creates its subscription, and notifies the server of both. */
+async function pay(id, transaction) {
+  const now = new Date();
+  const ends = new Date(now);
+  ends.setUTCMonth(ends.getUTCMonth() + 1);
+  const subscriptionId = newId('sub');
+  const price = transaction.body.items[0].price_id;
+  const customData = transaction.body.custom_data ?? null;
+  const period = { starts_at: timestamp(now), ends_at: timestamp(ends) };
+  await notify('transaction.completed', {
+    id,
+    status: 'completed',
+    subscription_id: subscriptionId,
+    customer_id: 'ctm_01hv6y1jedq4p1n0yqn5ba3ky4',
+    origin: 'web',
+    billed_at: timestamp(now),
+    billing_period: period,
+    items: [{ quantity: 1, price: { id: price } }],
+    payments: [{ status: 'captured', method_details: { type: 'card' } }],
+    custom_data: customData,
+  });
+  await notify('subscription.created', {
+    id: subscriptionId,
+    status: 'active',
+    customer_id: 'ctm_01hv6y1jedq4p1n0yqn5ba3ky4',
+    transaction_id: id,
+    first_billed_at: timestamp(now),
+    canceled_at: null,
+    paused_at: null,
+    current_billing_period: period,
+    scheduled_change: null,
+    items: [{ status: 'active', quantity: 1, price: { id: price } }],
+    custom_data: customData,
+  });
+}
+
+const server = createServer((request, response) => {
+  void (async () => {
+    const url = new URL(request.url ?? '/', 'http://paddle');
+    const paying = /^\/transactions\/(txn_[a-z0-9]{26})\/pay$/u.exec(url.pathname);
+    if (request.method === 'POST' && paying !== null) {
+      const transaction = transactions.get(paying[1]);
+      if (transaction === undefined || transaction.paid) {
+        answer(response, 404, { error: { code: 'not_found' } });
+        return;
+      }
+      transaction.paid = true;
+      await pay(paying[1], transaction);
+      answer(response, 200, { data: { id: paying[1], status: 'completed' } });
+      return;
+    }
+    if (request.method === 'GET' && url.pathname === '/_e2e/transactions') {
+      answer(response, 200, { data: [...transactions.values()].map((transaction) => transaction.body) });
+      return;
+    }
+    if (request.headers.authorization !== `Bearer ${API_KEY}`) {
+      answer(response, 403, { error: { type: 'request_error', code: 'forbidden' } });
+      return;
+    }
+    if (request.method === 'GET' && url.pathname === '/event-types') {
+      answer(response, 200, { data: [] });
+      return;
+    }
+    if (request.method === 'POST' && url.pathname === '/transactions') {
+      const body = JSON.parse(await readBody(request));
+      if (!Array.isArray(body.items) || body.items.length !== 1 || typeof body.items[0]?.price_id !== 'string') {
+        answer(response, 400, { error: { type: 'request_error', code: 'invalid_field' } });
+        return;
+      }
+      const id = newId('txn');
+      transactions.set(id, { body, paid: false });
+      const checkout = new URL(CHECKOUT_URL);
+      checkout.searchParams.set('_ptxn', id);
+      answer(response, 201, {
+        data: { id, status: 'draft', custom_data: body.custom_data ?? null, checkout: { url: checkout.toString() } },
+      });
+      return;
+    }
+    if (request.method === 'POST' && /^\/subscriptions\/sub_[a-z0-9]{26}\/cancel$/u.test(url.pathname)) {
+      answer(response, 200, { data: { status: 'canceled' } });
+      return;
+    }
+    answer(response, 404, { error: { type: 'request_error', code: 'not_found' } });
+  })().catch((error) => {
+    stdout.write(`fake Paddle failed: ${String(error)}\n`);
+    answer(response, 500, { error: { code: 'internal_error' } });
+  });
+});
+
+server.listen(8080, () => {
+  stdout.write('fake Paddle listening\n');
+});
