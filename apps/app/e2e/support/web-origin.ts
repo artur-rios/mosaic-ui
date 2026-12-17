@@ -13,8 +13,15 @@ export const SECOND_PORT = 4181;
 export const SECOND_ORIGIN = `http://127.0.0.1:${SECOND_PORT}`;
 
 /**
- * A server that takes payments (UC-72): its own mosaic-api, with payments on and the suite's fake Paddle, and the web
- * app built for it, served on a loopback origin of its own with the checkout page. The journeys that subscribe use it.
+ * A server that takes payments (UC-72): its own mosaic-api, with payments on and the suite's fake Moneta, and the web
+ * app built for it, served on a loopback origin of its own. The journeys that subscribe use it.
  */
 export const PAID_PORT = 4183;
 export const PAID_ORIGIN = `http://127.0.0.1:${PAID_PORT}`;
+
+/**
+ * Moneta's public host, as the paid server is told it: the checkout and the customer area's addresses are on it, and
+ * the journeys' browser reaches the fake Moneta there (support/paid-server.ts). The server's own calls go to the fake on
+ * the network, through MOSAIC_MONETA_TEST_API_URL.
+ */
+export const MONETA_PUBLIC_URL = 'https://moneta.e2e.test';

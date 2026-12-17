@@ -1,13 +1,21 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 
 import { createNote, openNotes, syncStatus } from './support/notes';
-import { KEYS_MADE, refunded, subscribed, subscriptionsRead } from './support/paid-server';
+import {
+  inCustomerArea,
+  KEYS_MADE,
+  openCustomerArea,
+  payOnCheckout,
+  subscribed,
+  subscriptionsRead,
+} from './support/paid-server';
 
 // UC-76, ending a subscription, against the suite's server that takes payments (support/environment.ts) and the fake
-// Paddle (support/fake-paddle.mjs). A User subscribes to Sync Plus, monthly, as in UC-72, and Paddle refunds the first
-// payment in full: the subscription ends at once, the server says so live, and the app shows syncing stopped, the data
-// kept on the device, and the day the server deletes its copy, which is the one the server answered, with subscribing
-// again and moving the vault as the ways out (steps 1 and 2). Subscribing again within the 30 days (AF-01) syncs what
+// Moneta (support/fake-moneta.mjs). A User subscribes to Sync Plus, monthly, as in UC-72, and asks for the payment's
+// refund in Moneta's customer area, within 7 days of it (BR-68): it is refunded in full and the subscription ends at
+// once, Moneta tells the server, the server says so live, and the app shows syncing stopped, the data kept on the
+// device, and the day the server deletes its copy, which is the one the server answered, with subscribing again and
+// moving the vault as the ways out (steps 1 and 2). Subscribing again within the 30 days (AF-01) syncs what
 // was made meanwhile. The deletion itself, 30 days on, is the server's tests': nothing here waits on the day or hour,
 // and no clock is moved.
 
@@ -23,18 +31,25 @@ async function deletionDay(page: Page, read: { vaultDeletesAt?: string | null }[
   return page.evaluate((value) => new Date(value).toLocaleDateString(), deletesAt as unknown as string);
 }
 
-test('given a User on Sync Plus, when Paddle refunds the first payment, then the app shows the subscription ended, the day the server deletes its copy, and both ways out (steps 1 and 2)', async ({
+/** The User asks for the refund of the last payment in the customer area, opened from Account › Plans. */
+async function refunded(page: Page, context: BrowserContext) {
+  const area = await openCustomerArea(page, context);
+  await inCustomerArea(area, 'Refund the last payment', 'The last payment was refunded, and the subscription ended.');
+  await area.close();
+}
+
+test('given a User on Sync Plus, when they have the payment refunded in the customer area, then the app shows the subscription ended, the day the server deletes its copy, and both ways out (steps 1 and 2)', async ({
   page,
   context,
   request,
 }) => {
   // Arrange
   const read = subscriptionsRead(page);
-  const transactionId = await subscribed(page, context, request);
+  await subscribed(page, context, request);
   const refundedAt = Date.now();
 
   // Act
-  await refunded(request, transactionId);
+  await refunded(page, context);
 
   // Assert
   const plans = page.getByRole('region', { name: 'Plans' });
@@ -61,8 +76,8 @@ test('given a subscription that ended and a note made since, when the User subsc
   request,
 }) => {
   // Arrange
-  const transactionId = await subscribed(page, context, request);
-  await refunded(request, transactionId);
+  await subscribed(page, context, request);
+  await refunded(page, context);
   const status = syncStatus(page);
   await expect(status).toContainText('Your subscription ended, so syncing stopped.');
   await openNotes(page);
@@ -75,8 +90,7 @@ test('given a subscription that ended and a note made since, when the User subsc
   const opened = context.waitForEvent('page');
   await page.getByRole('button', { name: 'Subscribe to Sync Plus, monthly' }).click();
   const checkout = await opened;
-  await checkout.getByRole('region', { name: "Paddle's checkout" }).getByRole('button', { name: 'Pay' }).click();
-  await expect(checkout.getByRole('status')).toHaveText(/^Payment received\./u);
+  await payOnCheckout(checkout);
   await checkout.close();
 
   // Assert

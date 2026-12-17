@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { GenericContainer, Network, Wait, type StartedNetwork, type StartedTestContainer } from 'testcontainers';
 
-import { PAID_ORIGIN, WEB_ORIGIN } from './web-origin';
+import { MONETA_PUBLIC_URL, PAID_ORIGIN, WEB_ORIGIN } from './web-origin';
 
 // Images pinned by version and digest: PostgreSQL is the one mosaic-api's own Compose file runs, and the fake
 // Heimdall runs on the Node.js image the repository's checks use.
@@ -20,27 +20,22 @@ export interface ServerEnvironment {
   api: StartedTestContainer;
   /** A second mosaic-api, with a database of its own, which the vault moves to (UC-55). */
   secondApi: StartedTestContainer;
-  /** A fake of Paddle's API and of its checkout's payment (support/fake-paddle.mjs), the paid server's Paddle (UC-72). */
-  paddle: StartedTestContainer;
   /**
-   * A third mosaic-api, with a database of its own and payments on, which calls the fake Paddle (UC-72): the journeys
+   * A fake of Moneta's App API and of its hosted checkout and customer area (support/fake-moneta.mjs), the paid server's
+   * Moneta (UC-72 to UC-76).
+   */
+  moneta: StartedTestContainer;
+  /**
+   * A third mosaic-api, with a database of its own and payments on, which calls the fake Moneta (UC-72): the journeys
    * that subscribe to a plan use it, so every other journey's server stays without payments.
    */
   paidApi: StartedTestContainer;
 }
 
-/** The paid server's Paddle settings: a sandbox with throwaway secrets, and the six prices it sells (UC-72). */
-export const E2E_PADDLE = {
-  clientToken: 'test_e2e0123456789abcdef',
-  prices: {
-    SYNC_MONTHLY: 'pri_e2e_sync_monthly',
-    SYNC_YEARLY: 'pri_e2e_sync_yearly',
-    SYNCPLUS_MONTHLY: 'pri_e2e_syncplus_monthly',
-    SYNCPLUS_YEARLY: 'pri_e2e_syncplus_yearly',
-    SYNCPRO_MONTHLY: 'pri_e2e_syncpro_monthly',
-    SYNCPRO_YEARLY: 'pri_e2e_syncpro_yearly',
-  },
-} as const;
+/** The paid server's price map: each plan's monthly and yearly price at the fake Moneta (UC-72). */
+const MONETA_PRICE_IDS = ['sync', 'syncplus', 'syncpro']
+  .map((plan) => `${plan}:price_e2e_${plan}_monthly:price_e2e_${plan}_yearly`)
+  .join(',');
 
 /** A random value made for this run only: the database's password and the server's signing key. */
 function throwaway(bytes: number): string {
@@ -93,26 +88,25 @@ export async function startServerEnvironment(apiImage: string): Promise<ServerEn
     .withCommand(['node', '/fake-calendar.mjs'])
     .withWaitStrategy(Wait.forLogMessage('fake calendar listening'))
     .start();
-  // The paid server's Paddle (UC-72): its API key and notification secret are this run's own.
-  const paddleApiKey = throwaway(24);
-  const notificationSecret = throwaway(24);
-  const paddle = await new GenericContainer(NODE_IMAGE)
+  // The paid server's Moneta (UC-72): its API key and webhook secret are this run's own.
+  const monetaApiKey = throwaway(24);
+  const webhookSecret = `whsec_${randomBytes(32).toString('base64')}`;
+  const moneta = await new GenericContainer(NODE_IMAGE)
     .withNetwork(network)
-    .withNetworkAliases('paddle')
+    .withNetworkAliases('moneta')
     .withCopyContentToContainer([
-      { content: await readFile(join(import.meta.dirname, 'fake-paddle.mjs')), target: '/fake-paddle.mjs' },
+      { content: await readFile(join(import.meta.dirname, 'fake-moneta.mjs')), target: '/fake-moneta.mjs' },
     ])
     .withEnvironment({
-      PADDLE_API_KEY: paddleApiKey,
-      PADDLE_NOTIFICATION_SECRET: notificationSecret,
-      // The default payment link: the paid server's web version's checkout page.
-      PADDLE_CHECKOUT_URL: `${PAID_ORIGIN}/checkout`,
-      PADDLE_NOTIFICATIONS_URL: 'http://paid-api:8080/api/paddle/notifications',
+      MONETA_API_KEY: monetaApiKey,
+      MONETA_WEBHOOK_SECRET: webhookSecret,
+      MONETA_PUBLIC_URL,
+      MONETA_EVENTS_URL: 'http://paid-api:8080/api/billing/events',
     })
-    // The journeys pay through it, and read what Mosaic sent it.
+    // The journeys pay and manage billing through it, and read what Mosaic sent it.
     .withExposedPorts(8080)
-    .withCommand(['node', '/fake-paddle.mjs'])
-    .withWaitStrategy(Wait.forLogMessage('fake Paddle listening'))
+    .withCommand(['node', '/fake-moneta.mjs'])
+    .withWaitStrategy(Wait.forLogMessage('fake Moneta listening'))
     .start();
   // The second and the paid servers' databases (UC-55, UC-72), in the same PostgreSQL: each migrates its own as it
   // starts.
@@ -131,21 +125,20 @@ export async function startServerEnvironment(apiImage: string): Promise<ServerEn
       alias: 'paid-api',
       environment: {
         MOSAIC_PAYMENTS_ENABLED: 'true',
-        MOSAIC_PADDLE_ENVIRONMENT: 'sandbox',
-        MOSAIC_PADDLE_API_KEY: paddleApiKey,
-        MOSAIC_PADDLE_NOTIFICATION_SECRET: notificationSecret,
-        MOSAIC_PADDLE_CLIENT_TOKEN: E2E_PADDLE.clientToken,
-        ...Object.fromEntries(
-          Object.entries(E2E_PADDLE.prices).map(([name, price]) => [`MOSAIC_PADDLE_PRICE_${name}`, price]),
-        ),
-        // The fake Paddle, which the server calls in the E2E environment alone (it refuses to start with it elsewhere).
-        MOSAIC_PADDLE_TEST_API_URL: 'http://paddle:8080/',
-        // A notification is signed as the fake sends it; a run under CI's load may deliver it a few seconds late.
-        MOSAIC_PADDLE_SIGNATURE_TOLERANCE_SECONDS: '300',
+        MOSAIC_MONETA_BASE_URL: MONETA_PUBLIC_URL,
+        MOSAIC_MONETA_API_KEY: monetaApiKey,
+        MOSAIC_MONETA_WEBHOOK_SECRET: webhookSecret,
+        MOSAIC_MONETA_PRICE_IDS: MONETA_PRICE_IDS,
+        // Where Moneta sends the buyer back: the paid server's web version's own pages.
+        MOSAIC_MONETA_SUCCESS_URL: `${PAID_ORIGIN}/subscribed`,
+        MOSAIC_MONETA_CANCEL_URL: `${PAID_ORIGIN}/checkout-closed`,
+        MOSAIC_MONETA_RETURN_URL: `${PAID_ORIGIN}/billing-done`,
+        // The fake Moneta, which the server calls in the E2E environment alone (it refuses to start with it elsewhere).
+        MOSAIC_MONETA_TEST_API_URL: 'http://moneta:8080/',
       },
     }),
   ]);
-  return { network, postgres, heimdall, calendar, api, secondApi, paddle, paidApi };
+  return { network, postgres, heimdall, calendar, api, secondApi, moneta, paidApi };
 }
 
 /**
@@ -206,7 +199,7 @@ export async function stopServerEnvironment({
   calendar,
   api,
   secondApi,
-  paddle,
+  moneta,
   paidApi,
 }: ServerEnvironment): Promise<void> {
   // The unreachable journey stops mosaic-api itself: stopping it again is not a failure. Stopping PostgreSQL removes
@@ -215,7 +208,7 @@ export async function stopServerEnvironment({
     api.stop(),
     secondApi.stop(),
     paidApi.stop(),
-    paddle.stop(),
+    moneta.stop(),
     calendar.stop(),
     heimdall.stop(),
     postgres.stop(),

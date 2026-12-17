@@ -52,16 +52,18 @@ test.describe('a visitor without JavaScript', () => {
       /^Sync Pro\s*100 GB\s*200 MB\s*\$15 \/ R\$74,90\s*\$150 \/ R\$749,00$/u,
     ]);
     await expect(
-      page.getByText('Prices in US dollars are before tax, which Paddle adds where it is due.'),
+      page.getByText(
+        'You pay in Brazilian reais or US dollars: the checkout charges one of them, as your billing country decides.',
+      ),
     ).toBeVisible();
     await expect(page.getByText('There is no free trial.')).toBeVisible();
 
     await nav.getByRole('link', { name: 'Refund policy' }).click();
     await expect(page).toHaveURL(/\/refund-policy$/u);
     await expect(
-      page.getByText("A refund is given on request within 14 days of a subscription's first payment."),
+      page.getByText('Within 7 days of a payment, you can ask for its refund in the customer area.', { exact: false }),
     ).toBeVisible();
-    await expect(page.getByText('Renewals are not refunded.')).toBeVisible();
+    await expect(page.getByText("After 7 days, a refund is at the discretion of Mosaic's owner.")).toBeVisible();
     await expect(page.getByRole('note')).toContainText("The owner's full text replaces it");
 
     await nav.getByRole('link', { name: 'Terms' }).click();
