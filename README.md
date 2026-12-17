@@ -780,58 +780,62 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   online or not, make the same Inbox, which syncs into one; a rename made since wins over them on every device.
 - Reading the plans and policies (UC-71, FR-BL-13): Account › Plans (`/account/plans`) asks the server what it offers,
   without a session (`GET /api/server`). A server with payments shows its plans, Sync, Sync Plus and Sync Pro, each
-  with its storage, its largest item and its monthly and yearly prices in US dollars (before tax, which Paddle adds)
-  and Brazilian reais, linked to the prices, terms and refund policy, with a Subscribe per plan and period (UC-72). A
+  with its storage, its largest item and its monthly and yearly prices in every currency the server answers (US
+  dollars and Brazilian reais, any other shown in its own format), saying that the card pays in reais or dollars as the
+  billing country decides, linked to the prices, terms and refund policy, with a Subscribe per plan and period (UC-72). A
   server without payments says it has no plans and shows its limits, the storage per account and the largest item,
   "No limit" where it sets none (AF-01). A server that cannot be reached shows "The plans cannot be shown now", with
   Try again (AF-02). A vault kept on the device, in a folder or in Dropbox has no server, and no plans to show. The
   sign-in and account screens link the public pages, which the app also shows at the same paths.
 - Subscribing to a plan (UC-72, FR-BL-01, BR-67): on a server that takes payments, an account without a live plan is
   told plainly that syncing needs one, in the sync status (with See plans) and in Account › Plans; the vault keeps
-  working on the device, and its changes wait there. Subscribe, per plan and period, asks the server to start Paddle's
-  checkout (`POST /api/subscription/checkout`, which sends Paddle the account's public identifier and nothing else)
-  and opens it: the web version in a new tab (the same tab when the browser blocks it), the installed apps in the
-  system's browser through the shell's `open_checkout`, which opens only an `https` address with no user name and a
-  single Paddle transaction (`crates/mosaic-open`). The card or Pix is entered in Paddle's checkout only. The app then
-  shows the payment as waiting until the server's `SubscriptionChanged` arrives, or a read of the subscription
-  (`GET /api/subscription`, on reconnecting and every 5 seconds while waiting, for up to an hour) finds it active; it
-  then shows the plan, and sync resumes at once, so the changes the server refused for want of a plan go up. Closing
-  the checkout or a failed payment changes nothing (AF-01, AF-02): "I closed the checkout without paying" stops the
-  waiting, and the plans stay offered. With a live plan or a grant, Account › Plans shows it and no Subscribe (AF-04).
+  working on the device, and its changes wait there. Subscribe, per plan and period, asks the server to open Moneta's
+  hosted checkout (`POST /api/subscription/checkout`, which sends Moneta the account's public identifier, signed, and
+  nothing else) and opens the address it answers: the web version in a new tab (the same tab when the browser blocks
+  it), the installed apps in the system's browser through the shell's `open_billing_page`, which opens only an `https`
+  address on a host name, with no user name and nothing unprintable (`crates/mosaic-open`); the app checks the same
+  before asking. The card is entered on Moneta's checkout only, and Stripe processes it. Paid, the checkout sends the
+  tab to the web host's `/subscribed`, which says to go back to Mosaic; left without paying, to `/checkout-closed`,
+  which says nothing was charged. The app shows the payment as waiting until the server's `SubscriptionChanged`
+  arrives, or a read of the subscription (`GET /api/subscription`, on reconnecting and every 5 seconds while waiting,
+  for up to an hour) finds it active; it then shows the plan, and sync resumes at once, so the changes the server
+  refused for want of a plan go up. Closing the checkout or a failed payment changes nothing (AF-01, AF-02): "I closed
+  the checkout without paying" stops the waiting, and the plans stay offered. With a live plan, a grant or a
+  subscription suspended for a payment overdue, Account › Plans shows it and no Subscribe (AF-04).
   Moving the vault to a server that takes payments, from an account there with no plan, is refused before anything is
   sent (`move-subscription-required`).
 - Changing the plan (UC-73, FR-BL-05 to FR-BL-07): with an active paid plan, Account › Plans offers Change to every
   other plan and period. A click asks the server what the change would do (`POST /api/subscription/change/preview`)
-  and shows it to confirm: "Applies now: $7.00 is charged now, then $15.00 each month from …" for a change that makes
-  nothing smaller (a bigger plan, or yearly from monthly), or "Applies at the renewal on …: nothing is charged now, then
-  …" for one that makes anything smaller (a smaller plan, or monthly from yearly), in Paddle's currency, tax included.
-  A plan paid with Pix changes at the renewal in either direction, and the confirmation says so: "At the renewal,
-  Paddle asks you to authorize the new amount with Pix; until you do, the subscription shows as past due." A bigger
-  plan, monthly, from a yearly one waits for the renewal too, and the confirmation adds "To get the space now, change
-  to <plan>, yearly." Confirmed (`POST /api/subscription/change`), a change at once waits for Paddle as a payment does,
+  and shows it to confirm, as Moneta decides it and the server answers it: a longer period applies now, the year
+  charged less a credit for the month unused; within the same period, a bigger plan applies now, the difference for
+  the rest of the period charged; a shorter period, or a smaller plan, applies at the renewal on its date, nothing
+  charged now. Each adds the new price each month or year, in every currency it is sold in. A bigger plan, monthly,
+  from a yearly one waits for the renewal too, and the confirmation adds "To get the space now, change to <plan>,
+  yearly." Confirmed (`POST /api/subscription/change`), a change at once waits for Moneta as a payment does,
   until `SubscriptionChanged` shows the plan; a scheduled one shows "Changes to <plan> on <date>" with Keep my plan
   (`DELETE /api/subscription/change`, AF-04). A smaller plan the data does not fit is refused, saying how much to
   delete first (AF-02); should the data outgrow a scheduled one, Account › Plans and the sync status say how much to
   delete before the renewal, from the server's warning days (AF-03), and after it the full quota says how much to
-  delete to sync again. The sync status's See bigger plans opens Account › Plans. A grant, a past-due plan and a
-  cancelled one offer no Change, saying why.
-- Managing billing in Paddle's customer portal (UC-74, FR-BL-08): with a paid plan, Account › Plans shows
-  Billing, with Manage billing, Update the payment method and Cancel the subscription (not once it is cancelled; a grant
-  shows none). Each click asks the server for a session of the portal (`POST /api/subscription/portal`, which asks
-  Paddle with Paddle's identifiers alone) and opens the page asked for as the checkout opens: the web version in a new
-  tab, the installed apps in the system's browser through the shell's `open_portal`, which opens only an `https`
-  address on Paddle's portal hosts (`customer-portal.paddle.com`, `sandbox-customer-portal.paddle.com`). The links are
-  never kept: they let whoever holds them into the portal for a while. A page Paddle gave no link to opens the
-  overview, saying "Paddle offered no direct link: choose it in the portal", and its button is no longer offered in
-  that session. The payment method, the invoices and cancelling are Paddle's: Mosaic never sees them. When the app
-  comes back into view after the portal, it reads the subscription again, and `SubscriptionChanged` tells it too: a
-  cancellation shows the plan cancelled, active until the end of the period paid (AF-01). A past-due plan points to
-  the payment method; a Pix plan with a change scheduled says Paddle asks to authorize the new amount at the renewal.
-  Within 14 days of the first payment, Ask for a refund says until when a refund can be asked of Paddle, the merchant of
-  record, through its receipt or paddle.net, and links the refund policy (AF-02); the installed apps open paddle.net
-  through the shell's `open_buyer_support`, which opens that host only.
+  delete to sync again. The sync status's See bigger plans opens Account › Plans. A grant, a past-due plan, an overdue
+  one and a cancelled one offer no Change, saying why.
+- Managing billing in Moneta's customer area (UC-74, FR-BL-08): with a paid plan, Account › Plans shows Billing, with
+  Manage billing (a grant shows none). A click asks the server for a session link of the customer area
+  (`POST /api/subscription/portal`, which asks Moneta with Moneta's customer alone) and opens it as the checkout opens.
+  The link is never kept: it lets whoever holds it into the customer area for a while. The card, the bills, the
+  receipts, refunds and cancelling are there, and Mosaic never sees them; leaving it sends the tab to the web host's
+  `/billing-done`, which says to go back to Mosaic. When the app comes back into view, it reads the subscription again,
+  and `SubscriptionChanged` tells it too: a cancellation shows the plan cancelled, active until the end of the period
+  paid (AF-01), and once that period is over, ending shortly as the payment is settled. Billing says a refund of a
+  payment can be asked for there within 7 days of it, refunded in full and ending the subscription at once, and links
+  the refund policy (AF-02).
+- A payment late or overdue (FR-BL-15): while Moneta retries a failed renewal, the plan shows "payment late: it is
+  being retried", syncing goes on, and the sync status and Billing say to check the card in the customer area. Once
+  Moneta suspends the subscription for the bill overdue, the server refuses uploads with `402`: sync pauses rather than
+  failing ("Sync paused: the payment is overdue, n changes waiting"), with no retry timer, the changes waiting on the
+  device and nothing deleted (no deletion date). The sync status links to paying in the customer area, and Billing's
+  button reads Pay the overdue bill. Paid, `SubscriptionChanged` resumes sync, as do reconnecting, a save and Sync now.
 - Ending a subscription (UC-76, FR-BL-09, FR-BL-10): once the subscription ended (its period over after a
-  cancellation, a full refund of the first payment, or a grant's end), `GET /api/subscription` names `vaultDeletesAt`,
+  cancellation, a refund, or a grant's end), `GET /api/subscription` names `vaultDeletesAt`,
   and the sync status and Account › Plans say "Your subscription ended, so syncing stopped. Your data stays on this
   device. The server deletes its copy of the vault on <date>", with Subscribe again (Account › Plans, AF-01) and Move
   the vault (Settings, UC-55). `SubscriptionChanged` tells it live; the date comes from the subscription read again.
@@ -856,22 +860,17 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   granted by the server's owner. Ends on <date>." (or "No end."), and on Account as "Granted by the server's owner:
   Ends <date>" or "No end", never as a renewal; `SubscriptionChanged` tells the account's devices of a grant or its
   removal live, and a removed grant ends as any subscription does (UC-76).
-- The checkout page, `/checkout` on the web host, is Paddle's default payment link: Paddle names it with `_ptxn` set
-  to the transaction. It reads Paddle's environment and client token from the server (`GET /api/server`'s
-  `checkout`), loads Paddle.js, which opens the checkout for `_ptxn`, and says plainly when the checkout was paid,
-  closed or failed, and when there is nothing to pay (no `_ptxn`), no payments, or the server or Paddle cannot be
-  reached. It is a page of its own (`apps/app/checkout.html`, `apps/app/src/checkout/`), with a policy of its own: only
-  it admits Paddle.js and Paddle's checkout frame (`apps/app/web/nginx.conf`).
-- The public pages, `/features`, `/prices`, `/terms`, `/refund-policy` and `/privacy`, are written at build time from
-  the app's own components (`apps/app/src/public-pages`, by the Vite plugin `apps/app/scripts/public-pages.ts`) into
+- The public pages, `/features`, `/prices`, `/terms`, `/refund-policy` and `/privacy`, and the three pages Moneta sends
+  a buyer back to, `/subscribed`, `/checkout-closed` and `/billing-done` (out of the navigation), are written at build
+  time from the app's own components (`apps/app/src/public-pages`, by the Vite plugin `apps/app/scripts/public-pages.ts`) into
   `dist/pages/`, as static HTML with no script, each linked to the others; `npm run dev` serves them too. The plans'
   figures come from one place, the core's `PLAN_CATALOG` (`packages/core/src/billing/plans.ts`), tested against the
   requirements' table: sizes in powers of 1024, shown as GB and MB as the app shows every size. The terms, refund
   policy and privacy notice say only what the requirements fix, each with a note that the owner's full text replaces
   it before the hosted service opens. The privacy notice is the one the registration screen shows (FR-AC-14).
 - The web version's image (`apps/app/web/Dockerfile`, built from the repository's root) serves the app, `/healthz`,
-  the public pages: `/features`, `/prices`, `/terms`, `/refund-policy` and `/privacy`, from the build's `pages/`, and
-  the checkout page, `/checkout`.
+  the public pages: `/features`, `/prices`, `/terms`, `/refund-policy`, `/privacy`, `/subscribed`, `/checkout-closed`
+  and `/billing-done`, from the build's `pages/`.
 
 ## The CLI
 
@@ -902,7 +901,7 @@ and asks for it to be written down), approving a pairing and signing in with Goo
 (`mosaic device add` and `mosaic sign-in --google` do both at a terminal), drawing on a canvas (`mosaic drawing create`
 makes an empty drawing, `mosaic drawing export` draws one), and the device's own appearance (theme, writing mode, the
 roadmap's place). Renaming a device, setting up two-factor sign-in and showing the recovery key again are in neither
-the app nor the CLI. Not in either yet: syncing through OneDrive (UC-58), billing in Paddle's portal (UC-74) and the owner's grants (UC-77). A
+the app nor the CLI. Not in either yet: syncing through OneDrive (UC-58), billing in Moneta's customer area (UC-74) and the owner's grants (UC-77). A
 known gap of the CLI: diagrams inside a quote or a list are drawn by the app but not found by `mosaic diagram`, which
 reads the note's top-level ` ```mermaid ` blocks.
 
@@ -1141,7 +1140,7 @@ request asks for the owner's password again, without echo, or reads it with `--p
 the server checks it with Heimdall each time, and the device session alone grants nothing. Refusals exit 8: `not-owner`
 for anyone but the owner, `credentials-wrong`, `code-wrong`, `account-not-found`, `email-ambiguous`,
 `paid-subscription-live` (cancel the paid subscription first), `no-grant` and `agent-device-refused`; `grant-end-past`
-and a malformed `--until` exit 2, and `paddle-unavailable` and `grant-unavailable` exit 6. `mosaic account` and
+and a malformed `--until` exit 2, and `grant-unavailable` exits 6. `mosaic account` and
 `mosaic subscription` show a grant as granted by the server's owner, with its end or "no end", never as a renewal.
 
 The commands that reach the server renew the CLI's session as they need, with the renewal token kept with its
@@ -1160,41 +1159,43 @@ ones received with `"current":false` and an `account-out-of-date` warning on std
 `mosaic plans` shows what the server the CLI keeps its vault through offers, read without a session (UC-71): with
 payments, its plans with their storage, largest item and monthly and yearly prices in US dollars (before tax) and
 Brazilian reais; without, that it has no plans, and its limits (AF-01). `--json`:
-`{"server","paymentsEnabled","usdBeforeTax","plans":[{"plan","name","storageBytes","itemBytes","prices":[{"period","usdCents","brlCents"}]}],"limits":{"quotaBytes","itemBytes"}|null}`,
-sizes in bytes, prices in cents and centavos, `limits` null with payments and each limit null for none. A server that
+`{"server","paymentsEnabled","plans":[{"plan","name","storageBytes","itemBytes","prices":[{"period","amounts":[{"currency","amount"}]}]}],"limits":{"quotaBytes","itemBytes"}|null}`,
+sizes in bytes, amounts in each currency's minor units, `limits` null with payments and each limit null for none. A server that
 cannot be reached exits 6 (AF-02); a vault kept on this computer, in a folder or in Dropbox has no plans (exit 3).
 
 `mosaic subscribe <plan> --period monthly|yearly` subscribes the account to a plan on the CLI's server (UC-72): `sync`,
-`sync-plus` or `sync-pro`. The server starts Paddle's checkout, and the CLI prints its address, opening it in the
-browser at a terminal (not with `--json`, `--no-input` or `--no-browser`); the card or Pix is entered there only.
-`--json`: `{"server","plan","period","transactionId","checkoutUrl","browserOpened"}`. An account with a live plan or a
-grant is refused, naming why (`subscription-exists`, exit 8, AF-04); a server without payments exits 8
-(`payments-disabled`); Paddle out of reach exits 6 (`checkout-unavailable`); too many checkouts exit 8
-(`too-many-attempts`), and an agent device is refused. `mosaic subscription` shows the account's subscription: its plan,
-period, status and when it renews or ends, or that syncing needs a plan. `--json`:
-`{"server","paymentsEnabled","subscription":{"source","plan","period","status","active","currentPeriodEndsAt","scheduledChange","paysWithPix"}|null,"firstPaidAt"}`,
-with a scheduled change and, when the data outgrew it, how much to delete before the renewal.
-`mosaic subscription change <plan> --period monthly|yearly` changes the plan (UC-73): it shows when the change applies
-and what Paddle charges, then asks to confirm; without a terminal or with `--no-input`, `--yes` is needed, or it exits
-2 before anything is sent. A change that makes nothing smaller is charged by Paddle at once and applies once Paddle
-confirms it; any other, and any change paid with Pix, is scheduled for the renewal. `--json`:
-`{"server","plan","period","when","effectiveAt","chargeNow","renewal","subscription"}`, `when` `Now` or `Renewal` and
-the amounts `{"amountMinor","currency","at"}`. A smaller plan the data does not fit exits 8 saying how much to delete
-(`data-too-large`, AF-02); the other refusals exit 8 too (`payment-declined`, `change-scheduled`,
-`renewal-in-progress`, `plan-current`, `subscription-past-due`, …), and Paddle out of reach exits 6
-(`paddle-unavailable`). `mosaic subscription keep` keeps the plan, clearing a scheduled change (AF-04); `--json`:
-`{"server","subscription"}`.
-`mosaic subscription portal [--cancel|--payment-method]` manages billing in Paddle's customer portal (UC-74): it prints
-the portal's links, the page asked for first, opening it in the browser at a terminal (not with `--json`,
-`--no-input` or `--no-browser`). The links work for a while only and are never kept. `--json`:
-`{"server","overview","cancel","updatePaymentMethod","opened","browserOpened","refundUntil"}`. A page Paddle gave no
-link to gives the overview, with a `portal-link-missing` warning. Both flags at once exit 2; an account without a paid
-subscription exits 8 (`no-paid-subscription`), as does a server without payments (`payments-disabled`); Paddle out of
-reach exits 6 (`portal-unavailable`). Within 14 days of the first payment, `mosaic subscription` and `mosaic
-subscription portal` say until when a refund can be asked of Paddle (AF-02); `mosaic subscription --json` has
-`firstPaidAt`.
+`sync-plus` or `sync-pro`. The server opens Moneta's hosted checkout, and the CLI prints its address, opening it in
+the browser at a terminal (not with `--json`, `--no-input` or `--no-browser`); the card is entered there only. An
+address that is not `https` on a host name is never printed or opened. `--json`:
+`{"server","plan","period","checkoutId","checkoutUrl","browserOpened"}`. An account with a live plan or a grant is
+refused, naming why (`subscription-exists`, exit 8, AF-04), and one suspended for a payment overdue is sent to the
+customer area (`subscription-unpaid`, exit 8); a server without payments exits 8 (`payments-disabled`); Moneta out of
+reach exits 6 (`checkout-unavailable`); too many checkouts exit 8 (`too-many-attempts`), and an agent device is
+refused. `mosaic subscription` shows the account's subscription: its plan, period, status and when it renews or ends,
+or that syncing needs a plan; a payment late says it is being retried, and one overdue that syncing is paused until
+it is paid in the customer area. `--json`:
+`{"server","paymentsEnabled","subscription":{"source","plan","period","status","active","currentPeriodEndsAt","scheduledChange"}|null,"vaultDeletesAt","vaultDeletedAt"}`,
+`source` `Paid` or `Grant`, `status` `Active`, `PastDue`, `Unpaid`, `Cancelled` or `Ended`, with a scheduled change
+and, when the data outgrew it, how much to delete before the renewal.
+`mosaic subscription change <plan> --period monthly|yearly` changes the plan (UC-73): it shows when the change applies,
+as Moneta decides it, and the new price, then asks to confirm; without a terminal or with `--no-input`, `--yes` is
+needed, or it exits 2 before anything is sent. A longer period, or a bigger plan for the same period, is charged at
+once and applies once Moneta confirms it; a shorter period or a smaller plan is scheduled for the renewal. `--json`:
+`{"server","plan","period","when","effectiveAt","price","subscription"}`, `when` `Now` or `Renewal` and `price`
+`{"period","amounts":[{"currency","amount"}]}` or null. A smaller plan the data does not fit exits 8 saying how much to
+delete (`data-too-large`, AF-02); the other refusals exit 8 too (`change-refused`, `change-scheduled`, `plan-current`,
+`subscription-past-due`, `subscription-unpaid`, …), and Moneta out of reach exits 6 (`billing-unavailable`).
+`mosaic subscription keep` keeps the plan, clearing a scheduled change (AF-04); `--json`: `{"server","subscription"}`.
+`mosaic subscription portal` manages billing in Moneta's customer area (UC-74, FR-BL-15): it prints a session link of
+it, opening it in the browser at a terminal (not with `--json`, `--no-input` or `--no-browser`); the card, the bills,
+receipts, refunds and cancelling are there, and a bill overdue is paid there. The link works for a short while only
+and is never kept. `--json`: `{"server","url","browserOpened"}`. An account without a paid subscription exits 8
+(`no-paid-subscription`), as does a server without payments (`payments-disabled`); Moneta out of reach exits 6
+(`portal-unavailable`). `mosaic subscription` and `mosaic subscription portal` say that a refund of a payment can be
+asked for there within 7 days of it (AF-02).
 Until the plan is live, `mosaic sync` exits 8 (`subscription-required`) and the changes wait on this computer; the
-next sync after the payment sends them.
+next sync after the payment sends them. While a payment is overdue, `mosaic sync` exits 8 (`payment-overdue`), saying
+how many changes wait on this computer and to pay in the customer area.
 Once the subscription ended (UC-76), `mosaic sync` exits 8 with `subscription-ended`, saying the day the server deletes
 its copy of the vault, and `mosaic subscription` says the same, its `--json` with `vaultDeletesAt`; subscribe again or
 `mosaic move` before then. Once deleted, `mosaic sync` exits 8 with `vault-deleted` until the vault is uploaded again,
@@ -2055,15 +2056,15 @@ npx playwright test      # the app's end-to-end journeys
 The app's end-to-end suite (`playwright.config.ts`, `apps/app/e2e/`) needs Docker, git and Playwright's Chromium
 (`npx playwright install --with-deps chromium`). It builds mosaic-api's image from source and runs it with
 PostgreSQL and a fake Heimdall in containers, which stop when the run ends. A third mosaic-api takes payments, with a
-fake Paddle (`apps/app/e2e/support/fake-paddle.mjs`, reached through `MOSAIC_PADDLE_TEST_API_URL`, which the server
-honours in its E2E environment alone), for the journeys that subscribe to a plan (UC-72): the app is built for it too
-and served on `127.0.0.1:4183` with its checkout page, and the journeys stand in for Paddle.js, whose Pay has the fake
-Paddle notify the server, signed as Paddle signs. They stand in for Paddle's customer portal too (UC-74), at the
-sandbox portal's address, whose Cancel subscription has the fake Paddle schedule the cancellation and notify the
-server, and the journeys of an ended subscription (UC-76) have it refund the first payment in full and notify the
-server (`POST /_e2e/subscriptions/{id}/refund`). The fake Heimdall's administrators sign in without a scope (UC-77):
-`owner.` addresses are the Scope Admin of Mosaic's scope, and a User of it too, and `other-owner.` ones a Scope Admin of
-another scope. mosaic-api comes from, in order:
+fake Moneta (`apps/app/e2e/support/fake-moneta.mjs`, reached through `MOSAIC_MONETA_TEST_API_URL`, which the server
+honours in its E2E environment alone), for the journeys of billing (UC-72 to UC-76, FR-BL-15): the app is built for
+it too and served on `127.0.0.1:4183` with the pages Moneta sends a buyer back to. The fake answers Moneta's App API,
+changes a plan by Moneta's rule, and sends the server Moneta's events, one at a time and signed as Moneta signs them;
+the journeys' browser reaches its hosted checkout and customer area at Moneta's public host, `moneta.e2e.test`, which
+they route to it. Paying there, cancelling, paying an overdue bill and asking for a refund have it tell the server, and
+its controls (`/_e2e/…`) make a renewal's payment late and then overdue. The fake Heimdall's administrators sign in
+without a scope (UC-77): `owner.` addresses are the Scope Admin of Mosaic's scope, and a User of it too, and
+`other-owner.` ones a Scope Admin of another scope. mosaic-api comes from, in order:
 
 | Variable             | What it does                                                                                        |
 | -------------------- | --------------------------------------------------------------------------------------------------- |
