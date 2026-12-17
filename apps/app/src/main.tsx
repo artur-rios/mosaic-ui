@@ -27,8 +27,8 @@ async function loadPlatform(kind: PlatformKind): Promise<PlatformAdapters> {
       storage: browserStorage(navigator),
       indexedDB: globalThis.indexedDB,
       subtle: globalThis.crypto.subtle,
-      // Paddle's checkout opens in a tab of its own (UC-72).
-      checkout: window,
+      // The checkout and the customer area open in a tab of their own (UC-72, UC-74).
+      billing: window,
       // An insecure page has no lock manager.
       locks: (navigator as { locks?: LockManager }).locks,
       google: {
@@ -139,7 +139,7 @@ const context = createAppContext(services, {
       window.removeEventListener('online', handler);
     };
   },
-  // The subscription is read again when the app comes back into view after Paddle's customer portal (UC-74).
+  // The subscription is read again when the app comes back into view after the checkout or the customer area (UC-74).
   onReturn: whenInView,
   // The installed apps compare their vault folder with the index when they come back to the foreground (UC-17): another
   // app may have changed it meanwhile. Android's resume makes the page visible again. The browser's vault no other app

@@ -115,7 +115,7 @@ import type { RemoteFolders } from './remote-folders';
 import { AppMovedVault, AppVaultMove, type VaultMoveParts } from './vault-move';
 import type { Updater } from '../stores/update-store';
 import type { BuildConfig } from './build-config';
-import type { CheckoutOpener } from './checkout';
+import type { BillingPageOpener } from './billing-page';
 import type { PlatformKind } from './detect';
 import { describeDevice } from './device';
 import type { GoogleClients, GoogleIdentity } from './google-identity';
@@ -181,19 +181,10 @@ export interface PlatformAdapters {
    */
   saveFile?: (file: FileToSave) => Promise<boolean>;
   /**
-   * Opens Paddle's checkout (UC-72 step 3): a tab of the browser on the web, the system's browser in the installed apps.
-   * Absent where no checkout can be opened.
+   * Opens the payment provider's hosted checkout (UC-72 step 3) and customer area (UC-74 step 1): a tab of the browser
+   * on the web, the system's browser in the installed apps. Absent where neither can be opened.
    */
-  checkout?: CheckoutOpener;
-  /**
-   * Opens Paddle's customer portal (UC-74 step 1), as a checkout opens. Absent where none can be opened.
-   */
-  portal?: CheckoutOpener;
-  /**
-   * Opens Paddle's buyer support site, where a refund is asked (UC-74 AF-02), answering whether it opened: the installed
-   * apps' system browser. Absent on the web, where it is a plain link.
-   */
-  buyerSupport?: () => Promise<boolean>;
+  billingPage?: BillingPageOpener;
 }
 
 /**
@@ -251,12 +242,8 @@ export interface AppServices {
    * the same client with the device session. Null without a server.
    */
   readonly billing: (() => BillingClient) | null;
-  /** Prepares where Paddle's checkout shows (UC-72 step 3); null where the platform opens none. */
-  readonly openCheckout: CheckoutOpener | null;
-  /** Prepares where Paddle's customer portal shows (UC-74 step 1); null where the platform opens none. */
-  readonly openPortal: CheckoutOpener | null;
-  /** Opens Paddle's buyer support site (UC-74 AF-02); null where it is a plain link, as on the web. */
-  readonly openBuyerSupport: (() => Promise<boolean>) | null;
+  /** Prepares where the checkout or the customer area shows (UC-72 step 3, UC-74 step 1); null where none is opened. */
+  readonly openBillingPage: BillingPageOpener | null;
   /**
    * How this platform obtains a Google ID token (UC-03); null without a server, or when the build names no Google
    * client for this platform: Google sign-in is then not offered.
@@ -1194,9 +1181,7 @@ export function createAppServices({
     accounts: serverUrl === null ? null : () => accountsOf(serverUrl),
     serverOffer: serverUrl === null ? null : () => new ServerOfferClient(serverClient(serverUrl)),
     billing: serverUrl === null ? null : () => new BillingClient(serverClient(serverUrl)),
-    openCheckout: platform.checkout ?? null,
-    openPortal: platform.portal ?? null,
-    openBuyerSupport: platform.buyerSupport ?? null,
+    openBillingPage: platform.billingPage ?? null,
     googleIdentity:
       serverUrl === null
         ? null

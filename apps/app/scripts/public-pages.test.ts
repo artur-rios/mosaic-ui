@@ -53,6 +53,10 @@ describe('publicPageAt', () => {
     ['/refund-policy?from=app', 'refund-policy'],
     ['/privacy', 'privacy'],
     ['/terms', 'terms'],
+    ['/subscribed', 'subscribed'],
+    ['/checkout-closed/', 'checkout-closed'],
+    ['/billing-done', 'billing-done'],
+    ['/checkout', null],
     ['/account', null],
     ['/prices/more', null],
     ['/pages/prices.html', null],
@@ -77,10 +81,13 @@ describe('renderPublicPages', () => {
       'pages/terms.html',
       'pages/refund-policy.html',
       'pages/privacy.html',
+      'pages/subscribed.html',
+      'pages/checkout-closed.html',
+      'pages/billing-done.html',
       'pages/pages.css',
     ]);
     expect(files[1]?.source).toContain('<h1>Prices</h1>');
-    expect(files[5]?.source).toContain('max-width');
+    expect(files[8]?.source).toContain('max-width');
   });
 });
 
@@ -99,7 +106,7 @@ describe('publicPages', () => {
     await (publicPages().generateBundle as Hook).call(context);
 
     // Assert
-    expect(emitted).toHaveLength(6);
+    expect(emitted).toHaveLength(9);
     expect(emitted).toContain('pages/refund-policy.html');
   });
 

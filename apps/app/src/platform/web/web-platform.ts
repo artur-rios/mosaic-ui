@@ -7,7 +7,7 @@ import { OpfsVaultStore, type OpfsDirectoryHandle } from './opfs-vault-store';
 import { WebNotifier, browserNotificationApi } from './web-notifier';
 import { WebSecureStorage } from './web-secure-storage';
 import { WebSqlExecutor, type SqlWorkerPort } from './web-sql-executor';
-import { webCheckoutOpener, type CheckoutBrowser } from './web-checkout';
+import { webBillingPageOpener, type BillingBrowser } from './web-billing-page';
 
 /** The part of the browser's StorageManager the web platform uses. */
 export interface BrowserStorage {
@@ -37,8 +37,8 @@ export interface WebPlatformOptions {
     storage: PreferenceStorage & { removeItem(key: string): void };
     assign: (url: string) => void;
   };
-  /** The app's window, which opens Paddle's checkout in a tab of its own (UC-72). */
-  checkout?: CheckoutBrowser;
+  /** The app's window, which opens the checkout and the customer area in a tab of their own (UC-72, UC-74). */
+  billing?: BillingBrowser;
   /** The browser's locks, where it has them (a secure page); without them a tab serializes only its own renewals. */
   locks?: BrowserLocks;
 }
@@ -96,10 +96,8 @@ export function createWebPlatform(options: WebPlatformOptions): PlatformAdapters
     openVaultFile: downloadVaultFile,
     // An image the app made downloads (UC-27 step 2): a page cannot ask where to save it.
     saveFile: downloadFile,
-    // Paddle's checkout opens in a tab of its own (UC-72 step 3), and so does its customer portal (UC-74 step 1).
-    ...(options.checkout === undefined
-      ? {}
-      : { checkout: webCheckoutOpener(options.checkout), portal: webCheckoutOpener(options.checkout) }),
+    // The checkout opens in a tab of its own (UC-72 step 3), and so does the customer area (UC-74 step 1).
+    ...(options.billing === undefined ? {} : { billingPage: webBillingPageOpener(options.billing) }),
     ...(options.dropbox === undefined
       ? {}
       : { dropboxAuthorization: { kind: 'redirect' as const, ...options.dropbox } }),

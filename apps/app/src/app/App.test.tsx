@@ -140,7 +140,7 @@ function renderApp(
           signOut,
           account,
           plans: createPlansStore({ offer: null }),
-          billing: createBillingStore({ billing: null, openCheckout: null, onLive: () => undefined }),
+          billing: createBillingStore({ billing: null, openBillingPage: null, onLive: () => undefined }),
           closeAccount,
           vaultSetup: createVaultSetupStore({ creation: null }),
           vaultUnlock: createVaultUnlockStore({ unlock: null }),

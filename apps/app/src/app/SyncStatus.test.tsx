@@ -36,18 +36,13 @@ function billingIn(status: BillingStatus, live = false, deletion: Partial<Billin
     cancelProposal: () => undefined,
     confirmChange: () => Promise.resolve(),
     keep: () => Promise.resolve(),
-    firstPaidAt: null,
     vaultDeletesAt: null,
     vaultDeletedAt: null,
-    portalOpening: null,
+    portalOpening: false,
     portalError: null,
-    portalFellBack: false,
-    portalMissing: [],
     portalOpened: false,
     openPortal: () => Promise.resolve(),
     returned: () => undefined,
-    opensBuyerSupport: false,
-    openBuyerSupport: () => Promise.resolve(),
     ...deletion,
   }));
 }
@@ -147,14 +142,13 @@ describe('SyncStatus', () => {
         state: 'loaded',
         paymentsEnabled: true,
         subscription: {
-          source: 'Paddle',
+          source: 'Paid',
           plan: 'SyncPlus',
           period: 'Monthly',
           status: 'Active',
           active: true,
           currentPeriodEndsAt: renews,
           scheduledChange: { plan: 'Sync', period: 'Monthly', effectiveAt: renews, excessBytes: 300 * 1024 ** 2 },
-          paysWithPix: false,
         },
       },
       true,
@@ -227,6 +221,92 @@ describe('SyncStatus', () => {
       'Syncing through this server needs a plan: your changes stay on this device until you subscribe.',
     );
     expect(screen.getByRole('link', { name: 'See plans' }).getAttribute('href')).toBe(PLANS_PATH);
+  });
+
+  const PAID_PLAN = {
+    source: 'Paid',
+    plan: 'Sync',
+    period: 'Monthly',
+    status: 'Active',
+    active: true,
+    currentPeriodEndsAt: '2027-01-15T12:00:00+00:00',
+    scheduledChange: null,
+  } as const;
+
+  it('given uploads refused for a payment overdue, when shown, then sync is paused, changes stay here, and it links to paying (FR-BL-15)', () => {
+    // Arrange
+    const billing = billingIn({
+      state: 'loaded',
+      paymentsEnabled: true,
+      subscription: { ...PAID_PLAN, status: 'Unpaid', active: false },
+    });
+
+    // Act
+    render(
+      <MemoryRouter>
+        <SyncStatus
+          store={
+            storeIn({ status: 'paused', pending: 2, failure: { reason: 'payment-overdue', paymentsEnabled: true } })
+              .store
+          }
+          billing={billing}
+        />
+      </MemoryRouter>,
+    );
+
+    // Assert
+    expect(shown()).toContain('Sync paused: the payment is overdue, 2 changes waiting.');
+    expect(shown()).toContain('Changes stay on this device and sync once it is paid in the customer area.');
+    expect(shown()).not.toContain('needs a plan');
+    expect(shown()).not.toContain('deletes');
+    expect(screen.getByRole('link', { name: 'Pay in the customer area' }).getAttribute('href')).toBe(PLANS_PATH);
+    expect(screen.queryByRole('link', { name: 'See plans' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Sync now' })).toBeTruthy();
+  });
+
+  it('given a subscription suspended for a payment overdue, when nothing was refused yet, then it says syncing pauses until it is paid (FR-BL-15)', () => {
+    // Arrange
+    const billing = billingIn({
+      state: 'loaded',
+      paymentsEnabled: true,
+      subscription: { ...PAID_PLAN, status: 'Unpaid', active: false },
+    });
+
+    // Act
+    render(
+      <MemoryRouter>
+        <SyncStatus store={storeIn({ status: 'synced' }).store} billing={billing} />
+      </MemoryRouter>,
+    );
+
+    // Assert
+    expect(shown()).toContain(
+      'A payment of the subscription is overdue: syncing pauses until it is paid in the customer area. Changes stay on this device.',
+    );
+    expect(shown()).not.toContain('needs a plan');
+    expect(screen.getByRole('link', { name: 'Pay in the customer area' }).getAttribute('href')).toBe(PLANS_PATH);
+  });
+
+  it('given a payment late and being retried, when shown, then it says syncing goes on and to check the card', () => {
+    // Arrange
+    const billing = billingIn(
+      { state: 'loaded', paymentsEnabled: true, subscription: { ...PAID_PLAN, status: 'PastDue' } },
+      true,
+    );
+
+    // Act
+    render(
+      <MemoryRouter>
+        <SyncStatus store={storeIn({ status: 'synced' }).store} billing={billing} />
+      </MemoryRouter>,
+    );
+
+    // Assert
+    expect(shown()).toContain('Synced.');
+    expect(shown()).toContain(
+      'The latest payment is late and being retried: syncing goes on. Check your card in the customer area.',
+    );
+    expect(screen.getByRole('link', { name: 'Manage billing' }).getAttribute('href')).toBe(PLANS_PATH);
   });
 
   it.each<[string, BillingStatus, boolean]>([
@@ -328,14 +408,13 @@ describe('SyncStatus when the subscription ended (UC-76)', () => {
     state: 'loaded',
     paymentsEnabled: true,
     subscription: {
-      source: 'Paddle',
+      source: 'Paid',
       plan: 'Sync',
       period: 'Monthly',
       status: 'Ended',
       active: false,
       currentPeriodEndsAt: '2027-01-15T12:00:00+00:00',
       scheduledChange: null,
-      paysWithPix: false,
     },
   } as const;
 

@@ -9,10 +9,14 @@ import { PrivacyPoints } from './PrivacyPoints';
 // to anyone, without JavaScript; and as the app's own screens (screens/PublicPageScreen.tsx), which the sign-in and
 // account screens link to, so the installed apps show them offline too. The terms, the refund policy and the privacy
 // notice say only what the requirements fix, and say so: the owner's full texts replace them before the hosted service
-// opens.
+// opens. Besides them, the web host has three small pages the payment provider sends the browser back to, after its
+// checkout and its customer area (UC-72, UC-74): out of the navigation, and only on the web host.
 
 /** A public page's address, the same on the web host and in the app. */
 export type PublicPageSlug = 'features' | 'prices' | 'terms' | 'refund-policy' | 'privacy';
+
+/** A page the payment provider returns to (the server's success, cancel and return addresses): the web host's alone. */
+export type ReturnPageSlug = 'subscribed' | 'checkout-closed' | 'billing-done';
 
 /** How a page links to another: a plain link on the static page, the router's in the app. */
 export type PageLinkRenderer = (to: string, children: ReactNode) => ReactNode;
@@ -101,8 +105,8 @@ function FeaturesContent() {
       </ul>
       <h2>Paid hosting</h2>
       <p>
-        Syncing through the hosted Mosaic service takes a plan of 1, 10 or 100 GB, paid monthly or yearly through
-        Paddle. See the <PageLink to="/prices">prices</PageLink>.
+        Syncing through the hosted Mosaic service takes a plan of 1, 10 or 100 GB, paid monthly or yearly by card. See
+        the <PageLink to="/prices">prices</PageLink>.
       </p>
     </>
   );
@@ -117,12 +121,14 @@ function PricesContent() {
       </p>
       <PlansTable plans={PLAN_CATALOG} caption="The hosted service's plans, in US dollars and Brazilian reais" />
       <ul>
-        <li>Prices in US dollars are before tax, which Paddle adds where it is due.</li>
+        <li>
+          You pay in Brazilian reais or US dollars: the checkout charges one of them, as your billing country decides.
+        </li>
         <li>A year costs ten months.</li>
         <li>There is no free trial.</li>
         <li>
-          Paddle sells the plans as the merchant of record, on its own checkout: by card, PayPal, Apple Pay, Google Pay
-          or Pix.
+          Mosaic&apos;s owner sells the plans. You pay by card on the checkout of Moneta, the owner&apos;s own billing
+          system, and Stripe processes the payment.
         </li>
       </ul>
       <p>
@@ -145,26 +151,34 @@ function TermsContent() {
       </p>
       <h2>Payments</h2>
       <p>
-        Paddle sells the plans as the merchant of record. Payments are made only on Paddle's checkout and customer
-        portal, so card details never reach Mosaic, and a subscription changes only when Paddle tells Mosaic's server
-        so, in a notification whose signature the server checks.
+        Mosaic&apos;s owner sells the plans. Payments are made only on the checkout and in the customer area of Moneta,
+        the owner&apos;s own billing system, and Stripe processes the card payments, so card details never reach Mosaic.
+        Payment is by card only. A subscription changes only when Moneta tells Mosaic&apos;s server so, in a message
+        whose signature the server checks.
       </p>
       <h2>Changing the plan</h2>
       <ul>
         <li>
-          A bigger plan applies at once, charging the difference for the rest of the period; a subscription paid with
-          Pix moves to it at the next renewal.
+          A bigger plan applies at once, charging the difference for the rest of the period; a longer period applies at
+          once too, with credit for the unused time.
         </li>
         <li>
-          A smaller plan is accepted only when your stored data fits it, and applies at the next renewal. If your data
-          has grown past it by then, it applies anyway, you are warned a few days before, and uploads are refused until
-          the data fits.
+          A smaller plan, or a shorter period, applies at the next renewal. A smaller plan is accepted only when your
+          stored data fits it. If your data has grown past it by then, it applies anyway, you are warned a few days
+          before, and uploads are refused until the data fits.
         </li>
       </ul>
+      <h2>Late payments</h2>
+      <p>
+        If a renewal payment fails, it is retried, and syncing goes on meanwhile. If the payment stays overdue, the
+        subscription is suspended: syncing pauses, your data stays on your devices and on the server, and nothing is
+        deleted. Paying the bill in the customer area resumes syncing. A subscription that stays unpaid may be
+        cancelled, and it then ends as below.
+      </p>
       <h2>Cancelling and refunds</h2>
       <p>
-        A cancelled subscription keeps its plan until the end of the period already paid. Refunds follow the{' '}
-        <PageLink to="/refund-policy">refund policy</PageLink>.
+        You can cancel in the customer area at any time; a cancelled subscription keeps its plan until the end of the
+        period already paid. Refunds follow the <PageLink to="/refund-policy">refund policy</PageLink>.
       </p>
       <h2>When a subscription ends</h2>
       <p>
@@ -187,15 +201,17 @@ function RefundPolicyContent() {
     <>
       <ReplacedBeforeOpening what="policy" />
       <ul>
-        <li>A refund is given on request within 14 days of a subscription's first payment.</li>
-        <li>Renewals are not refunded.</li>
+        <li>
+          Within 7 days of a payment, you can ask for its refund in the customer area. The payment is refunded in full,
+          to the card that paid it, and the subscription is cancelled at once and ends.
+        </li>
+        <li>After 7 days, a refund is at the discretion of Mosaic&apos;s owner.</li>
         <li>A cancelled subscription keeps its plan until the end of the period already paid.</li>
       </ul>
       <h2>How to ask for a refund</h2>
       <p>
-        Paddle sells the plans as the merchant of record, so refunds are asked of Paddle: through the link in the
-        receipt Paddle emailed for the payment, or at paddle.net. Once the first payment is refunded, the subscription
-        ends.
+        Open the customer area from Account › Plans › Manage billing in the app, or with{' '}
+        <code>mosaic subscription portal</code>, and ask for the refund of the payment there.
       </p>
       <p>
         See the <PageLink to="/terms">terms</PageLink>.
@@ -213,12 +229,57 @@ function PrivacyContent() {
   );
 }
 
+/** The way back from the payment provider's pages: the app, which learns from the server what happened. */
+function BackToMosaic() {
+  return (
+    <p>
+      <a href="/">Open Mosaic</a>, or close this tab.
+    </p>
+  );
+}
+
+function SubscribedContent() {
+  return (
+    <>
+      <p>
+        Thank you. Go back to Mosaic: your plan shows there once the payment is confirmed, and your changes then sync.
+      </p>
+      <BackToMosaic />
+    </>
+  );
+}
+
+function CheckoutClosedContent() {
+  return (
+    <>
+      <p>You left the checkout without paying: nothing was charged. You can choose a plan again in Mosaic.</p>
+      <BackToMosaic />
+    </>
+  );
+}
+
+function BillingDoneContent() {
+  return (
+    <>
+      <p>What you did in the customer area reaches Mosaic in a moment.</p>
+      <BackToMosaic />
+    </>
+  );
+}
+
 /** A public page: its address, its title (the page's heading), and its text. */
-export interface PublicPage {
-  slug: PublicPageSlug;
+export interface PublicPage<Slug extends string = PublicPageSlug> {
+  slug: Slug;
   title: string;
   Content: ComponentType;
 }
+
+/** The pages the payment provider returns to, out of the navigation (UC-72 step 4, UC-74 AF-01). */
+export const RETURN_PAGES: readonly PublicPage<ReturnPageSlug>[] = [
+  { slug: 'subscribed', title: 'Payment received', Content: SubscribedContent },
+  { slug: 'checkout-closed', title: 'Checkout closed', Content: CheckoutClosedContent },
+  { slug: 'billing-done', title: 'Back from billing', Content: BillingDoneContent },
+];
 
 /** The public pages, in the order their navigation lists them. */
 export const PUBLIC_PAGES: readonly PublicPage[] = [
@@ -239,8 +300,10 @@ const NAV_LABELS: Readonly<Record<PublicPageSlug, string>> = {
 };
 
 /** The page at `slug`. */
-export function publicPage(slug: PublicPageSlug): PublicPage {
-  const page = PUBLIC_PAGES.find((candidate) => candidate.slug === slug);
+export function publicPage(slug: PublicPageSlug): PublicPage;
+export function publicPage(slug: PublicPageSlug | ReturnPageSlug): PublicPage<PublicPageSlug | ReturnPageSlug>;
+export function publicPage(slug: PublicPageSlug | ReturnPageSlug): PublicPage<PublicPageSlug | ReturnPageSlug> {
+  const page = [...PUBLIC_PAGES, ...RETURN_PAGES].find((candidate) => candidate.slug === slug);
   if (page === undefined) {
     throw new TypeError(`There is no public page ${slug}.`);
   }

@@ -1,5 +1,5 @@
 // The web host's public pages (FR-BL-13, IR-14): the features, the prices, the terms, the refund policy and the privacy
-// notice, rendered to static HTML from the same components the app shows them with (src/public-pages/), so a visitor
+// notice, and the pages the payment provider returns to (UC-72, UC-74), rendered to static HTML from the same components the app shows them with (src/public-pages/), so a visitor
 // reads them without JavaScript and the app never says something else. The build writes them to `pages/<page>.html`,
 // with their stylesheet `pages/pages.css` (web/pages/pages.css), where the web image's nginx serves them at `/<page>`;
 // the dev server serves them at the same addresses.
@@ -18,10 +18,11 @@ const STYLESHEET = fileURLToPath(new URL('../web/pages/pages.css', import.meta.u
 export const PUBLIC_PAGES_FOLDER = 'pages';
 
 /** The addresses the web host answers with a page, as nginx.conf matches them: `/prices` or `/prices/`. */
-const PAGE_ADDRESS = /^\/(features|prices|terms|refund-policy|privacy)\/?$/u;
+const PAGE_ADDRESS = /^\/(features|prices|terms|refund-policy|privacy|subscribed|checkout-closed|billing-done)\/?$/u;
 
 interface RenderModule {
   PUBLIC_PAGE_SLUGS: readonly string[];
+  RETURN_PAGE_SLUGS: readonly string[];
   renderPublicPage: (slug: string) => string;
 }
 
@@ -35,9 +36,9 @@ export function publicPageAt(url: string): string | null {
 export async function renderPublicPages(
   load: (module: string) => Promise<RenderModule> = async (module) => (await runnerImport<RenderModule>(module)).module,
 ): Promise<{ fileName: string; source: string }[]> {
-  const { PUBLIC_PAGE_SLUGS, renderPublicPage } = await load(RENDER_MODULE);
+  const { PUBLIC_PAGE_SLUGS, RETURN_PAGE_SLUGS, renderPublicPage } = await load(RENDER_MODULE);
   return [
-    ...PUBLIC_PAGE_SLUGS.map((slug) => ({
+    ...[...PUBLIC_PAGE_SLUGS, ...RETURN_PAGE_SLUGS].map((slug) => ({
       fileName: `${PUBLIC_PAGES_FOLDER}/${slug}.html`,
       source: renderPublicPage(slug),
     })),

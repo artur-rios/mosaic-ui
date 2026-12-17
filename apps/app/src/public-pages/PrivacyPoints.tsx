@@ -20,9 +20,13 @@ export function PrivacyPoints() {
         revision numbers, sizes, change times and your devices' names and public keys; never your contents.
       </li>
       <li>
-        On the hosted Mosaic service only, plans are paid through Paddle, which sells them as the merchant of record and
-        keeps your payment details: Mosaic's server never receives them. It keeps only your subscription's plan, period,
-        status and dates, and Paddle's identifiers for it. A server that takes no payments keeps none of this.
+        On the hosted Mosaic service only, plans are paid through Moneta, the owner&apos;s own billing system, and
+        Stripe, which processes the card payments for the owner. Your card number goes to Stripe alone: neither Moneta
+        nor Mosaic&apos;s server receives it. Moneta keeps your name, email address and billing country, your CPF or
+        CNPJ when you give one, your card&apos;s brand and last four digits, and your bills, payments and receipts, to
+        bill you; Stripe keeps what it needs to charge your card. Mosaic&apos;s server keeps only your
+        subscription&apos;s plan, period, status and dates, and Moneta&apos;s identifiers for it. A server that takes no
+        payments keeps none of this.
       </li>
       <li>You can close your account at any time; your data on the server is then deleted.</li>
     </ul>
