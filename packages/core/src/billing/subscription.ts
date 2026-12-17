@@ -1,25 +1,32 @@
 import { AgentDeviceRefusedError, TooManyAttemptsError } from '../accounts/errors';
+import { SERVER_MESSAGES } from '../accounts/server-messages';
 import { MosaicError } from '../errors';
 import { RemoteBadResponseError, RemoteRefusedError, RemoteUnavailableError } from '../remotes/errors';
 import { ServerClient, type Exchange } from '../remotes/server/server-client';
 import { formatBytes } from '../sizes';
-import { BILLING_PERIODS, PLAN_NAMES, type BillingPeriod, type PlanName } from './plans';
+import { BILLING_PERIODS, PLAN_NAMES, type BillingPeriod, type PlanName, type PlanPrice } from './plans';
+import { parsePlanPrice } from './server-offer';
 
 // The account's subscription (System Requirements Document §5.7) and subscribing to a plan (UC-72): the server starts
-// Paddle's checkout, the app opens it, and the subscription arrives later from Paddle's notifications, told live as
-// `SubscriptionChanged` and read with `GET /api/subscription`. No card, Pix key or other payment data passes through
-// Mosaic (BR-67): only the plan, the period and the checkout's address. Changing the plan (UC-73) is the server's too:
-// it previews what Paddle would charge, asks Paddle at once or schedules the change for the renewal, and keeps the
-// plan when asked. Billing itself, the payment method, invoices and cancelling, is Paddle's customer portal (UC-74):
-// the server answers a session's links, which the apps open and never keep.
+// the payment provider's hosted checkout (Moneta's), the app opens its address, and the subscription arrives later
+// from the provider's events, told live as `SubscriptionChanged` and read with `GET /api/subscription`. No card or
+// other payment data passes through Mosaic (BR-67): only the plan, the period and the checkout's address. Changing the
+// plan (UC-73) is the server's too: it says when a change applies and the new price, sends it to the provider, which
+// applies it at once or at the renewal, and keeps the plan when asked. Billing itself, the card, bills, refunds,
+// cancelling and paying a bill overdue, is the provider's customer area (UC-74): the server answers a session link,
+// which the apps open at once and never keep.
 
-/** Where a subscription comes from: Paddle, or a grant the Owner gave. */
-export type SubscriptionSource = 'Paddle' | 'Grant';
+/** Where a subscription comes from: paid through the payment provider, or a grant the Owner gave. */
+export type SubscriptionSource = 'Paid' | 'Grant';
 
-export type SubscriptionStatus = 'Active' | 'PastDue' | 'Cancelled' | 'Ended';
+/**
+ * The subscription's status (§4.9.2): `PastDue` while a renewal is retried, uploads going on; `Unpaid` while the
+ * provider holds it suspended for a payment overdue, uploads refused and nothing scheduled for deletion (FR-BL-15).
+ */
+export type SubscriptionStatus = 'Active' | 'PastDue' | 'Unpaid' | 'Cancelled' | 'Ended';
 
-const SOURCES: readonly SubscriptionSource[] = ['Paddle', 'Grant'];
-const STATUSES: readonly SubscriptionStatus[] = ['Active', 'PastDue', 'Cancelled', 'Ended'];
+const SOURCES: readonly SubscriptionSource[] = ['Paid', 'Grant'];
+const STATUSES: readonly SubscriptionStatus[] = ['Active', 'PastDue', 'Unpaid', 'Cancelled', 'Ended'];
 
 /** A change waiting for the renewal (UC-73). */
 export interface ScheduledChange {
@@ -33,7 +40,7 @@ export interface ScheduledChange {
   excessBytes: number | null;
 }
 
-/** The account's subscription, as `SubscriptionChanged` and `GET /api/subscription` show it: nothing of Paddle's. */
+/** The account's subscription, as `SubscriptionChanged` and `GET /api/subscription` show it: no provider's id. */
 export interface SubscriptionView {
   source: SubscriptionSource;
   plan: PlanName;
@@ -44,15 +51,12 @@ export interface SubscriptionView {
   active: boolean;
   currentPeriodEndsAt: string | null;
   scheduledChange: ScheduledChange | null;
-  paysWithPix: boolean;
 }
 
 /** `GET /api/subscription`: whether the server takes payments, and the account's subscription, if any. */
 export interface AccountSubscription {
   paymentsEnabled: boolean;
   subscription: SubscriptionView | null;
-  /** When the first payment was made, which starts the 14-day refund window (BR-68); null before one. */
-  firstPaidAt: string | null;
   /**
    * When the server deletes the vault, once the subscription ended (UC-76 step 1): its end plus the retention. Null while
    * a subscription is live, or after the deletion.
@@ -62,9 +66,9 @@ export interface AccountSubscription {
   vaultDeletedAt?: string | null;
 }
 
-/** A checkout the server started (UC-72 step 2): Paddle's transaction and the checkout's address, which the app opens. */
+/** A checkout the server started (UC-72 step 2): its id and the hosted checkout's address, which the app opens. */
 export interface CheckoutStarted {
-  transactionId: string;
+  checkoutId: string;
   checkoutUrl: string;
 }
 
@@ -82,10 +86,23 @@ export class SubscriptionExistsError extends MosaicError {
   }
 }
 
-/** Paddle cannot be reached now (UC-72 AF-02): nothing was started, and subscribing can be tried again later. */
+/**
+ * The account's subscription is suspended for a payment overdue (FR-BL-15): it is paid in the customer area, not
+ * subscribed to again.
+ */
+export class SubscriptionUnpaidError extends MosaicError {
+  constructor() {
+    super(
+      'subscription-unpaid',
+      'A payment of this subscription is overdue: pay it in the customer area (Manage billing) instead of subscribing again.',
+    );
+  }
+}
+
+/** Payments cannot be reached now (UC-72 AF-02): nothing was started, and subscribing can be tried again later. */
 export class CheckoutUnavailableError extends MosaicError {
   constructor() {
-    super('checkout-unavailable', 'The checkout cannot be opened now: Paddle cannot be reached. Try again later.');
+    super('checkout-unavailable', 'The checkout cannot be opened now: payments cannot be reached. Try again later.');
   }
 }
 
@@ -169,7 +186,6 @@ export function parseSubscriptionView(json: unknown): SubscriptionView | null {
     active: flag(view, 'active'),
     currentPeriodEndsAt: optionalText(view, 'currentPeriodEndsAt'),
     scheduledChange: scheduledOf(view.scheduledChange),
-    paysWithPix: view.paysWithPix === true,
   };
 }
 
@@ -179,7 +195,6 @@ export function parseAccountSubscription(json: unknown): AccountSubscription {
   return {
     paymentsEnabled: flag(data, 'paymentsEnabled'),
     subscription: parseSubscriptionView(data.subscription),
-    firstPaidAt: optionalText(data, 'firstPaidAt'),
     vaultDeletesAt: optionalText(data, 'vaultDeletesAt'),
     vaultDeletedAt: optionalText(data, 'vaultDeletedAt'),
   };
@@ -190,35 +205,32 @@ export function parseSubscriptionChanged(payload: unknown): SubscriptionView | n
   return parseSubscriptionView(record(payload, 'payload').subscription);
 }
 
-/** Paddle's transaction identifiers: `txn_` and 26 lowercase letters and digits. */
-const TRANSACTION_ID = /^txn_[a-z\d]{26}$/u;
+/** The longest checkout address opened: the provider's are far shorter. */
+export const CHECKOUT_URL_MAX_LENGTH = 2048;
 
-const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
+/** The longest customer-area link opened: each carries a token, still far shorter than this. */
+export const PORTAL_URL_MAX_LENGTH = 4096;
+
+/** A host name's label: letters, digits and inner hyphens, 1 to 63 of them. */
+const LABEL = /^(?!-)[A-Za-z\d-]{1,63}(?<!-)$/u;
 
 /**
- * Whether `url` is a checkout address the apps open (UC-72 step 3): https (http only to this computer, for the
- * end-to-end tests), no user name or password, and exactly one `_ptxn`, Paddle's transaction identifier
- * `transactionId` when given. Anything else is never opened.
+ * Whether `url` is an address of the payment provider's that the apps open (UC-72 step 3, UC-74 step 1): `https`, on a
+ * host name (no IP address: the provider's address is a name), with no user name or password, printable without
+ * spaces or backslashes, at most `maxLength` long. Its host is the operator's setting, so it is not checked against a
+ * list; anything else, `http` included, is never opened. The shell checks it again (src-tauri/crates/mosaic-open).
  */
-export function isCheckoutUrl(url: string, transactionId?: string): boolean {
-  let parsed: URL;
-  try {
-    parsed = new URL(url);
-  } catch {
+export function isBillingUrl(url: string, maxLength = PORTAL_URL_MAX_LENGTH): boolean {
+  if (url.length > maxLength || !/^[\x21-\x7e]+$/u.test(url) || url.includes('\\')) {
     return false;
   }
-  const secure = parsed.protocol === 'https:' || (parsed.protocol === 'http:' && LOOPBACK.has(parsed.hostname));
-  if (!secure || parsed.username !== '' || parsed.password !== '' || url.length > 2048) {
+  const authority = /^https:\/\/([^/?#]*)/u.exec(url)?.[1];
+  if (authority === undefined || authority.includes('@')) {
     return false;
   }
-  const transactions = parsed.searchParams.getAll('_ptxn');
-  const [only] = transactions;
-  return (
-    transactions.length === 1 &&
-    only !== undefined &&
-    TRANSACTION_ID.test(only) &&
-    (transactionId === undefined || only === transactionId)
-  );
+  const port = /:(\d{1,5})$/u.exec(authority);
+  const host = port === null ? authority : authority.slice(0, port.index);
+  return host.length <= 253 && host.split('.').every((label) => LABEL.test(label)) && !/^[\d.]+$/u.test(host);
 }
 
 /** When a change of plan applies (UC-73): at once, or at the renewal. */
@@ -226,35 +238,28 @@ export type PlanChangeTiming = 'Now' | 'Renewal';
 
 const TIMINGS: readonly PlanChangeTiming[] = ['Now', 'Renewal'];
 
-/** An amount Paddle charges, tax included, in the subscription's currency's lowest denomination (cents, centavos). */
-export interface PlanCharge {
-  amountMinor: number;
-  /** ISO 4217, such as `USD` or `BRL`. */
-  currency: string;
-  /** When it is charged; null for now. */
-  at: string | null;
-}
-
-/** What a change of plan would do (UC-73 step 1): when it applies and what is charged. */
+/**
+ * What a change of plan would do (UC-73 step 1, FR-BL-05): when it applies, by the provider's timing, and the new
+ * plan's price for its period. What is charged or credited at once the provider works out when it charges: the server
+ * does not say it.
+ */
 export interface PlanChangePreview {
   plan: PlanName;
   period: BillingPeriod;
   when: PlanChangeTiming;
   /** When a change for the renewal applies; null for one at once. */
   effectiveAt: string | null;
-  /** What is charged now; null when nothing is. */
-  chargeNow: PlanCharge | null;
-  /** What each renewal bills from then, and when the next is. */
-  renewal: PlanCharge | null;
+  /** The new plan's price, in every currency it is sold in; null while the server has read no prices. */
+  price: PlanPrice | null;
 }
 
-/** A change of plan made: asked of Paddle at once, or scheduled for the renewal with the subscription showing it. */
+/** A change of plan made: applied by the provider at once, or scheduled for the renewal with the subscription showing it. */
 export interface PlanChangeMade {
   plan: PlanName;
   period: BillingPeriod;
   when: PlanChangeTiming;
   effectiveAt: string | null;
-  /** The subscription with its scheduled change; null for a change at once, which Paddle's notification applies. */
+  /** The subscription with its scheduled change; null for a change at once, which the provider's event applies. */
   subscription: SubscriptionView | null;
 }
 
@@ -264,32 +269,30 @@ export type PlanChangeRefusal =
   | 'no-paid-subscription'
   | 'grant'
   | 'subscription-past-due'
+  | 'subscription-unpaid'
   | 'subscription-cancelled'
   | 'change-scheduled'
   | 'plan-current'
   | 'data-too-large'
-  | 'renewal-in-progress'
-  | 'payment-declined'
-  | 'paddle-unavailable'
-  | 'plan-change-unavailable';
+  | 'change-refused'
+  | 'billing-unavailable';
 
 const REFUSALS: readonly PlanChangeRefusal[] = [
   'plan-invalid',
   'no-paid-subscription',
   'grant',
   'subscription-past-due',
+  'subscription-unpaid',
   'subscription-cancelled',
   'change-scheduled',
   'plan-current',
   'data-too-large',
-  'renewal-in-progress',
-  'payment-declined',
-  'paddle-unavailable',
-  'plan-change-unavailable',
+  'change-refused',
+  'billing-unavailable',
 ];
 
-/** The refusals that leave the plan as it was because Paddle or the server cannot be reached now: try again later. */
-export const PLAN_CHANGE_UNAVAILABLE: readonly PlanChangeRefusal[] = ['paddle-unavailable', 'plan-change-unavailable'];
+/** The refusals that leave the plan as it was because payments cannot be reached now: try again later. */
+export const PLAN_CHANGE_UNAVAILABLE: readonly PlanChangeRefusal[] = ['billing-unavailable'];
 
 /** What a refusal of a change of plan means for the User, with how much to delete for `data-too-large` (AF-02). */
 export function planChangeRefusalText(code: PlanChangeRefusal, excessBytes: number | null): string {
@@ -301,7 +304,9 @@ export function planChangeRefusalText(code: PlanChangeRefusal, excessBytes: numb
     case 'grant':
       return "This plan was given by the server's owner, who changes it.";
     case 'subscription-past-due':
-      return 'Paddle is retrying a payment. Change the plan once it is paid.';
+      return 'A payment is late and being retried. Change the plan once it is paid.';
+    case 'subscription-unpaid':
+      return 'A payment is overdue: pay it in the customer area first, then change the plan.';
     case 'subscription-cancelled':
       return 'The subscription is cancelled and ends with the period paid. Subscribe again after it ends.';
     case 'change-scheduled':
@@ -310,14 +315,10 @@ export function planChangeRefusalText(code: PlanChangeRefusal, excessBytes: numb
       return 'That is your plan already.';
     case 'data-too-large':
       return `Your data does not fit that plan: delete at least ${formatBytes(excessBytes ?? 0)} first.`;
-    case 'renewal-in-progress':
-      return 'Paddle is renewing the subscription now. Try again after the renewal.';
-    case 'payment-declined':
-      return 'Paddle declined the payment. Nothing changed.';
-    case 'paddle-unavailable':
-      return 'Paddle cannot be reached now. Nothing changed. Try again later.';
-    case 'plan-change-unavailable':
-      return 'The plan cannot be changed right now. Nothing changed. Try again later.';
+    case 'change-refused':
+      return 'The payment was declined, or the plan cannot change now. Nothing changed.';
+    case 'billing-unavailable':
+      return 'Payments cannot be reached now. Nothing changed. Try again later.';
   }
 }
 
@@ -340,26 +341,6 @@ export class PlanChangeRefusedError extends MosaicError {
   }
 }
 
-/** An amount Paddle charges as people read it in `locale` (this device's by default): `$4.67`, `R$ 39,90`. */
-export function formatCharge(charge: PlanCharge, locale?: string): string {
-  const format = new Intl.NumberFormat(locale, { style: 'currency', currency: charge.currency });
-  const digits = format.resolvedOptions().maximumFractionDigits ?? 2;
-  return format.format(charge.amountMinor / 10 ** digits);
-}
-
-function chargeOf(json: unknown): PlanCharge | null {
-  if (json === null || json === undefined) {
-    return null;
-  }
-  const charge = record(json, 'charge');
-  const amountMinor = optionalNumber(charge, 'amountMinor');
-  const currency = optionalText(charge, 'currency');
-  if (amountMinor === null || currency === null || !/^[A-Z]{3}$/u.test(currency)) {
-    throw new TypeError('The answer has a charge without its amount or currency.');
-  }
-  return { amountMinor, currency, at: optionalText(charge, 'at') };
-}
-
 function dataOf(json: unknown): Record<string, unknown> {
   return record(record(json, 'answer').data, 'data');
 }
@@ -371,8 +352,7 @@ function parsePreview(json: unknown): PlanChangePreview {
     period: oneOf<BillingPeriod>(data, 'period', BILLING_PERIODS),
     when: oneOf<PlanChangeTiming>(data, 'when', TIMINGS),
     effectiveAt: optionalText(data, 'effectiveAt'),
-    chargeNow: chargeOf(data.chargeNow),
-    renewal: chargeOf(data.renewal),
+    price: data.price === null || data.price === undefined ? null : parsePlanPrice(data.price),
   };
 }
 
@@ -407,113 +387,54 @@ function planChangeRefusal(answer: Exchange): PlanChangeRefusedError | null {
 }
 
 function parseCheckout(json: unknown): CheckoutStarted {
-  const data = record(record(json, 'answer').data, 'data');
-  const transactionId = optionalText(data, 'transactionId');
+  const data = dataOf(json);
+  const checkoutId = optionalText(data, 'checkoutId');
   const checkoutUrl = optionalText(data, 'checkoutUrl');
-  if (transactionId === null || checkoutUrl === null || !isCheckoutUrl(checkoutUrl, transactionId)) {
+  if (
+    checkoutId === null ||
+    checkoutId === '' ||
+    checkoutUrl === null ||
+    !isBillingUrl(checkoutUrl, CHECKOUT_URL_MAX_LENGTH)
+  ) {
     throw new TypeError('The answer has no checkout address to open.');
   }
-  return { transactionId, checkoutUrl };
+  return { checkoutId, checkoutUrl };
 }
-
-/** The hosts of Paddle's customer portal, live and sandbox (UC-74): no other host's link is ever opened as the portal. */
-export const PADDLE_PORTAL_HOSTS: readonly string[] = [
-  'customer-portal.paddle.com',
-  'sandbox-customer-portal.paddle.com',
-];
-
-/** The longest portal link opened: each carries a long token, still far shorter than this. */
-export const PORTAL_URL_MAX_LENGTH = 4096;
 
 /**
- * Whether `url` is a link of Paddle's customer portal the apps open (UC-74 step 1): https on one of
- * PADDLE_PORTAL_HOSTS, its default port, no user name or password, at most PORTAL_URL_MAX_LENGTH long.
+ * A session of the payment provider's customer area (UC-74 step 1): its link, which lets its holder into the account's
+ * billing for a while. It is opened at once and never kept.
  */
-export function isPortalUrl(url: string): boolean {
-  if (url.length > PORTAL_URL_MAX_LENGTH) {
-    return false;
-  }
-  let parsed: URL;
-  try {
-    parsed = new URL(url);
-  } catch {
-    return false;
-  }
-  return (
-    parsed.protocol === 'https:' &&
-    PADDLE_PORTAL_HOSTS.includes(parsed.hostname) &&
-    parsed.port === '' &&
-    parsed.username === '' &&
-    parsed.password === ''
-  );
+export interface PortalSession {
+  url: string;
 }
 
-/** Which page of the portal to open: its overview, cancelling the subscription, or updating its payment method. */
-export type PortalLink = 'overview' | 'cancel' | 'updatePaymentMethod';
-
-/**
- * A session of Paddle's customer portal (UC-74 step 1): its links, each letting its holder into the account's portal for
- * a while. They are opened at once and never kept. `cancel` and `updatePaymentMethod` are null when Paddle gave none.
- */
-export interface PortalLinks {
-  overview: string;
-  cancel: string | null;
-  updatePaymentMethod: string | null;
-}
-
-/** The account has no paid subscription to manage in Paddle's portal (UC-74): none, a grant, or one that ended. */
+/** The account has no paid subscription to manage in the customer area (UC-74): none, a grant, or one that ended. */
 export class NoPaidSubscriptionError extends MosaicError {
   constructor() {
     super('no-paid-subscription', 'This account has no paid subscription to manage.');
   }
 }
 
-/** Paddle cannot be reached now, or gave no usable link: the portal was not opened, and can be tried again later. */
+/** Payments cannot be reached now, or gave no usable link: the customer area was not opened, and can be tried later. */
 export class PortalUnavailableError extends MosaicError {
   constructor() {
-    super(
-      'portal-unavailable',
-      "Paddle's customer portal cannot be opened now: Paddle cannot be reached. Try again later.",
-    );
+    super('portal-unavailable', 'The customer area cannot be opened now: payments cannot be reached. Try again later.');
   }
 }
 
-function parsePortal(json: unknown): PortalLinks {
-  const data = dataOf(json);
-  const overview = optionalText(data, 'overview');
-  if (overview === null || !isPortalUrl(overview)) {
-    throw new TypeError("The answer has no link to Paddle's customer portal.");
+function parsePortal(json: unknown): PortalSession {
+  const url = optionalText(dataOf(json), 'url');
+  if (url === null || !isBillingUrl(url, PORTAL_URL_MAX_LENGTH)) {
+    throw new TypeError('The answer has no link to the customer area.');
   }
-  const link = (name: string) => {
-    const value = optionalText(data, name);
-    return value !== null && isPortalUrl(value) ? value : null;
-  };
-  return { overview, cancel: link('cancel'), updatePaymentMethod: link('updatePaymentMethod') };
-}
-
-/** How long after the first payment a refund can be asked for (BR-68). */
-export const REFUND_WINDOW_DAYS = 14;
-
-/** Paddle's buyer support site, where a refund is asked of Paddle, the plans' merchant of record (UC-74 AF-02). */
-export const PADDLE_BUYER_SUPPORT_URL = 'https://paddle.net';
-
-/**
- * When the window to ask for a refund closes (UC-74 AF-02): REFUND_WINDOW_DAYS after the first payment of a paid
- * subscription that has not ended; null for a grant, an ended subscription, or before a first payment.
- */
-export function refundWindowEnd(account: AccountSubscription): Date | null {
-  const { subscription, firstPaidAt } = account;
-  if (subscription?.source !== 'Paddle' || subscription.status === 'Ended' || firstPaidAt === null) {
-    return null;
-  }
-  const paidAt = Date.parse(firstPaidAt);
-  return Number.isNaN(paidAt) ? null : new Date(paidAt + REFUND_WINDOW_DAYS * 24 * 60 * 60 * 1000);
+  return { url };
 }
 
 /**
  * The account's subscription on the server (UC-72, UC-73, UC-74), with the device session: reading it, starting a
- * checkout for a plan, changing the plan, and opening Paddle's customer portal. A server that cannot be reached fails with RemoteUnavailableError or
- * RemoteTimeoutError.
+ * checkout for a plan, changing the plan, and opening the customer area. A server that cannot be reached fails with
+ * RemoteUnavailableError or RemoteTimeoutError.
  */
 export class BillingClient {
   constructor(private readonly client: ServerClient) {}
@@ -524,8 +445,9 @@ export class BillingClient {
   }
 
   /**
-   * `POST /api/subscription/checkout` (step 2): Paddle's checkout for `plan` and `period`, which the server creates
+   * `POST /api/subscription/checkout` (step 2): the hosted checkout for `plan` and `period`, which the server creates
    * with the account's public identifier alone. PaymentsDisabledError (404), SubscriptionExistsError (409, AF-04),
+   * SubscriptionUnpaidError (409 for a subscription suspended for a payment overdue, FR-BL-15),
    * CheckoutUnavailableError (503), AgentDeviceRefusedError (403), TooManyAttemptsError (429); any other refusal is
    * the server client's RemoteRefusedError.
    */
@@ -545,7 +467,9 @@ export class BillingClient {
       case 404:
         throw new PaymentsDisabledError();
       case 409:
-        throw new SubscriptionExistsError();
+        throw ServerClient.refusal(answer).serverErrors.includes(SERVER_MESSAGES.subscriptionUnpaid)
+          ? new SubscriptionUnpaidError()
+          : new SubscriptionExistsError();
       case 403:
         throw new AgentDeviceRefusedError('An agent device cannot subscribe. Use a full device.');
       case 503:
@@ -564,18 +488,19 @@ export class BillingClient {
   }
 
   /**
-   * `POST /api/subscription/change/preview` (UC-73 step 1): when a change to `plan` and `period` would apply and what
-   * Paddle would charge. Refused as the change would be: PlanChangeRefusedError, and the errors of `changePlan`.
+   * `POST /api/subscription/change/preview` (UC-73 step 1): when a change to `plan` and `period` would apply and its new
+   * price, without asking the provider. Refused as the change would be: PlanChangeRefusedError, and the errors of
+   * `changePlan`.
    */
   previewChange(plan: PlanName, period: BillingPeriod): Promise<PlanChangePreview> {
     return this.planChange('POST', 'api/subscription/change/preview', { plan, period }, parsePreview);
   }
 
   /**
-   * `POST /api/subscription/change` (UC-73): a change that makes nothing smaller is asked of Paddle at once, and its
-   * notification applies it (`when: 'Now'`); any other, or any paid with Pix, is scheduled for the renewal.
-   * PlanChangeRefusedError names a refusal (400, 402, 409, 503); PaymentsDisabledError (404), AgentDeviceRefusedError
-   * (403), TooManyAttemptsError (429).
+   * `POST /api/subscription/change` (UC-73): the provider applies a bigger plan on the same period, or a longer period,
+   * at once, and its event applies it here (`when: 'Now'`); a shorter period, or a smaller plan, is scheduled for the
+   * renewal. PlanChangeRefusedError names a refusal (400, 409, 503); PaymentsDisabledError (404),
+   * AgentDeviceRefusedError (403), TooManyAttemptsError (429).
    */
   changePlan(plan: PlanName, period: BillingPeriod): Promise<PlanChangeMade> {
     return this.planChange('POST', 'api/subscription/change', { plan, period }, parseChange);
@@ -590,12 +515,12 @@ export class BillingClient {
   }
 
   /**
-   * `POST /api/subscription/portal` (UC-74 step 1): a session of Paddle's customer portal for the account's paid
-   * subscription, which the server creates with Paddle's identifiers alone. PaymentsDisabledError (404),
-   * NoPaidSubscriptionError (409), PortalUnavailableError (503), AgentDeviceRefusedError (403), TooManyAttemptsError
-   * (429); an answer without a portal link is RemoteBadResponseError.
+   * `POST /api/subscription/portal` (UC-74 step 1, FR-BL-15): a session link of the customer area for the account's
+   * paid subscription, unpaid included, which the server asks the provider for with its own id of the customer alone.
+   * PaymentsDisabledError (404), NoPaidSubscriptionError (409), PortalUnavailableError (503), AgentDeviceRefusedError
+   * (403), TooManyAttemptsError (429); an answer without a usable link is RemoteBadResponseError.
    */
-  async openPortal(): Promise<PortalLinks> {
+  async openPortal(): Promise<PortalSession> {
     const answer = await this.client.exchange('POST', 'api/subscription/portal', { serverErrors: 'answer' });
     switch (answer.status) {
       case 200:

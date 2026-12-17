@@ -45,7 +45,6 @@ export type GrantRefusal =
   | 'email-ambiguous'
   | 'paid-subscription-live'
   | 'no-grant'
-  | 'paddle-unavailable'
   | 'grant-unavailable'
   | 'plan-invalid'
   | 'grant-end-past'
@@ -63,7 +62,6 @@ const REFUSALS: readonly GrantRefusal[] = [
   'email-ambiguous',
   'paid-subscription-live',
   'no-grant',
-  'paddle-unavailable',
   'grant-unavailable',
   'plan-invalid',
   'grant-end-past',
@@ -82,9 +80,8 @@ const REFUSAL_TEXT: Readonly<Record<GrantRefusal, string>> = {
   'account-not-found': 'No account has this email.',
   'email-ambiguous': 'More than one account has this email. Nothing changed.',
   'paid-subscription-live':
-    'The account pays for a plan through Paddle: it must be cancelled, and its period paid end, before a plan can be granted.',
+    'The account pays for a plan: it must be cancelled, and the subscription ended, before a plan can be granted.',
   'no-grant': 'The account has no grant to remove.',
-  'paddle-unavailable': 'Paddle cannot be reached now. Nothing changed. Try again later.',
   'grant-unavailable': 'Plans cannot be granted right now. Nothing changed. Try again later.',
   'plan-invalid': 'The plan is not one this server sells.',
   'grant-end-past': "The grant's end must be in the future.",
@@ -92,8 +89,8 @@ const REFUSAL_TEXT: Readonly<Record<GrantRefusal, string>> = {
   'reauthentication-invalid': "Enter the owner's password, or the code of its challenge.",
 };
 
-/** The refusals that leave everything as it was because Heimdall, Paddle or the server cannot be reached now. */
-export const GRANT_UNAVAILABLE: readonly GrantRefusal[] = ['paddle-unavailable', 'grant-unavailable'];
+/** The refusals that leave everything as it was because Heimdall or the server cannot be reached now. */
+export const GRANT_UNAVAILABLE: readonly GrantRefusal[] = ['grant-unavailable'];
 
 /** The server refused a grant or its removal (UC-77), saying why; `code` is the refusal. */
 export class GrantRefusedError extends MosaicError {

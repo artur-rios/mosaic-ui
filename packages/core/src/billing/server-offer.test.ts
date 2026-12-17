@@ -2,20 +2,31 @@ import { describe, expect, it } from 'vitest';
 
 import { RemoteBadResponseError, RemoteTimeoutError, RemoteUnavailableError } from '../remotes/errors';
 import { ServerClient, type FetchLike } from '../remotes/server/server-client';
-import { parseServerCheckout, parseServerOffer, ServerOfferClient } from './server-offer';
+import { parseServerOffer, ServerOfferClient } from './server-offer';
 
 const PAID = {
   data: {
     paymentsEnabled: true,
-    usdBeforeTax: true,
     plans: [
       {
         plan: 'Sync',
         storageBytes: 1073741824,
         itemBytes: 52428800,
         prices: [
-          { period: 'Monthly', usdCents: 400, brlCents: 1990 },
-          { period: 'Yearly', usdCents: 4000, brlCents: 19900 },
+          {
+            period: 'Monthly',
+            amounts: [
+              { currency: 'BRL', amount: 1990 },
+              { currency: 'USD', amount: 400 },
+            ],
+          },
+          {
+            period: 'Yearly',
+            amounts: [
+              { currency: 'BRL', amount: 19900 },
+              { currency: 'USD', amount: 4000 },
+            ],
+          },
         ],
       },
     ],
@@ -24,7 +35,7 @@ const PAID = {
 };
 
 const FREE = {
-  data: { paymentsEnabled: false, usdBeforeTax: true, plans: [], limits: { quotaBytes: 5, itemBytes: null } },
+  data: { paymentsEnabled: false, plans: [], limits: { quotaBytes: 5, itemBytes: null } },
 };
 
 function client(fetch: FetchLike): ServerOfferClient {
@@ -41,22 +52,30 @@ describe('parseServerOffer', () => {
     const offer = parseServerOffer(PAID);
 
     // Assert
-    expect(offer).toEqual({
-      paymentsEnabled: true,
-      usdBeforeTax: true,
-      plans: [
-        {
-          plan: 'Sync',
-          storageBytes: 1073741824,
-          itemBytes: 52428800,
-          prices: [
-            { period: 'Monthly', usdCents: 400, brlCents: 1990 },
-            { period: 'Yearly', usdCents: 4000, brlCents: 19900 },
-          ],
-        },
-      ],
-      limits: null,
+    expect(offer).toEqual({ paymentsEnabled: true, plans: PAID.data.plans, limits: null });
+  });
+
+  it('given a server that has not read its catalogue yet, when its answer is read, then its plans have no prices', () => {
+    // Act
+    const offer = parseServerOffer({ data: { ...PAID.data, plans: [{ ...PAID.data.plans[0], prices: [] }] } });
+
+    // Assert
+    expect(offer.plans[0]?.prices).toEqual([]);
+  });
+
+  it('given a price in another currency, when the answer is read, then it is kept', () => {
+    // Act
+    const offer = parseServerOffer({
+      data: {
+        ...PAID.data,
+        plans: [
+          { ...PAID.data.plans[0], prices: [{ period: 'Monthly', amounts: [{ currency: 'EUR', amount: 350 }] }] },
+        ],
+      },
     });
+
+    // Assert
+    expect(offer.plans[0]?.prices).toEqual([{ period: 'Monthly', amounts: [{ currency: 'EUR', amount: 350 }] }]);
   });
 
   it('given a server without payments, when its answer is read, then it has no plans and its limits, null for none', () => {
@@ -66,7 +85,6 @@ describe('parseServerOffer', () => {
     // Assert
     expect(offer).toEqual({
       paymentsEnabled: false,
-      usdBeforeTax: true,
       plans: [],
       limits: { quotaBytes: 5, itemBytes: null },
     });
@@ -81,19 +99,33 @@ describe('parseServerOffer', () => {
       {
         data: {
           ...PAID.data,
-          plans: [{ ...PAID.data.plans[0], prices: [{ period: 'Weekly', usdCents: 1, brlCents: 1 }] }],
+          plans: [{ ...PAID.data.plans[0], prices: [{ period: 'Weekly', amounts: [] }] }],
         },
       },
     ],
     [
-      'a price that is not a count',
+      'an amount that is not a count',
       {
         data: {
           ...PAID.data,
-          plans: [{ ...PAID.data.plans[0], prices: [{ period: 'Monthly', usdCents: 4.5, brlCents: 1 }] }],
+          plans: [
+            { ...PAID.data.plans[0], prices: [{ period: 'Monthly', amounts: [{ currency: 'USD', amount: 4.5 }] }] },
+          ],
         },
       },
     ],
+    [
+      'a currency that is no ISO 4217 code',
+      {
+        data: {
+          ...PAID.data,
+          plans: [
+            { ...PAID.data.plans[0], prices: [{ period: 'Monthly', amounts: [{ currency: 'usd', amount: 4 }] }] },
+          ],
+        },
+      },
+    ],
+    ['no amounts', { data: { ...PAID.data, plans: [{ ...PAID.data.plans[0], prices: [{ period: 'Monthly' }] }] } }],
     ['no limits without payments', { data: { paymentsEnabled: false, plans: [], limits: null } }],
   ])('given %s, when the answer is read, then it is refused', (_, json) => {
     // Act
@@ -159,31 +191,5 @@ describe('ServerOfferClient', () => {
 
     // Assert
     await expect(reading).rejects.toBeInstanceOf(RemoteBadResponseError);
-  });
-});
-
-describe('parseServerCheckout', () => {
-  it("given a server with payments, when its answer is read, then it has Paddle's environment and client token", () => {
-    // Act
-    const checkout = parseServerCheckout({
-      data: { ...PAID.data, checkout: { environment: 'sandbox', clientToken: 'test_7d279f61a3499fed520f7cd8c08' } },
-    });
-
-    // Assert
-    expect(checkout).toEqual({ environment: 'sandbox', clientToken: 'test_7d279f61a3499fed520f7cd8c08' });
-  });
-
-  it('given a server without payments, when its answer is read, then there is no checkout', () => {
-    expect(parseServerCheckout(FREE)).toBeNull();
-    expect(parseServerCheckout({ data: { ...FREE.data, checkout: null } })).toBeNull();
-  });
-
-  it.each([
-    ['an unknown environment', { environment: 'staging', clientToken: 'test_abc' }],
-    ['a token of another kind', { environment: 'production', clientToken: 'pdl_live_apikey_01' }],
-    ['a token with markup', { environment: 'production', clientToken: 'live_<script>' }],
-    ['no token', { environment: 'production' }],
-  ])('given %s, when the answer is read, then it is refused', (_, checkout) => {
-    expect(() => parseServerCheckout({ data: { ...PAID.data, checkout } })).toThrow(TypeError);
   });
 });
