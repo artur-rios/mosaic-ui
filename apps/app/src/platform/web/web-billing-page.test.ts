@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { webCheckoutOpener, type CheckoutBrowser, type CheckoutTab } from './web-checkout';
+import { webBillingPageOpener, type BillingBrowser, type BillingTab } from './web-billing-page';
 
-const URL = 'https://mosaic.example.com/checkout?_ptxn=txn_01hv8wptq8987qeep44cyrewp9';
+const URL = 'https://moneta.example.com/checkout/chk_7Qm2kVxN';
 
-function tab(): CheckoutTab & { replaced: string[] } {
+function tab(): BillingTab & { replaced: string[] } {
   const replaced: string[] = [];
   return {
     closed: false,
@@ -19,7 +19,7 @@ function tab(): CheckoutTab & { replaced: string[] } {
   };
 }
 
-function browser(opened: CheckoutTab | null): CheckoutBrowser & { assigned: string[]; opened: string[] } {
+function browser(opened: BillingTab | null): BillingBrowser & { assigned: string[]; opened: string[] } {
   const assigned: string[] = [];
   const openedUrls: string[] = [];
   return {
@@ -37,14 +37,14 @@ function browser(opened: CheckoutTab | null): CheckoutBrowser & { assigned: stri
   };
 }
 
-describe('webCheckoutOpener', () => {
+describe('webBillingPageOpener', () => {
   it('given a click, when the checkout is shown, then a blank tab opened at the click goes to it, cut from the app', async () => {
     // Arrange
     const opened = tab();
     const page = browser(opened);
 
     // Act
-    const prepared = webCheckoutOpener(page)();
+    const prepared = webBillingPageOpener(page)('checkout');
     await prepared.show(URL);
 
     // Assert
@@ -59,7 +59,7 @@ describe('webCheckoutOpener', () => {
     const page = browser(null);
 
     // Act
-    await webCheckoutOpener(page)().show(URL);
+    await webBillingPageOpener(page)('checkout').show(URL);
 
     // Assert
     expect(page.assigned).toEqual([URL]);
@@ -71,7 +71,7 @@ describe('webCheckoutOpener', () => {
     const page = browser(opened);
 
     // Act
-    await webCheckoutOpener(page)().show(URL);
+    await webBillingPageOpener(page)('checkout').show(URL);
 
     // Assert
     expect(page.assigned).toEqual([URL]);
@@ -82,7 +82,7 @@ describe('webCheckoutOpener', () => {
     const opened = tab();
 
     // Act
-    webCheckoutOpener(browser(opened))().cancel();
+    webBillingPageOpener(browser(opened))('checkout').cancel();
 
     // Assert
     expect(opened.close).toHaveBeenCalledOnce();

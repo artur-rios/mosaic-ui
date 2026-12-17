@@ -1,12 +1,12 @@
 import {
-  formatBrl,
   formatByteSize,
-  formatUsd,
+  formatPrice,
   MosaicError,
   PLAN_LABELS,
   planPrice,
   RemoteTimeoutError,
   RemoteUnavailableError,
+  type BillingPeriod,
   type PlanOffer,
   type ServerLimits,
 } from '@mosaic/core';
@@ -20,13 +20,12 @@ export type ReportedPlan = PlanOffer & { name: string };
 /**
  * `mosaic plans --json`'s shape: kept within a major version (NFR-24). The server asked; whether it takes payments;
  * with payments, its plans (`plan` the identifier a subscription names, `name` as people read it, sizes in bytes, prices
- * in US cents before tax and Brazilian centavos) and `limits` null; without, no plans and its `limits`, each null for no
- * limit (UC-71 AF-01).
+ * per period in each currency they are sold in, ISO 4217 codes and amounts in minor units, none before the server read
+ * them) and `limits` null; without, no plans and its `limits`, each null for no limit (UC-71 AF-01).
  */
 export interface PlansReport {
   server: string;
   paymentsEnabled: boolean;
-  usdBeforeTax: boolean;
   plans: ReportedPlan[];
   limits: ServerLimits | null;
 }
@@ -64,10 +63,15 @@ export async function plans(services: Services): Promise<PlansReport> {
   return {
     server: serverUrl,
     paymentsEnabled: offer.paymentsEnabled,
-    usdBeforeTax: offer.usdBeforeTax,
     plans: offer.plans.map((plan) => ({ ...plan, name: PLAN_LABELS[plan.plan] })),
     limits: offer.limits,
   };
+}
+
+/** A plan's price for `period` in each currency, or that the checkout says it while the server has none. */
+function priceText(plan: PlanOffer, period: BillingPeriod): string {
+  const price = planPrice(plan, period);
+  return price === null || price.amounts.length === 0 ? 'price at checkout' : formatPrice(price);
 }
 
 function limitText(bytes: number | null): string {
@@ -89,14 +93,12 @@ export function formatPlans(report: PlansReport): string {
   const nameWidth = Math.max(0, ...names.map((name) => name.length));
   const sizeWidth = Math.max(0, ...sizes.map((size) => size.length));
   const lines = report.plans.map((plan, index) => {
-    const monthly = planPrice(plan, 'Monthly');
-    const yearly = planPrice(plan, 'Yearly');
-    const prices = `${formatUsd(monthly.usdCents)} / ${formatBrl(monthly.brlCents)} a month, ${formatUsd(yearly.usdCents)} / ${formatBrl(yearly.brlCents)} a year`;
+    const prices = `${priceText(plan, 'Monthly')} a month, ${priceText(plan, 'Yearly')} a year`;
     return `${(names[index] ?? '').padEnd(nameWidth)}  ${(sizes[index] ?? '').padEnd(sizeWidth)}  ${prices}`;
   });
   return [
     `Plans of ${report.server}:`,
     ...lines,
-    ...(report.usdBeforeTax ? ['Prices in US dollars are before tax, which Paddle adds where it is due.'] : []),
+    'You pay in Brazilian reais or US dollars, as your billing country decides, by card.',
   ].join('\n');
 }

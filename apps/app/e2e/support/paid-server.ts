@@ -4,51 +4,91 @@ import { expect, type BrowserContext, type APIRequestContext, type Page } from '
 
 import { openApp } from './first-open';
 import { PASSPHRASE, syncStatus } from './notes';
-import { PAID_ORIGIN } from './web-origin';
+import { MONETA_PUBLIC_URL, PAID_ORIGIN } from './web-origin';
 
 // The journeys on the suite's server that takes payments (support/environment.ts): its own mosaic-api with payments
-// on, which calls the fake Paddle (support/fake-paddle.mjs), and the app built for its origin (UC-72 to UC-74).
+// on, which calls the fake Moneta (support/fake-moneta.mjs), and the app built for its origin (UC-72 to UC-76).
 
 export const PASSWORD = 'correct horse battery';
 export const KEYS_MADE = { timeout: 30_000 };
 
-/** Paddle.js's address on Paddle's CDN, where the journeys serve their stand-in instead. */
-export const PADDLE_JS = 'https://cdn.paddle.com/paddle/v2/paddle.js';
-
-/**
- * The journeys' Paddle.js: Paddle.Initialize opens the checkout for the page's `_ptxn`, as Paddle.js does for the
- * default payment link, as a Pay button in the page; paying calls the binding that pays at the fake Paddle, then tells
- * the page `checkout.completed`, as Paddle's checkout does.
- */
-export const FAKE_PADDLE_JS = `
-window.Paddle = {
-  environment: 'production',
-  Environment: { set(environment) { window.Paddle.environment = environment; } },
-  Initialize({ token, eventCallback }) {
-    const transaction = new URLSearchParams(window.location.search).get('_ptxn');
-    const checkout = document.createElement('section');
-    checkout.setAttribute('aria-label', "Paddle's checkout");
-    checkout.dataset.environment = window.Paddle.environment;
-    checkout.dataset.token = token;
-    const pay = document.createElement('button');
-    pay.textContent = 'Pay';
-    pay.addEventListener('click', async () => {
-      await window.mosaicE2ePay(transaction);
-      eventCallback({ name: 'checkout.completed' });
-    });
-    checkout.append(pay);
-    document.body.append(checkout);
-  },
-};
-`;
-
-/** The fake Paddle, as the suite's global setup started it. */
-export function paddleUrl(): string {
-  const url = process.env.MOSAIC_E2E_PADDLE_URL;
+/** The fake Moneta, as the suite's global setup started it. */
+export function monetaUrl(): string {
+  const url = process.env.MOSAIC_E2E_MONETA_URL;
   if (url === undefined) {
-    throw new Error('MOSAIC_E2E_PADDLE_URL is not set: run the journeys through the suite.');
+    throw new Error('MOSAIC_E2E_MONETA_URL is not set: run the journeys through the suite.');
   }
   return url;
+}
+
+/**
+ * Sends what `context` asks of Moneta's public host to the fake Moneta: its checkout and customer area, as the server
+ * links to them. A redirect the fake answers, back to Mosaic, is the browser's to follow, as from Moneta's own pages.
+ */
+export async function routeMoneta(context: BrowserContext): Promise<void> {
+  await context.route(`${MONETA_PUBLIC_URL}/**`, async (route) => {
+    const { pathname, search } = new URL(route.request().url());
+    const response = await route.fetch({ url: `${monetaUrl()}${pathname}${search}`, maxRedirects: 0 });
+    await route.fulfill({ response });
+  });
+}
+
+/** What the fake Moneta's control `path` answers (support/fake-moneta.mjs). */
+async function control<T>(request: APIRequestContext, path: string, method: 'GET' | 'POST' = 'GET'): Promise<T> {
+  const answer =
+    method === 'GET' ? await request.get(`${monetaUrl()}${path}`) : await request.post(`${monetaUrl()}${path}`);
+  expect(answer.status()).toBe(200);
+  return ((await answer.json()) as { data: T }).data;
+}
+
+/** The request bodies of the checkouts the server opened at the fake Moneta, in order. */
+export function checkoutsOpened(request: APIRequestContext): Promise<Record<string, unknown>[]> {
+  return control(request, '/_e2e/checkouts');
+}
+
+/** The request bodies of the customer area's session links the server asked the fake Moneta for, in order. */
+export function sessionLinksAsked(request: APIRequestContext): Promise<unknown[]> {
+  return control(request, '/_e2e/session-links');
+}
+
+/** The subscription that paying the checkout `checkoutId` created at the fake Moneta. */
+export async function subscriptionOf(request: APIRequestContext, checkoutId: string): Promise<string> {
+  const { subscriptionId } = await control<{ subscriptionId: string | null }>(request, `/_e2e/checkouts/${checkoutId}`);
+  if (subscriptionId === null) {
+    throw new Error('The checkout was not paid.');
+  }
+  return subscriptionId;
+}
+
+/** The bodies of the changes the server asked the fake Moneta for, of the subscription `subscriptionId`. */
+export function changesOf(request: APIRequestContext, subscriptionId: string): Promise<unknown[]> {
+  return control(request, `/_e2e/subscriptions/${subscriptionId}/changes`);
+}
+
+/**
+ * A renewal's payment of `subscriptionId` fails, as Moneta's dunning sees it (FR-BL-15): `past-due` while it is being
+ * retried, `suspend` once it gives up, the bill overdue. Answers once the server has the event.
+ */
+export async function dunning(
+  request: APIRequestContext,
+  subscriptionId: string,
+  step: 'past-due' | 'suspend',
+): Promise<void> {
+  await control(request, `/_e2e/subscriptions/${subscriptionId}/${step}`, 'POST');
+}
+
+/** The id of the checkout open in `checkout`, once the tab is on Moneta's checkout. */
+export async function checkoutIdOf(checkout: Page): Promise<string> {
+  const address = new RegExp(`^${MONETA_PUBLIC_URL.replaceAll('.', '\\.')}/checkout/(chk_[a-z0-9]{24})$`, 'u');
+  await expect(checkout).toHaveURL(address);
+  return address.exec(checkout.url())?.[1] ?? '';
+}
+
+/** Pays, on Moneta's checkout in `checkout`, and is back on Mosaic's page that says the payment was received. */
+export async function payOnCheckout(checkout: Page): Promise<void> {
+  await checkout.getByRole('region', { name: "Moneta's checkout" }).getByRole('button', { name: 'Pay' }).click();
+  await expect(checkout).toHaveURL(`${PAID_ORIGIN}/subscribed`);
+  await expect(checkout.getByRole('heading', { name: 'Payment received' })).toBeVisible();
 }
 
 export async function signIn(page: Page, email: string, landing: RegExp) {
@@ -72,32 +112,11 @@ export async function createVaultWithoutPlan(page: Page, email: string) {
 }
 
 /**
- * Serves the journeys' Paddle.js in `context`, whose Pay button pays at the fake Paddle; the transactions paid are
- * pushed to the list answered, in the order they were.
+ * A new account on the paid server, subscribed to Sync Plus, monthly, on Account › Plans, paid on the fake Moneta's
+ * checkout: the subscription the payment created there.
  */
-export async function fakePaddleCheckout(context: BrowserContext, request: APIRequestContext): Promise<string[]> {
-  const paid: string[] = [];
-  await context.route(PADDLE_JS, (route) =>
-    route.fulfill({ status: 200, contentType: 'text/javascript', body: FAKE_PADDLE_JS }),
-  );
-  await context.exposeFunction('mosaicE2ePay', async (transactionId: string) => {
-    const answer = await request.post(`${paddleUrl()}/transactions/${transactionId}/pay`);
-    expect(answer.status()).toBe(200);
-    paid.push(transactionId);
-  });
-  return paid;
-}
-
-/** The PATCH bodies the server sent the fake Paddle for the subscription that paying `transactionId` created. */
-export async function patchesOf(request: APIRequestContext, transactionId: string): Promise<unknown[]> {
-  const answer = await request.get(`${paddleUrl()}/_e2e/transactions/${transactionId}/patches`);
-  expect(answer.status()).toBe(200);
-  return ((await answer.json()) as { data: unknown[] }).data;
-}
-
-/** A new account on the paid server, subscribed to Sync Plus, monthly, on Account › Plans: its paid transaction. */
 export async function subscribed(page: Page, context: BrowserContext, request: APIRequestContext): Promise<string> {
-  const paid = await fakePaddleCheckout(context, request);
+  await routeMoneta(context);
   await createVaultWithoutPlan(page, `known.${randomUUID()}@example.com`);
   const status = syncStatus(page);
   await expect(status).toContainText('Syncing through this server needs an active subscription', KEYS_MADE);
@@ -106,77 +125,30 @@ export async function subscribed(page: Page, context: BrowserContext, request: A
   const opened = context.waitForEvent('page');
   await page.getByRole('button', { name: 'Subscribe to Sync Plus, monthly' }).click();
   const checkout = await opened;
-  await checkout.getByRole('region', { name: "Paddle's checkout" }).getByRole('button', { name: 'Pay' }).click();
-  await expect(checkout.getByRole('status')).toHaveText(/^Payment received\./u);
+  const checkoutId = await checkoutIdOf(checkout);
+  await payOnCheckout(checkout);
   await checkout.close();
   await expect(page.getByText(/^Your plan: Sync Plus, monthly \(active\)\./u)).toBeVisible();
-  const [transactionId] = paid;
-  if (transactionId === undefined) {
-    throw new Error('No transaction was paid.');
-  }
-  return transactionId;
-}
-
-/** The sandbox customer portal's address, where the journeys serve their stand-in for Paddle's portal (UC-74). */
-export const PADDLE_PORTAL = 'https://sandbox-customer-portal.paddle.com/**';
-
-/**
- * The journeys' customer portal: a region named for Paddle's portal, saying which page the link opened, with a
- * Cancel subscription button on a link to cancel, which cancels through the binding at the fake Paddle as the portal
- * does: at the period's end.
- */
-const FAKE_PORTAL = `<!doctype html>
-<html lang="en">
-  <head><meta charset="utf-8" /><title>Customer portal</title></head>
-  <body>
-    <section aria-label="Paddle's customer portal">
-      <p role="status"></p>
-    </section>
-    <script>
-      const action = new URLSearchParams(window.location.search).get('action');
-      const portal = document.querySelector('section');
-      portal.querySelector('p').textContent = action;
-      if (action === 'cancel_subscription') {
-        const cancel = document.createElement('button');
-        cancel.textContent = 'Cancel subscription';
-        cancel.addEventListener('click', async () => {
-          await window.mosaicE2ePortalCancel(window.location.href);
-          portal.querySelector('p').textContent = 'Subscription cancelled';
-        });
-        portal.append(cancel);
-      }
-    </script>
-  </body>
-</html>`;
-
-/** Serves the journeys' customer portal in `context`, whose Cancel subscription cancels at the fake Paddle. */
-export async function fakePaddlePortal(context: BrowserContext, request: APIRequestContext): Promise<void> {
-  await context.route(PADDLE_PORTAL, (route) =>
-    route.fulfill({ status: 200, contentType: 'text/html', body: FAKE_PORTAL }),
-  );
-  await context.exposeFunction('mosaicE2ePortalCancel', async (url: string) => {
-    const answer = await request.post(`${paddleUrl()}/_e2e/portal/cancel`, { data: { url } });
-    expect(answer.status()).toBe(200);
-  });
-}
-
-/** The bodies of the customer portal's sessions the server asked the fake Paddle for. */
-export async function portalSessions(request: APIRequestContext): Promise<unknown[]> {
-  const answer = await request.get(`${paddleUrl()}/_e2e/portal-sessions`);
-  expect(answer.status()).toBe(200);
-  return ((await answer.json()) as { data: unknown[] }).data;
+  return subscriptionOf(request, checkoutId);
 }
 
 /**
- * Paddle refunds the first payment of the subscription that paying `transactionId` created, in full, as its support
- * does when a buyer asks within 14 days (UC-74 AF-02), and tells the server: the subscription ends at once (UC-76).
+ * Opens the customer area from Account › Plans' Billing with its button `button`: the tab it opened, on the fake
+ * Moneta's customer area.
  */
-export async function refunded(request: APIRequestContext, transactionId: string): Promise<void> {
-  const found = await request.get(`${paddleUrl()}/_e2e/transactions/${transactionId}/subscription`);
-  expect(found.status()).toBe(200);
-  const { id } = ((await found.json()) as { data: { id: string } }).data;
-  const refund = await request.post(`${paddleUrl()}/_e2e/subscriptions/${id}/refund`);
-  expect(refund.status()).toBe(200);
+export async function openCustomerArea(page: Page, context: BrowserContext, button = 'Manage billing'): Promise<Page> {
+  const opened = context.waitForEvent('page');
+  await page.getByRole('region', { name: 'Billing' }).getByRole('button', { name: button }).click();
+  const area = await opened;
+  await expect(area.getByRole('region', { name: "Moneta's customer area" })).toBeVisible();
+  return area;
+}
+
+/** Does `action` in the customer area open in `area`, and waits for the customer area to say it was done. */
+export async function inCustomerArea(area: Page, action: string, done: string): Promise<void> {
+  const customerArea = area.getByRole('region', { name: "Moneta's customer area" });
+  await customerArea.getByRole('button', { name: action }).click();
+  await expect(customerArea.getByRole('status')).toHaveText(done);
 }
 
 /** The account's subscription each time the app read it from the server, as the server answered it, in order. */

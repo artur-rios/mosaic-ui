@@ -5,7 +5,6 @@ import { createPlansStore } from './plans-store';
 
 const offer: ServerOffer = {
   paymentsEnabled: false,
-  usdBeforeTax: true,
   plans: [],
   limits: { quotaBytes: null, itemBytes: null },
 };

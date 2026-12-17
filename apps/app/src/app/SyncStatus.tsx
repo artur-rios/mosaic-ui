@@ -48,6 +48,9 @@ function headline({ status, pending, retryAt, uploadedAgain }: SyncState): strin
       return `Sync delayed: Dropbox asked Mosaic to wait. It goes on ${timeOf(retryAt)}${pending === 0 ? '' : `, ${changes(pending)} waiting`}.`;
     case 'failing':
       return pending === 0 ? 'Sync failed.' : `Sync failed: ${changes(pending)} waiting.`;
+    case 'paused':
+      // FR-BL-15: a payment overdue; nothing is tried again until it is paid, and nothing is deleted.
+      return `Sync paused: the payment is overdue${pending === 0 ? '' : `, ${changes(pending)} waiting`}.`;
     case 'moved':
       return 'The vault was moved: this device no longer syncs here.';
     case 'deleted':
@@ -73,6 +76,8 @@ function explain(failure: SyncFailure): string {
       return `“${failure.itemName ?? 'An item'}” is larger than the item limit (${sizeOf(failure.itemBytes)}): it stays on this device.`;
     case 'subscription-required':
       return 'Syncing through this server needs an active subscription: changes stay on this device.';
+    case 'payment-overdue':
+      return 'Changes stay on this device and sync once it is paid in the customer area.';
     case 'agent-refused':
       return "The server refused a change outside this device's projects.";
     case 'key-unknown':
@@ -125,6 +130,24 @@ function downgradeWarning(subscription: SubscriptionView | null): string | null 
   return `Your data is ${size} more than ${PLAN_LABELS[change.plan]} holds: delete at least ${size} ${before}, or keep your plan.`;
 }
 
+/** What the subscription's payment says, beside the sync state (FR-BL-15): overdue, late, or nothing to say. */
+function paymentNotice(subscription: SubscriptionView | null, failure: SyncFailure | null): string | null {
+  if (subscription?.source !== 'Paid') {
+    return null;
+  }
+  switch (subscription.status) {
+    case 'Unpaid':
+      // A refusal already said it.
+      return failure?.reason === 'payment-overdue'
+        ? null
+        : 'A payment of the subscription is overdue: syncing pauses until it is paid in the customer area. Changes stay on this device.';
+    case 'PastDue':
+      return 'The latest payment is late and being retried: syncing goes on. Check your card in the customer area.';
+    default:
+      return null;
+  }
+}
+
 /** A billing store with nothing read, for a sync status shown without one. */
 const NO_BILLING = createStore<Pick<BillingState, 'status' | 'live' | 'vaultDeletesAt' | 'vaultDeletedAt'>>()(() => ({
   status: { state: 'idle' },
@@ -137,8 +160,9 @@ const NO_BILLING = createStore<Pick<BillingState, 'status' | 'live' | 'vaultDele
  * The vault's sync state in the header (UC-15 step 5): synced, offline with changes waiting (AF-02), failing and why
  * (AF-04, AF-05, AF-09, AF-10), and revisions rejected (AF-08); and syncing now on demand. On a server that takes
  * payments, an account without a plan reads that syncing needs one, with a link to the plans (UC-72), and a full quota
- * or a scheduled downgrade the data outgrew says how much to delete, with a link to bigger plans (UC-73). What it holds
- * besides, the vault folder's state (UC-17), follows.
+ * or a scheduled downgrade the data outgrew says how much to delete, with a link to bigger plans (UC-73). A payment
+ * overdue pauses sync, and a late one is retried while it goes on (FR-BL-15): each links to paying in the customer area
+ * on the plans screen. What it holds besides, the vault folder's state (UC-17), follows.
  */
 export function SyncStatus({
   store,
@@ -167,14 +191,22 @@ export function SyncStatus({
       : endedStateOf({ status: billingStatus, live, vaultDeletesAt, vaultDeletedAt }, state.status === 'deleted');
   const endedShown = ended.kind !== 'none';
   const failure = endedShown && state.failure?.reason === 'subscription-required' ? null : state.failure;
+  const subscription = billingStatus.state === 'loaded' ? billingStatus.subscription : null;
+  const overdue = subscription?.status === 'Unpaid' || state.failure?.reason === 'payment-overdue';
   const needsPlan =
     !endedShown &&
+    !overdue &&
     state.failure?.reason !== 'subscription-required' &&
     billingStatus.state === 'loaded' &&
     billingStatus.paymentsEnabled &&
     !live;
-  const warning = downgradeWarning(billingStatus.state === 'loaded' ? billingStatus.subscription : null);
-  const plans = needsPlan || warning !== null ? (plansOf(failure) ?? 'See plans') : plansOf(failure);
+  const warning = downgradeWarning(subscription);
+  const payment = paymentNotice(subscription, state.failure);
+  const plans = overdue
+    ? 'Pay in the customer area'
+    : needsPlan || warning !== null
+      ? (plansOf(failure) ?? 'See plans')
+      : (plansOf(failure) ?? (payment === null ? null : 'Manage billing'));
   return (
     <section aria-label="Sync" aria-live="polite" className="sync-status" data-status={state.status}>
       <span className="sync-status-headline">{headline(state)}</span>
@@ -187,6 +219,7 @@ export function SyncStatus({
         </span>
       ) : null}
       {warning === null ? null : <span className="sync-status-failure"> {warning}</span>}
+      {payment === null ? null : <span className="sync-status-failure"> {payment}</span>}
       {state.rejected === 0 ? null : (
         <span className="sync-status-rejected">
           {' '}

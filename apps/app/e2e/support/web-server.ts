@@ -22,11 +22,11 @@ const KEEP_ALIVE_MS = 60_000;
 /** The server's paths: what the proxy forwards to mosaic-api. */
 const API_PATHS = /^\/(api\/|hubs\/|healthcheck$)/u;
 
-/** The checkout page's address, which the web image's nginx answers with `checkout.html` (UC-72). */
-const CHECKOUT_PAGE = /^\/checkout\/?$/u;
-
-/** The public pages' addresses, which the web image's nginx answers with `pages/<page>.html` (UC-71, IR-14). */
-const PUBLIC_PAGES = /^\/(features|prices|terms|refund-policy|privacy)\/?$/u;
+/**
+ * The public pages' addresses, and the pages Moneta sends a buyer back to, which the web image's nginx answers with
+ * `pages/<page>.html` (UC-71, UC-72, IR-14).
+ */
+const PUBLIC_PAGES = /^\/(features|prices|terms|refund-policy|privacy|subscribed|checkout-closed|billing-done)\/?$/u;
 
 export interface WebServerOptions {
   /** The built web app (vite build's output). */
@@ -37,9 +37,9 @@ export interface WebServerOptions {
 }
 
 /**
- * The web app as the suite's browser reaches it: the built files, with the public pages and the checkout page at their
- * addresses and the app's routes falling back to index.html as the web image does, and the server's paths forwarded
- * to the mosaic-api container. One loopback origin for both, so the app's server address is an http loopback one (the
+ * The web app as the suite's browser reaches it: the built files, with the public pages at their addresses and the
+ * app's routes falling back to index.html as the web image does, and the server's paths forwarded to the mosaic-api
+ * container. One loopback origin for both, so the app's server address is an http loopback one (the
  * only plain-http address the app accepts) and the browser needs no cross-origin permission. While mosaic-api is
  * stopped, its paths answer 502, as a proxy in front of a stopped server does. A WebSocket upgrade to the hub is
  * forwarded too, so the app's live connection (UC-14's sign-out of a removed device) uses WebSockets, as it does
@@ -63,11 +63,7 @@ export function startWebServer({ root, port, api }: WebServerOptions): Promise<S
       return;
     }
     const page = PUBLIC_PAGES.exec(url.pathname)?.[1];
-    const path = CHECKOUT_PAGE.test(url.pathname)
-      ? 'checkout.html'
-      : page === undefined
-        ? decodeURIComponent(url.pathname)
-        : `pages/${page}.html`;
+    const path = page === undefined ? decodeURIComponent(url.pathname) : `pages/${page}.html`;
     const file = normalize(join(root, path));
     void stat(file)
       .then((info) => (info.isFile() && file.startsWith(root) ? file : join(root, 'index.html')))

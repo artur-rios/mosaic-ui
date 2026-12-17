@@ -6,6 +6,7 @@ import {
   type PlanName,
   type PlanOffer,
   type PlanPrice,
+  type PriceAmount,
 } from './plans';
 
 /** A server without payments' limits, which every account is held to; null for no limit (FR-BL-14). */
@@ -20,8 +21,6 @@ export interface ServerLimits {
  */
 export interface ServerOffer {
   paymentsEnabled: boolean;
-  /** The prices in US dollars are before tax, which Paddle adds where it is due (BR-62). */
-  usdBeforeTax: boolean;
   plans: PlanOffer[];
   limits: ServerLimits | null;
 }
@@ -61,12 +60,24 @@ function oneOf<T extends string>(object: Record<string, unknown>, name: string, 
   return value as T;
 }
 
-function priceOf(json: unknown): PlanPrice {
+/** ISO 4217's currency codes: three capital letters. */
+const CURRENCY = /^[A-Z]{3}$/u;
+
+function amountOf(json: unknown): PriceAmount {
+  const amount = record(json, 'amount');
+  const { currency } = amount;
+  if (typeof currency !== 'string' || !CURRENCY.test(currency)) {
+    throw new TypeError("The answer's currency is not a currency code.");
+  }
+  return { currency, amount: count(amount, 'amount') };
+}
+
+/** A price in each currency it is sold in, amounts in the currency's minor unit (FR-BL-01). */
+export function parsePlanPrice(json: unknown): PlanPrice {
   const price = record(json, 'price');
   return {
     period: oneOf<BillingPeriod>(price, 'period', BILLING_PERIODS),
-    usdCents: count(price, 'usdCents'),
-    brlCents: count(price, 'brlCents'),
+    amounts: list(price, 'amounts').map(amountOf),
   };
 }
 
@@ -76,7 +87,7 @@ function planOf(json: unknown): PlanOffer {
     plan: oneOf<PlanName>(plan, 'plan', PLAN_NAMES),
     storageBytes: count(plan, 'storageBytes'),
     itemBytes: count(plan, 'itemBytes'),
-    prices: list(plan, 'prices').map(priceOf),
+    prices: list(plan, 'prices').map(parsePlanPrice),
   };
 }
 
@@ -88,41 +99,15 @@ export function parseServerOffer(json: unknown): ServerOffer {
     throw new TypeError('The answer does not say whether the server takes payments.');
   }
   const plans = list(data, 'plans').map(planOf);
-  const usdBeforeTax = data.usdBeforeTax !== false;
   if (paymentsEnabled) {
-    return { paymentsEnabled, usdBeforeTax, plans, limits: null };
+    return { paymentsEnabled, plans, limits: null };
   }
   const limits = record(data.limits, 'limits');
   return {
     paymentsEnabled,
-    usdBeforeTax,
     plans: [],
     limits: { quotaBytes: optionalCount(limits, 'quotaBytes'), itemBytes: optionalCount(limits, 'itemBytes') },
   };
-}
-
-/** What the web host's checkout page opens Paddle's checkout with (UC-72 step 3): both public. */
-export interface ServerCheckout {
-  environment: 'sandbox' | 'production';
-  /** Paddle's client-side token, `test_…` or `live_…`. */
-  clientToken: string;
-}
-
-const CLIENT_TOKEN = /^(?:test|live)_[A-Za-z\d]{1,64}$/u;
-
-/** Reads `GET /api/server`'s `checkout`: null without payments; TypeError when it is not what the contract says. */
-export function parseServerCheckout(json: unknown): ServerCheckout | null {
-  const data = record(record(json, 'answer').data, 'data');
-  if (data.checkout === null || data.checkout === undefined) {
-    return null;
-  }
-  const checkout = record(data.checkout, 'checkout');
-  const environment = oneOf<ServerCheckout['environment']>(checkout, 'environment', ['sandbox', 'production']);
-  const { clientToken } = checkout;
-  if (typeof clientToken !== 'string' || !CLIENT_TOKEN.test(clientToken)) {
-    throw new TypeError("The answer's client token is not Paddle's.");
-  }
-  return { environment, clientToken };
 }
 
 /**

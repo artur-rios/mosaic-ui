@@ -1,5 +1,5 @@
 import type { PlanChangePreview, ServerOffer, SubscriptionView } from '@mosaic/core';
-import { formatCharge, PLAN_CATALOG } from '@mosaic/core';
+import { PLAN_CATALOG } from '@mosaic/core';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
@@ -11,7 +11,7 @@ import type { PlansState, PlansStatus } from '../stores/plans-store';
 import { PlansScreen } from './PlansScreen';
 import { PLANS_PATH } from './paths';
 
-const PAID: ServerOffer = { paymentsEnabled: true, usdBeforeTax: true, plans: [...PLAN_CATALOG], limits: null };
+const PAID: ServerOffer = { paymentsEnabled: true, plans: [...PLAN_CATALOG], limits: null };
 
 function show(status: PlansStatus) {
   const load = vi.fn(() => Promise.resolve());
@@ -23,20 +23,15 @@ function show(status: PlansStatus) {
   return { load };
 }
 
-/** A billing store's portal and refund state, none of it in use. */
+/** A billing store's customer area and deletion state, none of it in use. */
 const NO_PORTAL = {
-  firstPaidAt: null,
   vaultDeletesAt: null,
   vaultDeletedAt: null,
-  portalOpening: null,
+  portalOpening: false,
   portalError: null,
-  portalFellBack: false,
-  portalMissing: [],
   portalOpened: false,
-  opensBuyerSupport: false,
   openPortal: () => Promise.resolve(),
   returned: () => undefined,
-  openBuyerSupport: () => Promise.resolve(),
 } satisfies Partial<BillingState>;
 
 function detail(term: string): string | null {
@@ -53,7 +48,7 @@ describe('PlansScreen', () => {
     expect(screen.getByRole('status').textContent).toBe('Loading the plans…');
   });
 
-  it("given a server with payments, when shown, then it lists the server's plans and prices, USD before tax (step 3)", () => {
+  it("given a server with payments, when shown, then it lists the server's plans and prices in each currency, paid by card (step 3)", () => {
     // Act
     show({ state: 'loaded', offer: PAID });
 
@@ -67,9 +62,45 @@ describe('PlansScreen', () => {
       'Sync Plus10 GB200 MB$8 / R$39,90$80 / R$399,00',
       'Sync Pro100 GB200 MB$15 / R$74,90$150 / R$749,00',
     ]);
-    expect(screen.getByText(/Prices in US dollars are before tax/u)).toBeTruthy();
+    expect(
+      screen.getByText('You pay in Brazilian reais or US dollars, as your billing country decides, by card.'),
+    ).toBeTruthy();
+    expect(screen.queryByText(/tax/u)).toBeNull();
     // Without the account's subscription (a screen shown without one), nothing offers to subscribe.
     expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('given a server that has not read its prices yet, when shown, then each plan says its price is at the checkout', () => {
+    // Act
+    show({ state: 'loaded', offer: { ...PAID, plans: PAID.plans.map((plan) => ({ ...plan, prices: [] })) } });
+
+    // Assert
+    const cells = screen
+      .getAllByRole('row')
+      .slice(1)
+      .flatMap((row) => [...row.querySelectorAll('td')].slice(2).map((cell) => cell.textContent));
+    expect(new Set(cells)).toEqual(new Set(['Price at checkout']));
+  });
+
+  it('given a server selling in another currency too, when shown, then that price shows as well', () => {
+    // Arrange
+    const plans = PLAN_CATALOG.map((plan, index) =>
+      index === 0
+        ? {
+            ...plan,
+            prices: plan.prices.map((price) => ({
+              ...price,
+              amounts: [...price.amounts, { currency: 'EUR', amount: 350 }],
+            })),
+          }
+        : plan,
+    );
+
+    // Act
+    show({ state: 'loaded', offer: { ...PAID, plans } });
+
+    // Assert
+    expect(screen.getAllByRole('row')[1]?.textContent).toContain('$4 / R$19,90 / €3.50');
   });
 
   it("given a server without payments, when shown, then it has no plans and shows the server's limits (AF-01)", () => {
@@ -78,7 +109,6 @@ describe('PlansScreen', () => {
       state: 'loaded',
       offer: {
         paymentsEnabled: false,
-        usdBeforeTax: true,
         plans: [],
         limits: { quotaBytes: 5 * 1024 ** 3, itemBytes: 2 * 1024 ** 2 },
       },
@@ -95,7 +125,7 @@ describe('PlansScreen', () => {
     // Act
     show({
       state: 'loaded',
-      offer: { paymentsEnabled: false, usdBeforeTax: true, plans: [], limits: { quotaBytes: null, itemBytes: null } },
+      offer: { paymentsEnabled: false, plans: [], limits: { quotaBytes: null, itemBytes: null } },
     });
 
     // Assert
@@ -141,14 +171,13 @@ describe('PlansScreen', () => {
 
   describe('subscribing (UC-72)', () => {
     const ACTIVE = {
-      source: 'Paddle',
+      source: 'Paid',
       plan: 'SyncPlus',
       period: 'Yearly',
       status: 'Active',
       active: true,
       currentPeriodEndsAt: '2027-12-15T12:00:00+00:00',
       scheduledChange: null,
-      paysWithPix: false,
     } as const;
 
     function billingOf(state: Partial<BillingState>) {
@@ -259,7 +288,7 @@ describe('PlansScreen', () => {
       await user.click(screen.getByRole('button', { name: 'I closed the checkout without paying' }));
 
       // Assert
-      expect(screen.getByText(/Waiting for Paddle to confirm the payment for Sync, monthly/u)).toBeTruthy();
+      expect(screen.getByText(/Waiting for the payment for Sync, monthly to be confirmed/u)).toBeTruthy();
       expect(screen.getAllByRole('button', { name: /^Subscribe to / })).toHaveLength(6);
       expect(billing.closedCheckout).toHaveBeenCalledOnce();
     });
@@ -308,7 +337,7 @@ describe('PlansScreen', () => {
     it.each([
       ['subscription-exists', 'This account already has a plan.'],
       ['payments-disabled', 'This server takes no payments'],
-      ['checkout-unavailable', 'Paddle cannot be reached'],
+      ['checkout-unavailable', 'payments cannot be reached'],
       ['too-many-attempts', 'Too many checkouts were started'],
       ['remote-unavailable', 'The server cannot be reached'],
       ['checkout-not-opened', 'The checkout could not be opened on this device'],
@@ -330,14 +359,13 @@ describe('PlansScreen', () => {
     const RENEWS_ON = new Date(RENEWS).toLocaleDateString();
     const MB = 1024 ** 2;
     const SUBSCRIPTION: SubscriptionView = {
-      source: 'Paddle',
+      source: 'Paid',
       plan: 'SyncPlus',
       period: 'Yearly',
       status: 'Active',
       active: true,
       currentPeriodEndsAt: RENEWS,
       scheduledChange: null,
-      paysWithPix: false,
     };
 
     function billingWith(subscription: SubscriptionView, state: Partial<BillingState> = {}) {
@@ -385,8 +413,13 @@ describe('PlansScreen', () => {
         period: 'Yearly',
         when: 'Now',
         effectiveAt: null,
-        chargeNow: { amountMinor: 46700, currency: 'USD', at: null },
-        renewal: { amountMinor: 15000, currency: 'USD', at: RENEWS },
+        price: {
+          period: 'Yearly',
+          amounts: [
+            { currency: 'BRL', amount: 74900 },
+            { currency: 'USD', amount: 15000 },
+          ],
+        },
         ...overrides,
       };
     }
@@ -414,7 +447,7 @@ describe('PlansScreen', () => {
       expect(billing.propose).toHaveBeenCalledWith('SyncPro', 'Yearly');
     });
 
-    it('given an upgrade previewed, when shown, then it says it applies now with what is charged, and confirms it', async () => {
+    it('given a bigger plan for the same period previewed, when shown, then it says the difference is charged now and the new price, and confirms it', async () => {
       // Arrange
       const user = userEvent.setup();
       const billing = billingWith(SUBSCRIPTION, {
@@ -425,10 +458,32 @@ describe('PlansScreen', () => {
       await user.click(screen.getByRole('button', { name: 'Confirm' }));
 
       // Assert
-      expect(confirmation()).toContain(formatCharge({ amountMinor: 46700, currency: 'USD', at: null }));
-      expect(confirmation()).toContain('Applies now:');
-      expect(confirmation()).toContain(`each year from ${RENEWS_ON}`);
+      expect(confirmation()).toContain(
+        'Applies now: the difference for the rest of this period is charged to your card. Then $150 / R$749,00 each year.',
+      );
       expect(billing.confirmChange).toHaveBeenCalledOnce();
+    });
+
+    it('given yearly from monthly previewed, when shown, then it says the year is charged now less a credit', () => {
+      // Act
+      billingWith(
+        { ...SUBSCRIPTION, period: 'Monthly' },
+        { proposal: { plan: 'Sync', period: 'Yearly', preview: preview({ plan: 'Sync' }) } },
+      );
+
+      // Assert
+      expect(confirmation()).toContain(
+        'Applies now: the year is charged to your card, less a credit for the unused part of this month.',
+      );
+    });
+
+    it('given a preview without a price, when shown, then it says when it applies and no price', () => {
+      // Act
+      billingWith(SUBSCRIPTION, { proposal: { plan: 'SyncPro', period: 'Yearly', preview: preview({ price: null }) } });
+
+      // Assert
+      expect(confirmation()).toContain('is charged to your card.');
+      expect(confirmation()).not.toContain('Then');
     });
 
     it('given a downgrade previewed, when shown, then it says it applies at the renewal with nothing charged now', async () => {
@@ -438,7 +493,18 @@ describe('PlansScreen', () => {
         proposal: {
           plan: 'Sync',
           period: 'Yearly',
-          preview: preview({ plan: 'Sync', when: 'Renewal', effectiveAt: RENEWS, chargeNow: null }),
+          preview: preview({
+            plan: 'Sync',
+            when: 'Renewal',
+            effectiveAt: RENEWS,
+            price: {
+              period: 'Yearly',
+              amounts: [
+                { currency: 'BRL', amount: 19900 },
+                { currency: 'USD', amount: 4000 },
+              ],
+            },
+          }),
         },
       });
 
@@ -446,28 +512,10 @@ describe('PlansScreen', () => {
       await user.click(screen.getByRole('button', { name: 'Cancel' }));
 
       // Assert
-      expect(confirmation()).toContain(`Applies at the renewal on ${RENEWS_ON}: nothing is charged now`);
-      expect(confirmation()).not.toContain('Pix');
-      expect(billing.cancelProposal).toHaveBeenCalledOnce();
-    });
-
-    it('given a plan paid with Pix, when a change is previewed, then it says Paddle asks to authorize the new amount (AF-01)', () => {
-      // Act
-      billingWith(
-        { ...SUBSCRIPTION, paysWithPix: true },
-        {
-          proposal: {
-            plan: 'SyncPro',
-            period: 'Yearly',
-            preview: preview({ when: 'Renewal', effectiveAt: RENEWS, chargeNow: null }),
-          },
-        },
-      );
-
-      // Assert
       expect(confirmation()).toContain(
-        'At the renewal, Paddle asks you to authorize the new amount with Pix; until you do, the subscription shows as past due.',
+        `Applies at the renewal on ${RENEWS_ON}: nothing is charged now. Then $40 / R$199,00 each year.`,
       );
+      expect(billing.cancelProposal).toHaveBeenCalledOnce();
     });
 
     it('given a bigger plan monthly from a yearly one, when previewed, then it waits for the renewal and says how to get the space now', () => {
@@ -476,7 +524,7 @@ describe('PlansScreen', () => {
         proposal: {
           plan: 'SyncPro',
           period: 'Monthly',
-          preview: preview({ period: 'Monthly', when: 'Renewal', effectiveAt: RENEWS, chargeNow: null }),
+          preview: preview({ period: 'Monthly', when: 'Renewal', effectiveAt: RENEWS }),
         },
       });
 
@@ -492,13 +540,13 @@ describe('PlansScreen', () => {
       expect(screen.getByRole('alert').textContent).toContain('delete at least 300 MB');
     });
 
-    it('given a change at once pending, when shown, then it waits for Paddle to confirm it (step 2)', () => {
+    it('given a change at once pending, when shown, then it waits for the payment to confirm it (step 2)', () => {
       // Act
       billingWith(SUBSCRIPTION, { pendingChange: { plan: 'SyncPro', period: 'Yearly', since: 0 } });
 
       // Assert
       expect(screen.getByRole('status').textContent).toContain(
-        'Waiting for Paddle to confirm the change to Sync Pro, yearly',
+        'Waiting for the payment to confirm the change to Sync Pro, yearly',
       );
     });
 
@@ -523,6 +571,7 @@ describe('PlansScreen', () => {
     it.each<[string, Partial<SubscriptionView>, string]>([
       ['a grant', { source: 'Grant', period: null }, "given by the server's owner"],
       ['a past-due plan', { status: 'PastDue' }, 'Change the plan once it is paid'],
+      ['an unpaid plan', { status: 'Unpaid', active: false }, 'pay it in the customer area first'],
       ['a cancelled plan', { status: 'Cancelled' }, 'cannot be changed'],
     ])('given %s, when shown, then no change is offered, and it says why', (_, overrides, text) => {
       // Act
@@ -536,21 +585,19 @@ describe('PlansScreen', () => {
 
   describe('managing billing (UC-74)', () => {
     const NOW = Date.parse('2026-12-15T12:00:00Z');
-    const PAID_AT = '2026-12-10T09:00:00Z';
+    const ENDS = '2027-01-10T09:00:00+00:00';
     const SUBSCRIPTION: SubscriptionView = {
-      source: 'Paddle',
+      source: 'Paid',
       plan: 'SyncPlus',
       period: 'Monthly',
       status: 'Active',
       active: true,
-      currentPeriodEndsAt: '2027-01-10T09:00:00+00:00',
+      currentPeriodEndsAt: ENDS,
       scheduledChange: null,
-      paysWithPix: false,
     };
 
     function billingWith(subscription: SubscriptionView, state: Partial<BillingState> = {}, now = NOW) {
       const openPortal = vi.fn(() => Promise.resolve());
-      const openBuyerSupport = vi.fn(() => Promise.resolve());
       const store = createStore<BillingState>()(() => ({
         status: { state: 'loaded', paymentsEnabled: true, subscription },
         live: subscription.active,
@@ -572,7 +619,6 @@ describe('PlansScreen', () => {
         keep: () => Promise.resolve(),
         ...NO_PORTAL,
         openPortal,
-        openBuyerSupport,
         ...state,
       }));
       const plans = createStore<PlansState>()(() => ({
@@ -584,179 +630,129 @@ describe('PlansScreen', () => {
         { initialEntries: [PLANS_PATH] },
       );
       render(<RouterProvider router={router} />);
-      return { openPortal, openBuyerSupport };
+      return { openPortal };
     }
 
     function billing() {
       return screen.getByRole('region', { name: 'Billing' });
     }
 
-    it.each([
-      ['Manage billing', 'overview'],
-      ['Update the payment method', 'updatePaymentMethod'],
-      ['Cancel the subscription', 'cancel'],
-    ])(
-      'given a paid subscription, when %s is chosen, then that page of the portal is opened (step 1)',
-      async (name, link) => {
-        // Arrange
-        const user = userEvent.setup();
-        const { openPortal } = billingWith(SUBSCRIPTION);
+    it('given a paid subscription, when Manage billing is chosen, then the customer area is opened (step 1)', async () => {
+      // Arrange
+      const user = userEvent.setup();
+      const { openPortal } = billingWith(SUBSCRIPTION);
 
-        // Act
-        await user.click(screen.getByRole('button', { name }));
+      // Act
+      await user.click(screen.getByRole('button', { name: 'Manage billing' }));
 
-        // Assert
-        expect(billing().textContent).toContain("Paddle's customer portal");
-        expect(openPortal).toHaveBeenCalledWith(link);
-      },
-    );
+      // Assert
+      expect(billing().textContent).toContain(
+        'Your card, bills, receipts, refunds and cancelling are in the customer area, which opens apart from Mosaic.',
+      );
+      expect(openPortal).toHaveBeenCalledOnce();
+      expect(screen.getAllByRole('button', { name: /billing|cancel|payment method/iu })).toHaveLength(1);
+    });
+
+    it('given a paid subscription, when shown, then it says a refund is asked for in the customer area within 7 days (AF-02)', () => {
+      // Act
+      billingWith(SUBSCRIPTION);
+
+      // Assert
+      expect(billing().textContent).toContain(
+        'Within 7 days of a payment you can ask for its refund there: it is refunded in full and the subscription ends at once. See the refund policy.',
+      );
+      expect(within(billing()).getByRole('link', { name: 'refund policy' }).getAttribute('href')).toBe(
+        '/refund-policy',
+      );
+    });
 
     it('given a grant, when shown, then there is no billing to manage', () => {
       // Act
-      billingWith({ ...SUBSCRIPTION, source: 'Grant', period: null }, { firstPaidAt: PAID_AT });
+      billingWith({ ...SUBSCRIPTION, source: 'Grant', period: null });
 
       // Assert
       expect(screen.queryByRole('region', { name: 'Billing' })).toBeNull();
       expect(screen.queryByRole('button', { name: 'Manage billing' })).toBeNull();
-      expect(screen.queryByText(/ask for a refund/u)).toBeNull();
     });
 
-    it('given a cancelled subscription, when shown, then it ends with the period paid and cancelling is no longer offered (AF-01)', () => {
+    it('given a cancelled subscription, when shown, then it ends with the period paid and billing is still managed (AF-01)', () => {
       // Act
       billingWith({ ...SUBSCRIPTION, status: 'Cancelled' });
 
       // Assert
       expect(
         screen.getByText(
-          /^Your plan: Sync Plus, monthly \(cancelled: it ends at the end of the period paid\)\. Ends on /u,
+          `Your plan: Sync Plus, monthly (cancelled: it ends at the end of the period paid). Ends on ${new Date(ENDS).toLocaleDateString()}.`,
         ),
       ).toBeTruthy();
       expect(screen.getByRole('button', { name: 'Manage billing' })).toBeTruthy();
-      expect(screen.queryByRole('button', { name: 'Cancel the subscription' })).toBeNull();
     });
 
-    it('given links Paddle did not give, when shown, then those pages are no longer offered', () => {
+    it('given a cancelled subscription past its period paid, when shown, then it says it ends shortly and syncing goes on', () => {
       // Act
-      billingWith(SUBSCRIPTION, { portalMissing: ['cancel', 'updatePaymentMethod'] });
+      billingWith({ ...SUBSCRIPTION, status: 'Cancelled' }, {}, Date.parse('2027-01-11T00:00:00Z'));
 
       // Assert
-      expect(screen.getByRole('button', { name: 'Manage billing' })).toBeTruthy();
-      expect(screen.queryByRole('button', { name: 'Cancel the subscription' })).toBeNull();
-      expect(screen.queryByRole('button', { name: 'Update the payment method' })).toBeNull();
+      expect(
+        screen.getByText(
+          `Your plan: Sync Plus, monthly (cancelled). The period paid ended on ${new Date(ENDS).toLocaleDateString()}: the subscription ends shortly, once the payment is settled. Syncing goes on until then.`,
+        ),
+      ).toBeTruthy();
     });
 
-    it('given a past-due subscription, when shown, then it points to updating the payment method', () => {
+    it('given a past-due subscription, when shown, then it says the payment is retried, syncing goes on, and to check the card', () => {
       // Act
       billingWith({ ...SUBSCRIPTION, status: 'PastDue' });
 
       // Assert
+      expect(screen.getByText(/^Your plan: Sync Plus, monthly \(payment late: it is being retried\)\./u)).toBeTruthy();
       expect(billing().textContent).toContain(
-        'Paddle is retrying a payment. Update the payment method so it goes through.',
+        'The latest payment is late and being retried: syncing goes on. Check your card in the customer area.',
       );
-      expect(screen.getByRole('button', { name: 'Update the payment method' })).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Manage billing' })).toBeTruthy();
     });
 
-    it('given a Pix subscription with a change scheduled, when shown, then it says to authorize the new amount through the payment method', () => {
+    it('given a subscription suspended for a payment overdue, when shown, then it says syncing is paused, nothing is deleted, and offers to pay the bill (FR-BL-15)', async () => {
+      // Arrange
+      const user = userEvent.setup();
+      const { openPortal } = billingWith({ ...SUBSCRIPTION, status: 'Unpaid', active: false });
+
       // Act
-      billingWith({
-        ...SUBSCRIPTION,
-        paysWithPix: true,
-        scheduledChange: {
-          plan: 'SyncPro',
-          period: 'Monthly',
-          effectiveAt: SUBSCRIPTION.currentPeriodEndsAt,
-          excessBytes: null,
-        },
-      });
+      await user.click(screen.getByRole('button', { name: 'Pay the overdue bill' }));
 
       // Assert
-      expect(billing().textContent).toContain(
-        'At the renewal, Paddle asks you to authorize the new amount with Pix: update the payment method then, or the subscription shows as past due.',
+      expect(screen.getByText('Your plan: Sync Plus, monthly (payment overdue: syncing is paused).')).toBeTruthy();
+      expect(within(billing()).getByRole('alert').textContent).toBe(
+        'A payment is overdue, so syncing is paused: your changes stay on your devices, and nothing is deleted. Pay the bill in the customer area and syncing goes on.',
       );
+      expect(screen.queryByRole('button', { name: /^Subscribe to / })).toBeNull();
+      expect(screen.queryByRole('button', { name: /^Change to / })).toBeNull();
+      expect(screen.queryByText(/deletes/u)).toBeNull();
+      expect(openPortal).toHaveBeenCalledOnce();
     });
 
-    it.each<[string, Partial<BillingState>, string]>([
-      ['opening', { portalOpening: 'overview' }, "Opening Paddle's customer portal…"],
-      [
-        'opened on its overview instead',
-        { portalFellBack: true },
-        'Paddle offered no direct link: choose it in the portal.',
-      ],
-    ])('given the portal %s, when shown, then it says so', (_, state, text) => {
+    it('given the customer area opening, when shown, then it says so and its button waits', () => {
       // Act
-      billingWith(SUBSCRIPTION, state);
+      billingWith(SUBSCRIPTION, { portalOpening: true });
 
       // Assert
-      expect(screen.getByRole('status').textContent).toBe(text);
-    });
-
-    it('given the portal opening, when shown, then its buttons wait', () => {
-      // Act
-      billingWith(SUBSCRIPTION, { portalOpening: 'cancel' });
-
-      // Assert
+      expect(screen.getByRole('status').textContent).toBe('Opening the customer area…');
       expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Manage billing' }).disabled).toBe(true);
     });
 
     it.each([
-      [
-        'portal-unavailable',
-        "Paddle's customer portal cannot be opened now: Paddle cannot be reached. Try again later.",
-      ],
-      ['portal-not-opened', "Paddle's customer portal could not be opened on this device."],
-      ['too-many-attempts', 'The portal was opened too many times. Wait a while and try again.'],
+      ['portal-unavailable', 'The customer area cannot be opened now: payments cannot be reached. Try again later.'],
+      ['portal-not-opened', 'The customer area could not be opened on this device.'],
+      ['too-many-attempts', 'The customer area was opened too many times. Wait a while and try again.'],
       ['remote-unavailable', 'The server cannot be reached. Try again when it is back.'],
       ['no-paid-subscription', 'This account has no paid subscription to manage.'],
-      ['unexpected', "Paddle's customer portal could not be opened. Try again later."],
-    ])('given the portal did not open (%s), when shown, then it says why', (code, text) => {
+      ['unexpected', 'The customer area could not be opened. Try again later.'],
+    ])('given the customer area did not open (%s), when shown, then it says why', (code, text) => {
       // Act
       billingWith(SUBSCRIPTION, { portalError: code });
 
       // Assert
       expect(screen.getByRole('alert').textContent).toBe(text);
-    });
-
-    it('given the first payment within 14 days, when shown, then it says a refund can be asked of Paddle until when, linking to Paddle and the policy (AF-02)', () => {
-      // Act
-      billingWith(SUBSCRIPTION, { firstPaidAt: PAID_AT });
-
-      // Assert
-      const refund = screen.getByRole('region', { name: 'Ask for a refund' });
-      const until = new Date('2026-12-24T09:00:00Z').toLocaleDateString();
-      expect(refund.textContent).toContain(
-        `Within 14 days of the first payment, until ${until}, you can ask for a refund. Paddle sells the plans as the merchant of record, so you ask Paddle: through the link in the receipt Paddle emailed you, or at paddle.net. Once the first payment is refunded, the subscription ends. See the refund policy.`,
-      );
-      const paddle = screen.getByRole('link', { name: 'paddle.net' });
-      expect(paddle.getAttribute('href')).toBe('https://paddle.net');
-      expect(paddle.getAttribute('target')).toBe('_blank');
-      expect(paddle.getAttribute('rel')).toBe('noopener noreferrer');
-      expect(screen.getAllByRole('link', { name: 'refund policy' }).at(-1)?.getAttribute('href')).toBe(
-        '/refund-policy',
-      );
-    });
-
-    it('given the installed apps, when paddle.net is chosen, then the platform opens it', async () => {
-      // Arrange
-      const user = userEvent.setup();
-      const { openBuyerSupport } = billingWith(SUBSCRIPTION, { firstPaidAt: PAID_AT, opensBuyerSupport: true });
-
-      // Act
-      await user.click(screen.getByRole('link', { name: 'paddle.net' }));
-
-      // Assert
-      expect(openBuyerSupport).toHaveBeenCalledOnce();
-    });
-
-    it.each<[string, string | null, number]>([
-      ['14 days after the first payment', PAID_AT, Date.parse('2026-12-24T09:00:00Z')],
-      ['past 14 days', PAID_AT, Date.parse('2026-12-30T00:00:00Z')],
-      ['no first payment', null, NOW],
-    ])('given %s, when shown, then no refund is offered', (_, firstPaidAt, now) => {
-      // Act
-      billingWith(SUBSCRIPTION, { firstPaidAt }, now);
-
-      // Assert
-      expect(screen.queryByRole('region', { name: 'Ask for a refund' })).toBeNull();
     });
   });
 });

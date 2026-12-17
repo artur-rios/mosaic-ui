@@ -15,6 +15,7 @@ import {
   RemoteRefusedError,
   RemoteUnavailableError,
   RemoteVaultExistsError,
+  PaymentOverdueError,
   SubscriptionRequiredError,
   VaultDeletedError,
 } from '../errors';
@@ -137,6 +138,17 @@ describe('ServerRemote.createVault', () => {
 
     // Assert
     await expect(act).rejects.toThrow(SubscriptionRequiredError);
+  });
+
+  it('given a payment overdue, when a deleted vault is uploaded again, then fails as the payment overdue (FR-BL-15)', async () => {
+    // Arrange
+    const { remote } = signedInRemote(402, { errors: [SERVER_MESSAGES.paymentOverdueToUpload] });
+
+    // Act
+    const act = remote.createVault({ ...sampleVault(), vaultKeyVersion: 1 });
+
+    // Assert
+    await expect(act).rejects.toThrow(PaymentOverdueError);
   });
 
   it("given another refusal, when the vault is created, then fails as refused with the server's reason", async () => {

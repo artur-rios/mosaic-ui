@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { AgentDeviceRefusedError } from '../../accounts/errors';
+import { SERVER_MESSAGES } from '../../accounts/server-messages';
 import {
   ItemTooLargeError,
   QuotaExceededError,
@@ -11,6 +12,7 @@ import {
   RemoteItemNotTrashedError,
   RemoteUnauthorizedError,
   RemoteUnavailableError,
+  PaymentOverdueError,
   SubscriptionRequiredError,
 } from '../errors';
 import type { ItemUpload } from '../remote';
@@ -140,6 +142,14 @@ describe('ServerRemote.putItem', () => {
     const { remote } = remoteAnswering(json(402, { data: { id: ITEM, paymentsEnabled: true } }));
 
     await expect(remote.putItem(UPLOAD)).rejects.toBeInstanceOf(SubscriptionRequiredError);
+  });
+
+  it('given a subscription suspended for a payment overdue, when refused, then fails as a payment overdue (FR-BL-15)', async () => {
+    const { remote } = remoteAnswering(
+      json(402, { data: { id: ITEM, paymentsEnabled: true }, errors: [SERVER_MESSAGES.paymentOverdue] }),
+    );
+
+    await expect(remote.putItem(UPLOAD)).rejects.toBeInstanceOf(PaymentOverdueError);
   });
 
   it('given an agent device outside its projects, when refused, then fails as an agent refusal (AF-09)', async () => {

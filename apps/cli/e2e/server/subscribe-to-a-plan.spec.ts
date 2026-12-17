@@ -4,14 +4,14 @@ import { join } from 'node:path';
 
 import { expect, test } from '@playwright/test';
 
-import { PAID_ORIGIN } from '../../../app/e2e/support/web-origin';
+import { MONETA_PUBLIC_URL, PAID_ORIGIN } from '../../../app/e2e/support/web-origin';
 import { assertBuilt, mosaic, temporaryFolders } from '../mosaic';
 
 // UC-72 through the built executable, against the suite's server that takes payments (support/environment.ts):
-// `mosaic subscribe sync --period monthly --json` has the server start Paddle's checkout and prints its address
-// without opening a browser (D5); the transaction the server created at the fake Paddle carries the account's public
-// identifier and nothing else (D1). Once it is paid there, `mosaic subscription` shows the plan, and subscribing again
-// is refused, naming why, with exit 8 (AF-04).
+// `mosaic subscribe sync --period monthly --json` has the server open Moneta's hosted checkout and prints its address
+// without opening a browser (D5); the checkout the server opened at the fake Moneta carries the account's public
+// identifier, signed, and nothing else of it (D1). Once it is paid there, `mosaic subscription` shows the plan, and
+// subscribing again is refused, naming why, with exit 8 (AF-04).
 
 const PASSWORD = 'correct horse battery';
 const SESSION_SECRET = 'mosaic.device-session';
@@ -20,11 +20,11 @@ const folders = temporaryFolders();
 test.beforeAll(assertBuilt);
 test.afterEach(folders.removeAll);
 
-/** The fake Paddle, as the suite's global setup started it. */
-function paddleUrl(): string {
-  const url = process.env.MOSAIC_E2E_PADDLE_URL;
+/** The fake Moneta, as the suite's global setup started it. */
+function monetaUrl(): string {
+  const url = process.env.MOSAIC_E2E_MONETA_URL;
   if (url === undefined) {
-    throw new Error('MOSAIC_E2E_PADDLE_URL is not set: run the journeys through the suite.');
+    throw new Error('MOSAIC_E2E_MONETA_URL is not set: run the journeys through the suite.');
   }
   return url;
 }
@@ -63,7 +63,6 @@ test('given a signed-in CLI on a server that takes payments, when it subscribes 
     server: PAID_ORIGIN,
     paymentsEnabled: true,
     subscription: null,
-    firstPaidAt: null,
     vaultDeletesAt: null,
     vaultDeletedAt: null,
   });
@@ -73,29 +72,35 @@ test('given a signed-in CLI on a server that takes payments, when it subscribes 
 
   // Assert
   expect(subscribed.exitCode).toBe(0);
-  const report = JSON.parse(subscribed.stdout) as { transactionId: string; checkoutUrl: string };
+  const report = JSON.parse(subscribed.stdout) as { checkoutId: string; checkoutUrl: string };
   expect(report).toEqual({
     server: PAID_ORIGIN,
     plan: 'Sync',
     period: 'Monthly',
-    transactionId: expect.stringMatching(/^txn_[a-z0-9]{26}$/u) as unknown,
-    checkoutUrl: `${PAID_ORIGIN}/checkout?_ptxn=${report.transactionId}`,
+    checkoutId: expect.stringMatching(/^chk_[a-z0-9]{24}$/u) as unknown,
+    checkoutUrl: `${MONETA_PUBLIC_URL}/checkout/${report.checkoutId}`,
     browserOpened: false,
   });
-  const sent = (await (await request.get(`${paddleUrl()}/_e2e/transactions`)).json()) as { data: unknown[] };
+  const sent = (await (await request.get(`${monetaUrl()}/_e2e/checkouts`)).json()) as { data: unknown[] };
   expect(sent.data).toContainEqual({
-    items: [{ price_id: 'pri_e2e_sync_monthly', quantity: 1 }],
-    custom_data: { mosaic_account_id: accountId },
+    priceId: 'price_e2e_sync_monthly',
+    quantity: 1,
+    reference: accountId,
+    metadata: { billing_reference: accountId, billing_reference_proof: expect.any(String) as unknown },
+    successUrl: `${PAID_ORIGIN}/subscribed`,
+    cancelUrl: `${PAID_ORIGIN}/checkout-closed`,
   });
 
-  const paid = await request.post(`${paddleUrl()}/transactions/${report.transactionId}/pay`);
-  expect(paid.status()).toBe(200);
+  // The buyer pays on the checkout, which sends them back to the web host's page once the server has the payment.
+  const paid = await request.post(`${monetaUrl()}/checkout/${report.checkoutId}/pay`, { maxRedirects: 0 });
+  expect(paid.status()).toBe(303);
+  expect(paid.headers().location).toBe(`${PAID_ORIGIN}/subscribed`);
   const after = await mosaic(['subscription', '--json'], home, { env });
   expect(after.exitCode).toBe(0);
   expect(JSON.parse(after.stdout)).toMatchObject({
     server: PAID_ORIGIN,
     paymentsEnabled: true,
-    subscription: { source: 'Paddle', plan: 'Sync', period: 'Monthly', status: 'Active', active: true },
+    subscription: { source: 'Paid', plan: 'Sync', period: 'Monthly', status: 'Active', active: true },
   });
 
   const again = await mosaic(['subscribe', 'sync-pro', '--period', 'yearly', '--json'], home, { env });

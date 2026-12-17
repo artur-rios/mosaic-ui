@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { formatByteSize } from '../accounts/account';
-import { formatBrl, formatUsd, PLAN_CATALOG, PLAN_LABELS, planPrice } from './plans';
+import { formatAmount, formatBrl, formatPrice, formatUsd, PLAN_CATALOG, PLAN_LABELS, planPrice } from './plans';
 
 // System Requirements Document §4.9.1, as written there.
 const REQUIREMENTS_TABLE = [
@@ -20,8 +20,8 @@ describe('PLAN_CATALOG', () => {
         PLAN_LABELS[offer.plan],
         formatByteSize(offer.storageBytes),
         formatByteSize(offer.itemBytes),
-        `${formatUsd(monthly.usdCents)} / ${formatBrl(monthly.brlCents)}`,
-        `${formatUsd(yearly.usdCents)} / ${formatBrl(yearly.brlCents)}`,
+        monthly === null ? '' : formatPrice(monthly),
+        yearly === null ? '' : formatPrice(yearly),
       ];
     });
 
@@ -43,10 +43,11 @@ describe('PLAN_CATALOG', () => {
 
   it('given every plan, when its prices are read, then a year costs ten months (BR-62)', () => {
     // Act
-    const ratios = PLAN_CATALOG.map((offer) => [
-      planPrice(offer, 'Yearly').usdCents / planPrice(offer, 'Monthly').usdCents,
-      planPrice(offer, 'Yearly').brlCents / planPrice(offer, 'Monthly').brlCents,
-    ]);
+    const ratios = PLAN_CATALOG.map((offer) =>
+      (planPrice(offer, 'Yearly')?.amounts ?? []).map(
+        (yearly, index) => yearly.amount / (planPrice(offer, 'Monthly')?.amounts[index]?.amount ?? 0),
+      ),
+    );
 
     // Assert
     expect(ratios).toEqual([
@@ -54,6 +55,61 @@ describe('PLAN_CATALOG', () => {
       [10, 10],
       [10, 10],
     ]);
+  });
+
+  it('given the catalog, when its amounts are read, then each price is in BRL and USD, in that order, as servers answer', () => {
+    // Act
+    const currencies = PLAN_CATALOG.flatMap((offer) =>
+      offer.prices.map((price) => price.amounts.map((amount) => amount.currency)),
+    );
+
+    // Assert
+    expect(new Set(currencies.map((list) => list.join(',')))).toEqual(new Set(['BRL,USD']));
+  });
+});
+
+describe('planPrice', () => {
+  it('given a plan without prices, as before a server read its catalogue, when a period is asked, then there is none', () => {
+    // Act
+    const price = planPrice({ plan: 'Sync', storageBytes: 1, itemBytes: 1, prices: [] }, 'Monthly');
+
+    // Assert
+    expect(price).toBeNull();
+  });
+});
+
+describe('formatAmount', () => {
+  it.each([
+    [{ currency: 'USD', amount: 400 }, '$4'],
+    [{ currency: 'BRL', amount: 1990 }, 'R$19,90'],
+    [{ currency: 'EUR', amount: 1250 }, '€12.50'],
+    [{ currency: 'JPY', amount: 500 }, '¥500'],
+  ])('given %o, when formatted, then it reads %s', (amount, text) => {
+    // Act
+    const formatted = formatAmount(amount, 'en-US');
+
+    // Assert
+    expect(formatted).toBe(text);
+  });
+});
+
+describe('formatPrice', () => {
+  it("given amounts in the server's order, when formatted, then US dollars come first, then reais, then the others", () => {
+    // Act
+    const formatted = formatPrice(
+      {
+        period: 'Monthly',
+        amounts: [
+          { currency: 'BRL', amount: 1990 },
+          { currency: 'EUR', amount: 350 },
+          { currency: 'USD', amount: 400 },
+        ],
+      },
+      'en-US',
+    );
+
+    // Assert
+    expect(formatted).toBe('$4 / R$19,90 / €3.50');
   });
 });
 

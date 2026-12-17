@@ -1,6 +1,7 @@
 /**
  * The messages of mosaic-api's identity, account, vault and pairing endpoints (its `IdentityMessages`,
- * `AccountMessages`, `VaultMessages` and `PairingMessages`), which say which refusal an answer is.
+ * `AccountMessages`, `VaultMessages` and `PairingMessages`), and of a payment overdue (`ItemMessages`,
+ * `SubscriptionMessages`), which say which refusal an answer is.
  * They are the server's contract: change them only together with the server.
  */
 export const SERVER_MESSAGES = {
@@ -56,6 +57,12 @@ export const SERVER_MESSAGES = {
   vaultDeleted:
     'The server deleted this vault after its subscription ended. Upload it again from a device that holds it.',
   subscriptionRequiredToUpload: 'Uploading the vault again needs an active subscription. Subscribe first.',
+  // A subscription the payment provider suspended for a payment overdue (FR-BL-15): items, the vault, and a checkout.
+  paymentOverdue:
+    'A payment of the subscription is overdue: pay it in the customer area to sync again. Changes stay on your devices.',
+  paymentOverdueToUpload:
+    'A payment of the subscription is overdue: pay it in the customer area before uploading the vault again.',
+  subscriptionUnpaid: 'The subscription is suspended for a payment overdue: pay it in the customer area first.',
   agentDeviceCannotReadVault:
     "An agent device cannot read the vault's envelopes. It receives only its projects' keys, through pairing.",
   passphraseEnvelopeReplaced:

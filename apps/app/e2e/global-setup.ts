@@ -6,7 +6,7 @@
 // (MOSAIC_E2E_CALENDAR_URL), to publish the feeds they subscribe to (UC-43). The suite's fake Dropbox (UC-57) answers on
 // its own loopback port, which the app is built to reach in place of Dropbox's API: support/fake-dropbox.ts. A third
 // server takes payments (UC-72): the app is built a second time for its own loopback origin, and the journeys pay
-// through the fake Paddle at its address (MOSAIC_E2E_PADDLE_URL).
+// and manage billing through the fake Moneta at its address (MOSAIC_E2E_MONETA_URL).
 import type { Server } from 'node:http';
 import { join } from 'node:path';
 
@@ -69,7 +69,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
       port: SECOND_PORT,
       api: { host: environment.secondApi.getHost(), port: environment.secondApi.getMappedPort(8080) },
     });
-    // The paid server (UC-72), with the app built for it and its checkout page.
+    // The paid server (UC-72), with the app built for it and the pages Moneta sends the buyer back to.
     const paid = await startWebServer({
       root: PAID_BUILD,
       port: PAID_PORT,
@@ -80,7 +80,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     process.env.MOSAIC_E2E_API_CONTAINER = environment.api.getId();
     process.env.MOSAIC_E2E_HEIMDALL_URL = `http://${environment.heimdall.getHost()}:${environment.heimdall.getMappedPort(8080)}`;
     process.env.MOSAIC_E2E_CALENDAR_URL = `http://${environment.calendar.getHost()}:${environment.calendar.getMappedPort(8080)}`;
-    process.env.MOSAIC_E2E_PADDLE_URL = `http://${environment.paddle.getHost()}:${environment.paddle.getMappedPort(8080)}`;
+    process.env.MOSAIC_E2E_MONETA_URL = `http://${environment.moneta.getHost()}:${environment.moneta.getMappedPort(8080)}`;
     return async () => {
       await close(server);
       await close(second);

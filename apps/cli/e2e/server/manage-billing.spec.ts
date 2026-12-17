@@ -3,44 +3,33 @@ import { join } from 'node:path';
 
 import { expect, test } from '@playwright/test';
 
-import { PAID_ORIGIN } from '../../../app/e2e/support/web-origin';
+import { MONETA_PUBLIC_URL, PAID_ORIGIN } from '../../../app/e2e/support/web-origin';
 import { assertBuilt, mosaic, temporaryFolders } from '../mosaic';
 
 // UC-74 through the built executable, against the suite's server that takes payments (support/environment.ts) and
-// the fake Paddle (support/fake-paddle.mjs). A signed-in CLI subscribes to Sync Plus, monthly, paid at the fake Paddle.
-// `mosaic subscription portal` prints the customer portal's links on the sandbox portal's host, the overview first,
-// and says a refund can be asked of Paddle within 14 days of the first payment (AF-02); with --cancel, the link to
-// cancel comes first. Cancelling through that link at the fake Paddle schedules it at the period's end, which
-// `mosaic subscription` shows once Paddle's notification arrives: cancelled, still active (AF-01). The server asked
-// Paddle with the subscription's identifier alone. Nothing depends on the day or hour: no date is read.
+// the fake Moneta (support/fake-moneta.mjs). A signed-in CLI subscribes to Sync Plus, monthly, paid at the fake Moneta.
+// `mosaic subscription portal` prints a session link of Moneta's customer area, and says a refund can be asked for
+// there within 7 days of a payment (AF-02). Cancelling there sets the subscription to cancel at the period's end,
+// which `mosaic subscription` shows once Moneta's event arrives: cancelled, still active (AF-01). The server asked
+// Moneta with the web host's page to come back to, and nothing else. Nothing depends on the day or hour: no date is
+// read.
 
 const PASSWORD = 'correct horse battery';
-const PORTAL_HOST = 'sandbox-customer-portal.paddle.com';
 const folders = temporaryFolders();
 
 test.beforeAll(assertBuilt);
 test.afterEach(folders.removeAll);
 
-/** The fake Paddle, as the suite's global setup started it. */
-function paddleUrl(): string {
-  const url = process.env.MOSAIC_E2E_PADDLE_URL;
+/** The fake Moneta, as the suite's global setup started it. */
+function monetaUrl(): string {
+  const url = process.env.MOSAIC_E2E_MONETA_URL;
   if (url === undefined) {
-    throw new Error('MOSAIC_E2E_PADDLE_URL is not set: run the journeys through the suite.');
+    throw new Error('MOSAIC_E2E_MONETA_URL is not set: run the journeys through the suite.');
   }
   return url;
 }
 
-interface Portal {
-  server: string;
-  overview: string;
-  cancel: string | null;
-  updatePaymentMethod: string | null;
-  opened: string;
-  browserOpened: boolean;
-  refundUntil: string | null;
-}
-
-test('given a CLI on Sync Plus, when it asks for the portal and cancels there, then the links are on the portal and the plan shows cancelled at the end of the period (step 1, AF-01, AF-02)', async ({
+test('given a CLI on Sync Plus, when it asks for the customer area and cancels there, then the link is on Moneta and the plan shows cancelled at the end of the period (step 1, AF-01, AF-02)', async ({
   request,
 }) => {
   // Arrange
@@ -54,40 +43,46 @@ test('given a CLI on Sync Plus, when it asks for the portal and cancels there, t
   expect(signIn.exitCode).toBe(0);
   const subscribed = await mosaic(['subscribe', 'sync-plus', '--period', 'monthly', '--json'], home, { env });
   expect(subscribed.exitCode).toBe(0);
-  const { transactionId } = JSON.parse(subscribed.stdout) as { transactionId: string };
-  expect((await request.post(`${paddleUrl()}/transactions/${transactionId}/pay`)).status()).toBe(200);
+  const { checkoutId } = JSON.parse(subscribed.stdout) as { checkoutId: string };
+  expect((await request.post(`${monetaUrl()}/checkout/${checkoutId}/pay`, { maxRedirects: 0 })).status()).toBe(303);
+  const { data: checkout } = (await (await request.get(`${monetaUrl()}/_e2e/checkouts/${checkoutId}`)).json()) as {
+    data: { subscriptionId: string };
+  };
 
   // Act
-  const overview = await mosaic(['subscription', 'portal', '--json'], home, { env });
-  const cancelling = await mosaic(['subscription', 'portal', '--cancel', '--no-browser'], home, { env });
-  const links = await mosaic(['subscription', 'portal', '--cancel', '--json'], home, { env });
+  const linked = await mosaic(['subscription', 'portal', '--json'], home, { env });
+  const printed = await mosaic(['subscription', 'portal', '--no-browser'], home, { env });
 
   // Assert
-  expect(overview.exitCode).toBe(0);
-  const portal = JSON.parse(overview.stdout) as Portal;
-  expect(portal).toMatchObject({ server: PAID_ORIGIN, opened: 'overview', browserOpened: false });
-  for (const url of [portal.overview, portal.cancel, portal.updatePaymentMethod]) {
-    expect(new URL(url ?? '').host).toBe(PORTAL_HOST);
-  }
-  expect(portal.refundUntil).not.toBeNull();
-  expect(cancelling.exitCode).toBe(0);
-  expect(cancelling.stdout).toContain("Open this address to cancel the subscription in Paddle's customer portal:");
-  expect(cancelling.stdout).toContain('Within 14 days of the first payment, until');
-  expect(links.exitCode).toBe(0);
-  const { cancel } = JSON.parse(links.stdout) as Portal;
-  expect(new URL(cancel ?? '').searchParams.get('action')).toBe('cancel_subscription');
+  expect(linked.exitCode).toBe(0);
+  const portal = JSON.parse(linked.stdout) as { server: string; url: string; browserOpened: boolean };
+  expect(portal).toEqual({
+    server: PAID_ORIGIN,
+    url: expect.stringMatching(/^https:\/\/moneta\.e2e\.test\/customer\/session\/[A-Za-z0-9_-]{32}$/u) as unknown,
+    browserOpened: false,
+  });
+  expect(printed.exitCode).toBe(0);
+  expect(printed.stdout).toContain(
+    'Open this address for your card, bills, receipts, refunds and cancelling, in the customer area:',
+  );
+  expect(printed.stdout).toContain(`${MONETA_PUBLIC_URL}/customer/session/`);
+  expect(printed.stdout).toContain('Within 7 days of a payment you can ask for its refund there');
 
-  expect((await request.post(`${paddleUrl()}/_e2e/portal/cancel`, { data: { url: cancel } })).status()).toBe(200);
-  // Paddle's notification reaches the server before the fake answers; read until it shows all the same.
+  const session = new URL(portal.url).pathname;
+  const cancelled = await request.post(`${monetaUrl()}${session}/subscriptions/${checkout.subscriptionId}/cancel`, {
+    maxRedirects: 0,
+  });
+  expect(cancelled.status()).toBe(200);
+  // Moneta's event reaches the server before the fake answers; read until it shows all the same.
   await expect
     .poll(async () => {
       const read = await mosaic(['subscription', '--json'], home, { env });
       return (JSON.parse(read.stdout) as { subscription: { status: string; active: boolean } }).subscription;
     })
     .toMatchObject({ status: 'Cancelled', active: true });
-  const sessions = ((await (await request.get(`${paddleUrl()}/_e2e/portal-sessions`)).json()) as { data: unknown[] })
-    .data;
-  for (const session of sessions) {
-    expect(session).toEqual({ subscription_ids: [expect.stringMatching(/^sub_[a-z0-9]{26}$/u)] });
-  }
+  const links = ((await (await request.get(`${monetaUrl()}/_e2e/session-links`)).json()) as { data: unknown[] }).data;
+  expect(links.slice(-2)).toEqual([
+    { returnUrl: `${PAID_ORIGIN}/billing-done` },
+    { returnUrl: `${PAID_ORIGIN}/billing-done` },
+  ]);
 });

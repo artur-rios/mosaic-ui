@@ -1056,14 +1056,13 @@ describe('createAppContext: managing devices (UC-14)', () => {
     // Act
     connection.emit('SubscriptionChanged', {
       subscription: {
-        source: 'Paddle',
+        source: 'Paid',
         plan: 'Sync',
         period: 'Monthly',
         status: 'Active',
         active: true,
         currentPeriodEndsAt: null,
         scheduledChange: null,
-        paysWithPix: false,
       },
     });
 
@@ -1075,7 +1074,7 @@ describe('createAppContext: managing devices (UC-14)', () => {
     expect(context.stores.billing.getState().status).toEqual({ state: 'idle' });
   });
 
-  it("given Paddle's customer portal opened, when the app comes back into view, then the subscription is read again until sign-out (UC-74)", async () => {
+  it('given the customer area opened, when the app comes back into view, then the subscription is read again until sign-out (UC-74)', async () => {
     // Arrange
     const connection = new FakeLiveConnection();
     const base = createAppServices({
@@ -1085,14 +1084,8 @@ describe('createAppContext: managing devices (UC-14)', () => {
       liveConnection: () => connection,
     });
     await (await base.deviceSessions()).save(LIVE_SESSION);
-    const read = vi.fn(() => Promise.resolve({ paymentsEnabled: true, subscription: null, firstPaidAt: null }));
-    const openPortal = vi.fn(() =>
-      Promise.resolve({
-        overview: 'https://customer-portal.paddle.com/cpl_1',
-        cancel: null,
-        updatePaymentMethod: null,
-      }),
-    );
+    const read = vi.fn(() => Promise.resolve({ paymentsEnabled: true, subscription: null }));
+    const openPortal = vi.fn(() => Promise.resolve({ url: 'https://moneta.example.com/customer/session/sl_1' }));
     const billing = { read, startCheckout: vi.fn(), openPortal } as unknown as BillingClient;
     const shown: string[] = [];
     const returns = new Set<() => void>();
@@ -1100,7 +1093,7 @@ describe('createAppContext: managing devices (UC-14)', () => {
       {
         ...base,
         billing: () => billing,
-        openPortal: () => ({
+        openBillingPage: () => ({
           show: (url) => {
             shown.push(url);
             return Promise.resolve();
@@ -1120,7 +1113,7 @@ describe('createAppContext: managing devices (UC-14)', () => {
     await vi.waitFor(() => {
       expect(read).toHaveBeenCalled();
     });
-    await context.stores.billing.getState().openPortal('overview');
+    await context.stores.billing.getState().openPortal();
     read.mockClear();
 
     // Act
@@ -1129,7 +1122,7 @@ describe('createAppContext: managing devices (UC-14)', () => {
     }
 
     // Assert
-    expect(shown).toEqual(['https://customer-portal.paddle.com/cpl_1']);
+    expect(shown).toEqual(['https://moneta.example.com/customer/session/sl_1']);
     await vi.waitFor(() => {
       expect(read).toHaveBeenCalledOnce();
     });

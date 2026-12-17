@@ -165,6 +165,20 @@ export class SubscriptionRequiredError extends MosaicError {
 }
 
 /**
+ * The payment provider suspended the account's subscription for a payment overdue (FR-BL-15, BR-70): uploads are
+ * refused until it is paid in the customer area, changes stay on the device, and nothing is deleted. Sync pauses, and
+ * goes on when the subscription is live again.
+ */
+export class PaymentOverdueError extends MosaicError {
+  constructor() {
+    super(
+      'payment-overdue',
+      'A payment of the subscription is overdue: syncing is paused until it is paid in the customer area. Changes stay on this device.',
+    );
+  }
+}
+
+/**
  * The vault was moved to another remote (UC-55 step 5): this one takes no change and answers no feed any more. The
  * device stops syncing here, keeps its data, and connects to where `move` says.
  */

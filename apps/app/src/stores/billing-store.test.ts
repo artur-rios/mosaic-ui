@@ -5,42 +5,37 @@ import {
   PortalUnavailableError,
   RemoteUnavailableError,
   SubscriptionExistsError,
+  SubscriptionUnpaidError,
   type AccountSubscription,
   type PlanChangeMade,
   type PlanChangePreview,
-  type PortalLinks,
+  type PortalSession,
   type SubscriptionView,
 } from '@mosaic/core';
 import { describe, expect, it, vi } from 'vitest';
 
 import { createBillingStore, PENDING_POLL_MS, PENDING_TIMEOUT_MS, type BillingStoreOptions } from './billing-store';
 
-const TXN = 'txn_01hv8wptq8987qeep44cyrewp9';
-const CHECKOUT_URL = `https://mosaic.example.com/checkout?_ptxn=${TXN}`;
+const CHECKOUT_ID = 'chk_7Qm2kVxN';
+const CHECKOUT_URL = `https://moneta.example.com/checkout/${CHECKOUT_ID}`;
 
 const ACTIVE: SubscriptionView = {
-  source: 'Paddle',
+  source: 'Paid',
   plan: 'SyncPlus',
   period: 'Monthly',
   status: 'Active',
   active: true,
   currentPeriodEndsAt: '2027-01-15T12:00:00+00:00',
   scheduledChange: null,
-  paysWithPix: false,
 };
 
-const NONE: AccountSubscription = { paymentsEnabled: true, subscription: null, firstPaidAt: null };
+const NONE: AccountSubscription = { paymentsEnabled: true, subscription: null };
 
 /** A plan change's calls, for tests of subscribing that never make them. */
 const NO_CHANGES = { previewChange: vi.fn(), changePlan: vi.fn(), keepPlan: vi.fn(), openPortal: vi.fn() };
-const LIVE: AccountSubscription = { paymentsEnabled: true, subscription: ACTIVE, firstPaidAt: '2026-12-10T09:00:00Z' };
+const LIVE: AccountSubscription = { paymentsEnabled: true, subscription: ACTIVE };
 
-const PORTAL = 'https://sandbox-customer-portal.paddle.com/cpl_01j7zbyqs3vah3aafp4jf62qaw';
-const PORTAL_LINKS: PortalLinks = {
-  overview: `${PORTAL}?action=overview&token=pga_x`,
-  cancel: `${PORTAL}?action=cancel_subscription&token=pga_x`,
-  updatePaymentMethod: `${PORTAL}?action=update_subscription_payment_method&token=pga_x`,
-};
+const SESSION: PortalSession = { url: 'https://moneta.example.com/customer/session/sl_4d1e9b7a' };
 
 /** A clock whose timers run when the test says: nothing waits on the real time of day. */
 class ManualTimers {
@@ -81,25 +76,31 @@ function setup(overrides: Partial<BillingStoreOptions> = {}) {
   const timers = new ManualTimers();
   const answers: AccountSubscription[] = [NONE];
   const read = vi.fn(() => Promise.resolve((answers.length > 1 ? answers.shift() : answers[0]) ?? NONE));
-  const startCheckout = vi.fn(() => Promise.resolve({ transactionId: TXN, checkoutUrl: CHECKOUT_URL }));
+  const startCheckout = vi.fn(() => Promise.resolve({ checkoutId: CHECKOUT_ID, checkoutUrl: CHECKOUT_URL }));
   const previewChange = vi.fn((): Promise<PlanChangePreview> =>
     Promise.resolve({
       plan: 'SyncPro',
       period: 'Monthly',
       when: 'Now',
       effectiveAt: null,
-      chargeNow: { amountMinor: 467, currency: 'USD', at: null },
-      renewal: { amountMinor: 1500, currency: 'USD', at: '2027-01-15T12:00:00+00:00' },
+      price: {
+        period: 'Monthly',
+        amounts: [
+          { currency: 'BRL', amount: 7490 },
+          { currency: 'USD', amount: 1500 },
+        ],
+      },
     }),
   );
   const changePlan = vi.fn((): Promise<PlanChangeMade> =>
     Promise.resolve({ plan: 'SyncPro', period: 'Monthly', when: 'Now', effectiveAt: null, subscription: null }),
   );
   const keepPlan = vi.fn((): Promise<SubscriptionView | null> => Promise.resolve(ACTIVE));
-  const openPortal = vi.fn((): Promise<PortalLinks> => Promise.resolve(PORTAL_LINKS));
+  const openPortal = vi.fn((): Promise<PortalSession> => Promise.resolve(SESSION));
   const shown: string[] = [];
   const cancelled: number[] = [];
-  const prepare = vi.fn(() => ({
+  const prepare = vi.fn((kind: string) => ({
+    kind,
     show: (url: string) => {
       shown.push(url);
       return Promise.resolve();
@@ -111,8 +112,7 @@ function setup(overrides: Partial<BillingStoreOptions> = {}) {
   const onLive = vi.fn();
   const store = createBillingStore({
     billing: () => ({ read, startCheckout, previewChange, changePlan, keepPlan, openPortal }),
-    openCheckout: prepare,
-    preparePortal: prepare,
+    openBillingPage: prepare,
     onLive,
     timers,
     ...overrides,
@@ -156,7 +156,7 @@ describe('createBillingStore', () => {
     await store.getState().subscribe('SyncPlus', 'Yearly');
 
     // Assert
-    expect(prepare).toHaveBeenCalledOnce();
+    expect(prepare).toHaveBeenCalledExactlyOnceWith('checkout');
     expect(startCheckout).toHaveBeenCalledWith('SyncPlus', 'Yearly');
     expect(shown).toEqual([CHECKOUT_URL]);
     expect(store.getState().pending).toMatchObject({ plan: 'SyncPlus', period: 'Yearly' });
@@ -252,6 +252,7 @@ describe('createBillingStore', () => {
 
   it.each([
     [new SubscriptionExistsError(), 'subscription-exists'],
+    [new SubscriptionUnpaidError(), 'subscription-unpaid'],
     [new PaymentsDisabledError(), 'payments-disabled'],
     [new CheckoutUnavailableError(), 'checkout-unavailable'],
     [new RemoteUnavailableError(), 'remote-unavailable'],
@@ -374,7 +375,7 @@ describe('changing the plan', () => {
     expect(changePlan).not.toHaveBeenCalled();
   });
 
-  it('given an upgrade confirmed, when Paddle accepts it, then the app waits for the plan until the server shows it', async () => {
+  it('given an upgrade confirmed, when the payment provider applies it, then the app waits for the plan until the server shows it', async () => {
     // Arrange
     const { store, answers, timers, read } = setup();
     answers.splice(0, answers.length, LIVE);
@@ -390,7 +391,6 @@ describe('changing the plan', () => {
     answers.splice(0, answers.length, {
       paymentsEnabled: true,
       subscription: { ...ACTIVE, plan: 'SyncPro' },
-      firstPaidAt: null,
     });
     const reads = read.mock.calls.length;
     timers.advance(PENDING_POLL_MS);
@@ -472,11 +472,11 @@ describe('changing the plan', () => {
     expect(changePlan).not.toHaveBeenCalled();
   });
 
-  it('given a declined payment, when the upgrade is confirmed, then the app says so and waits for nothing', async () => {
+  it('given a declined payment or a refused change, when the upgrade is confirmed, then the app says so and waits for nothing', async () => {
     // Arrange
     const { store, answers, changePlan, timers } = setup();
     answers.splice(0, answers.length, LIVE);
-    changePlan.mockRejectedValueOnce(new PlanChangeRefusedError('payment-declined'));
+    changePlan.mockRejectedValueOnce(new PlanChangeRefusedError('change-refused'));
     await store.getState().load();
     await store.getState().propose('SyncPro', 'Monthly');
 
@@ -484,7 +484,7 @@ describe('changing the plan', () => {
     await store.getState().confirmChange();
 
     // Assert
-    expect(store.getState().changeError).toEqual({ code: 'payment-declined', plan: 'SyncPro', excessBytes: null });
+    expect(store.getState().changeError).toEqual({ code: 'change-refused', plan: 'SyncPro', excessBytes: null });
     expect(store.getState().pendingChange).toBeNull();
     expect(timers.running).toBe(0);
   });
@@ -492,7 +492,7 @@ describe('changing the plan', () => {
   it('given a scheduled change, when the plan is kept, then the subscription shows none', async () => {
     // Arrange
     const { store, answers, keepPlan } = setup();
-    answers.splice(0, answers.length, { paymentsEnabled: true, subscription: SCHEDULED, firstPaidAt: null });
+    answers.splice(0, answers.length, { paymentsEnabled: true, subscription: SCHEDULED });
     await store.getState().load();
 
     // Act
@@ -504,18 +504,18 @@ describe('changing the plan', () => {
     expect(status.state === 'loaded' ? status.subscription?.scheduledChange : 'none').toBeNull();
   });
 
-  it('given Paddle unreachable, when the plan is kept, then the change stays and the app says why', async () => {
+  it('given payments unreachable, when the plan is kept, then the change stays and the app says why', async () => {
     // Arrange
     const { store, answers, keepPlan } = setup();
-    answers.splice(0, answers.length, { paymentsEnabled: true, subscription: SCHEDULED, firstPaidAt: null });
-    keepPlan.mockRejectedValueOnce(new PlanChangeRefusedError('paddle-unavailable'));
+    answers.splice(0, answers.length, { paymentsEnabled: true, subscription: SCHEDULED });
+    keepPlan.mockRejectedValueOnce(new PlanChangeRefusedError('billing-unavailable'));
     await store.getState().load();
 
     // Act
     await store.getState().keep();
 
     // Assert
-    expect(store.getState().changeError?.code).toBe('paddle-unavailable');
+    expect(store.getState().changeError?.code).toBe('billing-unavailable');
     const { status } = store.getState();
     expect(status.state === 'loaded' ? status.subscription?.scheduledChange?.plan : null).toBe('Sync');
   });
@@ -546,66 +546,61 @@ describe('managing billing', () => {
     return test;
   }
 
-  it('given a paid subscription, when Manage billing is chosen, then the window is prepared first and the overview shown (UC-74 step 1)', async () => {
+  it('given a paid subscription, when Manage billing is chosen, then the window is prepared first and the customer area shown (UC-74 step 1)', async () => {
     // Arrange
     const { store, openPortal, prepare, shown } = await subscribed();
 
     // Act
-    await store.getState().openPortal('overview');
+    await store.getState().openPortal();
 
     // Assert
-    expect(prepare).toHaveBeenCalledOnce();
+    expect(prepare).toHaveBeenCalledExactlyOnceWith('customer-area');
     expect(openPortal).toHaveBeenCalledOnce();
-    expect(shown).toEqual([PORTAL_LINKS.overview]);
-    expect(store.getState().portalOpening).toBeNull();
+    expect(shown).toEqual([SESSION.url]);
+    expect(store.getState().portalOpening).toBe(false);
     expect(store.getState().portalOpened).toBe(true);
-    expect(store.getState().portalFellBack).toBe(false);
     expect(store.getState().portalError).toBeNull();
   });
 
-  it.each([
-    ['cancel', PORTAL_LINKS.cancel],
-    ['updatePaymentMethod', PORTAL_LINKS.updatePaymentMethod],
-  ] as const)(
-    'given a paid subscription, when %s is chosen, then a new session is asked for and its link shown',
-    async (link, url) => {
-      // Arrange
-      const { store, openPortal, shown } = await subscribed();
-      await store.getState().openPortal('overview');
-
-      // Act
-      await store.getState().openPortal(link);
-
-      // Assert
-      expect(openPortal).toHaveBeenCalledTimes(2);
-      expect(shown).toEqual([PORTAL_LINKS.overview, url]);
-    },
-  );
-
-  it('given Paddle gave no link to cancel, when cancelling is chosen, then the overview opens and cancelling is no longer offered', async () => {
+  it('given the customer area was opened, when it is opened again, then a new session link is asked for each time', async () => {
     // Arrange
-    const { store, openPortal, shown } = await subscribed();
-    openPortal.mockResolvedValueOnce({ ...PORTAL_LINKS, cancel: null });
+    const { store, openPortal } = await subscribed();
+    await store.getState().openPortal();
 
     // Act
-    await store.getState().openPortal('cancel');
+    await store.getState().openPortal();
 
     // Assert
-    expect(shown).toEqual([PORTAL_LINKS.overview]);
-    expect(store.getState().portalFellBack).toBe(true);
-    expect(store.getState().portalMissing).toEqual(['cancel']);
-    await store.getState().openPortal('updatePaymentMethod');
-    expect(store.getState().portalFellBack).toBe(false);
-    expect(store.getState().portalMissing).toEqual(['cancel']);
+    expect(openPortal).toHaveBeenCalledTimes(2);
   });
 
-  it('given Paddle cannot be reached, when the portal is opened, then the window prepared is closed and the app says why', async () => {
+  it('given a subscription suspended for a payment overdue, when the customer area is opened, then it opens to pay the bill (FR-BL-15)', async () => {
+    // Arrange
+    const { store, answers, openPortal, shown } = setup();
+    answers.splice(0, answers.length, {
+      paymentsEnabled: true,
+      subscription: { ...ACTIVE, status: 'Unpaid', active: false },
+      vaultDeletesAt: null,
+    });
+    await store.getState().load();
+
+    // Act
+    await store.getState().openPortal();
+
+    // Assert
+    expect(store.getState().live).toBe(false);
+    expect(store.getState().vaultDeletesAt).toBeNull();
+    expect(openPortal).toHaveBeenCalledOnce();
+    expect(shown).toEqual([SESSION.url]);
+  });
+
+  it('given payments cannot be reached, when the customer area is opened, then the window prepared is closed and the app says why', async () => {
     // Arrange
     const { store, openPortal, cancelled, shown } = await subscribed();
     openPortal.mockRejectedValueOnce(new PortalUnavailableError());
 
     // Act
-    await store.getState().openPortal('overview');
+    await store.getState().openPortal();
 
     // Assert
     expect(cancelled).toEqual([1]);
@@ -614,23 +609,23 @@ describe('managing billing', () => {
     expect(store.getState().portalOpened).toBe(false);
   });
 
-  it('given the portal opening, when it is chosen again, then nothing more is asked', async () => {
+  it('given the customer area opening, when it is chosen again, then nothing more is asked', async () => {
     // Arrange
     const { store, openPortal } = await subscribed();
 
     // Act
-    const first = store.getState().openPortal('overview');
-    const second = store.getState().openPortal('cancel');
+    const first = store.getState().openPortal();
+    const second = store.getState().openPortal();
     await Promise.all([first, second]);
 
     // Assert
     expect(openPortal).toHaveBeenCalledOnce();
   });
 
-  it('given the portal was opened, when the app returns to the foreground, then the subscription is read again', async () => {
+  it('given the customer area was opened, when the app returns to the foreground, then the subscription is read again', async () => {
     // Arrange
     const { store, read } = await subscribed();
-    await store.getState().openPortal('overview');
+    await store.getState().openPortal();
     read.mockClear();
 
     // Act
@@ -643,7 +638,7 @@ describe('managing billing', () => {
     expect(store.getState().live).toBe(true);
   });
 
-  it('given the portal was not opened, when the app returns to the foreground, then nothing is read', async () => {
+  it('given the customer area was not opened, when the app returns to the foreground, then nothing is read', async () => {
     // Arrange
     const { store, read } = await subscribed();
     read.mockClear();
@@ -655,10 +650,11 @@ describe('managing billing', () => {
     expect(read).not.toHaveBeenCalled();
   });
 
-  it('given the User cancelled in the portal, when Paddle tells the server, then the subscription shows cancelled and still live (AF-01)', async () => {
+  it('given the User cancelled in the customer area, when the server is told, then the subscription shows cancelled and still live (AF-01)', async () => {
     // Arrange
-    const { store, onLive } = await subscribed();
-    await store.getState().openPortal('cancel');
+    const { store, onLive, read } = await subscribed();
+    await store.getState().openPortal();
+    read.mockClear();
 
     // Act
     store.getState().changed({ subscription: { ...ACTIVE, status: 'Cancelled' } });
@@ -667,102 +663,44 @@ describe('managing billing', () => {
     const { status } = store.getState();
     expect(status.state === 'loaded' ? status.subscription?.status : null).toBe('Cancelled');
     expect(store.getState().live).toBe(true);
-    expect(store.getState().firstPaidAt).toBe(LIVE.firstPaidAt);
     expect(onLive).not.toHaveBeenCalled();
-  });
-
-  it('given a paid subscription told live before its first payment was read, when it arrives, then the account is read for it once (AF-02)', async () => {
-    // Arrange
-    const { store, answers, read } = setup();
-    await store.getState().load();
-    answers.splice(0, answers.length, LIVE);
-    read.mockClear();
-
-    // Act
-    store.getState().changed({ subscription: ACTIVE });
-    await vi.waitFor(() => {
-      expect(store.getState().firstPaidAt).toBe(LIVE.firstPaidAt);
-    });
-    store.getState().changed({ subscription: { ...ACTIVE, status: 'Cancelled' } });
-
-    // Assert
-    expect(read).toHaveBeenCalledOnce();
-  });
-
-  it('given a grant told live, when it arrives, then no first payment is looked for', async () => {
-    // Arrange
-    const { store, read } = setup();
-    await store.getState().load();
-    read.mockClear();
-
-    // Act
-    store.getState().changed({ subscription: { ...ACTIVE, source: 'Grant', period: null } });
-
-    // Assert
     expect(read).not.toHaveBeenCalled();
   });
 
-  it('given an account, when loaded, then the first payment is kept to count the refund window from (AF-02)', async () => {
+  it('given a payment overdue told live, when it arrives, then the plan stops being live and no deletion date is looked for (FR-BL-15)', async () => {
     // Arrange
-    const { store } = await subscribed();
-
-    // Assert
-    expect(store.getState().firstPaidAt).toBe('2026-12-10T09:00:00Z');
-  });
-
-  it("given the installed apps, when Paddle's buyer support site is asked for, then the platform opens it (AF-02)", async () => {
-    // Arrange
-    const openBuyerSupport = vi.fn(() => Promise.resolve(true));
-    const { store } = await subscribed({ openBuyerSupport });
+    const { store, read } = await subscribed();
+    read.mockClear();
 
     // Act
-    await store.getState().openBuyerSupport();
+    store.getState().changed({ subscription: { ...ACTIVE, status: 'Unpaid', active: false } });
 
     // Assert
-    expect(store.getState().opensBuyerSupport).toBe(true);
-    expect(openBuyerSupport).toHaveBeenCalledOnce();
+    expect(store.getState().live).toBe(false);
+    expect(read).not.toHaveBeenCalled();
   });
 
-  it("given the web, when the store is made, then Paddle's buyer support site is a plain link", async () => {
+  it('given no billing page opener, when the customer area is chosen, then nothing is asked', async () => {
     // Arrange
-    const { store } = await subscribed();
+    const { store, openPortal } = await subscribed({ openBillingPage: null });
 
     // Act
-    await store.getState().openBuyerSupport();
-
-    // Assert
-    expect(store.getState().opensBuyerSupport).toBe(false);
-  });
-
-  it('given no portal opener, when the portal is chosen, then nothing is asked', async () => {
-    // Arrange
-    const { store, openPortal } = await subscribed({ preparePortal: null });
-
-    // Act
-    await store.getState().openPortal('overview');
+    await store.getState().openPortal();
 
     // Assert
     expect(openPortal).not.toHaveBeenCalled();
   });
 
-  it('given a device signing out, when it forgets, then nothing of the portal stays', async () => {
+  it('given a device signing out, when it forgets, then nothing of the customer area stays', async () => {
     // Arrange
-    const { store, openPortal } = await subscribed();
-    openPortal.mockResolvedValueOnce({ ...PORTAL_LINKS, cancel: null });
-    await store.getState().openPortal('cancel');
+    const { store } = await subscribed();
+    await store.getState().openPortal();
 
     // Act
     store.getState().forget();
 
     // Assert
-    expect(store.getState()).toMatchObject({
-      firstPaidAt: null,
-      portalOpening: null,
-      portalError: null,
-      portalFellBack: false,
-      portalMissing: [],
-      portalOpened: false,
-    });
+    expect(store.getState()).toMatchObject({ portalOpening: false, portalError: null, portalOpened: false });
   });
 });
 
@@ -771,7 +709,6 @@ describe('ending the subscription (UC-76)', () => {
   const ENDED_ANSWER: AccountSubscription = {
     paymentsEnabled: true,
     subscription: ENDED,
-    firstPaidAt: '2026-12-10T09:00:00Z',
     vaultDeletesAt: '2027-02-14T12:00:00+00:00',
     vaultDeletedAt: null,
   };

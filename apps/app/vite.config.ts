@@ -62,9 +62,7 @@ export default defineConfig({
         // The web image's own pages and its health check are not the app's routes.
         navigateFallbackDenylist: [
           /^\/healthz$/u,
-          /^\/(features|prices|terms|refund-policy|privacy)(\/|$)/u,
-          // Paddle's checkout page (UC-72): always the web host's, never the app's shell.
-          /^\/checkout(\/|$)/u,
+          /^\/(features|prices|terms|refund-policy|privacy|subscribed|checkout-closed|billing-done)(\/|$)/u,
         ],
       },
     }),
@@ -95,13 +93,5 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     emptyOutDir: true,
-    // The app, and the web host's checkout page (UC-72), which opens Paddle's checkout: a page of its own, so the
-    // stricter policy of the app's pages never admits Paddle.js (web/nginx.conf).
-    rolldownOptions: {
-      input: {
-        main: fileURLToPath(new URL('./index.html', import.meta.url)),
-        checkout: fileURLToPath(new URL('./checkout.html', import.meta.url)),
-      },
-    },
   },
 });

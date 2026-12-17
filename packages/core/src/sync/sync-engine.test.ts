@@ -11,6 +11,7 @@ import {
   RemoteConflictError,
   RemoteUnauthorizedError,
   RemoteUnavailableError,
+  PaymentOverdueError,
   SubscriptionRequiredError,
 } from '../remotes/errors';
 import { FakeClock } from '../testing/fake-clock';
@@ -820,6 +821,69 @@ describe('SyncEngine', () => {
 
     await vi.waitFor(() => {
       expect(laptop.engine.state).toMatchObject({ status: 'synced', pending: 0 });
+    });
+    await laptop.engine.stop();
+  });
+
+  it('given a payment overdue, when an upload is refused, then sync pauses with the change kept here, not failing (FR-BL-15)', async () => {
+    // Arrange
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const { itemId } = await laptop.engine.save(note('Overdue', 'kept here'));
+    shared.remote.failNext('putItem', new PaymentOverdueError());
+
+    // Act
+    const report = await laptop.engine.sync();
+
+    // Assert
+    expect(report.state).toMatchObject({ status: 'paused', pending: 1, failure: { reason: 'payment-overdue' } });
+    expect((await laptop.items.get(itemId))?.failure).toBe('payment-overdue');
+  });
+
+  it('given sync paused for a payment overdue, when time passes, then it tries no upload again on its own (BR-70)', async () => {
+    // Arrange
+    vi.useFakeTimers();
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    await laptop.engine.save(note('Overdue', 'kept here'));
+    shared.remote.failNext('putItem', new PaymentOverdueError());
+    laptop.engine.start({});
+    await vi.advanceTimersByTimeAsync(10);
+    await vi.waitFor(() => {
+      expect(laptop.engine.state.status).toBe('paused');
+    });
+    const uploads = () => shared.remote.calls.filter((call) => call.method === 'putItem').length;
+    const before = uploads();
+
+    // Act
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+
+    // Assert
+    expect(uploads()).toBe(before);
+    expect(laptop.engine.state).toMatchObject({ status: 'paused', pending: 1 });
+    await laptop.engine.stop();
+  });
+
+  it('given sync paused for a payment overdue, when the server announces the subscription paid, then the waiting change goes up (FR-BL-15)', async () => {
+    // Arrange
+    const shared = await vault();
+    const laptop = await device(shared, 'Laptop');
+    const live = new FakeLiveConnection();
+    await laptop.engine.save(note('Overdue', 'kept here'));
+    shared.remote.failNext('putItem', new PaymentOverdueError());
+    expect((await laptop.engine.sync()).state).toMatchObject({ status: 'paused', pending: 1 });
+    shared.remote.failNext('putItem', new PaymentOverdueError());
+    laptop.engine.start({ live });
+    await vi.waitFor(() => {
+      expect(laptop.engine.state).toMatchObject({ status: 'paused', pending: 1 });
+    });
+
+    // Act
+    live.emit('SubscriptionChanged', { subscription: { status: 'Active', active: true } });
+
+    // Assert
+    await vi.waitFor(() => {
+      expect(laptop.engine.state).toMatchObject({ status: 'synced', pending: 0, failure: null });
     });
     await laptop.engine.stop();
   });

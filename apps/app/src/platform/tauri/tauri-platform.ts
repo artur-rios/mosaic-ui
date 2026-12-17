@@ -16,8 +16,7 @@ import { TauriFsVaultStore, type FsApi } from './tauri-fs-vault-store';
 import { TauriNotifier, TauriReminderScheduler, type NotificationPlugin } from './tauri-notifier';
 import { TauriSecureStorage } from './tauri-secure-storage';
 import { openTauriSqlExecutor } from './tauri-sql-executor';
-import { tauriCheckoutOpener } from './tauri-checkout';
-import { tauriBuyerSupport, tauriPortalOpener } from './tauri-portal';
+import { tauriBillingPageOpener } from './tauri-billing-page';
 
 /** What the Tauri implementations reach the shell through: the plugins' functions (tauri-modules.ts). */
 export interface TauriModules {
@@ -247,11 +246,9 @@ export function createTauriPlatform(kind: 'desktop' | 'android', tauri: TauriMod
       kind: 'prompt',
       authorize: async (authorizationUrl) => String(await tauri.invoke('dropbox_authorize', { authorizationUrl })),
     },
-    // Paddle's checkout opens in the system's browser (UC-72 step 3), the shell checking its address.
-    checkout: tauriCheckoutOpener(tauri.invoke),
-    // Paddle's customer portal and its buyer support site open there too (UC-74), the shell checking their hosts.
-    portal: tauriPortalOpener(tauri.invoke),
-    buyerSupport: tauriBuyerSupport(tauri.invoke),
+    // The checkout and the customer area open in the system's browser (UC-72 step 3, UC-74 step 1), the shell checking
+    // their address.
+    billingPage: tauriBillingPageOpener(tauri.invoke),
     // Android's updates come from where it was installed from.
     ...(kind === 'desktop' ? { updater: tauri.updater } : {}),
   };

@@ -990,41 +990,46 @@ png|svg|mmd` writes one on this computer: its source, or its image as the app ex
   and `mosaic sign-in --resend-code` emails a new one. An expired or replaced one exits 8 (`sign-in-ended`). Each
   sign-in emails a new code and retires the one before, so the emailed code could be used at a terminal only.
 - Reading the plans and policies (UC-71, FR-BL-13): Account › Plans shows the server's plans, Sync, Sync Plus and
-  Sync Pro, with their storage, largest item and monthly and yearly prices in USD (before tax) and BRL, read without a
-  session from `GET /api/server`; a server without payments shows its limits instead (AF-01), and one that cannot be
+  Sync Pro, with their storage, largest item and monthly and yearly prices in every currency the server sells them in
+  (US dollars and Brazilian reais), read without a session from `GET /api/server`; a server without payments shows its limits instead (AF-01), and one that cannot be
   reached says the plans cannot be shown now (AF-02). `mosaic plans [--json]` does the same at a terminal, exiting 6
   when the server cannot be reached. The public pages, features, prices, terms, refund policy and privacy, have their
   content, written at build time from the app's components as static HTML that needs no JavaScript, linked to one
   another and from the sign-in and account screens; the terms, refund policy and privacy notice carry a note that the
   owner's full text replaces them. The plans' figures have one source in the core, tested against the requirements.
+  The web host also serves the three pages the checkout and the customer area send a buyer back to, `/subscribed`,
+  `/checkout-closed` and `/billing-done`, each saying to go back to Mosaic.
 - Subscribing to a plan (UC-72): on a server that takes payments, the sync status and Account › Plans say plainly
   that syncing needs a plan, while the vault keeps working on the device, and Account › Plans offers Subscribe per plan
-  and period. It opens Paddle's checkout, in a new tab on the web and in the system's browser in the installed apps,
-  which open only an https address of a Paddle transaction; the card or Pix is entered there only. The app shows the
-  payment as waiting until the server announces the subscription or a read of it finds it active, then shows the plan
-  and resumes sync at once, so the changes refused for want of a plan go up. Closing the checkout or a failed payment
-  changes nothing, and a live plan or a grant shows instead of Subscribe. The web host serves the checkout page at
-  `/checkout`, Paddle's default payment link, under a policy of its own that alone admits Paddle.js.
+  and period. It opens Moneta's hosted checkout, in a new tab on the web and in the system's browser in the installed
+  apps, which open only an https address on a host name; the card is entered there only. The app shows the payment as
+  waiting until the server announces the subscription or a read of it finds it active, then shows the plan and
+  resumes sync at once, so the changes refused for want of a plan go up. Closing the checkout or a failed payment
+  changes nothing, and a live plan or a grant shows instead of Subscribe.
   `mosaic subscribe <plan> --period monthly|yearly [--json]` prints the checkout's address and opens it at a
   terminal, refusing with exit 8 when a plan is live (`subscription-exists`); `mosaic subscription [--json]` shows
   the subscription.
 - Moving the vault to a server that takes payments, from an account there without a plan, is refused before
   anything is sent (`move-subscription-required`, exit 8 in the CLI).
 - Changing the plan (UC-73): with an active paid plan, Account › Plans offers Change to every other plan and period,
-  shows the server's preview to confirm (whether it applies now or at the renewal, and what Paddle charges now and from
-  then, in Paddle's currency), with Pix's own step (the new amount is authorized at the renewal) and, for a bigger plan
-  monthly from yearly, how to get the space now. A change at once waits for Paddle's confirmation; a scheduled one
+  shows the server's preview to confirm (whether it applies now, charging the difference or the year less a credit,
+  or at the renewal, and the new price in each currency) and, for a bigger plan monthly from yearly, how to get the
+  space now. A change at once waits for the payment's confirmation; a scheduled one
   shows its date with Keep my plan. A smaller plan the data does not fit is refused, saying how much to delete, and a
   scheduled one the data outgrew says so before the renewal, in Account › Plans and the sync status.
   `mosaic subscription change <plan> --period monthly|yearly [--yes] [--json]` and `mosaic subscription keep [--json]`
   do the same in the CLI.
-- Managing billing in Paddle's customer portal (UC-74): with a paid plan, Account › Plans offers Manage billing, Update
-  the payment method and Cancel the subscription, each opening that page of Paddle's portal from a session asked for at
-  the click, in a new tab or the system's browser, never keeping its links. Coming back reads the subscription again, so
-  a cancellation shows the plan cancelled until the end of the period paid. A past-due or Pix plan is pointed to the
-  payment method, and within 14 days of the first payment the app says until when a refund can be asked of Paddle.
-  `mosaic subscription portal [--cancel|--payment-method] [--no-browser] [--json]` does the same in the CLI, and
-  `mosaic subscription --json` gains `firstPaidAt`.
+- Managing billing in Moneta's customer area (UC-74): with a paid plan, Account › Plans offers Manage billing, which
+  opens the customer area from a session link asked for at the click, in a new tab or the system's browser, never
+  keeping it: the card, bills, receipts, refunds and cancelling are there. Coming back reads the subscription again,
+  so a cancellation shows the plan cancelled until the end of the period paid, and the app says a refund of a payment
+  can be asked for there within 7 days of it. `mosaic subscription portal [--no-browser] [--json]` does the same in
+  the CLI.
+- A payment late or overdue (FR-BL-15): a renewal being retried shows as late while syncing goes on. Once the
+  subscription is suspended for the bill overdue, sync pauses instead of failing, the changes waiting on the device and
+  nothing deleted, and the sync status and Account › Plans point to paying the bill in the customer area; paid, sync
+  resumes by itself. In the CLI, `mosaic sync` exits 8 with `payment-overdue`, and subscribing again is refused with
+  `subscription-unpaid`.
 - Ending a subscription (UC-76): once it ended, the sync status and Account › Plans say syncing stopped, that the data
   stays on the device, and the day the server deletes its copy, with Subscribe again and Move the vault. Once the server
   deleted it, the device stops syncing for good, across restarts, and Upload the vault again puts it back from a full

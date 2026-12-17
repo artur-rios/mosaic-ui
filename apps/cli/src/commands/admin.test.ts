@@ -37,7 +37,6 @@ const GRANT: SubscriptionView = {
   currentPeriodEndsAt: '2099-12-31T23:59:59+00:00',
   active: true,
   scheduledChange: null,
-  paysWithPix: false,
 };
 
 const CHALLENGE: TwoFactorChallenge = { kind: 'challenge', challengeToken: 'challenge', methods: ['App', 'Email'] };

@@ -2,20 +2,27 @@ import { randomUUID } from 'node:crypto';
 
 import { expect, test, type Browser } from '@playwright/test';
 
-import { E2E_PADDLE } from './support/environment';
 import { createNote, editorOf, openNote, openNotes, PASSPHRASE, syncStatus } from './support/notes';
-import { createVaultWithoutPlan, fakePaddleCheckout, KEYS_MADE, signIn } from './support/paid-server';
+import {
+  checkoutIdOf,
+  checkoutsOpened,
+  createVaultWithoutPlan,
+  KEYS_MADE,
+  payOnCheckout,
+  routeMoneta,
+  signIn,
+} from './support/paid-server';
 import { PAID_ORIGIN } from './support/web-origin';
 
 // UC-72, subscribing to a plan, against the suite's server that takes payments (support/environment.ts): its own
-// mosaic-api with payments on, which calls the fake Paddle (support/fake-paddle.mjs), and the app built for its origin.
+// mosaic-api with payments on, which calls the fake Moneta (support/fake-moneta.mjs), and the app built for its origin.
 // A User signs in there and creates the vault: its first sync is refused for want of a plan, and the app says so, in
-// the sync status and in Account › Plans (D5). A note written meanwhile stays on the device. The User subscribes:
-// the server starts Paddle's checkout with the account's public identifier alone, and the app opens the web host's
-// checkout page in a new tab, which loads Paddle.js. Paddle.js is the journeys' stand-in, served in its place from
-// Paddle's CDN address: its Pay button pays the transaction at the fake Paddle, which notifies the server, signed as
-// Paddle signs. The app shows the plan as SubscriptionChanged arrives, and the note goes up at once (D4): a second
-// device of the account reads it from the server.
+// the sync status and in Account › Plans (D5). A note written meanwhile stays on the device. The User subscribes: the
+// server opens Moneta's hosted checkout with the account's signed reference alone, and the app opens its address in a
+// new tab. Paying there makes the fake Moneta tell the server, signed as Moneta signs, and sends the tab back to the
+// web host's page that says so. The app shows the plan as SubscriptionChanged arrives, and the note goes up at once
+// (D4): a second device of the account reads it from the server. Leaving the checkout without paying sends the tab to
+// the page that says nothing was charged (AF-03).
 
 test.use({ serviceWorkers: 'block' });
 
@@ -39,7 +46,7 @@ test('given a User of a server that takes payments, when they subscribe and pay 
   request,
 }) => {
   // Arrange
-  await fakePaddleCheckout(context, request);
+  await routeMoneta(context);
   const email = `known.${randomUUID()}@example.com`;
   await createVaultWithoutPlan(page, email);
   const status = syncStatus(page);
@@ -55,20 +62,64 @@ test('given a User of a server that takes payments, when they subscribe and pay 
   const opened = context.waitForEvent('page');
   await page.getByRole('button', { name: 'Subscribe to Sync Plus, monthly' }).click();
   const checkout = await opened;
-  await expect(page.getByRole('status').filter({ hasText: 'Waiting for Paddle to confirm the payment' })).toBeVisible();
-  await expect(checkout).toHaveURL(new RegExp(`^${PAID_ORIGIN}/checkout\\?_ptxn=txn_[a-z0-9]{26}$`, 'u'));
-  const paddle = checkout.getByRole('region', { name: "Paddle's checkout" });
-  await expect(paddle).toHaveAttribute('data-environment', 'sandbox');
-  await expect(paddle).toHaveAttribute('data-token', E2E_PADDLE.clientToken);
-  await paddle.getByRole('button', { name: 'Pay' }).click();
+  await checkoutIdOf(checkout);
+  await expect(
+    page.getByRole('status').filter({ hasText: 'Waiting for the payment for Sync Plus, monthly to be confirmed.' }),
+  ).toBeVisible();
+  await payOnCheckout(checkout);
 
   // Assert
-  await expect(checkout.getByRole('status')).toHaveText(/^Payment received\./u);
+  await expect(checkout.getByRole('link', { name: 'Open Mosaic' })).toHaveAttribute('href', '/');
   await expect(page.getByText(/^Your plan: Sync Plus, monthly \(active\)\./u)).toBeVisible();
   await expect(page.getByRole('button', { name: /^Subscribe to / })).toHaveCount(0);
   await expect(status).toContainText('Synced.', KEYS_MADE);
+  // The journeys run one at a time: the last checkout the fake opened is this one.
+  const sent = (await checkoutsOpened(request)).at(-1);
+  expect(sent).toEqual({
+    priceId: 'price_e2e_syncplus_monthly',
+    quantity: 1,
+    reference: expect.stringMatching(/^[0-9a-f-]{36}$/u) as unknown,
+    metadata: {
+      billing_reference: sent?.reference,
+      billing_reference_proof: expect.any(String) as unknown,
+    },
+    successUrl: `${PAID_ORIGIN}/subscribed`,
+    cancelUrl: `${PAID_ORIGIN}/checkout-closed`,
+  });
   const other = await secondDevice(browser, email);
   await openNote(other.page, 'Paid');
   await expect(editorOf(other.page, 'Paid')).toContainText('Sent once a plan is paid.');
   await other.context.close();
+});
+
+test('given a User on the checkout, when they go back to Mosaic without paying, then nothing is charged and they can subscribe again (AF-03)', async ({
+  page,
+  context,
+}) => {
+  // Arrange
+  await routeMoneta(context);
+  await createVaultWithoutPlan(page, `known.${randomUUID()}@example.com`);
+  const status = syncStatus(page);
+  await expect(status).toContainText('Syncing through this server needs an active subscription', KEYS_MADE);
+  await status.getByRole('link', { name: 'See plans' }).click();
+  const opened = context.waitForEvent('page');
+  await page.getByRole('button', { name: 'Subscribe to Sync, yearly' }).click();
+  const checkout = await opened;
+  await checkoutIdOf(checkout);
+
+  // Act
+  await checkout
+    .getByRole('region', { name: "Moneta's checkout" })
+    .getByRole('link', { name: 'Back to Mosaic' })
+    .click();
+  await expect(checkout).toHaveURL(`${PAID_ORIGIN}/checkout-closed`);
+  await expect(checkout.getByRole('main')).toContainText('You left the checkout without paying: nothing was charged.');
+  await checkout.close();
+  await page.getByRole('button', { name: 'I closed the checkout without paying' }).click();
+
+  // Assert
+  await expect(page.getByRole('heading', { name: 'Subscribe' })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Waiting for the payment' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Subscribe to Sync, yearly' })).toBeEnabled();
+  await expect(status).toContainText('Syncing through this server needs an active subscription');
 });

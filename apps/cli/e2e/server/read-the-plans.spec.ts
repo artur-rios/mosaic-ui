@@ -30,7 +30,6 @@ test('given a server without payments, when the CLI reads the plans with --json,
   expect(JSON.parse(result.stdout)).toEqual({
     server: WEB_ORIGIN,
     paymentsEnabled: false,
-    usdBeforeTax: true,
     plans: [],
     limits: { quotaBytes: 5 * 1024 ** 3, itemBytes: 2 * 1024 ** 2 },
   });

@@ -2,16 +2,13 @@ import {
   BILLING_PERIODS,
   formatByteSize,
   formatBytes,
-  formatCharge,
-  PADDLE_BUYER_SUPPORT_URL,
+  formatPrice,
   PLAN_LABELS,
   planChangeRefusalText,
-  refundWindowEnd,
   type BillingPeriod,
   type PlanChangePreview,
   type PlanChangeRefusal,
   type PlanName,
-  type PortalLink,
   type ServerOffer,
   type SubscriptionView,
 } from '@mosaic/core';
@@ -41,7 +38,9 @@ function limitText(bytes: number | null): string {
 const CHECKOUT_FAILURES: Readonly<Record<string, string>> = {
   'subscription-exists': 'This account already has a plan. Change the plan instead.',
   'payments-disabled': 'This server takes no payments, so there is no plan to subscribe to.',
-  'checkout-unavailable': 'The checkout cannot be opened now: Paddle cannot be reached. Try again later.',
+  'subscription-unpaid':
+    'A payment of this subscription is overdue: pay it in the customer area instead of subscribing again.',
+  'checkout-unavailable': 'The checkout cannot be opened now: payments cannot be reached. Try again later.',
   'too-many-attempts': 'Too many checkouts were started. Wait a while and try again.',
   'remote-unavailable': 'The server cannot be reached. Try again when it is back.',
   'remote-timeout': 'The server cannot be reached. Try again when it is back.',
@@ -58,13 +57,18 @@ function choiceText(plan: PlanName, period: BillingPeriod | null): string {
 
 const STATUS_TEXT: Readonly<Record<SubscriptionView['status'], string>> = {
   Active: 'active',
-  PastDue: 'past due: Paddle is retrying the payment',
+  PastDue: 'payment late: it is being retried',
+  Unpaid: 'payment overdue: syncing is paused',
   Cancelled: 'cancelled: it ends at the end of the period paid',
   Ended: 'ended',
 };
 
-/** The account's live plan (UC-72 step 5, AF-04): nothing to subscribe to. */
-function CurrentPlan({ subscription }: { subscription: SubscriptionView }) {
+/**
+ * The account's plan (UC-72 step 5, AF-04), live or suspended for a payment overdue: nothing to subscribe to. A
+ * cancelled one ends once the payment provider ends it, at the end of the period paid or a little after (§4.9.2): past
+ * that date it still syncs, and says so.
+ */
+function CurrentPlan({ subscription, now }: { subscription: SubscriptionView; now: () => number }) {
   const endsAt = subscription.currentPeriodEndsAt === null ? null : new Date(subscription.currentPeriodEndsAt);
   if (subscription.source === 'Grant') {
     // A grant (UC-77): the server's owner gave it, so it never renews; it ends on its day, or never.
@@ -75,10 +79,20 @@ function CurrentPlan({ subscription }: { subscription: SubscriptionView }) {
       </p>
     );
   }
+  const plan = choiceText(subscription.plan, subscription.period);
+  const known = endsAt !== null && !Number.isNaN(endsAt.getTime());
+  if (subscription.status === 'Cancelled' && known && endsAt.getTime() <= now()) {
+    return (
+      <p>
+        Your plan: {plan} (cancelled). The period paid ended on {endsAt.toLocaleDateString()}: the subscription ends
+        shortly, once the payment is settled. Syncing goes on until then.
+      </p>
+    );
+  }
   return (
     <p>
-      Your plan: {choiceText(subscription.plan, subscription.period)} ({STATUS_TEXT[subscription.status]}).
-      {endsAt === null || Number.isNaN(endsAt.getTime())
+      Your plan: {plan} ({STATUS_TEXT[subscription.status]}).
+      {!known || subscription.status === 'Unpaid'
         ? null
         : ` ${subscription.status === 'Cancelled' ? 'Ends' : 'Renews'} on ${endsAt.toLocaleDateString()}.`}
     </p>
@@ -89,10 +103,6 @@ function dateText(at: string | null): string | null {
   const date = at === null ? null : new Date(at);
   return date === null || Number.isNaN(date.getTime()) ? null : date.toLocaleDateString();
 }
-
-/** The Pix mandate authorizes one amount (UC-73 AF-01): a changed amount is authorized again at the renewal. */
-const PIX_RENEWAL =
-  'At the renewal, Paddle asks you to authorize the new amount with Pix; until you do, the subscription shows as past due.';
 
 /** Why a change of plan, its preview or keeping the plan failed, by the error's code; nothing changed. */
 const CHANGE_FAILURES: Readonly<Record<string, string>> = {
@@ -108,14 +118,13 @@ const REFUSALS = new Set<string>([
   'no-paid-subscription',
   'grant',
   'subscription-past-due',
+  'subscription-unpaid',
   'subscription-cancelled',
   'change-scheduled',
   'plan-current',
   'data-too-large',
-  'renewal-in-progress',
-  'payment-declined',
-  'paddle-unavailable',
-  'plan-change-unavailable',
+  'change-refused',
+  'billing-unavailable',
 ]);
 
 function changeFailureText({ code, plan, excessBytes }: ChangeFailure): string {
@@ -134,7 +143,11 @@ function storageOf(offer: ServerOffer, plan: PlanName): number {
 
 const EACH: Readonly<Record<BillingPeriod, string>> = { Monthly: 'each month', Yearly: 'each year' };
 
-/** What a previewed change does (step 1): when it applies, what is charged now and from then, Pix's own step. */
+/**
+ * What a previewed change does (step 1), by the payment provider's timing, which the server answers: at once, what is
+ * charged to the card (the difference for the rest of the period, or a year less a credit for the month unused); at the
+ * renewal, nothing now. Then the new price each period, in every currency it is sold in; the subscription pays in one.
+ */
 function Confirmation({
   offer,
   subscription,
@@ -151,21 +164,21 @@ function Confirmation({
   const changing = useStore(billing, (state) => state.changing);
   const confirmChange = useStore(billing, (state) => state.confirmChange);
   const cancelProposal = useStore(billing, (state) => state.cancelProposal);
-  const now =
-    preview.chargeNow === null ? 'nothing is charged now' : `${formatCharge(preview.chargeNow)} is charged now`;
-  const renewal = preview.renewal === null ? null : formatCharge(preview.renewal);
-  const renewsOn = dateText(preview.renewal?.at ?? preview.effectiveAt);
   const effectiveOn = dateText(preview.effectiveAt);
+  const longer = preview.period === 'Yearly' && subscription.period === 'Monthly';
+  const applies =
+    preview.when === 'Now'
+      ? longer
+        ? 'Applies now: the year is charged to your card, less a credit for the unused part of this month.'
+        : 'Applies now: the difference for the rest of this period is charged to your card.'
+      : `Applies at the renewal${effectiveOn === null ? '' : ` on ${effectiveOn}`}: nothing is charged now.`;
   const then =
-    renewal === null
-      ? ''
-      : preview.when === 'Now'
-        ? `, then ${renewal} ${EACH[preview.period]}${renewsOn === null ? '' : ` from ${renewsOn}`}`
-        : `, then ${renewal} ${EACH[preview.period]}`;
-  // A bigger plan that waits only for its shorter period: the longer one gets the space at once (D).
+    preview.price === null || preview.price.amounts.length === 0
+      ? null
+      : ` Then ${formatPrice(preview.price)} ${EACH[preview.period]}.`;
+  // A bigger plan that waits only for its shorter period: the longer one gets the space at once.
   const longerNow =
     preview.when === 'Renewal' &&
-    !subscription.paysWithPix &&
     preview.period === 'Monthly' &&
     subscription.period === 'Yearly' &&
     storageOf(offer, preview.plan) > storageOf(offer, subscription.plan);
@@ -173,11 +186,9 @@ function Confirmation({
     <div role="group" aria-label="Confirm the change">
       <p>Change to {choiceText(proposal.plan, proposal.period)}?</p>
       <p>
-        {preview.when === 'Now'
-          ? `Applies now: ${now}${then}.`
-          : `Applies at the renewal${effectiveOn === null ? '' : ` on ${effectiveOn}`}: ${now}${then}.`}
+        {applies}
+        {then}
       </p>
-      {subscription.paysWithPix ? <p>{PIX_RENEWAL}</p> : null}
       {longerNow ? <p>To get the space now, change to {choiceText(preview.plan, 'Yearly')}.</p> : null}
       <button
         type="button"
@@ -202,7 +213,9 @@ function unchangeable(subscription: SubscriptionView): string | null {
   }
   switch (subscription.status) {
     case 'PastDue':
-      return 'Paddle is retrying a payment. Change the plan once it is paid.';
+      return planChangeRefusalText('subscription-past-due', null);
+    case 'Unpaid':
+      return planChangeRefusalText('subscription-unpaid', null);
     case 'Cancelled':
       return 'The subscription is cancelled: it ends with the period paid, and its plan cannot be changed.';
     default:
@@ -270,12 +283,12 @@ function ChangePlan({
     <section aria-labelledby="change-heading">
       <h3 id="change-heading">Change the plan</h3>
       <p>
-        A bigger plan applies at once, charging the difference for the rest of the period. A smaller plan, or monthly
-        from yearly, applies at the renewal.
+        A bigger plan for the same period, or yearly from monthly, applies at once, and its difference is charged then.
+        A smaller plan, or monthly from yearly, applies at the renewal. You pay in your subscription&apos;s currency.
       </p>
       {pendingChange === null ? null : (
         <p role="status">
-          Waiting for Paddle to confirm the change to {choiceText(pendingChange.plan, pendingChange.period)}. This
+          Waiting for the payment to confirm the change to {choiceText(pendingChange.plan, pendingChange.period)}. This
           updates on its own once it is confirmed.
         </p>
       )}
@@ -316,11 +329,11 @@ function ChangePlan({
   );
 }
 
-/** Why Paddle's customer portal did not open, by the error's code (UC-74). */
+/** Why the customer area did not open, by the error's code (UC-74). */
 const PORTAL_FAILURES: Readonly<Record<string, string>> = {
-  'portal-unavailable': "Paddle's customer portal cannot be opened now: Paddle cannot be reached. Try again later.",
-  'portal-not-opened': "Paddle's customer portal could not be opened on this device.",
-  'too-many-attempts': 'The portal was opened too many times. Wait a while and try again.',
+  'portal-unavailable': 'The customer area cannot be opened now: payments cannot be reached. Try again later.',
+  'portal-not-opened': 'The customer area could not be opened on this device.',
+  'too-many-attempts': 'The customer area was opened too many times. Wait a while and try again.',
   'remote-unavailable': 'The server cannot be reached. Try again when it is back.',
   'remote-timeout': 'The server cannot be reached. Try again when it is back.',
   'no-paid-subscription': 'This account has no paid subscription to manage.',
@@ -328,114 +341,47 @@ const PORTAL_FAILURES: Readonly<Record<string, string>> = {
   'agent-device-refused': 'An agent device cannot manage billing. Use a full device.',
 };
 
-/** The pages of the portal offered, and their buttons' names. */
-const PORTAL_PAGES: readonly { link: PortalLink; name: string }[] = [
-  { link: 'overview', name: 'Manage billing' },
-  { link: 'updatePaymentMethod', name: 'Update the payment method' },
-  { link: 'cancel', name: 'Cancel the subscription' },
-];
-
 /**
- * Asking for a refund within 14 days of the first payment (UC-74 AF-02): of Paddle, the merchant of record, through its
- * receipt or paddle.net, as the refund policy says. It says a refund can be asked for, never that one is given.
+ * Managing billing in the payment provider's customer area (UC-74): the card, bills, receipts, refunds and cancelling,
+ * from a session link the server asks for at the click (step 1). A payment late is retried and syncing goes on; one
+ * overdue pauses syncing until it is paid there (FR-BL-15). A refund is asked for there within 7 days of a payment
+ * (BR-68): it says one can be asked for, and what follows.
  */
-function AskForRefund({ until, billing }: { until: Date; billing: StoreApi<BillingState> }) {
-  const opensBuyerSupport = useStore(billing, (state) => state.opensBuyerSupport);
-  const openBuyerSupport = useStore(billing, (state) => state.openBuyerSupport);
-  return (
-    <section aria-labelledby="refund-heading">
-      <h4 id="refund-heading">Ask for a refund</h4>
-      <p>
-        Within 14 days of the first payment, until {until.toLocaleDateString()}, you can ask for a refund. Paddle sells
-        the plans as the merchant of record, so you ask Paddle: through the link in the receipt Paddle emailed you, or
-        at{' '}
-        <a
-          href={PADDLE_BUYER_SUPPORT_URL}
-          target="_blank"
-          rel="noopener noreferrer"
-          onClick={(event) => {
-            // The installed apps open it in the system's browser, the shell checking it is paddle.net.
-            if (opensBuyerSupport) {
-              event.preventDefault();
-              void openBuyerSupport();
-            }
-          }}
-        >
-          paddle.net
-        </a>
-        . Once the first payment is refunded, the subscription ends. See the{' '}
-        <Link to={REFUND_POLICY_PATH}>refund policy</Link>.
-      </p>
-    </section>
-  );
-}
-
-/**
- * Managing billing in Paddle's customer portal (UC-74): its overview, the payment method and cancelling, each from a
- * session the server asks Paddle for at the click (step 1); a past-due or Pix subscription pointed to the payment
- * method; and asking for a refund while the first payment is within 14 days (AF-02).
- */
-function ManageBilling({
-  subscription,
-  billing,
-  now,
-}: {
-  subscription: SubscriptionView;
-  billing: StoreApi<BillingState>;
-  now: () => number;
-}) {
+function ManageBilling({ subscription, billing }: { subscription: SubscriptionView; billing: StoreApi<BillingState> }) {
   const opening = useStore(billing, (state) => state.portalOpening);
   const portalError = useStore(billing, (state) => state.portalError);
-  const fellBack = useStore(billing, (state) => state.portalFellBack);
-  const missing = useStore(billing, (state) => state.portalMissing);
-  const firstPaidAt = useStore(billing, (state) => state.firstPaidAt);
   const openPortal = useStore(billing, (state) => state.openPortal);
-
-  const refundUntil = refundWindowEnd({ paymentsEnabled: true, subscription, firstPaidAt });
-  const pages = PORTAL_PAGES.filter(
-    ({ link }) => !missing.includes(link) && !(link === 'cancel' && subscription.status === 'Cancelled'),
-  );
+  const unpaid = subscription.status === 'Unpaid';
   return (
     <section aria-labelledby="billing-heading">
       <h3 id="billing-heading">Billing</h3>
-      <p>
-        The payment method, the invoices and cancelling are in Paddle&apos;s customer portal, which opens apart from
-        Mosaic.
-      </p>
+      <p>Your card, bills, receipts, refunds and cancelling are in the customer area, which opens apart from Mosaic.</p>
       {subscription.status === 'PastDue' ? (
-        <p>Paddle is retrying a payment. Update the payment method so it goes through.</p>
+        <p>The latest payment is late and being retried: syncing goes on. Check your card in the customer area.</p>
       ) : null}
-      {subscription.paysWithPix && subscription.scheduledChange !== null ? (
-        <p>
-          At the renewal, Paddle asks you to authorize the new amount with Pix: update the payment method then, or the
-          subscription shows as past due.
-        </p>
-      ) : null}
-      {opening === null ? null : <p role="status">Opening Paddle&apos;s customer portal…</p>}
-      {fellBack ? <p role="status">Paddle offered no direct link: choose it in the portal.</p> : null}
-      {portalError === null ? null : (
+      {unpaid ? (
         <p role="alert">
-          {PORTAL_FAILURES[portalError] ?? "Paddle's customer portal could not be opened. Try again later."}
+          A payment is overdue, so syncing is paused: your changes stay on your devices, and nothing is deleted. Pay the
+          bill in the customer area and syncing goes on.
         </p>
-      )}
-      <ul className="subscribe-choices">
-        {pages.map(({ link, name }) => (
-          <li key={link}>
-            <button
-              type="button"
-              disabled={opening !== null}
-              onClick={() => {
-                void openPortal(link);
-              }}
-            >
-              {name}
-            </button>
-          </li>
-        ))}
-      </ul>
-      {refundUntil !== null && now() < refundUntil.getTime() ? (
-        <AskForRefund until={refundUntil} billing={billing} />
       ) : null}
+      {opening ? <p role="status">Opening the customer area…</p> : null}
+      {portalError === null ? null : (
+        <p role="alert">{PORTAL_FAILURES[portalError] ?? 'The customer area could not be opened. Try again later.'}</p>
+      )}
+      <button
+        type="button"
+        disabled={opening}
+        onClick={() => {
+          void openPortal();
+        }}
+      >
+        {unpaid ? 'Pay the overdue bill' : 'Manage billing'}
+      </button>
+      <p>
+        Within 7 days of a payment you can ask for its refund there: it is refunded in full and the subscription ends at
+        once. See the <Link to={REFUND_POLICY_PATH}>refund policy</Link>.
+      </p>
     </section>
   );
 }
@@ -465,15 +411,14 @@ function Subscribe({
   const vaultDeletedAt = useStore(billing, (state) => state.vaultDeletedAt);
 
   const subscription = status.state === 'loaded' ? status.subscription : null;
-  if (live && subscription !== null) {
+  // A subscription suspended for a payment overdue is not live, yet it is paid, not subscribed to again (FR-BL-15).
+  if (subscription !== null && (live || subscription.status === 'Unpaid')) {
     return (
       <section aria-labelledby="subscription-heading">
         <h2 id="subscription-heading">Your subscription</h2>
-        <CurrentPlan subscription={subscription} />
+        <CurrentPlan subscription={subscription} now={now} />
         <ChangePlan offer={offer} subscription={subscription} billing={billing} />
-        {subscription.source === 'Paddle' ? (
-          <ManageBilling subscription={subscription} billing={billing} now={now} />
-        ) : null}
+        {subscription.source === 'Paid' ? <ManageBilling subscription={subscription} billing={billing} /> : null}
       </section>
     );
   }
@@ -490,12 +435,12 @@ function Subscribe({
       ) : (
         <SubscriptionEnded ended={ended} onPlans />
       )}
-      <p>The payment is made in Paddle&apos;s checkout, which opens apart from Mosaic: Mosaic never sees your card.</p>
+      <p>The payment is made on the checkout, which opens apart from Mosaic: Mosaic never sees your card.</p>
       {pending === null ? null : (
         <div role="status">
           <p>
-            Waiting for Paddle to confirm the payment for {choiceText(pending.plan, pending.period)}. This updates on
-            its own once it is confirmed.
+            Waiting for the payment for {choiceText(pending.plan, pending.period)} to be confirmed. This updates on its
+            own once it is confirmed.
           </p>
           <button type="button" onClick={closedCheckout}>
             I closed the checkout without paying
@@ -556,8 +501,8 @@ function Offer({
   }
   return (
     <>
-      <PlansTable plans={offer.plans} caption="This server's plans, in US dollars and Brazilian reais" />
-      {offer.usdBeforeTax ? <p>Prices in US dollars are before tax, which Paddle adds where it is due.</p> : null}
+      <PlansTable plans={offer.plans} caption="This server's plans" />
+      <p>You pay in Brazilian reais or US dollars, as your billing country decides, by card.</p>
       <p>
         See the <Link to={PRICES_PATH}>prices</Link>, the <Link to={TERMS_PATH}>terms</Link> and the{' '}
         <Link to={REFUND_POLICY_PATH}>refund policy</Link>.
@@ -603,7 +548,7 @@ function PlansBody({
  * The plans of the server the vault is kept through (UC-71), from the account screen: with payments, the plans with
  * their storage, largest item and prices (step 3); without, no plans and the server's limits (AF-01); unreachable, that
  * they cannot be shown now (AF-02). With the account's subscription, subscribing to a plan (UC-72), changing it (UC-73)
- * and managing its billing in Paddle's portal (UC-74). `now` is the clock the refund window is read on.
+ * and managing its billing in the customer area (UC-74). `now` is the clock a cancelled plan's end is read on.
  */
 export function PlansScreen({
   store,

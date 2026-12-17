@@ -663,14 +663,10 @@ describe('mosaic subscribe and mosaic subscription (UC-72)', () => {
     renewalTokenExpiresAt: '2999-01-01T00:00:00Z',
   };
   const checkout = {
-    transactionId: 'txn_01hv8wptq8987qeep44cyrewp9',
-    checkoutUrl: 'https://mosaic.example.com/checkout?_ptxn=txn_01hv8wptq8987qeep44cyrewp9',
+    checkoutId: 'chk_7Qm2kVxN',
+    checkoutUrl: 'https://moneta.example.com/checkout/chk_7Qm2kVxN',
   };
-  const portalLinks = {
-    overview: 'https://customer-portal.paddle.com/cpl_01j7zbyqs3vah3aafp4jf62qaw?action=overview&token=pga_x',
-    cancel: 'https://customer-portal.paddle.com/cpl_01j7zbyqs3vah3aafp4jf62qaw?action=cancel_subscription&token=pga_x',
-    updatePaymentMethod: null,
-  };
+  const session = { url: 'https://moneta.example.com/customer/session/sl_4d1e9b7a' };
 
   async function billingServices(startCheckout: () => Promise<typeof checkout>, interactive = true) {
     const storage = new MemorySecureStorage();
@@ -680,11 +676,11 @@ describe('mosaic subscribe and mosaic subscription (UC-72)', () => {
       sessions: () => ({ renewSession: () => Promise.reject(new SessionEndedError()) }),
       billing: () => ({
         startCheckout,
-        read: () => Promise.resolve({ paymentsEnabled: true, subscription: null, firstPaidAt: null }),
+        read: () => Promise.resolve({ paymentsEnabled: true, subscription: null }),
         previewChange: () => Promise.reject(new Error('Not asked.')),
         changePlan: () => Promise.reject(new Error('Not asked.')),
         keepPlan: () => Promise.reject(new Error('Not asked.')),
-        openPortal: () => Promise.resolve(portalLinks),
+        openPortal: () => Promise.resolve(session),
       }),
       openUrl: (url) => {
         opened.push(url);
@@ -708,6 +704,7 @@ describe('mosaic subscribe and mosaic subscription (UC-72)', () => {
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain('"checkoutUrl"');
     expect(result.stdout).toContain('subscription-exists');
+    expect(result.stdout).toContain('subscription-unpaid');
     expect(result.stdout).toContain('mosaic subscribe sync-plus --period yearly');
   });
 
@@ -783,7 +780,6 @@ describe('mosaic subscribe and mosaic subscription (UC-72)', () => {
       server: 'https://mosaic-api.example.net',
       paymentsEnabled: true,
       subscription: null,
-      firstPaidAt: null,
     });
   });
 
@@ -793,34 +789,32 @@ describe('mosaic subscribe and mosaic subscription (UC-72)', () => {
 
     // Assert
     expect(result.exitCode).toBe(0);
-    expect(result.stdout).toContain('"updatePaymentMethod"');
+    expect(result.stdout).toContain('{"server","url","browserOpened"}');
     expect(result.stdout).toContain('no-paid-subscription');
     expect(result.stdout).toContain('portal-unavailable');
-    expect(result.stdout).toContain('mosaic subscription portal --cancel');
+    expect(result.stdout).toContain('mosaic subscription portal --no-browser --json');
+    expect(result.stdout).not.toContain('--cancel');
   });
 
-  it('given --cancel and --json, when subscription portal runs, then prints the links with cancelling first and opens no browser', async () => {
+  it('given --json, when subscription portal runs, then prints the customer area link and opens no browser', async () => {
     // Arrange
     const { services, opened } = await billingServices(() => Promise.resolve(checkout));
 
     // Act
-    const result = await mosaic(['subscription', 'portal', '--cancel', '--json'], services);
+    const result = await mosaic(['subscription', 'portal', '--json'], services);
 
     // Assert
     expect(result.exitCode).toBe(0);
     expect(JSON.parse(result.stdout)).toEqual({
       server: 'https://mosaic-api.example.net',
-      ...portalLinks,
-      opened: 'cancel',
+      url: session.url,
       browserOpened: false,
-      refundUntil: null,
     });
     expect(opened).toEqual([]);
   });
 
   it.each<[string[], boolean, string[]]>([
-    [[], true, [portalLinks.overview]],
-    [['--cancel'], true, [portalLinks.cancel]],
+    [[], true, [session.url]],
     [['--no-browser'], true, []],
     [[], false, []],
   ])(
@@ -834,30 +828,17 @@ describe('mosaic subscribe and mosaic subscription (UC-72)', () => {
 
       // Assert
       expect(result.exitCode).toBe(0);
-      expect(result.stdout).toContain(portalLinks.overview);
+      expect(result.stdout).toContain(session.url);
       expect(opened).toEqual(expected);
     },
   );
 
-  it('given --payment-method that Paddle gave no link to, when subscription portal runs, then the overview is given with a warning', async () => {
+  it('given --cancel, when subscription portal runs, then it is a usage error: cancelling is in the customer area', async () => {
     // Arrange
     const { services } = await billingServices(() => Promise.resolve(checkout));
 
     // Act
-    const result = await mosaic(['subscription', 'portal', '--payment-method', '--json'], services);
-
-    // Assert
-    expect(result.exitCode).toBe(0);
-    expect(JSON.parse(result.stdout)).toMatchObject({ opened: 'overview' });
-    expect(result.stderr).toContain('portal-link-missing');
-  });
-
-  it('given --cancel and --payment-method, when subscription portal runs, then it is a usage error', async () => {
-    // Arrange
-    const { services } = await billingServices(() => Promise.resolve(checkout));
-
-    // Act
-    const result = await mosaic(['subscription', 'portal', '--cancel', '--payment-method', '--json'], services);
+    const result = await mosaic(['subscription', 'portal', '--cancel', '--json'], services);
 
     // Assert
     expect(result.exitCode).toBe(EXIT_CODES.usage);
@@ -910,7 +891,6 @@ describe('mosaic account (UC-07)', () => {
     // Arrange
     const offer = {
       paymentsEnabled: false,
-      usdBeforeTax: true,
       plans: [],
       limits: { quotaBytes: null, itemBytes: 1024 },
     };

@@ -13,7 +13,6 @@ const VIEW = {
   active: true,
   currentPeriodEndsAt: '2099-12-31T00:00:00+00:00',
   scheduledChange: null,
-  paysWithPix: false,
 };
 
 interface Sent {
@@ -112,9 +111,13 @@ describe('GrantsClient', () => {
     [403, 'not-owner', "Only the server's owner grants plans. Nothing changed."],
     [403, 'credentials-wrong', 'The password is wrong. Nothing changed.'],
     [404, 'account-not-found', 'No account has this email.'],
-    [409, 'paid-subscription-live', 'The account pays for a plan through Paddle: it must be cancelled first.'],
+    [
+      409,
+      'paid-subscription-live',
+      'The account pays for a plan: it must be cancelled, and the subscription ended, before a plan can be granted.',
+    ],
     [409, 'no-grant', 'The account has no grant to remove.'],
-    [503, 'paddle-unavailable', 'Paddle cannot be reached now.'],
+    [503, 'grant-unavailable', 'Plans cannot be granted right now. Nothing changed. Try again later.'],
   ])(
     'given the server refuses with %i %s, when a plan is granted, then the refusal names its code in the server words',
     async (status, code, error) => {
@@ -129,6 +132,17 @@ describe('GrantsClient', () => {
       await expect(granting).rejects.toMatchObject({ code, message: error });
     },
   );
+
+  it("given a refusal code this version does not know, when a plan is granted, then it is the server client's refusal", async () => {
+    // Arrange
+    const { grants } = client(503, refused('billing-gone', 'Gone.'));
+
+    // Act
+    const granting = grants.grant('grace@example.com', 'Sync', null, { password: 'owner password' });
+
+    // Assert
+    await expect(granting).rejects.not.toBeInstanceOf(GrantRefusedError);
+  });
 
   it('given payments are off, when a plan is granted, then the refusal says so', async () => {
     // Arrange
