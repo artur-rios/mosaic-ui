@@ -506,7 +506,7 @@ export function createProgram(services: Services, output: Output, streams: Strea
   program
     .command('plans')
     .description(
-      'show the plans of the server this CLI keeps its vault through, with their storage, largest item and prices, monthly and yearly in USD (before tax) and BRL; a server without payments has none, and shows its limits instead',
+      'show the plans of the server this CLI keeps its vault through, with their storage, largest item and prices, monthly and yearly, in each currency they are sold in; a server without payments has none, and shows its limits instead',
     )
     .addHelpText('after', ['', 'Examples:', '  mosaic plans', '  mosaic plans --json'].join('\n'))
     .action(async () => {
@@ -516,7 +516,7 @@ export function createProgram(services: Services, output: Output, streams: Strea
   program
     .command('subscribe')
     .description(
-      "subscribe to a plan of the server this CLI keeps its vault through: prints the address of Paddle's checkout, where you pay, and opens it in your browser at a terminal",
+      'subscribe to a plan of the server this CLI keeps its vault through: prints the address of the checkout, where you pay by card, and opens it in your browser at a terminal',
     )
     .argument('<plan>', 'sync, sync-plus or sync-pro, as `mosaic plans` lists them')
     .requiredOption('--period <period>', 'monthly or yearly')
@@ -525,10 +525,11 @@ export function createProgram(services: Services, output: Output, streams: Strea
       'after',
       [
         '',
-        "The card or Pix is entered in Paddle's checkout only: Mosaic never sees it. The plan starts once Paddle confirms",
-        'the payment; `mosaic subscription` shows it, and sync goes on then. With --json, or without a terminal, no',
-        'browser is opened. An account whose plan is live is refused, exit 8 (subscription-exists); a server without',
-        'payments, exit 8 (payments-disabled); Paddle out of reach, exit 6 (checkout-unavailable).',
+        'The card is entered on the checkout only: Mosaic never sees it. The plan starts once the payment is confirmed;',
+        '`mosaic subscription` shows it, and sync goes on then. With --json, or without a terminal, no browser is opened.',
+        'An account whose plan is live is refused, exit 8 (subscription-exists); one with a payment overdue pays it with',
+        '`mosaic subscription portal` instead, exit 8 (subscription-unpaid); a server without payments, exit 8',
+        '(payments-disabled); payments out of reach, exit 6 (checkout-unavailable).',
         '',
         'Examples:',
         '  mosaic subscribe sync-plus --period yearly',
@@ -547,7 +548,7 @@ export function createProgram(services: Services, output: Output, streams: Strea
   const subscriptionCommand = program
     .command('subscription')
     .description(
-      "show the account's subscription: its plan, period, status and when it renews, a change scheduled for the renewal, or that syncing needs one",
+      "show the account's subscription: its plan, period, status and when it renews, a change scheduled for the renewal, a payment late or overdue, or that syncing needs one",
     )
     .addHelpText(
       'after',
@@ -571,7 +572,7 @@ export function createProgram(services: Services, output: Output, streams: Strea
   subscriptionCommand
     .command('change')
     .description(
-      'change the plan: shows when the change applies and what Paddle charges, then asks to confirm; a bigger plan applies at once, a smaller one, or monthly from yearly, at the renewal',
+      'change the plan: shows when the change applies and the new price, then asks to confirm; a bigger plan, or yearly from monthly, applies at once, a smaller one, or monthly from yearly, at the renewal',
     )
     .argument('<plan>', 'sync, sync-plus or sync-pro, as `mosaic plans` lists them')
     .requiredOption('--period <period>', 'monthly or yearly')
@@ -580,12 +581,12 @@ export function createProgram(services: Services, output: Output, streams: Strea
       'after',
       [
         '',
-        'A change that makes nothing smaller is charged by Paddle at once, for the rest of the period, and applies once',
-        'Paddle confirms it. Any other, and any change paid with Pix, is scheduled for the renewal: nothing is charged',
-        'now, and `mosaic subscription keep` keeps your plan until then. With Pix, Paddle asks you to authorize the new',
-        'amount at the renewal. A smaller plan your data does not fit is refused, saying how much to delete, exit 8',
-        '(data-too-large); other refusals exit 8 too (payment-declined, change-scheduled, renewal-in-progress, …), and',
-        'Paddle out of reach exits 6 (paddle-unavailable).',
+        'A bigger plan for the same period applies at once, the difference for the rest of the period charged to your',
+        'card; yearly from monthly applies at once too, the year charged less a credit for the month unused. It shows',
+        'once the payment is confirmed. A smaller plan, or monthly from yearly, is scheduled for the renewal: nothing is',
+        'charged now, and `mosaic subscription keep` keeps your plan until then. A smaller plan your data does not fit',
+        'is refused, saying how much to delete, exit 8 (data-too-large); other refusals exit 8 too (change-refused,',
+        'change-scheduled, subscription-unpaid, …), and payments out of reach exits 6 (billing-unavailable).',
         '',
         'Examples:',
         '  mosaic subscription change sync-pro --period yearly',
@@ -607,7 +608,7 @@ export function createProgram(services: Services, output: Output, streams: Strea
       'after',
       [
         '',
-        'Paddle out of reach exits 6 (paddle-unavailable), and the change stays scheduled.',
+        'Payments out of reach exits 6 (billing-unavailable), and the change stays scheduled.',
         '',
         'Examples:',
         '  mosaic subscription keep',
@@ -624,38 +625,30 @@ export function createProgram(services: Services, output: Output, streams: Strea
   subscriptionCommand
     .command('portal')
     .description(
-      "manage billing in Paddle's customer portal: prints its links, for the payment method, the invoices and cancelling, and opens the one asked for in your browser at a terminal",
+      'manage billing in the customer area: prints its link, for your card, bills, receipts, refunds, cancelling and a bill overdue, and opens it in your browser at a terminal',
     )
-    .option('--cancel', 'give the link that cancels the subscription first, and open it')
-    .option('--payment-method', 'give the link that updates the payment method first, and open it')
-    .option('--no-browser', 'print the links only, without opening a browser')
+    .option('--no-browser', 'print the link only, without opening a browser')
     .addHelpText(
       'after',
       [
         '',
-        "The payment method, the invoices and cancelling are in Paddle's customer portal: Mosaic never sees them. The links",
-        'let whoever holds them into your portal for a short while: they are never kept, and running the command again gives',
-        'new ones. A cancellation keeps the plan until the end of the period paid; `mosaic subscription` shows it once',
-        'Paddle tells the server. Within 14 days of the first payment, it says how to ask Paddle for a refund. With --json,',
-        'or without a terminal, no browser is opened. A page Paddle gives no link to gives the overview, with a warning',
-        '(portal-link-missing). An account without a paid subscription is refused, exit 8 (no-paid-subscription); a server',
-        'without payments, exit 8 (payments-disabled); Paddle out of reach, exit 6 (portal-unavailable).',
+        'Your card, bills, receipts, refunds and cancelling are in the customer area: Mosaic never sees them. Within 7',
+        'days of a payment you can ask for its refund there. A payment overdue pauses syncing until it is paid there.',
+        'The link lets whoever holds it into your billing for a short while: it is never kept, and running the command',
+        'again gives a new one. A cancellation keeps the plan until the end of the period paid; `mosaic subscription`',
+        'shows it once the server is told. With --json, or without a terminal, no browser is opened. An account without',
+        'a paid subscription is refused, exit 8 (no-paid-subscription); a server without payments, exit 8',
+        '(payments-disabled); payments out of reach, exit 6 (portal-unavailable).',
         '',
         'Examples:',
         '  mosaic subscription portal',
-        '  mosaic subscription portal --cancel',
-        '  mosaic subscription portal --payment-method --no-browser --json',
+        '  mosaic subscription portal --no-browser --json',
       ].join('\n'),
     )
-    .action(async (options: { cancel?: boolean; paymentMethod?: boolean; browser: boolean }) => {
-      if (options.cancel === true && options.paymentMethod === true) {
-        throw new UsageError('Pass --cancel or --payment-method, not both.');
-      }
+    .action(async (options: { browser: boolean }) => {
       const { input } = program.opts<{ input: boolean }>();
       const openBrowser = options.browser && input && !output.json && services.terminal.interactive;
-      const link =
-        options.cancel === true ? 'cancel' : options.paymentMethod === true ? 'updatePaymentMethod' : 'overview';
-      const report = await openPortal(services, { link, openBrowser }, (code, message) => {
+      const report = await openPortal(services, { openBrowser }, (code, message) => {
         output.warning(code, message);
       });
       output.result(report, formatPortal);

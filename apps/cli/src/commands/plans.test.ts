@@ -12,11 +12,10 @@ import type { Services } from '../services';
 import { createFakeServices } from '../testing';
 import { formatPlans, plans, type PlansReport } from './plans';
 
-const PAID: ServerOffer = { paymentsEnabled: true, usdBeforeTax: true, plans: [...PLAN_CATALOG], limits: null };
+const PAID: ServerOffer = { paymentsEnabled: true, plans: [...PLAN_CATALOG], limits: null };
 
 const FREE: ServerOffer = {
   paymentsEnabled: false,
-  usdBeforeTax: true,
   plans: [],
   limits: { quotaBytes: 5 * 1024 ** 3, itemBytes: null },
 };
@@ -37,7 +36,6 @@ describe('plans', () => {
     // Assert
     expect(report.server).toBe('https://mosaic-api.example.net');
     expect(report.paymentsEnabled).toBe(true);
-    expect(report.usdBeforeTax).toBe(true);
     expect(report.limits).toBeNull();
     expect(report.plans[1]).toEqual({
       plan: 'SyncPlus',
@@ -45,8 +43,20 @@ describe('plans', () => {
       storageBytes: 10 * 1024 ** 3,
       itemBytes: 200 * 1024 ** 2,
       prices: [
-        { period: 'Monthly', usdCents: 800, brlCents: 3990 },
-        { period: 'Yearly', usdCents: 8000, brlCents: 39900 },
+        {
+          period: 'Monthly',
+          amounts: [
+            { currency: 'BRL', amount: 3990 },
+            { currency: 'USD', amount: 800 },
+          ],
+        },
+        {
+          period: 'Yearly',
+          amounts: [
+            { currency: 'BRL', amount: 39900 },
+            { currency: 'USD', amount: 8000 },
+          ],
+        },
       ],
     });
   });
@@ -62,7 +72,6 @@ describe('plans', () => {
     expect(report).toEqual({
       server: 'https://mosaic-api.example.net',
       paymentsEnabled: false,
-      usdBeforeTax: true,
       plans: [],
       limits: { quotaBytes: 5 * 1024 ** 3, itemBytes: null },
     });
@@ -137,12 +146,11 @@ describe('plans', () => {
 });
 
 describe('formatPlans', () => {
-  it('given plans, when shown as text, then each has its storage, largest item and prices, USD before tax', () => {
+  it('given plans, when shown as text, then each has its storage, largest item and prices in each currency, by card', () => {
     // Arrange
     const report: PlansReport = {
       server: 'https://mosaic.example.com',
       paymentsEnabled: true,
-      usdBeforeTax: true,
       plans: PLAN_CATALOG.map((offer) => ({
         ...offer,
         name: offer.plan === 'Sync' ? 'Sync' : offer.plan === 'SyncPlus' ? 'Sync Plus' : 'Sync Pro',
@@ -159,8 +167,26 @@ describe('formatPlans', () => {
       'Sync       1 GB, items up to 50 MB     $4 / R$19,90 a month, $40 / R$199,00 a year',
       'Sync Plus  10 GB, items up to 200 MB   $8 / R$39,90 a month, $80 / R$399,00 a year',
       'Sync Pro   100 GB, items up to 200 MB  $15 / R$74,90 a month, $150 / R$749,00 a year',
-      'Prices in US dollars are before tax, which Paddle adds where it is due.',
+      'You pay in Brazilian reais or US dollars, as your billing country decides, by card.',
     ]);
+  });
+
+  it('given a server that has not read its prices yet, when shown as text, then each says the price is at the checkout', () => {
+    // Arrange
+    const report: PlansReport = {
+      server: 'https://mosaic.example.com',
+      paymentsEnabled: true,
+      plans: PLAN_CATALOG.slice(0, 1).map((plan) => ({ ...plan, prices: [], name: 'Sync' })),
+      limits: null,
+    };
+
+    // Act
+    const text = formatPlans(report);
+
+    // Assert
+    expect(text.split('\n')[1]).toBe(
+      'Sync  1 GB, items up to 50 MB  price at checkout a month, price at checkout a year',
+    );
   });
 
   it('given a server without payments, when shown as text, then it says it has no plans and gives its limits', () => {

@@ -234,20 +234,20 @@ export const COMMAND_DOCS: Readonly<Record<string, CommandDoc>> = {
   'note unpin': { json: '{"itemId","path","pinned","changed","synced"}' },
   pair: { json: '{"paired","accountId","deviceId","deviceKind","contentKeyIds":[…],"fingerprint"}' },
   plans: {
-    json: '{"server","paymentsEnabled","usdBeforeTax","plans":[{"plan","name","storageBytes","itemBytes","prices":[{"period","usdCents","brlCents"}]}],"limits":{"quotaBytes","itemBytes"}|null}',
+    json: '{"server","paymentsEnabled","plans":[{"plan","name","storageBytes","itemBytes","prices":[{"period","amounts":[{"currency","amount"}]}]}],"limits":{"quotaBytes","itemBytes"}|null}',
   },
-  subscribe: { json: '{"server","plan","period","transactionId","checkoutUrl","browserOpened"}' },
+  subscribe: { json: '{"server","plan","period","checkoutId","checkoutUrl","browserOpened"}' },
   subscription: {
-    json: '{"server","paymentsEnabled","subscription":{"source","plan","period","status","active","currentPeriodEndsAt","scheduledChange":{"plan","period","effectiveAt","excessBytes"}|null,"paysWithPix"}|null,"firstPaidAt","vaultDeletesAt","vaultDeletedAt"}',
+    json: '{"server","paymentsEnabled","subscription":{"source","plan","period","status","active","currentPeriodEndsAt","scheduledChange":{"plan","period","effectiveAt","excessBytes"}|null}|null,"vaultDeletesAt","vaultDeletedAt"}',
   },
   'subscription change': {
-    json: '{"server","plan","period","when","effectiveAt","chargeNow":{"amountMinor","currency","at"}|null,"renewal":{"amountMinor","currency","at"}|null,"subscription":{…}|null}',
+    json: '{"server","plan","period","when","effectiveAt","price":{"period","amounts":[{"currency","amount"}]}|null,"subscription":{…}|null}',
   },
   'subscription portal': {
-    json: '{"server","overview","cancel","updatePaymentMethod","opened","browserOpened","refundUntil"}',
+    json: '{"server","url","browserOpened"}',
   },
   'subscription keep': {
-    json: '{"server","subscription":{"source","plan","period","status","active","currentPeriodEndsAt","scheduledChange","paysWithPix"}|null}',
+    json: '{"server","subscription":{"source","plan","period","status","active","currentPeriodEndsAt","scheduledChange"}|null}',
   },
   'project column add': {
     json: '{"column":{"id","name","position","workItems"},"synced","project":{"id","key","name"},"columns":[{"id","name","position","workItems"}]}',

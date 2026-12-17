@@ -1,23 +1,20 @@
 import {
   BILLING_PERIODS,
+  CHECKOUT_URL_MAX_LENGTH,
   formatBytes,
-  formatCharge,
-  isCheckoutUrl,
-  isPortalUrl,
+  formatPrice,
+  isBillingUrl,
   MosaicError,
-  PADDLE_BUYER_SUPPORT_URL,
   PLAN_CATALOG,
   PLAN_LABELS,
   PLAN_NAMES,
-  refundWindowEnd,
   RemoteBadResponseError,
   type AccountSubscription,
   type BillingPeriod,
   type PlanChangePreview,
   type PlanChangeTiming,
-  type PlanCharge,
   type PlanName,
-  type PortalLink,
+  type PlanPrice,
   type SubscriptionView,
 } from '@mosaic/core';
 
@@ -39,14 +36,14 @@ export interface SubscribeOptions {
 }
 
 /**
- * `mosaic subscribe --json`'s shape: kept within a major version (NFR-24). The server, the plan and period chosen,
- * Paddle's transaction, the checkout's address to open, and whether a browser was opened at it.
+ * `mosaic subscribe --json`'s shape: kept within a major version (NFR-24). The server, the plan and period chosen, the
+ * checkout's id and its address to open, and whether a browser was opened at it.
  */
 export interface SubscribeReport {
   server: string;
   plan: PlanName;
   period: BillingPeriod;
-  transactionId: string;
+  checkoutId: string;
   checkoutUrl: string;
   browserOpened: boolean;
 }
@@ -66,8 +63,9 @@ export interface ChangePlanOptions {
 }
 
 /**
- * `mosaic subscription change --json`'s shape: the server, the plan and period moved to, when it applies, what Paddle
- * charges now and from the renewal, and the subscription with its scheduled change (null for a change at once).
+ * `mosaic subscription change --json`'s shape: the server, the plan and period moved to, when it applies, the new
+ * price in each currency it is sold in (null when the server has none), and the subscription with its scheduled change
+ * (null for a change at once).
  */
 export interface ChangePlanReport {
   server: string;
@@ -75,8 +73,7 @@ export interface ChangePlanReport {
   period: BillingPeriod;
   when: PlanChangeTiming;
   effectiveAt: string | null;
-  chargeNow: PlanCharge | null;
-  renewal: PlanCharge | null;
+  price: PlanPrice | null;
   subscription: SubscriptionView | null;
 }
 
@@ -127,11 +124,12 @@ async function billingOf(
 }
 
 /**
- * `mosaic subscribe <plan> --period monthly|yearly` (UC-72): the server starts Paddle's checkout for the plan, with the
- * account's public identifier alone, and the CLI prints its address, opening it in the browser at a terminal. The card
- * or Pix is entered in Paddle's checkout only (BR-67). With a plan already live, the server refuses and so does the CLI
- * (`subscription-exists`, AF-04); a server without payments says so (`payments-disabled`); Paddle out of reach is
- * `checkout-unavailable` (AF-02).
+ * `mosaic subscribe <plan> --period monthly|yearly` (UC-72): the server starts the hosted checkout for the plan, with
+ * the account's public identifier alone, and the CLI prints its address, opening it in the browser at a terminal. The
+ * card is entered on the checkout only (BR-67). With a plan already live, the server refuses and so does the CLI
+ * (`subscription-exists`, AF-04); with a payment overdue, it is paid rather than subscribed to again
+ * (`subscription-unpaid`); a server without payments says so (`payments-disabled`); payments out of reach is
+ * `checkout-unavailable` (AF-02). An address that is not https on a host name is never printed or opened.
  */
 export async function subscribe(services: Services, options: SubscribeOptions, warn: Warn): Promise<SubscribeReport> {
   const plan = planOf(options.plan);
@@ -143,20 +141,20 @@ export async function subscribe(services: Services, options: SubscribeOptions, w
     throw new UsageError('Pass --period monthly or --period yearly.');
   }
   const { billing, server } = await billingOf(services, warn, 'there is no plan to subscribe to');
-  const { transactionId, checkoutUrl } = await billing.startCheckout(plan, period);
-  if (!isCheckoutUrl(checkoutUrl, transactionId)) {
+  const { checkoutId, checkoutUrl } = await billing.startCheckout(plan, period);
+  if (!isBillingUrl(checkoutUrl, CHECKOUT_URL_MAX_LENGTH)) {
     throw new RemoteBadResponseError();
   }
   const browserOpened = options.openBrowser ? await services.openUrl(checkoutUrl) : false;
-  return { server, plan, period, transactionId, checkoutUrl, browserOpened };
+  return { server, plan, period, checkoutId, checkoutUrl, browserOpened };
 }
 
 export function formatSubscribe(report: SubscribeReport): string {
   return [
-    `Open this address to pay for ${choiceText(report.plan, report.period)}, in Paddle's checkout:`,
+    `Open this address to pay for ${choiceText(report.plan, report.period)}, on the checkout:`,
     report.checkoutUrl,
     ...(report.browserOpened ? ['It was opened in your browser.'] : []),
-    'The plan starts once Paddle confirms the payment: `mosaic subscription` shows it, and sync goes on then.',
+    'The plan starts once the payment is confirmed: `mosaic subscription` shows it, and sync goes on then.',
   ].join('\n');
 }
 
@@ -168,27 +166,16 @@ export async function subscription(services: Services, warn: Warn): Promise<Subs
 
 const STATUS_TEXT = {
   Active: 'active',
-  PastDue: 'past due: Paddle is retrying the payment',
+  PastDue: 'payment late: it is being retried',
+  Unpaid: 'payment overdue: syncing is paused',
   Cancelled: 'cancelled: it ends at the end of the period paid',
   Ended: 'ended',
 } as const;
 
-/**
- * Asking for a refund within 14 days of the first payment (UC-74 AF-02): of Paddle, the merchant of record. It says a
- * refund can be asked for, never that one is given. The CLI knows the server's address, not the web version's, so it
- * names where the refund policy is rather than linking it.
- */
-function refundText(until: string): string {
-  return `Within 14 days of the first payment, until ${until}, you can ask for a refund. Paddle sells the plans as the merchant of record, so you ask Paddle: through the link in the receipt Paddle emailed you, or at ${PADDLE_BUYER_SUPPORT_URL}. Once the first payment is refunded, the subscription ends. The refund policy is on Mosaic's public pages.`;
-}
+/** Where the card, bills, refunds and cancelling are: the customer area, opened by `mosaic subscription portal`. */
+const PORTAL_COMMAND = '`mosaic subscription portal`';
 
-/** When the refund window closes, as an ISO time, while it is open at `now`; null otherwise. */
-function refundUntil(account: AccountSubscription, now: number): string | null {
-  const end = refundWindowEnd(account);
-  return end !== null && now < end.getTime() ? end.toISOString() : null;
-}
-
-/** `now` is when the refund window is read, the computer's clock by default. */
+/** `now` is when a cancelled plan's end is read, the computer's clock by default. */
 export function formatSubscription(report: SubscriptionReport, now = Date.now()): string {
   if (!report.paymentsEnabled) {
     return `The server at ${report.server} takes no payments, so there is nothing to subscribe to.`;
@@ -222,6 +209,15 @@ export function formatSubscription(report: SubscriptionReport, now = Date.now())
           ]),
     ].join('\n');
   }
+  if (current?.status === 'Unpaid') {
+    // Suspended for a payment overdue (FR-BL-15): paid in the customer area, never deleted meanwhile.
+    return [
+      `Plan: ${choiceText(current.plan, current.period)} (${STATUS_TEXT.Unpaid}).`,
+      'A payment of the subscription is overdue: syncing is paused and changes stay on this computer. Nothing is deleted.',
+      `Pay it in the customer area: ${PORTAL_COMMAND}.`,
+      ...deleted,
+    ].join('\n');
+  }
   if (!current?.active) {
     return [
       ...(current === null
@@ -240,12 +236,23 @@ export function formatSubscription(report: SubscriptionReport, now = Date.now())
     ].join('\n');
   }
   const scheduled = current.scheduledChange;
-  const refund = refundUntil(report, now);
+  const endsAt = current.currentPeriodEndsAt === null ? Number.NaN : Date.parse(current.currentPeriodEndsAt);
+  // A cancelled plan ends once the payment provider ends it, at the end of the period paid or a little after.
+  const cancelledPast = current.status === 'Cancelled' && endsAt <= now;
   return [
     `Plan: ${choiceText(current.plan, current.period)} (${STATUS_TEXT[current.status]}).`,
     ...(current.currentPeriodEndsAt === null
       ? []
-      : [`${current.status === 'Cancelled' ? 'Ends' : 'Renews'}: ${current.currentPeriodEndsAt}`]),
+      : cancelledPast
+        ? [
+            `The period paid ended on ${dayText(current.currentPeriodEndsAt)}: the subscription ends shortly, once the payment is settled. Syncing goes on until then.`,
+          ]
+        : [`${current.status === 'Cancelled' ? 'Ends' : 'Renews'}: ${current.currentPeriodEndsAt}`]),
+    ...(current.status === 'PastDue'
+      ? [
+          `The latest payment is late and being retried: syncing goes on. Check your card in the customer area: ${PORTAL_COMMAND}.`,
+        ]
+      : []),
     ...(scheduled === null
       ? []
       : [
@@ -256,7 +263,6 @@ export function formatSubscription(report: SubscriptionReport, now = Date.now())
                 `Your data is ${formatBytes(scheduled.excessBytes)} more than ${PLAN_LABELS[scheduled.plan]} holds: delete at least ${formatBytes(scheduled.excessBytes)} before then, or keep your plan: \`mosaic subscription keep\`.`,
               ]),
         ]),
-    ...(refund === null ? [] : [refundText(refund)]),
     ...deleted,
   ].join('\n');
 }
@@ -267,30 +273,29 @@ function dayText(value: string): string {
   return Number.isNaN(date.getTime()) ? value : date.toISOString().slice(0, 10);
 }
 
-/** The Pix mandate authorizes one amount (UC-73 AF-01): a changed amount is authorized again at the renewal. */
-const PIX_RENEWAL =
-  'At the renewal, Paddle asks you to authorize the new amount with Pix; until you do, the subscription shows as past due.';
-
 const EACH: Readonly<Record<BillingPeriod, string>> = { Monthly: 'each month', Yearly: 'each year' };
 
 function storageOf(plan: PlanName): number {
   return PLAN_CATALOG.find((offer) => offer.plan === plan)?.storageBytes ?? 0;
 }
 
-/** What a previewed change does, as the CLI asks about it (UC-73 step 1). */
+/**
+ * What a previewed change does (UC-73 step 1), by the payment provider's timing, which the server answers: at once, what
+ * is charged to the card; at the renewal, nothing now. Then the new price each period, in every currency it is sold in.
+ */
 function previewText(preview: PlanChangePreview, current: SubscriptionView | null): string[] {
-  const now =
-    preview.chargeNow === null ? 'nothing is charged now' : `${formatCharge(preview.chargeNow)} is charged now`;
-  const then = preview.renewal === null ? '' : `, then ${formatCharge(preview.renewal)} ${EACH[preview.period]}`;
-  const from = preview.renewal?.at ?? null;
-  const lines = [
-    preview.when === 'Now'
-      ? `Applies now: ${now}${then}${from === null ? '' : ` from ${from}`}.`
-      : `Applies at the renewal${preview.effectiveAt === null ? '' : ` on ${preview.effectiveAt}`}: ${now}${then}.`,
-  ];
-  if (current?.paysWithPix === true) {
-    lines.push(PIX_RENEWAL);
-  } else if (
+  const applies =
+    preview.when === 'Renewal'
+      ? `Applies at the renewal${preview.effectiveAt === null ? '' : ` on ${preview.effectiveAt}`}: nothing is charged now.`
+      : preview.period === 'Yearly' && current?.period === 'Monthly'
+        ? 'Applies now: the year is charged to your card, less a credit for the unused part of this month.'
+        : 'Applies now: the difference for the rest of this period is charged to your card.';
+  const then =
+    preview.price === null || preview.price.amounts.length === 0
+      ? ''
+      : ` Then ${formatPrice(preview.price)} ${EACH[preview.period]}.`;
+  const lines = [`${applies}${then}`];
+  if (
     preview.when === 'Renewal' &&
     preview.period === 'Monthly' &&
     current?.period === 'Yearly' &&
@@ -303,9 +308,9 @@ function previewText(preview: PlanChangePreview, current: SubscriptionView | nul
 
 /**
  * `mosaic subscription change <plan> --period monthly|yearly` (UC-73): the server previews the change, which a person at
- * a terminal confirms (or --yes does), then makes it: at once, charged by Paddle and applied by its notification, or
+ * a terminal confirms (or --yes does), then makes it: at once, charged and applied by the payment provider, or
  * scheduled for the renewal. Without a terminal, or with --no-input, and without --yes, it fails naming --yes before
- * anything is sent (FR-CL-10). A refusal names why, exit 8 (`data-too-large` says how much to delete, AF-02); Paddle
+ * anything is sent (FR-CL-10). A refusal names why, exit 8 (`data-too-large` says how much to delete, AF-02); payments
  * out of reach is exit 6.
  */
 export async function changePlan(
@@ -343,8 +348,7 @@ export async function changePlan(
     period: made.period,
     when: made.when,
     effectiveAt: made.effectiveAt,
-    chargeNow: made.when === 'Now' ? preview.chargeNow : null,
-    renewal: preview.renewal,
+    price: preview.price,
     subscription: made.subscription,
   };
 }
@@ -353,8 +357,8 @@ export function formatChangePlan(report: ChangePlanReport): string {
   const choice = choiceText(report.plan, report.period);
   if (report.when === 'Now') {
     return [
-      `Asked Paddle to change the plan to ${choice}${report.chargeNow === null ? '' : `, charging ${formatCharge(report.chargeNow)}`}.`,
-      'The plan changes once Paddle confirms it: `mosaic subscription` shows it.',
+      `Changed the plan to ${choice}: it applies now, and the difference is charged to your card.`,
+      'The plan changes once the payment is confirmed: `mosaic subscription` shows it.',
     ].join('\n');
   }
   return [
@@ -377,85 +381,43 @@ export function formatKeepPlan(report: KeepPlanReport): string {
 }
 
 export interface PortalOptions {
-  /** The page of the portal to open: its overview, cancelling (`--cancel`) or the payment method (`--payment-method`). */
-  link: PortalLink;
   /** Whether to open it in the browser: at a terminal, without `--json` or `--no-browser`. */
   openBrowser: boolean;
-  /** The clock the refund window is read on; the computer's by default. */
-  now?: () => number;
 }
 
 /**
- * `mosaic subscription portal --json`'s shape: the server, the portal's links (`cancel` and `updatePaymentMethod` null
- * when Paddle gave none), the page given first and whether a browser was opened at it, and when the window to ask for a
- * refund closes while it is open (null otherwise). The links work for a while only, and are never kept.
+ * `mosaic subscription portal --json`'s shape: the server, the customer area's session link, and whether a browser was
+ * opened at it. The link works for a while only, and is never kept.
  */
 export interface PortalReport {
   server: string;
-  overview: string;
-  cancel: string | null;
-  updatePaymentMethod: string | null;
-  opened: PortalLink;
+  url: string;
   browserOpened: boolean;
-  refundUntil: string | null;
 }
 
-const PORTAL_PURPOSES: Readonly<Record<PortalLink, string>> = {
-  overview: 'to manage billing',
-  cancel: 'to cancel the subscription',
-  updatePaymentMethod: 'to update the payment method',
-};
-
 /**
- * `mosaic subscription portal [--cancel|--payment-method]` (UC-74): the server asks Paddle for a session of its customer
- * portal, with Paddle's identifiers alone, and the CLI prints its links, the page asked for first, opening it in the
- * browser at a terminal. A page Paddle gave no link to gives the overview, with a warning (`portal-link-missing`). An
- * account without a paid subscription is refused (`no-paid-subscription`, exit 8); Paddle out of reach is
- * `portal-unavailable` (exit 6). Within 14 days of the first payment it says how to ask Paddle for a refund (AF-02).
+ * `mosaic subscription portal` (UC-74): the server asks the payment provider for a session link of its customer area,
+ * with its own id of the customer alone, and the CLI prints it, opening it in the browser at a terminal. There the card,
+ * bills, receipts, refunds (within 7 days of a payment, BR-68) and cancelling are managed, and a bill overdue is paid
+ * (FR-BL-15). An account without a paid subscription is refused (`no-paid-subscription`, exit 8); payments out of reach
+ * is `portal-unavailable` (exit 6). A link that is not https on a host name is never printed or opened.
  */
 export async function portal(services: Services, options: PortalOptions, warn: Warn): Promise<PortalReport> {
   const { billing, server } = await billingOf(services, warn, 'there is no billing to manage');
-  const account = await billing.read();
-  const links = await billing.openPortal();
-  let opened = options.link;
-  if (links[opened] === null) {
-    warn(
-      'portal-link-missing',
-      `Paddle gave no link ${PORTAL_PURPOSES[opened]}: open the portal's overview and choose it there.`,
-    );
-    opened = 'overview';
-  }
-  const url = links[opened] ?? links.overview;
-  if (!isPortalUrl(url)) {
+  const { url } = await billing.openPortal();
+  if (!isBillingUrl(url)) {
     throw new RemoteBadResponseError();
   }
   const browserOpened = options.openBrowser ? await services.openUrl(url) : false;
-  return {
-    server,
-    ...links,
-    opened,
-    browserOpened,
-    refundUntil: refundUntil(account, (options.now ?? Date.now)()),
-  };
+  return { server, url, browserOpened };
 }
 
-const PORTAL_NAMES: Readonly<Record<PortalLink, string>> = {
-  overview: 'Manage billing',
-  cancel: 'Cancel the subscription',
-  updatePaymentMethod: 'Update the payment method',
-};
-
 export function formatPortal(report: PortalReport): string {
-  const others = (['overview', 'updatePaymentMethod', 'cancel'] as const).flatMap((link) => {
-    const url = report[link];
-    return link === report.opened || url === null ? [] : [`${PORTAL_NAMES[link]}: ${url}`];
-  });
   return [
-    `Open this address ${PORTAL_PURPOSES[report.opened]} in Paddle's customer portal:`,
-    report[report.opened] ?? report.overview,
+    'Open this address for your card, bills, receipts, refunds and cancelling, in the customer area:',
+    report.url,
     ...(report.browserOpened ? ['It was opened in your browser.'] : []),
-    ...(others.length === 0 ? [] : ['Its other pages:', ...others]),
-    'These links work for a short while only: run `mosaic subscription portal` again for new ones. What you change there reaches Mosaic from Paddle: `mosaic subscription` shows it.',
-    ...(report.refundUntil === null ? [] : [refundText(report.refundUntil)]),
+    'Within 7 days of a payment you can ask for its refund there: it is refunded in full and the subscription ends at once.',
+    'This link works for a short while only: run `mosaic subscription portal` again for a new one. What you change there reaches Mosaic in a moment: `mosaic subscription` shows it.',
   ].join('\n');
 }

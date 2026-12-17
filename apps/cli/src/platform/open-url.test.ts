@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { openInBrowser } from './open-url';
 
-const URL = 'https://mosaic.example.com/checkout?_ptxn=txn_01hv8wptq8987qeep44cyrewp9';
+const URL = 'https://moneta.example.com/checkout/chk_7Qm2kVxN';
 
 function starting(outcome: 'spawn' | 'error') {
   const calls: { command: string; args: readonly string[] }[] = [];

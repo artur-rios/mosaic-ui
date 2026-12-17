@@ -138,6 +138,12 @@ function failureError(failure: SyncFailure, pending: number): MosaicError {
         'subscription-required',
         `Syncing through this server needs an active subscription: ${waiting}`,
       );
+    case 'payment-overdue':
+      // FR-BL-15: syncing is paused, nothing is deleted, and it goes on once the bill is paid.
+      return new MosaicError(
+        'payment-overdue',
+        `A payment of the subscription is overdue: syncing is paused and ${changes(pending)} ${pending === 1 ? 'waits' : 'wait'} on this computer. Pay it in the customer area: \`mosaic subscription portal\`.`,
+      );
     case 'agent-refused':
       return new AgentDeviceRefusedError("The server refused a change outside this device's projects.");
     case 'key-unknown':
@@ -299,7 +305,7 @@ export async function openSync(
       // Through a folder (UC-56 step 4) or Dropbox (UC-57), each command syncs first, so it reads what the app changed: the CLI watches
       // nothing between commands. Failing, the command goes on with what is here; `mosaic sync` says why.
       const done = await opened.engine.sync();
-      if (done.state.status === 'failing' && done.state.failure !== null) {
+      if ((done.state.status === 'failing' || done.state.status === 'paused') && done.state.failure !== null) {
         warn('sync-failing', failureError(done.state.failure, done.pending).message);
       }
       if (done.state.status === 'delayed') {
@@ -617,6 +623,7 @@ const FAILURE_TEXT: Readonly<Record<UploadFailure, string>> = {
   'quota-exceeded': "the vault's storage quota is full.",
   'item-too-large': 'larger than the item limit.',
   'subscription-required': 'syncing needs an active subscription.',
+  'payment-overdue': 'a payment of the subscription is overdue: pay it with `mosaic subscription portal`.',
   'agent-refused': "outside this device's projects.",
   'key-unknown': 'its content key is not on this device.',
 };

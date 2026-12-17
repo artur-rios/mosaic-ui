@@ -338,16 +338,14 @@ describe('ending the subscription (UC-76)', () => {
     const ended = withSubscription(services, {
       paymentsEnabled: true,
       subscription: {
-        source: 'Paddle',
+        source: 'Paid',
         plan: 'Sync',
         period: 'Monthly',
         status: 'Ended',
         active: false,
         currentPeriodEndsAt: '2027-01-15T12:00:00+00:00',
         scheduledChange: null,
-        paysWithPix: false,
       },
-      firstPaidAt: null,
       vaultDeletesAt: '2027-02-14T12:00:00+00:00',
       vaultDeletedAt: null,
     });

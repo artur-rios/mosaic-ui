@@ -174,11 +174,15 @@ const CODE_EXIT: Readonly<Record<string, number>> = {
   'vault-not-deleted': EXIT_CODES.remoteRefused,
   'vault-uploaded-elsewhere': EXIT_CODES.remoteRefused,
   'upload-again-subscription-required': EXIT_CODES.remoteRefused,
-  // Subscribing (UC-72): a server without payments, a plan already live (AF-04), Paddle out of reach (AF-02).
+  // Subscribing (UC-72): a server without payments, a plan already live (AF-04), a payment overdue (FR-BL-15),
+  // payments out of reach (AF-02).
   'payments-disabled': EXIT_CODES.remoteRefused,
   'subscription-exists': EXIT_CODES.remoteRefused,
+  'subscription-unpaid': EXIT_CODES.remoteRefused,
   'checkout-unavailable': EXIT_CODES.remoteUnreachable,
-  // Changing the plan (UC-73): the server's refusals, and Paddle or the server out of reach.
+  // Syncing paused for a payment overdue (FR-BL-15): the server refuses uploads until it is paid.
+  'payment-overdue': EXIT_CODES.remoteRefused,
+  // Changing the plan (UC-73): the server's refusals, and payments or the server out of reach.
   'plan-invalid': EXIT_CODES.remoteRefused,
   'no-paid-subscription': EXIT_CODES.remoteRefused,
   grant: EXIT_CODES.remoteRefused,
@@ -187,14 +191,12 @@ const CODE_EXIT: Readonly<Record<string, number>> = {
   'change-scheduled': EXIT_CODES.remoteRefused,
   'plan-current': EXIT_CODES.remoteRefused,
   'data-too-large': EXIT_CODES.remoteRefused,
-  'renewal-in-progress': EXIT_CODES.remoteRefused,
-  'payment-declined': EXIT_CODES.remoteRefused,
-  'paddle-unavailable': EXIT_CODES.remoteUnreachable,
-  'plan-change-unavailable': EXIT_CODES.remoteUnreachable,
-  // Managing billing (UC-74): Paddle out of reach; an account without a paid subscription is no-paid-subscription.
+  'change-refused': EXIT_CODES.remoteRefused,
+  'billing-unavailable': EXIT_CODES.remoteUnreachable,
+  // Managing billing (UC-74): payments out of reach; an account without a paid subscription is no-paid-subscription.
   'portal-unavailable': EXIT_CODES.remoteUnreachable,
   // Granting a plan (UC-77): the server's refusals, with Heimdall or the server out of reach. credentials-wrong,
-  // agent-device-refused, plan-invalid, payments-disabled and paddle-unavailable are mapped above; challenge-expired
+  // agent-device-refused, plan-invalid and payments-disabled are mapped above; challenge-expired
   // too, as signing in again (7), which for a grant means sending the password again.
   'not-owner': EXIT_CODES.remoteRefused,
   'code-wrong': EXIT_CODES.remoteRefused,

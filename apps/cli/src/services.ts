@@ -163,8 +163,8 @@ export interface Services {
   /** The owner's grants (UC-77), with the access token taken from `session`; null when there is no server. */
   readonly grants: ((session: SessionTokens) => CliGrants) | null;
   /**
-   * Opens an address in the system's browser (`xdg-open`, or Windows' URL handler), without waiting for it: Paddle's
-   * checkout (UC-72 step 3). Answers whether a browser could be started.
+   * Opens an address in the system's browser (`xdg-open`, or Windows' URL handler), without waiting for it: the
+   * checkout (UC-72 step 3) or the customer area (UC-74 step 1). Answers whether a browser could be started.
    */
   openUrl(url: string): Promise<boolean>;
   /**
