@@ -3,8 +3,8 @@
 //! finds it in the vault folder, and refuses what is not a file of the vault (a path that climbs out of the folder, or
 //! a link leading out of it) and what the system would run rather than show (a program, an installer, a script).
 //!
-//! It also says which address of Paddle's checkout the apps open in the system's browser (UC-72): [`checkout`]; and
-//! which of Paddle's customer portal and buyer support site (UC-74): [`paddle`].
+//! It also says which address of the payment provider's checkout and customer area the apps open in the system's
+//! browser (UC-72, UC-74): [`billing`].
 //!
 //! A failure is answered as a code, as the keychain's are.
 
@@ -13,8 +13,7 @@ use std::path::{Component, Path, PathBuf};
 
 use serde::Serialize;
 
-pub mod checkout;
-pub mod paddle;
+pub mod billing;
 
 /// Extensions of files the system runs rather than shows. @mosaic/core's isProgramFile lists the same
 /// (packages/core/src/notes/attachments.ts): the page refuses them first, and the shell again rather than trust it.
@@ -88,8 +87,8 @@ pub enum OpenError {
     NotFound,
     /// The vault folder, or the system's opener, could not be used.
     Failed,
-    /// The address is not one of Paddle's that the apps open (UC-72, UC-74): see [`checkout::checkout_url`],
-    /// [`paddle::portal_url`] and [`paddle::buyer_support_url`].
+    /// The address is not one of the payment provider's that the apps open (UC-72, UC-74): see
+    /// [`billing::billing_url`].
     InvalidUrl,
 }
 
