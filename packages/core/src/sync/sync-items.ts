@@ -13,9 +13,12 @@ import { isVaultPath, parentFolders } from '../storage/vault-path';
 import type { VaultStore } from '../storage/vault-store';
 import type { RevisionRejection } from './revision-check';
 
-/** Why an item's upload is refused, which it keeps until it uploads (UC-15 AF-04, AF-05, AF-09, AF-10). */
+/**
+ * Why an item's upload is refused, which it keeps until it uploads (UC-15 AF-04, AF-05, AF-09, AF-10), a payment
+ * overdue among them (FR-BL-15).
+ */
 export type UploadFailure =
-  'quota-exceeded' | 'item-too-large' | 'subscription-required' | 'agent-refused' | 'key-unknown';
+  'quota-exceeded' | 'item-too-large' | 'subscription-required' | 'payment-overdue' | 'agent-refused' | 'key-unknown';
 
 /**
  * Why a downloaded revision was not applied: rejected (AF-08), a rollback to a revision older than the one held (AF-08),

@@ -29,6 +29,7 @@ import {
   RemoteEnvelopeChangedError,
   RemoteRefusedError,
   RemoteVaultExistsError,
+  PaymentOverdueError,
   SubscriptionRequiredError,
   VaultMovedElsewhereError,
   VaultMovedError,
@@ -133,7 +134,9 @@ function uploadRefusal(answer: Exchange): Error {
         ? new QuotaExceededError(numberOrNull(data.storedBytes), numberOrNull(data.quotaBytes), payments)
         : new ItemTooLargeError(numberOrNull(data.size), numberOrNull(data.itemBytes), payments);
     case 402:
-      return new SubscriptionRequiredError(payments);
+      return ServerClient.refusal(answer).serverErrors.includes(SERVER_MESSAGES.paymentOverdue)
+        ? new PaymentOverdueError()
+        : new SubscriptionRequiredError(payments);
     case 410:
       return new RemoteItemDeletedError();
     case 403:
@@ -508,7 +511,9 @@ export class ServerRemote implements Remote {
       }
       // A deleted vault goes up again only into a live subscription (UC-76).
       if (error instanceof RemoteRefusedError && error.status === 402) {
-        throw new SubscriptionRequiredError(true);
+        throw error.serverErrors.includes(SERVER_MESSAGES.paymentOverdueToUpload)
+          ? new PaymentOverdueError()
+          : new SubscriptionRequiredError(true);
       }
       if (agentRefused(error, SERVER_MESSAGES.agentDeviceCannotCreateVault)) {
         throw new AgentDeviceRefusedError(SERVER_MESSAGES.agentDeviceCannotCreateVault);

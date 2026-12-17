@@ -4,7 +4,7 @@ import { DeviceSessionStore } from '../accounts/device-session-store';
 import { loadOrCreateDeviceKeys } from '../crypto/device-keys';
 import type { AccountDevice } from '../devices/devices';
 import { createDeviceVault, LocalDeviceStore } from '../keeping/device-vault';
-import { QuotaExceededError, RemoteVaultExistsError } from '../remotes/errors';
+import { PaymentOverdueError, QuotaExceededError, RemoteVaultExistsError } from '../remotes/errors';
 import { DropboxRemote } from '../remotes/dropbox/dropbox-remote';
 import { FolderRemote } from '../remotes/folder/folder-remote';
 import { verifyRevision } from '../sync/revision-signature';
@@ -883,6 +883,21 @@ describe('VaultMover, uploading a deleted vault again (UC-76)', () => {
     // Assert
     await expect(uploading).rejects.toBeInstanceOf(UploadAgainSubscriptionRequiredError);
     expect(remote.hasVault).toBe(false);
+  });
+
+  it('given a payment overdue, when the vault is uploaded again, then it says the payment is overdue and sends no item (FR-BL-15)', async () => {
+    // Arrange
+    const { remote, laptop, target } = await deletedVault();
+    await laptop.mover.prepareUploadAgain(PASSPHRASE, PASSPHRASE);
+    remote.failNext('createVault', new PaymentOverdueError());
+    const before = remote.calls.length;
+
+    // Act
+    const uploading = laptop.mover.uploadAgain(target);
+
+    // Assert
+    await expect(uploading).rejects.toBeInstanceOf(PaymentOverdueError);
+    expect(remote.calls.slice(before).filter((call) => call.method === 'putItem')).toEqual([]);
   });
 
   it('given another device uploaded it first, when the laptop uploads it again, then nothing more is sent and it is told so', async () => {

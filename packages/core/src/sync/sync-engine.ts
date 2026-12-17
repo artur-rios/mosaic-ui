@@ -22,6 +22,7 @@ import {
   RemoteUnavailableError,
   FolderUnreachableError,
   type FolderUnreachableReason,
+  PaymentOverdueError,
   SubscriptionRequiredError,
   VaultDeletedError,
   VaultMovedError,
@@ -129,10 +130,12 @@ export interface SigningDevice {
  * the vault was moved to another remote (UC-55 step 5), and the device no longer syncs with this one. Delayed: a drive
  * limits the requests (UC-57 AF-02), and the sync goes on at `retryAt`, with the changes queued. Deleted: the server
  * deleted the vault after its subscription ended (UC-76 step 3); the data stays here, and syncing goes on once a device
- * uploads the vault again.
+ * uploads the vault again. Paused: a payment of the subscription is overdue (FR-BL-15, BR-70); the changes wait here,
+ * nothing is tried again on a timer, and the next sync (the subscription paid, told live, a reconnection, a save or Sync
+ * now) sends them.
  */
 export type SyncStatus =
-  'idle' | 'synced' | 'syncing' | 'offline' | 'delayed' | 'failing' | 'locked' | 'moved' | 'deleted';
+  'idle' | 'synced' | 'syncing' | 'offline' | 'delayed' | 'failing' | 'paused' | 'locked' | 'moved' | 'deleted';
 
 /**
  * Why sync fails: an item's upload refused, the session found ended, or an answer from the remote this version does not
@@ -597,6 +600,7 @@ function sameContent(a: LocalItem, b: LocalItem): boolean {
 
 /** The most pressing failure among the items': the account's before an item's own. */
 const FAILURE_ORDER: readonly UploadFailure[] = [
+  'payment-overdue',
   'subscription-required',
   'quota-exceeded',
   'item-too-large',
@@ -1366,12 +1370,14 @@ export class SyncEngine {
     clearTimeout(this.retryTimer);
     this.retryTimer = undefined;
     const { status, pending } = this.current;
-    // Kept on the device, or moved away, the changes waiting never upload here: there is nothing to try again.
+    // Kept on the device, or moved away, the changes waiting never upload here: there is nothing to try again. Paused for
+    // a payment overdue, they wait for the subscription to be paid, which the server announces (FR-BL-15).
     if (
       !this.started ||
       this.keptOnDevice ||
       status === 'moved' ||
       status === 'deleted' ||
+      status === 'paused' ||
       (status !== 'offline' && status !== 'failing' && status !== 'delayed' && pending === 0)
     ) {
       return;
@@ -1567,7 +1573,12 @@ export class SyncEngine {
     const all = await items.states();
     const failure = failed ?? this.failureOf(all);
     const state = await this.publish({
-      status: status === 'synced' && failure !== null ? 'failing' : status,
+      status:
+        status === 'synced' && failure !== null
+          ? failure.reason === 'payment-overdue'
+            ? 'paused'
+            : 'failing'
+          : status,
       pending: all.filter((item) => item.pending).length,
       rejected: all.filter((item) => item.rejection !== null).length + this.sessionRejections.size,
       failure,
@@ -2995,6 +3006,12 @@ export class SyncEngine {
     if (error instanceof SubscriptionRequiredError) {
       this.failureDetails.set(local.itemId, { paymentsEnabled: error.paymentsEnabled });
       await this.fail(local, 'subscription-required');
+      return 'stop';
+    }
+    if (error instanceof PaymentOverdueError) {
+      // Sync pauses (FR-BL-15): no other upload is tried until the subscription is paid.
+      this.failureDetails.set(local.itemId, { paymentsEnabled: true });
+      await this.fail(local, 'payment-overdue');
       return 'stop';
     }
     if (error instanceof ItemTooLargeError) {
