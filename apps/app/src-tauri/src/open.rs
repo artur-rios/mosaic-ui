@@ -48,7 +48,5 @@ pub fn open_vault_file<R: Runtime>(_app: AppHandle<R>, _path: String) -> Result<
 pub fn open_billing_page<R: Runtime>(app: AppHandle<R>, url: String) -> Result<(), OpenError> {
     use tauri_plugin_opener::OpenerExt;
     let page = mosaic_open::billing::billing_url(&url)?;
-    app.opener()
-        .open_url(page, None::<&str>)
-        .map_err(|_| OpenError::Failed)
+    app.opener().open_url(page, None::<&str>).map_err(|_| OpenError::Failed)
 }
