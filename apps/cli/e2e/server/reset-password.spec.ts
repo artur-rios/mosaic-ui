@@ -9,7 +9,7 @@ import { assertBuilt, mosaic, temporaryFolders } from '../mosaic';
 
 // UC-04 from the CLI, against the containerized server (the Testing Specification, §8.3): the built executable asks
 // for a reset link, then sets the new password with the link the fake Heimdall "mailed" (support/mailbox.ts), and
-// the new password signs the CLI in.
+// the new password signs the CLI in. The server's owner asks with --owner, and their link is the same page's (UC-77).
 
 const NEW_PASSWORD = 'a brand new password';
 const folders = temporaryFolders();
@@ -48,6 +48,33 @@ test('given a forgotten password, when the CLI asks for a link and sets the new 
     env,
     input: NEW_PASSWORD,
   });
+  expect(signedIn.exitCode).toBe(0);
+});
+
+test("given the server's owner's forgotten password, when the CLI asks with --owner and sets the new password with the link, then the owner signs in with it (UC-77)", async () => {
+  // Arrange
+  const { home, env } = await environment();
+  const email = `owner.${randomUUID()}@example.com`;
+  const requested = await mosaic(['forgot-password', '--json', '--no-input', '--owner', '--email', email], home, {
+    env,
+  });
+  expect(requested.exitCode).toBe(0);
+  expect(JSON.parse(requested.stdout)).toEqual({ requested: true, owner: true });
+  const link = await lastResetLink(email);
+
+  // Act
+  const result = await mosaic(['reset-password', '--json', '--no-input', '--token', link, '--password-stdin'], home, {
+    env,
+    input: NEW_PASSWORD,
+  });
+
+  // Assert
+  expect(result.exitCode).toBe(0);
+  const signedIn = await mosaic(
+    ['sign-in', '--json', '--no-input', '--owner', '--email', email, '--password-stdin'],
+    home,
+    { env, input: NEW_PASSWORD },
+  );
   expect(signedIn.exitCode).toBe(0);
 });
 
