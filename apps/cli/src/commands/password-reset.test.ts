@@ -75,7 +75,7 @@ describe('mosaic forgot-password (UC-04 steps 1–2)', () => {
     expect(report).toEqual({ requested: true });
   });
 
-  it("given --owner, when run, then asks for the owner's link and says Heimdall emails it to its own page (UC-77)", async () => {
+  it("given --owner, when run, then asks for the owner's link and reports it (UC-77)", async () => {
     // Arrange
     const { services, fake } = setup();
 
@@ -85,9 +85,6 @@ describe('mosaic forgot-password (UC-04 steps 1–2)', () => {
     // Assert
     expect(fake.requestPasswordReset).toHaveBeenCalledWith('owner@example.com', { owner: true });
     expect(report).toEqual({ requested: true, owner: true });
-    expect(formatForgotPassword(report)).toBe(
-      "If this is the owner's email, Heimdall is emailing a link to its own page: set the new password there. The vault passphrase does not change.",
-    );
   });
 
   it('given a terminal and no --email, when run, then asks for the email', async () => {

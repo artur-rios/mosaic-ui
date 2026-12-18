@@ -505,7 +505,7 @@ export class AccountsClient {
   /**
    * Asks for an email with a link to reset the password (UC-04 steps 1–2). The server answers alike whether or not
    * the address has an account, so this settles alike too: nothing says whether a link went out. With `owner`, the
-   * server asks Heimdall without a scope, and Heimdall emails the owner a link to its own reset page (UC-77).
+   * server asks Heimdall for the Scope Admin of Mosaic's scope, whose link opens the reset page a User's does (UC-77).
    */
   async requestPasswordReset(email: string, options: { owner?: boolean } = {}): Promise<void> {
     try {

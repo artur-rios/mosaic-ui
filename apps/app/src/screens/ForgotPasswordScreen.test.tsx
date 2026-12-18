@@ -69,16 +69,6 @@ describe('ForgotPasswordScreen (UC-04 steps 1–2)', () => {
     expect(request).toHaveBeenCalledWith('owner@example.com', { owner: true });
   });
 
-  it("given the owner's request answered, when shown, then says Heimdall emails a link to its own page", () => {
-    // Act
-    show({ state: 'requested', owner: true });
-
-    // Assert
-    expect(screen.getByRole('status').textContent).toBe(
-      "If this is the owner's email, Heimdall is emailing a link to its own page: set the new password there. The vault passphrase does not change.",
-    );
-  });
-
   it('given the request answered, when shown, then says a link may be on its way, whoever the address belongs to', () => {
     // Act
     show({ state: 'requested' });

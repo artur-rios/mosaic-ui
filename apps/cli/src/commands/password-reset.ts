@@ -6,7 +6,7 @@ import { SERVER_URL_OVERRIDE, type PasswordResetAccounts, type Services } from '
 /** `mosaic forgot-password`'s options, as commander parses them. */
 export interface ForgotPasswordOptions {
   email?: string;
-  /** The server's owner asks (UC-77): Heimdall emails a link to its own reset page. */
+  /** The server's owner asks (UC-77): their link opens the web version's reset page, as a User's does. */
   owner?: boolean;
   /** False with --no-input: never ask (FR-CL-10). */
   input: boolean;
@@ -16,7 +16,7 @@ export interface ForgotPasswordOptions {
 export interface ForgotPasswordReport {
   /** Always true: the server answers alike whether or not the address has an account, and so does the CLI. */
   requested: true;
-  /** Present when the server's owner asked: the link opens Heimdall's own page, not Mosaic's. */
+  /** Present when the server's owner asked. */
   owner?: true;
 }
 
@@ -135,14 +135,8 @@ export async function resetPassword(services: Services, options: ResetPasswordOp
   return { passwordChanged: true, vaultPassphraseChanged: false };
 }
 
-/** What the server's owner is told (UC-77): Heimdall emails the link, to its own page. */
-export const OWNER_RESET_TEXT =
-  "If this is the owner's email, Heimdall is emailing a link to its own page: set the new password there. The vault passphrase does not change.";
-
-export function formatForgotPassword(report?: ForgotPasswordReport): string {
-  if (report?.owner === true) {
-    return OWNER_RESET_TEXT;
-  }
+/** The same for the server's owner (UC-77): their link opens the web version's reset page too. */
+export function formatForgotPassword(): string {
   return (
     'If this email has a Mosaic account, a link to reset its password is on its way.\n' +
     'Open it in a browser, or pass it to mosaic reset-password --token.'

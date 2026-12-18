@@ -27,7 +27,9 @@
 // Ada Lovelace; one that registered has the name it gave; a Google user has its token's name, or its email.
 //
 // Password recovery (UC-12 and UC-13 in Heimdall) answers every well-formed address alike, and "mails" a reset link,
-// HEIMDALL_PASSWORD_RESET_URL?token=…, only to a person of the scope (known., two-factor., or one that registered).
+// HEIMDALL_PASSWORD_RESET_URL?token=…, only to a person of the scope (known., two-factor., or one that registered),
+// or, with `scopeAdmin: true`, only to the Scope Admin owning the scope (owner.), never a User of the same address
+// (FR-PR-09 there).
 // The journeys read the last link mailed to an address at GET /mailbox?email=…, which stands for their inbox and
 // is not Heimdall's. Each token sets one new password; an unknown or used one is refused with Heimdall's messages.
 // heimdall-down@ and busy@ answer the request as above.
@@ -36,7 +38,7 @@
 // Mosaic's scope, the server's owner, and one starting with other-owner. a Scope Admin of another scope, each with the
 // password `correct horse battery`; any other address is refused as an administrator. An owner. address is also a
 // User of the scope, another identity with the same address and password, as the journeys' User whose email is the
-// owner's. An administrator's password recovery, without a scope, mails nothing the journeys read: Heimdall sends
+// owner's. An administrator's password recovery without a scope mails nothing the journeys read: Heimdall sends
 // administrators to its own reset page.
 import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign, verify as verifySignature } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -77,7 +79,7 @@ const googleUsers = new Map();
 /** A Google user's id → { name, email }, its own record. */
 const googleProfiles = new Map();
 const usedGoogleTokens = new Set();
-/** reset token → { email, used } */
+/** reset token → { email, admin, used }: `admin` when the token is the Scope Admin's, not the User's. */
 const resetTokens = new Map();
 /** email → the last reset link mailed to it: the journeys' inbox. */
 const mailbox = new Map();
@@ -332,13 +334,15 @@ function requestPasswordReset(body, response) {
     return;
   }
   if (body.scopeId === undefined) {
-    // An administrator's recovery (UC-77): Heimdall mails a link to its own page, which no journey reads.
+    // An administrator's recovery without a scope: Heimdall mails a link to its own page, which no journey reads.
     answer(response, 200, {}, { messages: ['If the email exists, a reset link has been sent.'] });
     return;
   }
-  if (body.scopeId === SCOPE_ID && person(email) !== undefined) {
+  const scopeAdmin = body.scopeAdmin === true;
+  const someone = scopeAdmin ? admin(email) : person(email);
+  if (body.scopeId === SCOPE_ID && someone !== undefined && (!scopeAdmin || someone.scopeIds === SCOPE_ID)) {
     const token = randomBytes(36).toString('base64url');
-    resetTokens.set(token, { email, used: false });
+    resetTokens.set(token, { email, admin: scopeAdmin, used: false });
     mailbox.set(email, `${PASSWORD_RESET_URL}?token=${encodeURIComponent(token)}`);
   }
   answer(response, 200, {}, { messages: ['If the email exists, a reset link has been sent.'] });
@@ -365,7 +369,7 @@ function resetPassword(body, response) {
     return;
   }
   issued.used = true;
-  people.get(issued.email).password = password;
+  (issued.admin ? admins : people).get(issued.email).password = password;
   answer(response, 200, {}, { messages: ['Password reset successfully.'] });
 }
 
