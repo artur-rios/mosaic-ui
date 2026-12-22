@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-22
+
 ### Added
 
 - The npm workspace: the shared core (`packages/core`), the app (`apps/app`) and the CLI (`apps/cli`), with strict
