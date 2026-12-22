@@ -1,0 +1,22 @@
+# Dependencies
+node_modules/
+
+# Build outputs: the CLI's bundle and executables, the app's build
+dist/
+apps/cli/.cache/
+
+# Test outputs: coverage, and the end-to-end suite's build and results
+coverage/
+apps/app/e2e/.build/
+test-results/
+playwright-report/
+# Core dumps Chromium writes to the repository root when the end-to-end container runs it
+/core.*
+
+# Logs and local files
+*.log
+.env
+.env.*
+!.env.example
+.DS_Store
+*.tsbuildinfo

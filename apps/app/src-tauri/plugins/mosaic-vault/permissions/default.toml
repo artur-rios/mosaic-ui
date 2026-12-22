@@ -1,0 +1,17 @@
+"$schema" = "schemas/schema.json"
+
+[default]
+description = "Lets the app pick its vault folder, work on the files in it, read them in pieces, tell whether the folder can still be read, and open one in another app."
+permissions = [
+  "allow-pick-folder",
+  "allow-read",
+  "allow-write",
+  "allow-list",
+  "allow-stat",
+  "allow-delete",
+  "allow-move",
+  "allow-open-file",
+  "allow-read-chunk",
+  "allow-folder-state",
+  "allow-folders",
+]

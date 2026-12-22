@@ -1,0 +1,3 @@
+# Cargo's and Tauri's output: the build, and the capability schemas Tauri generates on each build.
+/target/
+/gen/schemas

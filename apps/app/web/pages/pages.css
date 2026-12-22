@@ -1,0 +1,61 @@
+/* The public pages' style: the app's colours (src/theme/theme.css), without its scripts. */
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+  line-height: 1.5;
+  --accent: #1f2a44;
+}
+
+body {
+  margin: 0 auto;
+  max-width: 48rem;
+  padding: 1rem;
+}
+
+header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.brand {
+  font-weight: 700;
+  font-size: 1.25rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  a {
+    color: #8fb8ff;
+  }
+}
+
+/* The plans' table (UC-71): scrolled sideways on a narrow screen. */
+.plans-table {
+  display: block;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+
+.plans-table caption {
+  text-align: start;
+}
+
+.plans-table th,
+.plans-table td {
+  padding: 0.25rem 0.75rem 0.25rem 0;
+  text-align: start;
+  white-space: nowrap;
+}
+
+/* The note on the texts the owner's replace before the hosted service opens. */
+.public-page-placeholder {
+  font-style: italic;
+}

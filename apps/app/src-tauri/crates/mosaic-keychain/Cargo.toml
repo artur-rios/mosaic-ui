@@ -1,0 +1,26 @@
+[package]
+name = "mosaic-keychain"
+version = "0.1.0"
+description = "Mosaic's secrets in the OS keychain, through keyring-core"
+edition = "2024"
+rust-version = "1.88"
+license-file = "../../../../../LICENSE"
+publish = false
+
+[dependencies]
+keyring-core = "=1.1.0"
+serde = { version = "=1.0.229", features = ["derive"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-native-keyring-store = "=1.1.0"
+
+# The Secret Service over D-Bus, with libdbus built in (no libdbus development files needed to build) and its
+# session encryption in Rust (no OpenSSL).
+[target.'cfg(target_os = "linux")'.dependencies]
+dbus-secret-service-keyring-store = { version = "=1.1.0", features = ["crypto-rust", "vendored"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+android-native-keyring-store = "=2.0.0"
+
+[dev-dependencies]
+serde_json = "=1.0.154"

@@ -1,0 +1,1 @@
+ALTER TABLE `sync_item` ADD `base_trashed_at` integer;

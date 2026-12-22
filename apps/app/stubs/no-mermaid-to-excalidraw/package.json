@@ -1,0 +1,8 @@
+{
+  "name": "@excalidraw/mermaid-to-excalidraw",
+  "version": "2.2.2",
+  "private": true,
+  "description": "Mosaic's stand-in for Excalidraw's Mermaid conversion: a workspace of the same name and version, so npm links it where Excalidraw asks for the real package, and neither that nor Mermaid is installed (UC-26).",
+  "type": "module",
+  "main": "index.js"
+}

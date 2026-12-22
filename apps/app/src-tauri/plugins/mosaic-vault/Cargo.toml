@@ -1,0 +1,16 @@
+[package]
+name = "tauri-plugin-mosaic-vault"
+version = "0.1.0"
+description = "The vault folder on Android, through the Storage Access Framework"
+edition = "2024"
+rust-version = "1.88"
+license-file = "../../../../../LICENSE"
+publish = false
+# Tauri reads a plugin's permissions and Android project through its build script's links name.
+links = "tauri-plugin-mosaic-vault"
+
+[dependencies]
+tauri = { version = "=2.13.0", default-features = false }
+
+[build-dependencies]
+tauri-plugin = { version = "=2.8.0", features = ["build"] }

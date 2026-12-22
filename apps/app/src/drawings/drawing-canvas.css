@@ -1,0 +1,14 @@
+/* The canvas fills the drawing screen (UC-26 step 2). What of Excalidraw's interface leads outside the app is hidden:
+   its libraries (their site), its web-embed tool and its help's links. */
+.drawing-canvas {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.drawing-canvas .default-sidebar-trigger,
+.drawing-canvas .library-menu-browse-button,
+.drawing-canvas .help-icon,
+.drawing-canvas [data-testid='toolbar-embeddable'] {
+  display: none !important;
+}

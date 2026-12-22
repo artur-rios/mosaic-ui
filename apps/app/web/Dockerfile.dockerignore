@@ -1,0 +1,9 @@
+# The web image's build context is the repository's root: only what the build reads.
+**/node_modules
+**/dist
+**/coverage
+**/target
+**/.cache
+.git
+apps/app/src-tauri
+apps/app/e2e

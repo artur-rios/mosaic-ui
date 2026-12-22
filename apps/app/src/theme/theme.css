@@ -1,0 +1,2383 @@
+/* The app's colors, light and dark, chosen by the data-theme attribute that theme.ts sets on the document. */
+:root {
+  --mosaic-background: #f5f1e8;
+  --mosaic-surface: #ffffff;
+  --mosaic-text: #1f2a44;
+  --mosaic-muted: #5b6478;
+  --mosaic-accent: #2f7f77;
+  --mosaic-border: #d9d2c3;
+  /* The calendar's kinds of entry (UC-40), each in one color, said in words too: Mosaic's events (UC-41) in the
+     accent, the work items in a second fixed color, done ones muted; a subscribed calendar (UC-43) in its own. */
+  --calendar-event: #2f7f77;
+  --calendar-work-item: #8a4fb0;
+  --calendar-done: #5b6478;
+  /* The subscribed calendars' palette (UC-43, FR-CA-10): each calendar takes one, by name; light and dark each stand
+     out from the surface. */
+  --calendar-color-blue: #2b6cb0;
+  --calendar-color-green: #2f855a;
+  --calendar-color-gold: #a16207;
+  --calendar-color-orange: #c05621;
+  --calendar-color-red: #c53030;
+  --calendar-color-pink: #b83280;
+  --calendar-color-brown: #8b5e34;
+  --calendar-color-indigo: #5a4fcf;
+  font-family:
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
+  line-height: 1.5;
+}
+
+:root[data-theme='dark'] {
+  --mosaic-background: #141a2a;
+  --mosaic-surface: #1f2a44;
+  --mosaic-text: #f5f1e8;
+  --mosaic-muted: #aab1c2;
+  --mosaic-accent: #6cc9bf;
+  --mosaic-border: #33405f;
+  --calendar-event: #6cc9bf;
+  --calendar-work-item: #c9a2e6;
+  --calendar-done: #aab1c2;
+  --calendar-color-blue: #7fb2f0;
+  --calendar-color-green: #72c79a;
+  --calendar-color-gold: #e8c15a;
+  --calendar-color-orange: #f2a066;
+  --calendar-color-red: #f28b8b;
+  --calendar-color-pink: #f29ccf;
+  --calendar-color-brown: #d1a77f;
+  --calendar-color-indigo: #a9a3f5;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--mosaic-background);
+  color: var(--mosaic-text);
+}
+
+a {
+  color: var(--mosaic-accent);
+}
+
+.shell {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.shell-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.75rem 1rem;
+  padding-top: max(0.75rem, env(safe-area-inset-top));
+  background: var(--mosaic-surface);
+  border-bottom: 1px solid var(--mosaic-border);
+}
+
+.shell-title {
+  font-weight: 700;
+  text-decoration: none;
+  color: inherit;
+}
+
+.shell-sign-in,
+.shell-notes {
+  margin-left: auto;
+}
+
+.shell-theme {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--mosaic-muted);
+}
+
+.shell-main {
+  flex: 1;
+  width: 100%;
+  max-width: 48rem;
+  margin: 0 auto;
+  padding: 1rem;
+}
+
+button,
+select,
+input {
+  font: inherit;
+  color: var(--mosaic-text);
+  background: var(--mosaic-surface);
+  border: 1px solid var(--mosaic-border);
+  border-radius: 0.375rem;
+  padding: 0.375rem 0.75rem;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+/* Forms: one labelled field per line, its error under it. */
+.registration,
+.sign-in-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  max-width: 28rem;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.field-error {
+  margin: 0;
+  color: var(--mosaic-accent);
+  font-size: 0.875rem;
+}
+
+.checkbox {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.privacy-notice {
+  color: var(--mosaic-muted);
+  font-size: 0.875rem;
+}
+
+/* A question the app needs answered before it goes on, such as signing out with changes not uploaded (UC-06). */
+.shell-dialog {
+  position: fixed;
+  inset: auto 1rem 1rem;
+  max-width: 28rem;
+  margin: 0 auto;
+  padding: 1rem;
+  background: var(--mosaic-surface);
+  border: 1px solid var(--mosaic-border);
+  border-radius: 0.5rem;
+  box-shadow: 0 0.5rem 1.5rem rgb(0 0 0 / 25%);
+}
+
+.shell-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+/* Exporting a diagram or a drawing (UC-27): above the drawing's full-screen canvas too. */
+.image-export {
+  z-index: 30;
+}
+
+.image-export fieldset {
+  display: flex;
+  gap: 1rem;
+  margin: 0 0 1rem;
+  border: 0;
+  padding: 0;
+}
+
+.image-export legend {
+  margin-bottom: 0.5rem;
+}
+
+/* The account screen (UC-07): its details as a two-column list, and the entries that come later. */
+.account-details {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.5rem 1rem;
+}
+
+.account-details dt {
+  color: var(--mosaic-muted);
+}
+
+.account-details dd {
+  margin: 0;
+}
+
+.account-stale {
+  color: var(--mosaic-muted);
+}
+
+/* The plans (UC-71), on the plans screen and the prices page: a table scrolled sideways on a narrow screen. */
+.plans-table {
+  display: block;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+
+.plans-table caption {
+  text-align: start;
+  color: var(--mosaic-muted);
+}
+
+.plans-table th,
+.plans-table td {
+  padding: 0.25rem 0.75rem 0.25rem 0;
+  text-align: start;
+  white-space: nowrap;
+}
+
+/* The public pages in the app (FR-BL-13): their links, and the note on the texts the owner's replace. */
+.public-page nav,
+nav[aria-label='Public pages'] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.public-page-placeholder {
+  color: var(--mosaic-muted);
+  font-style: italic;
+}
+
+.account-links {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding-left: 0;
+  list-style: none;
+}
+
+/* The notes (UC-18): the file tree beside the new-note form or the open note; one above the other on a phone. */
+.notes-layout {
+  display: grid;
+  grid-template-columns: minmax(10rem, 14rem) 1fr;
+  gap: 1rem;
+  align-items: start;
+}
+
+@media (width < 40rem) {
+  .notes-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+.notes-tree ul {
+  margin: 0.25rem 0;
+  padding-left: 1rem;
+  list-style: none;
+}
+
+.notes-tree > ul {
+  padding-left: 0;
+}
+
+.notes-tree summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.notes-file button {
+  border: none;
+  background: none;
+  padding: 0.125rem 0;
+  text-align: left;
+}
+
+.notes-file button[aria-current='page'] {
+  color: var(--mosaic-accent);
+  font-weight: 600;
+}
+
+.notes-new-here {
+  font-size: 0.875rem;
+  padding: 0.125rem 0.5rem;
+}
+
+.notes-tree-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+/* Rename, Move, Pin and Delete beside each entry (UC-20, UC-24, UC-50): small, so the tree stays readable, and kept visible for touch. */
+.notes-entry-actions {
+  display: inline-flex;
+  gap: 0.25rem;
+  margin-left: 0.5rem;
+}
+
+.notes-tree .notes-entry-actions button {
+  border: 1px solid var(--mosaic-border);
+  background: none;
+  font-size: 0.75rem;
+  padding: 0 0.375rem;
+}
+
+.notes-file-name[draggable='true'],
+.notes-tree summary[draggable='true'] {
+  cursor: grab;
+}
+
+.notes-organized {
+  font-size: 0.875rem;
+}
+
+.notes-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.notes-templates-folder button {
+  align-self: flex-start;
+}
+
+.note-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.note-header button[aria-pressed='true'] {
+  background: var(--mosaic-accent);
+  color: var(--mosaic-surface);
+}
+
+/* The note's editor (UC-19): CodeMirror in the theme's colors, its toolbar above it. */
+.note-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-bottom: 0.5rem;
+}
+
+.note-toolbar button {
+  font-size: 0.875rem;
+  padding: 0.25rem 0.5rem;
+}
+
+.note-editor-text,
+.note-read {
+  min-height: 20rem;
+  color: var(--mosaic-text);
+  background: var(--mosaic-surface);
+  border: 1px solid var(--mosaic-border);
+  border-radius: 0.375rem;
+}
+
+.note-read {
+  padding: 0.25rem 1rem;
+  overflow-wrap: anywhere;
+}
+
+.note-editor-text .cm-editor {
+  min-height: 20rem;
+}
+
+.note-editor-text .cm-editor.cm-focused {
+  outline: 2px solid var(--mosaic-accent);
+}
+
+.note-editor-text .cm-content {
+  padding: 0.75rem;
+  font: inherit;
+  caret-color: var(--mosaic-text);
+}
+
+.note-editor-text .cm-cursor {
+  border-left-color: var(--mosaic-text);
+}
+
+.note-editor-text .cm-selectionBackground,
+.note-editor-text .cm-focused .cm-selectionBackground {
+  background: color-mix(in srgb, var(--mosaic-accent) 30%, transparent);
+}
+
+/* Attaching a file (UC-23): a control like a button, the file input inside it hidden but reachable by keyboard. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.note-attach {
+  margin-bottom: 0.5rem;
+}
+
+.note-attach label {
+  display: inline-block;
+  font-size: 0.875rem;
+  padding: 0.25rem 0.5rem;
+  border: 1px solid var(--mosaic-border);
+  border-radius: 0.375rem;
+  cursor: pointer;
+}
+
+.note-attach label:focus-within {
+  outline: 2px solid var(--mosaic-accent);
+}
+
+/* Images and PDFs of the vault inside notes (UC-23 step 3), in live preview and read mode. */
+.note-embed-view {
+  display: block;
+  max-width: 100%;
+}
+
+.note-embed-image {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.note-embed-pdf {
+  max-height: 40rem;
+  overflow-y: auto;
+  border: 1px solid var(--mosaic-border);
+  border-radius: 0.375rem;
+}
+
+.note-pdf-page {
+  display: block;
+  width: 100%;
+  min-height: 2rem;
+  margin-bottom: 0.5rem;
+  background: #fff;
+}
+
+/* A drawing's preview (UC-26 step 3): at most the note's width and a screen's height, a link that opens the canvas. */
+.note-embed-drawing {
+  display: block;
+  max-width: 100%;
+  max-height: 32rem;
+  height: auto;
+  min-width: 4rem;
+  min-height: 2rem;
+  border: 1px solid var(--mosaic-border);
+  border-radius: 0.375rem;
+  cursor: pointer;
+}
+
+/* The canvas (UC-26 step 2): the whole window, a bar with the drawing's name, its saving and Close above it. */
+.drawing-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  background: var(--mosaic-background);
+  color: var(--mosaic-text);
+}
+
+.drawing-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 1rem;
+  padding: 0.5rem 1rem;
+  border-bottom: 1px solid var(--mosaic-border);
+}
+
+.drawing-bar h1 {
+  margin: 0;
+  font-size: 1.125rem;
+}
+
+.drawing-bar p {
+  margin: 0;
+}
+
+.drawing-actions {
+  display: flex;
+  gap: 0.5rem;
+  margin-left: auto;
+}
+
+.drawing-problem,
+.drawing-loading {
+  padding: 1rem;
+}
+
+/* Mermaid diagrams (UC-25), in live preview and read mode: drawn at their own size, at most the note's width. */
+.note-diagram {
+  position: relative;
+  display: block;
+  margin: 0.5rem 0;
+}
+
+/* A diagram's export (UC-27): at its top right, over the diagram's own background. */
+.note-diagram-export {
+  position: absolute;
+  top: 0.25rem;
+  right: 0.25rem;
+  font-size: 0.8125rem;
+}
+
+.note-diagram-image {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+/* An invalid diagram (AF-01): its error where the diagram would be, marked by its border and title, not color alone. */
+.note-diagram-error {
+  padding: 0.5rem 0.75rem;
+  border: 1px dashed var(--mosaic-muted);
+  border-radius: 0.375rem;
+  color: var(--mosaic-text);
+}
+
+.note-diagram-error pre {
+  margin: 0.25rem 0 0;
+  font-family: ui-monospace, monospace;
+  font-size: 0.875em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--mosaic-muted);
+}
+
+/* Live preview (FR-NO-04): the formatting of the lines not being edited. */
+.cm-md-h1 {
+  font-size: 1.6em;
+  font-weight: 700;
+}
+
+.cm-md-h2 {
+  font-size: 1.4em;
+  font-weight: 700;
+}
+
+.cm-md-h3 {
+  font-size: 1.2em;
+  font-weight: 700;
+}
+
+.cm-md-h4,
+.cm-md-h5,
+.cm-md-h6,
+.cm-md-strong {
+  font-weight: 700;
+}
+
+.cm-md-em {
+  font-style: italic;
+}
+
+.cm-md-strike {
+  text-decoration: line-through;
+}
+
+.cm-md-code,
+.note-read code {
+  font-family: ui-monospace, monospace;
+  background: var(--mosaic-background);
+  border-radius: 0.25rem;
+}
+
+.cm-md-link {
+  color: var(--mosaic-accent);
+  text-decoration: underline;
+}
+
+/* Links between notes (UC-21): a link to a note that does not exist is dashed and muted, never by color alone. */
+.cm-wikilink,
+.note-read .note-link {
+  color: var(--mosaic-accent);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.cm-wikilink-missing,
+.note-read .note-link-missing {
+  color: var(--mosaic-muted);
+  text-decoration-style: dashed;
+}
+
+.note-read .note-link:focus-visible {
+  outline: 2px solid var(--mosaic-accent);
+  outline-offset: 2px;
+}
+
+/* A checklist line turned into a task (UC-37): its link opens the task. */
+.cm-task-link,
+.note-read .note-task-link {
+  color: var(--mosaic-accent);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.note-read .note-task-link:focus-visible {
+  outline: 2px solid var(--mosaic-accent);
+  outline-offset: 2px;
+}
+
+/* Make a task, beside an unticked checklist line (UC-37 step 1): small, after the line's text. */
+.cm-make-task,
+.note-read .note-make-task {
+  margin-left: 0.5rem;
+  padding: 0 0.375rem;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  vertical-align: baseline;
+}
+
+.cm-md-quote,
+.note-read blockquote {
+  color: var(--mosaic-muted);
+  border-left: 3px solid var(--mosaic-border);
+  padding-left: 0.5rem;
+}
+
+.note-read blockquote {
+  margin-left: 0;
+}
+
+.note-read pre {
+  overflow-x: auto;
+  padding: 0.5rem;
+  background: var(--mosaic-background);
+}
+
+.note-read table {
+  border-collapse: collapse;
+}
+
+.note-read th,
+.note-read td {
+  border: 1px solid var(--mosaic-border);
+  padding: 0.25rem 0.5rem;
+}
+
+.note-image {
+  color: var(--mosaic-muted);
+  font-style: italic;
+}
+
+.notes-notice {
+  margin: 0.25rem 0;
+}
+
+.notes-path,
+.notes-saving {
+  margin: 0.25rem 0;
+  color: var(--mosaic-muted);
+  font-size: 0.875rem;
+}
+
+.notes-backlinks {
+  margin-top: 1rem;
+}
+
+.notes-backlinks h3 {
+  font-size: 1rem;
+  margin: 0 0 0.5rem;
+}
+
+.notes-backlinks ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.notes-backlinks ul ul {
+  margin: 0.25rem 0 0.5rem 1rem;
+}
+
+.notes-backlink-context {
+  text-align: left;
+  font-size: 0.875rem;
+  color: var(--mosaic-muted);
+  background: none;
+  border: none;
+  padding: 0.125rem 0;
+  cursor: pointer;
+}
+
+.notes-backlink-context mark {
+  color: var(--mosaic-text);
+  background: none;
+  font-weight: 600;
+}
+
+/* The search (UC-22): above the file tree, its results in the tree's place; matches marked in bold, not by color alone. */
+.notes-side {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.notes-search-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.notes-search-fields input[type='search'] {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+.notes-search-notice {
+  margin: 0.25rem 0;
+  color: var(--mosaic-muted);
+  font-size: 0.875rem;
+}
+
+.search-results {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.search-result {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: none;
+  border-bottom: 1px solid var(--mosaic-border);
+  padding: 0.375rem 0;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.search-result:focus-visible {
+  outline: 2px solid var(--mosaic-accent);
+  outline-offset: 2px;
+}
+
+.search-result-title {
+  font-weight: 600;
+}
+
+.search-result-context {
+  display: block;
+  font-size: 0.875rem;
+  color: var(--mosaic-muted);
+}
+
+.search-result mark {
+  color: var(--mosaic-text);
+  background: none;
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+/* Tags in read mode (UC-22): each searches the notes with it. */
+.note-read .note-tag {
+  color: var(--mosaic-accent);
+  cursor: pointer;
+}
+
+.note-read .note-tag:focus-visible {
+  outline: 2px solid var(--mosaic-accent);
+  outline-offset: 2px;
+}
+
+/* The pinned notes (UC-24): above the file tree, and marked in it. */
+.notes-pinned h2 {
+  margin: 0 0 0.25rem;
+  font-size: 1rem;
+}
+
+.notes-pinned ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.notes-pin-mark {
+  display: inline-flex;
+  margin-left: 0.25rem;
+  color: var(--mosaic-accent);
+  vertical-align: middle;
+}
+
+.notes-pin-mark svg {
+  fill: currentcolor;
+}
+
+/* Conflict copies (UC-16): a file with one beside it is marked in the tree and on the open note. */
+.notes-conflict-mark {
+  display: inline-flex;
+  margin-left: 0.25rem;
+  padding: 0 0.375rem;
+  border: 1px solid var(--mosaic-accent);
+  border-radius: 0.5rem;
+  color: var(--mosaic-accent);
+  font-size: 0.75rem;
+  vertical-align: middle;
+}
+
+.notes-conflicts ul {
+  margin: 0.25rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+.notes-conflicts li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+/* A conflict copy beside its note (FR-SY-19): two panes on a wide screen, one at a time with a toggle on a narrow one. */
+.notes-side-by-side {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+.notes-side-by-side-toggle {
+  display: none;
+  grid-column: 1 / -1;
+  gap: 0.5rem;
+}
+
+.notes-side-by-side-toggle button[aria-pressed='true'] {
+  border-color: var(--mosaic-accent);
+  color: var(--mosaic-accent);
+  font-weight: 600;
+}
+
+.notes-copy-text {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 20rem;
+  padding: 0.5rem;
+  border: 1px solid var(--mosaic-border);
+  background: var(--mosaic-surface);
+  color: var(--mosaic-text);
+  font-family: ui-monospace, monospace;
+  resize: vertical;
+}
+
+.notes-copy-text:focus-visible {
+  outline: 2px solid var(--mosaic-accent);
+}
+
+@media (width < 60rem) {
+  .notes-side-by-side {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .notes-side-by-side-toggle {
+    display: flex;
+  }
+
+  .notes-side-by-side[data-shown='note'] .notes-pane-copy,
+  .notes-side-by-side[data-shown='copy'] .notes-pane-note {
+    display: none;
+  }
+}
+
+/*
+ * The Trash (UC-51, UC-52): each entry on its line, what it is and how long it stays under its name, Restore and Delete
+ * permanently at its end.
+ */
+.trash-list {
+  list-style: none;
+  padding: 0;
+}
+
+.trash-item {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.125rem 1rem;
+  align-items: center;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--mosaic-border);
+}
+
+.trash-name {
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.trash-kind,
+.trash-when {
+  grid-column: 1;
+  color: var(--mosaic-muted);
+}
+
+.trash-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  grid-column: 2;
+  grid-row: 1 / span 3;
+}
+
+/* The projects (UC-28): each with its kind, key and open work items, and creating one. */
+.project-list {
+  list-style: none;
+  padding: 0;
+}
+
+.project-item {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.125rem 1rem;
+  align-items: center;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--mosaic-border);
+}
+
+.project-name {
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.project-kind,
+.project-open {
+  grid-column: 1;
+  color: var(--mosaic-muted);
+}
+
+.project-key {
+  grid-column: 2;
+  grid-row: 1 / span 3;
+}
+
+.project-form fieldset {
+  border: none;
+  padding: 0;
+  display: flex;
+  gap: 1rem;
+}
+
+.field-hint {
+  margin: 0.25rem 0 0;
+  color: var(--mosaic-muted);
+}
+
+.project-form-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+/* A project's board (UC-28 step 4): its columns side by side, first to last. */
+.board-project {
+  color: var(--mosaic-muted);
+}
+
+.board-columns {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(12rem, 1fr);
+  gap: 1rem;
+  overflow-x: auto;
+}
+
+.board-column {
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--mosaic-border);
+  border-radius: 0.5rem;
+}
+
+.board-column h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+}
+
+/* A column's name is what is dragged to reorder the board (UC-30); its actions are the keyboard's way. */
+.board-column-name {
+  cursor: grab;
+}
+
+.board-column-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-bottom: 0.5rem;
+}
+
+.board-column-form {
+  margin-bottom: 0.5rem;
+}
+
+.board-empty {
+  margin: 0;
+  color: var(--mosaic-muted);
+}
+
+/* A project's views (UC-66): the views to pick from, the one shown pressed, then its actions and settings. */
+.view-bar {
+  margin: 0.75rem 0;
+}
+
+.view-switcher {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-bottom: 0.5rem;
+}
+
+.view-switcher button[aria-pressed='true'] {
+  border-color: var(--mosaic-accent);
+  font-weight: 700;
+}
+
+.view-settings fieldset {
+  border: 1px solid var(--mosaic-border);
+  border-radius: 0.375rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+}
+
+.view-settings h2 {
+  font-size: 1rem;
+  margin: 0.75rem 0 0.25rem;
+}
+
+.view-items section h2 {
+  font-size: 1rem;
+  margin: 1rem 0 0.5rem;
+}
+
+/*
+ * A roadmap (UC-68): its timeline, scrolling both ways, the titles kept at its left and the header at its top, beside the
+ * undated items (below them on a phone). Only what is dragged takes every touch (touch-action: none): elsewhere a finger
+ * scrolls the timeline.
+ */
+.roadmap {
+  --roadmap-label: 12rem;
+  --roadmap-row: 2.25rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(10rem, 14rem);
+  gap: 0.5rem 1rem;
+  align-items: start;
+}
+
+.roadmap > :not(.roadmap-scroller, .roadmap-undated, .roadmap-ghost) {
+  grid-column: 1 / -1;
+}
+
+@media (width < 40rem) {
+  .roadmap {
+    --roadmap-label: 7.5rem;
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.roadmap-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.roadmap-scroller {
+  overflow: auto;
+  max-height: 70vh;
+  border: 1px solid var(--mosaic-border);
+  background: var(--mosaic-surface);
+  scroll-padding-left: var(--roadmap-label);
+}
+
+.roadmap-canvas {
+  position: relative;
+}
+
+.roadmap-head,
+.roadmap-row {
+  display: flex;
+  min-height: var(--roadmap-row);
+}
+
+.roadmap-head {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--mosaic-surface);
+  border-bottom: 1px solid var(--mosaic-border);
+}
+
+.roadmap-corner,
+.roadmap-title {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  flex: none;
+  box-sizing: border-box;
+  width: var(--roadmap-label);
+  padding: 0.25rem 0.5rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: var(--mosaic-surface);
+  border-right: 1px solid var(--mosaic-border);
+}
+
+.roadmap-title button {
+  border: none;
+  background: none;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.roadmap-group .roadmap-title {
+  font-weight: 600;
+}
+
+.roadmap-axis {
+  position: relative;
+  flex: none;
+}
+
+.roadmap-unit {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  box-sizing: border-box;
+  padding: 0.25rem;
+  overflow: hidden;
+  border-left: 1px solid var(--mosaic-border);
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+.roadmap-unit-detail {
+  color: var(--mosaic-muted);
+}
+
+.roadmap-rows {
+  position: relative;
+}
+
+.roadmap-row {
+  border-bottom: 1px solid var(--mosaic-border);
+}
+
+.roadmap-track {
+  position: relative;
+  flex: 1 0 auto;
+}
+
+.roadmap-track:focus-visible {
+  outline: 2px solid var(--mosaic-accent);
+  outline-offset: -2px;
+}
+
+.roadmap-bar {
+  position: absolute;
+  top: 0.35rem;
+  bottom: 0.35rem;
+  box-sizing: border-box;
+  min-width: 3px;
+  border-radius: 0.3rem;
+  background: var(--mosaic-accent);
+  color: var(--mosaic-surface);
+  font-size: 0.8rem;
+  overflow: hidden;
+  white-space: nowrap;
+  cursor: grab;
+  touch-action: none;
+}
+
+.roadmap-bar-title {
+  display: block;
+  padding: 0.15rem 0.6rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.roadmap-end {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0.5rem;
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.roadmap-end-start {
+  left: 0;
+}
+
+.roadmap-end-due {
+  right: 0;
+}
+
+.roadmap-point,
+.roadmap-marker {
+  position: absolute;
+  top: calc(50% - 0.5rem);
+  width: 1rem;
+  height: 1rem;
+  margin-left: -0.5rem;
+  background: var(--calendar-work-item);
+  cursor: grab;
+  touch-action: none;
+}
+
+.roadmap-point {
+  border-radius: 50%;
+}
+
+.roadmap-point-start {
+  border-radius: 0 50% 50% 0;
+}
+
+.roadmap-marker {
+  background: var(--calendar-color-gold);
+  transform: rotate(45deg);
+}
+
+.roadmap-point-title {
+  position: absolute;
+  top: 0.4rem;
+  margin-left: 0.85rem;
+  font-size: 0.8rem;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* A point's start handle, on its left: dragged left, it gives the work item a start date, making it a bar. */
+.roadmap-handle {
+  position: absolute;
+  top: calc(50% - 0.35rem);
+  width: 0.5rem;
+  height: 0.7rem;
+  margin-left: -1.1rem;
+  border-radius: 0.2rem;
+  background: var(--mosaic-border);
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.roadmap-bar.done,
+.roadmap-point.done,
+.roadmap-marker.done {
+  opacity: 0.55;
+}
+
+/* A drag under way: the work item or marker where it was, faded, and where it would go, outlined over it. */
+.roadmap-dragging > :not(.roadmap-preview) {
+  opacity: 0.35;
+}
+
+.roadmap-preview {
+  pointer-events: none;
+  outline: 2px dashed var(--mosaic-text);
+  outline-offset: 1px;
+}
+
+.roadmap-today,
+.roadmap-guide {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  pointer-events: none;
+}
+
+.roadmap-today {
+  background: var(--calendar-color-red);
+}
+
+.roadmap-guide {
+  background: var(--mosaic-accent);
+}
+
+.roadmap-undated h2 {
+  font-size: 1rem;
+  margin: 0 0 0.25rem;
+}
+
+.roadmap-undated-items {
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  display: grid;
+  gap: 0.25rem;
+}
+
+.roadmap-undated-items button {
+  width: 100%;
+  text-align: left;
+  cursor: grab;
+  touch-action: none;
+}
+
+.roadmap-ghost {
+  position: fixed;
+  z-index: 10;
+  margin: 0;
+  padding: 0.25rem 0.5rem;
+  border: 1px solid var(--mosaic-border);
+  border-radius: 0.3rem;
+  background: var(--mosaic-surface);
+  pointer-events: none;
+}
+
+/* A table view (UC-66): its fields as columns; its groups' names as rows of their own. */
+.view-table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+.view-table th,
+.view-table td {
+  padding: 0.25rem 0.5rem;
+  border-bottom: 1px solid var(--mosaic-border);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.view-table tbody th {
+  padding-top: 0.75rem;
+}
+
+/* A table at work (UC-67): a grid scrolled sideways on a narrow screen, the cell focused outlined, a refused one marked,
+   each header a button opening its sorting and filter, a sorted or filtered one saying so. */
+.view-table-wrap {
+  overflow-x: auto;
+}
+
+.view-table [tabindex]:focus-visible,
+.view-table button:focus-visible {
+  outline: 2px solid var(--mosaic-accent);
+  outline-offset: -2px;
+}
+
+.view-table td[aria-invalid='true'] {
+  box-shadow: inset 0 0 0 2px var(--mosaic-accent);
+}
+
+.view-table-header,
+.view-table-open {
+  background: none;
+  border: none;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+
+.view-table-open {
+  font-weight: 400;
+  text-decoration: underline;
+}
+
+.view-table-header.sorted-ascending::after {
+  content: ' ↑' / '';
+}
+
+.view-table-header.sorted-descending::after {
+  content: ' ↓' / '';
+}
+
+.view-table-header.filtered::before {
+  content: '⧩ ' / '';
+}
+
+.view-table-editor {
+  display: flex;
+  gap: 0.25rem;
+}
+
+.view-table-editor input,
+.view-table-editor select {
+  min-width: 6rem;
+  font: inherit;
+}
+
+.view-table-menu {
+  margin: 0.5rem 0;
+  padding: 0.5rem;
+  border: 1px solid var(--mosaic-border);
+  border-radius: 0.375rem;
+  background: var(--mosaic-surface);
+}
+
+/* A table's columns (UC-67 step 1): each field in order with its moves and Remove. */
+.view-columns-list {
+  display: grid;
+  gap: 0.25rem;
+  padding-left: 1.25rem;
+}
+
+.view-columns-list li > span {
+  display: inline-block;
+  min-width: 6rem;
+}
+
+/* A task's card in its column (UC-32): its title, then what it has of its details. */
+.board-cards {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.task-card {
+  padding: 0.5rem;
+  border: 1px solid var(--mosaic-border);
+  border-radius: 0.375rem;
+}
+
+.task-card-title {
+  margin: 0;
+  font-size: 0.95rem;
+  overflow-wrap: anywhere;
+}
+
+.task-card-detail {
+  margin: 0.25rem 0 0;
+  font-size: 0.85rem;
+  color: var(--mosaic-muted);
+}
+
+/* An issue's number before its title (UC-61, FR-IS-03). */
+.task-card-number {
+  margin-right: 0.375rem;
+  color: var(--mosaic-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.task-card-tags,
+.task-card-links {
+  list-style: none;
+  padding: 0;
+  margin: 0.25rem 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  font-size: 0.85rem;
+}
+
+.task-card-tags li {
+  padding: 0 0.375rem;
+  border-radius: 0.25rem;
+  background: var(--mosaic-border);
+}
+
+.task-card-link {
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+  font: inherit;
+}
+
+.task-form textarea {
+  width: 100%;
+  font: inherit;
+}
+
+/* A task's title on its card opens it (UC-33): a button that reads as the title. */
+.task-card-open {
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+/* A task's card is dragged to move it (UC-34); ticked, or in the last column, it reads as done. */
+.task-card[draggable='true'] {
+  cursor: grab;
+}
+
+.task-card-done-box {
+  margin: 0 0.375rem 0 0;
+  vertical-align: middle;
+}
+
+/* An issue's state on its card (UC-63), open or closed and why, beside the action that closes or reopens it. */
+.task-card-state,
+.task-card-today {
+  margin: 0.25rem 0 0;
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: 0.85rem;
+  color: var(--mosaic-muted);
+}
+
+.task-card-state button,
+.task-card-today button {
+  padding: 0 0.375rem;
+  font-size: 0.8rem;
+}
+
+.task-card-done .task-card-title {
+  color: var(--mosaic-muted);
+  text-decoration: line-through;
+}
+
+/* A task open (UC-33): its details, checklist and links, scrolled within the screen. */
+.task-detail {
+  inset: 1rem;
+  max-width: 36rem;
+  overflow-y: auto;
+  z-index: 20;
+}
+
+/* The history panel (UC-69): above a task's detail, scrolling when its list is long; its questions over it. */
+.history-panel {
+  inset: 1rem;
+  max-width: 36rem;
+  overflow-y: auto;
+  z-index: 26;
+}
+
+.history-panel .shell-dialog {
+  z-index: 27;
+}
+
+.history-entries {
+  padding-left: 1.25rem;
+}
+
+.history-entry {
+  margin-bottom: 0.75rem;
+}
+
+.history-entry p {
+  margin: 0.25rem 0;
+}
+
+.history-entry-id {
+  color: var(--mosaic-muted);
+  font-family: monospace;
+}
+
+/* The event's dialog (UC-41), from the calendar: above it, scrolling when its form is long; its question over it. */
+.event-dialog {
+  inset: 1rem;
+  max-width: 32rem;
+  overflow-y: auto;
+  z-index: 20;
+}
+
+.event-question {
+  z-index: 25;
+}
+
+.event-reminders,
+.event-repeat {
+  margin: 0.5rem 0;
+  border: 1px solid var(--mosaic-border);
+  border-radius: 0.5rem;
+}
+
+.event-reminders ul {
+  margin: 0 0 0.5rem;
+  padding-left: 1.25rem;
+}
+
+.event-all-day {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.field-unit {
+  margin-left: 0.35rem;
+  color: var(--mosaic-muted);
+}
+
+.task-detail-section {
+  margin-top: 1rem;
+}
+
+.task-detail-section h3 {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+}
+
+/* An issue's Close, Reopen and reason actions in its detail (UC-63), side by side. */
+.task-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+/* An issue's thread (UC-64): its comments one under the other, each with its writer and time over its text. */
+.issue-comments {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 0.75rem;
+  display: grid;
+  gap: 0.75rem;
+}
+
+.issue-comment-header {
+  margin: 0 0 0.25rem;
+  font-size: 0.875rem;
+  color: var(--mosaic-muted);
+}
+
+.issue-comment-writer {
+  font-weight: 600;
+  color: var(--mosaic-text);
+}
+
+.note-read.issue-comment-body {
+  min-height: 0;
+  margin-bottom: 0.375rem;
+}
+
+.task-subtasks {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 0.5rem;
+  display: grid;
+  gap: 0.25rem;
+}
+
+.task-subtasks li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.task-subtask-text {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+/* A task's Repeat setting (UC-35): its choices side by side; and the sign on a repeating task's card. */
+.task-repeat-choices {
+  border: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+}
+
+.task-repeat-choices legend {
+  padding: 0;
+  margin-bottom: 0.25rem;
+}
+
+.task-repeat-interval {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.task-repeat-now {
+  margin: 0 0 0.5rem;
+}
+
+.task-card-repeat {
+  font-size: 1rem;
+}
+
+/* The Today dashboard (UC-38): one section under another, each headed, the overdue marked in words and in bold. */
+.today {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  max-width: 48rem;
+}
+
+.today h1 {
+  margin-bottom: 0;
+}
+
+.today-date {
+  margin: 0;
+  color: var(--mosaic-muted);
+}
+
+.today-section {
+  background: var(--mosaic-surface);
+  border: 1px solid var(--mosaic-border);
+  border-radius: 0.5rem;
+  padding: 0.75rem 1rem;
+}
+
+.today-section h2 {
+  margin-top: 0;
+  font-size: 1.15rem;
+}
+
+.today-tasks,
+.today-notes-list ul,
+.drawings-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.today-task a {
+  display: flex;
+  flex-direction: column;
+  text-decoration: none;
+  color: inherit;
+}
+
+.today-task-title {
+  color: var(--mosaic-accent);
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+}
+
+.today-task-meta,
+.today-note-folder {
+  color: var(--mosaic-muted);
+  font-size: 0.9rem;
+}
+
+.today-task-overdue .today-task-meta {
+  font-weight: 700;
+  color: var(--mosaic-text);
+}
+
+/* A planned or suggested task (UC-39): its link, and beside it the action that removes it from today or adds it. */
+.today-task:has(.today-task-plan) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.today-task-plan {
+  flex: none;
+}
+
+/* Pomodoro (UC-45): Focus beside the heading, ▶ beside each task due or planned, the session's countdown. */
+.today-heading,
+.pomodoro-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.today-task:has(.focus-on) {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.today-task:has(.focus-on) > a {
+  flex: 1;
+}
+
+.focus-on {
+  flex: none;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+}
+
+.pomodoro {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  max-width: 48rem;
+}
+
+/* The Pomodoro settings (UC-49): the form of four fields, as narrow as the other settings. */
+.pomodoro-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  max-width: 32rem;
+}
+
+/* The focus history (UC-48): the period's controls, the range's two days, and a table per sum. */
+.focus-history {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  max-width: 48rem;
+}
+
+.focus-history-range {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.5rem 1rem;
+}
+
+.focus-history-range label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.focus-history-range [role='alert'] {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.focus-history-total {
+  margin: 0;
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+
+.focus-history-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.focus-history-table caption {
+  margin-bottom: 0.25rem;
+  font-weight: 700;
+  text-align: left;
+}
+
+.focus-history-table th,
+.focus-history-table td {
+  padding: 0.35rem 0.5rem;
+  border-bottom: 1px solid var(--mosaic-border);
+  text-align: left;
+}
+
+.focus-history-table thead th {
+  color: var(--mosaic-muted);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.focus-history-table tbody th {
+  font-weight: 400;
+}
+
+.focus-history-table td:nth-last-child(-n + 2),
+.focus-history-table thead th:nth-last-child(-n + 2) {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.pomodoro .today-task > span {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+
+.focus-panel p {
+  margin: 0.25rem 0;
+}
+
+.focus-left {
+  font-size: 1.75rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.focus-for,
+.focus-notifications-off {
+  color: var(--mosaic-muted);
+}
+
+.focus-question {
+  z-index: 20;
+}
+
+/* Pause or Resume, and Stop, on the session on (UC-46); starting or skipping what comes next (UC-47). */
+.focus-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.focus-actions button {
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+}
+
+.today-notes-list h3 {
+  font-size: 1rem;
+  margin: 0.75rem 0 0.25rem;
+}
+
+.today-note-folder {
+  margin-left: 0.5rem;
+}
+
+.today-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
+.today-device {
+  font-size: 0.9rem;
+  color: var(--mosaic-muted);
+}
+
+.today-device p {
+  margin: 0.25rem 0;
+}
+
+/* The calendar (UC-40): wider than the other screens, its toolbar above the month, week, day or agenda. */
+.shell-main:has(.calendar) {
+  max-width: 72rem;
+}
+
+.calendar h1 {
+  margin-bottom: 0.5rem;
+}
+
+.calendar-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1rem;
+  margin-bottom: 0.75rem;
+}
+
+.calendar-toolbar h2 {
+  flex: 1;
+  margin: 0;
+  font-size: 1.2rem;
+}
+
+.calendar-steps,
+.calendar-views {
+  display: flex;
+  gap: 0.25rem;
+}
+
+.calendar-views button[aria-pressed='true'],
+.calendar-steps button[aria-pressed='true'] {
+  border-color: var(--mosaic-accent);
+  font-weight: 700;
+}
+
+.calendar-today .calendar-day-number {
+  background: var(--mosaic-accent);
+  color: var(--mosaic-surface);
+  border-radius: 999px;
+  padding: 0 0.4rem;
+  font-weight: 700;
+}
+
+.calendar [data-date]:focus-visible {
+  outline: 2px solid var(--mosaic-accent);
+  outline-offset: -2px;
+}
+
+/* An entry: its kind's color at its side and in its background, its text in the theme's; a done one muted, struck
+   through and ticked. A kind sets --calendar-entry-color; a subscribed calendar's entry sets it to its own color. */
+.calendar-entry {
+  --calendar-entry-color: var(--calendar-event);
+  display: flex;
+  align-items: baseline;
+  gap: 0.35rem;
+  min-width: 0;
+  padding: 0.1rem 0.35rem;
+  border-left: 3px solid var(--calendar-entry-color);
+  border-radius: 0.25rem;
+  background: color-mix(in srgb, var(--calendar-entry-color) 14%, var(--mosaic-surface));
+  color: var(--mosaic-text);
+  font-size: 0.85rem;
+  text-decoration: none;
+  overflow: hidden;
+}
+
+.calendar-entry-work-item {
+  --calendar-entry-color: var(--calendar-work-item);
+}
+
+/* A work item moves to another day by a drag onto it (UC-42). */
+.calendar-entry-work-item[draggable='true'] {
+  cursor: grab;
+}
+
+/* An event (UC-41) is a button that opens its dialog: an entry like the others, in the event color. */
+button.calendar-entry {
+  width: 100%;
+  border-top: 0;
+  border-right: 0;
+  border-bottom: 0;
+  font: inherit;
+  font-size: 0.85rem;
+  text-align: start;
+  cursor: pointer;
+}
+
+.calendar-entry-event {
+  --calendar-entry-color: var(--calendar-event);
+}
+
+/* A subscribed calendar's event (UC-43): read-only, in its calendar's color, which the entry sets; dashed while its
+   calendar may be out of date (AF-05), which its name says too. */
+.calendar-entry-subscribed-event {
+  border-left-style: double;
+  border-left-width: 4px;
+}
+
+.calendar-entry-out-of-date {
+  border-left-style: dashed;
+}
+
+.calendar-entry-done {
+  --calendar-entry-color: var(--calendar-done);
+  color: var(--mosaic-muted);
+}
+
+.calendar-entry-done .calendar-entry-title {
+  text-decoration: line-through;
+}
+
+.calendar-entry-title {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.calendar-entry-time,
+.calendar-entry-project {
+  flex: none;
+  color: var(--mosaic-muted);
+  font-size: 0.8rem;
+}
+
+.calendar-entry-project {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.calendar-entries,
+.calendar-all-day,
+.calendar-agenda,
+.calendar-hours {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.calendar-entries,
+.calendar-all-day {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+/* The month: a grid of days, seven to a week from Monday; the days of the months around it muted. */
+.calendar-month {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  background: var(--mosaic-surface);
+}
+
+.calendar-month th {
+  padding: 0.25rem;
+  color: var(--mosaic-muted);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.calendar-day {
+  height: 7rem;
+  padding: 0.25rem;
+  vertical-align: top;
+  border: 1px solid var(--mosaic-border);
+}
+
+.calendar-day-outside .calendar-day-number {
+  color: var(--mosaic-muted);
+}
+
+.calendar-day-number {
+  display: inline-block;
+  margin-bottom: 0.15rem;
+  font-size: 0.85rem;
+}
+
+.calendar-more {
+  margin-top: 0.15rem;
+  padding: 0 0.25rem;
+  font-size: 0.8rem;
+}
+
+/* The week and the day: the hours' axis beside a column per day, the all-day row above the hours, which scroll. */
+.calendar-time-grid {
+  --calendar-hour: 3rem;
+  --calendar-head: 2.25rem;
+  --calendar-all-day-row: 1.6rem;
+  display: grid;
+  grid-template-columns: 3.5rem 1fr;
+  max-height: 75vh;
+  overflow-y: auto;
+  background: var(--mosaic-surface);
+  border: 1px solid var(--mosaic-border);
+}
+
+.calendar-axis {
+  color: var(--mosaic-muted);
+  font-size: 0.75rem;
+  text-align: right;
+}
+
+/* The days' names and the all-day row stay at the top while the hours scroll under them. */
+.calendar-axis-head,
+.calendar-axis-all-day,
+.calendar-column-head,
+.calendar-column .calendar-all-day {
+  position: sticky;
+  z-index: 1;
+  background: var(--mosaic-surface);
+}
+
+.calendar-axis-head,
+.calendar-column-head {
+  top: 0;
+}
+
+.calendar-axis-all-day,
+.calendar-column .calendar-all-day {
+  top: var(--calendar-head);
+}
+
+.calendar-axis-head {
+  height: var(--calendar-head);
+}
+
+.calendar-axis-all-day {
+  height: calc(var(--calendar-all-day-rows) * var(--calendar-all-day-row) + 0.5rem);
+  padding-right: 0.35rem;
+  border-bottom: 1px solid var(--mosaic-border);
+}
+
+.calendar-axis-hours {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.calendar-axis-hours li {
+  height: var(--calendar-hour);
+  padding-right: 0.35rem;
+  transform: translateY(-0.5em);
+}
+
+.calendar-columns-row {
+  display: grid;
+  grid-template-columns: repeat(var(--calendar-days), minmax(0, 1fr));
+}
+
+.calendar-column {
+  min-width: 0;
+  border-left: 1px solid var(--mosaic-border);
+}
+
+.calendar-column-head {
+  display: block;
+  width: 100%;
+  height: var(--calendar-head);
+  border: 0;
+  border-radius: 0;
+  color: inherit;
+}
+
+.calendar-column .calendar-all-day {
+  height: calc(var(--calendar-all-day-rows) * var(--calendar-all-day-row) + 0.5rem);
+  padding: 0.25rem;
+  border-bottom: 1px solid var(--mosaic-border);
+}
+
+.calendar-hours {
+  position: relative;
+  height: calc(24 * var(--calendar-hour));
+  background: repeating-linear-gradient(
+    to bottom,
+    var(--mosaic-border) 0,
+    var(--mosaic-border) 1px,
+    transparent 1px,
+    transparent var(--calendar-hour)
+  );
+}
+
+.calendar-timed {
+  position: absolute;
+  padding: 0 1px;
+}
+
+.calendar-timed .calendar-entry {
+  height: 100%;
+}
+
+/* The agenda: the days with entries, each headed, its entries under it with their times. */
+.calendar-agenda {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.calendar-agenda-day {
+  padding: 0.5rem 0.75rem;
+  background: var(--mosaic-surface);
+  border: 1px solid var(--mosaic-border);
+  border-radius: 0.5rem;
+}
+
+.calendar-agenda-day h3 {
+  margin: 0 0 0.35rem;
+  font-size: 1rem;
+}
+
+.calendar-today-mark {
+  color: var(--mosaic-accent);
+}
+
+.calendar-agenda .calendar-entry-time {
+  min-width: 3.5rem;
+}
+
+/* The subscribed calendars (UC-43): their dialog lists each with a swatch of its color, named in words beside it. */
+.calendar-swatch {
+  display: inline-block;
+  flex: none;
+  width: 0.8rem;
+  height: 0.8rem;
+  margin-right: 0.4rem;
+  border-radius: 50%;
+  vertical-align: middle;
+}
+
+.calendar-subscription-list {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0 0 0.75rem;
+  padding: 0;
+  list-style: none;
+}
+
+.calendar-subscription-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.calendar-subscription-name {
+  font-weight: 600;
+}
+
+.calendar-subscription-color,
+.calendar-subscription-state {
+  color: var(--mosaic-muted);
+}
+
+.calendar-subscription-stale,
+.calendar-out-of-date {
+  color: var(--mosaic-text);
+  font-style: italic;
+}
+
+/* The question a removal asks (UC-44): over the subscribed calendars' dialog. */
+.calendar-subscription-question {
+  z-index: 25;
+}
+
+.calendar-subscription-remove {
+  margin-left: auto;
+}
+
+.calendar-subscriptions-notice {
+  padding: 0.5rem 0.75rem;
+  border-left: 3px solid var(--mosaic-accent);
+  background: color-mix(in srgb, var(--mosaic-accent) 10%, var(--mosaic-surface));
+}
+
+.calendar-subscriptions fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+/* A subscribed event's description is plain text: its line breaks kept, nothing in it read as markup. */
+.subscribed-event-description {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.subscribed-event-dialog dt {
+  font-weight: 600;
+}
+
+.subscribed-event-dialog dd {
+  margin: 0 0 0.5rem;
+}
+
+/* An issue project's milestones (UC-65): one under the other, each with its facts, progress and actions. */
+.milestone-list,
+.today-milestones {
+  list-style: none;
+  padding: 0;
+  margin: 0.75rem 0 0;
+  display: grid;
+  gap: 1rem;
+}
+
+.milestone-title {
+  margin: 0 0 0.25rem;
+  font-size: 1.15rem;
+  overflow-wrap: anywhere;
+}
+
+.milestone-facts {
+  margin: 0 0 0.375rem;
+  color: var(--mosaic-muted);
+}
+
+.milestone-progress {
+  display: block;
+  width: min(20rem, 100%);
+  margin-bottom: 0.5rem;
+}
+
+.note-read.milestone-description {
+  min-height: 0;
+  margin-bottom: 0.375rem;
+}
+
+/* A milestone due on the dashboard (UC-65): its link, then its open issues, indented under it. */
+.today-milestone > a {
+  display: flex;
+  flex-direction: column;
+  text-decoration: none;
+  color: inherit;
+}
+
+.today-milestone .today-tasks {
+  margin: 0.375rem 0 0 1rem;
+}

@@ -1,0 +1,6 @@
+# Text files are stored with LF. Scripts run by /bin/sh or bash inside Linux images fail at the shebang when
+# checked out with CRLF on Windows, so they are pinned to LF regardless of core.autocrlf.
+* text=auto eol=lf
+*.sh text eol=lf
+*.node binary
+*.exe binary
