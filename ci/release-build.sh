@@ -60,10 +60,13 @@ tar -czf "dist/mosaic-cli-$version-linux-x64.tar.gz" -C apps/cli/dist/linux-x64 
 
 # ---- Windows and Linux ----
 # With the updater's keys, the apps check the manifest's signatures with the public key (src-tauri/src/lib.rs), and
-# Tauri signs the AppImage and the installer with the private one.
+# Tauri signs the AppImage and the installer with the private one. Tauri's CLI checks that private key against
+# plugins > updater > pubkey, which tauri.conf.json leaves empty, and refuses to sign without it ("Missing comment
+# in public key"): the public key goes into the build's configuration too.
 config='{}'
 if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ] && [ -n "${MOSAIC_UPDATER_PUBLIC_KEY:-}" ]; then
-  config='{"bundle":{"createUpdaterArtifacts":true}}'
+  config=$(node -e 'process.stdout.write(JSON.stringify({bundle: {createUpdaterArtifacts: true},
+    plugins: {updater: {pubkey: process.env.MOSAIC_UPDATER_PUBLIC_KEY}}}))')
 else
   echo "WARNING: no updater keys: the desktop apps have no updater and are unsigned. Do not distribute them." >&2
   unset MOSAIC_UPDATER_PUBLIC_KEY TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD || true
