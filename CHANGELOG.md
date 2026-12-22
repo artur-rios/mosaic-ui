@@ -7,6 +7,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- The release build signs the Windows and Linux apps' updates: Tauri refused the updater's private key because the
+  configuration it checks it against had no public key, so 1.0.0's desktop apps, APK and update manifest were never
+  published.
+
 ## [1.0.0] - 2026-12-22
 
 ### Added
