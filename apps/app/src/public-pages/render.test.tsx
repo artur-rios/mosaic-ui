@@ -41,7 +41,7 @@ describe('renderPublicPage', () => {
     ['checkout-closed', 'Checkout closed', 'You left the checkout without paying: nothing was charged.'],
     ['billing-done', 'Back from billing', 'What you did in the customer area reaches Mosaic in a moment.'],
   ] as const)(
-    'given the %s page the payment provider returns to, when rendered, then it says what happened and leads back to Mosaic',
+    'given the %s page the payment provider returns to, when rendered, then it says what happened and leads back to the tab Mosaic is open in',
     (slug, title, says) => {
       // Act
       const page = parse(renderPublicPage(slug));
@@ -50,6 +50,7 @@ describe('renderPublicPage', () => {
       expect(page.querySelector('h1')?.textContent).toBe(title);
       expect(text(page)).toContain(says);
       expect(page.querySelector('main a')?.getAttribute('href')).toBe('/');
+      expect(text(page)).toContain('Close this tab and go back to the tab Mosaic is open in');
       expect([...page.querySelectorAll('nav a')].map((link) => link.getAttribute('href'))).not.toContain(`/${slug}`);
     },
   );
