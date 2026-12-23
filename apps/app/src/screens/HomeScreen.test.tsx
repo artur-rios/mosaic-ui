@@ -97,6 +97,14 @@ describe('HomeScreen, local data', () => {
     [{ state: 'opening' } as const, 'Opening the data on this device…'],
     [{ state: 'ready', schemaVersion: 2 } as const, 'The data on this device is ready (schema version 2).'],
     [{ state: 'failed', code: 'schema-too-new' } as const, 'The data on this device cannot be opened.'],
+    [
+      { state: 'failed', code: 'database-in-another-tab' } as const,
+      'The data on this device cannot be opened: Mosaic is open in another tab of this browser. Close that tab, then reload this one.',
+    ],
+    [
+      { state: 'failed', code: 'browser-storage-unavailable' } as const,
+      'The data on this device cannot be opened: this browser does not let Mosaic keep files, as in a private window. Use a current browser outside private browsing.',
+    ],
   ])('given the local data %o, when shown, then says %s', (localData, text) => {
     // Arrange
     const { store } = homeStore({ state: 'not-configured' }, undefined, localData);
