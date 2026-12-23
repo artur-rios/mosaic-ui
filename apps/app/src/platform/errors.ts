@@ -31,3 +31,17 @@ export class BrowserStorageUnavailableError extends MosaicError {
     );
   }
 }
+
+/**
+ * Another tab of this browser holds the web version's database: its files open in one tab at a time (OPFS's
+ * synchronous access handles are exclusive), so a second tab cannot open them until the first one closes.
+ */
+export class DatabaseInAnotherTabError extends MosaicError {
+  constructor(options?: ErrorOptions) {
+    super(
+      'database-in-another-tab',
+      'Mosaic is open in another tab of this browser: close that tab, then reload this one.',
+      options,
+    );
+  }
+}

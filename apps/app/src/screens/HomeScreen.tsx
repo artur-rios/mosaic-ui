@@ -26,9 +26,16 @@ function describeLocalData(localData: LocalDataStatus): string {
     case 'ready':
       return `The data on this device is ready (schema version ${localData.schemaVersion}).`;
     case 'failed':
-      return 'The data on this device cannot be opened.';
+      return `The data on this device cannot be opened${LOCAL_DATA_FAILURES[localData.code] ?? '.'}`;
   }
 }
+
+/** Why the data cannot be opened, when the User can do something about it: the browser's two refusals (web version). */
+const LOCAL_DATA_FAILURES: Readonly<Record<string, string>> = {
+  'database-in-another-tab': ': Mosaic is open in another tab of this browser. Close that tab, then reload this one.',
+  'browser-storage-unavailable':
+    ': this browser does not let Mosaic keep files, as in a private window. Use a current browser outside private browsing.',
+};
 
 export interface HomeScreenProps {
   version: string;
