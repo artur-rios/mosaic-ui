@@ -7,6 +7,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- The release's validation finds the release build's files where the pipeline puts them (`build/dist/`), so the
+  desktop apps, APK and update manifest that 1.0.1 built are published: it looked in `build/` and refused the
+  release as having no AppImage.
+
 ## [1.0.1] - 2026-12-22
 
 ### Fixed
