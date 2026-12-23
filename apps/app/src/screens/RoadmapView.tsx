@@ -201,8 +201,15 @@ export function RoadmapView({
     }
   }, [zoom, range.from]);
 
-  /** Keeps on the device where the roadmap is, its zoom and first day (AF-02). */
+  /**
+   * Keeps on the device where the roadmap is, its zoom and first day (AF-02), in place of the scrolling still to be
+   * kept: kept later, or as the screen goes, it would put back the zoom it was scrolled in.
+   */
   function keep(at: { zoom: RoadmapZoom; from: string }) {
+    if (keeping.current !== null) {
+      clearTimeout(keeping.current.timer);
+      keeping.current = null;
+    }
     void store.getState().keepRoadmapPlace(view.id, at);
   }
 
