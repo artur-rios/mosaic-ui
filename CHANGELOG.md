@@ -7,6 +7,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- A roadmap zoomed just after it was scrolled opens in that zoom the next time: the scrolling, kept a moment later or
+  as the screen went, put back the zoom it was scrolled in.
+
 ## [1.0.3] - 2026-12-23
 
 ### Fixed
