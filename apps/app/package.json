@@ -1,6 +1,6 @@
 {
   "name": "@mosaic/app",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "private": true,
   "description": "Mosaic's app: React in Tauri for Windows, Linux and Android, and the web version",
   "license": "SEE LICENSE IN LICENSE",

@@ -2,12 +2,13 @@
 # The release's validation (`release.validate` in yggdrasil.yml), on the release agent before anything is
 # published: the release has every file IR-17 names (the APK without -unsigned: the build refuses a release without
 # its keystore), and the update manifest is this release's, naming each installer of the set with the signature
-# beside it. RELEASE_FILES is the set (its build/ folder); RELEASE_VERSION the version.
+# beside it. RELEASE_FILES is the set, release.build's files at their paths in the checkout (so dist/ under its
+# build/ folder); RELEASE_VERSION the version.
 set -eu
 
 : "${RELEASE_FILES:?the pipeline sets RELEASE_FILES}"
 : "${RELEASE_VERSION:?the pipeline sets RELEASE_VERSION}"
-files=$RELEASE_FILES/build
+files=$RELEASE_FILES/build/dist
 version=$RELEASE_VERSION
 
 fail() {
