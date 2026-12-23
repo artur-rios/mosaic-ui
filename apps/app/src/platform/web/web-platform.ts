@@ -77,8 +77,9 @@ export function createWebPlatform(options: WebPlatformOptions): PlatformAdapters
       if (storage === undefined) {
         throw new BrowserStorageUnavailableError();
       }
-      // Asks the browser not to evict the vault when space runs short; it may say no, and the vault still works.
-      await storage.persist().catch(() => false);
+      // Asks the browser not to evict the vault when space runs short; it may say no, and the vault still works. Not
+      // awaited: Firefox asks the User first and answers only once they choose, which a dismissed prompt never does.
+      void storage.persist().catch(() => false);
       const root = await storage.getDirectory();
       return new OpfsVaultStore(await root.getDirectoryHandle('vault', { create: true }));
     },

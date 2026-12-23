@@ -33,6 +33,34 @@ describe('createWebPlatform', () => {
     expect(persisted).toEqual([true]);
   });
 
+  it('given a browser that asks the User before keeping the data (Firefox), when the vault store is opened, then it opens without waiting for the answer', async () => {
+    // Arrange
+    const root = new FakeDirectoryHandle();
+    const platform = createWebPlatform({
+      storage: { getDirectory: () => Promise.resolve(root), persist: () => new Promise<boolean>(() => undefined) },
+    });
+
+    // Act
+    const vault = await platform.openVaultStore();
+
+    // Assert
+    expect(vault).toBeInstanceOf(OpfsVaultStore);
+  });
+
+  it('given a browser that refuses to keep the data, when the vault store is opened, then it opens all the same', async () => {
+    // Arrange
+    const root = new FakeDirectoryHandle();
+    const platform = createWebPlatform({
+      storage: { getDirectory: () => Promise.resolve(root), persist: () => Promise.reject(new Error('refused')) },
+    });
+
+    // Act
+    const vault = await platform.openVaultStore();
+
+    // Assert
+    expect(vault).toBeInstanceOf(OpfsVaultStore);
+  });
+
   it("given a browser with OPFS, when the Trash area is opened, then it keeps its files under trash/, beside the vault's and outside it (UC-50)", async () => {
     // Arrange
     const root = new FakeDirectoryHandle();
