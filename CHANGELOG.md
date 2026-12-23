@@ -7,6 +7,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- The web version says why its data cannot be opened when the browser is the reason: Mosaic open in another tab
+  (its data opens in one tab at a time), or a browser that does not let it keep files, as in a private window. It
+  said only that the data could not be opened.
+- The pages the checkout and the customer area return to send the User back to the tab Mosaic is open in, instead of
+  offering to open it again in a second tab, whose data cannot be opened.
+- The web version opens in Firefox without waiting for an answer to its "store data in persistent storage" question:
+  it stayed on "Opening Mosaic…" until the User answered.
+- Sync's live connection reaches the server in Firefox: the web version's Content-Security-Policy allowed https:
+  but not wss:, which Firefox does not count under it, so sync fell back to polling.
+
 ## [1.0.2] - 2026-12-23
 
 ### Fixed
