@@ -1,6 +1,6 @@
 {
   "name": "mosaic-ui",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "private": true,
   "description": "Mosaic's app, CLI and their shared core",
   "license": "SEE LICENSE IN LICENSE",
