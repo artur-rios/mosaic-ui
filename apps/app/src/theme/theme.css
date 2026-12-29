@@ -41,9 +41,10 @@
   /* The filled buttons under the pointer: the primary one and the destructive one. */
   --app-accent-hover: color-mix(in srgb, var(--bf-accent) 88%, var(--bf-text));
   --app-error-hover: color-mix(in srgb, var(--bf-error) 88%, var(--bf-text));
-  /* The navigation: the rail's width, and the bottom bar's height without the safe area. */
+  /* The navigation: the rail's width, and the bottom bar's height without the safe area, an icon over a word with room
+     around them. */
   --app-rail: calc(var(--bf-size-min-target) + var(--bf-space-40));
-  --app-bar: calc(var(--bf-size-min-target) + var(--bf-space-16));
+  --app-bar: calc(var(--bf-space-24) + var(--bf-type-nav-label-height) + var(--bf-space-24));
   /* The layers, lowest first: parts that stay while the rest scrolls, what is dragged, the navigation, a dialog (and
      the drawing's screen), a question over it, a history over a task, its question, and an image's export over all. */
   --app-z-sticky-1: 1;

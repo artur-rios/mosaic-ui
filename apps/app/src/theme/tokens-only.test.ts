@@ -14,7 +14,6 @@ import { appStylesheets, appVariables, tokens } from './testing/tokens';
 
 /** The stylesheets not moved to Bifrost yet: no rule reads them but the one on the variables' names. */
 const PENDING_FILES: string[] = [
-  'shell.css',
   'dialogs.css',
   'account.css',
   'notes.css',

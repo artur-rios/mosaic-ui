@@ -33,11 +33,7 @@
   color: var(--bf-muted);
 }
 
-/* The calendar (UC-40): wider than the other screens, its toolbar above the month, week, day or agenda. */
-.shell-main:has(.calendar) {
-  max-width: 72rem;
-}
-
+/* The calendar (UC-40): its toolbar above the month, week, day or agenda. */
 .calendar h1 {
   margin-bottom: 0.5rem;
 }

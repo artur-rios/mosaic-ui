@@ -1,6 +1,7 @@
 /* A question the app needs answered before it goes on, such as signing out with changes not uploaded (UC-06). */
 .shell-dialog {
   position: fixed;
+  z-index: var(--app-z-dialog);
   inset: auto 1rem 1rem;
   max-width: 28rem;
   margin: 0 auto;

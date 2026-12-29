@@ -1,42 +1,492 @@
+/*
+ * The shell around every screen. Its header is one element with one list of links, and takes three forms by the window's
+ * width: under 600 px a strip at the top, its links a bar at the window's bottom; from 600 px a rail on the ground, each
+ * icon above its word; from 1024 px a sidebar, each word beside its icon. The screen and the notices above it are the
+ * content: the whole window on a phone, a panel that floats on the ground beside the rail or the sidebar.
+ */
 .shell {
-  min-height: 100vh;
-  display: flex;
-  flex-direction: column;
+  min-height: 100dvh;
 }
 
 .shell-header {
   display: flex;
+  gap: var(--bf-space-8);
+}
+
+/* What leads somewhere: the app's name, each link and the way out, a button that is drawn as they are. The border keeps
+   the fill a little smaller than the target. */
+.shell-title,
+.shell-notes,
+.shell-projects,
+.shell-trash,
+.shell-settings,
+.shell-account,
+.shell-sign-in,
+.shell-sign-out {
+  position: relative;
+  display: flex;
+  flex: none;
   align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  padding: 0.75rem 1rem;
-  padding-top: max(0.75rem, env(safe-area-inset-top));
-  background: var(--app-card);
-  border-bottom: 1px solid var(--bf-border);
+  min-width: var(--bf-size-min-target);
+  min-height: var(--bf-size-min-target);
+  padding: 0 var(--bf-space-12);
+  gap: var(--bf-space-12);
+  color: var(--bf-muted);
+  background: transparent;
+  background-clip: padding-box;
+  border: 1px solid transparent;
+  border-radius: var(--bf-radius-field);
+  font: var(--bf-type-body-strong-weight) var(--bf-type-body-strong-size) / var(--bf-type-body-strong-height)
+    var(--bf-font-sans);
+  letter-spacing: var(--bf-type-body-strong-tracking);
+  text-decoration: none;
+  transition: background-color var(--bf-motion-fast) var(--bf-ease);
 }
 
 .shell-title {
-  font-weight: 700;
-  text-decoration: none;
-  color: inherit;
+  gap: var(--bf-space-8);
+  color: var(--bf-text);
+  font: var(--bf-type-title-weight) var(--bf-type-title-size) / var(--bf-type-title-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-title-tracking);
 }
 
-.shell-sign-in,
-.shell-notes {
-  margin-left: auto;
+.shell-header :is(a, button):hover:not(:disabled) {
+  color: var(--bf-text);
+  background-color: var(--bf-hover);
+}
+
+.shell-header [aria-current='page'],
+.shell-header [aria-current='page']:hover {
+  color: var(--bf-text);
+  background-color: var(--bf-container);
+}
+
+/* The current place has a mark beside its tone, which alone is close to what is around it. */
+.shell-header [aria-current='page']::before {
+  content: '';
+  position: absolute;
+  background: var(--bf-accent);
+  border-radius: var(--bf-radius-pill);
+}
+
+/* The bar and the rail scroll, which would cut a ring drawn outside. */
+.shell-header :is(a, button):focus-visible {
+  outline-offset: calc(-1 * var(--bf-size-focus-ring));
+}
+
+.shell-logo {
+  flex: none;
+}
+
+.shell-link-icon {
+  flex: none;
+  width: var(--bf-space-24);
+  height: var(--bf-space-24);
+}
+
+.shell-title-text,
+.shell-link-label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .shell-theme {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: var(--bf-space-8);
+  color: var(--bf-muted);
+  font: var(--bf-type-small-weight) var(--bf-type-small-size) / var(--bf-type-small-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-small-tracking);
+}
+
+.shell-theme select {
+  min-width: var(--bf-size-min-target);
+  min-height: var(--bf-size-min-target);
+}
+
+/* A phone: the strip and the bar. */
+@media (width < 600px) {
+  .shell {
+    padding-bottom: calc(var(--app-bar) + env(safe-area-inset-bottom));
+  }
+
+  .shell:has(.shell-nav-single) {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  /* What the keyboard moves to is brought above the bar, not under it. */
+  :root:has(.shell-nav:not(.shell-nav-single)) {
+    scroll-padding-bottom: calc(var(--app-bar) + env(safe-area-inset-bottom));
+  }
+
+  .shell-header {
+    flex-wrap: wrap;
+    align-items: center;
+    padding: calc(var(--bf-space-4) + env(safe-area-inset-top)) var(--bf-size-page-inset-compact) var(--bf-space-4);
+    background: var(--bf-background);
+    border-bottom: 1px solid var(--bf-border);
+  }
+
+  /* The logo stands at the page's inset, and the fill of the current place around it. */
+  .shell-title {
+    margin-right: auto;
+    margin-left: calc(-1 * var(--bf-space-8));
+    padding: 0 var(--bf-space-8);
+  }
+
+  .shell-nav {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: var(--app-z-nav);
+    display: flex;
+    height: calc(var(--app-bar) + env(safe-area-inset-bottom));
+    padding-bottom: env(safe-area-inset-bottom);
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+    background: var(--bf-background);
+    border-top: 1px solid var(--bf-border);
+  }
+
+  .shell-nav > * {
+    flex: 1 0 auto;
+    flex-direction: column;
+    justify-content: center;
+    max-width: calc(2 * var(--app-rail));
+    padding: 0 var(--bf-space-4);
+    gap: 0;
+    font: var(--bf-type-nav-label-weight) var(--bf-type-nav-label-size) / var(--bf-type-nav-label-height)
+      var(--bf-font-sans);
+    letter-spacing: var(--bf-type-nav-label-tracking);
+  }
+
+  .shell-header [aria-current='page']::before {
+    bottom: 0;
+    left: calc(50% - var(--bf-space-12));
+    width: var(--bf-space-24);
+    height: var(--bf-space-4);
+  }
+
+  /* One link is no choice of places: it stands in the strip. */
+  .shell-nav-single {
+    position: static;
+    height: auto;
+    padding-bottom: 0;
+    overflow: visible;
+    border-top: 0;
+  }
+
+  .shell-nav-single > * {
+    flex-direction: row;
+    padding: 0 var(--bf-space-8);
+    gap: var(--bf-space-8);
+    font: var(--bf-type-body-strong-weight) var(--bf-type-body-strong-size) / var(--bf-type-body-strong-height)
+      var(--bf-font-sans);
+    letter-spacing: var(--bf-type-body-strong-tracking);
+  }
+}
+
+/* Read by assistive technology and not seen, where the logo or the choice itself says it: base.css's
+   `.visually-hidden`, by width. */
+@media (width < 600px) {
+  .shell-theme-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+@media (600px <= width < 1024px) {
+  .shell-title-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+/* The rail or the sidebar on the ground, and the content's panel. */
+@media (width >= 600px) {
+  body:has(.shell) {
+    background: var(--bf-ground);
+  }
+
+  .shell {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: var(--bf-size-panel-gap);
+    padding-right: calc(var(--bf-size-panel-gap) + env(safe-area-inset-right));
+    padding-left: env(safe-area-inset-left);
+  }
+
+  .shell-header {
+    position: sticky;
+    top: 0;
+    flex-direction: column;
+    align-self: start;
+    height: 100dvh;
+    padding-top: calc(var(--bf-space-16) + env(safe-area-inset-top));
+    padding-bottom: calc(var(--bf-space-16) + env(safe-area-inset-bottom));
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+
+  .shell-nav {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    gap: var(--bf-space-4);
+  }
+
+  .shell-header [aria-current='page']::before {
+    top: calc(50% - var(--bf-space-12));
+    left: 0;
+    width: var(--bf-space-4);
+    height: var(--bf-space-24);
+  }
+
+  .shell-theme {
+    flex: none;
+    margin-top: auto;
+  }
+
+  .shell-content {
+    min-height: calc(100dvh - 2 * var(--bf-size-panel-gap) - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    margin-top: calc(var(--bf-size-panel-gap) + env(safe-area-inset-top));
+    margin-bottom: calc(var(--bf-size-panel-gap) + env(safe-area-inset-bottom));
+    background: var(--bf-background);
+    border: 1px solid var(--bf-border);
+    border-radius: var(--bf-radius-card);
+  }
+}
+
+@media (600px <= width < 1024px) {
+  .shell-header {
+    width: var(--app-rail);
+    padding-right: var(--bf-space-4);
+    padding-left: var(--bf-space-4);
+  }
+
+  .shell-title {
+    justify-content: center;
+  }
+
+  .shell-nav > * {
+    flex-direction: column;
+    justify-content: center;
+    padding: var(--bf-space-4);
+    gap: var(--bf-space-4);
+    font: var(--bf-type-nav-label-weight) var(--bf-type-nav-label-size) / var(--bf-type-nav-label-height)
+      var(--bf-font-sans);
+    letter-spacing: var(--bf-type-nav-label-tracking);
+  }
+
+  /* A long word has two lines, and is cut after them. */
+  .shell-link-label {
+    display: -webkit-box;
+    overflow-wrap: anywhere;
+    text-align: center;
+    white-space: normal;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+
+  .shell-theme {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--bf-space-4);
+    text-align: center;
+  }
+
+  .shell-theme select {
+    width: 100%;
+    padding-right: 0;
+    padding-left: var(--bf-space-4);
+    font: var(--bf-type-small-weight) var(--bf-type-small-size) / var(--bf-type-small-height) var(--bf-font-sans);
+    letter-spacing: var(--bf-type-small-tracking);
+  }
+}
+
+@media (width >= 1024px) {
+  .shell-header {
+    width: var(--bf-size-sidebar);
+    padding-right: var(--bf-space-12);
+    padding-left: var(--bf-space-12);
+  }
+
+  /* The word starts where the links' icons do. */
+  .shell-theme {
+    justify-content: space-between;
+    padding-left: var(--bf-space-12);
+  }
+}
+
+/* The screen: a column that starts at the page's inset. */
+.shell-main {
+  width: 100%;
+  max-width: calc(var(--bf-size-reading-max) + 2 * var(--bf-size-page-inset-compact));
+  padding: var(--bf-size-page-inset-compact);
+}
+
+@media (width >= 600px) {
+  .shell-main {
+    max-width: calc(var(--bf-size-reading-max) + 2 * var(--bf-size-page-inset-medium));
+    padding: var(--bf-size-page-inset-medium);
+  }
+}
+
+@media (width >= 1024px) {
+  .shell-main {
+    max-width: calc(var(--bf-size-reading-max) + 2 * var(--bf-size-page-inset-expanded));
+    padding: var(--bf-size-page-inset-expanded);
+  }
+}
+
+/* The screens that need the panel's whole width. */
+.shell-main:has(.calendar) {
+  max-width: none;
+}
+
+/* The notices above the screen, at its inset: a banner each, and the sync line. */
+.shell-notice,
+.update-notice,
+.sync-status {
+  max-width: var(--bf-size-reading-max);
+  margin: var(--bf-space-8) var(--bf-size-page-inset-compact) 0;
+}
+
+@media (width >= 600px) {
+  .shell-notice,
+  .update-notice,
+  .sync-status {
+    margin: var(--bf-space-8) var(--bf-size-page-inset-medium) 0;
+  }
+}
+
+@media (width >= 1024px) {
+  .shell-notice,
+  .update-notice,
+  .sync-status {
+    margin: var(--bf-space-8) var(--bf-size-page-inset-expanded) 0;
+  }
+}
+
+.shell-notice,
+.update-notice,
+.vault-folder-alert,
+.vault-unreadable,
+.subscription-ended {
+  padding: var(--bf-space-12);
+  background: var(--app-card);
+  border: 1px solid var(--bf-border);
+  border-radius: var(--bf-radius-field);
+}
+
+/* Each is to be read, not told quietly as a status is; an error keeps its color. */
+.shell-notice:not([role='alert']),
+.moved-vault [role='status'],
+.update-notice p,
+.subscription-ended {
+  color: var(--bf-text);
+}
+
+/* What it says, and what to do about it at its end, or under it when they do not fit beside each other. */
+.shell-notice,
+.update-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--bf-space-8) var(--bf-space-16);
+}
+
+/* Several paragraphs, and a form at times. */
+.moved-vault {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.moved-vault :is(p:has(> button), [role='alertdialog']) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--bf-space-8);
+}
+
+.moved-vault [role='alertdialog'] > p {
+  flex-basis: 100%;
+}
+
+.moved-vault > button {
+  align-self: start;
+}
+
+.sync-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-height: var(--bf-size-control-small);
+  gap: var(--bf-space-8) var(--bf-space-12);
+  font: var(--bf-type-small-weight) var(--bf-type-small-size) / var(--bf-type-small-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-small-tracking);
+}
+
+.sync-status-headline {
   color: var(--bf-muted);
 }
 
-.shell-main {
-  flex: 1;
-  width: 100%;
-  max-width: 48rem;
-  margin: 0 auto;
-  padding: 1rem;
+.sync-status-failure,
+.sync-status-rejected {
+  color: var(--bf-error);
+  font: var(--bf-type-body-strong-weight) var(--bf-type-body-strong-size) / var(--bf-type-body-strong-height)
+    var(--bf-font-sans);
+  letter-spacing: var(--bf-type-body-strong-tracking);
+}
+
+.sync-status > :is(.vault-folder-alert, .vault-unreadable, .subscription-ended) {
+  flex: 1 0 100%;
+}
+
+.subscription-ended {
+  font: var(--bf-type-body-weight) var(--bf-type-body-size) / var(--bf-type-body-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-body-tracking);
+}
+
+.subscription-ended p:has(> a) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--bf-space-16);
+}
+
+.subscription-ended p + p {
+  margin-top: var(--bf-space-8);
+}
+
+:is(.moved-vault, .update-notice, .vault-folder-alert, .subscription-ended) p {
+  margin: 0;
+}
+
+.vault-unreadable ul {
+  margin: var(--bf-space-4) 0 0;
+  overflow-wrap: anywhere;
+}
+
+.vault-folder-alert button {
+  margin-top: var(--bf-space-8);
+}
+
+@media (pointer: coarse) {
+  :is(.shell-notice, .sync-status, .subscription-ended) a {
+    display: inline-flex;
+    align-items: center;
+    min-width: var(--bf-size-min-target);
+    min-height: var(--bf-size-min-target);
+  }
 }
