@@ -42,6 +42,15 @@ const markdownStyle = HighlightStyle.define([
   { tag: tags.processingInstruction, color: 'var(--bf-muted)' },
 ]);
 
+/**
+ * CodeMirror scrolls the caret into view itself and does not read the page's `scroll-padding-bottom`, which keeps what
+ * is scrolled to above the phone's bar (../theme/shell.css): it is told the same room.
+ */
+const aboveTheBar = EditorView.scrollMargins.of(() => {
+  const bottom = Number.parseFloat(window.getComputedStyle(document.documentElement).scrollPaddingBottom);
+  return bottom > 0 ? { bottom } : null;
+});
+
 /** The vault as the editor's links see it (UC-21): what `[[` suggests, what links lead to, and following one. */
 export interface NoteEditorLinks {
   /** The open note's path. */
@@ -292,6 +301,7 @@ export function NoteEditor({
           followLinks,
           autocompletion({ override: [wikiLinkCompletions], icons: false }),
           EditorView.lineWrapping,
+          aboveTheBar,
           EditorView.contentAttributes.of({ 'aria-label': label, id, spellcheck: 'true' }),
           modes.current.of(mode === 'live-preview' ? LIVE_PREVIEW : []),
           theming.current.of(diagramTheme.of(theme)),

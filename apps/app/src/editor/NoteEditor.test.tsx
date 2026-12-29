@@ -4,7 +4,7 @@ import { EditorView } from '@codemirror/view';
 import { forceParsing } from '@codemirror/language';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { LinkTargets } from '@mosaic/core';
 
@@ -501,5 +501,42 @@ describe('NoteEditor checklist lines and tasks (UC-37)', () => {
 
     // Assert
     expect(openTask).toHaveBeenCalledWith(ID);
+  });
+});
+
+describe("the editor and the phone's bar", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** What the editor keeps clear around the caret, the window keeping `scrollPaddingBottom` free at its bottom. */
+  function kept(scrollPaddingBottom: string) {
+    const style = window.getComputedStyle.bind(window);
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) =>
+      element === document.documentElement
+        ? ({ scrollPaddingBottom } as CSSStyleDeclaration)
+        : style(element, pseudo ?? undefined),
+    );
+    const { view } = show();
+    return view.state
+      .facet(EditorView.scrollMargins)
+      .map((margins) => margins(view))
+      .filter((margins) => margins !== null);
+  }
+
+  it('given a bar at the bottom of the window, when the caret is scrolled to, then it stays above the bar', () => {
+    // Act
+    const margins = kept('64px');
+
+    // Assert
+    expect(margins).toEqual([{ bottom: 64 }]);
+  });
+
+  it.each(['auto', '0px'])('given no bar (%s), when the caret is scrolled to, then nothing is kept clear', (none) => {
+    // Act
+    const margins = kept(none);
+
+    // Assert
+    expect(margins).toEqual([]);
   });
 });
