@@ -9,30 +9,51 @@ function priceText(offer: PlanOffer, period: BillingPeriod): string {
 /**
  * The plans with their storage, largest item and prices, monthly and yearly, in each currency they are sold in, US
  * dollars first (§4.9.1): a server's (UC-71 step 3) or the catalog's, on the public prices page (FR-BL-13). Sizes in
- * powers of 1024, as the app shows every size.
+ * powers of 1024, as the app shows every size. On a phone each plan is a card (the stylesheets'), its cells named by
+ * `data-label`: the roles are written out because elements laid out as something else than a table lose their own.
  */
 export function PlansTable({ plans, caption }: { plans: readonly PlanOffer[]; caption: string }) {
   return (
-    <table className="plans-table">
+    <table role="table" className="plans-table">
       <caption>{caption}</caption>
-      <thead>
-        <tr>
-          <th scope="col">Plan</th>
-          <th scope="col">Storage</th>
-          <th scope="col">Largest item</th>
-          <th scope="col">Monthly</th>
-          <th scope="col">Yearly</th>
+      <thead role="rowgroup">
+        <tr role="row">
+          <th role="columnheader" scope="col">
+            Plan
+          </th>
+          <th role="columnheader" scope="col">
+            Storage
+          </th>
+          <th role="columnheader" scope="col">
+            Largest item
+          </th>
+          <th role="columnheader" scope="col">
+            Monthly
+          </th>
+          <th role="columnheader" scope="col">
+            Yearly
+          </th>
         </tr>
       </thead>
-      <tbody>
+      <tbody role="rowgroup">
         {plans.map((offer) => {
           return (
-            <tr key={offer.plan}>
-              <th scope="row">{PLAN_LABELS[offer.plan]}</th>
-              <td>{formatByteSize(offer.storageBytes)}</td>
-              <td>{formatByteSize(offer.itemBytes)}</td>
-              <td>{priceText(offer, 'Monthly')}</td>
-              <td>{priceText(offer, 'Yearly')}</td>
+            <tr key={offer.plan} role="row">
+              <th role="rowheader" scope="row" data-label="Plan">
+                {PLAN_LABELS[offer.plan]}
+              </th>
+              <td role="cell" data-label="Storage">
+                {formatByteSize(offer.storageBytes)}
+              </td>
+              <td role="cell" data-label="Largest item">
+                {formatByteSize(offer.itemBytes)}
+              </td>
+              <td role="cell" data-label="Monthly">
+                {priceText(offer, 'Monthly')}
+              </td>
+              <td role="cell" data-label="Yearly">
+                {priceText(offer, 'Yearly')}
+              </td>
             </tr>
           );
         })}

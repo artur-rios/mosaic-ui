@@ -192,6 +192,7 @@ function Confirmation({
       {longerNow ? <p>To get the space now, change to {choiceText(preview.plan, 'Yearly')}.</p> : null}
       <button
         type="button"
+        className="button-primary"
         disabled={changing}
         onClick={() => {
           void confirmChange();

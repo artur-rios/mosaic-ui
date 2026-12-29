@@ -477,6 +477,16 @@ describe('PlansScreen', () => {
       expect(billing.confirmChange).toHaveBeenCalledOnce();
     });
 
+    it('given a change previewed, when shown, then confirming it is the main action and cancelling is not', () => {
+      // Act
+      billingWith(SUBSCRIPTION, { proposal: { plan: 'SyncPro', period: 'Yearly', preview: preview({}) } });
+
+      // Assert
+      expect(screen.getByRole('button', { name: 'Confirm' }).className).toBe('button-primary');
+      expect(screen.getByRole('button', { name: 'Cancel' }).className).toBe('');
+      expect(document.querySelectorAll('.button-primary')).toHaveLength(1);
+    });
+
     it('given yearly from monthly previewed, when shown, then it says the year is charged now less a credit', () => {
       // Act
       billingWith(

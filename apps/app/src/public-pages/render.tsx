@@ -39,6 +39,7 @@ function Document({ slug }: { slug: PublicPageSlug | ReturnPageSlug }) {
       <body>
         <header>
           <a href="/" className="brand">
+            <img src="/favicon.svg" alt="" aria-hidden="true" width="28" height="28" />
             Mosaic
           </a>
           <PublicPagesNav />

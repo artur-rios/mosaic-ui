@@ -55,6 +55,18 @@ describe('renderPublicPage', () => {
     },
   );
 
+  it('given a static page, when rendered, then its brand shows the logo, hidden from assistive technology', () => {
+    // Act
+    const brand = parse(renderPublicPage('features')).querySelector('header > a.brand');
+
+    // Assert
+    const logo = brand?.querySelector('img');
+    expect(logo?.getAttribute('src')).toBe('/favicon.svg');
+    expect(logo?.getAttribute('alt')).toBe('');
+    expect(logo?.getAttribute('aria-hidden')).toBe('true');
+    expect(brand?.textContent.trim()).toBe('Mosaic');
+  });
+
   it('given the prices page, when rendered, then it shows §4.9.1, monthly and yearly, in USD and BRL, by card, with no trial', () => {
     // Act
     const page = parse(renderPublicPage('prices'));
