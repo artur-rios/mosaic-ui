@@ -240,6 +240,27 @@ describe('the controls', () => {
     expect(drawn).toMatchObject({ background: 'var(--bf-accent)', color: 'var(--bf-on-accent)' });
   });
 
+  it('given a primary button that submits nothing, when drawn, then it is the submit button, and a destructive one still wins', () => {
+    // Arrange
+    // As light as an element: `.button-danger`, a class, wins over it.
+    const primary = 'button:where(.button-primary)';
+
+    // Act
+    const drawn = declared(primary);
+    const hovered = declared('button:where(.button-primary:hover:not(:disabled))');
+
+    // Assert
+    expect(drawn).toMatchObject({ background: 'var(--bf-accent)', color: 'var(--bf-on-accent)' });
+    expect(drawn).toEqual(declared("button:where([type='submit'])"));
+    expect(hovered).toEqual({ background: 'var(--app-accent-hover)' });
+    expect(hovered).toEqual(declared("button:where([type='submit']:hover:not(:disabled))"));
+    // The two weigh as much as a button at rest and under the pointer: the later ones win.
+    expect(lastRule(primary)).toBeGreaterThan(lastRule('button:where(:hover:not(:disabled))'));
+    expect(lastRule('button:where(:disabled)')).toBeGreaterThan(lastRule(primary));
+    // A bare class would weigh as much as the destructive one.
+    expect(lastRule('.button-primary')).toBe(-1);
+  });
+
   it('given a destructive button, when drawn, then it is filled with the error colour', () => {
     // Act
     const drawn = declared('.button-danger');

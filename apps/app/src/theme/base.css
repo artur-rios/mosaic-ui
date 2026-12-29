@@ -134,7 +134,8 @@ textarea:focus-visible {
   outline-offset: calc(-1 * var(--bf-size-focus-ring));
 }
 
-/* Buttons: pills, outlined unless what they do says otherwise. The one that submits a form is its primary one. */
+/* Buttons: pills, outlined unless what they do says otherwise. The one that submits a form is its primary one, and
+   so is a screen's, a step's or a dialog's one main action that submits nothing (`button-primary`). */
 button {
   min-height: var(--bf-size-control);
   padding: var(--bf-space-8) var(--bf-space-16);
@@ -154,13 +155,15 @@ button:where(:hover:not(:disabled)) {
   background: var(--bf-hover);
 }
 
-button:where([type='submit']) {
+button:where([type='submit']),
+button:where(.button-primary) {
   color: var(--bf-on-accent);
   background: var(--bf-accent);
   border-color: transparent;
 }
 
-button:where([type='submit']:hover:not(:disabled)) {
+button:where([type='submit']:hover:not(:disabled)),
+button:where(.button-primary:hover:not(:disabled)) {
   background: var(--app-accent-hover);
 }
 
@@ -169,7 +172,7 @@ button:where(:disabled) {
   opacity: 0.6;
 }
 
-/* What it does cannot be undone, or takes something away: over the submit button's fill. */
+/* What it does cannot be undone, or takes something away: over the primary button's fill. */
 .button-danger {
   color: var(--bf-on-error);
   background: var(--bf-error);
