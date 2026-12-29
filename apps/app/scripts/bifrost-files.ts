@@ -1,7 +1,7 @@
 // Bifrost's files, as npm installed them: the design system's variables, fonts and Mosaic's accent (the package
 // `bifrost-tokens`). The app's stylesheet imports them by name; the tests and the build's scripts ask here for where
 // they are, so that nothing else has to know the package.
-import { readdirSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 
@@ -19,4 +19,16 @@ export function bifrostFonts(): { name: string; path: string }[] {
     .filter((name) => name.endsWith('.woff2'))
     .sort()
     .map((name) => ({ name, path: join(folder, name) }));
+}
+
+/** The page's background in the theme, as `#rrggbb`, for where a page's head must name a color and cannot say `var()`. */
+export function bifrostBackground(theme: 'light' | 'dark'): string {
+  const block = theme === 'light' ? ':root' : ':root\\[data-theme="dark"\\]';
+  const found = new RegExp(`^${block}\\s*\\{[^}]*?--bf-background:\\s*(#[0-9a-f]{6});`, 'imu').exec(
+    readFileSync(bifrostFile('bifrost.css'), 'utf8'),
+  )?.[1];
+  if (found === undefined) {
+    throw new Error(`Bifrost's stylesheet has no background for the ${theme} theme.`);
+  }
+  return found;
 }

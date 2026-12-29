@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
-import { bifrostFile, bifrostFonts } from './bifrost-files';
+import { bifrostBackground, bifrostFile, bifrostFonts } from './bifrost-files';
 
 // The files of Bifrost, the design system the app's look is built on, as npm installed them.
 
@@ -33,5 +33,15 @@ describe('bifrostFonts', () => {
       'JetBrainsMono-Regular.woff2',
     ]);
     expect(fonts.every(({ path }) => existsSync(path))).toBe(true);
+  });
+});
+
+describe('bifrostBackground', () => {
+  it("given each theme, when its background is asked for, then it is the page's color in Bifrost's stylesheet", () => {
+    // Act
+    const backgrounds = [bifrostBackground('light'), bifrostBackground('dark')];
+
+    // Assert
+    expect(backgrounds).toEqual(['#ffffff', '#121212']);
   });
 });
