@@ -4,16 +4,13 @@
  * then the work, each card its title first. What repeats on a column, a card or a line is quiet everywhere.
  */
 
-/* The projects are a list of rows, as Today's. */
-.shell-main:has(> .projects) {
+/* The projects are a list of rows, as Today's, and a project's milestones a list too: both as wide as a list. */
+.shell-main:has(> :is(.projects, .milestones)) {
   max-width: none;
 }
 
 .projects {
   max-width: var(--bf-size-list-max);
-}
-
-.projects {
   display: flex;
   flex-direction: column;
   gap: var(--bf-space-16);
@@ -204,6 +201,10 @@
   min-width: 0;
 }
 
+.milestones {
+  max-width: var(--bf-size-list-max);
+}
+
 /* Nor does a button stand beside a form, narrower as it is: the room it leaves is its own. */
 :is(.board, .milestones) > .card {
   margin-right: max(0%, calc(100% - var(--bf-size-form-max) - 2 * var(--bf-space-16)));
@@ -218,6 +219,21 @@
 @media (width >= 600px) {
   :is(.board, .milestones) > .button-primary {
     margin-left: auto;
+  }
+}
+
+/* On a phone the rows of buttons stand closer, so that the first card is higher; what is not a button keeps its room. */
+@media (width < 600px) {
+  .board {
+    row-gap: var(--bf-space-8);
+  }
+
+  .board > .board-project {
+    margin-block: calc(-1 * var(--bf-space-4)) var(--bf-space-8);
+  }
+
+  .board > .card {
+    margin-block: var(--bf-space-8);
   }
 }
 
@@ -246,7 +262,7 @@
 /* New column goes on where the view's actions end: under them on a phone, and from there at the end of their line, whose
    length leaves it its room and none beside the buttons above. An open form takes the line. */
 .board > .view-bar + .button-small {
-  margin-top: calc(-1 * var(--bf-space-16));
+  margin-top: calc(-1 * var(--bf-space-8));
   margin-left: calc(-1 * var(--bf-space-12));
 }
 
@@ -298,7 +314,26 @@
   min-width: var(--bf-size-control-small);
 }
 
+/* What repeats on every column, and what changes the view, is quieter than the titles, as the notes' rows. */
+.board-column-actions > .button-quiet,
+.board > .view-bar + .button-quiet {
+  color: var(--bf-muted);
+}
+
+.board-column-actions > .button-quiet:hover,
+.board-column-actions > .button-quiet:focus-visible,
+.board > .view-bar + .button-quiet:hover,
+.board > .view-bar + .button-quiet:focus-visible {
+  color: var(--bf-text);
+}
+
+/* The board cuts what is past its edge: the ring of its first and last buttons is drawn inside them. */
+.board-column-actions > button:focus-visible {
+  outline-offset: calc(-1 * var(--bf-size-focus-ring));
+}
+
 .board-column-actions > [aria-expanded='true'] {
+  color: var(--bf-text);
   background: var(--bf-container);
 }
 
@@ -328,11 +363,12 @@
   max-width: var(--bf-size-list-max);
 }
 
-/* A project's board (UC-28 step 4): its columns side by side, first to last. */
+/* A project's board (UC-28 step 4): its columns side by side, first to last, none narrower than its four actions on a line
+   of a finger's targets; where they do not all fit, they scroll in it. */
 .board-columns {
   display: grid;
   grid-auto-flow: column;
-  grid-auto-columns: minmax(12rem, 1fr);
+  grid-auto-columns: minmax(16.5rem, 1fr);
   gap: var(--bf-space-12);
   padding: 0;
   overflow-x: auto;
@@ -507,8 +543,11 @@
   margin-block: calc(-1 * var(--bf-space-4));
 }
 
+/* After the facts, at the end of their line and at the same place on every card; the links, a line of their own, follow. */
 .task-card-today {
-  margin-right: calc(-1 * var(--bf-space-8));
+  order: 1;
+  margin-right: calc(-1 * var(--bf-space-12));
+  margin-left: auto;
 }
 
 /* The words of the action start where the facts do. */
@@ -540,6 +579,7 @@
 }
 
 .task-card > .task-card-links {
+  order: 2;
   flex: 1 0 100%;
   margin-bottom: calc(-1 * var(--bf-space-8));
 }
@@ -660,7 +700,9 @@
   overflow-wrap: anywhere;
 }
 
+/* Over the target around a box, which reaches the line under it on a phone. */
 .task-subtasks button {
+  position: relative;
   min-width: var(--bf-size-control-small);
 }
 

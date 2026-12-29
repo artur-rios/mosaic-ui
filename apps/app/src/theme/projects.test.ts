@@ -48,6 +48,26 @@ describe('the board', () => {
     expect(column['scroll-snap-align']).toBe('start');
   });
 
+  it('given a narrow window, when the board is drawn, then a column holds its four actions on one line', () => {
+    // Act
+    const wide = declared('.board-columns');
+    const phone = declared('.board-columns', PHONE);
+
+    // Assert
+    expect(wide['grid-auto-columns']).toBe('minmax(16.5rem, 1fr)');
+    expect(phone['grid-auto-columns']).toBe('calc(100% - var(--bf-space-24))');
+  });
+
+  it('given a phone, when the rows of buttons above the board are drawn, then they stand closer', () => {
+    // Act
+    const wide = declared('.board');
+    const phone = declared('.board', PHONE);
+
+    // Assert
+    expect(wide.gap).toBe('var(--bf-space-16) var(--bf-space-8)');
+    expect(phone['row-gap']).toBe('var(--bf-space-8)');
+  });
+
   it('given a column, when drawn, then it is a card, by its own class and whatever holds it', () => {
     // Act
     const column = declared('.board-column');
@@ -75,7 +95,50 @@ describe('the board', () => {
   });
 });
 
+describe('the actions that repeat above the board and on its columns', () => {
+  it.each(['.board-column-actions > .button-quiet', '.board > .view-bar + .button-quiet'])(
+    'given a quiet action, when drawn, then it is muted, and a text under the pointer or in focus: %s',
+    (button) => {
+      // Act
+      const drawn = declared(button);
+      const hovered = declared(`${button}:hover`);
+      const focused = declared(`${button}:focus-visible`);
+
+      // Assert
+      expect(drawn.color).toBe('var(--bf-muted)');
+      expect(hovered.color).toBe('var(--bf-text)');
+      expect(focused.color).toBe('var(--bf-text)');
+    },
+  );
+
+  it("given an action at the board's end, when it is in focus, then its ring is inside it, where nothing cuts it", () => {
+    // Act
+    const focused = declared('.board-column-actions > button:focus-visible');
+
+    // Assert
+    expect(focused['outline-offset']).toBe('calc(-1 * var(--bf-size-focus-ring))');
+  });
+});
+
 describe('what is pressed on a board, a card and a checklist', () => {
+  it("given a line of the checklist, when a finger presses its buttons, then the box's target is under them", () => {
+    // Act
+    const button = declared('.task-subtasks button');
+
+    // Assert
+    expect(button.position).toBe('relative');
+  });
+
+  it("given a card's facts, when its action for today is drawn, then it stands after them, at the line's end", () => {
+    // Act
+    const today = declared('.task-card-today');
+    const links = declared('.task-card > .task-card-links');
+
+    // Assert
+    expect(today).toMatchObject({ order: '1', 'margin-left': 'auto' });
+    expect(links.order).toBe('2');
+  });
+
   it.each(['.board-column-actions > button', '.task-subtasks button'])(
     'given a button of one sign, when drawn, then it is as wide as it is high, for a mouse and for a finger: %s',
     (button) => {
@@ -112,6 +175,23 @@ describe('what is pressed on a board, a card and a checklist', () => {
 
       // Assert
       expect(finger['min-height']).toBe('var(--bf-size-min-target)');
+    },
+  );
+});
+
+describe('the lists', () => {
+  it.each(['.projects', '.milestones'])(
+    "given a list of the projects', when drawn, then it is a list's width: %s",
+    (list) => {
+      // Act
+      const drawn = declared(list);
+      const main = PROJECTS.filter(({ selector }) => selector.startsWith('.shell-main:has('));
+
+      // Assert
+      expect(drawn['max-width']).toBe('var(--bf-size-list-max)');
+      expect(main.map(({ selector, declarations }) => [selector, Object.fromEntries(declarations)])).toEqual([
+        ['.shell-main:has(> :is(.projects, .milestones))', { 'max-width': 'none' }],
+      ]);
     },
   );
 });
