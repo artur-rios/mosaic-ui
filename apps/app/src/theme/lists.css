@@ -1,0 +1,293 @@
+/*
+ * The Trash (UC-51, UC-52): each entry on its line, what it is and how long it stays under its name, Restore and Delete
+ * permanently at its end.
+ */
+.trash-list {
+  list-style: none;
+  padding: 0;
+}
+
+.trash-item {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.125rem 1rem;
+  align-items: center;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--mosaic-border);
+}
+
+.trash-name {
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.trash-kind,
+.trash-when {
+  grid-column: 1;
+  color: var(--mosaic-muted);
+}
+
+.trash-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  grid-column: 2;
+  grid-row: 1 / span 3;
+}
+
+/* The Today dashboard (UC-38): one section under another, each headed, the overdue marked in words and in bold. */
+.today {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  max-width: 48rem;
+}
+
+.today h1 {
+  margin-bottom: 0;
+}
+
+.today-date {
+  margin: 0;
+  color: var(--mosaic-muted);
+}
+
+.today-section {
+  background: var(--mosaic-surface);
+  border: 1px solid var(--mosaic-border);
+  border-radius: 0.5rem;
+  padding: 0.75rem 1rem;
+}
+
+.today-section h2 {
+  margin-top: 0;
+  font-size: 1.15rem;
+}
+
+.today-tasks,
+.today-notes-list ul,
+.drawings-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.today-task a {
+  display: flex;
+  flex-direction: column;
+  text-decoration: none;
+  color: inherit;
+}
+
+.today-task-title {
+  color: var(--mosaic-accent);
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+}
+
+.today-task-meta,
+.today-note-folder {
+  color: var(--mosaic-muted);
+  font-size: 0.9rem;
+}
+
+.today-task-overdue .today-task-meta {
+  font-weight: 700;
+  color: var(--mosaic-text);
+}
+
+/* A planned or suggested task (UC-39): its link, and beside it the action that removes it from today or adds it. */
+.today-task:has(.today-task-plan) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.today-task-plan {
+  flex: none;
+}
+
+/* Pomodoro (UC-45): Focus beside the heading, ▶ beside each task due or planned, the session's countdown. */
+.today-heading,
+.pomodoro-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.today-task:has(.focus-on) {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.today-task:has(.focus-on) > a {
+  flex: 1;
+}
+
+.focus-on {
+  flex: none;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+}
+
+.pomodoro {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  max-width: 48rem;
+}
+
+/* The Pomodoro settings (UC-49): the form of four fields, as narrow as the other settings. */
+.pomodoro-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  max-width: 32rem;
+}
+
+/* The focus history (UC-48): the period's controls, the range's two days, and a table per sum. */
+.focus-history {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  max-width: 48rem;
+}
+
+.focus-history-range {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.5rem 1rem;
+}
+
+.focus-history-range label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.focus-history-range [role='alert'] {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.focus-history-total {
+  margin: 0;
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+
+.focus-history-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.focus-history-table caption {
+  margin-bottom: 0.25rem;
+  font-weight: 700;
+  text-align: left;
+}
+
+.focus-history-table th,
+.focus-history-table td {
+  padding: 0.35rem 0.5rem;
+  border-bottom: 1px solid var(--mosaic-border);
+  text-align: left;
+}
+
+.focus-history-table thead th {
+  color: var(--mosaic-muted);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.focus-history-table tbody th {
+  font-weight: 400;
+}
+
+.focus-history-table td:nth-last-child(-n + 2),
+.focus-history-table thead th:nth-last-child(-n + 2) {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.pomodoro .today-task > span {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+
+.focus-panel p {
+  margin: 0.25rem 0;
+}
+
+.focus-left {
+  font-size: 1.75rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.focus-for,
+.focus-notifications-off {
+  color: var(--mosaic-muted);
+}
+
+.focus-question {
+  z-index: 20;
+}
+
+/* Pause or Resume, and Stop, on the session on (UC-46); starting or skipping what comes next (UC-47). */
+.focus-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.focus-actions button {
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+}
+
+.today-notes-list h3 {
+  font-size: 1rem;
+  margin: 0.75rem 0 0.25rem;
+}
+
+.today-note-folder {
+  margin-left: 0.5rem;
+}
+
+.today-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
+.today-device {
+  font-size: 0.9rem;
+  color: var(--mosaic-muted);
+}
+
+.today-device p {
+  margin: 0.25rem 0;
+}
+
+/* A milestone due on the dashboard (UC-65): its link, then its open issues, indented under it. */
+.today-milestone > a {
+  display: flex;
+  flex-direction: column;
+  text-decoration: none;
+  color: inherit;
+}
+
+.today-milestone .today-tasks {
+  margin: 0.375rem 0 0 1rem;
+}

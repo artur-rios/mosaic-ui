@@ -1,0 +1,42 @@
+.shell {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.shell-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.75rem 1rem;
+  padding-top: max(0.75rem, env(safe-area-inset-top));
+  background: var(--mosaic-surface);
+  border-bottom: 1px solid var(--mosaic-border);
+}
+
+.shell-title {
+  font-weight: 700;
+  text-decoration: none;
+  color: inherit;
+}
+
+.shell-sign-in,
+.shell-notes {
+  margin-left: auto;
+}
+
+.shell-theme {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--mosaic-muted);
+}
+
+.shell-main {
+  flex: 1;
+  width: 100%;
+  max-width: 48rem;
+  margin: 0 auto;
+  padding: 1rem;
+}

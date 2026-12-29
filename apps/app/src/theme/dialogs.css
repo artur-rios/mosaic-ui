@@ -1,0 +1,64 @@
+/* A question the app needs answered before it goes on, such as signing out with changes not uploaded (UC-06). */
+.shell-dialog {
+  position: fixed;
+  inset: auto 1rem 1rem;
+  max-width: 28rem;
+  margin: 0 auto;
+  padding: 1rem;
+  background: var(--mosaic-surface);
+  border: 1px solid var(--mosaic-border);
+  border-radius: 0.5rem;
+  box-shadow: 0 0.5rem 1.5rem rgb(0 0 0 / 25%);
+}
+
+.shell-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+/* Exporting a diagram or a drawing (UC-27): above the drawing's full-screen canvas too. */
+.image-export {
+  z-index: 30;
+}
+
+.image-export fieldset {
+  display: flex;
+  gap: 1rem;
+  margin: 0 0 1rem;
+  border: 0;
+  padding: 0;
+}
+
+.image-export legend {
+  margin-bottom: 0.5rem;
+}
+
+/* The history panel (UC-69): above a task's detail, scrolling when its list is long; its questions over it. */
+.history-panel {
+  inset: 1rem;
+  max-width: 36rem;
+  overflow-y: auto;
+  z-index: 26;
+}
+
+.history-panel .shell-dialog {
+  z-index: 27;
+}
+
+.history-entries {
+  padding-left: 1.25rem;
+}
+
+.history-entry {
+  margin-bottom: 0.75rem;
+}
+
+.history-entry p {
+  margin: 0.25rem 0;
+}
+
+.history-entry-id {
+  color: var(--mosaic-muted);
+  font-family: monospace;
+}
