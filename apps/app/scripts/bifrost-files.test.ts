@@ -44,4 +44,16 @@ describe('bifrostBackground', () => {
     // Assert
     expect(backgrounds).toEqual(['#ffffff', '#121212']);
   });
+
+  it('given a stylesheet with no background for a theme, when it is asked for, then it throws and names the theme', () => {
+    // Arrange
+    const css = ':root {\n  --bf-background: #ffffff;\n}\n:root[data-theme="dark"] {\n  --bf-text: #ffffff;\n}\n';
+
+    // Act
+    const ask = () => bifrostBackground('dark', css);
+
+    // Assert
+    expect(ask).toThrow('no background for the dark theme');
+    expect(bifrostBackground('light', css)).toBe('#ffffff');
+  });
 });

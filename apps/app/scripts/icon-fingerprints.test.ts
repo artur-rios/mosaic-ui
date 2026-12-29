@@ -163,7 +163,7 @@ describe("Android's launcher icon", () => {
 });
 
 describe("the desktop's icons", () => {
-  it("given tauri's configuration, when its icons are read, then each names a file that exists", () => {
+  it("given tauri's configuration, when its icons are read, then each names a file that exists, and there is no other", () => {
     // Act
     const configuration = JSON.parse(readFileSync(join(TAURI, 'tauri.conf.json'), 'utf8')) as {
       identifier: string;
@@ -173,6 +173,10 @@ describe("the desktop's icons", () => {
     // Assert
     expect(configuration.bundle.icon).toHaveLength(5);
     expect(configuration.bundle.icon.filter((icon) => !existsSync(join(TAURI, icon)))).toEqual([]);
+    // What else a generator of icons writes, nothing reads.
+    expect(filesUnder(join(TAURI, 'icons')).sort()).toEqual(
+      configuration.bundle.icon.map((icon) => icon.replace(/^icons\//u, '')).sort(),
+    );
     expect(configuration.identifier).toBe('com.arturrios.mosaic');
   });
 

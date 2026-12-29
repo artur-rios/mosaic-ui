@@ -144,8 +144,8 @@ export function renderMermaid(text: string, theme: Theme, palette: DiagramPalett
 }
 
 /**
- * Draws a diagram's text as an image file (UC-27, FR-DG-07): the SVG the note shows, in a theme's colors of
- * `palette`, on that theme's background, so the file reads the same wherever it is opened, and as inert as the note's. Answers why it
+ * Draws a diagram's text as an image file (UC-27, FR-DG-07): the SVG the note shows, in a theme's colors of `palette`, on
+ * that theme's background, so the file reads the same wherever it is opened, and as inert as the note's. Answers why it
  * cannot be drawn as renderMermaid does (AF-01: then nothing is exported).
  */
 export function renderMermaidImage(

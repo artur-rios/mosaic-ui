@@ -22,11 +22,12 @@ export function bifrostFonts(): { name: string; path: string }[] {
 }
 
 /** The page's background in the theme, as `#rrggbb`, for where a page's head must name a color and cannot say `var()`. */
-export function bifrostBackground(theme: 'light' | 'dark'): string {
+export function bifrostBackground(
+  theme: 'light' | 'dark',
+  css: string = readFileSync(bifrostFile('bifrost.css'), 'utf8'),
+): string {
   const block = theme === 'light' ? ':root' : ':root\\[data-theme="dark"\\]';
-  const found = new RegExp(`^${block}\\s*\\{[^}]*?--bf-background:\\s*(#[0-9a-f]{6});`, 'imu').exec(
-    readFileSync(bifrostFile('bifrost.css'), 'utf8'),
-  )?.[1];
+  const found = new RegExp(`^${block}\\s*\\{[^}]*?--bf-background:\\s*(#[0-9a-f]{6});`, 'imu').exec(css)?.[1];
   if (found === undefined) {
     throw new Error(`Bifrost's stylesheet has no background for the ${theme} theme.`);
   }

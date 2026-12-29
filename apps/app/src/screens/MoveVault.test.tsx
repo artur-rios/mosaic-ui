@@ -583,10 +583,7 @@ describe('the look of the move', () => {
 
     // Act
     await user.click(await screen.findByRole('button', { name: 'Go on with the move' }));
-    const start = screen.queryByRole('button', { name: 'Move the vault' });
-    if (start !== null) {
-      await user.click(start);
-    }
+    await user.click(await screen.findByRole('button', { name: 'Move the vault' }));
     await screen.findByRole('alert');
 
     // Assert

@@ -22,7 +22,7 @@ function headOf(html: string): HTMLHeadElement {
 }
 
 describe('WEB_MANIFEST', () => {
-  it('given the manifest, when read, then its name, start and scope are unchanged', () => {
+  it('given the manifest, when read, then its name, start and scope are unchanged, and it has no id', () => {
     // Assert
     expect(WEB_MANIFEST).toMatchObject({
       name: 'Mosaic',
@@ -32,6 +32,8 @@ describe('WEB_MANIFEST', () => {
       scope: '/',
       display: 'standalone',
     });
+    // Without one, an installed app is known by its start: an `id` added now would make it another app.
+    expect(WEB_MANIFEST).not.toHaveProperty('id');
   });
 
   it("given the manifest's colors, when compared with the logo's tile, then they are its color", () => {
