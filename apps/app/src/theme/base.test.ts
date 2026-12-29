@@ -150,6 +150,21 @@ describe('the controls', () => {
     expect(drawn.flatMap(({ declarations }) => declarations)).toContainEqual(['border-radius', radius]);
   });
 
+  it("given a file of the notes' tree, when its actions are drawn, then they are pills beside its name, which is not", () => {
+    // Arrange
+    const css = appStylesheets().find(({ file }) => file === 'src/theme/notes.css')?.css ?? '';
+
+    // Act
+    const actions = parseCss(css).filter(({ selector }) => selector === '.notes-tree .notes-entry-actions button');
+
+    // Assert
+    // The name's rule, `.notes-file button`, reaches the actions too.
+    expect(actions.flatMap(({ declarations }) => declarations)).toContainEqual([
+      'border-radius',
+      'var(--app-radius-control)',
+    ]);
+  });
+
   it("given a calendar's event, when drawn, then it keeps its duration's height and not a control's", () => {
     // Arrange
     const calendar = appStylesheets().find(({ file }) => file === 'src/theme/calendar.css')?.css ?? '';
