@@ -86,6 +86,15 @@ describe('a table view', () => {
     expect(table).toMatchObject({ 'border-collapse': 'separate', 'border-spacing': '0' });
   });
 
+  // The room the focus leaves for the first column is a title's: a long word in another field must not pass it.
+  it('given a long word in any field of words, when its column is drawn, then the word does not make it wider', () => {
+    // Act
+    const words = declared('.view-table td:is(.view-table-title, .view-table-words)');
+
+    // Assert
+    expect(words['overflow-wrap']).toBe('anywhere');
+  });
+
   it.each(['.view-table-menu', '.view-table-wrap > p:not(.visually-hidden)'])(
     'given a table scrolled sideways, when what stands around it is drawn, then it stays in sight: %s',
     (block) => {
@@ -194,8 +203,7 @@ describe('a roadmap', () => {
     // Assert
     expect(mouse['--roadmap-row']).toBe('var(--bf-size-control-small)');
     expect(finger['--roadmap-row']).toBe('var(--bf-size-min-target)');
-    // Its line is beside it, not in it.
-    expect(row).toMatchObject({ 'min-height': 'var(--roadmap-row)', 'box-sizing': 'content-box' });
+    expect(row['min-height']).toBe('var(--roadmap-row)');
   });
 
   // One day is 8 pixels in the months zoom, and 3 in the quarters: a bar is as wide as its dates.
@@ -229,6 +237,48 @@ describe('a roadmap', () => {
       'z-index': 'var(--app-z-sticky-2)',
       background: 'var(--bf-background)',
     });
+  });
+
+  it('given a timeline scrolled, when what is dragged is drawn, then it passes under the titles', () => {
+    // Act
+    const layers = GRIDS.filter(({ selector }) =>
+      /\.roadmap-(?:bar|end|point|marker|handle|preview|guide)(?![a-z])/u.test(selector),
+    ).flatMap(({ declarations }) => declarations.filter(([property]) => property === 'z-index'));
+
+    // Assert
+    expect(layers.length).toBeGreaterThan(2);
+    expect(layers.filter(([, layer]) => layer !== 'var(--app-z-sticky-1)')).toEqual([]);
+  });
+
+  // The today line is over the rows: a line of the row itself would show it in the titles' column.
+  it('given two rows, when the line between them is drawn, then the title that stays draws its own part', () => {
+    // Act
+    const row = declared('.roadmap-row + .roadmap-row');
+    const parts = declared('.roadmap-row + .roadmap-row > *');
+
+    // Assert
+    expect(row).toEqual({});
+    expect(parts['border-top']).toBe('1px solid var(--bf-border)');
+  });
+
+  it('given a window under 1024 px, when the undated items are drawn, then they are under the timeline', () => {
+    // Act
+    const wide = declared('.roadmap');
+    const narrow = declared('.roadmap', '(width < 1024px)');
+    const phone = declared('.roadmap', '(width < 600px)');
+
+    // Assert
+    expect(wide['grid-template-columns']).toBe('minmax(0, 1fr) minmax(10rem, 14rem)');
+    expect(narrow['grid-template-columns']).toBe('minmax(0, 1fr)');
+    expect(phone).toEqual({ '--roadmap-label': 'calc(3 * var(--bf-space-40))' });
+  });
+
+  it('given what is done, when its row is drawn, then its title is struck, however short its bar', () => {
+    // Act
+    const title = declared('.roadmap-row:has(> .roadmap-track > .done) > .roadmap-title');
+
+    // Assert
+    expect(title['text-decoration']).toBe('line-through');
   });
 
   it('given what is done, when drawn, then its text is not faded with it', () => {

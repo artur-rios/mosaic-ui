@@ -6,7 +6,7 @@
 
 /*
  * A roadmap (UC-68): its timeline, scrolling both ways, the titles kept at its left and the header at its top, beside the
- * undated items (below them on a phone). Only what is dragged takes every touch (touch-action: none): elsewhere a finger
+ * undated items (above them under 1024 px). Only what is dragged takes every touch (touch-action: none): elsewhere a finger
  * scrolls the timeline.
  */
 .roadmap {
@@ -39,10 +39,15 @@
   align-items: center;
 }
 
+@media (width < 1024px) {
+  .roadmap {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 @media (width < 600px) {
   .roadmap {
     --roadmap-label: calc(3 * var(--bf-space-40));
-    grid-template-columns: minmax(0, 1fr);
   }
 
   /* The zooms and Today on one line. */
@@ -80,13 +85,13 @@
   border-bottom: 1px solid var(--bf-border);
 }
 
-/* As high as its items' target, the line between two of them beside it. */
+/* As high as its items' target. The line between two rows is over that, and drawn by their parts, so that the title that
+   stays covers all that passes. */
 .roadmap-row {
-  box-sizing: content-box;
   min-height: var(--roadmap-row);
 }
 
-.roadmap-row + .roadmap-row {
+.roadmap-row + .roadmap-row > * {
   border-top: 1px solid var(--bf-border);
 }
 
@@ -297,7 +302,7 @@
 .roadmap-handle {
   position: absolute;
   top: calc(50% - var(--bf-space-12) / 2);
-  z-index: var(--app-z-sticky-2);
+  z-index: var(--app-z-sticky-1);
   width: var(--bf-space-8);
   height: var(--bf-space-12);
   margin-left: calc(-1 * var(--bf-space-20));
@@ -319,6 +324,8 @@
   background: var(--calendar-done);
 }
 
+/* The row's title says it too: a short bar shows no text, a milestone's marker has none. */
+.roadmap-row:has(> .roadmap-track > .done) > .roadmap-title,
 .roadmap-bar.done > .roadmap-bar-title,
 .roadmap-point.done + .roadmap-point-title {
   text-decoration: line-through;
@@ -501,13 +508,12 @@
 /* What is made of words may take more lines; a date, a number or a state stays on one. */
 .view-table td:is(.view-table-title, .view-table-words) {
   min-width: calc(2 * var(--bf-size-min-target));
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
   white-space: normal;
 }
 
 .view-table td.view-table-title {
   min-width: var(--view-table-title);
-  overflow-wrap: anywhere;
 }
 
 .view-table tbody > tr > th {
