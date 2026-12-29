@@ -13,7 +13,7 @@
   gap: 0.125rem 1rem;
   align-items: center;
   padding: 0.5rem 0;
-  border-bottom: 1px solid var(--mosaic-border);
+  border-bottom: 1px solid var(--bf-border);
 }
 
 .trash-name {
@@ -24,7 +24,7 @@
 .trash-kind,
 .trash-when {
   grid-column: 1;
-  color: var(--mosaic-muted);
+  color: var(--bf-muted);
 }
 
 .trash-actions {
@@ -50,12 +50,12 @@
 
 .today-date {
   margin: 0;
-  color: var(--mosaic-muted);
+  color: var(--bf-muted);
 }
 
 .today-section {
-  background: var(--mosaic-surface);
-  border: 1px solid var(--mosaic-border);
+  background: var(--app-card);
+  border: 1px solid var(--bf-border);
   border-radius: 0.5rem;
   padding: 0.75rem 1rem;
 }
@@ -84,20 +84,20 @@
 }
 
 .today-task-title {
-  color: var(--mosaic-accent);
+  color: var(--bf-accent);
   text-decoration: underline;
   overflow-wrap: anywhere;
 }
 
 .today-task-meta,
 .today-note-folder {
-  color: var(--mosaic-muted);
+  color: var(--bf-muted);
   font-size: 0.9rem;
 }
 
 .today-task-overdue .today-task-meta {
   font-weight: 700;
-  color: var(--mosaic-text);
+  color: var(--bf-text);
 }
 
 /* A planned or suggested task (UC-39): its link, and beside it the action that removes it from today or adds it. */
@@ -198,12 +198,12 @@
 .focus-history-table th,
 .focus-history-table td {
   padding: 0.35rem 0.5rem;
-  border-bottom: 1px solid var(--mosaic-border);
+  border-bottom: 1px solid var(--bf-border);
   text-align: left;
 }
 
 .focus-history-table thead th {
-  color: var(--mosaic-muted);
+  color: var(--bf-muted);
   font-size: 0.85rem;
   font-weight: 600;
 }
@@ -236,11 +236,11 @@
 
 .focus-for,
 .focus-notifications-off {
-  color: var(--mosaic-muted);
+  color: var(--bf-muted);
 }
 
 .focus-question {
-  z-index: 20;
+  z-index: var(--app-z-dialog);
 }
 
 /* Pause or Resume, and Stop, on the session on (UC-46); starting or skipping what comes next (UC-47). */
@@ -273,7 +273,7 @@
 
 .today-device {
   font-size: 0.9rem;
-  color: var(--mosaic-muted);
+  color: var(--bf-muted);
 }
 
 .today-device p {

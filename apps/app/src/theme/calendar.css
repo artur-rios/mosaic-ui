@@ -3,17 +3,17 @@
   inset: 1rem;
   max-width: 32rem;
   overflow-y: auto;
-  z-index: 20;
+  z-index: var(--app-z-dialog);
 }
 
 .event-question {
-  z-index: 25;
+  z-index: var(--app-z-question);
 }
 
 .event-reminders,
 .event-repeat {
   margin: 0.5rem 0;
-  border: 1px solid var(--mosaic-border);
+  border: 1px solid var(--bf-border);
   border-radius: 0.5rem;
 }
 
@@ -30,7 +30,7 @@
 
 .field-unit {
   margin-left: 0.35rem;
-  color: var(--mosaic-muted);
+  color: var(--bf-muted);
 }
 
 /* The calendar (UC-40): wider than the other screens, its toolbar above the month, week, day or agenda. */
@@ -64,20 +64,20 @@
 
 .calendar-views button[aria-pressed='true'],
 .calendar-steps button[aria-pressed='true'] {
-  border-color: var(--mosaic-accent);
+  border-color: var(--bf-accent);
   font-weight: 700;
 }
 
 .calendar-today .calendar-day-number {
-  background: var(--mosaic-accent);
-  color: var(--mosaic-surface);
+  background: var(--bf-accent);
+  color: var(--bf-on-accent);
   border-radius: 999px;
   padding: 0 0.4rem;
   font-weight: 700;
 }
 
 .calendar [data-date]:focus-visible {
-  outline: 2px solid var(--mosaic-accent);
+  outline: 2px solid var(--bf-accent);
   outline-offset: -2px;
 }
 
@@ -92,8 +92,8 @@
   padding: 0.1rem 0.35rem;
   border-left: 3px solid var(--calendar-entry-color);
   border-radius: 0.25rem;
-  background: color-mix(in srgb, var(--calendar-entry-color) 14%, var(--mosaic-surface));
-  color: var(--mosaic-text);
+  background: color-mix(in srgb, var(--calendar-entry-color) 14%, var(--bf-background));
+  color: var(--bf-text);
   font-size: 0.85rem;
   text-decoration: none;
   overflow: hidden;
@@ -137,7 +137,7 @@ button.calendar-entry {
 
 .calendar-entry-done {
   --calendar-entry-color: var(--calendar-done);
-  color: var(--mosaic-muted);
+  color: var(--bf-muted);
 }
 
 .calendar-entry-done .calendar-entry-title {
@@ -154,7 +154,7 @@ button.calendar-entry {
 .calendar-entry-time,
 .calendar-entry-project {
   flex: none;
-  color: var(--mosaic-muted);
+  color: var(--bf-muted);
   font-size: 0.8rem;
 }
 
@@ -187,12 +187,12 @@ button.calendar-entry {
   width: 100%;
   table-layout: fixed;
   border-collapse: collapse;
-  background: var(--mosaic-surface);
+  background: var(--app-card);
 }
 
 .calendar-month th {
   padding: 0.25rem;
-  color: var(--mosaic-muted);
+  color: var(--bf-muted);
   font-size: 0.85rem;
   font-weight: 600;
 }
@@ -201,11 +201,11 @@ button.calendar-entry {
   height: 7rem;
   padding: 0.25rem;
   vertical-align: top;
-  border: 1px solid var(--mosaic-border);
+  border: 1px solid var(--bf-border);
 }
 
 .calendar-day-outside .calendar-day-number {
-  color: var(--mosaic-muted);
+  color: var(--bf-muted);
 }
 
 .calendar-day-number {
@@ -229,12 +229,12 @@ button.calendar-entry {
   grid-template-columns: 3.5rem 1fr;
   max-height: 75vh;
   overflow-y: auto;
-  background: var(--mosaic-surface);
-  border: 1px solid var(--mosaic-border);
+  background: var(--app-card);
+  border: 1px solid var(--bf-border);
 }
 
 .calendar-axis {
-  color: var(--mosaic-muted);
+  color: var(--bf-muted);
   font-size: 0.75rem;
   text-align: right;
 }
@@ -245,8 +245,8 @@ button.calendar-entry {
 .calendar-column-head,
 .calendar-column .calendar-all-day {
   position: sticky;
-  z-index: 1;
-  background: var(--mosaic-surface);
+  z-index: var(--app-z-sticky-1);
+  background: var(--app-card);
 }
 
 .calendar-axis-head,
@@ -266,7 +266,7 @@ button.calendar-entry {
 .calendar-axis-all-day {
   height: calc(var(--calendar-all-day-rows) * var(--calendar-all-day-row) + 0.5rem);
   padding-right: 0.35rem;
-  border-bottom: 1px solid var(--mosaic-border);
+  border-bottom: 1px solid var(--bf-border);
 }
 
 .calendar-axis-hours {
@@ -288,7 +288,7 @@ button.calendar-entry {
 
 .calendar-column {
   min-width: 0;
-  border-left: 1px solid var(--mosaic-border);
+  border-left: 1px solid var(--bf-border);
 }
 
 .calendar-column-head {
@@ -303,7 +303,7 @@ button.calendar-entry {
 .calendar-column .calendar-all-day {
   height: calc(var(--calendar-all-day-rows) * var(--calendar-all-day-row) + 0.5rem);
   padding: 0.25rem;
-  border-bottom: 1px solid var(--mosaic-border);
+  border-bottom: 1px solid var(--bf-border);
 }
 
 .calendar-hours {
@@ -311,8 +311,8 @@ button.calendar-entry {
   height: calc(24 * var(--calendar-hour));
   background: repeating-linear-gradient(
     to bottom,
-    var(--mosaic-border) 0,
-    var(--mosaic-border) 1px,
+    var(--bf-border) 0,
+    var(--bf-border) 1px,
     transparent 1px,
     transparent var(--calendar-hour)
   );
@@ -336,8 +336,8 @@ button.calendar-entry {
 
 .calendar-agenda-day {
   padding: 0.5rem 0.75rem;
-  background: var(--mosaic-surface);
-  border: 1px solid var(--mosaic-border);
+  background: var(--app-card);
+  border: 1px solid var(--bf-border);
   border-radius: 0.5rem;
 }
 
@@ -347,7 +347,7 @@ button.calendar-entry {
 }
 
 .calendar-today-mark {
-  color: var(--mosaic-accent);
+  color: var(--bf-accent);
 }
 
 .calendar-agenda .calendar-entry-time {
@@ -386,18 +386,18 @@ button.calendar-entry {
 
 .calendar-subscription-color,
 .calendar-subscription-state {
-  color: var(--mosaic-muted);
+  color: var(--bf-muted);
 }
 
 .calendar-subscription-stale,
 .calendar-out-of-date {
-  color: var(--mosaic-text);
+  color: var(--bf-text);
   font-style: italic;
 }
 
 /* The question a removal asks (UC-44): over the subscribed calendars' dialog. */
 .calendar-subscription-question {
-  z-index: 25;
+  z-index: var(--app-z-question);
 }
 
 .calendar-subscription-remove {
@@ -406,8 +406,8 @@ button.calendar-entry {
 
 .calendar-subscriptions-notice {
   padding: 0.5rem 0.75rem;
-  border-left: 3px solid var(--mosaic-accent);
-  background: color-mix(in srgb, var(--mosaic-accent) 10%, var(--mosaic-surface));
+  border-left: 3px solid var(--bf-accent);
+  background: var(--bf-accent-tint);
 }
 
 .calendar-subscriptions fieldset {

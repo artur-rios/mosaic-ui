@@ -6,7 +6,7 @@
 }
 
 .account-details dt {
-  color: var(--mosaic-muted);
+  color: var(--bf-muted);
 }
 
 .account-details dd {
@@ -14,7 +14,7 @@
 }
 
 .account-stale {
-  color: var(--mosaic-muted);
+  color: var(--bf-muted);
 }
 
 /* The plans (UC-71), on the plans screen and the prices page: a table scrolled sideways on a narrow screen. */
@@ -26,7 +26,7 @@
 
 .plans-table caption {
   text-align: start;
-  color: var(--mosaic-muted);
+  color: var(--bf-muted);
 }
 
 .plans-table th,
@@ -45,7 +45,7 @@ nav[aria-label='Public pages'] {
 }
 
 .public-page-placeholder {
-  color: var(--mosaic-muted);
+  color: var(--bf-muted);
   font-style: italic;
 }
 

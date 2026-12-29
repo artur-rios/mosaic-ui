@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { CALENDAR_COLORS } from '@mosaic/core';
 import { describe, expect, it } from 'vitest';
 
 import { contrast, resolveColor, type ThemeName } from './testing/tokens';
@@ -15,6 +16,17 @@ const MARK = 3;
 /** The surfaces that hold a page's content, a card, a dialog or a fill, and the ground behind the panels. */
 const PANELS = ['--bf-background', '--bf-surface', '--bf-raised'];
 const SURFACES = [...PANELS, '--bf-container', '--bf-ground'];
+
+/** The app's own surfaces, each another of Bifrost's by theme. */
+const APP_SURFACES = ['--app-card', '--app-floating'];
+
+/** What a calendar's entry is marked with: the subscribed calendars' palette (UC-43, FR-CA-10) and the work items. */
+const CALENDAR_MARKS = [...CALENDAR_COLORS.map((color) => `--calendar-color-${color}`), '--calendar-work-item'];
+
+/** The fill of an entry in each color, which also marks Mosaic's events and what is done. */
+const ENTRY_FILLS = [...CALENDAR_MARKS, '--calendar-event', '--calendar-done'].map(
+  (color) => `color-mix(in srgb, var(${color}) 14%, var(--bf-background))`,
+);
 
 function on(surfaces: readonly string[], foreground: string, minimum: number, where: string): Pair[] {
   return surfaces.map((surface) => [foreground, surface, minimum, where]);
@@ -34,6 +46,16 @@ const PAIRS: Pair[] = [
   ['--bf-on-error', '--bf-error', TEXT, "the destructive button's text"],
   ...on(PANELS, '--bf-field-border', MARK, "a field's or an outlined control's edge"),
   ...on(SURFACES, '--bf-accent', MARK, 'the focus ring'),
+  ...on(APP_SURFACES, '--bf-text', TEXT, 'a text on a card or in a dialog'),
+  ...on(APP_SURFACES, '--bf-muted', TEXT, 'a quiet text on a card or in a dialog'),
+  ...on(APP_SURFACES, '--bf-accent', TEXT, 'a link on a card or in a dialog'),
+  ...on(APP_SURFACES, '--bf-error', TEXT, 'an error on a card or in a dialog'),
+  ['--bf-field-border', '--app-card', MARK, "a field's edge on a card"],
+  ['--bf-on-accent', '--app-accent-hover', TEXT, "the hovered primary button's text"],
+  ['--bf-text', '--bf-accent-tint', TEXT, "a selected text, or the subscriptions' notice"],
+  ...CALENDAR_MARKS.flatMap((color) => on(PANELS, color, MARK, "a calendar entry's mark")),
+  ...on(ENTRY_FILLS, '--bf-text', TEXT, "a calendar entry's text"),
+  ...on(ENTRY_FILLS, '--bf-muted', TEXT, "a calendar entry's time"),
 ];
 
 /** The pairs under their minimum in the theme, a line each. */

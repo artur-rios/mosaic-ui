@@ -11,19 +11,16 @@
 @import './grids.css';
 @import './calendar.css';
 
-/* The app's colors, light and dark, chosen by the data-theme attribute that theme.ts sets on the document. */
+/*
+ * What the app adds to Bifrost's variables, light and dark. The theme is the data-theme attribute theme.ts sets on the
+ * document; until the script runs, it is the system's. The two dark blocks set the same values.
+ */
 :root {
-  --mosaic-background: #f5f1e8;
-  --mosaic-surface: #ffffff;
-  --mosaic-text: #1f2a44;
-  --mosaic-muted: #5b6478;
-  --mosaic-accent: #2f7f77;
-  --mosaic-border: #d9d2c3;
   /* The calendar's kinds of entry (UC-40), each in one color, said in words too: Mosaic's events (UC-41) in the
      accent, the work items in a second fixed color, done ones muted; a subscribed calendar (UC-43) in its own. */
-  --calendar-event: #2f7f77;
+  --calendar-event: var(--bf-accent);
   --calendar-work-item: #8a4fb0;
-  --calendar-done: #5b6478;
+  --calendar-done: var(--bf-muted);
   /* The subscribed calendars' palette (UC-43, FR-CA-10): each calendar takes one, by name; light and dark each stand
      out from the surface. */
   --calendar-color-blue: #2b6cb0;
@@ -34,25 +31,32 @@
   --calendar-color-pink: #b83280;
   --calendar-color-brown: #8b5e34;
   --calendar-color-indigo: #5a4fcf;
-  font-family:
-    system-ui,
-    -apple-system,
-    'Segoe UI',
-    Roboto,
-    sans-serif;
-  line-height: 1.5;
+  /* A card, and what floats (a dialog, a sheet, a menu): each theme takes another step of Bifrost's surfaces. */
+  --app-card: var(--bf-raised);
+  --app-floating: var(--bf-background);
+  /* What dims the app behind a dialog. */
+  --app-scrim: color-mix(in srgb, var(--bf-inverse) 50%, transparent);
+  /* The filled button under the pointer. */
+  --app-accent-hover: color-mix(in srgb, var(--bf-accent) 88%, var(--bf-text));
+  /* The navigation: the rail's width, and the bottom bar's height without the safe area. */
+  --app-rail: calc(var(--bf-size-min-target) + var(--bf-space-40));
+  --app-bar: calc(var(--bf-size-min-target) + var(--bf-space-16));
+  /* The layers, lowest first: parts that stay while the rest scrolls, what is dragged, the navigation, a dialog (and
+     the drawing's screen), a question over it, a history over a task, its question, and an image's export over all. */
+  --app-z-sticky-1: 1;
+  --app-z-sticky-2: 2;
+  --app-z-sticky-3: 3;
+  --app-z-drag: 10;
+  --app-z-nav: 15;
+  --app-z-dialog: 20;
+  --app-z-question: 25;
+  --app-z-history: 26;
+  --app-z-history-question: 27;
+  --app-z-export: 30;
 }
 
 :root[data-theme='dark'] {
-  --mosaic-background: #141a2a;
-  --mosaic-surface: #1f2a44;
-  --mosaic-text: #f5f1e8;
-  --mosaic-muted: #aab1c2;
-  --mosaic-accent: #6cc9bf;
-  --mosaic-border: #33405f;
-  --calendar-event: #6cc9bf;
   --calendar-work-item: #c9a2e6;
-  --calendar-done: #aab1c2;
   --calendar-color-blue: #7fb2f0;
   --calendar-color-green: #72c79a;
   --calendar-color-gold: #e8c15a;
@@ -61,4 +65,24 @@
   --calendar-color-pink: #f29ccf;
   --calendar-color-brown: #d1a77f;
   --calendar-color-indigo: #a9a3f5;
+  --app-card: var(--bf-surface);
+  --app-floating: var(--bf-surface);
+  --app-scrim: color-mix(in srgb, var(--bf-ground) 60%, transparent);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --calendar-work-item: #c9a2e6;
+    --calendar-color-blue: #7fb2f0;
+    --calendar-color-green: #72c79a;
+    --calendar-color-gold: #e8c15a;
+    --calendar-color-orange: #f2a066;
+    --calendar-color-red: #f28b8b;
+    --calendar-color-pink: #f29ccf;
+    --calendar-color-brown: #d1a77f;
+    --calendar-color-indigo: #a9a3f5;
+    --app-card: var(--bf-surface);
+    --app-floating: var(--bf-surface);
+    --app-scrim: color-mix(in srgb, var(--bf-ground) 60%, transparent);
+  }
 }

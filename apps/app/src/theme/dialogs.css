@@ -5,10 +5,10 @@
   max-width: 28rem;
   margin: 0 auto;
   padding: 1rem;
-  background: var(--mosaic-surface);
-  border: 1px solid var(--mosaic-border);
+  background: var(--app-floating);
+  border: 1px solid var(--bf-border);
   border-radius: 0.5rem;
-  box-shadow: 0 0.5rem 1.5rem rgb(0 0 0 / 25%);
+  box-shadow: var(--bf-shadow-2);
 }
 
 .shell-dialog-actions {
@@ -19,7 +19,7 @@
 
 /* Exporting a diagram or a drawing (UC-27): above the drawing's full-screen canvas too. */
 .image-export {
-  z-index: 30;
+  z-index: var(--app-z-export);
 }
 
 .image-export fieldset {
@@ -39,11 +39,11 @@
   inset: 1rem;
   max-width: 36rem;
   overflow-y: auto;
-  z-index: 26;
+  z-index: var(--app-z-history);
 }
 
 .history-panel .shell-dialog {
-  z-index: 27;
+  z-index: var(--app-z-history-question);
 }
 
 .history-entries {
@@ -59,6 +59,6 @@
 }
 
 .history-entry-id {
-  color: var(--mosaic-muted);
-  font-family: monospace;
+  color: var(--bf-muted);
+  font-family: var(--bf-font-mono);
 }

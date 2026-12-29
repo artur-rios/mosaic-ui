@@ -11,8 +11,8 @@
   gap: 1rem;
   padding: 0.75rem 1rem;
   padding-top: max(0.75rem, env(safe-area-inset-top));
-  background: var(--mosaic-surface);
-  border-bottom: 1px solid var(--mosaic-border);
+  background: var(--app-card);
+  border-bottom: 1px solid var(--bf-border);
 }
 
 .shell-title {
@@ -30,7 +30,7 @@
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  color: var(--mosaic-muted);
+  color: var(--bf-muted);
 }
 
 .shell-main {

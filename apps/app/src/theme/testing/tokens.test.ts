@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { parseCss } from './css';
 import { appStylesheets, appVariables, contrast, resolveColor, tokens } from './tokens';
 
 describe('tokens', () => {
@@ -28,6 +29,30 @@ describe('appVariables', () => {
     expect(light['--calendar-color-blue']).toBe('#2b6cb0');
     expect(dark['--calendar-color-blue']).toBe('#7fb2f0');
     expect(Object.keys(dark)).toEqual(Object.keys(light));
+  });
+
+  it("given the app's own variables, when read for dark, then the two dark blocks of theme.css set the same values", () => {
+    // Arrange
+    const css = appStylesheets().find(({ file }) => file === 'src/theme/theme.css')?.css ?? '';
+    const block = (media: string | null, selector: string) =>
+      parseCss(css).filter((rule) => rule.media === media && rule.selector === selector);
+
+    // Act
+    const chosen = block(null, ":root[data-theme='dark']");
+    const followed = block('(prefers-color-scheme: dark)', ":root:not([data-theme='light'])");
+
+    // Assert
+    expect(chosen).toHaveLength(1);
+    expect(followed.map(({ declarations }) => declarations)).toEqual(chosen.map(({ declarations }) => declarations));
+  });
+
+  it("given the app's z-index ladder, when read, then a dialog is above the navigation and a question above a dialog", () => {
+    // Act
+    const app = appVariables('light');
+    const layers = ['nav', 'dialog', 'question'].map((layer) => Number(app[`--app-z-${layer}`]));
+
+    // Assert
+    expect(layers).toEqual([15, 20, 25]);
   });
 });
 

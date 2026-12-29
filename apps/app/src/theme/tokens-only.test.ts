@@ -14,7 +14,6 @@ import { appStylesheets, appVariables, tokens } from './testing/tokens';
 
 /** The stylesheets not moved to Bifrost yet: no rule reads them but the one on the variables' names. */
 const PENDING_FILES: string[] = [
-  'theme.css',
   'base.css',
   'shell.css',
   'dialogs.css',
@@ -28,20 +27,7 @@ const PENDING_FILES: string[] = [
 ];
 
 /** The files that still use the old variables' names, by path under `apps/app`. */
-const PENDING_OLD_NAMES: string[] = [
-  'src/theme/theme.css',
-  'src/theme/base.css',
-  'src/theme/shell.css',
-  'src/theme/dialogs.css',
-  'src/theme/account.css',
-  'src/theme/notes.css',
-  'src/theme/lists.css',
-  'src/theme/projects.css',
-  'src/theme/grids.css',
-  'src/theme/calendar.css',
-  'src/theme/theme.test.ts',
-  'src/editor/NoteEditor.tsx',
-];
+const PENDING_OLD_NAMES: string[] = [];
 
 /** The app's folder, `apps/app`. */
 const APP = join(import.meta.dirname, '..', '..');

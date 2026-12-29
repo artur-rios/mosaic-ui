@@ -35,7 +35,7 @@
 }
 
 .notes-file button[aria-current='page'] {
-  color: var(--mosaic-accent);
+  color: var(--bf-accent);
   font-weight: 600;
 }
 
@@ -58,7 +58,7 @@
 }
 
 .notes-tree .notes-entry-actions button {
-  border: 1px solid var(--mosaic-border);
+  border: 1px solid var(--bf-field-border);
   background: none;
   font-size: 0.75rem;
   padding: 0 0.375rem;
@@ -91,8 +91,8 @@
 }
 
 .note-header button[aria-pressed='true'] {
-  background: var(--mosaic-accent);
-  color: var(--mosaic-surface);
+  background: var(--bf-accent);
+  color: var(--bf-on-accent);
 }
 
 /* The note's editor (UC-19): CodeMirror in the theme's colors, its toolbar above it. */
@@ -111,10 +111,15 @@
 .note-editor-text,
 .note-read {
   min-height: 20rem;
-  color: var(--mosaic-text);
-  background: var(--mosaic-surface);
-  border: 1px solid var(--mosaic-border);
+  color: var(--bf-text);
+  background: var(--bf-background);
+  border: 1px solid var(--bf-border);
   border-radius: 0.375rem;
+}
+
+/* The text is a field to write in; what is only read is not. */
+.note-editor-text {
+  border-color: var(--bf-field-border);
 }
 
 .note-read {
@@ -127,22 +132,29 @@
 }
 
 .note-editor-text .cm-editor.cm-focused {
-  outline: 2px solid var(--mosaic-accent);
+  outline: 2px solid var(--bf-accent);
 }
 
 .note-editor-text .cm-content {
   padding: 0.75rem;
   font: inherit;
-  caret-color: var(--mosaic-text);
+  caret-color: var(--bf-text);
 }
 
 .note-editor-text .cm-cursor {
-  border-left-color: var(--mosaic-text);
+  border-left-color: var(--bf-text);
 }
 
 .note-editor-text .cm-selectionBackground,
 .note-editor-text .cm-focused .cm-selectionBackground {
-  background: color-mix(in srgb, var(--mosaic-accent) 30%, transparent);
+  background: var(--bf-accent-tint);
+}
+
+/* What `[[` suggests (UC-21): CodeMirror draws the list light in both themes, under the theme's text. */
+.note-editor-text .cm-editor .cm-tooltip {
+  color: var(--bf-text);
+  background: var(--app-floating);
+  border-color: var(--bf-border);
 }
 
 /* Attaching a file (UC-23): a control like a button, the file input inside it hidden but reachable by keyboard. */
@@ -163,13 +175,13 @@
   display: inline-block;
   font-size: 0.875rem;
   padding: 0.25rem 0.5rem;
-  border: 1px solid var(--mosaic-border);
+  border: 1px solid var(--bf-field-border);
   border-radius: 0.375rem;
   cursor: pointer;
 }
 
 .note-attach label:focus-within {
-  outline: 2px solid var(--mosaic-accent);
+  outline: 2px solid var(--bf-accent);
 }
 
 /* Images and PDFs of the vault inside notes (UC-23 step 3), in live preview and read mode. */
@@ -187,7 +199,7 @@
 .note-embed-pdf {
   max-height: 40rem;
   overflow-y: auto;
-  border: 1px solid var(--mosaic-border);
+  border: 1px solid var(--bf-border);
   border-radius: 0.375rem;
 }
 
@@ -207,7 +219,7 @@
   height: auto;
   min-width: 4rem;
   min-height: 2rem;
-  border: 1px solid var(--mosaic-border);
+  border: 1px solid var(--bf-border);
   border-radius: 0.375rem;
   cursor: pointer;
 }
@@ -216,11 +228,11 @@
 .drawing-screen {
   position: fixed;
   inset: 0;
-  z-index: 20;
+  z-index: var(--app-z-dialog);
   display: flex;
   flex-direction: column;
-  background: var(--mosaic-background);
-  color: var(--mosaic-text);
+  background: var(--bf-background);
+  color: var(--bf-text);
 }
 
 .drawing-bar {
@@ -229,7 +241,7 @@
   align-items: center;
   gap: 0.25rem 1rem;
   padding: 0.5rem 1rem;
-  border-bottom: 1px solid var(--mosaic-border);
+  border-bottom: 1px solid var(--bf-border);
 }
 
 .drawing-bar h1 {
@@ -276,18 +288,18 @@
 /* An invalid diagram (AF-01): its error where the diagram would be, marked by its border and title, not color alone. */
 .note-diagram-error {
   padding: 0.5rem 0.75rem;
-  border: 1px dashed var(--mosaic-muted);
+  border: 1px dashed var(--bf-muted);
   border-radius: 0.375rem;
-  color: var(--mosaic-text);
+  color: var(--bf-text);
 }
 
 .note-diagram-error pre {
   margin: 0.25rem 0 0;
-  font-family: ui-monospace, monospace;
+  font-family: var(--bf-font-mono);
   font-size: 0.875em;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  color: var(--mosaic-muted);
+  color: var(--bf-muted);
 }
 
 /* Live preview (FR-NO-04): the formatting of the lines not being edited. */
@@ -323,45 +335,45 @@
 
 .cm-md-code,
 .note-read code {
-  font-family: ui-monospace, monospace;
-  background: var(--mosaic-background);
+  font-family: var(--bf-font-mono);
+  background: var(--app-card);
   border-radius: 0.25rem;
 }
 
 .cm-md-link {
-  color: var(--mosaic-accent);
+  color: var(--bf-accent);
   text-decoration: underline;
 }
 
 /* Links between notes (UC-21): a link to a note that does not exist is dashed and muted, never by color alone. */
 .cm-wikilink,
 .note-read .note-link {
-  color: var(--mosaic-accent);
+  color: var(--bf-accent);
   text-decoration: underline;
   cursor: pointer;
 }
 
 .cm-wikilink-missing,
 .note-read .note-link-missing {
-  color: var(--mosaic-muted);
+  color: var(--bf-muted);
   text-decoration-style: dashed;
 }
 
 .note-read .note-link:focus-visible {
-  outline: 2px solid var(--mosaic-accent);
+  outline: 2px solid var(--bf-accent);
   outline-offset: 2px;
 }
 
 /* A checklist line turned into a task (UC-37): its link opens the task. */
 .cm-task-link,
 .note-read .note-task-link {
-  color: var(--mosaic-accent);
+  color: var(--bf-accent);
   text-decoration: underline;
   cursor: pointer;
 }
 
 .note-read .note-task-link:focus-visible {
-  outline: 2px solid var(--mosaic-accent);
+  outline: 2px solid var(--bf-accent);
   outline-offset: 2px;
 }
 
@@ -377,8 +389,8 @@
 
 .cm-md-quote,
 .note-read blockquote {
-  color: var(--mosaic-muted);
-  border-left: 3px solid var(--mosaic-border);
+  color: var(--bf-muted);
+  border-left: 3px solid var(--bf-border);
   padding-left: 0.5rem;
 }
 
@@ -389,7 +401,7 @@
 .note-read pre {
   overflow-x: auto;
   padding: 0.5rem;
-  background: var(--mosaic-background);
+  background: var(--app-card);
 }
 
 .note-read table {
@@ -398,12 +410,12 @@
 
 .note-read th,
 .note-read td {
-  border: 1px solid var(--mosaic-border);
+  border: 1px solid var(--bf-border);
   padding: 0.25rem 0.5rem;
 }
 
 .note-image {
-  color: var(--mosaic-muted);
+  color: var(--bf-muted);
   font-style: italic;
 }
 
@@ -414,7 +426,7 @@
 .notes-path,
 .notes-saving {
   margin: 0.25rem 0;
-  color: var(--mosaic-muted);
+  color: var(--bf-muted);
   font-size: 0.875rem;
 }
 
@@ -440,7 +452,7 @@
 .notes-backlink-context {
   text-align: left;
   font-size: 0.875rem;
-  color: var(--mosaic-muted);
+  color: var(--bf-muted);
   background: none;
   border: none;
   padding: 0.125rem 0;
@@ -448,7 +460,7 @@
 }
 
 .notes-backlink-context mark {
-  color: var(--mosaic-text);
+  color: var(--bf-text);
   background: none;
   font-weight: 600;
 }
@@ -475,7 +487,7 @@
 
 .notes-search-notice {
   margin: 0.25rem 0;
-  color: var(--mosaic-muted);
+  color: var(--bf-muted);
   font-size: 0.875rem;
 }
 
@@ -491,14 +503,14 @@
   text-align: left;
   background: none;
   border: none;
-  border-bottom: 1px solid var(--mosaic-border);
+  border-bottom: 1px solid var(--bf-border);
   padding: 0.375rem 0;
   cursor: pointer;
   overflow-wrap: anywhere;
 }
 
 .search-result:focus-visible {
-  outline: 2px solid var(--mosaic-accent);
+  outline: 2px solid var(--bf-accent);
   outline-offset: 2px;
 }
 
@@ -509,11 +521,11 @@
 .search-result-context {
   display: block;
   font-size: 0.875rem;
-  color: var(--mosaic-muted);
+  color: var(--bf-muted);
 }
 
 .search-result mark {
-  color: var(--mosaic-text);
+  color: var(--bf-text);
   background: none;
   font-weight: 700;
   text-decoration: underline;
@@ -521,12 +533,12 @@
 
 /* Tags in read mode (UC-22): each searches the notes with it. */
 .note-read .note-tag {
-  color: var(--mosaic-accent);
+  color: var(--bf-accent);
   cursor: pointer;
 }
 
 .note-read .note-tag:focus-visible {
-  outline: 2px solid var(--mosaic-accent);
+  outline: 2px solid var(--bf-accent);
   outline-offset: 2px;
 }
 
@@ -545,7 +557,7 @@
 .notes-pin-mark {
   display: inline-flex;
   margin-left: 0.25rem;
-  color: var(--mosaic-accent);
+  color: var(--bf-accent);
   vertical-align: middle;
 }
 
@@ -558,9 +570,9 @@
   display: inline-flex;
   margin-left: 0.25rem;
   padding: 0 0.375rem;
-  border: 1px solid var(--mosaic-accent);
+  border: 1px solid var(--bf-accent);
   border-radius: 0.5rem;
-  color: var(--mosaic-accent);
+  color: var(--bf-accent);
   font-size: 0.75rem;
   vertical-align: middle;
 }
@@ -593,8 +605,8 @@
 }
 
 .notes-side-by-side-toggle button[aria-pressed='true'] {
-  border-color: var(--mosaic-accent);
-  color: var(--mosaic-accent);
+  border-color: var(--bf-accent);
+  color: var(--bf-accent);
   font-weight: 600;
 }
 
@@ -603,15 +615,15 @@
   width: 100%;
   min-height: 20rem;
   padding: 0.5rem;
-  border: 1px solid var(--mosaic-border);
-  background: var(--mosaic-surface);
-  color: var(--mosaic-text);
-  font-family: ui-monospace, monospace;
+  border: 1px solid var(--bf-field-border);
+  background: var(--bf-background);
+  color: var(--bf-text);
+  font-family: var(--bf-font-mono);
   resize: vertical;
 }
 
 .notes-copy-text:focus-visible {
-  outline: 2px solid var(--mosaic-accent);
+  outline: 2px solid var(--bf-accent);
 }
 
 @media (width < 60rem) {

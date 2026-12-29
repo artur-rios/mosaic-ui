@@ -35,11 +35,11 @@ const markdownStyle = HighlightStyle.define([
   { tag: tags.strong, fontWeight: '700' },
   { tag: tags.emphasis, fontStyle: 'italic' },
   { tag: tags.strikethrough, textDecoration: 'line-through' },
-  { tag: tags.link, color: 'var(--mosaic-accent)', textDecoration: 'underline' },
-  { tag: tags.url, color: 'var(--mosaic-muted)' },
-  { tag: tags.monospace, fontFamily: 'ui-monospace, monospace' },
-  { tag: tags.quote, color: 'var(--mosaic-muted)' },
-  { tag: tags.processingInstruction, color: 'var(--mosaic-muted)' },
+  { tag: tags.link, color: 'var(--bf-accent)', textDecoration: 'underline' },
+  { tag: tags.url, color: 'var(--bf-muted)' },
+  { tag: tags.monospace, fontFamily: 'var(--bf-font-mono)' },
+  { tag: tags.quote, color: 'var(--bf-muted)' },
+  { tag: tags.processingInstruction, color: 'var(--bf-muted)' },
 ]);
 
 /** The vault as the editor's links see it (UC-21): what `[[` suggests, what links lead to, and following one. */
