@@ -73,7 +73,7 @@ function CurrentPlan({ subscription, now }: { subscription: SubscriptionView; no
   if (subscription.source === 'Grant') {
     // A grant (UC-77): the server's owner gave it, so it never renews; it ends on its day, or never.
     return (
-      <p>
+      <p className="card plan-current">
         Your plan: {PLAN_LABELS[subscription.plan]}, granted by the server&apos;s owner.
         {endsAt === null || Number.isNaN(endsAt.getTime()) ? ' No end.' : ` Ends on ${endsAt.toLocaleDateString()}.`}
       </p>
@@ -83,14 +83,14 @@ function CurrentPlan({ subscription, now }: { subscription: SubscriptionView; no
   const known = endsAt !== null && !Number.isNaN(endsAt.getTime());
   if (subscription.status === 'Cancelled' && known && endsAt.getTime() <= now()) {
     return (
-      <p>
+      <p className="card plan-current">
         Your plan: {plan} (cancelled). The period paid ended on {endsAt.toLocaleDateString()}: the subscription ends
         shortly, once the payment is settled. Syncing goes on until then.
       </p>
     );
   }
   return (
-    <p>
+    <p className="card plan-current">
       Your plan: {plan} ({STATUS_TEXT[subscription.status]}).
       {!known || subscription.status === 'Unpaid'
         ? null
@@ -183,7 +183,7 @@ function Confirmation({
     subscription.period === 'Yearly' &&
     storageOf(offer, preview.plan) > storageOf(offer, subscription.plan);
   return (
-    <div role="group" aria-label="Confirm the change">
+    <div role="group" aria-label="Confirm the change" className="card">
       <p>Change to {choiceText(proposal.plan, proposal.period)}?</p>
       <p>
         {applies}
@@ -192,6 +192,7 @@ function Confirmation({
       {longerNow ? <p>To get the space now, change to {choiceText(preview.plan, 'Yearly')}.</p> : null}
       <button
         type="button"
+        className="button-primary"
         disabled={changing}
         onClick={() => {
           void confirmChange();
@@ -306,7 +307,7 @@ function ChangePlan({
       )}
       <ul className="subscribe-choices">
         {offer.plans.map(({ plan }) => (
-          <li key={plan}>
+          <li key={plan} className="card">
             {BILLING_PERIODS.filter((period) => plan !== subscription.plan || period !== subscription.period).map(
               (period) => (
                 <button
@@ -371,6 +372,7 @@ function ManageBilling({ subscription, billing }: { subscription: SubscriptionVi
       )}
       <button
         type="button"
+        className={unpaid ? 'button-primary' : undefined}
         disabled={opening}
         onClick={() => {
           void openPortal();
@@ -455,7 +457,7 @@ function Subscribe({
       )}
       <ul className="subscribe-choices">
         {offer.plans.map(({ plan }) => (
-          <li key={plan}>
+          <li key={plan} className="card">
             {BILLING_PERIODS.map((period) => (
               <button
                 key={period}
@@ -526,7 +528,11 @@ function PlansBody({
   switch (status.state) {
     case 'idle':
     case 'loading':
-      return <p role="status">Loading the plans…</p>;
+      return (
+        <p role="status" className="state-note">
+          Loading the plans…
+        </p>
+      );
     case 'loaded':
       return <Offer offer={status.offer} billing={billing} now={now} />;
     case 'failed':
@@ -569,7 +575,7 @@ export function PlansScreen({
   }, [load, loadBilling]);
 
   return (
-    <section aria-labelledby="plans-heading">
+    <section className="screen-steps" aria-labelledby="plans-heading">
       <h1 id="plans-heading">Plans</h1>
       <PlansBody
         billing={billing}

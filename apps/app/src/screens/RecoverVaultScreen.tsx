@@ -121,7 +121,7 @@ function EnterRecovery({
         and hyphens do not matter. It opens the vault on this device, and then a new passphrase replaces the one you
         forgot. The recovery key and the passphrase never leave this device.
       </p>
-      <p>
+      <p className="vault-warning">
         <strong>{WARNING}</strong>
       </p>
       {problem !== null && field === undefined ? (
@@ -180,7 +180,7 @@ export function RecoverVaultScreen({ store }: { store: StoreApi<VaultRecoverySta
   }, [reset]);
 
   return (
-    <section aria-labelledby="recover-vault-heading">
+    <section className="screen-steps screen-card" aria-labelledby="recover-vault-heading">
       <h1 id="recover-vault-heading">Recover your vault</h1>
       {status.state === 'recovered' ? (
         <>
@@ -191,7 +191,7 @@ export function RecoverVaultScreen({ store }: { store: StoreApi<VaultRecoverySta
             Keep your recovery key safe: it did not change, and it still opens the vault if you forget the passphrase
             again.
           </p>
-          <p>
+          <p className="vault-warning">
             <strong>{WARNING}</strong>
           </p>
           <p>

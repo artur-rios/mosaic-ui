@@ -1,0 +1,435 @@
+/*
+ * What every screen stands on: the page, the type, the controls, the forms and the messages, each drawn by its element or
+ * its role. A rule here weighs as little as it can (an element, or `:where()` around a condition), so that a screen's own
+ * class always wins over it, whatever the order. The one exception is the fields' focus, which must win over the ring that
+ * everything else draws: a screen that moves a field's ring names the field and its `:focus-visible` too.
+ */
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  color: var(--bf-text);
+  background: var(--bf-background);
+  font: var(--bf-type-body-weight) var(--bf-type-body-size) / var(--bf-type-body-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-body-tracking);
+}
+
+/* The type: a screen's title grows with the window, a section's and a part's stay. */
+h1,
+h2,
+h3 {
+  overflow-wrap: break-word;
+}
+
+h1 {
+  margin: 0 0 var(--bf-space-16);
+  font: var(--bf-type-headline-weight) var(--bf-type-headline-size) / var(--bf-type-headline-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-headline-tracking);
+}
+
+@media (width >= 600px) {
+  h1 {
+    font: var(--bf-type-display-weight) var(--bf-type-display-size-medium) / var(--bf-type-display-height-medium)
+      var(--bf-font-sans);
+    letter-spacing: var(--bf-type-display-tracking);
+  }
+}
+
+@media (width >= 1024px) {
+  h1 {
+    font: var(--bf-type-display-weight) var(--bf-type-display-size) / var(--bf-type-display-height) var(--bf-font-sans);
+    letter-spacing: var(--bf-type-display-tracking);
+  }
+}
+
+h2 {
+  margin: var(--bf-space-24) 0 var(--bf-space-8);
+  font: var(--bf-type-headline-weight) var(--bf-type-headline-size) / var(--bf-type-headline-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-headline-tracking);
+}
+
+h3 {
+  margin: var(--bf-space-16) 0 var(--bf-space-8);
+  font: var(--bf-type-title-weight) var(--bf-type-title-size) / var(--bf-type-title-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-title-tracking);
+}
+
+p {
+  margin: var(--bf-space-12) 0;
+}
+
+small {
+  font: var(--bf-type-small-weight) var(--bf-type-small-size) / var(--bf-type-small-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-small-tracking);
+}
+
+code,
+kbd,
+pre {
+  font: var(--bf-type-mono-weight) var(--bf-type-mono-size) / var(--bf-type-mono-height) var(--bf-font-mono);
+  letter-spacing: var(--bf-type-mono-tracking);
+}
+
+/* The browser underlines what leads somewhere; a tag of a note is an anchor that does not. */
+a {
+  color: var(--bf-accent);
+}
+
+/* Lists, terms and tables. */
+ul,
+ol {
+  margin: var(--bf-space-12) 0;
+  padding-left: var(--bf-space-24);
+}
+
+dl {
+  margin: var(--bf-space-12) 0;
+}
+
+dt {
+  color: var(--bf-muted);
+  font: var(--bf-type-small-weight) var(--bf-type-small-size) / var(--bf-type-small-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-small-tracking);
+}
+
+dd {
+  margin: 0 0 var(--bf-space-12);
+}
+
+table {
+  border-collapse: collapse;
+}
+
+th,
+td {
+  padding: var(--bf-space-8) var(--bf-space-12);
+  border-bottom: 1px solid var(--bf-border);
+  text-align: start;
+}
+
+:where(thead) th {
+  color: var(--bf-muted);
+  font: var(--bf-type-label-weight) var(--bf-type-label-size) / var(--bf-type-label-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-label-tracking);
+}
+
+:where(tbody) th {
+  font: var(--bf-type-body-strong-weight) var(--bf-type-body-strong-size) / var(--bf-type-body-strong-height)
+    var(--bf-font-sans);
+  letter-spacing: var(--bf-type-body-strong-tracking);
+}
+
+/* The keyboard's focus: a ring outside what has it, and on its own edge for a field, which has another right above it. */
+:focus-visible {
+  outline: var(--bf-focus-ring);
+  outline-offset: var(--bf-size-focus-offset);
+}
+
+input:not([type='checkbox'], [type='radio']):focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline-offset: calc(-1 * var(--bf-size-focus-ring));
+}
+
+/* Buttons: pills, outlined unless what they do says otherwise. The one that submits a form is its primary one, and
+   so is a screen's, a step's or a dialog's one main action that submits nothing (`button-primary`). */
+button {
+  min-height: var(--bf-size-control);
+  padding: var(--bf-space-8) var(--bf-space-16);
+  color: var(--bf-text);
+  background: var(--bf-background);
+  border: 1px solid var(--bf-field-border);
+  border-radius: var(--app-radius-control);
+  font: var(--bf-type-button-weight) var(--bf-type-button-size) / var(--bf-type-button-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-button-tracking);
+  cursor: pointer;
+  transition:
+    background-color var(--bf-motion-fast) var(--bf-ease),
+    border-color var(--bf-motion-fast) var(--bf-ease);
+}
+
+button:where(:hover:not(:disabled)) {
+  background: var(--bf-hover);
+}
+
+button:where([type='submit']),
+button:where(.button-primary) {
+  color: var(--bf-on-accent);
+  background: var(--bf-accent);
+  border-color: transparent;
+}
+
+button:where([type='submit']:hover:not(:disabled)),
+button:where(.button-primary:hover:not(:disabled)) {
+  background: var(--app-accent-hover);
+}
+
+button:where(:disabled) {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+/* What it does cannot be undone, or takes something away: over the primary button's fill. */
+.button-danger {
+  color: var(--bf-on-error);
+  background: var(--bf-error);
+  border-color: transparent;
+}
+
+.button-danger:where(:hover:not(:disabled)) {
+  background: var(--app-error-hover);
+}
+
+/* A deletion that asks nothing, beside the other actions of what is open: outlined, and what it holds goes to the Trash.
+   What confirms a question stays filled. */
+:is(.event-form, .task-detail) > .shell-dialog-actions > .button-danger,
+:is(.note-header, .drawing-actions) > .button-danger {
+  color: var(--bf-error);
+  background: transparent;
+  border-color: currentColor;
+}
+
+:is(.event-form, .task-detail) > .shell-dialog-actions > .button-danger:hover:not(:disabled),
+:is(.note-header, .drawing-actions) > .button-danger:hover:not(:disabled) {
+  background: var(--app-hover-surface);
+}
+
+/* A text alone, for what stands beside the content or repeats on each row. */
+.button-quiet {
+  padding-inline: var(--bf-space-12);
+  color: var(--bf-accent);
+  background: transparent;
+  border-color: transparent;
+}
+
+.button-quiet:where(:hover:not(:disabled)) {
+  background: var(--app-hover-surface);
+}
+
+/* In a dense view, with a mouse; a finger gets the whole target (below). */
+.button-small {
+  min-height: var(--bf-size-control-small);
+  padding: var(--bf-space-4) var(--bf-space-12);
+  font-size: var(--bf-type-small-size);
+  line-height: var(--bf-type-small-height);
+}
+
+/* Fields. */
+input,
+select,
+textarea {
+  min-height: var(--bf-size-control);
+  max-width: 100%;
+  padding: var(--bf-space-8) var(--bf-space-12);
+  color: var(--bf-text);
+  background: var(--bf-background);
+  border: 1px solid var(--bf-field-border);
+  border-radius: var(--bf-radius-field);
+  font: var(--bf-type-body-weight) var(--bf-type-body-size) / var(--bf-type-body-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-body-tracking);
+}
+
+textarea {
+  resize: vertical;
+}
+
+/* A refused one: its error says so in words under it. */
+:is(input, select, textarea):where([aria-invalid='true']) {
+  border-color: var(--bf-error);
+}
+
+/* The browser's own grey is too close to the dark field. */
+::placeholder {
+  color: var(--bf-muted);
+  opacity: 1;
+}
+
+@media (pointer: coarse) {
+  button,
+  select,
+  input,
+  textarea,
+  .button-small {
+    min-height: var(--bf-size-min-target);
+  }
+}
+
+/* Checkboxes and radios: a small box, in a row as high as a control, which is what is clicked. */
+input:where([type='checkbox'], [type='radio']) {
+  flex: none;
+  width: var(--bf-space-20);
+  height: var(--bf-space-20);
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--bf-accent);
+  cursor: pointer;
+}
+
+input:where(:disabled) {
+  cursor: not-allowed;
+}
+
+label:where(:has(> input:is([type='checkbox'], [type='radio']))) {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--bf-space-8);
+  min-height: var(--bf-size-control);
+  cursor: pointer;
+}
+
+.checkbox,
+.radio {
+  display: flex;
+}
+
+@media (pointer: coarse) {
+  label:where(:has(> input:is([type='checkbox'], [type='radio']))) {
+    min-height: var(--bf-size-min-target);
+  }
+}
+
+progress {
+  accent-color: var(--bf-accent);
+}
+
+/* Forms: one labelled field per line, its error under it. */
+.registration,
+.sign-in-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--bf-space-16);
+  max-width: var(--bf-size-form-max);
+}
+
+/* The column's gap is the room around a message. */
+:where(.registration, .sign-in-form) > p {
+  margin: 0;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--bf-space-4);
+  max-width: var(--bf-size-form-max);
+}
+
+/* A choice's own words are read, not looked up: they stay in the body's size. */
+:where(.field) label:where(:not(:has(> input:is([type='checkbox'], [type='radio'])))) {
+  font: var(--bf-type-small-weight) var(--bf-type-small-size) / var(--bf-type-small-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-small-tracking);
+}
+
+.field-error {
+  margin: 0;
+  color: var(--bf-error);
+  font: var(--bf-type-small-weight) var(--bf-type-small-size) / var(--bf-type-small-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-small-tracking);
+}
+
+fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: var(--bf-space-12) var(--bf-space-16);
+  border: 1px solid var(--bf-border);
+  border-radius: var(--bf-radius-field);
+}
+
+legend {
+  padding: 0 var(--bf-space-4);
+  font: var(--bf-type-body-strong-weight) var(--bf-type-body-strong-size) / var(--bf-type-body-strong-height)
+    var(--bf-font-sans);
+  letter-spacing: var(--bf-type-body-strong-tracking);
+}
+
+.privacy-notice {
+  color: var(--bf-muted);
+  font: var(--bf-type-small-weight) var(--bf-type-small-size) / var(--bf-type-small-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-small-tracking);
+}
+
+/* Messages, by their role: an error, and what is told quietly. Any class of the message's own wins, such as a status
+   that failed and takes the error's look. */
+:where([role='alert']:not(:empty)) {
+  color: var(--bf-error);
+  font: var(--bf-type-body-strong-weight) var(--bf-type-body-strong-size) / var(--bf-type-body-strong-height)
+    var(--bf-font-sans);
+  letter-spacing: var(--bf-type-body-strong-tracking);
+}
+
+:where([role='status']:not(:empty)) {
+  color: var(--bf-muted);
+}
+
+/* A screen or a list with nothing to show, or not yet. */
+.state-note {
+  margin: 0;
+  padding: var(--bf-space-24) 0;
+  color: var(--bf-muted);
+}
+
+.card {
+  padding: var(--bf-space-16);
+  background: var(--app-card);
+  border: 1px solid var(--bf-border);
+  border-radius: var(--bf-radius-card);
+}
+
+/* Read by assistive technology, or reached by keyboard, and not seen. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The canvas is Excalidraw's, with its own controls: what the elements above set is taken back inside it, its dialogs
+   included, and its own stylesheet, which comes later, draws them. */
+:where(.excalidraw)
+  :is(
+    button,
+    input,
+    select,
+    textarea,
+    label,
+    progress,
+    fieldset,
+    legend,
+    a,
+    h1,
+    h2,
+    h3,
+    p,
+    ul,
+    ol,
+    dl,
+    dt,
+    dd,
+    table,
+    th,
+    td,
+    small,
+    code,
+    kbd,
+    pre
+  ) {
+  all: revert;
+  box-sizing: border-box;
+}
+
+/* Nothing moves for who asked for less motion; without the force, any selector would win over `*`. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0s !important;
+    animation-duration: 0s !important;
+  }
+}

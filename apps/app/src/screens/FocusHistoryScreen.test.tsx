@@ -270,3 +270,49 @@ describe('FocusHistoryScreen with nothing to show (UC-48 AF-01) or nothing to re
     expect(screen.queryByRole('form')).toBeNull();
   });
 });
+
+describe('the look of the focus history', () => {
+  it('given the focus history, when a table of sums shows, then every part keeps its role and each cell names its column', async () => {
+    // Arrange
+    show();
+
+    // Act
+    const table = await screen.findByRole('table', { name: 'By work item' });
+
+    // Assert
+    // Laid out as cards on a phone, a table's elements lose the roles they do not name.
+    const roles = (selector: string) => [
+      ...new Set([...table.querySelectorAll(selector)].map((part) => part.getAttribute('role'))),
+    ];
+    expect(table.getAttribute('role')).toBe('table');
+    expect(roles('thead, tbody')).toEqual(['rowgroup']);
+    expect(roles('tr')).toEqual(['row']);
+    expect(roles('thead th')).toEqual(['columnheader']);
+    expect(roles('tbody th')).toEqual(['rowheader']);
+    expect(roles('tbody td')).toEqual(['cell']);
+    const heads = within(table)
+      .getAllByRole('columnheader')
+      .map(({ textContent }) => textContent);
+    expect(heads).toEqual(['Work item', 'Project', 'Focus time', 'Sessions']);
+    for (const row of table.querySelectorAll('tbody tr')) {
+      expect([...row.children].map((cell) => cell.getAttribute('data-label'))).toEqual(heads);
+      expect(row.children[0]?.tagName).toBe('TH');
+    }
+    expect(within(table).getAllByRole('rowgroup')).toHaveLength(2);
+    expect(within(table).getAllByRole('row')).toHaveLength(5);
+  });
+
+  it('given nothing to show, when shown, then the line that says so is a state line', async () => {
+    // Act
+    show({ answer: () => Promise.resolve(EMPTY) });
+    show({ available: false });
+
+    // Assert
+    for (const line of [
+      await screen.findByText('No completed focus sessions in this period.'),
+      screen.getByText('The focus history needs the vault: sign in and unlock it first.'),
+    ]) {
+      expect([...line.classList]).toContain('state-note');
+    }
+  });
+});

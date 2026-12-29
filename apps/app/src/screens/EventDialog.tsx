@@ -188,6 +188,7 @@ function Reminders({
               <span>{reminderText(minutes)}</span>{' '}
               <button
                 type="button"
+                className="button-quiet"
                 aria-label={`Remove the reminder ${reminderText(minutes).toLowerCase()}`}
                 onClick={() => {
                   onChange(reminders.filter((each) => each !== minutes));
@@ -601,6 +602,7 @@ function EventForm({ store, open }: { store: StoreApi<EventFormState>; open: Eve
           {open.eventId === null ? null : (
             <button
               type="button"
+              className="button-danger"
               disabled={saving}
               onClick={() => {
                 if (occurrence) {

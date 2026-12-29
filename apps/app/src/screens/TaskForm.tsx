@@ -313,7 +313,7 @@ export function TaskForm({
   return (
     <form
       aria-label={issue ? 'New issue' : 'New task'}
-      className="task-form"
+      className="task-form card"
       onSubmit={(event) => {
         event.preventDefault();
         void finish(create(input()));
@@ -483,6 +483,7 @@ function TodayAction({
       {offer === 'remove' && task.plannedFor !== null ? <span>{plannedText(task.plannedFor, today)}</span> : null}
       <button
         type="button"
+        className="button-quiet button-small"
         aria-label={offer === 'add' ? `Add to today: ${task.title}` : `Remove from today: ${task.title}`}
         title={offer === 'add' ? 'Add to today' : 'Remove from today'}
         disabled={busy}
@@ -606,6 +607,7 @@ export function TaskCard({
           {onSetDone === undefined ? null : (
             <button
               type="button"
+              className="button-quiet button-small"
               disabled={busy}
               aria-label={task.done ? `Reopen “${task.title}”` : `Close “${task.title}” as completed`}
               onClick={() => {

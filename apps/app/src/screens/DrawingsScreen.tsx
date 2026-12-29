@@ -25,7 +25,7 @@ export function DrawingsScreen({ store, onOpen }: { store: StoreApi<DrawingsStat
 
   let body;
   if (!available) {
-    body = <p>Drawings need a vault: sign in to a server and create or unlock it.</p>;
+    body = <p className="state-note">Drawings need a vault: sign in to a server and create or unlock it.</p>;
   } else if (loadProblem !== null) {
     body = (
       <p role="alert">
@@ -35,9 +35,13 @@ export function DrawingsScreen({ store, onOpen }: { store: StoreApi<DrawingsStat
       </p>
     );
   } else if (drawings === null) {
-    body = <p role="status">Reading the drawings…</p>;
+    body = (
+      <p role="status" className="state-note">
+        Reading the drawings…
+      </p>
+    );
   } else if (drawings.length === 0) {
-    body = <p>No drawings yet: make one in the notes, with New drawing here on a folder.</p>;
+    body = <p className="state-note">No drawings yet: make one in the notes, with New drawing here on a folder.</p>;
   } else {
     body = (
       <ul className="drawings-list">

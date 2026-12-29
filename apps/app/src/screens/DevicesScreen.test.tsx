@@ -192,6 +192,20 @@ describe('DevicesScreen', () => {
     expect(screen.queryByRole('button', { name: /projects/u })).toBeNull();
   });
 
+  it("given an agent device's projects open to change, when shown, then saving them is the one main action", () => {
+    // Arrange
+    const changing = { device: AGENT, chosen: ['project-1'], saving: false, progress: null, lastProject: false };
+
+    // Act
+    show(listed({ choices: CHOICES, changing }));
+
+    // Assert
+    const dialog = within(screen.getByRole('dialog', { name: "Claude's projects" }));
+    expect([...dialog.getByRole('button', { name: 'Save the projects' }).classList]).toEqual(['button-primary']);
+    expect([...dialog.getByRole('button', { name: 'Cancel' }).classList]).toEqual([]);
+    expect(document.querySelectorAll('.button-primary, button[type="submit"]')).toHaveLength(1);
+  });
+
   it("given the change open, when the User chooses projects and saves, then the vault's projects are offered, the device's chosen (steps 1–2)", async () => {
     // Arrange
     const changing = { device: AGENT, chosen: ['project-1'], saving: false, progress: null, lastProject: false };
@@ -428,5 +442,45 @@ describe('DevicesScreen', () => {
       'Managing devices needs a connection to the server, and this device cannot reach it.',
     );
     expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it('given nothing to show yet, when it says "Loading the devices…", then it is a state line', () => {
+    // Act
+    show({ state: 'loading' });
+
+    // Assert
+    const line = screen.getByRole('status');
+    expect(line.textContent).toBe('Loading the devices…');
+    expect([...line.classList]).toContain('state-note');
+  });
+
+  it('given the screen, when shown, then its steps have one rhythm', () => {
+    // Act
+    show({ state: 'loading' });
+
+    // Assert
+    expect([...(screen.getByRole('heading', { level: 1 }).closest('section')?.classList ?? [])]).toContain(
+      'screen-steps',
+    );
+  });
+
+  it('given the devices screen, when removing the device is offered, then it carries the destructive look', () => {
+    // Arrange
+    show(listed({ confirming: PHONE }));
+
+    // Act
+    const dialog = within(screen.getByRole('alertdialog', { name: 'Remove Phone?' }));
+
+    // Assert
+    expect([...dialog.getByRole('button', { name: 'Remove the device' }).classList]).toContain('button-danger');
+    expect([...dialog.getByRole('button', { name: 'Cancel' }).classList]).not.toContain('button-danger');
+  });
+
+  it('given the devices, when shown, then Remove on a row is a quiet button', () => {
+    // Act
+    show(listed());
+
+    // Assert
+    expect([...item('Phone').getByRole('button', { name: 'Remove' }).classList]).toEqual(['button-quiet']);
   });
 });

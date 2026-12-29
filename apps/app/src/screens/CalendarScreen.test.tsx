@@ -454,6 +454,17 @@ describe('CalendarScreen, the agenda (FR-CA-01)', () => {
     expect(screen.getByText('Nothing is on the calendar in these days.')).toBeTruthy();
   });
 
+  it('given nothing in the agenda’s days, when shown, then its line is drawn as an empty screen’s', () => {
+    // Act
+    show('/calendar?view=agenda&date=2027-02-01');
+
+    // Assert
+    expect([...screen.getByText('Nothing is on the calendar in these days.').classList]).toEqual([
+      'calendar-agenda-empty',
+      'state-note',
+    ]);
+  });
+
   it('given the agenda, when moved on, then it starts the day after its last', async () => {
     // Arrange
     const { address } = show('/calendar?view=agenda&date=2026-12-09');
@@ -632,6 +643,14 @@ describe('CalendarScreen, what it says', () => {
     // Assert
     expect(screen.getByRole('status').textContent).toBe('Reading the calendar…');
     expect(screen.getByRole('grid')).toBeTruthy();
+  });
+
+  it('given the entries being read, when shown, then its line is drawn as a screen’s being read', () => {
+    // Act
+    show('/calendar', { entries: null });
+
+    // Assert
+    expect([...screen.getByRole('status').classList]).toEqual(['state-note']);
   });
 
   it.each([
@@ -1199,6 +1218,17 @@ describe('CalendarScreen and subscribed calendars (UC-43, FR-CA-09, FR-CA-10)', 
 
     // Assert
     expect(screen.getByRole('dialog', { name: 'Subscribed calendars' })).toBeTruthy();
+  });
+
+  it('given the calendar, when its toolbar is drawn, then New event is its one main button and the subscriptions’ is quiet', () => {
+    // Act
+    show('/calendar', {}, eventFormStore().store, subscriptionsStore().store);
+
+    // Assert
+    expect([...document.querySelectorAll('.button-primary')].map(({ textContent }) => textContent)).toEqual([
+      'New event',
+    ]);
+    expect([...screen.getByRole('button', { name: 'Subscribed calendars' }).classList]).toContain('button-quiet');
   });
 
   it('given no subscribed calendars here, when shown, then there is no Subscribed calendars button', () => {

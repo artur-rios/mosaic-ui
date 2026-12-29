@@ -485,3 +485,108 @@ describe('MoveVault to Dropbox (UC-57)', () => {
     expect(await screen.findByText(/The move goes on: 3 items, 2(\.0)? KB go to Dropbox\./u)).toBeTruthy();
   });
 });
+
+describe('the look of the move', () => {
+  /** The filled buttons: the class, and what submits a form. */
+  const primary = () =>
+    [...document.querySelectorAll('.button-primary, button[type="submit"]')].map(({ textContent }) => textContent);
+
+  it('given a move to a server from this device, when followed step by step, then each step has one primary button', async () => {
+    // Arrange
+    const user = userEvent.setup();
+    const fake = fakeMove('device');
+    renderMove(fake.move);
+    await screen.findByRole('button', { name: 'Change where the data is kept' });
+    const seen = [primary()];
+
+    // Act
+    await user.click(screen.getByRole('button', { name: 'Change where the data is kept' }));
+    seen.push(primary());
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    seen.push(primary());
+    await user.type(screen.getByLabelText('Server address'), SERVER);
+    await user.click(screen.getByRole('button', { name: 'Check the server' }));
+    await user.type(await screen.findByLabelText('Email'), 'ada@example.org');
+    seen.push(primary());
+    await user.type(screen.getByLabelText('Password'), 'correct horse');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    await user.type(await screen.findByLabelText('Vault passphrase'), 'six words that nobody guesses easily');
+    await user.type(screen.getByLabelText('Repeat the vault passphrase'), 'six words that nobody guesses easily');
+    seen.push(primary());
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await user.click(await screen.findByRole('checkbox', { name: 'I have written down the recovery key' }));
+    seen.push(primary());
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await screen.findByRole('button', { name: 'Move the vault' });
+    seen.push(primary());
+
+    // Assert
+    expect(seen).toEqual([
+      [],
+      ['Continue'],
+      ['Check the server'],
+      ['Sign in'],
+      ['Continue'],
+      ['Continue'],
+      ['Move the vault'],
+    ]);
+  });
+
+  it.each([
+    ['A folder on this computer', 'Choose the folder…'],
+    ['Dropbox', 'Connect Dropbox'],
+  ])('given %s chosen, when its step opens, then "%s" is its primary button', async (target, action) => {
+    // Arrange
+    const user = userEvent.setup();
+    renderMove(fakeMove('server', { canMoveToFolder: true, canMoveToDropbox: true }).move);
+    await user.click(await screen.findByRole('button', { name: 'Change where the data is kept' }));
+    await user.click(screen.getByRole('radio', { name: target }));
+
+    // Act
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await screen.findByRole('button', { name: action });
+
+    // Assert
+    expect(primary()).toEqual([action]);
+  });
+
+  it('given a move stopped midway, when shown, then going on with it is the primary button, and cancelling it is not', async () => {
+    // Act
+    const under: MoveUnderWay = {
+      destination: { kind: 'server', address: SERVER },
+      source: { kind: 'device' },
+      startedAt: 0,
+    };
+    renderMove(fakeMove('device', { underWay: () => Promise.resolve(under) }).move);
+    await screen.findByRole('button', { name: 'Go on with the move' });
+
+    // Assert
+    expect(primary()).toEqual(['Go on with the move']);
+  });
+
+  it('given a move that failed midway, when said, then going on with it is the primary button', async () => {
+    // Arrange
+    const user = userEvent.setup();
+    const under: MoveUnderWay = {
+      destination: { kind: 'server', address: SERVER },
+      source: { kind: 'device' },
+      startedAt: 0,
+    };
+    renderMove(
+      fakeMove('device', {
+        underWay: () => Promise.resolve(under),
+        signedInThere: () => Promise.resolve(true),
+        check: () => Promise.resolve({ items: 3, bytes: 2048, resuming: true }),
+        move: () => Promise.reject(new Error('down')),
+      }).move,
+    );
+
+    // Act
+    await user.click(await screen.findByRole('button', { name: 'Go on with the move' }));
+    await user.click(await screen.findByRole('button', { name: 'Move the vault' }));
+    await screen.findByRole('alert');
+
+    // Assert
+    expect(primary()).toEqual(['Go on with the move']);
+  });
+});

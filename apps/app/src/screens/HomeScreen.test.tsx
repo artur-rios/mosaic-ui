@@ -16,6 +16,18 @@ function homeStore(
 }
 
 describe('HomeScreen', () => {
+  it('given the screen, when shown, then it is a card with its steps in one rhythm', () => {
+    // Arrange
+    const { store } = homeStore({ state: 'reachable', url: 'https://api.example.com', version: '1.4.0' });
+
+    // Act
+    render(<HomeScreen version="0.1.0" store={store} />);
+
+    // Assert
+    const card = screen.getByRole('heading', { level: 1 }).closest('section');
+    expect([...(card?.classList ?? [])]).toEqual(expect.arrayContaining(['screen-steps', 'home']));
+  });
+
   it('given a reachable server, when shown, then says so with its address and version, and the app version', () => {
     // Arrange
     const { store } = homeStore({ state: 'reachable', url: 'https://api.example.com', version: '1.4.0' });

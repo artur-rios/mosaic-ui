@@ -82,7 +82,11 @@ function AccountBody({ status, retry }: { status: AccountStatus; retry: () => vo
   switch (status.state) {
     case 'idle':
     case 'loading':
-      return <p role="status">Loading your account…</p>;
+      return (
+        <p role="status" className="state-note">
+          Loading your account…
+        </p>
+      );
     case 'loaded':
       return (
         <>
@@ -130,7 +134,7 @@ export function AccountScreen({ store }: { store: StoreApi<AccountState> }) {
   }, [load]);
 
   return (
-    <section aria-labelledby="account-heading">
+    <section className="screen-steps" aria-labelledby="account-heading">
       <h1 id="account-heading">Your account</h1>
       <AccountBody
         status={status}

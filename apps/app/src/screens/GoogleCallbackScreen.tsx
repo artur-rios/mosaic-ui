@@ -44,7 +44,7 @@ export function GoogleCallbackScreen({ store }: GoogleCallbackScreenProps) {
   }
 
   return (
-    <section className="google-callback">
+    <section className="screen-steps google-callback">
       <h1>Signing in with Google</h1>
       <p role="status" aria-live="polite">
         Signing in with Google…

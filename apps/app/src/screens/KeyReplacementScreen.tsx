@@ -170,10 +170,14 @@ export function KeyReplacementScreen({
   }, [check]);
 
   return (
-    <section aria-labelledby="key-replacement-heading">
+    <section className="screen-steps" aria-labelledby="key-replacement-heading">
       <h1 id="key-replacement-heading">Replace the keys</h1>
-      {status.state === 'idle' || status.state === 'checking' ? <p role="status">Reading the keys due…</p> : null}
-      {status.state === 'none' ? <p>No keys are due to be replaced.</p> : null}
+      {status.state === 'idle' || status.state === 'checking' ? (
+        <p role="status" className="state-note">
+          Reading the keys due…
+        </p>
+      ) : null}
+      {status.state === 'none' ? <p className="state-note">No keys are due to be replaced.</p> : null}
       {status.state === 'due' ? (
         <>
           <p>
@@ -203,6 +207,7 @@ export function KeyReplacementScreen({
               )}
               <button
                 type="button"
+                className="button-primary"
                 onClick={() => {
                   void resume();
                 }}

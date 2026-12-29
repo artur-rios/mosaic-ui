@@ -571,7 +571,7 @@ function AgendaView({
 }: ViewProps & { days: string[] }) {
   const listed = days.filter((day) => (entries.get(day) ?? []).length > 0);
   if (listed.length === 0) {
-    return <p className="calendar-agenda-empty">Nothing is on the calendar in these days.</p>;
+    return <p className="calendar-agenda-empty state-note">Nothing is on the calendar in these days.</p>;
   }
   return (
     <ol className="calendar-agenda" aria-labelledby="calendar-period">
@@ -891,7 +891,7 @@ export function CalendarScreen({ store, view, date, onNavigate, eventForm, subsc
         {subscriptions === undefined ? null : (
           <button
             type="button"
-            className="calendar-subscriptions-open"
+            className="calendar-subscriptions-open button-quiet"
             aria-haspopup="dialog"
             onClick={() => {
               setManaging(true);
@@ -903,7 +903,7 @@ export function CalendarScreen({ store, view, date, onNavigate, eventForm, subsc
         {events === null ? null : (
           <button
             type="button"
-            className="calendar-new-event"
+            className="calendar-new-event button-primary"
             onClick={() => {
               events.getState().startNew({ date: active, time: '09:00' });
             }}
@@ -933,7 +933,11 @@ export function CalendarScreen({ store, view, date, onNavigate, eventForm, subsc
             : 'The calendar cannot be read right now. Try again.'}
         </p>
       )}
-      {entries === null && loadProblem === null ? <p role="status">Reading the calendar…</p> : null}
+      {entries === null && loadProblem === null ? (
+        <p role="status" className="state-note">
+          Reading the calendar…
+        </p>
+      ) : null}
       {moveProblem === null ? null : <p role="alert">{moveProblem}</p>}
       {(subscribedList ?? [])
         .filter((each) => each.outOfDate)

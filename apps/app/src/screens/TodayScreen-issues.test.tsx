@@ -175,3 +175,20 @@ describe('TodayScreen listing issues (UC-61 step 4, FR-IS-03)', () => {
     expect(within(due).getByText('Mosaic app · app#12 · due 2026-12-12')).toBeTruthy();
   });
 });
+
+describe('the look of New task', () => {
+  it('given the dashboard, when shown, then New task is its one primary button, and its form’s own submit after it', async () => {
+    // Arrange
+    show();
+    const button = await screen.findByRole('button', { name: 'New task' });
+    const before = [...document.querySelectorAll('.button-primary, button[type="submit"]')];
+
+    // Act
+    await userEvent.click(button);
+
+    // Assert
+    expect(before).toEqual([button]);
+    expect(document.querySelectorAll('.button-primary')).toHaveLength(0);
+    expect(screen.getByRole('form', { name: 'New task' }).querySelectorAll('button[type="submit"]')).toHaveLength(1);
+  });
+});

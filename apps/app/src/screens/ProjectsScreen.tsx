@@ -82,7 +82,7 @@ function NewProjectForm({
   return (
     <form
       aria-label="New project"
-      className="project-form"
+      className="project-form card"
       onSubmit={(event) => {
         event.preventDefault();
         void submit();
@@ -178,7 +178,7 @@ export function ProjectsScreen({ store, onOpen }: { store: StoreApi<ProjectsStat
       {cameBack.length === 0 ? null : (
         <div role="status" aria-label="Came back" className="projects-came-back">
           <p>{describeCameBack(cameBack)}</p>
-          <button type="button" onClick={clearCameBack}>
+          <button type="button" className="button-quiet" onClick={clearCameBack}>
             Dismiss
           </button>
         </div>
@@ -197,6 +197,7 @@ export function ProjectsScreen({ store, onOpen }: { store: StoreApi<ProjectsStat
       ) : (
         <button
           type="button"
+          className="button-primary"
           onClick={() => {
             setAdding(true);
           }}
@@ -204,8 +205,12 @@ export function ProjectsScreen({ store, onOpen }: { store: StoreApi<ProjectsStat
           New project
         </button>
       )}
-      {projects === null && loadProblem === null ? <p role="status">Reading the projects…</p> : null}
-      {projects?.length === 0 ? <p>No projects yet.</p> : null}
+      {projects === null && loadProblem === null ? (
+        <p role="status" className="state-note">
+          Reading the projects…
+        </p>
+      ) : null}
+      {projects?.length === 0 ? <p className="state-note">No projects yet.</p> : null}
       {projects === null || projects.length === 0 ? null : (
         <ul aria-label="Projects" className="project-list">
           {projects.map((project) => (

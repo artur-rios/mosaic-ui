@@ -299,6 +299,7 @@ describe('PlansScreen', () => {
 
       // Assert
       expect(screen.getByText(/Your plan: Sync Plus, yearly/u)).toBeTruthy();
+      expect([...screen.getByText(/Your plan: Sync Plus, yearly/u).classList]).toEqual(['card', 'plan-current']);
       expect(screen.queryByRole('button', { name: /^Subscribe to / })).toBeNull();
       expect(screen.queryByText(/needs a plan/u)).toBeNull();
     });
@@ -321,6 +322,18 @@ describe('PlansScreen', () => {
       expect(screen.queryByText(/Renews/u)).toBeNull();
       expect(screen.queryByRole('button', { name: /^Subscribe to / })).toBeNull();
       expect(screen.queryByRole('button', { name: /billing/iu })).toBeNull();
+    });
+
+    it('given the plans to subscribe to, when shown, then each is a card with its periods', () => {
+      // Act
+      showWith(billingOf({}));
+
+      // Assert
+      const cards = new Set(
+        screen.getAllByRole('button', { name: /^Subscribe to / }).map((button) => button.closest('li')),
+      );
+      expect(cards.size).toBe(3);
+      expect([...cards].map((card) => card?.className)).toEqual(['card', 'card', 'card']);
     });
 
     it('given a checkout starting, when shown, then the Subscribe buttons wait', () => {
@@ -462,6 +475,16 @@ describe('PlansScreen', () => {
         'Applies now: the difference for the rest of this period is charged to your card. Then $150 / R$749,00 each year.',
       );
       expect(billing.confirmChange).toHaveBeenCalledOnce();
+    });
+
+    it('given a change previewed, when shown, then confirming it is the main action and cancelling is not', () => {
+      // Act
+      billingWith(SUBSCRIPTION, { proposal: { plan: 'SyncPro', period: 'Yearly', preview: preview({}) } });
+
+      // Assert
+      expect(screen.getByRole('button', { name: 'Confirm' }).className).toBe('button-primary');
+      expect(screen.getByRole('button', { name: 'Cancel' }).className).toBe('');
+      expect(document.querySelectorAll('.button-primary')).toHaveLength(1);
     });
 
     it('given yearly from monthly previewed, when shown, then it says the year is charged now less a credit', () => {
@@ -712,6 +735,21 @@ describe('PlansScreen', () => {
       expect(screen.getByRole('button', { name: 'Manage billing' })).toBeTruthy();
     });
 
+    it.each([
+      ['Unpaid', 'Pay the overdue bill', 'button-primary', 1],
+      ['PastDue', 'Manage billing', '', 0],
+    ] as const)(
+      'given a subscription that is %s, when shown, then "%s" is the main action only when a payment is overdue',
+      (status, name, className, primary) => {
+        // Act
+        billingWith({ ...SUBSCRIPTION, status, active: status !== 'Unpaid' });
+
+        // Assert
+        expect(screen.getByRole('button', { name }).className).toBe(className);
+        expect(document.querySelectorAll('.button-primary, button[type="submit"]')).toHaveLength(primary);
+      },
+    );
+
     it('given a subscription suspended for a payment overdue, when shown, then it says syncing is paused, nothing is deleted, and offers to pay the bill (FR-BL-15)', async () => {
       // Arrange
       const user = userEvent.setup();
@@ -754,5 +792,25 @@ describe('PlansScreen', () => {
       // Assert
       expect(screen.getByRole('alert').textContent).toBe(text);
     });
+  });
+
+  it('given nothing to show yet, when it says "Loading the plans…", then it is a state line', () => {
+    // Act
+    show({ state: 'loading' });
+
+    // Assert
+    const line = screen.getByRole('status');
+    expect(line.textContent).toBe('Loading the plans…');
+    expect([...line.classList]).toContain('state-note');
+  });
+
+  it('given the screen, when shown, then its steps have one rhythm', () => {
+    // Act
+    show({ state: 'loading' });
+
+    // Assert
+    expect([...(screen.getByRole('heading', { level: 1 }).closest('section')?.classList ?? [])]).toContain(
+      'screen-steps',
+    );
   });
 });

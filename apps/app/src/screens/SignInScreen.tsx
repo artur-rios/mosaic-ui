@@ -200,7 +200,7 @@ export function SignInScreen({ store, google }: SignInScreenProps) {
   }
 
   return (
-    <section className="sign-in">
+    <section className="screen-steps sign-in">
       <h1>Sign in to Mosaic</h1>
       {status.state === 'no-server' ? <p role="alert">This app has no server to sign in to.</p> : null}
       <CredentialsForm store={store} onOwnerChange={setOwner} />

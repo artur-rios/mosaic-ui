@@ -69,4 +69,29 @@ describe('UploadAgainScreen (UC-76)', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('Subscribe again first.');
     expect(screen.getByRole('link', { name: 'See plans' })).toBeTruthy();
   });
+
+  it('given the screen opened, when it says "Checking the vault on the server…", then it is a state line', () => {
+    // Arrange
+    const store = createUploadAgainStore({
+      upload: {
+        blocked: () => new Promise<null>(() => undefined),
+        checkUploadAgain: () => Promise.reject(new Error('Not expected.')),
+        prepareUploadAgain: () => Promise.reject(new Error('Not expected.')),
+        uploadAgain: () => Promise.reject(new Error('Not expected.')),
+      },
+    });
+
+    // Act
+    render(
+      <MemoryRouter>
+        <UploadAgainScreen store={store} />
+      </MemoryRouter>,
+    );
+
+    // Assert
+    const line = screen.getByRole('status');
+    expect(line.textContent).toBe('Checking the vault on the server…');
+    expect([...line.classList]).toContain('state-note');
+    expect([...(line.closest('section')?.classList ?? [])]).toContain('screen-steps');
+  });
 });

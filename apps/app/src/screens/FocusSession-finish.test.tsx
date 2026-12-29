@@ -288,3 +288,57 @@ describe('FocusPanel once a session is completed (UC-47)', () => {
     expect(screen.getByText('Long break')).toBeTruthy();
   });
 });
+
+describe('the look of what comes next, and of the question', () => {
+  it.each([
+    [true, 'button-primary'],
+    [false, ''],
+  ])(
+    'given a break offered, when it is the screen’s main action (%s), then starting it is primary or not, and Focus never',
+    async (main, start) => {
+      // Arrange
+      const { store } = storeWith({ offer: offerOf(session('f'), 'short-break') });
+      await store.getState().load();
+
+      // Act
+      render(
+        <>
+          <FocusButton store={store} main={main} />
+          <FocusPanel store={store} main={main} />
+        </>,
+      );
+
+      // Assert
+      expect(screen.getByRole('button', { name: 'Start the break' }).className).toBe(start);
+      expect(screen.getByRole('button', { name: 'Skip' }).className).toBe('');
+      expect(screen.getByRole('button', { name: 'Focus' }).className).toBe('focus-start');
+    },
+  );
+
+  it.each([
+    ['focus', 'button-danger'],
+    ['short-break', 'button-primary'],
+  ] as const)(
+    'given a %s on, when another session is asked for, then stopping it is drawn as what it is: %s',
+    async (kind, look) => {
+      // Arrange
+      const on = session('s', { kind, state: 'running', endsAt: new Date(Date.now() + 5 * 60_000) });
+      const { store } = storeWith({ current: on });
+      await store.getState().load();
+      render(
+        <>
+          <FocusButton store={store} />
+          <FocusPanel store={store} />
+        </>,
+      );
+
+      // Act
+      await userEvent.click(screen.getByRole('button', { name: 'Focus' }));
+
+      // Assert
+      const question = within(await screen.findByRole('alertdialog'));
+      expect(question.getByRole('button', { name: 'Stop it and start' }).className).toBe(look);
+      expect(question.getByRole('button', { name: 'Keep it' }).className).toBe('');
+    },
+  );
+});

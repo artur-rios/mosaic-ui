@@ -1,6 +1,6 @@
 import type { SessionEndReason } from '@mosaic/core';
 import type { ReactNode } from 'react';
-import { Link, Navigate, Outlet, useLocation } from 'react-router';
+import { Link, Navigate, NavLink, Outlet, useLocation } from 'react-router';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 
@@ -21,6 +21,7 @@ import { parseThemePreference } from '../theme/theme';
 import { useAppContext } from './context';
 import { SignOutButton, SignOutNotices } from './SignOut';
 import { MovedVault } from './MovedVault';
+import { AccountIcon, NotesIcon, ProjectsIcon, SettingsIcon, SignInIcon, TrashIcon } from './ShellIcons';
 import { SyncStatus } from './SyncStatus';
 import { VaultScanStatus } from './VaultScanStatus';
 import { UpdateNotice } from './UpdateNotice';
@@ -103,7 +104,8 @@ function KeptOnDevice({ children }: { children?: ReactNode }) {
 
 /**
  * The shell around every screen: the app's name, the account (UC-07) and signing in or out (UC-06) when signed in,
- * the theme choice and the screen itself.
+ * the theme choice and the screen itself. Each link is here once: by the window's width, the stylesheet makes a bar, a
+ * rail or a sidebar of them.
  */
 export function Layout() {
   const { stores } = useAppContext();
@@ -118,40 +120,50 @@ export function Layout() {
   return (
     <div className="shell">
       <header className="shell-header">
-        <Link to="/" className="shell-title">
-          Mosaic
-        </Link>
-        {open ? (
-          <>
-            <Link to={NOTES_PATH} className="shell-notes">
-              Notes
-            </Link>
-            <Link to={PROJECTS_PATH} className="shell-projects">
-              Projects
-            </Link>
-            <Link to={TRASH_PATH} className="shell-trash">
-              Trash
-            </Link>
-            <Link to={SETTINGS_PATH} className="shell-settings">
-              Settings
-            </Link>
-            {/* A vault kept on this device or synced through a folder has no account to show or sign out of. */}
-            {!account ? null : (
-              <>
-                <Link to={ACCOUNT_PATH} className="shell-account">
-                  Account
-                </Link>
-                <SignOutButton store={stores.signOut} />
-              </>
-            )}
-          </>
-        ) : (
-          <Link to={SIGN_IN_PATH} className="shell-sign-in">
-            Sign in
-          </Link>
-        )}
+        <NavLink to="/" end className="shell-title">
+          {/* Beside the app's name, which is the link's: it says nothing of its own. */}
+          <img className="shell-logo" src="/favicon.svg" alt="" aria-hidden="true" width={28} height={28} />
+          <span className="shell-title-text">Mosaic</span>
+        </NavLink>
+        <div className={open ? 'shell-nav' : 'shell-nav shell-nav-single'}>
+          {open ? (
+            <>
+              <NavLink to={NOTES_PATH} className="shell-notes">
+                <NotesIcon />
+                <span className="shell-link-label">Notes</span>
+              </NavLink>
+              <NavLink to={PROJECTS_PATH} className="shell-projects">
+                <ProjectsIcon />
+                <span className="shell-link-label">Projects</span>
+              </NavLink>
+              <NavLink to={TRASH_PATH} className="shell-trash">
+                <TrashIcon />
+                <span className="shell-link-label">Trash</span>
+              </NavLink>
+              <NavLink to={SETTINGS_PATH} className="shell-settings">
+                <SettingsIcon />
+                <span className="shell-link-label">Settings</span>
+              </NavLink>
+              {/* A vault kept on this device or synced through a folder has no account to show or sign out of. */}
+              {!account ? null : (
+                <>
+                  <NavLink to={ACCOUNT_PATH} className="shell-account">
+                    <AccountIcon />
+                    <span className="shell-link-label">Account</span>
+                  </NavLink>
+                  <SignOutButton store={stores.signOut} />
+                </>
+              )}
+            </>
+          ) : (
+            <NavLink to={SIGN_IN_PATH} className="shell-sign-in">
+              <SignInIcon />
+              <span className="shell-link-label">Sign in</span>
+            </NavLink>
+          )}
+        </div>
         <label className="shell-theme">
-          Theme
+          <span className="shell-theme-label">Theme</span>
           <select
             value={preference}
             onChange={(event) => {
@@ -164,26 +176,28 @@ export function Layout() {
           </select>
         </label>
       </header>
-      {/* The vault was moved by another device (UC-55 step 5): where it went, and how this device follows it. */}
-      <MovedVault store={stores.movedVault} />
-      <KeyReplacementNotice store={stores.keyReplacement} />
-      {/* The sync region also says what the last comparison of the vault folder found (UC-17 AF-02, AF-03). */}
-      {keptOnDevice ? (
-        <KeptOnDevice>
-          <VaultScanStatus store={stores.vaultScan} />
-        </KeptOnDevice>
-      ) : signedIn || throughFolder ? (
-        <SyncStatus store={stores.sync} billing={stores.billing}>
-          <VaultScanStatus store={stores.vaultScan} />
-        </SyncStatus>
-      ) : null}
-      <UpdateNotice store={stores.update} />
-      <SessionEndedNotice store={stores.session} />
-      <SignOutNotices store={stores.signOut} />
-      <AccountClosedNotice store={stores.closeAccount} />
-      <main className="shell-main">
-        <Outlet />
-      </main>
+      <div className="shell-content">
+        {/* The vault was moved by another device (UC-55 step 5): where it went, and how this device follows it. */}
+        <MovedVault store={stores.movedVault} />
+        <KeyReplacementNotice store={stores.keyReplacement} />
+        {/* The sync region also says what the last comparison of the vault folder found (UC-17 AF-02, AF-03). */}
+        {keptOnDevice ? (
+          <KeptOnDevice>
+            <VaultScanStatus store={stores.vaultScan} />
+          </KeptOnDevice>
+        ) : signedIn || throughFolder ? (
+          <SyncStatus store={stores.sync} billing={stores.billing}>
+            <VaultScanStatus store={stores.vaultScan} />
+          </SyncStatus>
+        ) : null}
+        <UpdateNotice store={stores.update} />
+        <SessionEndedNotice store={stores.session} />
+        <SignOutNotices store={stores.signOut} />
+        <AccountClosedNotice store={stores.closeAccount} />
+        <main className="shell-main">
+          <Outlet />
+        </main>
+      </div>
       {open ? <HistoryPanel store={stores.history} /> : null}
     </div>
   );

@@ -55,23 +55,23 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
 - The installed apps open Heimdall's password-reset and invitation links (`mosaic://reset-password?token=…`,
   `mosaic://invitation?code=…`), and the Windows and Linux apps update themselves from the signed update manifest of
   each release. The web version serves the same pages at `/reset-password` and `/invitation`.
-- Signed in with the vault unlocked, the app syncs with the configured server (UC-15) and shows the sync state in the
-  header. It stays connected to the server's hub (`/hubs/sync`) for live announcements: the browser through SignalR's
-  own connection, the installed apps by long polling through Tauri's HTTP plugin, which their content security policy
-  admits. Changes wait in the device's database while it is offline. A hosted server with payments on refuses every
-  upload until billing exists (M-09), so nothing syncs through it yet: the header says a subscription is needed and the
-  changes wait on the device. A server with payments off syncs.
+- Signed in with the vault unlocked, the app syncs with the configured server (UC-15) and shows the sync state above
+  the screen. It stays connected to the server's hub (`/hubs/sync`) for live announcements: the browser through
+  SignalR's own connection, the installed apps by long polling through Tauri's HTTP plugin, which their content
+  security policy admits. Changes wait in the device's database while it is offline. A hosted server with
+  payments on refuses every upload until billing exists (M-09), so nothing syncs through it yet: the sync state says a
+  subscription is needed and the changes wait on the device. A server with payments off syncs.
 - Notes (UC-18) are Markdown files of the device's vault folder: on Windows and Linux, `Mosaic` in the user's Documents
   folder (created when missing) or another folder picked at first open (UC-54), which the shell admits to the apps' file
   system access, and only it; on Android, the app's own storage or a folder picked through the system's folder picker
   (the Storage Access Framework); the browser's private storage (OPFS) in the web version; and `vault` under the data
-  folder for the CLI, which keeps its own. The local database keeps only their index and sync state. Signed in, the header links
-  Notes (`/notes`): the vault folder's file tree, from which a note is created at the top or in a folder, blank or
-  from a template of the templates folder (a setting of the device, chosen from the new-note form), and written in a
-  Markdown editor (UC-19) that saves as you type, changing only the bytes of what was typed. Read (or Ctrl+E) shows
-  the note rendered, without running HTML or loading images from anywhere but the vault. The tree also makes empty folders, and renames and
-  moves notes, files and folders (UC-20), by their Rename and Move actions or by dragging them onto a folder; the
-  links and embeds to what moved, in every note, are rewritten to follow it.
+  folder for the CLI, which keeps its own. The local database keeps only their index and sync state. Signed in, the
+  navigation links Notes (`/notes`): the vault folder's file tree, from which a note is created at the top or in a
+  folder, blank or from a template of the templates folder (a setting of the device, chosen from the new-note form), and
+  written in a Markdown editor (UC-19) that saves as you type, changing only the bytes of what was typed. Read (or
+  Ctrl+E) shows the note rendered, without running HTML or loading images from anywhere but the vault. The tree also
+  makes empty folders, and renames and moves notes, files and folders (UC-20), by their Rename and Move actions or by
+  dragging them onto a folder; the links and embeds to what moved, in every note, are rewritten to follow it.
   Links between notes (UC-21): typing `[[` suggests the vault's notes by name (`![[` every file) and writes the
   shortest link that leads to the one picked, as Obsidian does; `[[Note#` suggests its headings, and `|` starts an
   alias. A link is followed by Ctrl+click (Cmd+click on a Mac), Alt+Enter at the cursor, a click in live preview off
@@ -122,7 +122,7 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   restored the item before the deletion reached the server, the restoring wins, and the Trash says the item is back.
   A device that changed the note, drawing or file and had not synced the change keeps it as a new one at the same
   path (or a numbered name if that path is taken now), still open in its editor, and says it came back.
-- Projects (UC-28): signed in, the header links Projects (`/projects`), which lists the vault's projects, the Inbox
+- Projects (UC-28): signed in, the navigation links Projects (`/projects`), which lists the vault's projects, the Inbox
   first, then by name, each with its kind, key and open work items. New project picks a normal project (tasks) or an
   issue project (issues and milestones), a name, unique in the vault ignoring case, and a key, which the app suggests
   from the name until one is typed: 1 to 20 lowercase letters, digits and hyphens, unique in the vault. A refused name
@@ -296,7 +296,8 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   with its marker, and one the milestone filter leaves out does not. A task project's work items are one set of rows, in
   order of their dates. A roadmap goes by the dates whatever the view's sorting and grouping, which View settings says,
   keeping both for the view given another type (FR-VW-04); its filters apply. The work items with no dates are listed
-  beside the timeline. Dragging, with the pointer (mouse, pen or touch, through pointer events, never the board's drag
+  beside the timeline, or under it in a window under 1024 px.
+  Dragging, with the pointer (mouse, pen or touch, through pointer events, never the board's drag
   and drop; the timeline still scrolls by touch outside the shapes): a bar moves both its dates by whole days, its start
   end or due end changes that date alone, a point moves its due date, and a point's start handle dragged left makes it a
   bar; a milestone's marker changes the milestone's due date. A drag shows the shape's new place as it goes, snapping to
@@ -362,11 +363,12 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   take any. On this device only, the vault has key pairs, a vault key and a personal content key in secure storage but
   no passphrase, envelope or account, an identifier of the device's own, which signs its history, and the Inbox with
   To do, Doing and Done and a Board view; it opens on the Today dashboard, every feature works on it (issues numbered
-  from their project's counter on the device), the header says "Kept on this device: it does not sync", and nothing
-  is ever uploaded. The web version keeps it in the browser's storage, after warning that clearing the site's data
-  deletes it (AF-01). The Windows and Linux apps then ask for the vault folder, `Documents/Mosaic` by default or one
-  picked in the system's dialog, which the shell checks it can read and write (AF-02 asks for another), admits to the
-  file system access and keeps (`vault-folder.json` in the app's data folder); Android offers its own storage or a
+  from their project's counter on the device), the app says "Kept on this device: it does not sync" above
+  the screen, and nothing is ever uploaded. The web version keeps it in the browser's storage, after warning that
+  clearing the site's data deletes it (AF-01). The Windows and Linux apps then ask for the vault folder,
+  `Documents/Mosaic` by default or one picked in the system's dialog, which the shell checks it can read and write
+  (AF-02 asks for another), admits to the file system access and keeps (`vault-folder.json` in the app's data folder);
+  Android offers its own storage or a
   folder picked through the Storage Access Framework. A device signed in, or holding a vault's keys, from before keeps
   them through the build's server and is never asked. The settings show where the data is kept and the vault folder,
   and changing it moves the vault (UC-55, below). In the CLI, `mosaic init` asks the same (the CLI keeps its own data
@@ -427,7 +429,7 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   page then reads what it holds. An empty folder gets a new vault (UC-09: a passphrase twice and a recovery key, shown
   once), one holding a Mosaic vault is joined (the passphrase, or pairing), and one holding anything else is refused,
   as is mixing two vaults in one folder. `mosaic init --keep folder --folder <path>` does the same in the CLI. The vault
-  opens with no account: the header shows the sync state, and nothing reaches a server. In the folder, only what
+  opens with no account: the sync state shows above the screen, and nothing reaches a server. In the folder, only what
   FR-RM-04 lists, encrypted (layout 1, every JSON file with `"format": 1`): `items/` (one file per item revision),
   `keys/<key id>` (each content key, wrapped by the vault key), `vault/envelopes` (the passphrase and recovery
   envelopes), `vault/devices` (the signed device list), `vault/purged` (the day of the last Trash purge),
@@ -474,7 +476,7 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   to compare, and the conflict a stale base means is the item's, which the listing under the lock decides for every
   client and remote alike. The app listens to the app folder's change feed (`list_folder/longpoll`), so a change
   reaches the other devices in under 5 seconds; the CLI syncs at each command. When Dropbox limits the requests or asks
-  to back off, Mosaic waits at least as long as it asked, every request of the device paused, and the header says
+  to back off, Mosaic waits at least as long as it asked, every request of the device paused, and the sync state says
   "Sync delayed" with when it goes on (AF-02; `mosaic sync` exits 6, `drive-rate-limited`). An expired access token is
   refreshed silently; a refresh Dropbox refuses (the access revoked) asks to connect Dropbox again in the settings or
   with `mosaic dropbox connect`, the changes queued (AF-03; exit 7, `drive-signed-out`). Settings › Disconnect Dropbox
@@ -1456,7 +1458,7 @@ export drawings.
 (`--json`: `{"path","diagrams":[{"number","line","type"}]}`, `line` being its opening fence's and `type` its first
 word). `mosaic diagram export <note> [--number <n>] --format png|svg|mmd [--output <file>] [--force]` writes one on
 this computer (UC-27, FR-DG-07): `mmd` its source as the note holds it, which every Mermaid tool opens; `svg` and `png`
-its image as the app exports it, light, on its background, the PNG at twice its size with its text in the
+its image drawn light, in colors of the CLI's own, on its background, the PNG at twice its size with its text in the
 executable's own fonts, drawn inside the executable with nothing fetched. `--number` is needed when the note holds
 more than one; `--output` is the note's name, with the diagram's number when it holds several, and the format's
 extension in the working folder without it (`--json`: `{"path","number","format","output","bytes"}`). A diagram the

@@ -35,12 +35,21 @@ function useNow(): Date {
   return now;
 }
 
-/** Focus (UC-45 step 1, FR-PO-01): a session on its own, in one press. */
-export function FocusButton({ store }: { store: StoreApi<PomodoroState> }) {
+/**
+ * Focus (UC-45 step 1, FR-PO-01): a session on its own, in one press. `main` where it is what the screen is for: its
+ * primary button, while no session is on or offered.
+ */
+export function FocusButton({ store, main = false }: { store: StoreApi<PomodoroState>; main?: boolean }) {
+  const primary = useStore(store, (state) => main && state.session === null && state.offer === null);
   const starting = useStore(store, (state) => state.starting);
   const start = useStore(store, (state) => state.start);
   return (
-    <button type="button" className="focus-start" disabled={starting} onClick={() => void start(null)}>
+    <button
+      type="button"
+      className={primary ? 'focus-start button-primary' : 'focus-start'}
+      disabled={starting}
+      onClick={() => void start(null)}
+    >
       Focus
     </button>
   );
@@ -116,7 +125,7 @@ function SessionShown({ session, store }: { session: PomodoroSession; store: Sto
     status = (
       <p>
         Paused,{' '}
-        <span role="timer" aria-label="Time left">
+        <span role="timer" aria-label="Time left" className="focus-left">
           {formatLeft(left)}
         </span>{' '}
         left.
@@ -191,7 +200,7 @@ function StopQuestion({
         <button ref={keep} type="button" onClick={onCancel}>
           Keep it
         </button>
-        <button type="button" onClick={onConfirm}>
+        <button type="button" className={focusing ? 'button-danger' : 'button-primary'} onClick={onConfirm}>
           Stop it and start
         </button>
       </div>
@@ -222,7 +231,7 @@ function countText(title: string | null, { done, estimate }: NonNullable<Session
  * against its estimate after a focus session for one (step 3, AF-03), and the break or the next focus session offered,
  * which the User starts or skips.
  */
-function OfferShown({ offer, store }: { offer: SessionOffer; store: StoreApi<PomodoroState> }) {
+function OfferShown({ offer, store, main }: { offer: SessionOffer; store: StoreApi<PomodoroState>; main: boolean }) {
   const starting = useStore(store, (state) => state.starting);
   const startNext = useStore(store, (state) => state.startNext);
   const skipOffer = useStore(store, (state) => state.skipOffer);
@@ -235,7 +244,12 @@ function OfferShown({ offer, store }: { offer: SessionOffer; store: StoreApi<Pom
       )}
       <p>{nextText(offer)}</p>
       <div className="focus-actions">
-        <button type="button" disabled={starting} onClick={() => void startNext()}>
+        <button
+          type="button"
+          className={main ? 'button-primary' : undefined}
+          disabled={starting}
+          onClick={() => void startNext()}
+        >
           {offer.next === 'focus' ? 'Start focusing' : 'Start the break'}
         </button>
         <button type="button" onClick={() => void skipOffer()}>
@@ -251,9 +265,10 @@ function OfferShown({ offer, store }: { offer: SessionOffer; store: StoreApi<Pom
  * elsewhere, until dismissed; the session on, or what comes next once one is completed (UC-47), or none, with Pause,
  * Resume and Stop (UC-46); why a start or a change did
  * not happen; that the end will not ring here when notifications are not allowed (AF-03); and the question asked when
- * one is on already (AF-01).
+ * one is on already (AF-01). `main` where the session is what the screen is for: starting what comes next is then its
+ * primary button.
  */
-export function FocusPanel({ store }: { store: StoreApi<PomodoroState> }) {
+export function FocusPanel({ store, main = false }: { store: StoreApi<PomodoroState>; main?: boolean }) {
   const session = useStore(store, (state) => state.session);
   const offer = useStore(store, (state) => state.offer);
   const notice = useStore(store, (state) => state.notice);
@@ -265,11 +280,11 @@ export function FocusPanel({ store }: { store: StoreApi<PomodoroState> }) {
   const cancelStop = useStore(store, (state) => state.cancelStop);
   const dismissNotice = useStore(store, (state) => state.dismissNotice);
   return (
-    <div className="focus-panel">
+    <div className="focus-panel card">
       {notice === null ? null : (
         <p role="status" className="focus-notice">
           {`Your focus session was stopped: a session started later on ${notice.by.deviceName}.`}{' '}
-          <button type="button" onClick={() => void dismissNotice()}>
+          <button type="button" className="button-quiet" onClick={() => void dismissNotice()}>
             Dismiss
           </button>
         </p>
@@ -277,9 +292,9 @@ export function FocusPanel({ store }: { store: StoreApi<PomodoroState> }) {
       {session !== null ? (
         <SessionShown session={session} store={store} />
       ) : offer !== null ? (
-        <OfferShown offer={offer} store={store} />
+        <OfferShown offer={offer} store={store} main={main} />
       ) : (
-        <p>No focus session is on.</p>
+        <p className="state-note">No focus session is on.</p>
       )}
       {startProblem === null ? null : <p role="alert">{startProblem}</p>}
       {changeProblem === null ? null : <p role="alert">{changeProblem}</p>}

@@ -35,12 +35,21 @@ const markdownStyle = HighlightStyle.define([
   { tag: tags.strong, fontWeight: '700' },
   { tag: tags.emphasis, fontStyle: 'italic' },
   { tag: tags.strikethrough, textDecoration: 'line-through' },
-  { tag: tags.link, color: 'var(--mosaic-accent)', textDecoration: 'underline' },
-  { tag: tags.url, color: 'var(--mosaic-muted)' },
-  { tag: tags.monospace, fontFamily: 'ui-monospace, monospace' },
-  { tag: tags.quote, color: 'var(--mosaic-muted)' },
-  { tag: tags.processingInstruction, color: 'var(--mosaic-muted)' },
+  { tag: tags.link, color: 'var(--bf-accent)', textDecoration: 'underline' },
+  { tag: tags.url, color: 'var(--bf-muted)' },
+  { tag: tags.monospace, fontFamily: 'var(--bf-font-mono)' },
+  { tag: tags.quote, color: 'var(--bf-muted)' },
+  { tag: tags.processingInstruction, color: 'var(--bf-muted)' },
 ]);
+
+/**
+ * CodeMirror scrolls the caret into view itself and does not read the page's `scroll-padding-bottom`, which keeps what
+ * is scrolled to above the phone's bar (../theme/shell.css): it is told the same room.
+ */
+const aboveTheBar = EditorView.coveredMargins.of((view) => {
+  const bar = Number.parseFloat(window.getComputedStyle(document.documentElement).scrollPaddingBottom);
+  return bar > 0 ? { elt: view.dom, bottom: window.innerHeight - bar } : null;
+});
 
 /** The vault as the editor's links see it (UC-21): what `[[` suggests, what links lead to, and following one. */
 export interface NoteEditorLinks {
@@ -183,6 +192,7 @@ function FormattingToolbar({ onRun, controls }: { onRun: (action: FormattingActi
             buttons.current[index] = button;
           }}
           type="button"
+          className="button-quiet button-small"
           tabIndex={index === current ? 0 : -1}
           title={
             action.shortcut === undefined ? action.label : `${action.label} (${action.shortcut.replace('Mod', 'Ctrl')})`
@@ -292,6 +302,7 @@ export function NoteEditor({
           followLinks,
           autocompletion({ override: [wikiLinkCompletions], icons: false }),
           EditorView.lineWrapping,
+          aboveTheBar,
           EditorView.contentAttributes.of({ 'aria-label': label, id, spellcheck: 'true' }),
           modes.current.of(mode === 'live-preview' ? LIVE_PREVIEW : []),
           theming.current.of(diagramTheme.of(theme)),

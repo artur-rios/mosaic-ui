@@ -9,7 +9,7 @@ import {
 } from '@mosaic/core';
 import { createMemoryRecordStore, MemoryRemote, MemoryVaultStore } from '@mosaic/core/testing';
 import { EditorView } from '@codemirror/view';
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -148,6 +148,21 @@ describe('NotesScreen search (UC-22)', () => {
     // Assert
     expect(await screen.findByText('No notes match.')).toBeTruthy();
     expect(within(results()).queryAllByRole('button')).toEqual([]);
+  });
+
+  it('given a search under way, when nothing was found yet, then a state line says so', async () => {
+    // Arrange
+    const { searchStore } = shown();
+
+    // Act
+    await act(async () => {
+      await Promise.resolve();
+      searchStore.setState({ query: 'plan', searching: true, results: null, problem: null });
+    });
+
+    // Assert
+    expect([...screen.getByText('Searching…').classList]).toContain('state-note');
+    expect([...screen.getByRole('button', { name: 'Clear search' }).classList]).toContain('button-quiet');
   });
 
   it('given notes with tags, when a tag is picked, then the notes with it show with the tag marked (FR-NO-13)', async () => {

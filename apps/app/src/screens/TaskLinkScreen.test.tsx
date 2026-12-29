@@ -61,4 +61,24 @@ describe('TaskLinkScreen (UC-37)', () => {
     // Assert
     expect(screen.getByText('Tasks need a vault: sign in to a server and create or unlock it.').tagName).toBe('P');
   });
+
+  it('given nothing to show yet, when it says "Looking for the task…", then it is a state line', () => {
+    // Act
+    show({ state: 'finding' });
+
+    // Assert
+    const line = screen.getByRole('status');
+    expect(line.textContent).toBe('Looking for the task…');
+    expect([...line.classList]).toContain('state-note');
+  });
+
+  it('given the screen, when shown, then it is a card with its steps in one rhythm', () => {
+    // Act
+    show({ state: 'gone' });
+
+    // Assert
+    expect([...(screen.getByRole('heading', { level: 1 }).closest('section')?.classList ?? [])]).toEqual(
+      expect.arrayContaining(['screen-steps', 'screen-card']),
+    );
+  });
 });

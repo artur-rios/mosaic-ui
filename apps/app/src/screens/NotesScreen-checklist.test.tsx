@@ -67,10 +67,12 @@ describe('NotesScreen making a task of a checklist line (UC-37)', () => {
       within(form).getByLabelText<HTMLInputElement>('Title').value,
       within(form).getByLabelText<HTMLTextAreaElement>('Linked notes').value,
     ];
+    const primary = [...document.querySelectorAll('.button-primary')];
     await user.click(within(form).getByRole('button', { name: 'Create task' }));
 
     // Assert
     expect(prefilled).toEqual(['Buy paint', 'Plans']);
+    expect(primary).toEqual([]);
     expect(await screen.findByText('The task is in Inbox, and its line now links to it.')).toBeTruthy();
     expect(screen.queryByRole('form', { name: 'New task' })).toBeNull();
     const [task] = await inboxTasks();

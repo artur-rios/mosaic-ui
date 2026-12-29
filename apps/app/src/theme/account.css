@@ -1,0 +1,608 @@
+/*
+ * The screens before the vault opens, and those of the account: each is `.screen-steps`, a title, what explains it, the
+ * fields and the actions, one under the other at one distance, whatever holds them (the screen, its form, a section, a
+ * message). What stands between a User and the app is a card besides, in the middle of the content; the rest is a
+ * column that starts at the page's inset.
+ */
+
+/* Each screen sets its own width, from the panel's: a card is centered in the panel, not in the reading column. */
+.shell-main:has(> .screen-steps) {
+  max-width: none;
+}
+
+.screen-steps {
+  max-width: var(--bf-size-reading-max);
+}
+
+.screen-steps,
+.screen-steps :is(form, section, div[role]:not(.shell-dialog, .subscription-ended)),
+.google-sign-in {
+  display: flex;
+  flex-flow: row wrap;
+  align-items: center;
+  gap: var(--bf-space-16);
+}
+
+/* Each step takes a line; buttons and links share one, at their own width. A dialog is out of the column. */
+:where(
+    .screen-steps,
+    .screen-steps :is(form, section, div[role]:not(.shell-dialog, .subscription-ended)),
+    .google-sign-in
+  )
+  > :not(button, a, [aria-modal]) {
+  flex: 1 0 100%;
+  min-width: 0;
+  margin: 0;
+}
+
+/* A part of the screen begins. */
+.screen-steps :is(form, section) > :is(h2, h3):not(:first-child),
+.screen-steps > section {
+  margin-top: var(--bf-space-8);
+}
+
+@media (width < 600px) {
+  :where(
+      .screen-steps,
+      .screen-steps :is(form, section, div[role]:not(.shell-dialog, .subscription-ended)),
+      .google-sign-in
+    )
+    > button {
+    flex: 1 0 100%;
+  }
+}
+
+.screen-steps form {
+  max-width: var(--bf-size-form-max);
+}
+
+.screen-steps fieldset {
+  display: flex;
+  flex-direction: column;
+}
+
+/* Replacing the keys (UC-59) explains itself over its form and in it: one column of text. */
+.screen-steps[aria-labelledby='key-replacement-heading'] {
+  max-width: var(--bf-size-form-max);
+}
+
+/* A finger has the whole target around a link's words: in a text the lines stay where they are, and a link that is a step
+   of its own is a block as high as the target less what its margins take back. */
+@media (pointer: coarse) {
+  .screen-steps a {
+    margin: calc(-1 * var(--bf-space-8));
+    padding: var(--bf-space-16) var(--bf-space-8);
+  }
+}
+
+/* The cards. */
+.home,
+.sign-in,
+.google-callback,
+.forgot-password,
+.reset-password,
+.invitation,
+.screen-card {
+  max-width: var(--bf-size-form-max);
+  margin-inline: auto;
+  padding: var(--bf-space-16);
+  background: var(--app-card);
+  border: 1px solid var(--bf-border);
+  border-radius: var(--bf-radius-card);
+}
+
+@media (width >= 600px) {
+  .home,
+  .sign-in,
+  .google-callback,
+  .forgot-password,
+  .reset-password,
+  .invitation,
+  .screen-card {
+    padding: var(--bf-space-24);
+  }
+}
+
+/* A card's title, as a dialog's. */
+:is(.home, .sign-in, .google-callback, .forgot-password, .reset-password, .invitation, .screen-card) > h1 {
+  font: var(--bf-type-headline-weight) var(--bf-type-headline-size) / var(--bf-type-headline-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-headline-tracking);
+}
+
+/* The one way in, or out, of a part: a list of one. */
+.screen-card ul:not([class]) {
+  padding-left: 0;
+  list-style: none;
+}
+
+/* What can be lost, said before it is: a banner, whose words are read and whose edge is the warning's. */
+.vault-warning {
+  padding: var(--bf-space-12);
+  color: var(--bf-text);
+  background: var(--bf-background);
+  border: 1px solid var(--bf-warning);
+  border-radius: var(--bf-radius-field);
+  font: var(--bf-type-body-weight) var(--bf-type-body-size) / var(--bf-type-body-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-body-tracking);
+}
+
+ul.vault-warning {
+  padding-left: var(--bf-space-32);
+}
+
+/* The server deletes its copy, or did. */
+.subscription-ended {
+  border-color: var(--bf-warning);
+}
+
+/* What is copied by hand or taken whole. */
+.recovery-key,
+.pairing-code {
+  padding: var(--bf-space-12) var(--bf-space-16);
+  background: var(--bf-container);
+  border-radius: var(--bf-radius-field);
+  font: var(--bf-type-mono-weight) var(--bf-type-mono-size) / var(--bf-type-mono-height) var(--bf-font-mono);
+  letter-spacing: var(--bf-type-mono-tracking);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.screen-steps .pairing-code {
+  flex: none;
+}
+
+/* Black on white in both themes, with the white margin a camera needs, which is in the drawing. */
+.screen-steps > section > .pairing-qr {
+  flex: none;
+  border-radius: var(--bf-radius-field);
+}
+
+/* Where to keep the data (UC-54): each choice a row, and what it means right under its words. */
+.first-open fieldset {
+  gap: var(--bf-space-8);
+  padding: 0;
+  border: 0;
+}
+
+.first-open fieldset > .field > label {
+  align-items: flex-end;
+}
+
+.first-open fieldset > .field > label:has(> :disabled) {
+  color: var(--bf-muted);
+  cursor: not-allowed;
+}
+
+.first-open fieldset > .field > :not(label) {
+  margin-left: calc(var(--bf-space-20) + var(--bf-space-8));
+}
+
+.first-open .field-hint {
+  font: var(--bf-type-small-weight) var(--bf-type-small-size) / var(--bf-type-small-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-small-tracking);
+}
+
+.first-open .field > :is(.vault-warning, .field) {
+  margin-top: var(--bf-space-8);
+}
+
+/* The form's own error, under all of it, as sign-in's. */
+.first-open .screen-steps > .field-error {
+  font: var(--bf-type-body-strong-weight) var(--bf-type-body-strong-size) / var(--bf-type-body-strong-height)
+    var(--bf-font-sans);
+  letter-spacing: var(--bf-type-body-strong-tracking);
+}
+
+/* Another way in, after the form's. */
+.google-sign-in {
+  padding-top: var(--bf-space-16);
+  border-top: 1px solid var(--bf-border);
+}
+
+/* A part of a card is under its title, which is as large as a part's elsewhere. */
+.screen-card h2,
+.privacy-notice h2 {
+  font: var(--bf-type-title-weight) var(--bf-type-title-size) / var(--bf-type-title-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-title-tracking);
+}
+
+.privacy-notice ul {
+  padding-left: var(--bf-space-20);
+  list-style: disc;
+}
+
+/* The account (UC-07), and a server's limits: each term over its value on a phone, beside it from there. */
+.account-details {
+  display: grid;
+  max-width: var(--bf-size-form-max);
+}
+
+.account-details dt {
+  padding-top: var(--bf-space-12);
+  border-top: 1px solid var(--bf-border);
+}
+
+.account-details dd {
+  margin: 0;
+  padding-bottom: var(--bf-space-12);
+  overflow-wrap: anywhere;
+}
+
+.account-details dt:first-of-type {
+  border-top: 0;
+}
+
+@media (width >= 600px) {
+  .account-details {
+    grid-template-columns: max-content minmax(0, 1fr);
+  }
+
+  .account-details dt {
+    padding: var(--bf-space-12) var(--bf-space-32) var(--bf-space-12) 0;
+  }
+
+  .account-details dd {
+    padding-top: var(--bf-space-12);
+    border-top: 1px solid var(--bf-border);
+  }
+
+  .account-details dd:first-of-type {
+    border-top: 0;
+  }
+}
+
+.account-stale {
+  color: var(--bf-muted);
+}
+
+/* Where the account leads: a list of rows, each a link from end to end. */
+.account-links {
+  max-width: var(--bf-size-form-max);
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: var(--app-card);
+  border: 1px solid var(--bf-border);
+  border-radius: var(--bf-radius-card);
+  list-style: none;
+}
+
+.account-links li + li {
+  border-top: 1px solid var(--bf-border);
+}
+
+.screen-steps .account-links a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: var(--bf-size-row);
+  margin: 0;
+  padding: var(--bf-space-8) var(--bf-space-16);
+  color: var(--bf-text);
+  text-decoration: none;
+  transition: background-color var(--bf-motion-fast) var(--bf-ease);
+}
+
+.account-links a:hover {
+  background: var(--app-hover-surface);
+}
+
+.account-links a:focus-visible {
+  outline-offset: calc(-1 * var(--bf-size-focus-ring));
+}
+
+/* It leads somewhere: a chevron, drawn and not said. */
+.account-links a::after {
+  content: '';
+  flex: none;
+  width: var(--bf-space-8);
+  height: var(--bf-space-8);
+  border-top: 1px solid var(--bf-muted);
+  border-right: 1px solid var(--bf-muted);
+  rotate: 45deg;
+}
+
+/* The devices (UC-58): a row each, its actions under it, and at its end where there is room for them. */
+.devices-list {
+  padding: 0;
+  list-style: none;
+}
+
+.devices-item {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--bf-space-8);
+  padding-block: var(--bf-space-16);
+}
+
+.devices-item + .devices-item {
+  border-top: 1px solid var(--bf-border);
+}
+
+.devices-item > :is(h2, p, dl) {
+  flex: 1 0 100%;
+  margin: 0;
+}
+
+.devices-item > h2 {
+  font: var(--bf-type-title-weight) var(--bf-type-title-size) / var(--bf-type-title-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-title-tracking);
+}
+
+.devices-current {
+  justify-self: start;
+  padding: 0 var(--bf-space-12);
+  background: var(--bf-container);
+  border-radius: var(--bf-radius-pill);
+  font: var(--bf-type-small-weight) var(--bf-type-small-size) / var(--bf-type-small-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-small-tracking);
+}
+
+.devices-item dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--bf-space-4) var(--bf-space-16);
+}
+
+.devices-item dd {
+  margin: 0;
+}
+
+.devices-item dd ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* The buttons' columns are made as the buttons are placed. */
+@media (width >= 600px) {
+  .devices-item {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .devices-item > :not(button) {
+    grid-column: 1;
+  }
+
+  .devices-item > button {
+    grid-row: 1 / span 3;
+    align-self: start;
+  }
+
+  .devices-item > button:nth-of-type(1) {
+    grid-column: 2;
+  }
+
+  .devices-item > button:nth-of-type(2) {
+    grid-column: 3;
+  }
+
+  .devices-item > button:nth-of-type(3) {
+    grid-column: 4;
+  }
+}
+
+/* An agent device has three, which leave no room for the rest beside a rail. */
+@media (600px <= width < 1024px) {
+  .devices-item:has(> button:nth-of-type(3)) {
+    display: flex;
+  }
+}
+
+/* What a removal or a change did: to be read, with what is left to do. */
+.devices-removed,
+.devices-projects-changed {
+  padding: var(--bf-space-16);
+  color: var(--bf-text);
+  background: var(--app-card);
+  border: 1px solid var(--bf-border);
+  border-radius: var(--bf-radius-card);
+}
+
+/* The plan in use says so in words; its edge finds it. */
+.plan-current {
+  border-color: var(--bf-accent);
+}
+
+/* The plans to choose from (UC-72): a card each, its periods in it. */
+.subscribe-choices {
+  display: grid;
+  gap: var(--bf-space-12);
+  padding: 0;
+  list-style: none;
+}
+
+.subscribe-choices > li {
+  display: flex;
+  flex-direction: column;
+  gap: var(--bf-space-8);
+}
+
+/* Beside a rail three cards are too narrow for their words: a line each, its periods side by side. */
+@media (600px <= width < 1024px) {
+  .subscribe-choices > li {
+    flex-direction: row;
+  }
+}
+
+@media (width >= 1024px) {
+  .subscribe-choices {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/* Closing the account (UC-08): what goes and what stays. */
+.close-account-explanation > * {
+  margin-block: 0 var(--bf-space-8);
+}
+
+.close-account-explanation > :last-child {
+  margin-bottom: 0;
+}
+
+/* The plans (UC-71), on the plans screen and the prices page: a table where there is room for one. The static prices page
+   has the same rules in its own stylesheet (web/pages/pages.css): a change to one is a change to both. */
+.plans-table {
+  width: 100%;
+}
+
+.plans-table caption {
+  padding-block: var(--bf-space-8);
+  font: var(--bf-type-title-weight) var(--bf-type-title-size) / var(--bf-type-title-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-title-tracking);
+  text-align: start;
+}
+
+.plans-table :is(th, td) {
+  padding-block: var(--bf-space-12);
+  font-variant-numeric: tabular-nums;
+}
+
+/* On a phone, each plan is a card: its name under its column's, and each figure beside its own. */
+@media (width < 600px) {
+  .plans-table,
+  .plans-table caption,
+  .plans-table tr {
+    display: block;
+  }
+
+  .plans-table {
+    position: relative;
+  }
+
+  .plans-table tbody {
+    display: grid;
+    gap: var(--bf-space-8);
+  }
+
+  /* Out of sight, and still read. */
+  .plans-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .plans-table tbody tr {
+    padding: var(--bf-space-12) var(--bf-space-16);
+    background: var(--app-card);
+    border: 1px solid var(--bf-border);
+    border-radius: var(--bf-radius-card);
+  }
+
+  .plans-table tbody :is(th, td) {
+    padding: 0;
+    border: 0;
+  }
+
+  .plans-table tbody th {
+    display: block;
+    margin-bottom: var(--bf-space-8);
+  }
+
+  .plans-table td {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--bf-space-16);
+  }
+
+  /* The column's name is in the head already: a browser that knows how draws the label and does not say it. */
+  .plans-table [data-label]::before {
+    content: attr(data-label);
+    content: attr(data-label) / '';
+    flex: none;
+    color: var(--bf-muted);
+    font: var(--bf-type-small-weight) var(--bf-type-small-size) / var(--bf-type-small-height) var(--bf-font-sans);
+    letter-spacing: var(--bf-type-small-tracking);
+  }
+
+  .plans-table th[data-label]::before {
+    display: block;
+  }
+}
+
+/* The words start and end where the text and the lines do. */
+@media (width >= 600px) {
+  .plans-table :is(th, td):first-child {
+    padding-left: 0;
+  }
+
+  .plans-table :is(th, td):last-child {
+    padding-right: 0;
+  }
+}
+
+/* The public pages in the app (FR-BL-13): their links, and the note on the texts the owner's replace. */
+nav[aria-label='Public pages'] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--bf-space-16);
+}
+
+/* The links are the title's: close under it. */
+.public-page > h1 {
+  margin-bottom: 0;
+}
+
+.public-page > nav {
+  margin-bottom: var(--bf-space-16);
+  padding-bottom: var(--bf-space-8);
+  border-bottom: 1px solid var(--bf-border);
+}
+
+/* The words are at one distance, the first at the column's edge; each target takes half of the room between them. */
+.public-page > nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--bf-size-min-target);
+  margin: 0 calc(-1 * var(--bf-space-8));
+  padding: 0 var(--bf-space-8);
+  border-radius: var(--bf-radius-field);
+}
+
+/* A text to read at length: lines short enough to follow. The table and the note keep the column's width. */
+.public-page :where(p, ul, ol):not(.public-page-placeholder) {
+  max-width: 72ch;
+}
+
+.public-page > .plans-table {
+  margin-block: var(--bf-space-16);
+}
+
+.public-page li + li {
+  margin-top: var(--bf-space-4);
+}
+
+.screen-steps > nav[aria-label='Public pages'] {
+  max-width: var(--bf-size-form-max);
+  padding-top: var(--bf-space-16);
+  border-top: 1px solid var(--bf-border);
+}
+
+@media (pointer: coarse) {
+  .public-page > :not(nav) a {
+    margin: calc(-1 * var(--bf-space-8));
+    padding: var(--bf-space-16) var(--bf-space-8);
+  }
+
+  .screen-steps > nav[aria-label='Public pages'] a {
+    display: inline-flex;
+    align-items: center;
+    min-width: var(--bf-size-min-target);
+    min-height: var(--bf-size-min-target);
+    margin: 0;
+    padding: 0;
+  }
+}
+
+.public-page-placeholder {
+  margin-block: var(--bf-space-16);
+  padding: var(--bf-space-12);
+  background: var(--app-card);
+  border: 1px solid var(--bf-border);
+  border-radius: var(--bf-radius-field);
+}

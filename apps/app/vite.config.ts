@@ -9,7 +9,8 @@ import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
 import { EXCALIDRAW_ASSETS_FOLDER, EXCALIDRAW_LOCALES_FOLDER, excalidrawAssets } from './scripts/excalidraw-assets';
-import { publicPages } from './scripts/public-pages';
+import { PUBLIC_PAGES_FOLDER, publicPages } from './scripts/public-pages';
+import { WEB_MANIFEST } from './scripts/web-manifest';
 
 // Set by `tauri android dev` so that a device reaches the dev server over the network.
 const tauriDevHost = process.env.TAURI_DEV_HOST;
@@ -28,27 +29,18 @@ export default defineConfig({
     VitePWA({
       registerType: 'prompt',
       injectRegister: false,
-      manifest: {
-        name: 'Mosaic',
-        short_name: 'Mosaic',
-        description: 'Notes, drawings, tasks and a Pomodoro, end-to-end encrypted.',
-        start_url: '/',
-        scope: '/',
-        display: 'standalone',
-        theme_color: '#1f2a44',
-        background_color: '#1f2a44',
-        icons: [
-          { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
-          { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' },
-          { src: '/favicon.svg', sizes: 'any', type: 'image/svg+xml' },
-        ],
-      },
+      manifest: WEB_MANIFEST,
       workbox: {
         // SQLite's WebAssembly is part of the app: cached with it. So are Excalidraw and its fonts for Latin text, so
         // a drawing shows offline (UC-26); its CJK font, Xiaolai (13 MB in 200 files), is cached as it is used instead.
         globPatterns: ['**/*.{js,css,html,svg,png,wasm,webmanifest,woff2}'],
-        // Excalidraw's languages other than English are never loaded: not cached either.
-        globIgnores: [`${EXCALIDRAW_ASSETS_FOLDER}/fonts/Xiaolai/**`, `${EXCALIDRAW_LOCALES_FOLDER}/**`],
+        // Excalidraw's languages other than English are never loaded: not cached either. Nor are the public pages' own
+        // copies of the fonts, which the app has in its assets.
+        globIgnores: [
+          `${EXCALIDRAW_ASSETS_FOLDER}/fonts/Xiaolai/**`,
+          `${EXCALIDRAW_LOCALES_FOLDER}/**`,
+          `${PUBLIC_PAGES_FOLDER}/fonts/**`,
+        ],
         runtimeCaching: [
           {
             urlPattern: ({ sameOrigin, url }) =>

@@ -138,6 +138,19 @@ describe('MovedVault (UC-55 step 5, AF-05)', () => {
     });
   });
 
+  it('given the vault moved, when removing it is asked, then the button that removes it carries the destructive look', async () => {
+    // Arrange
+    const user = userEvent.setup();
+    setup({ kept: TO_DEVICE });
+
+    // Act
+    await user.click(await screen.findByRole('button', { name: 'Remove it from this device' }));
+
+    // Assert
+    expect(screen.getByRole('button', { name: 'Remove it' }).classList.contains('button-danger')).toBe(true);
+    expect(screen.getByRole('button', { name: 'Keep it for now' }).classList.contains('button-danger')).toBe(false);
+  });
+
   it('given the vault moved to another device, when this device removes it, then it asks first, and removes it once confirmed', async () => {
     // Arrange
     const user = userEvent.setup();

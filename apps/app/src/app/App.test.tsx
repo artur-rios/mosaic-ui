@@ -191,6 +191,35 @@ function renderApp(
   return { router, theme, session, notes };
 }
 
+/** A day with one task due and one recent note. */
+const VIEW = {
+  date: '2026-12-08',
+  due: [
+    {
+      task: { id: 't1', title: 'Pay rent', dueDate: '2026-12-08', dueTime: null },
+      project: { key: 'inbox', name: 'Inbox' },
+      overdue: false,
+    },
+  ],
+  planned: [],
+  suggestions: [],
+  recentNotes: [{ itemId: 'n1', path: 'Idea.md', title: 'Idea', changedAt: new Date(0) }],
+  pinnedNotes: [],
+  milestones: [],
+} as unknown as import('@mosaic/core').TodayView;
+
+/** The app at `path` on a signed-in device with its vault open. */
+function signedIn(path: string, view = VIEW) {
+  const session = createSessionStore();
+  session.getState().found(true);
+  const today = createTodayStore({ today: () => ({ read: () => Promise.resolve(view) }), sync: null });
+  const calendar = createCalendarStore({
+    calendar: () => ({ entries: () => Promise.resolve([]), reschedule: () => Promise.reject(new Error('no')) }),
+    sync: null,
+  });
+  return renderApp(path, createUpdateStore(null), session, idleSignOut, undefined, undefined, today, calendar);
+}
+
 describe('App', () => {
   it('given keys of a removed device due, when a screen is shown, then a notice leads to replacing them (UC-59)', async () => {
     // Arrange
@@ -519,6 +548,19 @@ describe('Signing out (UC-06)', () => {
     expect(router.state.location.pathname).toBe('/vault/new');
     expect(screen.getByRole('button', { name: 'Sign out' })).toBeTruthy();
     expect(calls).toHaveBeenCalledOnce();
+  });
+
+  it('given the warning, when shown, then the button that signs out anyway carries the destructive look', async () => {
+    // Arrange
+    renderSignedIn('/vault/new', withPending(2));
+
+    // Act
+    await userEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
+    await screen.findByRole('alertdialog');
+
+    // Assert
+    expect(screen.getByRole('button', { name: 'Sign out anyway' }).classList.contains('button-danger')).toBe(true);
+    expect(screen.getByRole('button', { name: 'Cancel' }).classList.contains('button-danger')).toBe(false);
   });
 
   it('given the warning, when the User signs out anyway, then the device is signed out', async () => {
@@ -861,33 +903,6 @@ describe('Closing the account (UC-08)', () => {
 });
 
 describe('The Today dashboard (UC-38)', () => {
-  const VIEW = {
-    date: '2026-12-08',
-    due: [
-      {
-        task: { id: 't1', title: 'Pay rent', dueDate: '2026-12-08', dueTime: null },
-        project: { key: 'inbox', name: 'Inbox' },
-        overdue: false,
-      },
-    ],
-    planned: [],
-    suggestions: [],
-    recentNotes: [{ itemId: 'n1', path: 'Idea.md', title: 'Idea', changedAt: new Date(0) }],
-    pinnedNotes: [],
-    milestones: [],
-  } as unknown as import('@mosaic/core').TodayView;
-
-  function signedIn(path: string, view = VIEW) {
-    const session = createSessionStore();
-    session.getState().found(true);
-    const today = createTodayStore({ today: () => ({ read: () => Promise.resolve(view) }), sync: null });
-    const calendar = createCalendarStore({
-      calendar: () => ({ entries: () => Promise.resolve([]), reschedule: () => Promise.reject(new Error('no')) }),
-      sync: null,
-    });
-    return renderApp(path, createUpdateStore(null), session, idleSignOut, undefined, undefined, today, calendar);
-  }
-
   it('given a signed-in device with its vault, when the app opens, then it opens on the dashboard, its status with it (FR-TD-01)', async () => {
     // Act
     signedIn('/');
@@ -1058,5 +1073,88 @@ describe('App: a vault kept on this device (UC-54)', () => {
     expect(screen.queryByRole('link', { name: 'Sign in' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Sign out' })).toBeNull();
     expect(screen.getByRole('region', { name: 'Sync' }).textContent).toBe('Kept on this device: it does not sync.');
+  });
+});
+
+describe('App: the shell on Bifrost', () => {
+  it('given a signed-in account, when the shell shows, then each of its links and the theme choice is there once', async () => {
+    // Act
+    signedIn('/settings');
+    await screen.findByRole('heading', { name: 'Settings', level: 1 });
+
+    // Assert
+    for (const name of ['Mosaic', 'Notes', 'Projects', 'Trash', 'Settings', 'Account']) {
+      expect(screen.getAllByRole('link', { name })).toHaveLength(1);
+    }
+    expect(screen.getAllByRole('button', { name: 'Sign out' })).toHaveLength(1);
+    expect(screen.getAllByRole('combobox', { name: 'Theme' })).toHaveLength(1);
+  });
+
+  it('given the shell, when its logo is drawn, then it is decorative and the link is still named Mosaic', async () => {
+    // Act
+    signedIn('/settings');
+    const link = await screen.findByRole('link', { name: 'Mosaic' });
+
+    // Assert
+    const logo = link.querySelector('img');
+    expect(logo?.getAttribute('alt')).toBe('');
+    expect(logo?.getAttribute('aria-hidden')).toBe('true');
+    expect(link.querySelector('.shell-title-text')?.textContent).toBe('Mosaic');
+  });
+
+  it.each([
+    ['/notes', 'Notes'],
+    ['/', 'Mosaic'],
+  ])('given the app at %s, when the shell shows, then the %s link alone is the current page', async (path, name) => {
+    // Act
+    signedIn(path);
+    await screen.findByRole('link', { name: 'Notes' });
+
+    // Assert
+    const current = [...document.querySelectorAll('.shell-header [aria-current]')];
+    expect(current).toEqual([screen.getByRole('link', { name })]);
+    expect(current[0]?.getAttribute('aria-current')).toBe('page');
+  });
+
+  it("given the shell's links, when read, then each icon is hidden from assistive technology", async () => {
+    // Act
+    signedIn('/settings');
+    await screen.findByRole('link', { name: 'Notes' });
+
+    // Assert
+    const icons = [...document.querySelectorAll('.shell-header svg')];
+    expect(icons).toHaveLength(6);
+    expect(icons.map((icon) => icon.getAttribute('aria-hidden'))).toEqual(icons.map(() => 'true'));
+  });
+
+  it('given the vault closed, when the shell shows, then Sign in is alone in the navigation', async () => {
+    // Act
+    renderApp('/');
+    await screen.findByRole('link', { name: 'Sign in' });
+
+    // Assert
+    const navigation = document.querySelector('.shell-nav');
+    expect(navigation?.classList.contains('shell-nav-single')).toBe(true);
+    expect([...document.querySelectorAll('.shell-nav a')]).toEqual([screen.getByRole('link', { name: 'Sign in' })]);
+  });
+
+  it('given the shell, when its notices and the screen are drawn, then they are inside the content panel, after the header', async () => {
+    // Arrange
+    const update = createUpdateStore({
+      check: () => Promise.resolve({ version: '2.0.0', downloadAndInstall: () => Promise.resolve() }),
+    });
+    await update.getState().check();
+
+    // Act
+    renderApp('/settings', update, createSessionStore({ keptOnDevice: true }));
+    const sync = await screen.findByRole('region', { name: 'Sync' });
+
+    // Assert
+    const content = document.querySelector('.shell-header + .shell-content');
+    expect([...(content?.children ?? [])]).toEqual([
+      sync,
+      document.querySelector('.update-notice'),
+      screen.getByRole('main'),
+    ]);
   });
 });

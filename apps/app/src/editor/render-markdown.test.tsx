@@ -406,14 +406,14 @@ describe('renderMarkdown diagrams (UC-25, FR-DG-01)', () => {
   it('given the theme switched, when rendered again, then the diagram is drawn in the new theme’s colors (AF-02)', async () => {
     // Arrange
     const { switchTo } = diagramIn(NOTE, 'light');
-    expect(svgOf(await screen.findByRole('img', { name: 'Mermaid diagram' }))).toContain('--pele-fg:#1f2a44;');
+    expect(svgOf(await screen.findByRole('img', { name: 'Mermaid diagram' }))).toContain('--pele-fg:#0a0a0a;');
 
     // Act
     switchTo('dark');
 
     // Assert
     await vi.waitFor(() => {
-      expect(svgOf(screen.getByRole('img', { name: 'Mermaid diagram' }))).toContain('--pele-fg:#f5f1e8;');
+      expect(svgOf(screen.getByRole('img', { name: 'Mermaid diagram' }))).toContain('--pele-fg:#ffffff;');
     });
   });
 

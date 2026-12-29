@@ -135,4 +135,14 @@ describe('ResetPasswordScreen (UC-04 steps 3–5)', () => {
     expect(screen.getByRole('alert').textContent).toBe('This app has no server to reset a password with.');
     expect(screen.queryByRole('form')).toBeNull();
   });
+
+  it('given the screen, when shown, then it is a card with its steps in one rhythm', () => {
+    // Act
+    show(FORM);
+
+    // Assert
+    expect([...(screen.getByRole('heading', { level: 1 }).closest('section')?.classList ?? [])]).toEqual(
+      expect.arrayContaining(['screen-steps', 'reset-password']),
+    );
+  });
 });

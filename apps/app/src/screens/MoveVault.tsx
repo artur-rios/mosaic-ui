@@ -78,13 +78,13 @@ function FolderTarget({ store }: { store: StoreApi<MoveState> }) {
     return null;
   }
   return (
-    <div>
+    <div className="screen-steps">
       <p>
         The vault goes, encrypted, into a folder on this computer: the Mosaic CLI, or another app syncing that folder,
         syncs with this app through it. Pick an empty folder, apart from the vault folder.
       </p>
       {status.problem === null ? null : <p role="alert">{status.problem}</p>}
-      <button type="button" disabled={status.picking} onClick={() => void chooseFolder()}>
+      <button type="button" className="button-primary" disabled={status.picking} onClick={() => void chooseFolder()}>
         Choose the folder…
       </button>
       <button type="button" onClick={close}>
@@ -103,13 +103,18 @@ function DropboxTarget({ store }: { store: StoreApi<MoveState> }) {
     return null;
   }
   return (
-    <div>
+    <div className="screen-steps">
       <p>
         The vault goes, encrypted, into Mosaic&apos;s own folder in your Dropbox: Mosaic reaches that folder only.
         Connect your Dropbox account in the browser to go on.
       </p>
       {status.problem === null ? null : <p role="alert">{status.problem}</p>}
-      <button type="button" disabled={status.connecting} onClick={() => void connectDropbox()}>
+      <button
+        type="button"
+        className="button-primary"
+        disabled={status.connecting}
+        onClick={() => void connectDropbox()}
+      >
         {status.connecting ? 'Connecting Dropbox…' : 'Connect Dropbox'}
       </button>
       <button type="button" onClick={close}>
@@ -168,7 +173,7 @@ function Account({ store }: { store: StoreApi<MoveState> }) {
     return null;
   }
   return (
-    <div>
+    <div className="screen-steps">
       <p>
         Sign in to your account on {status.address}. The vault there must be empty: an account with a vault is refused.
       </p>
@@ -195,6 +200,7 @@ function Account({ store }: { store: StoreApi<MoveState> }) {
           <RegistrationFormView store={registration} />
           <button
             type="button"
+            className="button-quiet"
             onClick={() => {
               setInvited(false);
             }}
@@ -208,6 +214,7 @@ function Account({ store }: { store: StoreApi<MoveState> }) {
           <ChallengeForm store={signIn} />
           <button
             type="button"
+            className="button-quiet"
             onClick={() => {
               setInvited(true);
             }}
@@ -281,7 +288,7 @@ function RecoveryKey({ store }: { store: StoreApi<MoveState> }) {
     return null;
   }
   return (
-    <div>
+    <div className="screen-steps">
       <p>Your recovery key, shown once. Write it down and keep it safe:</p>
       <p className="recovery-key">
         <code>{status.recoveryKey}</code>
@@ -300,7 +307,7 @@ function RecoveryKey({ store }: { store: StoreApi<MoveState> }) {
         />
         I have written down the recovery key
       </label>
-      <button type="button" disabled={!kept} onClick={() => void noted()}>
+      <button type="button" className="button-primary" disabled={!kept} onClick={() => void noted()}>
         Continue
       </button>
     </div>
@@ -316,7 +323,7 @@ function Confirm({ store }: { store: StoreApi<MoveState> }) {
     return null;
   }
   return (
-    <div>
+    <div className="screen-steps">
       {status.address === null ? (
         <p>
           The vault stays on this device only and no longer syncs. Your other devices stop syncing with it: each offers
@@ -329,7 +336,7 @@ function Confirm({ store }: { store: StoreApi<MoveState> }) {
           until they connect there. The vault where it is now is not deleted.
         </p>
       )}
-      <button type="button" disabled={status.busy} onClick={() => void start()}>
+      <button type="button" className="button-primary" disabled={status.busy} onClick={() => void start()}>
         Move the vault
       </button>
       <button type="button" disabled={status.busy} onClick={() => void cancel()}>
@@ -352,7 +359,7 @@ function Moving({ store }: { store: StoreApi<MoveState> }) {
         ? 'Moving the vault…'
         : `${String(status.done)} of ${String(status.total)} items moved`;
   return (
-    <div>
+    <div className="screen-steps">
       <progress
         aria-label="Moving the vault"
         max={status.total === 0 ? undefined : status.total}
@@ -398,7 +405,7 @@ function Outcome({ store }: { store: StoreApi<MoveState> }) {
           <p role="alert">{status.problem}</p>
           {status.resumable ? (
             <>
-              <button type="button" onClick={() => void resume()}>
+              <button type="button" className="button-primary" onClick={() => void resume()}>
                 Go on with the move
               </button>
               <button type="button" onClick={() => void cancel()}>
@@ -440,15 +447,15 @@ export function MoveVault({ store, from, online }: { store: StoreApi<MoveState>;
           : null;
 
   return (
-    <div>
+    <div className={status.step === 'closed' ? 'screen-steps' : 'screen-steps card move-vault'}>
       {status.step === 'closed' ? (
         <>
           {underWay === null ? null : (
-            <div>
+            <div className="screen-steps">
               <p role="status">
                 A move of the vault to {placeName(underWay)} stopped midway. It goes on from where it was.
               </p>
-              <button type="button" disabled={why !== null} onClick={() => void resume()}>
+              <button type="button" className="button-primary" disabled={why !== null} onClick={() => void resume()}>
                 Go on with the move
               </button>
               <button type="button" onClick={() => void cancel()}>

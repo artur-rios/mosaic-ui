@@ -136,7 +136,25 @@ describe('NotesScreen links (UC-21)', () => {
     await shown('Idea');
 
     // Assert
-    expect(await within(backlinks()).findByText('No notes link here yet.')).toBeTruthy();
+    expect([...(await within(backlinks()).findByText('No notes link here yet.')).classList]).toContain('state-note');
+  });
+
+  it.each([
+    [null, 'Reading the notes that link here…'],
+    ['unavailable' as const, 'The notes that link here cannot be read right now.'],
+  ])('given the backlinks not read (%s), when shown, then a state line says so', async (read, line) => {
+    // Arrange
+    await note('Idea.md', '');
+    const { notesStore } = await shown('Idea');
+    await within(backlinks()).findByText('No notes link here yet.');
+
+    // Act
+    act(() => {
+      notesStore.setState({ backlinks: read });
+    });
+
+    // Assert
+    expect([...within(backlinks()).getByText(line).classList]).toContain('state-note');
   });
 
   it('given a link to a note that does not exist, when followed, then the new-note form offers it and creating it opens it (AF-01)', async () => {

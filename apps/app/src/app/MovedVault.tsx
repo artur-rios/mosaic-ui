@@ -17,7 +17,7 @@ function KeepOrRemove({ store }: { store: StoreApi<MovedVaultState> }) {
     return (
       <div role="alertdialog" aria-label="Remove the vault from this device">
         <p>Remove the vault from this device? Its notes and files here are deleted, and its keys forgotten.</p>
-        <button type="button" onClick={() => void remove()}>
+        <button type="button" className="button-danger" onClick={() => void remove()}>
           Remove it
         </button>
         <button type="button" onClick={dismiss}>
