@@ -239,11 +239,8 @@
   text-decoration: line-through;
 }
 
-/* A task open (UC-33): its details, checklist and links, scrolled within the screen. */
+/* A task open (UC-33): its details, checklist and links. */
 .task-detail {
-  inset: 1rem;
-  max-width: 36rem;
-  overflow-y: auto;
   z-index: var(--app-z-dialog);
 }
 

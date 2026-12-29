@@ -550,6 +550,19 @@ describe('Signing out (UC-06)', () => {
     expect(calls).toHaveBeenCalledOnce();
   });
 
+  it('given the warning, when shown, then the button that signs out anyway carries the destructive look', async () => {
+    // Arrange
+    renderSignedIn('/vault/new', withPending(2));
+
+    // Act
+    await userEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
+    await screen.findByRole('alertdialog');
+
+    // Assert
+    expect(screen.getByRole('button', { name: 'Sign out anyway' }).classList.contains('button-danger')).toBe(true);
+    expect(screen.getByRole('button', { name: 'Cancel' }).classList.contains('button-danger')).toBe(false);
+  });
+
   it('given the warning, when the User signs out anyway, then the device is signed out', async () => {
     // Arrange
     const { router, calls } = renderSignedIn('/vault/new', withPending(2));

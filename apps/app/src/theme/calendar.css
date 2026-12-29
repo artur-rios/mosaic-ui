@@ -1,8 +1,5 @@
-/* The event's dialog (UC-41), from the calendar: above it, scrolling when its form is long; its question over it. */
+/* The event's dialog (UC-41), from the calendar: above it; its question over it. */
 .event-dialog {
-  inset: 1rem;
-  max-width: 32rem;
-  overflow-y: auto;
   z-index: var(--app-z-dialog);
 }
 

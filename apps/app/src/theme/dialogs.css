@@ -1,21 +1,103 @@
-/* A question the app needs answered before it goes on, such as signing out with changes not uploaded (UC-06). */
-.shell-dialog {
+/*
+ * The dialogs. The frame is drawn by what a dialog is, in its role and `aria-modal`, whatever its class: from 600 px a
+ * card in the middle of the window, on a phone the whole window for a form or a detail (`dialog`) and a sheet at the
+ * bottom for a question (`alertdialog`). The conditions weigh nothing, so that any class of a dialog's own wins over
+ * them, as its place on the ladder does. What dims the app behind is the frame's shadow: it paints, and takes no clicks.
+ * Excalidraw's menus and windows have the same attributes and keep their own look.
+ */
+:where([role='dialog'][aria-modal='true']:not(.excalidraw *)),
+:where([role='alertdialog'][aria-modal='true']:not(.excalidraw *)) {
   position: fixed;
-  z-index: var(--app-z-dialog);
-  inset: auto 1rem 1rem;
-  max-width: 28rem;
-  margin: 0 auto;
-  padding: 1rem;
+  inset: 0;
+  width: auto;
+  min-width: 280px;
+  max-width: var(--bf-size-dialog-max);
+  height: fit-content;
+  max-height: calc(100dvh - 2 * var(--bf-space-24) - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  margin: auto;
+  padding: var(--bf-space-24);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: var(--bf-text);
   background: var(--app-floating);
-  border: 1px solid var(--bf-border);
-  border-radius: 0.5rem;
-  box-shadow: var(--bf-shadow-2);
+  border-radius: var(--bf-radius-dialog);
+  box-shadow:
+    var(--bf-shadow-2),
+    0 0 0 100vmax var(--app-scrim);
+  font: var(--bf-type-body-weight) var(--bf-type-body-size) / var(--bf-type-body-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-body-tracking);
+  overflow-wrap: break-word;
 }
 
+/* A question is as wide as what it asks. */
+:where([role='alertdialog'][aria-modal='true']:not(.excalidraw *)) {
+  width: fit-content;
+}
+
+@media (width < 600px) {
+  :where([role='dialog'][aria-modal='true']:not(.excalidraw *)) {
+    inset: 0;
+    max-width: none;
+    height: auto;
+    max-height: none;
+    margin: 0;
+    padding-top: calc(var(--bf-space-24) + env(safe-area-inset-top));
+    padding-bottom: calc(var(--bf-space-24) + env(safe-area-inset-bottom));
+    border-radius: 0;
+  }
+
+  :where([role='alertdialog'][aria-modal='true']:not(.excalidraw *)) {
+    inset: auto 0 0;
+    width: auto;
+    max-width: none;
+    margin: 0;
+    padding-bottom: calc(var(--bf-space-24) + env(safe-area-inset-bottom));
+    border-radius: var(--bf-radius-dialog) var(--bf-radius-dialog) 0 0;
+  }
+}
+
+/* Its title: a question's too, whose heading is one of a part where a dialog holds it, and drawn over that part's. */
+.shell-dialog > :is(h2, h3):first-child {
+  margin: 0 0 var(--bf-space-12);
+  font: var(--bf-type-headline-weight) var(--bf-type-headline-size) / var(--bf-type-headline-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-headline-tracking);
+}
+
+/* A field has room around it, unless its form gives it its own. */
+:where([role='dialog'], [role='alertdialog']):where([aria-modal='true']:not(.excalidraw *)) :where(.field) {
+  margin-block: var(--bf-space-12);
+}
+
+.shell-dialog {
+  z-index: var(--app-z-dialog);
+}
+
+/* A dialog's buttons: in a row at its end, and one under the other on a phone, the one that submits lowest. */
 .shell-dialog-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 0.5rem;
+  gap: var(--bf-space-8);
+  margin-top: var(--bf-space-24);
+}
+
+@media (width < 600px) {
+  .shell-dialog-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .shell-dialog-actions > button[type='submit'] {
+    order: 1;
+  }
+}
+
+/* The vault was moved (UC-55): its question is asked in the notice, over nothing. */
+.moved-vault [role='alertdialog'] {
+  padding: var(--bf-space-16);
+  background: var(--app-floating);
+  border: 1px solid var(--bf-border);
+  border-radius: var(--bf-radius-card);
 }
 
 /* Exporting a diagram or a drawing (UC-27): above the drawing's full-screen canvas too. */
@@ -25,21 +107,22 @@
 
 .image-export fieldset {
   display: flex;
-  gap: 1rem;
-  margin: 0 0 1rem;
-  border: 0;
+  flex-wrap: wrap;
+  gap: 0 var(--bf-space-24);
   padding: 0;
+  border: 0;
 }
 
 .image-export legend {
-  margin-bottom: 0.5rem;
+  padding: 0;
 }
 
-/* The history panel (UC-69): above a task's detail, scrolling when its list is long; its questions over it. */
+.image-export-saved {
+  color: var(--bf-muted);
+}
+
+/* The history panel (UC-69): above a task's detail; its questions over it. */
 .history-panel {
-  inset: 1rem;
-  max-width: 36rem;
-  overflow-y: auto;
   z-index: var(--app-z-history);
 }
 
@@ -48,18 +131,38 @@
 }
 
 .history-entries {
-  padding-left: 1.25rem;
+  padding-left: var(--bf-space-24);
 }
 
 .history-entry {
-  margin-bottom: 0.75rem;
+  margin-bottom: var(--bf-space-16);
 }
 
 .history-entry p {
-  margin: 0.25rem 0;
+  margin: var(--bf-space-4) 0;
+}
+
+/* A value with no space in it, as an address, breaks: a question's table fits a phone. */
+.history-panel td {
+  overflow-wrap: anywhere;
+}
+
+/* The device in the line, which leads to its changes: a part of the sentence, as a link is. */
+.history-entry p > button {
+  min-height: 0;
+  padding: 0;
+  color: var(--bf-accent);
+  background: transparent;
+  border: 0;
+  border-radius: var(--bf-radius-field);
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: start;
+  text-decoration: underline;
 }
 
 .history-entry-id {
   color: var(--bf-muted);
-  font-family: var(--bf-font-mono);
+  font: var(--bf-type-mono-weight) var(--bf-type-mono-size) / var(--bf-type-mono-height) var(--bf-font-mono);
+  letter-spacing: var(--bf-type-mono-tracking);
 }

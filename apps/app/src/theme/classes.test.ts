@@ -40,7 +40,6 @@ const UNSTYLED: Record<string, string> = {
   'google-callback': 'not styled yet',
   'google-sign-in': 'not styled yet',
   home: 'not styled yet',
-  'image-export-saved': 'not styled yet',
   invitation: 'not styled yet',
   'issue-comment': 'not styled yet',
   'issue-comment-edited': 'not styled yet',

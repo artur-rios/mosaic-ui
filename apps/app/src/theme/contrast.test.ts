@@ -50,7 +50,7 @@ const PAIRS: Pair[] = [
   ...on(APP_SURFACES, '--bf-muted', TEXT, 'a quiet text on a card or in a dialog'),
   ...on(APP_SURFACES, '--bf-accent', TEXT, 'a link on a card or in a dialog'),
   ...on(APP_SURFACES, '--bf-error', TEXT, 'an error on a card or in a dialog'),
-  ['--bf-field-border', '--app-card', MARK, "a field's edge on a card"],
+  ...on(APP_SURFACES, '--bf-field-border', MARK, "a field's edge on a card or in a dialog"),
   ['--bf-on-accent', '--app-accent-hover', TEXT, "the hovered primary button's text"],
   ['--bf-on-error', '--app-error-hover', TEXT, "the hovered destructive button's text"],
   ['--bf-text', '--bf-hover', TEXT, "a hovered button's text"],

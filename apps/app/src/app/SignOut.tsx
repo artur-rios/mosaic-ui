@@ -71,6 +71,7 @@ export function SignOutNotices({ store }: { store: StoreApi<SignOutState> }) {
             </button>
             <button
               type="button"
+              className="button-danger"
               onClick={() => {
                 void confirm();
               }}
