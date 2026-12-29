@@ -432,3 +432,42 @@ describe('FocusPanel: Pause, Resume and Stop (UC-46)', () => {
     expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
   });
 });
+
+describe('the look of a session', () => {
+  it('given a session on, when it runs and when it is paused, then its countdown is drawn as one', async () => {
+    // Arrange
+    const { store } = storeWith({ current: session('s', { endsAt: new Date(Date.now() + 25 * 60_000) }) });
+    await store.getState().load();
+    render(<FocusPanel store={store} />);
+    const running = screen.getByRole('timer', { name: 'Time left' }).className;
+
+    // Act
+    await userEvent.click(screen.getByRole('button', { name: 'Pause' }));
+    await screen.findByText(/^Paused,/u);
+
+    // Assert
+    expect(running).toBe('focus-left');
+    expect(screen.getByRole('timer', { name: 'Time left' }).className).toBe('focus-left');
+  });
+
+  it('given a session stopped from another device, when said, then dismissing it is a quiet button', async () => {
+    // Arrange
+    const notice = { session: session('s'), by: { deviceName: 'Phone' } } as SupersededNotice;
+    const { store } = storeWith({ notice });
+    await store.getState().load();
+
+    // Act
+    render(<FocusPanel store={store} />);
+
+    // Assert
+    expect(screen.getByRole('button', { name: 'Dismiss' }).className).toBe('button-quiet');
+  });
+
+  it('given no session, when shown, then the line that says so is a state line', () => {
+    // Act
+    render(<FocusPanel store={storeWith().store} />);
+
+    // Assert
+    expect(screen.getByText('No focus session is on.').className).toBe('state-note');
+  });
+});

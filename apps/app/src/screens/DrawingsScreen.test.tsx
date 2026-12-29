@@ -60,4 +60,16 @@ describe('DrawingsScreen (UC-38)', () => {
     // Assert
     expect(screen.getByText(said)).toBeTruthy();
   });
+
+  it.each([
+    [null, true, 'Reading the drawings…'],
+    [[], true, 'No drawings yet: make one in the notes, with New drawing here on a folder.'],
+    [null, false, 'Drawings need a vault: sign in to a server and create or unlock it.'],
+  ])('given %o, when shown, then the line that says so is a state line', (drawings, available, line) => {
+    // Act
+    show(drawings, null, available);
+
+    // Assert
+    expect([...screen.getByText(line).classList]).toContain('state-note');
+  });
 });

@@ -62,6 +62,7 @@ function NewWorkItem({ store, onOpenProject }: { store: StoreApi<TaskState>; onO
     <div className="today-new-work-item">
       <button
         type="button"
+        className="button-primary"
         onClick={() => {
           store.getState().clear();
           setCreating(true);
@@ -75,6 +76,7 @@ function NewWorkItem({ store, onOpenProject }: { store: StoreApi<TaskState>; onO
           {onOpenProject === undefined ? null : (
             <button
               type="button"
+              className="button-quiet"
               onClick={() => {
                 store.getState().clear();
                 onOpenProject(placed.projectKey);
@@ -181,7 +183,7 @@ function PlanItem({
       </Link>
       <button
         type="button"
-        className="today-task-plan"
+        className="today-task-plan button-quiet"
         aria-label={`${action}: ${task.title}`}
         disabled={busy}
         onClick={onAction}
@@ -225,7 +227,7 @@ function NoteList({
     <section aria-labelledby={id} className="today-notes-list">
       <h3 id={id}>{title}</h3>
       {notes.length === 0 ? (
-        <p>{empty}</p>
+        <p className="state-note">{empty}</p>
       ) : (
         <ul>
           {notes.map((note) => (
@@ -338,7 +340,7 @@ export function TodayScreen({
       </div>
       {view === null ? (
         loadProblem === null ? (
-          <p role="status" aria-label="Today">
+          <p role="status" aria-label="Today" className="state-note">
             Reading today’s lists…
           </p>
         ) : (
@@ -359,7 +361,9 @@ export function TodayScreen({
           <section aria-labelledby="today-due-heading" className="today-section">
             <h2 id="today-due-heading">Due today and overdue</h2>
             {view.due.length === 0 ? (
-              <p>{view.planned.length === 0 ? 'Nothing is due or planned: the day is clear.' : 'Nothing is due.'}</p>
+              <p className="state-note">
+                {view.planned.length === 0 ? 'Nothing is due or planned: the day is clear.' : 'Nothing is due.'}
+              </p>
             ) : (
               <ul className="today-tasks">
                 {view.due.map((due) => (

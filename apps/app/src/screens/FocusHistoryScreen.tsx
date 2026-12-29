@@ -49,7 +49,10 @@ function workItemName(workItem: FocusWorkItem): string {
   return workItem.kind === 'deleted' ? 'Deleted work item' : 'No work item';
 }
 
-/** A table of sums: its caption, what its first column holds, and a row per sum, each its names then its time. */
+/**
+ * A table of sums: its caption, what its first column holds, and a row per sum, each its names then its time. On a phone
+ * each row is drawn as a card, which takes the elements' own roles away: each names its role, and each cell its column.
+ */
 function SumTable({
   caption,
   heads,
@@ -60,33 +63,43 @@ function SumTable({
   rows: { key: string; names: string[]; focusMs: number; sessions: number }[];
 }) {
   return (
-    <table className="focus-history-table">
+    <table role="table" className="focus-history-table">
       <caption>{caption}</caption>
-      <thead>
-        <tr>
+      <thead role="rowgroup">
+        <tr role="row">
           {heads.map((head) => (
-            <th key={head} scope="col">
+            <th key={head} role="columnheader" scope="col">
               {head}
             </th>
           ))}
-          <th scope="col">Focus time</th>
-          <th scope="col">Sessions</th>
+          <th role="columnheader" scope="col">
+            Focus time
+          </th>
+          <th role="columnheader" scope="col">
+            Sessions
+          </th>
         </tr>
       </thead>
-      <tbody>
+      <tbody role="rowgroup">
         {rows.map(({ key, names, focusMs, sessions }) => (
-          <tr key={key}>
+          <tr key={key} role="row">
             {names.map((name, index) =>
               index === 0 ? (
-                <th key={index} scope="row">
+                <th key={index} role="rowheader" scope="row" data-label={heads[index]}>
                   {name}
                 </th>
               ) : (
-                <td key={index}>{name}</td>
+                <td key={index} role="cell" data-label={heads[index]}>
+                  {name}
+                </td>
               ),
             )}
-            <td>{formatFocusTime(focusMs)}</td>
-            <td>{sessions}</td>
+            <td role="cell" data-label="Focus time">
+              {formatFocusTime(focusMs)}
+            </td>
+            <td role="cell" data-label="Sessions">
+              {sessions}
+            </td>
           </tr>
         ))}
       </tbody>
@@ -97,7 +110,7 @@ function SumTable({
 /** The sums of the period (step 2): the total, then per day, per project and per work item. */
 function Sums({ history }: { history: FocusHistory }) {
   if (history.total.sessions === 0) {
-    return <p>No completed focus sessions in this period.</p>;
+    return <p className="state-note">No completed focus sessions in this period.</p>;
   }
   return (
     <>
@@ -216,7 +229,7 @@ export function FocusHistoryScreen({ store, selection, onNavigate }: FocusHistor
     return (
       <section aria-labelledby="focus-history-heading" className="focus-history">
         <h1 id="focus-history-heading">Focus history</h1>
-        <p>The focus history needs the vault: sign in and unlock it first.</p>
+        <p className="state-note">The focus history needs the vault: sign in and unlock it first.</p>
       </section>
     );
   }

@@ -111,15 +111,15 @@ export function PomodoroSettingsScreen({ store }: { store: StoreApi<PomodoroSett
   const heading = <h1 id="pomodoro-settings-heading">Pomodoro settings</h1>;
   if (!available) {
     return (
-      <section aria-labelledby="pomodoro-settings-heading" className="pomodoro-settings">
+      <section aria-labelledby="pomodoro-settings-heading" className="screen-steps pomodoro-settings">
         {heading}
-        <p>The Pomodoro settings need the vault: sign in and unlock it first.</p>
+        <p className="state-note">The Pomodoro settings need the vault: sign in and unlock it first.</p>
       </section>
     );
   }
   if (settings === null) {
     return (
-      <section aria-labelledby="pomodoro-settings-heading" className="pomodoro-settings">
+      <section aria-labelledby="pomodoro-settings-heading" className="screen-steps pomodoro-settings">
         {heading}
         {loadProblem === null ? null : <p role="alert">{LOAD_PROBLEMS[loadProblem]}</p>}
       </section>
@@ -129,7 +129,7 @@ export function PomodoroSettingsScreen({ store }: { store: StoreApi<PomodoroSett
     POMODORO_SETTING_FIELDS.map((field) => [field, typed[field] ?? String(settings[field])]),
   ) as PomodoroSettingsForm;
   return (
-    <section aria-labelledby="pomodoro-settings-heading" className="pomodoro-settings">
+    <section aria-labelledby="pomodoro-settings-heading" className="screen-steps pomodoro-settings">
       {heading}
       <p>
         These settings are the vault&apos;s: every device takes them for the next session it starts, and a session on

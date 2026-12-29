@@ -286,3 +286,17 @@ describe('SettingsScreen, Dropbox (UC-57 AF-04)', () => {
     expect(screen.getByRole('status').textContent).toContain('The vault stays here, unsynced');
   });
 });
+
+describe('the look of the settings', () => {
+  it('given no vault, when shown, then the screen is a column of steps, its facts a list and the line a state line', () => {
+    // Act
+    render(<SettingsScreen whereKept={serverKept()} notes={createNotesStore({ notes: null, sync: null })} />);
+
+    // Assert
+    const screenOf = screen.getByRole('heading', { name: 'Settings', level: 1 }).closest('section');
+    expect(screenOf?.className).toBe('screen-steps settings');
+    expect(screen.getByText('Kept').closest('dl')?.className).toBe('account-details');
+    expect([...screen.getByText(/^Writing settings need a vault/u).classList]).toContain('state-note');
+    expect(document.querySelectorAll('.button-primary')).toHaveLength(0);
+  });
+});

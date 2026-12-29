@@ -1,236 +1,362 @@
 /*
- * The Trash (UC-51, UC-52): each entry on its line, what it is and how long it stays under its name, Restore and Delete
- * permanently at its end.
+ * Today, the Trash, the drawings, Pomodoro, the focus history and the settings: headed sections one under another, and
+ * lists drawn as a card of rows, each a name in bold, its facts small and quiet under it, and what it does at its end.
  */
-.trash-list {
-  list-style: none;
-  padding: 0;
+
+/* A list of rows is wider than a text: these take the panel's room, up to a list's width. */
+.shell-main:has(> :is(.today, .trash, .drawings)) {
+  max-width: none;
 }
 
-.trash-item {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 0.125rem 1rem;
-  align-items: center;
-  padding: 0.5rem 0;
-  border-bottom: 1px solid var(--bf-border);
+.today,
+.trash,
+.drawings {
+  max-width: var(--bf-size-list-max);
 }
 
-.trash-name {
-  overflow-wrap: anywhere;
-  font-weight: 600;
+.pomodoro,
+.focus-history {
+  max-width: var(--bf-size-reading-max);
 }
 
-.trash-kind,
-.trash-when {
-  grid-column: 1;
-  color: var(--bf-muted);
-}
-
-.trash-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 0.5rem;
-  grid-column: 2;
-  grid-row: 1 / span 3;
-}
-
-/* The Today dashboard (UC-38): one section under another, each headed, the overdue marked in words and in bold. */
-.today {
+.today,
+.trash,
+.drawings,
+.pomodoro,
+.focus-history {
   display: flex;
   flex-direction: column;
-  gap: 1rem;
-  max-width: 48rem;
+  gap: var(--bf-space-16);
 }
 
-.today h1 {
-  margin-bottom: 0;
-}
-
-.today-date {
+/* The column's gap is the room between its parts; a dialog is out of the column. */
+:is(.today, .trash, .drawings, .pomodoro, .focus-history) > :not([aria-modal]) {
   margin: 0;
-  color: var(--bf-muted);
 }
 
-.today-section {
-  background: var(--app-card);
-  border: 1px solid var(--bf-border);
-  border-radius: 0.5rem;
-  padding: 0.75rem 1rem;
+:is(.today, .trash, .drawings, .pomodoro, .focus-history) > button {
+  align-self: flex-start;
 }
 
-.today-section h2 {
-  margin-top: 0;
-  font-size: 1.15rem;
-}
-
+/* The rows. */
 .today-tasks,
 .today-notes-list ul,
-.drawings-list {
-  list-style: none;
+.today-section > .today-milestones,
+.drawings-list,
+.trash-list {
+  display: block;
   margin: 0;
   padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
+  overflow: hidden;
+  background: var(--app-card);
+  border: 1px solid var(--bf-border);
+  border-radius: var(--bf-radius-card);
+  list-style: none;
 }
 
-.today-task a {
+:is(.today-tasks, .today-notes-list ul, .today-milestones, .drawings-list, .trash-list) > li + li {
+  border-top: 1px solid var(--bf-border);
+}
+
+.today-task {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--bf-space-8);
+  min-height: var(--bf-size-row);
+  padding-inline: var(--bf-space-16);
+}
+
+.today-task > :is(a, span),
+.today-milestone > a {
   display: flex;
   flex-direction: column;
-  text-decoration: none;
+  padding-block: var(--bf-space-8);
   color: inherit;
+  text-decoration: none;
 }
 
-.today-task-title {
-  color: var(--bf-accent);
-  text-decoration: underline;
+.today-task-title,
+.trash-name {
+  font: var(--bf-type-body-strong-weight) var(--bf-type-body-strong-size) / var(--bf-type-body-strong-height)
+    var(--bf-font-sans);
+  letter-spacing: var(--bf-type-body-strong-tracking);
   overflow-wrap: anywhere;
+}
+
+:is(.today-task, .today-milestone) > a:hover .today-task-title,
+.today-note:hover,
+.drawings-list button:hover {
+  text-decoration: underline;
 }
 
 .today-task-meta,
-.today-note-folder {
+.today-note-folder,
+.trash-kind,
+.trash-when {
   color: var(--bf-muted);
-  font-size: 0.9rem;
+  font: var(--bf-type-small-weight) var(--bf-type-small-size) / var(--bf-type-small-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-small-tracking);
+  overflow-wrap: anywhere;
 }
 
-.today-task-overdue .today-task-meta {
-  font-weight: 700;
+/* The overdue says so in words, which stand out by their weight. */
+.today-task-overdue > a > .today-task-meta {
   color: var(--bf-text);
+  font-weight: var(--bf-type-body-strong-weight);
 }
 
-/* A planned or suggested task (UC-39): its link, and beside it the action that removes it from today or adds it. */
-.today-task:has(.today-task-plan) {
+/* The list's edge would cut a ring outside its row; inside it, the ring leaves the words some room. */
+.today-task > a {
+  margin-inline: calc(-1 * var(--bf-space-8));
+  padding-inline: var(--bf-space-8);
+  border-radius: var(--bf-radius-field);
+}
+
+:is(.today-task, .today-milestone) > a:focus-visible,
+.today-note:focus-visible,
+.drawings-list button:focus-visible {
+  outline-offset: calc(-1 * var(--bf-size-focus-ring));
+}
+
+/* A planned or suggested task (UC-39): what adds it to today or removes it, before its ▶; on a phone, under it. */
+.today-task-plan {
+  justify-self: start;
+}
+
+@media (width < 600px) {
+  .today-task:has(.today-task-plan) {
+    padding-bottom: var(--bf-space-8);
+  }
+
+  .today-task:has(.today-task-plan) > a {
+    grid-column: 1 / -1;
+  }
+
+  .today-task-plan {
+    margin-left: calc(-1 * var(--bf-space-12));
+  }
+}
+
+@media (width >= 600px) {
+  .today-task:has(.today-task-plan) {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+}
+
+/* ▶ (UC-45): a round button in the tone of a fill on a card. */
+.focus-on {
+  width: var(--bf-size-control);
+  padding: 0;
+  color: var(--bf-accent);
+  background: var(--bf-container);
+  border-color: transparent;
+}
+
+.focus-on:hover:not(:disabled) {
+  border-color: var(--bf-accent);
+}
+
+@media (pointer: coarse) {
+  .focus-on {
+    width: var(--bf-size-min-target);
+  }
+}
+
+/* A note or a drawing: a button that reads as its row's name, and is the whole row to press. */
+.today-notes-list li,
+.drawings-list li {
+  position: relative;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
 }
 
-.today-task-plan {
-  flex: none;
+.today-note,
+.drawings-list button {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--bf-size-row);
+  padding: var(--bf-space-8) var(--bf-space-16);
+  background: transparent;
+  border: 0;
+  border-radius: var(--bf-radius-field);
+  font: var(--bf-type-body-strong-weight) var(--bf-type-body-strong-size) / var(--bf-type-body-strong-height)
+    var(--bf-font-sans);
+  letter-spacing: var(--bf-type-body-strong-tracking);
+  overflow-wrap: anywhere;
+  text-align: start;
 }
 
-/* Pomodoro (UC-45): Focus beside the heading, ▶ beside each task due or planned, the session's countdown. */
+.today-note::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
+.today-note-folder {
+  max-width: 40%;
+  padding-right: var(--bf-space-16);
+}
+
+/* The Today dashboard (UC-38). */
 .today-heading,
 .pomodoro-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 1rem;
+  gap: var(--bf-space-16);
 }
 
-.today-task:has(.focus-on) {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
+:is(.today-heading, .pomodoro-heading) > h1 {
+  margin: 0;
 }
 
-.today-task:has(.focus-on) > a {
-  flex: 1;
-}
-
-.focus-on {
+.focus-start {
   flex: none;
-  min-width: 2.75rem;
-  min-height: 2.75rem;
 }
 
-.pomodoro {
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-  max-width: 48rem;
+/* The day is said under the title, as part of it. */
+.today > .today-date {
+  margin-top: calc(-1 * var(--bf-space-12));
+  color: var(--bf-muted);
 }
 
-/* The Pomodoro settings (UC-49): the form of four fields, as narrow as the other settings. */
-.pomodoro-settings {
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-  max-width: 32rem;
+.today-new-work-item > p {
+  margin-bottom: 0;
 }
 
-/* The focus history (UC-48): the period's controls, the range's two days, and a table per sum. */
-.focus-history {
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-  max-width: 48rem;
+:is(.today, .pomodoro) > .today-section {
+  margin-top: var(--bf-space-8);
 }
 
-.focus-history-range {
+.today-section > h2 {
+  margin: 0 0 var(--bf-space-12);
+}
+
+.today-section .state-note {
+  padding: 0;
+}
+
+.today-section:has(> .today-notes-list) {
   display: flex;
   flex-wrap: wrap;
-  align-items: end;
-  gap: 0.5rem 1rem;
+  align-items: center;
+  gap: var(--bf-space-16);
 }
 
-.focus-history-range label {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-}
-
-.focus-history-range [role='alert'] {
-  flex-basis: 100%;
-  margin: 0;
-}
-
-.focus-history-total {
-  margin: 0;
-  font-size: 1.1rem;
-  font-weight: 600;
-}
-
-.focus-history-table {
-  width: 100%;
-  border-collapse: collapse;
-}
-
-.focus-history-table caption {
-  margin-bottom: 0.25rem;
-  font-weight: 700;
-  text-align: left;
-}
-
-.focus-history-table th,
-.focus-history-table td {
-  padding: 0.35rem 0.5rem;
-  border-bottom: 1px solid var(--bf-border);
-  text-align: left;
-}
-
-.focus-history-table thead th {
-  color: var(--bf-muted);
-  font-size: 0.85rem;
-  font-weight: 600;
-}
-
-.focus-history-table tbody th {
-  font-weight: 400;
-}
-
-.focus-history-table td:nth-last-child(-n + 2),
-.focus-history-table thead th:nth-last-child(-n + 2) {
-  text-align: right;
-  white-space: nowrap;
-}
-
-.pomodoro .today-task > span {
-  display: flex;
+.today-section:has(> .today-notes-list) > h2 {
   flex: 1;
-  flex-direction: column;
+  margin: 0;
 }
 
-.focus-panel p {
-  margin: 0.25rem 0;
+.today-notes-list {
+  flex: 1 0 100%;
+  min-width: 0;
+}
+
+.today-notes-list > h3 {
+  margin: 0 0 var(--bf-space-8);
+}
+
+/* A milestone due (UC-65): its link, then its open issues under it, in the same card. */
+.today-milestone > a {
+  padding-inline: var(--bf-space-16);
+}
+
+.today-milestone .today-tasks {
+  margin-left: var(--bf-space-16);
+  border: 0;
+  border-radius: 0;
+}
+
+.today > .today-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--bf-space-4);
+  margin-top: var(--bf-space-8);
+  padding-top: var(--bf-space-12);
+  border-top: 1px solid var(--bf-border);
+}
+
+.today-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--bf-size-control);
+  padding-inline: var(--bf-space-8);
+  border-radius: var(--app-radius-control);
+  font: var(--bf-type-button-weight) var(--bf-type-button-size) / var(--bf-type-button-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-button-tracking);
+  text-decoration: none;
+}
+
+.today-links a:hover {
+  background: var(--bf-hover);
+}
+
+/* The four share a phone's line, end to end. */
+@media (width < 600px) {
+  .today > .today-links {
+    column-gap: 0;
+    justify-content: space-between;
+  }
+
+  .today-links a {
+    padding-inline: var(--bf-space-4);
+  }
+}
+
+@media (width >= 600px) {
+  .today-links a {
+    padding-inline: var(--bf-space-16);
+  }
+
+  /* The first word stands under the titles. */
+  .today-links a:first-child {
+    margin-left: calc(-1 * var(--bf-space-16));
+  }
+}
+
+@media (pointer: coarse) {
+  .today-links a {
+    min-height: var(--bf-size-min-target);
+  }
+}
+
+.today-device > h2 {
+  margin-bottom: var(--bf-space-4);
+  color: var(--bf-muted);
+  font: var(--bf-type-title-weight) var(--bf-type-title-size) / var(--bf-type-title-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-title-tracking);
+}
+
+.today-device > p {
+  margin: var(--bf-space-4) 0;
+  color: var(--bf-muted);
+  font: var(--bf-type-small-weight) var(--bf-type-small-size) / var(--bf-type-small-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-small-tracking);
+}
+
+/* The session on, or what comes next (UC-45 to UC-47): a card, its time large, what it can do under it. */
+.focus-panel,
+.focus-session,
+.focus-offer {
+  display: grid;
+  gap: var(--bf-space-12);
+}
+
+:is(.focus-panel, .focus-session, .focus-offer) > p {
+  margin: 0;
+}
+
+.focus-panel > .state-note {
+  padding: 0;
 }
 
 .focus-left {
-  font-size: 1.75rem;
-  font-weight: 700;
+  font: var(--bf-type-display-weight) var(--bf-type-display-size-medium) / var(--bf-type-display-height-medium)
+    var(--bf-font-sans);
+  letter-spacing: var(--bf-type-display-tracking);
+  margin-right: var(--bf-space-4);
   font-variant-numeric: tabular-nums;
 }
 
@@ -239,55 +365,319 @@
   color: var(--bf-muted);
 }
 
+.focus-notifications-off {
+  font: var(--bf-type-small-weight) var(--bf-type-small-size) / var(--bf-type-small-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-small-tracking);
+}
+
+.focus-notice {
+  color: var(--bf-text);
+}
+
 .focus-question {
   z-index: var(--app-z-dialog);
 }
 
-/* Pause or Resume, and Stop, on the session on (UC-46); starting or skipping what comes next (UC-47). */
 .focus-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem;
-  margin-top: 0.5rem;
+  gap: var(--bf-space-8);
 }
 
 .focus-actions button {
-  min-width: 2.75rem;
-  min-height: 2.75rem;
+  min-width: var(--bf-size-control);
 }
 
-.today-notes-list h3 {
-  font-size: 1rem;
-  margin: 0.75rem 0 0.25rem;
+@media (width >= 600px) {
+  /* On Today, one part of many: a strip, what it can do at its end. */
+  .today .focus-session {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .today .focus-session > p {
+    grid-column: 1;
+  }
+
+  .today .focus-session > .focus-actions {
+    grid-area: 1 / 2 / span 2;
+    align-self: center;
+  }
 }
 
-.today-note-folder {
-  margin-left: 0.5rem;
+@media (width >= 1024px) {
+  .pomodoro .focus-left {
+    font: var(--bf-type-display-weight) var(--bf-type-display-size) / var(--bf-type-display-height) var(--bf-font-sans);
+    letter-spacing: var(--bf-type-display-tracking);
+  }
 }
 
-.today-links {
+@media (pointer: coarse) {
+  .focus-actions button {
+    min-width: var(--bf-size-min-target);
+  }
+
+  /* A finger has the whole target around a link's words, and the lines stay where they are. */
+  .pomodoro > p > a {
+    margin: calc(-1 * var(--bf-space-8));
+    padding: var(--bf-space-16) var(--bf-space-8);
+  }
+}
+
+/* The Trash (UC-51, UC-52): what an entry is and how long it stays, Restore and Delete permanently at its end. */
+.trash > p {
+  max-width: var(--bf-size-reading-max);
+}
+
+.trash-item {
+  display: grid;
+  align-content: center;
+  min-height: var(--bf-size-row);
+  padding: var(--bf-space-12) var(--bf-space-16);
+}
+
+.trash-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 1rem;
 }
 
-.today-device {
-  font-size: 0.9rem;
-  color: var(--bf-muted);
+@media (width < 600px) {
+  .trash-item {
+    padding-bottom: var(--bf-space-4);
+  }
+
+  .trash-actions {
+    margin-left: calc(-1 * var(--bf-space-12));
+  }
 }
 
-.today-device p {
-  margin: 0.25rem 0;
+@media (width >= 600px) {
+  .trash-item {
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: var(--bf-space-16);
+  }
+
+  .trash-actions {
+    grid-area: 1 / 2 / span 3;
+    align-items: center;
+  }
 }
 
-/* A milestone due on the dashboard (UC-65): its link, then its open issues, indented under it. */
-.today-milestone > a {
+/* The focus history (UC-48): the period's controls, the range's two days, and a table per sum. */
+.focus-history > .calendar-toolbar {
+  gap: var(--bf-space-12) var(--bf-space-16);
+}
+
+.focus-history .calendar-toolbar h2 {
+  flex: 1 1 auto;
+  font-size: var(--bf-type-headline-size);
+}
+
+.focus-history .calendar-steps {
+  flex-wrap: wrap;
+  gap: var(--bf-space-4);
+}
+
+.focus-history .calendar-steps button {
+  min-width: var(--bf-size-control);
+  white-space: nowrap;
+}
+
+.focus-history .calendar-steps button[aria-pressed='true'] {
+  background: var(--bf-container);
+}
+
+.focus-history-range {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--bf-space-12);
+}
+
+.focus-history-range label {
   display: flex;
   flex-direction: column;
-  text-decoration: none;
-  color: inherit;
+  gap: var(--bf-space-4);
+  font: var(--bf-type-small-weight) var(--bf-type-small-size) / var(--bf-type-small-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-small-tracking);
 }
 
-.today-milestone .today-tasks {
-  margin: 0.375rem 0 0 1rem;
+.focus-history-range [role='alert'] {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.focus-history > .focus-history-total {
+  margin-top: var(--bf-space-8);
+  font: var(--bf-type-title-weight) var(--bf-type-title-size) / var(--bf-type-title-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-title-tracking);
+}
+
+.focus-history-table {
+  width: 100%;
+  table-layout: fixed;
+}
+
+.focus-history-table caption {
+  padding-block: var(--bf-space-8);
+  font: var(--bf-type-title-weight) var(--bf-type-title-size) / var(--bf-type-title-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-title-tracking);
+  text-align: start;
+}
+
+.focus-history-table :is(th, td) {
+  overflow-wrap: anywhere;
+}
+
+@media (width >= 600px) {
+  /* The time and the sessions are figures: at the end, one under another in every table. */
+  .focus-history-table :is(th, td):nth-last-child(-n + 2) {
+    width: 20%;
+    font-variant-numeric: tabular-nums;
+    text-align: end;
+    white-space: nowrap;
+  }
+
+  /* The words start and end where the captions and the lines do. */
+  .focus-history-table :is(th, td):first-child {
+    padding-left: 0;
+  }
+
+  .focus-history-table :is(th, td):last-child {
+    padding-right: 0;
+  }
+}
+
+/* A phone has no room for a table: each row is a card, its name under its column's and each figure beside its own. */
+@media (width < 600px) {
+  /* The five share a line: side by side, and only the period shown has an edge. */
+  .focus-history .calendar-steps {
+    column-gap: 0;
+    justify-content: space-between;
+  }
+
+  .focus-history .calendar-steps button {
+    padding-inline: var(--bf-space-8);
+    border-color: transparent;
+    font: var(--bf-type-small-weight) var(--bf-type-small-size) / var(--bf-type-small-height) var(--bf-font-sans);
+    letter-spacing: var(--bf-type-small-tracking);
+  }
+
+  .focus-history-range {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .focus-history-range > :not(label) {
+    grid-column: 1 / -1;
+  }
+
+  .focus-history-table,
+  .focus-history-table caption,
+  .focus-history-table tr {
+    display: block;
+  }
+
+  .focus-history-table {
+    position: relative;
+  }
+
+  .focus-history-table tbody {
+    display: grid;
+    gap: var(--bf-space-8);
+  }
+
+  /* Out of sight, and still read. */
+  .focus-history-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .focus-history-table tbody tr {
+    padding: var(--bf-space-12) var(--bf-space-16);
+    background: var(--app-card);
+    border: 1px solid var(--bf-border);
+    border-radius: var(--bf-radius-card);
+  }
+
+  .focus-history-table tbody :is(th, td) {
+    padding: 0;
+    border: 0;
+  }
+
+  .focus-history-table tbody th {
+    display: block;
+    margin-bottom: var(--bf-space-8);
+  }
+
+  .focus-history-table td {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--bf-space-16);
+  }
+
+  .focus-history-table [data-label]::before {
+    content: attr(data-label);
+    flex: none;
+    color: var(--bf-muted);
+    font: var(--bf-type-small-weight) var(--bf-type-small-size) / var(--bf-type-small-height) var(--bf-font-sans);
+    letter-spacing: var(--bf-type-small-tracking);
+  }
+
+  .focus-history-table th[data-label]::before {
+    display: block;
+  }
+}
+
+@media (pointer: coarse) {
+  .focus-history .calendar-steps button {
+    min-width: var(--bf-size-min-target);
+  }
+}
+
+/* The Pomodoro settings (UC-49) and the device's (UC-19): columns of steps, each hint close to what it explains. */
+:is(.settings, .pomodoro-settings) .field-hint {
+  margin: 0;
+  font: var(--bf-type-small-weight) var(--bf-type-small-size) / var(--bf-type-small-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-small-tracking);
+}
+
+@media (width < 600px) {
+  .pomodoro-settings .project-form-actions > button {
+    flex: 1;
+  }
+}
+
+/* The settings: a line where the next part begins, but for the first, which is under the title. */
+.settings > section ~ :is(section, h2) {
+  margin-top: var(--bf-space-16);
+  padding-top: var(--bf-space-24);
+  border-top: 1px solid var(--bf-border);
+}
+
+.settings fieldset {
+  gap: var(--bf-space-8);
+  padding: 0;
+  border: 0;
+}
+
+.settings legend {
+  padding: 0;
+}
+
+/* Each choice a row, and what it means right under its words. */
+.settings fieldset > .field > label {
+  align-items: flex-end;
+}
+
+.settings fieldset > .field > .field-hint {
+  margin-left: calc(var(--bf-space-20) + var(--bf-space-8));
+}
+
+/* The move of the vault (UC-55): while it goes on, a card of its own in the section. */
+.move-vault {
+  max-width: var(--bf-size-form-max);
 }
