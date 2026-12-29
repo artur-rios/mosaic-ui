@@ -11,17 +11,7 @@ import { appStylesheets } from './testing/tokens';
 // has one, or is listed here with why it has none. Only names written out (`className="…"`) are read, not computed ones.
 
 /** The classes with no rule in any stylesheet, and why. */
-const UNSTYLED: Record<string, string> = {
-  'calendar-agenda-empty': 'not styled yet',
-  'calendar-columns': 'not styled yet',
-  'calendar-entry-mark': 'not styled yet',
-  'calendar-moved': 'not styled yet',
-  'calendar-new-event': 'not styled yet',
-  'calendar-subscriptions-open': 'not styled yet',
-  'event-form': 'not styled yet',
-  'event-repeat-now': 'not styled yet',
-  'subscribed-event-read-only': 'not styled yet',
-};
+const UNSTYLED: Record<string, string> = {};
 
 /** The app's sources, `apps/app/src`. */
 const SRC = join(import.meta.dirname, '..');

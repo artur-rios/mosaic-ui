@@ -95,7 +95,7 @@ function RemoveQuestion({
         <button ref={cancel} type="button" onClick={onCancel}>
           Cancel
         </button>
-        <button type="button" onClick={onConfirm}>
+        <button type="button" className="button-danger" onClick={onConfirm}>
           Remove the calendar
         </button>
       </div>
@@ -156,7 +156,7 @@ export function SubscriptionsDialog({ store, onClose }: { store: StoreApi<Subscr
       {loadProblem === null ? null : <p role="alert">{loadProblem}</p>}
       {subscriptions === null || subscriptions.length === 0 ? (
         subscriptions === null ? null : (
-          <p>No calendar is subscribed yet.</p>
+          <p className="state-note">No calendar is subscribed yet.</p>
         )
       ) : (
         <ul aria-label="Subscribed calendars" className="calendar-subscription-list">
@@ -181,7 +181,7 @@ export function SubscriptionsDialog({ store, onClose }: { store: StoreApi<Subscr
                   }
                 }}
                 type="button"
-                className="calendar-subscription-remove"
+                className="calendar-subscription-remove button-quiet"
                 aria-label={`Remove “${each.name}”`}
                 disabled={removing !== null}
                 onClick={() => {

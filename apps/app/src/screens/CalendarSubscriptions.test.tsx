@@ -220,4 +220,26 @@ describe('SubscriptionsDialog (UC-43, UC-44)', () => {
     expect(done).toBe('Removed “Team” and its events.');
     expect(screen.getByRole('alert').textContent).toBe('The calendar cannot be removed right now. Try again.');
   });
+
+  it('given no subscription, when shown, then its line is drawn as an empty list’s', () => {
+    // Act
+    dialog();
+
+    // Assert
+    expect([...screen.getByText('No calendar is subscribed yet.').classList]).toEqual(['state-note']);
+  });
+
+  it('given the confirmation of a removal, when drawn, then what removes the calendar is the one destructive button', async () => {
+    // Arrange
+    dialog({ subscriptions: [subscription()] });
+
+    // Act
+    await userEvent.click(screen.getByRole('button', { name: 'Remove “Team”' }));
+
+    // Assert
+    expect([...document.querySelectorAll('.button-danger')].map(({ textContent }) => textContent)).toEqual([
+      'Remove the calendar',
+    ]);
+    expect([...screen.getByRole('button', { name: 'Remove “Team”' }).classList]).toContain('button-quiet');
+  });
 });

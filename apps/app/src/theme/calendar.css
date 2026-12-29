@@ -1,95 +1,199 @@
-/* The event's dialog (UC-41), from the calendar: above it; its question over it. */
-.event-dialog {
-  z-index: var(--app-z-dialog);
-}
+/*
+ * The calendar (UC-40): its toolbar, over the month, the week, the day or the agenda; an event's dialog (UC-41) and the
+ * subscribed calendars' (UC-43). The calendar has the panel's width (`shell.css`), and stands on the page's own surface:
+ * a line is nearly lost on a card.
+ */
 
-.event-question {
-  z-index: var(--app-z-question);
-}
-
-.event-reminders,
-.event-repeat {
-  margin: 0.5rem 0;
-  border: 1px solid var(--bf-border);
-  border-radius: 0.5rem;
-}
-
-.event-reminders ul {
-  margin: 0 0 0.5rem;
-  padding-left: 1.25rem;
-}
-
-.event-all-day {
-  display: flex;
-  align-items: center;
-  gap: 0.35rem;
-}
-
-.field-unit {
-  margin-left: 0.35rem;
-  color: var(--bf-muted);
-}
-
-/* The calendar (UC-40): its toolbar above the month, week, day or agenda. */
-.calendar h1 {
-  margin-bottom: 0.5rem;
-}
-
+/* The toolbar: the period and what moves it on one line, what the calendar does and its views on the next, and all on
+   one where the window is wide. The focus history's (UC-48) is built on its first two rules. */
 .calendar-toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.75rem 1rem;
-  margin-bottom: 0.75rem;
+  gap: var(--bf-space-12) var(--bf-space-16);
+  margin-bottom: var(--bf-space-16);
 }
 
 .calendar-toolbar h2 {
-  flex: 1;
   margin: 0;
-  font-size: 1.2rem;
 }
 
 .calendar-steps,
 .calendar-views {
   display: flex;
-  gap: 0.25rem;
+  gap: var(--bf-space-4);
 }
 
-.calendar-views button[aria-pressed='true'],
+/* A sign alone is as wide as it is high. */
+.calendar-steps button {
+  min-width: var(--bf-size-control);
+}
+
 .calendar-steps button[aria-pressed='true'] {
+  background: var(--bf-container);
   border-color: var(--bf-accent);
-  font-weight: 700;
+  font-weight: var(--bf-type-button-weight);
+}
+
+/* The period's name leaves too little room beside it for a button. */
+.calendar > .calendar-toolbar h2 {
+  flex: 1 1 calc(100% - 13rem);
+  min-width: 0;
+  text-wrap: balance;
+}
+
+/* Its words start where the lines above and under it do. */
+.calendar-subscriptions-open {
+  margin-left: calc(-1 * var(--bf-space-8));
+  padding-inline: var(--bf-space-8);
+}
+
+.calendar-new-event {
+  white-space: nowrap;
+}
+
+/* The views are one control in four parts; the one shown has a fill, an edge and the heavier words. */
+.calendar-views {
+  gap: 0;
+}
+
+.calendar-views button {
+  padding-inline: var(--bf-space-12);
+  border-radius: 0;
+  font-weight: var(--bf-type-body-weight);
+}
+
+.calendar-views button:not(:first-child) {
+  margin-left: calc(-1 * var(--bf-space-4) / 4);
+}
+
+.calendar-views button:first-child {
+  border-radius: var(--app-radius-control) 0 0 var(--app-radius-control);
+}
+
+.calendar-views button:last-child {
+  border-radius: 0 var(--app-radius-control) var(--app-radius-control) 0;
+}
+
+/* Over the edges of the parts beside it. */
+.calendar-views button[aria-pressed='true'],
+.calendar-views button:focus-visible {
+  position: relative;
+  z-index: var(--app-z-sticky-1);
+}
+
+.calendar-views button[aria-pressed='true'] {
+  background: var(--bf-container);
+  border-color: var(--bf-accent);
+  font-weight: var(--bf-type-button-weight);
+}
+
+.calendar-views button:focus-visible {
+  z-index: var(--app-z-sticky-2);
+}
+
+@media (width < 600px) {
+  .calendar > .calendar-toolbar {
+    column-gap: var(--bf-space-8);
+  }
+
+  .calendar > .calendar-toolbar .calendar-steps button {
+    padding-inline: var(--bf-space-8);
+  }
+
+  .calendar-new-event {
+    flex: 1;
+  }
+
+  .calendar-views {
+    flex: 1 0 100%;
+  }
+
+  .calendar-views button {
+    flex: 1 1 auto;
+    padding-inline: var(--bf-space-8);
+  }
+}
+
+@media (width >= 1440px) {
+  .calendar > .calendar-toolbar {
+    column-gap: var(--bf-space-12);
+  }
+
+  .calendar > .calendar-toolbar h2 {
+    flex-basis: 0;
+  }
+}
+
+/* What is said over the calendar: a work item's new day, and a calendar that could not be refreshed (AF-05), whose
+   edge is the warning's. */
+.calendar > .state-note {
+  padding: 0 0 var(--bf-space-16);
+}
+
+.calendar-moved,
+.calendar-out-of-date,
+.subscribed-event-dialog > [role='note'] {
+  max-width: var(--bf-size-reading-max);
+  padding: var(--bf-space-8) var(--bf-space-12);
+  color: var(--bf-text);
+  background: var(--app-card);
+  border: 1px solid var(--bf-border);
+  border-radius: var(--bf-radius-field);
+}
+
+.calendar-out-of-date,
+.subscribed-event-dialog > [role='note'] {
+  border-color: var(--bf-warning);
+}
+
+/* The keyboard's day, and its entry: the ring is inside, where neither the grid nor what is beside cuts it. */
+.calendar [data-date]:focus-visible,
+.calendar-entry:focus-visible {
+  outline-offset: calc(-1 * var(--bf-size-focus-ring));
+}
+
+/* A day's number: today's on the accent. */
+.calendar-day-number {
+  display: inline-block;
+  min-width: var(--bf-space-24);
+  padding: calc(var(--bf-space-4) / 2) 0;
+  border-radius: var(--bf-radius-pill);
+  font: var(--bf-type-small-weight) var(--bf-type-small-size) / var(--bf-type-small-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-small-tracking);
+  text-align: center;
 }
 
 .calendar-today .calendar-day-number {
-  background: var(--bf-accent);
   color: var(--bf-on-accent);
-  border-radius: 999px;
-  padding: 0 0.4rem;
-  font-weight: 700;
+  background: var(--bf-accent);
+  font-weight: var(--bf-type-button-weight);
 }
 
-.calendar [data-date]:focus-visible {
-  outline: 2px solid var(--bf-accent);
-  outline-offset: -2px;
-}
-
-/* An entry: its kind's color at its side and in its background, its text in the theme's; a done one muted, struck
-   through and ticked. A kind sets --calendar-entry-color; a subscribed calendar's entry sets it to its own color. */
+/* An entry: its kind's color at its side and in its fill, its text in the theme's; a done one muted, struck through and
+   ticked. A kind sets --calendar-entry-color; a subscribed calendar's entry sets it to its own color. Its title is the
+   last to give way. */
 .calendar-entry {
   --calendar-entry-color: var(--calendar-event);
   display: flex;
-  align-items: baseline;
-  gap: 0.35rem;
+  align-items: center;
+  gap: var(--bf-space-8);
   min-width: 0;
-  padding: 0.1rem 0.35rem;
-  border-left: 3px solid var(--calendar-entry-color);
-  border-radius: 0.25rem;
-  background: color-mix(in srgb, var(--calendar-entry-color) 14%, var(--bf-background));
-  color: var(--bf-text);
-  font-size: 0.85rem;
-  text-decoration: none;
+  padding: var(--bf-space-4) var(--bf-space-8);
   overflow: hidden;
+  color: var(--bf-text);
+  background: color-mix(in srgb, var(--calendar-entry-color) 14%, var(--bf-background));
+  border: 0;
+  border-left: 3px solid var(--calendar-entry-color);
+  border-radius: 0 var(--bf-radius-field) var(--bf-radius-field) 0;
+  font: var(--bf-type-small-weight) var(--bf-type-small-size) / var(--bf-type-small-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-small-tracking);
+  text-align: start;
+  text-decoration: none;
+}
+
+.calendar-entry:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--calendar-entry-color) 20%, var(--bf-background));
 }
 
 .calendar-entry-work-item {
@@ -101,17 +205,10 @@
   cursor: grab;
 }
 
-/* An event (UC-41) is a button that opens its dialog: an entry like the others, in the event color. */
+/* An event (UC-41) is a button that opens its dialog: an entry like the others, no higher than it says. */
 button.calendar-entry {
   width: 100%;
   min-height: 0;
-  border-top: 0;
-  border-right: 0;
-  border-bottom: 0;
-  font: inherit;
-  font-size: 0.85rem;
-  text-align: start;
-  cursor: pointer;
 }
 
 .calendar-entry-event {
@@ -121,8 +218,7 @@ button.calendar-entry {
 /* A subscribed calendar's event (UC-43): read-only, in its calendar's color, which the entry sets; dashed while its
    calendar may be out of date (AF-05), which its name says too. */
 .calendar-entry-subscribed-event {
-  border-left-style: double;
-  border-left-width: 4px;
+  border-left: 4px double var(--calendar-entry-color);
 }
 
 .calendar-entry-out-of-date {
@@ -139,100 +235,230 @@ button.calendar-entry {
 }
 
 .calendar-entry-title {
-  font-weight: 600;
-  white-space: nowrap;
+  min-width: 0;
   overflow: hidden;
+  font-weight: var(--bf-type-body-strong-weight);
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.calendar-entry-mark,
+.calendar-entry-time {
+  flex: none;
 }
 
 .calendar-entry-time,
 .calendar-entry-project {
-  flex: none;
   color: var(--bf-muted);
-  font-size: 0.8rem;
 }
 
 .calendar-entry-project {
-  flex: 1 1 auto;
+  flex: 1 1000 auto;
   min-width: 0;
-  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .calendar-entries,
 .calendar-all-day,
 .calendar-agenda,
-.calendar-hours {
-  list-style: none;
+.calendar-hours,
+.calendar-axis-hours {
   margin: 0;
   padding: 0;
+  list-style: none;
 }
 
 .calendar-entries,
 .calendar-all-day {
   display: flex;
   flex-direction: column;
-  gap: 0.15rem;
+  gap: calc(var(--bf-space-4) / 2);
 }
 
-/* The month: a grid of days, seven to a week from Monday; the days of the months around it muted. */
+/* The month: a grid of days, seven to a week from Monday; the days of the months around it muted, on another tone. A
+   cell draws the line before it and the one over it, and the table the one around. */
 .calendar-month {
   width: 100%;
   table-layout: fixed;
-  border-collapse: collapse;
-  background: var(--app-card);
+  border-collapse: separate;
+  border-spacing: 0;
+  background: var(--bf-background);
+  border: 1px solid var(--bf-border);
+  border-radius: var(--bf-radius-card);
 }
 
 .calendar-month th {
-  padding: 0.25rem;
-  color: var(--bf-muted);
-  font-size: 0.85rem;
-  font-weight: 600;
+  padding: var(--bf-space-8) 0;
+  background: var(--app-card);
+  border: 0;
+  text-align: center;
+}
+
+.calendar-month th:first-child {
+  border-radius: var(--bf-radius-card) 0 0;
+}
+
+.calendar-month th:last-child {
+  border-radius: 0 var(--bf-radius-card) 0 0;
 }
 
 .calendar-day {
   height: 7rem;
-  padding: 0.25rem;
+  padding: var(--bf-space-4);
   vertical-align: top;
-  border: 1px solid var(--bf-border);
+  border: 0;
+  border-top: 1px solid var(--bf-border);
+}
+
+.calendar-day + .calendar-day {
+  border-left: 1px solid var(--bf-border);
+}
+
+.calendar-month tr:last-child > .calendar-day:first-child {
+  border-radius: 0 0 0 var(--bf-radius-card);
+}
+
+.calendar-month tr:last-child > .calendar-day:last-child {
+  border-radius: 0 0 var(--bf-radius-card);
+}
+
+.calendar-day-outside {
+  background: var(--app-card);
 }
 
 .calendar-day-outside .calendar-day-number {
   color: var(--bf-muted);
 }
 
-.calendar-day-number {
-  display: inline-block;
-  margin-bottom: 0.15rem;
-  font-size: 0.85rem;
+.calendar-month .calendar-day-number {
+  display: block;
+  width: fit-content;
+  margin: 0 auto var(--bf-space-4);
 }
 
+/* A bar of one line, as high whatever it holds: a project or a place that has no room beside the title goes under it,
+   out of the bar, and not to one letter. */
+:is(.calendar-month, .calendar-all-day) .calendar-entry {
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: var(--bf-space-40) var(--bf-space-4);
+  height: calc(var(--bf-type-small-height) + var(--bf-space-8));
+}
+
+:is(.calendar-month, .calendar-all-day) .calendar-entry-mark + .calendar-entry-title {
+  flex: 1 1 calc(100% - var(--bf-space-24));
+}
+
+:is(.calendar-month, .calendar-all-day) .calendar-entry-project {
+  flex: 1 1 4rem;
+}
+
+/* A day too full says how many more it has, on a line as high as an entry's, and opens. */
 .calendar-more {
-  margin-top: 0.15rem;
-  padding: 0 0.25rem;
-  font-size: 0.8rem;
+  width: 100%;
+  min-height: 0;
+  margin-top: calc(var(--bf-space-4) / 2);
+  padding: var(--bf-space-4) var(--bf-space-8);
+  color: var(--bf-muted);
+  background: transparent;
+  border: 0;
+  border-radius: var(--bf-radius-field);
+  font: var(--bf-type-small-weight) var(--bf-type-small-size) / var(--bf-type-small-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-small-tracking);
+  text-align: start;
+}
+
+.calendar-more:hover,
+.calendar-more:focus-visible {
+  color: var(--bf-text);
+}
+
+.calendar-more:hover {
+  background: var(--bf-container);
+}
+
+.calendar-more:focus-visible {
+  outline-offset: calc(-1 * var(--bf-size-focus-ring));
+}
+
+/* A day of 47 px holds the first letters of a title: nothing else, and no dots in their place. */
+@media (width < 600px) {
+  .calendar-day {
+    padding: var(--bf-space-4) 0;
+  }
+
+  .calendar-month :is(.calendar-entry, .calendar-more) {
+    padding-inline: var(--bf-space-4) 0;
+    font: var(--bf-type-nav-label-weight) var(--bf-type-nav-label-size) / var(--bf-type-nav-label-height)
+      var(--bf-font-sans);
+    letter-spacing: var(--bf-type-nav-label-tracking);
+  }
+
+  .calendar-month .calendar-entry {
+    border-radius: 0;
+  }
+
+  /* Smaller letters, in the middle of a bar as high. */
+  :is(.calendar-month, .calendar-body-week .calendar-all-day) .calendar-entry {
+    flex-wrap: nowrap;
+  }
+
+  .calendar-month .calendar-entry-title {
+    text-overflow: clip;
+  }
+
+  .calendar-month .calendar-entry-project {
+    display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .calendar-steps button {
+    min-width: var(--bf-size-min-target);
+  }
+
+  .calendar-month .calendar-entry,
+  .calendar-all-day .calendar-entry,
+  .calendar-more {
+    min-height: var(--bf-size-control-small);
+  }
+
+  .calendar-month .calendar-entry,
+  .calendar-all-day .calendar-entry {
+    padding-block: var(--bf-space-8);
+  }
 }
 
 /* The week and the day: the hours' axis beside a column per day, the all-day row above the hours, which scroll. */
 .calendar-time-grid {
   --calendar-hour: 3rem;
+  /* An entry's line, where it sits at its time. */
+  --calendar-line: var(--bf-type-small-height);
   /* As high as the days' names, which are buttons: the hours beside them line up with their lines. */
   --calendar-head: var(--bf-size-min-target);
   /* An entry and the gap under it: a line, and the room around it. */
   --calendar-all-day-row: calc(var(--bf-type-body-height) + var(--bf-space-8));
   display: grid;
-  grid-template-columns: 3.5rem 1fr;
+  grid-template-columns: 3.5rem minmax(0, 1fr);
   max-height: 75vh;
   overflow-y: auto;
-  background: var(--app-card);
+  background: var(--bf-background);
   border: 1px solid var(--bf-border);
+  border-radius: var(--bf-radius-card);
+}
+
+.calendar-columns {
+  min-width: 0;
 }
 
 .calendar-axis {
   color: var(--bf-muted);
-  font-size: 0.75rem;
-  text-align: right;
+  font: var(--bf-type-small-weight) var(--bf-type-small-size) / var(--bf-type-small-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-small-tracking);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
 }
 
 /* The days' names and the all-day row stay at the top while the hours scroll under them. */
@@ -242,39 +468,32 @@ button.calendar-entry {
 .calendar-column .calendar-all-day {
   position: sticky;
   z-index: var(--app-z-sticky-1);
-  background: var(--app-card);
+  border: 0;
+  border-bottom: 1px solid var(--bf-border);
 }
 
 .calendar-axis-head,
 .calendar-column-head {
   top: 0;
+  height: var(--calendar-head);
+  background: var(--app-card);
 }
 
 .calendar-axis-all-day,
 .calendar-column .calendar-all-day {
   top: var(--calendar-head);
-}
-
-.calendar-axis-head {
-  height: var(--calendar-head);
+  height: calc(var(--calendar-all-day-rows) * var(--calendar-all-day-row) + var(--bf-space-8));
+  background: var(--bf-background);
 }
 
 .calendar-axis-all-day {
-  height: calc(var(--calendar-all-day-rows) * var(--calendar-all-day-row) + 0.5rem);
-  padding-right: 0.35rem;
-  border-bottom: 1px solid var(--bf-border);
+  padding: var(--bf-space-8) var(--bf-space-8) 0 0;
 }
 
-.calendar-axis-hours {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
+/* An hour is named under its line, which starts at the grid's edge. */
 .calendar-axis-hours li {
   height: var(--calendar-hour);
-  padding-right: 0.35rem;
-  transform: translateY(-0.5em);
+  padding: var(--bf-space-4) var(--bf-space-8) 0 0;
 }
 
 .calendar-columns-row {
@@ -288,22 +507,34 @@ button.calendar-entry {
 }
 
 .calendar-column-head {
-  display: block;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--bf-space-4);
   width: 100%;
-  height: var(--calendar-head);
-  border: 0;
+  padding: 0;
   border-radius: 0;
-  color: inherit;
+  font: var(--bf-type-body-strong-weight) var(--bf-type-body-strong-size) / var(--bf-type-body-strong-height)
+    var(--bf-font-sans);
+  letter-spacing: var(--bf-type-body-strong-tracking);
+}
+
+.calendar-column-head:hover {
+  background: var(--bf-container);
+}
+
+/* The day's own ring is under its name, and as long as its hours. */
+.calendar-column:focus-visible > .calendar-column-head {
+  outline: var(--bf-focus-ring);
+  outline-offset: calc(-1 * var(--bf-size-focus-ring));
 }
 
 .calendar-column .calendar-all-day {
-  height: calc(var(--calendar-all-day-rows) * var(--calendar-all-day-row) + 0.5rem);
-  padding: 0.25rem;
-  border-bottom: 1px solid var(--bf-border);
+  padding: var(--bf-space-4);
 }
 
-.calendar-hours {
-  position: relative;
+.calendar-hours,
+.calendar-axis-hours {
   height: calc(24 * var(--calendar-hour));
   background: repeating-linear-gradient(
     to bottom,
@@ -314,81 +545,375 @@ button.calendar-entry {
   );
 }
 
-.calendar-timed {
-  position: absolute;
-  padding: 0 1px;
+.calendar-hours {
+  position: relative;
 }
 
+/* Its place and its size are its time's, set on it. */
+.calendar-timed {
+  position: absolute;
+  container-type: size;
+  padding: 0 calc(var(--bf-space-4) / 4);
+}
+
+/* As high as it lasts, and what it holds in a column: its title first, on as many lines as there is room for, then its
+   time and its place, each whole or, with no room under what is before it, beside it and out of sight. */
 .calendar-timed .calendar-entry {
+  flex-flow: column wrap;
+  align-content: flex-start;
+  align-items: flex-start;
+  gap: 0 var(--bf-space-8);
   height: 100%;
+  min-height: 0;
+  padding-block: 0;
+}
+
+/* A few pixels under the top, or in the middle of what lasts less than a line. */
+.calendar-timed .calendar-entry > * {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  translate: 0 min(var(--bf-space-4), (100cqh - var(--calendar-line)) / 2);
+}
+
+.calendar-timed .calendar-entry-title {
+  min-height: var(--calendar-line);
+  white-space: normal;
+}
+
+.calendar-body-week .calendar-timed .calendar-entry-title {
+  min-width: 100%;
+}
+
+.calendar-timed .calendar-entry-mark {
+  position: absolute;
+}
+
+.calendar-timed .calendar-entry-mark + .calendar-entry-title {
+  text-indent: var(--bf-space-16);
+}
+
+.calendar-timed .calendar-entry-time {
+  order: 1;
+  white-space: nowrap;
+}
+
+.calendar-timed .calendar-entry-project {
+  flex: none;
+  order: 2;
+}
+
+/* A day's name over its number, and an entry's room for its letters: 38 to 80 px hold no more. */
+@media (width < 1024px) {
+  .calendar-column-head {
+    flex-direction: column;
+    gap: 0;
+    font: var(--bf-type-nav-label-weight) var(--bf-type-nav-label-size) / var(--bf-type-nav-label-height)
+      var(--bf-font-sans);
+    letter-spacing: var(--bf-type-nav-label-tracking);
+  }
+
+  .calendar-body-week .calendar-timed .calendar-entry {
+    padding-inline: var(--bf-space-4) 0;
+  }
+
+  .calendar-body-week .calendar-timed .calendar-entry-title {
+    text-overflow: clip;
+  }
+}
+
+@media (width < 600px) {
+  .calendar-body-week .calendar-time-grid {
+    --calendar-line: var(--bf-type-nav-label-height);
+  }
+
+  .calendar-time-grid {
+    grid-template-columns: calc(var(--bf-space-40) + var(--bf-space-4)) minmax(0, 1fr);
+  }
+
+  .calendar-axis,
+  .calendar-body-week .calendar-entry {
+    font: var(--bf-type-nav-label-weight) var(--bf-type-nav-label-size) / var(--bf-type-nav-label-height)
+      var(--bf-font-sans);
+    letter-spacing: var(--bf-type-nav-label-tracking);
+  }
+
+  .calendar-axis {
+    font-weight: var(--bf-type-small-weight);
+  }
+
+  .calendar-axis-all-day,
+  .calendar-axis-hours li {
+    padding-right: var(--bf-space-4);
+  }
+
+  /* In an entry of one line a place would be cut to its first letters, beside the time. */
+  .calendar-body-day .calendar-timed .calendar-entry-project {
+    max-height: max(0px, (100cqh - 2 * var(--calendar-line)) * 100);
+  }
+
+  .calendar-body-week .calendar-all-day {
+    padding-inline: calc(var(--bf-space-4) / 4);
+  }
+
+  .calendar-body-week :is(.calendar-all-day, .calendar-timed) .calendar-entry {
+    padding-inline: calc(var(--bf-space-4) / 2) 0;
+    border-radius: 0;
+  }
+
+  .calendar-body-week .calendar-entry-title {
+    text-overflow: clip;
+  }
+
+  .calendar-body-week :is(.calendar-entry-project, .calendar-entry-time) {
+    display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .calendar-time-grid {
+    --calendar-all-day-row: calc(var(--bf-size-control-small) + var(--bf-space-4));
+  }
 }
 
 /* The agenda: the days with entries, each headed, its entries under it with their times. */
 .calendar-agenda {
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
+  display: grid;
+  gap: var(--bf-space-12);
+  max-width: var(--bf-size-list-max);
 }
 
 .calendar-agenda-day {
-  padding: 0.5rem 0.75rem;
+  padding: var(--bf-space-12) var(--bf-space-16) var(--bf-space-8);
   background: var(--app-card);
   border: 1px solid var(--bf-border);
-  border-radius: 0.5rem;
+  border-radius: var(--bf-radius-card);
 }
 
 .calendar-agenda-day h3 {
-  margin: 0 0 0.35rem;
-  font-size: 1rem;
+  margin: 0;
 }
 
 .calendar-today-mark {
   color: var(--bf-accent);
 }
 
-.calendar-agenda .calendar-entry-time {
-  min-width: 3.5rem;
+.calendar-agenda .calendar-entries {
+  gap: 0;
 }
 
-/* The subscribed calendars (UC-43): their dialog lists each with a swatch of its color, named in words beside it. */
-.calendar-swatch {
-  display: inline-block;
-  flex: none;
-  width: 0.8rem;
-  height: 0.8rem;
-  margin-right: 0.4rem;
-  border-radius: 50%;
-  vertical-align: middle;
-}
-
-.calendar-subscription-list {
+.calendar-agenda .calendar-entries > li {
   display: grid;
-  gap: 0.35rem;
-  margin: 0 0 0.75rem;
+  min-height: var(--bf-size-row);
+  padding-block: var(--bf-space-4);
+}
+
+.calendar-agenda .calendar-entry {
+  min-height: var(--bf-size-control);
+}
+
+/* The titles stand one under the other. */
+.calendar-agenda .calendar-entry-time {
+  min-width: 6rem;
+}
+
+.calendar-agenda-empty {
+  padding: var(--bf-space-56) var(--bf-space-16);
+  border: 1px solid var(--bf-border);
+  border-radius: var(--bf-radius-card);
+  text-align: center;
+}
+
+@media (pointer: coarse) {
+  .calendar-agenda .calendar-entry {
+    min-height: var(--bf-size-min-target);
+  }
+}
+
+/* A phone gives a title its whole line, and more where it needs them, over its project or its place. */
+@media (width < 600px) {
+  .calendar-agenda .calendar-entry {
+    display: grid;
+    grid-template-columns: 6rem auto minmax(0, 1fr);
+    align-content: center;
+    align-items: baseline;
+    gap: 0;
+  }
+
+  .calendar-agenda .calendar-entry-mark {
+    margin-right: var(--bf-space-4);
+  }
+
+  .calendar-agenda :is(.calendar-entry-title, .calendar-entry-project) {
+    grid-column: 3;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+}
+
+/* The event's dialog (UC-41), from the calendar: above it; its question over it. */
+.event-dialog {
+  z-index: var(--app-z-dialog);
+}
+
+.event-question {
+  z-index: var(--app-z-question);
+}
+
+.event-repeat-now {
+  margin: 0 0 var(--bf-space-16);
+  color: var(--bf-muted);
+}
+
+/* One column, whose start and end share a row where there is room; its gaps are the tasks' form's. */
+@media (width >= 600px) {
+  .event-form {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .event-form > * {
+    grid-column: 1 / -1;
+  }
+
+  .event-form > .field:has(> input[type='datetime-local']) {
+    grid-column: auto;
+  }
+}
+
+.event-all-day {
+  justify-self: start;
+}
+
+/* The reminders and the repeat: each a box in the form, whose own room is the room around what it holds. */
+.event-reminders,
+.event-repeat {
+  display: flex;
+  flex-direction: column;
+  gap: var(--bf-space-12);
+}
+
+.event-form fieldset > :is(.field, .field-hint) {
+  margin: 0;
+}
+
+.event-reminders ul {
+  margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.calendar-subscription-list li {
+.event-reminders li {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem;
+  justify-content: space-between;
+  gap: var(--bf-space-8);
 }
 
-.calendar-subscription-name {
-  font-weight: 600;
-}
-
-.calendar-subscription-color,
-.calendar-subscription-state {
+/* What removes a line, repeated on each: quieter than the line. */
+.event-reminders li > .button-quiet,
+.calendar-subscription-remove {
+  margin-right: calc(-1 * var(--bf-space-12));
   color: var(--bf-muted);
 }
 
-.calendar-subscription-stale,
-.calendar-out-of-date {
+.event-reminders li > .button-quiet:is(:hover, :focus-visible),
+.calendar-subscription-remove:is(:hover, :focus-visible) {
   color: var(--bf-text);
-  font-style: italic;
+}
+
+/* A number and what it counts are one line: "2 weeks". */
+.event-repeat > .field:has(> .field-unit) {
+  display: grid;
+  grid-template-columns: 6rem minmax(0, 1fr);
+  align-items: center;
+  column-gap: var(--bf-space-8);
+}
+
+.event-repeat > .field:has(> .field-unit) > label {
+  grid-column: 1 / -1;
+}
+
+.field-unit {
+  color: var(--bf-muted);
+}
+
+/* The subscribed calendars (UC-43): their dialog lists each with a mark of its color, named in words beside it. */
+.calendar-swatch {
+  display: inline-block;
+  flex: none;
+  width: var(--bf-space-16);
+  height: var(--bf-space-16);
+  border: 1px solid var(--bf-field-border);
+  border-radius: 50%;
+}
+
+.subscribed-event-dialog .calendar-swatch {
+  margin-right: var(--bf-space-8);
+  vertical-align: text-bottom;
+}
+
+.calendar-subscription-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* The name over its color and its state, the mark before them and what removes it at the end. */
+.calendar-subscription-list li {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  align-content: center;
+  align-items: center;
+  gap: 0 var(--bf-space-12);
+  min-height: var(--bf-size-row);
+  padding-block: var(--bf-space-8);
+  border-bottom: 1px solid var(--bf-border);
+}
+
+.calendar-subscription-name {
+  grid-area: 1 / 2 / auto / span 2;
+  font-weight: var(--bf-type-body-strong-weight);
+  overflow-wrap: anywhere;
+}
+
+.calendar-subscription-color,
+.calendar-subscription-state,
+.calendar-subscription-stale {
+  align-self: start;
+  grid-row: 2;
+  color: var(--bf-muted);
+  font: var(--bf-type-small-weight) var(--bf-type-small-size) / var(--bf-type-small-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-small-tracking);
+}
+
+.calendar-subscription-list .calendar-swatch {
+  grid-area: 1 / 1;
+}
+
+.calendar-subscription-color {
+  grid-column: 2;
+}
+
+.calendar-subscription-state,
+.calendar-subscription-stale {
+  grid-column: 3;
+}
+
+.calendar-subscription-stale {
+  color: var(--bf-warning);
+}
+
+.calendar-subscription-remove {
+  grid-area: 1 / 4 / span 2;
+}
+
+.calendar-subscriptions > .shell-dialog-actions {
+  margin-top: var(--bf-space-12);
+}
+
+.calendar-subscriptions > form {
+  margin-top: var(--bf-space-24);
 }
 
 /* The question a removal asks (UC-44): over the subscribed calendars' dialog. */
@@ -396,20 +921,23 @@ button.calendar-entry {
   z-index: var(--app-z-question);
 }
 
-.calendar-subscription-remove {
-  margin-left: auto;
-}
-
 .calendar-subscriptions-notice {
-  padding: 0.5rem 0.75rem;
+  padding: var(--bf-space-8) var(--bf-space-12);
   border-left: 3px solid var(--bf-accent);
   background: var(--bf-accent-tint);
 }
 
 .calendar-subscriptions fieldset {
-  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--bf-space-16);
+  margin-top: var(--bf-space-16);
   padding: 0;
   border: 0;
+}
+
+.calendar-subscriptions fieldset > .field {
+  margin: 0;
 }
 
 /* A subscribed event's description is plain text: its line breaks kept, nothing in it read as markup. */
@@ -418,10 +946,6 @@ button.calendar-entry {
   overflow-wrap: anywhere;
 }
 
-.subscribed-event-dialog dt {
-  font-weight: 600;
-}
-
-.subscribed-event-dialog dd {
-  margin: 0 0 0.5rem;
+.subscribed-event-read-only {
+  color: var(--bf-muted);
 }

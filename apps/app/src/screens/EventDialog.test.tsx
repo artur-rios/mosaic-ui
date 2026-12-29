@@ -263,3 +263,37 @@ describe('EventDialog: an event open (UC-41 FR-CA-03, AF-02, AF-03)', () => {
     expect(close).toHaveBeenCalledOnce();
   });
 });
+
+describe('EventDialog, its look', () => {
+  it.each([
+    ['a repeating event', STANDUP],
+    ['one that does not repeat', { ...STANDUP, occurrence: null, repeating: false, repeatText: null }],
+  ])('given %s, when shown, then Delete is its one destructive button', (_, open) => {
+    // Act
+    show(open);
+
+    // Assert
+    expect([...document.querySelectorAll('.button-danger')].map(({ textContent }) => textContent)).toEqual(['Delete']);
+  });
+
+  it('given the question of a deletion, when asked, then its answers weigh the same', async () => {
+    // Arrange
+    show(STANDUP);
+
+    // Act
+    await userEvent.click(screen.getByRole('button', { name: 'Delete' }));
+
+    // Assert
+    const answers = within(screen.getByRole('alertdialog')).getAllByRole('button');
+    expect(answers.map(({ className }) => className)).toEqual(['', '', '']);
+  });
+
+  it('given a reminder, when listed, then what removes it is quiet', () => {
+    // Act
+    show(STANDUP);
+
+    // Assert
+    const remove = screen.getByRole('button', { name: 'Remove the reminder 10 minutes before' });
+    expect([...remove.classList]).toEqual(['button-quiet']);
+  });
+});

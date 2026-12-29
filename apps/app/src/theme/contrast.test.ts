@@ -23,10 +23,12 @@ const APP_SURFACES = ['--app-card', '--app-floating'];
 /** What a calendar's entry is marked with: the subscribed calendars' palette (UC-43, FR-CA-10) and the work items. */
 const CALENDAR_MARKS = [...CALENDAR_COLORS.map((color) => `--calendar-color-${color}`), '--calendar-work-item'];
 
-/** The fill of an entry in each color, which also marks Mosaic's events and what is done. */
-const ENTRY_FILLS = [...CALENDAR_MARKS, '--calendar-event', '--calendar-done'].map(
-  (color) => `color-mix(in srgb, var(${color}) 14%, var(--bf-background))`,
-);
+/** The fill of an entry in each color, which also marks Mosaic's events and what is done; and under the pointer. */
+const [ENTRY_FILLS, HOVERED_FILLS] = [14, 20].map((share) =>
+  [...CALENDAR_MARKS, '--calendar-event', '--calendar-done'].map(
+    (color) => `color-mix(in srgb, var(${color}) ${String(share)}%, var(--bf-background))`,
+  ),
+) as [string[], string[]];
 
 function on(surfaces: readonly string[], foreground: string, minimum: number, where: string): Pair[] {
   return surfaces.map((surface) => [foreground, surface, minimum, where]);
@@ -79,7 +81,13 @@ const PAIRS: Pair[] = [
   ...on(['--bf-background', '--app-card'], '--calendar-done', MARK, 'a done bar, point or milestone on the roadmap'),
   ['--bf-error', '--bf-background', TEXT, "a table's refused cell"],
   ...on(ENTRY_FILLS, '--bf-text', TEXT, "a calendar entry's text"),
-  ...on(ENTRY_FILLS, '--bf-muted', TEXT, "a calendar entry's time"),
+  ...on(ENTRY_FILLS, '--bf-muted', TEXT, "a calendar entry's time, and all of a done one"),
+  ...on(HOVERED_FILLS, '--bf-text', TEXT, "a hovered calendar entry's text"),
+  ...on(HOVERED_FILLS, '--bf-muted', TEXT, "a hovered calendar entry's time"),
+  ...on([...ENTRY_FILLS, ...HOVERED_FILLS], '--bf-accent', MARK, "a calendar entry's focus ring"),
+  ...CALENDAR_COLORS.flatMap((color) =>
+    on(APP_SURFACES, `--calendar-color-${color}`, MARK, "a subscribed calendar's mark in a dialog"),
+  ),
 ];
 
 /** The pairs under their minimum in the theme, a line each. */
