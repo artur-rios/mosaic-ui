@@ -111,6 +111,7 @@
 /* An event (UC-41) is a button that opens its dialog: an entry like the others, in the event color. */
 button.calendar-entry {
   width: 100%;
+  min-height: 0;
   border-top: 0;
   border-right: 0;
   border-bottom: 0;
@@ -223,7 +224,8 @@ button.calendar-entry {
 /* The week and the day: the hours' axis beside a column per day, the all-day row above the hours, which scroll. */
 .calendar-time-grid {
   --calendar-hour: 3rem;
-  --calendar-head: 2.25rem;
+  /* As high as the days' names, which are buttons: the hours beside them line up with their lines. */
+  --calendar-head: var(--bf-size-min-target);
   --calendar-all-day-row: 1.6rem;
   display: grid;
   grid-template-columns: 3.5rem 1fr;

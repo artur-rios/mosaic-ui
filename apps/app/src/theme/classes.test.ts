@@ -60,7 +60,6 @@ const UNSTYLED: Record<string, string> = {
   'pairing-qr': 'not styled yet',
   projects: 'not styled yet',
   'projects-came-back': 'not styled yet',
-  radio: 'not styled yet',
   'recovery-key': 'not styled yet',
   'reset-password': 'not styled yet',
   'shell-account': 'not styled yet',
