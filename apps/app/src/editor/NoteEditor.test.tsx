@@ -410,7 +410,7 @@ describe('NoteEditor diagrams (UC-25)', () => {
     // Assert
     await vi.waitFor(() => {
       const image = screen.getByRole<HTMLImageElement>('img', { name: 'Mermaid diagram' });
-      expect(decodeURIComponent(image.src)).toContain('--pele-fg:#f5f1e8;');
+      expect(decodeURIComponent(image.src)).toContain('--pele-fg:#ffffff;');
     });
   });
 });

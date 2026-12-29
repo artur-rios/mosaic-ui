@@ -1,6 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-
 import {
   DIAGRAM_COLORS as CORE_COLORS,
   renderMermaid as coreRenderMermaid,
@@ -10,10 +7,8 @@ import {
 } from '@mosaic/core/diagrams';
 import { describe, expect, it } from 'vitest';
 
+import { tokens } from '../theme/testing/tokens';
 import { DIAGRAM_COLORS, renderMermaid, renderMermaidImage } from './mermaid';
-
-// Vitest empties the CSS a test imports, even raw: the theme's file is read as it is.
-const themeCss = readFileSync(join(import.meta.dirname, '../theme/theme.css'), 'utf8');
 
 const FLOWCHART = 'flowchart LR\n  A[Start] --> B{Ready?}\n  B -->|yes| C[Done]';
 
@@ -36,19 +31,6 @@ function drawn(text: string, theme: 'light' | 'dark' = 'light') {
     throw new Error(`Expected a diagram, got: ${result.error}`);
   }
   return result;
-}
-
-/** The custom properties a block of theme.css sets, by name without their `--mosaic-` prefix. */
-function themeVariables(selector: string): Record<string, string> {
-  const start = themeCss.indexOf(`${selector} {`);
-  const block = themeCss.slice(start, themeCss.indexOf('}', start));
-  const variables: Record<string, string> = {};
-  for (const [, name, value] of block.matchAll(/--mosaic-([a-z-]+):\s*([^;]+);/gu)) {
-    if (name !== undefined && value !== undefined) {
-      variables[name] = value;
-    }
-  }
-  return variables;
 }
 
 describe('renderMermaid (UC-25 step 2, FR-DG-01)', () => {
@@ -142,27 +124,25 @@ describe('renderMermaid colors (UC-25 AF-02, FR-DG-03)', () => {
     },
   );
 
-  it('given the two themes, when their colors are compared to the app’s, then they are the theme’s own', () => {
-    // Arrange
-    const light = themeVariables(':root');
-    const dark = themeVariables(":root[data-theme='dark']");
+  it.each(['light', 'dark'] as const)(
+    "given the app's colors, when compared to Bifrost's tokens, then they are the tokens' own (%s)",
+    (theme) => {
+      // Arrange
+      const t = tokens(theme);
 
-    // Act
-    const used = [light, dark].map((mosaic) => ({
-      bg: mosaic.surface,
-      fg: mosaic.text,
-      muted: mosaic.muted,
-      line: mosaic.text,
-      surface: mosaic.background,
-      'surface-alt': mosaic.border,
-      border: mosaic.muted,
-      accent: mosaic.accent,
-    }));
-
-    // Assert
-    expect(DIAGRAM_COLORS.light).toEqual(used[0]);
-    expect(DIAGRAM_COLORS.dark).toEqual(used[1]);
-  });
+      // Assert
+      expect(DIAGRAM_COLORS[theme]).toEqual({
+        bg: t['--bf-background'],
+        fg: t['--bf-text'],
+        muted: t['--bf-muted'],
+        line: t['--bf-text'],
+        surface: t['--bf-raised'],
+        'surface-alt': t['--bf-border'],
+        border: t['--bf-muted'],
+        accent: t['--bf-accent'],
+      });
+    },
+  );
 
   it('given the same text in the other theme, when rendered, then it is drawn again in that theme’s colors', () => {
     // Act

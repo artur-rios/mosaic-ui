@@ -14,11 +14,12 @@ test.describe.configure({ timeout: 150_000 });
 /** Drawing happens once the typing pauses: allow for slower machines. */
 const DRAWN = { timeout: 10_000 };
 
-const LIGHT_TEXT = '--pele-fg:#1f2a44;';
-const DARK_TEXT = '--pele-fg:#f5f1e8;';
-/** The theme's background color (`--mosaic-background`), which fills a diagram's shapes. */
-const LIGHT_FILL = 'rgb(245, 241, 232)';
-const DARK_FILL = 'rgb(20, 26, 42)';
+/** The theme's text color (`--bf-text`), as the diagram's SVG carries it. */
+const LIGHT_TEXT = '--pele-fg:#0a0a0a;';
+const DARK_TEXT = '--pele-fg:#ffffff;';
+/** The theme's raised tone (`--bf-raised`), which fills a diagram's shapes. */
+const LIGHT_FILL = 'rgb(240, 240, 240)';
+const DARK_FILL = 'rgb(38, 38, 38)';
 
 const NOTE = '# Flow\n```mermaid\nflowchart LR\nA[Start] --> B[Done]\n```\nAfter the diagram.';
 
@@ -50,7 +51,7 @@ async function expectDrawn(image: Locator, ...holding: string[]) {
 
 /**
  * The color the browser painted inside node `id` of the diagram (above its label), read back from a canvas: the
- * theme's surface color when the theme applies.
+ * theme's raised tone when the theme applies.
  */
 async function nodeFill(image: Locator, id: string): Promise<string> {
   return image.evaluate(async (element, node) => {

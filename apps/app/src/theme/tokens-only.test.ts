@@ -15,14 +15,8 @@ import { appStylesheets, appVariables, tokens } from './testing/tokens';
 /** The stylesheets not moved to Bifrost yet: no rule reads them but the one on the variables' names. */
 const PENDING_FILES: string[] = ['theme.css', 'pages.css'];
 
-/** The files that still use the old variables' names, by path under `apps/app` (the diagrams' test by their prefix). */
-const PENDING_OLD_NAMES: string[] = [
-  'src/theme/theme.css',
-  'src/theme/theme.test.ts',
-  'src/editor/NoteEditor.tsx',
-  'src/diagrams/mermaid.test.ts',
-  'e2e/write-a-mermaid-diagram.spec.ts',
-];
+/** The files that still use the old variables' names, by path under `apps/app`. */
+const PENDING_OLD_NAMES: string[] = ['src/theme/theme.css', 'src/theme/theme.test.ts', 'src/editor/NoteEditor.tsx'];
 
 /** The app's folder, `apps/app`. */
 const APP = join(import.meta.dirname, '..', '..');
@@ -152,8 +146,12 @@ const typesColor = each((declaration) => {
   );
 });
 
-/** The files whose colors are typed on purpose, by path under `apps/app`: a scanner needs a QR code black on white. */
-const TYPED_COLOR_SOURCES = ['src/screens/PairingQrCode.tsx'];
+/**
+ * The files whose colors are typed on purpose, by path under `apps/app`: a scanner needs a QR code black on white, and
+ * a diagram is an SVG inside an `<img>`, which cannot read the page's variables (a test of the diagrams pins each of
+ * its values to its token).
+ */
+const TYPED_COLOR_SOURCES = ['src/screens/PairingQrCode.tsx', 'src/diagrams/mermaid.ts'];
 
 /** The attributes and the style properties of the app's code that hold a color, alone or as a part. */
 const SOURCE_COLOR =
