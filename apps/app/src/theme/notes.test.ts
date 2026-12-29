@@ -42,13 +42,13 @@ describe('the panes of the notes', () => {
     expect(layout['grid-template-columns']).toBe('minmax(0, 1fr)');
   });
 
-  it("given a wide window, when the notes are drawn, then the tree is a sidebar's width beside the note, a line between", () => {
+  it("given a wider window, when the notes are drawn, then the tree is a sidebar's width, or less than half, beside the note, a line between", () => {
     // Act
-    const layout = declared('.notes-layout', '(width >= 1024px)');
+    const layout = declared('.notes-layout');
     const pane = declared('.notes-pane');
 
     // Assert
-    expect(layout['grid-template-columns']).toBe('var(--bf-size-sidebar) minmax(0, 1fr)');
+    expect(layout['grid-template-columns']).toBe('min(var(--bf-size-sidebar), 45%) minmax(0, 1fr)');
     expect(pane['border-left']).toBe('1px solid var(--bf-border)');
   });
 
@@ -103,6 +103,49 @@ describe('the rows of the tree', () => {
     // Assert
     expect(row).toEqual({ background: 'var(--bf-container)' });
   });
+
+  it.each([
+    ".notes-file-name:hover:not([aria-current='page'])",
+    '.search-result:hover',
+    '.notes-backlink-context:hover',
+  ])('given a line that opens a note, when hovered, then it takes the tone of what is hovered: %s', (line) => {
+    // Act
+    const hovered = declared(line);
+
+    // Assert
+    expect(hovered).toEqual({ background: 'var(--bf-hover)' });
+  });
+});
+
+describe('the open note', () => {
+  it('given its toolbar, when drawn, then its words start at the edge of the text under it', () => {
+    // Act
+    const toolbar = declared('.note-toolbar');
+    const button = declared('.note-toolbar button');
+
+    // Assert
+    expect(toolbar['margin-inline']).toBe('calc(-1 * var(--bf-space-4))');
+    expect(button['padding-inline']).toBe('var(--bf-space-4)');
+  });
+
+  it('given its path, when under its buttons, then it is clear of them', () => {
+    // Act
+    const path = declared('.note-header + .notes-path');
+
+    // Assert
+    expect(path).toEqual({ 'margin-top': 'var(--bf-space-8)' });
+  });
+
+  it.each(['.note-read', '.note-editor-text .cm-editor', '.notes-copy-text'])(
+    'given an empty note, when written, read or compared, then it is as high in each: %s',
+    (text) => {
+      // Act
+      const height = declared(text)['min-height'];
+
+      // Assert
+      expect(height).toBe('var(--app-note-min)');
+    },
+  );
 });
 
 describe('the editor', () => {
@@ -124,7 +167,29 @@ describe('the editor', () => {
     expect(selection).toEqual({ color: 'var(--bf-text)', background: 'var(--bf-accent-tint)' });
   });
 
-  it('given what `[[` suggests, when drawn, then it floats as a menu does, and the option chosen is marked', () => {
+  it("given what `[[` suggests at the window's edge, when CodeMirror places it there, then the menu drawn stays clear of the edge", () => {
+    // Act
+    const placed = declared('.note-editor-text .cm-editor .cm-tooltip.cm-tooltip-autocomplete');
+    const menu = declared('.note-editor-text .cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul');
+
+    // Assert
+    expect(placed).toEqual({
+      'padding-right': 'var(--bf-size-page-inset-compact)',
+      background: 'none',
+      border: '0',
+      'box-shadow': 'none',
+      'pointer-events': 'none',
+    });
+    expect(menu).toMatchObject({
+      'max-width': 'min(var(--bf-size-dialog-max), calc(100vw - 2 * var(--bf-size-page-inset-compact)))',
+      background: 'var(--app-floating)',
+      border: '1px solid var(--bf-border)',
+      'box-shadow': 'var(--bf-shadow-1)',
+      'pointer-events': 'auto',
+    });
+  });
+
+  it('given a tooltip, and what `[[` suggests, when drawn, then it floats as a menu does, and the option chosen is marked', () => {
     // Act
     const tooltip = declared('.note-editor-text .cm-editor .cm-tooltip');
     const chosen = declared(

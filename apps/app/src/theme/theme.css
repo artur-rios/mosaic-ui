@@ -45,6 +45,8 @@
      around them. */
   --app-rail: calc(var(--bf-size-min-target) + var(--bf-space-40));
   --app-bar: calc(var(--bf-space-24) + var(--bf-type-nav-label-height) + var(--bf-space-24));
+  /* An open note's text, however short: written, read, or a copy beside it. */
+  --app-note-min: 320px;
   /* The layers, lowest first: parts that stay while the rest scrolls, what is dragged, the navigation, a dialog (and
      the drawing's screen), a question over it, a history over a task, its question, and an image's export over all. */
   --app-z-sticky-1: 1;

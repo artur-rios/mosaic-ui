@@ -10,10 +10,10 @@
   margin: 0 0 var(--bf-space-16);
 }
 
-/* The two panes (UC-18). */
+/* The two panes (UC-18): the tree is a sidebar's width, and less than half of a narrow window. */
 .notes-layout {
   display: grid;
-  grid-template-columns: 240px minmax(0, 1fr);
+  grid-template-columns: min(var(--bf-size-sidebar), 45%) minmax(0, 1fr);
   column-gap: var(--bf-space-16);
 }
 
@@ -21,12 +21,6 @@
   min-width: 0;
   padding-left: var(--bf-space-16);
   border-left: 1px solid var(--bf-border);
-}
-
-@media (width >= 1024px) {
-  .notes-layout {
-    grid-template-columns: var(--bf-size-sidebar) minmax(0, 1fr);
-  }
 }
 
 @media (width < 600px) {
@@ -125,6 +119,10 @@
   letter-spacing: var(--bf-type-body-tracking);
   text-align: start;
   overflow-wrap: anywhere;
+}
+
+.search-result:hover {
+  background: var(--bf-hover);
 }
 
 .search-result:focus-visible {
@@ -262,6 +260,10 @@
   letter-spacing: var(--bf-type-body-tracking);
   text-align: start;
   overflow-wrap: anywhere;
+}
+
+.notes-file-name:hover:not([aria-current='page']) {
+  background: var(--bf-hover);
 }
 
 /* The pin keeps its place beside a name of two lines. */
@@ -425,6 +427,11 @@
   overflow-wrap: anywhere;
 }
 
+/* Under the note's buttons. */
+.note-header + .notes-path {
+  margin-top: var(--bf-space-8);
+}
+
 .notes-saving {
   margin: var(--bf-space-8) 0 0;
 }
@@ -458,10 +465,12 @@
   outline-offset: var(--bf-size-focus-offset);
 }
 
+/* Its words start where the text's edge does, their fill around them. */
 .note-toolbar {
   display: flex;
   flex-wrap: wrap;
   column-gap: var(--bf-space-4);
+  margin-inline: calc(-1 * var(--bf-space-4));
 }
 
 .note-toolbar button {
@@ -483,7 +492,7 @@
 
 .note-editor-text,
 .note-read {
-  min-height: 320px;
+  min-height: var(--app-note-min);
   color: var(--bf-text);
   background: var(--bf-background);
   border: 1px solid var(--bf-border);
@@ -496,7 +505,7 @@
 }
 
 .note-editor-text .cm-editor {
-  min-height: 320px;
+  min-height: var(--app-note-min);
   border-radius: inherit;
 }
 
@@ -532,11 +541,27 @@
   box-shadow: var(--bf-shadow-1);
 }
 
+/* CodeMirror sets a list that does not fit against the window's right edge: what it places is a little wider than the
+   menu, which is drawn on the list inside it. */
+.note-editor-text .cm-editor .cm-tooltip.cm-tooltip-autocomplete {
+  padding-right: var(--bf-size-page-inset-compact);
+  background: none;
+  border: 0;
+  box-shadow: none;
+  pointer-events: none;
+}
+
 .note-editor-text .cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul {
+  box-sizing: border-box;
   max-width: min(var(--bf-size-dialog-max), calc(100vw - 2 * var(--bf-size-page-inset-compact)));
   max-height: 240px;
   padding: var(--bf-space-4);
+  background: var(--app-floating);
+  border: 1px solid var(--bf-border);
+  border-radius: var(--bf-radius-field);
+  box-shadow: var(--bf-shadow-1);
   font-family: var(--bf-font-sans);
+  pointer-events: auto;
 }
 
 .note-editor-text .cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li {
@@ -885,6 +910,10 @@
   overflow-wrap: anywhere;
 }
 
+.notes-backlink-context:hover {
+  background: var(--bf-hover);
+}
+
 .notes-backlink-context mark {
   color: var(--bf-text);
   background: none;
@@ -927,7 +956,7 @@
 
 .notes-copy-text {
   width: 100%;
-  min-height: 320px;
+  min-height: var(--app-note-min);
   padding: var(--bf-space-12);
   font: var(--bf-type-mono-weight) var(--bf-type-mono-size) / var(--bf-type-mono-height) var(--bf-font-mono);
   letter-spacing: var(--bf-type-mono-tracking);
