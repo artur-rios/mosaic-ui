@@ -56,7 +56,7 @@
 }
 
 .shell-header [aria-current='page'],
-.shell-header [aria-current='page']:hover {
+.shell-header :is(a, button)[aria-current='page']:hover {
   color: var(--bf-text);
   background-color: var(--bf-container);
 }

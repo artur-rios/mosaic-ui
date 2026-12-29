@@ -818,6 +818,8 @@ describe('the look of the task detail', () => {
 
     // Assert
     expect([...dialog.querySelectorAll('.button-danger')].map(({ textContent }) => textContent)).toEqual(['Delete']);
+    // Outlined there (base.css), as it asks nothing.
+    expect(dialog.querySelector('.button-danger')?.matches('.task-detail > .shell-dialog-actions > *')).toBe(true);
     const line = within(within(dialog).getByRole('list', { name: 'Subtasks' }));
     const names = ['Rename Buy paint', 'Move Buy paint up', 'Move Buy paint down', 'Remove Buy paint'];
     for (const name of names) {

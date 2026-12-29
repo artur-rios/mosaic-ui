@@ -45,14 +45,18 @@ function channels(color: string): [number, number, number] {
 
 /**
  * The color `value` comes to in the theme, as `#rrggbb`: `var(--x)` is followed through Bifrost's variables and the
- * app's, and `color-mix(in srgb, A P%, B)` is computed. Throws on anything else.
+ * app's, and `color-mix(in srgb, A P%, B)` is computed. A mix with `transparent` has a color only over the surface it is
+ * drawn on: `under`, where there is one. Throws on anything else.
  */
-export function resolveColor(value: string, theme: ThemeName): string {
+export function resolveColor(value: string, theme: ThemeName, under?: string): string {
   const variables = { ...tokens(theme), ...appVariables(theme) };
 
   function resolve(part: string, following: readonly string[]): string {
     if (/^#[0-9a-f]{6}$/iu.test(part)) {
       return part.toLowerCase();
+    }
+    if (part === 'transparent' && under !== undefined) {
+      return resolveColor(under, theme);
     }
     const name = /^var\((--[\w-]+)\)$/u.exec(part)?.[1];
     const next = name === undefined ? undefined : variables[name];

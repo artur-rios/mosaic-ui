@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 
-import { parseCss } from './testing/css';
+import { absent, declaredFor, parseCss, selectorsOf } from './testing/css';
 import { appStylesheets } from './testing/tokens';
 
 // What the look of a table view and of a roadmap depends on: jsdom applies no stylesheet, so these read the rules as
@@ -9,21 +9,9 @@ import { appStylesheets } from './testing/tokens';
 
 const GRIDS = parseCss(appStylesheets().find(({ file }) => file === 'src/theme/grids.css')?.css ?? '');
 
-/** The selectors of a rule's list, each on one line; a comma in parentheses parts nothing. */
-function selectorsOf(selector: string): string[] {
-  return selector
-    .replaceAll(/\s+/gu, ' ')
-    .split(/, (?![^(]*\))/u)
-    .map((each) => each.trim());
-}
-
-/** What the rules that name exactly `selector` in their list declare inside `media`, a later one over an earlier. */
+/** What the rules that name exactly `selector` in their list declare inside `media`; it throws when there is none. */
 function declared(selector: string, media: string | null = null): Record<string, string> {
-  return Object.fromEntries(
-    GRIDS.filter((rule) => rule.media === media && selectorsOf(rule.selector).includes(selector)).flatMap(
-      ({ declarations }) => declarations,
-    ),
-  );
+  return declaredFor(GRIDS, selector, media);
 }
 
 const FINGER = '(pointer: coarse)';
@@ -38,7 +26,7 @@ describe('a table view', () => {
   it('given the table, when its parts are drawn, then none is laid out as anything but a part of a table', () => {
     // Act
     const parts = GRIDS.filter(({ selector }) =>
-      selectorsOf(selector).some((each) =>
+      selectorsOf({ selector }).some((each) =>
         /(?:^|[ >])(?:table|thead|tbody|tr|th|td|\.view-table|\.view-table-(?:words|title))(?:[[:][^ ]*)?$/u.test(each),
       ),
     );
@@ -86,13 +74,18 @@ describe('a table view', () => {
     expect(table).toMatchObject({ 'border-collapse': 'separate', 'border-spacing': '0' });
   });
 
-  // The room the focus leaves for the first column is a title's: a long word in another field must not pass it.
-  it('given a long word in any field of words, when its column is drawn, then the word does not make it wider', () => {
+  // The room the focus leaves for the first column is a title's: a long word in it must not pass that. In another column
+  // a word is as wide as it is, and the table scrolls: `anywhere` would cut it at any letter on a phone.
+  it('given a long word, when its column is drawn, then it widens it, but for the title and the first column', () => {
     // Act
     const words = declared('.view-table td:is(.view-table-title, .view-table-words)');
+    const title = declared('.view-table td.view-table-title');
+    const first = declared('.view-table [data-task] > td.view-table-words:first-child');
 
     // Assert
-    expect(words['overflow-wrap']).toBe('anywhere');
+    expect(words['overflow-wrap']).toBe('break-word');
+    expect(title['overflow-wrap']).toBe('anywhere');
+    expect(first).toEqual({ 'overflow-wrap': 'anywhere' });
   });
 
   it.each(['.view-table-menu', '.view-table-wrap > p:not(.visually-hidden)'])(
@@ -253,11 +246,11 @@ describe('a roadmap', () => {
   // The today line is over the rows: a line of the row itself would show it in the titles' column.
   it('given two rows, when the line between them is drawn, then the title that stays draws its own part', () => {
     // Act
-    const row = declared('.roadmap-row + .roadmap-row');
+    const drawnByRow = !absent(GRIDS, '.roadmap-row + .roadmap-row');
     const parts = declared('.roadmap-row + .roadmap-row > *');
 
     // Assert
-    expect(row).toEqual({});
+    expect(drawnByRow).toBe(false);
     expect(parts['border-top']).toBe('1px solid var(--bf-border)');
   });
 

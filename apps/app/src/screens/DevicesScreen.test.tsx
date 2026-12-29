@@ -192,6 +192,20 @@ describe('DevicesScreen', () => {
     expect(screen.queryByRole('button', { name: /projects/u })).toBeNull();
   });
 
+  it("given an agent device's projects open to change, when shown, then saving them is the one main action", () => {
+    // Arrange
+    const changing = { device: AGENT, chosen: ['project-1'], saving: false, progress: null, lastProject: false };
+
+    // Act
+    show(listed({ choices: CHOICES, changing }));
+
+    // Assert
+    const dialog = within(screen.getByRole('dialog', { name: "Claude's projects" }));
+    expect([...dialog.getByRole('button', { name: 'Save the projects' }).classList]).toEqual(['button-primary']);
+    expect([...dialog.getByRole('button', { name: 'Cancel' }).classList]).toEqual([]);
+    expect(document.querySelectorAll('.button-primary, button[type="submit"]')).toHaveLength(1);
+  });
+
   it("given the change open, when the User chooses projects and saves, then the vault's projects are offered, the device's chosen (steps 1–2)", async () => {
     // Arrange
     const changing = { device: AGENT, chosen: ['project-1'], saving: false, progress: null, lastProject: false };

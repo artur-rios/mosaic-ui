@@ -517,6 +517,7 @@
 
 .note-editor-text .cm-editor .cm-scroller {
   font-family: var(--bf-font-mono);
+  font-size: var(--bf-type-mono-size);
 }
 
 .note-editor-text .cm-editor .cm-content {
@@ -552,7 +553,6 @@
 }
 
 .note-editor-text .cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul {
-  box-sizing: border-box;
   max-width: min(var(--bf-size-dialog-max), calc(100vw - 2 * var(--bf-size-page-inset-compact)));
   max-height: 240px;
   padding: var(--bf-space-4);
@@ -843,6 +843,19 @@
 @media (pointer: coarse) {
   .note-diagram-export {
     min-height: var(--bf-size-min-target);
+  }
+}
+
+/* Where the note is narrow a diagram reaches the end of its line: the button has a strip of its own over it. */
+@media (width < 1024px) {
+  .note-diagram:has(> .note-diagram-export) {
+    padding-top: calc(var(--bf-size-control-small) + var(--bf-space-8));
+  }
+}
+
+@media (width < 1024px) and (pointer: coarse) {
+  .note-diagram:has(> .note-diagram-export) {
+    padding-top: calc(var(--bf-size-min-target) + var(--bf-space-8));
   }
 }
 

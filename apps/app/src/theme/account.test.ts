@@ -1,8 +1,8 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 
-import { parseCss, type CssRule } from './testing/css';
-import { appStylesheets } from './testing/tokens';
+import { parseCss, selectorsOf, type CssRule } from './testing/css';
+import { appStylesheets, appVariables } from './testing/tokens';
 
 // What the look of the account's screens depends on: jsdom applies no stylesheet, so these read the rules as written.
 
@@ -15,20 +15,16 @@ const RULES = rulesOf('src/theme/account.css');
 /** The static public pages' own rules, which come after Bifrost's files alone. */
 const STATIC = rulesOf('web/pages/pages.css');
 
-/** What the rules with a selector that ends with `end` declare inside `media`, a later one over an earlier. */
+/**
+ * What the rules with a selector that ends with `end` declare inside `media`, a later one over an earlier; it throws when
+ * there is none.
+ */
 function declared(end: string, media: string | null = null, rules: readonly CssRule[] = RULES): Record<string, string> {
-  return Object.fromEntries(
-    rules
-      .filter(
-        (rule) =>
-          rule.media === media &&
-          rule.selector
-            .replaceAll(/\s+/gu, ' ')
-            .split(', ')
-            .some((each) => each.endsWith(end)),
-      )
-      .flatMap(({ declarations }) => declarations),
-  );
+  const found = rules.filter((rule) => rule.media === media && selectorsOf(rule).some((each) => each.endsWith(end)));
+  if (found.length === 0) {
+    throw new Error(`No rule ends with "${end}" ${media === null ? 'outside a query' : `in "${media}"`}.`);
+  }
+  return Object.fromEntries(found.flatMap(({ declarations }) => declarations));
 }
 
 describe('the screens of the account', () => {
@@ -56,6 +52,50 @@ describe('the screens of the account', () => {
 
     // Assert
     expect(card).toMatchObject({ 'max-width': 'var(--bf-size-form-max)', 'margin-inline': 'auto' });
+  });
+
+  it('given a row that leads somewhere, when hovered, then its tone shows on the card it is in', () => {
+    // Act
+    const hovered = declared('.account-links a:hover');
+
+    // Assert
+    expect(hovered).toEqual({ background: 'var(--app-hover-surface)' });
+  });
+
+  it('given a device with two buttons or three, when there is room beside it, then no track is left empty after them', () => {
+    // Act
+    const row = declared('.devices-item', '(width >= 600px)');
+    const button = declared('.devices-item > button', '(width >= 600px)');
+
+    // Assert
+    // The buttons' columns are made as they are placed; what a device says takes three lines, four for this one.
+    expect(row['grid-template-columns']).toBe('minmax(0, 1fr)');
+    expect(button['grid-row']).toBe('1 / span 3');
+  });
+
+  it("given the first open's server, when its address is asked for, then it has room under the hint, as a warning has", () => {
+    // Act
+    const room = declared('.first-open .field > :is(.vault-warning, .field)');
+
+    // Assert
+    expect(room).toEqual({ 'margin-top': 'var(--bf-space-8)' });
+  });
+
+  it("given the first open's form refused, when it says why, then it does in the strong role, as sign-in does", () => {
+    // Act
+    const error = declared('.first-open .screen-steps > .field-error');
+
+    // Assert
+    expect(error.font).toContain('var(--bf-type-body-strong-size)');
+    expect(error['letter-spacing']).toBe('var(--bf-type-body-strong-tracking)');
+  });
+
+  it("given the replacement of the keys, when its texts are drawn, then they are as wide as its form's", () => {
+    // Act
+    const screen = declared(".screen-steps[aria-labelledby='key-replacement-heading']");
+
+    // Assert
+    expect(screen).toEqual({ 'max-width': 'var(--bf-size-form-max)' });
   });
 
   it('given a recovery key or a pairing code, when drawn, then it is taken whole and never cut', () => {
@@ -107,7 +147,68 @@ describe.each([
   });
 });
 
+describe("the two copies of the plans' cards", () => {
+  /** What draws the plans under 600 px in one copy, but for the card's surface, whose variable is the app's own there. */
+  function cards(rules: readonly CssRule[]) {
+    return rules
+      .filter(({ media, selector }) => media === '(width < 600px)' && selector.includes('.plans-table'))
+      .map((rule) => [
+        selectorsOf(rule),
+        rule.declarations.filter(
+          ([property]) => !(rule.selector === '.plans-table tbody tr' && property === 'background'),
+        ),
+      ]);
+  }
+
+  it('given a phone, when they are compared, then they are the same but for the card’s surface', () => {
+    // Act
+    const [app, page] = [cards(RULES), cards(STATIC)];
+
+    // Assert
+    expect(app.length).toBeGreaterThan(5);
+    expect(page).toEqual(app);
+  });
+
+  it("given each theme, when a card is drawn, then its surface is the same step of Bifrost's in both", () => {
+    // Arrange
+    const PHONE = '(width < 600px)';
+    const surface = (rules: readonly CssRule[], media: string) =>
+      declared('.plans-table tbody tr', media, rules).background;
+
+    // Act
+    const page = [surface(STATIC, PHONE), surface(STATIC, `${PHONE} and (prefers-color-scheme: dark)`)];
+
+    // Assert
+    expect(surface(RULES, PHONE)).toBe('var(--app-card)');
+    expect(page).toEqual([appVariables('light')['--app-card'], appVariables('dark')['--app-card']]);
+  });
+});
+
 describe('the public pages', () => {
+  it.each([
+    ['in the app', '.public-page :where(p, ul, ol):not(.public-page-placeholder)', RULES],
+    ['on the static page', ':where(p, ul, ol):not(.public-page-placeholder)', STATIC],
+  ])(
+    'given a long text %s, when the window is wide, then its lines stay short enough to follow: %s',
+    (_, text, rules) => {
+      // Act
+      const drawn = declared(text, null, rules);
+
+      // Assert
+      expect(drawn).toEqual({ 'max-width': '72ch' });
+    },
+  );
+
+  it('given a static page in a wide window, when drawn, then its column is in the middle', () => {
+    // Act
+    const margins = [null, '(width >= 600px)', '(width >= 1024px)'].map(
+      (media) => declared('body', media, STATIC).margin,
+    );
+
+    // Assert
+    expect(margins).toEqual(['0 auto', undefined, undefined]);
+  });
+
   it("given a static page, when its stylesheet is read, then it names no variable but Bifrost's", () => {
     // Act
     const css = STATIC.flatMap(({ declarations }) => declarations.map(([, value]) => value)).join(' ');

@@ -4,7 +4,11 @@
 
 /** One rule of a stylesheet, and the media query it is in. */
 export interface CssRule {
-  /** The query without `@media`, such as `(width < 600px)`, or null outside any. */
+  /**
+   * The query without `@media`, such as `(width < 600px)`, or null outside any. A container's keeps its at-rule, such as
+   * `@container (height < 44px)`: such a rule is not one that always holds, and a guard that lists the queries it knows
+   * refuses it until it is named there.
+   */
   media: string | null;
   /** As written, a list with its commas and its line breaks. */
   selector: string;
@@ -125,6 +129,9 @@ function rulesOf(css: string, media: string | null): CssRule[] {
     if (block !== null && media === null && /^@media\b/u.test(text)) {
       return rulesOf(block, text.slice('@media'.length).trim());
     }
+    if (block !== null && media === null && text.startsWith('@container (')) {
+      return rulesOf(block, text.replaceAll(/\s+/gu, ' '));
+    }
     if (block === null || text.startsWith('@')) {
       throw new Error(`Not a rule the tests can read: "${text}".`);
     }
@@ -133,9 +140,48 @@ function rulesOf(css: string, media: string | null): CssRule[] {
 }
 
 /**
- * The rules of a stylesheet, in order. Comments, `@import` and `@font-face` are left out; one level of `@media` is
- * read; anything else throws.
+ * The rules of a stylesheet, in order. Comments, `@import` and `@font-face` are left out; one level of `@media`
+ * or of `@container` with no name is read; anything else throws.
  */
 export function parseCss(css: string): CssRule[] {
   return rulesOf(withoutComments(css), null);
+}
+
+/** The selectors of a rule's list, each on one line, cut at the commas that are in no parenthesis. */
+export function selectorsOf({ selector }: Pick<CssRule, 'selector'>): string[] {
+  const found = [''];
+  let depth = 0;
+  for (const character of selector.replaceAll(/\s+/gu, ' ')) {
+    depth += character === '(' ? 1 : character === ')' ? -1 : 0;
+    if (character === ',' && depth === 0) {
+      found.push('');
+    } else {
+      found.push((found.pop() ?? '') + character);
+    }
+  }
+  return found.map((each) => each.trim());
+}
+
+/** Whether no rule names exactly `selector` in its list inside `media`. */
+export function absent(rules: readonly CssRule[], selector: string, media: string | null = null): boolean {
+  return !rules.some((rule) => rule.media === media && selectorsOf(rule).includes(selector));
+}
+
+/**
+ * What the rules that name exactly `selector` in their list declare inside `media`, a later one over an earlier. Throws
+ * when there is none: what a rule that is gone does not declare would prove nothing. Ask `absent` where none is meant.
+ */
+export function declaredFor(
+  rules: readonly CssRule[],
+  selector: string,
+  media: string | null = null,
+): Record<string, string> {
+  if (absent(rules, selector, media)) {
+    throw new Error(`No rule for "${selector}" ${media === null ? 'outside a query' : `in "${media}"`}.`);
+  }
+  return Object.fromEntries(
+    rules
+      .filter((rule) => rule.media === media && selectorsOf(rule).includes(selector))
+      .flatMap(({ declarations }) => declarations),
+  );
 }

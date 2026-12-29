@@ -372,6 +372,7 @@ function ManageBilling({ subscription, billing }: { subscription: SubscriptionVi
       )}
       <button
         type="button"
+        className={unpaid ? 'button-primary' : undefined}
         disabled={opening}
         onClick={() => {
           void openPortal();

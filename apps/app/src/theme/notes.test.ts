@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 
-import { parseCss } from './testing/css';
+import { declaredFor, parseCss } from './testing/css';
 import { appStylesheets, tokens } from './testing/tokens';
 
 // What the look of the notes, the editor and the drawings depends on: jsdom applies no stylesheet, so these read the
@@ -14,20 +14,9 @@ function rulesOf(name: string) {
 const NOTES = rulesOf('src/theme/notes.css');
 const CANVAS = rulesOf('src/drawings/drawing-canvas.css');
 
-/** What the rules that name exactly `selector` in their list declare inside `media`, a later one over an earlier. */
+/** What the rules that name exactly `selector` in their list declare inside `media`; it throws when there is none. */
 function declared(selector: string, media: string | null = null, rules = NOTES): Record<string, string> {
-  return Object.fromEntries(
-    rules
-      .filter(
-        (rule) =>
-          rule.media === media &&
-          rule.selector
-            .replaceAll(/\s+/gu, ' ')
-            .split(', ')
-            .some((each) => each.trim() === selector),
-      )
-      .flatMap(({ declarations }) => declarations),
-  );
+  return declaredFor(rules, selector, media);
 }
 
 const PHONE = '(width < 600px)';
@@ -155,7 +144,7 @@ describe('the editor', () => {
     const content = declared('.note-editor-text .cm-editor .cm-content');
 
     // Assert
-    expect(text['font-family']).toBe('var(--bf-font-mono)');
+    expect(text).toMatchObject({ 'font-family': 'var(--bf-font-mono)', 'font-size': 'var(--bf-type-mono-size)' });
     expect(content['caret-color']).toBe('var(--bf-text)');
   });
 
@@ -218,6 +207,22 @@ describe('the editor', () => {
     });
     expect(finger).toEqual({ 'min-height': 'var(--bf-size-min-target)' });
   });
+});
+
+describe('a diagram', () => {
+  it.each([
+    ['(width < 1024px)', 'calc(var(--bf-size-control-small) + var(--bf-space-8))'],
+    ['(width < 1024px) and (pointer: coarse)', 'calc(var(--bf-size-min-target) + var(--bf-space-8))'],
+  ])(
+    'given little room beside it, %s, when it can be exported, then its button has a strip over it',
+    (media, strip) => {
+      // Act
+      const diagram = declared('.note-diagram:has(> .note-diagram-export)', media);
+
+      // Assert
+      expect(diagram).toEqual({ 'padding-top': strip });
+    },
+  );
 });
 
 describe('what `[[` suggests, by pointer', () => {

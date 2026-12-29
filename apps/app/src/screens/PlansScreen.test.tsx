@@ -735,6 +735,21 @@ describe('PlansScreen', () => {
       expect(screen.getByRole('button', { name: 'Manage billing' })).toBeTruthy();
     });
 
+    it.each([
+      ['Unpaid', 'Pay the overdue bill', 'button-primary', 1],
+      ['PastDue', 'Manage billing', '', 0],
+    ] as const)(
+      'given a subscription that is %s, when shown, then "%s" is the main action only when a payment is overdue',
+      (status, name, className, primary) => {
+        // Act
+        billingWith({ ...SUBSCRIPTION, status, active: status !== 'Unpaid' });
+
+        // Assert
+        expect(screen.getByRole('button', { name }).className).toBe(className);
+        expect(document.querySelectorAll('.button-primary, button[type="submit"]')).toHaveLength(primary);
+      },
+    );
+
     it('given a subscription suspended for a payment overdue, when shown, then it says syncing is paused, nothing is deleted, and offers to pay the bill (FR-BL-15)', async () => {
       // Arrange
       const user = userEvent.setup();

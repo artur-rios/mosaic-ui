@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 
-import { parseCss } from './testing/css';
+import { absent, declaredFor, parseCss } from './testing/css';
 import { appStylesheets } from './testing/tokens';
 
 // What the look of Today, the lists, the settings and the focus history depends on: jsdom applies no stylesheet, so
@@ -9,18 +9,9 @@ import { appStylesheets } from './testing/tokens';
 
 const RULES = parseCss(appStylesheets().find(({ file }) => file === 'src/theme/lists.css')?.css ?? '');
 
-/** What the rules that name exactly `selector` in their list declare inside `media`, a later one over an earlier. */
+/** What the rules that name exactly `selector` in their list declare inside `media`; it throws when there is none. */
 function declared(selector: string, media: string | null = null): Record<string, string> {
-  return Object.fromEntries(
-    RULES.filter(
-      (rule) =>
-        rule.media === media &&
-        rule.selector
-          .replaceAll(/\s+/gu, ' ')
-          .split(', ')
-          .some((each) => each.trim() === selector),
-    ).flatMap(({ declarations }) => declarations),
-  );
+  return declaredFor(RULES, selector, media);
 }
 
 const PHONE = '(width < 600px)';
@@ -34,7 +25,9 @@ describe('the focus history on a phone', () => {
     const card = declared('.focus-history-table tbody tr', PHONE);
     const cell = declared('.focus-history-table td', PHONE);
     const name = declared('.focus-history-table tbody th', PHONE);
-    const label = declared('.focus-history-table [data-label]::before', PHONE);
+    const label = RULES.filter(
+      ({ media, selector }) => media === PHONE && selector === '.focus-history-table [data-label]::before',
+    ).flatMap(({ declarations }) => declarations.filter(([property]) => property === 'content'));
     const heads = declared('.focus-history-table thead', PHONE);
 
     // Assert
@@ -42,7 +35,11 @@ describe('the focus history on a phone', () => {
     expect(card).toMatchObject({ background: 'var(--app-card)', 'border-radius': 'var(--bf-radius-card)' });
     expect(cell).toMatchObject({ display: 'flex' });
     expect(name).toMatchObject({ display: 'block' });
-    expect(label).toMatchObject({ content: 'attr(data-label)' });
+    // The second, for a browser that knows it, keeps the label from being read again: the column's name is in the head.
+    expect(label).toEqual([
+      ['content', 'attr(data-label)'],
+      ['content', "attr(data-label) / ''"],
+    ]);
     // Out of sight and still read: `display: none` would take the columns' names from a screen reader.
     expect(heads).toMatchObject({ position: 'absolute', 'clip-path': 'inset(50%)' });
     expect(heads).not.toHaveProperty('display');
@@ -51,9 +48,13 @@ describe('the focus history on a phone', () => {
   it('given a table of sums, when the window is wider, then it is a table', () => {
     // Act
     const table = declared('.focus-history-table');
+    const figures = declared('.focus-history-table :is(th, td):nth-last-child(-n + 2)', '(width >= 600px)');
 
     // Assert
+    expect(table).toMatchObject({ width: '100%', 'table-layout': 'fixed' });
     expect(table).not.toHaveProperty('display');
+    expect(absent(RULES, '.focus-history-table', '(width >= 600px)')).toBe(true);
+    expect(figures).toMatchObject({ 'text-align': 'end' });
   });
 });
 
@@ -92,6 +93,27 @@ describe('the rows', () => {
       expect(declared(button)).not.toHaveProperty('min-height');
     },
   );
+});
+
+describe('a row that leads to its task', () => {
+  it('given ▶ after its words, when its ring is drawn, then it has room before the words and does not reach ▶', () => {
+    // Act
+    const words = declared('.today-task > a');
+
+    // Assert
+    expect(words).toMatchObject({
+      'margin-inline': 'calc(-1 * var(--bf-space-8)) 0',
+      'padding-inline': 'var(--bf-space-8) 0',
+    });
+  });
+
+  it('given a milestone and its issues in one card, when drawn, then a line parts the one from the others', () => {
+    // Act
+    const issues = declared('.today-milestone .today-tasks');
+
+    // Assert
+    expect(issues).toMatchObject({ border: '0', 'border-top': '1px solid var(--bf-border)' });
+  });
 });
 
 describe('the countdown', () => {

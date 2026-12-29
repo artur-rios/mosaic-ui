@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 
-import { parseCss, type CssRule } from './testing/css';
+import { declaredFor, parseCss, selectorsOf } from './testing/css';
 import { appStylesheets } from './testing/tokens';
 
 // What every screen stands on. jsdom applies no stylesheet, so these read the rules as written: the ones whose loss no
@@ -9,28 +9,9 @@ import { appStylesheets } from './testing/tokens';
 
 const BASE = appStylesheets().find(({ file }) => file === 'src/theme/base.css')?.css ?? '';
 
-/** The selectors of a rule's list, each on one line, cut at the commas that are in no parenthesis. */
-function selectorsOf({ selector }: CssRule): string[] {
-  const found = [''];
-  let depth = 0;
-  for (const character of selector.replaceAll(/\s+/gu, ' ')) {
-    depth += character === '(' ? 1 : character === ')' ? -1 : 0;
-    if (character === ',' && depth === 0) {
-      found.push('');
-    } else {
-      found.push((found.pop() ?? '') + character);
-    }
-  }
-  return found.map((each) => each.trim());
-}
-
-/** What the base's rules for exactly `selector` declare inside `media`, a later one over an earlier. */
+/** What the base's rules for exactly `selector` declare inside `media`; it throws when there is none. */
 function declared(selector: string, media: string | null = null): Record<string, string> {
-  return Object.fromEntries(
-    parseCss(BASE)
-      .filter((rule) => rule.media === media && selectorsOf(rule).includes(selector))
-      .flatMap(({ declarations }) => declarations),
-  );
+  return declaredFor(parseCss(BASE), selector, media);
 }
 
 /** A type role as its two declarations, in one of its sizes. */
@@ -270,6 +251,27 @@ describe('the controls', () => {
     expect(drawn).toMatchObject({ background: 'var(--bf-error)', color: 'var(--bf-on-error)' });
   });
 
+  it.each([
+    ':is(.event-form, .task-detail) > .shell-dialog-actions > .button-danger',
+    ':is(.note-header, .drawing-actions) > .button-danger',
+  ])('given a deletion that asks nothing, beside the other actions, when drawn, then it is outlined: %s', (button) => {
+    // Act
+    const drawn = declared(button);
+    const hovered = declared(`${button}:hover:not(:disabled)`);
+
+    // Assert
+    expect(drawn).toEqual({ color: 'var(--bf-error)', background: 'transparent', 'border-color': 'currentColor' });
+    expect(hovered).toEqual({ background: 'var(--app-hover-surface)' });
+  });
+
+  it('given a quiet button, when hovered, then its tone shows on whatever surface it stands', () => {
+    // Act
+    const hovered = declared('.button-quiet:where(:hover:not(:disabled))');
+
+    // Assert
+    expect(hovered).toEqual({ background: 'var(--app-hover-surface)' });
+  });
+
   it('given a checkbox or a radio, when drawn, then it is not stretched to the height of a field', () => {
     // Arrange
     const rules = parseCss(BASE);
@@ -294,17 +296,14 @@ describe('the controls', () => {
   });
 });
 
-describe("a form's column and a field", () => {
-  it.each([
-    [':where(.registration, .sign-in-form) > p', 'p'],
-    [":where(.field) label:where(:not(:has(> input:is([type='checkbox'], [type='radio']))))", CHOICE],
-  ])('given %s, when drawn, then it weighs as an element and comes after what it changes', (selector, element) => {
+describe("a form's column", () => {
+  it('given a paragraph in it, when drawn, then its rule weighs as an element and comes after the one it changes', () => {
     // Act
-    const place = lastRule(selector);
+    const place = lastRule(':where(.registration, .sign-in-form) > p');
 
     // Assert
-    // As light as it is, a class of the paragraph or the label wins; only the order puts it over the element's rule.
-    expect(place).toBeGreaterThan(lastRule(element));
+    // As light as it is, a class of the paragraph wins; only the order puts it over the element's rule.
+    expect(place).toBeGreaterThan(lastRule('p'));
   });
 });
 

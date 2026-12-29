@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
-import { parseCss } from './testing/css';
+import { declaredFor, parseCss, selectorsOf } from './testing/css';
 import { appStylesheets, appVariables } from './testing/tokens';
 
 // The dialogs' frame is drawn by their role and `aria-modal`, whatever their class: these read which dialogs the app
@@ -65,28 +65,9 @@ const DIALOGS = readdirSync(SRC, { recursive: true, encoding: 'utf8' })
   .sort()
   .flatMap((file) => dialogsIn(file, readFileSync(join(SRC, file), 'utf8')));
 
-/** The selectors of a list, cut at the commas in no parenthesis. */
-function selectorsOf(selector: string): string[] {
-  const found = [''];
-  let depth = 0;
-  for (const character of selector.replaceAll(/\s+/gu, ' ')) {
-    depth += character === '(' ? 1 : character === ')' ? -1 : 0;
-    if (character === ',' && depth === 0) {
-      found.push('');
-    } else {
-      found.push((found.pop() ?? '') + character);
-    }
-  }
-  return found.map((each) => each.trim());
-}
-
-/** What the rules for exactly `selector` declare inside `media`, a later one over an earlier. */
+/** What the rules that name exactly `selector` in their list declare inside `media`; it throws when there is none. */
 function declared(selector: string, media: string | null = null): Record<string, string> {
-  return Object.fromEntries(
-    RULES.filter((rule) => rule.media === media && selectorsOf(rule.selector).includes(selector)).flatMap(
-      ({ declarations }) => declarations,
-    ),
-  );
+  return declaredFor(RULES, selector, media);
 }
 
 describe("the app's dialogs", () => {
@@ -112,7 +93,7 @@ describe("the app's dialogs", () => {
     // Act
     const layers = rules
       .filter(({ selector }) =>
-        selectorsOf(selector).some((each) => classes.has(/\.([\w-]+)$/u.exec(each)?.[1] ?? 'none')),
+        selectorsOf({ selector }).some((each) => classes.has(/\.([\w-]+)$/u.exec(each)?.[1] ?? 'none')),
       )
       .flatMap(({ declarations }) => declarations)
       .filter(([property]) => property === 'z-index')
@@ -192,7 +173,7 @@ describe("a dialog's frame", () => {
 
   it("given a rule by a dialog's attributes, when read, then it leaves Excalidraw's own dialogs alone", () => {
     // Act
-    const byAttribute = RULES.flatMap(({ selector }) => selectorsOf(selector)).filter((each) =>
+    const byAttribute = RULES.flatMap(({ selector }) => selectorsOf({ selector })).filter((each) =>
       each.includes('[aria-modal'),
     );
 

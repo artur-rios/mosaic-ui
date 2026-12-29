@@ -29,6 +29,8 @@
   min-width: var(--bf-size-control);
 }
 
+/* It weighs as much as the focus history's `.focus-history .calendar-steps button`, whose edges are transparent on a phone
+   (lists.css), and wins by coming after it: theme.css imports lists.css first. */
 .calendar-steps button[aria-pressed='true'] {
   background: var(--bf-container);
   border-color: var(--bf-accent);
@@ -99,6 +101,11 @@
 
   .calendar > .calendar-toolbar .calendar-steps button {
     padding-inline: var(--bf-space-8);
+  }
+
+  /* A month's name stands beside the steps; a longer one goes under them, whole. */
+  .calendar > .calendar-toolbar h2 {
+    flex-basis: auto;
   }
 
   .calendar-new-event {
@@ -603,7 +610,51 @@ button.calendar-entry {
   order: 2;
 }
 
-/* A day's name over its number, and an entry's room for its letters: 38 to 80 px hold no more. */
+/* One line: what has no room beside the title goes under it, out of the entry, as in a month's bar. */
+@container (height < 44px) {
+  .calendar-timed .calendar-entry {
+    flex-flow: row wrap;
+    gap: var(--bf-space-40) var(--bf-space-8);
+  }
+
+  .calendar-timed .calendar-entry-title {
+    white-space: nowrap;
+  }
+}
+
+/* Two lines, and three: a title of more says so at the last. */
+@container (44px <= height < 64px) {
+  .calendar-timed .calendar-entry-title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+}
+
+@container (64px <= height < 84px) {
+  .calendar-timed .calendar-entry-title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+  }
+}
+
+/* Beside another in a week an entry holds a few letters: they are the title's, and dots would take the place of two. */
+@container (width < 64px) {
+  .calendar-timed .calendar-entry {
+    padding-inline: var(--bf-space-4) 0;
+  }
+
+  .calendar-timed .calendar-entry-title {
+    text-overflow: clip;
+  }
+
+  .calendar-timed :is(.calendar-entry-time, .calendar-entry-project) {
+    display: none;
+  }
+}
+
+/* A day's name over its number, and an entry's room for its letters: 78 px hold few. */
 @media (width < 1024px) {
   .calendar-column-head {
     flex-direction: column;
@@ -615,10 +666,6 @@ button.calendar-entry {
 
   .calendar-body-week .calendar-timed .calendar-entry {
     padding-inline: var(--bf-space-4) 0;
-  }
-
-  .calendar-body-week .calendar-timed .calendar-entry-title {
-    text-overflow: clip;
   }
 }
 
@@ -647,11 +694,6 @@ button.calendar-entry {
     padding-right: var(--bf-space-4);
   }
 
-  /* In an entry of one line a place would be cut to its first letters, beside the time. */
-  .calendar-body-day .calendar-timed .calendar-entry-project {
-    max-height: max(0px, (100cqh - 2 * var(--calendar-line)) * 100);
-  }
-
   .calendar-body-week .calendar-all-day {
     padding-inline: calc(var(--bf-space-4) / 4);
   }
@@ -665,13 +707,20 @@ button.calendar-entry {
     text-overflow: clip;
   }
 
+  /* Its lines are lower: more of them than are counted above. */
+  .calendar-body-week .calendar-timed .calendar-entry-title {
+    display: block;
+  }
+
   .calendar-body-week :is(.calendar-entry-project, .calendar-entry-time) {
     display: none;
   }
 }
 
 @media (pointer: coarse) {
+  /* Half an hour is as high as an entry of the month. */
   .calendar-time-grid {
+    --calendar-hour: 4.5rem;
     --calendar-all-day-row: calc(var(--bf-size-control-small) + var(--bf-space-4));
   }
 }

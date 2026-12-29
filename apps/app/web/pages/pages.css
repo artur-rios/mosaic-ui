@@ -11,10 +11,10 @@
   box-sizing: border-box;
 }
 
-/* A reading column that starts at the page's inset, as a screen of the app. */
+/* A reading column in the middle of the window: there is no navigation beside it. */
 body {
   max-width: calc(var(--bf-size-reading-max) + 2 * var(--bf-size-page-inset-compact));
-  margin: 0;
+  margin: 0 auto;
   padding: var(--bf-space-8) var(--bf-size-page-inset-compact) var(--bf-space-40);
   color: var(--bf-text);
   background: var(--bf-background);
@@ -92,6 +92,11 @@ ul {
 
 ul {
   padding-left: var(--bf-space-24);
+}
+
+/* Lines short enough to follow. The table and the note keep the column's width. */
+:where(p, ul, ol):not(.public-page-placeholder) {
+  max-width: 72ch;
 }
 
 li + li {

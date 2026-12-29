@@ -218,7 +218,7 @@ function ChangeProjects({
         <button type="button" onClick={onCancel} disabled={change.saving}>
           Cancel
         </button>
-        <button type="button" onClick={onSave} disabled={change.saving}>
+        <button type="button" className="button-primary" onClick={onSave} disabled={change.saving}>
           {change.saving ? 'Saving…' : 'Save the projects'}
         </button>
       </div>

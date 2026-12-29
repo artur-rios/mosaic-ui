@@ -61,7 +61,13 @@
   flex-direction: column;
 }
 
-/* A finger has the whole target around a link's words, and the lines stay where they are. */
+/* Replacing the keys (UC-59) explains itself over its form and in it: one column of text. */
+.screen-steps[aria-labelledby='key-replacement-heading'] {
+  max-width: var(--bf-size-form-max);
+}
+
+/* A finger has the whole target around a link's words: in a text the lines stay where they are, and a link that is a step
+   of its own is a block as high as the target less what its margins take back. */
 @media (pointer: coarse) {
   .screen-steps a {
     margin: calc(-1 * var(--bf-space-8));
@@ -176,8 +182,15 @@ ul.vault-warning {
   letter-spacing: var(--bf-type-small-tracking);
 }
 
-.first-open .field > .vault-warning {
+.first-open .field > :is(.vault-warning, .field) {
   margin-top: var(--bf-space-8);
+}
+
+/* The form's own error, under all of it, as sign-in's. */
+.first-open .screen-steps > .field-error {
+  font: var(--bf-type-body-strong-weight) var(--bf-type-body-strong-size) / var(--bf-type-body-strong-height)
+    var(--bf-font-sans);
+  letter-spacing: var(--bf-type-body-strong-tracking);
 }
 
 /* Another way in, after the form's. */
@@ -271,7 +284,7 @@ ul.vault-warning {
 }
 
 .account-links a:hover {
-  background: var(--bf-hover);
+  background: var(--app-hover-surface);
 }
 
 .account-links a:focus-visible {
@@ -342,10 +355,11 @@ ul.vault-warning {
   list-style: none;
 }
 
+/* The buttons' columns are made as the buttons are placed. */
 @media (width >= 600px) {
   .devices-item {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto auto;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .devices-item > :not(button) {
@@ -353,7 +367,7 @@ ul.vault-warning {
   }
 
   .devices-item > button {
-    grid-row: 1 / span 4;
+    grid-row: 1 / span 3;
     align-self: start;
   }
 
@@ -548,6 +562,11 @@ nav[aria-label='Public pages'] {
   margin: 0 calc(-1 * var(--bf-space-8));
   padding: 0 var(--bf-space-8);
   border-radius: var(--bf-radius-field);
+}
+
+/* A text to read at length: lines short enough to follow. The table and the note keep the column's width. */
+.public-page :where(p, ul, ol):not(.public-page-placeholder) {
+  max-width: 72ch;
 }
 
 .public-page > .plans-table {

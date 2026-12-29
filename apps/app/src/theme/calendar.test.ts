@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 
-import { parseCss } from './testing/css';
+import { declaredFor, parseCss, selectorsOf } from './testing/css';
 import { appStylesheets } from './testing/tokens';
 
 // What the look of the calendar, its event's dialog and its subscriptions depends on: jsdom applies no stylesheet, so
@@ -9,21 +9,9 @@ import { appStylesheets } from './testing/tokens';
 
 const CALENDAR = parseCss(appStylesheets().find(({ file }) => file === 'src/theme/calendar.css')?.css ?? '');
 
-/** The selectors of a rule's list, each on one line; a comma in parentheses parts nothing. */
-function selectorsOf(selector: string): string[] {
-  return selector
-    .replaceAll(/\s+/gu, ' ')
-    .split(/, (?![^(]*\))/u)
-    .map((each) => each.trim());
-}
-
-/** What the rules that name exactly `selector` in their list declare inside `media`, a later one over an earlier. */
+/** What the rules that name exactly `selector` in their list declare inside `media`; it throws when there is none. */
 function declared(selector: string, media: string | null = null): Record<string, string> {
-  return Object.fromEntries(
-    CALENDAR.filter((rule) => rule.media === media && selectorsOf(rule.selector).includes(selector)).flatMap(
-      ({ declarations }) => declarations,
-    ),
-  );
+  return declaredFor(CALENDAR, selector, media);
 }
 
 const FINGER = '(pointer: coarse)';
@@ -101,12 +89,15 @@ describe("a calendar's entry", () => {
 describe('an entry at a time', () => {
   it('given its place comes from its time, when the rules are read, then none moves or sizes it', () => {
     // Act
-    const placed = CALENDAR.filter(({ selector }) =>
-      selectorsOf(selector).some((each) => /\.calendar-timed(?::[\w-]+(?:\([^)]*\))?)*$/u.test(each)),
-    )
+    const rules = CALENDAR.filter((rule) =>
+      selectorsOf(rule).some((each) => /\.calendar-timed(?![\w-])[^ ]*$/u.test(each)),
+    );
+    const placed = rules
       .flatMap(({ declarations }) => declarations)
       .filter(([property]) =>
-        /^(?:(?:min-|max-)?(?:width|height)|top|right|bottom|left|inset|margin)$/u.test(property),
+        /^(?:(?:min-|max-)?(?:width|height|inline-size|block-size)|top|right|bottom|left|(?:inset|margin)(?:-.+)?|translate|transform)$/u.test(
+          property,
+        ),
       );
 
     // Assert
@@ -117,15 +108,68 @@ describe('an entry at a time', () => {
   it('given an entry as long as its time, when drawn, then it fills it at every pointer and width', () => {
     // Act
     const entry = declared('.calendar-timed .calendar-entry');
-    const heights = CALENDAR.filter(
-      ({ media, selector }) => media !== null && /\.calendar-timed [^,]*\.calendar-entry(?![\w-])/u.test(selector),
-    )
+    const heights = CALENDAR.filter(({ media }) => media !== null)
+      .filter((rule) =>
+        selectorsOf(rule).some((each) => /\.calendar-timed(?![\w-]).*\.calendar-entry(?![\w-])[^ ]*$/u.test(each)),
+      )
       .flatMap(({ declarations }) => declarations)
-      .filter(([property]) => /^(?:min-|max-)?height$/u.test(property));
+      .filter(([property]) => /^(?:min-|max-)?(?:height|block-size)$/u.test(property));
 
     // Assert
     expect(entry).toMatchObject({ height: '100%', 'min-height': '0' });
     expect(heights).toEqual([]);
+  });
+
+  it('given an entry of one line, when drawn, then a title too long ends in an ellipsis, and what has no room beside it is out of sight', () => {
+    // Act
+    const entry = declared('.calendar-timed .calendar-entry', '@container (height < 44px)');
+    const title = declared('.calendar-timed .calendar-entry-title', '@container (height < 44px)');
+
+    // Assert
+    // The next line is further down than the entry is high.
+    expect(entry).toEqual({ 'flex-flow': 'row wrap', gap: 'var(--bf-space-40) var(--bf-space-8)' });
+    expect(title).toEqual({ 'white-space': 'nowrap' });
+    expect(declared('.calendar-timed .calendar-entry > *')['text-overflow']).toBe('ellipsis');
+  });
+
+  it.each([
+    ['@container (44px <= height < 64px)', '2'],
+    ['@container (64px <= height < 84px)', '3'],
+  ])(
+    'given an entry of a few lines (%s), when its title has more, then the last of its %s ends in an ellipsis',
+    (room, lines) => {
+      // Act
+      const title = declared('.calendar-timed .calendar-entry-title', room);
+
+      // Assert
+      expect(title).toEqual({ display: '-webkit-box', '-webkit-box-orient': 'vertical', '-webkit-line-clamp': lines });
+    },
+  );
+
+  it('given an entry a few letters wide, when drawn, then its title has all of it', () => {
+    // Arrange
+    const narrow = '@container (width < 64px)';
+
+    // Act
+    const entry = declared('.calendar-timed .calendar-entry', narrow);
+    const title = declared('.calendar-timed .calendar-entry-title', narrow);
+    const rest = declared('.calendar-timed :is(.calendar-entry-time, .calendar-entry-project)', narrow);
+
+    // Assert
+    expect(entry).toEqual({ 'padding-inline': 'var(--bf-space-4) 0' });
+    expect(title).toEqual({ 'text-overflow': 'clip' });
+    expect(rest).toEqual({ display: 'none' });
+  });
+
+  // Half an hour is then 36 px, as an entry of the month.
+  it('given a finger, when the hours are drawn, then they are half as high again', () => {
+    // Act
+    const mouse = declared('.calendar-time-grid');
+    const finger = declared('.calendar-time-grid', FINGER);
+
+    // Assert
+    expect(mouse['--calendar-hour']).toBe('3rem');
+    expect(finger['--calendar-hour']).toBe('4.5rem');
   });
 
   // Beside another it is a few letters wide, and its place says the time already.
@@ -212,6 +256,14 @@ describe("the calendar's focus", () => {
 });
 
 describe("the calendar's toolbar", () => {
+  it("given a phone, when the period's name has no room beside the steps, then it goes under them, whole", () => {
+    // Act
+    const period = declared('.calendar > .calendar-toolbar h2', '(width < 600px)');
+
+    // Assert
+    expect(period).toEqual({ 'flex-basis': 'auto' });
+  });
+
   it('given the view shown, when its button is drawn, then its fill, its edge and its weight say it', () => {
     // Act
     const each = declared('.calendar-views button');

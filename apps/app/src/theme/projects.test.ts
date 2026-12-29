@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 
-import { parseCss } from './testing/css';
+import { declaredFor, parseCss, selectorsOf } from './testing/css';
 import { appStylesheets } from './testing/tokens';
 
 // What the look of the projects, their boards, the tasks and the milestones depends on: jsdom applies no stylesheet, so
@@ -14,21 +14,9 @@ function rulesOf(name: string) {
 const PROJECTS = rulesOf('src/theme/projects.css');
 const SHELL = rulesOf('src/theme/shell.css');
 
-/** The selectors of a rule's list, each on one line; a comma in parentheses parts nothing. */
-function selectorsOf(selector: string): string[] {
-  return selector
-    .replaceAll(/\s+/gu, ' ')
-    .split(/, (?![^(]*\))/u)
-    .map((each) => each.trim());
-}
-
-/** What the rules that name exactly `selector` in their list declare inside `media`, a later one over an earlier. */
+/** What the rules that name exactly `selector` in their list declare inside `media`; it throws when there is none. */
 function declared(selector: string, media: string | null = null, rules = PROJECTS): Record<string, string> {
-  return Object.fromEntries(
-    rules
-      .filter((rule) => rule.media === media && selectorsOf(rule.selector).includes(selector))
-      .flatMap(({ declarations }) => declarations),
-  );
+  return declaredFor(rules, selector, media);
 }
 
 const PHONE = '(width < 600px)';
@@ -117,6 +105,25 @@ describe('the actions that repeat above the board and on its columns', () => {
 
     // Assert
     expect(focused['outline-offset']).toBe('calc(-1 * var(--bf-size-focus-ring))');
+  });
+});
+
+describe("New column, after the view's actions", () => {
+  it("given it under them, when drawn, then it takes back the column's gap, which is smaller on a phone", () => {
+    // Arrange
+    const button = '.board > .view-bar + .button-small';
+    const place = (media: string | null) =>
+      PROJECTS.findIndex((rule) => rule.media === media && selectorsOf(rule).includes(button));
+
+    // Act
+    const margins = [declared(button)['margin-top'], declared(button, PHONE)['margin-top']];
+
+    // Assert
+    expect(declared('.board')['row-gap'] ?? declared('.board').gap).toContain('var(--bf-space-16)');
+    expect(declared('.board', PHONE)['row-gap']).toBe('var(--bf-space-8)');
+    expect(margins).toEqual(['calc(-1 * var(--bf-space-16))', 'calc(-1 * var(--bf-space-8))']);
+    // The two weigh the same: the later one wins.
+    expect(place(PHONE)).toBeGreaterThan(place(null));
   });
 });
 
@@ -233,7 +240,7 @@ describe('a text of a comment or a milestone', () => {
 describe('what the rules leave to others', () => {
   it("given a question inside a section, when the section's titles are drawn, then the question's keeps its own look", () => {
     // Act
-    const titles = PROJECTS.flatMap(({ selector }) => selectorsOf(selector)).filter((selector) =>
+    const titles = PROJECTS.flatMap(({ selector }) => selectorsOf({ selector })).filter((selector) =>
       /^\.task-detail-section.* h3$/u.test(selector),
     );
 

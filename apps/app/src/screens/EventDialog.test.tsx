@@ -274,6 +274,8 @@ describe('EventDialog, its look', () => {
 
     // Assert
     expect([...document.querySelectorAll('.button-danger')].map(({ textContent }) => textContent)).toEqual(['Delete']);
+    // Outlined there (base.css), beside the filled Save.
+    expect(document.querySelector('.event-form > .shell-dialog-actions > .button-danger')).not.toBeNull();
   });
 
   it('given the question of a deletion, when asked, then its answers weigh the same', async () => {

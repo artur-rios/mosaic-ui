@@ -6,7 +6,7 @@
 
 /*
  * A roadmap (UC-68): its timeline, scrolling both ways, the titles kept at its left and the header at its top, beside the
- * undated items (above them under 1024 px). Only what is dragged takes every touch (touch-action: none): elsewhere a finger
+ * undated items, which are under it below 1024 px. Only what is dragged takes every touch (touch-action: none): elsewhere a finger
  * scrolls the timeline.
  */
 .roadmap {
@@ -508,12 +508,18 @@
 /* What is made of words may take more lines; a date, a number or a state stays on one. */
 .view-table td:is(.view-table-title, .view-table-words) {
   min-width: calc(2 * var(--bf-size-min-target));
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
   white-space: normal;
 }
 
+/* The first column stays while the rest scrolls, in the room the focus leaves for it: no word may make it wider. */
 .view-table td.view-table-title {
   min-width: var(--view-table-title);
+  overflow-wrap: anywhere;
+}
+
+.view-table [data-task] > td.view-table-words:first-child {
+  overflow-wrap: anywhere;
 }
 
 .view-table tbody > tr > th {

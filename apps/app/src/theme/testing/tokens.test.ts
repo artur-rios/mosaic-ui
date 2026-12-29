@@ -71,6 +71,16 @@ describe('resolveColor', () => {
     expect(resolved).toBe(color);
   });
 
+  it('given a mix with transparent, when resolved over a surface, then it is the color seen there', () => {
+    // Act
+    const seen = ['#ffffff', 'var(--bf-text)'].map((under) =>
+      resolveColor('color-mix(in srgb, #000000 20%, transparent)', 'light', under),
+    );
+
+    // Assert
+    expect(seen).toEqual(['#cccccc', '#080808']);
+  });
+
   it.each([
     ['white'],
     ['#fff'],
@@ -79,6 +89,8 @@ describe('resolveColor', () => {
     ['var(--bf-text, #000000)'],
     ['color-mix(in oklab, #000000 50%, #ffffff)'],
     ['color-mix(in srgb, #000000, #ffffff)'],
+    // Over what, is not said.
+    ['color-mix(in srgb, #000000 50%, transparent)'],
     ['color-mix(in srgb, #000000 120%, #ffffff)'],
   ])('given %s, which it cannot compute, when resolved, then it throws and names it', (value) => {
     // Act

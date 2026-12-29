@@ -183,6 +183,20 @@ button:where(:disabled) {
   background: var(--app-error-hover);
 }
 
+/* A deletion that asks nothing, beside the other actions of what is open: outlined, and what it holds goes to the Trash.
+   What confirms a question stays filled. */
+:is(.event-form, .task-detail) > .shell-dialog-actions > .button-danger,
+:is(.note-header, .drawing-actions) > .button-danger {
+  color: var(--bf-error);
+  background: transparent;
+  border-color: currentColor;
+}
+
+:is(.event-form, .task-detail) > .shell-dialog-actions > .button-danger:hover:not(:disabled),
+:is(.note-header, .drawing-actions) > .button-danger:hover:not(:disabled) {
+  background: var(--app-hover-surface);
+}
+
 /* A text alone, for what stands beside the content or repeats on each row. */
 .button-quiet {
   padding-inline: var(--bf-space-12);
@@ -192,7 +206,7 @@ button:where(:disabled) {
 }
 
 .button-quiet:where(:hover:not(:disabled)) {
-  background: var(--bf-hover);
+  background: var(--app-hover-surface);
 }
 
 /* In a dense view, with a mouse; a finger gets the whole target (below). */

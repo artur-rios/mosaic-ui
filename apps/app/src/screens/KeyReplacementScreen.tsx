@@ -207,6 +207,7 @@ export function KeyReplacementScreen({
               )}
               <button
                 type="button"
+                className="button-primary"
                 onClick={() => {
                   void resume();
                 }}

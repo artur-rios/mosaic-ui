@@ -26,6 +26,11 @@ interface Declaration {
 /** What a rule finds wrong in one stylesheet, a line each. */
 type Check = (file: string, css: string) => string[];
 
+/** A rule's query as a stylesheet writes it: a container's keeps its at-rule (`CssRule`). */
+function inQuery(media: string): string {
+  return media.startsWith('@') ? media : `@media ${media}`;
+}
+
 function declarations(file: string, css: string): Declaration[] {
   return parseCss(css).flatMap((rule) =>
     rule.declarations.map(([property, value]) => ({ file, rule, property: property.toLowerCase(), value })),
@@ -38,7 +43,7 @@ function each(wrong: (declaration: Declaration) => boolean): Check {
     declarations(file, css)
       .filter(wrong)
       .map(({ rule, property, value }) => {
-        const where = rule.media === null ? rule.selector : `@media ${rule.media} ${rule.selector}`;
+        const where = rule.media === null ? rule.selector : `${inQuery(rule.media)} ${rule.selector}`;
         return `${file}: ${where.replaceAll(/\s+/gu, ' ')} { ${property}: ${value} }`;
       });
 }
@@ -375,11 +380,24 @@ const MEDIA = [
   '(prefers-color-scheme: dark)',
 ];
 
+/** The queries on the size of a calendar's entry at a time, whose height is its time's: its one, two or three lines, and
+ *  a few letters' width. */
+const ENTRY_SIZES = [
+  '@container (height < 44px)',
+  '@container (44px <= height < 64px)',
+  '@container (64px <= height < 84px)',
+  '@container (width < 64px)',
+];
+
 const typesBreakpoint: Check = (file, css) =>
   [...new Set(parseCss(css).map(({ media }) => media))]
     .filter((media) => media !== null)
-    .filter((media) => !media.split(/ and |, /u).every((feature) => MEDIA.includes(feature)))
-    .map((media) => `${file}: @media ${media}`);
+    .filter((media) =>
+      media.startsWith('@container')
+        ? basename(file) !== 'calendar.css' || !ENTRY_SIZES.includes(media)
+        : !media.split(/ and |, /u).every((feature) => MEDIA.includes(feature)),
+    )
+    .map((media) => `${file}: ${inQuery(media)}`);
 
 const BORDER = /^border(-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?(-width|-style)?$/u;
 const DRAWN = /(?:^| )(?:solid|dashed|dotted|double|groove|ridge|inset|outset)(?: |$)/u;
@@ -387,7 +405,12 @@ const DRAWN = /(?:^| )(?:solid|dashed|dotted|double|groove|ridge|inset|outset)(?
 /** The borders wider than a line: a calendar entry's mark, a quote's, and the subscriptions' notice's. */
 function isMark({ rule, property, value }: Declaration): boolean {
   const selectors = parts(rule.selector);
-  const entry = selectors.every((selector) => selector.includes('.calendar-entry'));
+  // The entry itself or one of its kinds, on what the selector draws: not a part of one, nor what only stands beside it.
+  const entry = selectors.every((selector) =>
+    /(?:^|[ >+~])[a-z]*\.calendar-entry(?:-(?:work-item|event|subscribed-event|done|out-of-date))?(?::[\w-]+)?$/u.test(
+      selector,
+    ),
+  );
   const quote = selectors.every((selector) =>
     /(?:\bblockquote|\.cm-md-quote|\.calendar-subscriptions-notice)$/u.test(selector),
   );
@@ -617,17 +640,20 @@ const RULES: { rule: string; check: Check; bad: [file: string, css: string][]; g
       ],
     },
     {
-      rule: "a media query is one of Bifrost's widths, a coarse pointer, less motion or a dark system",
+      rule: "a query is one of Bifrost's widths, a coarse pointer, less motion, a dark system or a calendar entry's size",
       check: typesBreakpoint,
       bad: [
         ['src/theme/base.css', '@media (width < 40rem) { .a { gap: 0; } }'],
         ['src/theme/base.css', '@media (max-width: 600px) { .a { gap: 0; } }'],
         ['src/theme/base.css', '@media (width >= 600px) and (hover: hover) { .a { gap: 0; } }'],
+        ['src/theme/calendar.css', '@container (height < 50px) { .a { gap: 0; } }'],
+        ['src/theme/base.css', '@container (height < 44px) { .a { gap: 0; } }'],
       ],
       good: [
         ['src/theme/base.css', '@media (600px <= width < 1024px) and (pointer: coarse) { .a { gap: 0; } }'],
         ['src/theme/base.css', '@media (width >= 1440px) { .a { gap: 0; } }'],
         ['src/theme/base.css', '@media (width < 1024px) { .a { gap: 0; } }'],
+        ['src/theme/calendar.css', '@container (height < 44px) { .a { gap: 0; } }'],
       ],
     },
     {
@@ -640,6 +666,9 @@ const RULES: { rule: string; check: Check; bad: [file: string, css: string][]; g
         ['src/theme/base.css', '.a { border: solid var(--bf-border); }'],
         ['src/theme/base.css', '.a { border-width: var(--bf-size-focus-ring); }'],
         ['src/theme/calendar.css', '.calendar-entry { border-top: 3px solid var(--bf-border); }'],
+        ['src/theme/calendar.css', '.calendar-entry-title { border-left-style: dashed; }'],
+        ['src/theme/calendar.css', '.a:not(.calendar-entry) { border-left-style: dashed; }'],
+        ['src/theme/calendar.css', '.calendar-entry .a { border-left: 3px solid var(--bf-border); }'],
         ['src/theme/base.css', '.a { border-style: solid; }'],
         ['src/theme/base.css', '.a { border-left-style: dashed; }'],
         ['src/theme/base.css', '.a { border-style: solid; border-left-width: 1px; }'],

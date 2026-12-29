@@ -118,6 +118,15 @@ describe('KeyReplacementScreen (UC-59)', () => {
     expect(screen.queryByLabelText('Vault passphrase')).toBeNull();
   });
 
+  it('given keys due that need no passphrase, when shown, then replacing them is the one main action', () => {
+    // Act
+    show({ ...VAULT_DUE, needsPassphrase: false, problem: null });
+
+    // Assert
+    expect([...screen.getByRole('button', { name: 'Replace now' }).classList]).toEqual(['button-primary']);
+    expect(document.querySelectorAll('.button-primary, button[type="submit"]')).toHaveLength(1);
+  });
+
   it('given another device replacing the keys, when shown, then it names it (FR-VK-21)', () => {
     // Act
     show({ ...VAULT_DUE, needsPassphrase: false, problem: { kind: 'held', name: 'Phone' } });

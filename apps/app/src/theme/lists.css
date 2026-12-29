@@ -106,10 +106,11 @@
   font-weight: var(--bf-type-body-strong-weight);
 }
 
-/* The list's edge would cut a ring outside its row; inside it, the ring leaves the words some room. */
+/* The list's edge would cut a ring outside its row; inside it, the ring leaves the words some room,
+   and stops before ▶. */
 .today-task > a {
-  margin-inline: calc(-1 * var(--bf-space-8));
-  padding-inline: var(--bf-space-8);
+  margin-inline: calc(-1 * var(--bf-space-8)) 0;
+  padding-inline: var(--bf-space-8) 0;
   border-radius: var(--bf-radius-field);
 }
 
@@ -266,6 +267,7 @@
 .today-milestone .today-tasks {
   margin-left: var(--bf-space-16);
   border: 0;
+  border-top: 1px solid var(--bf-border);
   border-radius: 0;
 }
 
@@ -482,6 +484,8 @@
   white-space: nowrap;
 }
 
+/* The period shown. Its edge is `.calendar-steps button[aria-pressed='true']`'s, in calendar.css, which comes after this
+   file: under 600 px it wins over the transparent edges below by its place alone. */
 .focus-history .calendar-steps button[aria-pressed='true'] {
   background: var(--bf-container);
 }
@@ -619,8 +623,10 @@
     gap: var(--bf-space-16);
   }
 
+  /* The column's name is in the head already: a browser that knows how draws the label and does not say it. */
   .focus-history-table [data-label]::before {
     content: attr(data-label);
+    content: attr(data-label) / '';
     flex: none;
     color: var(--bf-muted);
     font: var(--bf-type-small-weight) var(--bf-type-small-size) / var(--bf-type-small-height) var(--bf-font-sans);

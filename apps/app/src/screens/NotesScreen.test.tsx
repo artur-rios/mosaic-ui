@@ -661,6 +661,8 @@ describe('the look of the notes', () => {
 
     // Assert
     expect([...screen.getByRole('button', { name: 'Delete' }).classList]).toContain('button-danger');
+    // Outlined there (base.css), as it asks nothing.
+    expect(screen.getByRole('button', { name: 'Delete' }).matches('.note-header > *')).toBe(true);
     expect([...screen.getByRole('button', { name: 'Read' }).classList]).toEqual([]);
     expect([...bold.classList]).toEqual(['button-quiet', 'button-small']);
   });

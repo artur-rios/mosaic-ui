@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 
-import { parseCss } from './testing/css';
+import { declaredFor, parseCss, selectorsOf } from './testing/css';
 import { appStylesheets } from './testing/tokens';
 
 // The shell's place by the window's width: jsdom applies no stylesheet, so these read the rules as written.
@@ -24,17 +24,28 @@ const ENTRIES = [
   '.shell-sign-out',
 ];
 
-/** The selectors of a list that has no comma in a parenthesis. */
-const selectorsOf = (selector: string) => selector.split(',').map((each) => each.replaceAll(/\s+/gu, ' ').trim());
-
-/** What the rules for exactly `selector` declare inside `media`, a later one over an earlier. */
+/** What the rules that name exactly `selector` in their list declare inside `media`; it throws when there is none. */
 function declared(selector: string, media: string | null = null): Record<string, string> {
-  return Object.fromEntries(
-    RULES.filter((rule) => rule.media === media && selectorsOf(rule.selector).includes(selector)).flatMap(
-      ({ declarations }) => declarations,
-    ),
-  );
+  return declaredFor(RULES, selector, media);
 }
+
+describe('the current place', () => {
+  it('given it under the pointer, when drawn, then it keeps its tone over the one of what is hovered', () => {
+    // Arrange
+    const place = (selector: string) => RULES.findIndex((rule) => selectorsOf(rule).includes(selector));
+    // The two weigh the same: an element, a class, and two conditions.
+    const hovered = '.shell-header :is(a, button):hover:not(:disabled)';
+    const current = ".shell-header :is(a, button)[aria-current='page']:hover";
+
+    // Act
+    const tone = declared(current);
+
+    // Assert
+    expect(tone).toEqual({ color: 'var(--bf-text)', 'background-color': 'var(--bf-container)' });
+    expect(place(current)).toBeGreaterThan(place(hovered));
+    expect(place(hovered)).toBeGreaterThan(-1);
+  });
+});
 
 describe('the shell on a phone', () => {
   it('given a window under 600 px, when the links are drawn, then they are a bar at its bottom that scrolls sideways', () => {
@@ -119,7 +130,9 @@ describe('the shell everywhere', () => {
 
   it('given any width, when the header is drawn, then it keeps its box', () => {
     // Act
-    const displays = RULES.filter(({ selector }) => selectorsOf(selector).some((each) => each.endsWith('shell-header')))
+    const displays = RULES.filter(({ selector }) =>
+      selectorsOf({ selector }).some((each) => each.endsWith('shell-header')),
+    )
       .flatMap(({ declarations }) => declarations)
       .filter(([property]) => property === 'display')
       .map(([, value]) => value);

@@ -41,6 +41,9 @@
   /* The filled buttons under the pointer: the primary one and the destructive one. */
   --app-accent-hover: color-mix(in srgb, var(--bf-accent) 88%, var(--bf-text));
   --app-error-hover: color-mix(in srgb, var(--bf-error) 88%, var(--bf-text));
+  /* What has no fill of its own, under the pointer: it shows on the page, a card and a dialog, where Bifrost's hover is the
+     card's own tone or nearly. */
+  --app-hover-surface: color-mix(in srgb, var(--bf-text) 6%, transparent);
   /* The navigation: the rail's width, and the bottom bar's height without the safe area, an icon over a word with room
      around them. */
   --app-rail: calc(var(--bf-size-min-target) + var(--bf-space-40));

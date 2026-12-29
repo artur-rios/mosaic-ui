@@ -434,6 +434,8 @@ describe('DrawingScreen with a conflict copy (UC-16 AF-01)', () => {
     // Assert: the copy's Delete is one of a row, and the drawing's own is on the screen's bar.
     expect([...screen.getByRole('button', { name: 'Delete the copy' }).classList]).toEqual(['button-quiet']);
     expect([...screen.getByRole('button', { name: 'Delete the drawing' }).classList]).toEqual(['button-danger']);
+    // Outlined there (base.css), as it asks nothing.
+    expect(screen.getByRole('button', { name: 'Delete the drawing' }).matches('.drawing-actions > *')).toBe(true);
 
     // Act
     await user.click(screen.getByRole('button', { name: 'Open the copy' }));

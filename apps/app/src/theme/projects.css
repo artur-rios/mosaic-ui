@@ -262,8 +262,14 @@
 /* New column goes on where the view's actions end: under them on a phone, and from there at the end of their line, whose
    length leaves it its room and none beside the buttons above. An open form takes the line. */
 .board > .view-bar + .button-small {
-  margin-top: calc(-1 * var(--bf-space-8));
+  margin-top: calc(-1 * var(--bf-space-16));
   margin-left: calc(-1 * var(--bf-space-12));
+}
+
+@media (width < 600px) {
+  .board > .view-bar + .button-small {
+    margin-top: calc(-1 * var(--bf-space-8));
+  }
 }
 
 @media (width >= 600px) {
