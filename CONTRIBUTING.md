@@ -75,9 +75,9 @@ and declares the few variables of the app's own (`--app-*`). The drawing canvas 
 (`apps/app/src/drawings/drawing-canvas.css`), and so have the static public pages (`apps/app/web/pages/pages.css`),
 which read `--bf-*` variables only.
 
-- Write no color, font size, space or radius of your own in a stylesheet: read a variable. When Bifrost has none for what you draw, add
-  an `--app-*` one to `theme.css`, in the light block and in both dark ones, and report the gap to Bifrost. The
-  calendar's palette is there for that reason.
+- Write no color, font size, space or radius of your own in a stylesheet: read a variable. When Bifrost has none for
+  what you draw, add an `--app-*` one to `theme.css` (a color goes in the light block and in both dark ones), and report
+  the gap to Bifrost. The calendar's palette is there for that reason.
 - Three tests in `apps/app/src/theme/` guard this, and `npm test` runs them. `tokens-only.test.ts` refuses literal
   values, unknown variables and media queries outside the breakpoints (600, 1024 and 1440 px); it says what it lets
   through by name. `contrast.test.ts` measures every pair of colors in its list `PAIRS`, in both themes (4.5:1 for
@@ -89,7 +89,8 @@ which read `--bf-*` variables only.
   again.
 - The icons are copies of Bifrost's, never edited here. `apps/app/scripts/icon-fingerprints.ts` lists where each comes
   from, the Bifrost commit they were taken at and their fingerprints, which `icon-fingerprints.test.ts` checks. After
-  taking new ones, `node apps/app/scripts/icon-fingerprints.ts <Bifrost>/logos/mosaic/dist` prints the new table.
+  taking new ones, `node apps/app/scripts/icon-fingerprints.ts <Bifrost>/logos/mosaic/dist` prints the new table: paste
+  it, with Bifrost's commit.
 
 ## Migrations
 
