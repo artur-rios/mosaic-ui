@@ -470,3 +470,38 @@ describe('a card moved by keyboard on a board a view filters or sorts (UC-66 wit
     expect(placeOfViewMove(columns, all, all, '2', 'right', false)).toEqual({ columnId: 'b', index: 1 });
   });
 });
+
+describe('the look of the views (UC-66)', () => {
+  it('given two views, when one is asked to be deleted, then the actions on it are quiet and small and only what confirms is destructive', async () => {
+    // Arrange
+    await home();
+    show();
+    await screen.findByRole('list', { name: 'Board' });
+    await addView('Due soon', 'List');
+    await screen.findByRole('list', { name: 'Work items' });
+    const names = ['New view', 'Rename view', 'Change view type', 'View settings', 'Delete view'];
+    const actions = names.map((name) => [...screen.getByRole('button', { name }).classList]);
+
+    // Act
+    await userEvent.click(screen.getByRole('button', { name: 'Delete view' }));
+
+    // Assert
+    expect(actions).toEqual(names.map(() => ['button-quiet', 'button-small']));
+    const question = within(screen.getByRole('alertdialog'));
+    expect([...question.getByRole('button', { name: 'Delete' }).classList]).toEqual(['button-danger']);
+    expect(document.querySelectorAll('.button-danger')).toHaveLength(1);
+  });
+
+  it('given a view that shows nothing, when it says so, then it is a state line', async () => {
+    // Arrange
+    await device.projects.create({ kind: 'Normal', name: 'Home' });
+    show();
+    await screen.findByRole('list', { name: 'Board' });
+
+    // Act
+    await addView('Everything', 'List');
+
+    // Assert
+    expect([...(await screen.findByText('No work items in this view.')).classList]).toContain('state-note');
+  });
+});

@@ -97,7 +97,7 @@ function MilestoneForm({
   return (
     <form
       aria-label={milestone === null ? 'New milestone' : `Edit milestone ${milestone.title}`}
-      className="task-form"
+      className={milestone === null ? 'task-form card' : 'task-form'}
       onSubmit={(event) => {
         event.preventDefault();
         void submit();
@@ -168,7 +168,7 @@ function DeleteQuestion({
         <button ref={cancel} type="button" onClick={onCancel}>
           Cancel
         </button>
-        <button type="button" onClick={onConfirm}>
+        <button type="button" className="button-danger" onClick={onConfirm}>
           Delete the milestone
         </button>
       </div>
@@ -237,6 +237,7 @@ function MilestoneItem({
         <div className="task-detail-actions">
           <button
             type="button"
+            className="button-quiet"
             disabled={saving}
             aria-label={`Edit ${milestone.title}`}
             onClick={() => {
@@ -248,6 +249,7 @@ function MilestoneItem({
           </button>
           <button
             type="button"
+            className="button-quiet"
             disabled={saving}
             aria-label={milestone.closed ? `Reopen ${milestone.title}` : `Close ${milestone.title}`}
             onClick={() => void setClosed(milestone.id, !milestone.closed)}
@@ -257,6 +259,7 @@ function MilestoneItem({
           <button
             ref={deleteButton}
             type="button"
+            className="button-quiet"
             disabled={saving}
             aria-label={`Delete ${milestone.title}`}
             onClick={() => {
@@ -266,6 +269,7 @@ function MilestoneItem({
             Delete
           </button>
           <HistoryButton
+            className="button-quiet"
             store={historyStore}
             subject={{ kind: 'item', id: milestone.id, title: milestone.title }}
             label={`History of ${milestone.title}`}
@@ -351,7 +355,11 @@ export function MilestonesScreen({
     );
   }
   if (milestones === null) {
-    return <p role="status">Reading the milestones…</p>;
+    return (
+      <p role="status" className="state-note">
+        Reading the milestones…
+      </p>
+    );
   }
   return (
     <section aria-labelledby="milestones-heading" className="milestones">
@@ -368,6 +376,7 @@ export function MilestonesScreen({
       ) : (
         <button
           type="button"
+          className="button-primary"
           onClick={() => {
             clearProblem();
             setCreating(true);
@@ -384,7 +393,7 @@ export function MilestonesScreen({
         </p>
       )}
       {milestones.length === 0 ? (
-        <p>No milestones yet.</p>
+        <p className="state-note">No milestones yet.</p>
       ) : (
         <ul aria-label="Milestones" className="milestone-list">
           {milestones.map((milestone) => (

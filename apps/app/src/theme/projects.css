@@ -1,210 +1,571 @@
-/* The projects (UC-28): each with its kind, key and open work items, and creating one. */
+/*
+ * The projects, a project's board and its views, the tasks and issues, and the milestones. A project's screen reads from
+ * its name down: its own actions with the main one at their end, its views as tabs, what changes them small and quiet, and
+ * then the work, each card its title first. What repeats on a column, a card or a line is quiet everywhere.
+ */
+
+/* The projects are a list of rows, as Today's. */
+.shell-main:has(> .projects) {
+  max-width: none;
+}
+
+.projects {
+  max-width: var(--bf-size-list-max);
+}
+
+.projects {
+  display: flex;
+  flex-direction: column;
+  gap: var(--bf-space-16);
+}
+
+/* The screen's gap is the room between its parts; a dialog is out of the column. */
+:is(.projects, .milestones, .board, .view-bar) > :not([aria-modal]) {
+  margin: 0;
+}
+
+.projects > button {
+  align-self: flex-start;
+}
+
+/* The projects (UC-28): each with its kind, key and open work items. */
 .project-list {
-  list-style: none;
   padding: 0;
+  overflow: hidden;
+  background: var(--app-card);
+  border: 1px solid var(--bf-border);
+  border-radius: var(--bf-radius-card);
+  list-style: none;
 }
 
 .project-item {
+  position: relative;
   display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 0.125rem 1rem;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-content: center;
   align-items: center;
-  padding: 0.5rem 0;
-  border-bottom: 1px solid var(--bf-border);
+  column-gap: var(--bf-space-4);
+  min-height: var(--bf-size-row);
+  padding: var(--bf-space-8) var(--bf-space-16);
+}
+
+.project-item + .project-item {
+  border-top: 1px solid var(--bf-border);
 }
 
 .project-name {
+  grid-column: 1 / 3;
+  color: var(--bf-text);
+  font: var(--bf-type-body-strong-weight) var(--bf-type-body-strong-size) / var(--bf-type-body-strong-height)
+    var(--bf-font-sans);
+  letter-spacing: var(--bf-type-body-strong-tracking);
   overflow-wrap: anywhere;
-  font-weight: 600;
+  text-decoration: none;
+}
+
+/* The whole row is its link. */
+.project-name::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
+.project-name:hover {
+  text-decoration: underline;
 }
 
 .project-kind,
 .project-open {
-  grid-column: 1;
+  grid-row: 2;
   color: var(--bf-muted);
+  font: var(--bf-type-small-weight) var(--bf-type-small-size) / var(--bf-type-small-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-small-tracking);
+}
+
+.project-open::before {
+  content: '· ';
+  content: '· ' / '';
 }
 
 .project-key {
-  grid-column: 2;
-  grid-row: 1 / span 3;
+  grid-column: 3;
+  grid-row: 1 / span 2;
+  padding-left: var(--bf-space-12);
+  color: var(--bf-muted);
+}
+
+/* What was done, or came back: a notice, what to do about it at its end. */
+.projects-came-back,
+.board-placed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--bf-space-4) var(--bf-space-16);
+  padding: var(--bf-space-8) var(--bf-space-12);
+  color: var(--bf-text);
+  background: var(--app-card);
+  border: 1px solid var(--bf-border);
+  border-radius: var(--bf-radius-field);
+}
+
+:is(.projects-came-back, .board-placed) > p {
+  flex: 1 0 100%;
+  margin: 0;
+}
+
+:is(.projects-came-back, .board-placed) > button {
+  margin-left: calc(-1 * var(--bf-space-12));
+}
+
+/* The forms of the projects, the tasks and the milestones, and those that share their classes: one column of fields. */
+.project-form,
+.task-form,
+.issue-comment-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--bf-space-16);
+  max-width: var(--bf-size-form-max);
+}
+
+:is(.project-form, .task-form, .issue-comment-form) > :is(.field, .field-hint, p, fieldset) {
+  margin: 0;
+}
+
+.issue-comment-form > button {
+  align-self: flex-start;
+}
+
+/* Where a form stands in the page it is a card, its fields as wide as in any other. */
+.card:is(.project-form, .task-form) {
+  width: 100%;
+  max-width: calc(var(--bf-size-form-max) + 2 * var(--bf-space-16));
+}
+
+:is(.project-form, .task-form) > .shell-dialog-actions {
+  margin-top: var(--bf-space-8);
 }
 
 .project-form fieldset {
-  border: none;
-  padding: 0;
   display: flex;
-  gap: 1rem;
+  flex-wrap: wrap;
+  gap: 0 var(--bf-space-24);
+  padding: 0;
+  border: 0;
+}
+
+.project-form legend {
+  padding: 0;
 }
 
 .field-hint {
-  margin: 0.25rem 0 0;
+  margin: var(--bf-space-4) 0 0;
+  color: var(--bf-muted);
+  font: var(--bf-type-small-weight) var(--bf-type-small-size) / var(--bf-type-small-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-small-tracking);
+}
+
+.field > .field-hint {
+  margin: 0;
+}
+
+.task-form-notice {
   color: var(--bf-muted);
 }
 
 .project-form-actions {
   display: flex;
-  gap: 0.5rem;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--bf-space-8);
 }
 
-/* A project's board (UC-28 step 4): its columns side by side, first to last. */
-.board-project {
-  color: var(--bf-muted);
+.project-form-actions > p {
+  margin: 0;
 }
 
-.board-columns {
-  list-style: none;
-  padding: 0;
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(12rem, 1fr);
-  gap: 1rem;
-  overflow-x: auto;
+@media (width < 600px) {
+  .project-form-actions > button {
+    flex: 1 0 auto;
+    max-width: 100%;
+  }
 }
 
-.board-column {
-  padding: 0.5rem 0.75rem;
-  border: 1px solid var(--bf-border);
-  border-radius: 0.5rem;
-}
-
-.board-column h2 {
-  margin: 0 0 0.5rem;
-  font-size: 1rem;
-}
-
-/* A column's name is what is dragged to reorder the board (UC-30); its actions are the keyboard's way. */
-.board-column-name {
-  cursor: grab;
-}
-
-.board-column-actions {
+/* A project's screen, and its milestones': the buttons share a line, everything else takes one. */
+.board,
+.milestones {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.25rem;
-  margin-bottom: 0.5rem;
+  align-items: center;
+  gap: var(--bf-space-16) var(--bf-space-8);
 }
 
-.board-column-form {
-  margin-bottom: 0.5rem;
+:is(.board, .milestones) > :not(button, [aria-modal]) {
+  flex: 1 0 100%;
+  min-width: 0;
 }
 
-.board-empty {
-  margin: 0;
+/* Nor does a button stand beside a form, narrower as it is: the room it leaves is its own. */
+:is(.board, .milestones) > .card {
+  margin-right: max(0%, calc(100% - var(--bf-size-form-max) - 2 * var(--bf-space-16)));
+}
+
+/* The kind and the key are said under the name, as part of it. */
+.board > .board-project {
+  margin-top: calc(-1 * var(--bf-space-12));
   color: var(--bf-muted);
 }
 
-/* A project's views (UC-66): the views to pick from, the one shown pressed, then its actions and settings. */
+@media (width >= 600px) {
+  :is(.board, .milestones) > .button-primary {
+    margin-left: auto;
+  }
+}
+
+/* With a form open, what submits it is the main action. */
+.board:has(> form, .view-bar form, .board-column form) > .button-primary,
+.milestones:has(.milestone form) > .button-primary,
+.task-detail-section button[type='submit'] {
+  color: var(--bf-text);
+  background: var(--bf-background);
+  border-color: var(--bf-field-border);
+}
+
+.board:has(> form, .view-bar form, .board-column form) > .button-primary:hover:not(:disabled),
+.milestones:has(.milestone form) > .button-primary:hover:not(:disabled),
+.task-detail-section button[type='submit']:hover:not(:disabled) {
+  background: var(--bf-hover);
+}
+
+/* A project's views (UC-66): the views to pick from, then what changes the one shown, and its form. */
 .view-bar {
-  margin: 0.75rem 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--bf-space-8);
+}
+
+/* New column goes on where the view's actions end: under them on a phone, and from there at the end of their line, whose
+   length leaves it its room and none beside the buttons above. An open form takes the line. */
+.board > .view-bar + .button-small {
+  margin-top: calc(-1 * var(--bf-space-16));
+  margin-left: calc(-1 * var(--bf-space-12));
+}
+
+@media (width >= 600px) {
+  .board > .view-bar:not(:has(> form, > section)) {
+    flex-basis: calc(100% - 10rem);
+  }
+
+  .board > .view-bar:not(:has(> form, > section)) + .button-small {
+    align-self: flex-end;
+    margin: 0 calc(-1 * var(--bf-space-12)) 0 0;
+  }
 }
 
 .view-switcher {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.25rem;
-  margin-bottom: 0.5rem;
+  gap: var(--bf-space-4);
 }
 
-.view-switcher button[aria-pressed='true'] {
-  border-color: var(--bf-accent);
-  font-weight: 700;
-}
-
-.view-settings fieldset {
-  border: 1px solid var(--bf-border);
-  border-radius: 0.375rem;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem 1rem;
-}
-
-.view-settings h2 {
-  font-size: 1rem;
-  margin: 0.75rem 0 0.25rem;
-}
-
-.view-items section h2 {
-  font-size: 1rem;
-  margin: 1rem 0 0.5rem;
-}
-
-/* A task's card in its column (UC-32): its title, then what it has of its details. */
-.board-cards {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-  display: grid;
-  gap: 0.5rem;
-}
-
-.task-card {
-  padding: 0.5rem;
-  border: 1px solid var(--bf-border);
-  border-radius: 0.375rem;
-}
-
-.task-card-title {
-  margin: 0;
-  font-size: 0.95rem;
+.view-switcher > button {
+  color: var(--bf-muted);
+  background: transparent;
+  border-color: transparent;
   overflow-wrap: anywhere;
 }
 
-.task-card-detail {
-  margin: 0.25rem 0 0;
-  font-size: 0.85rem;
-  color: var(--bf-muted);
+.view-switcher > button:hover {
+  color: var(--bf-text);
+  background: var(--bf-hover);
 }
 
-/* An issue's number before its title (UC-61, FR-IS-03). */
-.task-card-number {
-  margin-right: 0.375rem;
-  color: var(--bf-muted);
-  font-variant-numeric: tabular-nums;
+.view-switcher > button[aria-pressed='true'] {
+  color: var(--bf-text);
+  background: var(--bf-container);
+  border-color: var(--bf-accent);
 }
 
-.task-card-tags,
-.task-card-links {
-  list-style: none;
-  padding: 0;
-  margin: 0.25rem 0 0;
+.board-column-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.25rem;
-  font-size: 0.85rem;
+  align-items: center;
+  gap: var(--bf-space-4);
+  margin-bottom: var(--bf-space-8);
 }
 
-.task-card-tags li {
-  padding: 0 0.375rem;
-  border-radius: 0.25rem;
+/* An arrow is as wide as it is high. */
+.board-column-actions > button {
+  min-width: var(--bf-size-control-small);
+}
+
+.board-column-actions > [aria-expanded='true'] {
   background: var(--bf-container);
 }
 
-.task-card-link {
+.view-settings h2,
+.view-items section > h2 {
+  font: var(--bf-type-title-weight) var(--bf-type-title-size) / var(--bf-type-title-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-title-tracking);
+}
+
+.view-settings > h2 {
+  margin: 0;
+}
+
+.view-settings > h2:not(:first-child) {
+  margin-top: var(--bf-space-8);
+}
+
+.view-items section + section {
+  margin-top: var(--bf-space-24);
+}
+
+.view-items section > h2 {
+  margin: 0 0 var(--bf-space-8);
+}
+
+.view-cards {
+  max-width: var(--bf-size-list-max);
+}
+
+/* A project's board (UC-28 step 4): its columns side by side, first to last. */
+.board-columns {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(12rem, 1fr);
+  gap: var(--bf-space-12);
   padding: 0;
-  border: none;
-  background: none;
-  color: inherit;
-  text-decoration: underline;
-  cursor: pointer;
-  font: inherit;
+  overflow-x: auto;
+  list-style: none;
+}
+
+/* A name and its actions, on one line where both fit; then the cards. */
+.board-column {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--bf-space-8);
+  min-width: 0;
+  padding: var(--bf-space-12);
+  background: var(--app-card);
+  border: 1px solid var(--bf-border);
+  border-radius: var(--bf-radius-card);
+}
+
+.board-column > :is(form, p, ul) {
+  flex: 1 0 100%;
+  min-width: 0;
+  margin: 0;
+}
+
+/* A column's name is what is dragged to reorder the board (UC-30); its actions are the keyboard's way. */
+.board-column-name {
+  min-width: 0;
+  margin: 0;
+  font: var(--bf-type-title-weight) var(--bf-type-title-size) / var(--bf-type-title-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-title-tracking);
+  overflow-wrap: anywhere;
+  cursor: grab;
+}
+
+.board-column > .board-column-actions {
+  margin: 0;
+}
+
+/* The words of the actions start and end where the cards do. */
+.board-column > .board-column-actions,
+.view-bar > .board-column-actions {
+  gap: 0;
+  margin-inline: calc(-1 * var(--bf-space-12));
+}
+
+.board-column-form {
+  gap: var(--bf-space-12);
+}
+
+.board-empty {
+  color: var(--bf-muted);
+}
+
+.board-column > .board-empty {
+  padding: var(--bf-space-8) 0;
+  font: var(--bf-type-small-weight) var(--bf-type-small-size) / var(--bf-type-small-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-small-tracking);
+}
+
+/* A phone shows a column at a time and the next one's edge; they slide from one side of the window to the other. */
+@media (width < 600px) {
+  .board > .board-columns {
+    margin-inline: calc(-1 * var(--bf-size-page-inset-compact));
+  }
+
+  .board-columns {
+    grid-auto-columns: calc(100% - var(--bf-space-24));
+    padding-inline: var(--bf-size-page-inset-compact);
+    scroll-padding-inline: var(--bf-size-page-inset-compact);
+    scroll-snap-type: x mandatory;
+  }
+
+  .board-column {
+    scroll-snap-align: start;
+  }
+}
+
+/* A task's card (UC-32): its title, then what it has of its details, in lines as they fit. */
+.board-cards {
+  display: grid;
+  gap: var(--bf-space-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.task-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--bf-space-4) var(--bf-space-12);
+  padding: var(--bf-space-4) var(--bf-space-12) var(--bf-space-12);
+  background: var(--bf-background);
+  border: 1px solid var(--bf-border);
   border-radius: var(--bf-radius-field);
 }
 
-.task-form textarea {
-  width: 100%;
-  font: inherit;
+.task-card > * {
+  margin: 0;
+}
+
+/* What is before the title (an issue's number, a task's box) stands beside its first line, however many it has. */
+.task-card-title {
+  display: flex;
+  flex: 1 0 100%;
+  align-items: flex-start;
+  gap: var(--bf-space-8);
+  min-width: 0;
+  font: var(--bf-type-body-strong-weight) var(--bf-type-body-strong-size) / var(--bf-type-body-strong-height)
+    var(--bf-font-sans);
+  letter-spacing: var(--bf-type-body-strong-tracking);
+  overflow-wrap: anywhere;
 }
 
 /* A task's title on its card opens it (UC-33): a button that reads as the title. */
 .task-card-open {
-  padding: 0;
-  border: none;
-  background: none;
+  min-width: 0;
+  min-height: var(--bf-size-control-small);
+  padding: var(--bf-space-8) 0;
   color: inherit;
-  font: inherit;
-  text-align: start;
-  cursor: pointer;
+  background: none;
+  border: 0;
   border-radius: var(--bf-radius-field);
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.task-card-open:hover:not(:disabled) {
+  background: none;
+  text-decoration: underline;
+}
+
+/* An issue's number before its title (UC-61, FR-IS-03). */
+.task-card-number {
+  flex: none;
+  padding-block: var(--bf-space-8);
+  color: var(--bf-muted);
+  font: var(--bf-type-mono-weight) var(--bf-type-mono-size) / var(--bf-type-mono-height) var(--bf-font-mono);
+  letter-spacing: var(--bf-type-mono-tracking);
+}
+
+.task-card-done-box {
+  position: relative;
+  margin-top: calc((var(--bf-size-control-small) - var(--bf-space-20)) / 2);
+}
+
+.task-card-detail,
+.task-card-state,
+.task-card-today,
+.task-card-tags,
+.task-card-links {
+  color: var(--bf-muted);
+  font: var(--bf-type-small-weight) var(--bf-type-small-size) / var(--bf-type-small-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-small-tracking);
+}
+
+/* An issue's state on its card (UC-63), open or closed and why, beside the action that closes or reopens it. */
+.task-card-state,
+.task-card-today {
+  display: flex;
+  align-items: center;
+}
+
+/* An action is higher than a line of facts, and takes some of the room around it. */
+.task-card-state,
+.task-card-today {
+  margin-block: calc(-1 * var(--bf-space-4));
+}
+
+.task-card-today {
+  margin-right: calc(-1 * var(--bf-space-8));
+}
+
+/* The words of the action start where the facts do. */
+.task-card-today > button:first-child {
+  margin-left: calc(-1 * var(--bf-space-12));
+}
+
+.task-card-tags,
+.task-card-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--bf-space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.task-card-tags li {
+  padding: 0 var(--bf-space-8);
+  color: var(--bf-text);
+  background: var(--bf-container);
+  border-radius: var(--bf-radius-field);
+  overflow-wrap: anywhere;
+}
+
+.task-card-links {
+  gap: 0 var(--bf-space-12);
+}
+
+.task-card > .task-card-links {
+  flex: 1 0 100%;
+  margin-bottom: calc(-1 * var(--bf-space-8));
+}
+
+.task-card-link {
+  min-height: var(--bf-size-control-small);
+  padding: 0;
+  color: inherit;
+  background: none;
+  border: 0;
+  border-radius: var(--bf-radius-field);
+  font: inherit;
+  letter-spacing: inherit;
+  overflow-wrap: anywhere;
+  text-align: start;
+  text-decoration: underline;
+}
+
+.task-card-link:hover:not(:disabled) {
+  color: var(--bf-text);
+  background: none;
+}
+
+.task-card-repeat {
+  font: var(--bf-type-title-weight) var(--bf-type-title-size) / var(--bf-type-title-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-title-tracking);
 }
 
 /* A task's card is dragged to move it (UC-34); ticked, or in the last column, it reads as done. */
@@ -212,155 +573,370 @@
   cursor: grab;
 }
 
-.task-card-done-box {
-  margin: 0 0.375rem 0 0;
-  vertical-align: middle;
-}
-
-/* An issue's state on its card (UC-63), open or closed and why, beside the action that closes or reopens it. */
-.task-card-state,
-.task-card-today {
-  margin: 0.25rem 0 0;
-  display: flex;
-  align-items: center;
-  gap: 0.375rem;
-  font-size: 0.85rem;
-  color: var(--bf-muted);
-}
-
-.task-card-state button,
-.task-card-today button {
-  padding: 0 0.375rem;
-  font-size: 0.8rem;
-}
-
 .task-card-done .task-card-title {
   color: var(--bf-muted);
   text-decoration: line-through;
 }
 
-/* A task open (UC-33): its details, checklist and links. */
+/* A task open (UC-33): its details, checklist and links, a line where each part begins. */
 .task-detail {
   z-index: var(--app-z-dialog);
 }
 
-.task-detail-section {
-  margin-top: 1rem;
-}
-
-.task-detail-section h3 {
-  margin: 0 0 0.5rem;
-  font-size: 1rem;
-}
-
-/* An issue's Close, Reopen and reason actions in its detail (UC-63), side by side. */
-.task-detail-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-}
-
-/* An issue's thread (UC-64): its comments one under the other, each with its writer and time over its text. */
-.issue-comments {
-  list-style: none;
-  padding: 0;
-  margin: 0 0 0.75rem;
-  display: grid;
-  gap: 0.75rem;
-}
-
-.issue-comment-header {
-  margin: 0 0 0.25rem;
-  font-size: 0.875rem;
+.task-detail-number,
+.task-detail-place {
+  margin: 0;
   color: var(--bf-muted);
 }
 
-.issue-comment-writer {
-  font-weight: 600;
-  color: var(--bf-text);
+.task-detail-number {
+  font: var(--bf-type-mono-weight) var(--bf-type-mono-size) / var(--bf-type-mono-height) var(--bf-font-mono);
+  letter-spacing: var(--bf-type-mono-tracking);
 }
 
-.note-read.issue-comment-body {
-  min-height: 0;
-  margin-bottom: 0.375rem;
+.task-detail > :is(.task-detail-section, .task-form) {
+  margin-top: var(--bf-space-24);
+  padding-top: var(--bf-space-24);
+  border-top: 1px solid var(--bf-border);
 }
 
+/* Only the section's own title: a question that opens in it keeps its own. */
+.task-detail-section > h3 {
+  margin: 0 0 var(--bf-space-8);
+}
+
+.task-detail-section > p {
+  margin: 0;
+}
+
+.task-detail-section > .state-note {
+  padding: 0 0 var(--bf-space-16);
+}
+
+.task-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--bf-space-8);
+}
+
+/* An issue's state and what changes it (UC-63), on one line where they fit. */
+.task-detail-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--bf-space-8) var(--bf-space-16);
+}
+
+.task-detail-state > h3 {
+  flex: 1 0 100%;
+  margin: 0;
+}
+
+/* The checklist: a line each, and on a phone its actions under its words. */
 .task-subtasks {
-  list-style: none;
+  margin: 0 0 var(--bf-space-16);
   padding: 0;
-  margin: 0 0 0.5rem;
-  display: grid;
-  gap: 0.25rem;
+  list-style: none;
 }
 
 .task-subtasks li {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.375rem;
+  min-height: var(--bf-size-control);
+}
+
+.task-subtasks li + li {
+  border-top: 1px solid var(--bf-border);
+}
+
+.task-subtasks input[type='checkbox'] {
+  position: relative;
 }
 
 .task-subtask-text {
   flex: 1;
+  padding: var(--bf-space-8) var(--bf-space-12);
   overflow-wrap: anywhere;
 }
 
-/* A task's Repeat setting (UC-35): its choices side by side; and the sign on a repeating task's card. */
-.task-repeat-choices {
-  border: none;
-  padding: 0;
+.task-subtasks button {
+  min-width: var(--bf-size-control-small);
+}
+
+@media (width < 600px) {
+  .task-subtask-text {
+    flex: 1 0 calc(100% - var(--bf-space-20));
+    max-width: calc(100% - var(--bf-space-20));
+    padding-block: var(--bf-space-12) 0;
+    padding-right: 0;
+  }
+
+  .task-subtask-text + button {
+    margin-left: var(--bf-space-20);
+  }
+
+  .task-subtasks input[type='checkbox'] {
+    align-self: flex-start;
+    margin-top: var(--bf-space-12);
+  }
+}
+
+.task-subtask-form {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: var(--bf-space-8);
+  padding-block: var(--bf-space-8);
+}
+
+.task-subtask-form > input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* A line to add, a subtask or a note's link: its field, and beside it what adds it; what is said of it is under both. */
+.task-detail-add {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--bf-space-4) var(--bf-space-8);
+}
+
+.task-detail-add > * {
+  grid-column: 1 / -1;
+}
+
+.task-detail-add > label {
+  font: var(--bf-type-small-weight) var(--bf-type-small-size) / var(--bf-type-small-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-small-tracking);
+}
+
+.task-detail-add > input {
+  grid-area: 2 / 1;
+}
+
+.task-detail-add > button[type='submit'] {
+  grid-area: 2 / 2;
+}
+
+.task-detail-add > button[type='button'] {
+  justify-self: start;
+  overflow-wrap: anywhere;
+}
+
+.task-detail-add > .field-hint {
   margin: 0;
+}
+
+/* The linked notes in the detail: a line each, with what unlinks it. */
+.task-detail-section > .task-card-links {
+  display: grid;
+  margin-bottom: var(--bf-space-16);
+}
+
+.task-detail-section > .task-card-links li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--bf-space-8);
+}
+
+/* A task's Repeat setting (UC-35): its choices side by side. */
+.task-repeat-choices {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem 1rem;
+  gap: 0 var(--bf-space-24);
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
 
 .task-repeat-choices legend {
   padding: 0;
-  margin-bottom: 0.25rem;
 }
 
 .task-repeat-interval {
   display: flex;
-  gap: 0.5rem;
+  gap: var(--bf-space-8);
 }
 
-.task-repeat-now {
-  margin: 0 0 0.5rem;
+.task-repeat-interval > .field {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
 }
 
-.task-card-repeat {
-  font-size: 1rem;
+.task-detail-section > .task-repeat-now {
+  margin-bottom: var(--bf-space-12);
 }
 
-/* An issue project's milestones (UC-65): one under the other, each with its facts, progress and actions. */
-.milestone-list,
-.today-milestones {
-  list-style: none;
-  padding: 0;
-  margin: 0.75rem 0 0;
+/* An issue's thread (UC-64): its comments one under the other, each with its writer and time over its text. */
+.issue-comments {
   display: grid;
-  gap: 1rem;
+  gap: var(--bf-space-12);
+  margin: 0 0 var(--bf-space-16);
+  padding: 0;
+  list-style: none;
+}
+
+/* On the page's own surface, as a card on a board: what a note's text holds is drawn for it. */
+.issue-comment {
+  min-width: 0;
+  padding: var(--bf-space-12) var(--bf-space-16);
+  background: var(--bf-background);
+  border: 1px solid var(--bf-border);
+  border-radius: var(--bf-radius-card);
+}
+
+.issue-comment-header {
+  margin: 0 0 var(--bf-space-4);
+  color: var(--bf-muted);
+  font: var(--bf-type-small-weight) var(--bf-type-small-size) / var(--bf-type-small-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-small-tracking);
+}
+
+.issue-comment-writer {
+  color: var(--bf-text);
+  font-weight: var(--bf-type-body-strong-weight);
+}
+
+.issue-comment-edited {
+  white-space: nowrap;
+}
+
+.note-read.issue-comment-body {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+.note-read.issue-comment-body > :first-child,
+.note-read.milestone-description > :first-child {
+  margin-top: 0;
+}
+
+.note-read.issue-comment-body > :last-child,
+.note-read.milestone-description > :last-child {
+  margin-bottom: 0;
+}
+
+/* The words of the actions start where the text does. */
+.issue-comment > .task-detail-actions,
+.milestone > .task-detail-actions {
+  gap: 0;
+  margin: 0 calc(-1 * var(--bf-space-12)) calc(-1 * var(--bf-space-8));
+}
+
+.issue-comment-question {
+  z-index: var(--app-z-question);
+}
+
+/* An issue project's milestones (UC-65): a card each, with its facts, progress and actions. */
+.milestone-list {
+  display: grid;
+  gap: var(--bf-space-12);
+  padding: 0;
+  list-style: none;
+}
+
+.milestone {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--bf-space-8) var(--bf-space-16);
+  min-width: 0;
+  padding: var(--bf-space-16);
+  background: var(--app-card);
+  border: 1px solid var(--bf-border);
+  border-radius: var(--bf-radius-card);
+}
+
+.milestone > :not(.milestone-facts, .milestone-progress, [aria-modal]) {
+  flex: 1 0 100%;
+  min-width: 0;
 }
 
 .milestone-title {
-  margin: 0 0 0.25rem;
-  font-size: 1.15rem;
+  margin: 0;
+  font: var(--bf-type-title-weight) var(--bf-type-title-size) / var(--bf-type-title-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-title-tracking);
   overflow-wrap: anywhere;
 }
 
 .milestone-facts {
-  margin: 0 0 0.375rem;
+  margin: 0;
   color: var(--bf-muted);
+  font: var(--bf-type-small-weight) var(--bf-type-small-size) / var(--bf-type-small-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-small-tracking);
 }
 
+/* The words beside it say the same. */
 .milestone-progress {
-  display: block;
-  width: min(20rem, 100%);
-  margin-bottom: 0.5rem;
+  flex: 1;
+  min-width: 10rem;
+  max-width: 20rem;
+  height: var(--bf-space-8);
+  overflow: hidden;
+  appearance: none;
+  background: var(--bf-container);
+  border: 0;
+  border-radius: var(--bf-radius-pill);
+}
+
+.milestone-progress::-webkit-progress-bar {
+  background: var(--bf-container);
+}
+
+.milestone-progress::-webkit-progress-value {
+  background: var(--bf-accent);
+}
+
+.milestone-progress::-moz-progress-bar {
+  background: var(--bf-accent);
 }
 
 .note-read.milestone-description {
   min-height: 0;
-  margin-bottom: 0.375rem;
+  padding: var(--bf-space-8) var(--bf-space-12);
+}
+
+/* A finger has a whole target, around a box and over a card's words too, and the lines grow with it. */
+@media (pointer: coarse) {
+  .board-column-actions > button,
+  .task-subtasks button {
+    min-width: var(--bf-size-min-target);
+  }
+
+  .task-card-open,
+  .task-card-link {
+    min-height: var(--bf-size-min-target);
+  }
+
+  .task-card-open {
+    padding-block: var(--bf-space-12);
+  }
+
+  .task-card-number {
+    padding-block: calc((var(--bf-size-min-target) - var(--bf-space-20)) / 2);
+  }
+
+  .task-card-title:has(> .task-card-done-box) {
+    gap: calc((var(--bf-size-min-target) - var(--bf-space-20)) / 2);
+  }
+
+  .task-card-done-box {
+    margin-top: calc((var(--bf-size-min-target) - var(--bf-space-20)) / 2);
+  }
+
+  .task-card-done-box::after,
+  .task-subtasks input[type='checkbox']::after {
+    content: '';
+    position: absolute;
+    inset: calc((var(--bf-space-20) - var(--bf-size-min-target)) / 2);
+  }
+
+  .task-subtasks li {
+    min-height: var(--bf-size-min-target);
+  }
 }

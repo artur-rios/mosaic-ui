@@ -806,3 +806,22 @@ describe('the task detail: an issue’s comments (UC-64)', () => {
     expect(within(dialog).queryByRole('region', { name: 'Comments' })).toBeNull();
   });
 });
+
+describe('the look of the task detail', () => {
+  it('given a task open, when shown, then its Delete is destructive, and what repeats on a subtask is quiet and small', async () => {
+    // Arrange
+    await paint();
+    showBoard('home');
+
+    // Act
+    const dialog = await openTask('Paint the hall');
+
+    // Assert
+    expect([...dialog.querySelectorAll('.button-danger')].map(({ textContent }) => textContent)).toEqual(['Delete']);
+    const line = within(within(dialog).getByRole('list', { name: 'Subtasks' }));
+    const names = ['Rename Buy paint', 'Move Buy paint up', 'Move Buy paint down', 'Remove Buy paint'];
+    for (const name of names) {
+      expect([...line.getByRole('button', { name }).classList]).toEqual(['button-quiet', 'button-small']);
+    }
+  });
+});

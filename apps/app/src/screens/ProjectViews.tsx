@@ -153,7 +153,7 @@ function ViewNameForm({
   return (
     <form
       aria-label={label}
-      className="project-form board-column-form"
+      className="project-form card"
       onSubmit={(event) => {
         event.preventDefault();
         void save();
@@ -208,7 +208,7 @@ function ViewTypeForm({ store, view, onDone }: { store: StoreApi<BoardState>; vi
   return (
     <form
       aria-label="Change view type"
-      className="project-form board-column-form"
+      className="project-form card"
       onSubmit={(event) => {
         event.preventDefault();
         void setViewType(view.id, type).then((changed) => {
@@ -279,6 +279,7 @@ function DeleteViewDialog({
         </button>
         <button
           type="button"
+          className="button-danger"
           disabled={changing}
           onClick={() => {
             void deleteView(view.id).then((deleted) => {
@@ -409,7 +410,7 @@ function ViewSettingsForm({
   return (
     <form
       aria-label="View settings"
-      className="project-form view-settings"
+      className="project-form view-settings card"
       onSubmit={(event) => {
         event.preventDefault();
         void save();
@@ -629,6 +630,7 @@ export function ViewBar({
         {views.length < MAX_VIEWS ? (
           <button
             type="button"
+            className="button-quiet button-small"
             onClick={() => {
               open('add');
             }}
@@ -638,6 +640,7 @@ export function ViewBar({
         ) : null}
         <button
           type="button"
+          className="button-quiet button-small"
           onClick={() => {
             open('rename');
           }}
@@ -646,6 +649,7 @@ export function ViewBar({
         </button>
         <button
           type="button"
+          className="button-quiet button-small"
           onClick={() => {
             open('type');
           }}
@@ -654,6 +658,7 @@ export function ViewBar({
         </button>
         <button
           type="button"
+          className="button-quiet button-small"
           aria-expanded={form === 'settings'}
           onClick={() => {
             open(form === 'settings' ? null : 'settings');
@@ -664,6 +669,7 @@ export function ViewBar({
         {activeView.type === 'Table' ? (
           <button
             type="button"
+            className="button-quiet button-small"
             aria-expanded={form === 'columns'}
             onClick={() => {
               open(form === 'columns' ? null : 'columns');
@@ -675,6 +681,7 @@ export function ViewBar({
         {views.length > MIN_VIEWS ? (
           <button
             type="button"
+            className="button-quiet button-small"
             onClick={() => {
               open('delete');
             }}
@@ -683,6 +690,7 @@ export function ViewBar({
           </button>
         ) : null}
         <HistoryButton
+          className="button-quiet button-small"
           store={historyStore}
           subject={{ kind: 'item', id: activeView.id, title: activeView.name }}
           label={`View history, ${activeView.name}`}
@@ -783,7 +791,7 @@ export function ArrangedItems({
   columns: readonly BoardColumn[];
   actions: ItemActions;
 }) {
-  const empty = <p className="board-empty">No work items in this view.</p>;
+  const empty = <p className="state-note board-empty">No work items in this view.</p>;
   if (arranged.fields !== null) {
     return (
       <TableGrid

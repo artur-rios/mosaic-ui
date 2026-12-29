@@ -99,7 +99,7 @@ function RenameProjectForm({
   return (
     <form
       aria-label="Rename project"
-      className="project-form"
+      className="project-form card"
       onSubmit={(event) => {
         event.preventDefault();
         void submit();
@@ -237,6 +237,7 @@ function DeleteProjectDialog({
         </button>
         <button
           type="button"
+          className="button-danger"
           disabled={deleting}
           onClick={() => {
             void confirm();
@@ -367,7 +368,7 @@ function RemoveColumnForm({
         <button type="button" onClick={onDone}>
           Cancel
         </button>
-        <button type="submit" disabled={changing}>
+        <button type="submit" className="button-danger" disabled={changing}>
           Move and remove
         </button>
       </div>
@@ -491,6 +492,7 @@ function BoardColumnItem({
       <div className="board-column-actions">
         <button
           type="button"
+          className="button-quiet button-small"
           aria-label={`Rename column ${column.name}`}
           onClick={() => {
             clearColumnProblem();
@@ -501,6 +503,7 @@ function BoardColumnItem({
         </button>
         <button
           type="button"
+          className="button-quiet button-small"
           aria-label={`Move ${column.name} left`}
           disabled={changing || before === null}
           onClick={() => {
@@ -513,6 +516,7 @@ function BoardColumnItem({
         </button>
         <button
           type="button"
+          className="button-quiet button-small"
           aria-label={`Move ${column.name} right`}
           disabled={changing || after === null}
           onClick={() => {
@@ -526,6 +530,7 @@ function BoardColumnItem({
         {columns.length > MIN_BOARD_COLUMNS ? (
           <button
             type="button"
+            className="button-quiet button-small"
             aria-label={`Remove column ${column.name}`}
             disabled={changing}
             onClick={() => {
@@ -543,7 +548,7 @@ function BoardColumnItem({
       </div>
       {form === 'remove' ? <RemoveColumnForm store={store} column={column} columns={columns} onDone={close} /> : null}
       {tasks === undefined || tasks.length === 0 ? (
-        <p className="board-empty">
+        <p className="state-note board-empty">
           {shown !== undefined && column.workItems > 0
             ? 'No work items in this view.'
             : workItemsText(column.workItems)}
@@ -756,7 +761,11 @@ export function BoardScreen({
     );
   }
   if (board === null) {
-    return <p role="status">Reading the board…</p>;
+    return (
+      <p role="status" className="state-note">
+        Reading the board…
+      </p>
+    );
   }
   const { project, view, columns } = board;
   const shownColumns =
@@ -831,6 +840,7 @@ export function BoardScreen({
       ) : (
         <button
           type="button"
+          className="button-primary"
           onClick={() => {
             taskStore.getState().clear();
             setCreatingTask(true);
@@ -845,6 +855,7 @@ export function BoardScreen({
           {onOpenProject === undefined ? null : (
             <button
               type="button"
+              className="button-quiet"
               onClick={() => {
                 taskStore?.getState().clear();
                 onOpenProject(placed.projectKey);
@@ -867,7 +878,7 @@ export function BoardScreen({
               {`“${came.title}” in ${came.projectName} came back: ${came.by} changed it after it was deleted here.`}
             </p>
           ))}
-          <button type="button" onClick={clearTasksCameBack}>
+          <button type="button" className="button-quiet" onClick={clearTasksCameBack}>
             Dismiss
           </button>
         </div>
@@ -896,6 +907,7 @@ export function BoardScreen({
         ) : (
           <button
             type="button"
+            className="button-quiet button-small"
             onClick={() => {
               clearColumnProblem();
               setAdding(true);

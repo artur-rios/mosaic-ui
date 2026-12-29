@@ -12,8 +12,6 @@ import { appStylesheets } from './testing/tokens';
 
 /** The classes with no rule in any stylesheet, and why. */
 const UNSTYLED: Record<string, string> = {
-  board: 'not styled yet',
-  'board-placed': 'not styled yet',
   'calendar-agenda-empty': 'not styled yet',
   'calendar-columns': 'not styled yet',
   'calendar-entry-mark': 'not styled yet',
@@ -22,18 +20,7 @@ const UNSTYLED: Record<string, string> = {
   'calendar-subscriptions-open': 'not styled yet',
   'event-form': 'not styled yet',
   'event-repeat-now': 'not styled yet',
-  'issue-comment': 'not styled yet',
-  'issue-comment-edited': 'not styled yet',
-  'issue-comment-question': 'not styled yet',
-  milestone: 'not styled yet',
-  milestones: 'not styled yet',
-  projects: 'not styled yet',
-  'projects-came-back': 'not styled yet',
   'subscribed-event-read-only': 'not styled yet',
-  'task-detail-number': 'not styled yet',
-  'task-detail-place': 'not styled yet',
-  'task-form-notice': 'not styled yet',
-  'view-cards': 'not styled yet',
   'view-columns': 'not styled yet',
   'view-table-done': 'not styled yet',
 };
