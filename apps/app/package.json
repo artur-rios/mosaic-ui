@@ -33,6 +33,7 @@
     "@tauri-apps/plugin-notification": "2.8.1",
     "@tauri-apps/plugin-sql": "2.7.0",
     "@tauri-apps/plugin-updater": "2.14.1",
+    "bifrost-tokens": "git+https://github.com/artur-rios/bifrost.git#0.3.0",
     "pdfjs-dist": "6.5.438",
     "qrcode": "1.5.4",
     "react": "19.3.1",
