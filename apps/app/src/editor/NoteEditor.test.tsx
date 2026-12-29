@@ -509,7 +509,7 @@ describe("the editor and the phone's bar", () => {
     vi.restoreAllMocks();
   });
 
-  /** What the editor keeps clear around the caret, the window keeping `scrollPaddingBottom` free at its bottom. */
+  /** What the editor is told is covered, the window keeping `scrollPaddingBottom` free at its bottom. */
   function kept(scrollPaddingBottom: string) {
     const style = window.getComputedStyle.bind(window);
     vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) =>
@@ -518,25 +518,29 @@ describe("the editor and the phone's bar", () => {
         : style(element, pseudo ?? undefined),
     );
     const { view } = show();
-    return view.state
-      .facet(EditorView.scrollMargins)
-      .map((margins) => margins(view))
-      .filter((margins) => margins !== null);
+    const margins = view.state
+      .facet(EditorView.coveredMargins)
+      .map((covered) => covered(view))
+      .filter((covered) => covered !== null);
+    return { margins, view };
   }
 
   it('given a bar at the bottom of the window, when the caret is scrolled to, then it stays above the bar', () => {
     // Act
-    const margins = kept('64px');
+    const { margins, view } = kept('64px');
 
     // Assert
-    expect(margins).toEqual([{ bottom: 64 }]);
+    expect(margins).toEqual([{ elt: view.dom, bottom: window.innerHeight - 64 }]);
   });
 
-  it.each(['auto', '0px'])('given no bar (%s), when the caret is scrolled to, then nothing is kept clear', (none) => {
-    // Act
-    const margins = kept(none);
+  it.each(['auto', '0px', ''])(
+    'given no bar (“%s”), when the caret is scrolled to, then nothing is kept clear',
+    (none) => {
+      // Act
+      const { margins } = kept(none);
 
-    // Assert
-    expect(margins).toEqual([]);
-  });
+      // Assert
+      expect(margins).toEqual([]);
+    },
+  );
 });

@@ -46,9 +46,9 @@ const markdownStyle = HighlightStyle.define([
  * CodeMirror scrolls the caret into view itself and does not read the page's `scroll-padding-bottom`, which keeps what
  * is scrolled to above the phone's bar (../theme/shell.css): it is told the same room.
  */
-const aboveTheBar = EditorView.scrollMargins.of(() => {
-  const bottom = Number.parseFloat(window.getComputedStyle(document.documentElement).scrollPaddingBottom);
-  return bottom > 0 ? { bottom } : null;
+const aboveTheBar = EditorView.coveredMargins.of((view) => {
+  const bar = Number.parseFloat(window.getComputedStyle(document.documentElement).scrollPaddingBottom);
+  return bar > 0 ? { elt: view.dom, bottom: window.innerHeight - bar } : null;
 });
 
 /** The vault as the editor's links see it (UC-21): what `[[` suggests, what links lead to, and following one. */
