@@ -7,10 +7,39 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- The app has a new look, in both themes: neutral surfaces, a teal accent, and the fonts Geist and JetBrains Mono,
+  which the app serves itself.
+- The navigation follows the window: a bar at the bottom on a phone, a rail at the side from 600 px and a sidebar from
+  1024 px, with the current place marked. The sync state shows above the screen.
+- Dialogs open over a dimmed app. On a phone a form takes the whole window, and a question comes up from the bottom.
+- A screen's main action is filled in the accent, and the button that confirms a deletion in red.
+- On a touch screen almost every button, field and link of the navigation is at least 48 px tall. The calendar's
+  entries are lower: 36 px in a month and for all-day ones, and as tall as they last among the hours.
+- What has the keyboard's focus shows it with the same ring everywhere.
+- On a phone the focus history and the plans show as cards instead of tables, and a board's columns scroll sideways
+  inside the board.
+- A table view scrolls sideways inside itself, its first column staying in place.
+- A roadmap lists the work items with no dates under the timeline in a window under 1024 px, and its done ones are
+  muted and struck through.
+- The calendar shows an event's title before its time, and its four views as one control.
+- The app draws a note's diagrams in the new colors, and exports them so. The CLI's exports keep theirs.
+- The public pages have the app's look and follow the system's theme.
+- Mosaic has a new icon in the browser, on Windows, on Linux and on Android, where it can take the launcher's shape and
+  the system's colors. The browser's own bar takes the page's color in each theme.
+
 ### Fixed
 
 - A roadmap zoomed just after it was scrolled opens in that zoom the next time: the scrolling, kept a moment later or
   as the screen went, put back the zoom it was scrolled in.
+- The header fits a phone: it was wider than the window, so the whole page scrolled sideways.
+- An error is in the error color: a field's was in the accent, and a refused sign-in's looked like any other text.
+- Links in the light theme, and the edges of fields and the hints inside them, have enough contrast to be read.
+- The notes suggested after `[[` can be read in the dark theme: they were near-white on a light list.
+- A table view can be read on a phone: its columns were squeezed to a letter or two a line.
+- The calendar's week shows its days' names and today's number whole on a phone: they were cut.
+- The Android app has Mosaic's icon: it had the placeholder of the framework it is built with.
 
 ## [1.0.3] - 2026-12-23
 

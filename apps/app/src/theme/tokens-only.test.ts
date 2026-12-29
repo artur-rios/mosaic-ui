@@ -12,12 +12,6 @@ import { appStylesheets, appVariables, tokens } from './testing/tokens';
 // Each rule below reads every stylesheet the app writes and names what breaks it. What a rule lets through by name is
 // said at the rule.
 
-/** The stylesheets not moved to Bifrost yet: no rule reads them but the one on the variables' names. */
-const PENDING_FILES: string[] = [];
-
-/** The files that still use the old variables' names, by path under `apps/app`. */
-const PENDING_OLD_NAMES: string[] = [];
-
 /** The app's folder, `apps/app`. */
 const APP = join(import.meta.dirname, '..', '..');
 
@@ -703,11 +697,9 @@ function sources(...folders: string[]): string[] {
 const read = (file: string) => readFileSync(join(APP, file), 'utf8');
 
 describe("the app's stylesheets", () => {
-  const moved = appStylesheets().filter(({ file }) => !PENDING_FILES.includes(basename(file)));
-
   it.each(RULES)('given the stylesheets, when read, then $rule', ({ check }) => {
     // Act
-    const faults = moved.flatMap(({ file, css }) => check(file, css));
+    const faults = appStylesheets().flatMap(({ file, css }) => check(file, css));
 
     // Assert
     expect(faults).toEqual([]);
@@ -760,7 +752,7 @@ describe("the app's code", () => {
   it("given the stylesheets and the code, when read, then the old variables' names are gone", () => {
     // Arrange
     const files = [...appStylesheets().map(({ file }) => file), ...sources('src', 'scripts', 'e2e')].filter(
-      (file) => file !== 'src/theme/tokens-only.test.ts' && !PENDING_OLD_NAMES.includes(file),
+      (file) => file !== 'src/theme/tokens-only.test.ts',
     );
 
     // Act
@@ -768,30 +760,6 @@ describe("the app's code", () => {
 
     // Assert
     expect(faults).toEqual([]);
-  });
-});
-
-// A name left on a list after its file was moved would excuse the next fault in it.
-describe('the pending lists', () => {
-  it('given the stylesheets not moved yet, when read, then each still breaks a rule', () => {
-    // Act
-    const passing = PENDING_FILES.filter(
-      (name) =>
-        !appStylesheets().some(
-          ({ file, css }) => basename(file) === name && RULES.some(({ check }) => check(file, css).length > 0),
-        ),
-    );
-
-    // Assert
-    expect(passing).toEqual([]);
-  });
-
-  it('given the files that may use the old names, when read, then each still does', () => {
-    // Act
-    const passing = PENDING_OLD_NAMES.filter((file) => oldNames(file, read(file)).length === 0);
-
-    // Assert
-    expect(passing).toEqual([]);
   });
 });
 

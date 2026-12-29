@@ -8,10 +8,7 @@ import { parseCss } from './testing/css';
 import { appStylesheets } from './testing/tokens';
 
 // A class with no rule is a part of a screen nobody drew, or a name misspelled: every class the app's components name
-// has one, or is listed here with why it has none. Only names written out (`className="…"`) are read, not computed ones.
-
-/** The classes with no rule in any stylesheet, and why. */
-const UNSTYLED: Record<string, string> = {};
+// has one. Only names written out (`className="…"`) are read, not computed ones.
 
 /** The app's sources, `apps/app/src`. */
 const SRC = join(import.meta.dirname, '..');
@@ -64,23 +61,14 @@ function classesNamed(): Map<string, string[]> {
   return named;
 }
 
-/** The names of the list that need no excuse: no component names them any more, or they have a rule. */
-function staleExcuses(
-  excused: readonly string[],
-  named: { has: (name: string) => boolean },
-  styled: ReadonlySet<string>,
-): string[] {
-  return excused.filter((name) => !named.has(name) || styled.has(name));
-}
-
 describe("the app's classes", () => {
-  it('given the components, when their classes are read, then each has a rule or a reason to have none', () => {
+  it('given the components, when their classes are read, then each has a rule', () => {
     // Arrange
     const styled = classesWithRule();
 
     // Act
     const unstyled = [...classesNamed()]
-      .filter(([name]) => !styled.has(name) && !Object.hasOwn(UNSTYLED, name))
+      .filter(([name]) => !styled.has(name))
       .map(([name, files]) => `${name} (${files.join(', ')})`);
 
     // Assert
@@ -101,21 +89,5 @@ describe("the app's classes", () => {
     // Assert
     expect(named).toEqual(['a', 'b-c', 'd']);
     expect(styled).toEqual(['a', 'b-c', 'i', 'f']);
-  });
-
-  it('given the classes with no rule, when read, then each is still named by a component and still has none', () => {
-    // Act
-    const stale = staleExcuses(Object.keys(UNSTYLED), classesNamed(), classesWithRule());
-
-    // Assert
-    expect(stale).toEqual([]);
-  });
-
-  it('given a class that gained a rule and one no component names, when the list is read, then both are stale', () => {
-    // Act
-    const stale = staleExcuses(['a', 'b', 'c'], new Set(['a', 'b']), new Set(['b']));
-
-    // Assert
-    expect(stale).toEqual(['b', 'c']);
   });
 });
