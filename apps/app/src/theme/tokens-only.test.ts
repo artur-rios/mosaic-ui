@@ -6,14 +6,14 @@ import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 import { parseCss, type CssRule } from './testing/css';
-import { appStylesheets, tokens } from './testing/tokens';
+import { appStylesheets, appVariables, tokens } from './testing/tokens';
 
 // The app's look is Bifrost's: a stylesheet names the design system's variables and never types their values by hand.
 // Each rule below reads every stylesheet the app writes and names what breaks it. What a rule lets through by name is
 // said at the rule.
 
-/** The stylesheets not moved to Bifrost yet: no rule reads them but the one on Bifrost's names. */
-const PENDING_FILES: string[] = ['theme.css', 'drawing-canvas.css', 'pages.css'];
+/** The stylesheets not moved to Bifrost yet: no rule reads them but the one on the variables' names. */
+const PENDING_FILES: string[] = ['theme.css', 'pages.css'];
 
 /** The files that still use the old variables' names, by path under `apps/app` (the diagrams' test by their prefix). */
 const PENDING_OLD_NAMES: string[] = [
@@ -68,13 +68,13 @@ function variablesIn(value: string): string[] {
   return [...value.matchAll(/var\(\s*(--[\w-]+)/gu)].map(([, name]) => name ?? '');
 }
 
-/** The parts of a value between the commas that are in no parenthesis. */
-function parts(value: string): string[] {
+/** The parts of a value between the separators (commas, or spaces) that are in no parenthesis. */
+function parts(value: string, separator: ',' | ' ' = ','): string[] {
   const found = [''];
   let depth = 0;
   for (const character of value) {
     depth += character === '(' ? 1 : character === ')' ? -1 : 0;
-    if (character === ',' && depth === 0) {
+    if (character === separator && depth === 0) {
       found.push('');
     } else {
       found.push((found.pop() ?? '') + character);
@@ -113,7 +113,7 @@ const NAMED_COLOR = new RegExp(`(?<![\\w-])(?:${NAMED_COLORS.join('|')})(?![\\w-
 const COLOR_PROPERTY = /^(?:color|fill|stroke|.+-color)$/u;
 /** The properties a color is one part of. */
 const COLORED_PROPERTY =
-  /^(?:background|background-image|border(?:-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?|outline|box-shadow|text-shadow|text-decoration|column-rule)$/u;
+  /^(?:background|background-image|mask-image|border-image|filter|border(?:-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?|outline|box-shadow|text-shadow|text-decoration|column-rule)$/u;
 
 /** The colors typed on purpose: the calendar's palette, whose names are data, and a PDF page's white paper. */
 function namedException({ file, rule, property, value }: Declaration): boolean {
@@ -121,9 +121,7 @@ function namedException({ file, rule, property, value }: Declaration): boolean {
     return /^--calendar-(?:color-[a-z]+|work-item)$/u.test(property) && /^#[0-9a-f]{6}$/u.test(value);
   }
   return (
-    rule.selector.endsWith('.note-pdf-page') &&
-    /^background(?:-color)?$/u.test(property) &&
-    /^#(?:fff|ffffff)$/u.test(value)
+    rule.selector === '.note-pdf-page' && /^background(?:-color)?$/u.test(property) && /^#(?:fff|ffffff)$/u.test(value)
   );
 }
 
@@ -144,33 +142,33 @@ const typesColor = each((declaration) => {
   if (NAMED_COLOR.test(value) || variablesIn(value).some((name) => !/^--(?:bf|app|calendar)-/u.test(name))) {
     return true;
   }
-  return (
-    COLOR_PROPERTY.test(property) &&
-    !/^(?:var\(--[\w-]+\)|color-mix\(.+\)|transparent|currentcolor|inherit)$/iu.test(value)
+  if (!COLOR_PROPERTY.test(property) || (/^(?:fill|stroke)$/u.test(property) && value === 'none')) {
+    return false;
+  }
+  // The sides of a border and the two parts of a scrollbar each take a color.
+  const colors = /^(?:border(?:-block|-inline)?|scrollbar)-color$/u.test(property) ? parts(value, ' ') : [value];
+  return !colors.every((color) =>
+    /^(?:var\(--[\w-]+\)|color-mix\(.+\)|transparent|currentcolor|inherit)$/iu.test(color),
   );
 });
 
 /** The files whose colors are typed on purpose, by path under `apps/app`: a scanner needs a QR code black on white. */
 const TYPED_COLOR_SOURCES = ['src/screens/PairingQrCode.tsx'];
 
-/** The attributes and the style properties of the app's code that hold a color. */
-const SOURCE_COLOR = /^(?:color|fill|stroke|background|\w+Color)$/u;
+/** The attributes and the style properties of the app's code that hold a color, alone or as a part. */
+const SOURCE_COLOR =
+  /^(?:color|fill|stroke|background|backgroundImage|border(?:Top|Right|Bottom|Left|Block|Inline)?(?:Start|End)?|outline|boxShadow|textShadow|filter|\w+Color)$/u;
 
-/** The texts of a TypeScript source that type a color: comments are not read, nor what a screen says. */
-function typedColors(file: string, source: string): string[] {
+type Text = ts.StringLiteral | ts.TemplateLiteralToken;
+
+/** Each text written in a TypeScript source, and where: comments are not read, nor what a screen says. */
+function textsIn(file: string, source: string): { text: Text; where: string }[] {
   const parsed = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
-  const found: string[] = [];
+  const found: { text: Text; where: string }[] = [];
   const visit = (node: ts.Node) => {
     if (ts.isStringLiteral(node) || ts.isTemplateLiteralToken(node)) {
-      const holder = node.parent;
-      const styled =
-        file.endsWith('.tsx') &&
-        (ts.isJsxAttribute(holder) || ts.isPropertyAssignment(holder)) &&
-        SOURCE_COLOR.test(holder.name.getText());
-      if (TYPED_COLOR.test(node.text) || (styled && NAMED_COLOR.test(node.text))) {
-        const { line } = parsed.getLineAndCharacterOfPosition(node.getStart());
-        found.push(`${file}:${line + 1}: ${node.getText()}`);
-      }
+      const { line } = parsed.getLineAndCharacterOfPosition(node.getStart());
+      found.push({ text: node, where: `${file}:${line + 1}` });
     }
     ts.forEachChild(node, visit);
   };
@@ -178,21 +176,76 @@ function typedColors(file: string, source: string): string[] {
   return found;
 }
 
+/**
+ * Whether a text is the value, or one of the values, of an attribute or a style property that holds a color: in braces,
+ * in a condition's answers, after `??`, `||` or `&&`, or inside a template. Not read: a color's name kept in a variable,
+ * answered by a function or given to `setProperty`, and one in a `.ts` file's object, where such names are data.
+ */
+function setsColor(file: string, text: Text): boolean {
+  let node: ts.Node = text;
+  let holder = node.parent;
+  while (
+    ts.isJsxExpression(holder) ||
+    ts.isParenthesizedExpression(holder) ||
+    ts.isTemplateExpression(holder) ||
+    ts.isTemplateSpan(holder) ||
+    (ts.isConditionalExpression(holder) && holder.condition !== node) ||
+    (ts.isBinaryExpression(holder) && /^(?:\?\?|\|\||&&)$/u.test(holder.operatorToken.getText()))
+  ) {
+    node = holder;
+    holder = node.parent;
+  }
+  if (ts.isJsxAttribute(holder) || ts.isPropertyAssignment(holder)) {
+    return file.endsWith('.tsx') && SOURCE_COLOR.test(holder.name.getText().replaceAll(/['"]/gu, ''));
+  }
+  // `element.style.color = …`
+  return (
+    ts.isBinaryExpression(holder) &&
+    holder.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    ts.isPropertyAccessExpression(holder.left) &&
+    /(?:^|\.)style$/u.test(holder.left.expression.getText()) &&
+    SOURCE_COLOR.test(holder.left.name.text)
+  );
+}
+
+/** The texts of a TypeScript source that type a color. */
+function typedColors(file: string, source: string): string[] {
+  return textsIn(file, source)
+    .filter(({ text }) => TYPED_COLOR.test(text.text) || (NAMED_COLOR.test(text.text) && setsColor(file, text)))
+    .map(({ text, where }) => `${where}: ${text.getText()}`);
+}
+
 // Names.
 
-const OLD_NAME = /--mosaic-(?:background|surface|text|muted|accent|border)(?![\w-])/gu;
+/** The old variables' prefix, with or without a name after it: a name can be built from it. */
+const OLD_NAME = /--mosaic-[\w-]*/gu;
 
 /** The old variables' names in a text, comments included. */
 const oldNames: Check = (file, text) => [...new Set(text.match(OLD_NAME))].map((name) => `${file}: ${name}`);
 
-/** The `--bf-*` names a stylesheet reads or sets that Bifrost does not have. */
-const unknownTokens: Check = (file, css) => {
+/** The `--bf-*` names in a text that Bifrost does not have: one built from parts is among them. */
+function notBifrosts(text: string): string[] {
   const known = tokens('light');
+  return (text.match(/(?<![\w-])--bf-[\w-]*/gu) ?? []).filter((name) => !Object.hasOwn(known, name));
+}
+
+/**
+ * The `--bf-*` names a stylesheet reads or sets that Bifrost does not have, and the `--app-*` names it reads that the
+ * entry stylesheet does not set: either drops its whole declaration without an error.
+ */
+function unknownTokens(file: string, css: string, app: Record<string, string> = appVariables('light')): string[] {
   return declarations(file, css)
-    .flatMap(({ property, value }) => `${property} ${value}`.match(/(?<![\w-])--bf-[\w-]*/gu) ?? [])
-    .filter((name) => !Object.hasOwn(known, name))
+    .flatMap(({ property, value }) => [
+      ...notBifrosts(`${property} ${value}`),
+      ...variablesIn(value).filter((name) => name.startsWith('--app-') && !Object.hasOwn(app, name)),
+    ])
     .map((name) => `${file}: ${name}`);
-};
+}
+
+/** The `--bf-*` names in the texts of a TypeScript source that Bifrost does not have. */
+function unknownTokensInCode(file: string, source: string): string[] {
+  return textsIn(file, source).flatMap(({ text, where }) => notBifrosts(text.text).map((name) => `${where}: ${name}`));
+}
 
 // Type.
 
@@ -320,6 +373,7 @@ const MEDIA = [
   '(width < 600px)',
   '(width >= 600px)',
   '(600px <= width < 1024px)',
+  '(width < 1024px)',
   '(width >= 1024px)',
   '(width >= 1440px)',
   '(pointer: coarse)',
@@ -333,33 +387,52 @@ const typesBreakpoint: Check = (file, css) =>
     .filter((media) => !media.split(/ and |, /u).every((feature) => MEDIA.includes(feature)))
     .map((media) => `${file}: @media ${media}`);
 
+const BORDER = /^border(-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?(-width|-style)?$/u;
+const DRAWN = /(?:^| )(?:solid|dashed|dotted|double|groove|ridge|inset|outset)(?: |$)/u;
+
 /** The borders wider than a line: a calendar entry's mark, a quote's, and the subscriptions' notice's. */
 function isMark({ rule, property, value }: Declaration): boolean {
-  return (
-    /^border-left(?:-width)?$/u.test(property) &&
-    ((rule.selector.includes('.calendar-entry') && /^(?:3px|4px)(?: |$)/u.test(value)) ||
-      (/(?:\bblockquote|\.calendar-subscriptions-notice)$/u.test(rule.selector) && /^3px(?: |$)/u.test(value)))
+  const selectors = parts(rule.selector);
+  const entry = selectors.every((selector) => selector.includes('.calendar-entry'));
+  const quote = selectors.every((selector) =>
+    /(?:\bblockquote|\.cm-md-quote|\.calendar-subscriptions-notice)$/u.test(selector),
   );
+  // The entry's own rule sets the width of its mark; a kind of entry may change its style alone.
+  return property === 'border-left-style'
+    ? entry
+    : /^border-left(?:-width)?$/u.test(property) &&
+        ((entry && /^[34]px(?: |$)/u.test(value)) || (quote && /^3px(?: |$)/u.test(value)));
+}
+
+/** Whether the rule sets the width of the border's `side` (`-left`, or nothing for all four). */
+function setsWidth(rule: CssRule, side: string): boolean {
+  return rule.declarations.some(([property, value]) => {
+    const [border, of = '', kind] = BORDER.exec(property) ?? [];
+    return border !== undefined && (of === '' || of === side) && kind !== '-style' && /(?:^| )[\d.]/u.test(value);
+  });
 }
 
 const typesBorder = each((declaration) => {
-  const { property } = declaration;
+  const { rule, property } = declaration;
   const value = bare(declaration.value);
-  if (
-    !/^border(?:-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?(?:-width)?$/u.test(property) ||
-    isMark(declaration)
-  ) {
+  const [border, side = '', kind] = BORDER.exec(property) ?? [];
+  if (border === undefined || isMark(declaration)) {
     return false;
   }
-  const words = value.replaceAll(/[\w-]+\(.*\)/gu, ' ').split(/\s+/u);
+  if (kind === '-width') {
+    return !/^(?:1px|0)(?: (?:1px|0))*$/u.test(value);
+  }
+  // A line with no width is the browser's 3px.
+  if (kind === '-style') {
+    return DRAWN.test(value) && !setsWidth(rule, side);
+  }
+  const words = parts(value, ' ');
   const lengths = words.filter((word) => /^[\d.]/u.test(word));
-  const drawn = words.some((word) => /^(?:solid|dashed|dotted|double|groove|ridge|inset|outset)$/u.test(word));
   return (
     lengths.some((length) => length !== '1px' && length !== '0') ||
-    words.some((word) => /^(?:thin|medium|thick)$/u.test(word)) ||
+    words.some((word) => /^(?:thin|medium|thick|(?:calc|max|min)\(.*)$/u.test(word)) ||
     /var\(--bf-(?:size|space)-/u.test(value) ||
-    // A line with no width is the browser's 3px.
-    (drawn && lengths.length === 0)
+    (DRAWN.test(value) && lengths.length === 0)
   );
 });
 
@@ -395,6 +468,14 @@ const RULES: { rule: string; check: Check; bad: [file: string, css: string][]; g
         ['src/theme/base.css', '.a { --calendar-color-blue: #123456; }'],
         ['src/theme/theme.css', ':root { --app-card: #123456; }'],
         ['src/theme/notes.css', '.note-pdf-page { color: #ffffff; }'],
+        ['src/theme/notes.css', '.x, .note-pdf-page { background: #fff; }'],
+        ['src/theme/notes.css', '.x .note-pdf-page { background: #fff; }'],
+        ['src/theme/base.css', '.a { filter: drop-shadow(0 1px 2px black); }'],
+        ['src/theme/base.css', '.a { mask-image: linear-gradient(white, transparent); }'],
+        ['src/theme/base.css', '.a { border-image: linear-gradient(red, transparent) 1; }'],
+        ['src/theme/base.css', '.a { color: none; }'],
+        ['src/theme/base.css', '.a { border-color: var(--bf-border) initial; }'],
+        ['src/theme/base.css', '.a { background-color: var(--bf-border) transparent; }'],
       ],
       good: [
         ['src/theme/base.css', '.a { color: var(--bf-text); background: none; border-color: transparent; }'],
@@ -402,6 +483,13 @@ const RULES: { rule: string; check: Check; bad: [file: string, css: string][]; g
         ['src/theme/base.css', '.red { fill: currentColor; content: "red #123456"; white-space: nowrap; }'],
         ['src/theme/theme.css', ":root[data-theme='dark'] { --calendar-color-blue: #7fb2f0; }"],
         ['src/theme/notes.css', '.note-pdf-page { background: #fff; }'],
+        ['src/theme/base.css', '.a { fill: none; stroke: none; }'],
+        ['src/theme/base.css', '.a { border-color: var(--bf-border) transparent; }'],
+        [
+          'src/theme/base.css',
+          '.a { scrollbar-color: color-mix(in srgb, var(--bf-muted) 50%, transparent) transparent; }',
+        ],
+        ['src/theme/base.css', '.a { filter: blur(2px); mask-image: none; }'],
       ],
     },
     {
@@ -543,6 +631,7 @@ const RULES: { rule: string; check: Check; bad: [file: string, css: string][]; g
       good: [
         ['src/theme/base.css', '@media (600px <= width < 1024px) and (pointer: coarse) { .a { gap: 0; } }'],
         ['src/theme/base.css', '@media (width >= 1440px) { .a { gap: 0; } }'],
+        ['src/theme/base.css', '@media (width < 1024px) { .a { gap: 0; } }'],
       ],
     },
     {
@@ -555,12 +644,33 @@ const RULES: { rule: string; check: Check; bad: [file: string, css: string][]; g
         ['src/theme/base.css', '.a { border: solid var(--bf-border); }'],
         ['src/theme/base.css', '.a { border-width: var(--bf-size-focus-ring); }'],
         ['src/theme/calendar.css', '.calendar-entry { border-top: 3px solid var(--bf-border); }'],
+        ['src/theme/base.css', '.a { border-style: solid; }'],
+        ['src/theme/base.css', '.a { border-left-style: dashed; }'],
+        ['src/theme/base.css', '.a { border-style: solid; border-left-width: 1px; }'],
+        ['src/theme/base.css', '.a { border-top-style: solid; border-left: 1px solid var(--bf-border); }'],
+        ['src/theme/base.css', '.a { border-width: var(--app-line); }'],
+        ['src/theme/base.css', '.a { border-width: calc(1px + 2px); }'],
+        ['src/theme/base.css', '.a { border-top-width: inherit; }'],
+        ['src/theme/notes.css', '.x, .note-read blockquote { border-left: 3px solid var(--bf-border); }'],
       ],
       good: [
         ['src/theme/base.css', '.a { border: 1px dashed var(--bf-border); border-top: 0; border-bottom: none; }'],
         ['src/theme/calendar.css', '.calendar-entry { border-left: 3px solid var(--calendar-entry-color); }'],
         ['src/theme/calendar.css', '.calendar-entry-subscribed-event { border-left-width: 4px; }'],
         ['src/theme/notes.css', '.note-read blockquote { border-left: 3px solid var(--bf-border); }'],
+        ['src/theme/notes.css', '.note-read blockquote, .cm-md-quote { border-left: 3px solid var(--bf-border); }'],
+        ['src/theme/base.css', '.a { border-style: solid; border-width: 1px 0; }'],
+        ['src/theme/base.css', '.a { border-left-style: solid; border-width: 1px; }'],
+        [
+          'src/theme/base.css',
+          '.a { border: 1px solid var(--bf-border); border-style: dashed; border-top-style: none; }',
+        ],
+        [
+          'src/theme/calendar.css',
+          '.calendar-entry-subscribed-event { border-left-style: double; border-left-width: 4px; }',
+        ],
+        // The entry's own rule sets the width.
+        ['src/theme/calendar.css', '.calendar-entry-out-of-date { border-left-style: dashed; }'],
       ],
     },
     {
@@ -601,7 +711,7 @@ describe("the app's stylesheets", () => {
     expect(faults).toEqual([]);
   });
 
-  it("given the stylesheets, when their Bifrost variables are read, then each exists in Bifrost's files", () => {
+  it("given the stylesheets, when their variables are read, then Bifrost's exist in its files and the app's in the entry stylesheet", () => {
     // Act
     const unknown = appStylesheets().flatMap(({ file, css }) => unknownTokens(file, css));
 
@@ -634,6 +744,17 @@ describe("the app's code", () => {
     expect(faults).toEqual([]);
   });
 
+  it("given the code, when the Bifrost variables in its texts are read, then each exists in Bifrost's files", () => {
+    // Arrange
+    const files = sources('src').filter((file) => !/\.test\.tsx?$/u.test(file));
+
+    // Act
+    const unknown = files.flatMap((file) => unknownTokensInCode(file, read(file)));
+
+    // Assert
+    expect(unknown).toEqual([]);
+  });
+
   it("given the stylesheets and the code, when read, then the old variables' names are gone", () => {
     // Arrange
     const files = [...appStylesheets().map(({ file }) => file), ...sources('src', 'scripts', 'e2e')].filter(
@@ -645,6 +766,30 @@ describe("the app's code", () => {
 
     // Assert
     expect(faults).toEqual([]);
+  });
+});
+
+// A name left on a list after its file was moved would excuse the next fault in it.
+describe('the pending lists', () => {
+  it('given the stylesheets not moved yet, when read, then each still breaks a rule', () => {
+    // Act
+    const passing = PENDING_FILES.filter(
+      (name) =>
+        !appStylesheets().some(
+          ({ file, css }) => basename(file) === name && RULES.some(({ check }) => check(file, css).length > 0),
+        ),
+    );
+
+    // Assert
+    expect(passing).toEqual([]);
+  });
+
+  it('given the files that may use the old names, when read, then each still does', () => {
+    // Act
+    const passing = PENDING_OLD_NAMES.filter((file) => oldNames(file, read(file)).length === 0);
+
+    // Assert
+    expect(passing).toEqual([]);
   });
 });
 
@@ -681,15 +826,48 @@ describe('the guard', () => {
     expect(faults).toEqual(['a.css: --bf-space-9']);
   });
 
+  it("given a variable of the app's that the entry stylesheet does not set, when the guard reads it, then it is refused", () => {
+    // Act
+    const faults = unknownTokens('a.css', '.a { z-index: var(--app-z-dailog); width: var(--app-rail); }', {
+      '--app-rail': '88px',
+    });
+
+    // Assert
+    expect(faults).toEqual(['a.css: --app-z-dailog']);
+  });
+
+  it('given code that names a variable Bifrost does not have, when the guard reads it, then it is refused', () => {
+    // Arrange
+    const code = [
+      '// var(--bf-comment)',
+      "const a = 'var(--bf-text)';",
+      "const b = 'var(--bf-txet)';",
+      'const c = `1px solid var(--bf-bordr) ${a} var(--bf-muted)`;',
+      // Built from parts, it cannot be checked.
+      'const d = `var(--bf-space-${n})`;',
+    ].join('\n');
+
+    // Act
+    const faults = unknownTokensInCode('a.tsx', code);
+
+    // Assert
+    expect(faults).toEqual(['a.tsx:3: --bf-txet', 'a.tsx:4: --bf-bordr', 'a.tsx:5: --bf-space-']);
+  });
+
   it('given an old variable in a comment or a rule, when the guard reads it, then it is refused', () => {
     // Act
     const faults = oldNames(
       'a.css',
-      '/* --mosaic-text */ .a { color: var(--mosaic-accent); gap: var(--mosaic-text-x); }',
+      '/* --mosaic-text */ .a { color: var(--mosaic-accent); gap: var(--mosaic-text-x); } /* `--mosaic-${name}` */',
     );
 
     // Assert
-    expect(faults).toEqual(['a.css: --mosaic-text', 'a.css: --mosaic-accent']);
+    expect(faults).toEqual([
+      'a.css: --mosaic-text',
+      'a.css: --mosaic-accent',
+      'a.css: --mosaic-text-x',
+      'a.css: --mosaic-',
+    ]);
   });
 
   it('given code that types colors, when the guard reads it, then each is refused with its line', () => {
@@ -712,6 +890,36 @@ describe('the guard', () => {
       'a.tsx:3: `1px solid rgb(0 0 0 / ${',
       'a.tsx:4: "black"',
       "a.tsx:5: 'white'",
+    ]);
+  });
+
+  it('given code that names a color where one is set, when the guard reads it, then each is refused', () => {
+    // Arrange
+    const code = [
+      "const a = <path fill={x === 'gold' ? 'black' : 'white'} />;",
+      "const b = <path stroke={'red'} />;",
+      "const c = <p style={{ border: '1px solid red', outline: `2px solid ${y ?? 'navy'}`, boxShadow: '0 0 1px teal' }} />;",
+      "element.style.color = 'tan';",
+      "const d = <p style={{ 'borderLeft': x && ('1px solid pink') }} />;",
+      // Data and words, not colors that are set.
+      "const e = <option value={x ? 'red' : 'blue'} title=\"black\" />;",
+      "calendar.color = 'blue';",
+      "const f = <p style={{ border: '1px solid var(--bf-border)', background: 'none' }} />;",
+    ].join('\n');
+
+    // Act
+    const faults = typedColors('a.tsx', code);
+
+    // Assert
+    expect(faults).toEqual([
+      "a.tsx:1: 'black'",
+      "a.tsx:1: 'white'",
+      "a.tsx:2: 'red'",
+      "a.tsx:3: '1px solid red'",
+      "a.tsx:3: 'navy'",
+      "a.tsx:3: '0 0 1px teal'",
+      "a.tsx:4: 'tan'",
+      "a.tsx:5: '1px solid pink'",
     ]);
   });
 });

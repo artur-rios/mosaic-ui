@@ -101,29 +101,65 @@ function classesIn(source: string): string[] {
   ].filter((name) => name !== '');
 }
 
-/** The classes a stylesheet's selectors name. */
+/** The selector without its `:has(…)` and `:not(…)`, whatever they hold: they say where a rule holds, not what it draws. */
+function withoutConditions(selector: string): string {
+  const start = /:(?:has|not)\(/iu.exec(selector);
+  if (start === null) {
+    return selector;
+  }
+  let end = start.index + start[0].length;
+  for (let depth = 1; depth > 0 && end < selector.length; end += 1) {
+    depth += selector[end] === '(' ? 1 : selector[end] === ')' ? -1 : 0;
+  }
+  return withoutConditions(selector.slice(0, start.index) + selector.slice(end));
+}
+
+/** The classes a stylesheet's selectors draw. */
 function classesStyled(css: string): string[] {
   return parseCss(css).flatMap(({ selector }) =>
-    // An attribute's value may hold a dot.
-    [...selector.replaceAll(/\[[^\]]*\]/gu, '').matchAll(/\.([a-z_][\w-]*)/giu)].map(([, name]) => name ?? ''),
+    // An attribute's value may hold a dot or a parenthesis.
+    [...withoutConditions(selector.replaceAll(/\[[^\]]*\]/gu, '')).matchAll(/\.([a-z_][\w-]*)/giu)].map(
+      ([, name]) => name ?? '',
+    ),
   );
+}
+
+/** The classes with a rule in one of the app's stylesheets. */
+function classesWithRule(): Set<string> {
+  return new Set(appStylesheets().flatMap(({ css }) => classesStyled(css)));
+}
+
+/** The classes the app's components name, each with the files that name it. */
+function classesNamed(): Map<string, string[]> {
+  const named = new Map<string, string[]>();
+  for (const file of readdirSync(SRC, { recursive: true, encoding: 'utf8' }).sort()) {
+    if (file.endsWith('.tsx') && !file.endsWith('.test.tsx')) {
+      for (const name of classesIn(readFileSync(join(SRC, file), 'utf8'))) {
+        named.set(name, [...(named.get(name) ?? []), file]);
+      }
+    }
+  }
+  return named;
+}
+
+/** The names of the list that need no excuse: no component names them any more, or they have a rule. */
+function staleExcuses(
+  excused: readonly string[],
+  named: { has: (name: string) => boolean },
+  styled: ReadonlySet<string>,
+): string[] {
+  return excused.filter((name) => !named.has(name) || styled.has(name));
 }
 
 describe("the app's classes", () => {
   it('given the components, when their classes are read, then each has a rule or a reason to have none', () => {
     // Arrange
-    const styled = new Set(appStylesheets().flatMap(({ css }) => classesStyled(css)));
-    const files = readdirSync(SRC, { recursive: true, encoding: 'utf8' }).filter(
-      (file) => file.endsWith('.tsx') && !file.endsWith('.test.tsx'),
-    );
+    const styled = classesWithRule();
 
     // Act
-    const unstyled = files
-      .flatMap((file) => classesIn(readFileSync(join(SRC, file), 'utf8')).map((name) => `${name} (${file})`))
-      .filter((found) => {
-        const name = found.slice(0, found.indexOf(' '));
-        return !styled.has(name) && !Object.hasOwn(UNSTYLED, name);
-      });
+    const unstyled = [...classesNamed()]
+      .filter(([name]) => !styled.has(name) && !Object.hasOwn(UNSTYLED, name))
+      .map(([name, files]) => `${name} (${files.join(', ')})`);
 
     // Assert
     expect(unstyled.sort()).toEqual([]);
@@ -132,7 +168,9 @@ describe("the app's classes", () => {
   it('given a component and a stylesheet, when their classes are read, then each name is found once and whole', () => {
     // Arrange
     const component = '<p className="a b-c"><i className="a  d" /><b className={`e`} /></p>';
-    const stylesheet = "/* .no */ .a > .b-c:not(.d), p[data-x='.no'] { gap: 0.5rem; } @media print { .f { gap: 0; } }";
+    // `d`, `e`, `g` and `h` only say where a rule holds: a class named in `:not()` or `:has()` alone is not styled.
+    const stylesheet =
+      "/* .no */ .a > .b-c:not(.d), p[data-x='.no']:has(> :is(.e, .g:not(.h))) .i { gap: 0; } @media print { .f { gap: 0; } }";
 
     // Act
     const named = classesIn(component);
@@ -140,6 +178,22 @@ describe("the app's classes", () => {
 
     // Assert
     expect(named).toEqual(['a', 'b-c', 'd']);
-    expect(styled).toEqual(['a', 'b-c', 'd', 'f']);
+    expect(styled).toEqual(['a', 'b-c', 'i', 'f']);
+  });
+
+  it('given the classes with no rule, when read, then each is still named by a component and still has none', () => {
+    // Act
+    const stale = staleExcuses(Object.keys(UNSTYLED), classesNamed(), classesWithRule());
+
+    // Assert
+    expect(stale).toEqual([]);
+  });
+
+  it('given a class that gained a rule and one no component names, when the list is read, then both are stale', () => {
+    // Act
+    const stale = staleExcuses(['a', 'b', 'c'], new Set(['a', 'b']), new Set(['b']));
+
+    // Assert
+    expect(stale).toEqual(['b', 'c']);
   });
 });
