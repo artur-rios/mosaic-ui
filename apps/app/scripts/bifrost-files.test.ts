@@ -1,0 +1,37 @@
+// @vitest-environment node
+import { existsSync } from 'node:fs';
+
+import { describe, expect, it } from 'vitest';
+
+import { bifrostFile, bifrostFonts } from './bifrost-files';
+
+// The files of Bifrost, the design system the app's look is built on, as npm installed them.
+
+describe('bifrostFile', () => {
+  it("given Bifrost's package, when its three stylesheets are resolved, then each exists", () => {
+    // Act
+    const files = [bifrostFile('bifrost.css'), bifrostFile('fonts.css'), bifrostFile('accent-mosaic.css')];
+
+    // Assert
+    expect(files.map((file) => existsSync(file))).toEqual([true, true, true]);
+  });
+});
+
+describe('bifrostFonts', () => {
+  it('given its fonts, when listed, then there are five Geist and two JetBrains Mono files', () => {
+    // Act
+    const fonts = bifrostFonts();
+
+    // Assert
+    expect(fonts.map(({ name }) => name)).toEqual([
+      'Geist-Bold.woff2',
+      'Geist-ExtraBold.woff2',
+      'Geist-Medium.woff2',
+      'Geist-Regular.woff2',
+      'Geist-SemiBold.woff2',
+      'JetBrainsMono-Medium.woff2',
+      'JetBrainsMono-Regular.woff2',
+    ]);
+    expect(fonts.every(({ path }) => existsSync(path))).toBe(true);
+  });
+});
