@@ -78,7 +78,7 @@ export function PairDeviceScreen({ store }: { store: StoreApi<PairDeviceState> }
   }
 
   return (
-    <section aria-labelledby="pair-device-heading">
+    <section className="screen-steps screen-card" aria-labelledby="pair-device-heading">
       <h1 id="pair-device-heading">Pair this device</h1>
       {status.state === 'entering' ? (
         <EnterCode
@@ -88,7 +88,11 @@ export function PairDeviceScreen({ store }: { store: StoreApi<PairDeviceState> }
           }}
         />
       ) : null}
-      {status.state === 'requesting' ? <p role="status">Asking to pair…</p> : null}
+      {status.state === 'requesting' ? (
+        <p role="status" className="state-note">
+          Asking to pair…
+        </p>
+      ) : null}
       {status.state === 'waiting' ? (
         <section aria-label="Waiting for approval">
           <p role="status" aria-live="polite">

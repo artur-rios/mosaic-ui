@@ -186,4 +186,22 @@ describe('RecoverVaultScreen', () => {
     // Assert
     expect(router.state.location.pathname).toBe(UNLOCK_VAULT_PATH);
   });
+
+  it('given the screen, when shown, then it is a card with its steps in one rhythm', () => {
+    // Act
+    show({ state: 'entering', problem: null });
+
+    // Assert
+    expect([...(screen.getByRole('heading', { level: 1 }).closest('section')?.classList ?? [])]).toEqual(
+      expect.arrayContaining(['screen-steps', 'screen-card']),
+    );
+  });
+
+  it('given the warning about losing the vault, when shown, then it is a banner', () => {
+    // Act
+    show({ state: 'entering', problem: null });
+
+    // Assert
+    expect([...(screen.getByText(WARNING).closest('p')?.classList ?? [])]).toContain('vault-warning');
+  });
 });

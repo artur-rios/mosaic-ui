@@ -305,7 +305,7 @@ function Confirm({
         <button type="button" onClick={onCancel} disabled={removing}>
           Cancel
         </button>
-        <button type="button" onClick={onConfirm} disabled={removing}>
+        <button type="button" className="button-danger" onClick={onConfirm} disabled={removing}>
           {removing ? 'Removing…' : 'Remove the device'}
         </button>
       </div>
@@ -372,7 +372,7 @@ function DeviceItem({
         Changes by this device
       </HistoryButton>
       {removable ? (
-        <button type="button" onClick={onRemove}>
+        <button type="button" className="button-quiet" onClick={onRemove}>
           Remove
         </button>
       ) : null}
@@ -413,9 +413,13 @@ export function DevicesScreen({
   }, [load]);
 
   return (
-    <section aria-labelledby="devices-heading">
+    <section className="screen-steps" aria-labelledby="devices-heading">
       <h1 id="devices-heading">Devices</h1>
-      {status.state === 'loading' ? <p role="status">Loading the devices…</p> : null}
+      {status.state === 'loading' ? (
+        <p role="status" className="state-note">
+          Loading the devices…
+        </p>
+      ) : null}
       {status.state === 'failed' ? (
         <>
           <p role="alert">{describeProblem(status.problem)}</p>

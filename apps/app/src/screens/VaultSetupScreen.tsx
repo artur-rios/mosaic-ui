@@ -176,7 +176,7 @@ export function VaultSetupScreen({ store }: { store: StoreApi<VaultSetupState> }
   }
 
   return (
-    <section aria-labelledby="vault-setup-heading">
+    <section className="screen-steps screen-card" aria-labelledby="vault-setup-heading">
       <h1 id="vault-setup-heading">{status.state === 'created' ? 'Your vault is ready' : 'Create your vault'}</h1>
       {status.state === 'choosing' || status.state === 'preparing' ? (
         <ChoosePassphrase

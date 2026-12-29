@@ -32,7 +32,7 @@ export function ResetPasswordScreen({ store }: ResetPasswordScreenProps) {
   }, [openLink, token]);
 
   return (
-    <section className="reset-password">
+    <section className="screen-steps reset-password">
       <h1>Reset your password</h1>
       {reset.state === 'no-server' ? <p role="alert">{NO_SERVER_TO_RESET}</p> : null}
       {reset.state === 'link-unusable' ? (

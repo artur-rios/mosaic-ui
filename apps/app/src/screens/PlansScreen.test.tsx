@@ -299,6 +299,7 @@ describe('PlansScreen', () => {
 
       // Assert
       expect(screen.getByText(/Your plan: Sync Plus, yearly/u)).toBeTruthy();
+      expect([...screen.getByText(/Your plan: Sync Plus, yearly/u).classList]).toEqual(['card', 'plan-current']);
       expect(screen.queryByRole('button', { name: /^Subscribe to / })).toBeNull();
       expect(screen.queryByText(/needs a plan/u)).toBeNull();
     });
@@ -321,6 +322,18 @@ describe('PlansScreen', () => {
       expect(screen.queryByText(/Renews/u)).toBeNull();
       expect(screen.queryByRole('button', { name: /^Subscribe to / })).toBeNull();
       expect(screen.queryByRole('button', { name: /billing/iu })).toBeNull();
+    });
+
+    it('given the plans to subscribe to, when shown, then each is a card with its periods', () => {
+      // Act
+      showWith(billingOf({}));
+
+      // Assert
+      const cards = new Set(
+        screen.getAllByRole('button', { name: /^Subscribe to / }).map((button) => button.closest('li')),
+      );
+      expect(cards.size).toBe(3);
+      expect([...cards].map((card) => card?.className)).toEqual(['card', 'card', 'card']);
     });
 
     it('given a checkout starting, when shown, then the Subscribe buttons wait', () => {
@@ -754,5 +767,25 @@ describe('PlansScreen', () => {
       // Assert
       expect(screen.getByRole('alert').textContent).toBe(text);
     });
+  });
+
+  it('given nothing to show yet, when it says "Loading the plans…", then it is a state line', () => {
+    // Act
+    show({ state: 'loading' });
+
+    // Assert
+    const line = screen.getByRole('status');
+    expect(line.textContent).toBe('Loading the plans…');
+    expect([...line.classList]).toContain('state-note');
+  });
+
+  it('given the screen, when shown, then its steps have one rhythm', () => {
+    // Act
+    show({ state: 'loading' });
+
+    // Assert
+    expect([...(screen.getByRole('heading', { level: 1 }).closest('section')?.classList ?? [])]).toContain(
+      'screen-steps',
+    );
   });
 });

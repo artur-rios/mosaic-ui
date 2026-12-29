@@ -429,4 +429,44 @@ describe('DevicesScreen', () => {
     );
     expect(load).toHaveBeenCalledTimes(2);
   });
+
+  it('given nothing to show yet, when it says "Loading the devices…", then it is a state line', () => {
+    // Act
+    show({ state: 'loading' });
+
+    // Assert
+    const line = screen.getByRole('status');
+    expect(line.textContent).toBe('Loading the devices…');
+    expect([...line.classList]).toContain('state-note');
+  });
+
+  it('given the screen, when shown, then its steps have one rhythm', () => {
+    // Act
+    show({ state: 'loading' });
+
+    // Assert
+    expect([...(screen.getByRole('heading', { level: 1 }).closest('section')?.classList ?? [])]).toContain(
+      'screen-steps',
+    );
+  });
+
+  it('given the devices screen, when removing the device is offered, then it carries the destructive look', () => {
+    // Arrange
+    show(listed({ confirming: PHONE }));
+
+    // Act
+    const dialog = within(screen.getByRole('alertdialog', { name: 'Remove Phone?' }));
+
+    // Assert
+    expect([...dialog.getByRole('button', { name: 'Remove the device' }).classList]).toContain('button-danger');
+    expect([...dialog.getByRole('button', { name: 'Cancel' }).classList]).not.toContain('button-danger');
+  });
+
+  it('given the devices, when shown, then Remove on a row is a quiet button', () => {
+    // Act
+    show(listed());
+
+    // Assert
+    expect([...item('Phone').getByRole('button', { name: 'Remove' }).classList]).toEqual(['button-quiet']);
+  });
 });

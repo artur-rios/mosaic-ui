@@ -13,15 +13,7 @@ import { appStylesheets, appVariables, tokens } from './testing/tokens';
 // said at the rule.
 
 /** The stylesheets not moved to Bifrost yet: no rule reads them but the one on the variables' names. */
-const PENDING_FILES: string[] = [
-  'account.css',
-  'notes.css',
-  'lists.css',
-  'projects.css',
-  'grids.css',
-  'calendar.css',
-  'pages.css',
-];
+const PENDING_FILES: string[] = ['notes.css', 'lists.css', 'projects.css', 'grids.css', 'calendar.css', 'pages.css'];
 
 /** The files that still use the old variables' names, by path under `apps/app`. */
 const PENDING_OLD_NAMES: string[] = [];

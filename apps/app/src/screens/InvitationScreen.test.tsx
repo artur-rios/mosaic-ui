@@ -213,4 +213,24 @@ describe('InvitationScreen: registering with Google (UC-03)', () => {
       returnTo: '/invitation?code=ABCD-EFGH-IJKL',
     });
   });
+
+  it('given nothing to show yet, when it says "Checking your invitation…", then it is a state line', () => {
+    // Act
+    show({ state: 'checking' });
+
+    // Assert
+    const line = screen.getByRole('status');
+    expect(line.textContent).toBe('Checking your invitation…');
+    expect([...line.classList]).toContain('state-note');
+  });
+
+  it('given the screen, when shown, then it is a card with its steps in one rhythm', () => {
+    // Act
+    show({ state: 'invitation-unusable' });
+
+    // Assert
+    expect([...(screen.getByRole('heading', { level: 1 }).closest('section')?.classList ?? [])]).toEqual(
+      expect.arrayContaining(['screen-steps', 'invitation']),
+    );
+  });
 });

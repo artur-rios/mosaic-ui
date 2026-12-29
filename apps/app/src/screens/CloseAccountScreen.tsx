@@ -71,7 +71,7 @@ function Confirmation({ onConfirm, onCancel }: { onConfirm: () => void; onCancel
         <button type="button" onClick={onCancel}>
           Cancel
         </button>
-        <button type="button" onClick={onConfirm}>
+        <button type="button" className="button-danger" onClick={onConfirm}>
           Close the account
         </button>
       </div>
@@ -100,7 +100,7 @@ export function CloseAccountScreen({ store }: { store: StoreApi<CloseAccountStat
   const problem = status.state === 'idle' || status.state === 'challenge' ? status.problem : null;
 
   return (
-    <section aria-labelledby="close-account-heading">
+    <section className="screen-steps" aria-labelledby="close-account-heading">
       <h1 id="close-account-heading">Close the account</h1>
       <Explanation />
       {problem === null ? null : <p role="alert">{describeProblem(problem)}</p>}
@@ -129,7 +129,7 @@ export function CloseAccountScreen({ store }: { store: StoreApi<CloseAccountStat
             error={undefined}
             onChange={setCode}
           />
-          <button type="submit" disabled={code.trim() === ''}>
+          <button type="submit" className="button-danger" disabled={code.trim() === ''}>
             Close the account
           </button>
         </form>

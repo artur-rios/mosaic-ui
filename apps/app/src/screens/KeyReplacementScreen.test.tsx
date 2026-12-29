@@ -149,4 +149,34 @@ describe('KeyReplacementScreen (UC-59)', () => {
     // Assert
     expect(screen.getByRole('status').textContent).not.toContain('account password');
   });
+
+  it('given nothing to show yet, when it says "Reading the keys due…", then it is a state line', () => {
+    // Act
+    show({ state: 'idle' });
+
+    // Assert
+    const line = screen.getByRole('status');
+    expect(line.textContent).toBe('Reading the keys due…');
+    expect([...line.classList]).toContain('state-note');
+  });
+
+  it('given nothing to show, when it says "No keys are due to be replaced.", then it is a state line', () => {
+    // Act
+    show({ state: 'none' });
+
+    // Assert
+    const line = screen.getByText('No keys are due to be replaced.');
+    expect(line.textContent).toBe('No keys are due to be replaced.');
+    expect([...line.classList]).toContain('state-note');
+  });
+
+  it('given the screen, when shown, then its steps have one rhythm', () => {
+    // Act
+    show({ state: 'none' });
+
+    // Assert
+    expect([...(screen.getByRole('heading', { level: 1 }).closest('section')?.classList ?? [])]).toContain(
+      'screen-steps',
+    );
+  });
 });

@@ -66,4 +66,14 @@ describe('GoogleCallbackScreen', () => {
     // Assert
     expect(await screen.findByRole('heading', { name: 'Vault setup' })).toBeTruthy();
   });
+
+  it('given the screen, when shown, then it is a card with its steps in one rhythm', () => {
+    // Act
+    show({ state: 'signing-in' });
+
+    // Assert
+    expect([...(screen.getByRole('heading', { level: 1 }).closest('section')?.classList ?? [])]).toEqual(
+      expect.arrayContaining(['screen-steps', 'google-callback']),
+    );
+  });
 });

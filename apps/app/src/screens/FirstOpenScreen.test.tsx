@@ -283,4 +283,37 @@ describe('FirstOpenScreen, Dropbox (UC-57)', () => {
     // Assert
     expect((await screen.findByRole('alert')).textContent).toBe(new DropboxPortTakenError().message);
   });
+
+  it('given the browser, when keeping the data on this device is chosen, then its warning looks like one and not like an error', async () => {
+    // Arrange
+    const { user } = show();
+
+    // Act
+    await user.click(screen.getByRole('radio', { name: 'On this device only' }));
+
+    // Assert
+    expect([...screen.getByRole('alert').classList]).toContain('vault-warning');
+  });
+
+  it('given the question, when shown, then it is a card with its steps in one rhythm', () => {
+    // Act
+    show();
+
+    // Assert
+    expect([...screen.getByRole('form').classList]).toEqual(expect.arrayContaining(['screen-steps', 'screen-card']));
+  });
+
+  it('given the answer kept, when it says "Opening Mosaic…", then it is a state line', async () => {
+    // Arrange
+    const { user } = show();
+
+    // Act
+    await user.click(screen.getByRole('radio', { name: 'On this device only' }));
+    await user.click(screen.getByRole('button', { name: 'Keep it in this browser' }));
+
+    // Assert
+    const line = await screen.findByRole('status');
+    expect(line.textContent).toBe('Opening Mosaic…');
+    expect([...line.classList]).toContain('state-note');
+  });
 });

@@ -124,10 +124,10 @@ export function InvitationScreen({ store, google }: InvitationScreenProps) {
   }
 
   return (
-    <section className="invitation">
+    <section className="screen-steps invitation">
       <h1>You are invited to Mosaic</h1>
       {status.state === 'checking' ? (
-        <p role="status" aria-live="polite">
+        <p role="status" aria-live="polite" className="state-note">
           Checking your invitation…
         </p>
       ) : null}

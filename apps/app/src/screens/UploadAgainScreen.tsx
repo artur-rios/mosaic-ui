@@ -179,7 +179,11 @@ export function UploadAgainScreen({ store }: { store: StoreApi<UploadAgainState>
   switch (status.state) {
     case 'idle':
     case 'checking':
-      body = <p role="status">Checking the vault on the server…</p>;
+      body = (
+        <p role="status" className="state-note">
+          Checking the vault on the server…
+        </p>
+      );
       break;
     case 'unable':
       body = <Problem problem={status.problem} />;
@@ -237,7 +241,7 @@ export function UploadAgainScreen({ store }: { store: StoreApi<UploadAgainState>
   }
 
   return (
-    <section aria-labelledby="upload-again-heading">
+    <section className="screen-steps" aria-labelledby="upload-again-heading">
       <h1 id="upload-again-heading">Upload the vault again</h1>
       {body}
     </section>

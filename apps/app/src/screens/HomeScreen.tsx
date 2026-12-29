@@ -79,7 +79,7 @@ export function DeviceStatus({ version, store }: HomeScreenProps) {
  */
 export function HomeScreen({ version, store }: HomeScreenProps) {
   return (
-    <section className="home">
+    <section className="screen-steps home">
       <h1>Mosaic</h1>
       <DeviceStatus version={version} store={store} />
     </section>
