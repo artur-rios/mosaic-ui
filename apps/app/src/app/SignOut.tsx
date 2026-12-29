@@ -5,6 +5,7 @@ import type { StoreApi } from 'zustand/vanilla';
 
 import { SIGN_IN_PATH } from '../screens/paths';
 import type { SignOutState } from '../stores/sign-out-store';
+import { SignOutIcon } from './ShellIcons';
 
 /** UC-06 step 1: the header's way out of a signed-in device. */
 export function SignOutButton({ store }: { store: StoreApi<SignOutState> }) {
@@ -14,13 +15,14 @@ export function SignOutButton({ store }: { store: StoreApi<SignOutState> }) {
   return (
     <button
       type="button"
-      className="shell-sign-in"
+      className="shell-sign-in shell-sign-out"
       disabled={status.state === 'signing-out'}
       onClick={() => {
         void start();
       }}
     >
-      Sign out
+      <SignOutIcon />
+      <span className="shell-link-label">Sign out</span>
     </button>
   );
 }
