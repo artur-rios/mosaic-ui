@@ -221,10 +221,12 @@ const OLD_NAME = /--mosaic-[\w-]*/gu;
 /** The old variables' names in a text, comments included. */
 const oldNames: Check = (file, text) => [...new Set(text.match(OLD_NAME))].map((name) => `${file}: ${name}`);
 
+/** Bifrost's variables, read once: the check below asks for each text of the app's code. */
+const BIFROST = tokens('light');
+
 /** The `--bf-*` names in a text that Bifrost does not have: one built from parts is among them. */
 function notBifrosts(text: string): string[] {
-  const known = tokens('light');
-  return (text.match(/(?<![\w-])--bf-[\w-]*/gu) ?? []).filter((name) => !Object.hasOwn(known, name));
+  return (text.match(/(?<![\w-])--bf-[\w-]*/gu) ?? []).filter((name) => !Object.hasOwn(BIFROST, name));
 }
 
 /**
@@ -437,7 +439,7 @@ const typesBorder = each((declaration) => {
 /** Bifrost's sizes that say how wide or high a thing is, in pixels. */
 const MEASURES = ['control', 'control-small', 'row', 'nav-item', 'sidebar', 'list-max', 'reading-max', 'form-max']
   .concat(['dialog-max', 'min-target'])
-  .map((name) => tokens('light')[`--bf-size-${name}`]);
+  .map((name) => BIFROST[`--bf-size-${name}`]);
 
 const typesMeasure = each(
   ({ property, value }) =>
