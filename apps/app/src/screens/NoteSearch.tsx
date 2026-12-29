@@ -118,7 +118,11 @@ export function NoteSearch({
   if (problem !== null && results === null) {
     found = <p role="alert">The search cannot read the vault right now.</p>;
   } else if (results === null) {
-    found = searching ? <p role="status">Searching…</p> : null;
+    found = searching ? (
+      <p role="status" className="state-note">
+        Searching…
+      </p>
+    ) : null;
   } else {
     found = <p role="status">{describeFound(total, results.length)}</p>;
   }
@@ -162,7 +166,7 @@ export function NoteSearch({
           </select>
         </label>
         {active ? (
-          <button type="button" onClick={clear}>
+          <button type="button" className="button-quiet button-small" onClick={clear}>
             Clear search
           </button>
         ) : null}

@@ -133,7 +133,7 @@ describe('the controls', () => {
 
   it.each([
     ['notes.css', '.search-result', '0'],
-    ['notes.css', '.notes-file button', 'var(--bf-radius-field)'],
+    ['notes.css', '.notes-file-name', 'var(--bf-radius-field)'],
     ['notes.css', '.notes-backlink-context', 'var(--bf-radius-field)'],
     ['projects.css', '.task-card-open', 'var(--bf-radius-field)'],
     ['projects.css', '.task-card-link', 'var(--bf-radius-field)'],
@@ -158,11 +158,12 @@ describe('the controls', () => {
     const actions = parseCss(css).filter(({ selector }) => selector === '.notes-tree .notes-entry-actions button');
 
     // Assert
-    // The name's rule, `.notes-file button`, reaches the actions too.
-    expect(actions.flatMap(({ declarations }) => declarations)).toContainEqual([
+    // The name's rule does not reach the actions, whose own leaves them the base's corners.
+    expect(actions).not.toHaveLength(0);
+    expect(actions.flatMap(({ declarations }) => declarations).map(([property]) => property)).not.toContain(
       'border-radius',
-      'var(--app-radius-control)',
-    ]);
+    );
+    expect(parseCss(css).filter(({ selector }) => selector.includes('.notes-file button'))).toEqual([]);
   });
 
   it("given a calendar's event, when drawn, then it keeps its duration's height and not a control's", () => {

@@ -6,6 +6,24 @@
   min-height: 0;
 }
 
+/* Its interface takes the app's accent and font, at its edges only: what is primary, and what is selected, in a tone
+   that shows on its dark panels too. Its canvas,
+   its panels, the colors a drawing is made in and its hand-drawn fonts stay its own. Its dark theme sets the same
+   variables under two classes, so both forms of its root are named. */
+.drawing-canvas .excalidraw,
+.drawing-canvas .excalidraw.theme--dark {
+  --color-primary: var(--bf-accent);
+  --color-primary-darker: var(--app-accent-hover);
+  --color-primary-darkest: var(--app-accent-hover);
+  --color-primary-hover: var(--app-accent-hover);
+  --color-primary-light: var(--bf-accent-tint);
+  --color-brand-hover: var(--app-accent-hover);
+  --color-brand-active: var(--app-accent-hover);
+  --color-surface-primary-container: color-mix(in srgb, var(--bf-accent) 30%, var(--bf-background));
+  --color-on-primary-container: var(--bf-text);
+  --ui-font: var(--bf-font-sans);
+}
+
 .drawing-canvas .default-sidebar-trigger,
 .drawing-canvas .library-menu-browse-button,
 .drawing-canvas .help-icon,

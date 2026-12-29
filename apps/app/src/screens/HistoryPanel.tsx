@@ -304,6 +304,7 @@ function ConfirmDelete({
         </button>
         <button
           type="button"
+          className="button-danger"
           onClick={() =>
             void confirmDelete(
               holds === null || deletion === null

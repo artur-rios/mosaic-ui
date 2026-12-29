@@ -186,6 +186,8 @@ describe('the history panel', () => {
     // Act
     shown(store);
     const dialog = screen.getByRole('alertdialog', { name: 'Undoing this change deletes the project “Home”' });
+    expect([...within(dialog).getByRole('button', { name: 'Delete' }).classList]).toContain('button-danger');
+    expect([...within(dialog).getByRole('button', { name: 'Cancel' }).classList]).not.toContain('button-danger');
     await userEvent.click(within(dialog).getByRole('radio', { name: 'Delete them with it' }));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
 

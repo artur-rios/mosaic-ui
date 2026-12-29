@@ -174,6 +174,7 @@ export function DrawingScreen({
           {problem === null && status === 'ready' ? (
             <button
               type="button"
+              className="button-danger"
               aria-label="Delete the drawing"
               title="Move this drawing to the Trash"
               onClick={() => {
@@ -240,6 +241,7 @@ export function DrawingScreen({
                 )}
                 <button
                   type="button"
+                  className="button-quiet"
                   title="Move this copy to the Trash"
                   onClick={() => {
                     void deleteCopy(copy.path);

@@ -351,7 +351,8 @@
 }
 
 /* The screens that need the panel's whole width. */
-.shell-main:has(.calendar) {
+.shell-main:has(.calendar),
+.shell-main:has(.notes) {
   max-width: none;
 }
 

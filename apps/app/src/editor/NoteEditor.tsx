@@ -192,6 +192,7 @@ function FormattingToolbar({ onRun, controls }: { onRun: (action: FormattingActi
             buttons.current[index] = button;
           }}
           type="button"
+          className="button-quiet button-small"
           tabIndex={index === current ? 0 : -1}
           title={
             action.shortcut === undefined ? action.label : `${action.label} (${action.shortcut.replace('Mod', 'Ctrl')})`

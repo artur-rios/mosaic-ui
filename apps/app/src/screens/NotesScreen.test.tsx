@@ -107,7 +107,7 @@ describe('NotesScreen', () => {
     show();
 
     // Assert
-    expect(await screen.findByText('The vault holds no notes yet.')).toBeTruthy();
+    expect([...(await screen.findByText('The vault holds no notes yet.')).classList]).toContain('state-note');
   });
 
   it('given the file tree, when a note is created in a folder from it, then the note opens for writing and is in the folder (main flow)', async () => {
@@ -607,5 +607,61 @@ describe('NotesScreen organizing the vault (UC-20)', () => {
     // Assert
     expect(screen.queryByRole('form', { name: 'Rename' })).toBeNull();
     expect((await vault.list()).map((entry) => entry.path)).toEqual(['Idea.md']);
+  });
+});
+
+describe('the look of the notes', () => {
+  it('given the tree, when shown, then what each row does is a small quiet button, its Delete too, and New note is the main action', async () => {
+    // Arrange
+    await file('Projects/Idea.md', '');
+
+    // Act
+    show();
+    await within(tree()).findByRole('button', { name: 'Idea' });
+
+    // Assert
+    for (const name of ['New note in Projects', 'Rename Projects', 'Pin Projects/Idea.md', 'Delete Projects/Idea.md']) {
+      const classes = [...within(tree()).getByRole('button', { name }).classList];
+      expect(classes).toEqual(expect.arrayContaining(['button-quiet', 'button-small']));
+      expect(classes).not.toContain('button-danger');
+    }
+    expect([...document.querySelectorAll('.button-primary')].map((button) => button.textContent)).toEqual(['New note']);
+  });
+
+  it.each([
+    ['New note', 'New note'],
+    ['New drawing', 'New drawing'],
+    ['New folder', 'New folder'],
+    ['Rename Idea.md', 'Rename'],
+    ['Move Idea.md', 'Move'],
+  ])('given the form %s opens, when shown, then its own button is the one main action', async (action, name) => {
+    // Arrange
+    await file('Idea.md', '');
+    await file('Projects/Other.md', '');
+    const { user } = show();
+
+    // Act
+    await user.click(await within(tree()).findByRole('button', { name: action }));
+
+    // Assert
+    expect(screen.getByRole('form', { name })).toBeTruthy();
+    expect(document.querySelectorAll('.button-primary')).toHaveLength(0);
+    expect(document.querySelectorAll("button[type='submit']")).toHaveLength(1);
+  });
+
+  it('given the open note, when shown, then its Delete, which asks nothing, is destructive, and the toolbar is of small quiet buttons', async () => {
+    // Arrange
+    await file('Idea.md', '');
+    await notes.setWritingSettings({ mode: 'edit', toolbar: true });
+    const { user } = show();
+
+    // Act
+    await user.click(await within(tree()).findByRole('button', { name: 'Idea' }));
+    const bold = await screen.findByRole('button', { name: 'Bold' });
+
+    // Assert
+    expect([...screen.getByRole('button', { name: 'Delete' }).classList]).toContain('button-danger');
+    expect([...screen.getByRole('button', { name: 'Read' }).classList]).toEqual([]);
+    expect([...bold.classList]).toEqual(['button-quiet', 'button-small']);
   });
 });

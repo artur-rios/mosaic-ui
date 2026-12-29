@@ -100,6 +100,9 @@ describe('NotesScreen with conflict copies (UC-16)', () => {
     await user.click(await screen.findByRole('button', { name: 'Open side by side' }));
     const copy = await screen.findByRole('region', { name: 'Plan (conflict copy from Phone, 2026-12-05)' });
 
+    // Assert: it is destructive, and nothing is asked.
+    expect([...within(copy).getByRole('button', { name: 'Delete the copy' }).classList]).toContain('button-danger');
+
     // Act
     await user.click(within(copy).getByRole('button', { name: 'Delete the copy' }));
 
