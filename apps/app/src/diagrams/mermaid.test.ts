@@ -1,6 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import {
+  DIAGRAM_COLORS as CORE_COLORS,
+  renderMermaid as coreRenderMermaid,
+  renderMermaidImage as coreRenderMermaidImage,
+  type DiagramColors,
+  type DiagramPalette,
+} from '@mosaic/core/diagrams';
 import { describe, expect, it } from 'vitest';
 
 import { DIAGRAM_COLORS, renderMermaid, renderMermaidImage } from './mermaid';
@@ -166,6 +173,85 @@ describe('renderMermaid colors (UC-25 AF-02, FR-DG-03)', () => {
     expect(dark).not.toBe(light);
     expect(dark.svg).toContain(`--pele-fg:${DIAGRAM_COLORS.dark.fg};`);
     expect(light.svg).toContain(`--pele-fg:${DIAGRAM_COLORS.light.fg};`);
+  });
+});
+
+/** A palette that is neither the core's nor the app's: every role the one color, with its own background. */
+function palette(color: string, background: string): DiagramPalette {
+  const colors: DiagramColors = {
+    bg: background,
+    fg: color,
+    muted: color,
+    line: color,
+    surface: color,
+    'surface-alt': color,
+    border: color,
+    accent: color,
+  };
+  return { light: colors, dark: colors };
+}
+
+describe("the core's colors, and another palette in their place", () => {
+  it("given the core's default colors, when read, then they are the released ones, which the CLI exports with", () => {
+    // Assert
+    expect(CORE_COLORS).toEqual({
+      light: {
+        bg: '#ffffff',
+        fg: '#1f2a44',
+        muted: '#5b6478',
+        line: '#1f2a44',
+        surface: '#f5f1e8',
+        'surface-alt': '#d9d2c3',
+        border: '#5b6478',
+        accent: '#2f7f77',
+      },
+      dark: {
+        bg: '#1f2a44',
+        fg: '#f5f1e8',
+        muted: '#aab1c2',
+        line: '#f5f1e8',
+        surface: '#141a2a',
+        'surface-alt': '#33405f',
+        border: '#aab1c2',
+        accent: '#6cc9bf',
+      },
+    });
+  });
+
+  it('given a palette of its own, when the core draws, then the SVG carries that palette and its image is filled with its background', () => {
+    // Arrange
+    const own = palette('#112233', '#445566');
+
+    // Act
+    const diagram = coreRenderMermaid(FLOWCHART, 'light', own);
+    const image = coreRenderMermaidImage(FLOWCHART, 'light', own);
+
+    // Assert
+    const svg = 'svg' in diagram ? diagram.svg : '';
+    const outer = svg.slice(0, svg.indexOf('>'));
+    for (const [name, value] of Object.entries(own.light)) {
+      expect(outer).toContain(`--pele-${name}:${value};`);
+    }
+    expect('svg' in image ? image.svg : '').toContain('<rect width="100%" height="100%" fill="#445566"/>');
+  });
+
+  it('given the same text drawn with two palettes, when each is drawn again, then each keeps its own colors', () => {
+    // Arrange
+    const text = `${FLOWCHART}\n  C --> D[Palettes]`;
+    const one = palette('#111111', '#aaaaaa');
+    const other = palette('#222222', '#bbbbbb');
+    const first = coreRenderMermaid(text, 'light', one);
+    const second = coreRenderMermaid(text, 'light', other);
+
+    // Act
+    const firstAgain = coreRenderMermaid(text, 'light', one);
+    const secondAgain = coreRenderMermaid(text, 'light', other);
+
+    // Assert
+    expect(firstAgain).toBe(first);
+    expect(secondAgain).toBe(second);
+    expect('svg' in firstAgain ? firstAgain.svg : '').toContain('--pele-fg:#111111;');
+    expect('svg' in secondAgain ? secondAgain.svg : '').toContain('--pele-fg:#222222;');
   });
 });
 

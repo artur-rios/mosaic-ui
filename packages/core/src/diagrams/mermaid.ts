@@ -25,12 +25,16 @@ export interface DiagramColors {
   accent: string;
 }
 
+/** Both themes' colors: what a diagram is drawn with. */
+export type DiagramPalette = Readonly<Record<Theme, Readonly<DiagramColors>>>;
+
 /**
- * The theme's colors as Pele's (FR-DG-03), the same values as the app's theme.css (a test of the app keeps them so): the diagram on the
+ * The colors a diagram is drawn in when no palette is given (FR-DG-03), which the CLI's export uses: the diagram on a
  * note's surface, its text and lines in the text's color, its shapes filled with the page's background and outlined in
- * the muted color, which keeps 3:1 against both.
+ * the muted color, which keeps 3:1 against both. The app draws with a palette of its own. A test of the app pins these
+ * values: a change to one changes what the CLI exports.
  */
-export const DIAGRAM_COLORS: Readonly<Record<Theme, Readonly<DiagramColors>>> = {
+export const DIAGRAM_COLORS: DiagramPalette = {
   light: {
     bg: '#ffffff',
     fg: '#1f2a44',
@@ -53,7 +57,10 @@ export const DIAGRAM_COLORS: Readonly<Record<Theme, Readonly<DiagramColors>>> = 
   },
 };
 
-/** The app's font (the app's theme.css), which the diagram's text is measured and drawn in. */
+/**
+ * The system's sans serif, which the diagram's text is measured and drawn in: the SVG is shown as an image, where a
+ * page's own fonts do not load.
+ */
 const FONT = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
 
 /** A diagram drawn: its SVG, its size in CSS pixels and its accessible name. */
@@ -72,7 +79,10 @@ export interface DiagramError {
 
 export type DiagramResult = DrawnDiagram | DiagramError;
 
-/** What is drawn most recently, by theme and text: the same diagram again (another view, the other mode) is not redrawn. */
+/**
+ * What is drawn most recently, by theme, colors and text: the same diagram again (another view, the other mode) is not
+ * redrawn.
+ */
 const CACHE_SIZE = 64;
 const cache = new Map<string, DiagramResult>();
 
@@ -85,20 +95,20 @@ function nameOf(model: object): string {
   return textOf(accTitle) ?? textOf(title) ?? 'Mermaid diagram';
 }
 
-function themed(svg: string, width: number, height: number, theme: Theme): string {
-  const colors = Object.entries(DIAGRAM_COLORS[theme])
+function themed(svg: string, width: number, height: number, palette: Readonly<DiagramColors>): string {
+  const colors = Object.entries(palette)
     .map(([name, value]) => `--pele-${name}:${value};`)
     .join('');
   // An outer SVG sets the variables Pele's own reads, so the file shows the theme's colors wherever it is opened.
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${String(width)}" height="${String(height)}" viewBox="0 0 ${String(width)} ${String(height)}" style="${colors}--pele-font:${FONT}">${svg}</svg>`;
 }
 
-function draw(text: string, theme: Theme): DiagramResult {
+function draw(text: string, palette: Readonly<DiagramColors>): DiagramResult {
   try {
     const model = parse(text);
     const drawn = render(model, { links: false, images: false, fontFamily: FONT });
     return {
-      svg: themed(drawn.svg, drawn.width, drawn.height, theme),
+      svg: themed(drawn.svg, drawn.width, drawn.height, palette),
       width: drawn.width,
       height: drawn.height,
       name: nameOf(model),
@@ -109,9 +119,12 @@ function draw(text: string, theme: Theme): DiagramResult {
   }
 }
 
-/** Draws a diagram's text in a theme's colors (UC-25 step 2), or answers why it cannot (AF-01). Never throws. */
-export function renderMermaid(text: string, theme: Theme): DiagramResult {
-  const key = `${theme}\n${text}`;
+/**
+ * Draws a diagram's text in a theme's colors of `palette` (UC-25 step 2), or answers why it cannot (AF-01). Never
+ * throws.
+ */
+export function renderMermaid(text: string, theme: Theme, palette: DiagramPalette = DIAGRAM_COLORS): DiagramResult {
+  const key = `${theme}\n${Object.values(palette[theme]).join(',')}\n${text}`;
   const known = cache.get(key);
   if (known !== undefined) {
     // The most recent is the last one let go when the cache is full.
@@ -119,7 +132,7 @@ export function renderMermaid(text: string, theme: Theme): DiagramResult {
     cache.set(key, known);
     return known;
   }
-  const result = draw(text, theme);
+  const result = draw(text, palette[theme]);
   cache.set(key, result);
   if (cache.size > CACHE_SIZE) {
     const oldest = cache.keys().next().value;
@@ -131,17 +144,21 @@ export function renderMermaid(text: string, theme: Theme): DiagramResult {
 }
 
 /**
- * Draws a diagram's text as an image file (UC-27, FR-DG-07): the SVG the note shows, in a theme's colors, on that
- * theme's background, so the file reads the same wherever it is opened, and as inert as the note's. Answers why it
+ * Draws a diagram's text as an image file (UC-27, FR-DG-07): the SVG the note shows, in a theme's colors of
+ * `palette`, on that theme's background, so the file reads the same wherever it is opened, and as inert as the note's. Answers why it
  * cannot be drawn as renderMermaid does (AF-01: then nothing is exported).
  */
-export function renderMermaidImage(text: string, theme: Theme): DiagramResult {
-  const result = renderMermaid(text, theme);
+export function renderMermaidImage(
+  text: string,
+  theme: Theme,
+  palette: DiagramPalette = DIAGRAM_COLORS,
+): DiagramResult {
+  const result = renderMermaid(text, theme, palette);
   if ('error' in result) {
     return result;
   }
   // The outer SVG is ours (themed): its opening tag ends at the first `>`.
   const start = result.svg.indexOf('>') + 1;
-  const background = `<rect width="100%" height="100%" fill="${DIAGRAM_COLORS[theme].bg}"/>`;
+  const background = `<rect width="100%" height="100%" fill="${palette[theme].bg}"/>`;
   return { ...result, svg: `${result.svg.slice(0, start)}${background}${result.svg.slice(start)}` };
 }
