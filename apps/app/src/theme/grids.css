@@ -1,14 +1,20 @@
 /*
+ * A project's two dense views: its roadmap and its table. Each scrolls inside itself, both ways, with what names a row
+ * kept in sight on a surface that covers the rest, a line at its edge. Their rows are small with a mouse and a whole
+ * target under a finger.
+ */
+
+/*
  * A roadmap (UC-68): its timeline, scrolling both ways, the titles kept at its left and the header at its top, beside the
  * undated items (below them on a phone). Only what is dragged takes every touch (touch-action: none): elsewhere a finger
  * scrolls the timeline.
  */
 .roadmap {
-  --roadmap-label: 12rem;
-  --roadmap-row: 2.25rem;
+  --roadmap-label: calc(4 * var(--bf-size-min-target));
+  --roadmap-row: var(--bf-size-control-small);
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(10rem, 14rem);
-  gap: 0.5rem 1rem;
+  gap: var(--bf-space-12) var(--bf-space-16);
   align-items: start;
 }
 
@@ -16,25 +22,43 @@
   grid-column: 1 / -1;
 }
 
-@media (width < 40rem) {
-  .roadmap {
-    --roadmap-label: 7.5rem;
-    grid-template-columns: minmax(0, 1fr);
-  }
+.roadmap > p:not(.visually-hidden, .roadmap-ghost) {
+  margin: 0;
+}
+
+/* It stays for what will be said in it. */
+.roadmap > .board-placed:empty {
+  padding: 0;
+  border: 0;
 }
 
 .roadmap-toolbar {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem;
+  gap: var(--bf-space-8);
   align-items: center;
+}
+
+@media (width < 600px) {
+  .roadmap {
+    --roadmap-label: calc(3 * var(--bf-space-40));
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* The zooms and Today on one line. */
+  .roadmap-toolbar button {
+    padding-inline: var(--bf-space-12);
+    font-size: var(--bf-type-small-size);
+    line-height: var(--bf-type-small-height);
+  }
 }
 
 .roadmap-scroller {
   overflow: auto;
   max-height: 70vh;
   border: 1px solid var(--bf-border);
-  background: var(--app-card);
+  border-radius: var(--bf-radius-card);
+  background: var(--bf-background);
   scroll-padding-left: var(--roadmap-label);
 }
 
@@ -45,15 +69,25 @@
 .roadmap-head,
 .roadmap-row {
   display: flex;
-  min-height: var(--roadmap-row);
 }
 
 .roadmap-head {
   position: sticky;
   top: 0;
   z-index: var(--app-z-sticky-3);
+  min-height: var(--bf-size-control-small);
   background: var(--app-card);
   border-bottom: 1px solid var(--bf-border);
+}
+
+/* As high as its items' target, the line between two of them beside it. */
+.roadmap-row {
+  box-sizing: content-box;
+  min-height: var(--roadmap-row);
+}
+
+.roadmap-row + .roadmap-row {
+  border-top: 1px solid var(--bf-border);
 }
 
 .roadmap-corner,
@@ -62,29 +96,62 @@
   left: 0;
   z-index: var(--app-z-sticky-2);
   flex: none;
-  box-sizing: border-box;
   width: var(--roadmap-label);
-  padding: 0.25rem 0.5rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  background: var(--app-card);
   border-right: 1px solid var(--bf-border);
 }
 
-.roadmap-title button {
-  border: none;
-  background: none;
-  padding: 0;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  border-radius: var(--bf-radius-field);
+.roadmap-corner {
+  background: var(--app-card);
 }
 
-.roadmap-group .roadmap-title {
-  font-weight: 600;
+.roadmap-title {
+  padding: calc((var(--bf-size-control-small) - var(--bf-space-20)) / 2) var(--bf-space-12);
+  overflow: hidden;
+  background: var(--bf-background);
+  font: var(--bf-type-small-weight) var(--bf-type-small-size) / var(--bf-type-small-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-small-tracking);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.roadmap-title:has(> button) {
+  padding: 0;
+}
+
+/* A title opens its work item: a button that reads as a text and fills its cell. */
+.roadmap-title button {
+  display: block;
+  width: 100%;
+  min-height: var(--roadmap-row);
+  padding: 0 var(--bf-space-12);
+  overflow: hidden;
+  color: inherit;
+  background: none;
+  border: 0;
+  border-radius: var(--bf-radius-field);
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.roadmap-title button:hover {
+  background: none;
+  text-decoration: underline;
+}
+
+.roadmap-title button:focus-visible {
+  outline-offset: calc(-1 * var(--bf-size-focus-ring));
+}
+
+.roadmap-group,
+.roadmap-group > .roadmap-title {
+  background: var(--app-card);
+}
+
+.roadmap-group > .roadmap-title {
+  font-weight: var(--bf-type-body-strong-weight);
 }
 
 .roadmap-axis {
@@ -96,11 +163,11 @@
   position: absolute;
   top: 0;
   bottom: 0;
-  box-sizing: border-box;
-  padding: 0.25rem;
+  padding: calc((var(--bf-size-control-small) - var(--bf-space-20)) / 2) var(--bf-space-8);
   overflow: hidden;
   border-left: 1px solid var(--bf-border);
-  font-size: 0.8rem;
+  font: var(--bf-type-small-weight) var(--bf-type-small-size) / var(--bf-type-small-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-small-tracking);
   white-space: nowrap;
 }
 
@@ -112,39 +179,61 @@
   position: relative;
 }
 
-.roadmap-row {
-  border-bottom: 1px solid var(--bf-border);
-}
-
 .roadmap-track {
   position: relative;
   flex: 1 0 auto;
 }
 
+/* The row is as wide as the whole timeline: the item in it is ringed too, where it is. */
 .roadmap-track:focus-visible {
-  outline: 2px solid var(--bf-accent);
-  outline-offset: -2px;
+  outline-offset: calc(-1 * var(--bf-size-focus-ring));
 }
 
+.roadmap-track:focus-visible > [data-part='move'] {
+  outline: var(--bf-focus-ring);
+  outline-offset: var(--bf-size-focus-offset);
+}
+
+.roadmap-track:focus-visible > .roadmap-bar:not(.roadmap-preview) {
+  outline: var(--bf-focus-ring);
+  outline-offset: calc(-1 * var(--bf-size-focus-ring));
+}
+
+/* What is dragged selects no text on its way. */
+.roadmap-bar,
+.roadmap-point,
+.roadmap-marker,
+.roadmap-handle {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* A bar is as wide as its dates and takes a press on the whole height of its row; its fill leaves room above and below.
+   It is over the today line, which would cross its text. */
 .roadmap-bar {
   position: absolute;
-  top: 0.35rem;
-  bottom: 0.35rem;
-  box-sizing: border-box;
-  min-width: 3px;
-  border-radius: 0.3rem;
-  background: var(--bf-accent);
-  color: var(--bf-on-accent);
-  font-size: 0.8rem;
+  top: 0;
+  bottom: 0;
+  z-index: var(--app-z-sticky-1);
+  display: flex;
+  align-items: center;
+  padding-block: var(--bf-space-4);
   overflow: hidden;
+  color: var(--bf-on-accent);
+  background: var(--bf-accent);
+  background-clip: content-box;
+  border-radius: var(--bf-radius-field);
+  font: var(--bf-type-small-weight) var(--bf-type-small-size) / var(--bf-type-small-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-small-tracking);
   white-space: nowrap;
   cursor: grab;
   touch-action: none;
 }
 
 .roadmap-bar-title {
-  display: block;
-  padding: 0.15rem 0.6rem;
+  flex: 1;
+  min-width: 0;
+  padding-inline: var(--bf-space-8);
   overflow: hidden;
   text-overflow: ellipsis;
   pointer-events: none;
@@ -154,7 +243,7 @@
   position: absolute;
   top: 0;
   bottom: 0;
-  width: 0.5rem;
+  width: var(--bf-space-8);
   cursor: ew-resize;
   touch-action: none;
 }
@@ -170,10 +259,11 @@
 .roadmap-point,
 .roadmap-marker {
   position: absolute;
-  top: calc(50% - 0.5rem);
-  width: 1rem;
-  height: 1rem;
-  margin-left: -0.5rem;
+  top: calc(50% - var(--bf-space-8));
+  z-index: var(--app-z-sticky-1);
+  width: var(--bf-space-16);
+  height: var(--bf-space-16);
+  margin-left: calc(-1 * var(--bf-space-8));
   background: var(--calendar-work-item);
   cursor: grab;
   touch-action: none;
@@ -194,9 +284,11 @@
 
 .roadmap-point-title {
   position: absolute;
-  top: 0.4rem;
-  margin-left: 0.85rem;
-  font-size: 0.8rem;
+  top: calc(50% - var(--bf-type-small-height) / 2);
+  z-index: var(--app-z-sticky-1);
+  margin-left: var(--bf-space-16);
+  font: var(--bf-type-small-weight) var(--bf-type-small-size) / var(--bf-type-small-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-small-tracking);
   white-space: nowrap;
   pointer-events: none;
 }
@@ -204,20 +296,32 @@
 /* A point's start handle, on its left: dragged left, it gives the work item a start date, making it a bar. */
 .roadmap-handle {
   position: absolute;
-  top: calc(50% - 0.35rem);
-  width: 0.5rem;
-  height: 0.7rem;
-  margin-left: -1.1rem;
-  border-radius: 0.2rem;
+  top: calc(50% - var(--bf-space-12) / 2);
+  z-index: var(--app-z-sticky-2);
+  width: var(--bf-space-8);
+  height: var(--bf-space-12);
+  margin-left: calc(-1 * var(--bf-space-20));
   background: var(--bf-field-border);
+  border-radius: var(--bf-radius-field);
   cursor: ew-resize;
   touch-action: none;
 }
 
-.roadmap-bar.done,
+/* What is done is quiet, as on the calendar, its text as easy to read as any. */
+.roadmap-bar.done {
+  color: var(--bf-background);
+  background: var(--calendar-done);
+  background-clip: content-box;
+}
+
 .roadmap-point.done,
 .roadmap-marker.done {
-  opacity: 0.55;
+  background: var(--calendar-done);
+}
+
+.roadmap-bar.done > .roadmap-bar-title,
+.roadmap-point.done + .roadmap-point-title {
+  text-decoration: line-through;
 }
 
 /* A drag under way: the work item or marker where it was, faded, and where it would go, outlined over it. */
@@ -227,8 +331,12 @@
 
 .roadmap-preview {
   pointer-events: none;
-  outline: 2px dashed var(--bf-text);
+  outline: var(--bf-size-focus-ring) dashed var(--bf-text);
   outline-offset: 1px;
+}
+
+.roadmap-bar.roadmap-preview {
+  outline-offset: calc(-1 * var(--bf-size-focus-ring));
 }
 
 .roadmap-today,
@@ -245,25 +353,40 @@
 }
 
 .roadmap-guide {
+  z-index: var(--app-z-sticky-1);
   background: var(--bf-accent);
 }
 
-.roadmap-undated h2 {
-  font-size: 1rem;
-  margin: 0 0 0.25rem;
+.roadmap-undated {
+  padding: var(--bf-space-16);
+  background: var(--app-card);
+  border: 1px solid var(--bf-border);
+  border-radius: var(--bf-radius-card);
+}
+
+.roadmap-undated > h2 {
+  margin: 0;
+  font: var(--bf-type-title-weight) var(--bf-type-title-size) / var(--bf-type-title-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-title-tracking);
 }
 
 .roadmap-undated-items {
-  list-style: none;
-  margin: 0.5rem 0 0;
-  padding: 0;
   display: grid;
-  gap: 0.25rem;
+  gap: var(--bf-space-8);
+  margin: var(--bf-space-12) 0 0;
+  padding: 0;
+  list-style: none;
 }
 
+/* A work item to drag, not an action: it reads as a card on a board. */
 .roadmap-undated-items button {
   width: 100%;
-  text-align: left;
+  padding-inline: var(--bf-space-12);
+  border-radius: var(--bf-radius-field);
+  font: var(--bf-type-small-weight) var(--bf-type-small-size) / var(--bf-type-small-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-small-tracking);
+  text-align: start;
+  overflow-wrap: anywhere;
   cursor: grab;
   touch-action: none;
 }
@@ -272,63 +395,195 @@
   position: fixed;
   z-index: var(--app-z-drag);
   margin: 0;
-  padding: 0.25rem 0.5rem;
-  border: 1px solid var(--bf-border);
-  border-radius: 0.3rem;
+  padding: var(--bf-space-4) var(--bf-space-12);
   background: var(--app-floating);
+  border: 1px solid var(--bf-border);
+  border-radius: var(--bf-radius-field);
+  box-shadow: var(--bf-shadow-1);
+  font: var(--bf-type-small-weight) var(--bf-type-small-size) / var(--bf-type-small-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-small-tracking);
   pointer-events: none;
 }
 
-/* A table view (UC-66): its fields as columns; its groups' names as rows of their own. */
+@media (pointer: coarse) {
+  .roadmap {
+    --roadmap-row: var(--bf-size-min-target);
+  }
+
+  .roadmap-title:not(:has(> button)) {
+    padding-block: calc((var(--bf-size-min-target) - var(--bf-space-20)) / 2);
+  }
+
+  /* A whole target around each small mark: a point's reaches right, over its title, and its handle's left. */
+  .roadmap-point::after,
+  .roadmap-marker::after,
+  .roadmap-handle::after {
+    content: '';
+    position: absolute;
+    inset: calc(-1 * var(--bf-space-16));
+  }
+
+  .roadmap-point::after {
+    left: 0;
+    right: calc(-1 * var(--bf-space-32));
+  }
+
+  .roadmap-marker::after {
+    transform: rotate(-45deg);
+  }
+
+  .roadmap-handle::after {
+    inset: calc((var(--bf-space-12) - var(--bf-size-min-target)) / 2) 0;
+    left: calc(-1 * var(--bf-space-40));
+  }
+}
+
+/*
+ * A table view (UC-66) at work (UC-67): a grid of its fields as columns, its groups' names as rows of their own. Its room
+ * is the panel's; where its columns need more it scrolls sideways in its wrapper, never the page, its first column
+ * staying. What stands around it, a header's menu and what is said of a cell, is as wide as the wrapper and stays too.
+ */
+.view-table-wrap {
+  --view-table-title: calc(4 * var(--bf-size-min-target));
+  container-type: inline-size;
+  display: grid;
+  grid-template-columns: minmax(100%, min-content);
+  row-gap: var(--bf-space-12);
+  overflow-x: auto;
+  /* A cell focused comes out from under the first column. */
+  scroll-padding-left: var(--view-table-title);
+}
+
+@media (width < 600px) {
+  .view-table-wrap {
+    --view-table-title: calc(3 * var(--bf-size-min-target));
+  }
+}
+
+.view-table-wrap > p:not(.visually-hidden) {
+  position: sticky;
+  left: 0;
+  width: 100cqi;
+  margin: 0;
+}
+
+/* The lines are the cells' own, so that they go with a cell that stays. */
 .view-table {
-  border-collapse: collapse;
   width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.view-table tr {
+  height: var(--bf-size-control);
 }
 
 .view-table th,
 .view-table td {
-  padding: 0.25rem 0.5rem;
-  border-bottom: 1px solid var(--bf-border);
-  text-align: left;
+  padding: var(--bf-space-4) var(--bf-space-12);
+  text-align: start;
+  white-space: nowrap;
+}
+
+.view-table thead th {
+  background: var(--app-card);
+}
+
+.view-table th:has(> button),
+.view-table td:has(> .view-table-open) {
+  padding-block: 0;
+}
+
+.view-table th:has(> button) {
+  padding-inline: 0;
+}
+
+/* What is made of words may take more lines; a date, a number or a state stays on one. */
+.view-table td:is(.view-table-title, .view-table-words) {
+  min-width: calc(2 * var(--bf-size-min-target));
+  overflow-wrap: break-word;
+  white-space: normal;
+}
+
+.view-table td.view-table-title {
+  min-width: var(--view-table-title);
   overflow-wrap: anywhere;
 }
 
-.view-table tbody th {
-  padding-top: 0.75rem;
+.view-table tbody > tr > th {
+  background: var(--bf-container);
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
-/* A table at work (UC-67): a grid scrolled sideways on a narrow screen, the cell focused outlined, a refused one marked,
-   each header a button opening its sorting and filter, a sorted or filtered one saying so. */
-.view-table-wrap {
-  overflow-x: auto;
+.view-table thead th:first-child,
+.view-table [data-task] > :first-child {
+  position: sticky;
+  left: 0;
+  z-index: var(--app-z-sticky-1);
+  border-right: 1px solid var(--bf-border);
 }
 
-.view-table [tabindex]:focus-visible,
-.view-table button:focus-visible {
-  outline: 2px solid var(--bf-accent);
-  outline-offset: -2px;
+.view-table [data-task] > :first-child {
+  background: var(--bf-background);
 }
 
+.view-table [tabindex]:focus-visible {
+  outline-offset: calc(-1 * var(--bf-size-focus-ring));
+}
+
+/* A refused value: the cell is marked, and why is said under the table. */
 .view-table td[aria-invalid='true'] {
-  box-shadow: inset 0 0 0 2px var(--bf-error);
+  color: var(--bf-error);
+  outline: 1px solid var(--bf-error);
+  outline-offset: -1px;
 }
 
+.view-table td[aria-invalid='true']:focus-visible {
+  outline: var(--bf-focus-ring);
+  outline-offset: calc(-1 * var(--bf-size-focus-ring));
+}
+
+/* A header opens its column's sorting and filter, and a row's last cell its work item: buttons that read as texts. */
 .view-table-header,
 .view-table-open {
+  min-height: var(--bf-size-control-small);
+  color: var(--bf-muted);
   background: none;
-  border: none;
-  padding: 0;
-  color: inherit;
-  font: inherit;
-  font-weight: 700;
-  text-align: left;
-  cursor: pointer;
+  border: 0;
   border-radius: var(--bf-radius-field);
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: start;
 }
 
+.view-table-header {
+  width: 100%;
+  padding: 0 var(--bf-space-12);
+}
+
+/* Room for the ring around its word, which stands where the column's name does. */
 .view-table-open {
-  font-weight: 400;
+  margin-inline: calc(-1 * var(--bf-space-8));
+  padding: 0 var(--bf-space-8);
   text-decoration: underline;
+}
+
+.view-table-open:hover {
+  background: none;
+}
+
+.view-table-header:hover,
+.view-table-header:focus-visible,
+.view-table-header:is(.sorted-ascending, .sorted-descending, .filtered),
+.view-table-open:hover,
+.view-table-open:focus-visible {
+  color: var(--bf-text);
+}
+
+.view-table-header[aria-expanded='true'] {
+  color: var(--bf-text);
+  background: var(--bf-container);
 }
 
 .view-table-header.sorted-ascending::after {
@@ -343,33 +598,178 @@
   content: '⧩ ' / '';
 }
 
-.view-table-editor {
-  display: flex;
-  gap: 0.25rem;
+.view-table-done {
+  position: relative;
+  margin-right: var(--bf-space-8);
+  vertical-align: middle;
 }
 
-.view-table-editor input,
-.view-table-editor select {
-  min-width: 6rem;
-  font: inherit;
+.view-table .view-table-done:focus-visible {
+  outline-offset: var(--bf-size-focus-offset);
+}
+
+/* A cell being edited is its field, edge to edge. */
+.view-table td:has(> .view-table-editor) {
+  padding: 0;
+}
+
+.view-table-editor {
+  display: flex;
+}
+
+.view-table-editor > :is(input, select) {
+  flex: 1;
+  min-width: calc(3 * var(--bf-size-min-target));
+  padding-inline: var(--bf-space-8);
+  border-radius: 0;
+}
+
+/* A date's own width would pass a phone's edge. */
+.view-table-editor > input {
+  width: calc(3 * var(--bf-size-min-target));
+}
+
+.view-table-editor > :focus-visible {
+  outline-offset: calc(-1 * var(--bf-size-focus-ring));
+}
+
+/* A header's menu and a table's columns, each in its place in the page. */
+.view-table-menu,
+.view-columns {
+  display: flex;
+  flex-direction: column;
+  gap: var(--bf-space-12);
+  width: 100%;
+  max-width: calc(var(--bf-size-form-max) + 2 * var(--bf-space-16));
+  padding: var(--bf-space-16);
+  background: var(--app-floating);
+  border: 1px solid var(--bf-border);
+  border-radius: var(--bf-radius-card);
 }
 
 .view-table-menu {
-  margin: 0.5rem 0;
-  padding: 0.5rem;
-  border: 1px solid var(--bf-border);
-  border-radius: 0.375rem;
-  background: var(--app-floating);
+  position: sticky;
+  left: 0;
+  width: 100cqi;
 }
 
-/* A table's columns (UC-67 step 1): each field in order with its moves and Remove. */
+.view-table-menu > p,
+.view-table-menu > .board-column-actions,
+.view-columns > .board-column-actions {
+  margin: 0;
+}
+
+.view-columns > .board-column-actions {
+  gap: var(--bf-space-8);
+}
+
+/* The words of the sorting start where the fields do. */
+.view-table-menu > .board-column-actions {
+  margin-inline: calc(-1 * var(--bf-space-12));
+}
+
+.view-table-menu > button {
+  align-self: flex-start;
+}
+
+.view-table-menu :is(input:not([type='checkbox']), select, label:has(> input)),
+.view-columns select {
+  min-height: var(--bf-size-control-small);
+  padding-block: var(--bf-space-4);
+}
+
+.view-table-menu .button-quiet,
+.view-columns-list > li > button {
+  color: var(--bf-muted);
+}
+
+.view-table-menu .button-quiet:hover,
+.view-table-menu .button-quiet:focus-visible,
+.view-columns-list > li > button:hover,
+.view-columns-list > li > button:focus-visible {
+  color: var(--bf-text);
+}
+
+/* The sorting in use, as the view shown is marked. */
+.view-table-menu .button-quiet[aria-pressed='true'] {
+  color: var(--bf-text);
+  background: var(--bf-container);
+  border-color: var(--bf-accent);
+}
+
+/* With a column's filter open, what applies it is the main action. */
+.board:has(.view-table-menu form) > .button-primary {
+  color: var(--bf-text);
+  background: var(--bf-background);
+  border-color: var(--bf-field-border);
+}
+
+.board:has(.view-table-menu form) > .button-primary:hover:not(:disabled) {
+  background: var(--bf-hover);
+}
+
+/* A table's columns (UC-67 step 1): each field in order with its moves and Remove, which only hides it. */
 .view-columns-list {
-  display: grid;
-  gap: 0.25rem;
-  padding-left: 1.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: field;
 }
 
-.view-columns-list li > span {
-  display: inline-block;
-  min-width: 6rem;
+.view-columns-list > li {
+  counter-increment: field;
+  display: flex;
+  align-items: center;
+  gap: var(--bf-space-4);
+}
+
+.view-columns-list > li + li {
+  border-top: 1px solid var(--bf-border);
+}
+
+.view-columns-list > li::before {
+  content: counter(field) '.';
+  min-width: var(--bf-space-20);
+  color: var(--bf-muted);
+}
+
+.view-columns-list > li > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* An arrow is as wide as it is high. */
+.view-columns-list > li > button {
+  min-width: var(--bf-size-control-small);
+}
+
+@media (width < 600px) {
+  .view-table-menu > button {
+    align-self: stretch;
+  }
+}
+
+@media (pointer: coarse) {
+  .view-table tr {
+    height: var(--bf-size-min-target);
+  }
+
+  .view-table-header,
+  .view-table-open,
+  .view-columns-list > li > button {
+    min-width: var(--bf-size-min-target);
+    min-height: var(--bf-size-min-target);
+  }
+
+  .view-table-menu :is(input:not([type='checkbox']), select, label:has(> input)),
+  .view-columns select {
+    min-height: var(--bf-size-min-target);
+  }
+
+  .view-table-done::after {
+    content: '';
+    position: absolute;
+    inset: calc((var(--bf-space-20) - var(--bf-size-min-target)) / 2);
+  }
 }

@@ -73,6 +73,11 @@ const PAIRS: Pair[] = [
     "a conflict mark's edge on a row and on the open one",
   ),
   ...CALENDAR_MARKS.flatMap((color) => on(PANELS, color, MARK, "a calendar entry's mark")),
+  ['--bf-on-accent', '--bf-accent', TEXT, "a roadmap bar's text"],
+  ['--bf-background', '--calendar-done', TEXT, "a done roadmap bar's text"],
+  ...on(['--bf-background', '--app-card'], '--calendar-color-red', MARK, "the roadmap's today line"),
+  ...on(['--bf-background', '--app-card'], '--calendar-done', MARK, 'a done bar, point or milestone on the roadmap'),
+  ['--bf-error', '--bf-background', TEXT, "a table's refused cell"],
   ...on(ENTRY_FILLS, '--bf-text', TEXT, "a calendar entry's text"),
   ...on(ENTRY_FILLS, '--bf-muted', TEXT, "a calendar entry's time"),
 ];

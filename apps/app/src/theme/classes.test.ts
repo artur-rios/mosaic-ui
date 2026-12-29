@@ -21,8 +21,6 @@ const UNSTYLED: Record<string, string> = {
   'event-form': 'not styled yet',
   'event-repeat-now': 'not styled yet',
   'subscribed-event-read-only': 'not styled yet',
-  'view-columns': 'not styled yet',
-  'view-table-done': 'not styled yet',
 };
 
 /** The app's sources, `apps/app/src`. */
