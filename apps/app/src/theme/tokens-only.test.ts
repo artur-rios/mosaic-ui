@@ -334,7 +334,7 @@ const typesRadius = each(
     /^border-(?:.+-)?radius$/u.test(property) &&
     !bare(value)
       .split(/[\s/]+/u)
-      .every((word) => /^(?:var\(--bf-radius-[\w-]+\)|0|50%|inherit)$/u.test(word)),
+      .every((word) => /^(?:var\(--(?:bf-radius-[\w-]+|app-radius-control)\)|0|50%|inherit)$/u.test(word)),
 );
 
 const typesShadow = each(
@@ -565,11 +565,13 @@ const RULES: { rule: string; check: Check; bad: [file: string, css: string][]; g
       check: typesRadius,
       bad: [
         ['src/theme/base.css', '.a { border-radius: 0.5rem; }'],
+        ['src/theme/base.css', '.a { border-radius: var(--app-rail); }'],
         ['src/theme/base.css', '.a { border-top-left-radius: 8px; }'],
       ],
       good: [
         ['src/theme/base.css', '.a { border-radius: var(--bf-radius-dialog) var(--bf-radius-dialog) 0 0; }'],
         ['src/theme/base.css', '.a { border-radius: 0 50% 50% 0; }'],
+        ['src/theme/base.css', '.a { border-radius: var(--app-radius-control); }'],
       ],
     },
     {

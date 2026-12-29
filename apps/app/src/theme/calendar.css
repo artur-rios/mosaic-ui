@@ -226,7 +226,8 @@ button.calendar-entry {
   --calendar-hour: 3rem;
   /* As high as the days' names, which are buttons: the hours beside them line up with their lines. */
   --calendar-head: var(--bf-size-min-target);
-  --calendar-all-day-row: 1.6rem;
+  /* An entry and the gap under it: a line, and the room around it. */
+  --calendar-all-day-row: calc(var(--bf-type-body-height) + var(--bf-space-8));
   display: grid;
   grid-template-columns: 3.5rem 1fr;
   max-height: 75vh;

@@ -1,7 +1,8 @@
 /*
  * What every screen stands on: the page, the type, the controls, the forms and the messages, each drawn by its element or
  * its role. A rule here weighs as little as it can (an element, or `:where()` around a condition), so that a screen's own
- * class always wins over it, whatever the order.
+ * class always wins over it, whatever the order. The one exception is the fields' focus, which must win over the ring that
+ * everything else draws: a screen that moves a field's ring names the field and its `:focus-visible` too.
  */
 * {
   box-sizing: border-box;
@@ -133,14 +134,14 @@ textarea:focus-visible {
   outline-offset: calc(-1 * var(--bf-size-focus-ring));
 }
 
-/* Buttons: outlined, unless what they do says otherwise. The one that submits a form is its primary one. */
+/* Buttons: pills, outlined unless what they do says otherwise. The one that submits a form is its primary one. */
 button {
   min-height: var(--bf-size-control);
   padding: var(--bf-space-8) var(--bf-space-16);
   color: var(--bf-text);
   background: var(--bf-background);
   border: 1px solid var(--bf-field-border);
-  border-radius: var(--bf-radius-field);
+  border-radius: var(--app-radius-control);
   font: var(--bf-type-button-weight) var(--bf-type-button-size) / var(--bf-type-button-height) var(--bf-font-sans);
   letter-spacing: var(--bf-type-button-tracking);
   cursor: pointer;
@@ -288,7 +289,7 @@ progress {
 }
 
 /* The column's gap is the room around a message. */
-:is(.registration, .sign-in-form) > p {
+:where(.registration, .sign-in-form) > p {
   margin: 0;
 }
 
@@ -300,7 +301,7 @@ progress {
 }
 
 /* A choice's own words are read, not looked up: they stay in the body's size. */
-.field label:where(:not(:has(> input:is([type='checkbox'], [type='radio'])))) {
+:where(.field) label:where(:not(:has(> input:is([type='checkbox'], [type='radio'])))) {
   font: var(--bf-type-small-weight) var(--bf-type-small-size) / var(--bf-type-small-height) var(--bf-font-sans);
   letter-spacing: var(--bf-type-small-tracking);
 }
@@ -381,8 +382,10 @@ legend {
     select,
     textarea,
     label,
+    progress,
     fieldset,
     legend,
+    a,
     h1,
     h2,
     h3,
@@ -392,6 +395,9 @@ legend {
     dl,
     dt,
     dd,
+    table,
+    th,
+    td,
     small,
     code,
     kbd,

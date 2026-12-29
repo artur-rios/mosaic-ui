@@ -80,6 +80,7 @@
   font: inherit;
   text-align: left;
   cursor: pointer;
+  border-radius: var(--bf-radius-field);
 }
 
 .roadmap-group .roadmap-title {
@@ -322,6 +323,7 @@
   font-weight: 700;
   text-align: left;
   cursor: pointer;
+  border-radius: var(--bf-radius-field);
 }
 
 .view-table-open {

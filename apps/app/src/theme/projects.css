@@ -187,6 +187,7 @@
   text-decoration: underline;
   cursor: pointer;
   font: inherit;
+  border-radius: var(--bf-radius-field);
 }
 
 .task-form textarea {
@@ -203,6 +204,7 @@
   font: inherit;
   text-align: start;
   cursor: pointer;
+  border-radius: var(--bf-radius-field);
 }
 
 /* A task's card is dragged to move it (UC-34); ticked, or in the last column, it reads as done. */

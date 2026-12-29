@@ -43,7 +43,14 @@ function role(name: string, size = ''): Record<string, string> {
   };
 }
 
+/** The place in the base of the last rule for exactly `selector`, inside `media`: of two that weigh the same, the later wins. */
+function lastRule(selector: string, media: string | null = null): number {
+  return parseCss(BASE).findLastIndex((rule) => rule.media === media && selectorsOf(rule).includes(selector));
+}
+
 const COARSE = '(pointer: coarse)';
+/** The row of a checkbox or a radio, which is what is clicked. */
+const CHOICE = "label:where(:has(> input:is([type='checkbox'], [type='radio'])))";
 const CONTROLS = ['button', 'select', 'input', 'textarea'];
 
 describe('the focus', () => {
@@ -98,7 +105,7 @@ describe('the controls', () => {
     expect(drawn['min-height']).toBe('var(--bf-size-control)');
   });
 
-  it.each([...CONTROLS, '.button-small'])(
+  it.each([...CONTROLS, '.button-small', CHOICE])(
     'given a coarse pointer, when a control is drawn, then it is at least the minimum target: %s',
     (control) => {
       // Act
@@ -106,8 +113,42 @@ describe('the controls', () => {
 
       // Assert
       expect(drawn['min-height']).toBe('var(--bf-size-min-target)');
+      // The two weigh the same.
+      expect(lastRule(control, COARSE)).toBeGreaterThan(lastRule(control));
     },
   );
+
+  it.each([
+    ['button', 'var(--app-radius-control)'],
+    ['input', 'var(--bf-radius-field)'],
+    ['select', 'var(--bf-radius-field)'],
+    ['textarea', 'var(--bf-radius-field)'],
+  ])('given a button and a field, when drawn, then the one is a pill and the other is not: %s', (control, radius) => {
+    // Act
+    const drawn = declared(control);
+
+    // Assert
+    expect(drawn['border-radius']).toBe(radius);
+  });
+
+  it.each([
+    ['notes.css', '.search-result', '0'],
+    ['notes.css', '.notes-file button', 'var(--bf-radius-field)'],
+    ['notes.css', '.notes-backlink-context', 'var(--bf-radius-field)'],
+    ['projects.css', '.task-card-open', 'var(--bf-radius-field)'],
+    ['projects.css', '.task-card-link', 'var(--bf-radius-field)'],
+    ['grids.css', '.view-table-header', 'var(--bf-radius-field)'],
+    ['grids.css', '.roadmap-title button', 'var(--bf-radius-field)'],
+  ])('given a button that reads as a text, when drawn, then it is no pill: %s %s', (name, selector, radius) => {
+    // Arrange
+    const css = appStylesheets().find(({ file }) => file === `src/theme/${name}`)?.css ?? '';
+
+    // Act
+    const drawn = parseCss(css).filter((rule) => selectorsOf(rule).includes(selector));
+
+    // Assert
+    expect(drawn.flatMap(({ declarations }) => declarations)).toContainEqual(['border-radius', radius]);
+  });
 
   it("given a calendar's event, when drawn, then it keeps its duration's height and not a control's", () => {
     // Arrange
@@ -135,6 +176,21 @@ describe('the controls', () => {
     ]);
   });
 
+  it("given the week's all-day entries, when stacked, then each has a line and the room around it", () => {
+    // Arrange
+    const calendar = appStylesheets().find(({ file }) => file === 'src/theme/calendar.css')?.css ?? '';
+
+    // Act
+    const grid = parseCss(calendar).filter(({ selector }) => selector === '.calendar-time-grid');
+
+    // Assert
+    // Less than an entry and its gap, the last of a few would lie on the line above the hours.
+    expect(grid.flatMap(({ declarations }) => declarations)).toContainEqual([
+      '--calendar-all-day-row',
+      'calc(var(--bf-type-body-height) + var(--bf-space-8))',
+    ]);
+  });
+
   it("given a drawing's canvas, when Excalidraw draws its controls, then the base's are taken back", () => {
     // Act
     const rules = parseCss(BASE);
@@ -143,6 +199,20 @@ describe('the controls', () => {
 
     // Assert
     expect(rules[back]?.declarations).toContainEqual(['all', 'revert']);
+    // Every element the base draws, but for the page's own.
+    const elements = new Set(
+      rules
+        .slice(0, back)
+        .flatMap(selectorsOf)
+        .map((selector) => /^(?::where\([a-z]+\) )?([a-z]+\d?)(?![\w-])/u.exec(selector)?.[1] ?? 'body')
+        .filter((element) => element !== 'body'),
+    );
+    const listed =
+      /:is\((.+)\)$/su
+        .exec(rules[back]?.selector ?? '')?.[1]
+        ?.split(',')
+        .map((element) => element.trim()) ?? [];
+    expect([...elements].filter((element) => !listed.includes(element))).toEqual([]);
     // They weigh the same: the later one wins.
     expect(back).toBeGreaterThan(controls);
   });
@@ -184,6 +254,20 @@ describe('the controls', () => {
 
     // Assert
     expect(drawn).toEqual({ color: 'var(--bf-muted)', opacity: '1' });
+  });
+});
+
+describe("a form's column and a field", () => {
+  it.each([
+    [':where(.registration, .sign-in-form) > p', 'p'],
+    [":where(.field) label:where(:not(:has(> input:is([type='checkbox'], [type='radio']))))", CHOICE],
+  ])('given %s, when drawn, then it weighs as an element and comes after what it changes', (selector, element) => {
+    // Act
+    const place = lastRule(selector);
+
+    // Assert
+    // As light as it is, a class of the paragraph or the label wins; only the order puts it over the element's rule.
+    expect(place).toBeGreaterThan(lastRule(element));
   });
 });
 

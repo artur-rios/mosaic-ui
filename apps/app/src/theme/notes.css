@@ -32,6 +32,7 @@
   background: none;
   padding: 0.125rem 0;
   text-align: left;
+  border-radius: var(--bf-radius-field);
 }
 
 .notes-file button[aria-current='page'] {
@@ -473,6 +474,7 @@
   border: none;
   padding: 0.125rem 0;
   cursor: pointer;
+  border-radius: var(--bf-radius-field);
 }
 
 .notes-backlink-context mark {
@@ -523,6 +525,7 @@
   padding: 0.375rem 0;
   cursor: pointer;
   overflow-wrap: anywhere;
+  border-radius: 0;
 }
 
 .search-result:focus-visible {

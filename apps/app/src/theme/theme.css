@@ -36,6 +36,8 @@
   --app-floating: var(--bf-background);
   /* What dims the app behind a dialog. */
   --app-scrim: color-mix(in srgb, var(--bf-inverse) 50%, transparent);
+  /* A button's corners: a pill on one line, at each of its heights, and round corners, not an oval, on two. */
+  --app-radius-control: calc(var(--bf-size-control-touch) / 2);
   /* The filled buttons under the pointer: the primary one and the destructive one. */
   --app-accent-hover: color-mix(in srgb, var(--bf-accent) 88%, var(--bf-text));
   --app-error-hover: color-mix(in srgb, var(--bf-error) 88%, var(--bf-text));
