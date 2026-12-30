@@ -1,7 +1,7 @@
 import { AgentDeviceRefusedError, TooManyAttemptsError } from '../accounts/errors';
 import { SERVER_MESSAGES } from '../accounts/server-messages';
 import { MosaicError } from '../errors';
-import { RemoteBadResponseError, RemoteRefusedError, RemoteUnavailableError } from '../remotes/errors';
+import { RemoteBadResponseError, RemoteUnavailableError } from '../remotes/errors';
 import { ServerClient, type Exchange } from '../remotes/server/server-client';
 import { formatBytes } from '../sizes';
 import { BILLING_PERIODS, PLAN_NAMES, type BillingPeriod, type PlanName, type PlanPrice } from './plans';
@@ -478,7 +478,7 @@ export class BillingClient {
         if (answer.status >= 500) {
           throw new RemoteUnavailableError();
         }
-        const refusal: RemoteRefusedError = ServerClient.refusal(answer);
+        const refusal = ServerClient.refusal(answer);
         if (answer.status === 429) {
           throw new TooManyAttemptsError(refusal.retryAfterSeconds ?? 60);
         }
@@ -541,7 +541,7 @@ export class BillingClient {
         if (answer.status >= 500) {
           throw new RemoteUnavailableError();
         }
-        const refusal: RemoteRefusedError = ServerClient.refusal(answer);
+        const refusal = ServerClient.refusal(answer);
         if (answer.status === 429) {
           throw new TooManyAttemptsError(refusal.retryAfterSeconds ?? 60);
         }
@@ -582,7 +582,7 @@ export class BillingClient {
         if (answer.status >= 500) {
           throw new RemoteUnavailableError();
         }
-        const refused: RemoteRefusedError = ServerClient.refusal(answer);
+        const refused = ServerClient.refusal(answer);
         if (answer.status === 429) {
           throw new TooManyAttemptsError(refused.retryAfterSeconds ?? 60);
         }

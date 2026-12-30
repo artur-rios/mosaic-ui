@@ -1,4 +1,3 @@
-import type { SubscriptionView } from '@mosaic/core';
 import { Link } from 'react-router';
 
 import { PLANS_PATH, SETTINGS_PATH, UPLOAD_AGAIN_PATH } from '../screens/paths';
@@ -31,7 +30,7 @@ export function endedStateOf(
   if (status.state !== 'loaded' || !status.paymentsEnabled || live) {
     return { kind: 'none' };
   }
-  const subscription: SubscriptionView | null = status.subscription;
+  const subscription = status.subscription;
   if (vaultDeletesAt === null && subscription?.status !== 'Ended') {
     return { kind: 'none' };
   }

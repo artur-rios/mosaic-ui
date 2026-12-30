@@ -400,7 +400,7 @@ export class CalendarSubscriptions {
   /** Whether the subscription `id` is still in the vault, not removed. */
   private async stillHeld(id: string): Promise<boolean> {
     const item = await (await this.options.items()).get(id);
-    return item !== null && item.trashedAt === null && item.deleting !== true;
+    return item?.trashedAt === null && item.deleting !== true;
   }
 
   /**

@@ -52,7 +52,7 @@ function fieldsOf(milestone: Milestone | null): MilestoneFields {
 
 /** A refusal said under the form's field `field`, or of the form. */
 function errorOf(problem: MilestoneProblem | null, field: MilestoneProblem['of']): string | undefined {
-  return problem !== null && problem.of === field ? problem.message : undefined;
+  return problem?.of === field ? problem.message : undefined;
 }
 
 /**

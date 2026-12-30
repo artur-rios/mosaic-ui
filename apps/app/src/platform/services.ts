@@ -911,7 +911,7 @@ export function createAppServices({
           }),
         });
   // The dashboard's lists (UC-38), for today on this device's calendar.
-  const vaultToday: Today | null =
+  const vaultToday =
     vaultWorkItems === null
       ? null
       : new Today({
@@ -944,7 +944,7 @@ export function createAppServices({
         });
   // The calendar (UC-40), its today on this device's calendar: the work items with a due date, the events and the
   // subscribed calendars' events.
-  const vaultCalendar: Calendar | null =
+  const vaultCalendar =
     vaultWorkItems === null
       ? null
       : new Calendar({

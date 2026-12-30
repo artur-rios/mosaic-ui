@@ -851,6 +851,6 @@ export class ServerRemote implements Remote {
    */
   async storage(): Promise<RemoteStorage> {
     const account = await this.client.request('GET', 'api/accounts/me', { parse: parseAccount });
-    return { ...account.storage, subscriptionRequired: account.plan !== null && account.plan.plan === null };
+    return { ...account.storage, subscriptionRequired: account.plan?.plan === null };
   }
 }

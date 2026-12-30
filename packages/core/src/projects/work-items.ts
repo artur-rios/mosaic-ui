@@ -1840,7 +1840,7 @@ export class WorkItems {
       const own = await projects.get(record.project);
       const issue = record.kind === 'Issue';
       // A task goes back to its normal project, an issue to its issue project (UC-61, UC-62).
-      const home = own !== null && own.kind === (issue ? 'Issue' : 'Normal') ? own : null;
+      const home = own?.kind === (issue ? 'Issue' : 'Normal') ? own : null;
       if (into !== undefined && (home !== null || !issue)) {
         throw new TrashProjectNotNeededError();
       }
