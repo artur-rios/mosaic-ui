@@ -692,7 +692,7 @@ export class VaultOrganizer {
         if (body !== null) {
           await sync.save({ itemId: file.itemId, kind: file.kind, name: file.path, body, trashedAt: at });
         }
-      } else if (item !== null && item.trashedAt === null) {
+      } else if (item?.trashedAt === null) {
         await sync.setTrashed(file.itemId, at);
       }
       if (file.isNew && (await vault.stat(file.path)) !== null && (await sync.item(file.itemId)) !== null) {
@@ -711,7 +711,7 @@ export class VaultOrganizer {
           body: new Uint8Array(),
           trashedAt: at,
         });
-      } else if (item !== null && item.trashedAt === null) {
+      } else if (item?.trashedAt === null) {
         await sync.setTrashed(folder.itemId, at);
       }
     }

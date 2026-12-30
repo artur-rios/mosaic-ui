@@ -778,7 +778,7 @@ export class SyncEngine {
     }
     // Its content or name changed here (UC-38): now; saved again as it is, in or out of the Trash or under another key,
     // it keeps the time it had.
-    const kept = existing !== null && existing.name === change.name && sameBytes(existing.body, change.body);
+    const kept = existing?.name === change.name && sameBytes(existing.body, change.body);
     const item = revised(
       {
         itemId,
@@ -1075,7 +1075,7 @@ export class SyncEngine {
     for (const held of await items.all()) {
       await this.locked(held.itemId, async () => {
         const item = await items.get(held.itemId);
-        if (item !== null && item.revision === null && !item.pending && item.deleting !== true) {
+        if (item?.revision === null && !item.pending && item.deleting !== true) {
           await items.put({ ...item, pending: true });
         }
       });
@@ -1652,11 +1652,11 @@ export class SyncEngine {
           await this.removeDeleted(change.itemId);
           continue;
         }
-        if (local !== null && local.revision === change.revision) {
+        if (local?.revision === change.revision) {
           continue;
         }
         const revision = await remote.getItem(change.itemId);
-        if (revision === null || (local !== null && local.revision === revision.revision)) {
+        if (revision === null || local?.revision === revision.revision) {
           continue;
         }
         if ((await this.receive(ring, revision, local, work, true)) === 'deferred') {
@@ -1678,7 +1678,7 @@ export class SyncEngine {
     for (const itemId of deferred) {
       const local = await items.get(itemId);
       const revision = await remote.getItem(itemId);
-      if (revision === null || (local !== null && local.revision === revision.revision)) {
+      if (revision === null || local?.revision === revision.revision) {
         continue;
       }
       await this.receive(ring, revision, local, work, false);

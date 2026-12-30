@@ -475,7 +475,7 @@ export async function emptyTrash(
   try {
     await requireVault(opened.storage, ACTION);
     const trash = trashOver(opened);
-    const entries: TrashEntry[] = await trash.trashEntries();
+    const entries = await trash.trashEntries();
     if (entries.length === 0) {
       return { entries: [], synced: true, restoredElsewhere: [] };
     }

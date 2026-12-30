@@ -432,7 +432,7 @@ export class FakeDropbox {
       if ((await s256(params.get('code_verifier') ?? '')) !== issued.challenge) {
         return invalid('invalid code verifier');
       }
-      if ((params.get('redirect_uri') ?? null) !== issued.redirectUri) {
+      if (params.get('redirect_uri') !== issued.redirectUri) {
         return invalid('redirect_uri mismatch');
       }
       const refresh = `refresh-${randomHex(16)}`;

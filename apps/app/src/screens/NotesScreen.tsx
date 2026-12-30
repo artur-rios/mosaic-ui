@@ -4,7 +4,6 @@ import {
   formatBytes,
   noteTitle,
   tagKey,
-  type Backlink,
   type ConflictCopy,
   type PinnedNote,
   type VaultTreeFolder,
@@ -831,7 +830,7 @@ function Backlinks({ store }: { store: StoreApi<NotesState> }) {
   } else {
     content = (
       <ul>
-        {backlinks.map((backlink: Backlink) => (
+        {backlinks.map((backlink) => (
           <li key={backlink.source}>
             <button
               type="button"
@@ -1479,7 +1478,7 @@ export function NotesScreen({
   };
   /** A form is open in the pane: its own button is the main one meanwhile, not New note. */
   const filling = creating !== null || creatingDrawing !== null || organizing !== null || checklistTask !== null;
-  const empty = tree !== null && tree.folders.length === 0 && tree.files.length === 0;
+  const empty = tree?.folders.length === 0 && tree.files.length === 0;
 
   return (
     <section aria-labelledby="notes-heading" className="notes">

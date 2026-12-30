@@ -5,6 +5,28 @@
       "description": "TypeScript stays within what typescript-eslint supports: every typescript-eslint release, 8.75.0 and its canary included, requires typescript >=4.8.4 <6.1.0, so 6.1 and 7 cannot be installed beside it and every check fails (#37). Raise this limit to the top of typescript-eslint's peer range when it widens, and remove the rule once that range admits the latest TypeScript.",
       "matchPackageNames": ["typescript"],
       "allowedVersions": "<6.1.0"
+    },
+    {
+      "description": "The Rust crates (Cargo.toml) and the Android build (Gradle plugins, libraries and the wrapper) had no Renovate manager: the shared preset enables none of them. Weekly, like the preset's nuget and npm.",
+      "matchManagers": ["cargo", "gradle", "gradle-wrapper"],
+      "schedule": ["on monday"]
+    },
+    {
+      "description": "androidx.core stays below 1.19 in the vault plugin: 1.19 and later require compileSdk 37 (Gradle's checkReleaseAarMetadata fails the Android build otherwise), and the plugin compiles against 36 (plugins/mosaic-vault/android/build.gradle.kts). Remove this rule when the plugin's compileSdk moves to 37, where the application already is.",
+      "matchManagers": ["gradle"],
+      "matchPackageNames": ["androidx.core:core", "androidx.core:core-ktx"],
+      "allowedVersions": "<1.19.0"
     }
+  ],
+  "enabledManagers": [
+    "nuget",
+    "npm",
+    "github-actions",
+    "dockerfile",
+    "docker-compose",
+    "custom.regex",
+    "cargo",
+    "gradle",
+    "gradle-wrapper"
   ]
 }

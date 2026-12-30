@@ -17,7 +17,7 @@ const MAX_PAIRING_CELLS = 4_000_000;
  * compare in reasonable memory, those lines are left unpaired, which reads as one change.
  */
 export function pairLines(a: readonly string[], b: readonly string[]): (number | undefined)[] {
-  const pairs: (number | undefined)[] = new Array<number | undefined>(a.length).fill(undefined);
+  const pairs = new Array<number | undefined>(a.length).fill(undefined);
   let start = 0;
   while (start < a.length && start < b.length && a[start] === b[start]) {
     pairs[start] = start;

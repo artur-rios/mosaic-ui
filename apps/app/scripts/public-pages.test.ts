@@ -42,7 +42,7 @@ function ask(handler: Middleware, url: string) {
           resolve({ passed: false, type: headers['Content-Type'], body });
         },
       },
-      (error?: unknown) => {
+      (error?) => {
         resolve({ passed: true, error });
       },
     );

@@ -9,7 +9,7 @@ import { MONETA_PUBLIC_URL, PAID_ORIGIN, WEB_ORIGIN } from './web-origin';
 // Images pinned by version and digest: PostgreSQL is the one mosaic-api's own Compose file runs, and the fake
 // Heimdall runs on the Node.js image the repository's checks use.
 const POSTGRES_IMAGE = 'postgres:19-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f';
-const NODE_IMAGE = 'node:26.14.0-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389';
+const NODE_IMAGE = 'node:26.15.1-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e';
 
 export interface ServerEnvironment {
   network: StartedNetwork;

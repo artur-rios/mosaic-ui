@@ -45,4 +45,4 @@ export function readBuildConfig(env: BuildEnvironment): BuildConfig {
   };
 }
 
-export const buildConfig: BuildConfig = readBuildConfig(import.meta.env);
+export const buildConfig = readBuildConfig(import.meta.env);
