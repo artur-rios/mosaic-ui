@@ -22,8 +22,8 @@ import { join } from 'node:path';
 // The Node.js release the executables are made from: the `cli` check's image's (yggdrasil.yml). When Renovate
 // moves the image to another release, this fails until NODE_VERSION and the checksum of that release's
 // win-x64/node.exe (its SHASUMS256.txt) are copied here by hand.
-const NODE_VERSION = '26.14.0';
-const WINDOWS_NODE_SHA256 = '14c768f33959dd5678c37be4d8c31784f6821dedd3b7fe49831858d6d1345623';
+const NODE_VERSION = '26.15.1';
+const WINDOWS_NODE_SHA256 = 'b1ace379282a421fdd144e7b4b6870bec23daba268f8919e3405b307d7c5500e';
 
 const cliDir = join(import.meta.dirname, '..');
 const rootDir = join(cliDir, '..', '..');
