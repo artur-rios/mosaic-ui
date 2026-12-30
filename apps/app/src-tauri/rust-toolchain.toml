@@ -2,6 +2,6 @@
 # CI's images carry the same release (yggdrasil.yml). The targets each build needs (Windows, Android) are added by
 # its ci/ script.
 [toolchain]
-channel = "1.100.1"
+channel = "1.101.0"
 profile = "minimal"
 components = ["rustfmt", "clippy"]
