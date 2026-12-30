@@ -1,10 +1,36 @@
 {
-  "extends": ["local>artur-rios/yggdrasil//renovate/default"],
+  "extends": [
+    "local>artur-rios/yggdrasil//renovate/default"
+  ],
   "packageRules": [
     {
       "description": "TypeScript stays within what typescript-eslint supports: every typescript-eslint release, 8.75.0 and its canary included, requires typescript >=4.8.4 <6.1.0, so 6.1 and 7 cannot be installed beside it and every check fails (#37). Raise this limit to the top of typescript-eslint's peer range when it widens, and remove the rule once that range admits the latest TypeScript.",
-      "matchPackageNames": ["typescript"],
+      "matchPackageNames": [
+        "typescript"
+      ],
       "allowedVersions": "<6.1.0"
+    },
+    {
+      "description": "The Rust crates (Cargo.toml) and the Android build (Gradle plugins, libraries and the wrapper) had no Renovate manager: the shared preset enables none of them. Weekly, like the preset's nuget and npm.",
+      "matchManagers": [
+        "cargo",
+        "gradle",
+        "gradle-wrapper"
+      ],
+      "schedule": [
+        "on monday"
+      ]
     }
+  ],
+  "enabledManagers": [
+    "nuget",
+    "npm",
+    "github-actions",
+    "dockerfile",
+    "docker-compose",
+    "custom.regex",
+    "cargo",
+    "gradle",
+    "gradle-wrapper"
   ]
 }
