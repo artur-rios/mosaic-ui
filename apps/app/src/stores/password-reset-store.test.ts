@@ -52,7 +52,7 @@ describe('password-reset store: asking for a link (steps 1–2)', () => {
     expect(store.getState().recovery).toEqual({ state: 'requested' });
   });
 
-  it("given the server's owner, when a link is asked for, then the server is told and the answer says so (UC-77)", async () => {
+  it("given the server's owner, when a link is asked for, then the server is told and the answer is a User's (UC-77)", async () => {
     // Arrange
     const { store, requestPasswordReset } = setup();
 
@@ -61,7 +61,7 @@ describe('password-reset store: asking for a link (steps 1–2)', () => {
 
     // Assert
     expect(requestPasswordReset).toHaveBeenCalledWith('owner@example.com', { owner: true });
-    expect(store.getState().recovery).toEqual({ state: 'requested', owner: true });
+    expect(store.getState().recovery).toEqual({ state: 'requested' });
   });
 
   it('given a request under way, when the link is asked for again, then the server is asked once', async () => {

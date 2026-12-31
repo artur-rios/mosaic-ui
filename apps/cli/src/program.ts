@@ -782,7 +782,7 @@ export function createProgram(services: Services, output: Output, streams: Strea
     .command('forgot-password')
     .description('email yourself a link to reset a forgotten password; the answer is the same for any address')
     .option('--email <email>', 'the email you sign in with; asked when omitted at a terminal')
-    .option('--owner', "as the server's owner: Heimdall emails a link to its own reset page")
+    .option('--owner', "as the server's owner, the Scope Admin of its Heimdall scope")
     .addHelpText(
       'after',
       [

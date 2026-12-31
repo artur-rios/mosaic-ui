@@ -28,7 +28,7 @@ export type RecoveryStatus =
   | { state: 'no-server' }
   | FormStatus
   /** The server answered, as it does whether or not the address has an account: a link may be on its way. */
-  | { state: 'requested'; owner?: true };
+  | { state: 'requested' };
 
 /** Steps 3–5: the link's page, where the new password is chosen. */
 export type ResetStatus =
@@ -45,7 +45,7 @@ export interface PasswordResetState {
   /** Shows the email form afresh, for a new request. */
   openRecovery: () => void;
   /** Asks for an email with a link (steps 1–2); settles once `recovery` says how that went. */
-  /** With `owner`, the server's owner asks (UC-77): Heimdall emails a link to its own reset page. */
+  /** With `owner`, the server's owner asks (UC-77): their link opens the app's reset page, as a User's does. */
   request: (email: string, options?: { owner?: boolean }) => Promise<void>;
   /** Opens the link's page with the token it carries (step 3), or says the link does not work without one. */
   openLink: (token: string | null) => void;
@@ -97,11 +97,10 @@ export function createPasswordResetStore({ accounts }: PasswordResetStoreOptions
       try {
         if (options.owner === true) {
           await accounts().requestPasswordReset(email.trim(), { owner: true });
-          set({ recovery: { state: 'requested', owner: true } });
         } else {
           await accounts().requestPasswordReset(email.trim());
-          set({ recovery: { state: 'requested' } });
         }
+        set({ recovery: { state: 'requested' } });
       } catch (error) {
         if (error instanceof PasswordResetRefusedError) {
           set({ recovery: { ...FORM, fieldErrors: { ...error.fields } } });

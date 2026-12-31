@@ -32,6 +32,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   read.
 - Mosaic has a new icon in the browser, on Windows, on Linux and on Android, where it can take the launcher's shape and
   the system's colors. The browser's own bar is light or dark as the system is.
+- The server's owner's password reset lands on the app's own reset page, as a User's does. The forgot-password screen
+  and `mosaic forgot-password --owner` tell the owner what they tell a User: they said Heimdall emails a link to its
+  own page, which stopped being true with the server's 1.0.0.
 
 ### Fixed
 

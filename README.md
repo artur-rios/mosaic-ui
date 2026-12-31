@@ -856,12 +856,12 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
   deletion took its projects' keys.
 - Granting a plan (UC-77): the server's owner, Heimdall's Scope Admin of Mosaic's scope, signs in with "Sign in as the
   server's owner" ticked on the sign-in screen (`owner: true`, carried to the two-factor answer; Google is not offered
-  while it is ticked), and asks for a password reset with "I am the server's owner" on the forgot-password screen, which
-  says Heimdall emails a link to its own page. It is a choice, never tried after a User's sign-in failed. The owner
-  grants plans with the CLI (`mosaic admin grant`). A granted plan shows on Account › Plans as "Your plan: Sync Plus,
-  granted by the server's owner. Ends on <date>." (or "No end."), and on Account as "Granted by the server's owner:
-  Ends <date>" or "No end", never as a renewal; `SubscriptionChanged` tells the account's devices of a grant or its
-  removal live, and a removed grant ends as any subscription does (UC-76).
+  while it is ticked), and asks for a password reset with "I am the server's owner" on the forgot-password screen,
+  which answers as for a User: the link opens the app's own reset page. It is a choice, never tried after a User's
+  sign-in failed. The owner grants plans with the CLI (`mosaic admin grant`). A granted plan shows on Account › Plans
+  as "Your plan: Sync Plus, granted by the server's owner. Ends on <date>." (or "No end."), and on Account as "Granted
+  by the server's owner: Ends <date>" or "No end", never as a renewal; `SubscriptionChanged` tells the account's
+  devices of a grant or its removal live, and a removed grant ends as any subscription does (UC-76).
 - The public pages, `/features`, `/prices`, `/terms`, `/refund-policy` and `/privacy`, and the three pages Moneta sends
   a buyer back to, `/subscribed`, `/checkout-closed` and `/billing-done` (out of the navigation), are written at build
   time from the app's own components (`apps/app/src/public-pages`, by the Vite plugin `apps/app/scripts/public-pages.ts`) into
@@ -1126,8 +1126,8 @@ or not the address has an account (`--json`: `{"requested":true}`). `mosaic rese
 with that link, or the token it carries, given with `--token` or pasted at a terminal; the new password is asked
 twice without echo, or read from standard input with `--password-stdin` (`--json`:
 `{"passwordChanged":true,"vaultPassphraseChanged":false}`). Only the sign-in password changes: the vault's
-passphrase stays as it was. The server's owner adds `--owner`: Heimdall emails a link to its own reset page
-(`--json`: `{"requested":true,"owner":true}`).
+passphrase stays as it was. The server's owner adds `--owner`, and their link opens the web version's reset page too,
+which `mosaic reset-password` takes as a User's (`--json`: `{"requested":true,"owner":true}`).
 
 The server's owner, Heimdall's Scope Admin of Mosaic's scope, signs in with `mosaic sign-in --owner`, then
 `mosaic vault unlock` to use the vault as any account does; granting needs no vault. `--owner` is an explicit choice:

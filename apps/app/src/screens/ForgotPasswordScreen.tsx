@@ -21,17 +21,14 @@ export function describePasswordResetProblem(problem: PasswordResetProblem): str
 
 export const NO_SERVER_TO_RESET = 'This app has no server to reset a password with.';
 
-/** What the server's owner is told (UC-77): Heimdall emails the link, to its own page, not Mosaic's. */
-export const OWNER_RESET_REQUESTED =
-  "If this is the owner's email, Heimdall is emailing a link to its own page: set the new password there. The vault passphrase does not change.";
-
 export interface ForgotPasswordScreenProps {
   store: StoreApi<PasswordResetState>;
 }
 
 /**
  * Asking for a link to reset a forgotten password (UC-04 steps 1–2): the email, then the server's answer, which is
- * the same whether or not the address has an account, so the screen says only that a link may be on its way.
+ * the same whether or not the address has an account, so the screen says only that a link may be on its way. The
+ * server's owner's link opens this app's reset page too (UC-77), so they are told the same.
  */
 export function ForgotPasswordScreen({ store }: ForgotPasswordScreenProps) {
   const recovery = useStore(store, (state) => state.recovery);
@@ -51,9 +48,8 @@ export function ForgotPasswordScreen({ store }: ForgotPasswordScreenProps) {
       {recovery.state === 'requested' ? (
         <>
           <p role="status" aria-live="polite">
-            {recovery.owner === true
-              ? OWNER_RESET_REQUESTED
-              : 'If this email has a Mosaic account, a link to reset its password is on its way. Open it to choose a new password.'}
+            If this email has a Mosaic account, a link to reset its password is on its way. Open it to choose a new
+            password.
           </p>
           <Link to={SIGN_IN_PATH}>Back to sign in</Link>
         </>
