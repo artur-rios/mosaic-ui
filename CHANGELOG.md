@@ -32,6 +32,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   read.
 - Mosaic has a new icon in the browser, on Windows, on Linux and on Android, where it can take the launcher's shape and
   the system's colors. The browser's own bar is light or dark as the system is.
+- The server's owner's password reset lands on the app's own reset page, as a User's does. The forgot-password screen
+  and `mosaic forgot-password --owner` tell the owner what they tell a User: they said Heimdall emails a link to its
+  own page, which stopped being true with the server's 1.0.0.
 
 ### Fixed
 
@@ -1111,7 +1114,7 @@ png|svg|mmd` writes one on this computer: its source, or its image as the app ex
   `mosaic vault upload-again [--yes] [--passphrase-stdin] [--json]` uploads the vault again.
 - Granting a plan (UC-77): the server's owner signs in with "Sign in as the server's owner" in the app, or
   `mosaic sign-in --owner`, and asks for a password reset with "I am the server's owner" or
-  `mosaic forgot-password --owner`. `mosaic admin grant <email>
+  `mosaic forgot-password --owner`, which Heimdall answers with a link to its own page. `mosaic admin grant <email>
 --plan <plan> [--until <day>]` grants an account a plan for free, until that day or with no end, and `--remove` ends
   its grant; each asks for the owner's password again, and its code when there is one. A grant shows as granted by the
   server's owner, with its end or none, on Account › Plans, on Account, and in `mosaic account` and
@@ -1119,9 +1122,6 @@ png|svg|mmd` writes one on this computer: its source, or its image as the app ex
 
 ### Changed
 
-- The server's owner's password reset now lands on the app's own reset page, as a User's does, so the
-  forgot-password screen and `mosaic forgot-password --owner` tell the owner what they tell a User, instead of saying
-  Heimdall emails a link to its own page.
 - A fenced code block in a note with Windows line breaks is taken as code, as with Unix ones: the links, headings,
   tags and checklist lines inside it are no longer read as the note's.
 - The sync status's See bigger plans, after a full quota or an item past the item limit, opens Account › Plans, and a
