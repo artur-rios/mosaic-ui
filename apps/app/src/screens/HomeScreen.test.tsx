@@ -16,6 +16,18 @@ function homeStore(
 }
 
 describe('HomeScreen', () => {
+  it('given the screen, when shown, then it is a card with its steps in one rhythm', () => {
+    // Arrange
+    const { store } = homeStore({ state: 'reachable', url: 'https://api.example.com', version: '1.4.0' });
+
+    // Act
+    render(<HomeScreen version="0.1.0" store={store} />);
+
+    // Assert
+    const card = screen.getByRole('heading', { level: 1 }).closest('section');
+    expect([...(card?.classList ?? [])]).toEqual(expect.arrayContaining(['screen-steps', 'home']));
+  });
+
   it('given a reachable server, when shown, then says so with its address and version, and the app version', () => {
     // Arrange
     const { store } = homeStore({ state: 'reachable', url: 'https://api.example.com', version: '1.4.0' });
@@ -97,6 +109,14 @@ describe('HomeScreen, local data', () => {
     [{ state: 'opening' } as const, 'Opening the data on this device…'],
     [{ state: 'ready', schemaVersion: 2 } as const, 'The data on this device is ready (schema version 2).'],
     [{ state: 'failed', code: 'schema-too-new' } as const, 'The data on this device cannot be opened.'],
+    [
+      { state: 'failed', code: 'database-in-another-tab' } as const,
+      'The data on this device cannot be opened: Mosaic is open in another tab of this browser. Close that tab, then reload this one.',
+    ],
+    [
+      { state: 'failed', code: 'browser-storage-unavailable' } as const,
+      'The data on this device cannot be opened: this browser does not let Mosaic keep files, as in a private window. Use a current browser outside private browsing.',
+    ],
   ])('given the local data %o, when shown, then says %s', (localData, text) => {
     // Arrange
     const { store } = homeStore({ state: 'not-configured' }, undefined, localData);

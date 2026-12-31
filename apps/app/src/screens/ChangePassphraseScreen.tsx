@@ -107,7 +107,7 @@ function EnterPassphrases({
         vault is encrypted again: only the envelope that holds the vault key changes, on this device, and the
         passphrases never leave it.
       </p>
-      <p>
+      <p className="vault-warning">
         <strong>{WARNING}</strong>
       </p>
       {problem !== null && field === undefined ? (
@@ -163,7 +163,7 @@ export function ChangePassphraseScreen({ store }: { store: StoreApi<ChangePassph
   }, [reset]);
 
   return (
-    <section aria-labelledby="change-passphrase-heading">
+    <section className="screen-steps screen-card" aria-labelledby="change-passphrase-heading">
       <h1 id="change-passphrase-heading">Change the vault passphrase</h1>
       {status.state === 'changed' ? (
         <>
@@ -171,7 +171,7 @@ export function ChangePassphraseScreen({ store }: { store: StoreApi<ChangePassph
             The vault passphrase changed on every device. Your devices keep their keys, so none of them asks for it: use
             the new passphrase to unlock the vault on a new device.
           </p>
-          <p>
+          <p className="vault-warning">
             <strong>{WARNING}</strong>
           </p>
           <p>

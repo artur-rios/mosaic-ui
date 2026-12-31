@@ -134,7 +134,7 @@ function WhereKept({
   return (
     <section aria-labelledby={`${id}-heading`}>
       <h2 id={`${id}-heading`}>Where the data is kept</h2>
-      <dl>
+      <dl className="account-details">
         <dt>Kept</dt>
         <dd>
           {keeping === null
@@ -155,7 +155,7 @@ function WhereKept({
         <dd>{platform === 'web' ? "This browser's storage" : (vaultFolder ?? '…')}</dd>
       </dl>
       {keeping?.kind === 'dropbox' && dropboxConnected !== null ? (
-        <div>
+        <div className="screen-steps">
           {dropboxConnected ? (
             <button type="button" disabled={dropboxBusy} onClick={() => void disconnectDropbox()}>
               Disconnect Dropbox
@@ -272,7 +272,7 @@ export function SettingsScreen({
   }, [loadWriting]);
 
   return (
-    <section aria-labelledby={`${id}-heading`}>
+    <section aria-labelledby={`${id}-heading`} className="screen-steps settings">
       <h1 id={`${id}-heading`}>Settings</h1>
       <WhereKept store={whereKept} move={move} sync={sync} />
       <h2>Writing notes</h2>
@@ -312,7 +312,7 @@ export function SettingsScreen({
           {vaultScan === undefined ? null : <RebuildIndex store={vaultScan} />}
         </>
       ) : (
-        <p>Writing settings need a vault: sign in to a server and create or unlock it.</p>
+        <p className="state-note">Writing settings need a vault: sign in to a server and create or unlock it.</p>
       )}
     </section>
   );

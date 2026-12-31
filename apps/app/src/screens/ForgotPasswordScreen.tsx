@@ -42,7 +42,7 @@ export function ForgotPasswordScreen({ store }: ForgotPasswordScreenProps) {
   }, [openRecovery]);
 
   return (
-    <section className="forgot-password">
+    <section className="screen-steps forgot-password">
       <h1>Forgot your password?</h1>
       {recovery.state === 'no-server' ? <p role="alert">{NO_SERVER_TO_RESET}</p> : null}
       {recovery.state === 'requested' ? (

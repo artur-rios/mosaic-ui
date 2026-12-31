@@ -267,6 +267,7 @@ function Subtasks({ store, task }: { store: StoreApi<TaskEditState>; task: Task 
               {renaming?.id === line.id ? (
                 <form
                   aria-label={`Rename ${line.text}`}
+                  className="task-subtask-form"
                   onSubmit={(event) => {
                     event.preventDefault();
                     void renameSubtask(line.id, renaming.text).then((done) => {
@@ -288,6 +289,7 @@ function Subtasks({ store, task }: { store: StoreApi<TaskEditState>; task: Task 
                   </button>
                   <button
                     type="button"
+                    className="button-quiet"
                     onClick={() => {
                       setRenaming(null);
                     }}
@@ -307,6 +309,7 @@ function Subtasks({ store, task }: { store: StoreApi<TaskEditState>; task: Task 
                   <span className="task-subtask-text">{line.text}</span>
                   <button
                     type="button"
+                    className="button-quiet button-small"
                     aria-label={`Rename ${line.text}`}
                     onClick={() => {
                       setRenaming({ id: line.id, text: line.text });
@@ -316,6 +319,7 @@ function Subtasks({ store, task }: { store: StoreApi<TaskEditState>; task: Task 
                   </button>
                   <button
                     type="button"
+                    className="button-quiet button-small"
                     aria-label={`Move ${line.text} up`}
                     disabled={saving || index === 0}
                     onClick={() => void moveSubtask(line.id, index - 1)}
@@ -324,6 +328,7 @@ function Subtasks({ store, task }: { store: StoreApi<TaskEditState>; task: Task 
                   </button>
                   <button
                     type="button"
+                    className="button-quiet button-small"
                     aria-label={`Move ${line.text} down`}
                     disabled={saving || index === subtasks.length - 1}
                     onClick={() => void moveSubtask(line.id, index + 1)}
@@ -332,6 +337,7 @@ function Subtasks({ store, task }: { store: StoreApi<TaskEditState>; task: Task 
                   </button>
                   <button
                     type="button"
+                    className="button-quiet button-small"
                     aria-label={`Remove ${line.text}`}
                     disabled={saving}
                     onClick={() => void removeSubtask(line.id)}
@@ -346,6 +352,7 @@ function Subtasks({ store, task }: { store: StoreApi<TaskEditState>; task: Task 
       )}
       <form
         aria-label="Add a subtask"
+        className="task-detail-add"
         onSubmit={(event) => {
           event.preventDefault();
           void addSubtask(adding).then((done) => {
@@ -685,6 +692,7 @@ function Links({
                 )}
                 <button
                   type="button"
+                  className="button-quiet button-small"
                   aria-label={`Remove the link to ${text}`}
                   disabled={saving}
                   onClick={() => void save({ removeLinks: [link.noteId] })}
@@ -698,6 +706,7 @@ function Links({
       )}
       <form
         aria-label="Add a link"
+        className="task-detail-add"
         onSubmit={(event) => {
           event.preventDefault();
           void save({ addLinks: [linking] }).then((done) => {
@@ -759,7 +768,7 @@ function IssueState({ store, task }: { store: StoreApi<TaskEditState>; task: Tas
   const setClosed = useStore(store, (state) => state.setClosed);
   const other = task.closeReason === 'NotPlanned' ? 'Completed' : 'NotPlanned';
   return (
-    <section aria-label="State" className="task-detail-section">
+    <section aria-label="State" className="task-detail-section task-detail-state">
       <h3>State</h3>
       <p>{issueStateText(task)}</p>
       <div className="task-detail-actions">
@@ -883,13 +892,14 @@ export function TaskDetail({
       <div className="shell-dialog-actions">
         {task === null || gone ? null : (
           <HistoryButton
+            className="button-quiet"
             store={historyStore}
             subject={{ kind: 'item', id: task.id, title: task.title }}
             label={`History of ${task.title}`}
           />
         )}
         {task === null ? null : (
-          <button type="button" disabled={saving} onClick={() => void remove()}>
+          <button type="button" className="button-danger" disabled={saving} onClick={() => void remove()}>
             Delete
           </button>
         )}

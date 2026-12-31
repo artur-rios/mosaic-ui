@@ -304,6 +304,7 @@ function ConfirmDelete({
         </button>
         <button
           type="button"
+          className="button-danger"
           onClick={() =>
             void confirmDelete(
               holds === null || deletion === null
@@ -449,18 +450,21 @@ export function HistoryButton({
   store,
   subject,
   label,
+  className,
   children = 'History',
 }: {
   store: StoreApi<HistoryState> | undefined;
   subject: HistorySubject;
   label: string;
+  /** How it is drawn, where it is not a button like the others. */
+  className?: string;
   children?: string;
 }) {
   if (store?.getState().available !== true) {
     return null;
   }
   return (
-    <button type="button" aria-label={label} onClick={() => void store.getState().open(subject)}>
+    <button type="button" className={className} aria-label={label} onClick={() => void store.getState().open(subject)}>
       {children}
     </button>
   );

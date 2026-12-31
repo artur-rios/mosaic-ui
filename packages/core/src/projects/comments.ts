@@ -381,7 +381,7 @@ export class Comments {
     const held: Held[] = [];
     for (const item of await (await this.options.items()).ofKind(COMMENT_KIND)) {
       const record = item.trashedAt === null && item.deleting !== true ? readCommentRecord(item.body) : null;
-      if (record !== null && record.deletedAt === null) {
+      if (record?.deletedAt === null) {
         held.push({ item, record });
       }
     }
@@ -417,7 +417,7 @@ export class Comments {
     return Promise.all(
       held.map(async ({ item, record }) => {
         const { name, kind } = await deviceOf(record.device);
-        const current = me !== null && me.id.toLowerCase() === record.device.toLowerCase();
+        const current = me?.id.toLowerCase() === record.device.toLowerCase();
         return {
           id: item.itemId,
           issueId: record.workItem,

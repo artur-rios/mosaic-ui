@@ -89,7 +89,7 @@ function DeleteQuestion({ onConfirm, onCancel }: { onConfirm: () => void; onCanc
         <button ref={cancel} type="button" onClick={onCancel}>
           Cancel
         </button>
-        <button type="button" onClick={onConfirm}>
+        <button type="button" className="button-danger" onClick={onConfirm}>
           Delete the comment
         </button>
       </div>
@@ -133,6 +133,7 @@ function CommentItem({ store, comment }: { store: StoreApi<CommentsState>; comme
       ) : (
         <form
           aria-label="Edit the comment"
+          className="issue-comment-form"
           onSubmit={(event) => {
             event.preventDefault();
             void edit(comment.id, editing).then((done) => {
@@ -149,6 +150,7 @@ function CommentItem({ store, comment }: { store: StoreApi<CommentsState>; comme
             </button>
             <button
               type="button"
+              className="button-quiet"
               onClick={() => {
                 setEditing(null);
                 store.getState().clearProblem();
@@ -168,6 +170,7 @@ function CommentItem({ store, comment }: { store: StoreApi<CommentsState>; comme
         <div className="task-detail-actions">
           <button
             type="button"
+            className="button-quiet"
             disabled={saving}
             onClick={() => {
               setEditing(comment.body);
@@ -178,6 +181,7 @@ function CommentItem({ store, comment }: { store: StoreApi<CommentsState>; comme
           <button
             ref={deleteButton}
             type="button"
+            className="button-quiet"
             disabled={saving}
             onClick={() => {
               setConfirming(true);
@@ -232,7 +236,7 @@ export function IssueThread({ store, issueId }: { store: StoreApi<CommentsState>
       <h3>Comments</h3>
       {problem?.of === 'thread' ? <p role="alert">{problem.message}</p> : null}
       {comments === null ? null : comments.length === 0 ? (
-        <p>No comments yet.</p>
+        <p className="state-note">No comments yet.</p>
       ) : (
         <ol aria-label="Thread" className="issue-comments">
           {comments.map((comment) => (
@@ -242,6 +246,7 @@ export function IssueThread({ store, issueId }: { store: StoreApi<CommentsState>
       )}
       <form
         aria-label="Write a comment"
+        className="issue-comment-form"
         onSubmit={(event) => {
           event.preventDefault();
           void add(writing).then((done) => {

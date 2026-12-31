@@ -628,7 +628,7 @@ export class Projects {
       }
       const before = await this.get(keyOrId);
       const after = await this.renameNow(keyOrId, changes, { undoes });
-      if (before !== null && before.name === after.name && before.key === after.key) {
+      if (before?.name === after.name && before.key === after.key) {
         throw new HistoryNothingToUndoError();
       }
       return after;

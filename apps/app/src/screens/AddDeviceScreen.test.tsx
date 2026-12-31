@@ -217,4 +217,35 @@ describe('AddDeviceScreen', () => {
     expect(screen.getByRole('alert').textContent).toContain('Unlock the vault on this device first');
     expect(screen.getByRole('link', { name: 'Unlock the vault' }).getAttribute('href')).toBe(UNLOCK_VAULT_PATH);
   });
+
+  it('given nothing to show yet, when it says "Opening the pairing…", then it is a state line', () => {
+    // Act
+    show({ state: 'opening' });
+
+    // Assert
+    const line = screen.getByRole('status');
+    expect(line.textContent).toBe('Opening the pairing…');
+    expect([...line.classList]).toContain('state-note');
+  });
+
+  it('given the screen, when shown, then its steps have one rhythm', () => {
+    // Act
+    show({ state: 'opening' });
+
+    // Assert
+    expect([...(screen.getByRole('heading', { level: 1 }).closest('section')?.classList ?? [])]).toContain(
+      'screen-steps',
+    );
+  });
+
+  it('given a folder as the remote, when an agent device is chosen, then its warning is a banner', async () => {
+    // Arrange
+    show({ state: 'choosing', projects: [{ projectId: 'project-a', contentKeyId: 'key-a' }], problem: null }, 'folder');
+
+    // Act
+    await userEvent.click(screen.getByRole('radio', { name: /An agent device/u }));
+
+    // Assert
+    expect([...screen.getByRole('note').classList]).toContain('vault-warning');
+  });
 });

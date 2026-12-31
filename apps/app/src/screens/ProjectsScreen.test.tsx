@@ -256,3 +256,29 @@ describe('ProjectsScreen counting tasks (UC-32)', () => {
     expect(within(list).getByRole('listitem', { name: 'Work' }).textContent).toContain('2 open work items');
   });
 });
+
+describe('the look of the projects', () => {
+  it('given projects, when shown, then New project is the one main action; its form open, the form is a card with one to submit', async () => {
+    // Arrange
+    await device.projects.create({ kind: 'Normal', name: 'Home' });
+    show();
+    const before = [...(await screen.findByRole('button', { name: 'New project' })).classList];
+
+    // Act
+    const form = await openForm();
+
+    // Assert
+    expect(before).toEqual(['button-primary']);
+    expect([...form.classList]).toEqual(['project-form', 'card']);
+    expect(document.querySelectorAll('.button-primary')).toHaveLength(0);
+  });
+
+  it('given no project, or none read yet, when it says so, then it is a state line', async () => {
+    // Act
+    show();
+
+    // Assert
+    expect([...screen.getByText('Reading the projects…').classList]).toEqual(['state-note']);
+    expect([...(await screen.findByText('No projects yet.')).classList]).toEqual(['state-note']);
+  });
+});

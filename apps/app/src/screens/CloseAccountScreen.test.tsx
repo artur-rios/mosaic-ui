@@ -203,4 +203,39 @@ describe('CloseAccountScreen', () => {
     expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeTruthy();
     expect(router.state.location.pathname).toBe(SIGN_IN_PATH);
   });
+
+  it('given the close account screen, when closing the account is offered, then it carries the destructive look', () => {
+    // Act
+    show({ state: 'confirming', method: 'password' });
+
+    // Assert
+    const dialog = within(screen.getByRole('alertdialog', { name: 'Close the account for good?' }));
+    expect([...dialog.getByRole('button', { name: 'Close the account' }).classList]).toContain('button-danger');
+  });
+
+  it('given the close account screen, when closing the account with a code is offered, then it carries the destructive look', () => {
+    // Act
+    show({ state: 'challenge', methods: ['App'], problem: null });
+
+    // Assert
+    expect([...screen.getByRole('button', { name: 'Close the account' }).classList]).toContain('button-danger');
+  });
+
+  it('given the close account screen, when the question is only opened by its button, then that button has no destructive look', () => {
+    // Act
+    show({ state: 'idle', problem: null });
+
+    // Assert
+    expect([...screen.getByRole('button', { name: 'Close the account' }).classList]).not.toContain('button-danger');
+  });
+
+  it('given the screen, when shown, then its steps have one rhythm', () => {
+    // Act
+    show({ state: 'idle', problem: null });
+
+    // Assert
+    expect([...(screen.getByRole('heading', { level: 1 }).closest('section')?.classList ?? [])]).toContain(
+      'screen-steps',
+    );
+  });
 });

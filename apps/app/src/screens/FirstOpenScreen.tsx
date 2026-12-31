@@ -68,6 +68,7 @@ function Question({ store }: { store: StoreApi<KeepingState> }) {
 
   return (
     <form
+      className="screen-steps screen-card"
       aria-labelledby={`${id}-heading`}
       onSubmit={(event) => {
         event.preventDefault();
@@ -101,7 +102,7 @@ function Question({ store }: { store: StoreApi<KeepingState> }) {
                   : describeOption(each, inBrowser)}
               </p>
               {each === 'device' && option === 'device' && inBrowser ? (
-                <p role="alert" className="field-error">
+                <p role="alert" className="field-error vault-warning">
                   {BROWSER_WARNING}
                 </p>
               ) : null}
@@ -161,7 +162,7 @@ function ConnectDropbox({ store }: { store: StoreApi<KeepingState> }) {
   }, []);
 
   return (
-    <section aria-labelledby={`${id}-heading`}>
+    <section className="screen-steps screen-card" aria-labelledby={`${id}-heading`}>
       <h1 id={`${id}-heading`} ref={heading} tabIndex={-1}>
         Connect your Dropbox
       </h1>
@@ -195,7 +196,7 @@ function RemoteFolder({ store }: { store: StoreApi<KeepingState> }) {
   }, []);
 
   return (
-    <section aria-labelledby={`${id}-heading`}>
+    <section className="screen-steps screen-card" aria-labelledby={`${id}-heading`}>
       <h1 id={`${id}-heading`} ref={heading} tabIndex={-1}>
         Which folder should Mosaic sync through?
       </h1>
@@ -231,7 +232,7 @@ function VaultFolder({ store }: { store: StoreApi<KeepingState> }) {
   }, []);
 
   return (
-    <section aria-labelledby={`${id}-heading`}>
+    <section className="screen-steps screen-card" aria-labelledby={`${id}-heading`}>
       <h1 id={`${id}-heading`} ref={heading} tabIndex={-1}>
         Where should the vault folder be?
       </h1>
@@ -269,7 +270,7 @@ export function FirstOpenScreen({ store }: { store: StoreApi<KeepingState> }) {
       {step === 'folder' ? <VaultFolder store={store} /> : null}
       {step === 'remote' ? <RemoteFolder store={store} /> : null}
       {step === 'kept' ? (
-        <p role="status" aria-live="polite">
+        <p role="status" aria-live="polite" className="state-note">
           Opening Mosaic…
         </p>
       ) : null}

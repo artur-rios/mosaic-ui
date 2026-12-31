@@ -229,11 +229,16 @@ function PrivacyContent() {
   );
 }
 
-/** The way back from the payment provider's pages: the app, which learns from the server what happened. */
+/**
+ * The way back from the payment provider's pages: the app, which learns from the server what happened. The provider's
+ * page opened in a tab of its own, beside the app's; the web version's data opens in one tab at a time, so the way back
+ * is that tab, and opening the app here only for a browser that sent the app's own tab to the provider.
+ */
 function BackToMosaic() {
   return (
     <p>
-      <a href="/">Open Mosaic</a>, or close this tab.
+      Close this tab and go back to the tab Mosaic is open in: Mosaic opens in one tab at a time.{' '}
+      <a href="/">Open Mosaic</a> here only if no tab has it open any more.
     </p>
   );
 }

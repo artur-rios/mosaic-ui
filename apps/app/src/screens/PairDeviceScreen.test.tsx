@@ -97,4 +97,24 @@ describe('PairDeviceScreen', () => {
     expect(await screen.findByRole('heading', { name: 'Home' })).toBeTruthy();
     expect(router.state.location.pathname).toBe(VAULT_HOME_PATH);
   });
+
+  it('given nothing to show yet, when it says "Asking to pair…", then it is a state line', () => {
+    // Act
+    show({ state: 'requesting' });
+
+    // Assert
+    const line = screen.getByRole('status');
+    expect(line.textContent).toBe('Asking to pair…');
+    expect([...line.classList]).toContain('state-note');
+  });
+
+  it('given the screen, when shown, then it is a card with its steps in one rhythm', () => {
+    // Act
+    show({ state: 'requesting' });
+
+    // Assert
+    expect([...(screen.getByRole('heading', { level: 1 }).closest('section')?.classList ?? [])]).toEqual(
+      expect.arrayContaining(['screen-steps', 'screen-card']),
+    );
+  });
 });

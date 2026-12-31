@@ -41,7 +41,7 @@ describe('renderPublicPage', () => {
     ['checkout-closed', 'Checkout closed', 'You left the checkout without paying: nothing was charged.'],
     ['billing-done', 'Back from billing', 'What you did in the customer area reaches Mosaic in a moment.'],
   ] as const)(
-    'given the %s page the payment provider returns to, when rendered, then it says what happened and leads back to Mosaic',
+    'given the %s page the payment provider returns to, when rendered, then it says what happened and leads back to the tab Mosaic is open in',
     (slug, title, says) => {
       // Act
       const page = parse(renderPublicPage(slug));
@@ -50,9 +50,22 @@ describe('renderPublicPage', () => {
       expect(page.querySelector('h1')?.textContent).toBe(title);
       expect(text(page)).toContain(says);
       expect(page.querySelector('main a')?.getAttribute('href')).toBe('/');
+      expect(text(page)).toContain('Close this tab and go back to the tab Mosaic is open in');
       expect([...page.querySelectorAll('nav a')].map((link) => link.getAttribute('href'))).not.toContain(`/${slug}`);
     },
   );
+
+  it('given a static page, when rendered, then its brand shows the logo, hidden from assistive technology', () => {
+    // Act
+    const brand = parse(renderPublicPage('features')).querySelector('header > a.brand');
+
+    // Assert
+    const logo = brand?.querySelector('img');
+    expect(logo?.getAttribute('src')).toBe('/favicon.svg');
+    expect(logo?.getAttribute('alt')).toBe('');
+    expect(logo?.getAttribute('aria-hidden')).toBe('true');
+    expect(brand?.textContent.trim()).toBe('Mosaic');
+  });
 
   it('given the prices page, when rendered, then it shows §4.9.1, monthly and yearly, in USD and BRL, by card, with no trial', () => {
     // Act

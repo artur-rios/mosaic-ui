@@ -1,0 +1,93 @@
+// @vitest-environment node
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { describe, expect, it } from 'vitest';
+
+import { parseCss } from './testing/css';
+import { appStylesheets } from './testing/tokens';
+
+// A class with no rule is a part of a screen nobody drew, or a name misspelled: every class the app's components name
+// has one. Only names written out (`className="…"`) are read, not computed ones.
+
+/** The app's sources, `apps/app/src`. */
+const SRC = join(import.meta.dirname, '..');
+
+/** The classes a component's source names, each once. */
+function classesIn(source: string): string[] {
+  return [
+    ...new Set([...source.matchAll(/\bclassName="([^"]*)"/gu)].flatMap(([, names]) => (names ?? '').split(/\s+/u))),
+  ].filter((name) => name !== '');
+}
+
+/** The selector without its `:has(…)` and `:not(…)`, whatever they hold: they say where a rule holds, not what it draws. */
+function withoutConditions(selector: string): string {
+  const start = /:(?:has|not)\(/iu.exec(selector);
+  if (start === null) {
+    return selector;
+  }
+  let end = start.index + start[0].length;
+  for (let depth = 1; depth > 0 && end < selector.length; end += 1) {
+    depth += selector[end] === '(' ? 1 : selector[end] === ')' ? -1 : 0;
+  }
+  return withoutConditions(selector.slice(0, start.index) + selector.slice(end));
+}
+
+/** The classes a stylesheet's selectors draw. */
+function classesStyled(css: string): string[] {
+  return parseCss(css).flatMap(({ selector }) =>
+    // An attribute's value may hold a dot or a parenthesis.
+    [...withoutConditions(selector.replaceAll(/\[[^\]]*\]/gu, '')).matchAll(/\.([a-z_][\w-]*)/giu)].map(
+      ([, name]) => name ?? '',
+    ),
+  );
+}
+
+/** The classes with a rule in one of the app's stylesheets. */
+function classesWithRule(): Set<string> {
+  return new Set(appStylesheets().flatMap(({ css }) => classesStyled(css)));
+}
+
+/** The classes the app's components name, each with the files that name it. */
+function classesNamed(): Map<string, string[]> {
+  const named = new Map<string, string[]>();
+  for (const file of readdirSync(SRC, { recursive: true, encoding: 'utf8' }).sort()) {
+    if (file.endsWith('.tsx') && !file.endsWith('.test.tsx')) {
+      for (const name of classesIn(readFileSync(join(SRC, file), 'utf8'))) {
+        named.set(name, [...(named.get(name) ?? []), file]);
+      }
+    }
+  }
+  return named;
+}
+
+describe("the app's classes", () => {
+  it('given the components, when their classes are read, then each has a rule', () => {
+    // Arrange
+    const styled = classesWithRule();
+
+    // Act
+    const unstyled = [...classesNamed()]
+      .filter(([name]) => !styled.has(name))
+      .map(([name, files]) => `${name} (${files.join(', ')})`);
+
+    // Assert
+    expect(unstyled.sort()).toEqual([]);
+  });
+
+  it('given a component and a stylesheet, when their classes are read, then each name is found once and whole', () => {
+    // Arrange
+    const component = '<p className="a b-c"><i className="a  d" /><b className={`e`} /></p>';
+    // `d`, `e`, `g` and `h` only say where a rule holds: a class named in `:not()` or `:has()` alone is not styled.
+    const stylesheet =
+      "/* .no */ .a > .b-c:not(.d), p[data-x='.no']:has(> :is(.e, .g:not(.h))) .i { gap: 0; } @media print { .f { gap: 0; } }";
+
+    // Act
+    const named = classesIn(component);
+    const styled = classesStyled(stylesheet);
+
+    // Assert
+    expect(named).toEqual(['a', 'b-c', 'd']);
+    expect(styled).toEqual(['a', 'b-c', 'i', 'f']);
+  });
+});

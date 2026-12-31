@@ -1,0 +1,1054 @@
+/*
+ * The notes: the file tree, the search and the pinned notes beside the open note, or above it on a phone; the open note,
+ * written in CodeMirror or read; what a note holds; a conflict copy beside its note; and the drawing's screen. The tree
+ * and the editor's toolbar are dense with a mouse (36 px) and whole targets under a finger. CodeMirror brings its own
+ * rules, each a generated class and one or more of its names: what is drawn over them here weighs one class more.
+ */
+
+/* Why the vault cannot be read, under the title. */
+.notes > p {
+  margin: 0 0 var(--bf-space-16);
+}
+
+/* The two panes (UC-18): the tree is a sidebar's width, and less than half of a narrow window. */
+.notes-layout {
+  display: grid;
+  grid-template-columns: min(var(--bf-size-sidebar), 45%) minmax(0, 1fr);
+  column-gap: var(--bf-space-16);
+}
+
+.notes-pane {
+  min-width: 0;
+  padding-left: var(--bf-space-16);
+  border-left: 1px solid var(--bf-border);
+}
+
+@media (width < 600px) {
+  .notes-layout {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--bf-space-24);
+  }
+
+  .notes-pane {
+    padding-left: 0;
+    border-left: 0;
+  }
+}
+
+.notes-side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--bf-space-24);
+  min-width: 0;
+}
+
+/* The search (UC-22): above the file tree, its results in the tree's place. */
+.notes-search {
+  display: flex;
+  flex-direction: column;
+  gap: var(--bf-space-12);
+}
+
+.notes-search > p {
+  margin: 0;
+}
+
+.notes-search-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--bf-space-8);
+}
+
+.notes-search-fields input[type='search'] {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+/* The browser's own mark to empty it is blue. */
+.notes-search-fields input::-webkit-search-cancel-button {
+  filter: grayscale(1);
+  cursor: pointer;
+}
+
+/* Its words start where the fields do. */
+.notes-search-fields button {
+  margin-left: calc(-1 * var(--bf-space-12));
+}
+
+.notes-search-fields label {
+  display: flex;
+  flex: 1 1 100%;
+  align-items: center;
+  gap: var(--bf-space-12);
+  color: var(--bf-muted);
+  font: var(--bf-type-small-weight) var(--bf-type-small-size) / var(--bf-type-small-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-small-tracking);
+}
+
+.notes-search-fields select {
+  flex: 1;
+  min-width: 0;
+}
+
+.notes-search-notice {
+  color: var(--bf-muted);
+  font: var(--bf-type-small-weight) var(--bf-type-small-size) / var(--bf-type-small-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-small-tracking);
+}
+
+.search-results {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.search-results > li + li {
+  border-top: 1px solid var(--bf-border);
+}
+
+.search-result {
+  display: block;
+  width: 100%;
+  min-height: var(--bf-size-row);
+  padding: var(--bf-space-8);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  font: var(--bf-type-body-weight) var(--bf-type-body-size) / var(--bf-type-body-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-body-tracking);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.search-result:hover {
+  background: var(--bf-hover);
+}
+
+.search-result:focus-visible {
+  outline-offset: calc(-1 * var(--bf-size-focus-ring));
+}
+
+.search-result-title {
+  font-weight: var(--bf-type-body-strong-weight);
+}
+
+.search-result-context {
+  display: block;
+  color: var(--bf-muted);
+  font: var(--bf-type-small-weight) var(--bf-type-small-size) / var(--bf-type-small-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-small-tracking);
+}
+
+/* A match is in bold and underlined, never told by color alone. */
+.search-result mark {
+  color: var(--bf-text);
+  background: none;
+  font-weight: var(--bf-type-button-weight);
+  text-decoration: underline;
+}
+
+/* The tree's rows, and the pinned notes above it (UC-24), which are drawn as they are. */
+.notes-tree ul,
+.notes-pinned ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.notes-tree ul ul {
+  padding-left: var(--bf-space-12);
+}
+
+.notes-pinned h2 {
+  margin: 0 0 var(--bf-space-4);
+  font: var(--bf-type-title-weight) var(--bf-type-title-size) / var(--bf-type-title-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-title-tracking);
+}
+
+/* What makes something new at the vault's top: a note first, which is what the screen is for. */
+.notes-tree-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--bf-space-8);
+  margin-bottom: var(--bf-space-16);
+}
+
+.notes-tree-actions button {
+  flex: 1 1 auto;
+  padding-inline: var(--bf-space-8);
+}
+
+.notes-tree-actions button:first-child {
+  flex-basis: 100%;
+}
+
+.notes-organized {
+  margin: 0 0 var(--bf-space-8);
+  font: var(--bf-type-small-weight) var(--bf-type-small-size) / var(--bf-type-small-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-small-tracking);
+  overflow-wrap: anywhere;
+}
+
+.notes-folder {
+  margin-bottom: var(--bf-space-4);
+}
+
+/* What a folder does runs over two lines, each started under its name. */
+.notes-folder > details {
+  padding-left: var(--bf-space-4);
+}
+
+.notes-tree summary {
+  display: flex;
+  align-items: center;
+  gap: var(--bf-space-8);
+  min-height: var(--bf-size-control-small);
+  margin-left: calc(-1 * var(--bf-space-4));
+  padding: var(--bf-space-4) var(--bf-space-8);
+  border-radius: var(--bf-radius-field);
+  font: var(--bf-type-body-strong-weight) var(--bf-type-body-strong-size) / var(--bf-type-body-strong-height)
+    var(--bf-font-sans);
+  letter-spacing: var(--bf-type-body-strong-tracking);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+/* Its mark, which turns when the folder is open: a flex row has no marker of the browser's. */
+.notes-tree summary::before {
+  content: '';
+  flex: none;
+  width: var(--bf-space-8);
+  height: var(--bf-space-8);
+  background: var(--bf-muted);
+  clip-path: polygon(15% 0, 100% 50%, 15% 100%);
+}
+
+.notes-tree details[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.notes-tree summary::-webkit-details-marker {
+  display: none;
+}
+
+.notes-tree summary:hover {
+  background: var(--bf-hover);
+}
+
+.notes-file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  border-radius: var(--bf-radius-field);
+}
+
+/* The name takes what its marks and its actions leave, and a line of its own when that is too little. */
+.notes-file-name {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  min-width: 0;
+  min-height: var(--bf-size-control-small);
+  max-width: 100%;
+  padding: var(--bf-space-4) var(--bf-space-8);
+  color: var(--bf-text);
+  background: transparent;
+  border: 0;
+  border-radius: var(--bf-radius-field);
+  font: var(--bf-type-body-weight) var(--bf-type-body-size) / var(--bf-type-body-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-body-tracking);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.notes-file-name:hover:not([aria-current='page']) {
+  background: var(--bf-hover);
+}
+
+/* The pin keeps its place beside a name of two lines. */
+.notes-file:has(> .notes-pin-mark) > .notes-file-name {
+  max-width: calc(100% - var(--bf-space-20));
+}
+
+.notes-file:has(> [aria-current='page']) {
+  background: var(--bf-container);
+}
+
+.notes-file-name[aria-current='page'] {
+  font-weight: var(--bf-type-body-strong-weight);
+}
+
+/* A file and a folder are dragged onto a folder (UC-20), a drawing as a note is. */
+.notes-file-name[draggable='true'],
+.notes-drawing-name[draggable='true'],
+.notes-tree summary[draggable='true'] {
+  cursor: grab;
+}
+
+.notes-file > .notes-path {
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: 0 var(--bf-space-8);
+}
+
+/* Rename, Move, Pin and Delete beside each entry (UC-20, UC-24, UC-50), and what a folder is made to hold: quieter than
+   the names, so that the tree is read by them, and always in sight, as a finger has no hover. */
+.notes-file > .notes-entry-actions {
+  padding-left: var(--bf-space-4);
+}
+
+.notes-tree .notes-entry-actions button {
+  padding-inline: var(--bf-space-4);
+  border: 0;
+  color: var(--bf-muted);
+  font-weight: var(--bf-type-small-weight);
+  white-space: nowrap;
+}
+
+.notes-tree .notes-entry-actions button:hover {
+  color: var(--bf-text);
+}
+
+/* A folder's two groups run on as one text of actions. */
+.notes-folder .notes-new-here {
+  vertical-align: top;
+}
+
+/* The pinned notes, marked in the tree too. */
+.notes-pin-mark {
+  display: inline-flex;
+  flex: none;
+  padding-right: var(--bf-space-8);
+  color: var(--bf-muted);
+}
+
+.notes-pin-mark svg {
+  fill: currentcolor;
+}
+
+/* Conflict copies (UC-16): a file with one beside it is marked in the tree and on the open note. */
+.notes-conflict-mark {
+  flex: none;
+  margin: 0 var(--bf-space-8);
+  padding: 0 var(--bf-space-8);
+  color: var(--bf-warning);
+  background: var(--bf-background);
+  border: 1px solid currentcolor;
+  border-radius: var(--bf-radius-pill);
+  font: var(--bf-type-nav-label-weight) var(--bf-type-nav-label-size) / var(--bf-type-nav-label-height)
+    var(--bf-font-sans);
+  letter-spacing: var(--bf-type-nav-label-tracking);
+}
+
+@media (pointer: coarse) {
+  .notes-tree summary,
+  .notes-file-name {
+    min-height: var(--bf-size-min-target);
+  }
+
+  .notes-tree .notes-entry-actions button {
+    min-width: var(--bf-size-min-target);
+    min-height: var(--bf-size-min-target);
+  }
+}
+
+/* The forms in the note's place: a column of fields, what it does at the fields' end. */
+.notes-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--bf-space-16);
+  max-width: var(--bf-size-form-max);
+}
+
+.notes-form > :is(h2, p) {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.notes-form > .shell-dialog-actions {
+  margin-top: var(--bf-space-8);
+}
+
+.notes-templates-folder button {
+  align-self: flex-start;
+  margin-top: var(--bf-space-4);
+}
+
+/* The open note: a column to read and write in. */
+.notes-editor,
+.notes-copy {
+  min-width: 0;
+  max-width: var(--bf-size-reading-max);
+}
+
+/* Its title, and what it does under it, or beside it in the widest window. */
+.note-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--bf-space-8);
+}
+
+.note-header h2 {
+  flex: 1 1 100%;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (width >= 1440px) {
+  .note-header h2 {
+    flex-basis: 200px;
+  }
+
+  .notes-side-by-side .note-header h2 {
+    flex-basis: 100%;
+  }
+}
+
+/* What is on says so by its edge and its tone: neither is the screen's main action. */
+.note-header button[aria-pressed='true'],
+.notes-side-by-side-toggle button[aria-pressed='true'] {
+  background: var(--bf-container);
+  border-color: var(--bf-accent);
+}
+
+.notes-notice {
+  margin: var(--bf-space-8) 0;
+}
+
+.notes-path,
+.notes-saving {
+  margin: var(--bf-space-4) 0 var(--bf-space-12);
+  color: var(--bf-muted);
+  font: var(--bf-type-small-weight) var(--bf-type-small-size) / var(--bf-type-small-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-small-tracking);
+  overflow-wrap: anywhere;
+}
+
+/* Under the note's buttons. */
+.note-header + .notes-path {
+  margin-top: var(--bf-space-8);
+}
+
+.notes-saving {
+  margin: var(--bf-space-8) 0 0;
+}
+
+/* The editor (UC-19): attaching a file, the toolbar and the text, one under another. */
+.note-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--bf-space-8);
+}
+
+/* Attaching a file (UC-23): a control like a button, the file input inside it hidden but reachable by keyboard. */
+.note-attach label {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--bf-size-control);
+  padding: var(--bf-space-8) var(--bf-space-16);
+  border: 1px solid var(--bf-field-border);
+  border-radius: var(--app-radius-control);
+  font: var(--bf-type-button-weight) var(--bf-type-button-size) / var(--bf-type-button-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-button-tracking);
+  cursor: pointer;
+}
+
+.note-attach label:hover {
+  background: var(--bf-hover);
+}
+
+.note-attach label:has(:focus-visible) {
+  outline: var(--bf-focus-ring);
+  outline-offset: var(--bf-size-focus-offset);
+}
+
+/* Its words start where the text's edge does, their fill around them. */
+.note-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--bf-space-4);
+  margin-inline: calc(-1 * var(--bf-space-4));
+}
+
+.note-toolbar button {
+  padding-inline: var(--bf-space-4);
+  border: 0;
+  color: var(--bf-text);
+  font-weight: var(--bf-type-body-strong-weight);
+}
+
+@media (pointer: coarse) {
+  .note-attach label {
+    min-height: var(--bf-size-min-target);
+  }
+
+  .note-toolbar button {
+    min-width: var(--bf-size-min-target);
+  }
+}
+
+.note-editor-text,
+.note-read {
+  min-height: var(--app-note-min);
+  color: var(--bf-text);
+  background: var(--bf-background);
+  border: 1px solid var(--bf-border);
+  border-radius: var(--bf-radius-field);
+}
+
+/* The text is a field to write in; what is only read is not. */
+.note-editor-text {
+  border-color: var(--bf-field-border);
+}
+
+.note-editor-text .cm-editor {
+  min-height: var(--app-note-min);
+  border-radius: inherit;
+}
+
+/* As a field's: on its own edge, which is the line around the editor. */
+.note-editor-text .cm-editor.cm-focused {
+  outline: var(--bf-focus-ring);
+  outline-offset: -1px;
+}
+
+.note-editor-text .cm-editor .cm-scroller {
+  font-family: var(--bf-font-mono);
+  font-size: var(--bf-type-mono-size);
+}
+
+.note-editor-text .cm-editor .cm-content {
+  padding: var(--bf-space-12);
+  font: inherit;
+  caret-color: var(--bf-text);
+}
+
+.note-editor-text .cm-content::selection,
+.note-editor-text .cm-content ::selection {
+  color: var(--bf-text);
+  background: var(--bf-accent-tint);
+}
+
+/* What `[[` suggests (UC-21): a menu, over CodeMirror's own, which is light in both themes. A line height makes each
+   option 36 px high, and 48 px under a finger: a flex row would not end a long name in an ellipsis. */
+.note-editor-text .cm-editor .cm-tooltip {
+  color: var(--bf-text);
+  background: var(--app-floating);
+  border: 1px solid var(--bf-border);
+  border-radius: var(--bf-radius-field);
+  box-shadow: var(--bf-shadow-1);
+}
+
+/* CodeMirror sets a list that does not fit against the window's right edge: what it places is a little wider than the
+   menu, which is drawn on the list inside it. */
+.note-editor-text .cm-editor .cm-tooltip.cm-tooltip-autocomplete {
+  padding-right: var(--bf-size-page-inset-compact);
+  background: none;
+  border: 0;
+  box-shadow: none;
+  pointer-events: none;
+}
+
+.note-editor-text .cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul {
+  max-width: min(var(--bf-size-dialog-max), calc(100vw - 2 * var(--bf-size-page-inset-compact)));
+  max-height: 240px;
+  padding: var(--bf-space-4);
+  background: var(--app-floating);
+  border: 1px solid var(--bf-border);
+  border-radius: var(--bf-radius-field);
+  box-shadow: var(--bf-shadow-1);
+  font-family: var(--bf-font-sans);
+  pointer-events: auto;
+}
+
+.note-editor-text .cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li {
+  padding: 0 var(--bf-space-8);
+  line-height: 2.4;
+  border-radius: var(--bf-radius-field);
+}
+
+.note-editor-text .cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected] {
+  color: var(--bf-text);
+  background: var(--bf-container);
+}
+
+.note-editor-text .cm-editor .cm-completionDetail {
+  color: var(--bf-muted);
+  font-style: normal;
+}
+
+@media (pointer: coarse) {
+  .note-editor-text .cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li {
+    line-height: 3.2;
+  }
+}
+
+/* Live preview (FR-NO-04): the formatting of the lines not being edited, in steps of the text's own size. */
+.cm-md-h1 {
+  font-size: 1.6em;
+  font-weight: var(--bf-type-title-weight);
+}
+
+.cm-md-h2 {
+  font-size: 1.4em;
+  font-weight: var(--bf-type-title-weight);
+}
+
+.cm-md-h3 {
+  font-size: 1.2em;
+  font-weight: var(--bf-type-title-weight);
+}
+
+.cm-md-h4,
+.cm-md-h5,
+.cm-md-h6,
+.cm-md-strong {
+  font-weight: var(--bf-type-title-weight);
+}
+
+.cm-md-em {
+  font-style: italic;
+}
+
+.cm-md-strike {
+  text-decoration: line-through;
+}
+
+/* Read mode (FR-NO-05): a page of text, its headings in the same steps: none is a screen's title. */
+.note-read {
+  padding: var(--bf-space-8) var(--bf-space-16);
+  overflow-x: auto;
+  overflow-wrap: anywhere;
+}
+
+@media (width >= 1024px) {
+  .note-read {
+    padding: var(--bf-space-16) var(--bf-space-24);
+  }
+}
+
+.note-read :is(h1, h2, h3) {
+  margin: 1em 0 0.5em;
+  font-weight: var(--bf-type-title-weight);
+  line-height: 1.3;
+  letter-spacing: var(--bf-type-title-tracking);
+}
+
+.note-read h1 {
+  font-size: 1.6em;
+}
+
+.note-read h2 {
+  font-size: 1.4em;
+}
+
+.note-read h3 {
+  font-size: 1.2em;
+}
+
+.note-read :is(h4, h5, h6) {
+  margin: 1em 0 0.5em;
+}
+
+.note-read :is(ul, ol) :is(ul, ol) {
+  margin-block: 0;
+}
+
+.note-read li + li {
+  margin-top: var(--bf-space-4);
+}
+
+/* A checklist: the box is the item's mark. */
+.note-read li:has(> input[type='checkbox']) {
+  list-style: none;
+}
+
+.note-read li > input[type='checkbox'] {
+  margin: 0 var(--bf-space-4) 0 calc(-1 * var(--bf-space-24));
+  vertical-align: text-bottom;
+}
+
+.note-read hr {
+  margin: var(--bf-space-24) 0;
+  border: 0;
+  border-top: 1px solid var(--bf-border);
+}
+
+.cm-md-code,
+.note-read code {
+  font-family: var(--bf-font-mono);
+  background: var(--bf-container);
+  border-radius: var(--bf-radius-field);
+}
+
+.note-read code {
+  padding: 0 var(--bf-space-4);
+}
+
+.note-read pre {
+  padding: var(--bf-space-12) var(--bf-space-16);
+  overflow-x: auto;
+  background: var(--bf-container);
+  border-radius: var(--bf-radius-field);
+}
+
+.note-read pre code {
+  padding: 0;
+  background: none;
+}
+
+.cm-md-link {
+  color: var(--bf-accent);
+  text-decoration: underline;
+}
+
+/* Links between notes (UC-21), and a checklist line turned into a task (UC-37), whose link opens the task. */
+.cm-wikilink,
+.cm-task-link,
+.note-read :is(.note-link, .note-task-link) {
+  color: var(--bf-accent);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* A link to a note that does not exist is dashed and muted, never by color alone. */
+.cm-wikilink-missing,
+.note-read .note-link-missing {
+  color: var(--bf-muted);
+  text-decoration-style: dashed;
+}
+
+.note-read :is(.note-link, .note-task-link, .note-tag):focus-visible {
+  border-radius: var(--bf-radius-field);
+}
+
+/* Tags in read mode (UC-22): each searches the notes with it. */
+.note-read .note-tag {
+  padding: 0 var(--bf-space-8);
+  color: var(--bf-accent);
+  background: var(--bf-container);
+  border-radius: var(--bf-radius-pill);
+  cursor: pointer;
+}
+
+/* Make a task, beside an unticked checklist line (UC-37 step 1): a few words at the line's end, no higher than it. */
+.cm-make-task,
+.note-read .note-make-task {
+  min-height: 0;
+  margin-left: var(--bf-space-8);
+  padding: 0 var(--bf-space-4);
+  color: var(--bf-accent);
+  background: transparent;
+  border: 0;
+  border-radius: var(--bf-radius-field);
+  font: var(--bf-type-small-weight) var(--bf-type-small-size) / var(--bf-type-small-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-small-tracking);
+  vertical-align: baseline;
+}
+
+@media (pointer: coarse) {
+  .cm-make-task,
+  .note-read .note-make-task {
+    min-height: var(--bf-size-min-target);
+  }
+}
+
+.cm-md-quote,
+.note-read blockquote {
+  padding-left: var(--bf-space-12);
+  color: var(--bf-muted);
+  border-left: 3px solid var(--bf-border);
+}
+
+.note-read blockquote {
+  margin: var(--bf-space-12) 0;
+}
+
+/* A table keeps its words whole, and the note scrolls sideways when it is wider. */
+.note-read :is(th, td) {
+  overflow-wrap: break-word;
+}
+
+.note-image {
+  color: var(--bf-muted);
+  font-style: italic;
+}
+
+/* Images and PDFs of the vault inside notes (UC-23 step 3), in live preview and read mode. */
+.note-embed-view {
+  display: block;
+  max-width: 100%;
+}
+
+.note-embed-image {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--bf-radius-card);
+}
+
+.note-embed-pdf {
+  max-height: 640px;
+  overflow-y: auto;
+  border: 1px solid var(--bf-border);
+  border-radius: var(--bf-radius-card);
+}
+
+/* The page's paper is white in both themes. */
+.note-pdf-page {
+  display: block;
+  width: 100%;
+  min-height: var(--bf-space-32);
+  background: #fff;
+}
+
+.note-pdf-page + .note-pdf-page {
+  margin-top: var(--bf-space-8);
+}
+
+/* A drawing's preview (UC-26 step 3): at most the note's width and a screen's height, a link that opens the canvas. */
+.note-embed-drawing {
+  display: block;
+  min-width: 64px;
+  max-width: 100%;
+  height: auto;
+  min-height: var(--bf-space-32);
+  max-height: 512px;
+  border: 1px solid var(--bf-border);
+  border-radius: var(--bf-radius-card);
+  cursor: pointer;
+}
+
+/* Mermaid diagrams (UC-25), in live preview and read mode: drawn at their own size, at most the note's width. */
+.note-diagram {
+  position: relative;
+  display: block;
+  margin: var(--bf-space-8) 0;
+}
+
+/* A diagram's export (UC-27): at its top right, over the diagram's own background. */
+.note-diagram-export {
+  position: absolute;
+  top: var(--bf-space-4);
+  right: var(--bf-space-4);
+  min-height: var(--bf-size-control-small);
+  padding: var(--bf-space-4) var(--bf-space-12);
+  font: var(--bf-type-small-weight) var(--bf-type-small-size) / var(--bf-type-small-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-small-tracking);
+}
+
+@media (pointer: coarse) {
+  .note-diagram-export {
+    min-height: var(--bf-size-min-target);
+  }
+}
+
+/* Where the note is narrow a diagram reaches the end of its line: the button has a strip of its own over it. */
+@media (width < 1024px) {
+  .note-diagram:has(> .note-diagram-export) {
+    padding-top: calc(var(--bf-size-control-small) + var(--bf-space-8));
+  }
+}
+
+@media (width < 1024px) and (pointer: coarse) {
+  .note-diagram:has(> .note-diagram-export) {
+    padding-top: calc(var(--bf-size-min-target) + var(--bf-space-8));
+  }
+}
+
+.note-diagram-image {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+/* An invalid diagram (AF-01): its error where the diagram would be, marked by its border and title, not color alone. */
+.note-diagram-error {
+  padding: var(--bf-space-12) var(--bf-space-16);
+  color: var(--bf-text);
+  border: 1px dashed var(--bf-muted);
+  border-radius: var(--bf-radius-card);
+  font: var(--bf-type-body-weight) var(--bf-type-body-size) / var(--bf-type-body-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-body-tracking);
+}
+
+.note-diagram-error pre {
+  margin: var(--bf-space-4) 0 0;
+  padding: 0;
+  color: var(--bf-muted);
+  background: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The notes that link to the open one (UC-21 step 3). */
+.notes-backlinks {
+  margin-top: var(--bf-space-24);
+  padding-top: var(--bf-space-16);
+  border-top: 1px solid var(--bf-border);
+}
+
+.notes-backlinks h3 {
+  margin: 0 0 var(--bf-space-8);
+}
+
+.notes-backlinks ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.notes-backlinks ul ul {
+  margin-bottom: var(--bf-space-8);
+}
+
+/* A name and its line start where the heading does, their fill around them. */
+.notes-backlinks li > button {
+  margin-left: calc(-1 * var(--bf-space-8));
+}
+
+.notes-backlink-context {
+  min-height: var(--bf-size-control-small);
+  padding: var(--bf-space-8);
+  color: var(--bf-muted);
+  background: transparent;
+  border: 0;
+  border-radius: var(--bf-radius-field);
+  font: var(--bf-type-small-weight) var(--bf-type-small-size) / var(--bf-type-small-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-small-tracking);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.notes-backlink-context:hover {
+  background: var(--bf-hover);
+}
+
+.notes-backlink-context mark {
+  color: var(--bf-text);
+  background: none;
+  font-weight: var(--bf-type-body-strong-weight);
+}
+
+@media (pointer: coarse) {
+  .notes-backlink-context {
+    min-height: var(--bf-size-min-target);
+  }
+}
+
+/* The copies of the open note or drawing (UC-16 step 2), each with what to do about it. */
+.notes-conflicts ul {
+  margin: var(--bf-space-8) 0;
+  padding: 0;
+  list-style: none;
+}
+
+.notes-conflicts li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--bf-space-8);
+}
+
+/* A conflict copy beside its note (FR-SY-19): two panes on a wide screen, one at a time with a toggle on a narrow one. */
+.notes-side-by-side {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--bf-space-24);
+}
+
+.notes-side-by-side-toggle {
+  display: none;
+  grid-column: 1 / -1;
+  gap: var(--bf-space-8);
+}
+
+.notes-copy-text {
+  width: 100%;
+  min-height: var(--app-note-min);
+  padding: var(--bf-space-12);
+  font: var(--bf-type-mono-weight) var(--bf-type-mono-size) / var(--bf-type-mono-height) var(--bf-font-mono);
+  letter-spacing: var(--bf-type-mono-tracking);
+}
+
+@media (width < 1024px) {
+  .notes-side-by-side {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .notes-side-by-side-toggle {
+    display: flex;
+  }
+
+  .notes-side-by-side[data-shown='note'] .notes-pane-copy,
+  .notes-side-by-side[data-shown='copy'] .notes-pane-note {
+    display: none;
+  }
+}
+
+/* The canvas (UC-26 step 2): the whole window, a bar with the drawing's name, its saving and Close above it. */
+.drawing-screen {
+  position: fixed;
+  inset: 0;
+  z-index: var(--app-z-dialog);
+  display: flex;
+  flex-direction: column;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  color: var(--bf-text);
+  background: var(--bf-background);
+}
+
+.drawing-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--bf-space-4) var(--bf-space-16);
+  padding: var(--bf-space-8) var(--bf-size-page-inset-compact);
+  border-bottom: 1px solid var(--bf-border);
+}
+
+.drawing-bar h1 {
+  min-width: 0;
+  margin: 0;
+  font: var(--bf-type-title-weight) var(--bf-type-title-size) / var(--bf-type-title-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-title-tracking);
+  overflow-wrap: anywhere;
+}
+
+.drawing-bar p {
+  margin: 0;
+}
+
+.drawing-notice {
+  color: var(--bf-muted);
+}
+
+.drawing-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--bf-space-8);
+  margin-left: auto;
+}
+
+.drawing-conflicts {
+  padding: 0 var(--bf-size-page-inset-compact);
+  border-bottom: 1px solid var(--bf-border);
+}
+
+.drawing-screen > .field-error {
+  padding: var(--bf-space-8) var(--bf-size-page-inset-compact);
+}
+
+.drawing-problem,
+.drawing-loading {
+  margin: 0;
+  padding: var(--bf-space-24) var(--bf-size-page-inset-compact);
+}
+
+.drawing-loading {
+  color: var(--bf-muted);
+}

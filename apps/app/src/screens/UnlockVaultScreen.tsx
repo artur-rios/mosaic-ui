@@ -121,7 +121,7 @@ export function UnlockVaultScreen({ store }: { store: StoreApi<VaultUnlockState>
   }
 
   return (
-    <section aria-labelledby="vault-unlock-heading">
+    <section className="screen-steps screen-card" aria-labelledby="vault-unlock-heading">
       <h1 id="vault-unlock-heading">Unlock your vault</h1>
       {reason === 'exists' ? (
         <p role="status">Another device created this account&apos;s vault meanwhile: unlock it with its passphrase.</p>

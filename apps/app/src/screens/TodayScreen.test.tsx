@@ -524,3 +524,36 @@ describe('TodayScreen’s milestones due (UC-65, FR-TD-02)', () => {
     expect(screen.queryByRole('region', { name: 'Milestones due' })).toBeNull();
   });
 });
+
+/** The classes of `element`. */
+const classesOf = (element: Element) => [...element.classList];
+
+describe('the look of Today', () => {
+  it('given nothing due, planned or noted, when shown, then each empty line is a state line', () => {
+    // Act
+    show({ view: { ...VIEW, due: [], planned: [], suggestions: [], recentNotes: [], pinnedNotes: [] } });
+
+    // Assert
+    for (const line of ['Nothing is due or planned: the day is clear.', 'No pinned notes.', 'No notes yet.']) {
+      expect(classesOf(screen.getByText(line))).toContain('state-note');
+    }
+  });
+
+  it('given the lists not read yet, when shown, then the line that says so is a state line', () => {
+    // Act
+    show({ view: null });
+
+    // Assert
+    expect(classesOf(screen.getByText('Reading today’s lists…'))).toContain('state-note');
+  });
+
+  it('given tasks planned and suggested, when shown, then what each row does is a quiet button, and nothing is primary', () => {
+    // Act
+    show();
+
+    // Assert
+    expect(classesOf(screen.getByRole('button', { name: 'Add to today: Paint the hall' }))).toContain('button-quiet');
+    expect(classesOf(screen.getByRole('button', { name: 'Remove from today: Call mum' }))).toContain('button-quiet');
+    expect(document.querySelectorAll('.button-primary')).toHaveLength(0);
+  });
+});

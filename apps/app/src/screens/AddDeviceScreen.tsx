@@ -124,7 +124,11 @@ function Choose({
           a full device.
         </p>
       ) : null}
-      {warning === null ? null : <p role="note">{warning}</p>}
+      {warning === null ? null : (
+        <p role="note" className="vault-warning">
+          {warning}
+        </p>
+      )}
       {problem === null ? null : <p role="alert">{describeProblem(problem)}</p>}
       <button type="submit" disabled={noProjects}>
         Show the code
@@ -190,7 +194,7 @@ export function AddDeviceScreen({
   }, [showing, refresh]);
 
   return (
-    <section aria-labelledby="add-device-heading">
+    <section className="screen-steps" aria-labelledby="add-device-heading">
       <h1 id="add-device-heading">Add a device</h1>
       {status.state === 'choosing' ? (
         <Choose
@@ -202,7 +206,11 @@ export function AddDeviceScreen({
           }}
         />
       ) : null}
-      {status.state === 'opening' ? <p role="status">Opening the pairing…</p> : null}
+      {status.state === 'opening' ? (
+        <p role="status" className="state-note">
+          Opening the pairing…
+        </p>
+      ) : null}
       {status.state === 'showing' ? (
         <Showing
           pairing={status.pairing}

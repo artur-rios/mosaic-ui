@@ -190,3 +190,32 @@ describe('PomodoroScreen: Pause, Resume and Stop (UC-46)', () => {
     expect(await screen.findByText('No focus session is on.')).toBeTruthy();
   });
 });
+
+describe('the look of the Pomodoro view', () => {
+  it('given no session, when shown, then Focus is its one primary button, until a session is on', async () => {
+    // Arrange
+    show();
+    await screen.findByText('No focus session is on.');
+    const primary = () => [...document.querySelectorAll('.button-primary')].map(({ textContent }) => textContent);
+    const before = primary();
+
+    // Act
+    await userEvent.click(screen.getByRole('button', { name: 'Focus' }));
+    await screen.findByRole('timer', { name: 'Time left' });
+
+    // Assert
+    expect(before).toEqual(['Focus']);
+    expect(primary()).toEqual([]);
+  });
+
+  it('given nothing due or planned, or no vault, when shown, then the line that says so is a state line', () => {
+    // Act
+    show({ view: { ...VIEW, due: [], planned: [] } });
+    show({ available: false });
+
+    // Assert
+    for (const line of ['Nothing is due or planned today.', 'Pomodoro needs the vault: sign in and unlock it first.']) {
+      expect([...screen.getByText(line).classList]).toContain('state-note');
+    }
+  });
+});

@@ -173,3 +173,31 @@ describe('the issue thread', () => {
     expect(screen.queryByRole('region', { name: 'Comments' })).toBeNull();
   });
 });
+
+describe('the look of the thread', () => {
+  it('given a comment to delete, when asked, then its own actions are quiet and only what confirms is destructive', async () => {
+    // Arrange
+    const { store } = storeWith([comment()]);
+    render(<IssueThread store={store} issueId="i1" />);
+    const rows = ['Edit', 'Delete'].map((name) => screen.getByRole('button', { name }));
+
+    // Act
+    await userEvent.click(screen.getByRole('button', { name: 'Delete' }));
+
+    // Assert
+    expect(rows.map((button) => [...button.classList])).toEqual([['button-quiet'], ['button-quiet']]);
+    expect([...screen.getByRole('button', { name: 'Delete the comment' }).classList]).toEqual(['button-danger']);
+    expect(document.querySelectorAll('.button-danger')).toHaveLength(1);
+  });
+
+  it('given no comments, when it says so, then it is a state line', () => {
+    // Arrange
+    const { store } = storeWith([]);
+
+    // Act
+    render(<IssueThread store={store} issueId="i1" />);
+
+    // Assert
+    expect([...screen.getByText('No comments yet.').classList]).toEqual(['state-note']);
+  });
+});

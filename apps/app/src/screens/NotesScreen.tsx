@@ -4,7 +4,6 @@ import {
   formatBytes,
   noteTitle,
   tagKey,
-  type Backlink,
   type ConflictCopy,
   type PinnedNote,
   type VaultTreeFolder,
@@ -213,6 +212,7 @@ function PinAction({ path, actions }: { path: string; actions: TreeActions }) {
   return (
     <button
       type="button"
+      className="button-quiet button-small"
       aria-label={`${pinned ? 'Unpin' : 'Pin'} ${path}`}
       onClick={() => {
         actions.onTogglePin(path);
@@ -252,6 +252,7 @@ function EntryActions({ path, actions, note = false }: { path: string; actions: 
     <span className="notes-entry-actions">
       <button
         type="button"
+        className="button-quiet button-small"
         aria-label={`Rename ${path}`}
         onClick={() => {
           actions.onRename(path);
@@ -261,6 +262,7 @@ function EntryActions({ path, actions, note = false }: { path: string; actions: 
       </button>
       <button
         type="button"
+        className="button-quiet button-small"
         aria-label={`Move ${path}`}
         onClick={() => {
           actions.onMove(path);
@@ -271,6 +273,7 @@ function EntryActions({ path, actions, note = false }: { path: string; actions: 
       {note ? <PinAction path={path} actions={actions} /> : null}
       <button
         type="button"
+        className="button-quiet button-small"
         aria-label={`Delete ${path}`}
         onClick={() => {
           actions.onTrash(path);
@@ -294,7 +297,7 @@ function FolderItem({ folder, actions }: { folder: VaultTreeFolder; actions: Tre
         <span className="notes-entry-actions">
           <button
             type="button"
-            className="notes-new-here"
+            className="notes-new-here button-quiet button-small"
             aria-label={`New note in ${folder.path}`}
             onClick={() => {
               actions.onCreateIn(folder.path);
@@ -304,7 +307,7 @@ function FolderItem({ folder, actions }: { folder: VaultTreeFolder; actions: Tre
           </button>
           <button
             type="button"
-            className="notes-new-here"
+            className="notes-new-here button-quiet button-small"
             aria-label={`New drawing in ${folder.path}`}
             onClick={() => {
               actions.onCreateDrawingIn(folder.path);
@@ -314,7 +317,7 @@ function FolderItem({ folder, actions }: { folder: VaultTreeFolder; actions: Tre
           </button>
           <button
             type="button"
-            className="notes-new-here"
+            className="notes-new-here button-quiet button-small"
             aria-label={`New folder in ${folder.path}`}
             onClick={() => {
               actions.onNewFolderIn(folder.path);
@@ -819,15 +822,15 @@ function Backlinks({ store }: { store: StoreApi<NotesState> }) {
 
   let content;
   if (backlinks === null) {
-    content = <p>Reading the notes that link here…</p>;
+    content = <p className="state-note">Reading the notes that link here…</p>;
   } else if (backlinks === 'unavailable') {
-    content = <p>The notes that link here cannot be read right now.</p>;
+    content = <p className="state-note">The notes that link here cannot be read right now.</p>;
   } else if (backlinks.length === 0) {
-    content = <p>No notes link here yet.</p>;
+    content = <p className="state-note">No notes link here yet.</p>;
   } else {
     content = (
       <ul>
-        {backlinks.map((backlink: Backlink) => (
+        {backlinks.map((backlink) => (
           <li key={backlink.source}>
             <button
               type="button"
@@ -1009,6 +1012,7 @@ function CopyPane({ copy, store }: { copy: BesideCopy; store: StoreApi<NotesStat
         </button>
         <button
           type="button"
+          className="button-danger"
           title="Move this copy to the Trash"
           onClick={() => {
             void deleteCopy(copy.path);
@@ -1201,6 +1205,7 @@ function OpenNoteView({
         </button>
         <button
           type="button"
+          className="button-danger"
           title="Move this note to the Trash"
           onClick={() => {
             void trash(note.path);
@@ -1407,6 +1412,7 @@ export function NotesScreen({
   const creatingDrawing = useStore(store, (state) => state.creatingDrawing);
   const startCreatingDrawing = useStore(store, (state) => state.startCreatingDrawing);
   const openDrawing = useStore(store, (state) => state.openDrawing);
+  const checklistTask = useStore(store, (state) => state.checklistTask);
   const drawingToOpen = useStore(store, (state) => state.drawingToOpen);
   const drawingOpened = useStore(store, (state) => state.drawingOpened);
   const startNewFolder = useStore(store, (state) => state.startNewFolder);
@@ -1470,7 +1476,9 @@ export function NotesScreen({
     openPath: open?.path ?? null,
     pinnedPaths: new Set(pinned.map((note) => note.path)),
   };
-  const empty = tree !== null && tree.folders.length === 0 && tree.files.length === 0;
+  /** A form is open in the pane: its own button is the main one meanwhile, not New note. */
+  const filling = creating !== null || creatingDrawing !== null || organizing !== null || checklistTask !== null;
+  const empty = tree?.folders.length === 0 && tree.files.length === 0;
 
   return (
     <section aria-labelledby="notes-heading" className="notes">
@@ -1490,6 +1498,7 @@ export function NotesScreen({
               <div className="notes-tree-actions">
                 <button
                   type="button"
+                  className={filling ? undefined : 'button-primary'}
                   onClick={() => {
                     startCreating('');
                   }}
@@ -1538,7 +1547,7 @@ export function NotesScreen({
                   {describePinChange(pinChange)}
                 </p>
               )}
-              {empty ? <p>The vault holds no notes yet.</p> : null}
+              {empty ? <p className="state-note">The vault holds no notes yet.</p> : null}
               {tree === null ? null : <FolderContents folder={tree} actions={actions} />}
             </nav>
           )}

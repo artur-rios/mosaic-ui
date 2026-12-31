@@ -1686,3 +1686,78 @@ describe('BoardScreen creating issues (UC-61)', () => {
     expect((await device.workItems.tasks('app')).map((issue) => [issue.kind, issue.title])).toEqual([['Issue', 'Fix']]);
   });
 });
+
+/** The classes of `element`. */
+const classesOf = (element: Element) => [...element.classList];
+
+describe('the look of the board', () => {
+  it("given a board, when shown, then New task is the one main action, and a column's and a card's own are quiet and small", async () => {
+    // Arrange
+    await device.projects.create({ kind: 'Normal', name: 'Home' });
+    await device.workItems.createTask({ project: 'home', title: 'Paint' });
+
+    // Act
+    showWithTasks('home');
+
+    // Assert
+    await screen.findByRole('article', { name: 'Paint' });
+    expect([...document.querySelectorAll('.button-primary')].map(({ textContent }) => textContent)).toEqual([
+      'New task',
+    ]);
+    const small = [
+      'Rename column To do',
+      'Move To do left',
+      'Move To do right',
+      'Remove column To do',
+      'New column',
+      'Add to today: Paint',
+    ];
+    for (const name of small) {
+      expect(classesOf(screen.getByRole('button', { name }))).toEqual(['button-quiet', 'button-small']);
+    }
+    expect(document.querySelectorAll('.button-danger')).toHaveLength(0);
+  });
+
+  it('given a column with work items, when it is asked to go, then what moves them and removes it is destructive', async () => {
+    // Arrange
+    await device.projects.create({ kind: 'Normal', name: 'Home' });
+    await device.workItems.createTask({ project: 'home', title: 'Paint' });
+    showWithTasks('home');
+    await screen.findByRole('article', { name: 'Paint' });
+
+    // Act
+    await userEvent.click(screen.getByRole('button', { name: 'Remove column To do' }));
+
+    // Assert
+    const form = within(screen.getByRole('form', { name: 'Remove column' }));
+    expect(classesOf(form.getByRole('button', { name: 'Move and remove' }))).toEqual(['button-danger']);
+    expect(document.querySelectorAll('.button-danger')).toHaveLength(1);
+  });
+
+  it('given a project to delete, when asked, then only what confirms is destructive', async () => {
+    // Arrange
+    await device.makeInbox();
+    await device.projects.create({ kind: 'Normal', name: 'Home' });
+    showDeleting('home');
+
+    // Act
+    const dialog = await askDelete();
+
+    // Assert
+    expect(classesOf(within(dialog).getByRole('button', { name: 'Delete' }))).toEqual(['button-danger']);
+    expect(document.querySelectorAll('.button-danger')).toHaveLength(1);
+  });
+
+  it('given the board not read yet, and then a column with nothing, when it says so, then each is a state line', async () => {
+    // Arrange
+    await device.projects.create({ kind: 'Normal', name: 'Home' });
+
+    // Act
+    show('home');
+
+    // Assert
+    expect(classesOf(screen.getByText('Reading the board…'))).toEqual(['state-note']);
+    const [empty] = await screen.findAllByText('No work items.');
+    expect(empty === undefined ? [] : classesOf(empty)).toContain('state-note');
+  });
+});

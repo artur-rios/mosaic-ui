@@ -1,4 +1,4 @@
-import { CompletionContext, type Completion, type CompletionResult } from '@codemirror/autocomplete';
+import { CompletionContext, type CompletionResult } from '@codemirror/autocomplete';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { forceParsing, syntaxTree } from '@codemirror/language';
 import { EditorSelection, EditorState } from '@codemirror/state';
@@ -106,7 +106,7 @@ function labels(result: CompletionResult | null): string[] {
 
 /** Applies a completion as the editor does, and answers the text and where the cursor is. */
 function pick(view: EditorView, result: CompletionResult | null, label: string): { text: string; cursor: number } {
-  const option = result?.options.find((each: Completion) => each.label === label);
+  const option = result?.options.find((each) => each.label === label);
   if (option === undefined || result === null || typeof option.apply !== 'function') {
     throw new Error(`no option ${label}`);
   }

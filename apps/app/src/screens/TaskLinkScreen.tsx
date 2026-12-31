@@ -40,17 +40,21 @@ export function TaskLinkScreen({
 
   if (!available) {
     return (
-      <section aria-labelledby="task-link-heading">
+      <section className="screen-steps screen-card" aria-labelledby="task-link-heading">
         <h1 id="task-link-heading">Task</h1>
         <p>Tasks need a vault: sign in to a server and create or unlock it.</p>
       </section>
     );
   }
   if (found.state === 'finding' || found.state === 'open') {
-    return <p role="status">Looking for the task…</p>;
+    return (
+      <p role="status" className="state-note">
+        Looking for the task…
+      </p>
+    );
   }
   return (
-    <section aria-labelledby="task-link-heading">
+    <section className="screen-steps screen-card" aria-labelledby="task-link-heading">
       <h1 id="task-link-heading">Task</h1>
       <p role="alert">{SAID[found.state]}</p>
     </section>

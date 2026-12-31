@@ -355,3 +355,37 @@ describe('an issue’s milestone on its board (UC-65, FR-IS-08)', () => {
     expect(within(dialog).getByText('Moved to another project, the issue leaves its milestone behind.')).toBeTruthy();
   });
 });
+
+/** The classes of `element`. */
+const classesOf = (element: Element) => [...element.classList];
+
+describe('the look of the milestones', () => {
+  it('given a milestone, when shown, then New milestone is the one main action and its own are quiet; asked to delete it, only what confirms is destructive', async () => {
+    // Arrange
+    await device.milestones.create('app', { title: 'Beta' });
+    showMilestones();
+    await screen.findByRole('list', { name: 'Milestones' });
+    const rows = ['Edit Beta', 'Close Beta', 'Delete Beta'].map((name) => screen.getByRole('button', { name }));
+
+    // Act
+    await userEvent.click(screen.getByRole('button', { name: 'Delete Beta' }));
+
+    // Assert
+    expect(rows.map(classesOf)).toEqual([['button-quiet'], ['button-quiet'], ['button-quiet']]);
+    expect([...document.querySelectorAll('.button-primary')].map(({ textContent }) => textContent)).toEqual([
+      'New milestone',
+    ]);
+    const question = within(screen.getByRole('alertdialog'));
+    expect(classesOf(question.getByRole('button', { name: 'Delete the milestone' }))).toEqual(['button-danger']);
+    expect(document.querySelectorAll('.button-danger')).toHaveLength(1);
+  });
+
+  it('given none, or none read yet, when it says so, then it is a state line', async () => {
+    // Act
+    showMilestones();
+
+    // Assert
+    expect(classesOf(screen.getByText('Reading the milestones…'))).toEqual(['state-note']);
+    expect(classesOf(await screen.findByText('No milestones yet.'))).toEqual(['state-note']);
+  });
+});

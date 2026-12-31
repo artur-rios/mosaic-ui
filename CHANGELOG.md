@@ -7,6 +7,76 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- The app has a new look, in both themes: neutral surfaces, a teal accent, and the fonts Geist and JetBrains Mono,
+  which the app serves itself.
+- The navigation follows the window: a bar at the bottom on a phone, a rail at the side from 600 px and a sidebar from
+  1024 px, with the current place marked. The sync state shows above the screen.
+- Dialogs open over a dimmed app. On a phone a form takes the whole window, and a question comes up from the bottom.
+- A screen's main action is filled in the accent, and the button that confirms a deletion in red. The Delete of an
+  open note, drawing, task or event, which asks nothing, has a red edge and red words instead.
+- On a touch screen the app's buttons, fields and navigation links are at least 48 px tall, with a few exceptions. The
+  largest is the calendar, whose entries are 36 px in a month and for all-day ones, and as tall as their time among the
+  hours.
+- On a touch screen the hours of the calendar's week and day are half as tall again, so a half-hour event is 36 px tall.
+- What has the keyboard's focus shows it with the same ring everywhere.
+- On a phone the focus history and the plans show as cards instead of tables, and a board's columns scroll sideways
+  inside the board.
+- A table view scrolls sideways inside itself, its first column staying in place.
+- In a window under 1024 px a roadmap lists the work items with no dates under the timeline. What is done on it is muted
+  and struck through.
+- In the calendar's week and day an entry shows its title before its time. The calendar's four views are one control.
+- The app draws a note's diagrams in the new colors, and exports them so. The CLI's exports keep theirs.
+- The public pages have the app's look, in light and in dark, and their lines of text stop at a width that is easy to
+  read.
+- Mosaic has a new icon in the browser, on Windows, on Linux and on Android, where it can take the launcher's shape and
+  the system's colors. The browser's own bar is light or dark as the system is.
+
+### Fixed
+
+- A roadmap zoomed just after it was scrolled opens in that zoom the next time: the scrolling, kept a moment later or
+  as the screen went, put back the zoom it was scrolled in.
+- The header fits a phone: it was wider than the window, so the whole page scrolled sideways.
+- An error is in the error color: a field's was in the accent, and a refused sign-in's looked like any other text.
+- Links in the light theme, and the edges of fields and the hints inside them, have enough contrast to be read.
+- The notes suggested after `[[` can be read in the dark theme: they were near-white on a light list.
+- A table view can be read on a phone: its columns were squeezed to a letter or two a line.
+- The calendar's week shows its days' names and today's number whole on a phone: they were cut.
+- The Android app has Mosaic's icon: it had the placeholder of the framework it is built with.
+
+## [1.0.3] - 2026-12-23
+
+### Fixed
+
+- The web version says why its data cannot be opened when the browser is the reason: Mosaic open in another tab
+  (its data opens in one tab at a time), or a browser that does not let it keep files, as in a private window. It
+  said only that the data could not be opened.
+- The pages the checkout and the customer area return to send the User back to the tab Mosaic is open in, instead of
+  offering to open it again in a second tab, whose data cannot be opened.
+- The web version opens in Firefox without waiting for an answer to its "store data in persistent storage" question:
+  it stayed on "Opening Mosaic…" until the User answered.
+- Sync's live connection reaches the server in Firefox: the web version's Content-Security-Policy allowed https:
+  but not wss:, which Firefox does not count under it, so sync fell back to polling.
+
+## [1.0.2] - 2026-12-23
+
+### Fixed
+
+- The release's validation finds the release build's files where the pipeline puts them (`build/dist/`), so the
+  desktop apps, APK and update manifest that 1.0.1 built are published: it looked in `build/` and refused the
+  release as having no AppImage.
+
+## [1.0.1] - 2026-12-22
+
+### Fixed
+
+- The release build signs the Windows and Linux apps' updates: Tauri refused the updater's private key because the
+  configuration it checks it against had no public key, so 1.0.0's desktop apps, APK and update manifest were never
+  published.
+
+## [1.0.0] - 2026-12-22
+
 ### Added
 
 - The npm workspace: the shared core (`packages/core`), the app (`apps/app`) and the CLI (`apps/cli`), with strict

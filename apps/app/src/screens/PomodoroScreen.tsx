@@ -40,7 +40,7 @@ export function PomodoroScreen({ pomodoro, today }: PomodoroScreenProps) {
     return (
       <section className="pomodoro" aria-labelledby="pomodoro-heading">
         <h1 id="pomodoro-heading">Pomodoro</h1>
-        <p>Pomodoro needs the vault: sign in and unlock it first.</p>
+        <p className="state-note">Pomodoro needs the vault: sign in and unlock it first.</p>
       </section>
     );
   }
@@ -49,13 +49,13 @@ export function PomodoroScreen({ pomodoro, today }: PomodoroScreenProps) {
     <section className="pomodoro" aria-labelledby="pomodoro-heading">
       <div className="pomodoro-heading">
         <h1 id="pomodoro-heading">Pomodoro</h1>
-        <FocusButton store={pomodoro} />
+        <FocusButton store={pomodoro} main />
       </div>
-      <FocusPanel store={pomodoro} />
+      <FocusPanel store={pomodoro} main />
       <section aria-labelledby="pomodoro-tasks-heading" className="today-section">
         <h2 id="pomodoro-tasks-heading">Focus on a work item for today</h2>
         {view === null ? null : tasks.length === 0 ? (
-          <p>Nothing is due or planned today.</p>
+          <p className="state-note">Nothing is due or planned today.</p>
         ) : (
           <ul className="today-tasks">
             {tasks.map(({ task, project }) => (

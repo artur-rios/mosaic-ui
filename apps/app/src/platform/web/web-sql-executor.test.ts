@@ -4,6 +4,7 @@ import { MemoryVaultStore } from '@mosaic/core/testing';
 import sqlite3InitModule from '@sqlite.org/sqlite-wasm';
 import { beforeAll, describe, expect, it } from 'vitest';
 
+import { BrowserStorageUnavailableError, DatabaseInAnotherTabError } from '../errors';
 import { createSqliteEngine, type SqlRequest, type SqlResponse, type SqliteDatabase } from './sqlite-engine';
 import { WebSqlExecutor, type SqlWorkerPort } from './web-sql-executor';
 
@@ -110,7 +111,7 @@ describe('WebSqlExecutor', () => {
     const port = loopbackPort((request) => ({
       id: request.id,
       ok: false,
-      error: { name: 'NoModificationAllowedError', message: 'Another tab holds the database.' },
+      error: { name: 'InvalidStateError', message: 'The database file is damaged.' },
     }));
     const store = createRecordStore(new WebSqlExecutor(port));
 
@@ -118,7 +119,39 @@ describe('WebSqlExecutor', () => {
     const act = store.migrate();
 
     // Assert
-    await expect(act).rejects.toThrow('Another tab holds the database.');
+    await expect(act).rejects.toThrow('The database file is damaged.');
+  });
+
+  it("given another tab holding the database's files, when migrated, then says Mosaic is open in another tab", async () => {
+    // Arrange
+    const port = loopbackPort((request) => ({
+      id: request.id,
+      ok: false,
+      error: { name: 'NoModificationAllowedError', message: 'No modification allowed' },
+    }));
+    const store = createRecordStore(new WebSqlExecutor(port));
+
+    // Act
+    const act = store.migrate();
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(DatabaseInAnotherTabError);
+  });
+
+  it('given a browser that refuses its private files (a private window), when migrated, then says the browser cannot keep files', async () => {
+    // Arrange
+    const port = loopbackPort((request) => ({
+      id: request.id,
+      ok: false,
+      error: { name: 'SecurityError', message: 'Security error when calling GetDirectory' },
+    }));
+    const store = createRecordStore(new WebSqlExecutor(port));
+
+    // Act
+    const act = store.migrate();
+
+    // Assert
+    await expect(act).rejects.toBeInstanceOf(BrowserStorageUnavailableError);
   });
 
   it('given an answer to no request, when it arrives, then it is ignored', async () => {

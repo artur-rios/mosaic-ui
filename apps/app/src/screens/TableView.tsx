@@ -661,11 +661,18 @@ function HeaderMenu({
       {problem === null ? null : <p role="alert">{problem.message}</p>}
       {offers.sort ? (
         <div role="group" aria-label={`Sort by ${name}`} className="board-column-actions">
-          <button type="button" aria-pressed={sorted === 'asc'} disabled={changing} onClick={() => void sortBy('asc')}>
+          <button
+            type="button"
+            className="button-quiet button-small"
+            aria-pressed={sorted === 'asc'}
+            disabled={changing}
+            onClick={() => void sortBy('asc')}
+          >
             Sort ascending
           </button>
           <button
             type="button"
+            className="button-quiet button-small"
             aria-pressed={sorted === 'desc'}
             disabled={changing}
             onClick={() => void sortBy('desc')}
@@ -673,7 +680,12 @@ function HeaderMenu({
             Sort descending
           </button>
           {sorted === null ? null : (
-            <button type="button" disabled={changing} onClick={() => void sortBy(null)}>
+            <button
+              type="button"
+              className="button-quiet button-small"
+              disabled={changing}
+              onClick={() => void sortBy(null)}
+            >
               No sorting
             </button>
           )}
@@ -691,17 +703,22 @@ function HeaderMenu({
           {filterControl}
           <div className="project-form-actions">
             {filtered ? (
-              <button type="button" disabled={changing} onClick={() => void filterBy(undefined)}>
+              <button
+                type="button"
+                className="button-small"
+                disabled={changing}
+                onClick={() => void filterBy(undefined)}
+              >
                 Clear filter
               </button>
             ) : null}
-            <button type="submit" disabled={changing}>
+            <button type="submit" className="button-small" disabled={changing}>
               Apply filter
             </button>
           </div>
         </form>
       ) : null}
-      <button type="button" onClick={onClose}>
+      <button type="button" className="button-small" onClick={onClose}>
         Close
       </button>
     </div>
@@ -746,6 +763,14 @@ interface FocusAfter {
 }
 
 const HEADER = 'header';
+
+/** The fields made of words, which may take more than one line of their cell. */
+const CELL_CLASSES: Partial<Record<TableField, string>> = {
+  title: 'view-table-title',
+  column: 'view-table-words',
+  tags: 'view-table-words',
+  milestone: 'view-table-words',
+};
 
 /**
  * A table view's work items as a grid of its fields (steps 2 and 3, AF-01 to AF-03; see the top of this file), with
@@ -1010,6 +1035,7 @@ export function TableGrid({
       <td
         key={field}
         role={field === headerField ? 'rowheader' : 'gridcell'}
+        className={CELL_CLASSES[field]}
         {...at}
         tabIndex={edited ? undefined : tabIndexOf(task.id, column)}
         aria-readonly={isReadOnly(field, task) ? true : undefined}
@@ -1174,6 +1200,7 @@ export function ColumnPicker({
             <span>{FIELD_NAMES[field]}</span>
             <button
               type="button"
+              className="button-quiet button-small"
               id={idOf(field, 'left')}
               aria-label={`Move ${FIELD_NAMES[field]} left`}
               disabled={at === 0}
@@ -1185,6 +1212,7 @@ export function ColumnPicker({
             </button>
             <button
               type="button"
+              className="button-quiet button-small"
               id={idOf(field, 'right')}
               aria-label={`Move ${FIELD_NAMES[field]} right`}
               disabled={at === fields.length - 1}
@@ -1196,6 +1224,7 @@ export function ColumnPicker({
             </button>
             <button
               type="button"
+              className="button-quiet button-small"
               id={idOf(field, 'remove')}
               aria-label={`Remove ${FIELD_NAMES[field]}`}
               disabled={fields.length === 1}
@@ -1226,6 +1255,7 @@ export function ColumnPicker({
           </select>
           <button
             type="button"
+            className="button-small"
             onClick={() => {
               if (adding !== '') {
                 void save([...fields, adding], idOf(adding, 'remove'));
@@ -1239,6 +1269,7 @@ export function ColumnPicker({
       <div className="project-form-actions">
         <button
           type="button"
+          className="button-small"
           id={`${id}-default`}
           onClick={() => {
             void save(null, `${id}-default`);
@@ -1246,7 +1277,7 @@ export function ColumnPicker({
         >
           Default columns
         </button>
-        <button type="button" onClick={onDone}>
+        <button type="button" className="button-small" onClick={onDone}>
           Close
         </button>
       </div>

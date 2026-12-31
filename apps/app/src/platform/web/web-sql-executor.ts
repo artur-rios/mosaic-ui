@@ -1,5 +1,6 @@
 import type { SqlExecutor, SqlQuery, SqlResult, SqlRow } from '@mosaic/core';
 
+import { BrowserStorageUnavailableError, DatabaseInAnotherTabError } from '../errors';
 import type { SqlFailure, SqlRequest, SqlResponse } from './sqlite-engine';
 
 /** The worker that holds the database, as the page talks to it. */
@@ -13,6 +14,24 @@ export class WorkerSqlError extends Error {
   constructor({ name, message }: SqlFailure) {
     super(message);
     this.name = name;
+  }
+}
+
+/**
+ * The error a worker's failure is told as. Two failures of opening the database are the browser's, not SQLite's, and
+ * the User can do something about them: the browser refusing the origin's private files (SecurityError, in a private
+ * window) and another tab holding them (NoModificationAllowedError, as its access handles are exclusive). SQLite's own
+ * failures carry neither name.
+ */
+export function workerFailure(failure: SqlFailure): Error {
+  const cause = new WorkerSqlError(failure);
+  switch (failure.name) {
+    case 'SecurityError':
+      return new BrowserStorageUnavailableError({ cause });
+    case 'NoModificationAllowedError':
+      return new DatabaseInAnotherTabError({ cause });
+    default:
+      return cause;
   }
 }
 
@@ -34,7 +53,7 @@ export class WebSqlExecutor implements SqlExecutor {
       if (data.ok) {
         waiting.resolve(data.result);
       } else {
-        waiting.reject(new WorkerSqlError(data.error));
+        waiting.reject(workerFailure(data.error));
       }
     });
   }

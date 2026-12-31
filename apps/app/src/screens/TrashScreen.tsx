@@ -237,7 +237,7 @@ function DeleteDialog({
         <button type="button" onClick={onCancel}>
           Cancel
         </button>
-        <button type="button" onClick={onConfirm}>
+        <button type="button" className="button-danger" onClick={onConfirm}>
           {confirm}
         </button>
       </div>
@@ -326,10 +326,22 @@ function TrashItem({
         Deleted {date.format(entry.trashedAt)} · {describeTimeLeft(entry, now, timeZone)}
       </span>
       <span className="trash-actions">
-        <button type="button" aria-label={`Restore ${entry.path}`} disabled={disabled} onClick={onRestore}>
+        <button
+          type="button"
+          className="button-quiet"
+          aria-label={`Restore ${entry.path}`}
+          disabled={disabled}
+          onClick={onRestore}
+        >
           Restore
         </button>
-        <button type="button" aria-label={`Delete ${entry.path} permanently`} disabled={disabled} onClick={onDelete}>
+        <button
+          type="button"
+          className="button-quiet"
+          aria-label={`Delete ${entry.path} permanently`}
+          disabled={disabled}
+          onClick={onDelete}
+        >
           Delete permanently
         </button>
       </span>
@@ -383,9 +395,9 @@ export function TrashScreen({
 
   if (!available) {
     return (
-      <section aria-labelledby="trash-heading">
+      <section aria-labelledby="trash-heading" className="trash">
         <h1 id="trash-heading">Trash</h1>
-        <p>The Trash needs a vault: sign in to a server and create or unlock it.</p>
+        <p className="state-note">The Trash needs a vault: sign in to a server and create or unlock it.</p>
       </section>
     );
   }
@@ -419,8 +431,12 @@ export function TrashScreen({
           </button>
         </>
       )}
-      {entries === null && loadProblem === null ? <p role="status">Reading the Trash…</p> : null}
-      {entries?.length === 0 ? <p>The Trash is empty.</p> : null}
+      {entries === null && loadProblem === null ? (
+        <p role="status" className="state-note">
+          Reading the Trash…
+        </p>
+      ) : null}
+      {entries?.length === 0 ? <p className="state-note">The Trash is empty.</p> : null}
       {entries === null || entries.length === 0 ? null : (
         <button
           type="button"

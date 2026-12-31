@@ -207,3 +207,17 @@ describe('TodayScreen with Pomodoro: Pause, Resume and Stop (UC-46)', () => {
     expect(await within(focus).findByText('No focus session is on.')).toBeTruthy();
   });
 });
+
+describe('the look of the session on Today', () => {
+  it('given the dashboard, when shown, then its session is a card, and Focus is not its primary button', async () => {
+    // Act
+    show();
+
+    // Assert
+    const focus = screen.getByRole('region', { name: 'Focus session' });
+    expect((await within(focus).findByText('No focus session is on.')).closest('.focus-panel')?.className).toBe(
+      'focus-panel card',
+    );
+    expect(screen.getByRole('button', { name: 'Focus' }).className).toBe('focus-start');
+  });
+});

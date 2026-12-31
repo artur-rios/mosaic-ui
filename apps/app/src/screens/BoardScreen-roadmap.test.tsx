@@ -655,6 +655,41 @@ describe('BoardScreen roadmap zoomed (UC-68 AF-02)', () => {
     });
   });
 
+  it.each([
+    ['its scrolling would have been kept', 'waits'],
+    ['the screen goes', 'goes'],
+  ])(
+    'given a roadmap scrolled and zoomed before the scrolling is kept, when %s, then the zoom is kept, not the one scrolled in',
+    async (_when, then) => {
+      // Arrange
+      const { plan } = await home();
+      const first = show();
+      await timeline();
+      const scroller = document.querySelector<HTMLElement>('.roadmap-scroller');
+      if (scroller === null) {
+        throw new Error('No scroller');
+      }
+
+      // Act: scrolled to 2030-03-04 in weeks, then zoomed out to quarters at once.
+      act(() => {
+        scroller.scrollLeft = days(21);
+        fireEvent.scroll(scroller);
+      });
+      await userEvent.click(
+        within(screen.getByRole('group', { name: 'Zoom' })).getByRole('button', { name: 'Quarters' }),
+      );
+      if (then === 'goes') {
+        first.view.unmount();
+      } else {
+        await new Promise((resolve) => setTimeout(resolve, 400));
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      // Assert
+      expect(await device.views.roadmapPlace(plan.id)).toEqual({ zoom: 'quarters', from: '2030-03-04' });
+    },
+  );
+
   it('given a roadmap never left anywhere, when shown, then it opens in months from the month before today; Today goes back there', async () => {
     // Arrange
     await device.projects.create({ kind: 'Normal', name: 'Home' });

@@ -753,3 +753,47 @@ describe('TrashScreen and milestones (UC-65 AF-02, with UC-51 AF-04, AF-05, UC-5
     ]);
   });
 });
+
+/** The classes of `element`. */
+const classesOf = (element: Element) => [...element.classList];
+
+describe('the look of the Trash', () => {
+  it('given an entry, when shown, then its actions are quiet buttons, and nothing on the screen is destructive or primary', () => {
+    // Act
+    show({ entries: [entry('n1', 'Plan.md')] });
+
+    // Assert
+    expect(classesOf(screen.getByRole('button', { name: 'Restore Plan.md' }))).toEqual(['button-quiet']);
+    expect(classesOf(screen.getByRole('button', { name: 'Delete Plan.md permanently' }))).toEqual(['button-quiet']);
+    expect(classesOf(screen.getByRole('button', { name: 'Empty the Trash' }))).toEqual([]);
+    expect(document.querySelectorAll('.button-danger, .button-primary')).toHaveLength(0);
+  });
+
+  it.each([
+    ['Delete Plan.md permanently', 'Delete permanently'],
+    ['Empty the Trash', 'Empty the Trash'],
+  ])('given %s asked, when the question opens, then only what confirms it is destructive', async (asks, confirms) => {
+    // Arrange
+    show({ entries: [entry('n1', 'Plan.md')] });
+
+    // Act
+    await userEvent.click(screen.getByRole('button', { name: asks }));
+
+    // Assert
+    const question = within(screen.getByRole('alertdialog'));
+    expect(classesOf(question.getByRole('button', { name: confirms }))).toEqual(['button-danger']);
+    expect(document.querySelectorAll('.button-danger')).toHaveLength(1);
+  });
+
+  it.each([
+    [{ entries: null }, 'Reading the Trash…'],
+    [{ entries: [] }, 'The Trash is empty.'],
+    [{ available: false }, 'The Trash needs a vault: sign in to a server and create or unlock it.'],
+  ])('given %o, when shown, then the line that says so is a state line', (state, line) => {
+    // Act
+    show(state);
+
+    // Assert
+    expect(classesOf(screen.getByText(line))).toContain('state-note');
+  });
+});

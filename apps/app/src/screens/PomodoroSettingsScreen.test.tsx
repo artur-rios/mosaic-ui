@@ -235,3 +235,18 @@ describe('describeSaved', () => {
     expect(said).toMatch(/^Saved the sessions before a long break\. /u);
   });
 });
+
+describe('the look of the Pomodoro settings', () => {
+  it('given the settings, when shown, then they are a column of steps, and without the vault a state line', async () => {
+    // Act
+    show();
+    const form = await screen.findByRole('form', { name: 'Pomodoro settings' });
+    show({ available: false });
+
+    // Assert
+    expect([...(form.closest('section')?.classList ?? [])]).toContain('screen-steps');
+    expect([
+      ...screen.getByText('The Pomodoro settings need the vault: sign in and unlock it first.').classList,
+    ]).toContain('state-note');
+  });
+});

@@ -174,4 +174,14 @@ describe('UnlockVaultScreen', () => {
     // Assert
     expect(screen.getByRole('status').textContent).toMatch(said);
   });
+
+  it('given the screen, when shown, then it is a card with its steps in one rhythm', () => {
+    // Act
+    show({ state: 'entering', problem: null });
+
+    // Assert
+    expect([...(screen.getByRole('heading', { level: 1 }).closest('section')?.classList ?? [])]).toEqual(
+      expect.arrayContaining(['screen-steps', 'screen-card']),
+    );
+  });
 });

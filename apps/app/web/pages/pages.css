@@ -1,61 +1,271 @@
-/* The public pages' style: the app's colours (src/theme/theme.css), without its scripts. */
+/*
+ * The static public pages' own rules. The build puts Bifrost's fonts, variables and accent before them
+ * (scripts/public-pages.ts), so they read `--bf-*` alone: the app's `--app-*` are in its own stylesheet, which these pages
+ * do not load. With no script there is no choice of theme: Bifrost's variables follow the system's.
+ */
 :root {
   color-scheme: light dark;
-  font-family: system-ui, sans-serif;
-  line-height: 1.5;
-  --accent: #1f2a44;
 }
 
+* {
+  box-sizing: border-box;
+}
+
+/* A reading column in the middle of the window: there is no navigation beside it. */
 body {
+  max-width: calc(var(--bf-size-reading-max) + 2 * var(--bf-size-page-inset-compact));
   margin: 0 auto;
-  max-width: 48rem;
-  padding: 1rem;
+  padding: var(--bf-space-8) var(--bf-size-page-inset-compact) var(--bf-space-40);
+  color: var(--bf-text);
+  background: var(--bf-background);
+  font: var(--bf-type-body-weight) var(--bf-type-body-size) / var(--bf-type-body-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-body-tracking);
+  overflow-wrap: break-word;
 }
 
+a {
+  color: var(--bf-accent);
+}
+
+:focus-visible {
+  outline: var(--bf-focus-ring);
+  outline-offset: var(--bf-size-focus-offset);
+}
+
+/* The way to the app, and the pages. */
 header {
   display: flex;
   flex-wrap: wrap;
-  gap: 1rem;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
+  gap: 0 var(--bf-space-24);
+  margin-bottom: var(--bf-space-24);
+  padding-bottom: var(--bf-space-8);
+  border-bottom: 1px solid var(--bf-border);
 }
 
 nav {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.75rem;
+  gap: 0 var(--bf-space-16);
+}
+
+.brand,
+nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--bf-size-min-target);
+  border-radius: var(--bf-radius-field);
+}
+
+/* The words are at one distance, the first at the column's edge; each target takes half of the room between them. */
+nav a {
+  margin: 0 calc(-1 * var(--bf-space-8));
+  padding: 0 var(--bf-space-8);
 }
 
 .brand {
-  font-weight: 700;
-  font-size: 1.25rem;
+  gap: var(--bf-space-8);
+  color: var(--bf-text);
+  font: var(--bf-type-title-weight) var(--bf-type-title-size) / var(--bf-type-title-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-title-tracking);
+  text-decoration: none;
 }
 
-@media (prefers-color-scheme: dark) {
-  a {
-    color: #8fb8ff;
-  }
+/* The text. */
+h1 {
+  margin: 0 0 var(--bf-space-16);
+  font: var(--bf-type-headline-weight) var(--bf-type-headline-size) / var(--bf-type-headline-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-headline-tracking);
 }
 
-/* The plans' table (UC-71): scrolled sideways on a narrow screen. */
+h2 {
+  margin: var(--bf-space-24) 0 var(--bf-space-8);
+  font: var(--bf-type-headline-weight) var(--bf-type-headline-size) / var(--bf-type-headline-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-headline-tracking);
+}
+
+p,
+ul {
+  margin: var(--bf-space-12) 0;
+}
+
+ul {
+  padding-left: var(--bf-space-24);
+}
+
+/* Lines short enough to follow. The table and the note keep the column's width. */
+:where(p, ul, ol):not(.public-page-placeholder) {
+  max-width: 72ch;
+}
+
+li + li {
+  margin-top: var(--bf-space-4);
+}
+
+code {
+  font: var(--bf-type-mono-weight) var(--bf-type-mono-size) / var(--bf-type-mono-height) var(--bf-font-mono);
+  letter-spacing: var(--bf-type-mono-tracking);
+}
+
+/* The note on the texts the owner's replace before the hosted service opens: a banner. */
+.public-page-placeholder {
+  margin: var(--bf-space-16) 0;
+  padding: var(--bf-space-12);
+  background: var(--bf-raised);
+  border: 1px solid var(--bf-border);
+  border-radius: var(--bf-radius-field);
+}
+
+/* The plans (UC-71): a table where there is room for one. */
 .plans-table {
-  display: block;
-  overflow-x: auto;
+  width: 100%;
+  margin: var(--bf-space-16) 0;
   border-collapse: collapse;
 }
 
 .plans-table caption {
+  padding-block: var(--bf-space-8);
+  font: var(--bf-type-title-weight) var(--bf-type-title-size) / var(--bf-type-title-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-title-tracking);
   text-align: start;
 }
 
-.plans-table th,
-.plans-table td {
-  padding: 0.25rem 0.75rem 0.25rem 0;
+.plans-table :is(th, td) {
+  padding: var(--bf-space-12);
+  border-bottom: 1px solid var(--bf-border);
+  font-variant-numeric: tabular-nums;
   text-align: start;
-  white-space: nowrap;
 }
 
-/* The note on the texts the owner's replace before the hosted service opens. */
-.public-page-placeholder {
-  font-style: italic;
+.plans-table thead th {
+  color: var(--bf-muted);
+  font: var(--bf-type-label-weight) var(--bf-type-label-size) / var(--bf-type-label-height) var(--bf-font-sans);
+  letter-spacing: var(--bf-type-label-tracking);
+}
+
+.plans-table tbody th {
+  font: var(--bf-type-body-strong-weight) var(--bf-type-body-strong-size) / var(--bf-type-body-strong-height)
+    var(--bf-font-sans);
+  letter-spacing: var(--bf-type-body-strong-tracking);
+}
+
+/* On a phone, each plan is a card: its name under its column's, and each figure beside its own. */
+@media (width < 600px) {
+  .plans-table,
+  .plans-table caption,
+  .plans-table tr {
+    display: block;
+  }
+
+  .plans-table {
+    position: relative;
+  }
+
+  .plans-table tbody {
+    display: grid;
+    gap: var(--bf-space-8);
+  }
+
+  /* Out of sight, and still read. */
+  .plans-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .plans-table tbody tr {
+    padding: var(--bf-space-12) var(--bf-space-16);
+    background: var(--bf-raised);
+    border: 1px solid var(--bf-border);
+    border-radius: var(--bf-radius-card);
+  }
+
+  .plans-table tbody :is(th, td) {
+    padding: 0;
+    border: 0;
+  }
+
+  .plans-table tbody th {
+    display: block;
+    margin-bottom: var(--bf-space-8);
+  }
+
+  .plans-table td {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--bf-space-16);
+  }
+
+  /* The column's name is in the head already: a browser that knows how draws the label and does not say it. */
+  .plans-table [data-label]::before {
+    content: attr(data-label);
+    content: attr(data-label) / '';
+    flex: none;
+    color: var(--bf-muted);
+    font: var(--bf-type-small-weight) var(--bf-type-small-size) / var(--bf-type-small-height) var(--bf-font-sans);
+    letter-spacing: var(--bf-type-small-tracking);
+  }
+
+  .plans-table th[data-label]::before {
+    display: block;
+  }
+}
+
+@media (width >= 600px) {
+  body {
+    max-width: calc(var(--bf-size-reading-max) + 2 * var(--bf-size-page-inset-medium));
+    padding: var(--bf-space-16) var(--bf-size-page-inset-medium) var(--bf-space-40);
+  }
+
+  h1 {
+    font: var(--bf-type-display-weight) var(--bf-type-display-size-medium) / var(--bf-type-display-height-medium)
+      var(--bf-font-sans);
+    letter-spacing: var(--bf-type-display-tracking);
+  }
+
+  /* The words start and end where the text and the lines do. */
+  .plans-table :is(th, td):first-child {
+    padding-left: 0;
+  }
+
+  .plans-table :is(th, td):last-child {
+    padding-right: 0;
+  }
+}
+
+@media (width >= 1024px) {
+  body {
+    max-width: calc(var(--bf-size-reading-max) + 2 * var(--bf-size-page-inset-expanded));
+    padding: var(--bf-space-24) var(--bf-size-page-inset-expanded) var(--bf-space-56);
+  }
+
+  h1 {
+    font: var(--bf-type-display-weight) var(--bf-type-display-size) / var(--bf-type-display-height) var(--bf-font-sans);
+    letter-spacing: var(--bf-type-display-tracking);
+  }
+}
+
+/* A finger has the whole target around a link's words, and the lines stay where they are. */
+@media (pointer: coarse) {
+  main a {
+    margin: calc(-1 * var(--bf-space-8));
+    padding: var(--bf-space-16) var(--bf-space-8);
+  }
+}
+
+/* A card and a banner are the app's `--app-card`: in the dark, a lower step of Bifrost's surfaces. */
+@media (prefers-color-scheme: dark) {
+  .public-page-placeholder {
+    background: var(--bf-surface);
+  }
+}
+
+@media (width < 600px) and (prefers-color-scheme: dark) {
+  .plans-table tbody tr {
+    background: var(--bf-surface);
+  }
 }

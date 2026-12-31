@@ -38,7 +38,7 @@ export function itemKinds(strategies: Readonly<Record<string, MergeStrategy>>): 
 }
 
 /** The kinds sync knows today: the features that add kinds (notes, records, files) name their strategy here. */
-export const BUILT_IN_ITEM_KINDS: ItemKinds = itemKinds({
+export const BUILT_IN_ITEM_KINDS = itemKinds({
   note: 'three-way',
   record: 'fields',
   // A note's pin (UC-24): a record.
@@ -96,10 +96,10 @@ const ENCODER = new TextEncoder();
  * of a folder renamed two ways at once all take the same of the two, so the folder stays whole.
  */
 function mergedName(base: ItemPlaintext | null, ours: ItemPlaintext, theirs: ItemPlaintext): string {
-  if (base !== null && ours.name === base.name) {
+  if (ours.name === base?.name) {
     return theirs.name;
   }
-  if (base !== null && theirs.name === base.name) {
+  if (theirs.name === base?.name) {
     return ours.name;
   }
   return ours.name < theirs.name ? ours.name : theirs.name;

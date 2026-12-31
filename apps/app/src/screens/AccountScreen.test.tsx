@@ -270,4 +270,24 @@ describe('AccountScreen', () => {
       expect(router.state.location.pathname).toBe(SIGN_IN_PATH);
     },
   );
+
+  it('given nothing to show yet, when it says "Loading your account…", then it is a state line', () => {
+    // Act
+    show({ state: 'loading' });
+
+    // Assert
+    const line = screen.getByRole('status');
+    expect(line.textContent).toBe('Loading your account…');
+    expect([...line.classList]).toContain('state-note');
+  });
+
+  it('given the screen, when shown, then its steps have one rhythm', () => {
+    // Act
+    show({ state: 'loading' });
+
+    // Assert
+    expect([...(screen.getByRole('heading', { level: 1 }).closest('section')?.classList ?? [])]).toContain(
+      'screen-steps',
+    );
+  });
 });

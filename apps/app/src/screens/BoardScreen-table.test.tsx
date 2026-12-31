@@ -241,6 +241,59 @@ describe('BoardScreen table columns (UC-67 step 1, FR-VW-05)', () => {
   });
 });
 
+describe('BoardScreen table, its look', () => {
+  it('given a table, when shown, then its words may wrap and its dates and facts stay on a line', async () => {
+    // Arrange
+    await home();
+
+    // Act
+    show();
+
+    // Assert
+    const table = await grid();
+    const classes = ['Title', 'State', 'Column', 'Start', 'Due', 'Tags', 'Estimate'].map(
+      (header) => cellOf(table, 'Paint', header).className,
+    );
+    expect(classes).toEqual(['view-table-title', '', 'view-table-words', '', '', 'view-table-words', '']);
+  });
+
+  it('given a header’s menu, when open, then its buttons are small, and those that sort are quiet', async () => {
+    // Arrange
+    await home();
+    show();
+    const table = await grid();
+
+    // Act
+    await userEvent.click(within(table).getByRole('button', { name: 'Due' }));
+
+    // Assert
+    const menu = screen.getByRole('dialog', { name: 'Due column' });
+    const classOf = (name: string) => within(menu).getByRole('button', { name }).className;
+    expect(classOf('Sort ascending')).toBe('button-quiet button-small');
+    expect(classOf('Sort descending')).toBe('button-quiet button-small');
+    expect(classOf('Apply filter')).toBe('button-small');
+    expect(classOf('Close')).toBe('button-small');
+  });
+
+  it('given the column picker, when open, then its buttons are small, and none looks like a deletion', async () => {
+    // Arrange
+    await home();
+    show();
+    await grid();
+
+    // Act
+    await userEvent.click(screen.getByRole('button', { name: 'Table columns' }));
+
+    // Assert
+    const picker = screen.getByRole('region', { name: 'Table columns' });
+    const classOf = (name: string) => within(picker).getByRole('button', { name }).className;
+    expect(['Move State left', 'Move State right', 'Remove State'].map(classOf)).toEqual(
+      Array(3).fill('button-quiet button-small'),
+    );
+    expect(['Add column', 'Default columns', 'Close'].map(classOf)).toEqual(Array(3).fill('button-small'));
+  });
+});
+
 describe('BoardScreen table as a grid (UC-67 AF-03)', () => {
   it('given a table, when shown, then it is a grid of column headers, a row header per work item, and one tab stop', async () => {
     // Arrange

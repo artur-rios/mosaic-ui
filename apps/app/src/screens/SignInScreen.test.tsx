@@ -313,4 +313,14 @@ describe('SignInScreen: Google (UC-03)', () => {
     // Assert
     expect(screen.queryByRole('button', { name: 'Continue with Google' })).toBeNull();
   });
+
+  it('given the screen, when shown, then it is a card with its steps in one rhythm', () => {
+    // Act
+    show({ state: 'no-server' });
+
+    // Assert
+    expect([...(screen.getByRole('heading', { level: 1 }).closest('section')?.classList ?? [])]).toEqual(
+      expect.arrayContaining(['screen-steps', 'sign-in']),
+    );
+  });
 });
