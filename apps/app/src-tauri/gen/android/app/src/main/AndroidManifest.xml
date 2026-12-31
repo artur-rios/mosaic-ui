@@ -9,9 +9,12 @@
 
     <!-- The pairing QR code is scanned with the camera (UC-11 step 3). The barcode scanner plugin's own manifest asks
          for the CAMERA permission and names the camera as a feature the app uses, which Android reads as required. A
-         device without one types the code (AF-05), so it must still be offered the app: this entry replaces the
-         plugin's, and says the camera is not required. -->
+         device without one types the code (AF-05), so it must still be offered the app: the first entry replaces the
+         plugin's, and says the camera is not required. The CAMERA permission alone also makes a shop read a camera
+         and its autofocus as required: the two others say they are not. -->
     <uses-feature android:name="android.hardware.camera.any" android:required="false" tools:node="replace" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
 
     <!-- AndroidTV support -->
     <uses-feature android:name="android.software.leanback" android:required="false" />

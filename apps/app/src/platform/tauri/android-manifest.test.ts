@@ -35,6 +35,11 @@ describe('the Android manifest', () => {
     expect(manifest).toMatch(
       /<uses-feature\s+android:name="android\.hardware\.camera\.any"\s+android:required="false"\s+tools:node="replace" \/>/u,
     );
+    // The CAMERA permission alone makes a shop read a camera, and its autofocus, as required: said not to be, too.
+    expect(manifest).toMatch(/<uses-feature android:name="android\.hardware\.camera" android:required="false" \/>/u);
+    expect(manifest).toMatch(
+      /<uses-feature android:name="android\.hardware\.camera\.autofocus" android:required="false" \/>/u,
+    );
   });
 });
 
