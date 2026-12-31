@@ -3,10 +3,12 @@ import { inspectRemoteFolder, RemoteFolderNotEmptyError, type FetchLike } from '
 import type { RemoteFolderChoice, VaultFolderChoice, VaultFolderPicker } from '../../stores/keeping-store';
 import type { PreferenceStorage } from '../../stores/theme-store';
 import type { Updater } from '../../stores/update-store';
+import { cameraQrScanner, type CameraEnvironment } from '../camera-qr-scanner';
 import type { RemoteFolders } from '../remote-folders';
 import type { PlatformAdapters } from '../services';
 import { canReadAndWrite } from '../vault-folder-check';
 import { createAndroidGoogleIdentity } from './android-google-identity';
+import { androidQrScanner, type BarcodeScannerPlugin } from './android-qr-scanner';
 import { createDesktopGoogleIdentity } from './desktop-google-identity';
 import type { Invoke } from './invoke';
 import { openVaultFile } from './open-vault-file';
@@ -37,6 +39,10 @@ export interface TauriModules {
   writeChosenFile: (path: string, data: Uint8Array) => Promise<void>;
   /** Watches a folder with what is in it (the fs plugin's debounced watcher); answers what stops it. */
   watch: (path: string, onChange: () => void) => Promise<() => void>;
+  /** The barcode scanner plugin, which reads the pairing QR code on Android (UC-11 step 3); mobile only. */
+  barcodeScanner: BarcodeScannerPlugin;
+  /** The web view's own camera, which reads the pairing QR code on Windows and Linux (UC-11 step 3). */
+  camera: CameraEnvironment;
   /** Where the app keeps its display preferences; on Android, the vault folder the user picked. */
   preferences: PreferenceStorage;
 }
@@ -249,6 +255,8 @@ export function createTauriPlatform(kind: 'desktop' | 'android', tauri: TauriMod
     // The checkout and the customer area open in the system's browser (UC-72 step 3, UC-74 step 1), the shell checking
     // their address.
     billingPage: tauriBillingPageOpener(tauri.invoke),
+    // The pairing QR code (UC-11 step 3): Android's own scanner, and the web view's camera on Windows and Linux.
+    qrScanner: kind === 'android' ? androidQrScanner(tauri.barcodeScanner) : cameraQrScanner(tauri.camera),
     // Android's updates come from where it was installed from.
     ...(kind === 'desktop' ? { updater: tauri.updater } : {}),
   };

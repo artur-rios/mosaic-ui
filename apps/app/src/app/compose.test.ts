@@ -164,6 +164,19 @@ describe('createAppContext', () => {
     },
   );
 
+  it("given a platform that scans, when composed, then the pairing screen can scan the other device's QR code; without one it types the code (UC-11 step 3, AF-05)", () => {
+    // Act
+    const scanning = createAppContext(services({ qrScanner: { read: () => Promise.resolve(null) } }), {
+      storage,
+      systemPrefersDark: false,
+    });
+    const typing = createAppContext(services(), { storage, systemPrefersDark: false });
+
+    // Assert
+    expect(scanning.stores.pairDevice.getState().canScan).toBe(true);
+    expect(typing.stores.pairDevice.getState().canScan).toBe(false);
+  });
+
   it("given the platform's database, when composed, then opens and migrates it at start", async () => {
     // Arrange
     const recordStore = vi.fn(services().recordStore);

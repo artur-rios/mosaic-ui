@@ -105,6 +105,33 @@ describe('the screens of the account', () => {
     // Assert
     expect(code).toMatchObject({ 'user-select': 'all', 'overflow-wrap': 'anywhere' });
   });
+
+  it("given the camera looking for the other device's QR code, when its picture is drawn, then the way to stop it stays in sight", () => {
+    // Act
+    const picture = declared('.pairing-camera');
+
+    // Assert
+    expect(picture).toMatchObject({ 'max-height': '50dvh', 'object-fit': 'cover' });
+  });
+
+  it("given Android's scanner, which draws the camera behind the page, when it looks, then the page lets it through but for the scan's own part, at the foot of the window", () => {
+    // Act
+    const page = declared(':root.camera-behind body');
+    const rest = declared(':root.camera-behind body *');
+    const scan = declared(':root.camera-behind .pairing-scan');
+    const inScan = declared(':root.camera-behind .pairing-scan *');
+
+    // Assert
+    expect(page).toEqual({ background: 'transparent' });
+    expect(rest).toEqual({ visibility: 'hidden' });
+    expect(inScan).toEqual({ visibility: 'visible' });
+    expect(scan).toMatchObject({
+      visibility: 'visible',
+      position: 'fixed',
+      inset: 'auto 0 0',
+      background: 'var(--bf-background)',
+    });
+  });
 });
 
 describe.each([

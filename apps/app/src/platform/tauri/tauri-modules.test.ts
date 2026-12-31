@@ -22,6 +22,13 @@ vi.mock('@tauri-apps/plugin-fs', () => ({
 vi.mock('@tauri-apps/plugin-dialog', () => ({ save: vi.fn(() => Promise.resolve('/home/ada/Plan.png')) }));
 vi.mock('@tauri-apps/plugin-http', () => ({ fetch: vi.fn() }));
 vi.mock('@tauri-apps/plugin-updater', () => ({ check: vi.fn() }));
+vi.mock('@tauri-apps/plugin-barcode-scanner', () => ({
+  Format: { QRCode: 'QR_CODE' },
+  scan: vi.fn(() => Promise.resolve({ content: 'mosaic-pair:1:read', format: 'QR_CODE', bounds: null })),
+  cancel: vi.fn(() => Promise.resolve()),
+  checkPermissions: vi.fn(() => Promise.resolve('prompt')),
+  requestPermissions: vi.fn(() => Promise.resolve('granted')),
+}));
 vi.mock('@tauri-apps/plugin-notification', () => ({
   isPermissionGranted: vi.fn(),
   requestPermission: vi.fn(),
@@ -123,5 +130,35 @@ describe('loadTauriModules', () => {
     // Assert
     expect(fs.open).toHaveBeenCalledWith('/data/vault/a.md', { read: true });
     expect(read).toBeNull();
+  });
+
+  it('given the barcode scanner plugin, when it scans, then it looks for a QR code alone, the camera behind the page, which keeps the way to stop it (UC-11 step 3)', async () => {
+    // Arrange
+    const scanner = await import('@tauri-apps/plugin-barcode-scanner');
+    const { loadTauriModules } = await import('./tauri-modules');
+    const modules = loadTauriModules(localStorage);
+
+    // Act
+    const held = await modules.barcodeScanner.checkPermissions();
+    const asked = await modules.barcodeScanner.requestPermissions();
+    const scanned = await modules.barcodeScanner.scan();
+    await modules.barcodeScanner.cancel();
+
+    // Assert
+    expect([held, asked]).toEqual(['prompt', 'granted']);
+    expect(scanned.content).toBe('mosaic-pair:1:read');
+    expect(scanner.scan).toHaveBeenCalledExactlyOnceWith({ windowed: true, formats: ['QR_CODE'] });
+    expect(scanner.cancel).toHaveBeenCalledOnce();
+  });
+
+  it("given the shell's page, when loaded, then its camera is the web view's own (UC-11 step 3, Windows and Linux)", async () => {
+    // Arrange
+    const { loadTauriModules } = await import('./tauri-modules');
+
+    // Act
+    const modules = loadTauriModules(localStorage);
+
+    // Assert
+    expect(modules.camera.createVideo()).toBeInstanceOf(HTMLVideoElement);
   });
 });

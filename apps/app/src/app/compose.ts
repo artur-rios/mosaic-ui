@@ -179,6 +179,8 @@ export function createAppContext(services: AppServices, environment: BrowserEnvi
   // Joining the vault from another device (UC-11): the claim answers this device's session, kept with the keys.
   const pairDevice = createPairDeviceStore({
     join: services.joinByPairing,
+    // The other device's QR code, read with the camera where the platform has a scanner (step 3).
+    scanner: services.qrScanner,
     device,
     onJoined: () => {
       session.getState().resume();

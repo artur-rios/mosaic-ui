@@ -119,6 +119,7 @@ import type { BillingPageOpener } from './billing-page';
 import type { PlatformKind } from './detect';
 import { describeDevice } from './device';
 import type { GoogleClients, GoogleIdentity } from './google-identity';
+import type { QrScanner } from './qr-scanner';
 
 /** How a vault kept on the device names the device itself (UC-54). */
 export { THIS_DEVICE } from '@mosaic/core';
@@ -185,6 +186,11 @@ export interface PlatformAdapters {
    * on the web, the system's browser in the installed apps. Absent where neither can be opened.
    */
   billingPage?: BillingPageOpener;
+  /**
+   * Reads the QR code the other device shows when this one is paired (UC-11 step 3): the camera in the page on the web,
+   * Windows and Linux, the system's scanner on Android. Absent where there is none: the code is typed (AF-05).
+   */
+  qrScanner?: QrScanner;
 }
 
 /**
@@ -449,6 +455,8 @@ export interface AppServices {
    * device's session, which it keeps with the keys sealed to it. Null without a server.
    */
   readonly joinByPairing: (() => JoinByPairing) | null;
+  /** Reads the other device's QR code with the camera to join (UC-11 step 3); null where the platform has no scanner. */
+  readonly qrScanner: QrScanner | null;
   readonly notifier: Notifier;
   /** Null on the platforms without one. */
   readonly updater: Updater | null;
@@ -1236,6 +1244,7 @@ export function createAppServices({
             await platform.openVaultFile?.(await vaultStore(), path);
           },
     saveFile: platform.saveFile ?? null,
+    qrScanner: platform.qrScanner ?? null,
     deviceManagement: throughFiles
       ? () => new DeviceManagement({ remote: () => filesRemote(), keyReplacement: keyReplacer ?? undefined })
       : serverUrl === null

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { BrowserStorageUnavailableError, SecureStorageUnavailableError } from '../errors';
+import { QrScanError } from '../qr-scanner';
 import { OpfsVaultStore } from './opfs-vault-store';
 import { FakeDirectoryHandle } from './testing/fake-opfs';
 import { downloadFile, downloadVaultFile } from './download-file';
@@ -232,5 +233,29 @@ describe('createWebPlatform: renewing the session (UC-05)', () => {
 
     // Assert
     expect(platform.saveFile).toBe(downloadFile);
+  });
+
+  it("given the browser's camera, when the pairing QR code is read, then it is through it; without one there is no scanner (UC-11 step 3)", async () => {
+    // Arrange
+    const getUserMedia = vi.fn(() => Promise.reject(new DOMException('no camera', 'NotFoundError')));
+    const camera = {
+      mediaDevices: { getUserMedia },
+      createVideo: () => ({}) as never,
+      createCanvas: () => ({}) as never,
+      pause: () => Promise.resolve(),
+      decoder: () => Promise.resolve(() => null),
+    };
+
+    // Act
+    const failed = await createWebPlatform({ storage: undefined, camera })
+      .qrScanner?.read({ signal: new AbortController().signal, onPicture: () => undefined })
+      .catch((error: unknown) => error);
+    const without = createWebPlatform({ storage: undefined });
+
+    // Assert
+    expect(getUserMedia).toHaveBeenCalledOnce();
+    expect(failed).toBeInstanceOf(QrScanError);
+    expect((failed as QrScanError).problem).toBe('no-camera');
+    expect(without.qrScanner).toBeUndefined();
   });
 });

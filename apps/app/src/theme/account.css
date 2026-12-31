@@ -157,6 +157,41 @@ ul.vault-warning {
   border-radius: var(--bf-radius-field);
 }
 
+/* What the camera sees while it looks for the other device's QR code (UC-11 step 3): never taller than half the window,
+   so the words over it and the way to stop under it stay in sight. */
+.screen-steps > section > .pairing-camera {
+  max-height: 50dvh;
+  background: var(--bf-container);
+  border-radius: var(--bf-radius-field);
+  object-fit: cover;
+}
+
+/*
+ * Android's scanner draws the camera behind the page, and the pairing screen sets `camera-behind` on the page's root
+ * while it looks: the page lets the camera through, and keeps only the scan's own part, which says where to point the
+ * camera and stops it, on its own ground at the foot of the window.
+ */
+:root.camera-behind,
+:root.camera-behind body {
+  background: transparent;
+}
+
+:root.camera-behind body * {
+  visibility: hidden;
+}
+
+:root.camera-behind .pairing-scan,
+:root.camera-behind .pairing-scan * {
+  visibility: visible;
+}
+
+:root.camera-behind .pairing-scan {
+  position: fixed;
+  inset: auto 0 0;
+  padding: var(--bf-space-16);
+  background: var(--bf-background);
+}
+
 /* Where to keep the data (UC-54): each choice a row, and what it means right under its words. */
 .first-open fieldset {
   gap: var(--bf-space-8);
