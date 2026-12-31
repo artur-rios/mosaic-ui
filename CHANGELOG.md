@@ -7,6 +7,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- A new device can scan the QR code another device shows in "Add a device", instead of typing its code: "Pair this
+  device" offers "Scan the QR code" beside the code. The Android app scans with the system's camera and Google Play
+  services; the web version and the Windows and Linux apps open the camera themselves and read the code on the
+  device, sending the picture nowhere. Both devices still show the security code to compare. A QR code that is not a
+  Mosaic pairing code is refused, and can be scanned again. Where there is no camera, or Mosaic is not allowed to use
+  it, the screen says so and the code is typed, as before. The camera closes when the code is read, when scanning is
+  stopped, when the screen is left and when the app is hidden.
+
 ### Changed
 
 - The app has a new look, in both themes: neutral surfaces, a teal accent, and the fonts Geist and JetBrains Mono,

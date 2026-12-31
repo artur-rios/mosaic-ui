@@ -41,6 +41,15 @@ tauri-plugin-sql = { version = "=2.7.0", features = ["sqlite"] }
 [target.'cfg(any(target_os = "windows", target_os = "linux"))'.dependencies]
 tauri-plugin-updater = "=2.14.1"
 
+# Scanning the pairing QR code (UC-11 step 3). Android scans with the barcode scanner plugin, which exists for mobile
+# only. On Linux the page opens the camera itself, and the shell turns WebKitGTK's media capture on for it
+# (src/camera.rs) through the web view's own crate, at the version Tauri's web view (wry) takes.
+[target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
+tauri-plugin-barcode-scanner = "=2.5.3"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = "=3.1.0"
+
 [profile.release]
 codegen-units = 1
 lto = true

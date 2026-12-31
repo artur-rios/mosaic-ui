@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { createRecordStore, VaultFolderGoneError } from '@mosaic/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { QrScanError } from '../qr-scanner';
 import { SafVaultStore } from './saf-vault-store';
 import { TauriFsVaultStore } from './tauri-fs-vault-store';
 import { TauriNotifier, TauriReminderScheduler } from './tauri-notifier';
@@ -48,6 +49,20 @@ async function modules(overrides: Partial<TauriModules> = {}): Promise<TauriModu
     saveDialog: () => Promise.resolve(null),
     writeChosenFile: () => Promise.resolve(),
     watch: () => Promise.resolve(() => undefined),
+    barcodeScanner: {
+      checkPermissions: () => Promise.resolve('granted'),
+      requestPermissions: () => Promise.resolve('granted'),
+      scan: () => Promise.resolve({ content: 'read by the plugin' }),
+      cancel: () => Promise.resolve(),
+    },
+    // A web view without a camera API: the scanner that reads through it says so.
+    camera: {
+      mediaDevices: undefined,
+      createVideo: () => ({}) as never,
+      createCanvas: () => ({}) as never,
+      pause: () => Promise.resolve(),
+      decoder: () => Promise.resolve(() => null),
+    },
     preferences: {
       getItem: (key) => preferences.get(key) ?? null,
       setItem: (key, value) => preferences.set(key, value),
@@ -310,6 +325,23 @@ describe('createTauriPlatform', () => {
       expect(written).toEqual([{ path: '/home/ada/Pictures/Plan.png', data: new Uint8Array([1]) }]);
     },
   );
+
+  it("given Android, when the pairing QR code is read, then it is by the barcode scanner plugin, and the desktop apps read it with the web view's camera (UC-11 step 3)", async () => {
+    // Arrange
+    const tauri = await modules();
+    const read = { signal: new AbortController().signal, onPicture: () => undefined };
+
+    // Act
+    const android = await createTauriPlatform('android', tauri).qrScanner?.read(read);
+    const desktop = await createTauriPlatform('desktop', tauri)
+      .qrScanner?.read(read)
+      .catch((error: unknown) => error);
+
+    // Assert
+    expect(android).toBe('read by the plugin');
+    expect(desktop).toBeInstanceOf(QrScanError);
+    expect((desktop as QrScanError).problem).toBe('unsupported');
+  });
 
   it('given Android, when composed, then it schedules reminders with the system, and the desktop apps notify them while they run (UC-41)', async () => {
     // Arrange

@@ -1,5 +1,7 @@
 //! Mosaic's Tauri shell: the plugins the app uses (IR-12) and Mosaic's own commands, whose logic is in crates/.
 
+#[cfg(target_os = "linux")]
+mod camera;
 mod dropbox;
 mod google;
 mod keychain;
@@ -33,6 +35,14 @@ pub fn run() {
         None => builder,
     };
 
+    // Android reads the pairing QR code (UC-11 step 3) with the barcode scanner plugin, which exists for mobile only.
+    #[cfg(mobile)]
+    let builder = builder.plugin(tauri_plugin_barcode_scanner::init());
+
+    // On Linux the page reads it with the camera, which WebKitGTK asks the shell for: allowed for the app's own page.
+    #[cfg(target_os = "linux")]
+    let builder = builder.on_permission_request(camera::answer);
+
     builder
         .setup(|_app| {
             // The vault folder the User chose (UC-54), admitted to the file system scope before the page opens it.
@@ -47,6 +57,9 @@ pub fn run() {
                 use tauri_plugin_deep_link::DeepLinkExt;
                 _app.deep_link().register_all()?;
             }
+            // WebKitGTK keeps media capture off: turned on, so the pairing screen can open the camera (UC-11 step 3).
+            #[cfg(target_os = "linux")]
+            camera::enable(_app)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

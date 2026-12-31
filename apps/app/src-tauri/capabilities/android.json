@@ -1,0 +1,13 @@
+{
+  "$schema": "../gen/schemas/mobile-schema.json",
+  "identifier": "android",
+  "description": "What the Android app adds: reading the QR code another device shows when this one is paired (UC-11), with the barcode scanner plugin. The page may see whether Android lets the app use the camera, ask the User for it, scan, and stop a scan; it may not open the app's settings or make the device vibrate.",
+  "windows": ["main"],
+  "platforms": ["android"],
+  "permissions": [
+    "barcode-scanner:allow-check-permissions",
+    "barcode-scanner:allow-request-permissions",
+    "barcode-scanner:allow-scan",
+    "barcode-scanner:allow-cancel"
+  ]
+}

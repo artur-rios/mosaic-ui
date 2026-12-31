@@ -2,6 +2,13 @@
 // shell, so the web version's bundle loads none of it.
 import { invoke } from '@tauri-apps/api/core';
 import { appDataDir, documentDir, homeDir } from '@tauri-apps/api/path';
+import {
+  cancel as cancelScan,
+  checkPermissions,
+  Format,
+  requestPermissions,
+  scan,
+} from '@tauri-apps/plugin-barcode-scanner';
 import { save } from '@tauri-apps/plugin-dialog';
 import { exists, lstat, mkdir, open, readDir, readFile, remove, rename, watch, writeFile } from '@tauri-apps/plugin-fs';
 import { fetch } from '@tauri-apps/plugin-http';
@@ -15,6 +22,7 @@ import {
 import { check } from '@tauri-apps/plugin-updater';
 
 import type { PreferenceStorage } from '../../stores/theme-store';
+import { browserCamera } from '../camera-qr-scanner';
 import type { TauriModules } from './tauri-platform';
 
 /** How long the folder remote's watcher gathers changes before it tells of them, in milliseconds. */
@@ -67,6 +75,16 @@ export function loadTauriModules(preferences: PreferenceStorage): TauriModules {
     writeChosenFile: (path, data) => writeFile(path, data),
     // The folder the vault syncs through (UC-56), watched with what is in it; the changes of a second go as one.
     watch: (path, onChange) => watch(path, onChange, { recursive: true, delayMs: REMOTE_WATCH_DELAY_MS }),
+    // Android's scanner (UC-11 step 3; the plugin exists on mobile only). It looks for a QR code alone, and `windowed`
+    // draws the camera behind the page instead of over it: the page lets it through and keeps its way to stop.
+    barcodeScanner: {
+      checkPermissions,
+      requestPermissions,
+      scan: () => scan({ windowed: true, formats: [Format.QRCode] }),
+      cancel: cancelScan,
+    },
+    // The Windows and Linux apps read the QR code with the web view's own camera, as the web version does.
+    camera: browserCamera(),
     preferences,
   };
 }

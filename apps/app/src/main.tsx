@@ -13,6 +13,7 @@ import { askWhereToKeep, pathAfterAnswer } from './app/first-open';
 import { createAppContext } from './app/compose';
 import { appRoutes } from './app/routes';
 import { buildConfig } from './platform/build-config';
+import { browserCamera } from './platform/camera-qr-scanner';
 import { listenForDeepLinks } from './platform/deep-link';
 import { detectPlatform, type PlatformKind } from './platform/detect';
 import { createDropboxConnector, dropboxContents, dropboxSetup } from './platform/dropbox-connector';
@@ -31,6 +32,8 @@ async function loadPlatform(kind: PlatformKind): Promise<PlatformAdapters> {
       billing: window,
       // An insecure page has no lock manager.
       locks: (navigator as { locks?: LockManager }).locks,
+      // The pairing QR code is read with the browser's camera (UC-11 step 3); an insecure page has none.
+      camera: browserCamera(),
       google: {
         origin: window.location.origin,
         storage: sessionStorage,

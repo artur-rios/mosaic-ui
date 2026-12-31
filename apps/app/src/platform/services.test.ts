@@ -357,6 +357,25 @@ describe('createAppServices: saving the images the app makes (UC-27)', () => {
   });
 });
 
+describe('createAppServices: scanning the pairing QR code (UC-11 step 3)', () => {
+  it("given a platform with a scanner, when composed, then it is the platform's; without one there is none", () => {
+    // Arrange
+    const qrScanner = { read: () => Promise.resolve(null) };
+
+    // Act
+    const scanning = createAppServices({
+      version: '0.1.0',
+      buildConfig: BUILD,
+      platform: memoryPlatform('web', { qrScanner }),
+    });
+    const without = createAppServices({ version: '0.1.0', buildConfig: BUILD, platform: memoryPlatform() });
+
+    // Assert
+    expect(scanning.qrScanner).toBe(qrScanner);
+    expect(without.qrScanner).toBeNull();
+  });
+});
+
 describe('createAppServices: the device session (UC-05)', () => {
   const stored = {
     accountId: 'account',

@@ -55,6 +55,15 @@ cd apps/app && npx tauri android dev                 # the Android app, on a dev
 - The installed apps open Heimdall's password-reset and invitation links (`mosaic://reset-password?token=…`,
   `mosaic://invitation?code=…`), and the Windows and Linux apps update themselves from the signed update manifest of
   each release. The web version serves the same pages at `/reset-password` and `/invitation`.
+- A new device joins a vault by scanning the QR code "Add a device" shows on another, or by typing its code (UC-11).
+  The web version and the Windows and Linux apps open the camera themselves (`getUserMedia`, which a browser offers
+  on a secure page only: HTTPS, or localhost) and read the picture with jsQR, part of the build; nothing is fetched
+  and the picture leaves the device nowhere. WebView2 asks the User for the camera on Windows; WebKitGTK has no prompt
+  and keeps capture off, so the Linux shell turns it on and allows the camera to the app's own page alone
+  (`apps/app/src-tauri/src/camera.rs`), and it needs GStreamer's camera plugins on the system. The Android app scans
+  with Tauri's barcode scanner plugin (`capabilities/android.json`), which reads the code with Google Play services
+  (ML Kit); its manifest says the camera is not required. Where no camera can be used the screen says why, and the
+  code is typed.
 - Signed in with the vault unlocked, the app syncs with the configured server (UC-15) and shows the sync state above
   the screen. It stays connected to the server's hub (`/hubs/sync`) for live announcements: the browser through
   SignalR's own connection, the installed apps by long polling through Tauri's HTTP plugin, which their content

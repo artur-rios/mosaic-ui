@@ -1,5 +1,6 @@
 import type { PreferenceStorage } from '../../stores/theme-store';
 import type { PlatformAdapters } from '../services';
+import { cameraQrScanner, type CameraEnvironment } from '../camera-qr-scanner';
 import { BrowserStorageUnavailableError } from '../errors';
 import { downloadFile, downloadVaultFile } from './download-file';
 import { createWebGoogleIdentity, type WebGoogleIdentityOptions } from './web-google-identity';
@@ -41,6 +42,8 @@ export interface WebPlatformOptions {
   billing?: BillingBrowser;
   /** The browser's locks, where it has them (a secure page); without them a tab serializes only its own renewals. */
   locks?: BrowserLocks;
+  /** The browser's camera and the page's document, which read the pairing QR code (UC-11 step 3). */
+  camera?: CameraEnvironment;
 }
 
 /**
@@ -62,8 +65,8 @@ function startSqliteWorker(): SqlWorkerPort {
  * The web version's implementations (IR-12): SQLite in WebAssembly and the vault's files on the Origin Private
  * File System, the Trash area beside the vault there, secrets wrapped by a non-extractable key in IndexedDB, the
  * browser's notifications, Google sign-in through Google's page and a redirect back, with the web client, the device
- * session renewed under a lock the origin's tabs share, and the vault's other files downloaded to be opened, as are the
- * images the app makes.
+ * session renewed under a lock the origin's tabs share, the vault's other files downloaded to be opened, as are the
+ * images the app makes, and the pairing QR code read with the browser's camera.
  */
 export function createWebPlatform(options: WebPlatformOptions): PlatformAdapters {
   const { storage, locks } = options;
@@ -97,6 +100,8 @@ export function createWebPlatform(options: WebPlatformOptions): PlatformAdapters
     openVaultFile: downloadVaultFile,
     // An image the app made downloads (UC-27 step 2): a page cannot ask where to save it.
     saveFile: downloadFile,
+    // The other device's QR code is read with the browser's camera, in the page (UC-11 step 3).
+    ...(options.camera === undefined ? {} : { qrScanner: cameraQrScanner(options.camera) }),
     // The checkout opens in a tab of its own (UC-72 step 3), and so does the customer area (UC-74 step 1).
     ...(options.billing === undefined ? {} : { billingPage: webBillingPageOpener(options.billing) }),
     ...(options.dropbox === undefined
